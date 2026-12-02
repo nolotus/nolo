@@ -1,6 +1,6 @@
 // src/database/actions/upsert.ts
 import { actionToast as toast } from "./actionToast";
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 
 import { patchAction } from "./patch";
 import { readAction } from "./read";
@@ -17,7 +17,7 @@ import { writeAction } from "./write";
  */
 export const upsertAction = async (
   upsertConfig: { dbKey: string; data: any },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<any> => {
   const { dbKey, data } = upsertConfig;
 

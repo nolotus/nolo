@@ -10,11 +10,12 @@ export interface ParsedShortcut {
  * Checks if the current platform is macOS.
  */
 export const getIsMac = (): boolean => {
-  return (
-    typeof window !== "undefined" &&
-    /Mac|iPod|iPhone|iPad/.test(window.navigator.platform)
-  );
+  return typeof window !== "undefined" &&
+    /Mac|iPod|iPhone|iPad/.test(window.navigator?.platform ?? "");
 };
+
+export const getDeleteShortcut = (isMac = getIsMac()): string =>
+  isMac ? "meta+backspace" : "ctrl+backspace";
 
 /**
  * Parses a shortcut string into a structured ParsedShortcut object.

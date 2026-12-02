@@ -1,5 +1,5 @@
 import { patch, selectById } from "database/dbSlice";
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
 import type { DialogConfig, ReferenceItem } from "app/types";
 import { getActiveDialogKey } from "../dialogRuntimeStore";
@@ -31,7 +31,7 @@ export const setDialogExtraReferencesAction = async (
       dbKey: currentDialogKey,
       changes: {
         extraReferences: extraReferences ?? [],
-        updatedAt: formatISO(new Date()),
+        updatedAt: formatLocalIso(new Date()),
       },
     }),
   ).unwrap();

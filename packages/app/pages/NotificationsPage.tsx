@@ -1,5 +1,5 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
 import { LuBell, LuCheck, LuCircleX, LuLoaderCircle, LuUsers } from "react-icons/lu";
 import { useNotificationActions } from "app/notifications/useNotificationActions";

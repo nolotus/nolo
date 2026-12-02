@@ -369,10 +369,21 @@ const findModelContextWindowImpl = (
 
   // 显式平台通道：允许用平台目录（CF）真值；否则一律按 id 的通道真值解析。
   const onPlatformChannel = isPlatformManagedProvider(provider, modelName);
-  const normalizedName = modelName.toLowerCase();
+  // 平台通道下先把旧 id 解析到实际执行模型（PLATFORM_MODEL_ALIASES）：合并表里
+  // 已撤下的旧 id 可能只命中其它通道（如 Codex OAuth）的同名条目而取到 500k，
+  // 而平台实际执行的是接替者（1.05M）——先解析再查表，避免低估窗口导致提前裁剪。
+  // 只采纳**真正命中别名**的结果：resolvePlatformEffectiveModel 无别名时原样返回
+  // 规范化输入，若直接采用会把显示名（"Claude Sonnet 5.5"）改成 id 形态而查不到目录。
+  const aliasKey = modelName.trim().toLowerCase().replace(/\s+/g, "-");
+  const aliasedName = resolvePlatformEffectiveModel(aliasKey);
+  const effectiveName =
+    onPlatformChannel && aliasedName && aliasedName !== aliasKey
+      ? aliasedName
+      : modelName;
+  const normalizedName = effectiveName.toLowerCase();
   const map = getFullModelMap();
 
-  const rawCandidates = [modelName, normalizedName];
+  const rawCandidates = [effectiveName, normalizedName];
   const strippedTag = stripModelTag(modelName);
   if (strippedTag !== modelName) {
     rawCandidates.push(strippedTag, strippedTag.toLowerCase());

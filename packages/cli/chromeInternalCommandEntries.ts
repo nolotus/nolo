@@ -11,14 +11,17 @@ import type { CommandEntry } from "./cliCommandTypes";
  */
 const CHROME_OPS_SUBCOMMANDS: Array<{ name: string; summary: string }> = [
   { name: "list-tabs", summary: "List controllable browser tabs" },
-  { name: "open-tab", summary: "Open a URL in a new tab (--url <url> [--active])" },
+  { name: "open-tab", summary: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active]; active by default)" },
   { name: "close-tab", summary: "Close a tab (--tab <id>)" },
   {
     name: "read-page",
     summary:
-      "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport])",
+      "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text])",
   },
-  { name: "click", summary: "Click an element (--tab <id> --ref|--selector)" },
+  {
+    name: "click",
+    summary: "Click an element (--tab <id> --ref|--selector [--settle-ms N (0..2000)])",
+  },
   {
     name: "type",
     summary: "Type text into an element (--tab <id> --ref|--selector --text <text>)",

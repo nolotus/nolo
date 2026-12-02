@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { OrbActivityIndicator } from "./OrbActivityIndicator";
 import type { ConversationActivity, ConversationActivityKind } from "../../runtime/conversationActivity";
 

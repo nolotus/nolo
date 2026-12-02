@@ -1,6 +1,6 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import { useEffect, useMemo, useRef } from "react";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { upload, patch } from "database/dbSlice";
 import { dataURLtoFile } from "app/utils/imageUtils";
 import { buildMessageFileContentUrl } from "../fileUrl";
@@ -34,7 +34,7 @@ function getBase64ContentKey(content: unknown): string {
  */
 export function useBase64Migration(message: any | null) {
   const dispatch = useAppDispatch();
-  const currentServer = useAppSelector(selectRuntimeCurrentServer);
+  const currentServer = useRuntimeCurrentServer();
   // Track last processed (messageId, content fingerprint) so late-arriving
   // base64 slots still migrate; only permanent after a successful attempt.
   const lastProcessedKeyRef = useRef<string | null>(null);

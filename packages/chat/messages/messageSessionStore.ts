@@ -1,468 +1,97 @@
-// File: chat/messages/messageSessionStore.ts
-// Module store for per-dialog message session flash — peeled out of Redux (Wave10).
-// Holds loading / error / lastStreamTimestamp / requestIds. messageSlice keeps
-// msgs entities + isStreaming on message records.
-//
-// Sync mutators return a lightweight action object so existing dispatch patterns
-// can keep calling them. React UI must use the hooks below (useAppSelector on
-// select* wrappers will NOT re-render).
+// Legacy imperative API plus React and Redux-state compatibility readers.
+import { useMemo, useSyncExternalStore } from "react";
+import { legacyMessageSession } from "./messageSessionCore";
+import { getMessageStore, useMessageStore } from "./storeMessage";
+export { GLOBAL_MESSAGE_DIALOG_ID, type MessageSessionState } from "./messageSessionCore";
 
-import { useSyncExternalStore } from "react";
+export const {
+  setActiveMessageDialogId,
+  getActiveMessageDialogId,
+  ensureMessageSession,
+  getMessageSession,
+  patchMessageSession,
+  resetMessageSession,
+  deleteMessageSession,
+  resetAllMessageSessions,
+  markMessageStreamActivity,
+  markMessageSessionAbort,
+  setStreamingMessageId,
+  getStreamingMessageId,
+  getHasStreamingMessage,
+  protectTransientForCanonicalHandoff,
+  releaseTransientCanonicalHandoff,
+  getCanonicalHandoffTransientId,
+  getFirstStreamProcessed,
+  getIsLoadingInitial,
+  getIsLoadingOlder,
+  getHasMoreOlder,
+  getMessageSessionError,
+  getLastStreamTimestamp,
+  getLastAbortTimestamp,
+  getMessagesLoadingState,
+  subscribe,
+  getSnapshot,
+  markForegroundTurnSettledVisible,
+  clearForegroundTurnSettledVisible,
+  getForegroundTurnSettledVisible,
+} = legacyMessageSession;
 
-export const GLOBAL_MESSAGE_DIALOG_ID = "__global__";
-
-export interface MessageSessionState {
-  firstStreamProcessed: boolean;
-  isLoadingInitial: boolean;
-  isLoadingOlder: boolean;
-  hasMoreOlder: boolean;
-  error: Error | null;
-  lastStreamTimestamp: number;
-  currentInitMsgsRequestId?: string;
-  currentLoadOlderRequestId?: string;
-  // Wave11: index of the dialog's active streaming message id, written in the
-  // same spot as `isStreaming` on the Redux record. UI reads this via
-  // useHasStreamingMessage (useSyncExternalStore) instead of scanning Redux
-  // msgs so streaming tokens don't re-render the whole list / title.
-  streamingMessageId: string | null;
-  // Wave17: server-owned foreground canonical handoff guard. Holds a finished
-  // (non-streaming) transient message id that is waiting for its canonical DB
-  // row to become visible. While set (and not expired), initMsgs.fulfilled must
-  // treat the dialog as "local rows to preserve" and upsert instead of replace —
-  // otherwise a lagging DB snapshot wipes the finished transient off screen
-  // (2026-10-03 flicker/disappear incident, ~350ms persistence race).
-  canonicalHandoffTransient: { id: string; expiresAt: number } | null;
-  // Latency batch (2026-10-13): this dialog's foreground turn finished its
-  // VISIBLE projection (SSE `done` consumed, cursor stopped, transient
-  // finalized) while the send/Stop ownership gate may still be held for the
-  // canonical handoff. MessageList must not fall back to the `starting` pending
-  // row ("正在处理…") in that window: holding the gate is not "still working".
-  foregroundTurnSettledVisible: boolean;
-  // Wave12: last stream-clear timestamp for this dialog — written in the same
-  // reducer pass as clearAllStreaming (user abort or logout all:true system
-  // clear; see messageSlice clearAllStreaming). Memory-only, so async message
-  // persistence can never overwrite it; lets UI edge-detection tell aborted
-  // turns apart from normal completions.
-  lastAbortTimestamp: number;
-}
-
-const createEmptyMessageSessionState = (): MessageSessionState => ({
-  firstStreamProcessed: false,
-  isLoadingInitial: false,
-  isLoadingOlder: false,
-  hasMoreOlder: true,
-  error: null,
-  lastStreamTimestamp: 0,
-  currentInitMsgsRequestId: undefined,
-  currentLoadOlderRequestId: undefined,
-  streamingMessageId: null,
-  canonicalHandoffTransient: null,
-  foregroundTurnSettledVisible: false,
-  lastAbortTimestamp: 0,
-});
-
-let activeDialogId: string | null = null;
-const sessionByDialogId: Record<string, MessageSessionState> = {
-  [GLOBAL_MESSAGE_DIALOG_ID]: createEmptyMessageSessionState(),
-};
-
-const listeners = new Set<() => void>();
-let version = 0;
-
-const notify = (): void => {
-  version += 1;
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      /* subscriber errors must not break mutators */
-    }
-  }
-};
-
-const action = <T,>(type: string, payload?: T) =>
-  ({ type, payload }) as { type: string; payload?: T };
-
-export function setActiveMessageDialogId(dialogId: string | null): void {
-  activeDialogId = dialogId;
-  notify();
-}
-
-export function getActiveMessageDialogId(): string | null {
-  return activeDialogId;
-}
-
-const resolveDialogId = (dialogId?: string | null): string =>
-  dialogId ?? activeDialogId ?? GLOBAL_MESSAGE_DIALOG_ID;
-
-export function ensureMessageSession(
-  dialogId?: string | null
-): MessageSessionState {
-  const key = resolveDialogId(dialogId);
-  if (!sessionByDialogId[key]) {
-    sessionByDialogId[key] = createEmptyMessageSessionState();
-  }
-  return sessionByDialogId[key];
-}
-
-export function getMessageSession(
-  dialogId?: string | null
-): MessageSessionState {
-  return (
-    sessionByDialogId[resolveDialogId(dialogId)] ??
-    createEmptyMessageSessionState()
-  );
-}
-
-export function patchMessageSession(
-  dialogId: string | null | undefined,
-  patch: Partial<MessageSessionState>
-) {
-  const session = ensureMessageSession(dialogId);
-  Object.assign(session, patch);
-  notify();
-  return action("messageSession/patch", { dialogId, patch });
-}
-
-export function resetMessageSession(dialogId?: string | null) {
-  const key = resolveDialogId(dialogId);
-  sessionByDialogId[key] = createEmptyMessageSessionState();
-  notify();
-  return action("messageSession/reset", { dialogId: key });
-}
-
-export function deleteMessageSession(dialogId: string) {
-  delete sessionByDialogId[dialogId];
-  if (activeDialogId === dialogId) {
-    activeDialogId = null;
-  }
-  if (!sessionByDialogId[GLOBAL_MESSAGE_DIALOG_ID]) {
-    sessionByDialogId[GLOBAL_MESSAGE_DIALOG_ID] =
-      createEmptyMessageSessionState();
-  }
-  notify();
-  return action("messageSession/delete", { dialogId });
-}
-
-export function resetAllMessageSessions() {
-  for (const key of Object.keys(sessionByDialogId)) {
-    delete sessionByDialogId[key];
-  }
-  sessionByDialogId[GLOBAL_MESSAGE_DIALOG_ID] =
-    createEmptyMessageSessionState();
-  activeDialogId = null;
-  notify();
-  return action("messageSession/resetAll");
-}
-
-export function markMessageStreamActivity(dialogId?: string | null) {
-  const session = ensureMessageSession(dialogId);
-  session.firstStreamProcessed = true;
-  session.lastStreamTimestamp = Date.now();
-  notify();
-  return action("messageSession/streamActivity", { dialogId });
-}
-
-// Wave12 — written in the same reducer pass as clearAllStreaming (also hit by
-// logout all:true system clear) so the streaming→completed edge detector can
-// tell "aborted turn" apart from a normal completion. Memory-only (unlike
-// message metadata, which async persist may overwrite).
-export function markMessageSessionAbort(dialogId?: string | null) {
-  const session = ensureMessageSession(dialogId);
-  session.lastAbortTimestamp = Date.now();
-  notify();
-  return action("messageSession/abort", { dialogId });
-}
-
-// ===== Wave11: streaming-message id index =====
-// Written in the same spot as `isStreaming` on the Redux record (see
-// messageSlice reducers), so the store is the single source of truth for
-// "is anything streaming in this dialog" without scanning Redux msgs.
-
-export function setStreamingMessageId(
-  dialogId: string | null | undefined,
-  messageId: string | null
-): void {
-  const session = ensureMessageSession(dialogId);
-  if (session.streamingMessageId === messageId) return;
-  session.streamingMessageId = messageId;
-  notify();
-}
-
-export function getStreamingMessageId(
-  dialogId?: string | null
-): string | null {
-  if (dialogId === null) return null;
-  return getMessageSession(dialogId).streamingMessageId;
-}
-
-export function getHasStreamingMessage(dialogId?: string | null): boolean {
-  if (dialogId === null) return false;
-  return !!getMessageSession(dialogId).streamingMessageId;
-}
-
-// ===== Wave17: canonical handoff transient guard =====
-// A finished transient stays in Redux while waiting for its canonical row.
-// Until the canonical row is confirmed (or the guard expires), a lagging
-// initMsgs snapshot must not be allowed to replace the local bucket.
-
-export function protectTransientForCanonicalHandoff(
-  dialogId: string | null | undefined,
-  messageId: string,
-  ttlMs: number
-): void {
-  const session = ensureMessageSession(dialogId);
-  session.canonicalHandoffTransient = {
-    id: messageId,
-    expiresAt: Date.now() + Math.max(0, ttlMs),
-  };
-  notify();
-}
-
-export function releaseTransientCanonicalHandoff(
-  dialogId: string | null | undefined,
-  messageId?: string
-): void {
-  const session = ensureMessageSession(dialogId);
-  const current = session.canonicalHandoffTransient;
-  if (!current) return;
-  // Guard release is id-scoped: a stale late reconciler must not clear the
-  // protection of a newer overlapping handoff.
-  if (messageId !== undefined && current.id !== messageId) return;
-  session.canonicalHandoffTransient = null;
-  notify();
-}
-
-export function getCanonicalHandoffTransientId(
-  dialogId?: string | null
-): string | null {
-  if (dialogId === null) return null;
-  const guard = getMessageSession(dialogId).canonicalHandoffTransient;
-  if (!guard) return null;
-  if (Date.now() >= guard.expiresAt) return null;
-  return guard.id;
-}
-
-// ===== getters / select* wrappers (ignore Redux state) =====
-
-export function getFirstStreamProcessed(dialogId?: string | null): boolean {
-  return getMessageSession(dialogId).firstStreamProcessed;
-}
-export function getIsLoadingInitial(dialogId?: string | null): boolean {
-  return getMessageSession(dialogId).isLoadingInitial;
-}
-export function getIsLoadingOlder(dialogId?: string | null): boolean {
-  return getMessageSession(dialogId).isLoadingOlder;
-}
-export function getHasMoreOlder(dialogId?: string | null): boolean {
-  return getMessageSession(dialogId).hasMoreOlder;
-}
-export function getMessageSessionError(
-  dialogId?: string | null
-): Error | null {
-  return getMessageSession(dialogId).error;
-}
-export function getLastStreamTimestamp(dialogId?: string | null): number {
-  return getMessageSession(dialogId).lastStreamTimestamp;
-}
-
-export function getLastAbortTimestamp(dialogId?: string | null): number {
-  return getMessageSession(dialogId).lastAbortTimestamp;
-}
-export function getMessagesLoadingState(dialogId?: string | null) {
-  const session = getMessageSession(dialogId);
-  return {
-    isLoadingInitial: session.isLoadingInitial,
-    isLoadingOlder: session.isLoadingOlder,
-    hasMoreOlder: session.hasMoreOlder,
-    error: session.error,
-  };
-}
+export const sessionForState = (state: unknown) => getMessageStore(state)?.session ?? legacyMessageSession;
 
 /** @deprecated Prefer getters/hooks; kept for non-React call sites. */
 export const selectFirstStreamProcessed = (
-  _state: any,
+  state: unknown,
   dialogId?: string | null
-) => getFirstStreamProcessed(dialogId);
+) => sessionForState(state).getFirstStreamProcessed(dialogId);
 export const selectIsLoadingInitial = (
-  _state: any,
+  state: unknown,
   dialogId?: string | null
-) => getIsLoadingInitial(dialogId);
-export const selectIsLoadingOlder = (_state: any, dialogId?: string | null) =>
-  getIsLoadingOlder(dialogId);
-export const selectHasMoreOlder = (_state: any, dialogId?: string | null) =>
-  getHasMoreOlder(dialogId);
-export const selectMessageError = (_state: any, dialogId?: string | null) =>
-  getMessageSessionError(dialogId);
+) => sessionForState(state).getIsLoadingInitial(dialogId);
+export const selectIsLoadingOlder = (state: unknown, dialogId?: string | null) => sessionForState(state).getIsLoadingOlder(dialogId);
+export const selectHasMoreOlder = (state: unknown, dialogId?: string | null) => sessionForState(state).getHasMoreOlder(dialogId);
+export const selectMessageError = (state: unknown, dialogId?: string | null) => sessionForState(state).getMessageSessionError(dialogId);
 export const selectLastStreamTimestamp = (
-  _state: any,
+  state: unknown,
   dialogId?: string | null
-) => getLastStreamTimestamp(dialogId);
+) => sessionForState(state).getLastStreamTimestamp(dialogId);
 export const selectMessagesLoadingState = (
-  _state: any,
+  state: unknown,
   dialogId?: string | null
-) => getMessagesLoadingState(dialogId);
+) => sessionForState(state).getMessagesLoadingState(dialogId);
 
-/**
- * Wave11 — hasStreamingMessage selector. Reads from the session store's
- * `streamingMessageId` index instead of scanning Redux msgs. Kept as a
- * getter-shaped selector so non-React call sites keep compiling; React UI
- * must use {@link useHasStreamingMessage} (useSyncExternalStore), because
- * `useAppSelector(selectHasStreamingMessage)` would NOT re-render on the
- * module-store mutation.
- */
-export const selectHasStreamingMessage = (
-  _state: any,
-  dialogId?: string | null
-) => getHasStreamingMessage(dialogId);
 
-/**
- * Wave12 — `currentDialogId` peeled out of Redux. The active dialog id now
- * lives solely in this module store (`activeDialogId`). This selector ignores
- * the Redux state argument entirely so legacy `selectCurrentDialogId(state)`
- * call sites keep compiling; the optional `_state` is accepted only for the
- * single-arg compat shape.
- */
-export const selectCurrentDialogId = (_state?: any): string | null =>
-  getActiveMessageDialogId();
+export const selectHasStreamingMessage = (state: unknown, dialogId?: string | null) =>
+  sessionForState(state).getHasStreamingMessage(dialogId);
+export const selectCurrentDialogId = (state?: unknown) => sessionForState(state).getActiveMessageDialogId();
 
-/**
- * Wave12 — React hook for the active dialog id, reading the session store via
- * useSyncExternalStore (three-arg form, SSR-safe) so `setActiveMessageDialogId`
- * triggers re-render without Redux.
- */
-export function useCurrentMessageDialogId(): string | null {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return getActiveMessageDialogId();
+function useSessionValue<T>(read: (session: typeof legacyMessageSession) => T): T {
+  const session = useMessageStore()?.session ?? legacyMessageSession;
+  const snapshot = () => read(session);
+  return useSyncExternalStore(session.subscribe, snapshot, snapshot);
 }
 
-// ===== useSyncExternalStore =====
-
-export function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+export const useCurrentMessageDialogId = () => useSessionValue(session => session.getActiveMessageDialogId());
+export const useFirstStreamProcessed = (id?: string | null) => useSessionValue(s => id == null ? false : s.getFirstStreamProcessed(id));
+export const useIsLoadingInitial = (id?: string | null) => useSessionValue(s => id == null ? false : s.getIsLoadingInitial(id));
+export const useIsLoadingOlder = (id?: string | null) => useSessionValue(s => id == null ? false : s.getIsLoadingOlder(id));
+export const useHasMoreOlder = (id?: string | null) => useSessionValue(s => id == null ? true : s.getHasMoreOlder(id));
+/** Independent of cache/bootstrap loading: a local-first init can still be pending remotely. */
+export const useInitialHistoryRead = (id?: string | null) =>
+  useSessionValue(s => id == null ? undefined : s.getMessageSession(id).initialHistoryRead);
+export const useMessageSessionError = (id?: string | null) => useSessionValue(s => id == null ? null : s.getMessageSessionError(id));
+export const useLastStreamTimestamp = (id?: string | null) => useSessionValue(s => id == null ? 0 : s.getLastStreamTimestamp(id));
+export const useLastAbortTimestamp = (id?: string | null) => useSessionValue(s => id == null ? 0 : s.getLastAbortTimestamp(id));
+export const useHasStreamingMessage = (id?: string | null) => useSessionValue(s => s.getHasStreamingMessage(id));
+export const useForegroundTurnSettledVisible = (id?: string | null) => useSessionValue(s => s.getForegroundTurnSettledVisible(id));
+const emptyLoadingState = Object.freeze({ isLoadingInitial: false, isLoadingOlder: false, hasMoreOlder: true, error: null, olderLoadError: null });
+export function useMessagesLoadingState(id?: string | null) {
+  const isLoadingInitial = useIsLoadingInitial(id);
+  const isLoadingOlder = useIsLoadingOlder(id);
+  const hasMoreOlder = useHasMoreOlder(id);
+  const error = useMessageSessionError(id);
+  const olderLoadError = useSessionValue(s => id == null ? null : s.getMessageSession(id).olderLoadError);
+  return useMemo(() => id == null ? emptyLoadingState : { isLoadingInitial, isLoadingOlder, hasMoreOlder, error, olderLoadError },
+    [id, isLoadingInitial, isLoadingOlder, hasMoreOlder, error, olderLoadError]);
 }
 
-export function getSnapshot(): number {
-  return version;
-}
-
-export function useFirstStreamProcessed(dialogId?: string | null): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return false;
-  return getFirstStreamProcessed(dialogId);
-}
-
-export function useIsLoadingInitial(dialogId?: string | null): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return false;
-  return getIsLoadingInitial(dialogId);
-}
-
-export function useIsLoadingOlder(dialogId?: string | null): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return false;
-  return getIsLoadingOlder(dialogId);
-}
-
-export function useHasMoreOlder(dialogId?: string | null): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return true;
-  return getHasMoreOlder(dialogId);
-}
-
-export function useMessageSessionError(
-  dialogId?: string | null
-): Error | null {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return null;
-  return getMessageSessionError(dialogId);
-}
-
-export function useLastStreamTimestamp(dialogId?: string | null): number {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return 0;
-  return getLastStreamTimestamp(dialogId);
-}
-
-export function useLastAbortTimestamp(dialogId?: string | null): number {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) return 0;
-  return getLastAbortTimestamp(dialogId);
-}
-
-export function useMessagesLoadingState(dialogId?: string | null) {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId == null) {
-    return {
-      isLoadingInitial: false,
-      isLoadingOlder: false,
-      hasMoreOlder: true,
-      error: null as Error | null,
-    };
-  }
-  return getMessagesLoadingState(dialogId);
-}
-
-/**
- * Wave11 — React hook for "is anything streaming in this dialog".
- * Reads the session store's `streamingMessageId` index via useSyncExternalStore
- * (three-arg form, SSR-safe) so streaming-token mutations trigger re-render
- * without scanning Redux msgs.
- *
- * - omitted / `undefined` → resolve via activeDialogId (useChatPageTitle)
- * - explicit `null` → false (no dialog selected, e.g. DialogPage empty state)
- */
-export function useHasStreamingMessage(dialogId?: string | null): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId === null) return false;
-  return getHasStreamingMessage(dialogId);
-}
-
-export function resetMessageSessionStoreForTests(): void {
-  resetAllMessageSessions();
-  version = 0;
-}
-
-// ===== Latency batch: visible turn-settled projection =====
-// Written by the server-owned foreground turn once the SSE `done` frame has
-// been consumed and the visible cursor is stopped, while the send/Stop
-// ownership gate (active controller in dialogRuntimeStore) may still be held
-// for the canonical handoff. Read by MessageList so the pending "正在处理…" row
-// does not reappear during that window.
-
-export function markForegroundTurnSettledVisible(
-  dialogId?: string | null
-): void {
-  const session = ensureMessageSession(dialogId);
-  if (session.foregroundTurnSettledVisible) return;
-  session.foregroundTurnSettledVisible = true;
-  notify();
-}
-
-export function clearForegroundTurnSettledVisible(
-  dialogId?: string | null
-): void {
-  const session = ensureMessageSession(dialogId);
-  if (!session.foregroundTurnSettledVisible) return;
-  session.foregroundTurnSettledVisible = false;
-  notify();
-}
-
-export function getForegroundTurnSettledVisible(
-  dialogId?: string | null
-): boolean {
-  if (dialogId === null) return false;
-  return getMessageSession(dialogId).foregroundTurnSettledVisible;
-}
-
-/** React 读取路径（useSyncExternalStore），与 useHasStreamingMessage 同形。 */
-export function useForegroundTurnSettledVisible(
-  dialogId?: string | null
-): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (dialogId === null) return false;
-  return getForegroundTurnSettledVisible(dialogId);
-}
+export const resetMessageSessionStoreForTests = () => resetAllMessageSessions();

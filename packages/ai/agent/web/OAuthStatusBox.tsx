@@ -8,7 +8,7 @@
 // test can mock react-i18next without bringing in the entire app shell.
 
 import { useCallback, useEffect, useState, useRef } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { isAbortError } from "core/abortError";
 import { toErrorMessage } from "core/errorMessage";
 import Button from "render/web/ui/Button";

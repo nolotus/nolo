@@ -1,19 +1,14 @@
 import { useMemo } from "react";
-import { useAppSelector } from "app/store";
-import { selectHeaderHeight, selectSidebarWidth } from "app/settings/settingSlice";
+import { HEADER_HEIGHT } from "app/settings/layoutConstants";
+import { useSidebarWidth } from "app/settings/localDevicePreferences";
 import { useDeviceAppearanceSnapshot } from "./storeDeviceAppearance";
 import { buildDeviceAppearanceTokens } from "./deviceAppearanceTokens";
 
-/**
- * B1 cutover hook: theme is fully device-owned; only layout dimensions
- * remain on their existing Redux path until the sidebar/layout phase.
- */
 export const useDeviceThemeTokens = () => {
   const snapshot = useDeviceAppearanceSnapshot();
-  const sidebarWidth = useAppSelector(selectSidebarWidth);
-  const headerHeight = useAppSelector(selectHeaderHeight);
+  const sidebarWidth = useSidebarWidth();
   return useMemo(
-    () => buildDeviceAppearanceTokens(snapshot, { sidebarWidth, headerHeight }),
-    [snapshot, sidebarWidth, headerHeight],
+    () => buildDeviceAppearanceTokens(snapshot, { sidebarWidth, headerHeight: HEADER_HEIGHT }),
+    [snapshot, sidebarWidth],
   );
 };

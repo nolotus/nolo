@@ -1,3 +1,4 @@
+import { createListAgentsKeyMatcher, normalizeListAgentsKeys } from "core/listAgentsKeys";
 import { DISPATCH_TIER_RANK, resolveModelTier, type DispatchDifficulty, type ModelTier } from "./dispatchSelectionPolicy";
 import {
   resolveBillingSource,
@@ -313,6 +314,7 @@ export interface BuildAgentDiscoveryResultOptions<T extends SafeAgentSummary> {
   poolRestricted?: boolean;
   scope?: DiscoveryScope | string;
   query?: string;
+  agentKeys?: unknown;
   publicOnly?: boolean;
   /**
    * @deprecated 已无过滤语义：冷却/限流中的 agent 现在默认也列出（额度是参考信息）。
@@ -471,6 +473,8 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
   const now = options.now ?? Date.now();
 
   let scopedAgents = filterAgentsByScope(options.agents, scope);
+  const keys = normalizeListAgentsKeys(options.agentKeys);
+  if (keys.length) scopedAgents = scopedAgents.filter(createListAgentsKeyMatcher(keys));
 
   if (options.query && typeof options.query === "string" && options.query.trim()) {
     scopedAgents = scopedAgents.filter((a) => matchesAgentQuery(a, options.query));
@@ -503,7 +507,6 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
   // （owner 决策 2026-11-03）。unavailableCount 仅作汇总标注，
   // 不构成过滤——agents 是主列表的唯一真源，避免两套并存制造重复真相。
   const unavailableCount = scopedAgents.filter((a) => isAgentUnavailableNow(a, now)).length;
-  const credentialGroups = summarizeCredentialGroups(scopedAgents, now);
 
   const pagination = resolvePaginationArgs({
     limit: options.limit,
@@ -514,11 +517,12 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
 
   const sortedAgents = sortSafeAgentSummaries(scopedAgents);
   const hasQuery = Boolean(options.query && typeof options.query === "string" && options.query.trim());
+  const hasExplicitFilter = hasQuery || keys.length > 0;
   const hasFilteredCandidates = sortedAgents.length < options.agents.length;
 
   let total: number;
-  if (hasQuery) {
-    // 带 query 搜索时，在匹配集上反映实际命中总数，不可用未过滤的 upstreamTotal 覆盖。
+  if (hasExplicitFilter) {
+    // An explicit filter counts matches, not the unfiltered upstream catalog.
     total = sortedAgents.length;
   } else if (hasFilteredCandidates) {
     // 候选池经过了 scope 或 availability 本地过滤，未过滤的 upstreamTotal 不再代表真实总数
@@ -553,7 +557,7 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
   // 2. 无过滤且上游总数确实大于拉取到的候选数
   const isTruncated =
     options.upstreamTruncated === true ||
-    (!hasQuery && !hasFilteredCandidates && typeof options.upstreamTotal === "number" && options.upstreamTotal > sortedAgents.length);
+    (!hasExplicitFilter && !hasFilteredCandidates && typeof options.upstreamTotal === "number" && options.upstreamTotal > sortedAgents.length);
 
   const pagedAgents =
     typeof limit === "number" || typeof offset === "number"
@@ -563,6 +567,7 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
         )
       : sortedAgents;
 
+  const credentialGroups = summarizeCredentialGroups(keys.length ? pagedAgents : scopedAgents, now);
   const projectedAgents =
     options.verbose === true
       ? pagedAgents.map(omitNullishAgentSummaryFields)
@@ -593,7 +598,7 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
   const tierHintPreferences =
     new Map<DispatchDifficulty, { priority: number; differentGroup: boolean; resetAt: number; price: number }>();
   const callerCredentialGroup = resolveCallerCredentialGroup(sortedAgents, options.caller);
-  for (const agent of sortedAgents) {
+  for (const agent of keys.length ? [] : sortedAgents) {
     const { agentKey, name, model, modelTier, requiresPaidApproval, availabilityStatus } = agent;
     if (!agentKey || requiresPaidApproval !== false || modelTier === "unknown" ||
         availabilityStatus === "quota_exhausted" || availabilityStatus === "rate_limited") continue;
@@ -630,7 +635,7 @@ export function buildAgentDiscoveryResult<T extends SafeAgentSummary>(
     agents: compacted.agents,
     planningRecommendation: recommendPlanning(
       sortedAgents, options.caller,
-      !isTruncated && scope === "all" && !hasQuery && !options.poolRestricted,
+      !isTruncated && scope === "all" && !hasExplicitFilter && !options.poolRestricted,
     ),
     ...(Object.keys(tierHints).length > 0 ? { tierHints } : {}),
     credentialGroups: compacted.groups,

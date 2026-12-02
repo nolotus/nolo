@@ -440,19 +440,20 @@ export const GPT_6_ASTRA_DEF = defineAgentSeed({
 });
 
 export const GPT_61_SOL_DEF = defineAgentSeed({
+  // presetKey / id / deterministicId 保持不变（硬 key 引用：收藏、Space contentKey、
+  // consultant 档位）；2026-12-01 起模型换代为 GPT-6.2 Sol。
   id: PUBLIC_GPT_61_SOL_AGENT_ID,
   presetKey: "gpt-6-1-sol",
-  name: "GPT-6.1 Sol",
+  name: "GPT-6.2 Sol",
   provider: "nolo",
-  model: "gpt-6.1-sol",
+  model: "gpt-6.2-sol",
   isPublic: true,
-  // 出自平台模型目录：gpt-6.1-sol 显式 hasVision: false（官方页无图像输入声明），
-  // 且未声明 supportsTool —— 不要在这里把它写成会看图/能动手的模型。
-  hasVision: false,
+  // 出自平台模型目录：gpt-6.2-sol hasVision: true、supportsTool: true、128K 输出。
+  hasVision: true,
   introduction:
-    "GPT-6.1 Sol 公开助手，强推理快档，适合复杂分析、代码与长文档任务。需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。",
+    "GPT-6.2 Sol 公开助手，强推理快档，适合复杂分析、代码与长文档任务。需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。",
   greeting:
-    "你好，我是 GPT-6.1 Sol。适合复杂推理、代码分析和长文档处理；使用前请确保账户开通高阶档位或有充足可用余额。",
+    "你好，我是 GPT-6.2 Sol。适合复杂推理、代码分析和长文档处理；使用前请确保账户开通高阶档位或有充足可用余额。",
   prompt:
     "先确认用户要解决的具体问题与约束，再给出可靠、可执行的结果。\n" +
     "涉及代码时说明改动点、边界条件与验证方式；涉及长文档时先定位关键段落再下结论。\n" +
@@ -518,14 +519,16 @@ export const GEMINI_3_8_FLASH_DEF = defineAgentSeed({
 });
 
 export const GEMINI_4_ARGON_DEF = defineAgentSeed({
+  // presetKey / id / deterministicId 保持不变（硬 key 引用）；2026-12-01 起
+  // 模型换代为 Gemini 4 Neon。
   id: deterministicId("01GEM4ARGPB", "shared-space-google-gemini-4-argon"),
   presetKey: "gemini-4-argon",
-  name: "Gemini 4 Argon",
+  name: "Gemini 4 Neon",
   provider: "nolo",
-  model: "gemini-4-argon",
+  model: "gemini-4-neon",
   isPublic: true,
-  introduction: "Gemini 4 Argon 公开助手，Google 旗舰推理模型，适合复杂推理、代码、多模态和长上下文任务。",
-  greeting: "你好，我是 Gemini 4 Argon。适合处理复杂推理、代码、多模态和长上下文任务。",
+  introduction: "Gemini 4 Neon 公开助手，Google 旗舰推理模型，适合复杂推理、代码、多模态和长上下文任务。",
+  greeting: "你好，我是 Gemini 4 Neon。适合处理复杂推理、代码、多模态和长上下文任务。",
   prompt:
     "优先直接完成任务；需要推理或写代码时保持步骤清晰、结论可靠。",
   tools: [],

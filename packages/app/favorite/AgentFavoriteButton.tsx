@@ -1,5 +1,5 @@
 import { LuStar } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAgentFavorite } from "./useAgentFavorite";
 import "./AgentFavoriteButton.css";
 

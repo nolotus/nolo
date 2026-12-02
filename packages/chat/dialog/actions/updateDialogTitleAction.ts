@@ -10,7 +10,6 @@ import { normalizeSpaceId } from "create/space/spaceKeys";
 import { patch, selectById } from "database/dbSlice";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedString } from "core/trimmedString";
-import format from "date-fns/format";
 import { selectAllMsgs } from "../../messages/messageSlice";
 import { serializeMessageContent } from "../../messages/messageContent";
 import { isAssistantToolStub } from "../../messages/web/assistantReplyPendingState";
@@ -158,7 +157,7 @@ export const updateDialogTitleActionWithDeps = async (
 
   const fallbackTitle =
     buildDialogFallbackTitleFromMessages(messageContext) ||
-    `Conversation on ${format(new Date(), "MMM d")}`;
+    `Conversation on ${new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date())}`;
 
   let generatedTitle: unknown = "";
   const currentUserId = selectCurrentUserId(state as any) as string | null | undefined;

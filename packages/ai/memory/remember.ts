@@ -4,6 +4,7 @@ import { normalizeTopicKey, rememberExplicitVNext } from "./vnext/rememberExplic
 import { loadExplicitMemoryItems } from "./vnext/explicitItems";
 import { tokenize } from "./rank";
 import type {
+  ExternalMemoryImportMetadata,
   MemoryItem,
   MemoryProvenance,
   MemoryKind,
@@ -69,6 +70,14 @@ export interface RememberMemoryInput {
    * 未传或空串时保持独立记录行为。
    */
   topicKey?: string | null;
+  /**
+   * Optional metadata from an external Portable Memory Exchange import.
+   * Preserved on State/Evidence for round-trip fidelity without elevating
+   * Nolo source authority or resident status.
+   */
+  externalImport?: Omit<ExternalMemoryImportMetadata, "importedAt"> & {
+    importedAt?: string;
+  };
 }
 
 export interface RememberMemoryResult {
@@ -301,6 +310,14 @@ export const rememberMemory = async (
         sourceKind: explicitUserDirective ? "explicit-user-directive" : "agent-tool",
         sourceDialogId: input.dialogId ?? undefined,
         ...(topicKey ? { topicKey } : {}),
+        ...(input.externalImport
+          ? {
+              externalImport: {
+                ...input.externalImport,
+                importedAt: input.externalImport.importedAt ?? new Date().toISOString(),
+              },
+            }
+          : {}),
         ...residentFields,
       });
       const { similarItems } = await findExistingAndSimilarMemories({

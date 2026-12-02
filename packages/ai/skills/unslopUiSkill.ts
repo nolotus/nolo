@@ -1,3 +1,4 @@
+import { APP_CREATION_GUIDE_RESOURCE_URI } from "core/appCreationSpec";
 import { buildSkillDocMarkdown, type SkillDocConfig } from "./skillDocProtocol";
 
 export const UNSLOP_UI_SKILL_SLUG = "unslop-ui";
@@ -17,6 +18,8 @@ export function buildUnslopUiSkillConfig(): SkillDocConfig {
 const BODY = `# 界面去冗余（unslop-ui）
 
 Nolo 独立编写的适配版。参考 Felipe Basurto 的 [unslop-ui（MIT）](https://github.com/felipebasurto/unslop-ui/blob/cd891160453f26aaacc569bad96a8d10d595076d/skills/unslop-ui/SKILL.md)；不执行上游脚本，不安装依赖，不授予工具权限。
+
+> 边界说明：本技能与 Nolo 统一的 App 创建与 UI 设计规范（\`nolo-app\` / \`${APP_CREATION_GUIDE_RESOURCE_URI}\`）互补——通用响应式、主题、设计令牌、状态与安全隔离以统一规范为准，本技能仅在按需审查既有页面时负责精简冗余文案、装饰性徽章与图表噪音。
 
 ## 审查做法
 

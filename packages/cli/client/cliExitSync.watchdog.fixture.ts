@@ -1,16 +1,26 @@
 // Synthetic child-process fixture: no provider, broker or user history.
+import type { CliFetchImpl } from "../cliFetch";
 import { runAgentRunCommand } from "../agentRunCommand";
 import { writeDialog } from "./localRuntimeDialog";
 import { runCliCommandWithSyncDrain } from "./cliExitSync";
 const mode = process.argv[2];
 const data = new Map(); let httpOkMessages = 0; let stopped = false;
 const store = {read: async (k: string) => data.get(k), write: async (k: string,v: any) => data.set(k,v), batch: async (ops: any[]) => {for (const op of ops) data.set(op.key,op.value);}} as any;
-const fetchImpl = async (_url: any, init: any) => {
-  const key = JSON.parse(init.body).customKey;
-  if (mode === "sync-timeout") await new Promise((_r, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), {once:true}));
-  if (key.endsWith("-005")) await new Promise(r => setTimeout(r, 40));
-  if (key.includes("-msg-")) httpOkMessages++;
-  return new Response("{}", {status:200});
+const fetchImpl: CliFetchImpl = async (url, init) => {
+  if (!String(url).endsWith("/api/v1/dialogs/turn/commit")) throw new Error("unexpected sync endpoint");
+  const body = JSON.parse(String(init?.body));
+  if (body.mode !== "idle_sync") throw new Error("unexpected commit mode");
+  if (mode === "sync-timeout" || mode === "runner-hung") {
+    const signal = init?.signal;
+    if (!signal) throw new Error("missing sync abort signal");
+    signal.throwIfAborted();
+    await new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  }
+  await new Promise(resolve => setTimeout(resolve, 40));
+  httpOkMessages += body.messageRecords.filter((record: { key: string }) => record.key.includes("-msg-")).length;
+  return Response.json({ status: "committed", dialogRevision: body.baseRevision + 1 });
 };
 process.on("exit", code => console.log(JSON.stringify({code,httpOkMessages,stopped,localMessages:[...data.keys()].filter(k => k.includes("-msg-")).length})));
 try {

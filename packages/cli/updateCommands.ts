@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { existsSync, readFileSync, accessSync, constants, realpathSync } from "node:fs";
+import { existsSync, readFileSync, accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,28 @@ type DoctorInfo = {
   profileName: string;
   installKind: CliInstallKind;
   updateChannel: CliReleaseChannel;
+  connectorWorkdir?: string | null;
 };
+
+export type ConnectorWorkdirCheck =
+  | { status: "ok"; path: string }
+  | { status: "invalid"; path: string }
+  | { status: "unset" };
+
+export function inspectConnectorWorkdir(workdir?: string | null): ConnectorWorkdirCheck {
+  const trimmed = typeof workdir === "string" ? workdir.trim() : "";
+  if (!trimmed) {
+    return { status: "unset" };
+  }
+  try {
+    if (statSync(trimmed).isDirectory()) {
+      return { status: "ok", path: trimmed };
+    }
+  } catch {
+    // Missing or unreadable path falls through to invalid.
+  }
+  return { status: "invalid", path: trimmed };
+}
 
 type RunSelfUpdateOptions = {
   output?: NodeJS.WritableStream;
@@ -238,6 +259,14 @@ export function resolveSelfUpdateServerUrl(
 }
 
 export function buildCliDoctorText(info: DoctorInfo) {
+  const workdirCheck = inspectConnectorWorkdir(info.connectorWorkdir);
+  const workdirLine =
+    workdirCheck.status === "ok"
+      ? t("updateDoctorWorkdirOk", workdirCheck.path)
+      : workdirCheck.status === "invalid"
+        ? t("updateDoctorWorkdirInvalid", workdirCheck.path)
+        : t("updateDoctorWorkdirUnset");
+
   return [
     t("updateDoctorTitle"),
     "---------------",
@@ -247,6 +276,7 @@ export function buildCliDoctorText(info: DoctorInfo) {
     t("updateDoctorEntry", info.entrypoint),
     t("updateDoctorServer", info.serverUrl),
     t("updateDoctorProfile", info.profileName),
+    workdirLine,
     t("updateDoctorCommand"),
     "",
     t("updateDoctorDiff"),

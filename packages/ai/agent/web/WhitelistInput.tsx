@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuUserPlus, LuX } from "react-icons/lu";
 import Button from "render/web/ui/Button";
 import { AriaComboBox, ComboBoxItem } from "render/web/ui/AriaComboBox";

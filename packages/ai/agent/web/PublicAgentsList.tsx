@@ -4,13 +4,13 @@ import type { Agent } from "app/types";
 import "./PublicAgentsList.css";
 import { memo, useEffect, useMemo } from "react";
 import { useStore } from "react-redux";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuRefreshCw, LuLayoutGrid } from "react-icons/lu";
 import {
   GridList,
   GridListItem,
   GridListLoadMoreItem,
-} from "react-aria-components";
+} from "react-aria-components/GridList";
 import { useAppDispatch, type RootState } from "app/store";
 import AgentBlock from "ai/agent/web/AgentBlock";
 import AgentGrid from "ai/agent/web/AgentGrid";

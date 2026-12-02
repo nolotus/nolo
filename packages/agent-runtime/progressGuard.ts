@@ -30,6 +30,10 @@ export type ProgressGuardConfig = {
   disabled?: boolean;
 };
 
+function workGoalFailureKey(toolName: string, code: unknown): string | undefined {
+  if (toolName === "rememberMemory" && (code === "WORK_MEMORY_INVALID_GOAL" || code === "WORK_MEMORY_GOAL_REQUIRED")) return code;
+}
+
 export const DEFAULT_MAX_CONSECUTIVE_IDENTICAL_ROUNDS = 5;
 export const DEFAULT_MAX_CONSECUTIVE_STAGNANT_TOOL_ROUNDS = 8;
 
@@ -244,6 +248,16 @@ export class LocalLoopProgressGuard {
   private lastToolCallsSignature: string | null = null;
   private lastToolResultsSignature: string | null = null;
   private consecutiveStagnantToolCount: number = 0;
+  private reportedDeterministicFailures = new Set<string>();
+
+  /** Same input error stays visible to the model, but is reported once per turn. */
+  shouldReportToolError(toolName: string, code: unknown): boolean {
+    const key = workGoalFailureKey(toolName, code);
+    if (this.config.disabled || !key) return true;
+    if (this.reportedDeterministicFailures.has(key)) return false;
+    this.reportedDeterministicFailures.add(key);
+    return true;
+  }
 
   constructor(
     config?: ProgressGuardConfig,
@@ -312,8 +326,16 @@ export class LocalLoopProgressGuard {
     if (this.config.disabled) return { action: "continue" };
     if (!toolCalls || toolCalls.length === 0) return { action: "continue" };
 
-    const toolCallsSig = buildToolCallsSignature(toolCalls);
-    const toolResultsSig = buildToolResultsSignature(toolResults);
+    // Only normalize batches made entirely of deterministic goal errors. Mixed
+    // rounds can still contain successful corrections or other real progress.
+    const goalFailures = toolResults.map(({ toolName, metadata }) =>
+      metadata?.error === true ? workGoalFailureKey(toolName, metadata.code) : undefined,
+    );
+    const rejectedGoals = goalFailures.length === toolCalls.length && goalFailures.every(Boolean)
+      ? "work-goal-errors"
+      : undefined;
+    const toolCallsSig = rejectedGoals ?? buildToolCallsSignature(toolCalls);
+    const toolResultsSig = rejectedGoals ?? buildToolResultsSignature(toolResults);
 
     const toolCallsUnchanged =
       this.lastToolCallsSignature !== null &&

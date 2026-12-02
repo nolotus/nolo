@@ -1,25 +1,16 @@
-/* Guest home. Nature over tech (owner, 2026-10-04):
- * - hero is one evening sky; the rest is warm paper, never a dark screen;
- * - serif headings read like a field journal;
- * - brand blue is the only accent (relay dots are three tints of it);
- * - type scale (2026-10-11 tightened): display / h2 / 20 card title / 18 lead / 16 body / 14 small;
- *   700 only for serif display headings, 600 for card titles and buttons;
- * - green is reserved for the single "done" signal.
- * Night mode: colors are tokens from render/layout/naturePalette.css; never
- * hardcode a color here or it will break one of the two themes. */
+/* Guest home (Phase 2 revamp).
+ * Unified typography tokens (1+1 font families, 3 weights 400/500/600, 4 sizes).
+ * Colors come from render/layout/naturePalette.css (day + night). */
 
 .home-landing {
-  /* --hl-sky-* / --hl-closing-* are set inline from render/layout/guestHomeTone.ts. */
   --hl-sky: var(--hl-sky-day);
   --hl-closing: var(--hl-closing-day);
-  --hl-serif: var(--nolo-serif, "Nolo Serif Latin"), "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Noto Serif", Georgia, serif;
 
+  font-family: var(--font-sans);
   color: var(--hl-ink);
   background: var(--hl-paper);
 }
 
-/* Prefer the UA's CJK/Latin spacing rules when supported so punctuation and
- * Latin runs don't get glued or over-spaced by fallback fonts. */
 @supports (text-autospace: normal) {
   .home-landing {
     text-autospace: normal;
@@ -32,14 +23,13 @@
   color-scheme: dark;
 }
 
-/* The global theme gives h1-h4 their own color; on the landing every heading
- * follows the landing ink so neither theme leaks into the other. */
 .home-landing :is(h1, h2, h3, h4) {
+  font-family: var(--font-sans);
   color: var(--hl-ink);
 }
 
 .hl-shell {
-  width: min(1080px, calc(100% - 48px));
+  width: min(var(--pub-container-max, 1080px), calc(100% - 48px));
   margin: 0 auto;
 }
 
@@ -47,37 +37,30 @@
   width: min(760px, calc(100% - 48px));
 }
 
-/* ── Hero ─────────────────────────────────────────────── */
+/* ── Hero & Single Main Stage ─────────────────────────── */
 
 .hl-hero {
   background: var(--hl-sky);
-  padding: 40px 0 72px;
-}
-
-.hl-kicker {
-  margin: 0;
-  font-size: 14px;
-  color: var(--hl-muted);
+  padding: 56px 0 72px;
 }
 
 .hl-title {
-  margin: 72px 0 0;
-  font-family: var(--hl-serif);
-  font-weight: 700;
-  font-size: clamp(32px, 5.4vw, 60px);
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--pub-text-hero, clamp(32px, 5vw, 56px));
   line-height: 1.18;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
   white-space: pre-line;
   text-wrap: balance;
 }
 
 .hl-lead {
   margin: 20px 0 0;
-  font-size: clamp(18px, 2vw, 20px);
-  line-height: 1.6;
+  font-size: var(--pub-text-body, 16px);
+  font-weight: 400;
+  line-height: 1.65;
   color: var(--hl-muted);
-  max-width: 34em;
-  white-space: pre-line;
+  max-width: 40em;
   text-wrap: pretty;
 }
 
@@ -85,7 +68,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 32px;
+  margin-top: 28px;
 }
 
 .hl-btn {
@@ -95,10 +78,10 @@
   box-sizing: border-box;
   min-height: 48px;
   gap: 8px;
-  padding: 12px 22px;
+  padding: 12px 24px;
   border-radius: 999px;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 500;
   text-decoration: none;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
@@ -110,6 +93,7 @@
 
 .hl-btn-primary:hover {
   background: var(--hl-ink-hover);
+  color: var(--hl-on-ink);
 }
 
 .hl-btn-secondary {
@@ -119,589 +103,373 @@
 }
 
 .hl-btn-secondary:hover {
-  border-color: color-mix(in srgb, var(--hl-ink) 50%, transparent);
+  background: color-mix(in srgb, var(--hl-ink) 8%, transparent);
+  color: var(--hl-ink);
 }
 
 .hl-btn:focus-visible {
-  outline: 2px solid var(--hl-blue);
-  outline-offset: 3px;
+  outline: 2px solid var(--hl-ink);
+  outline-offset: 2px;
 }
 
-/* Relay: three dots light up one after another, then the done signal. */
-.hl-relay {
-  list-style: none;
-  margin: 72px 0 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px 28px;
-  font-size: 16px;
-}
-
-.hl-relay-step,
-.hl-relay-done {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  opacity: 0;
-  animation: hl-arrive 520ms ease forwards;
-  animation-delay: calc(400ms + var(--i) * 650ms);
-}
-
-.hl-relay-step + .hl-relay-step::before,
-.hl-relay-step + .hl-relay-done::before {
-  content: "";
-  width: 28px;
-  margin-right: 8px;
-  border-top: 1.5px dashed color-mix(in srgb, var(--hl-ink) 35%, transparent);
-}
-
-.hl-relay-where {
-  color: var(--hl-muted);
-}
-
-.hl-relay-done {
-  color: var(--hl-green);
-  font-weight: 600;
-}
-
-.hl-relay-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 18px;
-  margin-top: 14px;
-  font-size: 14px;
-  color: var(--hl-muted);
-}
-
-.hl-relay-note {
-  margin: 0;
-}
-
-/* Replay: a visually hidden checkbox + its label. Toggling swaps the keyframes
- * name (hl-arrive ⇄ hl-arrive-again), which restarts the CSS animation — so it
- * works before hydration and when JS never loads. */
-.hl-replay-toggle {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  opacity: 0;
-}
-
-.hl-replay,
-.hl-relay-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--hl-ink);
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--hl-ink) 30%, transparent);
-  text-underline-offset: 3px;
-}
-
-.hl-replay:hover,
-.hl-relay-run:hover {
-  text-decoration-color: currentColor;
-}
-
-.hl-replay-toggle:focus-visible ~ .hl-relay-meta .hl-replay,
-.hl-relay-run:focus-visible {
-  outline: 2px solid var(--hl-blue);
-  outline-offset: 3px;
-  border-radius: 4px;
-}
-
-.hl-replay-toggle:checked ~ .hl-relay .hl-relay-step,
-.hl-replay-toggle:checked ~ .hl-relay .hl-relay-done {
-  animation-name: hl-arrive-again;
-}
-
-.hl-dot {
-  display: inline-block;
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-}
-
-.hl-dot-0 { background: color-mix(in srgb, var(--hl-blue) 40%, var(--hl-paper)); }
-.hl-dot-1 { background: color-mix(in srgb, var(--hl-blue) 70%, var(--hl-paper)); }
-.hl-dot-2 { background: var(--hl-blue); }
-
-@keyframes hl-arrive {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
-
-/* Identical copy; only the name differs so the replay toggle restarts it. */
-@keyframes hl-arrive-again {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
-
-/* ── Sections ─────────────────────────────────────────── */
-
-.hl-section {
-  padding: 96px 0 0;
-}
-
-.hl-h2 {
-  margin: 0;
-  font-family: var(--hl-serif);
-  font-weight: 700;
-  font-size: clamp(28px, 3.4vw, 38px);
-  line-height: 1.25;
-  text-wrap: balance;
-}
-
-.hl-section-lead {
+.hl-starter-note {
   margin: 14px 0 0;
-  font-size: 18px;
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 400;
+  color: var(--hl-muted);
+}
+
+/* Main Stage (static SSR container with stable min-height, zero CLS) */
+
+.hl-stage {
+  min-height: 260px;
+  margin-top: 40px;
+  padding: 28px;
+  border-radius: var(--radius-md, 20px);
+  background: var(--hl-surface);
+  border: 1px solid color-mix(in srgb, var(--hl-ink) 10%, transparent);
+  box-sizing: border-box;
+}
+
+.hl-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.hl-stage-eyebrow {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hl-muted);
+}
+
+.hl-stage-title {
+  margin: 10px 0 0;
+  font-size: var(--pub-text-heading, clamp(20px, 2.4vw, 26px));
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.hl-stage-desc {
+  margin: 12px 0 0;
+  font-size: var(--pub-text-body, 16px);
   line-height: 1.6;
   color: var(--hl-muted);
-  max-width: 40em;
   text-wrap: pretty;
 }
 
-.hl-pillars {
-  margin-top: 40px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px;
+.hl-stage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
 }
 
-.hl-pillar h3 {
-  margin: 16px 0 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.hl-pillar p {
-  margin: 10px 0 0;
-  font-size: 16px;
-  line-height: 1.7;
-  color: var(--hl-muted);
-  /* CJK 文案不再用 U+00A0 防孤字（NBSP 在中文之间会留 ~4.6px 可见缝隙），
-     改由 text-wrap: pretty 处理行尾孤字/孤标点。 */
-  text-wrap: pretty;
-}
-
-.hl-pillar .hl-pillar-example {
-  margin-top: 14px;
-  padding-left: 14px;
-  border-left: 2px solid var(--hl-line);
-  font-size: 16px;
-  text-wrap: pretty;
-}
-
-/* Why now: three field notes, no numbers. */
-.hl-why-list {
-  list-style: none;
-  margin: 40px 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px;
-}
-
-.hl-why-item {
-  padding-top: 18px;
-  border-top: 1px solid var(--hl-line);
-}
-
-.hl-why-item h3 {
-  margin: 14px 0 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.4;
-  text-wrap: balance;
-}
-
-.hl-why-item p {
-  margin: 10px 0 0;
-  font-size: 16px;
-  line-height: 1.7;
-  color: var(--hl-muted);
-  text-wrap: pretty;
-}
-
-/* Orchestration showcase: the existing animated diagrams, re-skinned for paper.
- * The diagram reads its colors from --ws-* (see WelcomeSection.orchestration.css). */
-.hl-orch {
-  --ws-primary: var(--hl-blue);
-  /* --primary is used for text (pills, active labels): keep it AA on paper. */
-  --primary: var(--hl-blue-text);
-  --ws-bg: var(--hl-surface);
-  --ws-bg-sub: var(--hl-surface-sub);
-  --ws-text: var(--hl-ink);
-  --ws-text-sub: var(--hl-muted);
-  --ws-border: transparent;
-  --home-motion-duration: 0.36s;
-  --home-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --home-motion-delay: 0.05s;
-  margin-top: 28px;
-}
-
-/* The diagram is centered, so this section is centered as a whole:
- * heading, lead, tabs and the example caption share one axis. */
-.hl-section-center {
-  text-align: center;
-}
-
-.hl-section-center .hl-section-lead {
-  margin-inline: auto;
-}
-
-/* Tabs: a quiet paper track instead of the app's gray pill. */
-.hl-orch .ws-orchestration-tabs {
-  justify-content: center;
-  margin: 0 auto 12px;
-  max-width: 520px;
-}
-
-.hl-orch .ws-orchestration-tabs .tabs {
+.hl-stage-chips span {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hl-ink);
   background: var(--hl-surface-sub);
-  border-color: transparent;
+  border: 1px solid color-mix(in srgb, var(--hl-ink) 10%, transparent);
 }
 
-/* Beat the app-dark tab overrides in WelcomeSection.orchestration.css: the
- * landing keeps its own paper track and ink labels in both themes. */
-[data-theme="dark"] .hl-orch .ws-orchestration-tabs .tabs::after {
-  background: var(--hl-surface);
-  border-color: transparent;
-  box-shadow: 0 4px 12px var(--hl-shadow);
+.hl-stage-deliverable {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--hl-ink) 8%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
 }
 
-[data-theme="dark"] .hl-orch .ws-orchestration-tabs .tab-item {
+.hl-deliverable-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.hl-deliverable-tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
   color: var(--hl-muted);
+  margin-right: 8px;
 }
 
-[data-theme="dark"] .hl-orch .ws-orchestration-tabs .tab-item:hover {
+.hl-deliverable-copy strong {
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 600;
   color: var(--hl-ink);
 }
 
-[data-theme="dark"] .hl-orch .ws-orchestration-tabs .tab-item[data-active="true"] {
-  color: var(--hl-ink) !important;
-}
-
-.hl-orch .orch-showcase-panel {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  margin-top: 0;
-}
-
-.hl-orch .ws-orchestration-tab-body {
-  padding: 0;
-}
-
-.hl-orch .ws-workflow-desc--lead {
-  max-width: 640px;
-  margin-inline: auto;
-}
-
-/* The stage is a soft lift of light, not a framed box. */
-.hl-orch .ws-orchestration-stage {
-  margin-top: 8px;
-  border: 0;
-  border-radius: 28px;
-  background: radial-gradient(120% 90% at 50% 40%, var(--hl-surface) 0%, transparent 70%);
-}
-
-/* Make the motion readable on paper: thicker, glowing packets over faint tracks. */
-.hl-orch .wf-tracks path {
-  opacity: 0.2;
-}
-
-.hl-orch .wf-packets path {
-  stroke-width: 4px;
-  /* Longer packets, same 200 period as the keyframes' dashoffset sweep. */
-  stroke-dasharray: 46 154;
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--hl-blue) 60%, transparent));
-}
-
-.hl-orch .wf-icon-core {
-  background: var(--hl-surface);
-  /* Static radial halo replaces per-node box-shadow rasterization. */
-  box-shadow: none;
-  position: relative;
-  isolation: isolate;
-}
-
-/* Out-rank the app-dark slate node (#1e293b) so nodes sit on ink paper. */
-[data-theme="dark"] .hl-orch .wf-icon-core {
-  background: var(--hl-surface);
-  border-color: var(--hl-line);
-}
-
-.hl-orch .wf-icon-core::before {
-  content: "";
-  position: absolute;
-  inset: -8px;
-  z-index: -1;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--hl-halo) 0%, transparent 72%);
-  pointer-events: none;
-}
-
-/* Diagram layers stack in one grid cell and cross-fade. Each layer is its own
- * composited layer (will-change: opacity) and stays painted, so a switch is a
- * pure compositor opacity change — no re-raster. Inactive layers pause their
- * animations, so they cost nothing while hidden. (Toggling visibility forced a
- * full raster of the incoming diagram: ~100ms hitch per switch.) */
-.orch-showcase-stack {
-  display: grid;
-}
-
-.orch-showcase-layer {
-  grid-area: 1 / 1;
-  opacity: 0;
-  pointer-events: none;
-  will-change: opacity;
-  transition: opacity 280ms ease;
-}
-
-.orch-showcase-layer:not(.is-active) * {
-  animation-play-state: paused !important;
-}
-
-.orch-showcase-layer.is-active {
-  opacity: 1;
-  pointer-events: auto;
-  transition: opacity 280ms ease 60ms;
-}
-
-/* Only the caption slides in; the diagram fades. */
-.hl-orch .ws-orchestration-tab-body {
-  animation: none;
-}
-
-.orch-showcase-copy-stack {
-  display: grid;
-}
-
-.orch-showcase-copy {
-  grid-area: 1 / 1;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 220ms ease;
-}
-
-.orch-showcase-copy.is-active {
-  opacity: 1;
-  pointer-events: auto;
-  transition: opacity 220ms ease 80ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .orch-showcase-layer,
-  .orch-showcase-layer.is-active { transition: none; }
-  .orch-showcase-copy,
-  .orch-showcase-copy.is-active { transition: none; }
-}
-
-.orch-showcase-route {
-  display: none;
-}
-
-/* Hand-juggling vs Nolo */
-.hl-compare {
-  margin-top: 32px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.hl-compare-card {
-  border-radius: 20px;
-  padding: 26px 28px;
-}
-
-.hl-compare-card h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--hl-muted);
-}
-
-.hl-compare-card ul {
-  list-style: none;
-  margin: 16px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 12px;
-}
-
-.hl-compare-card li {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  font-size: 16px;
+.hl-deliverable-copy p {
+  margin: 4px 0 0;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--hl-muted);
   text-wrap: pretty;
 }
 
-.hl-compare-card li svg {
-  flex: none;
-  margin-top: 4px;
-}
-
-.hl-compare-card-nolo {
-  background: var(--hl-surface);
-  box-shadow: 0 14px 40px var(--hl-shadow);
-}
-
-.hl-compare-card-nolo h3 {
-  color: var(--hl-blue-text);
-}
-
-.hl-compare-card-nolo li {
+.hl-deliverable-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  gap: 4px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--hl-ink);
+  background: var(--hl-surface-sub);
+  border: 1px solid color-mix(in srgb, var(--hl-ink) 14%, transparent);
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.hl-compare-card-nolo li svg {
-  color: var(--hl-blue);
+.hl-deliverable-link:hover {
+  background: color-mix(in srgb, var(--hl-ink) 8%, transparent);
+}
+
+.hl-stage-relay {
+  padding: 20px;
+  border-radius: var(--radius-sm, 16px);
+  background: var(--hl-surface-sub);
+}
+
+.hl-relay {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hl-relay-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: var(--pub-text-meta, 14px);
+  line-height: 1.5;
+}
+
+.hl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.hl-dot-0 { background: var(--hl-blue); }
+.hl-dot-1 { background: color-mix(in srgb, var(--hl-blue) 70%, var(--hl-ink)); }
+.hl-dot-2 { background: color-mix(in srgb, var(--hl-blue) 45%, var(--hl-ink)); }
+
+.hl-relay-who {
+  color: var(--hl-ink);
+  font-weight: 400;
+}
+
+.hl-relay-who b {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.hl-relay-where {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hl-muted);
+}
+
+.hl-relay-done {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--hl-ink) 10%, transparent);
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 500;
+  color: var(--hl-green);
+}
+
+.hl-relay-meta {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.hl-relay-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--hl-muted);
+}
+
+.hl-relay-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--hl-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ── Sections & 3-Step Flow ───────────────────────────── */
+
+.hl-section {
+  padding: 64px 0;
+}
+
+.hl-h2 {
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--pub-text-heading, clamp(22px, 2.8vw, 30px));
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.hl-steps {
+  list-style: none;
+  margin: 32px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.hl-step-card {
+  padding: 24px;
+  border-radius: var(--radius-sm, 16px);
+  background: var(--hl-surface);
+}
+
+.hl-step-num {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hl-muted);
+}
+
+.hl-step-card h3 {
+  margin: 10px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.hl-step-card p {
+  margin: 8px 0 0;
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--hl-muted);
+  text-wrap: pretty;
+}
+
+.hl-traits {
+  margin: 28px 0 0;
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 500;
+  line-height: 1.7;
+  color: var(--hl-muted);
+}
+
+/* ── FAQ ──────────────────────────────────────────────── */
+
+.hl-faq-section {
+  padding-top: 24px;
 }
 
 .hl-faq {
-  margin-top: 28px;
-  gap: 0;
-}
-
-.hl-faq .ws-faq-item,
-.hl-faq .ws-faq-item[data-expanded] {
-  border: 0;
-  border-bottom: 1px solid var(--hl-line);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  margin-top: 24px;
 }
 
 /* ── Closing ──────────────────────────────────────────── */
 
 .hl-closing {
-  margin-top: 112px;
-  padding: 88px 0 72px;
   background: var(--hl-closing);
+  padding: 64px 0;
 }
 
-.hl-closing-lead,
-.hl-closing-end {
+.hl-closing-title {
   margin: 0;
-  font-size: 18px;
-  color: var(--hl-muted);
-  /* Guards orphans on narrow screens now that the CJK copy no longer uses NBSP. */
-  text-wrap: pretty;
-}
-
-.hl-closing-lines {
-  margin: 18px 0;
-  font-family: var(--hl-serif);
-  font-weight: 700;
-  font-size: clamp(26px, 3vw, 32px);
-  line-height: 1.5;
-}
-
-.hl-closing-lines span {
-  display: block;
-  /* Each span is its own block, so the wrap hint lives on the span, not the parent. */
-  text-wrap: pretty;
+  font-weight: 600;
+  font-size: var(--pub-text-heading, clamp(22px, 2.8vw, 30px));
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 .hl-trust {
-  margin: 36px 0 0;
-  font-size: 14px;
+  margin: 20px 0 0;
+  font-size: var(--pub-text-meta, 14px);
+  font-weight: 400;
   color: var(--hl-muted);
 }
 
-.hl-trust a {
-  color: inherit;
-  text-underline-offset: 3px;
+.hl-maker {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--hl-muted);
 }
 
-/* ── Scrolling & desktop viewport ─────────────────────── */
-
-/* The guest home scrolls inside .MainLayout__main, whose top edge is already
- * below the topbar. Ordinary scrolling is deliberately free of scroll-snap:
- * `y proximity` kept pulling a section to the scroller's top edge mid-flick and
- * users reported the wheel / trackpad scroll felt "sticky" (owner 2026-11-24). */
-.home-landing > section {
-  /* Deep-link / scrollIntoView offset: 0 because the scroller already starts
-   * below the topbar; override if the topbar ever overlays it. */
-  scroll-margin-top: var(--hl-snap-offset, 0px);
+.hl-trust a,
+.hl-maker a {
+  color: var(--hl-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-/* Orchestration fits one desktop screen: cap the diagram, not the copy. */
-@media (min-width: 761px) {
-  .hl-orch .ws-orchestration-stage {
-    max-height: calc(100svh - 56px - 380px);
-    min-height: 300px;
-    overflow: hidden;
+/* ── Responsive ───────────────────────────────────────── */
+
+@media (max-width: 860px) {
+  .hl-stage-grid,
+  .hl-steps {
+    grid-template-columns: 1fr;
   }
 }
 
-/* 编排演示延迟到进入视口才挂载（见 DeferredMount）。占位高度只在未挂载时存在，
- * 目的是让「挂载前后」的落差尽量小：桌面端演示台 300px 起 + tabs + 文案约 420px；
- * 窄屏隐藏演示台、改用步骤卡片，明显更矮。挂载后高度交给内容自然高度。 */
-.hl-orch-deferred:empty {
-  min-height: 420px;
-}
-
-@media (max-width: 760px) {
-  .hl-orch-deferred:empty {
-    min-height: 220px;
+@media (max-width: 600px) {
+  .hl-shell,
+  .hl-shell-narrow {
+    width: calc(100% - 32px);
   }
-}
-
-/* ── Small screens ────────────────────────────────────── */
-
-@media (max-width: 760px) {
-  .hl-hero { padding: 24px 0 48px; }
-  .hl-title { margin-top: 56px; }
-  .hl-relay { flex-direction: column; align-items: flex-start; margin-top: 48px; }
-  .hl-relay-step + .hl-relay-step::before,
-  .hl-relay-step + .hl-relay-done::before { display: none; }
-  .hl-section { padding-top: 64px; }
-  .hl-btn { padding-inline: 18px; }
-  .hl-pillars { grid-template-columns: 1fr; gap: 32px; }
-  .hl-why-list { grid-template-columns: 1fr; gap: 28px; margin-top: 32px; }
-  .hl-orch .ws-orchestration-stage { display: none; }
-  .orch-showcase-route {
-    list-style: none;
-    margin: 14px 0 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+  .hl-hero {
+    padding: 36px 0 48px;
   }
-  .orch-showcase-route li {
-    padding: 12px 10px;
-    border-radius: 12px;
-    background: var(--hl-surface);
+  .hl-stage {
+    padding: 20px;
+    margin-top: 28px;
   }
-  .orch-showcase-route span { display: block; font-size: 13px; color: var(--hl-muted); }
-  .orch-showcase-route strong { display: block; margin-top: 4px; font-size: 14px; line-height: 1.3; }
-  .hl-compare { grid-template-columns: 1fr; }
-  .hl-compare-card { padding: 22px 20px; }
-  .hl-closing { margin-top: 80px; }
+  .hl-section,
+  .hl-closing {
+    padding: 44px 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hl-relay-step,
-  .hl-relay-done {
-    animation: none;
-    opacity: 1;
+  .hl-btn,
+  .hl-deliverable-link {
+    transition: none;
   }
-  .hl-btn { transition: none; }
-  /* Nothing to replay when the relay never animates. */
-  .hl-replay { display: none; }
 }

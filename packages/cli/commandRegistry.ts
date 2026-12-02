@@ -154,6 +154,19 @@ function createCommandGroupHelpEntry(group: string): CommandEntry {
   };
 }
 
+export function isCommandGroup(group: string) {
+  return COMMANDS.some((entry) => entry.path[0] === group && entry.path.length > 1);
+}
+
+export function findUnmatchedCommandArgIndex(args: readonly string[]) {
+  let candidates = COMMANDS;
+  for (const [index, part] of args.entries()) {
+    candidates = candidates.filter((entry) => entry.path[index] === part);
+    if (candidates.length === 0) return index;
+  }
+  return args.length;
+}
+
 export function resolveCommand(args: string[]) {
   const sorted = [...COMMANDS].sort((a, b) => b.path.length - a.path.length);
   const command = sorted.find((entry) =>
@@ -161,12 +174,7 @@ export function resolveCommand(args: string[]) {
   );
   if (command) return command;
   const group = args[0];
-  if (
-    group &&
-    (GROUP_ORDER as readonly string[]).includes(group) &&
-    isHelpOnlyArgs(args.slice(1)) &&
-    COMMANDS.some((entry) => entry.path[0] === group)
-  ) {
+  if (group && isHelpOnlyArgs(args.slice(1)) && isCommandGroup(group)) {
     return createCommandGroupHelpEntry(group);
   }
   return undefined;

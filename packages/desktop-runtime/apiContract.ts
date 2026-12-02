@@ -17,7 +17,26 @@ export type ApiErrorCode =
   | "forbidden"
   | "not_found"
   | "conflict"
-  | "internal";
+  | "internal"
+  | "MANAGED_APP_AUTHORITY_CONTROLLED"
+  /** 凭证错误（用户名/密码不匹配）：HTTP 仍可为 403，但语义上不是权限拒绝。 */
+  | "invalid_credentials";
+
+const API_ERROR_CODES = new Set<string>([
+  "invalid_input",
+  "invalid_output",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "conflict",
+  "internal",
+  "MANAGED_APP_AUTHORITY_CONTROLLED",
+  "invalid_credentials",
+]);
+
+export function isApiErrorCode(value: unknown): value is ApiErrorCode {
+  return typeof value === "string" && API_ERROR_CODES.has(value);
+}
 
 export interface ApiErrorShape {
   code: ApiErrorCode;
@@ -105,6 +124,7 @@ export function apiErrorCodeFromStatus(status: number): ApiErrorCode {
 export function apiStatusFromErrorCode(code: string): number {
   if (code === "unauthorized") return 401;
   if (code === "forbidden") return 403;
+  if (code === "invalid_credentials") return 403;
   if (code === "not_found") return 404;
   if (code === "invalid_input") return 400;
   return 500;
@@ -186,12 +206,71 @@ export function extractApiAuthToken(
   }
 }
 
+export type ApiEnvelopeMode = "standard" | "raw";
+
 export interface CallApiProcedureOptions {
   baseUrl: string;
   authToken?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  /**
+   * Response wire format:
+   * - `"standard"` (default): expects `{ ok: true, data }` / `{ ok: false, error }`
+   * - `"raw"`: validates direct JSON response body on 2xx and extracts `{ error }` on non-2xx
+   */
+  envelope?: ApiEnvelopeMode;
+}
+
+const PATH_PARAM_RE = /:([A-Za-z0-9_]+)/g;
+
+/**
+ * Replaces `:param` placeholders in a contract path using matching fields from
+ * `input`, returning the resolved path plus remaining (non-path) input fields.
+ */
+export function interpolateContractPath(
+  path: string,
+  input: unknown,
+): { ok: true; path: string; remainingInput: unknown; consumedKeys: string[] } | { ok: false; missingParam: string } {
+  const matches = [...path.matchAll(PATH_PARAM_RE)];
+  if (matches.length === 0) {
+    return { ok: true, path, remainingInput: input, consumedKeys: [] };
+  }
+
+  const record =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined;
+
+  const consumedKeys: string[] = [];
+  let missingParam: string | undefined;
+
+  const resolvedPath = path.replace(PATH_PARAM_RE, (_full, key: string) => {
+    const raw = record?.[key];
+    const str = raw === undefined || raw === null ? "" : String(raw);
+    if (str.length === 0 || str === "." || str === "..") {
+      missingParam ??= key;
+      return "";
+    }
+    consumedKeys.push(key);
+    return encodeURIComponent(str);
+  });
+
+  if (missingParam) {
+    return { ok: false, missingParam };
+  }
+
+  if (!record) {
+    return { ok: true, path: resolvedPath, remainingInput: input, consumedKeys };
+  }
+
+  const remaining: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!consumedKeys.includes(k)) {
+      remaining[k] = v;
+    }
+  }
+  return { ok: true, path: resolvedPath, remainingInput: remaining, consumedKeys };
 }
 
 /**
@@ -217,9 +296,20 @@ export async function callApiProcedure<TInput, TOutput>(
     );
   }
 
+  const interpolated = interpolateContractPath(contract.path, parsedInput.output);
+  if (!interpolated.ok) {
+    return apiErr(
+      createApiError({
+        code: "invalid_input",
+        message: `Missing required path parameter: ${interpolated.missingParam}`,
+        status: 400,
+      }),
+    );
+  }
+
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
-  const base = options.baseUrl.replace(/\/$/, "");
-  let url = `${base}${contract.path}`;
+  const base = options.baseUrl.replace(/\/+$/, "");
+  let url = `${base}${interpolated.path}`;
 
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -235,9 +325,9 @@ export async function callApiProcedure<TInput, TOutput>(
 
   if (contract.method === "GET" || contract.method === "HEAD") {
     const params = new URLSearchParams();
-    if (parsedInput.output && typeof parsedInput.output === "object") {
+    if (interpolated.remainingInput && typeof interpolated.remainingInput === "object") {
       for (const [key, value] of Object.entries(
-        parsedInput.output as Record<string, unknown>,
+        interpolated.remainingInput as Record<string, unknown>,
       )) {
         if (value !== undefined && value !== null) {
           params.set(key, String(value));
@@ -247,8 +337,17 @@ export async function callApiProcedure<TInput, TOutput>(
     const qs = params.toString();
     if (qs) url += `${url.includes("?") ? "&" : "?"}${qs}`;
   } else {
-    headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(parsedInput.output);
+    const remaining = interpolated.remainingInput;
+    const isEmptyAfterPathParams =
+      interpolated.consumedKeys.length > 0 &&
+      remaining &&
+      typeof remaining === "object" &&
+      !Array.isArray(remaining) &&
+      Object.keys(remaining as Record<string, unknown>).length === 0;
+    if (!isEmptyAfterPathParams && remaining !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(remaining);
+    }
   }
 
   let response: Response;
@@ -277,6 +376,49 @@ export async function callApiProcedure<TInput, TOutput>(
     );
   }
 
+  if ((options.envelope ?? "standard") === "raw") {
+    if (!response.ok) {
+      const errField =
+        payload && typeof payload === "object"
+          ? (payload as { error?: unknown }).error
+          : undefined;
+      const errObj =
+        errField && typeof errField === "object"
+          ? (errField as { code?: unknown; message?: unknown; details?: unknown })
+          : undefined;
+      const message =
+        typeof errField === "string"
+          ? errField
+          : typeof errObj?.message === "string"
+            ? errObj.message
+            : `HTTP ${response.status}`;
+      const code: ApiErrorCode = isApiErrorCode(errObj?.code)
+        ? errObj.code
+        : apiErrorCodeFromStatus(response.status);
+      return apiErr(
+        createApiError({
+          code,
+          message,
+          status: response.status,
+          ...(errObj?.details !== undefined ? { details: errObj.details } : {}),
+        }),
+      );
+    }
+
+    const parsedOutput = safeParse(contract.output, payload);
+    if (!parsedOutput.success) {
+      return apiErr(
+        createApiError({
+          code: "invalid_output",
+          message: "Server response failed contract output validation",
+          status: response.status,
+          details: { issues: parsedOutput.issues },
+        }),
+      );
+    }
+    return apiOk(parsedOutput.output);
+  }
+
   if (
     !payload ||
     typeof payload !== "object" ||
@@ -296,7 +438,7 @@ export async function callApiProcedure<TInput, TOutput>(
     const err = envelope.error;
     return apiErr(
       createApiError({
-        code: typeof err?.code === "string" ? err.code : apiErrorCodeFromStatus(response.status),
+        code: isApiErrorCode(err?.code) ? err.code : apiErrorCodeFromStatus(response.status),
         message: typeof err?.message === "string" ? err.message : `HTTP ${response.status}`,
         status: typeof err?.status === "number" ? err.status : response.status,
         ...(err?.details !== undefined ? { details: err.details } : {}),

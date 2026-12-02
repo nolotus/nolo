@@ -1,3 +1,4 @@
+import { hasCliFlag } from "./cliParseArgs";
 import { MemberRole, SpaceVisibility, ContentType } from "../app/types";
 import { authRoutes } from "core/authRoutes";
 import { DataType } from "../create/types";
@@ -143,11 +144,11 @@ export function resolveFilePageUrl(args: {
 }
 
 function hasHelpArg(args: string[]) {
-  return args.includes("--help") || args.includes("-h");
+  return hasCliFlag(args, "--help") || hasCliFlag(args, "-h");
 }
 
 function hasFlag(args: string[], flag: string) {
-  return args.includes(flag);
+  return hasCliFlag(args, flag);
 }
 
 function writeOutput(deps: SpaceCommandDeps, text: string) {

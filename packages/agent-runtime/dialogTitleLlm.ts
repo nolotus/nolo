@@ -90,8 +90,16 @@ export async function generateLocalDialogTitle(
       return { role: m.role, content };
     });
 
-  while (visibleMessages.length > 1 && transcriptLength(visibleMessages) > 4000) {
-    visibleMessages.shift();
+  // Trim from the second message, never from the leading user request: shifting
+  // from the front evicted the (short) original intent first, letting a long
+  // assistant/tool-list reply dominate the title. The first turn stays pinned
+  // whenever it is a user turn.
+  const pinnedPrefix = visibleMessages[0]?.role === "user" ? 1 : 0;
+  while (
+    visibleMessages.length > pinnedPrefix + 1 &&
+    transcriptLength(visibleMessages) > 4000
+  ) {
+    visibleMessages.splice(pinnedPrefix, 1);
   }
 
   const compactTranscript = buildTitleTranscript(visibleMessages);

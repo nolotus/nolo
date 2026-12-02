@@ -1,7 +1,7 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import React, { useEffect, useState } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { readFileContent } from "database/dbSlice";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
 import { buildDatabaseFileContentUrl } from "database/fileUrl";
 import { loadSpaceContentImageBlob, spaceImageFileKey } from "./spaceContentMedia";
 import ImagePreviewModal from "render/web/ui/modal/ImagePreviewModal";
@@ -22,7 +22,7 @@ const ImagePreviewFetcher: React.FC<ImagePreviewFetcherProps> = ({
   alt,
 }) => {
   const dispatch = useAppDispatch();
-  const currentServer = useAppSelector(selectRuntimeCurrentServer);
+  const currentServer = useRuntimeCurrentServer();
   const originalSrc = buildDatabaseFileContentUrl(serverOrigin || currentServer, encodeURIComponent(spaceImageFileKey(contentKey)));
   const [localImage, setLocalImage] = useState<{ contentKey: string; url: string }>();
 

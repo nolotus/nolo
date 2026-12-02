@@ -40,7 +40,8 @@ function buildDaemonEnv(args: string[], runtimeEnv: NodeJS.ProcessEnv) {
 }
 
 export function looksLikeDaemonShortcut(args: string[]) {
-  return args.includes("--server-url") || args.includes("--machine-key");
+  // Automation instructions and probe argv are opaque values, not connector flags.
+  return args[0] !== "automation" && (args.includes("--server-url") || args.includes("--machine-key"));
 }
 
 export function createCliRuntimeContext(args: {

@@ -3,9 +3,11 @@ import { isPublicBuiltinPlatformAgentKey } from "core/builtinAgents";
 import { googleSessionServer, scopeGoogleSessionServers } from "core/googleSessionScope";
 // 文件路径: database/actions/read.ts
 
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { isAbortError } from "core/abortError";
+import { getSessionGenerationForState } from "identity/sessionSource";
+import { getDbEntityStore } from "../storeDbEntity";
 import {
   fetchFromClientDb,
   fetchFromServer,
@@ -14,37 +16,21 @@ import {
 } from "./common";
 import { resolveAgentReadServers } from "./agentReadResolution";
 import {
+  hasDialogContinuityMetadata,
   partitionReadServers,
   planAuthorityReadServers,
   pickBestSettledRemoteRecord,
   shouldReplaceLocalWithRemoteRecord,
   shouldReplicateLocalRecord,
+  withDialogCacheWrite,
 } from "./readResolution";
 import { readRequestManager } from "./readRequestManager";
-import { shouldReplaceWithNextRecord } from "../tombstones";
+import { isTombstoneRecord, shouldReplaceWithNextRecord } from "../tombstones";
 import { scheduleExistingRecordReplication } from "./replication";
+import { isDialogRecordKey } from "../dialogKey";
 import { resolveRecordAuthority } from "../authority/recordAuthority";
 
 // --- 辅助函数 ---
-
-const updateClientDbIfNewer = async (
-  clientDb: any,
-  dbKey: string,
-  remoteData: any,
-  localData: any,
-): Promise<void> => {
-  if (!clientDb) return;
-  try {
-    if (isRemoteDataNewer(remoteData, localData)) {
-      await clientDb.put(
-        dbKey,
-        normalizeReadRecord(dbKey, remoteData, { forCache: true }),
-      );
-    }
-  } catch (err) {
-    throw err;
-  }
-};
 
 const normalizeReadRecord = (
   dbKey: string,
@@ -56,11 +42,7 @@ const normalizeReadRecord = (
   return baseRecord;
 };
 
-const isRemoteDataNewer = (remoteData: any, localData: any): boolean => {
-  if (!remoteData || typeof remoteData !== "object") return false;
-  if (!localData || typeof localData !== "object") return true;
-  return shouldReplaceWithNextRecord(remoteData, localData);
-};
+const isRemoteDataNewer = shouldReplaceWithNextRecord;
 
 const syncLocalDataToServer = async (
   replicationContext: {
@@ -92,18 +74,31 @@ const saveRemoteDataToClientDb = async (
 ): Promise<void> => {
   if (!clientDb) return;
   try {
-    const normalizedRemoteData = normalizeReadRecord(dbKey, remoteData, {
-      forCache: true,
+    await withDialogCacheWrite(dbKey, async () => {
+      const normalizedRemoteData = normalizeReadRecord(dbKey, remoteData, {
+        forCache: true,
+      });
+      const currentData = await fetchFromClientDb(clientDb, dbKey);
+      if (
+        !shouldReplaceLocalWithRemoteRecord({
+          localData: currentData,
+          remoteData: normalizedRemoteData,
+          fromDetailRead: true,
+          isRemoteNewer: isRemoteDataNewer,
+        })
+      ) {
+        return;
+      }
+      await clientDb.put(
+        dbKey,
+        serverOrigin
+          ? {
+              ...normalizedRemoteData,
+              serverOrigin,
+            }
+          : normalizedRemoteData,
+      );
     });
-    await clientDb.put(
-      dbKey,
-      serverOrigin
-        ? {
-            ...normalizedRemoteData,
-            serverOrigin,
-          }
-        : normalizedRemoteData,
-    );
   } catch (err) {
     // Error ignored
   }
@@ -113,6 +108,23 @@ const saveRemoteDataToClientDb = async (
 const REJECTED_RECORD = Symbol("rejected read record");
 const hasRejectedRecord = (results: PromiseSettledResult<unknown>[]) =>
   results.some((result) => result.status === "fulfilled" && result.value === REJECTED_RECORD);
+
+// The compatibility read action may publish the same local hit before the
+// remote read resolves. The store shallow-merges records, retaining their
+// field references. Any other edit (including a target clear) wins this read.
+const watchDialogEntity = (owner: NonNullable<ReturnType<typeof getDbEntityStore>>, dbKey: string, localRecord: any) => {
+  let baseline = owner.getById(dbKey);
+  let changed = false;
+  const unsubscribe = owner.subscribeKey(dbKey, () => {
+    const current = owner.getById(dbKey);
+    if (!current || current.runtimeBinding !== localRecord.runtimeBinding ||
+        !Object.keys(localRecord).every(key => Object.is(current[key], localRecord[key]))) {
+      changed = true;
+    }
+    baseline = current;
+  });
+  return { isCurrent: () => !changed && owner.getById(dbKey) === baseline, unsubscribe };
+};
 
 const processRemoteDataInBackground = async (
   clientDb: any,
@@ -124,6 +136,11 @@ const processRemoteDataInBackground = async (
     currentServer: string | undefined;
     syncServers: string[] | undefined;
     state: unknown;
+  },
+  dialogScope?: {
+    isCurrent: () => boolean;
+    upsert: (record: any) => void;
+    entity?: ReturnType<typeof watchDialogEntity>;
   },
 ): Promise<void> => {
   if (!clientDb) return;
@@ -140,21 +157,26 @@ const processRemoteDataInBackground = async (
         ? remoteServers[remoteResult.index]
         : undefined;
 
-    if (
-      shouldReplaceLocalWithRemoteRecord({
-        localData,
-        remoteData: validRemoteData,
-        isRemoteNewer: isRemoteDataNewer,
-      })
-    ) {
-      await updateClientDbIfNewer(
-        clientDb,
-        dbKey,
-        serverOrigin ? { ...validRemoteData, serverOrigin } : validRemoteData,
-        localData,
-      );
+    if (validRemoteData) {
+      // Even a synchronous remote hit must publish after the local result.
+      if (dialogScope?.entity) await new Promise<void>(resolve => setTimeout(resolve, 0));
+      await withDialogCacheWrite(dbKey, async () => {
+        if (dialogScope && !dialogScope.isCurrent()) return;
+        const currentData = dialogScope ? await fetchFromClientDb(clientDb, dbKey) : localData;
+        if (dialogScope && !dialogScope.isCurrent()) return;
+        if (!shouldReplaceLocalWithRemoteRecord({
+          localData: currentData,
+          remoteData: validRemoteData,
+          fromDetailRead: true,
+          isRemoteNewer: isRemoteDataNewer,
+        })) return;
+        const record = serverOrigin ? { ...validRemoteData, serverOrigin } : validRemoteData;
+        await clientDb.put(dbKey, record);
+        if (dialogScope?.isCurrent()) dialogScope.upsert(normalizeReadRecord(dbKey, record));
+      });
     }
     if (
+      (!dialogScope || dialogScope.isCurrent()) &&
       !hasRejectedRecord(settledResults) &&
       shouldReplicateLocalRecord({
         localData,
@@ -166,6 +188,8 @@ const processRemoteDataInBackground = async (
     }
   } catch (err) {
     // Background sync errors ignored
+  } finally {
+    dialogScope?.entity?.unsubscribe();
   }
 };
 
@@ -181,7 +205,7 @@ export const readAction = async (
     /** Record-level origin evidence only; user authority registry entries are hints. */
     authoritativeServerOrigin?: string | null;
   },
-  thunkApi: DbThunkApi,
+  thunkApi: DbDataAccessContext,
 ): Promise<any> => {
   const dbKey = payload.dbKey;
   const signal = payload.signal;
@@ -202,7 +226,7 @@ export const readAction = async (
   }
 
   const executeRead = async (): Promise<any> => {
-    const isDialogKey = dbKey.startsWith("dialog-") && !dbKey.includes("-msg-");
+    const isDialogKey = isDialogRecordKey(dbKey);
     const readStartedAt = isDialogKey ? Date.now() : 0;
     const state = thunkApi.getState() as import("app/store").RootState;
     const {
@@ -215,14 +239,21 @@ export const readAction = async (
     } = getRuntimeServerContext(state, preferredServerOrigin);
     const allServers = resolveAgentReadServers({ dbKey, configuredServers });
     const { validateRecord } = payload;
+    const dialogOwner = isDialogKey ? getDbEntityStore(state) : undefined;
+    const sessionGeneration = isDialogKey ? getSessionGenerationForState(state) : undefined;
     const fetchScopedFromServer = async (server: string, key: string, token?: string, signal?: AbortSignal) => {
       const record = await fetchFromServer(server, key, googleSessionRequestToken(token, server, isPublicBuiltinPlatformAgentKey(key)), signal);
-      return record && validateRecord && !validateRecord(record, "remote") ? REJECTED_RECORD : record;
+      if (record && ((isDialogKey && record.dbKey != null && record.dbKey !== key) ||
+          (validateRecord && !validateRecord(record, "remote")))) return REJECTED_RECORD;
+      return record;
     };
     const isLoggedIn = !!currentToken;
     const now = Date.now();
     const rawLocalData = await fetchFromClientDb(clientDb, dbKey);
-    const localRejected = !!rawLocalData && !!validateRecord && !validateRecord(rawLocalData, "local");
+    const localRejected = !!rawLocalData && (
+      (isDialogKey && rawLocalData.dbKey != null && rawLocalData.dbKey !== dbKey) ||
+      (!!validateRecord && !validateRecord(rawLocalData, "local"))
+    );
     const localData = localRejected ? null : rawLocalData;
     if (isDialogKey) {
       console.info("[readAction-perf] dialog local-read", {
@@ -304,16 +335,18 @@ export const readAction = async (
     }
 
     if (localData) {
+      const localRecord = normalizeReadRecord(dbKey, localData);
       // Local-first: return durable local data immediately and only revalidate
       // against remote servers in the background. This avoids turning a
       // preferred-server timeout into a visible read failure for data we
       // already have locally (for example createDialog -> initDialog).
-      const retryInMs = signal?.aborted
-        ? undefined
-        : readRequestManager.getLocalHitRevalidateInMs(dbKey, now);
+      // A projection still needs hydration. In particular, a reopened screen
+      // must not cool down behind a read whose previous screen just aborted.
+      const needsHydration = isDialogKey && !isTombstoneRecord(localData) && !hasDialogContinuityMetadata(localData);
+      const retryInMs = needsHydration ? null : readRequestManager.getLocalHitRevalidateInMs(dbKey, now);
       if (!signal?.aborted) {
         if (retryInMs === null) {
-          readRequestManager.markLocalHitRevalidated(dbKey, now);
+          if (!needsHydration) readRequestManager.markLocalHitRevalidated(dbKey, now);
           const remotePromises = orderedServersForLocalHit.map((server) =>
             fetchScopedFromServer(
               server,
@@ -322,6 +355,20 @@ export const readAction = async (
               signal,
             ),
           );
+          const entity = dialogOwner && watchDialogEntity(dialogOwner, dbKey, localRecord);
+          const dialogScope = isDialogKey ? {
+            entity,
+            isCurrent: () => {
+              if (signal?.aborted || (entity && !entity.isCurrent())) return false;
+              const currentState = thunkApi.getState() as import("app/store").RootState;
+              if (getDbEntityStore(currentState) !== dialogOwner ||
+                  getSessionGenerationForState(currentState) !== sessionGeneration) return false;
+              const current = getRuntimeServerContext(currentState);
+              return current.currentUserId === currentUserId && current.currentToken === currentToken &&
+                current.currentServer === currentServer;
+            },
+            upsert: (record: any) => dialogOwner?.upsertOne(record),
+          } : undefined;
           void processRemoteDataInBackground(
             clientDb,
             dbKey,
@@ -329,6 +376,7 @@ export const readAction = async (
             orderedServersForLocalHit,
             localData,
             { currentServer, syncServers, state },
+            dialogScope,
           );
         } else {
           logger.debug(
@@ -344,7 +392,7 @@ export const readAction = async (
           revalidating: retryInMs === null,
         });
       }
-      return normalizeReadRecord(dbKey, localData);
+      return localRecord;
     }
 
     if (authoritativeServerOrigin) {

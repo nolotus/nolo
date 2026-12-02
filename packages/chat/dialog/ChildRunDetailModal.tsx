@@ -1,12 +1,11 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import type { ClientAgentThread } from "ai/agent/web/agentDisplayUtils";
 import { useToken } from "identity";
 import { useLocation, useNavigate } from "app/routing";
 import { buildDialogUrl } from "./dialogUrl";
 import { useAuthorizedDialogSummary } from "./DialogRelation";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { isAbortError } from "core/abortError";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import { projectToolExecutionLocation } from "agent-runtime/ownerOriginExecution";
@@ -59,7 +58,7 @@ export const ChildRunDetailModal: React.FC<ChildRunDetailModalProps> = ({
   const { data: childSummary } = useAuthorizedDialogSummary(
     isOpen && thread ? resolveChildDialogKey(thread) ?? null : null,
   );
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
 
   const statusLabels = useMemo<ChildRunStatusLabels>(
     () => ({

@@ -9,6 +9,7 @@ import {
 } from "database/keys";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { buildTombstoneRecord } from "database/tombstones";
+import { tableIndexTableAllRanges } from "../../server/handlers/tableIndexEncoding";
 
 export interface KeyValueDB {
   iterator: (opts: {
@@ -184,6 +185,20 @@ export const deleteTable = async (
     deleteKeys.add(key);
     processingIds.add(key);
   });
+
+  // 4) 清理 Phase 1C/1BC 内部二级索引、唯一约束、索引状态与构建锁（tidx1/tuniq1/tidx1-state/tidx1-lock）
+  const internalIndexSpec = tableIndexTableAllRanges(tenantId, tableId);
+  for (const range of internalIndexSpec.ranges) {
+    const entries = await collectEntriesInRange(db, range);
+    for (const [key] of entries) {
+      deleteKeys.add(key);
+      processingIds.add(key);
+    }
+  }
+  for (const exactKey of internalIndexSpec.exactKeys) {
+    deleteKeys.add(exactKey);
+    processingIds.add(exactKey);
+  }
 
   if (typeof db.batch === "function") {
     await db.batch(

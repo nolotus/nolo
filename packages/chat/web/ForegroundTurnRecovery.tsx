@@ -1,20 +1,21 @@
+import { useDialogMessages } from "chat/messages/storeMessage";
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 
 import {
   clearForegroundExecutionClientState,
   observeForegroundExecutionPayload,
 } from "ai/agent/foregroundExecutionClientState";
 import { deriveIncompleteBrowserTurn } from "./incompleteBrowserTurn";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import {
   setRecoveredForegroundTurn,
   useActiveControllers,
   useRecoveredForegroundTurn,
 } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
-import { initMsgs, selectAllMsgs } from "chat/messages/messageSlice";
+import { initMsgs } from "chat/messages/messageSlice";
 import { useToken } from "identity";
 import {
   deriveRecoveryDisplayPhase,
@@ -56,13 +57,13 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
   const { t } = useTranslation("chat");
   const dispatch = useAppDispatch();
   const token = useToken();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const dialogConfig = useCurrentDialogConfig();
   const runtimeDialogKey = dialogConfig?.dbKey ?? null;
   const activeControllers = useActiveControllers(runtimeDialogKey);
   const recoveredForegroundTurn = useRecoveredForegroundTurn(runtimeDialogKey);
   const hasLocalForegroundOwner = Object.keys(activeControllers).length > 0;
-  const messages = useAppSelector((state) => selectAllMsgs(state, dialogId));
+  const messages = useDialogMessages(dialogId);
 
   // Display-only local state for the reply-area hint. The durable store keeps
   // its single `recoveredForegroundTurn` fact; everything here is derived

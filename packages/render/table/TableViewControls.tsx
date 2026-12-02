@@ -12,7 +12,10 @@ import {
     LuChevronDown,
     LuColumns3,
     LuFilter,
+    LuChartBar,
+    LuClipboardList,
     LuLayoutDashboard,
+    LuMap,
     LuPlus,
     LuSlidersHorizontal,
     LuTable,
@@ -39,6 +42,9 @@ export interface TableViewControlsProps {
     activeViewChoice: TableViewChoice;
     setSelectedViewChoice: (choice: TableViewChoice) => void;
     canUseKanbanView: boolean;
+    canUseMapView?: boolean;
+    canUseChartView?: boolean;
+    canUseFormView?: boolean;
     filteredCount: number;
     totalCount: number;
     columns?: TableColumn[];
@@ -185,6 +191,9 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
     activeViewChoice,
     setSelectedViewChoice,
     canUseKanbanView,
+    canUseMapView = false,
+    canUseChartView = false,
+    canUseFormView = false,
     filteredCount,
     totalCount,
     columns = [],
@@ -254,6 +263,42 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
                         <LuLayoutDashboard size={14} />
                         <span>看板</span>
                     </Button>
+                    {canUseMapView && (
+                        <Button
+                            variant="ghost"
+                            size="small"
+                            className={`table-page__view-switch-btn${activeViewChoice === "map" ? " table-page__view-switch-btn--active" : ""}`}
+                            aria-pressed={activeViewChoice === "map"}
+                            onClick={() => setSelectedViewChoice("map")}
+                        >
+                            <LuMap size={14} />
+                            <span>地图</span>
+                        </Button>
+                    )}
+                    {canUseChartView && (
+                        <Button
+                            variant="ghost"
+                            size="small"
+                            className={`table-page__view-switch-btn${activeViewChoice === "chart" ? " table-page__view-switch-btn--active" : ""}`}
+                            aria-pressed={activeViewChoice === "chart"}
+                            onClick={() => setSelectedViewChoice("chart")}
+                        >
+                            <LuChartBar size={14} />
+                            <span>图表</span>
+                        </Button>
+                    )}
+                    {canUseFormView && (
+                        <Button
+                            variant="ghost"
+                            size="small"
+                            className={`table-page__view-switch-btn${activeViewChoice === "form" ? " table-page__view-switch-btn--active" : ""}`}
+                            aria-pressed={activeViewChoice === "form"}
+                            onClick={() => setSelectedViewChoice("form")}
+                        >
+                            <LuClipboardList size={14} />
+                            <span>表单</span>
+                        </Button>
+                    )}
                 </div>
 
                 <div className="table-page__toolbar-divider" aria-hidden="true" />

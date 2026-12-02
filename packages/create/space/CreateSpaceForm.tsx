@@ -3,7 +3,7 @@ import { useTheme } from "app/theme";
 import { useAppDispatch } from "app/store";
 import { object, string, optional, picklist, forward, check, pipe, minLength } from "valibot";
 import { useForm } from "form/useForm";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 import { useNavigate } from "app/routing";
 import { Input } from "render/web/form/Input";

@@ -1,16 +1,14 @@
+import type { AppCatalogFields } from "core/appCatalog";
+import { useRemoteServer, useRemoteServers } from "app/settings/storeRuntimeServer";
 import { useState, useCallback, useEffect, type Dispatch, type SetStateAction } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
-import {
-  selectRemoteServer,
-  selectRemoteServers,
-} from "app/settings/settingSlice";
 import { resolveAppRouteKey } from "app/utils/appKeys";
 import { fetchOwnedApps } from "app/fetchOwnedApps";
 import type { AppSummary, AppVisibility, CustomDomain } from "app/types/appSummary";
 
 type AccessibleAppListResponse = {
-  workers?: Array<{
+  workers?: Array<AppCatalogFields & {
     userFriendlyName?: string;
     name?: string;
     url?: string | null;
@@ -45,8 +43,8 @@ export function useMyAppListData(
   const dispatch = useAppDispatch();
   const userId = useUserId();
   const currentToken = useToken();
-  const server = useAppSelector(selectRemoteServer);
-  const servers = useAppSelector(selectRemoteServers);
+  const server = useRemoteServer();
+  const servers = useRemoteServers();
 
   const [apps, setApps] = useState<AppSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -84,6 +82,10 @@ export function useMyAppListData(
       const workers: AppSummary[] = (json.workers ?? []).map((w: any) => ({
         name: w.userFriendlyName ?? w.name ?? w.appId ?? w.appKey ?? "Untitled App",
         url: w.url ?? null,
+        sourceKind: w.sourceKind,
+        capabilities: w.capabilities,
+        framework: w.framework,
+        deploymentState: w.deploymentState,
         appId: w.appId,
         appKey: w.appKey ?? resolveAppRouteKey(undefined, w.appId) ?? undefined,
         spaceId: w.spaceId ?? null,
@@ -94,6 +96,7 @@ export function useMyAppListData(
       }));
       setApps(workers);
     } catch (err: any) {
+      if (err?.message === "APP_IDENTITY_COLLISION") setApps([]);
       setError(err?.message || "加载失败");
     } finally {
       setLoading(false);
@@ -123,8 +126,8 @@ interface UseMyAppActionsOptions {
 
 export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
   const currentToken = useToken();
-  const server = useAppSelector(selectRemoteServer);
-  const servers = useAppSelector(selectRemoteServers);
+  const server = useRemoteServer();
+  const servers = useRemoteServers();
   const resolveAppServer = useCallback(
     (app: Pick<AppSummary, "serverOrigin"> | null | undefined) =>
       app?.serverOrigin?.trim() || server,

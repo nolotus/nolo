@@ -8,7 +8,7 @@
 //
 // 为什么是 data URL：沙箱帧是不透明源（opaque origin），blob: / 站内 URL 都取不到，
 // 所以资源只能随文档内联。不引入 epubjs（RN 端无 DOM，且仓库偏好复用既有依赖）。
-import PizZip from "pizzip";
+import { Unzip, UnzipInflate, unzipSync } from "fflate";
 import { EPUB_MIME_TYPE, isEpubFile, isEpubReaderTarget } from "./epubFile";
 
 export type EpubErrorCode =
@@ -316,42 +316,92 @@ export const parseEpub = (
   if (bytes.length > limits.maxFileBytes) {
     throw new EpubError("too-large", `EPUB file exceeds ${limits.maxFileBytes} bytes`);
   }
-  let zip: PizZip;
+  // 第一遍：用 fflate filter 返回 false 只扫描中央目录，不解压任何条目字节。
+  // 在解压前按声明大小拦下超大条目/总量，避免恶意大包先吃光内存。
+  const declaredSizes = new Map<string, number>();
+  let declaredTotal = 0;
+  let sizeError: EpubError | null = null;
   try {
-    zip = new PizZip(bytes);
+    unzipSync(bytes, {
+      filter(file) {
+        const size = Number(file.originalSize ?? 0);
+        if (!sizeError && size > limits.maxEntryBytes) {
+          sizeError = new EpubError(
+            "too-large",
+            `Entry ${file.name} exceeds ${limits.maxEntryBytes} bytes`
+          );
+        }
+        declaredTotal += size;
+        if (!sizeError && declaredTotal > limits.maxTotalBytes) {
+          sizeError = new EpubError(
+            "too-large",
+            `Archive exceeds ${limits.maxTotalBytes} bytes unpacked`
+          );
+        }
+        declaredSizes.set(file.name, size);
+        return false;
+      },
+    });
   } catch (error) {
     throw new EpubError(
       "invalid-zip",
       `Not a readable ZIP archive: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-
-  // 解压前按 zip 目录里声明的大小拒绝过大条目（pizzip 是同步解压，只能前置拦）。
-  // 声明值可被恶意包伪造；pizzip 解压后会校验长度并抛错，但那时内存已用掉——
-  // 这是 v1 已知的残余风险，由 maxFileBytes 压缩体积上限一并约束。
-  let declaredTotal = 0;
-  for (const [name, entry] of Object.entries(zip.files)) {
-    const size = Number(
-      (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0
-    );
-    if (size > limits.maxEntryBytes) {
-      throw new EpubError("too-large", `Entry ${name} exceeds ${limits.maxEntryBytes} bytes`);
-    }
-    declaredTotal += size;
-    if (declaredTotal > limits.maxTotalBytes) {
-      throw new EpubError("too-large", `Archive exceeds ${limits.maxTotalBytes} bytes unpacked`);
-    }
+  if (sizeError) {
+    throw sizeError;
   }
 
-  const findEntry = (path: string) => zip.file(path) ?? zip.file(safeDecode(path));
+  const resolveEntryName = (path: string): string | null => {
+    if (declaredSizes.has(path)) return path;
+    const decoded = safeDecode(path);
+    if (declaredSizes.has(decoded)) return decoded;
+    return null;
+  };
   const readBytes = (path: string): Uint8Array | null => {
-    const entry = findEntry(path);
-    return entry ? entry.asUint8Array() : null;
+    const targetName = resolveEntryName(path);
+    if (!targetName) return null;
+    const chunks: Uint8Array[] = [];
+    let actualTotal = 0;
+    let found = false;
+    let streamError: unknown = null;
+    const unzipper = new Unzip((file) => {
+      if (file.name !== targetName || found) return;
+      found = true;
+      file.ondata = (err, data) => {
+        if (streamError) return;
+        if (err) {
+          streamError = err;
+          return;
+        }
+        actualTotal += data.length;
+        if (actualTotal > limits.maxEntryBytes) {
+          streamError = new EpubError(
+            "too-large",
+            `Entry ${targetName} exceeds ${limits.maxEntryBytes} bytes`
+          );
+          return;
+        }
+        chunks.push(data);
+      };
+      file.start();
+    });
+    unzipper.register(UnzipInflate);
+    unzipper.push(bytes, true);
+    if (streamError) throw streamError;
+    if (!found) return null;
+    const out = new Uint8Array(actualTotal);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return out;
   };
   const peekSize = (path: string): number | null => {
-    const entry = findEntry(path);
-    if (!entry) return null;
-    return Number((entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0);
+    const targetName = resolveEntryName(path);
+    if (!targetName) return null;
+    return declaredSizes.get(targetName) ?? 0;
   };
 
   const encryptionBytes = readBytes("META-INF/encryption.xml");

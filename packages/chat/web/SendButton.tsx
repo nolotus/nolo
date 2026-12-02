@@ -6,7 +6,7 @@ import { LuArrowUp, LuLoader } from "react-icons/lu";
 import { useActiveControllers, useRecoveredForegroundTurn } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { useHasStreamingMessage } from "chat/messages/messageSlice";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast";
 import { useCallback, useEffect, useState } from "react";
 import type React from "react";

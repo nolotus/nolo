@@ -30,6 +30,7 @@ export function resolveServerOwnedWebEffectiveToolSurface(args: {
   state: RootState;
   turnToolContext?: TurnToolContext | null;
   accountSkillRuntime?: ResolvedSkillGraph | null;
+  systemBuiltinSkills?: Readonly<Record<string, boolean>>;
 }): EffectiveToolSurface {
   const referencedToolNames = args.turnToolContext?.referencedToolNames ?? [];
   const mentionedToolNames = args.turnToolContext?.mentionedToolNames ?? [];
@@ -48,6 +49,7 @@ export function resolveServerOwnedWebEffectiveToolSurface(args: {
     args.runtimeOptions ?? undefined,
     args.state,
     args.accountSkillRuntime,
+    args.systemBuiltinSkills,
   );
   const rawNames = (Array.isArray((mergedAgent as any).tools) ? (mergedAgent as any).tools : [])
     .map(readEffectiveToolName)

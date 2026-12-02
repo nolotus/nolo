@@ -1,3 +1,5 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 // ── Sidebar performance timing ──
 const __debugPerfEnabled = (() => {
   try {
@@ -39,7 +41,7 @@ import { sidebarStyles } from "../sidebarStyles";
 import "../chatStylexEscapeHatch.css";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate, useParams } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
 import { useAppDispatch } from "app/store";
@@ -77,9 +79,6 @@ import {
   setupVisibilityRefresh,
   registerTerminalDialogEvent,
 } from "./dialogUnreadSummaryStore";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
-import { selectRemoteServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { SidebarPinnedBlock } from "./SidebarPinnedBlock";
 import { SidebarVirtualizedList } from "./SidebarVirtualizedList";
 import { isRoutableContentActive, buildRoutableContentPath } from "create/space/contentKeyUtils";
@@ -451,8 +450,8 @@ const AllViewSidebar: React.FC<{
   const navigate = useNavigate();
 
   const currentUserId = useUserId();
-  const currentToken = useAppSelector(selectRuntimeSnapshot).currentToken;
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentToken = useRuntimeSnapshot().currentToken;
+  const currentServer = useRemoteServer();
 
   const unreadSummaryState = useDialogUnreadSummary();
   const shouldManageLifecycle = incomingUnreadAgentKeys === undefined;

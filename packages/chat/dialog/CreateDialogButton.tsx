@@ -1,7 +1,7 @@
 import { LuMessageCirclePlus } from "react-icons/lu";
 import { useCreateDialog } from "./useCreateDialog";
 import { Tooltip } from "render/web/ui/Tooltip";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 
 const Spinner = () => {
   const spinnerStyle = {

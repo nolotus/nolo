@@ -8,13 +8,13 @@ import React, {
   memo,
 } from "react";
 import { LuChevronDown, LuChevronRight } from "react-icons/lu";
-import { useAccountChatDisplayPreferences } from "app/settings/accountChatDisplayOwner";
+import { useChatUiPreferences } from "app/settings/userPreferencesStore";
 import { markdownToSlate } from "create/editor/transforms/markdownToSlate";
 import { StreamingStructuredMarkdown } from "./StreamingStructuredMarkdown";
 import { useThinkingVisibility } from "../../hooks/useThinkingVisibility";
 import { hasVisibleAssistantContentValue } from "../assistantMessageFacts";
 import { OrbActivityIndicator } from "./OrbActivityIndicator";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { thinkingSectionStyles as styles } from "./thinkingSectionStyles";
 import { withLiteralClass } from "./toolMessageShared";
 import "./messagesStylexEscapeHatch.css";
@@ -38,7 +38,7 @@ export const ThinkingSection = memo(
     messageId,
   }: ThinkingSectionProps) => {
     // 1. 获取全局设置
-    const { showThinking } = useAccountChatDisplayPreferences();
+    const { showThinking } = useChatUiPreferences();
     const { t } = useTranslation("chat");
 
     // 2. AICSS thinking-reasoning 行为：思考中默认展开实时流出，结束折叠为摘要

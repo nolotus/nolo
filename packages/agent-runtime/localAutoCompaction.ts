@@ -1,8 +1,9 @@
 import type { ContextCompactionFailure, ContextCompactionOutcome } from "./contextRefusal";
 import { isTruncatedCompletion, summaryCompletionTokens } from "../ai/context/summaryContract";
+import { inspectCompactionSummaryQuality, type CompactionSummaryQuality } from "../ai/context/summaryQuality";
 import { createSummaryBudget, classifySummaryError, runSummaryWithContract, type SummaryCompletion } from "../ai/context/summaryRouting";
-import { isQuotaExhaustedError } from "../ai/chat/parseApiError";
 import { isAbortError } from "../core/abortError";
+import { collectToolLoadingReferences, isToolDiscoveryCall, TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX } from "./toolDiscovery";
 /**
  * localLoop 自动上下文压缩。
  *
@@ -17,6 +18,7 @@ import { isAbortError } from "../core/abortError";
 import { resolveProviderInputItemLimit } from "./providerInputItemLimits";
 import {
   appendCompactionTelemetryRecord,
+  appendPostCompactionTurnRecord,
   COMPACTION_TELEMETRY_SCHEMA_VERSION,
   type CompactionTelemetryOutcome,
   type CompactionTelemetryTrigger,
@@ -25,34 +27,21 @@ import { randomUUID } from "node:crypto";
 import type { ContextProvenance } from "./providerCallTelemetry";
 import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "../ai/llm/platformHostedRoutingTable";
 import { sha256Hex } from "../core/sha256";
+import { resolveCompactHistory, prepareCompactHistory, findSummaryAnchorIndex } from "../ai/context/compactHistoryCore";
+export { findSummaryAnchorIndex } from "../ai/context/compactHistoryCore";
 
-import { planCompression, getMessageTokenCount, resolveEffectiveCompactionBudgets } from "../ai/context/planCompression";
+import { getMessageTokenCount, resolveEffectiveCompactionBudgets } from "../ai/context/planCompression";
 import { getModelContextWindow } from "../ai/llm/getModelContextWindow";
 import { estimateTokenCount } from "../ai/context/tokenUtils";
 import { canonicalizeToolName } from "./toolNameAliases";
 import {
   COMPACTION_SUMMARY_SYSTEM_PROMPT,
   COMPACTION_SUMMARY_SCHEMA_VERSION,
-  MAX_SUMMARY_SOURCE_SEGMENTS,
   computeSummarySourceMetadata,
-  buildSummarySourceDiagnostics,
-  buildSummarySourceSegments,
-  diffSummarySourceSegments,
-  buildHistoricalCompactionRequest,
-  buildCompactionMetricsFromPlan,
+  extractFileOperationsFromCalls,
   formatCompactionMetricsLog,
   type CompactionMetrics,
-  type SummarySourceSegment,
-  type SummarySegmentMismatchReason,
-  type SummarySegmentDiffResult,
-} from "../ai/context/compactionShared";
-export {
-  MAX_SUMMARY_SOURCE_SEGMENTS,
-  buildSummarySourceSegments,
-  diffSummarySourceSegments,
-  type SummarySourceSegment,
-  type SummarySegmentMismatchReason,
-  type SummarySegmentDiffResult,
+  type FileOperation,
 } from "../ai/context/compactionShared";
 import type {
   AgentRuntimeHostAdapter,
@@ -61,6 +50,7 @@ import type {
 import { buildDialogSummaryLayer } from "./turnContext";
 import type { AgentRuntimeChatMessage, AgentRuntimeResult } from "./types";
 import { normalizeUsage } from "../ai/token/normalizeUsage";
+import { readCacheReadInputTokens } from "../ai/token/cacheTokenFields";
 import { prepareHistoryForNextTurn, composeProviderMessages } from "./providerMessageProjection";
 import { emitLoopEvent } from "./toolCallTransaction";
 import { extractReferenceKeysFromMessage } from "../chat/dialog/actions/extractReferenceKeys";
@@ -77,11 +67,6 @@ export type PlanCompressionBridgeMessage = {
   tool_call_id?: string;
 };
 
-/**
- * 保留向下兼容的 re-export：外部可能仍 import LOCAL_AUTO_COMPACTION_SYSTEM_PROMPT
- * 或 FileOperation，统一指向共享模块的同名常量。
- */
-export { COMPACTION_SUMMARY_SYSTEM_PROMPT as LOCAL_AUTO_COMPACTION_SYSTEM_PROMPT } from "../ai/context/compactionShared";
 
 /**
  * AgentRuntimeChatMessage → planCompression 输入桥接。
@@ -92,15 +77,30 @@ export { COMPACTION_SUMMARY_SYSTEM_PROMPT as LOCAL_AUTO_COMPACTION_SYSTEM_PROMPT
 export function toPlanCompressionMessages(
   history: AgentRuntimeChatMessage[],
 ): PlanCompressionBridgeMessage[] {
-  return history.map((message, index) => ({
-    id: typeof message.id === "string" && message.id.length > 0 ? message.id : `local-${index}`,
-    role: message.role,
-    content: message.content ?? "",
-    ...(typeof message.tool_call_id === "string" ? { tool_call_id: message.tool_call_id } : {}),
-    ...(Array.isArray(message.tool_calls)
-      ? { tool_calls: message.tool_calls }
-      : {}),
-  }));
+  let discoveries = new Set<string>();
+  return history.map((message, index) => {
+    const calls = message.role === "assistant" && Array.isArray(message.tool_calls)
+      ? message.tool_calls
+      : undefined;
+    if (message.role !== "tool") {
+      discoveries = new Set(calls?.filter(isToolDiscoveryCall).map((call) => call.id));
+    }
+    const discoveryResult = message.role === "tool" && typeof message.tool_call_id === "string" &&
+      message.tool_call_id.startsWith(TOOL_DISCOVERY_ID_PREFIX) &&
+      (discoveries.delete(message.tool_call_id) || message.toolName === TOOL_DISCOVERY_CALL_NAME);
+    return {
+      id: typeof message.id === "string" && message.id.length > 0 ? message.id : `local-${index}`,
+      role: message.role,
+      content: discoveryResult ? "" : message.content ?? "",
+      // Keep the empty discovery pair together so the compressor can group mixed batches.
+      ...(typeof message.tool_call_id === "string" ? { tool_call_id: message.tool_call_id } : {}),
+      ...(calls
+        ? { tool_calls: discoveries.size ? calls.map((call) =>
+            isToolDiscoveryCall(call) ? { ...call, function: { name: "", arguments: "{}" } } : call
+          ) : calls }
+        : {}),
+    };
+  });
 }
 
 /**
@@ -108,52 +108,13 @@ export function toPlanCompressionMessages(
  * 用 JSON.stringify 后的内容寻址哈希做失效检测：历史被 fork/编辑/裁剪后，
  * 切片内容变化 → 重算哈希不匹配 → 摘要判无效。
  */
-export function findSummaryAnchorIndex(
-  bridged: ReadonlyArray<{ id?: string }>,
-  anchorId: string,
-): number {
-  const actual = bridged.findIndex((message) => message.id === anchorId);
-  if (actual >= 0) return actual;
-  const legacy = /^local-(0|[1-9]\d*)$/.exec(anchorId);
-  if (!legacy) return -1;
-  const index = Number(legacy[1]);
-  return Number.isSafeInteger(index) && index < bridged.length ? index : -1;
-}
-
-// One bounded row per log entry avoids the diagnostic sink's line truncation.
-// No message IDs/content/tool arguments leave this boundary, only hashes/counts.
-function logSummarySourceDiagnostics(
-  phase: "saved" | "invalidated", dialogId: string,
-  history: AgentRuntimeChatMessage[], anchor?: string,
-  segmentDiff?: SummarySegmentDiffResult,
-): void {
-  const sourceHash = hashSummarySourceSlice(history, anchor)?.slice(0, 16);
-  if (phase === "invalidated" && segmentDiff) {
-    console.log(`[compaction-source] ${JSON.stringify({
-      phase, dialogId, sourceHash, kind: "segment-diff", ...segmentDiff,
-    })}`);
-  }
-  const rows = buildSummarySourceDiagnostics(toPlanCompressionMessages(history), anchor);
-  for (const row of rows) console.log(`[compaction-source] ${JSON.stringify({
-    phase, dialogId, sourceHash, ...row,
-  })}`);
-}
-
 export function hashSummarySourceSlice(
   history: AgentRuntimeChatMessage[],
   summarizedBeforeId?: string,
 ): string | undefined {
-  if (!summarizedBeforeId) return undefined;
-  const bridged = toPlanCompressionMessages(history);
-  const found = findSummaryAnchorIndex(bridged, summarizedBeforeId);
-  if (found === -1) return undefined;
-  const slice = bridged.slice(0, found + 1).map((message, index) => ({
-    id: `local-${index}`,
-    role: message.role,
-    content: message.content ?? "",
-    ...(Array.isArray(message.tool_calls) ? { tool_calls: message.tool_calls } : {}),
-  }));
-  return sha256Hex(JSON.stringify(slice));
+  const rows = toPlanCompressionMessages(history);
+  const index = findSummaryAnchorIndex(rows, summarizedBeforeId ?? "");
+  return computeSummarySourceMetadata(rows, rows[index]?.id)?.sourceHash;
 }
 
 /**
@@ -176,40 +137,7 @@ export function validateStoredSummary(args: {
     schemaVersion?: unknown;
   };
 }): boolean | null | undefined {
-  const { history, stored } = args;
-
-  // (v) 生成逻辑版本位：字段存在（任意值）且 !== 当前版本 → 旧摘要失效。
-  //     字段缺失（undefined）按 v1 处理不失效；畸形值（null / "2" / 非数字）
-  //     等价于版本不匹配，同样判无效，避免静默当作 v1 信任。
-  if (
-    stored.schemaVersion !== undefined &&
-    stored.schemaVersion !== COMPACTION_SUMMARY_SCHEMA_VERSION
-  ) {
-    return false;
-  }
-
-  const sourceHash = stored.sourceHash;
-  if (typeof sourceHash !== "string" || !sourceHash) return undefined;
-
-  // (c) 历史被裁剪：当前长度小于摘要锚点切片长度 → 锚点之前的消息必然不完整
-  if (
-    typeof stored.sourceCount === "number" &&
-    history.length < stored.sourceCount
-  ) {
-    return false;
-  }
-
-  // (a) 锚点找不到 → 历史被重排/fork
-  const bridged = toPlanCompressionMessages(history);
-  const found = findSummaryAnchorIndex(bridged, stored.summarizedBeforeId ?? "");
-  if (found === -1) return false;
-
-  // (b) 哈希重算比对
-  const recomputed = hashSummarySourceSlice(history, stored.summarizedBeforeId);
-  if (recomputed === undefined) return false;
-  if (recomputed !== sourceHash) return false;
-
-  return true;
+  return resolveCompactHistory(toPlanCompressionMessages(args.history), args.stored).validation;
 }
 
 export function buildLocalSummaryHistoryMessage(
@@ -250,31 +178,13 @@ export function projectHistoryWithSummary(args: {
     args.summary.trim().length > 0
       ? [buildLocalSummaryHistoryMessage(args.summary)]
       : [];
+  const loaded = summaryMsg[0] && startIndex > 0
+    ? collectToolLoadingReferences(args.history.slice(0, startIndex))
+    : undefined;
+  if (loaded?.loaded.length) summaryMsg[0].compactedToolLoading = loaded;
   return [...summaryMsg, ...preservedUser, ...projected];
 }
 
-/**
- * 认为 provider 前缀缓存已过期的静默时长。
- *
- * 取值偏保守：误判为「已过期」会生成新摘要、改变前缀，把本来还热的缓存毁掉。
- * 常见 provider 的前缀缓存 TTL 在分钟到小时量级，取 60 分钟留足余量。
- */
-export const COLD_RESUME_IDLE_MS = 60 * 60 * 1000;
-
-/** 距最后一条带时间戳的历史消息是否已超过 COLD_RESUME_IDLE_MS。 */
-export function isColdResume(
-  history: AgentRuntimeChatMessage[],
-  nowMs: number,
-): boolean {
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const at = history[i]?.createdAt;
-    if (typeof at === "number" && Number.isFinite(at)) {
-      return nowMs - at > COLD_RESUME_IDLE_MS;
-    }
-  }
-  // 历史不带时间戳（旧记录或不支持的 host）→ 不触发，保持既有行为。
-  return false;
-}
 
 export type LocalAutoCompactionFailureReason = "timeout" | "aborted" | "provider-error";
 
@@ -303,11 +213,9 @@ export type LocalCompactionSummaryFallback = ((
 };
 
 /**
- * A routed host picks exactly one summary channel before sending: the platform
- * channel when the host admits it, otherwise the current text-only provider.
- * The chosen channel is the only request — a timeout / empty / error result is
- * never retried on another model, which is what produced repeated paid summary
- * calls. Cancellation stays terminal.
+ * Attempt an eligible platform once within its reserved sub-budget, then current
+ * once after an error, empty or truncated completion. Ineligible hosts use current
+ * directly. Cancellation is terminal; neither route extends the shared deadline.
  */
 export async function completeRoutedCompactionSummary(args: {
   fallback: LocalCompactionSummaryFallback;
@@ -329,9 +237,9 @@ export async function completeRoutedCompactionSummary(args: {
     const result = await runSummaryWithContract({ budget,
       eligibility: { userId: "authenticated-account", authenticated: eligible, platformAvailable: eligible, credits: eligible ? 1 : undefined },
       platform: { model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL, provider: "nolo", attemptId: options.attemptId,
-        run: async () => args.fallback.complete
-          ? args.fallback.complete(args.content, options)
-          : { text: await args.fallback(args.content, options) ?? "" } },
+        run: async context => args.fallback.complete
+          ? args.fallback.complete(args.content, { ...options, ...context })
+          : { text: await args.fallback(args.content, { ...options, ...context }) ?? "" } },
       current: { attemptId: options.attemptId, run: async () => {
         currentResult = await args.current();
         return { text: currentResult.content ?? "", finishReason: currentResult.finish_reason,
@@ -357,104 +265,9 @@ export async function completeRoutedCompactionSummary(args: {
   } finally { budget.dispose(); }
 }
 
-// Bounded per-dialog retry suppression.
-//
-// After a summary request fails (timeout / provider error) the same dialog must
-// not re-pay the whole deadline on every following round: that is what produced a
-// repeated 60s stall with no progress. Module scope is deliberate — the compaction
-// controller is rebuilt per turn, while the pain being fixed is exactly the
-// cross-turn repeat. Entries expire on read and the map is capped, so it cannot
-// grow without bound.
-//
-// The clock is always the caller's injected `now`, never `Date.now()`: mixing the
-// two made an injected-clock round read a wall-clock deadline and stay suppressed
-// forever.
-const COMPACTION_RETRY_BACKOFF_MS = 60_000;
-const COMPACTION_RETRY_BACKOFF_MAX_ENTRIES = 256;
-const compactionRetryBackoff = new Map<string, number>();
-
-/**
- * 测试专用：恢复生产默认的摘要重试退避（3s / 8s）。
- *
- * 在**用例级 hook** 里成对设置/恢复（`beforeEach` 设、`afterEach` 清），禁止在模块
- * 顶层设。原因不是风格，是 bun 的求值与 hook 语义：
- *   - override 是模块级状态，而 bun 在同一进程内跨文件共享模块注册表；
- *   - `-t` 过滤下，一个「命中 0 个用例」的文件**仍会求值其顶层**，但任何 hook
- *     （含 `afterAll`）都不会执行。
- * 于是顶层 setter 必然把状态留给后续文件，而污染是**静默**的：邻居用例仍绿，只是
- * 不再验证真实退避（实测从 11.16s 变成 7.88ms）。用例级 hook 把状态存活窗口从
- * 「整个进程」收窄到「本文件用例执行中」，这才是可被结构保证的不变量——
- * 「记得收尾」不是。
- */
-export function resetCompactionRetryDelaysForTests(): void {
-  compactionRetryDelaysOverride = undefined;
-}
-
-/**
- * 测试专用：读出当前生效的退避表（生产默认或覆盖值）。
- *
- * 存在的理由：跨文件污染是**静默**的（用例仍绿，只是不再验证真实退避），所以测试
- * 需要能断言「状态已回到默认」，而不是假设它回去了。返回副本，避免调用方改到内部
- * 数组（交活引用会让一次误改传播到后续所有用例）。
- */
-export function readCompactionRetryDelaysForTests(): readonly number[] {
-  return [...(compactionRetryDelaysOverride ?? COMPACTION_RETRY_DELAYS_MS)];
-}
-
-/** 生产默认：首次重试等 3s，其后 8s。 */
-const COMPACTION_RETRY_DELAYS_MS = [3_000, 8_000] as const;
-let compactionRetryDelaysOverride: number[] | undefined;
-
-function compactionRetryDelayMs(retryCount: number): number {
-  const table = compactionRetryDelaysOverride ?? COMPACTION_RETRY_DELAYS_MS;
-  return table[Math.min(retryCount, table.length - 1)];
-}
-
-function isCompactionBackedOff(dialogId: string, now: number): boolean {
-  for (const [key, until] of compactionRetryBackoff) {
-    if (until <= now) compactionRetryBackoff.delete(key);
-  }
-  const until = compactionRetryBackoff.get(dialogId);
-  return until !== undefined && until > now;
-}
-
-function recordCompactionFailure(dialogId: string, now: number): void {
-  compactionRetryBackoff.delete(dialogId);
-  while (compactionRetryBackoff.size >= COMPACTION_RETRY_BACKOFF_MAX_ENTRIES) {
-    const oldest = compactionRetryBackoff.keys().next().value;
-    if (oldest === undefined) break;
-    compactionRetryBackoff.delete(oldest);
-  }
-  compactionRetryBackoff.set(dialogId, now + COMPACTION_RETRY_BACKOFF_MS);
-}
-
-/**
- * 测试专用：模块级退避状态必须能在用例之间归零。否则前一个用例的失败会静默压住
- * 后一个用例（实测：一次超时用例让无关的 5c 用例不再触发压缩）。
- */
-export function resetCompactionRetryBackoffForTests(): void {
-  compactionRetryBackoff.clear();
-}
-
-/**
- * 测试专用：摘要重试的退避时长（生产默认 3s / 8s，见 COMPACTION_RETRY_DELAYS_MS）。
- *
- * 为什么需要它：断言「摘要通道持续忙时会耗尽 3 次物理请求」的用例必须真的等完
- * 3s + 8s（约 11s），单个文件因此从 ~2s 涨到 33s。这不是正确性问题，但把 CI 时间
- * 花在等待常量上是纯浪费。
- *
- * 传 undefined 恢复生产默认。刻意做成模块级 setter 而不是函数入参：入参要穿过
- * localLoop → controller 的调用链，扩大生产签名面；而测试钩子在本模块已有先例
- * （resetCompactionRetryBackoffForTests）。
- */
-export function setCompactionRetryDelaysForTests(delays?: readonly number[]): void {
-  compactionRetryDelaysOverride = delays && delays.length > 0 ? [...delays] : undefined;
-}
 export type LocalAutoCompactionPhase =
   | { kind: "validating-context" }
   | { kind: "compaction-start" }
-  /** attempt is the upcoming 1-based physical request ordinal (2/3), not a retry count. */
-  | { kind: "compaction-retry"; attempt: number; maxAttempts: number }
   | { kind: "waiting-provider" }
   | { kind: "compaction-end" }
   | { kind: "compaction-failed"; reason: LocalAutoCompactionFailureReason };
@@ -527,7 +340,6 @@ export type LocalCompactionSkipReason =
   /** 触发且调用了摘要模型，但返回空摘要。 */
   | "summary-empty"
   /** 上一次摘要失败后的退避窗口内，本轮不再重试摘要（没有发起请求，不是新失败）。 */
-  | "retry-backoff"
   | "bounded-request-blocked"
   | "unsafe-projection";
 
@@ -605,11 +417,9 @@ export async function maybeAutoCompactLocalHistory(args: {
   availableHistoryTokens?: number;
   abortSignal?: AbortSignal;
   /**
-   * 摘要通道选择器（可选）。带 `preferPlatform` 时，先在发送前做一次平台准入
-   * （未知余额不放行），再在「平台通道」与「当前 text-only provider」之间二选一，
-   * 且只发一次请求；不带该字段的普通函数不再作为二次 fallback 调用（一次自动
-   * 压缩严格一次摘要请求）。desktop / 未注入 → 保持既有 fail-open 行为，不新建
-   * 第二条摘要通道。
+   * 可选平台摘要通道。仅当 preferPlatform 放行时尝试一次平台；平台失败、
+   * 返回空摘要或被截断时，在剩余总预算内立即转当前 text-only provider 一次。
+   * 取消时不切换。未注入或未获准入时只调用当前 provider，不重试。
    */
   summaryFallback?: LocalCompactionSummaryFallback;
   /** Lifecycle only: no prompt, summary, or message content is exposed. */
@@ -653,7 +463,6 @@ export async function maybeAutoCompactLocalHistory(args: {
     sourceHash?: string;
     sourceCount?: number;
     schemaVersion?: unknown;
-    sourceSegments?: ReadonlyArray<SummarySourceSegment>;
   } | null = null;
   try {
     stored = await adapter.loadDialogSummary(dialogId);
@@ -671,13 +480,14 @@ export async function maybeAutoCompactLocalHistory(args: {
   // 「摘要 + 全量历史」（比不压缩更贵）。旧记录缺 sourceHash → 保持原行为。
   // 此外 schemaVersion 已定义且不等于当前版本 → 生成逻辑改版，旧摘要同样判无效。
   const bridged = toPlanCompressionMessages(history);
-  const validation = validateStoredSummary({ history, stored: stored ?? {} });
+  const active = resolveCompactHistory(bridged, stored ?? {});
   // 摘要校验失效（sourceHash 失配 / schemaVersion 改版 / 锚点缺失 / 历史裁剪）触发的
   // 重新压缩与普通预算压缩在观测语义上不可混淆，须透传 invalid_summary 原因。
-  const invalidSummary = validation === false;
+  const invalidSummary = active.invalid;
   // validation===false 时 stored 必非 null（schemaVersion 不匹配或 sourceHash 校验失败均需有 stored）
   const invalidStored = stored as NonNullable<typeof stored>;
-  if (validation === false) {
+  let invalidationReason: string | null = null;
+  if (invalidSummary) {
     let reason: string;
     if (
       invalidStored?.schemaVersion !== undefined &&
@@ -697,11 +507,7 @@ export async function maybeAutoCompactLocalHistory(args: {
     } else {
       reason = "hash-mismatch";
     }
-    const currentSegments = buildSummarySourceSegments(bridged, invalidStored?.summarizedBeforeId);
-    const segmentDiff =
-      reason === "hash-mismatch"
-        ? diffSummarySourceSegments(invalidStored?.sourceSegments, currentSegments)
-        : undefined;
+    invalidationReason = reason;
     console.warn(
       `[localLoop] invalidated dialog summary for ${dialogId} (${reason}); discarding and re-compressing`,
       // 诊断分项（**仅加日志，不改任何哈希/校验/重锚语义**）：区分「历史真被改写」
@@ -720,33 +526,12 @@ export async function maybeAutoCompactLocalHistory(args: {
           typeof invalidStored?.sourceHash === "string" && invalidStored.sourceHash
             ? invalidStored.sourceHash.slice(0, 8)
             : null,
-        ...(segmentDiff ? { segmentDiff } : {}),
       },
-    );
-    logSummarySourceDiagnostics(
-      "invalidated",
-      dialogId,
-      history,
-      invalidStored?.summarizedBeforeId,
-      segmentDiff,
     );
     stored = null;
   }
 
-  const existingSummary =
-    typeof stored?.summary === "string" ? stored.summary : "";
-  const summarizedBeforeId =
-    typeof stored?.summarizedBeforeId === "string"
-      ? stored.summarizedBeforeId
-      : undefined;
-  const legacyAnchorIndex = summarizedBeforeId
-    ? findSummaryAnchorIndex(bridged, summarizedBeforeId)
-    : -1;
-  const planAnchorId =
-    summarizedBeforeId && /^local-(0|[1-9]\d*)$/.test(summarizedBeforeId) && legacyAnchorIndex >= 0
-      ? bridged[legacyAnchorIndex]!.id
-      : summarizedBeforeId;
-
+  const { summary: existingSummary, anchor: summarizedBeforeId } = active;
   const contextWindow =
     typeof args.contextWindow === "number" &&
     Number.isFinite(args.contextWindow) &&
@@ -761,9 +546,9 @@ export async function maybeAutoCompactLocalHistory(args: {
   const force = args.force === true || invalidSummary || args.requestOverBudget?.(
     existingSummary ? projectHistoryWithSummary({ history, summary: existingSummary, summarizedBeforeId }) : history,
   ) === true;
-  const plan = planCompression({
+  const core = prepareCompactHistory({
     allMsgs: allMsgs as any,
-    summarizedBeforeId: planAnchorId,
+    summarizedBeforeId,
     summary: existingSummary,
     contextWindow,
     // 失败路径补救：预算裁剪即将丢消息时由 localLoop 传入 force，交由 planCompression
@@ -776,7 +561,8 @@ export async function maybeAutoCompactLocalHistory(args: {
     ...(args.realContextUsagePercent !== undefined
       ? { realContextUsagePercent: args.realContextUsagePercent }
       : {}),
-  });
+  }, bridged, m => m as PlanCompressionBridgeMessage, contextWindow, canonicalizeToolName);
+  const { plan, request: bounded } = core;
 
   const itemDiagnostics: LocalCompactionItemDiagnostics = maxInputItems !== undefined ? {
     itemCount: plan.diagnostics?.itemCount,
@@ -836,43 +622,7 @@ export async function maybeAutoCompactLocalHistory(args: {
     };
   };
 
-  if (!plan.shouldCompress) {
-    return projectExisting();
-  }
-  const retryNow = args.now?.() ?? Date.now();
-  if (isCompactionBackedOff(dialogId, retryNow)) {
-    // 退避窗口内的一轮：历史仍按已持久化摘要投影，但**不**报新的失败——这一轮
-    // 没有发起任何请求，把它记成 provider 失败既是谎报，也让用户每轮都看到重复
-    // 的失败提示（退避要消除的正是这个噪音）。首次失败那一轮照旧如实上报。
-    const projected = projectExisting();
-    const diag = plan.diagnostics;
-    return {
-      ...projected,
-      decision: {
-        outcome: "skipped",
-        skipReason: "retry-backoff",
-        ...(diag
-          ? {
-              ...itemDiagnostics,
-              estimatedTokens: diag.totalUsed,
-              historyBudget: diag.historyBudget,
-              triggerRatio: diag.triggerRatio,
-              ...(diag.realUsageRatio !== undefined
-                ? { realUsageRatio: diag.realUsageRatio }
-                : {}),
-            }
-          : {}),
-      },
-    };
-  }
-
-  const msgsToCompress = plan.msgsToCompress as PlanCompressionBridgeMessage[];
-  const bounded = buildHistoricalCompactionRequest({
-    msgsToCompress,
-    previousSummary: existingSummary,
-    contextWindow,
-    canonicalizeToolName,
-  });
+  if (!bounded) return projectExisting();
   const telemetryTrigger: CompactionTelemetryTrigger = invalidSummary
     ? "invalid-summary"
     : args.force
@@ -930,6 +680,19 @@ export async function maybeAutoCompactLocalHistory(args: {
         beforeProjectedTokens: null,
         afterProjectedTokens: null,
         finishReason: null,
+        mode: "local-auto",
+        route: null,
+        blockedReason: bounded.reason,
+        previousSummaryTokens: bounded.diagnostics?.previousSummaryTokens ?? null,
+        fileOpsCount: bounded.diagnostics?.fileOpsCount ?? null,
+        invalidationReason,
+        summaryLlmInputTokens: null,
+        summaryLlmOutputTokens: null,
+        qualitySectionsPresent: null,
+        qualitySlotsPresent: null,
+        qualityOriginalGoalPreserved: null,
+        qualityWrittenPathsTotal: null,
+        qualityWrittenPathsCovered: null,
       },
       telemetryLogOpts,
     );
@@ -947,11 +710,9 @@ export async function maybeAutoCompactLocalHistory(args: {
   // fallbackElapsedMs 恒为 null（单通道契约：没有 fallback 阶段），保留字段
   // 仅为兼容既有日志消费方。这些值绝不进 prompt、摘要、持久化历史或 schema。
   let compactionAttemptId = randomUUID();
-  const maxAttempts = 3;
-  // Shared ordinal: timing identifies the current physical request (1/2/3); a retry
-  // event announces the upcoming request (2/3), whose timing uses that number.
+  const maxAttempts = 2;
+  // One ordinal per physical request across both routes.
   let attempt = 0;
-  let retryCount = 0;
   let attemptRoute: "platform" | "current" = "current";
   let attemptTimingLogged = false;
   let telemetryWritten = false;
@@ -974,6 +735,15 @@ export async function maybeAutoCompactLocalHistory(args: {
     maxOutputTokens: bounded.outputTokenBudget,
   };
   /** 每次压缩事件严格落盘 1 条最终态 JSONL（重试不双写）。 */
+  const readUsageTokenField = (
+    usage: Record<string, unknown> | undefined,
+    primary: string,
+    alias: string,
+  ): number | null => {
+    if (!usage) return null;
+    const raw = usage[primary] ?? usage[alias];
+    return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : null;
+  };
   const writeCompactionTelemetryOnce = (
     outcome: CompactionTelemetryOutcome,
     fields: {
@@ -981,12 +751,17 @@ export async function maybeAutoCompactLocalHistory(args: {
       metrics?: CompactionMetrics;
       beforeProjectedTokens?: number;
       afterProjectedTokens?: number;
+      summaryUsage?: Record<string, unknown>;
+      fileOpsCount?: number | null;
+      quality?: CompactionSummaryQuality | null;
     } = {},
   ) => {
     if (telemetryWritten) return;
     telemetryWritten = true;
     const m = fields.metrics;
     const isSuccess = outcome === "success";
+    const usage = fields.summaryUsage ?? m?.summaryUsage;
+    const q = isSuccess ? fields.quality ?? null : null;
     appendCompactionTelemetryRecord(
       {
         schemaVersion: COMPACTION_TELEMETRY_SCHEMA_VERSION,
@@ -1017,6 +792,21 @@ export async function maybeAutoCompactLocalHistory(args: {
         beforeProjectedTokens: fields.beforeProjectedTokens ?? null,
         afterProjectedTokens: fields.afterProjectedTokens ?? null,
         finishReason: summaryDiagnostics.finishReason ?? null,
+        mode: "local-auto",
+        route: attempt > 0 ? attemptRoute : null,
+        blockedReason: null,
+        previousSummaryTokens: m?.previousSummaryTokens ?? compactionPrevSummaryTokens ?? null,
+        fileOpsCount: fields.fileOpsCount ?? null,
+        invalidationReason,
+        summaryLlmInputTokens: readUsageTokenField(usage, "input_tokens", "prompt_tokens"),
+        summaryLlmOutputTokens:
+          readUsageTokenField(usage, "output_tokens", "completion_tokens") ??
+          (typeof summaryDiagnostics.completionTokens === "number" ? summaryDiagnostics.completionTokens : null),
+        qualitySectionsPresent: q?.sectionsPresent ?? null,
+        qualitySlotsPresent: q?.requiredSlotsPresent ?? null,
+        qualityOriginalGoalPreserved: q?.originalGoalPreserved ?? null,
+        qualityWrittenPathsTotal: q?.writtenPathsTotal ?? null,
+        qualityWrittenPathsCovered: q?.writtenPathsCovered ?? null,
       },
       telemetryLogOpts,
     );
@@ -1080,14 +870,13 @@ export async function maybeAutoCompactLocalHistory(args: {
     // Resolution (including text-only capability rejection) is a primary failure,
     // not a failure of the whole compaction: the turn stays fail-open and history
     // is retained. Race resolution and completion under the same guards.
-    let currentOnly = false;
     // Equivalent to counting SummaryResult.attempts, but at the physical boundary:
     // reserve BEFORE invocation, including the platform-balance -> current hop.
     // This prevents even an internal route transition from exceeding the cap.
     const physicalRequest = async <T>(route: "platform" | "current", operation: () => Promise<T>): Promise<T> => {
       if (attempt >= maxAttempts) throw { code: "SUMMARY_ATTEMPT_LIMIT" };
       if (requestController.signal.aborted) throw requestController.signal.reason;
-      attempt++;
+      const ordinal = ++attempt;
       attemptRoute = route;
       attemptTimingLogged = false;
       compactionAttemptId = randomUUID();
@@ -1100,6 +889,7 @@ export async function maybeAutoCompactLocalHistory(args: {
         return value;
       } catch (error) {
         reportAttemptUsage(error);
+        if (ordinal !== attempt) throw error; // Late platform settlement must not overwrite current diagnostics.
         const safe = classifySummaryError(error);
         summaryDiagnostics = { ...summaryDiagnostics,
           finishReason: safe.finishReason, responseStatus: safe.responseStatus,
@@ -1110,14 +900,13 @@ export async function maybeAutoCompactLocalHistory(args: {
         throw error;
       }
     };
-    const currentRequest = async () => {
-      currentOnly = true;
+    const currentRequest = async (content: string, maxOutputTokens: number) => {
       const provider = await args.resolveProvider();
       summaryModel = provider.model ?? args.model;
       summaryProvider = args.provider;
       if (requestController.signal.aborted) throw requestController.signal.reason ?? new DOMException("Summary cancelled", "AbortError");
       try { return await physicalRequest("current", () => provider.complete(
-        [{ role: "system", content: COMPACTION_SUMMARY_SYSTEM_PROMPT }, { role: "user", content: promptContent }],
+        [{ role: "system", content: COMPACTION_SUMMARY_SYSTEM_PROMPT }, { role: "user", content }],
         {
           signal: requestController.signal,
           timeoutMs: Math.max(1, requestDeadlineMs - Date.now()),
@@ -1125,7 +914,7 @@ export async function maybeAutoCompactLocalHistory(args: {
           // 服务端 x-request-id 可对上，用于关联请求级证据。不进 prompt/摘要/持久化。
           requestId: compactionAttemptId,
           // Room for factual handoff, exact commands and file operations.
-          max_tokens: bounded.outputTokenBudget,
+          max_tokens: maxOutputTokens,
           reasoning_effort: "low",
         },
       )); } catch (cause) {
@@ -1141,60 +930,27 @@ export async function maybeAutoCompactLocalHistory(args: {
       if (usage && typeof usage === "object") args.onAttemptUsage?.(usage as Record<string, unknown>);
     }
     const fallback = args.summaryFallback?.preferPlatform ? args.summaryFallback : undefined;
-    // Pin admission across retries: busy never becomes a route/model failover.
-    let eligibility: Promise<boolean> | undefined;
     const routedFallback = fallback ? Object.assign(
       async (content: string, options?: LocalCompactionSummaryFallbackOptions) => {
         summaryModel = PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL; summaryProvider = "nolo";
         return physicalRequest("platform", () => fallback(content, { ...options, attemptId: compactionAttemptId }));
       }, {
         preferPlatform: (options?: LocalCompactionSummaryFallbackOptions) =>
-          eligibility ??= fallback.preferPlatform!(options),
+          fallback.preferPlatform!(options),
         ...(fallback.complete ? { complete: async (content: string, options?: LocalCompactionSummaryFallbackOptions) => {
           summaryModel = PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL; summaryProvider = "nolo";
           return physicalRequest("platform", () => fallback.complete!(content, { ...options, attemptId: compactionAttemptId }));
         } } : {}),
       }) : undefined;
-    const requestOnce = () => routedFallback && !currentOnly
+    const requestOnce = (content: string, maxOutputTokens: number) => routedFallback
       ? completeRoutedCompactionSummary({
-          fallback: routedFallback, content: promptContent,
+          fallback: routedFallback, content,
           options: { signal: requestController.signal, deadlineMs: requestDeadlineMs,
-            attemptId: compactionAttemptId, maxOutputTokens: bounded.outputTokenBudget },
-          current: currentRequest,
+            attemptId: compactionAttemptId, maxOutputTokens },
+          current: () => currentRequest(content, maxOutputTokens),
         })
-      : currentRequest();
-    const request = (async () => {
-      for (;;) {
-        try { return await requestOnce(); }
-        catch (error) {
-          const safe = classifySummaryError(error);
-          // Explicit terminal errors win over any conflicting busy metadata.
-          const terminal = isQuotaExhaustedError(safe.status ?? 0, safe.code, safe.errorType) || safe.category === "cancelled" || safe.category === "timeout"
-            || ["PROVIDER_UNAVAILABLE", "SUMMARY_TRUNCATED", "INSUFFICIENT_BALANCE"].includes(safe.code ?? "")
-            || safe.errorType === "insufficient_balance_error";
-          const busy = !terminal && ((safe.category === "http" && (safe.status === 503 || safe.status === 429))
-            || /^(capacity|overload(?:ed)?|rate[_-]?limit(?:ed)?)(?:[_-](?:error|exceeded))?$/i.test(safe.errorType ?? "")
-            || ["PLATFORM_LLM_BUSY", "RATE_LIMIT", "CAPACITY", "OVERLOAD", "RESOURCE_EXHAUSTED"].includes(safe.code ?? ""));
-          const delayMs = compactionRetryDelayMs(retryCount);
-          // Reserve at least 5s for a useful attempt AFTER backoff; the original
-          // request deadline and provider timeouts are never extended.
-          if (!busy || attempt >= maxAttempts || requestController.signal.aborted
-            || requestDeadlineMs - Date.now() < delayMs + 5000) throw error;
-          primaryElapsedMs = Date.now() - compactionT0;
-          logCompactionTiming("provider-error", {});
-          emitPhase({ kind: "compaction-retry", attempt: attempt + 1, maxAttempts });
-          await new Promise<void>((resolve, reject) => {
-            const signal = requestController.signal;
-            const cancel = () => { clearTimeout(timer); signal.removeEventListener("abort", cancel); reject(signal.reason); };
-            const timer = setTimeout(() => { signal.removeEventListener("abort", cancel); resolve(); }, delayMs);
-            signal.addEventListener("abort", cancel, { once: true });
-            if (signal.aborted) cancel();
-          });
-          if (requestController.signal.aborted || requestDeadlineMs - Date.now() < 5000) throw error;
-          retryCount++;
-        }
-      }
-    })().then(
+      : currentRequest(content, maxOutputTokens);
+    const request = core.summarize(requestOnce).then(
       (value) => ({ kind: "done" as const, value }),
       (error) => ({ kind: "provider-error" as const, error }),
     );
@@ -1237,7 +993,6 @@ export async function maybeAutoCompactLocalHistory(args: {
     }
     const newSummary = result?.content?.trim() ?? "";
     if (!newSummary) {
-      recordCompactionFailure(dialogId, args.now?.() ?? Date.now());
       logCompactionTiming("empty", { model: result?.model });
       writeCompactionTelemetryOnce("empty", { model: result?.model });
       emitPhase({ kind: "compaction-end" });
@@ -1249,26 +1004,7 @@ export async function maybeAutoCompactLocalHistory(args: {
     // localLoop 构造 compaction 事件 / buildCompactionMetricsFromPlan 同口径。
     const metricsReason: "invalid_summary" | "cold_resume" | "context_budget" =
       invalidSummary ? "invalid_summary" : "context_budget";
-    const metrics = buildCompactionMetricsFromPlan({
-      reason: metricsReason,
-      previousSummary: existingSummary,
-      plan: {
-        msgsToCompress: bounded.coveredMessages,
-        msgsToKeep: [...msgsToCompress.slice(bounded.coveredMessages.length), ...plan.msgsToKeep],
-      },
-      newSummary,
-      summaryUsage: result?.usage as Record<string, unknown> | undefined,
-      summaryInput: {
-        inputTokens: bounded.inputTokens,
-        capTokens: bounded.capTokens,
-        expandedMessages: bounded.expandedMessages,
-        omittedMessages: bounded.omittedMessages,
-      },
-      planCounts: {
-        pendingMessageCount: plan.diagnostics?.pendingMsgCount,
-        plannedCompressCount: plan.diagnostics?.compressCount,
-      },
-    });
+    const metrics = core.metrics(metricsReason, newSummary, result?.usage as Record<string, unknown> | undefined);
     const projectedHistory = projectHistoryWithSummary({ history, summary: newSummary,
       summarizedBeforeId: bounded.summarizedBeforeId });
     // Metrics and safety diagnostics count the actual projected user message too.
@@ -1306,7 +1042,6 @@ export async function maybeAutoCompactLocalHistory(args: {
     if (projectedTokens >= beforeProjectedTokens || candidateOverBudget) {
       const failureMessage = `compaction candidate rejected: ${projectedTokens >= beforeProjectedTokens ? "no token reduction" : "above history budget"} (before=${beforeProjectedTokens}, after=${projectedTokens}, budget=${historyBudget})`;
       console.warn(`[localLoop] ${failureMessage}`);
-      recordCompactionFailure(dialogId, args.now?.() ?? Date.now());
       logCompactionTiming("empty", {});
       writeCompactionTelemetryOnce("unsafe-projection", {
         model: result?.model ?? args.model ?? null,
@@ -1322,15 +1057,7 @@ export async function maybeAutoCompactLocalHistory(args: {
           ...(maxInputItems !== undefined ? { projectedItemCount } : {}) },
       };
     }
-    const bridgedHistory = toPlanCompressionMessages(history);
-    const sourceMeta = await computeSummarySourceMetadata(
-      bridgedHistory,
-      bounded.summarizedBeforeId,
-    );
-    const sourceSegments = buildSummarySourceSegments(
-      bridgedHistory,
-      bounded.summarizedBeforeId,
-    );
+    const sourceMeta = core.metadata();
     if (Date.now() >= summaryDeadlineMs) throw Object.assign(new Error("Summary deadline exceeded"), { compactionReason: "timeout" });
     if (args.abortSignal?.aborted) {
       throw Object.assign(new Error("auto-compaction aborted"), { compactionReason: "aborted" as const });
@@ -1344,7 +1071,6 @@ export async function maybeAutoCompactLocalHistory(args: {
       sourceHash: sourceMeta?.sourceHash,
       sourceCount: sourceMeta?.sourceCount ?? 0,
       schemaVersion: COMPACTION_SUMMARY_SCHEMA_VERSION,
-      ...(sourceSegments.length > 0 ? { sourceSegments } : {}),
       referenceKeys: Array.from(
         new Set(
           history.slice(0, sourceMeta?.sourceCount ?? 0)
@@ -1354,7 +1080,6 @@ export async function maybeAutoCompactLocalHistory(args: {
     };
     await adapter.saveDialogSummary(summarySavePayload);
     saveElapsedMs = Date.now() - saveT0;
-    logSummarySourceDiagnostics("saved", dialogId, history, bounded.summarizedBeforeId);
 
     console.log(formatCompactionMetricsLog(metrics));
     // Opus B′ 诊断：只记数字与 model，不记内容——用于判断绝对上限是否合适、
@@ -1363,11 +1088,31 @@ export async function maybeAutoCompactLocalHistory(args: {
       model: result?.model ?? args.model ?? null,
       outputChars: newSummary.length,
     });
+    let summaryQuality: CompactionSummaryQuality | null = null;
+    let coveredFileOpsCount: number | null = null;
+    try {
+      const coveredFileOps: FileOperation[] = [];
+      for (const msg of bounded.coveredMessages) {
+        if (!Array.isArray(msg.tool_calls)) continue;
+        coveredFileOps.push(...extractFileOperationsFromCalls(msg.tool_calls, canonicalizeToolName));
+      }
+      coveredFileOpsCount = coveredFileOps.length;
+      summaryQuality = inspectCompactionSummaryQuality({
+        newSummary,
+        previousSummary: existingSummary,
+        fileOps: coveredFileOps,
+      });
+    } catch {
+      /* quality inspection is strictly fail-open */
+    }
     writeCompactionTelemetryOnce("success", {
       model: result?.model ?? args.model ?? null,
       metrics,
       beforeProjectedTokens,
       afterProjectedTokens: projectedTokens,
+      summaryUsage: result?.usage as Record<string, unknown> | undefined,
+      fileOpsCount: coveredFileOpsCount,
+      quality: summaryQuality,
     });
 
     emitPhase({ kind: "compaction-end" });
@@ -1430,9 +1175,9 @@ export async function maybeAutoCompactLocalHistory(args: {
       ...(safe.outputChars === undefined ? {} : { outputChars: safe.outputChars }),
     };
     logCompactionTiming(failureReason, {});
-    writeCompactionTelemetryOnce(failureReason, {});
-    const failureNow = args.now?.() ?? Date.now();
-    if (failureReason !== "aborted") recordCompactionFailure(dialogId, failureNow);
+    const telemetryFailureOutcome: CompactionTelemetryOutcome =
+      safe.code === "SUMMARY_TRUNCATED" ? "truncated" : failureReason;
+    writeCompactionTelemetryOnce(telemetryFailureOutcome, {});
     if (failureReason === "aborted") emitPhase({ kind: "compaction-end" });
     else emitPhase({ kind: "compaction-failed", reason: failureReason });
     return {
@@ -1470,7 +1215,6 @@ function emitCompactionPhaseEvent(
     emitLoopEvent(boundary, { kind: "turn-phase", phase: "compacting", atMs, compactionScope: scope } as CompactionLoopEvent);
     emitLoopEvent(boundary, { kind: "compaction-start", atMs, scope } as CompactionLoopEvent);
   } else if (phase.kind === "waiting-provider") emitLoopEvent(boundary, { kind: "turn-phase", phase: "waiting-provider", atMs, compactionScope: scope } as CompactionLoopEvent);
-  else if (phase.kind === "compaction-retry") emitLoopEvent(boundary, { kind: "compaction-retry", atMs, scope, attempt: phase.attempt, maxAttempts: phase.maxAttempts } as CompactionLoopEvent);
   else if (phase.kind === "compaction-end") emitLoopEvent(boundary, { kind: "compaction-end", atMs, scope } as CompactionLoopEvent);
   else emitLoopEvent(boundary, { kind: "compaction-failed", atMs, scope, reason: phase.reason } as CompactionLoopEvent);
 }
@@ -1568,6 +1312,8 @@ export type TurnCompactionController = {
     /** 摘要那次调用的真实用量；调用方负责入本轮账本（救援发生时账本尚未创建）。 */
     usage?: Record<string, unknown>;
   }>;
+  /** T+1 闭环：在压缩后紧接着的下一次 provider 调用完成时回填真实 prompt_tokens 与缓存命中率。 */
+  recordPostCompactionUsage(usage: Record<string, unknown> | undefined, model?: string): void;
 };
 
 export function createTurnCompactionController(args: {
@@ -1601,6 +1347,8 @@ export function createTurnCompactionController(args: {
   contextReferenceResolver?: (reference: AgentRuntimeMessageContent) => boolean;
   /** 摘要调用用量入账（带外，首次保留完整对象，之后合并）。 */
   onUsage: (usage: Record<string, unknown>) => void;
+  /** 可选：覆写压缩可观测 JSONL 路径（供单测隔离）。 */
+  telemetryLogFile?: string;
 }): TurnCompactionController {
   const emitPhase = (phase: LocalAutoCompactionPhase, scope: "initial" | "in-loop") =>
     emitCompactionPhaseEvent(args.boundary, phase, scope);
@@ -1694,6 +1442,14 @@ export function createTurnCompactionController(args: {
         onAttemptUsage: args.onUsage,
         onPhase: (phase) => emitPhase(phase, "initial"),
       });
+      if (compacted.summaryGenerated) {
+        pendingPostCompaction = {
+          dialogId: args.continueDialogId ?? compactionDialogId,
+          triggerPromptTokens: triggerPromptTokens ?? null,
+          estimatedReductionTokens: compacted.metrics?.residentReductionTokens ?? null,
+          model: args.model ?? null,
+        };
+      }
       args.onSelectedSummary?.(compacted.selectedSummary ?? { outcome: "absent" });
       emitObservation(compacted);
       return { history: compacted.history, usage: compacted.usage };
@@ -1712,6 +1468,51 @@ export function createTurnCompactionController(args: {
   };
 
   let lastCompactionOutcome: ContextCompactionOutcome | undefined;
+  let pendingPostCompaction: {
+    dialogId: string;
+    triggerPromptTokens: number | null;
+    estimatedReductionTokens: number | null;
+    model: string | null;
+  } | null = null;
+  const recordPostCompactionUsage: TurnCompactionController["recordPostCompactionUsage"] = (
+    usage,
+    model,
+  ) => {
+    if (!pendingPostCompaction || !usage || typeof usage !== "object") return;
+    const pending = pendingPostCompaction;
+    pendingPostCompaction = null;
+    const rawInput = (usage as Record<string, unknown>).input_tokens ?? (usage as Record<string, unknown>).prompt_tokens;
+    const nextPromptTokens = typeof rawInput === "number" && Number.isFinite(rawInput) && rawInput > 0 ? Math.floor(rawInput) : null;
+    if (nextPromptTokens === null) return;
+    const rawCacheRead = readCacheReadInputTokens(usage as Record<string, unknown>);
+    const nextCacheReadTokens = typeof rawCacheRead === "number" && Number.isFinite(rawCacheRead) && rawCacheRead >= 0 ? Math.floor(rawCacheRead) : null;
+    const nextCacheReadRatio = nextCacheReadTokens !== null ? Number((nextCacheReadTokens / nextPromptTokens).toFixed(4)) : null;
+    const actualTokenDrop = pending.triggerPromptTokens !== null ? pending.triggerPromptTokens - nextPromptTokens : null;
+    const dropErrorRatio =
+      actualTokenDrop !== null &&
+      pending.estimatedReductionTokens !== null &&
+      pending.triggerPromptTokens !== null &&
+      pending.triggerPromptTokens > 0
+        ? Number((Math.abs(actualTokenDrop - pending.estimatedReductionTokens) / pending.triggerPromptTokens).toFixed(4))
+        : null;
+    appendPostCompactionTurnRecord(
+      {
+        schemaVersion: COMPACTION_TELEMETRY_SCHEMA_VERSION,
+        kind: "post-compaction",
+        ts: new Date().toISOString(),
+        dialogId: pending.dialogId,
+        model: model ?? pending.model ?? null,
+        triggerPromptTokens: pending.triggerPromptTokens,
+        nextPromptTokens,
+        nextCacheReadTokens,
+        nextCacheReadRatio,
+        actualTokenDrop,
+        estimatedReductionTokens: pending.estimatedReductionTokens,
+        dropErrorRatio,
+      },
+      args.telemetryLogFile ? { logFile: args.telemetryLogFile } : undefined,
+    );
+  };
   const prepareRequest = async (
     requestOverBudget?: (history: AgentRuntimeChatMessage[]) => boolean,
     initial = false,
@@ -1770,6 +1571,14 @@ export function createTurnCompactionController(args: {
         onPhase: (phase) => emitPhase(phase, initial ? "initial" : "in-loop"),
       });
       lastCompactionOutcome = { result: compacted };
+      if (compacted.summaryGenerated) {
+        pendingPostCompaction = {
+          dialogId: compactionDialogId,
+          triggerPromptTokens: inputTokens > 0 ? inputTokens : null,
+          estimatedReductionTokens: compacted.metrics?.residentReductionTokens ?? null,
+          model: args.model ?? null,
+        };
+      }
       if (compacted.compressed) {
         // 发送视图换投影：prompt 前缀保留，历史部分整体替换。
         // compacted.compressed=false 时 history 是原样返回的 canonical
@@ -1815,5 +1624,5 @@ export function createTurnCompactionController(args: {
     }
   };
 
-  return { getLastCompactionOutcome: () => lastCompactionOutcome, runInitial, maybeCompactInLoop: async () => { await prepareRequest(); }, forceCompact, prepareRequest };
+  return { getLastCompactionOutcome: () => lastCompactionOutcome, runInitial, maybeCompactInLoop: async () => { await prepareRequest(); }, forceCompact, prepareRequest, recordPostCompactionUsage };
 }

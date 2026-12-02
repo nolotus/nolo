@@ -1,4 +1,4 @@
-import { agentAutomationTriggerSchema } from "./agentAutomationSchemas";
+import { agentAutomationTriggerSchema, agentAutomationExecutionTargetSchema, agentAutomationStopPolicySchema } from "./agentAutomationSchemas";
 
 export const queryModelUsageFunctionSchema = {
   name: "queryModelUsage",
@@ -142,10 +142,12 @@ export const queryUserGrowthReportFunctionSchema = {
 export const createAgentAutomationFunctionSchema = {
   name: "createAgentAutomation",
   description:
-    "创建长期 agent automation。支持 cron 定时触发，以及新邮件事件触发（可设 acceptAll 接收全部邮件，或按发件人/主题过滤；*Any 数组字段内部 OR、字段之间 AND）。email 触发只在代码过滤命中后启动后台 Agent run。",
+    "创建长期 agent automation。支持 cron 定时、once 单次定时，以及新邮件事件触发（可设 acceptAll 接收全部邮件，或按发件人/主题过滤；*Any 数组字段内部 OR、字段之间 AND）。email 触发只在代码过滤命中后启动后台 Agent run。",
   parameters: {
     type: "object",
     properties: {
+      requiredToolNames: { type: "array", items: { type: "string" }, maxItems: 32,
+        description: "可选：Server 定时或手动运行所需工具；仅声明依赖，不授予权限。" },
       title: {
         type: "string",
         description: "automation 标题。",
@@ -156,6 +158,8 @@ export const createAgentAutomationFunctionSchema = {
           "automation 每次执行时交给 agent 的完整任务描述，应包含处理目标和必要的通知方式。",
       },
       trigger: agentAutomationTriggerSchema,
+      executionTarget: agentAutomationExecutionTargetSchema,
+      stopPolicy: agentAutomationStopPolicySchema,
       ownerAgentKey: {
         type: "string",
         description: "执行该 automation 的 agentKey。默认使用当前 agent。",
@@ -181,7 +185,7 @@ export const createAgentAutomationFunctionSchema = {
       runOnceNow: {
         type: "boolean",
         description:
-          "cron 创建后可立即试运行；email trigger 不支持，因为创建时没有触发邮件上下文。",
+          "cron 创建后可立即试运行；once 和 email trigger 不支持（email 创建时没有触发邮件上下文）。",
         default: false,
       },
     },
@@ -193,11 +197,13 @@ export const updateAgentAutomationFunctionSchema = {
   name: "updateAgentAutomation",
   description:
     "部分更新一个 agent automation。只允许 owner user（automation 创建者）且 owner agent（automation 的 ownerAgentKey）调用。" +
-    "可更新字段：title、instruction、status（active/paused）、trigger（email trigger 会被重新归一化）、spaceId、subjectRefs。" +
-    "不可更新：id、dbKey、ownerAgentKey、createdBy、createdAt、runStatus。",
+    "可更新字段：title、instruction、status（active/paused）、trigger、executionTarget、stopPolicy、spaceId、subjectRefs。" +
+    "不可更新：id、dbKey、ownerAgentKey、createdBy、createdAt、runStatus、runCount。",
   parameters: {
     type: "object",
     properties: {
+      requiredToolNames: { type: "array", items: { type: "string" }, maxItems: 32,
+        description: "可选：Server 定时或手动运行所需工具；仅声明依赖，不授予权限。" },
       automationKey: {
         type: "string",
         description: "automation 的 dbKey（agent-automation-{userId}-{id}）。",
@@ -210,6 +216,14 @@ export const updateAgentAutomationFunctionSchema = {
         description: "automation 状态。paused 时 dispatcher 不再触发 run。",
       },
       trigger: agentAutomationTriggerSchema,
+      executionTarget: {
+        oneOf: [...agentAutomationExecutionTargetSchema.oneOf, { type: "null" }],
+        description: "New execution target, or null to restore the default.",
+      },
+      stopPolicy: {
+        oneOf: [agentAutomationStopPolicySchema, { type: "null" }],
+        description: "New stop policy, or null to clear it.",
+      },
       spaceId: { type: "string", description: "新的 spaceId；传空字符串清除。" },
       subjectRefs: {
         type: "array",

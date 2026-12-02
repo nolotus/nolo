@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, type Statement } from "bun:sqlite";
 import type {
   AuthorityBatchOperation,
   AuthorityBatchWriter,
@@ -24,15 +24,30 @@ const PRAGMAS = [
 export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
   let db: Database | undefined;
   let isOpen = false;
+  let selectValueStmt: Statement<{ value: string }, [string]> | undefined;
+  let insertStmt: Statement<unknown, [string, string]> | undefined;
+  let deleteStmt: Statement<unknown, [string]> | undefined;
 
   const ensureTable = () => {
     db!.exec(CREATE_TABLE_SQL);
     for (const pragma of PRAGMAS) {
       db!.exec(pragma);
     }
+    selectValueStmt = db!.query("SELECT value FROM kv_store WHERE key = ?");
+    insertStmt = db!.query("INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)");
+    deleteStmt = db!.query("DELETE FROM kv_store WHERE key = ?");
   };
 
   const encodeValue = (value: unknown): string => JSON.stringify(value);
+  const applyOps = (ops: AuthorityBatchOperation[]) => {
+    const insert = insertStmt!;
+    const remove = deleteStmt!;
+    for (const op of ops) {
+      if (op.type === "put") insert.run(op.key, encodeValue(op.value));
+      else remove.run(op.key);
+    }
+  };
+
   const decodeValue = (value: string): unknown => {
     try {
       return JSON.parse(value);
@@ -57,6 +72,9 @@ export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
     },
     async close() {
       if (!isOpen) return;
+      selectValueStmt = undefined;
+      insertStmt = undefined;
+      deleteStmt = undefined;
       if (db) {
         db!.close(false);
         db = undefined;
@@ -64,8 +82,7 @@ export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
       isOpen = false;
     },
     async get(key: string): Promise<any> {
-      const stmt = db!.query("SELECT value FROM kv_store WHERE key = ?");
-      const row = stmt.get(key) as { value: string } | null;
+      const row = selectValueStmt!.get(key);
       if (!row) {
         const err = new Error("NotFound") as Error & { notFound: true };
         err.notFound = true;
@@ -74,56 +91,33 @@ export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
       return decodeValue(row.value);
     },
     async put(key: string, value: unknown) {
-      const stmt = db!.query(
-        "INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)"
-      );
-      stmt.run(key, encodeValue(value));
+      insertStmt!.run(key, encodeValue(value));
     },
     async del(key: string) {
-      const stmt = db!.query("DELETE FROM kv_store WHERE key = ?");
-      stmt.run(key);
+      deleteStmt!.run(key);
+    },
+    async compareAndBatch(checks, ops) {
+      return db!.transaction(() => {
+        const select = selectValueStmt!;
+        for (const [key, expected] of checks) {
+          const row = select.get(key);
+          if ((row?.value ?? null) !== (expected === null ? null : encodeValue(expected))) return false;
+        }
+        applyOps(ops);
+        return true;
+      }).immediate();
     },
     async batchWrite(ops: AuthorityBatchOperation[]) {
-      const insertStmt = db!.query(
-        "INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)"
-      );
-      const deleteStmt = db!.query("DELETE FROM kv_store WHERE key = ?");
-
-      db!.transaction(() => {
-        for (const op of ops) {
-          if (op.type === "put") {
-            insertStmt.run(op.key, encodeValue(op.value));
-          } else {
-            deleteStmt.run(op.key);
-          }
-        }
-      })();
+      db!.transaction(() => applyOps(ops))();
     },
     createBatch(): AuthorityBatchWriter {
       const buffered: AuthorityBatchOperation[] = [];
       return {
-        put(key: string, value: unknown) {
-          buffered.push({ type: "put", key, value });
-        },
-        del(key: string) {
-          buffered.push({ type: "del", key });
-        },
+        put(key, value) { buffered.push({ type: "put", key, value }); },
+        del(key) { buffered.push({ type: "del", key }); },
         async write() {
           const ops = buffered.splice(0, buffered.length);
-          const insertStmt = db!.query(
-            "INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)"
-          );
-          const deleteStmt = db!.query("DELETE FROM kv_store WHERE key = ?");
-
-          db!.transaction(() => {
-            for (const op of ops) {
-              if (op.type === "put") {
-                insertStmt.run(op.key, encodeValue(op.value));
-              } else {
-                deleteStmt.run(op.key);
-              }
-            }
-          })();
+          db!.transaction(() => applyOps(ops))();
         },
       };
     },
@@ -131,7 +125,7 @@ export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
       options: AuthorityIteratorOptions = {}
     ): AsyncIterableIterator<IteratorResult> {
       const conditions: string[] = [];
-      const params: string[] = [];
+      const params: (string | number)[] = [];
 
       if (options.gt !== undefined) {
         conditions.push("key > ?");
@@ -154,7 +148,9 @@ export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
       const orderClause = options.reverse ? "ORDER BY key DESC" : "ORDER BY key ASC";
       const selectClause = options.values === false ? "SELECT key FROM kv_store" : "SELECT key, value FROM kv_store";
 
-      const stmt = db!.query(`${selectClause} ${whereClause} ${orderClause}`);
+      const limited = Number.isSafeInteger(options.limit) && options.limit! >= 0;
+      if (limited) params.push(options.limit!);
+      const stmt = db!.query(`${selectClause} ${whereClause} ${orderClause}${limited ? " LIMIT ?" : ""}`);
       for (const row of stmt.iterate(...params)) {
         const value = options.values === false ? undefined : decodeValue((row as any).value);
         yield [(row as any).key, value];

@@ -4,9 +4,9 @@ import React, { useState, useRef, useCallback, useMemo, useEffect } from "react"
 import { useParams, useNavigate, useSearchParams, useLocation } from "app/routing";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
-import { nanoid } from "nanoid";
+import { ulid } from "ulid";
 import { toast } from "app/utils/toast"
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { addPendingFile } from "chat/dialog/dialogSlice";
 import { useRightSidebar } from "render/layout/RightSidebarContext";
@@ -529,7 +529,7 @@ const SpaceContent: React.FC = () => {
             const text = data.choices?.[0]?.message?.content || "";
 
             dispatch(addPendingFile({
-              id: nanoid(),
+              id: ulid(),
               name: item?.title || key,
               type: "ocr_text",
               ocrText: text,

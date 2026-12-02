@@ -11,7 +11,17 @@ import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
 import { ulid } from "./utils/ulid";
-import { curry } from "rambda";
+function curry2<A, B, R>(fn: (a: A, b: B) => R): {
+  (a: A, b: B): R;
+  (a: A): (b: B) => R;
+} {
+  function curried(a: A): (b: B) => R;
+  function curried(a: A, b: B): R;
+  function curried(a: A, b?: B) {
+    return arguments.length >= 2 ? fn(a, b as B) : (b2: B) => fn(a, b2);
+  }
+  return curried;
+}
 import { DataType } from "create/types";
 
 /* --------------------------------------------------------------------------
@@ -436,7 +446,7 @@ export const memorySubjectKindRange = (
 /* ---- Transaction ---- */
 // 结构为 tx-{userId}-{txId}，与表 key 的租户在前原则一致
 export const createTransactionKey = {
-  record: curry((userId: string, txId: string) =>
+  record: curry2((userId: string, txId: string) =>
     createKey("tx", userId, txId)
   ),
   index: (txId: string) => createKey("tx", "index", txId),
@@ -450,7 +460,7 @@ export const createTransactionKey = {
 // TODO(keys): token 统计相关 key 已经带有 "token" 前缀，整体结构还算统一，
 //             将来如果需要按 tenant 维度聚合，再考虑是否引入 tenantId 作为前缀第二位。
 export const createTokenKey = {
-  record: curry((userId: string, timestamp: number) =>
+  record: curry2((userId: string, timestamp: number) =>
     createKey("token", userId, timestamp.toString())
   ),
   /**
@@ -1133,7 +1143,7 @@ export const createPageKey = {
 /* ---- Agent ---- */
 // 仅使用 DataType.AGENT ("agent") 前缀。
 export const createAgentKey = {
-  private: curry((userId: string, agentId: string) =>
+  private: curry2((userId: string, agentId: string) =>
     createKey(DataType.AGENT, userId, agentId)
   ),
   public: (agentId: string) => createKey(DataType.AGENT, "pub", agentId),

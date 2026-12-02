@@ -1,3 +1,4 @@
+import { hasCliFlag as hasFlag, readCliOption as readOption } from "./cliParseArgs";
 import { t } from "./i18n";
 import type { MachineHeartbeat } from "connector-experimental/protocol";
 import { isRecord } from "core/isRecord";
@@ -155,16 +156,14 @@ export function __resetMalformedMachineToolGrantsWarningsForTests(): void {
   warnedMalformedMachineToolGrants.clear();
 }
 
-// 把授权配置挂到 WS URL 上。未配置时原样返回入参（保证 URL 与旧行为逐字节
-// 一致）；配置存在时走 URL/searchParams 追加，由 searchParams 负责百分号编码
-// （不手工拼字符串，避免破坏已有 query、编码错误）。
-function appendToolGrantsToWsUrl(
+// Advertise strict-cwd protocol support independently of optional tool grants.
+function appendConnectorCapabilitiesToWsUrl(
   wsUrl: string,
   grants: Record<string, unknown> | undefined
 ): string {
-  if (!grants) return wsUrl;
   const target = new URL(wsUrl);
-  target.searchParams.set("toolGrants", JSON.stringify(grants));
+  target.searchParams.set("strictWorkspaceCwd", "1");
+  if (grants) target.searchParams.set("toolGrants", JSON.stringify(grants));
   return target.toString();
 }
 
@@ -174,6 +173,9 @@ type MachineCommandDeps = {
   signal?: AbortSignal;
   cliEntrypointPath?: string;
   maxConnectorAttempts?: number;
+  enableLocalAutomationScheduler?: boolean;
+  scriptDir?: string;
+  createLocalAutomationScheduler?: typeof import("./automation/localAutomationRuntime").createConnectorLocalAutomationScheduler;
   sleep?: (ms: number) => Promise<void>;
   fetchImpl?: CliFetchImpl;
   machineInfo?: () => MachineHeartbeat;
@@ -208,24 +210,7 @@ function writeAuthMissing(output: OutputLike) {
   );
 }
 
-function hasFlag(args: string[], flag: string) {
-  return args.includes(flag);
-}
 
-function readOption(args: string[], flag: string) {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === flag) {
-      const next = args[i + 1];
-      if (typeof next === "string" && !next.startsWith("-")) return next;
-      return "";
-    }
-    if (arg.startsWith(flag + "=")) {
-      return arg.slice(flag.length + 1);
-    }
-  }
-  return "";
-}
 
 function resolveConnectServerUrl(args: string[], env: EnvLike) {
   const fromFlag = readOption(args, "--server-url") || readOption(args, "--server");
@@ -333,6 +318,7 @@ async function defaultExecuteCli(
   options: {
     model?: string;
     timeout?: number;
+    signal?: AbortSignal;
     cwd?: string;
     yolo?: boolean;
     env?: EnvLike;
@@ -449,7 +435,22 @@ export async function runMachineConnectCommand(
     homeDir: deps.connectorHomeDir,
     noloHome: env.NOLO_HOME,
   });
+  let localScheduler: ReturnType<NonNullable<MachineCommandDeps["createLocalAutomationScheduler"]>> | undefined;
   try {
+      const runtimeServerUrl = env.NOLO_CONNECT_RUNTIME_SERVER_URL || env.NOLO_RUNTIME_SERVER_URL || serverUrl;
+      if (deps.enableLocalAutomationScheduler !== false && env.NOLO_DISABLE_LOCAL_AUTOMATION_SCHEDULER !== "1" && !deps.signal?.aborted) {
+        const createScheduler = deps.createLocalAutomationScheduler ??
+          (await import("./automation/localAutomationRuntime")).createConnectorLocalAutomationScheduler;
+        localScheduler = createScheduler({
+          // Prefer the profile bearer for local ownership. Only fall back to
+          // the connector credential if the profile has no bearer of its own.
+          env: { ...env, AUTH_TOKEN: env.AUTH_TOKEN || env.AUTH || authToken, NOLO_SERVER: runtimeServerUrl, NOLO_SERVER_URL: runtimeServerUrl },
+          scriptDir: deps.scriptDir ?? process.cwd(),
+          output: { write: chunk => output.write(chunk), writeErr: chunk => output.write(chunk) },
+          signal: deps.signal,
+        });
+        localScheduler.start();
+      }
       const maxAttempts = deps.maxConnectorAttempts ?? Infinity;
       const sleep = deps.sleep ?? defaultSleep;
       const reconnectDelayMs = resolveConnectorReconnectDelayMs(env);
@@ -472,10 +473,6 @@ export async function runMachineConnectCommand(
         if (deps.signal?.aborted) {
           return 0;
       }
-      const runtimeServerUrl =
-        env.NOLO_CONNECT_RUNTIME_SERVER_URL ||
-        env.NOLO_RUNTIME_SERVER_URL ||
-        serverUrl;
       const sessionResult = await runMachineWsSession({
         env,
         output,
@@ -487,14 +484,14 @@ export async function runMachineConnectCommand(
         serverUrl,
         authToken,
         resolveConnectorWebSocketTarget: async (options) =>
-          appendToolGrantsToWsUrl(
+          appendConnectorCapabilitiesToWsUrl(
             await resolveConnectorWebSocketTarget({
               ...options,
               fetchImpl,
             }),
             toolGrants
           ),
-        onMessage: (message, send) =>
+        onMessage: (message, send, sessionSignal) =>
           handleMachineWsMessageDemux(
             message,
             send,
@@ -518,7 +515,8 @@ export async function runMachineConnectCommand(
                 fetchImpl,
                 {
                   buildConnectorCliPrompt,
-                }
+                },
+                sessionSignal
               )
           ),
       });
@@ -543,12 +541,15 @@ export async function runMachineConnectCommand(
     }
     return 0;
   } finally {
-    instanceLock.release();
-    clearConnectorAlive({
-      machineId,
-      homeDir: deps.connectorHomeDir,
-      noloHome: env.NOLO_HOME,
-    });
+    try { await localScheduler?.stop(); }
+    finally {
+      instanceLock.release();
+      clearConnectorAlive({
+        machineId,
+        homeDir: deps.connectorHomeDir,
+        noloHome: env.NOLO_HOME,
+      });
+    }
   }
 }
 

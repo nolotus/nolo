@@ -1,12 +1,11 @@
+import { useUserPreference, useUserPreferencesActions } from "app/settings/userPreferencesStore";
 // 首页 QuickChat 的 agent 选择器：复用对话页 AgentPickerControl。
 // 语义：空选 = 默认档 nolo（builtinAgentCatalog 的 nolo 条目，当前指向
 // deepseek-flash，原生支持图片输入）；手动选一个 agent
 // 即用该 agent 覆盖默认档（quickChatAutoAgentId）。不再有分类相关档位文案。
 
 import React, { useCallback, useMemo } from "react";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { setSettings } from "app/settings/settingSlice";
+import { useTranslation } from "app/i18n/react";
 import {
   AgentPickerControl,
   type AgentPickerControlProps,
@@ -30,11 +29,9 @@ const QuickChatModeSelector: React.FC<QuickChatModeSelectorProps> = ({
   surface = "default",
 }) => {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
+  const preferences = useUserPreferencesActions();
   const autoAgentId =
-    useAppSelector(
-      (state) => state.settings?.quickChatAutoAgentId as string | undefined,
-    ) || "";
+    useUserPreference((value) => value.quickChatAutoAgentId) || "";
 
   const { candidates } = useAgentPickerCandidates({
     activeAgentId: autoAgentId || null,
@@ -43,9 +40,9 @@ const QuickChatModeSelector: React.FC<QuickChatModeSelectorProps> = ({
 
   const handleSelect = useCallback(
     (agentKey: string) => {
-      dispatch(setSettings({ quickChatAutoAgentId: agentKey }));
+      void preferences.updatePolicy({ quickChatAutoAgentId: agentKey }).catch(console.error);
     },
-    [dispatch],
+    [preferences],
   );
 
   const pickerProps = useMemo<AgentPickerControlProps>(

@@ -28,6 +28,11 @@ export interface SeoLocaleEntry {
     title: string;
     description: string;
   };
+  downloads?: { title: string; description: string };
+  login?: { title: string; description: string };
+  signup?: { title: string; description: string };
+  aup?: { title: string; description: string };
+  guide?: { title: string; description: string };
   notFound: {
     title: string;
     description: string;
@@ -82,6 +87,27 @@ const seoLocale: Partial<Record<Language, SeoLocaleEntry>> = {
       description:
         "The terms for using Nolo: pay-as-you-go points billing, payment processing, refunds, acceptable use, and content safety rules.",
     },
+    downloads: {
+      title: "Download Nolo | Desktop, Mobile & CLI",
+      description:
+        "Download Nolo Desktop for macOS, Windows, and Linux, Nolo CLI, Android APK, or Browser Connector to run your AI team locally.",
+    },
+    login: {
+      title: "Log in | Nolo",
+      description: "Sign in to your Nolo workspace with Google, GitHub, or your account credentials.",
+    },
+    signup: {
+      title: "Sign up | Nolo",
+      description: "Create your Nolo account with Google, GitHub, or email and start building with multi-agent workflows.",
+    },
+    aup: {
+      title: "AIGC Acceptable Use Policy | Nolo",
+      description: "Acceptable use and content safety rules for generating and sharing content on Nolo.",
+    },
+    guide: {
+      title: "Quick Start Guide | Nolo",
+      description: "Get started with Nolo agents, workspaces, tables, pages, and local runtimes.",
+    },
   },
   [Language.ZH_CN]: {
     title: "Nolo — 你的 AI 团队，自己接力把活干完",
@@ -123,6 +149,27 @@ const seoLocale: Partial<Record<Language, SeoLocaleEntry>> = {
       title: "服务条款 | Nolo",
       description:
         "使用 Nolo 的条款：积分按量计费、支付处理、退款政策、可接受使用与内容安全规则。",
+    },
+    downloads: {
+      title: "下载 Nolo 客户端 | 桌面端、移动端与 CLI",
+      description:
+        "下载 Nolo 桌面端（macOS / Windows / Linux）、Nolo CLI、Android 安装包与浏览器连接器，在你自己的设备上运行 AI 团队。",
+    },
+    login: {
+      title: "登录 | Nolo",
+      description: "使用 Google、GitHub 或账号密码登录你的 Nolo 工作区。",
+    },
+    signup: {
+      title: "注册 | Nolo",
+      description: "使用 Google、GitHub 或账号免费创建 Nolo 账号，开始使用多 Agent 工作平台。",
+    },
+    aup: {
+      title: "AIGC 可接受使用规范 | Nolo",
+      description: "了解 Nolo 平台的 AI 内容安全准则与合规使用边界。",
+    },
+    guide: {
+      title: "快速上手指南 | Nolo",
+      description: "快速了解 Nolo 的多 Agent 协作、工作区、表格、文档与本地运行能力。",
     },
   },
   [Language.ZH_HANT]: {

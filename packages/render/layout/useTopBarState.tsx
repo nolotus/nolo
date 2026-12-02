@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useParams, useSearchParams, useNavigate, useLocation } from "app/routing";
 import { toast } from "app/utils/toast"
 import React from "react";
@@ -37,7 +37,7 @@ import { currentWindowOrigin, runShare, type ShareDispatcher } from "./shareWork
 import { resolvePreferredAppRuntimeUrl } from "app/utils/appRuntimeUrl";
 import { buildAppSharePayload } from "app/utils/appSharePayload";
 import { useAppDetail } from "app/hooks/useAppDetail";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import {
   getObjectAssistantLabels,
   useIsMac,
@@ -55,8 +55,7 @@ import {
   resolveObjectAssistantKind,
 } from "chat/dialog/objectAssistantRegistry";
 
-import { selectDeleteShortcut } from "app/settings/settingSlice";
-import { matchShortcut } from "app/settings/shortcutUtils";
+import { getDeleteShortcut, matchShortcut } from "app/settings/shortcutUtils";
 import type { TableMeta } from "render/table/types";
 import { useTableShareActions } from "render/table/useTableShareActions";
 
@@ -105,12 +104,10 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
   const dbSpace = page.dbSpaceId;
   const curSpace = useCurrentSpaceId();
   const currentDialog = useCurrentDialogConfig();
-  const deleteShortcut = useAppSelector(selectDeleteShortcut);
+  const deleteShortcut = getDeleteShortcut();
   // Do NOT subscribe to selectAllMsgs here — every stream token would re-render
   // the whole TopBar. Share handler reads messages from the store on demand.
-  const { currentServer: server, currentToken: token } = useAppSelector(
-    selectRuntimeSnapshot,
-  );
+  const { currentServer: server, currentToken: token } = useRuntimeSnapshot();
 
   const [isScrolled, setIsScrolled] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);

@@ -35,6 +35,14 @@
  * mechanism plus a future `runtimeContext.runKind` field.
  */
 
+/** A remote MCP operation is not proven read-only merely by its name. */
+export const UNCLASSIFIED_MCP_CALL_TOOL = "callMcpTool";
+
+/** The run's deny list is carried all the way to the execution context. */
+export function isMcpCallBlocked(blockedToolNames?: readonly string[] | null): boolean {
+  return blockedToolNames?.some((name) => name.trim() === UNCLASSIFIED_MCP_CALL_TOOL) ?? false;
+}
+
 /** Env-like record — minimal shape so this module is reusable across hosts. */
 export type RunIsolationEnvLike = Record<string, string | undefined>;
 

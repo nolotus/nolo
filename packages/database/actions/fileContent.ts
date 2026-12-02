@@ -1,6 +1,6 @@
 // 文件路径: database/actions/fileContent.ts
 
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { API_ENDPOINTS } from "database/config";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import {
@@ -41,7 +41,7 @@ export const readFileContentAction = async (
         useServerFallback = true,
         localFileId,
     }: { fileId: string; useServerFallback?: boolean; localFileId?: string },
-    thunkApi: DbThunkApi
+    thunkApi: DbDataAccessContext
 ): Promise<{ fileId: string; blob: Blob; source: "local" | "remote" }> => {
     if (!fileId || typeof fileId !== "string") {
         throw new Error("readFileContentAction requires a valid fileId string.");

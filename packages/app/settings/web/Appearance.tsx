@@ -1,5 +1,5 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { ThemePicker } from "app/theme/web/ThemePicker";
 import { DarkModeSwitch } from "app/theme/web/DarkModeSwitch";
 import { DensitySwitch } from "app/theme/web/DensitySwitch";

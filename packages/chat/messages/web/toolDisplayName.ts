@@ -3,6 +3,7 @@ import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
 import { asOptionalJsonRecord } from "../parseJsonRecord";
+import { buildMcpToolTarget } from "./mcpToolPresentation";
 
 /**
  * Locale-independent display labels (zh defaults). Used when i18n misses a key
@@ -11,11 +12,15 @@ import { asOptionalJsonRecord } from "../parseJsonRecord";
 const TOOL_DISPLAY_NAME_DEFAULTS: Record<string, string> = {
   tool: "工具",
   globFiles: "查找文件",
+  searchFiles: "搜索文件内容",
+  readPastedText: "读取粘贴文本",
   glob_files: "查找文件",
   codeSearch: "代码搜索",
   code_search: "代码搜索",
   readFile: "读取文件",
   read_file: "读取文件",
+  read_image: "查看图片",
+  readImage: "查看图片",
   writeFile: "写入文件",
   write_file: "写入文件",
   editFile: "修改文件",
@@ -50,6 +55,9 @@ const TOOL_DISPLAY_NAME_DEFAULTS: Record<string, string> = {
   fetchWebpage: "抓取网页",
   fetch_webpage: "抓取网页",
   loadSkill: "加载技能",
+  listMcpConnections: "MCP 连接",
+  listMcpTools: "MCP 工具",
+  callMcpTool: "MCP 工具调用",
 };
 
 /** Strip provider prefixes and normalize casing for known tools. */
@@ -371,6 +379,12 @@ export function formatToolRowHeaderSummary(args: {
         asOptionalTrimmedString(toolArgs?.subjectId) ??
         asOptionalTrimmedString(toolArgs?.rowDbKey) ??
         asOptionalTrimmedString(toolArgs?.subjectKind);
+      break;
+    case "listMcpConnections":
+    case "listMcpTools":
+    case "callMcpTool":
+      // Shared with the Web tool row: one mapping for MCP operands.
+      detail = buildMcpToolTarget(normalizedToolName, toolArgs);
       break;
     case "deleteDialogs":
       detail = asOptionalTrimmedString(toolArgs?.query);

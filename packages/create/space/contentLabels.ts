@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import type { TFunction } from "app/i18n/fastI18n";
 import { ContentType, type FileCategory } from "app/types";
 
 export const getFileCategoryLabel = (

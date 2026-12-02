@@ -7,8 +7,11 @@
  */
 export const rememberMemoryFunctionSchema = {
   name: "rememberMemory",
+  // Responses may make optional properties required when strict is omitted.
+  // The two modes rely on omission (including omitted fields inside patch).
+  strict: false,
   description: [
-    "记用户偏好、纠正、Space 共识；「记住/以后都/别再/下次」默认写。不记一次性细节；进度用 mode=work + patch。",
+    "记长期用户偏好、纠正、Space 共识；「记住/以后都/别再/下次」默认写。个人表达、语气、回复结构等长期偏好用 content + scope=user，省略 mode 和工作字段；仅当前回复的要求不固化。只有真实任务接续进度才用 mode=work + patch。",
     "无 topicKey 时，调用本工具是写入新记录，底层不保证自动识别、合并或替代同一事实的旧记录；同一事实沿用 topicKey：退役旧版，留审计链。严禁模型自行调用 deleteMemory 维护版本或归档旧条。",
     "物理删除（deleteMemory）严格受限：仅在用户明确要求删除且仅限自身权限；冲突从当前输入。",
     "禁存易过期快照（配额、冷却、部署状态），实时查。kind=procedural 须 recurrenceEvidence，否则降级 episodic。",
@@ -23,7 +26,7 @@ export const rememberMemoryFunctionSchema = {
       activityId: { type: "string", description: "更新：已有工作 ID。" },
       expectedRevision: { type: "integer", minimum: 1, description: "更新：上次读取版本。" },
       changeId: { type: "string", description: "每逻辑请求新 ID，重试复用。" },
-      patch: { type: "object", description: "work 专用；更新缺 goal 则沿用。", properties: { goal: { type: "string", description: "新建必填，非空，≤4096。" }, constraints: { type: "array", items: { type: "string" } }, openItems: { type: "array", items: { type: "string" } }, nextStep: { type: "string" }, status: { type: "string", enum: ["active", "paused", "completed", "cancelled"] } } },
+      patch: { type: "object", description: "work 专用。新建必须给真实 goal；更新若目标未变则完全省略 goal，不填空字符串或 null。", properties: { goal: { type: "string", description: "新建必填，非空，≤4096。" }, constraints: { type: "array", items: { type: "string" } }, openItems: { type: "array", items: { type: "string" } }, nextStep: { type: "string" }, status: { type: "string", enum: ["active", "paused", "completed", "cancelled"] } } },
       content: {
         type: "string",
         description:

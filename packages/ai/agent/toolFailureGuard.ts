@@ -1,3 +1,6 @@
+import { readAgentRunStopEvidence, type AgentRunStopEvidence } from "core/agentRunStopReason";
+import { scrubSecrets } from "agent-runtime/secretScrubber";
+import { sanitizeToolErrorText } from "./toolErrorReport";
 import { canonicalizeToolName } from "ai/tools/toolNameAliases";
 import { isRecord } from "core/isRecord";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -69,7 +72,7 @@ export function recordConsecutiveToolFailure(
   toolCall: ToolFailureGuardToolCall,
   toolResult: string,
   maxConsecutiveFailures = 3,
-): string | null {
+): { content: string; evidence: AgentRunStopEvidence } | null {
   const parsed = parseToolResult(toolResult);
   const error = getToolError(parsed);
   if (!error) {
@@ -93,9 +96,16 @@ export function recordConsecutiveToolFailure(
 
   if (guard.count < maxConsecutiveFailures) return null;
 
-  return [
-    `已停止工具循环：${toolName} 使用同一组参数连续 ${guard.count} 次返回同一个错误。`,
-    `错误：${error}`,
+  const clean = (text: unknown) => scrubSecrets(sanitizeToolErrorText(text)).cleaned;
+  const evidence = readAgentRunStopEvidence({
+    stopReason: "repeated_tool_failure",
+    failedToolName: clean(toolName),
+    toolErrorCode: clean(parsed?.errorCode ?? parsed?.code ?? error),
+  })!;
+  const errorPreview = clean(error).split(/\r?\n/, 1)[0].slice(0, 240);
+  return { evidence, content: [
+    `已停止工具循环：${evidence.failedToolName ?? "工具"} 使用同一组参数连续 ${guard.count} 次返回同一个错误。`,
+    `错误：${errorPreview}`,
     "请先调整参数、换一种操作路径，或向用户确认后再继续；不要继续重复同一个失败调用。",
-  ].join("\n");
+  ].join("\n") };
 }

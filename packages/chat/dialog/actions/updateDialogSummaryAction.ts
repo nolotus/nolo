@@ -1,3 +1,4 @@
+import { selectAllMsgs } from "chat/messages/storeMessage";
 import { isAbortError } from "core/abortError";
 // 文件路径: packages/chat/dialog/actions/updateDialogSummaryAction.ts
 
@@ -30,18 +31,6 @@ import {
 
 // --- 辅助函数 ---
 
-const getMessagesForDialogFromState = (
-    state: RootState,
-    dialogId: string
-): Message[] => {
-    const msgsState = state.message.dialogStateById[dialogId]?.msgs;
-    if (!msgsState || !msgsState.ids) return [];
-
-    return (msgsState.ids as string[]).flatMap((id) => {
-        const msg = msgsState.entities[id];
-        return msg ? [msg as Message] : [];
-    });
-};
 
 /**
  * Web 端没有 tool name alias 系统，直接用原始 tool name。
@@ -157,7 +146,7 @@ export const updateDialogSummaryAction = async (
 
         // 2. 获取消息
         const allMsgs =
-            preFetchedMessages || getMessagesForDialogFromState(state, dialogId);
+            preFetchedMessages || selectAllMsgs(state, dialogId);
 
         // 3. 纯函数决策：是否压缩 / 压缩多少 / 压缩哪些
         const plan = planCompression({

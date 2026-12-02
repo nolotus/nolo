@@ -112,3 +112,39 @@ export const toggleBulletedList = (editor: Editor) =>
 
 export const toggleTaskList = (editor: Editor) =>
   applyListVariant(editor, "task");
+
+export interface InsertResourceEmbedInput {
+  resourceType: "app" | "table" | "page" | "attachment";
+  resourceId: string;
+  displayMode?: "card" | "embed" | "inline";
+  title?: string;
+  viewId?: string;
+}
+
+export const insertResourceEmbed = (
+  editor: Editor,
+  input: InsertResourceEmbedInput,
+  at?: Path,
+) => {
+  const node: Element = {
+    type: "resource-embed",
+    resourceType: input.resourceType,
+    resourceId: input.resourceId,
+    displayMode: input.displayMode ?? "embed",
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.viewId ? { viewId: input.viewId } : {}),
+    children: [{ text: "" }],
+  };
+  if (at) {
+    Transforms.insertNodes(editor, node, { at });
+  } else {
+    Transforms.insertNodes(editor, node);
+  }
+};
+
+export const removeResourceEmbed = (editor: Editor, at: Path) => {
+  Transforms.removeNodes(editor, {
+    at,
+    match: (n) => isCustomElement(n) && n.type === "resource-embed",
+  });
+};

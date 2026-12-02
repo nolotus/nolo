@@ -1,11 +1,13 @@
+import { ANTHROPIC_FOLDED_USER_CONTENT } from "../integrations/anthropic/anthropicToolDiscovery";
+import { filterToolDiscoveryHistory } from "./toolDiscovery";
 import { hasAssembledAgentPrompt } from "./types";
 import type { AgentRuntimeChatMessage } from "./types";
 import { randomUUID } from "node:crypto";
 
 import {
-  anthropicOAuthModelMaxOutputTokens,
+  anthropicPublishedMaxOutputTokens,
   isAdaptiveThinkingModelId,
-} from "integrations/anthropic/anthropicOAuthModels";
+} from "integrations/anthropic/anthropicModels";
 import {
   createProviderCallTimingTracker,
   finalizeProviderCallTiming,
@@ -331,12 +333,13 @@ function pushMessage(
   messages: JsonRecord[],
   role: "user" | "assistant",
   content: JsonRecord[],
+  trackFoldedUserContent = false,
 ): void {
   if (content.length === 0) return;
   const previous = messages.at(-1);
   if (previous?.role === role && Array.isArray(previous.content)) {
     const previousBlocks = previous.content as JsonRecord[];
-    if (role === "user" && foldIntoTrailingToolResult(previousBlocks, content)) return;
+    if (role === "user" && foldIntoTrailingToolResult(previousBlocks, content, trackFoldedUserContent)) return;
     previousBlocks.push(...content);
     return;
   }
@@ -359,6 +362,7 @@ function pushMessage(
 function foldIntoTrailingToolResult(
   blocks: JsonRecord[],
   extra: JsonRecord[],
+  trackFoldedUserContent: boolean,
 ): boolean {
   const last = blocks.at(-1);
   if (!last || last.type !== "tool_result") return false;
@@ -371,6 +375,10 @@ function foldIntoTrailingToolResult(
       ? (last.content as JsonRecord[])
       : [];
   last.content = [...existing, ...extra];
+  if (trackFoldedUserContent) {
+    const source = last as JsonRecord & { [ANTHROPIC_FOLDED_USER_CONTENT]?: JsonRecord[] };
+    source[ANTHROPIC_FOLDED_USER_CONTENT] = [...(source[ANTHROPIC_FOLDED_USER_CONTENT] ?? []), ...extra];
+  }
   return true;
 }
 
@@ -429,10 +437,11 @@ import { resolveAgentImageInputSupport, resolveToolImagePolicy } from "../ai/llm
 export function buildAnthropicMessagesBody(args: {
   agentConfig: AgentRuntimeAgentConfig;
   openAiBody: JsonRecord;
+  retainToolDiscoveryHistory?: boolean;
 }): JsonRecord {
   const mode = resolveCacheMode();
   const rawMessages = Array.isArray(args.openAiBody.messages)
-    ? args.openAiBody.messages
+    ? filterToolDiscoveryHistory(args.openAiBody.messages as AgentRuntimeChatMessage[], args.retainToolDiscoveryHistory)
     : [];
   const system: JsonRecord[] = [];
   if (!hasAssembledAgentPrompt(rawMessages) && args.agentConfig.prompt?.trim()) {
@@ -443,7 +452,7 @@ export function buildAnthropicMessagesBody(args: {
 
   for (const raw of rawMessages) {
     if (!raw || typeof raw !== "object") continue;
-    const message = raw as JsonRecord;
+    const message = raw as unknown as JsonRecord;
     const role = String(message.role ?? "");
     if (role === "system" || role === "developer") {
       const stablePrefixChars = Number(message.stable_prefix_chars);
@@ -533,7 +542,7 @@ export function buildAnthropicMessagesBody(args: {
         });
       }
     }
-    pushMessage(messages, role, blocks);
+    pushMessage(messages, role, blocks, args.retainToolDiscoveryHistory);
   }
 
   assertNonEmptyToolResults(messages);
@@ -590,7 +599,7 @@ export function buildAnthropicMessagesBody(args: {
     typeof maxTokensRaw === "number" && Number.isFinite(maxTokensRaw)
       ? Math.max(1, Math.floor(maxTokensRaw))
       : Math.min(
-          anthropicOAuthModelMaxOutputTokens(model) ?? DEFAULT_MAX_TOKENS,
+          anthropicPublishedMaxOutputTokens(model) ?? DEFAULT_MAX_TOKENS,
           NON_STREAMING_MAX_TOKENS,
         );
 

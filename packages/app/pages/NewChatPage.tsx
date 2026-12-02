@@ -1,5 +1,5 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useSearchParams } from "app/routing";
 import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
 import QuickChat from "./QuickChat";

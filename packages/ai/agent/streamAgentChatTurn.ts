@@ -1,3 +1,8 @@
+import { PUBLIC_GPT_IMAGE_2_GENERATOR_AGENT_KEY } from "core/builtinAgents";
+import { googleSessionServer } from "core/googleSessionScope";
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
+import { resolveDesktopSafeServer } from "app/settings/runtimeServerStore";
+import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
 import { createUserBatchExecution, snapshotUserBatchInput } from "chat/messages/userBatchExecution";
 import { selectAdmittedMessages } from "chat/messages/pendingUserMessages";
 // 文件路径: packages/ai/agent/streamAgentChatTurn.ts
@@ -9,6 +14,7 @@ import { asOptionalTrimmedString } from "core/optionalString";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { asTrimmedString } from "core/trimmedString";
 import { createDialogMessageKeyAndId } from "database/keys";
+import { ulid } from "database/utils/ulid";
 import { DataType } from "create/types";
 import { isLiveAudioOnlyAgent } from "./isLiveAudioOnlyAgent";
 import { projectDesktopToolUiContent } from "./projectDesktopToolUiContent";
@@ -45,12 +51,6 @@ import {
 } from "chat/messages/messageSlice";
 import { persistToolMessages } from "chat/messages/persistToolMessage";
 import { deliverHtmlArtifactToolResult } from "chat/messages/web/htmlArtifactEventChannel";
-import {
-    selectMaxExecutionTime,
-} from "app/settings/fieldSelectors";
-import {
-    selectCurrentServer,
-} from "app/settings/serverSelectors";
 import { filterAndCleanMessages, serializeAgentRunMessages } from "integrations/openai/filterAndCleanMessages";
 import {
     getFullChatContextKeys,
@@ -132,7 +132,14 @@ import {
   targetForRunKind,
 } from "app/utils/desktopActionGateChannel";
 // never in messages/transcript/persistence.
+import { resolveDialogAgentMode } from "chat/dialog/dialogAgentPolicy";
 import { prepareTools } from "../tools/prepareTools";
+import { resolveToolBaseUrl } from "../tools/toolApiClient";
+import {
+    isWebMcpTurnAllowed,
+    resolveWebTurnMcpInjection,
+    stripMcpWebTools,
+} from "../tools/mcpWebTools";
 
 // ── extracted pure modules ──────────────────────────────────────────────
 import {
@@ -509,13 +516,21 @@ export const streamAgentChatTurnHandler = async (
         userInput,
         dialogKey: explicitDialogKey,
         parentMessageId,
-        runtimeOptions,
+        runtimeOptions: requestedRuntimeOptions,
         quickChatPerfStartedAt,
         ephemeralReferences,
         contextBlocks,
     } = args;
     const { getState, dispatch, rejectWithValue } = thunkApi;
     const state = getState() as RootState;
+    // One immutable snapshot for this turn, including tools invoked after model requests.
+    const accountPolicy = getUserPreferencesStore(getState).getSnapshot();
+    const runtimeServers = getRuntimeServerSnapshot(state);
+    const currentServer = googleSessionServer(selectIdentityToken(state), runtimeServers.currentServer) ??
+        resolveDesktopSafeServer(runtimeServers.currentServer);
+    const serverBase = currentServer; // Explicit proxy targets have separate credential checks below.
+    const runtimeOptions = requestedRuntimeOptions && Object.freeze({ ...requestedRuntimeOptions });
+    const turnThunkApi = { ...thunkApi, accountPolicy, serverBase, runtimeServers };
 
     // 🚀 额外引入一个 Loop 控制器，用于中止整个 Agent 循环
     const loopController = new AbortController();
@@ -761,7 +776,6 @@ export const streamAgentChatTurnHandler = async (
                     agentConfig.dbKey,
                 );
                 const cleanedMessages = filterAndCleanMessages(visibleMessages);
-                const currentServer = selectCurrentServer(currentState);
                 remoteTransientMessageId = messageId;
                 let accumulated = "";
                 let totalTurnUsage: any = undefined;
@@ -897,8 +911,8 @@ export const streamAgentChatTurnHandler = async (
                             }
                             // 工具事件投影成 tool 卡片（assistant_tool_calls / tool_result）
                             remoteToolHandlers.handleToolPayload(payload);
-                            if (payload.type === "text" && typeof payload.content === "string") {
-                                accumulated += payload.content;
+                            if ((payload.type === "text" || payload.type === "text_replace") && typeof payload.content === "string") {
+                                accumulated = payload.type === "text_replace" ? payload.content : accumulated + payload.content;
                                 dispatch(messageStreaming({
                                     id: messageId,
                                     dialogId,
@@ -1265,7 +1279,7 @@ export const streamAgentChatTurnHandler = async (
 
         // All client loops share the same execution ownership fence; a new
         // turn replaces it even when an older controller has not aborted yet.
-        turnPhaseTurnId = `turn-phase:${dialogId}:${crypto.randomUUID()}`;
+        turnPhaseTurnId = `turn-phase:${dialogId}:${ulid()}`;
         claimDialogTurnPhase({ dialogKey, turnId: turnPhaseTurnId });
 
         if (shouldUseDesktopLocalRuntime(agentConfig, explicitTarget)) {
@@ -1276,16 +1290,6 @@ export const streamAgentChatTurnHandler = async (
                     : null;
             loopKey = `loop:${dialogId}`;
             dispatch(addActiveController({ messageId: loopKey, controller: loopController, dialogKey }));
-
-            // Turn-scoped token for pre-delta turn phase (review 修复 5)：本 turn
-            // 拥有的 phase 由它背书。先 claim 接管 ownership（上一 turn 若没来得及
-            // 清理，claim 会把残留相位清掉），之后迟到的旧 turn status 帧与旧 turn
-            // 的 finally 都会被 store 拒绝，既不会污染新 turn 的相位，也不会把新
-            // turn 的相位清掉。
-            turnPhaseTurnId = `turn-phase:${dialogId}:${Date.now().toString(36)}:${Math.random()
-              .toString(36)
-              .slice(2, 8)}`;
-            claimDialogTurnPhase({ dialogKey, turnId: turnPhaseTurnId });
 
             const ownsDesktopTurn = () =>
                 !loopController.signal.aborted && !thunkApi.signal.aborted &&
@@ -1523,6 +1527,8 @@ export const streamAgentChatTurnHandler = async (
                                     ...(toolEvent.argumentsPreview
                                         ? {
                                             toolPayload: {
+                                                toolName: toolEvent.toolName,
+                                                status: "running" as const,
                                                 input: {
                                                     command: toolEvent.argumentsPreview,
                                                     cmd: toolEvent.argumentsPreview,
@@ -1995,7 +2001,6 @@ export const streamAgentChatTurnHandler = async (
 
         const explicitServerBase =
             asOptionalTrimmedString(args.serverBase) ?? null;
-        const currentServer = selectCurrentServer(state);
         const normalizedRequestedServerBase =
             explicitServerBase && normalizeServerOrigin(explicitServerBase);
         const normalizedCurrentServer = normalizeServerOrigin(
@@ -2202,8 +2207,8 @@ export const streamAgentChatTurnHandler = async (
                             }
                             // 工具事件投影成 tool 卡片（assistant_tool_calls / tool_result）
                             remoteToolHandlers.handleToolPayload(payload);
-                            if (payload.type === "text" && typeof payload.content === "string") {
-                                accumulated += payload.content;
+                            if ((payload.type === "text" || payload.type === "text_replace") && typeof payload.content === "string") {
+                                accumulated = payload.type === "text_replace" ? payload.content : accumulated + payload.content;
                                 dispatch(messageStreaming({
                                     id: messageId,
                                     dialogId,
@@ -2278,6 +2283,7 @@ export const streamAgentChatTurnHandler = async (
         // Shared turn tool context resolver: Single Source of Truth for mentions,
         // references and context pages across both server-owned admission and legacy client paths.
         const activeDialogConfig =
+            selectDialogConfigByKey(getState(), dialogKey) ??
             selectDialogConfigByKey(getState(), explicitDialogKey) ??
             selectCurrentDialogConfig(getState()) ??
             currentDialog;
@@ -2327,7 +2333,7 @@ export const streamAgentChatTurnHandler = async (
         // Resolve account contributions from this turn's captured preference snapshot.
         const accountSkillRuntime = agentConfigWithReferences.runtimePromptAlreadyInMessages
             ? null
-            : await resolveUserSkillRuntime(agentConfigWithReferences, state.settings);
+            : await resolveUserSkillRuntime(agentConfigWithReferences, accountPolicy);
         const agentConfigWithTools = resolveWebAgentRuntimeToolSurface(
             mergeAgentToolsWithRuntime(
                 agentConfigWithReferences,
@@ -2336,13 +2342,56 @@ export const streamAgentChatTurnHandler = async (
                 runtimeOptions,
                 state,
                 accountSkillRuntime,
+                accountPolicy.systemBuiltinSkills,
             ),
             state,
         );
-        const agentConfigForCall = applyImageConfigRuntimeOverride(
+        let effectiveContextBlocks = contextBlocks;
+        let agentConfigForCall = applyImageConfigRuntimeOverride(
             agentConfigWithTools,
             runtimeOptions,
         );
+        const currentUserId = selectIdentityUserId(state);
+        const dialogAgentMode = activeDialogConfig
+            ? resolveDialogAgentMode(activeDialogConfig)
+            : undefined;
+        if (
+            !isWebMcpTurnAllowed({
+                currentUserId,
+                agentConfig: agentConfigForCall as any,
+                agentKey,
+                dialogAgentMode,
+            })
+        ) {
+            if (Array.isArray(agentConfigForCall.tools)) {
+                agentConfigForCall = {
+                    ...agentConfigForCall,
+                    tools: stripMcpWebTools(agentConfigForCall.tools),
+                };
+            }
+        } else {
+            const mcpInjection = await resolveWebTurnMcpInjection({
+                userId: currentUserId,
+                token: selectIdentityToken(state),
+                baseUrl: resolveToolBaseUrl(currentServer),
+                agentKey,
+                agentConfig: agentConfigForCall as any,
+                dialogAgentMode,
+                signal: loopController.signal,
+            });
+            if (mcpInjection.tools) {
+                agentConfigForCall = {
+                    ...agentConfigForCall,
+                    tools: mcpInjection.tools,
+                };
+            }
+            if (mcpInjection.directoryPrompt) {
+                effectiveContextBlocks = [
+                    ...(effectiveContextBlocks ?? []),
+                    mcpInjection.directoryPrompt,
+                ];
+            }
+        }
 
         const effectiveAgentConfig = agentConfigForCall;
         const initialImageGenerationState = resolveImageGenerationStreamingState(
@@ -2362,7 +2411,7 @@ export const streamAgentChatTurnHandler = async (
 
         // 🔹 Response-style 模型：与 completions 一样走完整 Agent Loop
         if (isRespModel) {
-            const maxExecutionTime = selectMaxExecutionTime(state);
+            const maxExecutionTime = accountPolicy.maxExecutionTime;
             const MAX_TIME_MS = maxExecutionTime > 0 ? maxExecutionTime : 240_000;
             const startTime = Date.now();
 
@@ -2472,7 +2521,7 @@ export const streamAgentChatTurnHandler = async (
                     agentConfigForCall,
                 );
                 logQuickChatPerfStage(quickChatPerfStartedAt, "stream-agent-dynamic-context-decision", {
-                    hasRuntimeOptions: !!runtimeOptions,
+                    hasRuntimeOptions: !!requestedRuntimeOptions,
                     isSimpleTextInput: isSimpleTextInput(userInput),
                     referenceKeyCount: currentDialog?.referenceKeys?.length ?? 0,
                     willSkipDynamicContext,
@@ -2497,13 +2546,14 @@ export const streamAgentChatTurnHandler = async (
                         mergedContentCache,
                         dialogKey,
                         quickChatPerfStartedAt,
+                        serverBase,
                     );
                 logQuickChatPerfStage(quickChatPerfStartedAt, "stream-agent-dynamic-context-ready", {
                     responseApi: true,
                 });
                 const contexts = withRequestContextBlocks(
                     mergeContexts(staticContexts, dynamicContexts),
-                    contextBlocks,
+                    effectiveContextBlocks,
                 );
 
                 const rawMessages = selectAdmittedMessages(selectAllMsgs(loopState, dialogId));
@@ -2553,7 +2603,7 @@ export const streamAgentChatTurnHandler = async (
                     rescue: (availableHistoryTokens) => updateDialogSummaryAction({
                         dialogKey, force: true, reason: "budget_rescue", availableHistoryTokens,
                         contextWindow: ctxWindow, preserveLatestUserByProjection: true,
-                    }, { ...thunkApi, signal: loopController.signal }),
+                    }, { ...turnThunkApi, signal: loopController.signal }),
                     build: async () => {
                         const summaryConfig = selectById(getState() as RootState, dialogKey) as DialogConfig | undefined;
                         const refreshedContexts = { ...contexts, dialogSummary: summaryConfig?.summary || null };
@@ -2598,12 +2648,20 @@ export const streamAgentChatTurnHandler = async (
                     return sendOpenAIResponseRequest({
                     bodyData,
                     agentConfig: agentConfigForCall,
-                    thunkApi,
+                    thunkApi: turnThunkApi,
                     dialogKey,
                     parentMessageId: currentParentMessageId,
                     messageMetadata: streamingMessageMetadata,
                     quickChatPerfStartedAt,
                     fallbackBodyData,
+                    ...(agentConfigForCall.dbKey === PUBLIC_GPT_IMAGE_2_GENERATOR_AGENT_KEY ? {
+                        currentReferenceImageUrls: extractImageUrlsFromMessages([{
+                            role: "user",
+                            content: activeTurnUserMessageId
+                                ? rawMessages.find(message => message.role === "user" && message.id === activeTurnUserMessageId)?.content
+                                : appendTempUserInput ? agentRunUserInput : undefined,
+                        }] as Parameters<typeof extractImageUrlsFromMessages>[0]),
+                    } : {}),
                     userMessageId: workMemoryUserMessageId(dialogId, activeTurnUserMessageId),
                 }); }, })).unwrap();
                 if (isTurnAborted()) return { aborted: true };
@@ -2707,7 +2765,7 @@ export const streamAgentChatTurnHandler = async (
         }
 
         // 🔹 Completions-style 模型：Agent Loop
-        const maxExecutionTime = selectMaxExecutionTime(state);
+        const maxExecutionTime = accountPolicy.maxExecutionTime;
 
         const MAX_TIME_MS = maxExecutionTime > 0 ? maxExecutionTime : 240_000;
         const startTime = Date.now();
@@ -2813,7 +2871,7 @@ export const streamAgentChatTurnHandler = async (
                 agentConfigForCall,
             );
             logQuickChatPerfStage(quickChatPerfStartedAt, "stream-agent-dynamic-context-decision", {
-                hasRuntimeOptions: !!runtimeOptions,
+                hasRuntimeOptions: !!requestedRuntimeOptions,
                 isSimpleTextInput: isSimpleTextInput(userInput),
                 referenceKeyCount: currentDialog?.referenceKeys?.length ?? 0,
                 willSkipDynamicContext,
@@ -2839,6 +2897,7 @@ export const streamAgentChatTurnHandler = async (
                     mergedContentCache,
                     dialogKey,
                     quickChatPerfStartedAt,
+                    serverBase,
                 );
             logQuickChatPerfStage(quickChatPerfStartedAt, "stream-agent-dynamic-context-ready", {
                 responseApi: false,
@@ -2847,7 +2906,7 @@ export const streamAgentChatTurnHandler = async (
             // 合并静态和动态上下文
             const contexts = withRequestContextBlocks(
                 mergeContexts(staticContexts, dynamicContexts),
-                contextBlocks,
+                effectiveContextBlocks,
             );
 
             const rawMessages = selectAdmittedMessages(selectAllMsgs(loopState, dialogId));
@@ -2898,7 +2957,7 @@ export const streamAgentChatTurnHandler = async (
                 rescue: (availableHistoryTokens) => updateDialogSummaryAction({
                     dialogKey, force: true, reason: "budget_rescue", availableHistoryTokens,
                     contextWindow: ctxWindow, preserveLatestUserByProjection: true,
-                }, { ...thunkApi, signal: loopController.signal }),
+                }, { ...turnThunkApi, signal: loopController.signal }),
                 build: async () => {
                     const summaryConfig = selectById(getState() as RootState, dialogKey) as DialogConfig | undefined;
                     const refreshedContexts = { ...contexts, dialogSummary: summaryConfig?.summary || null };
@@ -2923,7 +2982,7 @@ export const streamAgentChatTurnHandler = async (
                         buildFinalCompletionsRequestBody(bodyData, agentConfigForCall,
                             shouldDisableQuickChatToolsForDirectAnswer(quickChatPerfStartedAt, userInput, runtimeOptions, currentDialog)),
                         { shouldInline: shouldInlineImageUrlsForAgent(agentConfigForCall),
-                            serverUrl: selectCurrentServer(getState() as RootState), signal: loopController.signal },
+                            serverUrl: currentServer, signal: loopController.signal },
                     );
                     return { value: { bodyData: finalBody, dynamicMessages, stableMessages }, wireBodies: [buildEmptyCompletionRepairBody(finalBody)] };
                 },
@@ -2960,7 +3019,7 @@ export const streamAgentChatTurnHandler = async (
                     return sendOpenAICompletionsRequest({
                 bodyData,
                 agentConfig: agentConfigForCall,
-                thunkApi,
+                thunkApi: turnThunkApi,
                 dialogKey,
                 parentMessageId: currentParentMessageId,
                 messageMetadata: streamingMessageMetadata,

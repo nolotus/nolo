@@ -1,6 +1,6 @@
 // ai/llm/providers.ts
+import { declaresNoloPlatformSource } from "../../agent-runtime/agentRoutingConfig";
 import { anthropicModels } from "integrations/anthropic/anthropicModels";
-import { anthropicOAuthModels } from "integrations/anthropic/anthropicOAuthModels";
 import { googleModels } from "integrations/google/models";
 import { openAIModels } from "integrations/openai/models";
 import { openrouterModels } from "ai/llm/openrouterModels";
@@ -111,7 +111,7 @@ const MODEL_MAP = {
 } as const;
 
 export const MODEL_LOOKUP_MAP = {
-  anthropic: [...anthropicModels, ...anthropicOAuthModels],
+  anthropic: [...anthropicModels],
   devin: devinModels,
   xai: xaiModels,
   "opencode-go": opencodeGoModels,
@@ -382,6 +382,8 @@ export const DEFAULT_MODEL = {
 
 /** 统一获取 ChatCompletion / Responses 等端点 */
 export function getApiEndpoint(agent: Agent): string {
+  // Hosted nolo endpoints are chosen by the server, not by the stored custom URL.
+  if (declaresNoloPlatformSource(agent)) return "";
   const { provider, customProviderUrl, endpointKey, model } = agent;
   const effectiveProvider = provider;
   const effectiveModel = model;
@@ -409,14 +411,14 @@ export function getApiEndpoint(agent: Agent): string {
    * 使用 customProviderUrl + 自己的 apiKey，上面已经 return 了。
    * 只有 customProviderUrl 为空时才会走到这里报错。
    *
-   * 降级路径：OAuth subscription agent（chatgpt/xai/antigravity/claude/cursor）
+   * 降级路径：OAuth subscription agent（chatgpt/xai/cursor/devin）
    * 创建时 apiSource="custom" 但 customProviderUrl 可为空——URL 在运行时
    * 由 provider endpoint 表解析。当 useServerProxy 未显式设置时，如果
    * agent 有 apiKeyRef（OAuth）或已知 platform provider，自动走 server proxy。
    * 这修复了 startAgentRun 派发子任务时 useServerProxy 未被传递导致的 crash。
    */
   const OAUTH_API_KEY_REFS = new Set([
-    "chatgpt", "xai", "antigravity", "claude", "cursor",
+    "chatgpt", "xai", "cursor", "devin",
   ]);
   // 平台托管（nolo）与 legacy（ollama-cloud / deepseek）供应商：本地无默认端点，
   // 统一由服务端按模型决议（chatHandler / loopUpstream 共享平台路由），直连返回 ""。

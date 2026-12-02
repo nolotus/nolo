@@ -1,12 +1,9 @@
-import { anthropicGrantRemainingMs } from "../../agent-runtime/anthropicOAuth";
 import { defaultOpenBrowser } from "../authCommands";
 import {
   syncCredentialToServer,
   resolveServerSyncConfig,
   type ServerSyncConfig,
 } from "../oauth/authCommand";
-import { runAnthropicOAuthLogin } from "../oauth/flows/anthropic";
-import { runAntigravityOAuthLogin } from "../oauth/flows/antigravity";
 import { runCloudflareOAuthLogin } from "../oauth/flows/cloudflare";
 import { runCursorOAuthLogin } from "../oauth/flows/cursor";
 import { runDevinOAuthLogin } from "../oauth/flows/devin";
@@ -33,18 +30,14 @@ import { redactSecrets } from "./redactSecrets";
 import { runSelectDialog, type SelectDialogItem } from "./selectDialog";
 
 export const TUI_AUTH_PROVIDERS: readonly OAuthProvider[] = [
-  "claude",
   "chatgpt",
-  "antigravity",
   "xai",
   "cursor",
   "devin",
 ] as const;
 
 export const PROVIDER_DISPLAY_NAMES: Record<OAuthProvider, string> = {
-  claude: "Claude (Anthropic)",
   chatgpt: "ChatGPT (OpenAI)",
-  antigravity: "Antigravity (Google)",
   xai: "xAI (Grok)",
   cursor: "Cursor",
   devin: "Devin",
@@ -88,25 +81,6 @@ function padRight(str: string, width: number): string {
   return diff > 0 ? str + " ".repeat(diff) : str;
 }
 
-export function formatGrantRemaining(
-  provider: OAuthProvider,
-  credential: OAuthCredential | null,
-  now: number,
-): string {
-  if (provider !== "claude" || !credential) return "-";
-  // 复用 agent-runtime 的单一实现（读 metadata.grantedAt，而非会随刷新变化的
-  // obtainedAt）；未记录 grantedAt 时返回 undefined。
-  const rem = anthropicGrantRemainingMs(credential, now);
-  if (rem === undefined) return "-";
-  if (rem <= 0) return t("auth.grantExpired");
-  const days = Math.floor(rem / (24 * 3600 * 1000));
-  const hours = Math.floor((rem % (24 * 3600 * 1000)) / (3600 * 1000));
-  if (days > 0) return `${days}d ${hours}h`;
-  const minutes = Math.floor(rem / (60 * 1000));
-  if (minutes > 0) return `${minutes}m`;
-  return "<1m";
-}
-
 export function formatLocalStatus(
   credential: OAuthCredential | null,
   now: number,
@@ -143,12 +117,8 @@ export function toAuthProviderPickerItems(
     const brandName = PROVIDER_DISPLAY_NAMES[provider] ?? provider;
     const label = `${padRight(brandName, 26)} ${statusLabel}`;
 
-    const grantPart = formatGrantRemaining(provider, cred, now);
     const syncPart = formatServerSyncStatus(cred);
     const detailParts: string[] = [];
-    if (provider === "claude" && cred && grantPart !== "-") {
-      detailParts.push(`${t("auth.statusColGrantRemaining")}: ${grantPart}`);
-    }
     if (cred && syncPart !== "-") {
       detailParts.push(syncPart);
     }
@@ -197,7 +167,6 @@ export function renderAuthStatusPanel(
   const headers = [
     t("auth.statusColProvider"),
     t("auth.statusColLocalStatus"),
-    t("auth.statusColGrantRemaining"),
     t("auth.statusColServerSync"),
   ];
 
@@ -206,7 +175,6 @@ export function renderAuthStatusPanel(
     return [
       provider,
       formatLocalStatus(cred, now),
-      formatGrantRemaining(provider, cred, now),
       formatServerSyncStatus(cred),
     ];
   });
@@ -365,9 +333,7 @@ export async function runTuiAuth(
 
   let credential: OAuthCredential;
   try {
-    if (provider === "claude") {
-      credential = await runAnthropicOAuthLogin(flowDeps);
-    } else if (provider === "chatgpt") {
+    if (provider === "chatgpt") {
       const useDeviceCode = rest.includes("--device-code");
       credential = useDeviceCode
         ? await runOpenAiCodexDeviceCode(flowDeps)
@@ -381,10 +347,8 @@ export async function runTuiAuth(
       credential = await runCursorOAuthLogin(flowDeps);
     } else if (provider === "devin") {
       credential = await runDevinOAuthLogin(flowDeps);
-    } else if (provider === "cloudflare") {
-      credential = await runCloudflareOAuthLogin(flowDeps);
     } else {
-      credential = await runAntigravityOAuthLogin(flowDeps);
+      credential = await runCloudflareOAuthLogin(flowDeps);
     }
   } catch (err) {
     const errorText = classifyAuthFlowError(err, provider);

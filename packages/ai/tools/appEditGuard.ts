@@ -8,7 +8,13 @@ type AppSourceSnapshot = {
   files?: Array<{ name?: string | null; code?: string | null }> | null;
 };
 
-const TOKEN_FILE_PATTERN = /(tokens|theme|design-?system)\.(t|j)sx?$/i;
+const TOKEN_FILE_PATTERN = /(tokens|theme|design-?system)\.(css|(t|j)sx?)$/i;
+const RESOURCE_MANIFEST_PATTERN = /(^|\/)nolo\.app\.json$/i;
+const RESOURCE_BINDING_MARKERS = [
+  "NoloAppSdk",
+  "nolo-app-sdk.js",
+  "/api/table/public-submit",
+];
 const SMALL_VISUAL_RE =
   /(font|typography|text size|text bigger|font size|color|spacing|padding|margin|radius|shadow|line-height|letter-spacing|字号|字体|字重|颜色|配色|圆角|阴影|间距|留白)/i;
 const BROAD_CHANGE_RE =
@@ -119,6 +125,11 @@ const hasLargeStructureChange = (previousCode: string, nextCode: string): boolea
 
 const hasLogicMarkerChange = (previousCode: string, nextCode: string): boolean =>
   LOGIC_MARKERS.some((marker) => previousCode.includes(marker) !== nextCode.includes(marker));
+
+const hasResourceBindingMarkerChange = (previousCode: string, nextCode: string): boolean =>
+  RESOURCE_BINDING_MARKERS.some(
+    (marker) => previousCode.includes(marker) !== nextCode.includes(marker)
+  );
 
 const STYLE_FIELDS = [
   "fontSize",
@@ -257,9 +268,19 @@ export const evaluateSmallVisualEditGuard = (params: {
   }
 
   for (const fileName of changedFiles) {
+    if (RESOURCE_MANIFEST_PATTERN.test(fileName)) {
+      issueCodes.push("resource-binding-change");
+      evidence.push(`文件 ${fileName} 改动了应用资源绑定清单（nolo.app.json）`);
+      continue;
+    }
     if (TOKEN_FILE_PATTERN.test(fileName)) continue;
     const previousCode = previousByName.get(fileName) ?? "";
     const nextCode = nextByName.get(fileName) ?? "";
+
+    if (hasResourceBindingMarkerChange(previousCode, nextCode)) {
+      issueCodes.push("resource-binding-change");
+      evidence.push(`文件 ${fileName} 出现了官方 SDK 或资源绑定通道变化`);
+    }
 
     if (hasLogicMarkerChange(previousCode, nextCode)) {
       issueCodes.push("logic-change");
@@ -295,7 +316,8 @@ export const evaluateSmallVisualEditGuard = (params: {
   }
 
   const suggestedFiles = [...new Set([...changedFiles, ...addedFiles])];
-  const revertFiles = [...new Set([...deletedFiles, ...nonTokenAddedFiles])];
+  const changedManifestFiles = changedFiles.filter((name) => RESOURCE_MANIFEST_PATTERN.test(name));
+  const revertFiles = [...new Set([...deletedFiles, ...nonTokenAddedFiles, ...changedManifestFiles])];
   const keepFiles = [
     ...new Set([
       ...changedFiles.filter((name) => !revertFiles.includes(name)),

@@ -321,9 +321,13 @@ export default {
         firecrawl_search: "Firecrawl search",
         read_file: "Read file",
         readFile: "Read file",
+        read_image: "Read image",
+        readImage: "Read image",
         writeFile: "Write file",
         editFile: "Edit file",
         globFiles: "Find files",
+        searchFiles: "Search file contents",
+        readPastedText: "Read pasted text",
         searchWorkspace: "Search workspace",
         readWorkspaceFile: "Read file",
         writeWorkspaceFile: "Write file",
@@ -380,6 +384,10 @@ export default {
         runStreamingAgent: "Handoff",
       },
       toolActivity: {
+        readImage: "Read image",
+        shell: { "读取": "Read", "推送": "Push" },
+        moreImages: "({{count}} images)",
+        batchCount: "{{count}} tool calls",
         unknown: "Unknown",
         attention: {
           failure: "Failed",
@@ -399,6 +407,7 @@ export default {
       toolExecLocation: {
         line: "Ran on {{device}} · {{root}}",
         unknown: "Execution location unknown",
+        server: "Ran on the server",
       },
       runtimeTarget: {
         intentBadge: "Target: {{device}} (intent)",
@@ -906,9 +915,13 @@ export default {
         firecrawl_search: "Firecrawl 搜索",
         read_file: "读取文件",
         readFile: "读取文件",
+        read_image: "查看图片",
+        readImage: "查看图片",
         writeFile: "写入文件",
         editFile: "修改文件",
         globFiles: "查找文件",
+        searchFiles: "搜索文件内容",
+        readPastedText: "读取粘贴文本",
         searchWorkspace: "搜索工作区",
         readWorkspaceFile: "读取文件",
         writeWorkspaceFile: "写入文件",
@@ -965,6 +978,10 @@ export default {
         runStreamingAgent: "转交",
       },
       toolActivity: {
+        readImage: "查看图片",
+        shell: { "读取": "读取", "推送": "推送" },
+        moreImages: "等 {{count}} 张",
+        batchCount: "{{count}} 次工具调用",
         unknown: "状态未知",
         attention: {
           failure: "失败",
@@ -984,6 +1001,7 @@ export default {
       toolExecLocation: {
         line: "在 {{device}} · {{root}} 执行",
         unknown: "执行位置未知",
+        server: "在服务端执行",
       },
       runtimeTarget: {
         intentBadge: "目标：{{device}}（意图）",
@@ -1489,6 +1507,8 @@ export default {
         writeFile: "寫入檔案",
         editFile: "修改檔案",
         globFiles: "查找檔案",
+        searchFiles: "搜尋檔案內容",
+        readPastedText: "讀取貼上文字",
         searchWorkspace: "搜尋工作區",
         readWorkspaceFile: "讀取檔案",
         writeWorkspaceFile: "寫入檔案",
@@ -1545,6 +1565,7 @@ export default {
         runStreamingAgent: "轉交",
       },
       toolActivity: {
+        shell: { "读取": "讀取", "推送": "推送" },
         unknown: "狀態未知",
         attention: {
           failure: "失敗",
@@ -1564,6 +1585,7 @@ export default {
       toolExecLocation: {
         line: "在 {{device}} · {{root}} 執行",
         unknown: "執行位置未知",
+        server: "在伺服端執行",
       },
       runtimeTarget: {
         intentBadge: "目標：{{device}}（意圖）",
@@ -2096,6 +2118,8 @@ export default {
         writeFile: "ファイル書き込み",
         editFile: "ファイル編集",
         globFiles: "ファイル検索",
+        searchFiles: "ファイル内容を検索",
+        readPastedText: "貼り付けたテキストを読む",
         searchWorkspace: "ワークスペース検索",
         readWorkspaceFile: "ファイル読み取り",
         writeWorkspaceFile: "ファイル書き込み",
@@ -2152,6 +2176,7 @@ export default {
         runStreamingAgent: "引き継ぎ",
       },
       toolActivity: {
+        shell: { "读取": "読む", "推送": "プッシュ" },
         unknown: "状態不明",
         attention: {
           failure: "失敗",
@@ -2171,6 +2196,7 @@ export default {
       toolExecLocation: {
         line: "{{device}} · {{root}} で実行",
         unknown: "実行場所は不明です",
+        server: "サーバーで実行",
       },
       runtimeTarget: {
         intentBadge: "ターゲット: {{device}}（意図）",
@@ -2676,6 +2702,8 @@ export default {
         writeFile: "Datei schreiben",
         editFile: "Datei bearbeiten",
         globFiles: "Dateien suchen",
+        searchFiles: "Dateiinhalte suchen",
+        readPastedText: "Eingefügten Text lesen",
         searchWorkspace: "Arbeitsbereich durchsuchen",
         readWorkspaceFile: "Datei lesen",
         writeWorkspaceFile: "Datei schreiben",
@@ -2732,6 +2760,7 @@ export default {
         runStreamingAgent: "Übergeben",
       },
       toolActivity: {
+        shell: { "读取": "Lesen", "推送": "Pushen" },
         unknown: "Unbekannt",
         attention: {
           failure: "Fehlgeschlagen",
@@ -2751,6 +2780,7 @@ export default {
       toolExecLocation: {
         line: "Ausgeführt auf {{device}} · {{root}}",
         unknown: "Ausführungsort unbekannt",
+        server: "Auf dem Server ausgeführt",
       },
       runtimeTarget: {
         intentBadge: "Ziel: {{device}} (Absicht)",
@@ -3245,6 +3275,8 @@ export default {
         writeFile: "Escribir archivo",
         editFile: "Editar archivo",
         globFiles: "Buscar archivos",
+        searchFiles: "Buscar en archivos",
+        readPastedText: "Leer texto pegado",
         searchWorkspace: "Buscar en espacio de trabajo",
         readWorkspaceFile: "Leer archivo",
         writeWorkspaceFile: "Escribir archivo",
@@ -3301,6 +3333,7 @@ export default {
         runStreamingAgent: "Transferir",
       },
       toolActivity: {
+        shell: { "读取": "Leer", "推送": "Enviar" },
         unknown: "Desconocido",
         attention: {
           failure: "Fallido",
@@ -3320,6 +3353,7 @@ export default {
       toolExecLocation: {
         line: "Ejecutado en {{device}} · {{root}}",
         unknown: "Ubicación de ejecución desconocida",
+        server: "Ejecutado en el servidor",
       },
       runtimeTarget: {
         intentBadge: "Destino: {{device}} (intención)",

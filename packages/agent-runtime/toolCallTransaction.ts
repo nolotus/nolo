@@ -405,6 +405,7 @@ export async function executeToolCall(args: {
   loopTiming: LocalLoopTiming;
   userInputText: string;
   getDirectWorkSource?: () => Promise<string | undefined>;
+  shouldReportToolError?: (toolName: string, code: unknown) => boolean;
   runToolNames?: string[];
   /** 仅用于截断诊断留痕（provider/model/finish_reason），不影响执行。 */
   diagnosticContext?: ToolArgsDiagnosticContext;
@@ -752,6 +753,8 @@ export async function executeToolCall(args: {
     );
   } catch (error) {
     const finishedAt = Date.now();
+    const code = (error as { code?: unknown } | null | undefined)?.code;
+    const report = args.shouldReportToolError?.(toolName, code) !== false;
     emitLoopEvent(
       boundary,
       {
@@ -771,6 +774,7 @@ export async function executeToolCall(args: {
         toolName,
         elapsedMs: Math.max(0, finishedAt - startedAt),
         message: toErrorMessage(error),
+        ...(!report ? { repeatedDeterministicFailure: true } : {}),
       },
     );
     // abort 优先：race 赢后必须原样上抛（error 上带 pendingToolName），

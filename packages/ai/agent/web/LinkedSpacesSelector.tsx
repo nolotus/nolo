@@ -8,7 +8,7 @@
  */
 
 import React, { useState, useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useSelector } from "react-redux";
 import { LuPlus, LuX, LuFolder } from "react-icons/lu";
 import Button from "render/web/ui/Button";

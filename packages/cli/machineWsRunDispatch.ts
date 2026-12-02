@@ -1,3 +1,14 @@
+import { getExecutionStoppedPromise } from "ai/agent/cliExecutor";
+import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { withQueueLock } from "./agentRunControl";
+import { resolveConnectorStateDir } from "./connectorInstanceLock";
+import type { ConnectorRunStreamEvent } from "connector-experimental/protocol";
+import { isConnectorWorkspaceRequest } from "agent-runtime/connectorWorkspaceRequest";
+import { isCursorOAuthAgent } from "agent-runtime/cursor/isCursorOAuthAgent";
+import { isCliProviderAgentConfig } from "./client/agentRunTypes";
+import { ConnectorWorkspaceError, resolveAuthorizedConnectorWorkspaceCwd } from "./connectorWorkspaceCwd";
 // Orchestration entry for connector-payload-driven machine WS run
 // dispatch. Pure helpers live in `./machineWsRunDispatchPurity`; the
 // permission policy, prompt materialization, and connector artifact
@@ -26,6 +37,7 @@ import {
   readRuntimePromptPageMeta as defaultReadRuntimePromptPageMeta,
 } from "./machineWsPromptMaterialization";
 import {
+  WindowsConnectorCliFencingUnsupportedError,
   buildArtifactProgress,
   defaultRunConnectorLocalRuntimeAgent,
   extractMultimodalUserInput,
@@ -34,11 +46,13 @@ import {
   isMachineBoundLocalCustomProvider,
   logConnectorRun,
   localRuntimeEnvFromPolicy,
+  normalizeConnectorLocalAgentConfig,
   normalizeConnectorRunTimeoutMs,
   requestsLocalWorkspaceRuntime,
   runtimePolicyFromConnectorPayload,
   runtimeWorkspacePermissionPolicy,
   scopePermissionPolicyToRuntimeWorkspace,
+  strictConnectorWorkspacePolicy,
   summarizeAgentConfigForLogs,
   withForwardedUserAuthToken,
   type ConnectorLocalRunResult,
@@ -48,6 +62,22 @@ import {
   type MachineWsRunDispatchDeps,
   type PermissionPolicy,
 } from "./machineWsRunDispatchPurity";
+import {
+  isDialogTurnRef,
+  type DialogTurnAuthority,
+  type DialogTurnRef,
+} from "shared/contracts/dialogTurnAuthority";
+import { resolveLocalUserId } from "./client/cliAgentConfigHelpers";
+import type { HybridRecordStore } from "./client/hybridRecordStore";
+import { getOrCreateSharedStore } from "./client/localRuntimeDialog";
+import {
+  acquireLocalDialogTurnLease,
+  DialogTurnBusyError,
+  resolveLocalDialogTurnAuthority,
+  sanitizeDialogTurnIdentifier,
+  startDialogTurnHeartbeat,
+  type DialogTurnLease,
+} from "./client/localDialogTurnAuthority";
 import type { CliFetchImpl } from "./cliFetch";
 import {
   readChatgptWebImageLocalJobMeta,
@@ -89,7 +119,79 @@ type EnvLike = Record<string, string | undefined>;
 // turn for that requestId. Entries are removed in the finally block of
 // the run, with an identity check against the controller so a later run
 // reusing the same requestId is never accidentally deregistered.
-const activeRunAbortControllers = new Map<string, AbortController>();
+const activeRunAbortControllers = new Map<string, { controller: AbortController; sessionSignal?: AbortSignal }>();
+
+// Bounded fast path if persistence is temporarily unavailable.
+const pendingLeaseReleases = new Map<string, Set<string>>();
+let maxPendingLeaseReleases = 1024;
+export function __setConnectorLeaseRecoveryCapacityForTest(capacity: number) {
+  maxPendingLeaseReleases = capacity;
+}
+let pendingLeaseReleaseCount = 0;
+const releaseKey = (file: string, { userId, dialogId }: DialogTurnRef) => JSON.stringify([file, userId, dialogId]);
+type PendingLeaseRelease = { dialogRef: DialogTurnRef; runToken: string };
+
+function readPendingReleases(file: string): PendingLeaseRelease[] {
+  let raw: string;
+  try { raw = readFileSync(file, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("Invalid Connector pending lease release file");
+  return value.filter((entry): entry is PendingLeaseRelease => isRecord(entry) &&
+    isDialogTurnRef(entry.dialogRef) && typeof entry.runToken === "string" && entry.runToken.length > 0);
+}
+
+async function updatePendingReleases(file: string, update: (entries: PendingLeaseRelease[]) => PendingLeaseRelease[]) {
+  try {
+    await withQueueLock(file, () => {
+      const entries = readPendingReleases(file);
+      const next = update(entries);
+      if (entries === next || (!entries.length && !next.length)) return;
+      const temp = `${file}.${randomUUID()}.tmp`;
+      writeFileSync(temp, JSON.stringify(next), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      renameSync(temp, file);
+    });
+  } catch (error) {
+    logConnectorRun("agent.run.recovery.file_error", { error: toErrorMessage(error) });
+  }
+}
+
+async function endConnectorTurn(authority: DialogTurnAuthority, dialogRef: DialogTurnRef, runToken: string, reason: string) {
+  const { status } = await authority.endDialogTurn({ dialogRef, runToken, reason });
+  // On mismatch the old token is gone; the replacement lease must be left alone.
+  if (status !== "ended" && status !== "already_idle" && status !== "token_mismatch") {
+    throw new Error(`Connector turn release rejected (${status})`);
+  }
+}
+
+async function recoverPendingLeaseReleases(authority: DialogTurnAuthority, dialogRef: DialogTurnRef, file: string) {
+  const key = releaseKey(file, dialogRef);
+  const cached = pendingLeaseReleases.get(key);
+  const tokens = new Set(cached);
+  try {
+    for (const entry of readPendingReleases(file)) {
+      if (releaseKey(file, entry.dialogRef) === key) tokens.add(entry.runToken);
+    }
+  } catch (error) {
+    logConnectorRun("agent.run.recovery.file_error", { error: toErrorMessage(error) });
+  }
+  const cleared = new Set<string>();
+  for (const token of tokens) {
+    try {
+      await endConnectorTurn(authority, dialogRef, token, "pending_release_recovery");
+      cleared.add(token);
+      if (cached?.delete(token)) pendingLeaseReleaseCount--;
+    } catch {
+      // Keep the exact token for the next attempt.
+    }
+  }
+  if (cached && !cached.size && pendingLeaseReleases.get(key) === cached) pendingLeaseReleases.delete(key);
+  if (cleared.size) await updatePendingReleases(file, entries => entries.filter(entry =>
+    releaseKey(file, entry.dialogRef) !== key || !cleared.has(entry.runToken)));
+}
 
 export async function handleConnectorRunMessage(
   message: string,
@@ -97,8 +199,10 @@ export async function handleConnectorRunMessage(
   executeCli: LocalCliExecutor,
   runtimeEnv: EnvLike,
   fetchImpl?: CliFetchImpl,
-  deps: MachineWsRunDispatchDeps = {}
+  deps: MachineWsRunDispatchDeps = {},
+  sessionSignal?: AbortSignal,
 ) {
+  if (sessionSignal?.aborted) return;
   let parsed: unknown;
   try {
     parsed = JSON.parse(message);
@@ -112,19 +216,23 @@ export async function handleConnectorRunMessage(
   // emits the agent.run.result with cancelled: true. Unknown requestId
   // (run already finished or never started) is silently ignored.
   if (parsed.type === "agent.run.cancel") {
-    const controller = activeRunAbortControllers.get(requestId);
-    if (controller) {
-      controller.abort(new Error("agent.run.cancel received from server"));
+    const run = activeRunAbortControllers.get(requestId);
+    if (run && run.sessionSignal === sessionSignal) {
+      run.controller.abort(new Error("agent.run.cancel received from server"));
     }
     return;
   }
-  if (parsed.type !== "agent.run") return;
+  const strictFrame = parsed.type === "agent.run.strict-workspace";
+  if (parsed.type !== "agent.run" && !strictFrame) return;
   const payload = asRecordOrEmpty(parsed.payload);
   const agentConfig: Record<string, unknown> = asRecordOrEmpty(payload.agentConfig);
   const runAbortController = new AbortController();
   // Register before any await so a concurrent agent.run.cancel frame can
   // find this controller. Remove in the finally below (with identity check).
-  activeRunAbortControllers.set(requestId, runAbortController);
+  const activeRun: NonNullable<ReturnType<typeof activeRunAbortControllers.get>> = { controller: runAbortController, sessionSignal };
+  activeRunAbortControllers.set(requestId, activeRun);
+  const abortRunOnDisconnect = () => runAbortController.abort(sessionSignal?.reason);
+  sessionSignal?.addEventListener("abort", abortRunOnDisconnect, { once: true });
   const sendProgress = (progress: ConnectorRunProgress) => {
     send(JSON.stringify({
       type: "agent.run.progress",
@@ -147,10 +255,52 @@ export async function handleConnectorRunMessage(
     deps.runConnectorLocalRuntimeAgent ?? defaultRunConnectorLocalRuntimeAgent;
   const runChatgptWebImageLocalJob =
     deps.runChatgptWebImageLocalJob ?? defaultRunChatgptWebImageLocalJob;
+  let pendingReleaseFile: string | undefined;
+  let executionStopped: Promise<void> | undefined;
+  let connectorTurnAuthority: DialogTurnAuthority | undefined;
+  let connectorTurnLease: DialogTurnLease | undefined;
+  let connectorTurnHeartbeat: { stop: () => void } | undefined;
+  let terminalMessage: string | undefined;
+  const stageTerminalResult = (body: Record<string, unknown>) => {
+    terminalMessage = JSON.stringify({ type: "agent.run.result", requestId, ...body });
+  };
+  const releaseConnectorTurnLeaseWithRecovery = async (authority: DialogTurnAuthority, { dialogRef, runToken }: DialogTurnLease) => {
+    const reason = runAbortController.signal.aborted ? "connector_aborted" : "connector_finally";
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await endConnectorTurn(authority, dialogRef, runToken, reason);
+        return;
+      } catch (error) {
+        if (attempt === 3) {
+          if (pendingReleaseFile) {
+            const file = pendingReleaseFile;
+            const key = releaseKey(file, dialogRef);
+            const tokens = pendingLeaseReleases.get(key) ?? new Set<string>();
+            if (!tokens.has(runToken) && pendingLeaseReleaseCount < maxPendingLeaseReleases) {
+              tokens.add(runToken);
+              pendingLeaseReleases.set(key, tokens);
+              pendingLeaseReleaseCount++;
+            }
+            await updatePendingReleases(file, entries => entries.some(entry =>
+              releaseKey(file, entry.dialogRef) === key && entry.runToken === runToken)
+              ? entries : [...entries, { dialogRef, runToken }]);
+          }
+          throw error;
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 15 * attempt));
+      }
+    }
+  };
   try {
+    const strictRequest = payload.workspaceRequest;
+    if ((strictFrame || strictRequest !== undefined) && !isConnectorWorkspaceRequest(strictRequest)) {
+      throw new ConnectorWorkspaceError("workspace_path_unauthorized", "Invalid strict workspace request.");
+    }
+    const workspaceRequest = isConnectorWorkspaceRequest(strictRequest) ? strictRequest : undefined;
     // Local job: ChatGPT web image via Oracle — never falls through to CLI/runtime.
     const chatgptWebImageJob = readChatgptWebImageLocalJobMeta(payload);
     if (chatgptWebImageJob) {
+      if (workspaceRequest) throw new ConnectorWorkspaceError("workspace_execution_unsupported", "Local jobs cannot honor strict workspaces.");
       logConnectorRun("agent.run.local-job.start", {
         requestId,
         localJob: "chatgptWebImageGenerate",
@@ -167,9 +317,7 @@ export async function handleConnectorRunMessage(
         serverBase: chatgptWebImageJob.serverBase,
       });
       const galleryRawData = jobResult.rawData;
-      send(JSON.stringify({
-        type: "agent.run.result",
-        requestId,
+      stageTerminalResult({
         result: {
           content: JSON.stringify(galleryRawData),
           model: "chatgpt-web",
@@ -180,7 +328,7 @@ export async function handleConnectorRunMessage(
             imageCount: galleryRawData.imageCount,
           },
         },
-      }));
+      });
       return;
     }
 
@@ -190,7 +338,114 @@ export async function handleConnectorRunMessage(
     const userInput = extractedInput.text;
     const connectorImageUrls = extractedInput.imageUrls;
     const timeout = normalizeConnectorRunTimeoutMs(payload.timeoutMs);
-    let cwd = resolveConnectorRunCwd({ env: runtimeEnv, policy: machinePermissionPolicy });
+    // NOLO_CONNECTOR_WORKDIR is the connector's host-configured boundary. If
+    // absent, use the existing per-agent machine policy roots; never process.cwd
+    // or the legacy NOLO_AGENT_WORKDIR fallback as a strict grant.
+    const hostRoot = runtimeEnv.NOLO_CONNECTOR_WORKDIR;
+    const cwd = workspaceRequest
+      ? resolveAuthorizedConnectorWorkspaceCwd(workspaceRequest.path, hostRoot ? [hostRoot] : machinePermissionPolicy.writableRoots)
+      : resolveConnectorRunCwd({ env: runtimeEnv, policy: machinePermissionPolicy });
+    const strictPermission = workspaceRequest
+      ? strictConnectorWorkspacePolicy(machinePermissionPolicy, runtimePolicy, cwd)
+      : undefined;
+    const effectiveRuntimeEnv = withForwardedUserAuthToken(runtimeEnv, parsed);
+    const metaRecord = asRecordOrEmpty(readField(payload, "meta"));
+    const targetDialogId =
+      asOptionalTrimmedString(readField(payload, "continueDialogId")) ??
+      asOptionalTrimmedString(readField(payload, "dialogId")) ??
+      asOptionalTrimmedString(readField(metaRecord, "continueDialogId")) ??
+      asOptionalTrimmedString(readField(metaRecord, "dialogId"));
+    const targetUserId = resolveLocalUserId(effectiveRuntimeEnv);
+    const dialogRef = { userId: targetUserId, dialogId: targetDialogId };
+    const requiresLocalLease = isDialogTurnRef(dialogRef);
+    const blockLocalCli = (deps.platform ?? process.platform) === "win32" && requiresLocalLease;
+    if (blockLocalCli && isCliProviderAgentConfig(normalizeConnectorLocalAgentConfig(agentConfig))) {
+      throw new WindowsConnectorCliFencingUnsupportedError();
+    }
+    // Use the same predicates as the local transports: CLI subprocesses and
+    // Cursor's inline workspace calls do not pass through adapter.executeTool.
+    if (strictPermission && (
+      isCliProviderAgentConfig(agentConfig) ||
+      isCursorOAuthAgent({ apiKeyRef: asOptionalTrimmedString(agentConfig.apiKeyRef) })
+    )) {
+      throw new ConnectorWorkspaceError("workspace_execution_unsupported", "Provider cannot enforce strict workspace permissions.");
+    }
+    let connectorSharedStore: HybridRecordStore | undefined = deps.sharedStore;
+    const acquireConnectorTurnIfNeeded = async (keepTurnActive = false): Promise<boolean> => {
+      if (!requiresLocalLease) {
+        return true;
+      }
+      let authority = deps.dialogTurnAuthority;
+      if (!authority && deps.getDialogTurnAuthority) {
+        authority = await deps.getDialogTurnAuthority({ env: effectiveRuntimeEnv });
+      }
+      if (!authority) {
+        connectorSharedStore ??= await getOrCreateSharedStore({
+          env: effectiveRuntimeEnv,
+          cwd,
+          fetchImpl,
+        });
+        authority = resolveLocalDialogTurnAuthority(connectorSharedStore);
+      }
+      connectorTurnAuthority = authority;
+      const runId = sanitizeDialogTurnIdentifier(
+        asOptionalTrimmedString(readField(payload, "runId")) ?? `conn-${requestId}`,
+        "conn",
+      );
+      pendingReleaseFile = resolve(deps.pendingLeaseReleaseFilePath ?? join(
+        resolveConnectorStateDir({ noloHome: effectiveRuntimeEnv.NOLO_HOME }), "connector-pending-lease-releases.json"));
+      await recoverPendingLeaseReleases(authority, dialogRef, pendingReleaseFile);
+      runAbortController.signal.throwIfAborted();
+      const acquired = await acquireLocalDialogTurnLease({
+        authority, dialogRef, runId, holder: `connector:${requestId}:${randomUUID()}`,
+        holderKind: "connector", commandId: `commit-${runId}`,
+      });
+      if (!acquired.ok) {
+        if (acquired.status === "busy") {
+          stageTerminalResult({
+            error: `Dialog is busy (activeRunId=${acquired.activeTurn.runId})`,
+            errorCode: "dialog_busy",
+            activeRunId: acquired.activeTurn.runId,
+            activeTurn: acquired.activeTurn,
+            dialogBusy: {
+              dialogRef,
+              dialogRevision: acquired.dialogRevision,
+              activeRunId: acquired.activeTurn.runId,
+              activeTurn: acquired.activeTurn,
+            },
+          });
+          return false;
+        }
+        throw new Error(`Dialog turn rejected (${acquired.status})`);
+      }
+      connectorTurnLease = acquired.lease;
+      if (keepTurnActive) connectorTurnLease.keepTurnActive = true;
+      connectorTurnHeartbeat = startDialogTurnHeartbeat({
+        authority,
+        dialogRef,
+        runToken: acquired.lease.runToken,
+        intervalMs: deps.dialogTurnHeartbeatIntervalMs,
+        onLeaseLost: () => runAbortController.abort(new Error("Local Connector dialog turn lease lost")),
+      });
+      if (keepTurnActive && connectorSharedStore &&
+          resolveLocalDialogTurnAuthority(connectorSharedStore) === authority) {
+        const dialogKey = `dialog-${targetUserId}-${targetDialogId}`;
+        // A hybrid read can persist the remote header. Only do it on a local
+        // miss under this store's own lease, after busy/namespace checks.
+        if (!await connectorSharedStore.read(dialogKey, { remote: false })) {
+          await connectorSharedStore.read(dialogKey);
+          const state = await authority.getDialogTurnState({ dialogRef });
+          if (!("ok" in state && state.ok) ||
+              state.activeTurn?.runId !== acquired.activeTurn.runId ||
+              state.activeTurn.holder !== acquired.activeTurn.holder ||
+              state.activeTurn.startedAt !== acquired.activeTurn.startedAt) {
+            throw new Error("Dialog turn lease lost during Connector header hydration");
+          }
+          connectorTurnLease.baseRevision = state.dialogRevision;
+        }
+      }
+      return true;
+    };
     let runContent = "";
     let runModel: string | undefined = (() => {
       const value = readField(agentConfig, "model");
@@ -212,7 +467,12 @@ export async function handleConnectorRunMessage(
         cwd,
       );
       assertMachineRunAllowed(userInput, effectivePermissionPolicy);
+      if (!(await acquireConnectorTurnIfNeeded())) {
+        return;
+      }
+      runAbortController.signal.throwIfAborted();
       baseSha = await readConnectorGitHead(artifactCwd);
+      runAbortController.signal.throwIfAborted();
       const providerRaw = readField(agentConfig, "cliProvider");
       const fallbackProvider = readField(agentConfig, "provider");
       const provider =
@@ -279,6 +539,7 @@ export async function handleConnectorRunMessage(
         undefined;
       const modelValue = readField(agentConfig, "model");
       const result = await executeCli(finalProvider, materializedPrompt.prompt, {
+        signal: runAbortController.signal,
         model: typeof modelValue === "string" ? modelValue : undefined,
         timeout,
         cwd,
@@ -310,6 +571,7 @@ export async function handleConnectorRunMessage(
           ? { imageInputs: connectorImageUrls.map((url) => ({ source: url })) }
           : {}),
       }).finally(() => clearInterval(heartbeat));
+      executionStopped = getExecutionStoppedPromise(result);
       logConnectorRun("agent.run.cli.result", {
         requestId,
         provider: finalProvider,
@@ -332,19 +594,17 @@ export async function handleConnectorRunMessage(
         workspaceKind: "current",
       });
       if (artifactProgress) sendProgress(artifactProgress);
-      send(JSON.stringify({
-        type: "agent.run.result",
-        requestId,
+      stageTerminalResult({
         result: {
           content: runContent,
           model: runModel,
           trace: runTrace,
           artifacts,
         },
-      }));
+      });
       return;
     }
-    if (!requestsLocalWorkspaceRuntime(runtimePolicy) && !isMachineBoundLocalCustomProvider(agentConfig)) {
+    if (!strictPermission && !requestsLocalWorkspaceRuntime(runtimePolicy) && !isMachineBoundLocalCustomProvider(agentConfig)) {
       throw new Error("Connector can only execute non-CLI agents when runtimeToolPolicySnapshot requests a local workspace runtime.");
     }
     logConnectorRun("agent.run.local-runtime.start", {
@@ -356,34 +616,59 @@ export async function handleConnectorRunMessage(
       runtimePolicy: Boolean(runtimePolicy),
       ...summarizeAgentConfigForLogs(agentConfig),
     });
-    baseSha = await readConnectorGitHead(cwd);
+    if (strictPermission || payload.stream === true) {
+      assertMachineRunAllowed(userInput, strictPermission ?? machinePermissionPolicy);
+    }
+    if (!(await acquireConnectorTurnIfNeeded(true))) {
+      return;
+    }
+    runAbortController.signal.throwIfAborted();
+    // A missing/invalid local dialog ref can still take the legacy result path,
+    // but cannot certify admission without an actual lease.
+    const streamLease = payload.stream === true ? connectorTurnLease : undefined;
+    if (streamLease) {
+      send(JSON.stringify({ type: "agent.run.accepted", requestId, dialogId: streamLease.dialogRef.dialogId }));
+    }
+    if (!strictPermission || strictPermission.allowFilesystemRead) {
+      baseSha = await readConnectorGitHead(cwd, strictPermission ? { workspaceOnly: true } : undefined);
+    }
+    runAbortController.signal.throwIfAborted();
     const result = await runConnectorLocalRuntimeAgent({
       parsed,
-      runtimeEnv: withForwardedUserAuthToken(runtimeEnv, parsed),
+      blockLocalCli,
+      runtimeEnv: effectiveRuntimeEnv,
       cwd,
       fetchImpl,
+      ...(strictPermission ? { strictPermission } : {}),
+      ...(connectorTurnLease ? { dialogTurnLease: connectorTurnLease } : {}),
+      ...(connectorSharedStore ? { sharedStore: connectorSharedStore } : {}),
       onProgress: sendProgress,
+      ...(streamLease ? { onStreamEvent: (event: ConnectorRunStreamEvent) => {
+        if (!runAbortController.signal.aborted) {
+          send(JSON.stringify({ type: "agent.run.delta", requestId, event }));
+        }
+      } } : {}),
       abortSignal: runAbortController.signal,
     });
+    executionStopped = getExecutionStoppedPromise(result);
     runContent = result.content;
     runModel = result.model;
     runTrace = result.trace ?? [];
-    artifactCwd = result.runtimeWorkspaceRoot ?? cwd;
-    const artifacts = await collectConnectorRunArtifact({
+    artifactCwd = strictPermission ? cwd : result.runtimeWorkspaceRoot ?? cwd;
+    const artifacts = (!strictPermission || strictPermission.allowFilesystemRead) ? await collectConnectorRunArtifact({
       cwd: artifactCwd,
       baseSha,
       exitStatus: "completed",
-    });
-    const artifactProgress = buildArtifactProgress({
+      ...(strictPermission ? { workspaceOnly: true } : {}),
+    }) : undefined;
+    const artifactProgress = artifacts && buildArtifactProgress({
       artifacts,
       runtimePolicy,
       workspaceRoot: artifactCwd,
       workspaceKind: "current",
     });
     if (artifactProgress) sendProgress(artifactProgress);
-    send(JSON.stringify({
-      type: "agent.run.result",
-      requestId,
+    stageTerminalResult({
       result: {
         content: runContent,
         model: runModel,
@@ -401,8 +686,11 @@ export async function handleConnectorRunMessage(
         emptyAssistantFallbackReason: result.emptyAssistantFallbackReason,
         usage: result.usage,
       },
-    }));
+    });
   } catch (error) {
+    const errorStopped = getExecutionStoppedPromise(error);
+    if (errorStopped) executionStopped = executionStopped
+      ? Promise.all([executionStopped, errorStopped]).then(() => {}) : errorStopped;
     logConnectorRun("agent.run.error", {
       requestId,
       agentKey: readField(payload, "agentKey"),
@@ -414,17 +702,56 @@ export async function handleConnectorRunMessage(
     // agent.run.cancel), flag the result so the server distinguishes a
     // user cancellation from a genuine runtime error.
     const cancelled = runAbortController.signal.aborted;
-    send(JSON.stringify({
-      type: "agent.run.result",
-      requestId,
+    stageTerminalResult({
       error: toErrorMessage(error),
+      ...(error instanceof ConnectorWorkspaceError ? { errorCode: error.code } : {}),
+      ...(error instanceof WindowsConnectorCliFencingUnsupportedError ? { ok: false, errorCode: error.code } : {}),
+      ...(error instanceof DialogTurnBusyError
+        ? {
+            errorCode: error.errorCode,
+            activeRunId: error.activeTurn.runId,
+            activeTurn: error.activeTurn,
+            dialogBusy: {
+              dialogRef: error.dialogRef,
+              dialogRevision: error.dialogRevision,
+              activeRunId: error.activeTurn.runId,
+              activeTurn: error.activeTurn,
+            },
+          }
+        : {}),
       ...(cancelled ? { cancelled: true } : {}),
-    }));
+    });
   } finally {
-    // Only deregister our own controller — a later run may have already
-    // reused this requestId and registered a different controller.
-    if (activeRunAbortControllers.get(requestId) === runAbortController) {
-      activeRunAbortControllers.delete(requestId);
+    try {
+      connectorTurnHeartbeat?.stop();
+      const authority = connectorTurnAuthority;
+      const lease = connectorTurnLease;
+      if (lease && authority) {
+        const release = () => releaseConnectorTurnLeaseWithRecovery(authority, lease);
+        const reportReleaseError = (error: unknown) =>
+          logConnectorRun("agent.run.settlement.error", { requestId, error: toErrorMessage(error) });
+        if (executionStopped) {
+          // This handler may outlive neither the WS nor its request; the fence does.
+          void executionStopped.then(release).catch(reportReleaseError);
+        } else {
+          try { await release(); }
+          catch (error) {
+            reportReleaseError(error);
+            stageTerminalResult({
+              ok: false,
+              error: "Failed to release the local Connector dialog turn lease after 3 attempts",
+              errorCode: "connector_local_turn_release_failed",
+            });
+          }
+        }
+      }
+      if (terminalMessage !== undefined) send(terminalMessage);
+    } finally {
+      sessionSignal?.removeEventListener("abort", abortRunOnDisconnect);
+      // A later run may already have reused this requestId.
+      if (activeRunAbortControllers.get(requestId) === activeRun) {
+        activeRunAbortControllers.delete(requestId);
+      }
     }
   }
 }

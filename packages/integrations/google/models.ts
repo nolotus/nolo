@@ -119,12 +119,12 @@ export const googleModels: Model[] = [
     maxOutputTokens: 65536,
     supportsTool: true,
     supportsReasoningEffort: true,
-    // thinking; implicit caching only, so cachingWrite mirrors cachingRead).
+    // so cachingWrite mirrors cachingRead).
     price: {
-      input: 16,
-      output: 80,
-      cachingWrite: 0.8,
-      cachingRead: 0.8,
+      input: 32,
+      output: 160,
+      cachingWrite: 1.6,
+      cachingRead: 1.6,
     },
   },
   {

@@ -1,14 +1,11 @@
+import { useCurrentServer, useSyncServers } from "app/settings/storeRuntimeServer";
 // 文件路径: ai/agent/hooks/usePublicAgents.ts
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useTranslation } from "app/i18n/react";
+import { useAppDispatch } from "app/store";
 
 import type { Agent } from "app/types";
-import {
-  selectCurrentServer,
-  selectSyncServers,
-} from "app/settings/settingSlice";
 import { useUserId } from "identity";
 import { toast } from "app/utils/toast";
 
@@ -129,8 +126,8 @@ export function usePublicAgents({
   // local cache hydration + marketplace-style remote aggregation across the
   // currently configured peers. Keep it out of the local-first content CRUD
   // refactor until the agent marketplace/server-ownership phase.
-  const currentServer = useAppSelector(selectCurrentServer);
-  const syncServers = useAppSelector(selectSyncServers);
+  const currentServer = useCurrentServer();
+  const syncServers = useSyncServers();
   const currentUserId = useUserId();
   const dispatch = useAppDispatch();
   const { t } = useTranslation();

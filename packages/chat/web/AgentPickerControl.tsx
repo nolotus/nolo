@@ -17,7 +17,7 @@ import {
   LuUser,
   LuZap,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Popover } from "render/web/ui/Popover";
 import { useAppSelector } from "app/store";
 import { useFetchData } from "app/hooks";

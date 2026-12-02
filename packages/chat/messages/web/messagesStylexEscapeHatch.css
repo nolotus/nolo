@@ -22,6 +22,20 @@
   margin-left: var(--chat-assistant-content-offset, calc(32px + var(--space-4)));
 }
 
+/* Inline sendMessage interaction cards align with the assistant content column
+ * on desktop while staying flush on coarse-pointer mobile layouts where
+ * MessageLayout places the avatar above the body. */
+.chat-messages__item-wrapper:has([data-hook="interaction-send-message"]) {
+  margin-left: var(--chat-assistant-content-offset, calc(32px + var(--space-4)));
+  min-width: 0;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .chat-messages__item-wrapper:has([data-hook="interaction-send-message"]) {
+    margin-left: 0;
+  }
+}
+
 /* Row rhythm (see messageRowSpacing.ts): distance carries hierarchy.
  * 保留原因：data 属性选择器按关系分档，StyleX 需逐行传 props，此处更短。
  * user/final-reply rows already end with the 28px actions row, so "reply"
@@ -483,7 +497,6 @@
 [data-hook~="messages-esc-handoff-link"]:hover { color: var(--text); text-decoration: underline; }
 [data-hook~="messages-esc-tr-act-bar"]:hover, [data-hook~="messages-esc-tr-header"]:hover [data-hook~="messages-esc-tr-act-bar"] { opacity: 1; transform: translateX(0); }
 [data-hook~="messages-esc-tr-act-btn"]:hover { background-color: var(--backgroundHover); color: var(--text); border-color: var(--borderSubtle); }
-[data-hook~="messages-esc-tr-act-btn-danger"]:hover { color: var(--error); border-color: var(--error); }
 [data-hook~="messages-esc-tr-body"]::-webkit-scrollbar, [data-hook~="messages-esc-bash-output"]::-webkit-scrollbar { width: 4px; height: 4px; }
 [data-hook~="messages-esc-tr-body"]::-webkit-scrollbar-track, [data-hook~="messages-esc-bash-output"]::-webkit-scrollbar-track { background: transparent; }
 [data-hook~="messages-esc-tr-body"]::-webkit-scrollbar-thumb, [data-hook~="messages-esc-bash-output"]::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }

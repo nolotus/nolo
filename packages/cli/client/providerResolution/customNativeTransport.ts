@@ -1,3 +1,4 @@
+import { resolveNativeToolDiscoveryProtocol } from "../../../agent-runtime/toolDiscovery";
 /**
  * transport 分支：custom provider 的三条 **native wire**，合并成一个壳。
  *
@@ -32,6 +33,7 @@
  */
 import { findModelConfig } from "../../../ai/llm/providers";
 import { detectDeclaredCustomNativeWire } from "agent-runtime/customNativeWire";
+import { usesNativeToolDiscovery } from "../../../agent-runtime/openAiCompatibleProvider";
 import {
   createCustomNativeProvider,
   TRANSPORT_LABEL,
@@ -39,6 +41,7 @@ import {
 import { resolveCliOpenAiProviderConfig } from "../localProviderResolver";
 import { logLocalRuntimeDiagnostic } from "../localRuntimeDiagnostics";
 import { resolveProviderOpenAiToolBundle } from "../localRuntimeTools";
+import { resolveDirectOpenAiCompatibleTransport } from "./directOpenAiCompatibleTransport";
 import type { ProviderResolver } from "./providerResolutionContext";
 
 /**
@@ -65,14 +68,23 @@ export const resolveCustomNativeTransport: ProviderResolver = async (ctx) => {
   const declaredWire = detectDeclaredCustomNativeWire(agentConfig.customProviderUrl);
   const wire =
     findModelConfig(agentConfig.provider ?? "", agentConfig.model ?? "")?.nativeProtocol ??
-    (declaredWire === "openai-responses" ? declaredWire : null);
+    (declaredWire === "openai-responses" ? declaredWire : null) ??
+    (resolveNativeToolDiscoveryProtocol({
+      provider: "anthropic", model: agentConfig.model ?? "", endpoint: agentConfig.customProviderUrl,
+      apiFormat: "anthropic-messages", optInFlag: deps.env.NOLO_NATIVE_TOOL_DISCOVERY === "1",
+    }) === "anthropic-hosted" ? "anthropic-messages" : null);
   if (!wire) return null;
   const config = await resolveCliOpenAiProviderConfig({ agentConfig, env: deps.env, apiKeyRefResolver, credentialBroker, syncFetcher });
   if (!config.apiKey) return null;
+  const responsesConfig = { ...config, wire: "responses" as const };
+  if (wire === "openai-responses" && usesNativeToolDiscovery(responsesConfig)) {
+    return resolveDirectOpenAiCompatibleTransport(ctx, responsesConfig);
+  }
   const { requestedToolNames, tools } = resolveProviderOpenAiToolBundle(agentConfig, deps.env, buildProviderOpenAiTools, additionalToolNames);
   logLocalRuntimeDiagnostic("provider.selected", { agentKey: agentConfig.key, transport: TRANSPORT_LABEL[wire], provider: config.provider, model: config.model, hasApiKey: true, apiKeyHeader: agentConfig.apiKeyHeader ?? null });
   return createCustomNativeProvider({
     wire,
+    toolDiscoveryEnv: deps.env,
     model: config.model,
     // 契约端点（chat/completions 形状）；native 路径由共享执行器按 wire 拼。
     endpoint: config.endpoint,

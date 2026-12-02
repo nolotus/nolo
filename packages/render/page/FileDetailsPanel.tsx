@@ -1,11 +1,11 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 // 文件: render/page/FileDetailsPanel.tsx
 
 import "../page.css";
 import React, { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
-import format from "date-fns/format";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
+import { useTranslation } from "app/i18n/react";
+import { formatLocalDate } from "core/dateDisplay";
+import { useAppDispatch } from "app/store";
 import { read } from "database/dbSlice";
 import {
   LuInfo,
@@ -89,7 +89,7 @@ const SignedInFileDetailsPanel: React.FC<FileDetailsPanelProps> = ({ pageKey }) 
 
   const updatedRaw = meta.lastSavedAt || meta.updatedAt;
   const updatedAt = updatedRaw ?
-  format(new Date(updatedRaw), "yyyy-MM-dd HH:mm:ss") :
+  formatLocalDate(new Date(updatedRaw), "yyyy-MM-dd HH:mm:ss") :
   t("unknown", "未知");
 
   const rows = [
@@ -144,7 +144,7 @@ const SignedInFileDetailsPanel: React.FC<FileDetailsPanelProps> = ({ pageKey }) 
 };
 
 const FileDetailsPanel: React.FC<FileDetailsPanelProps> = (props) => {
-  const { currentToken } = useAppSelector(selectRuntimeSnapshot);
+  const { currentToken } = useRuntimeSnapshot();
   return currentToken?.trim() ? <SignedInFileDetailsPanel {...props} /> : null;
 };
 

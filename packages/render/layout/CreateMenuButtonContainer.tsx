@@ -2,7 +2,7 @@
 // Presentation shell lives in CreateMenuButton.tsx; item policy in createMenuPolicy.ts.
 
 import React, { lazy, Suspense, useState, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate, useLocation } from "app/routing";
 import { toast } from "app/utils/toast";
 import { useAppDispatch, useAppSelector } from "app/store";

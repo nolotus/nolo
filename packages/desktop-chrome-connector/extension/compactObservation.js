@@ -215,16 +215,29 @@ export function truncateText(value, maxChars, ellipsis = COMPACT_BUDGET.textElli
   return { text: `${head}${ellipsis}`, truncated: true, omittedChars: text.length - head.length };
 }
 
+/** An explicit, numeric `maxChars` means the caller sized the text budget on purpose. */
+function hasExplicitTextBudget(value) {
+  if (value === undefined || value === null) return false;
+  if (typeof value === "string" && value.trim() === "") return false;
+  return Number.isFinite(Number(value));
+}
+
 export function normalizeBudget(input = {}) {
   const requested = input && typeof input === "object" ? input : {};
   const detail = requested.detail === "full" ? "full" : COMPACT_BUDGET.defaultDetail;
   const preset = COMPACT_BUDGET.detail[detail];
+  // A cap that silently becomes 35 while the caller asked for 200 teaches the model nothing: report
+  // the number it asked for, but only when the clamp actually happened, so the ordinary payload keeps
+  // its exact shape.
+  const askedElements = Number(requested.maxElements);
+  const elementsClamped = Number.isFinite(askedElements) && Math.trunc(askedElements) > COMPACT_BUDGET.hardMaxElements;
   return {
     detail,
     maxChars: clampInteger(requested.maxChars, 200, COMPACT_BUDGET.hardMaxChars, preset.maxChars),
     maxElements: clampInteger(requested.maxElements, 1, COMPACT_BUDGET.hardMaxElements, preset.maxElements),
     maxNameChars: preset.maxNameChars,
     maxHtmlChars: preset.maxHtmlChars,
+    ...(elementsClamped ? { requestedMaxElements: Math.trunc(askedElements) } : {}),
   };
 }
 
@@ -253,10 +266,22 @@ export function buildCompactObservation(raw, options = {}) {
   // Invalid or missing offsets read from the start; offsets past the end clamp to the end.
   const offset = Math.min(clampInteger(options.offset, 0, Number.MAX_SAFE_INTEGER, 0), rawElements.length);
 
+  // Paging through a page must not re-send the whole page text on every page: the caller already has
+  // it, and repeating it burns the payload budget that the *next* slice of elements needs. Text is
+  // kept when the caller asked for it (`includeText: true`, or an explicit `maxChars` sized for text),
+  // and dropped otherwise. `includeText: false` drops it anywhere, which is where `--no-text` lands.
+  const explicitMaxChars = hasExplicitTextBudget(options.maxChars);
+  const omitTextExplicit = options.includeText === false;
+  const omitTextForPagination = offset > 0 && options.includeText !== true && !explicitMaxChars;
+  const omitText = omitTextExplicit || omitTextForPagination;
+  const rawTextLength = typeof raw.text === "string" ? raw.text.length : 0;
+
   const pageRevision = buildPageRevision(raw.signature);
 
   function assemble(elementLimit, textLimit, htmlLimit) {
-    const text = truncateText(raw.text, textLimit);
+    const text = omitText
+      ? { text: "", truncated: false, omittedChars: 0 }
+      : truncateText(raw.text, textLimit);
     const elements = rawElements.slice(offset, offset + elementLimit).map((element, position) => {
       const ref = buildElementRef(pageRevision, Number.isFinite(element?.index) ? element.index : offset + position);
       const shaped = {
@@ -296,8 +321,16 @@ export function buildCompactObservation(raw, options = {}) {
         maxElements: budget.maxElements,
         maxPayloadChars: COMPACT_BUDGET.payloadMaxChars,
         usedPayloadChars: 0,
+        ...(budget.requestedMaxElements ? { requestedMaxElements: budget.requestedMaxElements } : {}),
       },
     };
+    // Explicit about *why* text is empty: "the page has no text" and "this slice repeats text you
+    // already have" are different facts, and only the second one is safe to page through. An
+    // explicit `includeText: false` outranks pagination: the caller turned text off, not paged.
+    if (omitText && rawTextLength > 0) {
+      if (omitTextExplicit) payload.textOmitted = true;
+      else if (omitTextForPagination) payload.textOmittedForPagination = true;
+    }
     if (budget.detail === "full" && htmlLimit > 0 && typeof raw.html === "string" && raw.html) {
       const html = truncateText(raw.html, htmlLimit);
       payload.html = html.text;
@@ -1100,6 +1133,27 @@ export function verifyActionEffect(input = {}) {
     return { status: "verified", signal: "dom_text_changed" };
   }
   if (before.exists === true && after.exists === false) return { status: "verified", signal: "element_removed" };
+  // Async SPAs often react without touching the URL or the text length: a menu toggles
+  // `aria-expanded` or a modal mounts. Only signals *inside this very action's snapshots* count
+  // here (the snapshot is taken by the action itself, so nothing else could have caused it). A
+  // page-wide signature comparison is deliberately absent: it changes for unrelated reasons.
+  if (
+    typeof before.ariaExpanded === "boolean" &&
+    typeof after.ariaExpanded === "boolean" &&
+    before.ariaExpanded !== after.ariaExpanded
+  ) {
+    return { status: "verified", signal: "aria_expanded_changed" };
+  }
+  if (
+    typeof before.dialogCount === "number" &&
+    typeof after.dialogCount === "number" &&
+    before.dialogCount !== after.dialogCount
+  ) {
+    return {
+      status: "verified",
+      signal: after.dialogCount > before.dialogCount ? "dialog_opened" : "dialog_closed",
+    };
+  }
   if (sensitive) {
     return {
       status: "uncertain",

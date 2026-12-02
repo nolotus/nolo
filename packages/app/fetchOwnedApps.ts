@@ -130,33 +130,28 @@ const mergeOwnedAppRecords = (
   const localByKey = new Map<string, CachedOwnedAppRecord>();
   const remoteKeysByServer = new Map<string, Set<string>>();
 
+  for (const record of remoteRecords) {
+    const origin = normalizeServerOrigin(record.serverOrigin);
+    if (!origin) continue;
+    const keys = remoteKeysByServer.get(origin) ?? new Set<string>();
+    keys.add(record.dbKey);
+    remoteKeysByServer.set(origin, keys);
+  }
+
   for (const record of localRecords) {
-    mergedByKey.set(record.dbKey, record);
     localByKey.set(record.dbKey, record);
+    const origin = normalizeServerOrigin(record.serverOrigin);
+    if (origin && fetchedServers.has(origin) && !remoteKeysByServer.get(origin)?.has(record.dbKey)) continue;
+    mergedByKey.set(record.dbKey, record);
   }
 
   for (const remoteRecord of remoteRecords) {
-    const remoteServer = remoteRecord.serverOrigin?.trim();
-    if (remoteServer) {
-      const keys = remoteKeysByServer.get(remoteServer) ?? new Set<string>();
-      keys.add(remoteRecord.dbKey);
-      remoteKeysByServer.set(remoteServer, keys);
-    }
     const existing = mergedByKey.get(remoteRecord.dbKey);
     if (!existing || shouldReplaceWithNextRecord(remoteRecord, existing)) {
       mergedByKey.set(remoteRecord.dbKey, {
         ...existing,
         ...remoteRecord,
       });
-    }
-  }
-
-  for (const localRecord of localRecords) {
-    const localServer = localRecord.serverOrigin?.trim();
-    if (!localServer || !fetchedServers.has(localServer)) continue;
-    const remoteKeys = remoteKeysByServer.get(localServer) ?? new Set<string>();
-    if (!remoteKeys.has(localRecord.dbKey)) {
-      mergedByKey.delete(localRecord.dbKey);
     }
   }
 
@@ -193,7 +188,7 @@ const fetchRemoteOwnedApps = async (
   userId: string,
   limit?: number,
   authToken?: string | null
-): Promise<{ records: CachedOwnedAppRecord[]; fetched: boolean }> => {
+): Promise<{ records: CachedOwnedAppRecord[]; managed?: AppSummary[]; fetched: boolean }> => {
   if (authToken) {
     try {
       const response = await fetch(`${serverOrigin.replace(/\/+$/, "")}/api/app/list`, {
@@ -204,11 +199,20 @@ const fetchRemoteOwnedApps = async (
         },
         body: JSON.stringify({}),
       });
+      if (response.status === 409) {
+        const error = await response.json().catch(() => null);
+        if (error?.code === "APP_IDENTITY_COLLISION") throw new Error(error.code);
+      }
       if (response.ok) {
-        const json = await response.json().catch(() => ({ workers: [] }));
-        const workers = Array.isArray(json?.workers) ? json.workers : [];
+        const json = await response.json();
+        if (!Array.isArray(json?.workers)) return { records: [], fetched: false };
+        const workers = json.workers;
+        const isManagedSource = (kind: unknown) => kind === "managed-git" || kind === "external-git";
         return {
-          records: workers
+          managed: workers.filter((worker: any) => isManagedSource(worker.sourceKind))
+            .map((worker: any) => toAppSummary({ ...worker, name: worker.userFriendlyName, updatedAt: worker.modifiedOn }, serverOrigin))
+            .filter((summary: AppSummary | null): summary is AppSummary => summary !== null),
+          records: workers.filter((worker: any) => !isManagedSource(worker.sourceKind))
             .map((worker: any) =>
               buildCacheRecordFromRemote(
                 {
@@ -237,7 +241,9 @@ const fetchRemoteOwnedApps = async (
           fetched: true,
         };
       }
-    } catch {}
+    } catch (error) {
+      if (error instanceof Error && error.message === "APP_IDENTITY_COLLISION") throw error;
+    }
   }
 
   try {
@@ -304,8 +310,22 @@ export const fetchOwnedApps = createAsyncThunk<
   const { mergedRecords, cacheWrites } = mergeOwnedAppRecords(
     localRecords,
     remoteRecords,
-    fetchedServers
+    new Set([...fetchedServers].map(normalizeServerOrigin).filter((origin): origin is string => Boolean(origin)))
   );
+
+  const summaries = new Map(mergedRecords.map((record) => [record.appId ?? record.dbKey, toOwnedAppSummary(record, server)]));
+  const liveLegacyIds = new Set([...mergedRecords, ...remoteRecords]
+    .filter(record => !isTombstoneRecord(record)).map(record => record.appId ?? record.dbKey));
+  for (const { managed } of remoteResults) {
+    for (const app of managed ?? []) {
+      const id = app.appId ?? app.appKey;
+      if (!id) continue;
+      if (liveLegacyIds.has(id)) throw new Error("APP_IDENTITY_COLLISION");
+      const existingKind = summaries.get(id)?.sourceKind;
+      if (existingKind === "managed-git" || existingKind === "external-git") continue;
+      summaries.set(id, app);
+    }
+  }
 
   if (db) {
     await Promise.all(
@@ -328,5 +348,5 @@ export const fetchOwnedApps = createAsyncThunk<
     void dispatch(syncAppRecord(record.dbKey, record, { includeCurrentServer: true }));
   }
 
-  return mergedRecords.map((record) => toOwnedAppSummary(record, server));
+  return [...summaries.values()];
 });

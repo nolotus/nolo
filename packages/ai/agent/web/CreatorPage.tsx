@@ -1,16 +1,16 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // ai/agent/web/CreatorPage.tsx
 import "./CreatorPage.css";
 import React from "react";
 import { Link, useParams } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { usePublicAgents } from "ai/agent/hooks/usePublicAgents";
 import PublicAgentsList from "./PublicAgentsList";
 import Avatar from "render/web/ui/Avatar";
 import { createUserKey } from "database/keys";
 import { useFetchData } from "app/hooks";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { remove } from "database/dbSlice";
 import { createWebSharePath, shareApi } from "share/link";
 import { formatShareTime } from "share/helpers";
@@ -30,7 +30,7 @@ const CreatorPage: React.FC = () => {
     const { t } = useTranslation(["ai", "common", "space"]);
     const dispatch = useAppDispatch();
     const currentUserId = useUserId();
-    const server = useAppSelector(selectCurrentServer);
+    const server = useCurrentServer();
     const [shares, setShares] = React.useState<ShareSummary[]>([]);
     const [sharesLoading, setSharesLoading] = React.useState(false);
     const [sharesError, setSharesError] = React.useState<string | null>(null);

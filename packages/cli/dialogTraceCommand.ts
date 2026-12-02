@@ -18,7 +18,11 @@
 import { toErrorMessage } from "core/errorMessage";
 import type { AgentCommandDeps } from "./agentCommandSupport";
 import { listRunRecords } from "./agentRunControl";
-import { readDialogSnapshot, resolveDialogReadTarget } from "./dialogCommands";
+import {
+  isExplicitDialogReadBaseSource,
+  readDialogSnapshot,
+  resolveDialogReadTarget,
+} from "./dialogCommands";
 import {
   collectDialogUsageRecords,
   type DialogUsageCollection,
@@ -121,6 +125,9 @@ export async function runDialogTraceCommand(
       limit: 0,
       readLocalDialog: deps.readLocalDialog,
       readLocalDialogAtDbPath: deps.readLocalDialogAtDbPath,
+      // 与 dialog read/status 同一份目标解析：显式远端目标（--server / URL）
+      // 才允许在本地只读到 meta 空壳时继续远端补读。
+      explicitServer: isExplicitDialogReadBaseSource(target.baseSource),
     })) as
       | {
           msgs?: unknown;

@@ -29,8 +29,8 @@
           font-size: var(--type-h2);
           /* Same serif voice as the guest home headings, so login does not
              switch the page to a different product. */
-          font-family: var(--nolo-serif, "Nolo Serif Latin"), "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Noto Serif", Georgia, serif;
-          font-weight: 700;
+          font-family: var(--font-sans);
+          font-weight: 600;
         }
 
         .quick-chat-container {

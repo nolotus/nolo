@@ -1,5 +1,5 @@
 import { patch, selectById } from "database/dbSlice";
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
 import type { DialogConfig } from "app/types";
 import {
@@ -46,13 +46,13 @@ export const setPrimaryDialogAgentAction = async (
           dialogConfig.cybots || [],
           agentId,
         ),
-        updatedAt: formatISO(new Date()),
+        updatedAt: formatLocalIso(new Date()),
       }
     : {
         agentMode: "auto" as const,
         primaryAgentKey: undefined,
         cybots: [],
-        updatedAt: formatISO(new Date()),
+        updatedAt: formatLocalIso(new Date()),
       };
 
   return await dispatch(

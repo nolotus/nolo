@@ -1,5 +1,7 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useUserPreference, useUserPreferencesActions } from "app/settings/userPreferencesStore";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { DialogTrigger, Button as RACButton } from "react-aria-components";
 import {
   LuBox,
@@ -11,8 +13,6 @@ import {
 } from "react-icons/lu";
 import * as stylex from "@stylexjs/stylex";
 import { useToken } from "identity";
-import { selectCurrentServer, setSettings } from "app/settings/settingSlice";
-import { useAppDispatch, useAppSelector } from "app/store";
 import { useNavigate } from "app/routing";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { isRecord } from "core/isRecord";
@@ -45,16 +45,12 @@ export const QuickChatRuntimeSelector: React.FC<
   QuickChatRuntimeSelectorProps
 > = ({ surface = "default", className }) => {
   const { t } = useTranslation(["chat", "app"]);
-  const dispatch = useAppDispatch();
+  const preferences = useUserPreferencesActions();
   const navigate = useNavigate();
   const token = useToken();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
 
-  const rawRuntimeTarget = useAppSelector(
-    (state) =>
-      (state.settings as Record<string, unknown> | undefined)
-        ?.quickChatRuntimeTarget,
-  );
+  const rawRuntimeTarget = useUserPreference((value) => value.quickChatRuntimeTarget);
 
   const activeTarget: QuickChatRuntimeTargetConfig = useMemo(() => {
     if (isRecord(rawRuntimeTarget)) {
@@ -171,27 +167,23 @@ export const QuickChatRuntimeSelector: React.FC<
   }, [activeTarget]);
 
   const handleSelectServer = () => {
-    dispatch(
-      setSettings({
+    void preferences.updatePolicy({
         quickChatRuntimeTarget: {
           kind: "server",
           serverOrigin: normalizeServerOrigin(server),
         },
-      }),
-    );
+      }).catch(console.error);
     setIsOpen(false);
   };
 
   const handleSelectMachine = (m: MachineItem) => {
-    dispatch(
-      setSettings({
+    void preferences.updatePolicy({
         quickChatRuntimeTarget: {
           kind: "machine",
           machineId: m.machineId,
           serverOrigin: normalizeServerOrigin(server),
         },
-      }),
-    );
+      }).catch(console.error);
     setIsOpen(false);
   };
 

@@ -5,7 +5,7 @@
  * 架构边界说明（Phase 1.1+）：
  * - identity / account / token / balance 的权威读端已迁至 `AccountSessionCore`（`packages/auth/session` 与 `identity` hooks）。
  * - 业务与身份 UI 禁止新增对本文件的依赖。
- * - server / servers 等设置域状态未来将迁移至独立 settings / runtime 快照。
+ * - server / servers 来自每个客户端绑定的独立 runtime 快照。
  * - 本文件仅保留供现有 usage/surf widget 等 legacy 消费方兼容使用。
  */
 import { useSyncExternalStore } from "react";
@@ -59,14 +59,20 @@ export function configureSessionSnapshot(fn: SnapshotReader): void {
 }
 
 /** 由 createAppStore 在实例创建后调用。返回解绑函数。 */
-export function attachSessionSnapshot(store: SessionStoreLike): () => void {
+export function attachSessionSnapshot(
+  store: SessionStoreLike,
+  subscribeRuntimeServer?: (listener: () => void) => () => void,
+): () => void {
   unsub?.();
   attached = store;
   snapshot = readSnapshot(store);
-  unsub = store.subscribe(() => {
+  const refresh = () => {
     snapshot = readSnapshot(store);
     emit();
-  });
+  };
+  const unsubscribeStore = store.subscribe(refresh);
+  const unsubscribeRuntime = subscribeRuntimeServer?.(refresh);
+  unsub = () => { unsubscribeStore(); unsubscribeRuntime?.(); };
   emit();
   return () => {
     unsub?.();

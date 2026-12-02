@@ -108,6 +108,7 @@ export interface WriteReplicationAckHandle {
 interface WriteAckEntry {
   /** 主目标（计划第一台）的最终状态，保持修复前的单目标语义。 */
   promise: Promise<WriteAckOutcomeStatus>;
+  status: WriteAckOutcomeStatus;
   settle: (status: WriteAckOutcomeStatus) => void;
   settledAt: number | null;
   /** 复制计划里的服务器顺序（诊断 / 回退日志用）。 */
@@ -194,12 +195,15 @@ export const beginWriteAck = (dbKey: string): PendingWriteAck => {
   });
   const entry: WriteAckEntry = {
     promise,
+    status: "pending",
     settledAt: null,
     servers: [],
     primaryTargetKey: null,
     planRegistered: false,
     targetAcks: new Map(),
     settle: (status) => {
+      if (entry.settledAt !== null) return;
+      entry.status = status;
       entry.settledAt = Date.now();
       resolveOutcome(status);
     },
@@ -305,6 +309,16 @@ export const waitForWriteAck = async (
     };
   }
   return { outcome: { status: raced }, timedOut: false, waitedMs, waitTarget };
+};
+
+/** Capture the pending primary ACK for this write, even if the registry slot is later replaced. */
+export const capturePendingWriteAck = (dbKey: string) => {
+  const entry = ackEntries.get(dbKey);
+  if (!entry || entry.status !== "pending") return undefined;
+  return {
+    get status() { return entry.status; },
+    outcome: entry.promise,
+  };
 };
 
 /** 仅用于测试与诊断：当前登记的槽位数量。 */

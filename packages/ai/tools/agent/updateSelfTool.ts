@@ -1,9 +1,7 @@
+import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
 import type { RootState } from "app/store";
 import type { Agent } from "app/types";
 import { updateAgent } from "ai/agent/agentSlice";
-import {
-  selectAutoApproveSelfUpdateFields,
-} from "app/settings/fieldSelectors";
 import { selectIdentityUserId } from "identity/selectors";
 import { selectCurrentDialogConfig } from "chat/dialog/dialogSlice";
 import { resolveMessageAgentKey } from "chat/messages/messageAgent";
@@ -56,6 +54,7 @@ export async function updateSelfToolFunc(
   runtime?: { parentMessageId?: string },
 ): Promise<{ rawData: Agent; displayData: string }> {
   const state = thunkApi.getState() as RootState;
+  const { autoApproveSelfUpdateFields } = thunkApi.accountPolicy ?? getUserPreferencesStore(thunkApi.getState).getSnapshot();
   const userId = selectIdentityUserId(state);
   const db = (thunkApi.extra as any)?.db;
 
@@ -72,13 +71,12 @@ export async function updateSelfToolFunc(
   }
 
   const requestedFields = listRequestedFields(args);
-  const autoApprovedFields = selectAutoApproveSelfUpdateFields(state);
 
   assertAgentUpdateConfirmation({
     scope: "self",
     requestedFields,
     confirmed: args.__confirmedSelfEvolution === true,
-    autoApprovedFields,
+    autoApprovedFields: autoApproveSelfUpdateFields,
   });
 
   const previousAgentForUpdate = buildUpdateThunkPreviousAgent(previousAgent, userId!);

@@ -1,4 +1,4 @@
-import { readAndWait, patch, write } from "database/dbSlice";
+import { readAndWait, patch, unwrapDbResult, write } from "database/dbSlice";
 import { metaKey, rowKey } from "database/keys";
 import { DataType } from "create/types";
 import { loadTableRows } from "render/table/tableStore";
@@ -18,18 +18,13 @@ export async function loadTableMetaOrThrow(
 ): Promise<TableMeta> {
   const key = metaKey(tenantId, tableId);
   const result = await thunkApi.dispatch(readAndWait(key));
-  const isMatch =
-    typeof readAndWait?.fulfilled?.match === "function"
-      ? readAndWait.fulfilled.match(result)
-      : result?.type === "fulfilled" || Boolean(result?.payload);
-  if (!isMatch || !result?.payload) {
-    const message =
-      (result?.payload as any)?.message ||
-      result?.error?.message ||
-      `找不到表 ${tableId} 的定义。`;
-    throw new Error(message);
+  try {
+    const meta = unwrapDbResult(result);
+    if (meta) return meta as TableMeta;
+  } catch {
+    // Format the rejection below, keeping payload.message ahead of error.message.
   }
-  return result.payload as TableMeta;
+  throw new Error(result?.payload?.message || result?.error?.message || `找不到表 ${tableId} 的定义。`);
 }
 
 export async function ensureRowsLoaded(
@@ -64,8 +59,11 @@ export async function resolveRowOrThrow(
 
   const finalDbKey = dbKey || rowKey.single(tenantId, tableId, String(rowId));
   const readResult = await thunkApi.dispatch(readAndWait(finalDbKey));
-  if (readAndWait.fulfilled.match(readResult) && readResult.payload && !readResult.payload.deletedAt) {
-    return readResult.payload;
+  try {
+    const row = unwrapDbResult(readResult);
+    if (row && !row.deletedAt) return row;
+  } catch {
+    // Keep the existing fallback lookup on a rejected direct read.
   }
 
   const rows = await ensureRowsLoaded(thunkApi, tenantId, tableId);
@@ -83,14 +81,11 @@ export async function writeRow(thunkApi: any, row: any) {
       customKey: row.dbKey,
     })
   );
-  if (!write.fulfilled.match(result)) {
-    const message =
-      (result.payload as any)?.message ||
-      result.error?.message ||
-      "写入表行失败";
-    throw new Error(message);
+  try {
+    return unwrapDbResult(result);
+  } catch {
+    throw new Error(result.payload?.message || result.error?.message || "写入表行失败");
   }
-  return result.payload;
 }
 
 export async function patchRecord(thunkApi: any, dbKey: string, changes: Record<string, any>) {
@@ -100,14 +95,11 @@ export async function patchRecord(thunkApi: any, dbKey: string, changes: Record<
       changes,
     })
   );
-  if (!patch.fulfilled.match(result)) {
-    const message =
-      (result.payload as any)?.message ||
-      result.error?.message ||
-      `更新记录失败：${dbKey}`;
-    throw new Error(message);
+  try {
+    return unwrapDbResult(result);
+  } catch {
+    throw new Error(result.payload?.message || result.error?.message || `更新记录失败：${dbKey}`);
   }
-  return result.payload;
 }
 
 export function buildNewRow(

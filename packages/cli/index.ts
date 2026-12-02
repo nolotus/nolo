@@ -132,8 +132,10 @@ async function main(): Promise<void> {
     return;
   }
   // 应用本体动态 import：bridge 装好后才执行应用模块顶层代码。
-  const { createCliRuntimeContext, looksLikeDaemonShortcut, renderHelpText, resolveCommand, runResolvedCommand } =
-    await import("./commandRegistry");
+  const {
+    createCliRuntimeContext, findUnmatchedCommandArgIndex, isCommandGroup, looksLikeDaemonShortcut,
+    renderHelpText, resolveCommand, runResolvedCommand,
+  } = await import("./commandRegistry");
   const { buildCliRuntimeEnv, loadProfileConfig } = await import("./client/profileConfig");
   const { resolveTuiLaunchMode } = await import("./runtimeModeArgs");
 
@@ -172,10 +174,16 @@ async function main(): Promise<void> {
   const commandArgs = looksLikeDaemonShortcut(args) ? ["daemon", ...args] : args;
   const command = resolveCommand(commandArgs);
   if (!command) {
-    // "Unknown command" 也是用户面输出（stderr），直写不走诊断。
-    process.stderr.write(`${t("cliUnknownCommand", args.join(" "))}\n\n`);
-    process.stdout.write(`${renderHelpText()}\n`);
-    process.exit(1);
+    const [group = ""] = args;
+    const unmatchedIndex = findUnmatchedCommandArgIndex(args);
+    const unmatched = args[unmatchedIndex];
+    // Only echo the command path through the mismatch or the option name, not its values.
+    const error = unmatched?.startsWith("-")
+      ? t("cliUnknownOption", unmatched.split("=", 1)[0] ?? unmatched)
+      : t("cliUnknownCommand", args.slice(0, unmatchedIndex + 1).join(" "));
+    const hint = t("cliCommandHelpHint", isCommandGroup(group) ? `${group} --help` : "--help");
+    process.stderr.write(`${error}\n${hint}\n`);
+    return exitCliAfterOutputDrain(1);
   }
 
   await runCliCommandWithSyncDrain(

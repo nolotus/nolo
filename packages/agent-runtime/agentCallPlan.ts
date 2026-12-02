@@ -34,17 +34,17 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import type { Model } from "ai/llm/types";
 import { findModelConfig } from "ai/llm/providers";
 import type { AgentRuntimeAgentConfig } from "./hostAdapter";
-import {
-  isAntigravityCloudCodeBaseUrl,
-  isAntigravityOAuthAgent,
-  ANTIGRAVITY_CLOUD_CODE_BASE_URL,
-} from "./antigravityOAuth";
+import { effectiveAgentRoutingConfig } from "./agentRoutingConfig";
 import {
   isOpenAiResponsesModel,
   resolvePlatformResponsesEndpoint,
   resolvePlatformChatCompletionsEndpoint,
 } from "./platformProviderEndpoints";
 import { shouldUseServerProxy } from "./serverProxyPolicy";
+import {
+  formatRetiredOAuthProviderRefMessage,
+  isRetiredOAuthProviderRef,
+} from "./oauthProviderRefs";
 
 // Inlined to avoid heavy transitive dependencies from codexResponsesProvider
 // (which pulls in node:crypto + integrations/openai/responsesHelpers).
@@ -64,7 +64,7 @@ export const DEVIN_CONNECT_URL = "https://server.codeium.com/exa.api_server_pb.A
 export type AuthMethod =
   | { kind: "platform-key" }
   | { kind: "custom-key" }
-  | { kind: "oauth"; ref: "chatgpt" | "xai" | "antigravity" | "claude" | "cursor" | "devin" }
+  | { kind: "oauth"; ref: "chatgpt" | "xai" | "cursor" | "devin" }
   | { kind: "cli"; provider: string };
 
 /**
@@ -73,19 +73,17 @@ export type AuthMethod =
  *
  * `custom-*` values describe a **custom (custom-key) endpoint** whose model
  * declares its native wire through `Model.nativeProtocol`. They are deliberately
- * distinct from the subscription-OAuth wires `"anthropic-messages"` /
- * `"gemini-cca"` because `chatHandler` and `buildChatCallPlan` pick their
- * dedicated translator from `upstreamWire` alone, without looking at the
- * credential kind: emitting `"anthropic-messages"` for a custom API key would
- * route it into the Claude OAuth proxy (owner-scoped OAuth credential
- * resolution), and `"gemini-cca"` into the Antigravity proxy. A custom endpoint
- * needs its own values so those two switches fall through to the generic path.
+ * distinct from the subscription-OAuth wires (`"responses"` for chatgpt,
+ * `"cursor-connect"`, `"devin-connect"`) because `chatHandler` and
+ * `buildChatCallPlan` pick their dedicated translator from `upstreamWire` alone,
+ * without looking at the credential kind: emitting a provider wire for a custom
+ * API key would route it into that provider's OAuth proxy (owner-scoped OAuth
+ * credential resolution). A custom endpoint needs its own values so those
+ * switches fall through to the generic path.
  */
 export type WireFormat =
   | "chat.completions"
   | "responses"
-  | "gemini-cca"
-  | "anthropic-messages"
   | "cli"
   | "cursor-connect"
   | "devin-connect"
@@ -119,8 +117,7 @@ export type ClientWire = "chat.completions" | "responses" | "cli";
  * Two proxy behaviors exist, so `server-proxy` does NOT uniformly mean
  * chat.completions:
  * - TRANSLATING routes — the Nolo proxy has a dedicated translator that adapts
- *   the body: antigravity (gemini-cca), Codex (responses + oauth:chatgpt),
- *   Claude (anthropic-messages), and Cursor (cursor-connect).
+ *   the body: Codex (responses + oauth:chatgpt) and Cursor (cursor-connect).
  *   Here the client speaks `chat.completions` and the translator converts.
  *   The `custom-*` wires belong here too: a custom endpoint whose model declares
  *   `Model.nativeProtocol` must be translated (body AND native path) by the
@@ -136,8 +133,6 @@ export type ClientWire = "chat.completions" | "responses" | "cli";
  * agents could speak chat.completions) is a separate, optional future step.
  */
 export function resolveClientWire(plan: AgentCallPlan): ClientWire {
-  if (plan.upstreamWire === "gemini-cca") return "chat.completions";
-  if (plan.upstreamWire === "anthropic-messages") return "chat.completions";
   if (plan.upstreamWire === "cursor-connect") return "chat.completions";
   if (plan.upstreamWire === "devin-connect") return "chat.completions";
   // Custom-endpoint native wires: translated by the proxy, never spoken here.
@@ -159,7 +154,6 @@ export function resolveClientWire(plan: AgentCallPlan): ClientWire {
 // ---------------------------------------------------------------------------
 
 export const XAI_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions";
-export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
 /** Headers required by the Codex (ChatGPT) Responses endpoint */
 export const CODEX_REQUIRED_HEADERS = [
@@ -167,17 +161,6 @@ export const CODEX_REQUIRED_HEADERS = [
   "OpenAI-Beta",
   "originator",
   "version",
-];
-
-/**
- * Headers required by the Antigravity Cloud Code Assist endpoint.
- *
- * NOTE: the projectId is embedded in the JSON envelope by
- * `antigravityCloudCodeProvider`, NOT sent as an HTTP header — so we only
- * surface `User-Agent` here. Mirrors current behavior exactly.
- */
-export const ANTIGRAVITY_REQUIRED_HEADERS = [
-  "User-Agent", // antigravity-specific UA (matches getAntigravityUserAgent)
 ];
 
 // ---------------------------------------------------------------------------
@@ -242,17 +225,16 @@ function resolveCustomUpstreamWire(
  *
  * **实际凭证来源优先于引用**: `apiKey` is a credential the record already has,
  * while `apiKeyRef` is only a *reference* to a subscription credential stored
- * elsewhere (Claude Pro/Max, ChatGPT, Antigravity, …). When both are present, a
+ * elsewhere (Claude Pro/Max, ChatGPT, …). When both are present, a
  * leftover/polluted `apiKeyRef` must not outrank the key the record holds —
  * otherwise the plan reports an OAuth wire, and `chatHandler` /
  * `buildChatCallPlan` route on `upstreamWire` alone, so the request is sent into
- * the provider-specific OAuth proxy (`anthropic-messages` → Claude proxy) and
- * fails with `MISSING_CLAUDE_OAUTH` even though the record can call its own
- * endpoint with its own key.
+ * the provider-specific OAuth proxy and fails with `MISSING_<PROVIDER>_OAUTH`
+ * even though the record can call its own endpoint with its own key.
  *
  * Both halves are required — this is the whole blast-radius guard:
  * - no `customProviderUrl` ⇒ nothing that key could be sent to ⇒ `false`, and
- *   the five OAuth chains keep their exact previous precedence;
+ *   the OAuth chains keep their exact previous precedence;
  * - no raw `apiKey` ⇒ only the reference is left to go on ⇒ `false`, OAuth path
  *   unchanged.
  *
@@ -266,22 +248,12 @@ function resolveCustomUpstreamWire(
  * Callers must feed the record's OWN key into the plan for this to fire (see
  * `chatHandler` / `chatCallPlan`: the record→runtime-config mapping drops
  * `apiKey`, so those sites attach it explicitly).
- *
- * One endpoint is excluded: the Antigravity Cloud Code base URL. That URL is an
- * OAuth-gated wire endpoint (`gemini-cca`), never a custom endpoint — no
- * `custom-*` wire can be served by it, and the only OAuth preset that fills
- * `customProviderUrl` at all is the Antigravity one. So a stray raw `apiKey`
- * left on such a record must not drag it off the Antigravity chain; this keeps
- * that chain intact for the whole `isAntigravityOAuthAgent` family.
  */
 export function hasOwnCustomProviderKey(
   agentConfig: Pick<AgentRuntimeAgentConfig, "customProviderUrl" | "apiKey">,
 ): boolean {
   const endpoint = asOptionalTrimmedString(agentConfig.customProviderUrl);
   if (!endpoint) return false;
-  // 同一条 antigravity 链的 host 判定：只看解析后的 hostname（此前是整串 includes，
-  // 后缀 host / userinfo 形态会被误判成 Cloud Code 端点）。
-  if (isAntigravityCloudCodeBaseUrl(endpoint)) return false;
   return Boolean(asOptionalTrimmedString(agentConfig.apiKey));
 }
 
@@ -290,10 +262,11 @@ export function hasOwnCustomProviderKey(
 // ---------------------------------------------------------------------------
 
 export function resolveAgentCallPlan(
-  agentConfig: AgentRuntimeAgentConfig,
+  recordConfig: AgentRuntimeAgentConfig,
   _env?: EnvLike,
   capabilities?: { canResolveLocalCredential?: boolean },
 ): AgentCallPlan {
+  const agentConfig = effectiveAgentRoutingConfig(recordConfig);
   const apiKeyRef = asTrimmedLowercaseString(agentConfig.apiKeyRef);
   const provider = asTrimmedLowercaseString(
     agentConfig.provider ?? agentConfig.apiSource,
@@ -302,21 +275,17 @@ export function resolveAgentCallPlan(
   // 凭证优先级（单一出处：hasOwnCustomProviderKey）——「实际凭证来源优先于引用」。
   // 记录自带 custom key 时，下面整条「引用型 OAuth 链」整体让位：请求按 custom-*
   // 走它自己的端点。只在两半都成立时生效（无 customProviderUrl、或没有自带 key 的
-  // 记录，五条 OAuth 链逐位不变）。
+  // 记录，三条 OAuth 链逐位不变）。
   const ownCustomKeyWins = hasOwnCustomProviderKey(agentConfig);
   // OAuth 链看到的引用：自带 custom key 时置空，等价于「这条链没有引用可依」。
   const oauthApiKeyRef = ownCustomKeyWins ? "" : apiKeyRef;
 
-  // ── Antigravity (Google Cloud Code Assist) ──
-  if (!ownCustomKeyWins && isAntigravityOAuthAgent(agentConfig)) {
-    return {
-      authMethod: { kind: "oauth", ref: "antigravity" },
-      transport: "server-proxy",
-      upstreamWire: "gemini-cca",
-      endpoint: ANTIGRAVITY_CLOUD_CODE_BASE_URL,
-      requiredHeaders: [...ANTIGRAVITY_REQUIRED_HEADERS],
-      vendor: provider || "google-antigravity",
-    };
+  // 已下线的 OAuth 通道（antigravity / claude）必须显式 fail-closed：它们既不在
+  // OAUTH_PROVIDER_REFS 闭集里，也没有任何实现，静默放过会让这类存量记录落到
+  // custom-key 或平台默认分支（端点多为空），把「配置没坏」伪装成正常请求。
+  // 自带 custom key 的记录不受影响（引用本就被忽略，走的仍是它自己的端点）。
+  if (isRetiredOAuthProviderRef(oauthApiKeyRef)) {
+    throw new Error(formatRetiredOAuthProviderRefMessage(oauthApiKeyRef));
   }
 
   // ── ChatGPT Codex (OAuth → Responses API) ──
@@ -328,18 +297,6 @@ export function resolveAgentCallPlan(
       endpoint: CODEX_RESPONSES_URL,
       requiredHeaders: [...CODEX_REQUIRED_HEADERS],
       vendor: provider || "openai",
-    };
-  }
-
-  // ── Claude Pro/Max (OAuth → Anthropic Messages API) ──
-  if (oauthApiKeyRef === "claude") {
-    return {
-      authMethod: { kind: "oauth", ref: "claude" },
-      transport: "server-proxy",
-      upstreamWire: "anthropic-messages",
-      endpoint: ANTHROPIC_MESSAGES_URL,
-      requiredHeaders: ["anthropic-version", "anthropic-beta"],
-      vendor: provider || "anthropic",
     };
   }
 

@@ -1,5 +1,5 @@
 import { patch, selectById } from "database/dbSlice";
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
 import type { DialogConfig } from "app/types";
 import { getActiveDialogKey } from "../dialogRuntimeStore";
@@ -27,7 +27,7 @@ export const switchDialogAgentAction = async (
 
   const changes = {
     activeAgentKey: payload.agentKey.trim(),
-    updatedAt: formatISO(new Date()),
+    updatedAt: formatLocalIso(new Date()),
   };
 
   return await dispatch(

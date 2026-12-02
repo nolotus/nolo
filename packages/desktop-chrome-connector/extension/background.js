@@ -21,6 +21,7 @@ import {
   serializeOpenedTabs,
   summarizeConsoleEntries,
   summarizeNetworkEntries,
+  truncateText,
   verifyActionEffect,
   verifySelectValueEffect,
 } from "./compactObservation.js";
@@ -1259,6 +1260,57 @@ function pageOperation(payload) {
   const MAX_CANDIDATES = 300;
   const INTERACTIVE_SELECTOR =
     'a[href],button,input:not([type="hidden"]),select,textarea,[role],[contenteditable="true"],[tabindex]';
+  /**
+   * Native controls a user can really operate. They are never decorative, whatever their ARIA says:
+   * an unnamed `<button>` is still clickable and often the only handle a page offers.
+   */
+  const NATIVE_INTERACTIVE_SELECTOR = 'a[href],button,input,select,textarea,[contenteditable="true"]';
+  const DECORATIVE_ROLES = ["img", "presentation", "none"];
+  /**
+   * Roles that name something a user operates. Whatever the node's ARIA hiding says, these are
+   * controls and are never dropped from the candidate list.
+   */
+  const ACTIONABLE_ROLES = [
+    "button",
+    "link",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "tab",
+    "option",
+    "checkbox",
+    "radio",
+    "switch",
+    "textbox",
+    "combobox",
+    "searchbox",
+    "slider",
+    "spinbutton",
+    "treeitem",
+    "gridcell",
+  ];
+
+  /**
+   * Decorative nodes match INTERACTIVE_SELECTOR but cannot be acted on: empty `<mat-icon role="img"
+   * aria-hidden="true">` glyphs, spacing `<span role="presentation">`, and so on. They cost one
+   * element slot each, and on an icon-heavy page the slots run out before the real controls do.
+   *
+   * The filter is fail-open by construction: a node survives if it is a native control, focusable
+   * (`tabindex >= 0`), an actionable role, or carries *any* name at all (`labelOf`, so visible text
+   * counts). Only a nameless node that is none of those *and* is hidden or purely presentational is
+   * dropped — a page that prints "Open preview" inside `role="img"` keeps its handle.
+   */
+  function isDecorativeCandidate(element) {
+    if (!element || typeof element.getAttribute !== "function") return false;
+    if (typeof element.matches === "function" && element.matches(NATIVE_INTERACTIVE_SELECTOR)) return false;
+    const tabindex = Number.parseInt(element.getAttribute("tabindex") || "", 10);
+    if (Number.isFinite(tabindex) && tabindex >= 0) return false;
+    const role = String(element.getAttribute("role") || "").trim().toLowerCase();
+    if (ACTIONABLE_ROLES.includes(role)) return false;
+    if (labelOf(element) !== "") return false;
+    if (element.getAttribute("aria-hidden") === "true") return true;
+    return DECORATIVE_ROLES.includes(role);
+  }
 
   function isVisible(element) {
     if (!element || typeof element.getBoundingClientRect !== "function") return false;
@@ -1271,6 +1323,33 @@ function pageOperation(payload) {
     return true;
   }
 
+  /**
+   * Text of the elements an `aria-labelledby` points at. Many icon-only controls carry their only
+   * name this way, so ignoring it makes a real control look unnamed.
+   */
+  function labelledByText(element) {
+    if (!element || typeof element.getAttribute !== "function") return "";
+    const ids = String(element.getAttribute("aria-labelledby") || "").trim();
+    if (!ids) return "";
+    const owner = element.ownerDocument || (typeof document !== "undefined" ? document : null);
+    if (!owner || typeof owner.getElementById !== "function") return "";
+    const parts = [];
+    for (const id of ids.split(/\s+/)) {
+      if (!id) continue;
+      const referenced = owner.getElementById(id);
+      if (!referenced) continue;
+      const text = referenced.textContent == null ? "" : String(referenced.textContent);
+      if (text.trim()) parts.push(text);
+    }
+    return parts.join(" ");
+  }
+
+  /**
+   * The name a node is addressed by. The precedence is deliberately *visible text first*: an
+   * `aria-labelledby` may point at a generic label ("Manage workspace") while the button itself says
+   * "Delete item", and the irreversible-action gate must read what the user sees. `aria-labelledby`
+   * is therefore only a last fallback, for nodes that carry no other name at all.
+   */
   function labelOf(element) {
     if (!element) return "";
     const attribute = (name) => (typeof element.getAttribute === "function" ? element.getAttribute(name) || "" : "");
@@ -1281,6 +1360,7 @@ function pageOperation(payload) {
       attribute("name") ||
       element.innerText ||
       element.textContent ||
+      labelledByText(element) ||
       "";
     return String(text).replace(/\s+/g, " ").trim().slice(0, 200);
   }
@@ -1312,6 +1392,71 @@ function pageOperation(payload) {
   const SELECT_TOKEN_REGISTRY_KEY = "__noloSelectTokens";
   /** A bounded registry: an abandoned mark must not keep its node alive forever. */
   const SELECT_TOKEN_REGISTRY_LIMIT = 32;
+  const CLICK_TOKEN_REGISTRY_KEY = "__noloClickTokens";
+  /** Bounded exactly like the select registry: an abandoned token must not pin a node forever. */
+  const CLICK_TOKEN_REGISTRY_LIMIT = 32;
+
+  /**
+   * Registry of the node a click actually hit, keyed by a per-click token and held by reference.
+   *
+   * The settle probe reads *this* node, never a re-resolved selector or index: a page that swaps two
+   * identical `Menu` buttons (or re-renders a list) would otherwise hand the probe a different
+   * control, and that control's state would be credited to a click that never touched it.
+   */
+  function clickTokenRegistry() {
+    try {
+      const host = globalThis;
+      if (!host) return null;
+      let registry = host[CLICK_TOKEN_REGISTRY_KEY];
+      if (!registry || typeof registry.get !== "function" || typeof registry.set !== "function") {
+        registry = new Map();
+        host[CLICK_TOKEN_REGISTRY_KEY] = registry;
+      }
+      return registry;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function rememberClickedNode(token, node) {
+    if (!token || !node) return false;
+    const registry = clickTokenRegistry();
+    if (!registry) return false;
+    try {
+      while (registry.size >= CLICK_TOKEN_REGISTRY_LIMIT) {
+        const oldest = registry.keys().next();
+        if (oldest.done) break;
+        registry.delete(oldest.value);
+      }
+      registry.set(String(token), node);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function forgetClickedNode(token) {
+    const registry = clickTokenRegistry();
+    if (!registry || !token) return false;
+    try {
+      return registry.delete(String(token));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** The clicked node, or null when this frame never registered it (identity unavailable). */
+  function clickedNodeOf(token) {
+    const registry = clickTokenRegistry();
+    if (!registry || !token) return null;
+    try {
+      const node = registry.get(String(token));
+      return node && typeof node === "object" ? node : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /** The attribute an older version used; it is only ever removed, never written. */
   const SELECT_TOKEN_ATTRIBUTE = "data-nolo-select-token";
 
@@ -1492,8 +1637,10 @@ function pageOperation(payload) {
     const visible = [];
     for (let index = 0; index < pool.length && visible.length < MAX_CANDIDATES; index += 1) {
       const node = pool[index];
-      if (!isVisible(node)) continue;
-      visible.push(node);
+      if (isVisible(node)) {
+        if (isDecorativeCandidate(node)) continue;
+        visible.push(node);
+      }
     }
     return { root, list: visible };
   }
@@ -1511,6 +1658,21 @@ function pageOperation(payload) {
     if (!root) return "";
     if (typeof root.innerText === "string" && root.innerText) return root.innerText;
     return String(root.textContent || "");
+  }
+
+  function dialogCount() {
+    return document.querySelectorAll('[role="dialog"],[role="alertdialog"],dialog[open]').length;
+  }
+
+  /** `aria-expanded` as tri-state: `null` when the element does not carry the attribute at all. */
+  function expandedStateOf(element) {
+    if (!element || typeof element.getAttribute !== "function") return null;
+    const value = element.getAttribute("aria-expanded");
+    if (value === null) return null;
+    const normalized = String(value).trim().toLowerCase();
+    if (normalized === "true") return true;
+    if (normalized === "false") return false;
+    return null;
   }
 
   function readbackOf(element) {
@@ -1815,7 +1977,15 @@ function pageOperation(payload) {
       exists: true,
       scrollX: window.scrollX,
       scrollY: window.scrollY,
+      // Cheap signals for pages that react asynchronously: a menu opening changes `aria-expanded`,
+      // a modal mounts a dialog, and both are visible without re-reading the whole page.
+      ariaExpanded: expandedStateOf(target),
+      dialogCount: dialogCount(),
+      signature: signatureOf(found),
     };
+    // Remember the node *before* the page can react: a handler that replaces it must be reported as
+    // "the clicked element is gone", not as a rewrite of whatever now sits in that position.
+    if (payload.clickToken) rememberClickedNode(payload.clickToken, target);
     try {
       target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     } catch (_) {}
@@ -1858,11 +2028,48 @@ function pageOperation(payload) {
             : true,
         scrollX: window.scrollX,
         scrollY: window.scrollY,
+        ariaExpanded: expandedStateOf(target),
+        dialogCount: dialogCount(),
+        signature: signatureOf(found),
       },
       element: snapshotOf(target),
       signature: signatureOf(found),
       url: String(location.href),
     };
+  }
+
+  if (op === "probe_click_state") {
+    // A read-only second look after a click: the same cheap signals the click itself captured, but
+    // nothing is dispatched and nothing is written — so polling here can never double-click a page.
+    //
+    // The clicked node comes from the token registry by reference. It is *not* re-resolved by
+    // selector or index, because after the click that position may hold a different control.
+    const token = String((payload && payload.clickToken) || "");
+    const node = clickedNodeOf(token);
+    const found = candidates(region);
+    const root = found ? found.root : regionRoot(region) || document.body || document.documentElement;
+    return {
+      ok: true,
+      url: String(location.href),
+      textLength: textOf(root).length,
+      // `null` (never `false`) when the token is unknown: identity is unavailable, so nothing may be
+      // claimed about the clicked element — least of all that it was removed.
+      exists: node
+        ? typeof node.isConnected === "boolean"
+          ? node.isConnected
+          : typeof document.contains === "function"
+            ? document.contains(node)
+            : true
+        : null,
+      ariaExpanded: node ? expandedStateOf(node) : null,
+      dialogCount: dialogCount(),
+      signature: found ? signatureOf(found) : "",
+    };
+  }
+
+  if (op === "clear_click_token") {
+    // The token's lifetime is one action: the worker drops it on every path, including failure.
+    return { ok: true, removed: forgetClickedNode((payload && payload.clickToken) || "") };
   }
 
   if (op === "mark_select_token") {
@@ -2808,6 +3015,216 @@ async function readSelectStateAfterSettle(tabId, target, pageArgs) {
   };
 }
 
+/**
+ * Bounded post-click observation window. `0` disables it; a caller can never hold the tab longer
+ * than {@link CLICK_SETTLE_MS_MAX}, because the wait blocks the response the model is waiting for.
+ */
+const CLICK_SETTLE_MS_DEFAULT = 250;
+const CLICK_SETTLE_MS_MAX = 2000;
+
+function resolveClickSettleMs(payload) {
+  const raw = payload?.settleMs;
+  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) {
+    return CLICK_SETTLE_MS_DEFAULT;
+  }
+  const numeric = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(numeric)) return CLICK_SETTLE_MS_DEFAULT;
+  return Math.min(CLICK_SETTLE_MS_MAX, Math.max(0, Math.trunc(numeric)));
+}
+
+function delayTick(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** A fresh token per click: the page never sees it, and two clicks can never share a node. */
+function createClickToken() {
+  try {
+    const source = globalThis.crypto;
+    if (source && typeof source.randomUUID === "function") return `click-${source.randomUUID()}`;
+  } catch (_) {
+    // fall through to the timestamp form
+  }
+  return `click-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Take the clicked-node token back out of the page — on every path, successful or not. */
+async function clearClickToken(tabId, token, frameId) {
+  if (!token || typeof token !== "string") return;
+  try {
+    await executeInTab(tabId, pageOperation, [{ op: "clear_click_token", clickToken: token, _frameId: frameId }]);
+  } catch (_) {
+    // Best effort: when the frame is gone, its registry is gone with it.
+  }
+}
+
+/** The read-only probe that looks at the page again — it must address the same frame the click hit. */
+function buildClickProbeArgs(target, frameId, clickToken) {
+  const args = { op: "probe_click_state", _frameId: frameId };
+  if (clickToken) args.clickToken = clickToken;
+  // `region` only scopes the reported signature/pageRevision; the clicked node comes from the token.
+  args.region = target.kind === "ref" ? target.expect?.region || "" : "";
+  return args;
+}
+
+/**
+ * Races one step of the settle window against its single deadline. `{ timedOut: true }` means the
+ * step did not finish in time — its late answer is then discarded, never folded into a verdict.
+ */
+function raceWithDeadline(promise, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.resolve({ timedOut: true });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ timedOut: true });
+    }, remaining);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ timedOut: false, value });
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Everything a delayed probe *saw*, as an observation and never as a verdict: any of these can be
+ * produced by an unrelated scheduled refresh while the window is open, so none of them may turn
+ * `verified` into true.
+ */
+function describeSettledObservation(before, after) {
+  if (!before || typeof before !== "object" || !after || typeof after !== "object") return null;
+  const observation = {};
+  if (
+    typeof before.url === "string" && before.url &&
+    typeof after.url === "string" && after.url &&
+    before.url !== after.url
+  ) {
+    observation.navigated = true;
+  }
+  if (
+    typeof before.ariaExpanded === "boolean" &&
+    typeof after.ariaExpanded === "boolean" &&
+    before.ariaExpanded !== after.ariaExpanded
+  ) {
+    observation.ariaExpandedChanged = true;
+  }
+  if (before.exists === true && after.exists === false) observation.elementRemoved = true;
+  if (typeof before.dialogCount === "number" && typeof after.dialogCount === "number" && before.dialogCount !== after.dialogCount) {
+    if (after.dialogCount > before.dialogCount) observation.dialogOpened = true;
+    else observation.dialogClosed = true;
+  }
+  if (typeof before.textLength === "number" && typeof after.textLength === "number" && before.textLength !== after.textLength) {
+    observation.textChanged = true;
+  }
+  if (
+    typeof before.signature === "string" && before.signature &&
+    typeof after.signature === "string" && after.signature &&
+    before.signature !== after.signature
+  ) {
+    observation.pageStructureChanged = true;
+  }
+  return Object.keys(observation).length > 0 ? observation : null;
+}
+
+/**
+ * The page was replaced before the probe could read it. The tab URL is checked only for the
+ * top-level frame: a subframe's own `location.href` is never the tab's URL, so comparing them would
+ * report a navigation that never happened.
+ */
+async function settleAfterPageDestroyed(tabId, beforeUrl, frameId, detail, deadline, verification) {
+  const topLevel = frameId === 0;
+  let currentUrl = "";
+  try {
+    const lookup = Number.isFinite(Number(tabId)) ? Number(tabId) : tabId;
+    const lookupResult = await raceWithDeadline(Promise.resolve(chrome.tabs.get(lookup)), deadline);
+    if (!lookupResult.timedOut) {
+      const tab = lookupResult.value;
+      currentUrl = typeof tab?.url === "string" ? tab.url : "";
+    }
+  } catch (_) {
+    currentUrl = "";
+  }
+  const settled = currentUrl ? { url: currentUrl, signature: "" } : null;
+  if (topLevel && currentUrl && beforeUrl && currentUrl !== beforeUrl) {
+    return { verification, settled, settledObservation: { navigated: true } };
+  }
+  return {
+    verification: {
+      status: "uncertain",
+      signal: "page_context_destroyed",
+      message: `The page was replaced while waiting for the click effect (${detail}). Re-read the page before acting again.`,
+    },
+    settled,
+    settledObservation: { pageContextDestroyed: true },
+  };
+}
+
+/**
+ * A click's effect is often later than its answer: frameworks render on a later tick, an XHR fills
+ * the region afterwards. So when nothing was observable *inside the call*, look again during a short
+ * bounded window and report what changed — as an observation, never as proof: a delayed probe cannot
+ * tell the click's effect from an unrelated scheduled refresh, so `verified` stays false either way.
+ *
+ * Two rules keep the window honest and cheap:
+ *  - the probe reads the node the click actually hit (its token), never a re-resolved position;
+ *  - every step (sleep, probe, tab lookup) races one shared deadline, and a late answer is dropped.
+ */
+async function settleClickEffect({ action, tabId, payload, target, frameId, clickToken, pageResult, verification }) {
+  const unchanged = verification.status === "uncertain" && verification.signal === "no_observable_effect";
+  const settleMs = resolveClickSettleMs(payload);
+  const nothing = { verification, settled: null, settledObservation: null };
+  if (!unchanged || settleMs <= 0 || !pageResult || pageResult.ok !== true) return nothing;
+  const before = pageResult.before && typeof pageResult.before === "object" ? pageResult.before : {};
+  const comparable = typeof before.url === "string" || typeof before.textLength === "number";
+  // No baseline means nothing to compare a later look against, so there is nothing to wait for.
+  if (!comparable) return nothing;
+  const probeArgs = buildClickProbeArgs(target, frameId, clickToken);
+  const deadline = Date.now() + settleMs;
+  const half = Math.max(1, Math.floor(settleMs / 2));
+  const ticks = [half, Math.max(0, settleMs - half)];
+  let settled = null;
+  for (const tick of ticks) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const slept = await raceWithDeadline(delayTick(Math.min(tick, remaining)), deadline);
+    if (slept.timedOut) break;
+    let state;
+    try {
+      const probe = await raceWithDeadline(executeInTab(tabId, pageOperation, [probeArgs]), deadline);
+      if (probe.timedOut) break;
+      state = probe.value;
+    } catch (error) {
+      return await settleAfterPageDestroyed(tabId, before.url, frameId, toMessage(error), deadline, verification);
+    }
+    if (!state || state.ok !== true) {
+      return {
+        verification: {
+          status: "uncertain",
+          signal: "page_context_destroyed",
+          message: `The page could not be read again after the click (${state?.code || "no observation"}). Re-read the page before acting again.`,
+        },
+        settled,
+        settledObservation: { pageContextDestroyed: true },
+      };
+    }
+    settled = state;
+    const observation = describeSettledObservation(before, state);
+    if (observation) return { verification, settled, settledObservation: observation };
+  }
+  return { verification, settled, settledObservation: null };
+}
+
 async function runTargetedAction(action, payload) {  const tabId = String(payload.tabId);
   const target = resolveActionTarget(payload, refRegistry, { tabId, action });
   if (!target.ok) {
@@ -2879,6 +3296,10 @@ async function runTargetedAction(action, payload) {  const tabId = String(payloa
     pageArgs.text = typeof payload.text === "string" ? payload.text : "";
     pageArgs.clearFirst = payload.clearFirst !== false;
   }
+  // The clicked node is remembered by token in the page's isolated world, so the settle probe can
+  // read that exact node instead of re-resolving a position the page may have re-filled.
+  const clickToken = action === "click" ? createClickToken() : "";
+  if (clickToken) pageArgs.clickToken = clickToken;
   if (action === "set_select_value") {
     if (typeof payload.value === "string") pageArgs.value = payload.value;
     if (typeof payload.label === "string") pageArgs.label = payload.label;
@@ -2944,11 +3365,43 @@ async function runTargetedAction(action, payload) {  const tabId = String(payloa
             result,
           });
 
+    // A click that changed nothing *yet* is not yet a fact: give the page its bounded window, then
+    // report what the probe saw — as an observation, never as proof (any delayed change could come
+    // from an unrelated refresh, so `verified` is decided by the in-call snapshot alone).
+    let finalVerification = verification;
+    let settledState = null;
+    let settledObservation = null;
+    if (action === "click") {
+      const settled = await settleClickEffect({
+        action,
+        tabId,
+        payload,
+        target,
+        frameId: pageArgs._frameId,
+        clickToken,
+        pageResult: result,
+        verification,
+      });
+      finalVerification = settled.verification;
+      settledState = settled.settled || null;
+      settledObservation = settled.settledObservation || null;
+    }
+
     if (result && typeof result.signature === "string" && result.signature) {
       refRegistry.notePageChanged({ tabId, signature: result.signature, url: result.url });
     }
+    if (settledState && typeof settledState.signature === "string" && settledState.signature) {
+      refRegistry.notePageChanged({ tabId, signature: settledState.signature, url: settledState.url });
+    }
 
-    return verdictEnvelope(action, verification, {
+    const revisionSource =
+      settledState && typeof settledState.signature === "string" && settledState.signature
+        ? settledState.signature
+        : result && typeof result.signature === "string" && result.signature
+          ? result.signature
+          : "";
+
+    return verdictEnvelope(action, finalVerification, {
       ...resolveExtra,
       ...(action === "set_select_value" && pageResult
         ? {
@@ -2958,14 +3411,24 @@ async function runTargetedAction(action, payload) {  const tabId = String(payloa
           }
         : {}),
       ...(result?.hitElement ? { hitElement: result.hitElement } : {}),
-      ...(result && typeof result.signature === "string" && result.signature
-        ? { pageRevision: buildPageRevision(result.signature) }
+      // What the delayed probe saw, non-authoritative by design: it may not be attributed to the
+      // click (a poller, a toast or a websocket can move all of these while the window is open).
+      ...(settledObservation ? { settledObservation } : {}),
+      // The URL the page shows *after* the settle window, so a late navigation is reported too.
+      ...(settledState && typeof settledState.url === "string" && settledState.url
+        ? { url: truncateText(settledState.url, 1000).text }
         : {}),
+      ...(revisionSource ? { pageRevision: buildPageRevision(revisionSource) } : {}),
     }, { okRequiresVerified: action === "set_select_value" });
   } finally {
     // The marker must never outlive the operation: on every path it comes off the page again.
     if (action === "set_select_value") {
       await clearSelectToken(payload.tabId, pageArgs.selectToken, pageArgs._frameId);
+    }
+    if (clickToken) {
+      // Fire-and-forget: cleanup must never push the response past its own settle deadline. The
+      // registry is bounded (32 entries), so an orphaned token cannot grow without limit.
+      void clearClickToken(payload.tabId, clickToken, pageArgs._frameId).catch(() => {});
     }
   }
 }
@@ -3231,6 +3694,7 @@ async function handleAction(action, payload = {}) {
         maxChars: payload.maxChars,
         maxElements: payload.maxElements,
         offset: payload.offset,
+        includeText: payload.includeText,
       });
       if (!observation.ok) return observation;
       refRegistry.remember({

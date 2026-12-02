@@ -1,11 +1,13 @@
+import { projectStaticToolDiscoveryBody } from "../../agent-runtime/toolDiscovery";
 import { convertMessagesToResponsesInput, toResponsesTools } from "./responsesHelpers";
 
 /** Convert a chat-completions-shaped body into the public Responses wire body. */
 export function buildResponsesRequestBody(
   body: Record<string, any>,
   model: string,
-  options?: { supportsToolImages?: boolean; maxImagesPerRequest?: number },
+  options?: { supportsToolImages?: boolean; maxImagesPerRequest?: number; retainToolDiscovery?: boolean },
 ): Record<string, any> {
+  if (!options?.retainToolDiscovery) body = projectStaticToolDiscoveryBody(body);
   const tools = Array.isArray(body.tools) ? toResponsesTools(body.tools) : undefined;
   const reasoningEffort =
     body.reasoning && typeof body.reasoning === "object"

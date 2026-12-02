@@ -1,3 +1,5 @@
+import { parseAuthTokenPayloads, parseAuthTokenUserId } from "core/authToken";
+import { hasCliFlag, readCliOption } from "./cliParseArgs";
 import { getAllServers } from "database/actions/common";
 import { NOLO_CLUSTER_SERVERS } from "database/config";
 import {
@@ -48,16 +50,11 @@ const DEFAULT_TABLE_QUERY_LIMIT = 20;
 const UNBOUNDED_CLIENT_CAP = 100_000;
 
 function readOption(args: string[], flag: string): string {
-  for (let i = 0; i < args.length; i++) {
-    const value = args[i];
-    if (value === flag) return args[i + 1] ?? "";
-    if (value.startsWith(`${flag}=`)) return value.slice(flag.length + 1);
-  }
-  return "";
+  return readCliOption(args, flag);
 }
 
 function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(flag);
+  return hasCliFlag(args, flag);
 }
 
 function parseJsonOption<T>(args: string[], flag: string): T | undefined {
@@ -310,39 +307,15 @@ function resolveAuthToken(args: string[], env: EnvLike): string {
 }
 
 function parseJwtTenantId(token: string): string | undefined {
-  for (const parsed of parseJwtPayloadCandidates(token)) {
-    const userId = parsed.userId;
-    const sub = parsed.sub;
-    if (typeof userId === "string" && userId) return userId;
-    if (typeof sub === "string" && sub) return sub;
-  }
-  return undefined;
+  return parseAuthTokenUserId(token, { allowSub: true }) || undefined;
 }
 
 function parseJwtUsername(token: string): string | undefined {
-  for (const parsed of parseJwtPayloadCandidates(token)) {
+  for (const parsed of parseAuthTokenPayloads(token)) {
     const username = asOptionalTrimmedString(parsed.username);
     if (username) return username;
   }
   return undefined;
-}
-
-function parseJwtPayloadCandidates(token: string): Array<Record<string, unknown>> {
-  const trimmed = token.trim();
-  if (!trimmed) return [];
-  const parts = trimmed.split(".").filter(Boolean);
-  const payloadCandidates = parts.length >= 3 ? [parts[1], parts[0]] : [parts[0]];
-  const parsed: Array<Record<string, unknown>> = [];
-  for (const payload of payloadCandidates) {
-    try {
-      const decoded = Buffer.from(payload, "base64").toString("utf8");
-      const value = JSON.parse(decoded);
-      if (isRecord(value)) {
-        parsed.push(value);
-      }
-    } catch {}
-  }
-  return parsed;
 }
 
 function resolveUserId(args: string[], env: EnvLike, authToken: string): string | undefined {

@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
-import { withTranslation, type WithTranslation } from "react-i18next";
+import { withTranslation, type WithTranslation } from "app/i18n/react";
 
 interface ChatErrorBoundaryProps extends WithTranslation {
   children: ReactNode;

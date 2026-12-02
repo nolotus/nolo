@@ -110,6 +110,17 @@ type MentionElement = {
   children: FormattedText[];
 };
 
+// Resource Embed element type (Phase 3A/3B composable Page embed)
+export type ResourceEmbedElement = {
+  type: "resource-embed";
+  resourceType: "app" | "table" | "page" | "attachment";
+  resourceId: string;
+  displayMode?: "card" | "embed" | "inline";
+  title?: string;
+  viewId?: string;
+  children: FormattedText[];
+};
+
 // 统一的元素类型联合
 export type Element =
   | TextBlockElement
@@ -121,7 +132,8 @@ export type Element =
   | CodeBlockElement
   | CodeLineElement
   | LinkElement
-  | MentionElement;
+  | MentionElement
+  | ResourceEmbedElement;
 
 export const isCustomElement = (node: unknown): node is Element =>
   SlateElement.isElement(node) && "type" in node;

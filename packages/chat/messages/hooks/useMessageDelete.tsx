@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppDispatch } from "app/store";
 import { toast } from "app/utils/toast";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";

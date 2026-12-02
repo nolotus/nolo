@@ -9,7 +9,7 @@
  * - One generic credential per ref (target = namespace + hex(ref)).
  * - Fixed username slot under the nolo namespace (isolation is via target).
  * - All ops: static secret-free PowerShell script; op/target/secret via stdin JSON.
- * - get miss (ERROR_NOT_FOUND 1168) → null; delete missing is idempotent.
+ * - get miss (normalized ERROR_NOT_FOUND) → null; delete missing is idempotent.
  * - Hard failures throw only `credential_broker_{op}_failed` (no ref/secret/stderr).
  */
 
@@ -31,6 +31,12 @@ export const WINDOWS_CREDENTIAL_USERNAME = "api-key";
 /** Win32 ERROR_NOT_FOUND — CredReadW/CredDeleteW when target is missing. */
 export const WIN_ERROR_NOT_FOUND = 1168;
 
+/** Process exit code for a missing credential, safe across 8-bit exit statuses. */
+export const WIN_CREDENTIAL_NOT_FOUND_EXIT = 44;
+
+const isNotFoundExit = (code: number) =>
+  code === WIN_CREDENTIAL_NOT_FOUND_EXIT || code === WIN_ERROR_NOT_FOUND;
+
 /**
  * Static PowerShell script (no secrets). Reads one JSON object from stdin:
  * `{ "op": "get"|"put"|"delete"|"has", "target": string, "secret"?: string }`.
@@ -39,7 +45,10 @@ export const WIN_ERROR_NOT_FOUND = 1168;
 export const WINDOWS_CREDENTIAL_MANAGER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 try {
-  $raw = [Console]::In.ReadToEnd()
+  # Use redirected streams without changing console code pages (no console required).
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8NoBom)
+  $raw = $reader.ReadToEnd()
   if ([string]::IsNullOrWhiteSpace($raw)) { exit 1 }
   $req = $raw | ConvertFrom-Json
   $op = [string]$req.op
@@ -72,85 +81,101 @@ public class NoloCredNative {
     public string UserName;
   }
 
-  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  public static extern bool CredWriteW(ref CREDENTIAL userCredential, uint flags);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  private static extern bool CredWriteW(ref CREDENTIAL userCredential, uint flags);
 
-  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  public static extern bool CredReadW(string target, int type, int reservedFlag, out IntPtr credentialPtr);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  private static extern bool CredReadW(string target, int type, int reservedFlag, out IntPtr credentialPtr);
 
-  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  public static extern bool CredDeleteW(string target, int type, int flags);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  private static extern bool CredDeleteW(string target, int type, int flags);
 
-  [DllImport("advapi32.dll", SetLastError = true)]
-  public static extern void CredFree(IntPtr buffer);
+  [DllImport("advapi32.dll", ExactSpelling = true)]
+  private static extern void CredFree(IntPtr buffer);
+
+  // Normalize before the error crosses a process boundary that may retain only 8 bits.
+  private static int MapWin32Exit(int error) {
+    return error == 0 ? 0 : (error == ERROR_NOT_FOUND ? ${WIN_CREDENTIAL_NOT_FOUND_EXIT} : 1);
+  }
+
+  // Capture last error before cleanup or returning through PowerShell's interpreter.
+  public static int Read(string target, out string secret) {
+    secret = string.Empty;
+    IntPtr ptr;
+    bool ok = CredReadW(target, CRED_TYPE_GENERIC, 0, out ptr);
+    if (!ok) return MapWin32Exit(Marshal.GetLastWin32Error());
+    try {
+      CREDENTIAL cred = (CREDENTIAL)Marshal.PtrToStructure(ptr, typeof(CREDENTIAL));
+      if (cred.CredentialBlobSize > 0 && cred.CredentialBlob != IntPtr.Zero) {
+        byte[] bytes = new byte[cred.CredentialBlobSize];
+        Marshal.Copy(cred.CredentialBlob, bytes, 0, bytes.Length);
+        secret = Encoding.UTF8.GetString(bytes);
+      }
+      return MapWin32Exit(0);
+    } finally {
+      CredFree(ptr);
+    }
+  }
+
+  public static int Has(string target) {
+    IntPtr ptr;
+    bool ok = CredReadW(target, CRED_TYPE_GENERIC, 0, out ptr);
+    if (!ok) return MapWin32Exit(Marshal.GetLastWin32Error());
+    try {
+      return MapWin32Exit(0);
+    } finally {
+      CredFree(ptr);
+    }
+  }
+
+  public static int Write(string target, string userName, byte[] blob) {
+    CREDENTIAL cred = new CREDENTIAL {
+      Type = CRED_TYPE_GENERIC,
+      TargetName = target,
+      UserName = userName,
+      Persist = CRED_PERSIST_LOCAL_MACHINE,
+      CredentialBlobSize = blob.Length,
+      CredentialBlob = Marshal.AllocHGlobal(blob.Length)
+    };
+    try {
+      Marshal.Copy(blob, 0, cred.CredentialBlob, blob.Length);
+      return MapWin32Exit(CredWriteW(ref cred, 0) ? 0 : Marshal.GetLastWin32Error());
+    } finally {
+      Marshal.FreeHGlobal(cred.CredentialBlob);
+    }
+  }
+
+  public static int Delete(string target) {
+    return MapWin32Exit(CredDeleteW(target, CRED_TYPE_GENERIC, 0) ? 0 : Marshal.GetLastWin32Error());
+  }
 }
 "@
 
   if ($op -eq 'get') {
-    $ptr = [IntPtr]::Zero
-    $ok = [NoloCredNative]::CredReadW($target, [NoloCredNative]::CRED_TYPE_GENERIC, 0, [ref]$ptr)
-    if (-not $ok) {
-      exit [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-    }
-    try {
-      $cred = [Runtime.InteropServices.Marshal]::PtrToStructure($ptr, [type][NoloCredNative+CREDENTIAL])
-      if ($cred.CredentialBlobSize -le 0 -or $cred.CredentialBlob -eq [IntPtr]::Zero) {
-        $payload = @{ secret = '' } | ConvertTo-Json -Compress
-        [Console]::Out.Write($payload)
-        exit 0
-      }
-      $bytes = New-Object byte[] $cred.CredentialBlobSize
-      [Runtime.InteropServices.Marshal]::Copy($cred.CredentialBlob, $bytes, 0, $cred.CredentialBlobSize)
-      $secret = [Text.Encoding]::UTF8.GetString($bytes)
-      $payload = @{ secret = $secret } | ConvertTo-Json -Compress
-      [Console]::Out.Write($payload)
-      exit 0
-    } finally {
-      [NoloCredNative]::CredFree($ptr)
-    }
+    $secret = ''
+    $code = [NoloCredNative]::Read($target, [ref]$secret)
+    if ($code -ne 0) { exit $code }
+    $payload = @{ secret = $secret } | ConvertTo-Json -Compress
+    $outBytes = $utf8NoBom.GetBytes($payload)
+    $stdout = [Console]::OpenStandardOutput()
+    $stdout.Write($outBytes, 0, $outBytes.Length)
+    $stdout.Flush()
+    exit 0
   }
 
   if ($op -eq 'has') {
-    $ptr = [IntPtr]::Zero
-    $ok = [NoloCredNative]::CredReadW($target, [NoloCredNative]::CRED_TYPE_GENERIC, 0, [ref]$ptr)
-    if (-not $ok) {
-      exit [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-    }
-    [NoloCredNative]::CredFree($ptr)
-    exit 0
+    exit ([NoloCredNative]::Has($target))
   }
 
   if ($op -eq 'put') {
     $secret = [string]$req.secret
     if ([string]::IsNullOrEmpty($secret)) { exit 1 }
     $blob = [Text.Encoding]::UTF8.GetBytes($secret)
-    $cred = New-Object NoloCredNative+CREDENTIAL
-    $cred.Type = [NoloCredNative]::CRED_TYPE_GENERIC
-    $cred.TargetName = $target
-    $cred.UserName = 'api-key'
-    $cred.Persist = [NoloCredNative]::CRED_PERSIST_LOCAL_MACHINE
-    $cred.CredentialBlobSize = $blob.Length
-    $cred.CredentialBlob = [Runtime.InteropServices.Marshal]::AllocHGlobal($blob.Length)
-    try {
-      if ($blob.Length -gt 0) {
-        [Runtime.InteropServices.Marshal]::Copy($blob, 0, $cred.CredentialBlob, $blob.Length)
-      }
-      $ok = [NoloCredNative]::CredWriteW([ref]$cred, 0)
-      if (-not $ok) {
-        exit [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-      }
-      exit 0
-    } finally {
-      [Runtime.InteropServices.Marshal]::FreeHGlobal($cred.CredentialBlob)
-    }
+    exit ([NoloCredNative]::Write($target, '${WINDOWS_CREDENTIAL_USERNAME}', $blob))
   }
 
   if ($op -eq 'delete') {
-    $ok = [NoloCredNative]::CredDeleteW($target, [NoloCredNative]::CRED_TYPE_GENERIC, 0)
-    if (-not $ok) {
-      exit [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-    }
-    exit 0
+    exit ([NoloCredNative]::Delete($target))
   }
 
   exit 1
@@ -389,7 +414,7 @@ export function createWindowsCredentialManagerBroker(
       } catch (error) {
         rethrowBrokerError("get", error);
       }
-      if (result.exitCode === WIN_ERROR_NOT_FOUND) {
+      if (isNotFoundExit(result.exitCode)) {
         return null;
       }
       if (result.exitCode !== 0) {
@@ -433,12 +458,7 @@ export function createWindowsCredentialManagerBroker(
         rethrowBrokerError("delete", error);
       }
       // Missing target is idempotent success.
-      if (
-        result.exitCode === 0 ||
-        result.exitCode === WIN_ERROR_NOT_FOUND
-      ) {
-        return;
-      }
+      if (result.exitCode === 0 || isNotFoundExit(result.exitCode)) return;
       rethrowBrokerError("delete");
     },
 
@@ -454,7 +474,7 @@ export function createWindowsCredentialManagerBroker(
       } catch (error) {
         rethrowBrokerError("has", error);
       }
-      if (result.exitCode === WIN_ERROR_NOT_FOUND) {
+      if (isNotFoundExit(result.exitCode)) {
         return false;
       }
       if (result.exitCode !== 0) {

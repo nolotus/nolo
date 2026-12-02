@@ -14,7 +14,7 @@ import {
   LuVideo,
 } from "react-icons/lu";
 import { SpaceContent, ContentType } from "app/types";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import Button from "render/web/ui/Button";
 import { getCompactFileMetaLabel } from "app/utils/fileUtils";
 import { getSpaceContentTypeLabel } from "create/space/contentLabels";

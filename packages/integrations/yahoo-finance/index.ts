@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import { buildFunctionToolSchema } from "../toolSchema";
 // yahoo-finance2 常驻约 13MB（84 个模块），而服务端/桌面端在启动时只为拿下面的
 // tool schema 就会加载本文件。客户端改为首次调用时才动态加载，schema 保持静态。
 let yahooFinancePromise: Promise<any> | null = null;
@@ -47,47 +49,39 @@ export async function getYahooFinanceHistorical(
 }
 
 // 3. 工具的 OpenAI Schema 定义
+export const GetYahooFinanceQuoteParamsSchema = v.object({
+  symbol: v.pipe(
+    v.string(),
+    v.description("The stock ticker symbol to look up."),
+  ),
+});
+
+export const GetYahooFinanceHistoricalParamsSchema = v.object({
+  symbol: v.pipe(
+    v.string(),
+    v.description("The stock ticker symbol."),
+  ),
+  period1: v.pipe(
+    v.string(),
+    v.description("Start date in YYYY-MM-DD format."),
+  ),
+  period2: v.optional(
+    v.pipe(
+      v.string(),
+      v.description("End date in YYYY-MM-DD format (optional, defaults to current date)."),
+    ),
+  ),
+});
+
 export const YAHOO_FINANCE_TOOLS_SCHEMA = [
-  {
-    type: "function",
-    function: {
-      name: "getYahooFinanceQuote",
-      description: "Get real-time stock quote and financial summary for a given ticker symbol (e.g., AAPL, TSLA).",
-      parameters: {
-        type: "object",
-        properties: {
-          symbol: {
-            type: "string",
-            description: "The stock ticker symbol to look up.",
-          },
-        },
-        required: ["symbol"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "getYahooFinanceHistorical",
-      description: "Get historical pricing data (open, high, low, close, volume) for a specific stock ticker.",
-      parameters: {
-        type: "object",
-        properties: {
-          symbol: {
-            type: "string",
-            description: "The stock ticker symbol.",
-          },
-          period1: {
-            type: "string",
-            description: "Start date in YYYY-MM-DD format.",
-          },
-          period2: {
-            type: "string",
-            description: "End date in YYYY-MM-DD format (optional, defaults to current date).",
-          },
-        },
-        required: ["symbol", "period1"],
-      },
-    },
-  },
+  buildFunctionToolSchema({
+    name: "getYahooFinanceQuote",
+    description: "Get real-time stock quote and financial summary for a given ticker symbol (e.g., AAPL, TSLA).",
+    parameters: GetYahooFinanceQuoteParamsSchema,
+  }),
+  buildFunctionToolSchema({
+    name: "getYahooFinanceHistorical",
+    description: "Get historical pricing data (open, high, low, close, volume) for a specific stock ticker.",
+    parameters: GetYahooFinanceHistoricalParamsSchema,
+  }),
 ];

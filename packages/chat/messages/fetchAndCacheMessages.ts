@@ -1,7 +1,11 @@
+import { isDeviceLocalDbKey } from "database/authority/deviceLocal";
 import { Message } from "./types";
 import { fetchMessages as fetchLocalMessages } from "./fetchMessages";
-import { fetchConvMsgs } from "./fetchConvMsgs";
-import { swallowNonAbortError } from "app/utils/async";
+import {
+  fetchConvMsgsResult, throwIfHistoryReadAborted,
+  type FetchConvMsgsFailure, type FetchConvMsgsResult,
+} from "./fetchConvMsgs";
+import { normalizeKnownServerOrigin } from "database/config";
 import { dialogMessageKey } from "database/keys";
 import { DataType } from "create/types";
 import {
@@ -19,12 +23,28 @@ interface FetchAndCacheOptions {
   beforeKey?: string;
   token?: string | null;
   remoteServers?: string[];
+  /** Configured read authority, not the first (possibly preferred/replica) source. */
+  authorityServer?: string;
   signal?: AbortSignal;
 }
+
+export type RemoteHistoryFailure = FetchConvMsgsFailure & { server: string };
+
+type HistoryAuthority =
+  | { authoritativeOk: true; authorityServer: string | null; authoritativeMessages: Message[] }
+  | { authoritativeOk: false; authorityServer: string | null };
+
+export type FetchAndCacheMessagesResult = HistoryAuthority & {
+  messages: MessageRecord[];
+  remoteFailures: RemoteHistoryFailure[];
+  succeededServers?: string[];
+  remoteMessageCount?: number;
+};
 
 interface FetchAndCacheMessagesLocalFirstResult {
   localMessages: MessageRecord[];
   remotePromise: Promise<MessageRecord[]>;
+  resultPromise: Promise<FetchAndCacheMessagesResult>;
   /**
    * Earliest display view: resolves as soon as the first configured source in
    * `remoteServers` — getAllServers order, NOT an authority (it can be a
@@ -86,11 +106,13 @@ export const fetchAndCacheMessagesLocalFirst = async ({
   beforeKey,
   token,
   remoteServers = [],
+  authorityServer,
   signal,
 }: FetchAndCacheOptions): Promise<FetchAndCacheMessagesLocalFirstResult> => {
   const startedAt =
     typeof performance !== "undefined" ? performance.now() : Date.now();
 
+  const deviceLocal = isDeviceLocalDbKey(dialogKey);
   // 1. local query
   const localPromise = fetchLocalMessages(db, dialogId, {
     limit,
@@ -99,26 +121,13 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     includeDeleted: true,
   }).catch(() => [] as MessageRecord[]);
 
-  // 2. remote query — every source starts in parallel; index 0 is the current
-  // source (getAllServers order) and also backs the early partial view.
-  const serverPromises: Promise<MessageRecord[]>[] =
-    token && remoteServers.length > 0
-      ? remoteServers.map((server) =>
-          swallowNonAbortError(
-            fetchConvMsgs(
-              server,
-              token as string,
-              { dialogId, dialogKey, limit, beforeKey },
-              { signal },
-            ),
-            [] as MessageRecord[],
-            undefined,
-          ),
-        )
-      : [];
-  const remotePromise = Promise.all(serverPromises).then(
-    (results) => results.flat() as MessageRecord[],
-  );
+  // Start every read concurrently. Source order is for the early view only.
+  const authorityOrigin = deviceLocal ? null : normalizeKnownServerOrigin(authorityServer);
+  const serverPromises: Promise<{ server: string; result: FetchConvMsgsResult }>[] = token && !deviceLocal ? remoteServers.map(async (server) => ({
+    server,
+    result: await fetchConvMsgsResult(server, token, { dialogId, dialogKey, limit, beforeKey }, { signal }),
+  })) : [];
+  const remotePromise = Promise.all(serverPromises);
   // Observe early rejection while the local read is pending. Keep the original
   // promise so the full merge below still propagates failures to its caller.
   void remotePromise.catch(() => {});
@@ -143,12 +152,9 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     const primaryServerPromise = serverPromises[0];
     if (!primaryServerPromise) return [] as MessageRecord[];
     try {
-      const [seedLocal, primaryMsgs] = await Promise.all([
-        localTimingPromise,
-        primaryServerPromise,
-      ]);
-      if (signal?.aborted) return [] as MessageRecord[];
-      if (!primaryMsgs || primaryMsgs.length === 0) return [] as MessageRecord[];
+      const { result } = await primaryServerPromise;
+      if (signal?.aborted || !result.ok || result.messages.length === 0) return [];
+      const primaryMsgs = result.messages;
       // Re-read local after the primary source settles: tombstone/restore/
       // stream-end writes that landed while it was in flight must not be
       // overwritten by the stale seed snapshot. On read failure, fall back to
@@ -173,20 +179,36 @@ export const fetchAndCacheMessagesLocalFirst = async ({
   const finalTombstonesById = new Map<string, MessageRecord>();
   const remotePromiseWithMerge = (async () => {
     let remoteSettledAt: number | null = null;
-    const remoteMsgs = await remotePromise.then((value) => {
+    const sources = await remotePromise.then((value) => {
       remoteSettledAt =
         typeof performance !== "undefined" ? performance.now() : Date.now();
       return value;
     });
 
+    throwIfHistoryReadAborted(signal);
+    const authoritative = sources.find(({ server }) =>
+      authorityOrigin !== null && normalizeKnownServerOrigin(server) === authorityOrigin);
+    const remoteFailures = sources.flatMap(({ server, result }) =>
+      result.ok ? [] : [{ server, ...result }]);
+    const succeededServers = sources
+      .filter(({ result }) => result.ok)
+      .map(({ server }) => server);
+    const remoteMsgs = sources.flatMap(({ result }) => result.ok ? result.messages : []);
+
     // Re-read local after remote settles so concurrent messageStreamEnd writes
     // (quick-chat first turn) are not lost when remote is empty/stale.
-    const freshLocalMsgs = await fetchLocalMessages(db, dialogId, {
+    const freshLocal = await fetchLocalMessages(db, dialogId, {
       limit,
       beforeKey,
-      throwOnError: false,
+      throwOnError: deviceLocal,
       includeDeleted: true,
-    }).catch(() => [] as MessageRecord[]);
+    }).then(messages => ({ ok: true as const, messages }), () => ({ ok: false as const, messages: [] as MessageRecord[] }));
+    const freshLocalMsgs = freshLocal.messages;
+    const authority: HistoryAuthority = deviceLocal && freshLocal.ok
+      ? { authoritativeOk: true, authorityServer: null, authoritativeMessages: freshLocalMsgs }
+      : authoritative?.result.ok
+        ? { authoritativeOk: true, authorityServer: authoritative.server, authoritativeMessages: authoritative.result.messages }
+        : { authoritativeOk: false, authorityServer: authorityOrigin };
 
     const uniqueMap = new Map<string, MessageRecord>();
     const changedMessagesToCache = new Map<string, MessageRecord>();
@@ -200,7 +222,14 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     // Seed with initial local, then fresher local, then remote (remote may track cache writes).
     localMsgs.forEach((m) => put(m));
     freshLocalMsgs.forEach((m) => put(m));
-    remoteMsgs.forEach((m) => put(m, true));
+    throwIfHistoryReadAborted(signal);
+    if (authorityOrigin !== null && !authority.authoritativeOk) {
+      // A replica can supply display-only additions, not replace cached rows or
+      // write speculative history that could change a later retry's cursor.
+      remoteMsgs.forEach((m) => { if (m?.id && !uniqueMap.has(m.id)) put(m); });
+    } else {
+      remoteMsgs.forEach((m) => put(m, true));
+    }
 
     for (const [recordId, record] of uniqueMap) {
       if (isTombstoneRecord(record)) finalTombstonesById.set(recordId, record);
@@ -232,6 +261,7 @@ export const fetchAndCacheMessagesLocalFirst = async ({
       }
     }
 
+    throwIfHistoryReadAborted(signal);
     console.info("[fetchAndCacheMessages-perf]", {
       dialogId,
       localMs,
@@ -250,34 +280,41 @@ export const fetchAndCacheMessagesLocalFirst = async ({
       earlyReturned,
     });
 
-    return Array.from(uniqueMap.values())
+    const messages = Array.from(uniqueMap.values())
       .filter((message) => !isTombstoneRecord(message))
       .sort(sortByCreatedAtDesc);
+    return {
+      ...authority,
+      messages,
+      remoteFailures,
+      succeededServers,
+      remoteMessageCount: remoteMsgs.length,
+    } satisfies FetchAndCacheMessagesResult;
   })();
 
-  if (!earlyReturned) {
-    const mergedMessages = await remotePromiseWithMerge;
-    return {
-      localMessages: mergedMessages,
-      remotePromise: Promise.resolve(mergedMessages),
-      partialPromise,
-      finalTombstonesById,
-      earlyReturned: false,
-    };
-  }
+  const resultPromise = remotePromiseWithMerge;
+  const mergedMessagesPromise = resultPromise.then(({ messages }) => messages);
+  // Either API may be used by the caller; observe the compatibility projection
+  // even when the caller only awaits the structured result (or vice versa).
+  void mergedMessagesPromise.catch(() => {});
 
   return {
-    localMessages: localMsgs,
-    remotePromise: remotePromiseWithMerge,
+    localMessages: earlyReturned ? localMsgs : await mergedMessagesPromise,
+    remotePromise: mergedMessagesPromise,
+    resultPromise,
     partialPromise,
     finalTombstonesById,
-    earlyReturned: true,
+    earlyReturned,
   };
+};
+
+export const fetchAndCacheMessagesWithStatus = async (
+  options: FetchAndCacheOptions,
+): Promise<FetchAndCacheMessagesResult> => {
+  const { resultPromise } = await fetchAndCacheMessagesLocalFirst(options);
+  return resultPromise;
 };
 
 export const fetchAndCacheMessages = async (
   options: FetchAndCacheOptions,
-): Promise<Message[]> => {
-  const { remotePromise } = await fetchAndCacheMessagesLocalFirst(options);
-  return remotePromise;
-};
+): Promise<Message[]> => (await fetchAndCacheMessagesWithStatus(options)).messages;

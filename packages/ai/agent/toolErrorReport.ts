@@ -1,3 +1,4 @@
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 // packages/ai/agent/toolErrorReport.ts
 //
 // Web 端工具执行抛异常的上报（best-effort，浏览器专用）。
@@ -26,7 +27,7 @@
 //
 // 客户端上报的是「浏览器侧观察到的失败」，不等于 server 执行事实。
 
-import { selectCurrentServer } from "app/settings/serverSelectors";
+import { resolveDesktopSafeServer, type RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
 import { getSessionSnapshotForState } from "identity/sessionSource";
 import { normalizeKnownServerOrigin } from "database/config";
 import { resolveUserAuthorityServer } from "database/authority/userAuthorityRegistry";
@@ -360,16 +361,16 @@ export function resolveSafeReportOrigin(value: unknown): string | null {
 }
 
 /** state 里所有「已配置」的 server origin（currentServer / syncServers / 权威登记）。 */
-const collectConfiguredOrigins = (state: any): Set<string> => {
+const collectConfiguredOrigins = (runtime: RuntimeServerSnapshot): Set<string> => {
   const origins = new Set<string>();
   const push = (value: unknown) => {
     const normalized = normalizeKnownServerOrigin(value);
     if (normalized) origins.add(normalized);
   };
-  push(state?.settings?.currentServer);
-  const syncServers = state?.settings?.syncServers;
+  push(runtime.currentServer);
+  const syncServers = runtime.syncServers;
   if (Array.isArray(syncServers)) syncServers.forEach(push);
-  const registry = state?.settings?.userAuthorityRegistry;
+  const registry = runtime.userAuthorityRegistry;
   if (registry && typeof registry === "object") {
     for (const entry of Object.values(registry)) {
       if (typeof entry === "string") {
@@ -393,7 +394,7 @@ export type ToolErrorReportTarget = { baseUrl: string; token: string };
  * 选出上报目标：先按账号权威 server，再退回 currentServer；两者都必须落在
  * 「已配置集合」内并通过 origin 安全判据。任何不确定都返回 null（不发）。
  */
-export function resolveToolErrorReportTarget(state: any): ToolErrorReportTarget | null {
+export function resolveToolErrorReportTarget(state: any, runtime = getRuntimeServerSnapshot(state)): ToolErrorReportTarget | null {
   if (!state || typeof state !== "object") return null;
 
   // 身份与 token 必须来自同一份会话快照（不能一次读 userId、一次读 token，
@@ -404,7 +405,7 @@ export function resolveToolErrorReportTarget(state: any): ToolErrorReportTarget 
   const rawToken = typeof snapshot?.activeToken === "string" ? snapshot.activeToken.trim() : "";
   if (!activeAccountId || !rawToken) return null;
 
-  const configuredOrigins = collectConfiguredOrigins(state);
+  const configuredOrigins = collectConfiguredOrigins(runtime);
 
   // Web OAuth 会话（Google / GitHub）：Bearer 只能回到它自己的浏览器同源节点。
   // `userAuthorityRegistry` 里的 authorityServer 属于密码账号的权威映射，可能指向
@@ -418,10 +419,10 @@ export function resolveToolErrorReportTarget(state: any): ToolErrorReportTarget 
 
   const authorityServer = resolveUserAuthorityServer({
     ownerUserId: activeAccountId,
-    registry: state?.settings?.userAuthorityRegistry ?? null,
+    registry: runtime.userAuthorityRegistry ?? null,
   });
   const authorityOrigin = resolveSafeReportOrigin(authorityServer);
-  const currentOrigin = resolveSafeReportOrigin(selectCurrentServer(state));
+  const currentOrigin = resolveSafeReportOrigin(resolveDesktopSafeServer(runtime.currentServer));
 
   // 只信该账号的权威 server：权威已知（非空字符串）时，即使它的 origin 不合格
   // 也绝不退回 currentServer —— currentServer 可能指向另一个已配置节点，把 token
@@ -554,7 +555,7 @@ export function reportToolExecutionErrorInBackground(args: {
     if (!isBrowserRuntime()) return;
     const payload = buildToolErrorReportPayload(args);
     if (!payload) return;
-    const target = resolveToolErrorReportTarget(args.thunkApi?.getState?.());
+    const target = resolveToolErrorReportTarget(args.thunkApi?.getState?.(), args.thunkApi?.runtimeServers);
     if (!target) return;
     void reportToolError({ ...target, payload }).catch(() => {});
   } catch {

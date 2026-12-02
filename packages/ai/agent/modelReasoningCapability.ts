@@ -18,7 +18,7 @@
 //   拿不准的不要写，让 provider-map 兜底。每条必须写 note 注明依据。
 // - 匹配对完整 model id 与其 basename（最后一个 / 之后）同时生效，
 
-import { isAdaptiveThinkingModelId } from "integrations/anthropic/anthropicOAuthModels";
+import { isAdaptiveThinkingModelId } from "integrations/anthropic/anthropicModels";
 import { isLoopbackUrl } from "core/localOrigins";
 import { isPlatformHostedMimoModel, usesMimoThinkingWire } from "../llm/platformHosted";
 import {

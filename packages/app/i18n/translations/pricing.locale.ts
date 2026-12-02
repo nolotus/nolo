@@ -76,6 +76,13 @@ export default {
         comparisonTitle: "Model Price Comparison (Points)",
         noModelsFound: "No matching models found",
         visionYes: "Yes",
+        sortLabel: "Sort by",
+        sort: {
+          composite: "Recommended",
+          newest: "Newest",
+          priceAsc: "Price ↑",
+          priceDesc: "Price ↓",
+        },
         visionNo: "No",
         tableHeader: {
           name: "Model Name",
@@ -191,6 +198,13 @@ export default {
         comparisonTitle: "模型价格对比（积分）",
         noModelsFound: "未找到匹配的模型",
         visionYes: "支持",
+        sortLabel: "排序方式",
+        sort: {
+          composite: "综合",
+          newest: "最新",
+          priceAsc: "价格↑",
+          priceDesc: "价格↓",
+        },
         visionNo: "不支持",
         tableHeader: {
           name: "模型名称",

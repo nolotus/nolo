@@ -7,6 +7,7 @@
 // 关键修复点:当 reader.read() 返回 done:true 时,只有真正收到过完成信号
 // (done 事件) 才算"正常结束";否则视为连接被静默中断。
 
+import type { ForegroundSseReader } from "ai/chat/foregroundSseTransport";
 import { isAbortError } from "core/abortError";
 import {
     clearForegroundExecutionClientState,
@@ -19,7 +20,9 @@ export type AgentRunStreamConsumeOutcome =
     | { outcome: "streamEnded"; sawDone: boolean };
 
 export interface AgentRunStreamHandlers {
-    reader: ReadableStreamDefaultReader<Uint8Array>;
+    reader: ForegroundSseReader;
+    /** A disconnected server-owned stream can still be running. */
+    retainExecutionOnDisconnect?: boolean;
     decoder: TextDecoder;
     /** 解码后的原始 chunk → 一组 payload(machine/remote 用 parseSSE,CLI 用手工行解析)。 */
     parseChunk: (raw: string) => any[];
@@ -45,10 +48,10 @@ export interface AgentRunStreamHandlers {
 }
 
 export async function readAgentRunStreamChunk(
-    reader: ReadableStreamDefaultReader<Uint8Array>,
+    reader: ForegroundSseReader,
     signal: AbortSignal | undefined,
     isAborted: () => boolean,
-): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>> {
+): Promise<Awaited<ReturnType<ForegroundSseReader["read"]>>> {
     if (isAborted() || signal?.aborted) {
         void reader.cancel().catch(() => {});
         throw new DOMException("The operation was aborted.", "AbortError");
@@ -134,7 +137,7 @@ export async function consumeAgentRunStream(
                 return { outcome: "aborted" };
             }
             if (done) {
-                clearObservedExecution();
+                if (sawDone || !handlers.retainExecutionOnDisconnect) clearObservedExecution();
                 return { outcome: "streamEnded", sawDone };
             }
 
@@ -178,7 +181,7 @@ export async function consumeAgentRunStream(
             }
         }
     } catch (error) {
-        clearObservedExecution();
+        if (sawDone || !handlers.retainExecutionOnDisconnect || isAborted() || signal?.aborted) clearObservedExecution();
         if (isAbortError(error) || isAborted() || signal?.aborted) {
             await onAbort();
             return { outcome: "aborted" };

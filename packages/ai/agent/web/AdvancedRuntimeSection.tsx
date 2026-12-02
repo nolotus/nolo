@@ -6,7 +6,7 @@
  */
 
 import React, { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { FormField } from "render/web/form/FormField";
 import ToggleSwitch from "render/web/ui/ToggleSwitch";
 import { isRecord } from "core/isRecord";

@@ -1,3 +1,4 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 // 文件：render/web/elements/ImageElement.tsx
 
 import React, { useEffect, useState } from "react";
@@ -10,8 +11,7 @@ import {
 } from "slate-react";
 import { LuTrash2, LuType, LuView } from "react-icons/lu";
 
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
+import { useAppDispatch } from "app/store";
 import { readFileContent } from "database/dbSlice";
 import { buildDatabaseFileContentUrl } from "database/fileUrl";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
@@ -63,7 +63,7 @@ export const ImageElement: React.FC<ImageElementProps> = ({
   readOnly = false,
 }) => {
   const dispatch = useAppDispatch();
-  const currentServer = useAppSelector(selectRuntimeCurrentServer);
+  const currentServer = useRuntimeCurrentServer();
   const editor = useSlateStatic() as any;
   const selected = useSelected();
   const focused = useFocused();

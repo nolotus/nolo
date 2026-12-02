@@ -767,6 +767,30 @@ export const commonStrings = {
     en: "\nError: provide --name or --app-id\n",
     zh: "\n错误: 必须提供 --name 或 --app-id\n",
   },
+  "app.errorAppIdRequired": {
+    en: "\nError: --app-id is required\n",
+    zh: "\n错误: 必须提供 --app-id\n",
+  },
+  "app.errorExecuteFlagValue": {
+    en: "\nError: --execute does not take a value ({0}); pass bare --execute to run migration or omit it for preview\n",
+    zh: "\n错误: --execute 不接受参数值 ({0})；请使用不带值的 --execute 执行迁移，或省略它以进行预览\n",
+  },
+  "app.migratePreviewTitle": {
+    en: "App migration preview\n\n",
+    zh: "应用迁移预览\n\n",
+  },
+  "app.migrateAlreadyMigrated": {
+    en: "App ({0}) has already been migrated to an independent repository\n",
+    zh: "应用 ({0}) 已经迁移到独立仓库\n",
+  },
+  "app.migrateRisksHeader": {
+    en: "Risks:\n",
+    zh: "注意事项:\n",
+  },
+  "app.migrateDone": {
+    en: "Migrated app to independent repository\n\n",
+    zh: "已将应用迁移到独立仓库\n\n",
+  },
   "app.errorWithDetail": {
     en: "\nError: {0}\n",
     zh: "\n错误: {0}\n",

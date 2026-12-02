@@ -46,7 +46,7 @@ export function resolveMachineRunPermissionPolicy(agentConfig: any): MachineRunP
     return {
       mode,
       allowFilesystemRead: raw.allowFilesystemRead !== false,
-      allowFilesystemWrite: true,
+      allowFilesystemWrite: raw.allowFilesystemWrite !== false,
       allowShell: raw.allowShell !== false,
       writableRoots: normalizeWritableRoots(raw.writableRoots),
     };

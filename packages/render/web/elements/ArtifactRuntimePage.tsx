@@ -1,16 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toErrorMessage } from "core/errorMessage";
+import { LazyECharts as ReactECharts } from "../../LazyECharts";
 
 const HOST_SOURCE = "nolo-artifact-host";
 const RUNTIME_SOURCE = "nolo-artifact-runtime";
 const ARTIFACT_READY = "nolo-artifact-ready";
 const ARTIFACT_HEIGHT = "nolo-artifact-height";
 const ARTIFACT_ERROR = "nolo-artifact-error";
-const ReactECharts = React.lazy(async () => {
-  const mod = await import("echarts-for-react");
-  return { default: mod.default };
-});
-
 type IconComponent = React.ComponentType<React.SVGProps<SVGSVGElement>>;
 
 const iconCache = new Map<string, IconComponent>();

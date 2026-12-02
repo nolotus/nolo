@@ -30,6 +30,7 @@ import {
   useLocalPreviewTarget,
   useLocalPreviewUrl,
 } from "app/appInspector/appInspectorStore";
+import { useIframeInspectorBridge } from "app/appInspector/useIframeInspectorBridge";
 import {
   createHtmlArtifact,
   listHtmlArtifacts,
@@ -39,8 +40,6 @@ import { useCurrentSpaceFromEntity } from "create/space/useCurrentSpaceFromEntit
 import { useCurrentDialogKey } from "chat/dialog/dialogRuntimeStore";
 import { getIsDesktopApp } from "app/utils/env";
 import { useLocalPreviewRoot } from "render/layout/TopbarLocalPreviewToggle";
-
-const MESSAGE_SOURCE = "nolo-inspector";
 
 export default function LocalPreviewPanel() {
   const space = useCurrentSpaceFromEntity();
@@ -400,41 +399,12 @@ export default function LocalPreviewPanel() {
     [previewUrl]
   );
 
-  const postToPreview = useCallback(
-    (message: Record<string, unknown>) => {
-      if (!previewOrigin) return;
-      iframeRef.current?.contentWindow?.postMessage(
-        { source: MESSAGE_SOURCE, ...message },
-        previewOrigin
-      );
-    },
-    [previewOrigin]
-  );
-
-  useEffect(() => {
-    if (!previewOrigin) return;
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== previewOrigin) return;
-      const data = event.data;
-      if (!data || data.source !== MESSAGE_SOURCE) return;
-      if (data.type === "ready") {
-        postToPreview({ type: "set-inspecting", value: inspecting });
-        return;
-      }
-      if (data.type === "selected" && data.node && previewId) {
-        setSelectedNode({ appKey: previewId, node: data.node });
-        setInspecting(false);
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [inspecting, postToPreview, previewOrigin, previewId]);
-
-  useEffect(() => {
-    postToPreview({ type: "set-inspecting", value: inspecting });
-  }, [inspecting, postToPreview]);
-
-  useEffect(() => () => setInspecting(false), []);
+  useIframeInspectorBridge({
+    iframeRef,
+    targetId: previewId,
+    inspecting,
+    expectedOrigin: isArtifact ? null : previewOrigin,
+  });
 
   // 契约：无 root 且是 artifact 时，不得被本地目录空态挡住
   if (!root && !storePreviewUrl && !isArtifact) {

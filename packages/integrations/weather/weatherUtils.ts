@@ -1,13 +1,15 @@
 import type { WeatherParam, WeatherQueryParams } from "./weatherTypes";
-import set from "date-fns/set";
 function getTodayAtFiveAM(): number {
   const now = new Date();
-  const todayAtFiveAM = set(now, {
-    hours: 5,
-    minutes: 0,
-    seconds: 0,
-    milliseconds: 0,
-  });
+  const todayAtFiveAM = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    5,
+    0,
+    0,
+    0,
+  );
   return todayAtFiveAM.getTime();
 }
 export const parseWeatherParams = ({

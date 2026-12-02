@@ -1,5 +1,6 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import { selectPendingUserMessages } from "../pendingUserMessages";
-import { selectAllMsgs as selectPendingHistory } from "../messageSlice";
+import { useDialogMessageById, useLastAssistantMessageId } from "../storeMessage";
 import { inferMessageDialogIdFromDbKey } from "../messageDialogIdentity";
 import React, {
   memo,
@@ -7,7 +8,7 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { useFetchData } from "app/hooks";
 import { useCouldEdit } from "identity";
@@ -16,13 +17,11 @@ import { MessageActions } from "./MessageActions";
 import { MessageToolConfirmBar } from "./MessageToolConfirmBar";
 import { MessageLayout } from "./MessageLayout";
 import { MessageContent } from "./MessageContent";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
 import { useBase64Migration } from "../hooks/useBase64Migration";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import AgentForm from "ai/agent/web/AgentForm";
 import { resolveAvatarUrl } from "ai/agent/avatarUtils";
 import { resolveMessageAgentKey } from "../messageAgent";
-import { selectLastAssistantMessage } from "../messageSlice";
 import { matchContextualFragment } from "../contextualFragment";
 import type { ContextualNoticeGroup } from "../contextualFragment";
 import { extractTextFromContent } from "../extractTextFromContent";
@@ -125,7 +124,7 @@ export const MessageItem = memo(
   }: MessageItemProps) => {
     const dispatch = useAppDispatch();
     const currentUserId = useUserId();
-    const currentServer = useAppSelector(selectRuntimeCurrentServer);
+    const currentServer = useRuntimeCurrentServer();
     // 「开新对话」错误卡动作：复用 composer 同一条创建+跳转路径。
     const { createNewDialog } = useCreateDialog();
 
@@ -139,9 +138,9 @@ export const MessageItem = memo(
     // 列表层传入的 streaming 信号优先（session store 权威）；实体上的
     // isStreaming 极少被写入（messageSlice 不置 true），仅作兜底。
     const isStreaming = isStreamingProp ?? message?.isStreaming ?? false;
-    const queued = useAppSelector(state => selectPendingUserMessages(
-      selectPendingHistory(state, inferMessageDialogIdFromDbKey(message?.dbKey)),
-    ).some(entry => entry.id === message?.id));
+    const messageDialogId = message?.dialogId ?? inferMessageDialogIdFromDbKey(message?.dbKey);
+    const pendingRow = useDialogMessageById(messageDialogId ?? undefined, role === "user" ? message?.id : null);
+    const queued = pendingRow !== undefined && selectPendingUserMessages([pendingRow]).length > 0;
     const messageAgentKey = resolveMessageAgentKey(message);
     const errorMeta = message?.errorMeta ?? message?.metadata?.errorMeta;
 
@@ -165,10 +164,7 @@ export const MessageItem = memo(
 
     // Prefer list-provided canBranch. When absent (standalone / share), select only
     // last-assistant *id* (primitive) so content stream tokens do not re-render rows.
-    const lastAssistantMessageId = useAppSelector((state) => {
-      if (canBranchProp !== undefined) return null;
-      return selectLastAssistantMessage(state)?.id ?? null;
-    });
+    const lastAssistantMessageId = useLastAssistantMessageId(canBranchProp === undefined ? messageDialogId ?? undefined : null);
     const isLatestAssistantMessage =
       canBranchProp !== undefined
         ? canBranchProp

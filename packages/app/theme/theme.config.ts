@@ -1,23 +1,15 @@
 import {
-  trail,
-  iris,
-  wave,
-  rose,
-  mono,
-  catppuccin,
-  nature,
-  // legacy theme objects kept for alias references
-  neutral, ocean, forest,
-  // backward compat aliases
-  blue, purple, green, orange, yellow, graphite, pink, red, mocha,
-} from "./colors";
+  DEFAULT_THEME_NAME,
+  THEME_COLORS,
+  THEME_NAME_ALIASES,
+} from "@nolo/theme";
 
 /**
  * 包含所有静态主题配置，包括间距、主题色、基础底色。
  * settingSlice 用这些常量动态构建当前主题。
  */
 
-// 1. 空间尺寸系统
+// 1. 空间尺寸系统（与 @nolo/theme COMPACT_SPACE 保持一致）
 export const SPACE = {
   0: "0",
   1: "4px",
@@ -36,28 +28,5 @@ export const SPACE = {
   24: "96px",
 };
 
-// 2. 主题色系（7 个核心 — 每个覆盖一个画像，无冗余；nature 为默认，与游客页同色）
-export const THEME_COLORS = {
-  nature, catppuccin, trail, wave, iris, rose, mono,
-};
-
-// 3. 旧主题名 → 保留主题的映射（DB 中可能存了旧 key）
-export const THEME_NAME_ALIASES = {
-  // 原核心主题被精简
-  ocean: "catppuccin",
-  forest: "wave",
-  neutral: "catppuccin",
-  // 原向后兼容 alias
-  blue: "catppuccin",
-  purple: "iris",
-  green: "wave",
-  orange: "mono",
-  yellow: "mono",
-  graphite: "catppuccin",
-  pink: "rose",
-  red: "mono",
-  mocha: "catppuccin",
-} as const;
-
-export const DEFAULT_THEME_NAME = "nature" as const;
-
+// 2. 主题色系（7 个核心 — 单一数据源位于 @nolo/theme）
+export { THEME_COLORS, THEME_NAME_ALIASES, DEFAULT_THEME_NAME };

@@ -19,7 +19,10 @@ const isListItem = (node: unknown): node is Element =>
   isCustomElement(node) && node.type === "list-item";
 
 export const withBlockStructure = (editor: Editor) => {
-  const { normalizeNode } = editor;
+  const { normalizeNode, isVoid } = editor;
+
+  editor.isVoid = (element) =>
+    (isCustomElement(element) && element.type === "resource-embed") ? true : isVoid(element);
 
   editor.normalizeNode = ([node, path]) => {
     if (isList(node)) {

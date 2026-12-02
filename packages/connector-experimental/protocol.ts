@@ -42,3 +42,8 @@ export function normalizeMachineHeartbeat(input: MachineHeartbeatInput): Machine
   if (connectorVersion) heartbeat.connectorVersion = connectorVersion;
   return heartbeat;
 }
+
+/** Opt-in foreground agent.run events. Tool progress is intentionally not raw tool I/O. */
+export type ConnectorRunStreamEvent =
+  | { type: "text" | "reasoning"; content: string }
+  | { type: "tool-call" | "tool-result" | "tool-error"; toolCallId: string; toolName: string };

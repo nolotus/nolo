@@ -1,9 +1,8 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import "./DocImportView.css";
 import React, { Suspense, lazy, useCallback, useState } from "react";
 import type { Descendant } from "slate";
-import { useAppSelector } from "app/store";
 import { useToken } from "identity";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
 import type { SharedObject } from "share/types";
@@ -46,7 +45,7 @@ const DocImportView: React.FC<Props> = ({
   markdown,
 }) => {
   const currentToken = useToken();
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
   const currentSpaceId = useCurrentSpaceId();
 
   const [status, setStatus] = useState<ImportStatus>("idle");

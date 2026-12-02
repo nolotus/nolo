@@ -1,8 +1,11 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import "./AppDetailPage.css";
 import "./AppEditorPage.css";
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
+import { AppGitRemoteSection } from "../components/AppGitRemoteSection";
 import {
   buildAppAssistantSidebarId,
   buildAppChatEditorPath,
@@ -24,14 +27,12 @@ import { useMyAppActions } from "app/hooks/useMyApps";
 import { useAppVersions } from "app/hooks/useAppVersions";
 import { resolvePreferredAppRuntimeUrl } from "app/utils/appRuntimeUrl";
 import { useUserId, useIsLoggedIn, useToken } from "identity";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectRemoteServer } from "app/settings/settingSlice";
+import { useAppDispatch } from "app/store";
 import {
   setInspecting,
-  setSelectedNode,
   useAppInspecting,
 } from "app/appInspector/appInspectorStore";
-import { installInspector } from "app/appInspector/installInspector";
+import { useIframeInspectorBridge } from "app/appInspector/useIframeInspectorBridge";
 import { patch } from "database/dbSlice";
 import ContentIcon from "render/contentIcon/ContentIcon";
 import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";
@@ -42,9 +43,11 @@ import {
   LuEllipsisVertical,
   LuExternalLink,
   LuFileCode2,
+  LuGitBranch,
   LuGlobe,
   LuLayoutGrid,
   LuLink,
+  LuLoader,
   LuLock,
   LuMessagesSquare,
   LuMousePointerClick,
@@ -60,7 +63,6 @@ import { openObjectAssistantSidebar } from "chat/dialog/objectAssistantSidebar";
 import { useRightSidebarOptional } from "render/layout/RightSidebarContext";
 import { useShareWorkflow, type CreateShareLink, type SharePayload, type ShareVisibility } from "render/layout/useShareWorkflow";
 import { currentWindowOrigin, runShare, type ShareDispatcher } from "render/layout/shareWorkflowCore";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import type { AppShareScope } from "render/web/ui/modal/ShareModal";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 import { Dialog } from "render/web/ui/modal/Dialog";
@@ -78,6 +80,7 @@ import { toast } from "app/utils/toast";
 const ContentIconPicker = lazy(() => import("render/contentIcon/ContentIconPicker"));
 const ShareModal = lazy(() => import("render/web/ui/modal/ShareModal"));
 const DomainBindingPanel = lazy(() => import("app/components/DomainBindingPanel"));
+const ResourceBindingsPanel = lazy(() => import("app/components/ResourceBindingsPanel"));
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -100,6 +103,22 @@ interface DeployStatusResult {
   error?: {
     message?: string;
   };
+}
+
+interface MigratePreviewData {
+  appId: string;
+  sourceKind?: string;
+  framework?: string;
+  fileCount?: number;
+  hasGitWorkspace?: boolean;
+  currentCommit?: string | null;
+  hasActiveRuntime?: boolean;
+  domainSummary?: { count: number; truncated?: boolean };
+  requiresRedeploy?: boolean;
+  risks?: string[];
+  rollbackSupported?: boolean;
+  expectedSourceRevision?: string;
+  alreadyMigrated?: boolean;
 }
 
 type PendingConfirm = "leave" | "discardCode";
@@ -178,7 +197,7 @@ const AppDetailPage: React.FC = () => {
   const currentUserId = useUserId();
   const isLoggedIn = useIsLoggedIn();
   const currentToken = useToken();
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
   const rightSidebar = useRightSidebarOptional();
   const sidebarToggle = useSidebarToggleContext();
 
@@ -186,8 +205,16 @@ const AppDetailPage: React.FC = () => {
   // 1. 访客（未登录）永远不能进入 edit 态。
   // 2. 只有 owner（服务端下发 app.canShare === true）或归属空间的应用（app.spaceId 存在，由服务端做空间成员权限校验）才能进入 edit 态。
   // 3. 无空间归属的公开/共享应用，非 owner 不允许进入编辑态，避免 UI 暴露源码编辑界面（即使服务端接口有 member 校验兜底）。
-  const couldEdit = Boolean(currentUserId && app && (app.canShare || app.spaceId));
-  const canShare = Boolean(app?.canShare);
+  const managedGit = app?.sourceKind === "managed-git";
+  const externalGit = app?.sourceKind === "external-git";
+  const isManagedSource = managedGit || externalGit;
+  const couldEdit = Boolean(!isManagedSource && currentUserId && app && (app.capabilities?.nativeEdit ?? (app.canShare || app.spaceId)));
+  const canShare = Boolean(!isManagedSource && app?.canShare);
+  const isManagedOwner = Boolean(isManagedSource && currentUserId && app?.appId && (!app.ownerUserId || app.ownerUserId === currentUserId));
+  const canManageResources = isManagedOwner;
+  const canManageDomains = Boolean(app?.appId && (canShare || isManagedOwner));
+  const canNativeDeleteManaged = Boolean(isManagedSource && app?.capabilities?.nativeDelete && currentUserId);
+  const canMigrateLegacy = Boolean(app?.sourceKind === "legacy" && app?.appId && canShare && currentUserId);
 
   const isEditRequested = rawEditRequested;
   const mode: "view" | "edit" = isEditRequested && couldEdit ? "edit" : "view";
@@ -207,7 +234,7 @@ const AppDetailPage: React.FC = () => {
 
   const primaryUrl = useMemo(
     () =>
-      app
+      app && app.deploymentState !== "undeployed"
         ? resolvePreferredAppRuntimeUrl({
             appId: app.appId,
             customUrl: app.customUrl,
@@ -263,9 +290,26 @@ const AppDetailPage: React.FC = () => {
   // 详情页（view 态）独有逻辑
   // ──────────────────────────────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<string | null>(null);
+  const confirmDeleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  const [resourceBindingsOpen, setResourceBindingsOpen] = useState(false);
+  const [migrateOpen, setMigrateOpen] = useState(false);
+  const [migratePreviewLoading, setMigratePreviewLoading] = useState(false);
+  const [migrateExecuting, setMigrateExecuting] = useState(false);
+  const [migratePreview, setMigratePreview] = useState<MigratePreviewData | null>(null);
+  const [migrateError, setMigrateError] = useState<string | null>(null);
+  const migratePreviewSeqRef = useRef(0);
+  const migrateOpenRef = useRef(false);
+  const migratingRef = useRef(false);
+  const migrateIdempotencyRef = useRef<{
+    appId: string;
+    server: string;
+    expectedSourceRevision: string;
+    key: string;
+  } | null>(null);
+  const migrateTargetIdentityRef = useRef("");
   /** 可见性改完立刻反映到弹窗里的选中态：详情数据要等一次 refetch 才回来。 */
   const [visibilityDraft, setVisibilityDraft] = useState<AppVisibility | null>(null);
   const [savingVisibility, setSavingVisibility] = useState<AppVisibility | null>(null);
@@ -323,24 +367,62 @@ const AppDetailPage: React.FC = () => {
     return () => document.removeEventListener("mousedown", handler);
   }, [menuOpen]);
 
+  const currentDeleteIdentity = app
+    ? `${app.appId ?? app.appKey ?? ""}\0${(app.serverOrigin ?? currentServer ?? "").trim()}`
+    : "";
+  const confirmDelete = Boolean(app && confirmDeleteTarget === currentDeleteIdentity);
+
+  const clearConfirmDeleteTimer = useCallback(() => {
+    if (confirmDeleteTimerRef.current !== null) {
+      clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearConfirmDeleteTimer(), [clearConfirmDeleteTimer]);
+
   const handleDelete = useCallback(async () => {
     if (!app) return;
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      setTimeout(() => setConfirmDelete(false), 3000);
+    const targetIdentity = currentDeleteIdentity;
+    if (confirmDeleteTarget !== targetIdentity) {
+      clearConfirmDeleteTimer();
+      setConfirmDeleteTarget(targetIdentity);
+      confirmDeleteTimerRef.current = setTimeout(() => {
+        confirmDeleteTimerRef.current = null;
+        setConfirmDeleteTarget((prev) => (prev === targetIdentity ? null : prev));
+      }, 3000);
       return;
     }
+    clearConfirmDeleteTimer();
     setDeleting(true);
-    await deleteApp({
+    const ok = await deleteApp({
       name: app.userFriendlyName,
       appId: app.appId,
       appKey: app.appKey ?? "",
-      serverOrigin: routeServerOrigin ?? undefined,
+      serverOrigin: app.serverOrigin ?? routeServerOrigin ?? undefined,
     });
+    if (migrateTargetIdentityRef.current !== `${app.appId ?? ""}\0${(appServerOrigin ?? currentServer ?? "").trim()}`) {
+      return;
+    }
     setDeleting(false);
-    setConfirmDelete(false);
+    setConfirmDeleteTarget(null);
+    if (ok === false) {
+      toast.error(t("appDetail_deleteFailed", "删除应用失败，请稍后重试。"));
+      return;
+    }
     navigate("/");
-  }, [app, confirmDelete, deleteApp, navigate, routeServerOrigin]);
+  }, [
+    app,
+    appServerOrigin,
+    clearConfirmDeleteTimer,
+    confirmDeleteTarget,
+    currentDeleteIdentity,
+    currentServer,
+    deleteApp,
+    navigate,
+    routeServerOrigin,
+    t,
+  ]);
 
   const openEditorPanel = useOpenAppEditorPanel();
   const openAppAssistant = useCallback(() => {
@@ -390,10 +472,211 @@ const AppDetailPage: React.FC = () => {
   // （review 实测：A 上设成 public 后切到 B，B 仍显示 public 选中）。
   // 这是权限界面，显示错误的当前权限比样式问题严重。
   const appIdForDraftReset = app?.appId ?? null;
+  const serverForMigrateReset = (appServerOrigin ?? currentServer ?? "").trim();
+  const currentMigrateIdentity = `${appIdForDraftReset ?? ""}\0${serverForMigrateReset}`;
+  migrateTargetIdentityRef.current = currentMigrateIdentity;
+
   useEffect(() => {
     setVisibilityDraft(null);
     setSavingVisibility(null);
   }, [appIdForDraftReset]);
+
+  useEffect(() => {
+    clearConfirmDeleteTimer();
+    setConfirmDeleteTarget(null);
+    setDeleting(false);
+    migratePreviewSeqRef.current += 1;
+    migrateOpenRef.current = false;
+    migratingRef.current = false;
+    migrateIdempotencyRef.current = null;
+    setMigrateOpen(false);
+    setMigratePreview(null);
+    setMigrateError(null);
+    setMigratePreviewLoading(false);
+    setMigrateExecuting(false);
+  }, [appIdForDraftReset, clearConfirmDeleteTimer, serverForMigrateReset]);
+
+  const closeMigrateDialog = useCallback(() => {
+    if (migratingRef.current) return;
+    migratePreviewSeqRef.current += 1;
+    migrateOpenRef.current = false;
+    migrateIdempotencyRef.current = null;
+    setMigrateOpen(false);
+    setMigratePreview(null);
+    setMigrateError(null);
+    setMigratePreviewLoading(false);
+  }, []);
+
+  const loadMigrationPreview = useCallback(async () => {
+    const reqAppId = app?.appId;
+    const reqServer = (appServerOrigin ?? currentServer ?? "").trim();
+    if (!reqAppId || !currentToken || !reqServer) return;
+    const reqIdentity = `${reqAppId}\0${reqServer}`;
+    const seq = ++migratePreviewSeqRef.current;
+    migrateIdempotencyRef.current = null;
+    setMigratePreviewLoading(true);
+    setMigrateError(null);
+    setMigratePreview(null);
+    const isStale = () =>
+      seq !== migratePreviewSeqRef.current ||
+      !migrateOpenRef.current ||
+      migrateTargetIdentityRef.current !== reqIdentity;
+    try {
+      const res = await fetch(`${reqServer}/api/app/migrate`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ appId: reqAppId, mode: "preview" }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        preview?: MigratePreviewData;
+        message?: string;
+        error?: { message?: string };
+      } | null;
+      if (isStale()) return;
+      if (!res.ok || !json?.success || !json.preview) {
+        throw new Error(
+          json?.error?.message ??
+            json?.message ??
+            t("appMigrate_previewError", "无法获取迁移预览信息，请稍后重试。")
+        );
+      }
+      const expectedRev =
+        typeof json.preview.expectedSourceRevision === "string"
+          ? json.preview.expectedSourceRevision.trim()
+          : "";
+      if (!json.preview.alreadyMigrated && expectedRev) {
+        migrateIdempotencyRef.current = {
+          appId: reqAppId,
+          server: reqServer,
+          expectedSourceRevision: expectedRev,
+          key:
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `migrate-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        };
+      }
+      setMigratePreview(json.preview);
+    } catch (err) {
+      if (isStale()) return;
+      setMigrateError(
+        err instanceof Error
+          ? err.message
+          : t("appMigrate_previewError", "无法获取迁移预览信息，请稍后重试。")
+      );
+    } finally {
+      if (!isStale()) {
+        setMigratePreviewLoading(false);
+      }
+    }
+  }, [app?.appId, appServerOrigin, currentServer, currentToken, t]);
+
+  const handleOpenMigrate = useCallback(() => {
+    migrateOpenRef.current = true;
+    setMigrateOpen(true);
+    void loadMigrationPreview();
+  }, [loadMigrationPreview]);
+
+  const migrateExpectedRevision =
+    typeof migratePreview?.expectedSourceRevision === "string"
+      ? migratePreview.expectedSourceRevision.trim()
+      : "";
+
+  const handleConfirmMigrate = useCallback(async () => {
+    if (migratingRef.current) return;
+    const reqAppId = app?.appId;
+    const reqServer = (appServerOrigin ?? currentServer ?? "").trim();
+    if (
+      !reqAppId ||
+      !currentToken ||
+      !reqServer ||
+      !migratePreview ||
+      migratePreview.alreadyMigrated ||
+      !migrateExpectedRevision
+    ) {
+      return;
+    }
+    const reqIdentity = `${reqAppId}\0${reqServer}`;
+    migratingRef.current = true;
+    const cached = migrateIdempotencyRef.current;
+    const idempotencyKey =
+      cached &&
+      cached.appId === reqAppId &&
+      cached.server === reqServer &&
+      cached.expectedSourceRevision === migrateExpectedRevision
+        ? cached.key
+        : typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `migrate-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    migrateIdempotencyRef.current = {
+      appId: reqAppId,
+      server: reqServer,
+      expectedSourceRevision: migrateExpectedRevision,
+      key: idempotencyKey,
+    };
+    setMigrateExecuting(true);
+    setMigrateError(null);
+    const isSameTarget = () => migrateTargetIdentityRef.current === reqIdentity;
+    try {
+      const res = await fetch(`${reqServer}/api/app/migrate`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          appId: reqAppId,
+          mode: "execute",
+          idempotencyKey,
+          expectedSourceRevision: migrateExpectedRevision,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+        error?: { message?: string };
+      } | null;
+      if (!isSameTarget()) return;
+      if (!res.ok || !json?.success) {
+        throw new Error(
+          json?.error?.message ??
+            json?.message ??
+            t("appMigrate_executeError", "迁移失败，请稍后重试。")
+        );
+      }
+      migrateOpenRef.current = false;
+      migrateIdempotencyRef.current = null;
+      setMigrateOpen(false);
+      setMigratePreview(null);
+      toast.success(t("appMigrate_success", "已迁移到独立仓库"));
+      await refetch();
+      window.dispatchEvent(new Event("nolo-user-data-updated"));
+    } catch (err) {
+      if (!isSameTarget()) return;
+      setMigrateError(
+        err instanceof Error
+          ? err.message
+          : t("appMigrate_executeError", "迁移失败，请稍后重试。")
+      );
+    } finally {
+      if (isSameTarget()) {
+        migratingRef.current = false;
+        setMigrateExecuting(false);
+      }
+    }
+  }, [
+    app?.appId,
+    appServerOrigin,
+    currentServer,
+    currentToken,
+    migrateExpectedRevision,
+    migratePreview,
+    refetch,
+    t,
+  ]);
   const handleSetVisibility = useCallback(
     async (next: AppVisibility) => {
       if (!manageAppRef || savingVisibility) return;
@@ -458,7 +741,7 @@ const AppDetailPage: React.FC = () => {
   );
   // 分享命令：详情页是既有 Redux 消费端（遗留适配层），由它把 dispatch 与当前
   // server 绑成领域命令传给 `useShareWorkflow`（该 hook 自身不依赖 Redux）。
-  const shareServer = useAppSelector(selectRuntimeSnapshot).currentServer;
+  const shareServer = useRuntimeSnapshot().currentServer;
   const createShareLink = useCallback<CreateShareLink>(
     (payload, visibility) =>
       runShare({
@@ -493,17 +776,16 @@ const AppDetailPage: React.FC = () => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLPreElement>(null);
-  const unmountInspectorRef = useRef<(() => void) | null>(null);
-  const [canInspect, setCanInspect] = useState(true);
+  const { canInspect, handleFrameLoad } = useIframeInspectorBridge({
+    iframeRef,
+    targetId: app?.appKey,
+    inspecting: mode === "edit" && isInspecting,
+  });
 
   // 换 app 或重进编辑器都回到预览
   useEffect(() => {
     setView(DEFAULT_APP_EDITOR_VIEW);
     setInspecting(false);
-    if (unmountInspectorRef.current) {
-      unmountInspectorRef.current();
-      unmountInspectorRef.current = null;
-    }
   }, [routeAppKey]);
 
   // 历史参数清理（老 mode=code 等）
@@ -525,47 +807,8 @@ const AppDetailPage: React.FC = () => {
 
   const handleInspectToggle = useCallback(() => {
     if (!app?.appKey) return;
-    if (isInspecting) {
-      setInspecting(false);
-      if (unmountInspectorRef.current) {
-        unmountInspectorRef.current();
-        unmountInspectorRef.current = null;
-      }
-    } else {
-      const iframeDoc = iframeRef.current?.contentDocument;
-      if (!iframeDoc) {
-        setCanInspect(false);
-        return;
-      }
-      try {
-        const testAccess = iframeDoc.body;
-        if (!testAccess) throw new Error("No body");
-        setCanInspect(true);
-        setInspecting(true);
-
-        unmountInspectorRef.current = installInspector(iframeDoc, (node) => {
-          setSelectedNode({ appKey: app.appKey!, node });
-          setInspecting(false);
-          if (unmountInspectorRef.current) {
-            unmountInspectorRef.current();
-            unmountInspectorRef.current = null;
-          }
-        });
-      } catch {
-        setCanInspect(false);
-      }
-    }
+    setInspecting(!isInspecting);
   }, [isInspecting, app?.appKey]);
-
-  useEffect(() => {
-    return () => {
-      setInspecting(false);
-      if (unmountInspectorRef.current) {
-        unmountInspectorRef.current();
-        unmountInspectorRef.current = null;
-      }
-    };
-  }, []);
 
   const sourceFiles = useMemo(() => {
     if (Array.isArray(app?.files) && app.files.length > 0) {
@@ -690,10 +933,7 @@ const AppDetailPage: React.FC = () => {
     setSaveError(null);
     setSaveMessage(null);
     setInspecting(false);
-    if (unmountInspectorRef.current) {
-      unmountInspectorRef.current();
-      unmountInspectorRef.current = null;
-    }
+
     setView(DEFAULT_APP_EDITOR_VIEW);
   }, [sourceFiles]);
 
@@ -872,7 +1112,7 @@ const AppDetailPage: React.FC = () => {
     if (error && !app) {
       return (
         <div className="AppDetailPage AppEditorPage">
-          {showPageObjectActions && <PageObjectActions />}
+          {showPageObjectActions && !managedGit && <PageObjectActions />}
           <div className="AppEditorPage__status AppEditorPage__status--error">
             {readAppRuntimeErrorText(error)}
           </div>
@@ -883,7 +1123,7 @@ const AppDetailPage: React.FC = () => {
     if (!app) {
       return (
         <div className="AppDetailPage AppEditorPage">
-          {showPageObjectActions && <PageObjectActions />}
+          {showPageObjectActions && !managedGit && <PageObjectActions />}
           <header className="AppEditorPage__header">
             <button type="button" className="AppEditorPage__back" onClick={goBackToDetail}>
               <LuArrowLeft size={16} aria-hidden="true" />
@@ -899,7 +1139,7 @@ const AppDetailPage: React.FC = () => {
 
     return (
       <div className="AppDetailPage AppEditorPage" data-view={view}>
-        {showPageObjectActions && <PageObjectActions />}
+        {showPageObjectActions && !managedGit && <PageObjectActions />}
 
         <header className="AppEditorPage__header">
           <button
@@ -1097,32 +1337,12 @@ const AppDetailPage: React.FC = () => {
                   <iframe
                     key={iframeNonce}
                     ref={iframeRef}
-                    onLoad={() => {
-                      if (isInspecting && app?.appKey) {
-                        const iframeDoc = iframeRef.current?.contentDocument;
-                        if (iframeDoc) {
-                          try {
-                            if (!iframeDoc.body) throw new Error("no body");
-                            if (unmountInspectorRef.current) {
-                              unmountInspectorRef.current();
-                            }
-                            unmountInspectorRef.current = installInspector(iframeDoc, (node) => {
-                              setSelectedNode({ appKey: app.appKey!, node });
-                              setInspecting(false);
-                              if (unmountInspectorRef.current) {
-                                unmountInspectorRef.current();
-                                unmountInspectorRef.current = null;
-                              }
-                            });
-                          } catch {}
-                        }
-                      }
-                    }}
-                    src={
-                      iframeNonce > 0
-                        ? `${primaryUrl}${primaryUrl.includes("?") ? "&" : "?"}_r=${iframeNonce}`
-                        : primaryUrl
-                    }
+                    onLoad={handleFrameLoad}
+                    src={(() => {
+                      const sep = primaryUrl.includes("?") ? "&" : "?";
+                      const withInspect = `${primaryUrl}${sep}__inspect=1`;
+                      return iframeNonce > 0 ? `${withInspect}&_r=${iframeNonce}` : withInspect;
+                    })()}
                     title={app.userFriendlyName}
                     className="AppEditorPage__frame"
                     sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
@@ -1242,7 +1462,7 @@ const AppDetailPage: React.FC = () => {
   // ──────────────────────────────────────────────────────────────────────────
   return (
     <div className="AppDetailPage">
-      {showPageObjectActions && <PageObjectActions />}
+      {showPageObjectActions && !managedGit && <PageObjectActions />}
 
       <header className="AppDetailPage__header">
         <div className="AppDetailPage__headerText">
@@ -1273,6 +1493,62 @@ const AppDetailPage: React.FC = () => {
             >
               <LuShare2 size={16} aria-hidden="true" />
               <span>{t("share", "分享")}</span>
+            </button>
+          )}
+          {canManageResources && app?.appId && (
+            <button
+              type="button"
+              className="AppDetailPage__resourceBtn"
+              onClick={() => setResourceBindingsOpen(true)}
+              aria-haspopup="dialog"
+              aria-label={t("appDetail_resources", "资源绑定")}
+            >
+              <LuSettings2 size={16} aria-hidden="true" />
+              <span>{t("appDetail_resources", "资源绑定")}</span>
+            </button>
+          )}
+          {!canShare && isManagedOwner && app?.appId && (
+            <button
+              type="button"
+              className="AppDetailPage__domainBtn"
+              onClick={() => setManageOpen(true)}
+              aria-haspopup="dialog"
+              aria-label={t("appDetail_domains", "自定义域名")}
+            >
+              <LuGlobe size={16} aria-hidden="true" />
+              <span>{t("appDetail_domains", "自定义域名")}</span>
+            </button>
+          )}
+          {canNativeDeleteManaged && (
+            <button
+              type="button"
+              className="AppDetailPage__deleteBtn"
+              onClick={() => void handleDelete()}
+              disabled={deleting}
+              aria-label={
+                confirmDelete
+                  ? t("appDetail_confirmDelete", "再次点击确认删除")
+                  : t("delete", "删除")
+              }
+            >
+              <LuTrash2 size={16} aria-hidden="true" />
+              <span>
+                {confirmDelete
+                  ? t("appDetail_confirmDelete", "再次点击确认删除")
+                  : t("delete", "删除")}
+              </span>
+            </button>
+          )}
+          {canMigrateLegacy && (
+            <button
+              type="button"
+              className="AppDetailPage__migrateBtn"
+              onClick={handleOpenMigrate}
+              aria-haspopup="dialog"
+              aria-label={t("appMigrate_btn", "迁移到独立仓库")}
+            >
+              <LuGitBranch size={16} aria-hidden="true" />
+              <span>{t("appMigrate_btn", "迁移到独立仓库")}</span>
             </button>
           )}
           {canShare && app?.appId && (
@@ -1358,6 +1634,20 @@ const AppDetailPage: React.FC = () => {
           )}
         </div>
       </header>
+      {isManagedSource && (
+        <p role="note">
+          {app?.deploymentState === "undeployed" && t("appCatalog_undeployed", "尚未部署。")}{" "}
+          {externalGit
+            ? t(
+                "appCatalog_externalNotice",
+                "此应用关联自外部代码仓库。请在外部仓库更新代码并通过工具部署；你可以在此管理自定义域名或删除应用。"
+              )
+            : t(
+                "appCatalog_managedNotice",
+                "此应用由独立代码仓库管理。请在工具中修改代码或部署；你可以在此管理自定义域名或删除应用。"
+              )}
+        </p>
+      )}
 
       <section className="AppDetailPage__preview" aria-busy={awaitingApp || undefined}>
         {failureCopy ? (
@@ -1459,67 +1749,69 @@ const AppDetailPage: React.FC = () => {
         可见性切换 + 自定义域名。两项原来只在 AppCard 里，现在归这里。
         （AppCard 仍被 /apps 页面使用；那个页面后续会退场，届时一并处理。）
       */}
-      {canShare && app?.appId && (
+      {canManageDomains && app?.appId && (
         <Dialog
           isOpen={manageOpen}
           onClose={() => setManageOpen(false)}
-          title={t("appManage_title", "管理应用")}
-          icon={<LuSettings2 size={18} aria-hidden="true" />}
+          title={canShare ? t("appManage_title", "管理应用") : t("domain_panel_title", "自定义域名")}
+          icon={canShare ? <LuSettings2 size={18} aria-hidden="true" /> : <LuGlobe size={18} aria-hidden="true" />}
           width={520}
         >
           <div className="AppDetailPage__manage">
-            <section className="AppDetailPage__manageSection">
-              <h2 className="AppDetailPage__manageTitle">
-                {t("appDetail_visibility", "可见性")}
-              </h2>
-              <p className="AppDetailPage__manageHint">
-                {t(
-                  "appManage_visibility_hint",
-                  "谁可以打开这个应用。改完立刻对访问链接生效。"
-                )}
-              </p>
-              <div
-                className="AppDetailPage__visibilityGroup"
-                role="radiogroup"
-                aria-label={t("appDetail_visibility", "可见性")}
-              >
-                {VISIBILITY_OPTIONS.map((option) => {
-                  const selected = currentVisibility === option.value;
-                  const saving = savingVisibility === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`AppDetailPage__visibilityOption${selected ? " is-selected" : ""}`}
-                      onClick={() => {
-                        if (selected || savingVisibility) return;
-                        void handleSetVisibility(option.value);
-                      }}
-                      disabled={Boolean(savingVisibility) && !saving}
-                    >
-                      <span className="AppDetailPage__visibilityIcon" aria-hidden="true">
-                        {option.icon}
-                      </span>
-                      <span className="AppDetailPage__visibilityText">
-                        <span className="AppDetailPage__visibilityLabel">
-                          {t(option.labelKey, option.labelFallback)}
+            {canShare && (
+              <section className="AppDetailPage__manageSection">
+                <h2 className="AppDetailPage__manageTitle">
+                  {t("appDetail_visibility", "可见性")}
+                </h2>
+                <p className="AppDetailPage__manageHint">
+                  {t(
+                    "appManage_visibility_hint",
+                    "谁可以打开这个应用。改完立刻对访问链接生效。"
+                  )}
+                </p>
+                <div
+                  className="AppDetailPage__visibilityGroup"
+                  role="radiogroup"
+                  aria-label={t("appDetail_visibility", "可见性")}
+                >
+                  {VISIBILITY_OPTIONS.map((option) => {
+                    const selected = currentVisibility === option.value;
+                    const saving = savingVisibility === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`AppDetailPage__visibilityOption${selected ? " is-selected" : ""}`}
+                        onClick={() => {
+                          if (selected || savingVisibility) return;
+                          void handleSetVisibility(option.value);
+                        }}
+                        disabled={Boolean(savingVisibility) && !saving}
+                      >
+                        <span className="AppDetailPage__visibilityIcon" aria-hidden="true">
+                          {option.icon}
                         </span>
-                        <span className="AppDetailPage__visibilityDesc">
-                          {t(option.descKey, option.descFallback)}
+                        <span className="AppDetailPage__visibilityText">
+                          <span className="AppDetailPage__visibilityLabel">
+                            {t(option.labelKey, option.labelFallback)}
+                          </span>
+                          <span className="AppDetailPage__visibilityDesc">
+                            {t(option.descKey, option.descFallback)}
+                          </span>
                         </span>
-                      </span>
-                      {saving && (
-                        <span className="AppDetailPage__visibilitySaving" aria-hidden="true">
-                          ⟳
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+                        {saving && (
+                          <span className="AppDetailPage__visibilitySaving" aria-hidden="true">
+                            ⟳
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             <section className="AppDetailPage__manageSection">
               {manageOpen ? (
@@ -1529,6 +1821,215 @@ const AppDetailPage: React.FC = () => {
                     onBind={handleBindDomain}
                     onUnbind={handleUnbindDomain}
                     onList={handleListDomains}
+                  />
+                </Suspense>
+              ) : null}
+            </section>
+            {managedGit && app?.appId ? (
+              <AppGitRemoteSection
+                appId={app.appId}
+                serverBaseUrl={appServerOrigin ?? currentServer ?? ""}
+                token={currentToken ?? undefined}
+              />
+            ) : null}
+          </div>
+        </Dialog>
+      )}
+
+      {canMigrateLegacy && app?.appId && (
+        <Dialog
+          isOpen={migrateOpen}
+          onClose={closeMigrateDialog}
+          title={t("appMigrate_title", "迁移到独立仓库")}
+          icon={<LuGitBranch size={18} aria-hidden="true" />}
+          width={520}
+        >
+          <div className="AppDetailPage__migrate">
+            <p className="AppDetailPage__manageHint">
+              {t(
+                "appMigrate_intro",
+                "将当前应用转为独立代码仓库管理。原有访问链接与自定义域名会继续保留。"
+              )}
+            </p>
+
+            {migratePreviewLoading && (
+              <div className="AppDetailPage__migrateLoading">
+                <LuLoader size={16} className="spin" aria-hidden="true" />
+                <span>{t("appMigrate_previewLoading", "正在检查应用可迁移状态…")}</span>
+              </div>
+            )}
+
+            {migrateError && (
+              <div className="AppDetailPage__migrateError" role="alert">
+                <LuTriangleAlert size={16} aria-hidden="true" />
+                <span>{migrateError}</span>
+              </div>
+            )}
+
+            {!migratePreviewLoading && migratePreview?.alreadyMigrated && (
+              <div className="AppDetailPage__migrateNotice">
+                {t("appMigrate_alreadyMigrated", "此应用已经迁移到独立仓库。")}
+              </div>
+            )}
+
+            {!migratePreviewLoading && migratePreview && !migratePreview.alreadyMigrated && (
+              <div className="AppDetailPage__migrateSummary">
+                <dl className="AppDetailPage__migrateGrid">
+                  {migratePreview.framework && (
+                    <>
+                      <dt>{t("appMigrate_typeLabel", "应用类型")}</dt>
+                      <dd>
+                        {migratePreview.framework === "worker"
+                          ? t("appMigrate_type_service", "服务端脚本应用")
+                          : migratePreview.framework === "nolo-react"
+                            ? t("appMigrate_type_fullstack", "全栈网页应用")
+                            : t("appMigrate_type_web", "前端网页应用")}
+                      </dd>
+                    </>
+                  )}
+                  {typeof migratePreview.fileCount === "number" && (
+                    <>
+                      <dt>{t("appMigrate_filesLabel", "源码文件")}</dt>
+                      <dd>
+                        {t("appMigrate_fileCount", "{{count}} 个文件", {
+                          count: migratePreview.fileCount,
+                        })}
+                      </dd>
+                    </>
+                  )}
+                  <dt>{t("appMigrate_domainsLabel", "自定义域名")}</dt>
+                  <dd>
+                    {migratePreview.domainSummary && migratePreview.domainSummary.count > 0
+                      ? t("appMigrate_domainsCount", "保留 {{count}} 个自定义域名", {
+                          count: migratePreview.domainSummary.count,
+                        })
+                      : t("appMigrate_domainsNone", "无自定义域名")}
+                  </dd>
+                  <dt>{t("appMigrate_deployLabel", "上线方式")}</dt>
+                  <dd>
+                    {!migratePreview.hasActiveRuntime
+                      ? t(
+                          "appMigrate_notDeployedYet",
+                          "当前应用尚未部署上线；迁移后可在独立仓库中继续编辑并发布。"
+                        )
+                      : migratePreview.requiresRedeploy
+                        ? t(
+                            "appMigrate_requiresRedeployYes",
+                            "迁移时会自动重新构建并上线，原有访问地址不变。"
+                          )
+                        : t(
+                            "appMigrate_requiresRedeployNo",
+                            "迁移后无需重新发布，现有应用会保持在线。"
+                          )}
+                  </dd>
+                  {migratePreview.rollbackSupported && (
+                    <>
+                      <dt>{t("appMigrate_rollbackLabel", "安全保障")}</dt>
+                      <dd>
+                        {t(
+                          "appMigrate_rollbackSupported",
+                          "如遇异常支持回退到迁移前状态。"
+                        )}
+                      </dd>
+                    </>
+                  )}
+                </dl>
+
+                {Array.isArray(migratePreview.risks) && migratePreview.risks.length > 0 && (
+                  <div className="AppDetailPage__migrateRisks">
+                    <div className="AppDetailPage__migrateRisksTitle">
+                      <LuTriangleAlert size={14} aria-hidden="true" />
+                      <span>{t("appMigrate_risksLabel", "迁移注意事项")}</span>
+                    </div>
+                    <ul className="AppDetailPage__migrateRisksList">
+                      {migratePreview.risks.map((risk, idx) => {
+                        const normalized = risk.trim();
+                        const localizedRisk =
+                          normalized === "Candidate must pass a sandbox health check"
+                            ? t(
+                                "appMigrate_risk_healthCheck",
+                                "迁移过程中会重新检查应用能否正常访问，通过后才会切换。"
+                              )
+                            : normalized === "No active runtime"
+                              ? t(
+                                  "appMigrate_risk_noActiveRuntime",
+                                  "当前应用尚未上线运行，迁移会保留文件与配置，之后需要时再发布即可。"
+                                )
+                              : risk;
+                        return <li key={idx}>{localizedRisk}</li>;
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="AppDetailPage__migrateActions">
+              <button
+                type="button"
+                className="AppDetailPage__secondaryBtn"
+                onClick={closeMigrateDialog}
+                disabled={migrateExecuting}
+              >
+                {t("cancel", "取消")}
+              </button>
+              {migratePreview && !migratePreview.alreadyMigrated ? (
+                <button
+                  type="button"
+                  className="AppDetailPage__primaryBtn"
+                  onClick={() => void handleConfirmMigrate()}
+                  disabled={migratePreviewLoading || migrateExecuting || !migrateExpectedRevision}
+                >
+                  {migrateExecuting ? (
+                    <>
+                      <LuLoader size={14} className="spin" aria-hidden="true" />
+                      <span>{t("appMigrate_executing", "正在迁移…")}</span>
+                    </>
+                  ) : (
+                    <span>{t("appMigrate_confirm", "确认迁移")}</span>
+                  )}
+                </button>
+              ) : migratePreview?.alreadyMigrated ? (
+                <button
+                  type="button"
+                  className="AppDetailPage__primaryBtn"
+                  onClick={() => {
+                    setMigrateOpen(false);
+                    void refetch();
+                  }}
+                >
+                  {t("confirm", "确定")}
+                </button>
+              ) : migrateError && !migratePreviewLoading ? (
+                <button
+                  type="button"
+                  className="AppDetailPage__primaryBtn"
+                  onClick={() => void loadMigrationPreview()}
+                >
+                  {t("retry", "重试")}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {canManageResources && app?.appId && (
+        <Dialog
+          isOpen={resourceBindingsOpen}
+          onClose={() => setResourceBindingsOpen(false)}
+          title={t("appDetail_resources", "资源绑定")}
+          icon={<LuSettings2 size={18} aria-hidden="true" />}
+          width={560}
+        >
+          <div className="AppDetailPage__manage">
+            <section className="AppDetailPage__manageSection">
+              {resourceBindingsOpen ? (
+                <Suspense fallback={null}>
+                  <ResourceBindingsPanel
+                    appId={app.appId}
+                    serverOrigin={appServerOrigin ?? currentServer}
+                    token={currentToken}
                   />
                 </Suspense>
               ) : null}

@@ -1,5 +1,5 @@
 import { patch, selectById } from "database/dbSlice";
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
 import type { DialogConfig } from "app/types";
 import {
@@ -38,7 +38,7 @@ export const removeDialogAgentAction = async (
       dbKey: currentDialogKey,
       changes: {
         cybots: removeDialogAgentId(dialogConfig.cybots || [], agentId),
-        updatedAt: formatISO(new Date()),
+        updatedAt: formatLocalIso(new Date()),
       },
     }),
   ).unwrap();

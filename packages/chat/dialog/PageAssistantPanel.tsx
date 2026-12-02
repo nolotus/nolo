@@ -1,3 +1,4 @@
+import { useDialogMessages } from "chat/messages/storeMessage";
 import * as stylex from "@stylexjs/stylex";
 import { dialogPageStyles } from "./dialogPageStyles";
 import "./dialogStylexEscapeHatch.css";
@@ -19,11 +20,11 @@ import React, {
 import { useNavigate } from "app/routing";
 import { LuBot } from "react-icons/lu";
 import { toast } from "app/utils/toast"
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useIsLoggedIn } from "identity";
 import type { ReferenceItem } from "app/types";
 import {
@@ -42,7 +43,6 @@ import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import {
     initMsgs,
     resetMsgs,
-    selectAllMsgs,
     useIsLoadingInitial,
     useMessageSessionError,
 } from "chat/messages/messageSlice";
@@ -180,9 +180,7 @@ export const ArtifactAssistantPanel = memo(
     const isLoadingInitial = useIsLoadingInitial(dialogId);
     const messageError = useMessageSessionError(dialogId);
     const currentDialogConfig = useCurrentDialogConfig();
-    const messageCount = useAppSelector((state) =>
-        dialogId && (state as any)?.message ? selectAllMsgs(state, dialogId).length : 0
-    );
+    const messageCount = useDialogMessages(dialogId).length;
     const pendingEpubPromptDraft = useEpubPromptDraft(epubContentKey);
     const { agentKeys, isLoading } = useFavoriteAgentsLogic(
         isLoggedIn,

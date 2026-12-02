@@ -1,5 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import TabsNav from "render/web/ui/TabsNav";
 import WelcomeOrchestrationDiagramLazy from "./WelcomeOrchestrationDiagram.lazy";
 import type { OrchestrationDiagramTab } from "./WelcomeOrchestrationDiagram";

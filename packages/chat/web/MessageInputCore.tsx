@@ -1,3 +1,5 @@
+import { useDialogMessages } from "chat/messages/storeMessage";
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 // packages/chat/web/MessageInputCore.tsx
 // Composer assembly: text/IME/mention, panels, controls, send/delete hooks.
 
@@ -15,7 +17,7 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppSelector, useAppDispatch } from "app/store";
 import { selectIdentityUserBalance, selectIdentityUserId } from "identity/selectors";
 import { toast } from "app/utils/toast";
@@ -29,7 +31,6 @@ import {
 import { useCurrentDialogConfig } from "../dialog/useCurrentDialogConfig";
 import { DialogUsageTrigger } from "./DialogUsageTrigger";
 import {
-  selectAllMsgs,
   useHasStreamingMessage,
 } from "../messages/messageSlice";
 import { useAllToolRuns } from "ai/tools/toolRunStore";
@@ -37,8 +38,7 @@ import { useMessageInputFiles } from "./useMessageInputFiles";
 import { takeStagedFilesForDialog } from "./stagedDialogFiles";
 import type { PendingImagePreview } from "./AttachmentsPreview";
 import { read, selectById } from "database/dbSlice";
-import { selectOcrModel } from "app/settings/settingSlice";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
+import { useOcrModel } from "app/settings/userPreferencesStore";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import { useIsMobile } from "app/hooks/useIsMobile";
 import { useClipboardFiles } from "app/hooks/useClipboardFiles";
@@ -116,7 +116,7 @@ import {
   type EditingSession,
 } from "./useMessageInputSend";
 import { useMessageInputDeleteConfirm } from "./useMessageInputDeleteConfirm";
-import { nanoid } from "nanoid";
+import { ulid } from "ulid";
 const MOBILE_BREAKPOINT = 768;
 const DESKTOP_TEXTAREA_MAX_HEIGHT = 360;
 const MOBILE_TEXTAREA_MAX_HEIGHT = 220;
@@ -166,19 +166,15 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
   const stopDialogId = currentDialogConfig?.dbKey
     ? extractCustomId(currentDialogConfig.dbKey)
     : null;
-  const currentMessages = useAppSelector((state) =>
-    currentDialogId && (state as any)?.message
-      ? selectAllMsgs(state, currentDialogId)
-      : []
-  );
+  const currentMessages = useDialogMessages(currentDialogId);
   const allToolRuns = useAllToolRuns();
   const balance = useAppSelector(selectIdentityUserBalance) ?? 0;
   const currentUserId = useAppSelector(selectIdentityUserId);
   const canMultiImg = balance >= 19;
 
   const { currentServer, currentToken: token } =
-    useAppSelector(selectRuntimeSnapshot);
-  const ocrModel = useAppSelector(selectOcrModel);
+    useRuntimeSnapshot();
+  const ocrModel = useOcrModel();
   const favoriteAgentIds = useFavoriteAgentIds();
   // Primitive signature so effect deps stay stable across selector identity churn.
   const favoriteAgentIdsSignature = useMemo(
@@ -836,7 +832,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
       if (!shouldCollapsePaste(pasted, WEB_PASTE_THRESHOLD)) return;
 
       event.preventDefault();
-      setPastedBlocks((prev) => [...prev, { id: nanoid(), text: pasted }]);
+      setPastedBlocks((prev) => [...prev, { id: ulid(), text: pasted }]);
     },
     [handleFilesPaste]
   );

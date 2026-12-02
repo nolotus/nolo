@@ -1,8 +1,6 @@
 import { confirmMcpOnHost } from "../mcp/mcpHostConfirmation";
 import { getHostApprovalRenderer } from "./hostApprovalFlow";
 import { openMcpLocalRuntimeManagement, createMcpLocalRuntimeAdapter } from "../mcp/mcpLocalRuntimeAdapter";
-import { createLiveImageSupportResolver } from "./liveImageSupport";
-import { fetchAntigravityAvailableModels } from "../oauth/flows/antigravity";
 import { resolveAgentImageInputSupport } from "../../ai/llm/agentCapabilities";
 import type { LocalCompactionSummaryFallback } from "../../agent-runtime/localAutoCompaction";
 import { createTuiSummaryLlmCaller } from "./tuiSummaryLlmCaller";
@@ -260,8 +258,6 @@ import {
   shouldUsePlatformChatProvider,
   canUsePlatformChatProvider,
 } from "../agentRuntimeLocal";
-import { fetchAntigravityCloudCodeCompletion } from "../../agent-runtime/antigravityCloudCodeProvider";
-import { isAntigravityOAuthAgent } from "../../agent-runtime/antigravityOAuth";
 import { isOAuthApiKeyRef } from "../../agent-runtime/serverProxyPolicy";
 import {
   OWNER_ORIGIN_EXECUTION_VERSION,
@@ -874,7 +870,7 @@ export function createCliLocalRuntimeAdapter(
 ): AgentRuntimeHostAdapter & {
   /**
    * 本机 OS 沙盒 lease 的收尾入口（CLI 专有，非 AgentRuntimeHostAdapter 接口
-   * 成员）：run 结束时由宿主调用，释放 bwrap lease。幂等；未创建沙盒时 no-op。
+   * 成员）：run 结束时由宿主调用，释放本机 MCP 会话与沙盒；幂等。
    * 建议的审计隔离级别在 workload 上：LOCAL_SANDBOX_ISOLATION。
    */
   releaseLocalSandboxWorkload(): Promise<void>;
@@ -927,13 +923,6 @@ export function createCliLocalRuntimeAdapter(
     return [...seed, ...history];
   };
 
-  const resolveLiveImageSupport = createLiveImageSupportResolver(userId, async () => {
-    const token = await createOAuthApiKeyRefResolver({
-      migration: { enableLegacyMigration: true }, localUserId: userId,
-    })("antigravity");
-    if (!token) return {};
-    return fetchAntigravityAvailableModels(fetchImpl, token);
-  });
   const localToolBudgets = parseLocalToolBudgets(deps.env);
   const localToolUsage = new Map<string, number>();
   const buildProviderOpenAiTools =
@@ -1334,7 +1323,29 @@ export function createCliLocalRuntimeAdapter(
     }).catch(() => undefined);
     return attempt;
   };
+  type McpSessionBucket = {
+    entries: Map<string, Promise<ReturnType<typeof createMcpLocalRuntimeAdapter>>>;
+    lifetime: AbortController;
+    onAbort: () => void;
+  };
+  const localMcpSessions = new Map<AbortSignal, McpSessionBucket>();
+  const closingMcpSessions = new Set<Promise<void>>();
+  function closeLocalMcpSession(signal: AbortSignal) {
+    const bucket = localMcpSessions.get(signal);
+    if (!bucket) return;
+    localMcpSessions.delete(signal);
+    signal.removeEventListener("abort", bucket.onAbort);
+    // Cancel before waiting for a pending repository open or an in-flight tool.
+    bucket.lifetime.abort();
+    const closed = Promise.allSettled([...bucket.entries.values()].map(pending => pending.then(mcp => mcp.close()))).then(() => {});
+    closingMcpSessions.add(closed);
+    void closed.then(() => closingMcpSessions.delete(closed));
+  }
+
   const releaseLocalSandboxWorkload = async (): Promise<void> => {
+    // The CLI run finally invokes this even if the caller's signal is never aborted.
+    for (const signal of localMcpSessions.keys()) closeLocalMcpSession(signal);
+    if (closingMcpSessions.size) await Promise.all(closingMcpSessions);
     // docker workload 与 bwrap / instabox lease 同寿命：run 收尾都在这里释放
     await releaseLocalDockerWorkload();
     await releaseLocalInstaboxWorkload();
@@ -1430,7 +1441,7 @@ export function createCliLocalRuntimeAdapter(
       },
       resolveAgentImageSupport: async (agentRef: string) => {
         const record = await readAgentFromStore({ agentRef, store: await getOrCreateSharedStore(deps), userId });
-        return !!record && resolveAgentImageInputSupport(await resolveLiveImageSupport({ ...(record as any), hasVision: (record as any).hasVision ?? false }));
+        return !!record && resolveAgentImageInputSupport({ ...(record as any), hasVision: (record as any).hasVision ?? false });
       },
       resolveAgentModel,
       resolveAgentReasoningProfile,
@@ -1500,7 +1511,26 @@ export function createCliLocalRuntimeAdapter(
   const getLocalMcpManagement = () => localMcpManagement ??= openMcpLocalRuntimeManagement({
     authenticatedUserId: userId!, env: deps.env, createOAuthManager: deps.createMcpOAuthManager,
   });
-  const localMcpSessions = new Map<AbortSignal, Map<string, Promise<ReturnType<typeof createMcpLocalRuntimeAdapter>>>>();
+  function getLocalMcpSession(userId: string, agentKey: string, dialogId: string, signal: AbortSignal) {
+    let bucket = localMcpSessions.get(signal);
+    if (!bucket) {
+      bucket = { entries: new Map(), lifetime: new AbortController(), onAbort: () => closeLocalMcpSession(signal) };
+      localMcpSessions.set(signal, bucket);
+      signal.addEventListener("abort", bucket.onAbort, { once: true });
+    }
+    const { entries, lifetime } = bucket;
+    const key = JSON.stringify([agentKey, dialogId]);
+    let pending = entries.get(key);
+    if (!pending) {
+      pending = getLocalMcpManagement()
+        .then(repository => createMcpLocalRuntimeAdapter({ repository,
+          identity: { authenticatedUserId: userId, agentKey, dialogId },
+          signal: deps.mcpApprovalSignal ? AbortSignal.any([lifetime.signal, deps.mcpApprovalSignal]) : lifetime.signal,
+          confirm: deps.mcpConfirmation }));
+      entries.set(key, pending);
+    }
+    return pending;
+  }
   let localToolExecutors = buildCurrentToolExecutors();
 
   // 凭据保管库：同一个实例既供 provider 解析密钥，也暴露给 localLoop 做输入隔离
@@ -1713,7 +1743,7 @@ export function createCliLocalRuntimeAdapter(
           runtimeToolExecutionLimits = cached.runtimeToolExecutionLimits;
           reviewAgentConfig = cached.agentConfig;
           localToolExecutors = buildCurrentToolExecutors(cached.agentConfig);
-          return resolveLiveImageSupport(cached.agentConfig);
+          return cached.agentConfig;
         }
       }
 
@@ -1852,7 +1882,7 @@ export function createCliLocalRuntimeAdapter(
         });
       }
       // Keep live evidence out of the process-wide prepared metadata cache.
-      return exposedAgentConfig ? resolveLiveImageSupport(exposedAgentConfig) : exposedAgentConfig;
+      return exposedAgentConfig;
     },
     loadDialogHistory: async (dialogId) => {
       const loaded = await loadCliDialogHistoryWithSource({
@@ -1898,9 +1928,6 @@ export function createCliLocalRuntimeAdapter(
         sourceHash: input.sourceHash,
         sourceCount: input.sourceCount,
         schemaVersion: input.schemaVersion,
-        ...(input.sourceSegments !== undefined
-          ? { sourceSegments: input.sourceSegments }
-          : {}),
         referenceKeys: input.referenceKeys,
       }),
     loadLastContextUsage: async (dialogId) => {
@@ -1922,10 +1949,12 @@ export function createCliLocalRuntimeAdapter(
       // (see writeDialog). Read from a CLI-local extension field so the shared
       // AgentRuntimeSaveTurnInput type stays unchanged.
       const cliBatchCompletion = (input as typeof input & { cliBatchCompletion?: { batchIds: string[] } }).cliBatchCompletion;
+      const cliDialogTurn = (input as typeof input & { cliDialogTurn?: import("./localDialogTurnAuthority").DialogTurnLease }).cliDialogTurn;
       return writeDialog({
         store: await getOrCreateSharedStore(deps),
         input,
         ...(cliBatchCompletion ? { cliBatchCompletion } : {}),
+        ...(cliDialogTurn ? { dialogTurn: cliDialogTurn } : {}),
         userId,
         now,
         createId,
@@ -1964,9 +1993,7 @@ export function createCliLocalRuntimeAdapter(
           asOptionalTrimmedString(rawRecord.ownerUserId);
         const apiKeyRef =
           typeof agentConfig.apiKeyRef === "string" ? agentConfig.apiKeyRef : undefined;
-        const isOAuthChannel =
-          Boolean(apiKeyRef && isOAuthApiKeyRef(apiKeyRef)) ||
-          isAntigravityOAuthAgent(agentConfig);
+        const isOAuthChannel = Boolean(apiKeyRef && isOAuthApiKeyRef(apiKeyRef));
         if (ownerUserId && ownerUserId !== userId && isOAuthChannel) {
           {
             const machine = await (async () => {
@@ -2161,6 +2188,14 @@ export function createCliLocalRuntimeAdapter(
         activeAgentToolNames,
         localToolExecutors,
         buildProviderOpenAiTools,
+        ...(userId && !options?.textOnly ? {
+          loadMcpDiscoveryTools: async ({ dialogId, signal }) => {
+            const id = dialogId ?? deps.parentDialogId;
+            if (!id || !signal || signal.aborted) return undefined;
+            const session = await getLocalMcpSession(userId, agentConfig.key, id, signal);
+            return session.loadDiscoveryTools();
+          },
+        } : {}),
         recordLocalAvailability,
         apiKeyRefResolver,
         credentialBroker,
@@ -2406,6 +2441,7 @@ export function createCliLocalRuntimeAdapter(
                 shellLifecycle: getLocalShellLifecycle(localToolExecutors.execShell),
                 callArguments: injectedCall.arguments,
                 execShellApproval: deps.execShellApproval,
+                blockDestructiveWithoutConfirmation: deps.blockDestructiveWithoutConfirmation,
                 workspaceRoot,
                 ...runtimeToolExecutionLimits,
                 abortSignal: opts?.abortSignal,
@@ -2441,6 +2477,7 @@ export function createCliLocalRuntimeAdapter(
         call: injectedCall,
         workspaceRoot,
         execShellApproval: deps.execShellApproval,
+        blockDestructiveWithoutConfirmation: deps.blockDestructiveWithoutConfirmation,
         ...runtimeToolExecutionLimits,
         executors: call.name === "listMcpConnections" || call.name === "listMcpTools" || call.name === "callMcpTool"
           ? { ...localToolExecutors, [call.name]: async (mcpCall) => {
@@ -2452,25 +2489,8 @@ export function createCliLocalRuntimeAdapter(
                 return { content: JSON.stringify({ ok: false, error: { code: "forbidden" } }) };
               }
               try {
-                let entries = localMcpSessions.get(signal);
-                if (!entries) {
-                  entries = new Map(); localMcpSessions.set(signal, entries);
-                  signal.addEventListener("abort", () => {
-                    localMcpSessions.delete(signal);
-                    for (const pending of entries!.values()) void pending.then(mcp => mcp.close()).catch(() => {});
-                  }, { once: true });
-                }
-                const key = JSON.stringify([agentKey, dialogId]);
-                let pending = entries.get(key);
-                if (!pending) {
-                  pending = getLocalMcpManagement()
-                    .then(repository => createMcpLocalRuntimeAdapter({ repository,
-                      identity: { authenticatedUserId: userId, agentKey, dialogId },
-                      signal: deps.mcpApprovalSignal ? AbortSignal.any([signal, deps.mcpApprovalSignal]) : signal,
-                      confirm: deps.mcpConfirmation }));
-                  entries.set(key, pending);
-                }
-                const mcp = await pending;
+                if (signal.aborted) return { content: JSON.stringify({ ok: false, error: { code: "cancelled" } }) };
+                const mcp = await getLocalMcpSession(userId, agentKey, dialogId, signal);
                 const input = JSON.parse(mcpCall.arguments);
                 const output = call.name === "listMcpConnections" ? await mcp.listMcpConnections() : call.name === "listMcpTools" ? await mcp.listMcpTools(input) : await mcp.callMcpTool(input);
                 return { content: JSON.stringify(output) };

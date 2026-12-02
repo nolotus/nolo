@@ -1,50 +1,18 @@
+// Compatibility for thunk and other imperative readers. React callers subscribe
+// to the runtime owner directly; Redux updates no longer signal server changes.
 import { selectIdentityToken } from "identity/selectors";
-import { googleSessionServer, scopeGoogleSessionServers } from "core/googleSessionScope";
-// packages/app/settings/serverSelectors.ts
-//
-// 单一职责:服务端地址相关选择器(current server / sync servers / remote cluster),
-// 以及 desktop-safe 解析。这些是 settings 模块对外最常被引用的 selector。
-
-import { createSelector } from "@reduxjs/toolkit";
-import type { RootState } from "app/store";
-import { getIsDesktopApp } from "app/utils/env";
-import { isLocalServerUrl } from "core/localOrigins";
+import { scopeGoogleSessionServers } from "core/googleSessionScope";
 import { getAllServers } from "database/actions/common";
-import { SERVERS } from "database/config";
+import { getRuntimeServerSnapshot, resolveCurrentServer, resolveSyncServers } from "./storeRuntimeServer";
 
-import type { SettingState } from "./settingTypes";
-
-/**
- * In desktop builds, local-only URLs (localhost / 192.168.x.x / nolotus.local)
- * are not routable from the desktop shell, so we fall back to SERVERS.MAIN
- * instead. Everywhere else, just normalize to SERVERS.MAIN when the value is
- * empty.
- */
-const resolveDesktopSafeServer = (value: string | undefined): string => {
-  if (!getIsDesktopApp()) return value || SERVERS.MAIN;
-  return isLocalServerUrl(value) ? SERVERS.MAIN : value || SERVERS.MAIN;
-};
-
-export const selectSettings = (state: RootState): SettingState =>
-  state.settings;
-
-export const selectCurrentServer = createSelector(
-  [selectSettings, selectIdentityToken],
-  (settings, token) => googleSessionServer(token, settings.currentServer) ?? resolveDesktopSafeServer(settings.currentServer),
-);
-
-export const selectSyncServers = createSelector(
-  [selectSettings, selectIdentityToken],
-  (settings, token): string[] =>
-    googleSessionServer(token, settings.currentServer) !== undefined ? [] : (settings.syncServers || []).filter(
-      (server: string) => !getIsDesktopApp() || !isLocalServerUrl(server),
-    ),
-);
-
+export const selectCurrentServer = (state: object) =>
+  resolveCurrentServer(getRuntimeServerSnapshot(state), selectIdentityToken(state));
+export const selectSyncServers = (state: object) =>
+  resolveSyncServers(getRuntimeServerSnapshot(state), selectIdentityToken(state));
 export const selectRemoteServer = selectCurrentServer;
 export const selectRemoteSyncServers = selectSyncServers;
-
-export const selectRemoteServers = createSelector(
-  [selectRemoteServer, selectRemoteSyncServers, selectIdentityToken],
-  (currentServer, syncServers, token) => scopeGoogleSessionServers(token, currentServer, getAllServers(currentServer, syncServers)),
-);
+export const selectIsAutoSync = (state: object) => getRuntimeServerSnapshot(state).isAutoSync;
+export const selectRemoteServers = (state: object) => {
+  const current = selectRemoteServer(state);
+  return scopeGoogleSessionServers(selectIdentityToken(state), current, getAllServers(current, selectSyncServers(state)));
+};

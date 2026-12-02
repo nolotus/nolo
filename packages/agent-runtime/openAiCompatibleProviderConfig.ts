@@ -32,6 +32,8 @@ export async function resolveOpenAiCompatibleProviderConfig(args: {
     ...(plan.apiKeyHeader ? { apiKeyHeader: plan.apiKeyHeader } : {}),
     provider: plan.provider,
     requestOptions: plan.requestOptions,
+    ...(args.env.NOLO_NATIVE_TOOL_DISCOVERY === "1" ? { enableToolDiscovery: true } : {}),
+    ...(args.env.NOLO_OPENAI_TOOL_SEARCH_MODE === "hosted" ? { openAiSearchMode: "hosted" } : {}),
     ...(plan.usageProvider ? { usageProvider: plan.usageProvider } : {}),
   };
 }

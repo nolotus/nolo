@@ -1,10 +1,10 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import "./ShareImportPage.css";
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, useNavigate, useParams } from "app/routing";
 import Avatar from "render/web/ui/Avatar";
 import { LuTrash2 } from "react-icons/lu";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { useToken, useUserId } from "identity";
 import { isRecord } from "core/isRecord";
 import { read as dbRead, remove, selectById } from "database/dbSlice";
@@ -124,7 +124,7 @@ const ShareImportPage: React.FC = () => {
   const currentToken = useToken();
   const currentUserId = useUserId();
   const { currentServer, syncServers, localRuntimeOrigin } =
-    useAppSelector(selectRuntimeSnapshot);
+    useRuntimeSnapshot();
 
   const dbKey = token ? shareKey.create(token) : "";
   const ssrShared = useAppSelector((state) =>

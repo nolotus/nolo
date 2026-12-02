@@ -1,5 +1,5 @@
-import i18n from "i18next";
-import { initReactI18next } from "react-i18next";
+import i18n from "app/i18n/fastI18n";
+import { initReactI18next } from "app/i18n/react";
 import { Language } from "app/i18n/types";
 import { i18nBaseConfig } from "./i18n.base";
 
@@ -15,7 +15,6 @@ i18n.use(initReactI18next).init({
     [Language.ES]: [Language.ES, Language.EN],
     default: [Language.EN],
   },
-  compatibilityJSON: "v3",
 });
 
 export default i18n;

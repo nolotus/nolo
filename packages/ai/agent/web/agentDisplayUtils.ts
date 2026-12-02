@@ -1,4 +1,4 @@
-import format from "date-fns/format";
+import { formatLocalDate } from "core/dateDisplay";
 
 import type { Agent, DialogConfig } from "app/types";
 import type {
@@ -179,7 +179,7 @@ export const toTimestamp = toTimestampMs;
 
 export const formatDateValue = (value: unknown, pattern: string): string => {
   const timestamp = toTimestamp(value);
-  return timestamp > 0 ? format(new Date(timestamp), pattern) : "--";
+  return timestamp > 0 ? formatLocalDate(new Date(timestamp), pattern) : "--";
 };
 
 export const shouldShowAgentTokenCost = (
@@ -567,6 +567,10 @@ export const describeAutomationTrigger = (raw: unknown): string => {
     const timezone = toNonEmptyString(trigger.timezone);
     return timezone ? `定时 ${expression} (${timezone})` : `定时 ${expression}`;
   }
+  if (type === "once") {
+    const timezone = toNonEmptyString(trigger.timezone);
+    return timezone ? `单次执行 (${timezone})` : "单次执行";
+  }
   if (type !== "email") return "邮件";
 
   if (trigger.acceptAll === true) return "所有收到的邮件";
@@ -585,5 +589,7 @@ export const describeAutomationTrigger = (raw: unknown): string => {
 };
 
 /** Trigger kinds that schedule themselves (have a `nextWakeAt`). */
-export const automationTriggerHasSchedule = (raw: unknown): boolean =>
-  toNonEmptyString(asRecordOrEmpty(raw).type) === "cron";
+export const automationTriggerHasSchedule = (raw: unknown): boolean => {
+  const type = toNonEmptyString(asRecordOrEmpty(raw).type);
+  return type === "cron" || type === "once";
+};

@@ -1,7 +1,7 @@
 // src/components/AllModelsSelector.tsx
 
 import React, { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import Combobox from "render/web/ui/Combobox";
 import { LuImage, LuCheck } from "react-icons/lu";
 import { ALL_MODELS, type ModelWithProvider } from "./models";

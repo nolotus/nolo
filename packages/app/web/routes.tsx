@@ -168,6 +168,8 @@ export const routes = () => [
     path: "/",
     element: <MainLayout />,
     children: [
+      { path: "blog", id: NOT_FOUND_ROUTE_ID, element: <NotFoundPage /> },
+      { path: "blog/*", id: NOT_FOUND_ROUTE_ID, element: <NotFoundPage /> },
       ...commonRoutes,
       { index: true, element: <Home /> },
       {

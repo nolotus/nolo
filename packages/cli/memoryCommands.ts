@@ -1,3 +1,4 @@
+import { hasCliFlag as hasFlag, readRepeatedCliOption as readRepeated } from "./cliParseArgs";
 import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
 import type { AgentCommandDeps } from "./agentCommandSupport";
@@ -31,9 +32,7 @@ const VALUE_FLAGS = new Set([
   "--token",
 ]);
 
-function hasFlag(args: string[], flag: string) {
-  return args.includes(flag);
-}
+
 
 function printMemoryDeleteUsage(output: { write(chunk: string): unknown }) {
   output.write(`Usage:
@@ -59,17 +58,6 @@ Options:
 
 At least one filter is required; this command will not delete all memory implicitly.
 `);
-}
-
-function readRepeated(args: string[], flag: string) {
-  const values: string[] = [];
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] !== flag) continue;
-    const value = args[index + 1];
-    const trimmed = asOptionalTrimmedString(value);
-    if (trimmed) values.push(trimmed);
-  }
-  return values;
 }
 
 function readCsvValues(args: string[], flag: string) {

@@ -1,6 +1,6 @@
 // 文件路径: database/actions/write.ts
 
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { DataType } from "create/types";
 import { normalizeTimeFields, logger } from "./common";
@@ -49,7 +49,7 @@ const saveToClientDb = async (
  */
 export const writeAction = async (
   writeConfig: { data: any; customKey: string; userId?: string },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<any> => {
   const { db: clientDb } = thunkApi.extra as import("app/store").AppExtra;
   if (!clientDb) {

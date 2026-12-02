@@ -1,3 +1,5 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import React, {
   lazy,
   Suspense,
@@ -22,7 +24,7 @@ import {
   toggleFavoritesCollapse as toggleFavoritesCollapseUi,
 } from "create/space/spaceUiStore";
 import { useSpaceEvents } from "create/space/hooks/useSpaceEvents";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { sidebarStyles } from "./sidebarStyles";
 import { withLiteralClass } from "./withLiteralClass";
@@ -66,8 +68,6 @@ import { useFavoriteSidebarItems } from "app/favorite/useFavoriteSidebarItems";
 import { SidebarCommandPalette } from "./sidebar/SidebarCommandPalette";
 import { useCurrentSpaceFromEntity } from "create/space/useCurrentSpaceFromEntity";
 import { useAgentUnreadSummaryLifecycle } from "./sidebar/useAgentUnreadSummary";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
-import { selectRemoteServer } from "app/settings/settingSlice";
 
 // 侧栏类型筛选的本地偏好读取/写入真源在 sidebarTypeQuery（列表回落到同一份），
 // 这里只负责「首次默认真源」：没有偏好时用 DEFAULT_SIDEBAR_TYPE_FILTER。
@@ -203,8 +203,8 @@ const ChatSidebar: React.FC = () => {
   useSpaceEvents();
 
   const { items: allContentItems } = useMyContentItems();
-  const runtimeSnapshot = useAppSelector(selectRuntimeSnapshot);
-  const currentServer = useAppSelector(selectRemoteServer);
+  const runtimeSnapshot = useRuntimeSnapshot();
+  const currentServer = useRemoteServer();
   const { unreadAgentKeys, unreadSummaryState } =
     useAgentUnreadSummaryLifecycle({
       userId: identityUserId,

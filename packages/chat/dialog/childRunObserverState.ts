@@ -20,12 +20,6 @@ export type ChildRunObserverLoadState =
   | "error"
   | "empty";
 
-export type ChildRunObserverViewModel = {
-  loadState: ChildRunObserverLoadState;
-  threads: ClientAgentThread[];
-  errorMessage: string | null;
-};
-
 export type ChildRunDetailMessage = {
   id: string;
   role?: string;
@@ -171,19 +165,6 @@ export function formatChildRunStatusLabel(
     return resolved[key as keyof typeof resolved] ?? key;
   }
   return key || resolved.unknown;
-}
-
-export function isTerminalChildRunStatus(
-  status: ClientAgentThreadStatus | string | null | undefined,
-): boolean {
-  const key = asOptionalTrimmedString(status) ?? "";
-  return key === "done" || key === "failed" || key === "cancelled" || key === "orphaned";
-}
-
-export function isFailedChildRunStatus(
-  status: ClientAgentThreadStatus | string | null | undefined,
-): boolean {
-  return asOptionalTrimmedString(status) === "failed";
 }
 
 export function resolveChildRunTitle(

@@ -1,6 +1,6 @@
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import React, { memo, useState, useMemo, useCallback, Suspense, useEffect } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import type { ImageGenerationState } from "../types";
 
 const DocxPreviewDialog = React.lazy(() => import("render/web/ui/modal/DocxPreviewDialog"));

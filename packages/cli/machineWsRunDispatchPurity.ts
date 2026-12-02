@@ -1,3 +1,8 @@
+import { attachExecutionStoppedPromise, getExecutionStoppedPromise } from "ai/agent/cliExecutor";
+import type { ConnectorRunStreamEvent } from "connector-experimental/protocol";
+import { createLocalWorkspaceToolExecutors } from "agent-runtime/localWorkspaceTools";
+import { executeLocalToolWithPolicy } from "agent-runtime/localToolPolicy";
+import { connectorWorkspaceIsWithinRoots } from "./connectorWorkspaceCwd";
 // Pure helpers used by `handleConnectorRunMessage` in
 // machineWsRunDispatch.ts. Extracted so the orchestration entry can stay
 // focused on DI and message dispatch.
@@ -27,6 +32,14 @@ import {
 } from "./connectorRunArtifact";
 import { createCliLocalRuntimeAdapter } from "./client/localRuntimeAdapter";
 import type { CliFetchImpl } from "./cliFetch";
+import type { DialogTurnAuthority } from "shared/contracts/dialogTurnAuthority";
+import {
+  propagateLocalDialogTurnAuthority,
+  type DialogTurnLease,
+} from "./client/localDialogTurnAuthority";
+import type { HybridRecordStore } from "./client/hybridRecordStore";
+import { getOrCreateSharedStore } from "./client/localRuntimeDialog";
+import type { AgentRuntimeSaveTurnInput } from "../agent-runtime";
 import {
   materializeLargeConnectorPrompt as defaultMaterializeLargeConnectorPrompt,
   readRuntimePromptPageMeta as defaultReadRuntimePromptPageMeta,
@@ -40,6 +53,7 @@ export type LocalCliExecutor = (
   options: {
     model?: string;
     timeout?: number;
+    signal?: AbortSignal;
     cwd?: string;
     yolo?: boolean;
     env?: EnvLike;
@@ -54,6 +68,8 @@ export type ConnectorRuntimePolicy = {
   workspace?: {
     mode?: string;
     cwd?: string;
+    readableRoots?: string[];
+    writableRoots?: string[];
   };
   shell?: {
     enabled?: boolean;
@@ -81,7 +97,15 @@ export type ConnectorRunProgress = {
 
 export type PermissionPolicy = MachineRunPermissionPolicy;
 
+export class WindowsConnectorCliFencingUnsupportedError extends Error {
+  readonly code = "connector_windows_cli_fencing_unsupported";
+  constructor() {
+    super("Windows Connector CLI process-tree isolation is not enabled; Windows Job Object support is required for dialog turns.");
+  }
+}
+
 export type MachineWsRunDispatchDeps = {
+  platform?: NodeJS.Platform;
   assertMachineRunAllowed?: typeof defaultResolveMachineRunPermissionPolicy extends never
     ? never
     : (input: string, policy: PermissionPolicy) => void;
@@ -100,13 +124,23 @@ export type MachineWsRunDispatchDeps = {
     },
     permissionPolicy?: PermissionPolicy
   ) => string;
+  dialogTurnAuthority?: DialogTurnAuthority;
+  pendingLeaseReleaseFilePath?: string;
+  dialogTurnHeartbeatIntervalMs?: number;
+  getDialogTurnAuthority?: (args: { env: EnvLike }) => Promise<DialogTurnAuthority | undefined>;
+  sharedStore?: HybridRecordStore;
   runConnectorLocalRuntimeAgent?: (args: {
     parsed: Record<string, unknown>;
+    blockLocalCli?: boolean;
     runtimeEnv: EnvLike;
     cwd: string;
+    strictPermission?: PermissionPolicy;
     fetchImpl?: CliFetchImpl;
     onProgress?: (progress: ConnectorRunProgress) => void;
+    onStreamEvent?: (event: ConnectorRunStreamEvent) => void;
     abortSignal?: AbortSignal;
+    dialogTurnLease?: DialogTurnLease;
+    sharedStore?: HybridRecordStore;
   }) => Promise<ConnectorLocalRunResult>;
   /** Override ChatGPT web image local job (tests / alternate runners). */
   runChatgptWebImageLocalJob?: (
@@ -254,6 +288,43 @@ export function runtimeWorkspacePermissionPolicy(
   };
 }
 
+// Native CLI tools and arbitrary host shell cannot honor this boundary. The
+// strict local loop exposes only file tools whose actual executors enforce it.
+// Recursive host traversal is not admitted until it enforces the same boundary.
+const STRICT_READ_TOOLS = ["readFile"];
+const STRICT_WRITE_TOOLS = ["writeFile", "editFile"];
+
+export function strictConnectorWorkspacePolicy(
+  machine: PermissionPolicy,
+  runtime: ConnectorRuntimePolicy | undefined,
+  cwd: string,
+): PermissionPolicy {
+  const runtimeTools = Array.isArray(runtime?.runtimeTools) ? runtime.runtimeTools : [];
+  const withinRuntimeRoots = (roots: unknown) => roots === undefined ||
+    (Array.isArray(roots) && connectorWorkspaceIsWithinRoots(cwd, roots));
+  const allowFilesystemWrite = machine.allowFilesystemWrite &&
+    connectorWorkspaceIsWithinRoots(cwd, machine.writableRoots) &&
+    withinRuntimeRoots(runtime?.workspace?.writableRoots) &&
+    STRICT_WRITE_TOOLS.some((tool) => runtimeTools.includes(tool));
+  return {
+    mode: allowFilesystemWrite ? "full_access" : "read_only",
+    allowFilesystemRead: machine.allowFilesystemRead && withinRuntimeRoots(runtime?.workspace?.readableRoots),
+    allowFilesystemWrite,
+    allowShell: false,
+    writableRoots: allowFilesystemWrite ? [cwd] : [],
+  };
+}
+
+export function strictConnectorWorkspaceToolNames(
+  permission: PermissionPolicy,
+  runtime: ConnectorRuntimePolicy | undefined,
+): string[] {
+  return [
+    ...(permission.allowFilesystemRead ? STRICT_READ_TOOLS : []),
+    ...(permission.allowFilesystemWrite ? STRICT_WRITE_TOOLS.filter((tool) => tool !== "editFile" || permission.allowFilesystemRead) : []),
+  ].filter((tool) => Array.isArray(runtime?.runtimeTools) && runtime.runtimeTools.includes(tool));
+}
+
 export function scopePermissionPolicyToRuntimeWorkspace(
   policy: PermissionPolicy,
   runtimePolicy: ConnectorRuntimePolicy | undefined,
@@ -353,13 +424,39 @@ export function buildArtifactProgress(args: {
   };
 }
 
+export function createStrictConnectorWorkspaceExecutor(cwd: string, env: EnvLike, toolNames: string[]) {
+  const executors = createLocalWorkspaceToolExecutors({
+    workspaceRoot: cwd,
+    confirmExternalFileAccess: async () => false,
+    denyExternalReadSpills: true,
+  });
+  const allowedExecutors = Object.fromEntries(Object.entries(executors).filter(([name]) => toolNames.includes(name)));
+  return (call: Parameters<typeof executeLocalToolWithPolicy>[0]["call"], opts?: { abortSignal?: AbortSignal }) =>
+    executeLocalToolWithPolicy({ env, call, runToolNames: toolNames, agentToolNames: toolNames,
+      executors: allowedExecutors, workspaceRoot: cwd, abortSignal: opts?.abortSignal });
+}
+
+export function normalizeConnectorLocalAgentConfig(config: Record<string, unknown>) {
+  const { apiSource, provider } = config;
+  return {
+    ...config,
+    apiSource: typeof apiSource === "string" ? apiSource : "platform",
+    provider: typeof provider === "string" ? provider : (typeof apiSource === "string" ? apiSource : "openai"),
+  };
+}
+
 export async function defaultRunConnectorLocalRuntimeAgent(args: {
   parsed: unknown;
+  blockLocalCli?: boolean;
   runtimeEnv: EnvLike;
   cwd: string;
+  strictPermission?: PermissionPolicy;
   fetchImpl?: CliFetchImpl;
   onProgress?: (progress: ConnectorRunProgress) => void;
+  onStreamEvent?: (event: ConnectorRunStreamEvent) => void;
   abortSignal?: AbortSignal;
+  dialogTurnLease?: DialogTurnLease;
+  sharedStore?: HybridRecordStore;
 }): Promise<ConnectorLocalRunResult> {
   const obj = asRecordOrEmpty(args.parsed);
   const payload = asRecordOrEmpty(obj.payload);
@@ -367,7 +464,13 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
   const agentKey = typeof agentKeyRaw === "string" ? agentKeyRaw : "";
   const agentConfigRaw = readField(payload, "agentConfig");
   const payloadAgentConfig = asRecordOrEmpty(agentConfigRaw);
-  const policy = runtimePolicyFromConnectorPayload(args.parsed);
+  const runtimePolicy = runtimePolicyFromConnectorPayload(args.parsed);
+  const strictNames = args.strictPermission
+    ? strictConnectorWorkspaceToolNames(args.strictPermission, runtimePolicy)
+    : undefined;
+  const policy = strictNames
+    ? { ...runtimePolicy, runtimeTools: strictNames, agentTools: [], workspace: { mode: "current", cwd: args.cwd }, shell: { enabled: false } }
+    : runtimePolicy;
   const candidateToolNames = mergeToolNames(
     readField(payloadAgentConfig, "toolNames"),
     readField(payloadAgentConfig, "tools"),
@@ -375,7 +478,7 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
     policy?.runtimeTools,
   );
   const runtimeContext = asRecordOrEmpty(readField(payload, "runtimeContext"));
-  const constrainedSurface = applyToolSurfaceConstraints(
+  const requestedSurface = applyToolSurfaceConstraints(
     { explicitToolNames: candidateToolNames, injectedToolNames: [], finalToolNames: candidateToolNames },
     {
       allowedToolNames: Array.isArray(readField(runtimeContext, "allowedToolNames"))
@@ -386,16 +489,15 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
         : undefined,
     },
   );
+  const constrainedSurface = strictNames
+    ? applyToolSurfaceConstraints(requestedSurface, { allowedToolNames: strictNames })
+    : requestedSurface;
   const toolNames = constrainedSurface.finalToolNames;
-  const apiSourceRaw = readField(payloadAgentConfig, "apiSource");
-  const providerRaw = readField(payloadAgentConfig, "provider");
   const agentRecord: Record<string, unknown> = {
-    ...payloadAgentConfig,
+    ...normalizeConnectorLocalAgentConfig(payloadAgentConfig),
     dbKey: agentKey,
     id: agentKey,
     key: agentKey,
-    apiSource: typeof apiSourceRaw === "string" ? apiSourceRaw : "platform",
-    provider: typeof providerRaw === "string" ? providerRaw : (typeof apiSourceRaw === "string" ? apiSourceRaw : "openai"),
     toolNames,
     runScopedToolSurface: constrainedSurface,
     ...(policy ? { runtimeToolPolicy: policy } : {}),
@@ -426,32 +528,100 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
     cwd: args.cwd,
     ...summarizeRuntimePolicyForLogs(policy),
   });
-  const adapter = createCliLocalRuntimeAdapter({
+  if (args.dialogTurnLease && !args.sharedStore) {
+    throw new Error("Connector dialog turn lease requires a shared record store");
+  }
+  const leaseRef = args.dialogTurnLease?.dialogRef;
+  const leasedDialogKey = leaseRef && `dialog-${leaseRef.userId}-${leaseRef.dialogId}`;
+  const persistentStore =
+    args.sharedStore ??
+    (await getOrCreateSharedStore({
+      env,
+      cwd: args.cwd,
+      fetchImpl: args.fetchImpl ?? fetch,
+    }));
+  const isAgentOverrideKey = (key: string) =>
+    store.has(key) || key.startsWith("agent-");
+  const compositeStore: HybridRecordStore = propagateLocalDialogTurnAuthority(persistentStore, {
+    read: async (key, options) => {
+      if (store.has(key)) return store.get(key) ?? null;
+      // Dispatch already attempted hydration under this lease. A later remote
+      // cache fill must not move the header revision behind the lease's back.
+      return persistentStore.read(key, key === leasedDialogKey ? { ...options, remote: false } : options);
+    },
+    write: async (key, value) => {
+      if (isAgentOverrideKey(key)) {
+        store.set(key, value);
+        return value;
+      }
+      return persistentStore.write(key, value);
+    },
+    batch: async (ops) => {
+      const persistentOps: Array<{ type: "put"; key: string; value: any }> = [];
+      for (const op of ops) {
+        if (op.type === "put" && isAgentOverrideKey(op.key)) {
+          store.set(op.key, op.value);
+        } else {
+          persistentOps.push(op);
+        }
+      }
+      if (persistentOps.length > 0) {
+        await persistentStore.batch(persistentOps);
+      }
+    },
+    iterator: async function* (options) {
+      const yielded = new Set<string>();
+      for await (const [key, value] of persistentStore.iterator(options)) {
+        yielded.add(key);
+        if (store.has(key)) {
+          yield [key, store.get(key)];
+        } else {
+          yield [key, value];
+        }
+      }
+      const keys = [...store.keys()].sort();
+      for (const key of keys) {
+        if (yielded.has(key)) continue;
+        if (key < options.gte) continue;
+        if (options.lte && key > options.lte) continue;
+        if (options.lt && key >= options.lt) continue;
+        yield [key, store.get(key)];
+      }
+    },
+    ...(typeof persistentStore.conditionalPut === "function"
+      ? {
+          conditionalPut: (
+            key: string,
+            expectedRevision: number | null,
+            value: unknown,
+          ) => {
+            if (isAgentOverrideKey(key)) {
+              throw new Error("conditionalPut is not supported for agent override keys");
+            }
+            return persistentStore.conditionalPut!(key, expectedRevision, value);
+          },
+        }
+      : {}),
+  });
+  const baseAdapter = createCliLocalRuntimeAdapter({
     env,
     cwd: args.cwd,
     fetchImpl: args.fetchImpl ?? fetch,
-    store: {
-      read: async (key) => store.get(key) ?? null,
-      write: async (key, value) => {
-        store.set(key, value);
-        return value;
-      },
-      batch: async (ops) => {
-        for (const op of ops) {
-          if (op.type === "put") store.set(op.key, op.value);
-        }
-      },
-      iterator: async function* (options) {
-        const keys = [...store.keys()].sort();
-        for (const key of keys) {
-          if (key < options.gte) continue;
-          if (options.lte && key > options.lte) continue;
-          if (options.lt && key >= options.lt) continue;
-          yield [key, store.get(key)];
-        }
-      },
-    },
+    store: compositeStore,
   });
+  const withStrictAdapter = strictNames
+    ? { ...baseAdapter, executeTool: createStrictConnectorWorkspaceExecutor(args.cwd, env, toolNames) }
+    : baseAdapter;
+  const adapter = args.dialogTurnLease
+    ? {
+        ...withStrictAdapter,
+        saveTurn: (input: AgentRuntimeSaveTurnInput) =>
+          withStrictAdapter.saveTurn({
+            ...input,
+            cliDialogTurn: args.dialogTurnLease,
+          } as AgentRuntimeSaveTurnInput),
+      }
+    : withStrictAdapter;
   let toolCallCount = 0;
   let toolResultCount = 0;
   const lastToolNames: string[] = [];
@@ -466,15 +636,41 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
   };
   const userInputRaw = readField(payload, "userInput");
   const continueDialogIdRaw = readField(payload, "continueDialogId");
+  // The loop races providers/tools against cancellation and may return before
+  // their promises do. Keep the losing operations attached to this turn.
+  const pending = new Set<Promise<void>>();
+  const track = <T>(operation: Promise<T>): Promise<T> => {
+    const stopped = operation.then(value => getExecutionStoppedPromise(value), error => getExecutionStoppedPromise(error) ?? Promise.resolve());
+    pending.add(stopped);
+    void stopped.then(() => pending.delete(stopped), () => {});
+    return operation;
+  };
+  const trackedAdapter: typeof adapter = {
+    ...adapter,
+    resolveProvider: async (...params) => {
+      const provider = await adapter.resolveProvider(...params);
+      if (args.blockLocalCli && provider.transport === "local-cli") {
+        throw new WindowsConnectorCliFencingUnsupportedError();
+      }
+      return { ...provider, complete: (...input) => track(provider.complete(...input)) };
+    },
+    executeTool: (...params) => track(adapter.executeTool(...params)),
+  };
   const result = await runLocalAgentTurn({
-    adapter,
+    adapter: trackedAdapter,
     userLanguage: args.runtimeEnv.NOLO_LANG ?? null,
     agentRef: agentKey,
     input: typeof userInputRaw === "string" ? userInputRaw : "",
     continueDialogId:
-      typeof continueDialogIdRaw === "string" ? continueDialogIdRaw : undefined,
+      typeof continueDialogIdRaw === "string" ? continueDialogIdRaw :
+        args.onStreamEvent ? args.dialogTurnLease?.dialogRef.dialogId : undefined,
     ...(args.abortSignal ? { abortSignal: args.abortSignal } : {}),
+    ...(args.onStreamEvent ? {
+      onTextDelta: (content: string) => args.onStreamEvent?.({ type: "text", content }),
+      onReasoningDelta: (content: string) => args.onStreamEvent?.({ type: "reasoning", content }),
+    } : {}),
     onToolEvent: (event) => {
+      args.onStreamEvent?.({ type: event.type, toolCallId: event.toolCallId, toolName: event.toolName });
       if (event.type === "tool-call") toolCallCount += 1;
       if (event.type === "tool-result") toolResultCount += 1;
       noteToolName(event.toolName);
@@ -494,11 +690,20 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
         updatedAt: Date.now(),
       });
     },
+  }).catch(error => {
+    if (!pending.size) throw error;
+    const stopped = Promise.all(pending).then(() => {});
+    void stopped.catch(() => {});
+    throw attachExecutionStoppedPromise(error instanceof Error ? error : new Error(String(error)), stopped);
   });
-  return {
+  const outcome = {
     ...result,
     runtimeWorkspaceRoot: runtimeWorkspaceRootFromTrace(result.trace) ?? runtimeWorkspaceRoot,
   };
+  if (!pending.size) return outcome;
+  const stopped = Promise.all(pending).then(() => {});
+  void stopped.catch(() => {});
+  return attachExecutionStoppedPromise(outcome, stopped);
 }
 
 export function normalizeConnectorRunTimeoutMs(value: unknown): number | undefined {

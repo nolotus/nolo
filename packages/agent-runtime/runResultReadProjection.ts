@@ -33,14 +33,21 @@ export function projectRunResultRead(
       else if (typeof code === "number" && Number.isInteger(code)) exitNonzero++;
       else exitUnknown++;
     }
-    const projected = { ...acceptance, checks: { ...checks, observationSummary: {
+    const workspace = isRecord(acceptance.workspace) ? acceptance.workspace : undefined;
+    const paths = workspace?.changedPaths;
+    const foldChangedPaths = Array.isArray(paths) && paths.length > 8;
+    const workspaceProjection = foldChangedPaths ? {
+      workspace: { ...workspace, changedPaths: paths.slice(0, 5), changedPathsCount: paths.length, changedPathsTruncated: true },
+    } : {};
+    const projected = { ...acceptance, ...workspaceProjection, checks: { ...checks, observationSummary: {
       count: observations.length, exitZero, exitNonzero, exitUnknown,
       evidence: "#/acceptance/checks/observations",
       readOriginal: "readFile with raw:true (force:true if already read)",
       limitation: "Exit counts are observations, not version-bound test or review approval.",
     } } };
     const line = `acceptance: ${JSON.stringify(JSON.stringify(projected))}`;
-    if (line.length >= header[index]!.length) return unchanged;
+    // The path preview is structural; even nine very short paths must fold.
+    if (!foldChangedPaths && line.length >= header[index]!.length) return unchanged;
     header[index] = line;
     return { content: header.join("\n") + content.slice(end), projected: true };
   } catch {

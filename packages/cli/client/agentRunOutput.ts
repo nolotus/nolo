@@ -334,6 +334,10 @@ export function createCliTurnOutput(params: CliTurnOutputOptions) {
     spinner.stop();
     options.activityReporter?.(null);
 
+    if (event.repeatedDeterministicFailure) {
+      formatToolEvent.consume?.(event);
+      return;
+    }
     if (hidesRoutineTuiToolDetail(event)) {
       return;
     }

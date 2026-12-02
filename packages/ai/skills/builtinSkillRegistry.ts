@@ -38,7 +38,7 @@ import {
   buildPluginConfigurationSkillConfig,
   buildPluginConfigurationSkillContent,
 } from "./pluginConfigurationSkill";
-import { CAPABILITY_PACKS } from "ai/tools/toolPacks";
+import { CAPABILITY_PACKS, resolveCanonicalPackId } from "ai/tools/toolPacks";
 import {
   BUILTIN_SKILL_PAGE_MARKER,
   type SkillRuntimePageLike,
@@ -430,8 +430,9 @@ export const listBuiltinSkills = (): readonly BuiltinSkillEntry[] => REGISTRY;
 export const resolveBuiltinSkillEntry = (
   identifier: string | null | undefined,
 ): BuiltinSkillEntry | null => {
-  const raw = typeof identifier === "string" ? identifier.trim() : "";
-  if (!raw) return null;
+  const raw0 = typeof identifier === "string" ? identifier.trim() : "";
+  if (!raw0) return null;
+  const raw = raw0 === "app-builder" ? "nolo-app" : raw0;
 
   const bySlug = BY_SLUG.get(raw);
   if (bySlug) return bySlug;
@@ -540,7 +541,7 @@ export const resolveBuiltinCapability = (
   slug: string | null | undefined,
 ): BuiltinCapabilityEntry | null => {
   const raw = typeof slug === "string" ? slug.trim() : "";
-  return raw ? (CAPABILITY_BY_SLUG.get(raw) ?? null) : null;
+  return raw ? (CAPABILITY_BY_SLUG.get(resolveCanonicalPackId(raw)) ?? null) : null;
 };
 
 /**
@@ -560,4 +561,4 @@ export const resolveBuiltinCapability = (
  * 这个常量存在的意义是让冲突**可见且被测试钉住**——将来有人无意间在任一侧
  * 增删同名条目，测试会红。
  */
-export const CAPABILITY_SLUG_COLLISIONS = ["app-builder"] as const;
+export const CAPABILITY_SLUG_COLLISIONS = ["nolo-app"] as const;

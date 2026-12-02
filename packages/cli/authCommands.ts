@@ -1,3 +1,4 @@
+import { readCliOptionOptional } from "./cliParseArgs";
 import { createDeviceAuthorizationProtocol } from 'core/deviceAuthorization';
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -79,8 +80,7 @@ function formatTokenPreview(token: string) {
 }
 
 function getArg(args: string[], flag: string) {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
+  return readCliOptionOptional(args, flag);
 }
 
 type LoginCommandDeps = {
@@ -153,6 +153,9 @@ async function saveTokenLogin(args: {
       serverUrl: args.serverUrl,
       machineId,
     });
+    if (result.conflicts) {
+      args.output.log(`[nolo] Kept ${result.conflicts} explicit memory item(s) locally because they conflict with account memories.`);
+    }
     if (result.migrated > 0 || result.merged > 0) {
       args.output.log(
         `[nolo] Migrated ${result.migrated} local memor${result.migrated === 1 ? "y" : "ies"} to your account` +

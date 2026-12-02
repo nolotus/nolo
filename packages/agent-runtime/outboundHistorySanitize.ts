@@ -31,6 +31,7 @@ import type {
 } from "./types";
 import { extractDeclaredToolNames } from "./declaredToolNames";
 import { classifyUnparsableToolArgs } from "./toolArgsShape";
+import { filterToolDiscoveryHistory, TOOL_DISCOVERY_CALL_NAME } from "./toolDiscovery";
 
 /**
  * 内部来源标记：「这条 assistant 消息源自一次工具轮，但该轮的调用被**整体**
@@ -151,6 +152,7 @@ function emptyToolArgsProjectionStats(): ToolArgsProjectionStats {
 }
 
 export interface OutboundHistorySanitizeOptions {
+  retainToolDiscovery?: boolean;
   /**
    * Tool names declared in the *current* request's `tools` array. A history
    * tool_call whose `function.name` is not in this set is downgraded to text
@@ -173,9 +175,11 @@ export interface OutboundHistorySanitizeOptions {
 export function sanitizeForOutbound(
   messages: AgentRuntimeChatMessage[],
   tools?: unknown[],
+  options?: Pick<OutboundHistorySanitizeOptions, "retainToolDiscovery">,
 ): AgentRuntimeChatMessage[] {
   return sanitizeOutboundHistory(messages, {
     declaredToolNames: extractDeclaredToolNames(tools),
+    ...options,
   });
 }
 
@@ -228,7 +232,11 @@ function renderToolCallAsText(call: unknown): string {
   return `[tool_call: ${name}(${args})]`;
 }
 
-function renderToolResultAsText(message: AgentRuntimeChatMessage): string {
+/**
+ * 孤儿工具结果的文本渲染（canonical：所有 seam 的「降级不丢弃」文案只有这一份）。
+ * 非字符串 content（图片等结构化结果）按既有口径留空正文，不另造投影策略。
+ */
+export function renderToolResultAsText(message: AgentRuntimeChatMessage): string {
   const name = isNonEmptyString(message.toolName) ? message.toolName : "tool";
   const body = typeof message.content === "string" ? message.content : "";
   return `[tool_result: ${name}: ${body}]`;
@@ -316,6 +324,7 @@ export function sanitizeOutboundHistory(
   options?: OutboundHistorySanitizeOptions,
 ): AgentRuntimeChatMessage[] {
   if (!Array.isArray(messages) || messages.length === 0) return messages;
+  messages = filterToolDiscoveryHistory(messages, options?.retainToolDiscovery);
 
   // NOTE: reasoning_content stripping is deliberately NOT done here. It is a
   // wire-specific concern (DeepSeek completions rejects string
@@ -324,7 +333,9 @@ export function sanitizeOutboundHistory(
   // convertMessagesToResponsesInput) applies the right policy per
   // target. Sanitize only fixes cross-provider tool_call / tool-result shape
   // issues that gateways reject before the body even reaches the model.
-  const declared = options?.declaredToolNames;
+  const declared = options?.retainToolDiscovery && options.declaredToolNames
+    ? new Set([...options.declaredToolNames, TOOL_DISCOVERY_CALL_NAME])
+    : options?.declaredToolNames;
 
   // Local block pairing: pair within each contiguous assistant-calls + tool-results
   // block. IDs are not globally unique across turns/providers. Results separated

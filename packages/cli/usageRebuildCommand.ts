@@ -38,7 +38,7 @@
  *   userId 段无边界编码时会互相串味（见 keys.ts 的说明），所以还要按值里的 userId 复核。
  */
 
-import { format } from "date-fns";
+import { formatLocalDate as format } from "core/dateDisplay";
 import { createTokenKey, createTokenStatsKey, createUsageBackupKey } from "database/keys";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 import type { DayStats, ModelStats } from "ai/token/applyTokenUsageToDayStats";

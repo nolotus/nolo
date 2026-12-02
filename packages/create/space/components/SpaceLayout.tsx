@@ -2,8 +2,8 @@ import React, { Suspense, useEffect } from "react";
 import { Outlet, useParams } from "app/routing";
 import SpaceNavigation from "./SpaceNavigation";
 import { useTheme } from "app/theme";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectSidebarWidth } from "app/settings/settingSlice";
+import { useAppDispatch } from "app/store";
+import { useSidebarWidth } from "app/settings/localDevicePreferences";
 import { changeSpace } from "create/space/spaceThunks";
 import { normalizeSpaceId } from "create/space/spaceKeys";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
@@ -12,7 +12,7 @@ const SpaceLayout: React.FC = () => {
   const { spaceId, pageKey } = useParams<"spaceId" | "pageKey">();
   const dispatch = useAppDispatch();
   const theme = useTheme();
-  const sidebarWidth = useAppSelector(selectSidebarWidth);
+  const sidebarWidth = useSidebarWidth();
   const currentSpaceId = useCurrentSpaceId();
   const isContentRoute = typeof pageKey === "string" && pageKey.length > 0;
   const shellMaxWidth = sidebarWidth > 0

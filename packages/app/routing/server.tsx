@@ -1,12 +1,4 @@
-import React from "react";
-import { RouterProvider } from "./index";
-
-export function StaticRouter({
-  location,
-  children,
-}: {
-  location: string | URL;
-  children: React.ReactNode;
-}): React.ReactElement {
-  return <RouterProvider initialUrl={location}>{children}</RouterProvider>;
-}
+/**
+ * Backward-compatible SSR routing entry (`app/routing/server`).
+ */
+export { StaticRouter, type StaticRouterProps } from "./react";

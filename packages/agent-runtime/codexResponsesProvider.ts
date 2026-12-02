@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { resolveAgentImageInputSupport } from "../ai/llm/agentCapabilities";
 import { deriveStableUuid, isStableSessionIdentityEnabled } from "./sessionIdentity";
 import { parseUpstreamErrorBody } from "core/chat/upstreamErrorBody";
+import { renderToolResultAsText } from "./outboundHistorySanitize";
 import { randomUUID } from "node:crypto";
 import { asOptionalTrimmedString } from "core/optionalString";
 import {
@@ -282,6 +283,93 @@ function collectInstructions(
 }
 
 
+type CodexPairingMessage = Parameters<typeof convertMessagesToResponsesInput>[0][number];
+
+/**
+ * Codex 降级分支的文本投影（只在本通道用，最终文案仍由共享的
+ * `renderToolResultAsText` 统一格式化）。
+ *
+ * 结构化工具结果只保留 `text` part；其余 part（`image_url` 等）只留计数标记——
+ * 绝不把 image_url / base64 写进提示词。
+ *
+ * 类型边界：`AgentRuntimeMessageContent` 只定义了 `string` 与
+ * `text`/`image_url` part 数组。不在型内的结构化对象（例如 `{stdout}`）没有可信的
+ * 文本通道，这里只给显式省略标记，不做通用序列化（那会把任意夹带图片/base64 的字段
+ * 搬进提示词，属另立策略）。
+ */
+function projectToolResultTextForDowngrade(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) {
+    return content == null ? "" : "[structured tool result omitted]";
+  }
+  const texts: string[] = [];
+  let omittedParts = 0;
+  for (const part of content) {
+    const p = part as { type?: unknown; text?: unknown };
+    if (p?.type === "text" && typeof p.text === "string") texts.push(p.text);
+    else omittedParts += 1;
+  }
+  const text = texts.join("\n");
+  if (omittedParts === 0) return text;
+  const marker = `[${omittedParts} non-text part(s) omitted]`;
+  return text.trim() ? `${text}\n${marker}` : marker;
+}
+
+/**
+ * Codex/Responses 输入契约：每个 `function_call_output` 必须对应**同一请求里更早出现**
+ * 的 `function_call`。本地发送边（`composeProviderMessages`）只做毒丸参数降级
+ * （`downgradeUnparsableToolCalls`），`sanitizeToolCallPairing` 只在裁剪历史的分支上跑；
+ * 历史本身已经失配时（`toolCallPairing.ts` 头注释记录过的「孤儿 tool 消息」），失配的
+ * 工具结果会原样变成没有对应调用的 `function_call_output`。这类请求会被上游以通用
+ * 400 `{"detail":"Bad Request"}` 拒绝（无字段级 detail，重试同样命中），整轮死锁。
+ *
+ * 两条已知可达路径：
+ * - 恢复/压缩后的历史从一次工具轮中间开始：assistant 声明已被摘要掉，只剩工具结果；
+ * - 声明的函数名为空（占位投影）：`convertMessagesToResponsesInput` 不为它生成
+ *   `function_call`，却照发它的 `function_call_output`。
+ *
+ * 修复口径与 `outboundHistorySanitize` 的孤儿分支**同一份文案**
+ * （`renderToolResultAsText`）：把失配的工具结果降级为一条 assistant 文本。
+ * 已配对的消息原样保留（含顺序）。无 `tool_call_id` 的 tool 消息不在此处理——转换层
+ * 历来就不为它产出 `function_call_output`（`responsesHelpers` 的 `!message.tool_call_id`
+ * 分支），保持原样即保持既有行为。
+ */
+export function ensureCodexToolPairing(messages: CodexPairingMessage[]): CodexPairingMessage[] {
+  const declared = new Set<string>();
+  return messages.map((message) => {
+    const raw = message as {
+      role?: unknown;
+      content?: unknown;
+      tool_calls?: Array<{ id?: unknown; function?: { name?: unknown } }>;
+      tool_call_id?: unknown;
+      toolName?: unknown;
+    };
+    if (raw?.role === "tool") {
+      const callId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
+      // 无 id 的工具消息：转换层原本就丢弃且从不生成 function_call_output，不进本修复。
+      if (!callId) return message;
+      if (declared.delete(callId)) return message;
+      return {
+        role: "assistant",
+        content: renderToolResultAsText({
+          role: "tool",
+          content: projectToolResultTextForDowngrade(raw.content),
+          toolName: typeof raw.toolName === "string" ? raw.toolName : undefined,
+        }),
+      } as CodexPairingMessage;
+    }
+    if (raw?.role === "assistant" && Array.isArray(raw.tool_calls)) {
+      for (const call of raw.tool_calls) {
+        const id = typeof call?.id === "string" ? call.id : "";
+        const name = typeof call?.function?.name === "string" ? call.function.name : "";
+        // 只有能真正序列化成 function_call 的调用才能认领它的输出：空函数名无法上线。
+        if (id && name) declared.add(id);
+      }
+    }
+    return message;
+  });
+}
+
 /**
  * Codex OAuth has a private Responses wire format. Unlike the public OpenAI /
  * DeepSeek Responses APIs, historical reasoning items use `summary` blocks.
@@ -327,7 +415,9 @@ export function buildCodexRequestBody(
     asOptionalTrimmedString(args.agentConfig.model) ??
     "gpt-5.5";
   const model = resolveCodexOAuthEffectiveModel(rawModel) ?? rawModel;
-  const input = convertMessagesToCodexInput(nonSystem as any, resolveToolImagePolicy({
+  // 配对修复放在转换之前：失配的工具结果必须先降级成文本，否则它们会变成没有对应
+  // function_call 的 function_call_output（上游通用 400，见 ensureCodexToolPairing）。
+  const input = convertMessagesToCodexInput(ensureCodexToolPairing(nonSystem as any) as any, resolveToolImagePolicy({
     ...args.agentConfig,
     model,
     routeKind: "codex/responses",

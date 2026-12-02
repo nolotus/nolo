@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import { buildFunctionToolSchema } from "../toolSchema";
 export async function getWorldBankIndicator(countryCode: string, indicatorCode: string) {
   try {
     // API response format: JSON
@@ -25,26 +27,21 @@ export async function getWorldBankIndicator(countryCode: string, indicatorCode: 
   }
 }
 
+export const GetWorldBankIndicatorParamsSchema = v.object({
+  countryCode: v.pipe(
+    v.string(),
+    v.description("The 2-letter or 3-letter ISO country code (e.g., 'US', 'CN', 'WLD' for world)."),
+  ),
+  indicatorCode: v.pipe(
+    v.string(),
+    v.description("The World Bank indicator code (e.g., 'NY.GDP.MKTP.CD' for GDP, 'SP.POP.TOTL' for Total Population)."),
+  ),
+});
+
 export const WORLD_BANK_TOOLS_SCHEMA = [
-  {
-    type: "function",
-    function: {
-      name: "getWorldBankIndicator",
-      description: "Get macro economic indicators for a specific country from the World Bank Open Data.",
-      parameters: {
-        type: "object",
-        properties: {
-          countryCode: {
-            type: "string",
-            description: "The 2-letter or 3-letter ISO country code (e.g., 'US', 'CN', 'WLD' for world).",
-          },
-          indicatorCode: {
-            type: "string",
-            description: "The World Bank indicator code (e.g., 'NY.GDP.MKTP.CD' for GDP, 'SP.POP.TOTL' for Total Population).",
-          },
-        },
-        required: ["countryCode", "indicatorCode"],
-      },
-    },
-  },
+  buildFunctionToolSchema({
+    name: "getWorldBankIndicator",
+    description: "Get macro economic indicators for a specific country from the World Bank Open Data.",
+    parameters: GetWorldBankIndicatorParamsSchema,
+  }),
 ];

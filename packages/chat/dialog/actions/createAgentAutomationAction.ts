@@ -14,7 +14,8 @@ import { computeNextScheduledAt } from "../schedule";
 import type { AgentAutomationConfig } from "app/types";
 
 interface CreateAgentAutomationArgs {
-  agentKey: string;
+  agentKey?: string | null;
+  fallbackToDefault?: boolean;
   title: string;
   schedule: string;
   taskPrompt: string;
@@ -34,8 +35,8 @@ export const createAgentAutomationAction = async (
   const agentKey = asOptionalTrimmedString(args.agentKey);
   const schedule = asOptionalTrimmedString(args.schedule);
   const instruction = asOptionalTrimmedString(args.taskPrompt);
-  if (!agentKey || !schedule || !instruction) {
-    throw new Error("agentKey, schedule and instruction are required.");
+  if (!schedule || !instruction) {
+    throw new Error("schedule and instruction are required.");
   }
 
   const nextWakeAt = computeNextScheduledAt(schedule);
@@ -53,7 +54,8 @@ export const createAgentAutomationAction = async (
     dbKey,
     type: DataType.AGENT_AUTOMATION,
     title,
-    ownerAgentKey: agentKey,
+    ...(agentKey ? { ownerAgentKey: agentKey } : {}),
+    ...(typeof args.fallbackToDefault === "boolean" ? { fallbackToDefault: args.fallbackToDefault } : {}),
     createdBy: userId,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -70,28 +72,29 @@ export const createAgentAutomationAction = async (
 
   const result = await (dispatch as any)(write({ data: automation, customKey: dbKey })).unwrap();
 
-  // Maintain owner secondary index locally (and best-effort via write path).
-  // List-by-agent uses agent-automation-owner-idx-* for O(agent) scans.
-  const ownerIndexKey = createAgentAutomationOwnerIndexKey(userId, agentKey, id);
-  const ownerIndexValue = buildAgentAutomationOwnerIndexValue({
-    userId,
-    ownerAgentKey: agentKey,
-    automationId: id,
-    automationKey: dbKey,
-  });
-  try {
-    await (dispatch as any)(
-      write({ data: ownerIndexValue, customKey: ownerIndexKey }),
-    ).unwrap();
-  } catch (err) {
-    // Index is best-effort on the client write path: local clientDb may still
-    // hold the primary record. Server-side createAgentAutomation tool always
-    // writes the index via serverDb.
-    console.warn(
-      "[createAgentAutomation] owner index write failed:",
-      ownerIndexKey,
-      err,
-    );
+  // Maintain owner secondary index locally when a specific agent is assigned.
+  if (agentKey) {
+    const ownerIndexKey = createAgentAutomationOwnerIndexKey(userId, agentKey, id);
+    const ownerIndexValue = buildAgentAutomationOwnerIndexValue({
+      userId,
+      ownerAgentKey: agentKey,
+      automationId: id,
+      automationKey: dbKey,
+    });
+    try {
+      await (dispatch as any)(
+        write({ data: ownerIndexValue, customKey: ownerIndexKey }),
+      ).unwrap();
+    } catch (err) {
+      // Index is best-effort on the client write path: local clientDb may still
+      // hold the primary record. Server-side createAgentAutomation tool always
+      // writes the index via serverDb.
+      console.warn(
+        "[createAgentAutomation] owner index write failed:",
+        ownerIndexKey,
+        err,
+      );
+    }
   }
 
   if (spaceId) {

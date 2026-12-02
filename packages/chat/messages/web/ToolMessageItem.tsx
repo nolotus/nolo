@@ -1,19 +1,21 @@
+import { parseDialogMessageKey } from "database/dialogKey";
+import { splitDialogKeyIdentity } from "core/dialogKeyIdentity";
+import { useDialogMessageById } from "chat/messages/storeMessage";
 import * as stylex from "@stylexjs/stylex";
-import React, { memo, useMemo, useState, useEffect, useRef, useSyncExternalStore } from "react";
+import React, { memo, useMemo, useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import {
   LuChevronDown,
   LuChevronRight,
   LuCopy,
   LuCode,
-  LuTrash2,
   LuCircle,
   LuArrowRight,
 } from "react-icons/lu";
 // 机器人身份图标复用自有品牌标记，与侧边栏类型切换（chat/web/sidebar/SidebarTypeFilter.tsx）同源
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { toast } from "app/utils/toast";
 
 import DocxPreviewDialog from "render/web/ui/modal/DocxPreviewDialog";
@@ -23,11 +25,12 @@ import { inferMessageDialogIdFromDbKey } from "../messageDialogIdentity";
 import { getSnapshot as getGateSnapshot, subscribe as subscribeGates } from "app/utils/desktopActionGateChannel";
 import { SecretInputPanelWeb, hasSecretInputAnchor } from "./SecretInputPanelWeb";
 import AskChoicePanelWeb from "./AskChoicePanelWeb";
+import { isSendMessageActionSubmitted, readPersistedSendMessageUserMessage, resolveSendMessageDialogKey } from "./sendMessageAction";
+import { submitInteractionSend } from "../askChoiceSubmitCommand";
 import Editor from "create/editor/Editor";
 
 import copyToClipboard from "app/utils/clipboard";
-import { selectMsgById } from "../messageSlice";
-import { useMessageDelete } from "../hooks/useMessageDelete";
+
 import { updateToolMessage } from "../messageSlice";
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import { executeToolRun, useToolRunById } from "ai/tools/toolRunStore";
@@ -37,7 +40,8 @@ import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import { messagesStyles as styles } from "./messagesStyles";
 import { toolMessageStyles as toolStyles, toolMessageStatusStyles } from "./toolMessageStyles";
 import "./messagesStylexEscapeHatch.css";
-import { buildUiInteractionPersistChanges } from "../uiInteractionPersistence";
+import { buildUiInteractionPersistChanges, buildUiInteractionSendMessagePersistChanges, uiInteractionSendMessageId } from "../uiInteractionPersistence";
+import type { UiCardSendMessageAction } from "ai/tools/uiCardSchema";
 import {
   buildAskChoicePersistChanges,
   isAskChoiceResolved,
@@ -50,7 +54,7 @@ import {
   normalizeToolDisplaySummary,
 } from "../toolPresentation";
 import { shouldShowToolMessageConfirmBanner } from "chat/toolConfirmPolicy";
-import { write } from "database/dbSlice";
+import { readLocalRecord, write } from "database/dbSlice";
 import { DataType } from "create/types";
 import { compactWhitespace } from "core/compactWhitespace";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -59,8 +63,9 @@ import {
   createToolNameTranslator,
   extractToolCallArgs,
   formatToolRowHeaderSummary,
+  normalizeToolNameKey,
 } from "./toolDisplayName";
-import { isQuietDetailTool, isToolCallFailed, readToolCallErrorMessage, resolveToolCallStatus } from "./toolCallPresentation";
+import { buildToolCallPresentation, isQuietDetailTool, isToolCallFailed, readToolCallErrorMessage, resolveToolCallStatus } from "./toolCallPresentation";
 import {
   isMediaJobPendingConfirmation,
   shouldKeepToolRowExpanded,
@@ -109,14 +114,86 @@ const TR_HEADER_TOGGLE_STYLE: React.CSSProperties = {
 const AGENT_ICON_STYLE = { display: "inline-flex", alignItems: "center" } as const;
 
 export const ToolMessageItem = memo(
-  ({ message, readOnly = false }: { message: any; readOnly?: boolean }) => {
-    const { t } = useTranslation("chat");
+  ({ message, readOnly = false, sourceDialogKey }: { message: any; readOnly?: boolean; sourceDialogKey?: string }) => {
+    const { t, i18n } = useTranslation("chat");
     const dispatch = useAppDispatch();
     const navigate = useNavigate();
 
     const { content, toolName, isStreaming, toolPayload, dbKey } = message;
     useSyncExternalStore(subscribeGates, getGateSnapshot, getGateSnapshot);
     const rawData = useMemo(() => safeParse(content), [content]);
+
+    /**
+     * show_interaction 的 sendMessage 动作必须发到消息所属对话，绝不回落到
+     * active dialog（用户可能已切走）。解析不出目标对话时按钮保持禁用。
+     */
+    const interactionDialogKey = useMemo(
+      () => {
+        // Production rows can use a bare dialog id in their dbKey. Only use the
+        // list's owning dialog when it matches that exact storage bucket.
+        const source = typeof dbKey === "string" ? parseDialogMessageKey(dbKey) : null;
+        const owner = splitDialogKeyIdentity(sourceDialogKey);
+        if (!message?.dialogKey && source && owner && source.dialogId === owner.dialogId) return sourceDialogKey;
+        return resolveSendMessageDialogKey(message);
+      },
+      [dbKey, message?.dialogKey, sourceDialogKey],
+    );
+    const handleInteractionSendMessage = useCallback(
+      (action: UiCardSendMessageAction) => {
+        if (!dbKey || !interactionDialogKey || readOnly || isStreaming) {
+          return Promise.resolve({ status: "skipped", reason: "invalid" } as const);
+        }
+        return submitInteractionSend(dbKey, action.id, async () => {
+          const stored = await dispatch(readLocalRecord(dbKey)).unwrap();
+          if (!stored) throw new Error("Persisted show_interaction message unavailable");
+          const latest = safeParse(stored.content);
+          if (isSendMessageActionSubmitted(latest, action.id)) {
+            return { status: "skipped", reason: "already-submitted" };
+          }
+          const storedTarget = resolveSendMessageDialogKey(stored);
+          const storedBucket = parseDialogMessageKey(dbKey)?.dialogId;
+          const isBoundListSource = !stored.dialogKey && interactionDialogKey === sourceDialogKey &&
+            storedBucket === splitDialogKeyIdentity(sourceDialogKey)?.dialogId;
+          if ((storedTarget !== interactionDialogKey && !isBoundListSource) || stored.isStreaming) {
+            return { status: "skipped", reason: "invalid" };
+          }
+          let nextRawData: Record<string, unknown>;
+          let userMessage: string;
+          try {
+            nextRawData = buildUiInteractionSendMessagePersistChanges(latest, action.id);
+            userMessage = readPersistedSendMessageUserMessage(nextRawData);
+          } catch {
+            return { status: "skipped", reason: "invalid" };
+          }
+          // Consent is for the text the user saw, not a later revision of the card.
+          if (userMessage !== action.userMessage) return { status: "skipped", reason: "invalid" };
+          const changes = {
+            content: JSON.stringify(nextRawData),
+            isStreaming: false,
+            toolName: stored.toolName,
+            toolPayload: { ...stored.toolPayload, toolName: stored.toolName, status: "succeeded" },
+          };
+          await dispatch(write({ data: { ...stored, ...changes, type: DataType.MSG }, customKey: dbKey })).unwrap();
+          // Do not await the model turn or expose a retry after this commit.
+          try {
+            void Promise.resolve(dispatch(handleSendMessage({
+              userInput: userMessage,
+              dialogKey: interactionDialogKey,
+              userMessageId: uiInteractionSendMessageId(dbKey, action.id),
+            }))).catch((error) => console.warn("[ToolMessageItem] show_interaction sendMessage send failed:", error));
+          } catch (error) {
+            console.warn("[ToolMessageItem] show_interaction sendMessage dispatch failed:", error);
+          }
+          try {
+            dispatch(updateToolMessage({ id: stored.id, changes }));
+          } catch (error) {
+            console.warn("[ToolMessageItem] show_interaction projection update failed:", error);
+          }
+          return { status: "sent" };
+        });
+      },
+      [dbKey, dispatch, interactionDialogKey, isStreaming, readOnly, sourceDialogKey],
+    );
 
     const isRepairableFailure =
       rawData?.code === "PREFLIGHT_FAILED" && !!rawData?.repairPlan;
@@ -159,8 +236,12 @@ export const ToolMessageItem = memo(
         rawData?.summary ||
         toolName ||
         "";
-      const translate = createToolNameTranslator((key, options) =>
-        String(t(key, options as any)),
+      const translate = createToolNameTranslator(
+        (key, options) => {
+          const value: unknown = t(key, options as any);
+          return typeof value === "string" ? value : "";
+        },
+        i18n?.language,
       );
       // Agent-run family: never fall through to the raw-JSON content blob —
       // build a localized first-line summary from real payload fields only.
@@ -176,13 +257,22 @@ export const ToolMessageItem = memo(
         });
         return agentRun.titleText;
       }
+      const normalized = normalizeToolNameKey(toolName);
+      if (["readFile", "read_file", "readWorkspaceFile", "writeFile", "editFile", "readImage", "read_image",
+        "execShell", "exec_shell", "shell", "runCommand", "launchProcess"].includes(normalized)) {
+        const row = buildToolCallPresentation({ toolName, toolPayload, metadata: message.metadata }, translate);
+        const target = row.target && row.context && ["readFile", "read_file", "readWorkspaceFile"].includes(normalized)
+          ? `${row.target} ${row.context}`
+          : row.target;
+        return [row.verb, target].filter(Boolean).join(" · ");
+      }
       return formatToolRowHeaderSummary({
         toolName,
         toolArgs: extractToolCallArgs(toolPayload),
         existingSummary: normalizeToolDisplaySummary(summarySource, toolName),
         translate,
       });
-    }, [isRepairableFailure, rawData, activeRun, toolPayload, toolName, t, isStreaming, isError]);
+    }, [isRepairableFailure, rawData, activeRun, toolPayload, toolName, message.metadata, t, i18n?.language, isStreaming, isError]);
 
     // Localized detail rows for the agent-run family (agent / run id / count /
     // action + status). Rendered above the expandable raw output — never
@@ -231,11 +321,7 @@ export const ToolMessageItem = memo(
     };
 
     // 找到触发该 tool 的上游 assistant 消息，用于自动续跑时确定 Agent
-    const parentAssistant = useAppSelector((state) =>
-      message.parentMessageId
-        ? selectMsgById(state, message.parentMessageId)
-        : undefined,
-    );
+    const parentAssistant = useDialogMessageById(message.dialogId ?? inferMessageDialogIdFromDbKey(message.dbKey) ?? undefined, message.parentMessageId);
     const parentAgentKey: string | undefined = parentAssistant?.cybotKey;
 
     const showConfirmBanner = shouldShowToolMessageConfirmBanner(
@@ -305,8 +391,6 @@ export const ToolMessageItem = memo(
     };
 
     // 点击删除按钮 -> 打开确认弹窗
-    const { openConfirm: handleDeleteClick, modal: deleteConfirmModal } =
-      useMessageDelete({ dbKey, confirmMessageKey: "delConfirm", t });
 
     const applyConfirmedToolResult = (result: any) => {
       const nextRawData = result?.rawData ?? {};
@@ -372,7 +456,7 @@ export const ToolMessageItem = memo(
         await dispatch(write({ data: { ...message, ...changes, type: DataType.MSG }, customKey: dbKey })).unwrap();
         dispatch(updateToolMessage({ id: message.id, changes }));
       };
-      return <ConversationInteraction rawData={rawData} interactive={!readOnly && !isStreaming && !!dbKey} onResolve={handleInteractionResolve} />;
+      return <ConversationInteraction rawData={rawData} interactive={!readOnly && !isStreaming && !!dbKey} onResolve={handleInteractionResolve} onSendMessage={!readOnly && interactionDialogKey ? handleInteractionSendMessage : undefined} />;
     }
 
     // --- ask_user ---
@@ -390,7 +474,12 @@ export const ToolMessageItem = memo(
         );
         const changes = {
           content: JSON.stringify(nextRawData),
-          toolPayload: nextToolPayload,
+          toolPayload: {
+            toolName: message.toolPayload?.toolName ?? "ask_user",
+            input: message.toolPayload?.input,
+            ...nextToolPayload,
+            status: "succeeded" as const,
+          },
         };
         if (!dbKey) {
           throw new Error("ask_user tool message is missing dbKey");
@@ -408,18 +497,14 @@ export const ToolMessageItem = memo(
         dispatch(updateToolMessage({ id: message.id, changes }));
       };
       return (
-        <>
-          <AskChoicePanelWeb
-            rawData={rawData}
-            toolPayload={toolPayload}
-            dbKey={dbKey}
-            messageId={message.id}
-            interactive={!isResolved && !isStreaming}
-            onResolve={handleAskChoiceResolve}
-            onDelete={handleDeleteClick}
-          />
-          {deleteConfirmModal}
-        </>
+        <AskChoicePanelWeb
+          rawData={rawData}
+          toolPayload={toolPayload}
+          dbKey={dbKey}
+          messageId={message.id}
+          interactive={!isResolved && !isStreaming}
+          onResolve={handleAskChoiceResolve}
+        />
       );
     }
 
@@ -522,7 +607,6 @@ export const ToolMessageItem = memo(
               </div>
             )}
           </div>
-          {deleteConfirmModal}
         </>
       );
     }
@@ -606,16 +690,6 @@ export const ToolMessageItem = memo(
                     aria-pressed={showDebug}
                   >
                     <LuCode size={12} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteClick}
-                    data-hook="messages-esc-tr-act-btn-danger"
-                    {...withLiteralClass("tr-act-btn danger", toolStyles.actionButton)}
-                    title={t("delete", "删除")}
-                    aria-label={t("delete", "删除")}
-                  >
-                    <LuTrash2 size={12} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -750,7 +824,6 @@ export const ToolMessageItem = memo(
             />
           )}
         </div>
-        {deleteConfirmModal}
       </>
     );
   },

@@ -2,7 +2,7 @@
 // Pending delete tool-run confirmation above the message composer.
 
 import { useCallback, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppDispatch } from "app/store";
 import { write } from "database/dbSlice";
 import { DataType } from "create/types";

@@ -2,12 +2,7 @@ import {
   generateCloudflareEmailRoutingToken,
   runCloudflareOAuthLogin,
 } from "./flows/cloudflare";
-import { runAntigravityOAuthLogin } from "./flows/antigravity";
 import { runXaiOAuthDeviceCode, runXaiOAuthLogin } from "./flows/xai";
-import {
-  anthropicGrantRemainingMs,
-  runAnthropicOAuthLogin,
-} from "./flows/anthropic";
 import { runCursorOAuthLogin } from "./flows/cursor";
 import { runDevinOAuthLogin } from "./flows/devin";
 
@@ -33,9 +28,6 @@ import {
   saveProfileOAuthSync,
 } from "../client/profileConfig";
 import { parseFlagWithOptionalValue, upsertEnvVariable } from "./envFile";
-import { fetchAntigravityCloudCodeCompletion } from "../../agent-runtime/antigravityCloudCodeProvider";
-import { extractGoogleValidationLink } from "core/chat/validationUrl";
-import { refreshAntigravityOAuthToken } from "./flows/antigravity";
 import { resolveFreshAccessToken } from "../../agent-runtime/oauthTokenStore";
 
 import {
@@ -50,12 +42,6 @@ export type { ServerSyncConfig };
 
 export type AuthProviderCommandDeps = OAuthFlowDeps & {
   noBrowserByDefault?: boolean;
-  /**
-   * `--verify` 探测前刷新过期 antigravity token 用的实现；production 用真实
-   * refresh，测试注入 stub 以覆盖 refresh 成功/暂时失败/invalid_grant 分支
-   * （module mock 拦不到直接 import 的符号，依赖注入是这里唯一可靠的接缝）。
-   */
-  refreshAntigravityToken?: OAuthRefreshFn;
   /**
    * Optional store; production defaults to createOAuthTokenStore() with legacy
    * credential migration enabled explicitly (same composition as the local
@@ -143,55 +129,6 @@ ${SYNC_HELP_LINE}
 
 Agents can reference the stored token by setting apiKeyRef: "xai" with
 apiSource: "custom" and provider: "xai".
-`;
-
-const ANTIGRAVITY_HELP_TEXT = `Authorize nolo-cli to call Google Antigravity (Gemini 3, Claude, GPT-OSS) via your Google account.
-
-This authorizes model API access only. It does NOT log you into the Nolo platform.
-To manage agents, docs, spaces, and other Nolo resources, run "nolo login" first.
-
-Usage:
-  nolo auth antigravity [--browser] [--no-browser] [--verify] [--sync-to-server] [--help]
-
-Opens a browser to https://accounts.google.com (OIDC PKCE loopback on 127.0.0.1:51121).
-After approval, the flow provisions a Cloud Code Assist project and stores the
-access and refresh tokens in $NOLO_HOME/credentials/antigravity.json (or ~/.nolo/credentials/antigravity.json when NOLO_HOME is unset).
-
-The OAuth client_id/secret are the same base64-decoded values used by
-oh-my-pi; Google does not publish a public Cloud Code Assist client registration.
-
-Options:
-  --browser         Use the browser PKCE flow (default for antigravity).
-  --no-browser      Print the authorization URL only.
-  --verify          Check the current Google one-time verification challenge
-                    and open the validation link in a browser (no re-auth).
-${SYNC_HELP_LINE}
-  --help, -h        Show this help and exit.
-
-Agents can reference the stored token by setting apiKeyRef: "antigravity" with
-apiSource: "custom" and provider: "google-antigravity".
-`;
-
-const CLAUDE_HELP_TEXT = `Authorize nolo-cli to call Anthropic Claude with your Claude Pro/Max subscription.
-
-This authorizes model API access only. It does NOT log you into the Nolo platform.
-To manage agents, docs, spaces, and other Nolo resources, run "nolo login" first.
-
-Usage:
-  nolo auth claude [--browser] [--no-browser] [--sync-to-server] [--help]
-
-The default flow returns to a loopback callback on localhost:54545. With
---no-browser, paste the final callback URL or authorization code into the
-terminal. Tokens are stored in $NOLO_HOME/credentials/claude.json (or ~/.nolo/credentials/claude.json when NOLO_HOME is unset).
-
-Options:
-  --browser         Open the Anthropic authorization page (default).
-  --no-browser      Print the authorization URL without opening a browser.
-${SYNC_HELP_LINE}
-  --help, -h        Show this help and exit.
-
-Agents can reference the stored token with apiKeyRef: "claude", provider:
-"anthropic", and model such as "claude-sonnet-5".
 `;
 
 const CURSOR_HELP_TEXT = `Authorize nolo-cli to call Cursor models via your Cursor Pro subscription.
@@ -282,8 +219,6 @@ ${SYNC_HELP_LINE}
 const HELP_BY_PROVIDER: Record<OAuthProvider, string> = {
   chatgpt: CHATGPT_HELP_TEXT,
   xai: XAI_HELP_TEXT,
-  antigravity: ANTIGRAVITY_HELP_TEXT,
-  claude: CLAUDE_HELP_TEXT,
   cloudflare: CLOUDFLARE_HELP_TEXT,
   cursor: CURSOR_HELP_TEXT,
   devin: DEVIN_HELP_TEXT,
@@ -293,8 +228,6 @@ function isOAuthProvider(value: string): value is OAuthProvider {
   return (
     value === "chatgpt" ||
     value === "xai" ||
-    value === "antigravity" ||
-    value === "claude" ||
     value === "cloudflare" ||
     value === "cursor" ||
     value === "devin"
@@ -475,119 +408,6 @@ export async function runAuthProviderCommand(
     return synced === "ok" ? 0 : 1;
   }
 
-  // `nolo auth antigravity --verify` — 一次性账号验证引导。
-  //
-  // Google Cloud Code Assist 周期性用 HTTP 403 + VALIDATION_REQUIRED 拦调用，
-  // 链接在 `error.details[].metadata.validation_url`；用户拿到的报错只能
-  // 「看见」链接，点不了/复制不便。这里读本地凭证打一发最小调用拿到当前
-  // 有效的 validation_url，直接拉浏览器（等价于用户手动复制那行 URL）；
-  // 非 403 / 无链接时如实告知当前状态，不假装有事发生。
-  //
-  // 仅限 antigravity：其它 provider 的 403 语义不同，不套这个分支。
-  if (verify) {
-    if (provider !== "antigravity") {
-      error.error(t("auth.verifyUnsupported"));
-      return 1;
-    }
-    const credential = tokenStore.read(provider);
-    if (!credential?.accessToken) {
-      error.error(t("auth.noLocalCredential", provider));
-      return 1;
-    }
-    output.log(
-      t("auth.checkingVerificationChallenge")
-    );
-    // 走与 agent transport 相同的 fresh-token 语义：过期 token 先 refresh 再
-    // 打上游，否则旧 token 拿 401 会误导用户去重新登录而拿不到验证链接。
-    let accessToken: string | null = null;
-    let refreshError: string | undefined;
-    try {
-      accessToken = await resolveFreshAccessToken({
-        provider,
-        store: tokenStore,
-        refresh: deps.refreshAntigravityToken ?? refreshAntigravityOAuthToken,
-      });
-    } catch (err) {
-      refreshError = toErrorMessage(err);
-      // 永久性 OAuth 失败（refresh token 被撤销/无效/过期）没救：旧 token
-      // 只会拿到 401，直接把恢复动作说清，不再浪费一次上游请求。
-      // 判据覆盖 OAuth 标准错误码与常见自然语言措辞（error_description 可能是
-      // "refresh token has expired" 这类，光看 token 字样会漏）。
-      if (
-        /invalid_grant|unauthorized_client|revoked|invalid_token|refresh[_ ]token[^.]*(expired|invalid|revoked)|expired[^.]*refresh/i.test(
-          refreshError,
-        )
-      ) {
-        error.error(
-          t("auth.refreshTokenInvalid", refreshError)
-        );
-        return 1;
-      }
-      // 其余（网络/超时/5xx）回退本地 token 试一发——refresh 失败不代表上游
-      // 就没有验证挑战；旧 token 真 401 时再带 refresh 上下文一起报。
-    }
-    let result;
-    try {
-      result = await fetchAntigravityCloudCodeCompletion({
-        agentConfig: { model: "gemini-3.1-pro" } as never,
-        accessToken: accessToken ?? credential.accessToken,
-        metadata: (credential.metadata as Record<string, unknown>) ?? null,
-        openAiBody: { messages: [{ role: "user", content: "hi" }] },
-        fetchImpl: (deps.fetchImpl ?? fetch) as typeof fetch,
-      });
-    } catch (err) {
-      // 区分本地结构错（缺 projectId 等，fetch 前就抛）和网络错（fetch 内抛）：
-      // 前者是凭证不完整要 re-auth，后者才是"够不到上游"。
-      const msg = toErrorMessage(err);
-      if (/projectId|metadata\.projectId|Re-run `nolo auth/i.test(msg)) {
-        error.error(
-          t("auth.credentialIncomplete", msg)
-        );
-      } else {
-        error.error(
-          t("auth.providerUnreachable", msg)
-        );
-      }
-      return 1;
-    }
-    if (result.status >= 200 && result.status < 300) {
-      output.log(
-        t("auth.credentialWorking")
-      );
-      return 0;
-    }
-    const { url: validationUrl } = extractGoogleValidationLink(
-      JSON.stringify(result.body ?? {})
-    );
-    if (result.status === 403 && validationUrl) {
-      output.log(
-        t("auth.googleVerificationRequired", credential.accountId ?? "this account")
-      );
-      output.log(`[nolo]   ${validationUrl}`);
-      // --no-browser 与其它 auth 子命令语义一致：只打印链接不自动拉起。
-      const opener = noBrowser ? undefined : (deps.openBrowser ?? defaultOpenBrowser);
-      const opened = opener ? await opener(validationUrl) : false;
-      output.log(
-        opened
-          ? t("auth.verificationOpened")
-          : t("auth.verificationCopyUrl", credential.accountId ?? "that account")
-      );
-      return 0;
-    }
-    const refreshSuffix = refreshError
-      ? t("auth.httpWithoutVerificationLink.refreshSuffix", refreshError)
-      : "";
-    error.error(
-      t(
-        "auth.httpWithoutVerificationLink",
-        String(result.status),
-        refreshSuffix,
-        JSON.stringify(result.body ?? {}).slice(0, 400),
-      )
-    );
-    return 1;
-  }
-
   const flowDeps: OAuthFlowDeps = {
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.sleep ? { sleep: deps.sleep } : {}),
@@ -629,8 +449,6 @@ export async function runAuthProviderCommand(
       credential = useDeviceCode
         ? await runXaiOAuthDeviceCode(flowDeps)
         : await runXaiOAuthLogin(flowDeps);
-    } else if (provider === "claude") {
-      credential = await runAnthropicOAuthLogin(flowDeps);
     } else if (provider === "cursor") {
       credential = await runCursorOAuthLogin(flowDeps);
     } else if (provider === "devin") {
@@ -672,7 +490,8 @@ export async function runAuthProviderCommand(
         }
       }
     } else {
-      credential = await runAntigravityOAuthLogin(flowDeps);
+      // provider 已由 isOAuthProvider 收窄，这里只是让 `credential` 的类型收敛。
+      throw new Error(`Unsupported OAuth provider: ${provider}`);
     }
     tokenStore.write(provider, credential);
     const accountLabel =
@@ -686,25 +505,6 @@ export async function runAuthProviderCommand(
         accountLabel ? t("auth.authorizationSavedForAccount", accountLabel) : "",
       )
     );
-
-    if (provider === "claude") {
-      const remainingMs = anthropicGrantRemainingMs(
-        credential,
-        deps.now?.() ?? Date.now()
-      );
-      if (remainingMs !== undefined) {
-        if (remainingMs <= 0) {
-          output.log(t("auth.claudeGrantExpired"));
-        } else {
-          const days = Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
-          if (days < 7) {
-            output.log(t("auth.claudeGrantExpiringSoon", String(days)));
-          } else {
-            output.log(t("auth.claudeGrantValidDays", String(days)));
-          }
-        }
-      }
-    }
 
     const hasExplicitNoSync = args.includes("--no-sync-to-server");
     const hasExplicitSync = args.includes("--sync-to-server");
@@ -823,28 +623,12 @@ export async function runAuthXaiCommand(
   return runAuthProviderCommand("xai", args, ctx, deps);
 }
 
-export async function runAuthAntigravityCommand(
-  args: string[],
-  ctx?: CliRuntimeContext,
-  deps?: AuthProviderCommandDeps
-): Promise<number> {
-  return runAuthProviderCommand("antigravity", args, ctx, deps);
-}
-
 export async function runAuthCloudflareCommand(
   args: string[],
   ctx?: CliRuntimeContext,
   deps?: AuthProviderCommandDeps
 ): Promise<number> {
   return runAuthProviderCommand("cloudflare", args, ctx, deps);
-}
-
-export async function runAuthClaudeCommand(
-  args: string[],
-  ctx?: CliRuntimeContext,
-  deps?: AuthProviderCommandDeps
-): Promise<number> {
-  return runAuthProviderCommand("claude", args, ctx, deps);
 }
 
 export async function runAuthCursorCommand(

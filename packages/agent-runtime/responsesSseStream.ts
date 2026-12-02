@@ -11,6 +11,7 @@ import {
   extractToolCallsFromResponseOutput,
 } from "../integrations/openai/responsesHelpers";
 import { parseSseDataLineObject } from "./sseDataLine";
+import { isToolDiscoveryCall, TOOL_DISCOVERY_ID_PREFIX } from "./toolDiscovery";
 import { readSseFrames } from "./sseFrames";
 import {
   createResponsesProtocolLeakSanitizer,
@@ -142,6 +143,8 @@ export function createResponsesStreamCollector(callbacks?: {
   const textSanitizer = createResponsesProtocolLeakSanitizer(callbacks?.onTextDelta);
   let sawNonEmptyOutputTextDelta = false;
   const toolCallsAcc = createResponsesToolAccumulator();
+  const searchItems = new Set<string>();
+  let sawDiscoveryItem = false;
   let usage: Record<string, unknown> | undefined;
   let failure: ResponsesStreamFailure | undefined;
   let completedResponse: Record<string, unknown> | undefined;
@@ -232,6 +235,12 @@ export function createResponsesStreamCollector(callbacks?: {
       // 任何 text delta 时作为正文（首写胜出），并经 onTextDelta 转发给客户端——
       // 否则「只发 output_item.done、不发 delta」的供应商会丢正文。
       const item = ev.item as Record<string, unknown> | undefined;
+      if (item?.type === "tool_search_call" && item.execution === "client") {
+        sawDiscoveryItem = true;
+        if (typeof item.call_id === "string" && item.call_id) searchItems.add(item.call_id);
+        if (type === "response.output_item.done") observeMeaningfulOnce();
+        return;
+      }
       if (item?.type === "message" && !sawNonEmptyOutputTextDelta) {
         const itemText = extractOutputTextFromItem(item);
         if (itemText) {
@@ -303,8 +312,18 @@ export function createResponsesStreamCollector(callbacks?: {
   const finalize = (): ResponsesStreamAggregation => {
     let finalToolCalls = finalizeResponsesToolCalls(toolCallsAcc);
     if (completedResponse) {
-      const completedToolCalls = extractToolCallsFromResponseOutput(completedResponse) as AgentRuntimeToolCall[];
-      if (authoritativeCompletedTools) {
+      let completedToolCalls: AgentRuntimeToolCall[] = [];
+      try {
+        completedToolCalls = extractToolCallsFromResponseOutput(completedResponse, { strictSnapshot: authoritativeCompletedTools });
+      } catch {
+        failure ??= {
+          code: "tool_discovery_history_incomplete",
+          message: "Responses returned an invalid tool call in its completed snapshot.",
+        };
+        finalToolCalls = [];
+      }
+      if (authoritativeCompletedTools || completedToolCalls.some(isToolDiscoveryCall)) {
+        // The completed output gives the order of native searches and function calls.
         // 权威策略（CF GPT）：completed envelope 的工具集合与参数即最终真值。
         // - 只存在于累积状态、或被终局移除的「幽灵工具」一律丢弃（零执行）；
         // - 两个都可解析的 JSON 参数冲突时以 completed 为准（final wins）；
@@ -367,6 +386,19 @@ export function createResponsesStreamCollector(callbacks?: {
         if (finalToolCalls.length === 0) finalToolCalls = completedToolCalls;
       }
     }
+    const completedSearches = finalToolCalls.filter(isToolDiscoveryCall);
+    if (completedSearches.length || sawDiscoveryItem) {
+      const completedIds = new Set(completedSearches.map((call) => call.id));
+      if (completedIds.size !== completedSearches.length ||
+        (sawDiscoveryItem && (completedIds.size === 0 || [...searchItems].some((id) =>
+          !completedIds.has(TOOL_DISCOVERY_ID_PREFIX + id))))) {
+        failure ??= {
+          code: "tool_discovery_history_incomplete",
+          message: "Responses ended without a completed snapshot for tool discovery.",
+        };
+      }
+      if (failure) finalToolCalls = [];
+    }
     if (authoritativeCompletedTools && failure) {
       // 权威策略下失败即零工具：即便调用方忽略 failure，也不执行任何工具。
       finalToolCalls = [];
@@ -390,7 +422,7 @@ export function createResponsesStreamCollector(callbacks?: {
     // `[DONE]` 哨兵）才算成功收尾；显式 incomplete/failed/error 走 failure，由
     // 调用方按既有错误/估计失败路径处理；两者都没有的 clean EOF 既不标 complete，
     // 也不给 finish_reason（避免截断流被当 "stop" 继续或计费）。
-    const streamComplete = sawTerminalSuccess;
+    const streamComplete = sawTerminalSuccess && !failure;
     const streamTruncated = !sawTerminalEvent;
     return {
       content,
@@ -460,6 +492,7 @@ export function aggregateResponsesStream(
 
 export async function readResponsesSseCompletion(args: {
   response: Response;
+  signal?: AbortSignal;
   onTextDelta?: (chunk: string) => void;
   onReasoningDelta?: (chunk: string) => void;
   /** Observed-speed timing：首个有效 delta 到达时触发一次。 */
@@ -482,7 +515,7 @@ export async function readResponsesSseCompletion(args: {
     ...(args.authoritativeCompletedTools === true ? { authoritativeCompletedTools: true } : {}),
   });
 
-  for await (const frame of readSseFrames(args.response)) {
+  for await (const frame of readSseFrames(args.response, args.signal)) {
     for (const line of frame.split("\n")) {
       // legacy 非标准 provider 的 `[DONE]` 收尾哨兵（原生 Responses 不发它）。
       const trimmedLine = line.trim();

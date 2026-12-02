@@ -10,6 +10,35 @@ import type { CommandEntry } from "./cliCommandTypes";
 
 export function getSystemInternalCommandEntries(renderHelpText: () => string): CommandEntry[] {
   return [
+    ...Object.entries({
+      list: "List cloud automations",
+      get: "Get one cloud automation and revision",
+      create: "Create a cloud automation (cron, once, or email)",
+      update: "Update a cloud automation by revision",
+      preflight: "Inspect static capabilities for a cloud automation",
+      "run-now": "Trigger one manual run of a cloud automation",
+      runs: "List execution history for a cloud automation",
+    }).map(([action, description]) =>
+      createContextCommand(["automation", action], description, async (args, ctx) => {
+        const { runCloudAutomationCommand } = await import("./automation/cloudAutomationCommands");
+        return runCloudAutomationCommand(action as any, args, ctx.env);
+      }),
+    ),
+    ...Object.entries({ list: "List local automations", add: "Add a local automation",
+      pause: "Pause a local automation", resume: "Resume a local automation",
+      remove: "Remove a local automation after confirmation", "run-now": "Run one local automation immediately",
+      tick: "Scan for due local automations once" })
+      .map(([action, description]) => createContextCommand(["automation", "local", action], description, async (args, ctx) => {
+        const { runLocalAutomationCommand } = await import("./automation/localAutomationCommands");
+        return runLocalAutomationCommand(action, args, ctx.env, { scriptDir: ctx.scriptDir });
+      })),
+    ...Object.entries({ list: "List local MCP connections", add: "Install a local stdio MCP connection",
+      enable: "Enable a local MCP connection", disable: "Disable a local MCP connection",
+      remove: "Remove a local MCP connection after confirmation", test: "Discover tools from a local MCP connection without calling them" })
+      .map(([action, description]) => createContextCommand(["mcp", "local", action], description, async (args, ctx) => {
+        const { runMcpLocalManageCommand } = await import("./mcp/mcpLocalManageCommands");
+        return runMcpLocalManageCommand(action, args, ctx.env);
+      })),
     createContextCommand(["mcp", "local", "authorize"], "Authorize a local HTTP MCP connection (explicit registration only)", async (args, ctx) => {
       const { runMcpLocalAuthorizeCommand } = await import("./mcp/mcpLocalAuthorizeCommand");
       return runMcpLocalAuthorizeCommand(args, ctx.env);
@@ -38,14 +67,6 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
       const { runAuthXaiCommand } = await import("./oauth/authCommand");
       return runAuthXaiCommand(args);
     }),
-    createArgsCommand(["auth", "antigravity"], "Authorize Google Antigravity OAuth", async (args) => {
-      const { runAuthAntigravityCommand } = await import("./oauth/authCommand");
-      return runAuthAntigravityCommand(args);
-    }),
-    createArgsCommand(["auth", "claude"], "Authorize Claude Pro/Max OAuth", async (args) => {
-      const { runAuthClaudeCommand } = await import("./oauth/authCommand");
-      return runAuthClaudeCommand(args);
-    }),
     createArgsCommand(["auth", "cursor"], "Authorize Cursor Pro OAuth", async (args) => {
       const { runAuthCursorCommand } = await import("./oauth/authCommand");
       return runAuthCursorCommand(args);
@@ -68,11 +89,13 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
     }),
     createEntrypointEnvCommand(["connect"], "Hold a connector websocket for this machine", async (args, deps) => {
       const { runMachineConnectCommand } = await import("./machineCommands");
-      return runMachineConnectCommand(args, deps);
+      const { withLocalAutomationShutdown } = await import("./automation/localAutomationRuntime");
+      return withLocalAutomationShutdown(signal => runMachineConnectCommand(args, { ...deps, signal }));
     }),
     createDaemonShortcutCommand(["daemon"], "Run the connector daemon shortcut", async (args, deps) => {
       const { runMachineConnectCommand } = await import("./machineCommands");
-      return runMachineConnectCommand(args, deps);
+      const { withLocalAutomationShutdown } = await import("./automation/localAutomationRuntime");
+      return withLocalAutomationShutdown(signal => runMachineConnectCommand(args, { ...deps, signal }));
     }),
     createEnvCommand(["machine", "status"], "List machines registered to the current profile", async (args, deps) => {
       const { runMachineStatusCommand } = await import("./machineCommands");
@@ -82,7 +105,14 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
       const { runDoctorRuntimeCommand } = await import("./runtimeDoctorCommands");
       return runDoctorRuntimeCommand(args, deps);
     }),
-    createContextCommand(["doctor"], "Show CLI doctor information", async (_args, ctx) => {
+    createContextCommand(["doctor"], "Show CLI doctor information", async (args, ctx) => {
+      const subcommand = args[0];
+      if (subcommand && !subcommand.startsWith("-")) {
+        console.error(t("cliUnknownCommand", `doctor ${subcommand}`));
+        // `doctor --help` prints diagnostics; the root help lists `doctor runtime`.
+        console.error(t("cliCommandHelpHint", "--help"));
+        return 1;
+      }
       const { buildCliDoctorText, getCliInstallChannel, resolveSelfUpdateServerUrl } = await import("./updateCommands");
       const { isCompiledBinary } = await import("./cliEnvHelpers");
       const serverUrl = resolveSelfUpdateServerUrl(ctx.env);
@@ -95,6 +125,7 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
           profileName: ctx.env.NOLO_PROFILE || "local",
           installKind: isCompiledBinary() ? "standalone-bundle" : "npm-global",
           updateChannel: getCliInstallChannel(serverUrl),
+          connectorWorkdir: ctx.env.NOLO_CONNECTOR_WORKDIR,
         })
       );
       return 0;
@@ -146,13 +177,9 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
       console.log(buildCliVersionText(ctx.packageInfo));
       return 0;
     }),
-    createArgsCommand(["--help"], "Show help", async () => {
+    ...["--help", "-h", "help"].map((alias) => createArgsCommand([alias], "Show help", async () => {
       console.log(renderHelpText());
       return 0;
-    }),
-    createArgsCommand(["-h"], "Show help", async () => {
-      console.log(renderHelpText());
-      return 0;
-    }),
+    })),
   ];
 }

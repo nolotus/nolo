@@ -790,6 +790,9 @@ export async function runSubmittedSlashLine(
         )({
           dialog: pickResult.dialog,
           env: options.env ?? process.env,
+          fetchImpl: options.fetchImpl,
+          cwd: host.state.cwd,
+          log: (message) => host.emitCommandOutput(message),
         });
         const restored = loadedTurns.slice(-MAX_TUI_HISTORY_TURNS);
         history.turns.length = 0;

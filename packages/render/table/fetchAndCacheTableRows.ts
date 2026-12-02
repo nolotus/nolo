@@ -2,6 +2,7 @@ import { asOptionalPositiveFiniteNumber } from "core/optionalPositiveNumber";
 import { isAbortError } from "core/abortError";
 import { DataType } from "create/types";
 import { rowKey } from "database/keys";
+import { protectedSyncStateKey, type ProtectedSyncState } from "database/actions/protectedRecordSync";
 import { getIsDesktopApp } from "app/utils/env";
 
 /**
@@ -46,12 +47,16 @@ const mergeTableRows = (...rowLists: any[][]): any[] => {
 };
 
 const TABLE_SYNC_ENVELOPE = "table-sync-v1";
+const MAX_TABLE_SYNC_PAGES = 100;
 
 interface TableRowsSnapshot {
   rows: any[];
   deletedRows: any[];
   tableMeta: any | null;
+  /** True when pagination traversal reached the last page (NOT a point-in-time snapshot proof). */
   complete: boolean;
+  /** True ONLY when the server explicitly proves a consistent single-snapshot view. */
+  snapshotConsistent?: boolean;
 }
 
 const getLatestTableMeta = (snapshots: TableRowsSnapshot[]): any | null => {
@@ -91,18 +96,27 @@ const loadLocalTableRows = async (
   return rows;
 };
 
-const fetchTableRowsFromServer = async (
+const fetchTableRowsPage = async (
   server: string,
   tenantId: string,
   tableId: string,
   headers: Record<string, string>,
-  fetchImpl: typeof fetch = fetch
-): Promise<TableRowsSnapshot> => {
+  fetchImpl: typeof fetch,
+  cursor: string | undefined,
+  externalSignal?: AbortSignal
+): Promise<TableRowsSnapshot & { nextCursor?: string }> => {
+  if (externalSignal?.aborted) {
+    throw new Error(`加载表 ${tableId} 行已取消`);
+  }
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(
-    () => controller.abort(),
-    TABLE_ROWS_FETCH_TIMEOUT_MS
-  );
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, TABLE_ROWS_FETCH_TIMEOUT_MS);
 
   try {
     const res = await fetchImpl(`${server}/rpc/listTableRows`, {
@@ -114,6 +128,7 @@ const fetchTableRowsFromServer = async (
         tableId,
         includeDeleted: true,
         envelope: TABLE_SYNC_ENVELOPE,
+        ...(cursor ? { cursor } : {}),
       }),
       signal: controller.signal,
     });
@@ -143,14 +158,23 @@ const fetchTableRowsFromServer = async (
     if (!data || typeof data !== "object" || !Array.isArray(data.rows)) {
       throw new Error("服务器返回格式错误：预期为数组");
     }
+    const nextCursor =
+      typeof data.nextCursor === "string" && data.nextCursor.length > 0
+        ? data.nextCursor
+        : undefined;
     return {
       rows: data.rows,
       deletedRows: Array.isArray(data.deletedRows) ? data.deletedRows : [],
       tableMeta: data.tableMeta ?? null,
-      complete: data.complete === true,
+      complete: data.complete === true && !nextCursor,
+      snapshotConsistent: data.snapshotConsistent === true && !nextCursor,
+      ...(nextCursor ? { nextCursor } : {}),
     };
   } catch (err) {
     if (isAbortError(err)) {
+      if (externalSignal?.aborted && !timedOut) {
+        throw new Error(`加载表 ${tableId} 行已取消`);
+      }
       throw new Error(
         `加载表 ${tableId} 行超时：${server} 在 ${TABLE_ROWS_FETCH_TIMEOUT_MS / 1000}s 内无响应`
       );
@@ -158,16 +182,99 @@ const fetchTableRowsFromServer = async (
     throw err;
   } finally {
     clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 };
 
-export const cacheMergedTableRows = async (db: any, mergedRows: any[]) => {
+const fetchTableRowsFromServer = async (
+  server: string,
+  tenantId: string,
+  tableId: string,
+  headers: Record<string, string>,
+  fetchImpl: typeof fetch = fetch,
+  externalSignal?: AbortSignal
+): Promise<TableRowsSnapshot> => {
+  const expectedPrefix = rowKey.single(tenantId, tableId, "");
+  const allRows: any[] = [];
+  const allDeletedRows: any[] = [];
+  const seenCursors = new Set<string>();
+  let latestTableMeta: any | null = null;
+  let cursor: string | undefined;
+
+  for (let page = 0; page < MAX_TABLE_SYNC_PAGES; page++) {
+    const pageResult = await fetchTableRowsPage(
+      server,
+      tenantId,
+      tableId,
+      headers,
+      fetchImpl,
+      cursor,
+      externalSignal
+    );
+
+    allRows.push(...pageResult.rows);
+    allDeletedRows.push(...pageResult.deletedRows);
+    if (pageResult.tableMeta) {
+      latestTableMeta = pageResult.tableMeta;
+    }
+
+    if (pageResult.complete || !pageResult.nextCursor) {
+      return {
+        rows: allRows,
+        deletedRows: allDeletedRows,
+        tableMeta: latestTableMeta,
+        complete: pageResult.complete && !pageResult.nextCursor,
+        // Multi-page traversal without explicit server snapshot token is NEVER a consistent point-in-time snapshot (C1).
+        snapshotConsistent: page === 0 && pageResult.snapshotConsistent === true && !pageResult.nextCursor,
+      };
+    }
+
+    const nextCursor = pageResult.nextCursor;
+    if (
+      !nextCursor.startsWith(expectedPrefix) ||
+      nextCursor.length <= expectedPrefix.length ||
+      seenCursors.has(nextCursor) ||
+      (cursor !== undefined && nextCursor <= cursor)
+    ) {
+      throw new Error(`加载表 ${tableId} 行分页游标异常：游标越界或未前进`);
+    }
+
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+
+  // Reached page cap without server reporting complete: return partial snapshot
+  // with complete=false so local rows are never pruned.
+  return {
+    rows: allRows,
+    deletedRows: allDeletedRows,
+    tableMeta: latestTableMeta,
+    complete: false,
+  };
+};
+
+async function hasPendingRowSyncState(db: any, actorId: string | undefined, rowDbKey: string): Promise<boolean> {
+  if (!db || typeof db.get !== "function" || !actorId) return false;
+  try {
+    const state = (await db.get(protectedSyncStateKey(actorId, rowDbKey))) as ProtectedSyncState | null;
+    if (!state || typeof state !== "object") return false;
+    return (Array.isArray(state.outbox) && state.outbox.length > 0) || state.workingCopy !== null;
+  } catch {
+    return false;
+  }
+}
+
+export const cacheMergedTableRows = async (db: any, mergedRows: any[], actorId?: string) => {
   if (!db) return;
 
   await Promise.all(
     mergedRows.map(async (mergedRow: any) => {
       if (!mergedRow?.dbKey) return;
       try {
+        if (await hasPendingRowSyncState(db, actorId, mergedRow.dbKey)) {
+          // Never overwrite a row that has an unsynced local draft / pending outbox entry (C1).
+          return;
+        }
         const localRow = await db.get(mergedRow.dbKey).catch(() => null);
         if (!localRow) {
           await db.put(mergedRow.dbKey, mergedRow);
@@ -199,7 +306,8 @@ export const cacheMergedTableRows = async (db: any, mergedRows: any[]) => {
 const clearStaleLocalRows = async (
   db: any,
   localRows: any[],
-  authoritativeRows: any[]
+  authoritativeRows: any[],
+  actorId?: string
 ) => {
   if (!db || typeof db.del !== "function") return;
 
@@ -213,6 +321,7 @@ const clearStaleLocalRows = async (
     localRows.map(async (row) => {
       const dbKey = row?.dbKey;
       if (typeof dbKey !== "string" || authoritativeKeys.has(dbKey)) return;
+      if (await hasPendingRowSyncState(db, actorId, dbKey)) return;
       try {
         await db.del(dbKey);
       } catch {
@@ -243,6 +352,7 @@ export const fetchAndCacheTableRows = async ({
   token,
   remoteServers = [],
   fetchImpl = fetch,
+  signal,
 }: {
   db: any;
   tenantId: string;
@@ -251,6 +361,7 @@ export const fetchAndCacheTableRows = async ({
   remoteServers?: string[];
   /** 测试注入缝，语义对齐 fetchWithTransientReadRetry 的 options.fetchImpl。 */
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<any[]> => {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -268,7 +379,7 @@ export const fetchAndCacheTableRows = async ({
   const localRows = await loadLocalTableRows(db, tenantId, tableId);
   const remoteResults = await Promise.allSettled(
     serversToQuery.map((server) =>
-      fetchTableRowsFromServer(server, tenantId, tableId, headers, fetchImpl)
+      fetchTableRowsFromServer(server, tenantId, tableId, headers, fetchImpl, signal)
     )
   );
 
@@ -308,17 +419,45 @@ export const fetchAndCacheTableRows = async ({
     allRemoteSnapshotsComplete &&
     Boolean(getLatestTableMeta(fulfilledRemoteSnapshots)?.deletedAt);
 
-  if (allRemoteSnapshotsComplete) {
-    await clearStaleLocalRows(db, localRows, authoritativeRemoteRows);
+  const allRemoteSnapshotsConsistent =
+    allRemoteSnapshotsComplete &&
+    fulfilledRemoteSnapshots.every((snapshot) => snapshot.snapshotConsistent === true);
+
+  // C1: Pagination completion is NOT a point-in-time snapshot proof.
+  // Only prune absent local rows when the remote proved snapshot consistency AND the row has no pending local mutations.
+  if (allRemoteSnapshotsConsistent) {
+    await clearStaleLocalRows(db, localRows, authoritativeRemoteRows, tenantId);
   }
 
-  const localRowsForMerge = allRemoteSnapshotsComplete
-    ? localRows.filter((row) =>
-        authoritativeRemoteRows.some((remoteRow) => remoteRow?.dbKey === row?.dbKey)
+  const authoritativeRemoteKeys = allRemoteSnapshotsConsistent
+    ? new Set(
+        authoritativeRemoteRows
+          .map((remoteRow) => remoteRow?.dbKey)
+          .filter((dbKey): dbKey is string => typeof dbKey === "string" && dbKey.length > 0)
+      )
+    : null;
+
+  const pendingProtectedKeys = new Set<string>();
+  for (const row of localRows) {
+    if (typeof row?.dbKey === "string" && (await hasPendingRowSyncState(db, tenantId, row.dbKey))) {
+      pendingProtectedKeys.add(row.dbKey);
+    }
+  }
+
+  const localRowsForMerge = authoritativeRemoteKeys
+    ? localRows.filter(
+        (row) =>
+          typeof row?.dbKey === "string" &&
+          (authoritativeRemoteKeys.has(row.dbKey) || pendingProtectedKeys.has(row.dbKey))
       )
     : localRows;
-  const mergedRows = mergeTableRows(localRowsForMerge, ...remoteRowLists);
-  await cacheMergedTableRows(db, mergedRows);
+
+  // Never let remote snapshots overwrite a row with pending local workingCopy/outbox.
+  const filteredRemoteRowLists = remoteRowLists.map((list) =>
+    list.filter((row) => typeof row?.dbKey !== "string" || !pendingProtectedKeys.has(row.dbKey))
+  );
+  const mergedRows = mergeTableRows(localRowsForMerge, ...filteredRemoteRowLists);
+  await cacheMergedTableRows(db, mergedRows, tenantId);
 
   return tableDeleted ? [] : mergedRows.filter((row) => !row?.deletedAt);
 };

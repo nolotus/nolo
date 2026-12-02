@@ -139,9 +139,11 @@ export function validateHostRuntimeIdentity(expected: string | undefined): void 
   }
 }
 export function isAgentRuntimeHostCommand(args: string[], interactive: boolean): boolean {
+  if (args[0] === "automation") return args.length === 2 && args[1] === "tick" || args.length === 4 && args[1] === "run-now";
   if (args.some(arg => ["--help", "-h", "--version", "-v"].includes(arg))) return false;
   if (!args.length) return interactive;
-  return args[0] === "chat" || args[0] === "tui" || args[0] === "connect" ||
+  return args[0] === "chat" || args[0] === "tui" || args[0] === "connect" || args[0] === "daemon" ||
+    args.includes("--server-url") || args.includes("--machine-key") ||
     (args[0] === "agent" && ["run", "continue", "smoke-current"].includes(args[1]));
 }
 

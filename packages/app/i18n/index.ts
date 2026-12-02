@@ -1,7 +1,7 @@
 // app/i18n/index.ts
 
-import i18n from "i18next";
-import { initReactI18next } from "react-i18next";
+import i18n from "app/i18n/fastI18n";
+import { initReactI18next } from "app/i18n/react";
 import { Language } from "app/i18n/types";
 import { i18nConfig } from "./i18n.config";
 import { RUNTIME_SLIM_MARKER } from "./runtime";
@@ -21,7 +21,6 @@ if (!i18n.isInitialized) {
     ...i18nConfig,
     lng: Language.ZH_CN,
     fallbackLng: Language.ZH_CN,
-    compatibilityJSON: "v3", // Fixes "Intl not found" error on Android/RN
   });
 } else if ((i18n as unknown as Record<string, unknown>)[RUNTIME_SLIM_MARKER]) {
   // 3rdParty 插件只在 init() 时被调用；实例已由 runtime.ts init 过，

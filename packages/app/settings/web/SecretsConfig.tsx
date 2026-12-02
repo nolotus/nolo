@@ -1,3 +1,4 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 // packages/app/settings/web/SecretsConfig.tsx
 //
 // 用户密钥管理页：存储第三方 API Key 等敏感凭证。
@@ -8,12 +9,10 @@
 //   - UI 展示时服务端返回掩码值（前4后4），原始值不传至前端
 
 import React, { useCallback, useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuKey, LuPlus, LuTrash2, LuEye, LuEyeOff, LuRefreshCw } from "react-icons/lu";
 import { toast } from "app/utils/toast"
-import { useAppSelector } from "app/store";
 import { useToken } from "identity";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import "./SecretsConfig.css";
 
@@ -47,7 +46,7 @@ export function getLocalSecret(key: string): string | null {
 export default function SecretsConfig() {
   const { t } = useTranslation();
   const currentToken = useToken();
-  const configuredServer = useAppSelector(selectRemoteServer);
+  const configuredServer = useRemoteServer();
   const currentServer =
     typeof window !== "undefined" && /^https?:\/\//.test(window.location.origin)
       ? window.location.origin.replace(/\/+$/, "")

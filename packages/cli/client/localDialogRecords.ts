@@ -17,6 +17,12 @@ export function buildLocalDialogWritePlan(args: {
   createId: () => string;
   existingDialog?: LocalDialogRecord | null;
   cwd?: string;
+  /**
+   * Existing local machine identity for the dialog origin (`readExistingMachineId`,
+   * strictly read-only). Omitted for unregistered/signed-out devices — the plan
+   * then records no `machineId` instead of inventing one.
+   */
+  originMachineId?: string;
   titleOverride?: string;
 }) {
   const plan = buildAgentRuntimeDialogWritePlan({
@@ -26,8 +32,11 @@ export function buildLocalDialogWritePlan(args: {
     createId: args.createId,
     existingDialog: args.existingDialog,
     runtimeHost: "cli",
+    // Origin evidence only (where the turn ran). `dialog.runtimeBinding.target`
+    // is spread from existingDialog by the plan and stays authoritative.
     runtimeMetadata: {
       ...(args.cwd ? { worktreePath: args.cwd } : {}),
+      ...(args.originMachineId ? { machineId: args.originMachineId } : {}),
     },
     ...(args.titleOverride ? { titleOverride: args.titleOverride } : {}),
   });

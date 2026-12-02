@@ -1,3 +1,4 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import * as stylex from "@stylexjs/stylex";
 import { messageInputStyles } from "./messageInputStyles";
 import { withLiteralClass } from "./withLiteralClass";
@@ -5,8 +6,6 @@ import "./chatStylexEscapeHatch.css";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { LuMic } from "react-icons/lu";
 import { toast } from "app/utils/toast";
-import { useAppSelector } from "app/store";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedString } from "core/trimmedString";
@@ -53,7 +52,7 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
   language = "zh",
 }) => {
   const { currentServer, currentToken: token } =
-    useAppSelector(selectRuntimeSnapshot);
+    useRuntimeSnapshot();
   const currentDialogKey = useCurrentDialogKey();
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);

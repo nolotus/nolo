@@ -1,3 +1,5 @@
+import type { UserAuthorityRegistry } from "database/authority/userAuthorityRegistry";
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 import { selectIdentityToken } from "identity/selectors";
 import { scopeGoogleSessionServers } from "core/googleSessionScope";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -76,8 +78,8 @@ export const resolveAuthorityReplicationServers = ({
     currentUserId: selectIdentityUserId(state),
     currentServer,
     userAuthorityRegistry:
-      state?.settings?.userAuthorityRegistry ??
-      (selectIdentityUser(state) as { authorityRegistry?: unknown } | null)
+      getRuntimeServerSnapshot(state).userAuthorityRegistry ??
+      (selectIdentityUser(state) as { authorityRegistry?: UserAuthorityRegistry } | null)
         ?.authorityRegistry,
   });
 
@@ -235,8 +237,8 @@ export const resolveUploadReplicationServers = ({
     currentUserId: selectIdentityUserId(state),
     currentServer,
     userAuthorityRegistry:
-      state?.settings?.userAuthorityRegistry ??
-      (selectIdentityUser(state) as { authorityRegistry?: unknown } | null)
+      getRuntimeServerSnapshot(state).userAuthorityRegistry ??
+      (selectIdentityUser(state) as { authorityRegistry?: UserAuthorityRegistry } | null)
         ?.authorityRegistry,
   });
 
@@ -281,8 +283,8 @@ export const scheduleExistingRecordReplication = ({
     currentUserId,
     currentServer,
     userAuthorityRegistry:
-      state?.settings?.userAuthorityRegistry ??
-      (selectIdentityUser(state) as { authorityRegistry?: unknown } | null)
+      getRuntimeServerSnapshot(state).userAuthorityRegistry ??
+      (selectIdentityUser(state) as { authorityRegistry?: UserAuthorityRegistry } | null)
         ?.authorityRegistry,
   });
   if (authority.ownerUserId && currentUserId && authority.ownerUserId !== currentUserId) {

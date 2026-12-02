@@ -1,13 +1,16 @@
+import { authorityBacking, MAX_AUTHORITY_BATCH_GET_KEYS } from "./authorityStoreTypes";
+import { batchGetViaSingleGet } from "./batchedIterator";
 import { Level } from "level";
 
 import type {
+  AuthorityBatchGetItem,
   AuthorityBatchOperation,
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
   AuthorityStore,
 } from "./authorityStoreTypes";
 
-const safeJsonEncoding = {
+export const safeJsonEncoding = {
   name: "safe-json",
   format: "utf8" as const,
   encode: (data: any) => JSON.stringify(data),
@@ -20,6 +23,23 @@ const safeJsonEncoding = {
     }
   },
 };
+
+/**
+ * Verified ClassicLevel open/tuning options supported by `classic-level`.
+ * Never includes guessed or unsupported flags.
+ */
+export interface LevelAuthorityStoreOptions {
+  /** LRU block cache size in bytes (ClassicLevel default: 8 MiB). */
+  cacheSize?: number;
+  /** Memtable write buffer size in bytes (ClassicLevel default: 4 MiB). */
+  writeBufferSize?: number;
+  /** SSTable block size in bytes (ClassicLevel default: 4096). */
+  blockSize?: number;
+  /** Snappy compression enabled (ClassicLevel default: true). */
+  compression?: boolean;
+  /** Max open file descriptors (ClassicLevel default: 1000). */
+  maxOpenFiles?: number;
+}
 
 type LevelBatchWriterLike = {
   put(key: string, value: unknown): void;
@@ -34,6 +54,7 @@ type LevelLike = {
   open(): Promise<void>;
   close(): Promise<void>;
   get(key: string): Promise<unknown>;
+  getMany?(keys: string[], options?: { fillCache?: boolean }): Promise<unknown[]>;
   put(key: string, value: unknown): Promise<void>;
   del(key: string): Promise<void>;
   batch(ops?: AuthorityBatchOperation[]): Promise<void> | LevelBatchWriterLike | unknown;
@@ -47,11 +68,20 @@ type LevelLike = {
 };
 
 export function createLevelAuthorityStore(
-  source: string | LevelLike
+  source: string | LevelLike,
+  openOptions?: LevelAuthorityStoreOptions,
 ): AuthorityStore {
   const levelDb: LevelLike = typeof source === "string"
-    ? (new Level<string, any>(source, { valueEncoding: safeJsonEncoding }) as unknown as LevelLike)
+    ? (new Level<string, any>(source, {
+        valueEncoding: safeJsonEncoding,
+        ...(openOptions?.cacheSize !== undefined ? { cacheSize: openOptions.cacheSize } : {}),
+        ...(openOptions?.writeBufferSize !== undefined ? { writeBufferSize: openOptions.writeBufferSize } : {}),
+        ...(openOptions?.blockSize !== undefined ? { blockSize: openOptions.blockSize } : {}),
+        ...(openOptions?.compression !== undefined ? { compression: openOptions.compression } : {}),
+        ...(openOptions?.maxOpenFiles !== undefined ? { maxOpenFiles: openOptions.maxOpenFiles } : {}),
+      } as any) as unknown as LevelLike)
     : source;
+
   const writeBatchOps = async (ops: AuthorityBatchOperation[]) => {
     const result: unknown = levelDb.batch(ops);
     if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -73,7 +103,50 @@ export function createLevelAuthorityStore(
     throw new Error("Level backing does not support batch writes");
   };
 
+  /**
+   * Native `getMany` batch read preserving:
+   * - exact input ordering & duplicate keys (deduplicated before hitting LevelDB)
+   * - missing key (`undefined`) -> `{ ok: false, error: { code: "NOT_FOUND", message: "Key not found" } }`
+   * - JSON `null` -> `{ ok: true, value: null }`
+   * - bounded chunking (`MAX_AUTHORITY_BATCH_GET_KEYS`)
+   */
+  const batchGet = async (keys: string[]): Promise<AuthorityBatchGetItem[]> => {
+    if (!Array.isArray(keys)) {
+      throw new Error("batchGet keys must be an array");
+    }
+    if (keys.length === 0) return [];
+    if (keys.length > MAX_AUTHORITY_BATCH_GET_KEYS) {
+      throw new Error(`batchGet exceeds maximum batch size (${MAX_AUTHORITY_BATCH_GET_KEYS})`);
+    }
+
+    const uniqueKeys: string[] = [];
+    const keyToIdx = new Map<string, number>();
+    for (const key of keys) {
+      if (typeof key !== "string") {
+        throw new Error("batchGet keys must be strings");
+      }
+      if (!keyToIdx.has(key)) {
+        keyToIdx.set(key, uniqueKeys.length);
+        uniqueKeys.push(key);
+      }
+    }
+
+    if (typeof levelDb.getMany === "function") {
+      const rawValues = await levelDb.getMany(uniqueKeys);
+      const uniqueItems: AuthorityBatchGetItem[] = rawValues.map((value) =>
+        value === undefined
+          ? { ok: false, error: { code: "NOT_FOUND", message: "Key not found" } }
+          : { ok: true, value },
+      );
+      return keys.map((k) => uniqueItems[keyToIdx.get(k)!]);
+    }
+
+    // Compatible fallback for mock LevelLike objects without getMany
+    return batchGetViaSingleGet((key) => levelDb.get(key), keys);
+  };
+
   return {
+    [authorityBacking]: levelDb,
     get location() {
       return levelDb.location;
     },
@@ -89,6 +162,7 @@ export function createLevelAuthorityStore(
     async get(key: string): Promise<any> {
       return levelDb.get(key);
     },
+    batchGet,
     async put(key: string, value: unknown) {
       await levelDb.put(key, value);
     },

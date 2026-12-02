@@ -1,3 +1,5 @@
+import type { AgentRunStopEvidence } from "core/agentRunStopReason";
+
 export const AGENT_THREAD_RECORD_PREFIX = "agent-thread";
 export const AGENT_THREAD_INDEX_PREFIX = "agent-threadidx";
 
@@ -75,7 +77,7 @@ export type AgentThreadEvidence = {
   data?: Record<string, unknown>;
 };
 
-export type AgentThreadRuntimeCheckpoint = {
+export type AgentThreadRuntimeCheckpoint = Partial<AgentRunStopEvidence> & {
   status?: string;
   toolCallCount?: number;
   lastToolNames?: string[];

@@ -48,7 +48,6 @@ import {
   runWithInputRequiredAttention,
 } from "./terminalNotification";
 import {
-  ACTIVITY_FRAMES,
   createActivityIndicator,
 } from "./activityIndicator";
 import { createRunRegistryPoller, createHttpRemoteTaskSource } from "./runRegistryPoller";
@@ -542,6 +541,22 @@ let latestWorkspaceThemeOwner = 0;
 const WELCOME_ANIM_MAX_FRAME = 8;
 const WELCOME_ANIM_INTERVAL_MS = 70;
 
+// 终端窗口标题栏专用 10 帧盲文旋转动画：相对 ACTIVITY_FRAMES（占盲文上 3 行点位）
+// 整体下移 1 行（占下 3 行点位，顶部第 1 行点位留空），使旋转动画在比例 UI 字体
+// （如标题栏 Sans-Serif）中与中文/英文标题视觉居中对齐，不再浮在文字上方。每帧宽 1 列。
+export const TITLE_SPINNER_FRAMES = [
+  "⠖",
+  "⠲",
+  "⢲",
+  "⢰",
+  "⣰",
+  "⣠",
+  "⣄",
+  "⣆",
+  "⡆",
+  "⡖",
+] as const;
+
 /**
  * 判断剪贴板图像读取错误是否可回退到系统文本读取。
  *
@@ -792,7 +807,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       titleFrameIndex = 0;
     } else if (titleAnimTimer === null) {
       titleAnimTimer = setInterval(() => {
-        titleFrameIndex = (titleFrameIndex + 1) % ACTIVITY_FRAMES.length;
+        titleFrameIndex = (titleFrameIndex + 1) % TITLE_SPINNER_FRAMES.length;
         syncWindowTitle();
       }, TITLE_SPINNER_INTERVAL_MS);
       titleAnimTimer.unref?.();
@@ -803,10 +818,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         ? basename(state.cwd) || "Nolo"
         : rawDialogLabel;
     const label = stripAnsi(rawLabel).replace(/[\x00-\x1f\x7f-\x9f]+/g, " ");
-    const frame = ACTIVITY_FRAMES[titleFrameIndex % ACTIVITY_FRAMES.length]!;
+    const frame = TITLE_SPINNER_FRAMES[titleFrameIndex % TITLE_SPINNER_FRAMES.length]!;
     const suffix = phase === "blocked" ? " · 需接管 — Nolo"
       : phase === "error" ? " · 失败需处理 — Nolo"
-      : isWorking ? ` · ${frame} 思考中 — Nolo`
+      : isWorking ? ` · ${frame} — Nolo`
       : label === "Nolo" ? "" : " — Nolo";
     // Reserve the status suffix before clipping untrusted dialog text.
     const currentTitle = takeDisplayWidth(label, 80 - displayWidth(suffix)).prefix + suffix;
@@ -1008,6 +1023,8 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
             parentDialogId: null, primaryAgentKey: state.agentKey, cybots: [] },
           env: runtimeEnv,
           fetchImpl,
+          cwd: state.cwd,
+          log: (message) => output.write(`${message}\n`),
         });
         history.turns.push(...turns);
       } catch (error) {

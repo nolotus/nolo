@@ -15,7 +15,7 @@ import {
   LuEllipsisVertical,
   LuShare2,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useClickOutside } from "app/hooks/useClickOutside";
 import type { AppDetail } from "app/hooks/useAppDetail";
 

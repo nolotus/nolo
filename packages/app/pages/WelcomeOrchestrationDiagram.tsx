@@ -1,5 +1,5 @@
 import React from "react";
-import type { TFunction } from "i18next";
+import type { TFunction } from "app/i18n/fastI18n";
 import {
   LuMessageSquare,
   LuAppWindow,

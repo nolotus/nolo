@@ -1,6 +1,6 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useState, useRef, useMemo } from "react";
-import { useTranslation } from "react-i18next";
-import { useSelector } from "react-redux";
+import { useTranslation } from "app/i18n/react";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { read } from "database/dbSlice";
@@ -8,7 +8,6 @@ import { createAgent } from "ai/agent/agentSlice";
 import { toast } from "app/utils/toast";
 import { addContentToSpace } from "create/space/content/contentThunks";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import Button from "render/web/ui/Button";
 import {
@@ -48,7 +47,7 @@ const AgentForkDialog: React.FC<AgentForkDialogProps> = ({
   const dispatch = useAppDispatch();
   const currentUserId = useUserId();
   const memberSpaces = useAllMemberSpaces();
-  const currentServer = useSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
 
   // 默认选中第一项「全部（不放入空间）」。
   const [target, setTarget] = useState<ForkTarget>(undefined);

@@ -15,11 +15,13 @@
 // 的历史行为逐字一致（Claude OAuth 路径只传前两个参数，语义未变）；翻译代理
 // （server/handlers/customProviderNativeWire.ts）用它们发 reasoning/content 增量帧。
 
+import { readSseStream } from "core/sseParser";
+
 type JsonRecord = Record<string, unknown>;
 
 export type AnthropicStreamAggregateResult =
   | { ok: true; payload: JsonRecord }
-  | { ok: false; status: number; body: JsonRecord };
+  | { ok: false; status: number; body: JsonRecord; usage?: JsonRecord };
 
 const ANTHROPIC_STREAM_ERROR_STATUS: Record<string, number> = {
   overloaded_error: 529,
@@ -43,15 +45,8 @@ const mergeUsage = (target: JsonRecord, source: unknown): JsonRecord => {
   return next;
 };
 
-/** 把一段 SSE 事件块（以空行分隔）解析成 data JSON；非 JSON / 无 data 返回 null。 */
-const parseSseEventBlock = (block: string): JsonRecord | null => {
-  const dataLines: string[] = [];
-  for (const rawLine of block.split("\n")) {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
-  }
-  if (dataLines.length === 0) return null;
-  const data = dataLines.join("\n");
+/** 把 SSE 事件的 data 负载解析成 JSON 对象；非 JSON / 空 / [DONE] 返回 null。 */
+const parseSseDataJson = (data: string): JsonRecord | null => {
   if (!data || data === "[DONE]") return null;
   try {
     const parsed = JSON.parse(data);
@@ -66,12 +61,15 @@ export async function aggregateAnthropicMessageStream(
   onMeaningfulOutput: () => void,
   onTextDelta: (text: string) => void = () => {},
   onThinkingDelta: (text: string) => void = () => {},
+  options?: { strictToolBlocks?: boolean },
 ): Promise<AnthropicStreamAggregateResult> {
   let payload: JsonRecord | null = null;
   let usage: JsonRecord = {};
   const blocks: JsonRecord[] = [];
   const partialJson = new Map<number, string>();
   let stopped = false;
+  const incompleteTools = new Set<number>();
+  let invalidToolInput = false;
   let streamError: AnthropicStreamAggregateResult | null = null;
 
   const blockAt = (index: unknown): JsonRecord | undefined =>
@@ -88,9 +86,10 @@ export async function aggregateAnthropicMessageStream(
       case "content_block_start": {
         if (typeof event.index !== "number") return;
         const start = { ...((event.content_block as JsonRecord | undefined) ?? {}) };
-        if (start.type === "tool_use") {
-          start.input = {};
+        if (start.type === "tool_use" || start.type === "server_tool_use" && start.name === "tool_search_tool_bm25") {
+          start.input ??= {};
           partialJson.set(event.index, "");
+          if (options?.strictToolBlocks) incompleteTools.add(event.index);
           if (typeof start.name === "string" && start.name) onMeaningfulOutput();
         }
         if (start.type === "text" && typeof start.text === "string" && start.text) onMeaningfulOutput();
@@ -121,12 +120,14 @@ export async function aggregateAnthropicMessageStream(
       }
       case "content_block_stop": {
         const block = blockAt(event.index);
-        if (!block || block.type !== "tool_use") return;
+        if (!block || !partialJson.has(event.index as number)) return;
+        incompleteTools.delete(event.index as number);
         const raw = partialJson.get(event.index as number) ?? "";
         if (raw.trim()) {
           try {
             block.input = JSON.parse(raw);
           } catch {
+            invalidToolInput = true;
             block.input = {};
           }
         }
@@ -159,43 +160,26 @@ export async function aggregateAnthropicMessageStream(
     }
   };
 
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const drain = (final: boolean): void => {
-    const normalized = buffer.replace(/\r\n/g, "\n");
-    const parts = normalized.split("\n\n");
-    buffer = final ? "" : (parts.pop() ?? "");
-    for (const part of parts) {
-      if (streamError) return;
-      const event = parseSseEventBlock(part);
+  await readSseStream(body, {
+    shouldStop: () => Boolean(streamError),
+    flushTrailing: true,
+    onEvent(sseEvent) {
+      const event = parseSseDataJson(sseEvent.data);
       if (event) handleEvent(event);
-    }
-  };
-  try {
-    while (!streamError) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      drain(false);
-    }
-    buffer += decoder.decode();
-    if (!streamError) drain(true);
-  } finally {
-    if (streamError) await reader.cancel().catch(() => {});
-    reader.releaseLock?.();
-  }
+    },
+  });
 
   if (streamError) return streamError;
-  if (!payload || !stopped) {
+  if (!payload || !stopped || (options?.strictToolBlocks && (incompleteTools.size || invalidToolInput))) {
     return {
       ok: false,
       status: 502,
+      ...(options?.strictToolBlocks ? { usage } : {}),
       body: {
         type: "error",
         error: {
           type: "stream_truncated",
-          message: "Anthropic stream ended before message_stop",
+          message: !payload || !stopped ? "Anthropic stream ended before message_stop" : "Anthropic stream ended with incomplete tool blocks",
         },
       },
     };

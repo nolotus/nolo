@@ -14,6 +14,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { dlopen } from "bun:ffi";
 import { isRecord } from "core/isRecord";
+import { isLoopbackHostname } from "core/localOrigins";
 import {
   buildDesktopUpdateShutdownStatusEntry,
   writeDesktopUpdateShutdownStatus,
@@ -1295,6 +1296,21 @@ const mainWindow = (() => {
     throw error;
   }
 })();
+// The native launch configuration is the authority for the exact Block A
+// target. Do not derive this grant from the renderer's server preferences.
+const configuredVoiceOrigin = process.env.NOLO_LIVE_WEBRTC_ORIGIN;
+if (configuredVoiceOrigin) {
+  const target = URL.parse(configuredVoiceOrigin);
+  if (target && target.origin === configuredVoiceOrigin &&
+      ["http:", "https:"].includes(target.protocol) && isLoopbackHostname(target.hostname)) {
+    const publishPairing = `if (location.origin === ${JSON.stringify(serverUrl)} && !Object.hasOwn(window, "__NOLO_LIVE_VOICE_PAIRING__")) {
+      Object.defineProperty(window, "__NOLO_LIVE_VOICE_PAIRING__", {
+        value: Object.freeze([${JSON.stringify(target.origin)}]),
+      });
+    }`;
+    mainWindow.webview.on("dom-ready", () => mainWindow.webview.executeJavascript(publishPairing));
+  }
+}
 // Our Linux build uses CEF. The SDK can report "native" even when the
 // packaged launcher is running CEF, so do not gate on webview.renderer.
 const adjustFrameForSave = process.platform === "linux"

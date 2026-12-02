@@ -4,7 +4,7 @@ import { sidebarStyles } from "../sidebarStyles";
 import { withLiteralClass } from "../withLiteralClass";
 import "../chatStylexEscapeHatch.css";
 import { useLocation, useParams } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppSelector, useAppDispatch } from "app/store";
 import {
   updateContentPinned,

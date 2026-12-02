@@ -1,7 +1,6 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { memo, useEffect, useMemo } from "react";
 import { useToken } from "identity";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useAgentRunEventStream, useAgentRuns, useRemoteTaskCards } from "./useAgentRuns";
 import {
   formatAgentRunElapsed,
@@ -88,7 +87,7 @@ export const AgentRunsPanel = memo(function AgentRunsPanel({ scope }: { scope: A
   // 帧**就地**灌进 store（卡片原地更新，不必刷新或回前台）。scope 与卡片过滤同源，
   // 切对话即重装订阅，旧对话的帧进不来。
   const streamToken = useToken();
-  const streamServer = useAppSelector(selectCurrentServer);
+  const streamServer = useCurrentServer();
   useAgentRunEventStream({
     userId: scope.userId,
     dialogId: scope.dialogId ?? null,

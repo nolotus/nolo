@@ -1,3 +1,4 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 /**
  * 人设与提示词区——从 BasicInfoTab 重构。
@@ -11,17 +12,16 @@ import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
  */
 
 import React, { useRef, useState, useEffect } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 
 import { FormField } from "render/web/form/FormField";
 import { Input } from "render/web/form/Input";
 import { TextArea } from "render/web/form/TextArea";
 import GreetingMenuEditor, { type GreetingMenuItem } from "./GreetingMenuEditor";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { upload } from "database/dbSlice";
 import { useUserId } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { resolveAvatarUrl } from "../avatarUtils";
 import { LuCamera } from "react-icons/lu";
 import { isRecord } from "core/isRecord";
@@ -55,7 +55,7 @@ const PersonaSection: React.FC<PersonaSectionProps> = ({
   const { t } = useTranslation("ai");
   const dispatch = useAppDispatch();
   const userId = useUserId();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarMediaSrc = useWebMediaSrc(avatarPreview);

@@ -1,6 +1,6 @@
 import React from "react";
 import { LuChevronUp } from "react-icons/lu";
-import { TFunction } from "i18next";
+import { TFunction } from "app/i18n/fastI18n";
 import { SpaceContent as SpaceContentType } from "app/types";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import FilePage from "render/page/FilePage";

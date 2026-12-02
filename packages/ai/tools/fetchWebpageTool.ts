@@ -2,6 +2,7 @@
 // 现在底层走 Cloudflare Browser Rendering，支持 JS 动态渲染
 
 import { callToolApi } from "./toolApiClient";
+import { CLOUDFLARE_API_PATHS } from "shared/contracts/cloudflareApi";
 import {
   assertFetchableDocsUrl,
   detectExtractionIssue,
@@ -37,7 +38,7 @@ export const fetchWebpageFunctionSchema = {
 
 /**
  * [Executor] 'fetchWebpage' 工具的执行函数。
- * 底层调用 Cloudflare Browser Rendering /api/cf-markdown，支持 JS 渲染。
+ * 底层调用 Cloudflare Browser Rendering /api/cf-browser/render (mode="markdown")，支持 JS 渲染。
  */
 export async function fetchWebpageFunc(
   args: { url: string; waitForNetworkIdle?: boolean },
@@ -61,7 +62,7 @@ export async function fetchWebpageFunc(
     success: boolean;
     browserMsUsed?: number;
     source: string;
-  }>(thunkApi, "/api/cf-markdown", { url: targetUrl, gotoOptions }, { withAuth: true });
+  }>(thunkApi, CLOUDFLARE_API_PATHS.browserRender, { mode: "markdown", url: targetUrl, gotoOptions }, { withAuth: true });
 
   let finalUrl = targetUrl;
   const advertisedMarkdownUrl = extractAdvertisedMarkdownUrl(data.markdown ?? "", targetUrl);
@@ -72,7 +73,7 @@ export async function fetchWebpageFunc(
       success: boolean;
       browserMsUsed?: number;
       source: string;
-    }>(thunkApi, "/api/cf-markdown", { url: finalUrl, gotoOptions }, { withAuth: true });
+    }>(thunkApi, CLOUDFLARE_API_PATHS.browserRender, { mode: "markdown", url: finalUrl, gotoOptions }, { withAuth: true });
   }
 
   const markdown = data.markdown ?? "";

@@ -1,3 +1,5 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCopyDiagnosticsEnabled } from "app/settings/userPreferencesStore";
 // 文件: packages/render/layout/DialogMenu.tsx
 //
 // 对话顶栏菜单：标题 + 标准 Popover「更多」动作菜单。
@@ -14,7 +16,7 @@ import {
   Button as RacButton,
   type Key,
 } from "react-aria-components";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuClipboard,
   LuEllipsis,
@@ -28,17 +30,12 @@ import { Popover } from "render/web/ui/Popover";
 import { Menu, MenuItem, Separator } from "render/web/ui/Menu";
 import { toast } from "app/utils/toast";
 import copyToClipboard from "app/utils/clipboard";
-import { useAppSelector } from "app/store";
 import { useContentFavorite } from "app/favorite/useContentFavorite";
 import {
   buildCurrentRouteDiagnostics,
   latestDialogFailure,
   buildDialogDiagnosticsText,
 } from "../../chat/dialog/dialogDiagnostics";
-import {
-  selectCopyDiagnosticsEnabled,
-  selectCurrentServer,
-} from "app/settings/settingSlice";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 
 const ICON_SIZE = 16 as const;
@@ -68,9 +65,9 @@ const DialogMenu = ({
 }) => {
   const { t } = useTranslation(["common", "chat"]);
   const store = useStore();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const currentSpaceId = useCurrentSpaceId();
-  const showCopyDiagnostics = useAppSelector(selectCopyDiagnosticsEnabled);
+  const showCopyDiagnostics = useCopyDiagnosticsEnabled();
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const { isFavorited, toggleFavorite } = useContentFavorite(
     currentDialog?.dbKey || "",

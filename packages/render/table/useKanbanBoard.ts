@@ -14,7 +14,7 @@ import {
 } from "./tableView";
 import type { TableColumn } from "./types";
 
-export type TableViewChoice = "grid" | "kanban";
+export type TableViewChoice = "grid" | "kanban" | "map" | "chart" | "form";
 
 export interface UseKanbanBoardOptions {
     tableDisplayMode: TableDisplayMode;
@@ -101,13 +101,17 @@ export function useKanbanBoard({
     const canUseKanbanView = kanbanDisplayMode.type === "kanban";
 
     const activeViewChoice: TableViewChoice =
-        selectedViewChoice === "grid"
-            ? "grid"
-            : selectedViewChoice === "kanban" && canUseKanbanView
-                ? "kanban"
-                : tableDisplayMode.type === "kanban" && canUseKanbanView
+        selectedViewChoice === "map" ||
+        selectedViewChoice === "chart" ||
+        selectedViewChoice === "form"
+            ? selectedViewChoice
+            : selectedViewChoice === "grid"
+                ? "grid"
+                : selectedViewChoice === "kanban" && canUseKanbanView
                     ? "kanban"
-                    : "grid";
+                    : tableDisplayMode.type === "kanban" && canUseKanbanView
+                        ? "kanban"
+                        : "grid";
 
     const activeDisplayMode = useMemo<TableDisplayMode>(
         () =>

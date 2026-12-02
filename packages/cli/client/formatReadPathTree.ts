@@ -57,7 +57,8 @@ export function formatHomePath(path: string, customHomedir?: string): string {
 export function formatReadItemPath(
   rawPath: string,
   metadata?: Record<string, unknown>,
-  customHomedir?: string
+  customHomedir?: string,
+  maxPathLength = 72
 ): string {
   const inputPath =
     rawPath ||
@@ -85,7 +86,7 @@ export function formatReadItemPath(
     }
   }
 
-  const clippedPath = clipPathAware(formattedPath, 72);
+  const clippedPath = clipPathAware(formattedPath, maxPathLength);
   return `${clippedPath}${rangePart}`;
 }
 

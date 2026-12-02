@@ -7,7 +7,7 @@
 //   - pure domain commands for mutations without Redux slice dependency
 
 import { useSyncExternalStore } from "react";
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import { ulid } from "ulid";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import {
@@ -15,6 +15,7 @@ import {
   readAndWait,
   patch,
   upsertSSREntity,
+  unwrapDbResult,
 } from "database/dbSlice";
 import { metaKey, rowKey } from "database/keys";
 import { DataType } from "create/types";
@@ -265,8 +266,12 @@ export const initTable = createTableCommand(
         throw new Error("dispatch is required to initialize table");
       }
       const readAction = await dispatch(readAndWait(dbKey));
-      const isMatch = typeof readAndWait?.fulfilled?.match === "function" && readAndWait.fulfilled.match(readAction);
-      const meta = ((isMatch && readAction.payload) ? readAction.payload : (readAction?.payload || readAction)) as TableMeta;
+      let meta: TableMeta | undefined;
+      try {
+        meta = (unwrapDbResult(readAction) || readAction) as TableMeta;
+      } catch {
+        // Rejected reads use the same load error as invalid metadata below.
+      }
 
       if (meta && typeof meta === "object" && ("columns" in meta || "displayName" in meta || "tableId" in meta)) {
         // 翻表竞态守卫（2026-10-08）：await 期间若已被后续 initTable(B) 改写
@@ -451,7 +456,7 @@ export const addRow = createTableCommand(
 
     try {
       const { dbKey, rowId } = rowKey.create(tenantId, tableId);
-      const nowIso = formatISO(new Date());
+      const nowIso = formatLocalIso(new Date());
 
       const row = {
         dbKey,
@@ -530,7 +535,7 @@ export const deleteRow = createTableCommand(
         throw new Error(`当前表中找不到要删除的行：${dbKey}`);
       }
 
-      const nowIso = formatISO(new Date());
+      const nowIso = formatLocalIso(new Date());
       const tombstoneRow = {
         ...row,
         deletedAt: nowIso,
@@ -623,7 +628,7 @@ export const addColumn = createTableCommand(
     const result = addColumnToMeta(
       meta,
       { columnName },
-      { id: ulid(), nowIso: formatISO(new Date()) }
+      { id: ulid(), nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -677,7 +682,7 @@ export const deleteColumn = createTableCommand(
       meta,
       state.rows,
       { columnName },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -734,7 +739,7 @@ export const reorderColumn = createTableCommand(
     const result = reorderColumnInMeta(
       meta,
       { fromIndex, toIndex },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -789,7 +794,7 @@ export const renameColumnLabel = createTableCommand(
     const result = renameColumnLabelInMeta(
       meta,
       { columnId, label: newLabel },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -841,7 +846,7 @@ export const updateColumnWidth = createTableCommand(
     const result = updateColumnWidthInMeta(
       meta,
       { columnId, width },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -893,7 +898,7 @@ export const addColumnOption = createTableCommand(
     const result = addColumnOptionInMeta(
       meta,
       { columnId, option },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -950,7 +955,7 @@ export const renameTable = createTableCommand(
       throw new Error("当前没有加载对应的表定义");
     }
 
-    const nowIso = formatISO(new Date());
+    const nowIso = formatLocalIso(new Date());
 
     setState((s) => ({ ...s, error: null }));
 
@@ -1010,7 +1015,7 @@ export const updateTableIcon = createTableCommand(
       throw new Error("当前没有加载对应的表定义");
     }
 
-    const nowIso = formatISO(new Date());
+    const nowIso = formatLocalIso(new Date());
 
     setState((s) => ({ ...s, error: null }));
 
@@ -1067,7 +1072,7 @@ export const updateCell = createTableCommand(
     setState((s) => ({ ...s, error: null }));
 
     try {
-      const nowIso = formatISO(new Date());
+      const nowIso = formatLocalIso(new Date());
 
       if (dispatch) {
         await safeDispatch(

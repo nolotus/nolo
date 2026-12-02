@@ -1,3 +1,4 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import * as spaceAccessModule from "create/space/spaceAccess";
 import { matchesTypeFilter, type SidebarTypeFilterId } from "./sidebar/SidebarTypeFilter";
 import { resolveEffectiveSidebarType, readStoredSidebarType } from "./sidebar/sidebarTypeQuery";
@@ -23,12 +24,11 @@ import { runPinnedToggleWithTransition } from "create/space/content/optimisticPi
 import { runSidebarViewTransition } from "./sidebar/sidebarViewTransitions";
 import { SidebarAppDeleteDialog } from "create/space/SidebarAppDeleteDialog";
 import { UnlinkContentFromSpaceDialog } from "create/space/UnlinkContentFromSpaceDialog";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import type { HomeScope } from "./homeScopeProjection";
 import { useSharedSpaceDialogPages } from "database/hooks/useSharedSpaceDialogPages";
 import type { SharedSpaceDialogSummary } from "database/client/sharedSpaceDialogPage";
 import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
-import { selectEntities } from "database/dbSlice";
+import { selectOptionalEntities } from "database/dbSlice";
 import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId } from "database/authority/deviceLocal";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { isTombstoneRecord } from "database/tombstones";
@@ -36,7 +36,7 @@ import type { SpaceData } from "app/types";
 import SidebarItemRow from "create/space/SidebarItemRow";
 import { SidebarItemMoreMenu } from "create/space/SidebarItemMoreMenu";
 import { MenuPopover } from "render/web/ui/MenuPopover";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { canDeleteSidebarItem } from "create/space/canDeleteSidebarItem";
 import { useDeleteContentEntry } from "create/space/components/useDeleteContentEntry";
 import { sidebarStyles } from "./sidebarStyles";
@@ -132,16 +132,10 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   const typeFilter = typeFilterProp ??
     resolveEffectiveSidebarType(location.search, readStoredSidebarType(userId) ?? legacyDefaultTypeFilter);
   const currentSpaceId = useCurrentSpaceId();
-  const runtime = useAppSelector(selectRuntimeSnapshot);
+  const runtime = useRuntimeSnapshot();
   const memberSpaces = useAllMemberSpaces();
   const dbEntities = useAppSelector((state: any) => {
-    if (state?.db) {
-      try {
-        return selectEntities(state) ?? EMPTY_ENTITIES;
-      } catch {
-        return state.db?.entities ?? EMPTY_ENTITIES;
-      }
-    }
+    if (state?.db) return selectOptionalEntities(state) ?? EMPTY_ENTITIES;
     return state?.entities ?? EMPTY_ENTITIES;
   });
   const dbEntitiesRef = useRef(dbEntities);

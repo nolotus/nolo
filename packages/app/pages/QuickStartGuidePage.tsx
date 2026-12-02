@@ -1,13 +1,14 @@
 import React, { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
+import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
 import { NavLink } from "app/routing";
 import { buildQuickStartGuideContent } from "app/guide/quickStartGuide";
 import { LuDownload, LuArrowRight } from "react-icons/lu";
-import "render/layout/noloSerifFont.css";
 import "./QuickStartGuidePage.css";
 
 const QuickStartGuidePage: React.FC = () => {
   const { t, i18n } = useTranslation();
+  usePageMeta(useStaticPageMeta("guide"));
 
   const guide = useMemo(
     () =>

@@ -11,10 +11,8 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 
 /** apiKeyRef values whose tokens live server-side (OAuth store), never in the browser. */
 export const OAUTH_APIKEY_REFS = new Set([
-  "antigravity",
   "xai",
   "chatgpt",
-  "claude",
   "cursor",
 ]);
 

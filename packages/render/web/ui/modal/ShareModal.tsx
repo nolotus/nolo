@@ -1,7 +1,7 @@
 // 文件路径: packages/render/web/ui/modal/ShareModal.tsx
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuGlobe,
   LuCopy,

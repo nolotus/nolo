@@ -1,9 +1,8 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuCheck, LuCornerDownLeft, LuListOrdered, LuLoader, LuPlay } from "react-icons/lu";
 import { useToken } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { asOptionalTrimmedString } from "core/optionalString";
 import type { AppendInstructionMode } from "shared/contracts/appendInstruction";
 import {
@@ -42,7 +41,7 @@ export const AppendInstructionControl: React.FC<AppendInstructionControlProps> =
 }) => {
   const { t } = useTranslation("chat");
   const token = useToken();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const inputId = useId();
 
   const mode = useMemo(() => resolveAppendInstructionMode(status), [status]);

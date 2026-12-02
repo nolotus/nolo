@@ -16,8 +16,8 @@ import {
   write,
 } from "database/dbSlice";
 import { createDialogKey } from "database/keys";
-import format from "date-fns/format";
-import formatISO from "date-fns/formatISO";
+import { emitUserDataUpdated } from "database/userDataEvents";
+import { formatLocalDate, formatLocalIso } from "core/dateDisplay";
 import { prepareAndPersistMessage } from "chat/messages/messageSlice";
 
 import type { Agent, DialogConfig } from "app/types";
@@ -99,13 +99,9 @@ export const isLocalOwnerDialogAgents = (cybots: readonly string[]): boolean => 
 };
 
 const notifyUserDataUpdated = () => {
-  if (
-    typeof window !== "undefined" &&
-    typeof window.dispatchEvent === "function" &&
-    typeof window.Event === "function"
-  ) {
-    window.dispatchEvent(new window.Event("nolo-user-data-updated"));
-  }
+  // 跨端通知：RN/Hermes 没有 DOM 事件总线，必须走同进程订阅中心；
+  // 支持 DOM 的环境由 emitUserDataUpdated 兼容派发原有 CustomEvent。
+  emitUserDataUpdated();
 };
 
 export const createDialogAction = async (
@@ -226,7 +222,7 @@ export const createDialogAction = async (
     });
   }
 
-  const time = format(new Date(), "MM-dd HH:mm");
+  const time = formatLocalDate(new Date(), "MM-dd HH:mm");
   const title =
     titleOverride ||
     (agentMode === "auto" ? "新对话" : agentConfig?.name || "Agent") +
@@ -301,7 +297,7 @@ export const createDialogAction = async (
     ...(agentMode === "auto" && autoRoute ? { autoRoute } : {}),
     title,
     type: DataType.DIALOG,
-    createdAt: formatISO(new Date()),
+    createdAt: formatLocalIso(new Date()),
     ...(spaceId && { spaceId }),
     category,
     referenceKeys,

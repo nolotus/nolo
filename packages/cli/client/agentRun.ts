@@ -31,10 +31,10 @@ import {
 } from "./localRuntimeAdapter";
 import { isDockerRuntimeKey } from "./localDockerWorkload";
 import { resolveCliLocalRuntimeKeyCapability } from "../../ai/tools/agent/cliLocalRuntimeCapability";
-import { isAntigravityOAuthAgent } from "../../agent-runtime/antigravityOAuth";
 import { isOAuthApiKeyRef } from "../../agent-runtime/serverProxyPolicy";
 import { resolveLocalUserId } from "./cliAgentConfigHelpers";
 import { persistDirectWorkMemorySource, resolvePersistedTurnUserMessageId } from "./cliTurnUserMessage";
+import { resolveCliWorkContext } from "../memoryRecall";
 import { isTransientFetchError } from "./localRuntimeFetchRetry";
 import type {
   LocalAgentTurnInput,
@@ -296,6 +296,7 @@ function buildDefaultLocalRuntimeAdapter(options: RunAgentTurnOptions) {
     ...(options.onToolExecutionLocation
       ? { onToolExecutionLocation: options.onToolExecutionLocation }
       : {}),
+    blockDestructiveWithoutConfirmation: options.blockDestructiveWithoutConfirmation,
     ...(options.confirmDestructiveAction
       ? { confirmDestructiveAction: options.confirmDestructiveAction }
       : {}),
@@ -438,8 +439,7 @@ export function resetOAuthChannelSkipDedupForTests(): void {
 /**
  * 非本人所有的 OAuth 订阅 agent → 本地 owner-proxy 路由提示（纯信息）。
  *
- * 收藏 / 空间共享来的 OAuth agent（antigravity / chatgpt / claude / cursor /
- * xai）的模型调用走的是「agent 所有者」的订阅通道：CLI auto 模式下走本地
+ * 收藏 / 空间共享来的 OAuth agent（chatgpt / cursor / xai / devin）的模型调用走的是「agent 所有者」的订阅通道：CLI auto 模式下走本地
  * origin-local 链路（localRuntimeAdapter 构造 ownerOriginExecution 契约 →
  * resolveOwnerOAuthProxyTransport），模型经服务端 owner-required 准入烧分享
  * 者订阅、工具留在本机执行。整轮转服务端 loop（/api/agent/run）是**错误**
@@ -449,7 +449,7 @@ export function resetOAuthChannelSkipDedupForTests(): void {
  * （fail-closed 由 owner transport 的 verifyOwnerRouteAck / adapter 的
  * origin_unavailable 保证，永不回退本机凭据、不改派其他机器、不回落服务端
  * loop）。纯本机 OAuth 认领（读本机 store 代跑）曾是隐患（2026-09 实证：收藏
- * 他人 antigravity agent 后本地跑，429 冷却连带标记收藏者自己的同凭据
+ * 他人 OAuth agent 后本地跑，429 冷却连带标记收藏者自己的同凭据
  * agent），现在由 owner-required 契约杜绝。
  *
  * 所有权信号与 withResolvedRuntimeToolSurface 同源：rawRecord.userId（兼读
@@ -463,7 +463,7 @@ function resolveOAuthChannelOwnerSkip(
   if (!agentConfig) return null;
   const apiKeyRef =
     typeof agentConfig.apiKeyRef === "string" ? agentConfig.apiKeyRef : undefined;
-  if (!isOAuthApiKeyRef(apiKeyRef) && !isAntigravityOAuthAgent(agentConfig)) {
+  if (!isOAuthApiKeyRef(apiKeyRef)) {
     return null;
   }
   const rawRecord =
@@ -952,7 +952,7 @@ function buildAuthFailure(ctx: FailureCtx): string {
     const guidance =
       `\n  This turn did not run: you are not logged in to Nolo and no local model credential is available.` +
       `\n    · Use the Nolo platform: /login (or run \`nolo login\` after exiting the TUI)` +
-      `\n    · Use your own subscription: nolo auth antigravity | claude | chatgpt | xai` +
+      `\n    · Use your own subscription: nolo auth chatgpt | xai | cursor` +
       `\n    · No login at all: nolo run "<task>" (runs on local Codex)`;
     // 这一支专指 AUTH_NO_TOKEN：错误体是固定的平台 JSON（字段名用户看不懂，也没有
     // 可行动信息），上面三行引导已经把该说的说完了。默认只留一行人类可读摘要，
@@ -974,7 +974,7 @@ function buildAuthFailure(ctx: FailureCtx): string {
       ? `Check the agent's provider/api-key settings on nolo.chat`
       : `Fix the local credential/config and retry`;
 
-  // Google Antigravity / Cloud Code Assist periodically gates calls behind a
+  // Google 网关会周期性用一次性账号验证拦住调用
   // one-time account verification (VALIDATION_REQUIRED → HTTP 403): the OAuth
   // token is still valid, the user just needs to open validation_url in a
   // browser signed into that account. Surface it on its own line so the TUI
@@ -1000,12 +1000,11 @@ function buildAuthFailure(ctx: FailureCtx): string {
     const rawLine = resolveCliHyperlinkEnabled()
       ? `\n    点不了就复制这行: ${validationUrl}`
       : "";
-    const verifyHint = `\n  ⓘ 想一键打开？跑 \`nolo auth antigravity --verify\` —— 它会用本地凭证拿到当前验证链接并直接拉起浏览器。`;
     const retryLine = `\n  验证完成后直接重试刚才的命令即可，token 不用重新登录。`;
     return (
       `${RUN_UNAVAILABLE_PREFIX} (${ctx.where} returned HTTP ${ctx.status}: Google requires a one-time account verification — your credential is fine).` +
       `\n  Open this link in a browser signed into ${ctx.credentialAccountId ? `\`${ctx.credentialAccountId}\`` : "the Google account behind this credential"}:` +
-      `${linkLine}${rawLine}${verifyHint}${retryLine}` +
+      `${linkLine}${rawLine}${retryLine}` +
       `\n  Detail: ${ctx.message} ` +
       `${NO_FALLBACK} Use --server to run on the server explicitly.\n`
     );
@@ -2390,7 +2389,7 @@ async function refreshMissingLocalAgentConfig(options: RunAgentTurnOptions) {
 }
 
 /**
- * run 级收尾：释放本机 OS 沙盒 lease（H3）。bwrap lease 持有常驻进程，只有
+ * run 级收尾：释放本机 MCP 会话与 OS 沙盒 lease（H3）。bwrap lease 持有常驻进程，只有
  * `release` 才 kill，所以**正常结束、abort、抛错**三条出口都必须经过这里。
  * 幂等；adapter 未实现该 CLI 专有方法（非 CLI adapter / 测试假 adapter）时
  * no-op；释放失败不改变 run 结果（lease 随进程退出失效）。
@@ -2669,6 +2668,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
             return true;
           }),
           ...(completeBatchIds.length ? { cliBatchCompletion: { batchIds: completeBatchIds } } : {}),
+          ...(options.dialogTurnLease ? { cliDialogTurn: options.dialogTurnLease } : {}),
         });
         turnPersisted = true;
         return saved;
@@ -2774,6 +2774,18 @@ async function executeLocalAgentTurnForCliWithAdapter(
         null,
       userId,
     });
+    const prepareDirectWorkMemorySource = canUseWorkSource && !batchIdentity && !options.userMessages?.length
+      ? async (message: Parameters<typeof persistDirectWorkMemorySource>[0]["message"]) => persistDirectWorkMemorySource({
+          store: await getTurnStore(), userId, dialogId: currentDialogId, turnId, freshDialog,
+          input: {
+            agentKey: options.agentKey, runtimeContext: runtimeContextWithOwnership,
+            spaceId: options.spaceId, category: options.category,
+            inheritedFromDialogKey: options.inheritedFromDialogKey, parentDialogId: options.parentDialogId,
+          },
+          message,
+          ...(options.dialogTurnLease ? { dialogTurnLease: options.dialogTurnLease } : {}),
+        })
+      : undefined;
     const result = await runLocalAgentTurn({
       adapter,
       agentRef: options.agentKey,
@@ -2817,16 +2829,23 @@ async function executeLocalAgentTurnForCliWithAdapter(
       inheritedFromDialogKey: options.inheritedFromDialogKey,
       parentDialogId: options.parentDialogId,
       runtimeContext: runtimeContextWithOwnership,
-      ...(canUseWorkSource && !batchIdentity && !options.userMessages?.length
-        ? { prepareDirectWorkMemorySource: async (message) => persistDirectWorkMemorySource({
-            store: await getTurnStore(), userId, dialogId: currentDialogId, turnId, freshDialog,
-            input: {
-              agentKey: options.agentKey, runtimeContext: runtimeContextWithOwnership,
-              spaceId: options.spaceId, category: options.category,
-              inheritedFromDialogKey: options.inheritedFromDialogKey, parentDialogId: options.parentDialogId,
-            },
-            message,
-          }) }
+      ...(prepareDirectWorkMemorySource ? { prepareDirectWorkMemorySource } : {}),
+      ...(prepareDirectWorkMemorySource && freshDialog && !options.continueDialogId &&
+          !options.spaceId && options.freshLocalWorkRecallQuery !== undefined
+        ? { recallFreshWorkContext: async (message) => {
+            try {
+              if (!await prepareDirectWorkMemorySource(message)) return undefined;
+            } catch {
+              // Best effort: do not start reading without a verified local dialog.
+              return undefined;
+            }
+            const block = await resolveCliWorkContext({
+              env: options.env, dialogId: currentDialogId, requireLocalDialogAccess: true,
+              userInput: options.freshLocalWorkRecallQuery,
+              signal: options.abortSignal,
+            });
+            return { block };
+          } }
         : {}),
       ...(!options.ephemeral ? { resolveInjectedUserMessageId: async (messages) => resolvePersistedTurnUserMessageId({
         store: await getTurnStore(), userId, dialogId: currentDialogId, userMessages: messages,
@@ -2880,7 +2899,8 @@ async function executeLocalAgentTurnForCliWithAdapter(
         }
         options.onLoopEvent?.(event);
       },
-      ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+      // Even a non-interactive CLI run needs a stable lifetime for host MCP sessions.
+      abortSignal: options.abortSignal ?? new AbortController().signal,
       // 回合内注入（TUI 后台 run 唤醒直投）：透传给 local loop。
       ...(options.drainInjections ? { drainInjections: options.drainInjections } : {}),
       // tool-gist 化后 onToolEvent 无条件挂载（不再受 traceLocalTools 开关

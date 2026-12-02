@@ -1,7 +1,8 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // 路径: ai/agent/web/AgentForm.tsx
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate, useSearchParams } from "app/routing";
 import { toast } from "app/utils/toast"
 
@@ -40,8 +41,7 @@ import { deleteDbKey } from "app/hooks/deleteDbKey";
 import FormTitle from "render/web/form/FormTitle";
 import TabsNav from "render/web/ui/TabsNav";
 import { VersionHistoryPanel } from "create/version/VersionHistoryPanel";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
+import { useAppDispatch } from "app/store";
 import { useToken } from "identity";
 import { read } from "database/dbSlice";
 import type { Agent } from "app/types";
@@ -73,7 +73,7 @@ const AgentForm: React.FC<AgentFormProps> = ({
   const { t } = useTranslation("ai");
   const isCreate = mode === "create";
   const dispatch = useAppDispatch();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const token = useToken();
   const [showVersionPanel, setShowVersionPanel] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);

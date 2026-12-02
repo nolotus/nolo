@@ -1,6 +1,6 @@
 // 文件路径: database/actions/purge.ts
 
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { isTombstoneRecord } from "../tombstones";
 import {
@@ -17,7 +17,7 @@ import { fetchFromClientDb } from "./common";
  */
 export const purgeAction = async (
   payload: string | { dbKey: string; preferredServerOrigin?: string | null },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<{ dbKey: string; servers: string[] }> => {
   const { db: clientDb } = thunkApi.extra as import("app/store").AppExtra;
   const dbKey = typeof payload === "string" ? payload : payload.dbKey;

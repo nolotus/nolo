@@ -20,7 +20,7 @@
 //
 import "./MyContentPage.css";
 import React, { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
 import { LuPlus } from "react-icons/lu";
 

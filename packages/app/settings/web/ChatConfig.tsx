@@ -1,25 +1,15 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
-import {
-  selectAutoApproveSelfUpdateFields,
-  selectAiRecentContentLimit,
-  setSettings,
-  setAccountChatDisplayPreferences,
-  setAiRecentContentLimit,
-} from "app/settings/settingSlice";
+import { useTranslation } from "app/i18n/react";
 import ChatConfigSections from "./chat-config/ChatConfigSections";
-import { useAccountChatDisplayPreferences } from "app/settings/accountChatDisplayOwner";
+import { useChatUiPreferences, useUserPreference, useUserPreferencesActions } from "app/settings/userPreferencesStore";
 
 const ChatConfig: React.FC = () => {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
+  const preferences = useUserPreferencesActions();
 
-  const aiRecentContentLimit = useAppSelector(selectAiRecentContentLimit);
-  const autoApproveSelfUpdateFields = useAppSelector(
-    selectAutoApproveSelfUpdateFields
-  );
-  const { showScrollToTopButton, showScrollToBottomButton, showNewFileDiff, showShellTreeOutput } = useAccountChatDisplayPreferences();
+  const aiRecentContentLimit = useUserPreference((value) => value.aiRecentContentLimit);
+  const autoApproveSelfUpdateFields = useUserPreference((value) => value.autoApproveSelfUpdateFields);
+  const { showScrollToTopButton, showScrollToBottomButton, showNewFileDiff, showShellTreeOutput } = useChatUiPreferences();
 
   return (
     <>
@@ -31,27 +21,27 @@ const ChatConfig: React.FC = () => {
             const nextFields = autoApproveSelfUpdateFields.includes(field)
               ? autoApproveSelfUpdateFields.filter((item) => item !== field)
               : [...autoApproveSelfUpdateFields, field];
-            dispatch(setSettings({ autoApproveSelfUpdateFields: nextFields }));
+            void preferences.updatePolicy({ autoApproveSelfUpdateFields: nextFields }).catch(console.error);
           }}
           aiRecentContentLimit={aiRecentContentLimit}
           onAiRecentContentLimitChange={(value) =>
-            dispatch(setAiRecentContentLimit(value))
+            void preferences.updatePolicy({ aiRecentContentLimit: value }).catch(console.error)
           }
           showNewFileDiff={showNewFileDiff}
           onShowNewFileDiffChange={(value) =>
-            dispatch(setAccountChatDisplayPreferences({ showNewFileDiff: value }))
+            void preferences.updateChatUi({ showNewFileDiff: value }).catch(() => {})
           }
           showShellTreeOutput={showShellTreeOutput}
           onShowShellTreeOutputChange={(value) =>
-            dispatch(setAccountChatDisplayPreferences({ showShellTreeOutput: value }))
+            void preferences.updateChatUi({ showShellTreeOutput: value }).catch(() => {})
           }
           showScrollToTopButton={showScrollToTopButton}
           onShowScrollToTopButtonChange={(value) =>
-            dispatch(setAccountChatDisplayPreferences({ showScrollToTopButton: value }))
+            void preferences.updateChatUi({ showScrollToTopButton: value }).catch(() => {})
           }
           showScrollToBottomButton={showScrollToBottomButton}
           onShowScrollToBottomButtonChange={(value) =>
-            dispatch(setAccountChatDisplayPreferences({ showScrollToBottomButton: value }))
+            void preferences.updateChatUi({ showScrollToBottomButton: value }).catch(() => {})
           }
         />
       </div>

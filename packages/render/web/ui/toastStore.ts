@@ -13,6 +13,7 @@
 // 链条启动即崩（review 通道整体不可用）。拆分后非 UI 下游只接本文件，
 // StyleX 载体留在组件侧。
 
+import { atom } from "nanostores";
 import type { ReactNode } from "react";
 
 export type ToastType = "success" | "error" | "loading" | "default";
@@ -45,16 +46,13 @@ const raf: (cb: () => void) => void =
       };
 
 export class ToastStore {
-  private toasts: InternalToast[] = [];
-  private listeners = new Set<Listener>();
+  readonly $toasts = atom<InternalToast[]>([]);
   private nextId = 0;
 
-  subscribe = (listener: Listener): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  subscribe = (listener: Listener): (() => void) =>
+    this.$toasts.listen(() => listener());
 
-  getSnapshot = (): InternalToast[] => this.toasts;
+  getSnapshot = (): InternalToast[] => this.$toasts.get();
 
   add(item: {
     id?: string;
@@ -67,19 +65,19 @@ export class ToastStore {
     timeout?: number;
   }): string {
     const id = item.id ?? `toast-${++this.nextId}`;
-    const filtered = this.toasts.filter((t) => t.id !== id);
+    const filtered = this.$toasts.get().filter((t) => t.id !== id);
     const entry: InternalToast = { ...item, id, phase: "entering" };
-    this.toasts = [...filtered, entry];
-    this.notify();
+    this.$toasts.set([...filtered, entry]);
 
     // entering → visible next frame; removing data-starting-style fires the
     // CSS enter transition.
     raf(() =>
       raf(() => {
-        this.toasts = this.toasts.map((t) =>
-          t.id === id ? { ...t, phase: "visible" } : t,
+        this.$toasts.set(
+          this.$toasts.get().map((t) =>
+            t.id === id ? { ...t, phase: "visible" } : t,
+          ),
         );
-        this.notify();
       }),
     );
 
@@ -91,24 +89,21 @@ export class ToastStore {
   }
 
   close(id?: string) {
+    const current = this.$toasts.get();
     if (id) {
-      if (!this.toasts.some((t) => t.id === id)) return;
-      this.toasts = this.toasts.map((t) =>
-        t.id === id ? { ...t, phase: "exiting" } : t,
+      if (!current.some((t) => t.id === id)) return;
+      this.$toasts.set(
+        current.map((t) => (t.id === id ? { ...t, phase: "exiting" } : t)),
       );
     } else {
-      this.toasts = this.toasts.map((t) => ({ ...t, phase: "exiting" }));
+      this.$toasts.set(current.map((t) => ({ ...t, phase: "exiting" })));
     }
-    this.notify();
     setTimeout(() => {
-      this.toasts = id ? this.toasts.filter((t) => t.id !== id) : [];
-      this.notify();
+      this.$toasts.set(
+        id ? this.$toasts.get().filter((t) => t.id !== id) : [],
+      );
     }, EXIT_MS);
   }
-
-  private notify = () => {
-    this.listeners.forEach((fn) => fn());
-  };
 }
 
 // Module-level toast manager — usable from outside React (toast.ts adapter).

@@ -1,18 +1,13 @@
+import { atom } from "nanostores";
 import { useSyncExternalStore } from "react";
 
 type Preferences = Record<string, boolean>;
 type UserPreferences = { spaces: Preferences; categories: Preferences };
 // Each browser context owns its cache; server renders never share account preferences.
 const browserUsers = new WeakMap<Window, Map<string, UserPreferences>>();
-const listeners = new Set<() => void>();
-let version = 0;
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-const getSnapshot = () => version;
+const $version = atom(0);
+const subscribe = (listener: () => void) => $version.listen(() => listener());
+const getSnapshot = () => $version.get();
 const storageKey = (userId: string, kind: keyof UserPreferences) =>
   `nolo:work-dialog-space-${kind === "spaces" ? "groups" : "categories"}:${userId}`;
 
@@ -67,8 +62,7 @@ export function setWorkSpacePreference(
   } catch {
     /* Storage is optional. */
   }
-  version++;
-  listeners.forEach((listener) => listener());
+  $version.set($version.get() + 1);
 }
 export function useWorkSpacePreferences(
   userId: string,

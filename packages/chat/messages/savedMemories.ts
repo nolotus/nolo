@@ -7,14 +7,6 @@ export interface SavedMemoryItem {
   dbKey?: string;
 }
 
-export const isSavedMemorySourceKind = (
-  value: unknown,
-): value is SavedMemoryItem["sourceKind"] =>
-  value === "explicit-user-directive" ||
-  value === "agent-tool" ||
-  value === "inferred-understanding" ||
-  value === "dialog-learning";
-
 export function getSavedMemories(dialogConfig: any): SavedMemoryItem[] {
   if (!dialogConfig) return [];
   const list: any[] = [];

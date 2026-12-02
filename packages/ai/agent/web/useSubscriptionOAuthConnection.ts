@@ -1,8 +1,7 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getIsDesktopApp } from "app/utils/env";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { useToken } from "identity";
 
 export type SubscriptionOAuthConnection =
@@ -23,7 +22,7 @@ type StatusBody = {
 
 export function useSubscriptionOAuthConnection(provider: string | null) {
   const isDesktop = getIsDesktopApp();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const token = useToken() ?? "";
   const serverOrigin = useMemo(() => normalizeServerOrigin(currentServer) || (typeof window !== "undefined" ? window.location.origin : ""), [currentServer]);
   const [connection, setConnection] = useState<SubscriptionOAuthConnection>({

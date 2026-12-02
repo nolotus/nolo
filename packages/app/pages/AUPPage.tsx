@@ -1,10 +1,12 @@
 import * as stylex from "@stylexjs/stylex";
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
+import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
 import { policyPageStyles } from "./policyPageStyles";
 
 const AUPPage: React.FC = () => {
   const { t } = useTranslation("common");
+  usePageMeta(useStaticPageMeta("aup"));
 
   return (
     <div {...stylex.props(policyPageStyles.page)}>

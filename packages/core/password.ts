@@ -1,39 +1,25 @@
-// 子路径导入：只拉取 PBKDF2/SHA512/Base64 三个模块，避免全量 crypto-js
-// 把 blowfish/tripledes/rabbit 等用不到的算法带入首屏同步 bundle。
-// 输出与改前全量导入实现字节级一致（见 password.test.ts golden 断言）。
-//
-// crypto-js 是 CJS：
-// - `crypto-js/pbkdf2` 导出 CryptoJS.PBKDF2（helper 函数），可直接调用
-// - `crypto-js/enc-base64` 导出 CryptoJS.enc.Base64（编码器）
-// - PBKDF2 的 hasher 选项需要算法类 CryptoJS.algo.SHA512（HasherStatic），
-//   而非 `crypto-js/sha512` 导出的快捷函数 CryptoJS.SHA512（HasherHelper）。
-//   `crypto-js/sha512` 加载时会把算法类注册到共享 core 的 CryptoJS.algo，
-//   因此先 import 它（副作用），再从 `crypto-js/core` 取 algo.SHA512。
-// 子路径一律带 .js：crypto-js 没有 exports map，Node 的 ESM 解析器不会像 bun
-// 那样给裸子路径补扩展名，而 CLI 产物把 crypto-js 设为 external 后会原样保留这些 import。
-import PBKDF2 from "crypto-js/pbkdf2.js";
-import Base64 from "crypto-js/enc-base64.js";
-import "crypto-js/sha512.js";
-import CryptoJScore from "crypto-js/core.js";
+import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
+import { sha512 } from "@noble/hashes/sha2.js";
+import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { SALT, AUTH_VERSION } from "core/config";
+import { bytesToBase64 } from "./base64";
 
-const SHA512Algo = CryptoJScore.algo.SHA512;
-// 运行时防线：crypto-js/sha512 的副作用导入负责把算法类注册到 core。
-// 若该 import 被误删/tree-shake 掉，algo.SHA512 为 undefined，PBKDF2 会
-// 静默回退到默认 hasher(SHA256)，导致哈希算法被悄悄换掉（auth 级事故）。
-if (!SHA512Algo) {
-  throw new Error(
-    "crypto-js/sha512 not registered; subpath import order broken"
-  );
+// Legacy CryptoJS.PBKDF2 used keySize = 256 / AUTH_VERSION[1].keylen (32-bit words),
+// which equals (256 / keylen) * 4 bytes (32 bytes for keylen=32).
+const DK_LEN = (256 / AUTH_VERSION[1].keylen) * 4;
+let cachedSaltBytes: Uint8Array | null = null;
+
+function getSaltBytes(): Uint8Array {
+  if (!cachedSaltBytes) {
+    cachedSaltBytes = utf8ToBytes(SALT);
+  }
+  return cachedSaltBytes;
 }
 
 export const hashPasswordV1 = async (password: string): Promise<string> => {
-  const hash = PBKDF2(password, SALT, {
-    keySize: 256 / AUTH_VERSION[1].keylen,
-    iterations: AUTH_VERSION[1].iterations,
-    hasher: SHA512Algo,
+  const derived = pbkdf2(sha512, utf8ToBytes(password), getSaltBytes(), {
+    c: AUTH_VERSION[1].iterations,
+    dkLen: DK_LEN,
   });
-
-  // 将 salt 和 hash 组合存储
-  return hash.toString(Base64);
+  return bytesToBase64(derived);
 };

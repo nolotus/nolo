@@ -28,6 +28,7 @@ import {
   type ChromeConnectorRequestPayload,
 } from "../desktop-chrome-connector/chromeConnector";
 import { readOption } from "./cliEnvHelpers";
+import { readCliOptionOptional } from "./cliParseArgs";
 
 type ChromeIo = {
   stdout: (text: string) => void;
@@ -85,7 +86,10 @@ function readAllOptions(args: string[], flag: string): string[] {
 }
 
 function readIntOption(args: string[], flag: string, usage: string): number | undefined {
-  const raw = readOption(args, flag);
+  // 数值选项的值可以合法地以 "-" 开头（`scroll --delta-y -600`）。默认
+  // readOption 会把它当「下一个 flag」丢掉，负向滚动因此被静默忽略；
+  // 这里允许前导 "-"，非法值仍会在下面 parseInt 失败时报错。
+  const raw = readCliOptionOptional(args, flag, { allowLeadingDash: true });
   if (raw === undefined) return undefined;
   const value = Number.parseInt(raw, 10);
   if (!Number.isFinite(value)) {
@@ -119,6 +123,54 @@ function readNonNegativeIntOption(
     throw new Error(t("cliBrowserInvalidNumber", flag, usage));
   }
   return value;
+}
+
+/**
+ * A boolean switch with an optional explicit value, in every shape a shell hands it over:
+ * `--active`, `--active true`, `--active=false`, `--active false`, `--no-active`.
+ *
+ * Returns `undefined` when neither form is present, so the caller decides the default. An
+ * unparseable value is a usage error: `--active maybe` must never silently mean `true` (that is how
+ * `open-tab --active false` used to steal the user's focus).
+ */
+function readBooleanOption(
+  args: string[],
+  flag: string,
+  negatedFlag: string,
+  usage: string,
+): boolean | undefined {
+  const negated = args.includes(negatedFlag);
+  let positive: boolean | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    let raw: string;
+    if (arg === flag) {
+      const next = args[index + 1];
+      // Only `--x` / `-h` count as "the flag was bare". `-1` is a (bad) value and must be rejected
+      // as one, not silently dropped and answered with the default.
+      raw = next !== undefined && !(next.startsWith("--") || next === "-h") ? next : "true";
+    } else if (arg.startsWith(`${flag}=`)) {
+      raw = arg.slice(flag.length + 1);
+    } else {
+      continue;
+    }
+    const value = raw.trim().toLowerCase();
+    const parsed = value === "true" || value === "1" ? true : value === "false" || value === "0" ? false : null;
+    if (parsed === null) {
+      throw new Error(`Invalid value for ${flag}: ${JSON.stringify(raw)}. Use ${flag} true|false. Usage: ${usage}`);
+    }
+    if (positive !== undefined && positive !== parsed) {
+      throw new Error(`Conflicting values for ${flag}. Usage: ${usage}`);
+    }
+    positive = parsed;
+  }
+  if (negated) {
+    if (positive === true) {
+      throw new Error(`Provide only one of ${flag} or ${negatedFlag}. Usage: ${usage}`);
+    }
+    return false;
+  }
+  return positive;
 }
 
 function requireTabId(args: string[], usage: string): string {
@@ -175,13 +227,16 @@ export const CHROME_OPS_SUBCOMMANDS: Record<string, ChromeSubcommandSpec> = {
   },
   "open-tab": {
     action: "open_tab",
-    usage: "nolo browser open-tab --url <url> [--active]",
+    usage: "nolo browser open-tab --url <url> [--active | --active true|false | --no-active]",
     payload: (args, usage) => {
       const url = readTrimmedOption(args, "--url");
       if (!url) {
         throw new Error(t("cliBrowserMissingUrl", usage));
       }
-      return { url, active: args.includes("--active") };
+      // `active` defaults to true (the extension and browser_open_tab agree), and the value is
+      // parsed rather than merely detected, so `--active false` really does keep focus where it is.
+      const active = readBooleanOption(args, "--active", "--no-active", usage);
+      return { url, active: active !== false };
     },
   },
   "close-tab": {
@@ -192,7 +247,7 @@ export const CHROME_OPS_SUBCOMMANDS: Record<string, ChromeSubcommandSpec> = {
   "read-page": {
     action: "read_page",
     usage:
-      "nolo browser read-page --tab <id> [--selector <css>] [--detail compact|full] [--max-elements N] [--offset N] [--viewport]",
+      "nolo browser read-page --tab <id> [--selector <css>] [--detail compact|full] [--max-elements N (<=35)] [--offset N] [--viewport] [--no-text | --include-text]",
     payload: (args, usage) => {
       const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
       const selector = readTrimmedOption(args, "--selector");
@@ -204,18 +259,31 @@ export const CHROME_OPS_SUBCOMMANDS: Record<string, ChromeSubcommandSpec> = {
       const offset = readNonNegativeIntOption(args, "--offset", usage);
       if (offset !== undefined) payload.offset = offset;
       if (args.includes("--viewport")) payload.viewportOnly = true;
+      // Paging through a page drops the repeated page text by default; these two flags make the
+      // choice explicit instead of implicit (`--include-text` re-sends it on every page).
+      const noText = args.includes("--no-text");
+      const includeText = args.includes("--include-text");
+      if (noText && includeText) {
+        throw new Error(`Provide only one of --no-text or --include-text. Usage: ${usage}`);
+      }
+      if (noText) payload.includeText = false;
+      if (includeText) payload.includeText = true;
       return payload;
     },
   },
   click: {
     action: "click",
     usage:
-      "nolo browser click --tab <id> (--ref <elementRef> | --selector <css>) [--approval-id <id>]",
-    payload: (args, usage) =>
-      withApprovalId(args, {
+      "nolo browser click --tab <id> (--ref <elementRef> | --selector <css>) [--settle-ms N (0..2000)] [--approval-id <id>]",
+    payload: (args, usage) => {
+      const settleMs = readNonNegativeIntOption(args, "--settle-ms", usage);
+      return withApprovalId(args, {
         tabId: requireTabId(args, usage),
         ...requireTarget(args, usage),
-      }),
+        // Only sent when asked for; the extension owns the default settle window.
+        ...(settleMs !== undefined ? { settleMs } : {}),
+      });
+    },
   },
   type: {
     action: "type",

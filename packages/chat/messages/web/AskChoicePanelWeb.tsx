@@ -30,7 +30,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { LuCheck, LuSquare, LuArrowRight, LuTrash2 } from "react-icons/lu";
+import { LuCheck, LuSquare, LuArrowRight } from "react-icons/lu";
 import { useAppDispatch } from "app/store";
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import {
@@ -62,7 +62,6 @@ interface AskChoicePanelWebProps {
   toolPayload?: any;
   dbKey?: string;
   interactive?: boolean;
-  onDelete?: () => void;
   /** tool-message id，宿主持久化用；面板自身不落库。 */
   messageId?: string;
   /**
@@ -78,7 +77,6 @@ const AskChoicePanelWeb: React.FC<AskChoicePanelWebProps> = ({
   toolPayload,
   dbKey,
   interactive = true,
-  onDelete,
   messageId,
   onResolve,
   variant = "default",
@@ -297,17 +295,6 @@ const AskChoicePanelWeb: React.FC<AskChoicePanelWebProps> = ({
 
   return (
     <div {...stylex.props(styles.wrap, variant === "inline" && styles.wrapInline)}>
-      {onDelete && (
-        <button
-          type="button"
-          {...stylex.props(styles.deleteButton)}
-          onClick={onDelete}
-          title="删除"
-          aria-label="删除"
-        >
-          <LuTrash2 size={14} aria-hidden="true" />
-        </button>
-      )}
 
       {questions.length > 1 && (
         <div {...stylex.props(styles.tabs)} role="tablist">

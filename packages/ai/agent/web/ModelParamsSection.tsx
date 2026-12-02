@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { FormField } from "render/web/form/FormField";
 import { Slider } from "render/web/form/Slider";
 import RadioGroup from "render/web/form/RadioGroup";

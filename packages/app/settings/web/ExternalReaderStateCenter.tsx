@@ -5,8 +5,8 @@ import {
   LuClock,
   LuRefreshCw,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
+import { useTranslation } from "app/i18n/react";
+import type { TFunction } from "app/i18n/fastI18n";
 import Button from "render/web/ui/Button";
 
 type ReaderStatus = "unknown" | "ready" | "needs_login" | "blocked" | "error";
