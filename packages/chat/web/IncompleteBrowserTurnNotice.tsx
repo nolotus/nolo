@@ -1,6 +1,7 @@
+import { useDialogMessages } from "chat/messages/storeMessage";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import {
   handleSendMessage,
   useActiveControllers,
@@ -8,7 +9,6 @@ import {
 } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import {
-  selectAllMsgs,
   useMessagesLoadingState,
 } from "chat/messages/messageSlice";
 import { useMessageDelete } from "chat/messages/hooks/useMessageDelete";
@@ -159,7 +159,7 @@ export const IncompleteBrowserTurnNotice: React.FC<{ dialogId: string }> = ({
   const dialogKey = dialogConfig?.dbKey ?? null;
   const hasReplyAgent =
     Array.isArray(dialogConfig?.cybots) && dialogConfig.cybots.length > 0;
-  const messages = useAppSelector((state) => selectAllMsgs(state, dialogId));
+  const messages = useDialogMessages(dialogId);
   const { isLoadingInitial } = useMessagesLoadingState(dialogId);
   const activeControllers = useActiveControllers(dialogKey);
   const recoveredForegroundTurn = useRecoveredForegroundTurn(dialogKey);

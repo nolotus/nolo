@@ -1,6 +1,7 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate, useLocation } from "app/routing";
 import { LEGAL_LINKS } from "app/constants/legalLinks";
 import {
@@ -35,7 +36,6 @@ import { cloudLazy } from "identity/cloudLazy";
 import { selectIdentityUserBalance } from "identity/selectors";
 import { read, selectById } from "database/dbSlice";
 import { createUserKey } from "database/keys";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
 import { resolveAvatarUrl } from "ai/agent/avatarUtils";
 import { Tooltip } from "render/web/ui/Tooltip";
 import Avatar from "render/web/ui/Avatar";
@@ -181,7 +181,7 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
   const users = useAccounts();
   const currentUserId = useUserId();
   const balance = useAppSelector(selectIdentityUserBalance);
-  const currentServer = useAppSelector(selectRuntimeCurrentServer);
+  const currentServer = useRuntimeCurrentServer();
 
   // --- 通知逻辑 ---
   useUserNotifications();

@@ -505,7 +505,36 @@ export function applyOutputChunkToCurrentTurn(
   return true;
 }
 
-function styleAssistantTurn(content: string, colorEnabled: boolean, state = assistantLayoutState()): string {
+/** True when the first non-tool prose line will be a rendered box (table or code fence). */
+function firstAnchorIsBoxBlock(content: string, state: AssistantLayoutState): boolean {
+  if (state.anchored) return false;
+  let inTool = state.inToolBlock;
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const plain = stripAnsi(lines[i] ?? "");
+    if (plain.trim().length === 0 || plain.startsWith("[nolo]")) continue;
+    if (/^[●▸✦✗]/.test(plain)) {
+      inTool = true;
+      continue;
+    }
+    if (inTool && /^\s+/.test(plain)) continue;
+    const trimmed = plain.trim();
+    if (/^[ ]{0,3}(?:`{3,}|~{3,})/.test(plain)) return true;
+    const next = stripAnsi(lines[i + 1] ?? "").trim();
+    if (trimmed.includes("|") && next.includes("|") && /^[|:\-\s]+$/.test(next)) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function styleAssistantTurn(
+  content: string,
+  colorEnabled: boolean,
+  state = assistantLayoutState(),
+  contentWidth?: number,
+): string {
   // Tool rows arrive padded for standalone output. Remove only their surface
   // padding before history wrapping; margins are painted at the viewport edge.
   content = content.split("\n").map(line =>
@@ -513,13 +542,26 @@ function styleAssistantTurn(content: string, colorEnabled: boolean, state = assi
       ? line.replace(/ +(?=(?:\x1b\[[0-9;]*m)*$)/, "")
       : line,
   ).join("\n");
+  // When the first anchored line is a box block (table / code fence), the ◈
+  // prefix + 2-space continuation indent consume 2 columns, so size tables
+  // within `contentWidth - 2` to prevent wrapTranscriptLine from splitting borders.
+  const boxNeedsAnchorIndent = firstAnchorIsBoxBlock(content, state);
+  const tableWidth =
+    typeof contentWidth === "number" && contentWidth > 0
+      ? Math.max(1, contentWidth - (boxNeedsAnchorIndent ? 2 : 0))
+      : undefined;
+  const formatted = formatAssistantDisplay(content, {
+    trimEdges: false,
+    width: tableWidth,
+  });
   const highlighted = colorEnabled
-    ? formatAssistantDisplay(content, { trimEdges: false })
+    ? formatted
     : resolveCliHyperlinkEnabled()
-      ? stripAnsiKeepingOsc8(formatAssistantDisplay(content, { trimEdges: false }))
-      : stripAnsi(formatAssistantDisplay(content, { trimEdges: false }));
+      ? stripAnsiKeepingOsc8(formatted)
+      : stripAnsi(formatted);
   const rawLines = highlighted.split("\n");
   let { anchored, inToolBlock } = state;
+  let alignAnchoredBoxBlock = false;
   const styledLines = rawLines.map((line) => {
     const plain = stripAnsi(line);
     if (!anchored && plain.trim().length > 0 && !plain.startsWith("[nolo]")) {
@@ -531,11 +573,23 @@ function styleAssistantTurn(content: string, colorEnabled: boolean, state = assi
       } else {
         inToolBlock = false;
         anchored = true;
+        if (/^(?:[┌╭]─|\+-)/.test(plain)) {
+          alignAnchoredBoxBlock = true;
+        }
         const anchorPrefix = colorEnabled
           ? `${themeColorSequence("chrome")}◈\x1b[39m `
           : "◈ ";
         return `${anchorPrefix}${line}`;
       }
+    } else if (alignAnchoredBoxBlock) {
+      // Align remaining rows of an anchored table / code fence under the 2-col ◈ prefix.
+      if (/^(?:[│├└╰]|\||\+-)/.test(plain)) {
+        if (/^[└╰]─/.test(plain)) {
+          alignAnchoredBoxBlock = false;
+        }
+        return `  ${line}`;
+      }
+      alignAnchoredBoxBlock = false;
     }
     return line.startsWith("[nolo]") && colorEnabled
       ? themeText(line, "chrome", true)
@@ -734,7 +788,7 @@ function layoutTextRows(
   // Measure starts from the incoming block state, not the styling pass's
   // end state (a later prose line may already have exited a tool block).
   let { inToolBlock, fenceMarker, inRenderedFence } = state;
-  const styledEntry = styleAssistantTurn(content, colorEnabled, state);
+  const styledEntry = styleAssistantTurn(content, colorEnabled, state, contentWidth);
   const styledLines = styledEntry.split("\n");
   const rawLines = content.split("\n");
   let rawIdx = 0;
@@ -782,9 +836,10 @@ function layoutTextRows(
     }
     // ASCII fences have one leading corner and no further '+' junctions.
     // Table borders (+---+---+) and ordinary '+-' prose are not fences.
-    const asciiFence = /^\+(?:-{24}|- [^+]+ -{4,})$/.test(plain);
-    const renderedOpen = /^[┌╭]─/.test(plain) || (asciiFence && !inRenderedFence);
-    const renderedClose = /^[└╰]─/.test(plain) || (asciiFence && inRenderedFence);
+    const trimmedPlain = plain.trimStart();
+    const asciiFence = /^\+(?:-{24}|- [^+]+ -{4,})$/.test(trimmedPlain);
+    const renderedOpen = /^[┌╭]─/.test(trimmedPlain) || (asciiFence && !inRenderedFence);
+    const renderedClose = /^[└╰]─/.test(trimmedPlain) || (asciiFence && inRenderedFence);
     if (renderedOpen && !inRenderedFence) inRenderedFence = true;
     if (/^[●▸✦✗]/.test(plain)) inToolBlock = true;
     else if (plain.trim() && !/^\s/.test(plain)) inToolBlock = false;

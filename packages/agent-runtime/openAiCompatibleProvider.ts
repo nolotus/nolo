@@ -1,3 +1,5 @@
+import { resolveNativeToolDiscoveryProtocol, splitHostedToolDiscovery } from "./toolDiscovery";
+import type { AuthorizedMcpDiscoveryTool } from "./toolDiscovery";
 import { estimateTokenCount } from "../ai/context/tokenUtils";
 import { resolveToolImagePolicy } from "../ai/llm/agentCapabilities";
 /**
@@ -74,6 +76,12 @@ import {
 } from "./outboundRequestDiagnostics";
 import { isAbortError } from "core/abortError";
 import { buildResponsesRequestBody } from "../integrations/openai/responsesRequestBody";
+import { projectChatUsage } from "../integrations/openai/responsesJsonToChatCompletions";
+import {
+  hasDeferrableResponsesTools,
+  prepareResponsesToolDiscovery,
+  finishResponsesToolDiscovery,
+} from "../integrations/openai/responsesToolDiscovery";
 import { normalizeChatCompletionsBodyForProvider } from "../integrations/openai/providerBodyCompatibility";
 import {
   extractReasoningFromResponseOutput,
@@ -93,6 +101,8 @@ export type OpenAiCompatibleProviderConfig = {
   hasVision?: boolean;
   requestOptions: Record<string, number | string>;
   wire?: "responses" | "chat.completions";
+  enableToolDiscovery?: boolean;
+  openAiSearchMode?: "client" | "hosted";
   /**
    * 实际上游 provider id（usage 白名单查询用）。平台托管分流时设置（baseten /
    * runinfra / google…）；对外 provider 语义仍是 "nolo"——计费归属与错误分类
@@ -114,6 +124,17 @@ export function resolveOpenAiCompatibleWire(config: {
 }): "responses" | "chat.completions" {
   if (config.wire) return config.wire;
   return isOpenAiResponsesEndpoint(config.endpoint) ? "responses" : "chat.completions";
+}
+
+function resolveResponsesDiscoveryProtocol(config: OpenAiCompatibleProviderConfig) {
+  const protocol = resolveNativeToolDiscoveryProtocol({
+    ...config, optInFlag: config.enableToolDiscovery, apiFormat: resolveOpenAiCompatibleWire(config),
+  });
+  return protocol === "anthropic-hosted" ? undefined : protocol;
+}
+
+export function usesNativeToolDiscovery(config: OpenAiCompatibleProviderConfig): boolean {
+  return !!resolveResponsesDiscoveryProtocol(config);
 }
 
 const PROMPT_CACHE_KEY_PROVIDERS = new Set([
@@ -141,6 +162,8 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
   providerConfig: OpenAiCompatibleProviderConfig;
   messages: AgentRuntimeChatMessage[];
   tools?: OpenAiCompatibleTool[];
+  /** Optional current host-authorized snapshot, never populated from history or requestOptions. */
+  mcpDiscoveryTools?: readonly AuthorizedMcpDiscoveryTool[];
   stream?: boolean;
   /** Stable conversation id (dialogId, else agent key); sent as x-opencode-session to OpenCode Go only. */
   sessionId?: string;
@@ -151,9 +174,17 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
    */
   shapingCounts?: RequestShapingCounts;
   requestFacts?: OutboundRequestFacts;
-}) {
+}): {
+  url: string;
+  toolDiscovery?: NonNullable<ReturnType<typeof prepareResponsesToolDiscovery>>;
+  init: { method: string; headers: Record<string, string>; body: string };
+} {
   const isResponses = resolveOpenAiCompatibleWire(args.providerConfig) === "responses";
-  const shouldStripReasoning = shouldStripReasoningContentForOutbound(
+  const discoveryProtocol = resolveResponsesDiscoveryProtocol(args.providerConfig);
+  const retainToolDiscovery = !!discoveryProtocol &&
+    hasDeferrableResponsesTools(args.tools);
+  // DeepSeek Responses takes replayed thinking as reasoning items; its Chat wire rejects the string field.
+  const shouldStripReasoning = !retainToolDiscovery && shouldStripReasoningContentForOutbound(
     args.providerConfig.provider,
     args.providerConfig.model,
   );
@@ -186,7 +217,7 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
   // defensive compatibility measure. The marker never reaches the wire (see
   // the leak assertions in openAiCompatibleProvider.test.ts /
   // openAiCompatibleMessages.test.ts).
-  const sanitizedMessages = sanitizeForOutbound(args.messages, args.tools);
+  const sanitizedMessages = sanitizeForOutbound(args.messages, args.tools, { retainToolDiscovery });
   const toolImagePolicy = resolveToolImagePolicy({
     routeKind: isResponses ? "responses" : "openai-compatible",
     legacySupportsToolImages: isResponses ? false : undefined,
@@ -255,6 +286,7 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
   const body = isResponses
     ? buildResponsesRequestBody(rawBody, args.providerConfig.model, {
         ...toolImagePolicy,
+        retainToolDiscovery,
       })
     : normalizeChatCompletionsBodyForProvider({
         body: rawBody,
@@ -262,6 +294,17 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
         model: args.providerConfig.model,
         endpoint: args.providerConfig.endpoint,
       });
+
+  const toolDiscovery = retainToolDiscovery
+    ? prepareResponsesToolDiscovery(body,
+        args.messages.find((message) => message.compactedToolLoading)?.compactedToolLoading,
+        args.mcpDiscoveryTools, discoveryProtocol)
+    : undefined;
+  if (retainToolDiscovery && !toolDiscovery) {
+    return buildOpenAiCompatibleChatCompletionRequest({
+      ...args, providerConfig: { ...args.providerConfig, enableToolDiscovery: false },
+    });
+  }
 
   // 诊断收集：thinking / reasoning_effort 取自**最终 normalized body**（协议判定
   // 之后），shaping 计数取自本次实际发生的注入/剥离。两者都不进入 wire body。
@@ -283,6 +326,7 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
 
   return {
     url: endpoint,
+    ...(toolDiscovery ? { toolDiscovery } : {}),
     init: {
       method: "POST",
       headers,
@@ -295,10 +339,11 @@ export function parseOpenAiCompatibleResponsesResponse(args: {
   providerConfig: OpenAiCompatibleProviderConfig;
   data: any;
   trace: AgentRuntimeChatMessage[];
+  strictToolSnapshot?: boolean;
 }): AgentRuntimeResult {
   const content = extractTextFromResponseOutput(args.data);
   const reasoning = extractReasoningFromResponseOutput(args.data);
-  const tool_calls = extractToolCallsFromResponseOutput(args.data);
+  const tool_calls = extractToolCallsFromResponseOutput(args.data, { strictSnapshot: args.strictToolSnapshot });
   const u = args.data?.usage;
   const usage =
     u && typeof u === "object"
@@ -434,6 +479,8 @@ export async function executeOpenAiCompatibleChatCompletion(args: {
   providerConfig: OpenAiCompatibleProviderConfig;
   messages: AgentRuntimeChatMessage[];
   tools?: OpenAiCompatibleTool[];
+  /** Optional current host-authorized snapshot, never populated from history or requestOptions. */
+  mcpDiscoveryTools?: readonly AuthorizedMcpDiscoveryTool[];
   fetchImpl: FetchLike;
   stream?: boolean;
   onTextDelta?: (chunk: string) => void;
@@ -466,6 +513,7 @@ export async function executeOpenAiCompatibleChatCompletion(args: {
   projectionStats?: ToolArgsProjectionStats;
 }): Promise<AgentRuntimeResult> {
   const isResponses = resolveOpenAiCompatibleWire(args.providerConfig) === "responses";
+  const strictResponses = usesNativeToolDiscovery(args.providerConfig);
 
   // Observed provider-call timing：从请求发出（含 401 刷新重试）到完整收尾。
   const timingTracker = createProviderCallTimingTracker();
@@ -485,6 +533,7 @@ export async function executeOpenAiCompatibleChatCompletion(args: {
       })
     : undefined;
   let diagnosticAttempt = 0;
+  let toolDiscovery: ReturnType<typeof prepareResponsesToolDiscovery>;
   const terminalIfEnabled = (
     outcome: Parameters<NonNullable<typeof diagnosticCall>["terminal"]>[1],
   ) => diagnosticCall?.terminal(diagnosticAttempt, outcome);
@@ -501,11 +550,13 @@ export async function executeOpenAiCompatibleChatCompletion(args: {
           : { ...args.providerConfig, apiKey },
       messages: args.messages,
       tools: args.tools,
+      mcpDiscoveryTools: args.mcpDiscoveryTools,
       stream: args.stream,
       sessionId: args.sessionId,
       ...(requestFacts ? { requestFacts } : {}),
       ...(requestFacts ? { shapingCounts: createRequestShapingCounts() } : {}),
     });
+    toolDiscovery = request.toolDiscovery;
     if (requestFacts) diagnosticCall?.dispatch(diagnosticAttempt, requestFacts);
     return args.fetchImpl(request.url, {
       ...request.init,
@@ -589,25 +640,49 @@ export async function executeOpenAiCompatibleChatCompletion(args: {
     terminalIfEnabled("completed");
     return { ...result, ...(usage ? { usage } : {}) };
   };
+  const finishDiscovery = (calls: NonNullable<AgentRuntimeResult["tool_calls"]>, usage: unknown, output?: unknown): ReturnType<typeof splitHostedToolDiscovery> => {
+    try {
+      const discovery = finishResponsesToolDiscovery(calls, toolDiscovery, output);
+      return toolDiscovery?.protocol === "openai-hosted"
+        ? splitHostedToolDiscovery(discovery.calls, discovery.results)
+        : discovery;
+    } catch (error) {
+      if (error instanceof Error && usage) Object.assign(error, { usage });
+      throw error;
+    }
+  };
 
   try {
       if (isEventStream) {
         if (isResponses) {
           const streamed = await readResponsesSseCompletion({
           response: res,
+          signal: args.signal,
           ...(args.onTextDelta ? { onTextDelta: args.onTextDelta } : {}),
           ...(args.onReasoningDelta ? { onReasoningDelta: args.onReasoningDelta } : {}),
           onMeaningfulDelta: observeMeaningful,
+          ...(strictResponses ? { requireResponseCompleted: true, authoritativeCompletedTools: true } : {}),
         });
+        args.signal?.throwIfAborted();
+        if (strictResponses && (!streamed.stream_complete ||
+          streamed.completed_response?.status !== "completed" ||
+          !Array.isArray(streamed.completed_response.output))) {
+          throw Object.assign(new Error("Responses tool discovery stream ended without response.completed."), {
+            usage: streamed.usage,
+          });
+        }
+        const discovery = finishDiscovery(streamed.tool_calls ?? [], streamed.usage, streamed.completed_response?.output);
         return withTiming({
           content: streamed.content,
           model: args.providerConfig.model,
           provider: args.providerConfig.provider,
-          ...(streamed.tool_calls ? { tool_calls: streamed.tool_calls } : {}),
+          ...(discovery.calls.length ? { tool_calls: discovery.calls, finish_reason: "tool_calls" } : {}),
+          ...(discovery.results.length ? { toolDiscoveryResults: discovery.results } : {}),
+          ...(discovery.completed?.length ? { completedToolDiscovery: discovery.completed } : {}),
           ...(streamed.reasoning_content ? { reasoning_content: streamed.reasoning_content } : {}),
           ...(streamed.usage ? { usage: streamed.usage } : {}),
           ...(streamed.stream_complete ? { stream_complete: true } : {}),
-          ...(streamed.finish_reason ? { finish_reason: streamed.finish_reason } : {}),
+          ...(!discovery.calls.length && streamed.finish_reason ? { finish_reason: streamed.finish_reason } : {}),
           ...(streamed.leaked_protocol_intercepted ? { leaked_protocol_intercepted: true } : {}),
           trace: args.messages,
         });
@@ -641,11 +716,30 @@ export async function executeOpenAiCompatibleChatCompletion(args: {
     }
   
     if (isResponses) {
-      return withTiming(parseOpenAiCompatibleResponsesResponse({
-        providerConfig: args.providerConfig,
-        data,
-        trace: args.messages,
-      }));
+      const usage = strictResponses ? projectChatUsage(data?.usage) : undefined;
+      if (strictResponses && (data?.status !== "completed" || data.error || !Array.isArray(data.output))) {
+        throw Object.assign(new Error("Responses did not complete the tool discovery round."), { usage });
+      }
+      let result: AgentRuntimeResult;
+      try {
+        result = parseOpenAiCompatibleResponsesResponse({
+          providerConfig: args.providerConfig,
+          data,
+          trace: args.messages,
+          strictToolSnapshot: strictResponses,
+        });
+      } catch (error) {
+        if (error instanceof Error && usage) Object.assign(error, { usage });
+        throw error;
+      }
+      const discovery = finishDiscovery(result.tool_calls ?? [], usage, data.output);
+      return withTiming({
+        ...result,
+        ...(usage ? { usage } : {}),
+        ...(discovery.calls.length ? { tool_calls: discovery.calls, finish_reason: "tool_calls" } : {}),
+        ...(discovery.results.length ? { toolDiscoveryResults: discovery.results } : {}),
+        ...(discovery.completed?.length ? { completedToolDiscovery: discovery.completed } : {}),
+      });
     }
   
     return withTiming(parseOpenAiCompatibleChatCompletionResponse({
@@ -668,7 +762,13 @@ export function describeOpenAiCompatibleRequestBudget(args: {
   providerConfig: OpenAiCompatibleProviderConfig;
   tools?: OpenAiCompatibleTool[];
 }): import("./hostAdapter").AgentRuntimeRequestBudget {
-  const request = buildOpenAiCompatibleChatCompletionRequest({ ...args, messages: [] });
+  // The admission estimator counts compact discovery references in history. Reserve the
+  // full schema budget until it can account for actual definitions appended during replay.
+  const request = buildOpenAiCompatibleChatCompletionRequest({
+    ...args,
+    providerConfig: { ...args.providerConfig, enableToolDiscovery: false },
+    messages: [],
+  });
   const body = JSON.parse(request.init.body);
   const cap = body.max_completion_tokens ?? body.max_output_tokens ?? body.max_tokens;
   return {

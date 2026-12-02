@@ -1,4 +1,4 @@
-import type { i18n as I18nInstance } from "i18next";
+import type { i18n as I18nInstance } from "app/i18n/fastI18n";
 import { Language, SUPPORTED_LANGUAGES } from "app/i18n/types";
 
 const supportedLanguages = SUPPORTED_LANGUAGES;

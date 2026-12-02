@@ -1,3 +1,4 @@
+import type { AppCatalogFields } from "core/appCatalog";
 import { deriveAppIdFromRouteKey, isAppRouteKey, resolveAppRouteKey } from "app/utils/appKeys";
 import { normalizeAppHttpUrl } from "app/utils/appRuntimeUrl";
 import { toTimestampMs } from "core/timestamp";
@@ -5,20 +6,32 @@ import type { ContentIcon } from "render/contentIcon/types";
 
 export type AppVisibility = "private" | "unlisted" | "public";
 export type AppDeployMode = "platform";
+export type DomainDnsVerification =
+  | "verified_a"
+  | "verified_cname"
+  | "verified_proxy"
+  | "pending"
+  | "lookup_error";
+export type DomainHttpsReachability = "reachable" | "unreachable" | "unverified";
 
 export interface CustomDomain {
   hostname: string;
   url: string;
   mode: "platform_a" | string;
   pendingDns?: boolean;
+  bindingAuthority?: "bound";
+  dnsVerification?: DomainDnsVerification;
+  httpsReachability?: DomainHttpsReachability;
   dnsRecordType?: "A" | string;
   aRecords?: string[];
+  cnameTargets?: string[];
   verifiedAt?: string;
 }
 
-export interface AppSummary {
+export interface AppSummary extends Omit<AppCatalogFields, "sourceKind"> {
   name: string;
   url: string | null;
+  sourceKind?: AppCatalogFields["sourceKind"] | "external-git";
   appId?: string;
   appKey?: string;
   /** 承载该记录的 server（读取/副本来源），不是原部署位置。 */
@@ -35,7 +48,8 @@ export interface AppSummary {
   ownerUserId?: string;
 }
 
-export interface AppSummaryRecord {
+export interface AppSummaryRecord extends Omit<AppCatalogFields, "sourceKind"> {
+  sourceKind?: AppCatalogFields["sourceKind"] | "external-git";
   appId?: string;
   appKey?: string;
   dbKey?: string;
@@ -109,9 +123,16 @@ export function toAppSummary(
   // 服务端下发的 url 优先保留；缺 url 时按部署位置兜底，再退到承载来源。
   const recordedUrl = normalizeAppHttpUrl(record.url);
 
+  const isManagedAppSource = (sourceKind?: string | null) =>
+    sourceKind === "managed-git" || sourceKind === "external-git";
+
   return {
     name,
-    url: recordedUrl ?? buildAppUrl(versionServerOrigin ?? hostServerOrigin, appId),
+    url: isManagedAppSource(record.sourceKind) ? recordedUrl ?? null : recordedUrl ?? buildAppUrl(versionServerOrigin ?? hostServerOrigin, appId),
+    ...(record.sourceKind ? { sourceKind: record.sourceKind } : {}),
+    ...(record.capabilities ? { capabilities: record.capabilities } : {}),
+    ...(record.deploymentState ? { deploymentState: record.deploymentState } : {}),
+    ...(record.framework ? { framework: record.framework } : {}),
     appId,
     appKey,
     serverOrigin: hostServerOrigin,

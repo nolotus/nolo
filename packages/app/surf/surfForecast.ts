@@ -3,7 +3,7 @@
 // 的拉取与解析、明日三个时段的聚合、潮汐状态推导（由 SG 潮汐极值推导）、16 方位中文。
 // 设计为纯函数 + 可注入依赖，便于独立单测；组件只负责调用与渲染。
 
-import { formatInTimeZone, zonedTimeToUtc } from "date-fns-tz";
+import { formatInTimeZone, zonedDateTimeToUtc } from "core/dateDisplay";
 
 /** 默认浪点（双月湾）。这是用户本地首次配置的默认值，不是全局数据真值。 */
 export const SURF_SPOT = {
@@ -269,7 +269,7 @@ export function addDaysDateKey(dateKey: string, days: number): string {
  * 用 date-fns-tz 的 zonedTimeToUtc 正确构造该时区日期起点。
  */
 export function dateKeyToUtcIso(dateKey: string): string {
-  return zonedTimeToUtc(`${dateKey}T00:00:00`, SURF_TIMEZONE).toISOString();
+  return zonedDateTimeToUtc(`${dateKey}T00:00:00`, SURF_TIMEZONE).toISOString();
 }
 
 /** SG 潮汐代理窗口：覆盖目标日期全天（含前后边界极值），1 次请求。 */

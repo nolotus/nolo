@@ -50,10 +50,12 @@ const RUN_GIT_TIMEOUT_MS = 10_000;
 async function runGit(
   args: string[],
   cwd: string,
-  options: { trim?: boolean } = {}
+  options: { trim?: boolean; workspaceOnly?: boolean } = {}
 ): Promise<string | null> {
   const proc = spawnProcess({
-    cmd: ["git", ...args],
+    cmd: options.workspaceOnly
+      ? ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=", ...args]
+      : ["git", ...args],
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -96,8 +98,8 @@ export function parseStatusChangedFiles(statusShort: string | null): string[] {
     .filter(Boolean))];
 }
 
-export async function readConnectorGitHead(cwd: string): Promise<string | null> {
-  return runGit(["rev-parse", "HEAD"], cwd);
+export async function readConnectorGitHead(cwd: string, options?: { workspaceOnly?: boolean }): Promise<string | null> {
+  return runGit(["rev-parse", "HEAD"], cwd, options);
 }
 
 export async function collectConnectorRunArtifact(args: {
@@ -105,14 +107,20 @@ export async function collectConnectorRunArtifact(args: {
   baseSha?: string | null;
   exitStatus: "completed" | "failed";
   error?: string;
+  workspaceOnly?: boolean;
 }): Promise<ConnectorRunArtifact> {
   const collectedAt = new Date().toISOString();
   try {
+    const scope = args.workspaceOnly ? ["--", "."] : [];
+    const submoduleOptions = args.workspaceOnly ? ["--ignore-submodules=all"] : [];
+    const untrackedOptions = args.workspaceOnly ? ["--untracked-files=all"] : [];
+    const diffOptions = args.workspaceOnly ? ["--no-ext-diff", "--no-textconv", ...submoduleOptions] : [];
+    const options = { workspaceOnly: args.workspaceOnly };
     const [headSha, statusShort, diffStat, patchText] = await Promise.all([
-      readConnectorGitHead(args.cwd),
-      runGit(["status", "--short"], args.cwd, { trim: false }),
-      runGit(["diff", "--stat"], args.cwd),
-      runGit(["diff", "--no-color", "--unified=3"], args.cwd),
+      readConnectorGitHead(args.cwd, options),
+      runGit(["status", "--short", ...submoduleOptions, ...untrackedOptions, ...scope], args.cwd, { ...options, trim: false }),
+      runGit(["diff", "--stat", ...diffOptions, ...scope], args.cwd, options),
+      runGit(["diff", "--no-color", "--unified=3", ...diffOptions, ...scope], args.cwd, options),
     ]);
     const patchPreview = patchText
       ? clipMultilineText(patchText, MAX_PATCH_PREVIEW_CHARS) || undefined

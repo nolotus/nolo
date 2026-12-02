@@ -1,13 +1,10 @@
+import { useRuntimeRemoteServers, useRuntimeSnapshot } from "app/stateViews/runtime";
 // database/hooks/useUserData.ts
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import {
-  selectRuntimeRemoteServers,
-  selectRuntimeSnapshot,
-} from "app/stateViews/runtime";
 import { toast } from "app/utils/toast";
 
 import { DataType } from "create/types";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import {
   getItemKey,
   getUserDataItemTimestamp,
@@ -20,6 +17,12 @@ import { fetchUserDataThunk } from "../actions/fetchUserData";
 import { cacheMergedUserDataThunk } from "../actions/cacheMergedUserData";
 import { noloQueryRequest } from "../client/queryRequest";
 import { applyPendingPinnedOverrides } from "../pendingPinnedOverrides";
+import {
+  isLocalUserDataUpdateEvent,
+  readUserDataUpdateDetail,
+  subscribeUserDataUpdated,
+  type UserDataUpdateDetail,
+} from "../userDataEvents";
 
 interface BaseItem {
   id?: string;
@@ -37,9 +40,86 @@ interface FetchState {
   loading: boolean;
   error: Error | null;
   data: BaseItem[];
+  /**
+   * 这份 state 属于哪次查询身份（effectiveUserId + 类型 + 服务器 + 模式）。
+   * 账号切换瞬间 state 仍是旧账号的，必须靠它判定「不属于当前身份」并立刻
+   * 返回空数组，绝不能把上一账号的文档/文件条目透给新账号。
+   */
+  identityKey: string;
 }
 
-interface UseUserDataReturn extends FetchState {
+/**
+ * 查询身份键：写到 state 上的所有权凭证。
+ * 与 `useOwnedDialogPages` 的 `sameIdentity` 同一思路（state 自带身份，
+ * 渲染时比对，不匹配就当没有数据）。
+ */
+export const resolveUserDataIdentityKey = ({
+  effectiveUserId,
+  typesKey,
+  serverKey,
+  localOnly,
+  trashOnly,
+  remoteSummary,
+  partialDataStrategy,
+}: {
+  effectiveUserId: string;
+  typesKey: string;
+  serverKey: string;
+  localOnly: boolean;
+  trashOnly: boolean;
+  remoteSummary: boolean;
+  partialDataStrategy: PartialDataStrategy;
+}): string =>
+  JSON.stringify([
+    effectiveUserId,
+    typesKey,
+    serverKey,
+    localOnly ? 1 : 0,
+    trashOnly ? 1 : 0,
+    remoteSummary ? 1 : 0,
+    partialDataStrategy,
+  ]);
+
+/**
+ * 本次 loadData run 的写回是否仍应生效：
+ * 期间又发起了新 run（代次变化）或查询身份已变（账号切换）都必须丢弃。
+ */
+export const shouldCommitUserDataWrite = ({
+  runSeq,
+  latestSeq,
+  runIdentity,
+  currentIdentity,
+}: {
+  runSeq: number;
+  latestSeq: number;
+  runIdentity: string;
+  currentIdentity: string;
+}): boolean => runSeq === latestSeq && runIdentity === currentIdentity;
+
+/**
+ * 渲染边界：state 不属于当前查询身份时返回空视图（不泄漏上一账号数据）。
+ */
+export const selectIdentityBoundUserData = ({
+  stateIdentity,
+  currentIdentity,
+  data,
+  loading,
+  error,
+}: {
+  stateIdentity: string;
+  currentIdentity: string;
+  data: BaseItem[];
+  loading: boolean;
+  error: Error | null;
+}): { data: BaseItem[]; loading: boolean; error: Error | null } =>
+  stateIdentity === currentIdentity
+    ? { data, loading, error }
+    : { data: [], loading: true, error: null };
+
+/**
+ * 对外返回值：`identityKey` 是实现细节（state 的所有权凭证），不暴露给调用方。
+ */
+interface UseUserDataReturn extends Omit<FetchState, "identityKey"> {
   reload: () => Promise<void>;
   clearCache: () => void;
 }
@@ -338,17 +418,19 @@ export function useUserData(
   options: UseUserDataOptions = {}
 ): UseUserDataReturn {
   const dispatch = useAppDispatch();
-  const { currentUserId, currentToken } = useAppSelector(selectRuntimeSnapshot);
+  const { currentUserId, currentToken } = useRuntimeSnapshot();
   const partialDataStrategy = useMemo<PartialDataStrategy>(() => {
     if (options.partialDataStrategy) return options.partialDataStrategy;
     return options.allowPartialData ?? true ? "always" : "never";
   }, [options.allowPartialData, options.partialDataStrategy]);
   const remoteSummary = options.remoteSummary === true;
 
-  const [{ loading, error, data }, setState] = useState<FetchState>({
+  const [{ loading, error, data, identityKey: stateIdentityKey }, setState] = useState<FetchState>({
     loading: true,
     error: null,
     data: [],
+    // 初始为「无身份」：首次加载提交前渲染边界一律给空（与旧行为一致）。
+    identityKey: "",
   });
 
   const typeArray = useMemo(
@@ -359,19 +441,13 @@ export function useUserData(
 
   const loadingRef = useRef(false);
   const pendingRefreshRef = useRef(false);
-  const previousParamsRef = useRef<{
-    typesKey: string;
-    userId: string;
-    serverKey: string;
-    remoteSummary: boolean;
-    localOnly: boolean;
-  }>({
-    typesKey: "",
-    userId: "",
-    serverKey: "",
-    remoteSummary: false,
-    localOnly: false,
-  });
+  /**
+   * 上一次成功发起加载用的「查询身份键」。
+   * 必须与 `currentIdentityKey` 是同一真源（含 trashOnly / localOnly /
+   * remoteSummary / partialDataStrategy），否则同一实例切到回收站等模式时
+   * 会被误判成「参数未变」而 skip，界面永远卡在空数据 + loading。
+   */
+  const previousIdentityRef = useRef("");
 
   const localOnly = options.localOnly === true;
 
@@ -385,7 +461,7 @@ export function useUserData(
       }),
     [userId, currentToken, currentUserId, localOnly]
   );
-  const allServers = useAppSelector(selectRuntimeRemoteServers);
+  const allServers = useRuntimeRemoteServers();
   const serverKey = useMemo(
     () => [...allServers].sort().join(","),
     [allServers]
@@ -401,7 +477,11 @@ export function useUserData(
   // and server order changes don't invalidate the cursor.
   const syncCursorKey = useMemo(() => {
     if (!effectiveUserId || effectiveUserId === "undefined") return "";
-    return `ud-sync:${effectiveUserId}:${typesKey}:${serverKey}`;
+    // v2 for app-inclusive queries triggers a one-time full pull so existing
+    // Managed/External Git Apps created before Unified App Catalog projection
+    // recover into local-first caches without requiring recreation/redeploy.
+    const prefix = typesKey.split(",").includes(DataType.APP) ? "ud-sync:v2" : "ud-sync";
+    return `${prefix}:${effectiveUserId}:${typesKey}:${serverKey}`;
   }, [effectiveUserId, typesKey, serverKey]);
   const lastSyncRef = useRef<number | undefined>(undefined);
   // Load/reset cursor in useEffect (not render) to avoid SSR hydration
@@ -430,34 +510,61 @@ export function useUserData(
   }, [effectiveUserId, remoteSummary, serverKey, typesKey]);
 
   const clearCache = useCallback(() => {
-    previousParamsRef.current = { typesKey: "", userId: "", serverKey: "", remoteSummary: false, localOnly: false };
+    previousIdentityRef.current = "";
   }, []);
 
   // ponytail: 在 loadData 内部 options 会被内部参数 shadow，这里提前把 trashOnly 提取出来。
   const trashOnly = options?.trashOnly === true;
 
+  // ── 查询身份 + run 代次（账号切换竞态防护）────────────────────────────
+  const currentIdentityKey = useMemo(
+    () =>
+      resolveUserDataIdentityKey({
+        effectiveUserId,
+        typesKey,
+        serverKey,
+        localOnly,
+        trashOnly,
+        remoteSummary,
+        partialDataStrategy,
+      }),
+    [
+      effectiveUserId,
+      typesKey,
+      serverKey,
+      localOnly,
+      trashOnly,
+      remoteSummary,
+      partialDataStrategy,
+    ],
+  );
+  const identityKeyRef = useRef(currentIdentityKey);
+  identityKeyRef.current = currentIdentityKey;
+  const runSeqRef = useRef(0);
+
+  // 身份/参数变化：作废在途 run（其写回一律丢弃），并允许新身份立即发起加载。
+  // 声明顺序必须在「首次加载 effect」之前，保证先作废旧 run 再发起新的。
+  useEffect(() => {
+    runSeqRef.current += 1;
+    loadingRef.current = false;
+    pendingRefreshRef.current = false;
+  }, [currentIdentityKey]);
+
   const loadData = useCallback(async (options?: { forceRefresh?: boolean }) => {
     if (!effectiveUserId || effectiveUserId === "undefined") {
-      previousParamsRef.current = { typesKey: "", userId: "", serverKey: "", remoteSummary: false, localOnly: false };
+      previousIdentityRef.current = "";
       setState({
         loading: false,
         error: null,
         data: [],
+        identityKey: currentIdentityKey,
       });
       return;
     }
 
-    const currentParams = {
-      typesKey,
-      userId: effectiveUserId,
-      serverKey,
-      remoteSummary,
-      localOnly,
-    };
     const hydratedCacheReady = readHydratedUserDataCacheFlag(hydrationKey);
-    const sameParams =
-      JSON.stringify(previousParamsRef.current) ===
-      JSON.stringify(currentParams);
+    // 参数是否相同 = 查询身份键是否相同（同一真源，不另抄一份维度）。
+    const sameParams = previousIdentityRef.current === currentIdentityKey;
     const decision = getUserDataLoadDecision({
       loading: loadingRef.current,
       sameParams,
@@ -474,8 +581,34 @@ export function useUserData(
     }
 
     loadingRef.current = true;
-    previousParamsRef.current = currentParams;
-    setState((prev) => ({ ...prev, loading: true, error: null }));
+    previousIdentityRef.current = currentIdentityKey;
+    // ── run 代次 / 身份快照：异步回来后逐次核对，过期写回一律丢弃 ──
+    const runSeq = runSeqRef.current + 1;
+    runSeqRef.current = runSeq;
+    const runIdentity = currentIdentityKey;
+    const isCurrentRun = () =>
+      shouldCommitUserDataWrite({
+        runSeq,
+        latestSeq: runSeqRef.current,
+        runIdentity,
+        currentIdentity: identityKeyRef.current,
+      });
+    /** 只有仍是当前 run + 当前身份时才写 state（切换账号后绝不覆盖）。 */
+    const commit = (next: FetchState | ((prev: FetchState) => FetchState)) => {
+      if (!isCurrentRun()) return;
+      setState(next as FetchState);
+    };
+    /**
+     * 增量写回：state 属于别的身份（账号刚切换）时先清空 data，
+     * 只把「正在加载」的状态带上新身份——旧账号的行绝不随状态沿用。
+     */
+    const stampRun = (prev: FetchState, patch: Partial<FetchState>): FetchState => ({
+      ...prev,
+      ...(prev.identityKey === runIdentity ? null : { data: [] as BaseItem[] }),
+      ...patch,
+      identityKey: runIdentity,
+    });
+    commit((prev) => stampRun(prev, { loading: true, error: null }));
 
     __udPerf?.start("local_fetch");
 
@@ -519,12 +652,13 @@ export function useUserData(
           getItemKey,
         );
 
-        setState({
+        commit({
           loading: false,
           error: null,
           data: limitedLocalData,
+          identityKey: runIdentity,
         });
-        loadingRef.current = false;
+        if (isCurrentRun()) loadingRef.current = false;
         return;
       }
 
@@ -545,22 +679,18 @@ export function useUserData(
           localItemCount: limitedInitialLocalData.length,
         })
       ) {
-        setState((prev) => ({
-          ...prev,
-          data: limitedInitialLocalData,
-          loading: true,
-        }));
+        commit((prev) =>
+          stampRun(prev, { data: limitedInitialLocalData, loading: true }),
+        );
       } else {
         // 对于冷缓存或明确禁用 partial data 的场景，继续等完整 merge 后再替换，
         // 避免首次进入时空列表/错位列表带来的明显闪烁。
-        setState((prev) => ({
-          ...prev,
-          loading: true,
-        }));
+        commit((prev) => stampRun(prev, { loading: true }));
       }
 
       __udPerf?.end("local_fetch");
       __udPerf?.start("remote_fetch");
+      const remoteFetchStartedAt = Date.now();
 
       // 渐进式合并：每个服务器返回后立即合并本地 + 已到远端并 setState，
       // 让用户先看到部分数据，不必等最慢服务器。
@@ -577,10 +707,11 @@ export function useUserData(
           applyPerTypeLimit(sortedData, limit, typeArray),
           getItemKey,
         );
-        setState({
+        commit({
           loading: true,
           error: null,
           data: limitedData,
+          identityKey: runIdentity,
         });
       };
 
@@ -634,10 +765,11 @@ export function useUserData(
         limitedAppKeys: summarizeAppKeys(limitedData),
       });
 
-      setState({
+      commit({
         loading: false,
         error: null,
         data: limitedData,
+        identityKey: runIdentity,
       });
       __udPerf?.end("merge");
       __udPerf?.end("total_load");
@@ -663,15 +795,21 @@ export function useUserData(
                 limit,
             )
           : remoteRecords.length >= limit);
-      if (remoteRecords.length > 0 && !remoteWasTruncated) {
+      const allRemotesSucceeded =
+        remoteResults.length > 0 && remoteResults.every((r) => r.ok);
+      if (allRemotesSucceeded && remoteRecords.length > 0 && !remoteWasTruncated) {
         const newest = remoteRecords.reduce(
           (max, item) => Math.max(max, getItemTimestamp(item)),
           0,
         );
         if (newest > 0) {
-          lastSyncRef.current = newest;
+          // Best-effort mitigation: clamp cursor to load start minus a 1s overlap window to
+          // reduce same-ms, short in-flight, and minor clock-skew misses (not an absolute
+          // guarantee under large clock skew; strict server-issued cursors remain a general sync follow-up).
+          const safeCursor = Math.max(1, Math.min(newest, remoteFetchStartedAt) - 1000);
+          lastSyncRef.current = safeCursor;
           if (syncCursorKey && typeof localStorage !== "undefined") {
-            localStorage.setItem(syncCursorKey, String(newest));
+            localStorage.setItem(syncCursorKey, String(safeCursor));
           }
         }
       }
@@ -708,16 +846,14 @@ export function useUserData(
           : new Error(String(err) || "Unknown error occurred");
       toast.error("加载数据失败，请检查网络或稍后重试");
 
-      setState((prev) => ({
-        ...prev,
-        loading: false,
-        error,
-      }));
+      commit((prev) => stampRun(prev, { loading: false, error }));
     } finally {
-      loadingRef.current = false;
-      if (pendingRefreshRef.current) {
-        pendingRefreshRef.current = false;
-        void loadData({ forceRefresh: true });
+      if (isCurrentRun()) {
+        loadingRef.current = false;
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false;
+          void loadData({ forceRefresh: true });
+        }
       }
     }
   }, [
@@ -735,6 +871,7 @@ export function useUserData(
     allServers,
     trashOnly,
     localOnly,
+    currentIdentityKey,
   ]);
 
   useEffect(() => {
@@ -742,18 +879,12 @@ export function useUserData(
   }, [loadData]);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
     let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const refresh = (event: Event) => {
+
+    /** 乐观应用一次变更载荷，然后防抖触发权威重载。 */
+    const applyUpdate = (detail: UserDataUpdateDetail | undefined) => {
       // 乐观移除：删除事件携带 deletedDbKey 时，立即从当前 data 中剔除该记录，
       // 不等 loadData 远端往返完成。loadData(forceRefresh) 在后台收敛权威状态。
-      const detail = (event as CustomEvent<{
-        deletedDbKey?: string;
-        patchedRecord?: { dbKey?: string; changes?: Record<string, unknown> };
-      }>).detail;
       const deletedDbKey = detail?.deletedDbKey;
       if (typeof deletedDbKey === "string" && deletedDbKey.trim().length > 0) {
         setState((prev) => {
@@ -796,14 +927,48 @@ export function useUserData(
       }, 150);
     };
 
-    window.addEventListener("nolo-user-data-updated", refresh);
+    // 浏览器 DOM 事件通道（兼容仍只派发 CustomEvent 的既有调用方）。
+    // 同进程发射（emitUserDataUpdated）已由下方订阅中心处理，这里跳过避免重复。
+    const refresh = (event: Event) => {
+      if (isLocalUserDataUpdateEvent(event)) return;
+      applyUpdate(readUserDataUpdateDetail(event));
+    };
+    // DOM 事件通道可用性：RN/Hermes 没有 window / addEventListener，
+    // 直接调用会崩，必须先探测（跨端订阅中心不依赖它）。
+    const domEventsUnavailable =
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function" ||
+      typeof window.removeEventListener !== "function";
+
+    if (!domEventsUnavailable) window.addEventListener("nolo-user-data-updated", refresh);
+    // 跨端订阅中心：RN/Hermes 没有 DOM 事件总线，这是原生端刷新生效的通道。
+    const unsubscribe = subscribeUserDataUpdated(applyUpdate);
+
     return () => {
       if (refreshDebounceTimer) {
         clearTimeout(refreshDebounceTimer);
       }
-      window.removeEventListener("nolo-user-data-updated", refresh);
+      unsubscribe();
+      if (!domEventsUnavailable) window.removeEventListener("nolo-user-data-updated", refresh);
     };
   }, [clearCache, loadData]);
 
-  return { loading, error, data, reload: loadData, clearCache };
+  // 渲染边界：state 不属于当前查询身份（账号已切换）时立刻给空，
+  // 绝不把上一账号的文档/文件条目透给新账号。
+  const bounded = selectIdentityBoundUserData({
+    stateIdentity: stateIdentityKey,
+    currentIdentity: currentIdentityKey,
+    data,
+    loading,
+    error,
+  });
+
+  /**
+   * 显式刷新：必须带 `forceRefresh`，否则同参数空闲态会在
+   * `getUserDataLoadDecision` 处判定为 "skip"，下拉刷新变成空操作
+   * （纯本地用户与已登录用户的窗口都刷不动）。
+   */
+  const reload = useCallback(() => loadData({ forceRefresh: true }), [loadData]);
+
+  return { ...bounded, reload, clearCache };
 }

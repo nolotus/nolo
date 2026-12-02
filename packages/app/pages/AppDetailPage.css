@@ -105,7 +105,11 @@
 }
 
 /* 次级动作（分享）：实心主按钮只有一个（打开预览），这里用描边次级样式。 */
-.AppDetailPage__secondaryBtn {
+.AppDetailPage__secondaryBtn,
+.AppDetailPage__resourceBtn,
+.AppDetailPage__domainBtn,
+.AppDetailPage__deleteBtn,
+.AppDetailPage__migrateBtn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -122,20 +126,37 @@
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.AppDetailPage__secondaryBtn:hover {
+.AppDetailPage__secondaryBtn:hover,
+.AppDetailPage__resourceBtn:hover,
+.AppDetailPage__domainBtn:hover,
+.AppDetailPage__migrateBtn:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
+}
+
+.AppDetailPage__deleteBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger, #e5484d) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger, #e5484d) 40%, var(--border));
+  color: var(--danger, #e5484d);
 }
 
 /* 分享用的是三节点 glyph（三个小圆 + 两条连线）：14px + stroke 2 在 1x 下糊成一团，
  * 看起来像坏字形。图标本身存在（react-icons/lu 的 LuShare2，仓库内 19 处同用），
  * 所以只修可见度：16px + 略细的笔画。 */
-.AppDetailPage__secondaryBtn svg {
+.AppDetailPage__secondaryBtn svg,
+.AppDetailPage__resourceBtn svg,
+.AppDetailPage__domainBtn svg,
+.AppDetailPage__deleteBtn svg,
+.AppDetailPage__migrateBtn svg {
   flex: 0 0 auto;
   stroke-width: 1.75;
 }
 
-.AppDetailPage__secondaryBtn:disabled {
+.AppDetailPage__secondaryBtn:disabled,
+.AppDetailPage__resourceBtn:disabled,
+.AppDetailPage__domainBtn:disabled,
+.AppDetailPage__deleteBtn:disabled,
+.AppDetailPage__migrateBtn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -598,6 +619,106 @@
 .AppDetailPage__visibilitySaving {
   margin-left: auto;
   color: var(--textSecondary);
+}
+
+/* ── 迁移预览弹窗 ──────────────────────────────────────── */
+
+.AppDetailPage__migrate {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.AppDetailPage__migrateLoading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--backgroundSecondary, transparent);
+  color: var(--textSecondary);
+  font-size: var(--fontSize-base);
+}
+
+.AppDetailPage__migrateError {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger, #e5484d) 40%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger, #e5484d) 8%, transparent);
+  color: var(--danger, #e5484d);
+  font-size: var(--fontSize-base);
+}
+
+.AppDetailPage__migrateNotice {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--backgroundSecondary, transparent);
+  color: var(--text);
+  font-size: var(--fontSize-base);
+}
+
+.AppDetailPage__migrateSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.AppDetailPage__migrateGrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--backgroundSecondary, transparent);
+  font-size: var(--fontSize-base);
+}
+
+.AppDetailPage__migrateGrid dt {
+  color: var(--textSecondary);
+  font-weight: 500;
+}
+
+.AppDetailPage__migrateGrid dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.AppDetailPage__migrateRisks {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning, #f5a623) 40%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning, #f5a623) 8%, transparent);
+}
+
+.AppDetailPage__migrateRisksTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--fontSize-base);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.AppDetailPage__migrateRisksList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--fontSize-xs, 12px);
+  line-height: 1.5;
+  color: var(--textSecondary);
+}
+
+.AppDetailPage__migrateActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 /* ── 窄/矮视口降级 ──────────────────────────────────────

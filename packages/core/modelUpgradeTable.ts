@@ -197,20 +197,19 @@ export const MODEL_UPGRADE_TABLE: readonly ModelUpgrade[] = [
     reason: "xai provider 记录统一到 nolo 平台托管（上游 xAI 官方 API）",
   },
   // Gemini 3.1 Pro 平台下线（2026-10，被 Gemini 4 Argon 取代）：nolo/google 直连存量记录升级。
-  // 迁移前先 `bun scripts/migrateAgentModels.ts --dry-run` 看命中清单与下面的原因说明；
-  // Antigravity/Cursor OAuth 通道的 3.1 Pro 不在此表（订阅通道，保留兼容别名）。
+  // 2026-12-01 起 Argon 也撤下（由 Neon 接替），迁移目标直接指向 Neon，避免落到已下架 id。
   {
     from: { provider: "nolo", model: "gemini-3.1-pro" },
-    to: { provider: "nolo", model: "gemini-4-argon" },
+    to: { provider: "nolo", model: "gemini-4-neon" },
     reason:
-      "Gemini 3.1 Pro 下线，由 Gemini 4 Argon 取代（nolo 平台托管）；促销期内单价 $2/$10 每 1M 与 3.1 Pro 原价 $2/$12 基本持平（输出还更便宜），2026-12-01 起涨到 $4/$20",
+      "Gemini 3.1 Pro 下线，由 Gemini 4 Neon 接替（nolo 平台托管，官方价 $3/$15 每 1M）",
     kind: "upgrade",
   },
   {
     from: { provider: "google", model: "gemini-3.1-pro" },
-    to: { provider: "nolo", model: "gemini-4-argon" },
+    to: { provider: "nolo", model: "gemini-4-neon" },
     reason:
-      "Gemini 3.1 Pro 下线，google provider 记录统一到 nolo Gemini 4 Argon；促销期内单价 $2/$10 每 1M 与 3.1 Pro 原价 $2/$12 基本持平（输出还更便宜），2026-12-01 起涨到 $4/$20",
+      "Gemini 3.1 Pro 下线，google provider 记录统一到 nolo Gemini 4 Neon（官方价 $3/$15 每 1M）",
   },
   // 2026-11-18：Gemini 2.5 Pro 从平台目录撤下，存量记录统一指向 Gemini 4 Carbon。
   // ⚠️ 换代附带规格变化：Carbon 输出上限 32K（2.5 Pro 为 64K），上下文同为 1M。
@@ -226,6 +225,20 @@ export const MODEL_UPGRADE_TABLE: readonly ModelUpgrade[] = [
     to: { provider: "nolo", model: "gemini-4-carbon" },
     reason:
       "Gemini 2.5 Pro 从平台目录撤下（2026-11-18）：google provider 记录统一到 nolo Gemini 4 Carbon（上下文同为 1M，输出上限由 64K 降为 32K）",
+  },
+  {
+    from: { provider: "nolo", model: "gemini-4-argon" },
+    to: { provider: "nolo", model: "gemini-4-neon" },
+    reason:
+      "Gemini 4 Argon 从平台目录撤下（2026-12-01，由 Gemini 4 Neon 接替）：升级到 Neon（官方 $3/$15 每 1M），执行与计费按 Neon",
+    kind: "upgrade",
+  },
+  {
+    from: { provider: "nolo", model: "gpt-6.1-sol" },
+    to: { provider: "nolo", model: "gpt-6.2-sol" },
+    reason:
+      "GPT-6.1 Sol 从平台目录撤下（2026-12-01，由 GPT-6.2 Sol 接替）：升级到 6.2，执行与计费按 6.2",
+    kind: "upgrade",
   },
   {
     from: { provider: "nolo", model: "glm-5.2" },

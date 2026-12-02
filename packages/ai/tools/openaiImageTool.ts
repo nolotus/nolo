@@ -1,8 +1,9 @@
+import { getRequestConfig } from "ai/tools/toolApiClient";
 import type { ToolExecutorContext } from "./index";
 import { resolveToolAttributionContext } from "./memoryToolContext";
 import { callToolApi } from "./toolApiClient";
+import { MEDIA_API_PATHS } from "shared/contracts/mediaApi";
 import { selectIdentityUserId } from "identity/selectors";
-import { selectCurrentServer } from "app/settings/serverSelectors";
 import { addContentAction } from "create/space/content/addContentAction";
 import { ContentType } from "app/types";
 import { fileKey } from "database/keys";
@@ -153,7 +154,7 @@ export const openAIGptImageGenerateFunctionSchema = {
   ...openAIGptImageFunctionSchema,
   name: "openAIGptImageGenerate",
   description:
-    "使用 OpenAI GPT Image 2 生成新图片。适合文生图，以及把参考图作为灵感来源生成新画面。GPT Image 2 当前不支持 transparent background，默认传 background: \"opaque\"。如果 outputFormat 是 png（或未显式改成 jpeg/webp），不要传 outputCompression。",
+    "使用 OpenAI GPT Image 2 生成新图片。适合文生图，以及把参考图作为灵感来源生成新画面。参考图请使用已上传的站内附件或 Base64 图片（每张最多 5 MiB，合计最多 20 MiB）；外部图片请先上传。GPT Image 2 当前不支持 transparent background，默认传 background: \"opaque\"。如果 outputFormat 是 png（或未显式改成 jpeg/webp），不要传 outputCompression。",
 };
 
 export const openAIGptImageEditFunctionSchema = {
@@ -179,12 +180,13 @@ const runOpenAIImageTool = async (
     requireAgentKey: true, errorLabel: "无法确定图像归属",
   });
   const userId = selectIdentityUserId(state);
-  const currentServer = selectCurrentServer(state);
+  const currentServer = getRequestConfig(thunkApi).currentServer;
 
   const result = await callToolApi(
     thunkApi,
-    "/api/openai-image",
+    MEDIA_API_PATHS.image,
     {
+      provider: "openai",
       prompt: trimmedPrompt,
       operation: args.operation,
       images: Array.isArray(args.images) ? args.images : [],
@@ -239,7 +241,13 @@ export const openAIGptImageGenerateFunc = async (
   context?: ToolExecutorContext
 ): Promise<{ rawData: any; displayData: string; llmContext?: string }> => {
   return runOpenAIImageTool(
-    { ...args, operation: "generate" },
+    {
+      ...args,
+      operation: "generate",
+      ...(context?.currentReferenceImageUrls ? {
+        images: context.currentReferenceImageUrls.map(data => ({ data })),
+      } : {}),
+    },
     thunkApi,
     DEFAULT_OPENAI_IMAGE_GENERATE_MODEL,
     context

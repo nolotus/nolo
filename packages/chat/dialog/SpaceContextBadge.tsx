@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuFolder, LuFolderOpen } from "react-icons/lu";
 import * as stylex from "@stylexjs/stylex";
 import { useUserId } from "identity";

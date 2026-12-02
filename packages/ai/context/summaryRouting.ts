@@ -1,5 +1,4 @@
 import { isTruncatedCompletion } from "./summaryContract";
-import { isAbortError } from "../../core/abortError";
 import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "../llm/platformHostedRoutingTable";
 
 /** Surface adapters supply authenticated account truth, never token-derived balance. */
@@ -15,36 +14,6 @@ export function selectSummaryRoute(input: {
     ? { kind: "platform", model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL }
     : { kind: "current" };
 }
-
-/** Exactly one platform attempt; only the caller's safe current-model channel may follow. */
-export async function runRoutedSummary<T>(args: {
-  platformPrimary: boolean;
-  signal?: AbortSignal;
-  platform: () => Promise<T>;
-  current: () => Promise<T>;
-  usable?: (value: T) => boolean;
-}): Promise<T> {
-  const checkAbort = () => { if (args.signal?.aborted) throw new DOMException("summary aborted", "AbortError"); };
-  checkAbort();
-  if (args.platformPrimary) {
-    try {
-      const value = await args.platform();
-      checkAbort();
-      if (args.usable ? args.usable(value) : typeof value === "string" && value.trim().length > 0) return value;
-    } catch (error) {
-      checkAbort();
-      // Transports may cancel independently of the caller's AbortSignal.
-      // Cancellation is terminal, not permission for another model request.
-      if (isAbortError(error)) throw error;
-    }
-  }
-  checkAbort();
-  const value = await args.current();
-  checkAbort();
-  return value;
-}
-
-// Legacy runRoutedSummary intentionally retains broad fallback until consumers migrate.
 export {
   createSummaryBudget, classifySummaryError, SUMMARY_TOTAL_BUDGET_MS,
 } from "./summaryContract";
@@ -61,7 +30,7 @@ import type {
 
 /**
  * Strict opt-in contract. Create budget BEFORE eligibility lookup and share it throughout.
- * No retries; only an explicit platform balance rejection permits one current attempt.
+ * No retries; reserve time for one current attempt after any non-cancelled platform failure.
  * The owner must dispose the budget in finally, after all preparation and attempts.
  */
 export async function runSummaryWithContract(args: {
@@ -71,10 +40,10 @@ export async function runSummaryWithContract(args: {
   current: SummaryAttempt;
 }): Promise<SummaryResult> {
   const attempts: SummaryAttemptReport[] = [];
-  const execute = async (route: SummaryAttemptRoute): Promise<SummaryResult> => {
+  const execute = async (route: SummaryAttemptRoute, budget = args.budget): Promise<SummaryResult> => {
     const attempt = args[route];
     try {
-      const completion = await args.budget.run((context) => attempt.run(context));
+      const completion = await budget.run((context) => attempt.run(context));
       if (typeof completion?.text !== "string") {
         throw { code: "INVALID_SUMMARY_COMPLETION", stage: "decode" };
       }
@@ -93,9 +62,11 @@ export async function runSummaryWithContract(args: {
     }
   };
   if (selectSummaryRoute(args.eligibility).kind === "platform") {
-    const result = await execute("platform");
-    if (result.kind !== "error" || result.error.code !== "INSUFFICIENT_BALANCE" || result.error.balanceSource !== "platform-user"
-      || result.error.category === "timeout" || args.budget.signal.aborted) return result;
+    const primary = args.budget.child(Math.min(25_000, Math.floor(args.budget.remainingMs() / 2)));
+    try {
+      const result = await execute("platform", primary);
+      if (result.kind === "success" || result.kind === "cancelled" || args.budget.signal.aborted) return result;
+    } finally { primary.dispose(); }
   }
   return execute("current");
 }

@@ -166,7 +166,7 @@ async function validateMutation(
 
   // Validate Evidence: check for conflicts with existing DB records.
   for (const ev of mutation.evidence ?? []) {
-    const existing = await getMemoryEvidenceVNext(db, ownerId, ev.id);
+    const existing = await getMemoryEvidenceVNextStrict(db, ownerId, ev.id);
     if (existing) {
       throw new Error(
         `evidence ${ev.id} already exists (owner ${ownerId}); use a unique id`
@@ -198,7 +198,7 @@ async function validateMutation(
     // Every evidenceId must exist in DB or be created in this mutation.
     for (const evidenceId of st.evidenceIds) {
       if (!pending.evidenceIds.has(evidenceId)) {
-        const ev = await getMemoryEvidenceVNext(db, ownerId, evidenceId);
+        const ev = await getMemoryEvidenceVNextStrict(db, ownerId, evidenceId);
         if (!ev) {
           throw new Error(
             `memory state ${st.id} references missing evidence ${evidenceId} (owner ${ownerId})`
@@ -232,7 +232,7 @@ async function validateMutation(
     // existing state is being superseded in this same mutation.
     if (!existing) {
       // Check if there's already a current state for this (entityId, facet) in DB.
-      const existingStates = await listMemoryStatesForEntityVNext(db, ownerId, st.entityId);
+      const existingStates = await listMemoryStatesForEntityVNext(db, ownerId, st.entityId, { strict: true });
       for (const es of existingStates) {
         if (es.facet === st.facet && !es.retiredAt) {
           // There's already a current state for this slot. It must be superseded

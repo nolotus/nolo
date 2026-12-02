@@ -13,6 +13,9 @@ export function isVoiceModel(
   const providerLower = String(provider || "").toLowerCase();
   const modelLower = String(model || "").toLowerCase();
 
+  if (providerLower === "openai" && ["gpt-live-1", "gpt-live-1.1"].includes(modelLower)) return true;
+  if (providerLower === "xai" && modelLower === "grok-voice-latest") return true;
+
   // Google live-preview models are live-only.
   if (providerLower === "google" && modelLower.includes("live")) return true;
 

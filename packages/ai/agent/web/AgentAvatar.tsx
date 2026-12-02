@@ -1,3 +1,4 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React from "react";
 // Prevent esbuild from tree-shaking React which causes runtime "React is not defined" errors
 const _unusedReact = React;
@@ -5,8 +6,6 @@ import Avatar from "render/web/ui/Avatar";
 import { resolveAvatarUrl } from "ai/agent/avatarUtils";
 import { useAgentModelAvatarComponent } from "./useAgentModelAvatarComponent";
 import { useImageLoadFallback } from "app/hooks/useImageLoadFallback";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useHasMounted } from "app/hooks/useHasMounted";
 
 export interface AgentAvatarProps {
@@ -30,7 +29,7 @@ export const AgentAvatar: React.FC<AgentAvatarProps> = ({
   avatarSize = "large",
   className = "agent__avatar-img",
 }) => {
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const server = agent.authorityServer || agent.originServer || currentServer;
   const hasMounted = useHasMounted();
   const customAvatarUrl = resolveAvatarUrl(agent.avatarFileId, hasMounted ? server : null);

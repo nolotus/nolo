@@ -1,3 +1,4 @@
+import { normalizeListAgentsKeys } from "core/listAgentsKeys";
 import type { CliKvDb } from "./client/hybridRecordStore";
 import type { CliFetchImpl } from "./cliFetch";
 import {
@@ -212,7 +213,9 @@ function readArgValue(args: string[], flag: string): string | undefined {
 }
 
 export function parseAgentListArgs(args: string[]) {
+  const encodedKeys = readArgValue(args, "--agent-keys");
   return {
+    agentKeys: normalizeListAgentsKeys(encodedKeys === undefined ? undefined : JSON.parse(encodedKeys)),
     wantJson: args.includes("--json"),
     wantSafe: args.includes("--safe"),
     publicOnly: args.includes("--public-only"),

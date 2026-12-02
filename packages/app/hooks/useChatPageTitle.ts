@@ -1,12 +1,10 @@
+import { useLastAssistantMessage } from "chat/messages/storeMessage";
 // 文件路径: app/hooks/useChatPageTitle.ts
 
 import { useEffect, useRef } from "react";
-import { useSelector } from "react-redux";
-import type { RootState } from "app/store";
 import type { Message } from "chat/messages/types";
 import { buildMessageTextPreview } from "chat/messages/extractTextFromContent";
 import {
-    selectLastAssistantMessage,
     useHasStreamingMessage,
 } from "chat/messages/messageSlice";
 
@@ -24,9 +22,7 @@ export const useChatPageTitle = () => {
     // useSelector(selectHasStreamingMessage), so streaming-token mutations
     // re-render without scanning Redux msgs.
     const hasStreaming = useHasStreamingMessage();
-    const lastAssistant = useSelector((state: RootState) =>
-        selectLastAssistantMessage(state)
-    );
+    const lastAssistant = useLastAssistantMessage();
 
     // 记录进入页面时的原始标题
     const originTitleRef = useRef<string | null>(null);

@@ -65,7 +65,7 @@ export const CONSULTANT_TIER_MODEL_IDS = [
   "gpt-6-astra",
   "anthropic/claude-opus-5-5",
   "kimi-k3.1-pro",
-  "gpt-6.1-sol",
+  "gpt-6.2-sol",
 ] as const;
 
 export type ConsultantTierModelId =

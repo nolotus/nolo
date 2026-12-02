@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useLocation } from "app/routing";
 import type { MyContentListItem } from "app/utils/myContentItems";
 import { isRoutableContentActive } from "create/space/contentKeyUtils";

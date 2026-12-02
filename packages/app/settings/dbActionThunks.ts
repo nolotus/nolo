@@ -1,13 +1,15 @@
 import * as databaseDbActionThunks from "database/dbActionThunks";
+import type { persistSettingsRecord } from "./settingThunks";
 
 const getDefaultSettingDbActionThunks = () => ({
   readAndWait: databaseDbActionThunks.readAndWait,
   patch: databaseDbActionThunks.patch,
-  upsert: databaseDbActionThunks.upsert,
   write: databaseDbActionThunks.write,
 });
 
-type SettingDbActionThunks = ReturnType<typeof getDefaultSettingDbActionThunks>;
+type SettingDbActionThunks = ReturnType<typeof getDefaultSettingDbActionThunks> & {
+  persistSettingsRecord?: typeof persistSettingsRecord;
+};
 
 const settingDbActionThunksOverrideKey = Symbol.for(
   "bun-nolo.app.settings.dbActionThunksOverride"

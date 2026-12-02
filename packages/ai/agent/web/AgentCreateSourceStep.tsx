@@ -2,7 +2,7 @@
 // Web 手动创建：三张主卡与次级 CLI 入口（平台 / 订阅 / API / CLI）。
 
 import React, { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { subscriptionFootnoteProviders } from "./agentSourceFootnote";
 import { useNavigate, Link } from "app/routing";
 import Button from "render/web/ui/Button";

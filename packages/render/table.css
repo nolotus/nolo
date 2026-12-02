@@ -1513,3 +1513,144 @@
     color: var(--primary);
     opacity: 1;
   }
+
+/* --------------------------------------------------------------------------
+ * Native Table Views: Map, Chart & Form (Phase 3C)
+ * ------------------------------------------------------------------------*/
+
+.table-native-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 20px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.table-native-view__notice {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 13px;
+  background: var(--backgroundSecondary, #f1f5f9);
+  color: var(--textSecondary, #475569);
+  border: 1px solid var(--border, #e2e8f0);
+}
+
+.table-native-view__notice--warn {
+  background: #fffbeb;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.table-native-view__empty,
+.table-native-view__loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  color: var(--textTertiary, #64748b);
+  font-size: 14px;
+  border: 1px dashed var(--border, #cbd5e1);
+  border-radius: var(--radius-md, 8px);
+}
+
+.table-map-view__canvas-wrap {
+  width: 100%;
+  min-height: 320px;
+}
+
+.table-map-view__svg {
+  width: 100%;
+  height: auto;
+  max-height: 520px;
+  display: block;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 8px);
+}
+
+.table-map-view__footer,
+.table-chart-view__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--textTertiary, #64748b);
+}
+
+.table-map-view__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.table-map-view__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.table-map-view__legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.table-form-view__form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 560px;
+}
+
+.table-form-view__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.table-form-view__label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--textPrimary, #0f172a);
+}
+
+.table-form-view__required {
+  color: var(--error, #dc2626);
+  margin-left: 4px;
+}
+
+.table-form-view__description {
+  font-size: 12px;
+  color: var(--textTertiary, #64748b);
+}
+
+.table-form-view__input,
+.table-form-view__textarea {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--background, #ffffff);
+  color: var(--textPrimary, #0f172a);
+  font-size: 13px;
+}
+
+.table-form-view__error {
+  font-size: 12px;
+  color: var(--error, #dc2626);
+}
+
+.table-form-view__success {
+  font-size: 13px;
+  color: #047857;
+}
+
+.table-form-view__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}

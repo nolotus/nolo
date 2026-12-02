@@ -1,3 +1,4 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import React, { useState, useEffect, useCallback } from "react";
 import "./VersionHistoryPanel.css";
 import {
@@ -11,9 +12,7 @@ import {
   LuX,
   LuClock,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
-import { useAppSelector } from "app/store";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
+import { useTranslation } from "app/i18n/react";
 import {
   buildVersionDeleteRequest,
   buildVersionLabelRequest,
@@ -68,7 +67,7 @@ export function VersionHistoryPanel({
 }: VersionHistoryPanelProps) {
   const { t } = useTranslation();
   const { currentServer: server, currentToken: token } =
-    useAppSelector(selectRuntimeSnapshot);
+    useRuntimeSnapshot();
 
   const [versions, setVersions] = useState<VersionEntry[]>([]);
   const [loading, setLoading] = useState(true);

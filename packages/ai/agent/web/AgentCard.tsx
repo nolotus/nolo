@@ -1,10 +1,10 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { memo, useCallback, lazy, Suspense } from "react";
 import { useStore } from "react-redux";
 import { Link } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import type { Agent } from "app/types";
-import { useAppDispatch, useAppSelector, type RootState } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
+import { useAppDispatch, type RootState } from "app/store";
 import { viewTransitionStyle } from "app/viewTransitions";
 import { getAgentCardVTNames, useViewTransitionNavigate } from "app/viewTransitionCoordinator";
 import AgentAvatar from "./AgentAvatar";
@@ -27,7 +27,7 @@ const AgentCardComponent = ({ item }: AgentCardProps) => {
   const store = useStore<RootState>();
   const agentKey = item.dbKey || item.id;
   const agentPath = `/${agentKey}`;
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const server = item.authorityServer || item.originServer || currentServer;
 
   const navigateWithVT = useViewTransitionNavigate();

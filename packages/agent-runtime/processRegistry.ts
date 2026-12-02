@@ -98,6 +98,7 @@ export type ProcessTaskView = {
   persist: boolean;
   promoted: boolean;
   transient: boolean;
+  ownerDialogId?: string;
   /** Wall time of the terminal transition; present only with a capsule. */
   durationMs?: number;
   /** Ref to the full output when the capsule's inline tails were lossy. */
@@ -110,8 +111,9 @@ export function toProcessTaskView(record: RegisteredProcess): ProcessTaskView {
     taskId: record.taskId,
     pid: record.pid,
     pgid: record.pgid,
-    command: record.command,
+    command: record.command.length > 240 ? `${record.command.slice(0, 239).replace(/[\uD800-\uDBFF]$/, "")}…` : record.command,
     label: record.label,
+    ...(record.owner ? { ownerDialogId: record.owner.dialogId } : {}),
     startedAt: record.startedAt,
     status: record.status,
     ...(record.exitCode !== undefined ? { exitCode: record.exitCode } : {}),

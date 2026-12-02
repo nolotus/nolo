@@ -1,8 +1,8 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useCallback } from "react";
 
 import { getForegroundExecutionClientState } from "ai/agent/foregroundExecutionClientState";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { abortAllMessages } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { extractCustomId } from "core/prefix";
@@ -19,7 +19,7 @@ import { stopForegroundTurnOnServer } from "./stopForegroundTurnOnServer";
  */
 export function useStopCurrentForegroundTurn(): () => void {
   const dispatch = useAppDispatch();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const token = useToken();
   const dialogConfig = useCurrentDialogConfig();
   const dialogId = dialogConfig?.dbKey

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import { toTimestampMs } from "core/timestamp";
 import { MemberRole, type SpaceMemberWithSpaceInfo } from "app/types";
 import { normalizeSpaceId } from "./spaceKeys";
+import { invalidateMembershipRequests } from "./member/membershipRequestGeneration";
 
 export type MembershipStatus = "idle" | "loading" | "fresh" | "offline";
 
@@ -155,6 +156,19 @@ export function setMembershipRejected(
   notify();
 }
 
+/**
+ * 丢弃一次过期的 memberships 结果（账号已切换 / 请求被更晚的请求取代）：
+ * 只收敛 loading，**绝不改写 memberSpaces**——迟到的旧账号数据不得覆盖新账号。
+ */
+export function setMembershipDiscarded(): void {
+  state = {
+    ...state,
+    loading: false,
+    membershipStatus: state.membershipStatus === "loading" ? "idle" : state.membershipStatus,
+  };
+  notify();
+}
+
 /** 用本地缓存先恢复空间列表（hydrateMemberSpacesFromLocal）。 */
 export function hydrateMemberSpacesFromLocal(
   spaces: SpaceMemberWithSpaceInfo[]
@@ -245,6 +259,9 @@ export function updateMemberSpaceName(
 
 /** 重置（切换用户时调用）。 */
 export function resetSpaceMembershipState(): void {
+  // 会话重置（登出 / 切号）：先把在途 memberships 请求整体作废，
+  // 否则上一账号迟到的成功/失败写回仍会落到重置后的 store 上。
+  invalidateMembershipRequests();
   state = createInitialState();
   notify();
 }

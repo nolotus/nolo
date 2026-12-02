@@ -21,6 +21,14 @@ export type AutomationOwnerAgentValidationResult =
       message: string;
     };
 
+export type OptionalAutomationOwnerAgentValidationResult =
+  | { ok: true; ownerAgentKey: string | undefined }
+  | {
+      ok: false;
+      code: "AUTOMATION_OWNER_AGENT_REQUIRED" | "AUTOMATION_OWNER_AGENT_FORBIDDEN";
+      message: string;
+    };
+
 /**
  * 校验自动化记录的 `ownerAgentKey` 是否非空且归属 `ownerUserId`（必须匹配 `agent-${ownerUserId}-<nonEmpty>`）。
  * 写入、patch、tool 创建与运行时执行入口共用同一口径。
@@ -52,6 +60,21 @@ export function validateAutomationOwnerAgentKey(args: {
     };
   }
   return { ok: true, ownerAgentKey };
+}
+
+/**
+ * 校验可选的自动化 `ownerAgentKey`：
+ * - `undefined` 或 `null` 表示未指定 Agent（默认由内置 Nolo 执行）；
+ * - 显式提供时必须为归属 `ownerUserId` 的非空私有 Agent key（禁止空白串或跨用户/公共 key）。
+ */
+export function validateOptionalAutomationOwnerAgentKey(args: {
+  ownerAgentKey: unknown;
+  ownerUserId: string | null | undefined;
+}): OptionalAutomationOwnerAgentValidationResult {
+  if (args.ownerAgentKey === undefined || args.ownerAgentKey === null) {
+    return { ok: true, ownerAgentKey: undefined };
+  }
+  return validateAutomationOwnerAgentKey(args);
 }
 
 /**

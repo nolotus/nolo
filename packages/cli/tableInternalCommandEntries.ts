@@ -1,5 +1,6 @@
 import { createArgsCommand, createEnvCommand } from "./cliCommandFactories";
 import type { CommandEntry } from "./cliCommandTypes";
+import { t } from "./i18n";
 
 export function renderTableHelpText() {
   return [
@@ -34,11 +35,24 @@ export function getTableInternalCommandEntries(): CommandEntry[] {
   return [
     createArgsCommand(["table"], "Show table command help", async (args) => {
       if (!isTableHelpArgs(args)) {
-        console.error(`Unknown command: table ${args.join(" ")}`);
+        console.error(t("cliUnknownCommand", `table ${args[0]}`));
+        console.error(t("cliCommandHelpHint", "table --help"));
         return 1;
       }
       console.log(renderTableHelpText());
       return 0;
+    }),
+    createEnvCommand(["table", "create"], "Create a table with column schema", async (args, deps) => {
+      const { runTableCreateCommand } = await import("./parityCommands");
+      return runTableCreateCommand(args, deps);
+    }),
+    createEnvCommand(["table", "schema"], "Read table schema", async (args, deps) => {
+      const { runTableSchemaCommand } = await import("./parityCommands");
+      return runTableSchemaCommand(args, deps);
+    }),
+    createEnvCommand(["table", "upsert-rows"], "Atomically upsert table rows by uniqueBy columns", async (args, deps) => {
+      const { runTableUpsertRowsCommand } = await import("./parityCommands");
+      return runTableUpsertRowsCommand(args, deps);
     }),
     createArgsCommand(["table", "delete-rows"], "Delete table rows", async (args) => {
       // Dynamic import keeps a broken command module from crashing the whole CLI at startup.

@@ -1,8 +1,8 @@
 // 路径: ai/agent/web/GreetingMenuEditor.tsx
 
 import React, { useCallback } from "react";
-import { useTranslation } from "react-i18next";
-import { nanoid } from "nanoid";
+import { useTranslation } from "app/i18n/react";
+import { ulid } from "ulid";
 import { LuPlus, LuTrash2 } from "react-icons/lu";
 import { Input } from "render/web/form/Input";
 import * as stylex from "@stylexjs/stylex";
@@ -31,7 +31,7 @@ const GreetingMenuEditor: React.FC<GreetingMenuEditorProps> = ({
     const { t } = useTranslation("ai");
 
     const handleAdd = useCallback(() => {
-        const id = nanoid();
+        const id = ulid();
         const next: GreetingMenuItem[] = [
             ...items,
             {

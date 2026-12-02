@@ -4,6 +4,14 @@ import { traceChildRunWake, queueWakeFields } from "./runWakeDiagnostics";
 import { getOrCreateSharedStore } from "../client/localRuntimeDialog";
 import { saveCliPendingUserMessages, readCliPendingUserMessages, resolveCliUnknownBatchWithoutResend, markCliUserBatchPhase, rollbackCliUserBatchPhase } from "../client/localDialogRecords";
 import { resolveLocalUserId } from "../client/cliAgentConfigHelpers";
+import {
+  acquireLocalDialogTurnLease,
+  resolveLocalDialogTurnAuthority,
+  sanitizeDialogTurnIdentifier,
+  startDialogTurnHeartbeat,
+  type DialogTurnLease,
+} from "../client/localDialogTurnAuthority";
+import type { DialogTurnAuthority } from "shared/contracts/dialogTurnAuthority";
 import { resolveTuiLearnOperatorUserId } from "./learnPrompt";
 import { randomUUID as mintTaskUserMessageId, createHash as hashTaskUserMessage } from "node:crypto";
 import type { ShellApprovalSession } from "../client/originShellApprovalTransport";
@@ -279,6 +287,7 @@ async function runAgentChat(
     onToolImageArtifacts?: (
       artifacts: readonly import("../../agent-runtime/localLoopContract").LocalAgentToolImageArtifact[],
     ) => void;
+    dialogTurnLease?: DialogTurnLease;
   } = {}
 ) {
   // 用户选中的 agent 就是要跑的 agent —— 不再做首轮自动改写，也不再按对话
@@ -721,6 +730,7 @@ async function runAgentChat(
     ...(contextBlockScopes.length > 0
       ? { contextBlockScopes }
       : {}),
+    ...(options.dialogTurnLease ? { dialogTurnLease: options.dialogTurnLease } : {}),
   });
   // 回填本轮失归属的后台 run：纯数据修复（读-改-写 registry JSON，带记录锁），
   // 不碰 UI 锁，abort/force-stop 路径同样安全。单条失败不带走 turn。
@@ -1369,6 +1379,7 @@ export interface AgentTurnContext {
   readonly sessionEnded: boolean;
   /** 可选覆盖：child-run-completed 自动唤醒瞬态失败退避毫秒数（默认 1200ms）。 */
   readonly wakeRetryDelayMs?: number;
+  readonly turnReleaseRetryDelayMs?: number;
   /** 可选覆盖：child-run-completed 自动唤醒瞬态失败最大重试次数（默认 1，上限 2）。 */
   readonly wakeMaxRetries?: number;
   /**
@@ -1388,6 +1399,9 @@ export interface AgentTurnContext {
   readonly cursorPos: number;
 
   // ── 稳定实例与配置（fixedInput 具有运行期替换特性，经 getter 动态直通） ──
+  /** Optional override for local dialog turn authority (tests / custom hosts). */
+  readonly dialogTurnAuthority?: DialogTurnAuthority;
+  readonly getDialogTurnAuthority?: () => Promise<DialogTurnAuthority | undefined>;
   readonly options: WorkspaceOptions;
   readonly effectiveEnv: Record<string, string | undefined>;
   readonly history: TurnHistory;
@@ -1547,6 +1561,70 @@ export async function runOneAgentTurn(
   const freshDialog = !ctx.state.dialogId || ctx.pendingFreshDialogId === ctx.state.dialogId;
   ctx.pendingFreshDialogId = undefined;
   if (!ctx.state.dialogId) ctx.state = { ...ctx.state, dialogId: mintTaskUserMessageId() };
+
+  const resolvedAuthority =
+    ctx.dialogTurnAuthority ??
+    (ctx.getDialogTurnAuthority
+      ? await ctx.getDialogTurnAuthority()
+      : !ctx.options.agentRunner || ctx.options.agentRunner === runAgentTurn
+        ? resolveLocalDialogTurnAuthority(
+            await getOrCreateSharedStore({
+              env: ctx.effectiveEnv,
+              cwd: ctx.state.cwd,
+              fetchImpl: ctx.options.fetchImpl,
+            }),
+          )
+        : undefined);
+  let activeTurnLease: DialogTurnLease | undefined;
+  let turnHeartbeat: { stop: () => void } | undefined;
+  const acquireTuiTurnLease = async (
+    attemptIndex: number,
+    reuseLease?: DialogTurnLease,
+  ) => {
+    if (!resolvedAuthority || !ctx.state.dialogId) return { ok: true as const };
+    const runId = reuseLease
+      ? reuseLease.runId
+      : sanitizeDialogTurnIdentifier(`tui-${mintTaskUserMessageId()}`, "tui");
+    const holder = reuseLease?.holder ?? `tui:${process.pid}`;
+    const res = await acquireLocalDialogTurnLease({
+      authority: resolvedAuthority,
+      dialogRef: {
+        userId: resolveLocalUserId(ctx.effectiveEnv),
+        dialogId: ctx.state.dialogId,
+      },
+      runId,
+      holder,
+      holderKind: "tui",
+      commandId: `cmd-${runId}-${attemptIndex}`,
+    });
+    if (!res.ok) return res;
+    activeTurnLease = res.lease;
+    turnHeartbeat?.stop();
+    turnHeartbeat = startDialogTurnHeartbeat({
+      authority: resolvedAuthority,
+      dialogRef: res.lease.dialogRef,
+      runToken: res.lease.runToken,
+    });
+    return { ok: true as const };
+  };
+  let initialLease: Awaited<ReturnType<typeof acquireTuiTurnLease>>;
+  try {
+    initialLease = await acquireTuiTurnLease(0);
+  } catch {
+    ctx.emitCommandOutput("暂时无法连接对话服务。请检查网络后重试。");
+    return { ok: false, aborted: false };
+  }
+  if (!initialLease.ok) {
+    if (initialLease.status === "busy") {
+      ctx.emitCommandOutput("此对话正在另一端运行。请等待当前回复结束，或在发起端停止后重试。");
+    } else if (["forbidden", "unauthorized"].includes(initialLease.status)) {
+      ctx.emitCommandOutput("登录已失效或没有此对话的访问权限。请运行 `nolo login` 后重试。");
+    } else {
+      ctx.emitCommandOutput("暂时无法开始此对话。请重新打开对话后重试。");
+    }
+    return { ok: false, aborted: false };
+  }
+
   // 每轮 turn 开始时重置强制收尾标志，确保上一轮的强制停止不会泄漏到本轮。
   ctx.forcedStop = false;
   ctx.turnEpoch += 1;
@@ -1567,6 +1645,20 @@ export async function runOneAgentTurn(
   const emitStatusUnlessForceStopped = (report: Parameters<typeof emitTerminalProgramStatus>[1]) => {
     if (myEpoch === ctx.turnEpoch && ctx.forcedStopEpoch !== myEpoch) emitStatus(report);
   };
+
+  let turnOutcomeSettled = false;
+  let didBeginHold = false;
+  let injectionInbox: TurnInjectionInbox<TurnRequest | InternalTurnEvent | string> | null = null;
+  let settleNotices:
+    | ((
+        persisted: boolean,
+        eventsToSettle?: readonly InternalTurnEvent[],
+      ) => {
+        pendingProcessNotices?: string[];
+        pendingChildRunNotices?: AgentRunCompletionShape[];
+      })
+    | null = null;
+  try {
   // turn 开始只报 working。会话启动的那条 idle 由 readlineWorkspace 在开局发
   // 一次；这里再补一条 idle 会把上一轮还没被用户看到的 done 抹掉（协议：
   // done/error 持续到有新工作或用户确认，没有自动清除）。
@@ -1815,12 +1907,14 @@ export async function runOneAgentTurn(
       : undefined;
   ctx.idleHeapReleaser.cancel();
   ctx.runRegistryPoller.beginHold();
+  didBeginHold = true;
   // 本轮的注入收件箱：runWakeHandler 在 busy 时把后台 run 终态唤醒直投这里，
   // 由 local loop 的 drainInjections 在轮边界取走注入当前 loop。
-  const injectionInbox = createTurnInjectionInbox<
+  const localInjectionInbox = createTurnInjectionInbox<
     TurnRequest | InternalTurnEvent | string
   >();
-  ctx.turnInjectionInbox = injectionInbox;
+  injectionInbox = localInjectionInbox;
+  ctx.turnInjectionInbox = localInjectionInbox;
   // 本轮通过 drainInjections 接入的用户批次：saveTurn 在同一 store.batch 里
   // 标 completed（见 agentRun.ts / writeDialog cliBatchCompletion）。
   const drainInjectedBatches: Array<{ batchId: string; messageIds: string[] }> = [];
@@ -1858,7 +1952,7 @@ export async function runOneAgentTurn(
   refreshInjectedSnapshots();
   const originDialogId = ctx.state.dialogId;
   let terminalEvents: InternalTurnEvent[] = [req.event];
-  const settleNotices = (
+  const settleTurnNotices = (
     persisted: boolean,
     eventsToSettle: readonly InternalTurnEvent[] = terminalEvents,
   ) => {
@@ -1903,11 +1997,18 @@ export async function runOneAgentTurn(
       pendingChildRunNotices: nextChildRunNotices.length ? nextChildRunNotices : undefined,
     };
   };
-  let turnOutcomeSettled = false;
+  settleNotices = settleTurnNotices;
   let attemptMessage = message;
   let attemptFreshDialog = freshDialog;
-  try {
     for (let wakeAttempt = 0; ; wakeAttempt++) {
+      if (wakeAttempt > 0 && resolvedAuthority) {
+        // If previous attempt failed without persisting, reuse the same runId/holder
+        // to recover/keep our active lease without colliding with ourselves!
+        const nextLease = await acquireTuiTurnLease(wakeAttempt, activeTurnLease);
+        if (!nextLease.ok) {
+          return { ok: false, aborted: false };
+        }
+      }
       drainInjectedBatches.length = 0;
       const turnToolImageArtifacts: import("../../agent-runtime/localLoopContract").LocalAgentToolImageArtifact[] = [];
       let toolImageArtifactsDeliveredViaCallback = false;
@@ -1924,6 +2025,7 @@ export async function runOneAgentTurn(
         {
           freshDialog: attemptFreshDialog,
           internalTurn: isInternalEvent,
+          ...(activeTurnLease ? { dialogTurnLease: activeTurnLease } : {}),
         userMessages: (req as TuiBatchTurnRequest).userMessages,
         ...((req as TuiBatchTurnRequest).cliBatchId
           ? { cliBatchId: (req as TuiBatchTurnRequest).cliBatchId }
@@ -1943,7 +2045,7 @@ export async function runOneAgentTurn(
         drainInjections: async () => {
           const entries: import("../../agent-runtime").LocalTurnInjection[] = [];
           // 1) 内部通知（后台 run 终态唤醒）：保持既有行为，逐条转文本。
-          for (const text of injectionInbox.drain(({ fallback }) => {
+          for (const text of localInjectionInbox.drain(({ fallback }) => {
             let event = typeof fallback === "object" && fallback !== null && "event" in fallback ? fallback.event : fallback;
             if (typeof event === "object" && event !== null && event.kind === "child-run-completed") {
               const prepared = prepareChildRunConsumption(event, { env: ctx.effectiveEnv, currentDialogId: ctx.state.dialogId ?? null, deferRuns: runs => ctx.runCompletionWatcher?.deferRuns?.(runs) });
@@ -2151,7 +2253,7 @@ export async function runOneAgentTurn(
         // Cwd notices are independent; terminal notices require a save receipt.
         pendingCwdNotice: undefined,
         // 只移除本轮注入过的行（见 processNoticeBlocks 的快照注释）。
-        ...settleNotices(runResult.savedTurnPersisted === true),
+        ...settleTurnNotices(runResult.savedTurnPersisted === true),
       };
       turnOutcomeSettled = true;
       // 记账不挂在「有 dialogId / turnTokens」这个条件上：中断的 turn 常常
@@ -2280,7 +2382,11 @@ export async function runOneAgentTurn(
       ) {
         const persisted = runResult.savedTurnPersisted === true;
         if (persisted) {
-          foldAttemptBaseState(settleNotices(true));
+          // commitDialogTurn already released the active turn on the persisted attempt.
+          turnHeartbeat?.stop();
+          turnHeartbeat = undefined;
+          activeTurnLease = undefined;
+          foldAttemptBaseState(settleTurnNotices(true));
           terminalEvents = [];
           attemptMessage = buildWakeRetryContinuationMessage(childRunWakeEvent!);
           attemptFreshDialog = false;
@@ -2288,7 +2394,7 @@ export async function runOneAgentTurn(
           const extraDrained = terminalEvents.slice(1);
           const settledExtra =
             extraDrained.length > 0
-              ? settleNotices(false, extraDrained)
+              ? settleTurnNotices(false, extraDrained)
               : {
                   pendingProcessNotices: ctx.state.pendingProcessNotices,
                   pendingChildRunNotices: ctx.state.pendingChildRunNotices,
@@ -2316,7 +2422,7 @@ export async function runOneAgentTurn(
           if (abortedDuringBackoff && ctx.forcedStopEpoch !== myEpoch) {
             ctx.emitCommandOutput(t("turnStopped"));
           }
-          const preserved = settleNotices(false);
+          const preserved = settleTurnNotices(false);
           ctx.state = {
             ...ctx.state,
             pendingProcessNotices: preserved.pendingProcessNotices,
@@ -2359,7 +2465,7 @@ export async function runOneAgentTurn(
           ctx.emitCommandOutput(t("turnStopped"));
         }
       }
-      foldAttemptBaseState(settleNotices(runResult.savedTurnPersisted === true));
+      foldAttemptBaseState(settleTurnNotices(runResult.savedTurnPersisted === true));
       turnOutcomeSettled = true;
       recordAttemptBillingAndTitle();
       // 把失败原因翻成人话：余额 / 额度 / 「对话已保留」/ 「本轮未入档」。
@@ -2399,13 +2505,38 @@ export async function runOneAgentTurn(
     emitStatusUnlessForceStopped({ state: "error" });
     throw error;
   } finally {
-    ctx.runRegistryPoller.endHold();
+    turnHeartbeat?.stop();
+    turnHeartbeat = undefined;
+    if (activeTurnLease && resolvedAuthority) {
+      const releaseReason =
+        ctx.forcedStopEpoch === myEpoch
+          ? "tui_force_stopped"
+          : ctx.activeTurnAbort?.signal.aborted
+            ? "tui_aborted"
+            : "tui_turn_finally";
+      const leaseToRelease = activeTurnLease;
+      activeTurnLease = undefined;
+      const endTurn = () => resolvedAuthority.endDialogTurn({
+        dialogRef: leaseToRelease.dialogRef,
+        runToken: leaseToRelease.runToken,
+        reason: releaseReason,
+      });
+      try {
+        await endTurn();
+      } catch {
+        // Retry only transport/throwing failures with the same fenced token.
+        // A resolved token mismatch must never release a different turn.
+        await waitForWakeRetryBackoff(ctx.turnReleaseRetryDelayMs ?? 300);
+        try { await endTurn(); } catch { /* Best effort; preserve the turn outcome. */ }
+      }
+    }
+    if (didBeginHold) ctx.runRegistryPoller.endHold();
     ctx.idleHeapReleaser.schedule();
     ctx.activityIndicator.stop();
     ctx.activeTurnAbort = null;
     // Without a successful save receipt, preserve both the injected snapshot and
     // this terminal event. A thrown runner is not proof of persistence.
-    if (!turnOutcomeSettled) {
+    if (!turnOutcomeSettled && settleNotices) {
       ctx.state = {
         ...ctx.state,
         ...settleNotices(false),
@@ -2415,23 +2546,25 @@ export async function runOneAgentTurn(
     // 收件箱里还有 loop 没来得及消化的条目，就逐条落回 chat 队列，走既有的
     // 排队 + markAcknowledged 过滤路径，在下一个 turn 被消费。
     // （这条 enqueue 是允许的兜底路径，不是被移除的 busy 分支排队路径。）
-    if (ctx.turnInjectionInbox === injectionInbox) ctx.turnInjectionInbox = null;
-    const leftover = injectionInbox.close();
-    if (leftover.length > 0) {
-      const binding = ensureChatQueueBinding(
-        ctx,
-        actionGateHandler,
-        confirmDestructiveAction,
-      );
-      for (const entry of leftover) {
-        try {
-          const status = binding.enqueue(entry.fallback);
-          const event = typeof entry.fallback === "object" && "event" in entry.fallback ? entry.fallback.event : entry.fallback;
-          traceChildRunWake("inbox-leftover-queue", event, ctx.state.dialogId ?? null, queueWakeFields(status));
-        } catch {
-          const event = typeof entry.fallback === "object" && "event" in entry.fallback ? entry.fallback.event : entry.fallback;
-          traceChildRunWake("inbox-leftover-enqueue-failed", event, ctx.state.dialogId ?? null);
-          // 队列已关闭等极端情况：吞掉，避免 finally 抛出盖掉真实 turn 结果。
+    if (injectionInbox) {
+      if (ctx.turnInjectionInbox === injectionInbox) ctx.turnInjectionInbox = null;
+      const leftover = injectionInbox.close();
+      if (leftover.length > 0) {
+        const binding = ensureChatQueueBinding(
+          ctx,
+          actionGateHandler,
+          confirmDestructiveAction,
+        );
+        for (const entry of leftover) {
+          try {
+            const status = binding.enqueue(entry.fallback);
+            const event = typeof entry.fallback === "object" && "event" in entry.fallback ? entry.fallback.event : entry.fallback;
+            traceChildRunWake("inbox-leftover-queue", event, ctx.state.dialogId ?? null, queueWakeFields(status));
+          } catch {
+            const event = typeof entry.fallback === "object" && "event" in entry.fallback ? entry.fallback.event : entry.fallback;
+            traceChildRunWake("inbox-leftover-enqueue-failed", event, ctx.state.dialogId ?? null);
+            // 队列已关闭等极端情况：吞掉，避免 finally 抛出盖掉真实 turn 结果。
+          }
         }
       }
     }

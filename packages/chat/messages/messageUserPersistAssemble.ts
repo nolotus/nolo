@@ -24,6 +24,7 @@ export function assemblePersistedUserMessage(input: {
   dialogKey: string;
   currentAccountUserId: string | null;
   dialogConfigUserId: string | null;
+  userMessageId?: string;
 }): {
   fullMessage: Message;
   dialogId: string;
@@ -43,8 +44,9 @@ export function assemblePersistedUserMessage(input: {
     currentAccountUserId,
   });
 
+  const { userMessageId } = input;
   const { key: messageDbKey, messageId } = createDialogMessageKeyAndId(
-    dialogId
+    dialogId, userMessageId ? () => userMessageId : undefined,
   );
 
   const fullMessage: Message = {

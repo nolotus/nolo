@@ -166,6 +166,11 @@ export function buildSubmitPayload(
     }
   });
 
+  // A deliberate source change must clear the old endpoint in the same patch.
+  if (dirtyFields?.apiSource === true && payload.apiSource === "platform") {
+    payload.customProviderUrl = null;
+  }
+
   return payload;
 }
 

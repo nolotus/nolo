@@ -1,3 +1,4 @@
+import { expandEnabledPacks } from "ai/tools/toolPacks";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import { createAgentKey } from "database/keys";
 import { APP_BUILDER_PUBLIC_AGENT_KEY } from "app/constants/appEditor";
@@ -154,20 +155,7 @@ export const buildObjectAssistantRuntimeOptions = (
 
   if (kind === "app") {
     return {
-      extraTools: [
-        "appRead",
-        // appList：skill 正文「持续迭代」一节要求先用它找到目标应用，
-        // 缺了这条工具面就断链（与 CAPABILITY_PACK_BY_ID["app-builder"].tools 对齐）。
-        "appList",
-        "appFileList",
-        "appFileSearch",
-        "appFileRead",
-        "appFileWrite",
-        "appFileReplace",
-        "appPreflight",
-        "appDeploy",
-        "openAIGptImage",
-      ],
+      extraTools: expandEnabledPacks(["nolo-app"]).filter((t) => t !== "appDelete"),
       editingTarget: {
         kind: "app",
         key: contentKey ?? undefined,

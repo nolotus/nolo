@@ -39,9 +39,14 @@ export const TOOL_PACKS = {
     // 凭据请求：web 服务端经 secret gate 面板闭环（Block 2a）；subtask 由
     // INTERACTION_REQUIRED_TOOL_NAMES 剥离，desktop 无通道宿主同样剥离。
     "secret-request",
+    "listAgentAutomations",
+    "getAgentAutomation",
     "createAgentAutomation",
     "updateAgentAutomation",
     "deleteAgentAutomation",
+    "preflightAgentAutomation",
+    "runAgentAutomationNow",
+    "listAgentAutomationRuns",
     "notifyUser",
   ],
   // L2 - 联网搜索：与 CAPABILITY_PACKS「web-search」对齐。
@@ -70,11 +75,15 @@ export const TOOL_PACKS = {
   // 表格读写。唯一真相源——app-builder 能力包与 table object skill 都从这里取，
   // 以前两边各抄一份，改一个忘另一个就会静默不同步。
   TABLE: [
+    "tableList",
+    "tableGetSchema",
     "createTable",
     "addTableRow",
     "addTableRows",
     "queryTableRows",
     "updateTableRow",
+    "updateTableRows",
+    "tableUpsertRows",
     "deleteTableRow",
   ],
   // L3 - 深度浏览器：全套复杂网页交互（与「full-browser」包对齐）
@@ -194,18 +203,29 @@ export const CAPABILITY_PACKS: CapabilityPack[] = [
 `,
   },
   {
-    id: "app-builder",
-    label: "应用构建",
+    id: "nolo-app",
+    label: "Nolo 应用",
     description:
-      "构建/修改/发布 Web 应用：读取应用源码、定点修改、预检、部署，无需编程经验。",
+      "Nolo 应用全生命周期：创建、源码读写删、Runtime SDK 资源绑定、预检部署、可见性与元数据管理。",
     tools: [
+      "appList",
       "appRead",
+      "appCreate",
       "appFileList",
       "appFileSearch",
       "appFileRead",
       "appFileReplace",
       "appFileWrite",
-      "appList",
+      "appFileDelete",
+      "appDeployStatus",
+      "appDeployList",
+      "appDeployPromote",
+      "appMetadataUpdate",
+      "appVisibilityConfigure",
+      "appBindingsList",
+      "appResourceBind",
+      "appResourceUnbind",
+      "appMigrate",
       ...TOOL_PACKS.TABLE,
       "openAIGptImage",
     ],
@@ -232,11 +252,12 @@ export const CAPABILITY_PACKS: CapabilityPack[] = [
 - 改完走「应用发布」能力包的预检部署流程（appPreflight → appDeploy）。若该能力包未启用，说明本 agent 只有改代码权限没有发布权限，如实告知用户。
 
 ## Nolo React SSR 维护纪律（当前默认路径）
-- 新建和维护的应用优先走 Nolo React SSR（framework: "nolo-react", renderMode: "ssr"）。
+- 新建和维护的应用优先走 Nolo React SSR/SSG + SPA Navigation（\`framework: "nolo-react"\`, \`renderMode: "ssr"\`, \`ssrHydration: "initialPath"\`）。
+- 统一使用轻量独立的 \`nolo/router\`（零第三方路由依赖，禁止引入 React Router / TanStack Router；提供标准 \`Router\` / \`BrowserRouter\` / \`MemoryRouter\` / \`StaticRouter\` / \`NoloRouter\`、\`Link\`、\`NavLink\`、\`Outlet\`、\`Navigate\`、\`useRoutes\`、\`useParams\`、\`useSearchParams\`、\`useLocation\`、\`useNavigate\`、\`renderNoloApp\`、\`readNoloAppManifest\`），在 \`src/routes.tsx\` 维护唯一共享路由表，同时供 \`src/entry.server.tsx\` 与 \`src/entry.client.tsx\` 复用；公共 Layout、全局状态与 \`NoloAppSdk.connect()\` 放在 \`<Outlet />\` 之外，确保 SPA 切页不整页刷新、不重连 SDK、同步每页 SEO \`meta\`，且可脱离 Nolo 平台独立构建部署。
 - 当 appRead 返回 workspaceRef / sourceFiles / sourceOmitted 时，不要整站重写；使用受限 workspace 文件工具：appFileList / appFileSearch / appFileRead / appFileReplace / appFileWrite。
 - 小改动必须优先 appFileReplace；只有新建文件或确实需要整文件重写时才 appFileWrite。
 - 不要静默把 nolo-react 应用退回 react-spa 或单文件 Worker。
-- 视觉微调优先改 theme / tokens / design system；旧写法应用可先做最小 token 迁移，再改视觉参数。
+- 视觉与工程默认遵循统一规范（\`app-builder\` skill / MCP \`nolo://guides/app-creation\` 唯一真相源：Mobile-first、日夜与跟随系统主题、语义化 tokens、组件复用、无障碍与状态完整、不破坏数据与资源绑定）；视觉微调优先改 theme / tokens / design system，旧写法应用可先做最小 token 迁移。
 
 ## 表单 / 数据收集
 - 留言、联系表单、预约、订阅、反馈收集优先用表工具，不要自己发明 JSON 文件存储。
@@ -324,6 +345,13 @@ export const CAPABILITY_PACKS: CapabilityPack[] = [
 ];
 
 /** Map of pack id → pack, for quick lookup. */
+export const CAPABILITY_PACK_ALIASES: Record<string, string> = {
+  "app-builder": "nolo-app",
+};
+
+export const resolveCanonicalPackId = (id: string): string =>
+  CAPABILITY_PACK_ALIASES[id] ?? id;
+
 export const CAPABILITY_PACK_BY_ID: Record<string, CapabilityPack> =
   CAPABILITY_PACKS.reduce(
     (acc, pack) => {
@@ -332,6 +360,9 @@ export const CAPABILITY_PACK_BY_ID: Record<string, CapabilityPack> =
     },
     {} as Record<string, CapabilityPack>,
   );
+for (const [alias, canonical] of Object.entries(CAPABILITY_PACK_ALIASES)) {
+  if (CAPABILITY_PACK_BY_ID[canonical]) CAPABILITY_PACK_BY_ID[alias] = CAPABILITY_PACK_BY_ID[canonical];
+}
 
 /** All tool names covered by capability packs (for detecting pack-managed tools). */
 export const PACK_MANAGED_TOOLS = new Set<string>(
@@ -497,7 +528,8 @@ export function collectPackIdsWithIncludes(
 ): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  const visit = (id: string) => {
+  const visit = (rawId: string) => {
+    const id = resolveCanonicalPackId(rawId);
     if (seen.has(id)) return;
     seen.add(id);
     out.push(id);

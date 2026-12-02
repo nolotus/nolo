@@ -1,11 +1,10 @@
+import { useLastAssistantMessage } from "chat/messages/storeMessage";
 // 文件路径: app/hooks/useNewMessageNotification.ts
 
 import { useEffect, useRef } from "react";
-import { useSelector } from "react-redux";
-import type { RootState } from "app/store";
 import type { Message } from "chat/messages/types";
 import { buildMessageTextPreview } from "chat/messages/extractTextFromContent";
-import { selectLastAssistantMessage } from "chat/messages/messageSlice";
+
 
 const buildBody = (msg?: Message, maxLen = 80): string =>
     msg ? buildMessageTextPreview(msg.content, maxLen) : "";
@@ -29,9 +28,7 @@ export const requestNotificationPermission = async () => {
  * 在页面不可见且有新的 assistant 消息时发送通知
  */
 export const useNewMessageNotification = () => {
-    const lastAssistant = useSelector((state: RootState) =>
-        selectLastAssistantMessage(state)
-    );
+    const lastAssistant = useLastAssistantMessage();
     const lastNotifiedIdRef = useRef<string | undefined>(undefined);
 
     useEffect(() => {

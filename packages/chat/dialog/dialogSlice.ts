@@ -15,7 +15,6 @@ import { selectIdentityUserId } from "identity/selectors";
 import { updateTokensAction } from "./actions/updateTokensAction";
 
 import { mergeDialogTokenStats } from "./dialogTokenStats";
-import { getDialogAgentIds, getPrimaryDialogAgentId, getActiveDialogAgentId } from "./dialogAgents";
 import { deleteDialogThunk } from "./deleteDialogOrchestration";
 import type { CreatePagePayload, PendingFile } from "./dialogRuntimeTypes";
 import {
@@ -326,16 +325,6 @@ export function selectCurrentDialogConfig(state: any): DialogConfig | null {
   const key = getActiveDialogKey();
   return key ? (selectById(state, key) as DialogConfig | null) : null;
 }
-
-export const selectCurrentDialogAgentIds = createSelector(
-  (state: any) => selectCurrentDialogConfig(state),
-  (dialogConfig) => getDialogAgentIds(dialogConfig)
-);
-
-export const selectCurrentPrimaryAgentId = createSelector(
-  (state: any) => selectCurrentDialogConfig(state),
-  (dialogConfig) => getPrimaryDialogAgentId(dialogConfig)
-);
 
 export { getActiveDialogAgentId } from "./dialogAgents";
 

@@ -7,7 +7,7 @@ import { toolMessageStyles as toolStyles } from "./toolMessageStyles";
 import "./messagesStylexEscapeHatch.css";
 import type { ToolCallPresentation } from "./toolCallPresentation";
 import {
-  formatToolExecutionLocationLine,
+  formatToolExecutionLocationLineForTool,
   isQuietDetailTool,
   isToolCallFailed,
 } from "./toolCallPresentation";
@@ -241,7 +241,8 @@ export const ToolCallRow = memo(
                 toolStyles.execLocation
               )}
             >
-              {formatToolExecutionLocationLine(
+              {formatToolExecutionLocationLineForTool(
+                presentation.toolName,
                 presentation.executionLocation,
                 createToolNameTranslator(t)
               )}

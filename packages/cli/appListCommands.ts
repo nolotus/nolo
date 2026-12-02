@@ -8,6 +8,7 @@ import {
   pickDefined,
   outputResult,
   formatFields,
+  formatAppDomainsSummary,
   type AppCommandDeps,
 } from "./appCommandShared";
 import { t } from "./tui/i18n";
@@ -56,7 +57,12 @@ export async function runAppListCommand(args: string[], deps: AppCommandDeps): P
           ["framework", app.framework],
           ["visibility", app.visibility],
         ];
+        if (app.sourceKind) fields.push(["sourceKind", app.sourceKind]);
+        if (app.deploymentState) fields.push(["deploymentState", app.deploymentState]);
         if (app.customUrl) fields.push(["customUrl", app.customUrl]);
+        if (app.activeCommit) fields.push(["activeCommit", app.activeCommit]);
+        const domainsSummary = formatAppDomainsSummary(app.domains);
+        if (domainsSummary) fields.push(["domains", domainsSummary]);
         if (app.modifiedOn) fields.push(["modified", app.modifiedOn]);
         process.stdout.write(formatFields(fields, "    "));
         process.stdout.write("\n\n");

@@ -1,4 +1,9 @@
-import { describeOpenAiCompatibleRequestBudget } from "../../../agent-runtime/openAiCompatibleProvider";
+import { hasDeferrableResponsesTools } from "../../../integrations/openai/responsesToolDiscovery";
+import {
+  describeOpenAiCompatibleRequestBudget,
+  usesNativeToolDiscovery,
+  type OpenAiCompatibleProviderConfig,
+} from "../../../agent-runtime/openAiCompatibleProvider";
 /**
  * transport 分支：直连 OpenAI-compatible endpoint —— 所有分支都未命中时的兜底通道
  *
@@ -11,14 +16,19 @@ import { resolveCliOpenAiProviderConfig } from "../localProviderResolver";
 import { logLocalRuntimeDiagnostic, summarizeOpenAiToolNames } from "../localRuntimeDiagnostics";
 import { fetchWithTransientRetry } from "../localRuntimeFetchRetry";
 import { resolveProviderOpenAiToolBundle } from "../localRuntimeTools";
+import { resolveLocalToolPolicy } from "../../../agent-runtime/localToolPolicy";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { summarizeEndpoint } from "core/summarizeEndpoint";
-import type { ProviderResolver } from "./providerResolutionContext";
+import type { AgentRuntimeProvider } from "../../../agent-runtime/hostAdapter";
+import type { ProviderResolutionContext } from "./providerResolutionContext";
 
-export const resolveDirectOpenAiCompatibleTransport: ProviderResolver = async (ctx) => {
+export const resolveDirectOpenAiCompatibleTransport = async (
+  ctx: ProviderResolutionContext,
+  resolvedConfig?: OpenAiCompatibleProviderConfig,
+): Promise<AgentRuntimeProvider> => {
   const { agentConfig, deps, fetchImpl, loopbackRequest, additionalToolNames, buildProviderOpenAiTools, recordLocalAvailability, apiKeyRefResolver, credentialBroker, syncFetcher, serverUrl } = ctx;
 
-  const providerConfig = await resolveCliOpenAiProviderConfig({
+  const providerConfig = resolvedConfig ?? await resolveCliOpenAiProviderConfig({
     agentConfig,
     env: deps.env,
     apiKeyRefResolver,
@@ -55,12 +65,28 @@ export const resolveDirectOpenAiCompatibleTransport: ProviderResolver = async (c
     buildProviderOpenAiTools,
     additionalToolNames,
   );
+  const nativeDiscoveryRoute = usesNativeToolDiscovery(providerConfig);
+  const nativeDiscovery = nativeDiscoveryRoute && hasDeferrableResponsesTools(tools);
+  const policyToolNames = summarizeOpenAiToolNames(tools);
+  const getRequestTools = () => nativeDiscovery
+    ? tools.filter((tool) => {
+        const [toolName] = summarizeOpenAiToolNames([tool]);
+        return toolName && resolveLocalToolPolicy({ env: deps.env, agentToolNames: policyToolNames, toolName }).allowed;
+      })
+    : tools;
   return {
     transport: "direct-openai-compatible",
     model: providerConfig.model,
+    ...(nativeDiscovery ? { retainToolDiscoveryHistory: true as const } : {}),
     requestBudget: describeOpenAiCompatibleRequestBudget({ providerConfig, tools }),
     complete: async (messages, options) => {
       const stream = Boolean(options?.onTextDelta);
+      const requestTools = getRequestTools();
+      const discoveryEnabled = nativeDiscovery && hasDeferrableResponsesTools(requestTools);
+      const mcpDiscoveryTools = discoveryEnabled && ctx.loadMcpDiscoveryTools &&
+        summarizeOpenAiToolNames(requestTools).includes("callMcpTool")
+        ? await ctx.loadMcpDiscoveryTools({ dialogId: options?.dialogId, signal: options?.signal }).catch(() => [])
+        : undefined;
       const inlinedMessages = (
         await inlineImageUrlsForCustomProvider(
           { messages },
@@ -78,10 +104,11 @@ export const resolveDirectOpenAiCompatibleTransport: ProviderResolver = async (c
         requestUrl: summarizeEndpoint(providerConfig.endpoint) ?? null,
         model: providerConfig.model,
         messageCount: messages.length,
-        toolCount: tools.length,
+        toolCount: requestTools.length,
         requestedToolNames,
-        openAiToolNames: summarizeOpenAiToolNames(tools),
+        openAiToolNames: summarizeOpenAiToolNames(requestTools),
         stream,
+        ...(providerConfig.enableToolDiscovery ? { toolDiscovery: discoveryEnabled ? providerConfig.openAiSearchMode ?? "client" : "static" } : {}),
       });
       const result = await executeOpenAiCompatibleChatCompletion({
         providerConfig: {
@@ -95,12 +122,13 @@ export const resolveDirectOpenAiCompatibleTransport: ProviderResolver = async (c
           },
         },
         messages: inlinedMessages,
-        tools,
+        tools: requestTools,
+        mcpDiscoveryTools,
         fetchImpl: (url: string | URL | Request, init?: RequestInit) =>
           fetchWithTransientRetry(fetchImpl, url, init, {
             sleep: deps.sleep,
             loopbackRequest,
-            ...(options?.noRetries ? { maxAttempts: 1, coreDrainingMaxAttempts: 1 } : {}),
+            ...(options?.noRetries || nativeDiscovery ? { maxAttempts: 1, coreDrainingMaxAttempts: 1 } : {}),
           }),
         stream,
         sessionId:

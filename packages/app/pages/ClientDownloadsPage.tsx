@@ -1,5 +1,6 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
+import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
 import { LuClock, LuDownload, LuGlobe, LuLaptop, LuMonitor, LuSmartphone, LuSquareTerminal, LuTerminal } from "react-icons/lu";
 import { CLIENT_DOWNLOAD_META, CONNECTOR_DOWNLOAD_META, CONNECTOR_DOWNLOAD_URL, getClientDownloadUrls } from "app/constants/clientDownloads";
 import {
@@ -20,7 +21,6 @@ import type { IconType } from "react-icons";
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
 import "./ClientDownloadsPage.css";
 import "render/layout/naturePalette.css";
-import "render/layout/noloSerifFont.css";
 
 type LinuxPackageLinks = {
   installer: string;
@@ -228,6 +228,7 @@ export function buildDownloadCards(options: {
 
 const ClientDownloadsPage: React.FC = () => {
   const { t: i18nT } = useTranslation();
+  usePageMeta(useStaticPageMeta("downloads"));
   // i18next 运行时把第二个字符串参数当 defaultValue；这里收窄成页面统一使用的 (key, fallback) 签名。
   const t = i18nT as unknown as (key: string, fallback?: string) => string;
   const [copiedCli, setCopiedCli] = React.useState(false);
@@ -463,9 +464,9 @@ const ClientDownloadsPage: React.FC = () => {
               type="button"
               className={`client-download-cli-card__copy ${copiedCli ? "copied" : ""}`} 
               onClick={handleCopyCli}
-              title="Copy to clipboard"
+              title={t("clientDownloads.copyCommand", "Copy to clipboard")}
             >
-              {copiedCli ? "已复制" : "复制"}
+              {copiedCli ? t("clientDownloads.copied", "Copied") : t("clientDownloads.copy", "Copy")}
             </button>
           </div>
         </div>
@@ -484,7 +485,7 @@ const ClientDownloadsPage: React.FC = () => {
             rel="noreferrer"
             className="client-download-cli-card__link"
           >
-            {isMac || isLinux ? "安装脚本 →" : "NPM 页面 →"}
+            {isMac || isLinux ? t("clientDownloads.installScript", "Install script →") : t("clientDownloads.npmPage", "NPM page →")}
           </a>
         </div>
       </div>

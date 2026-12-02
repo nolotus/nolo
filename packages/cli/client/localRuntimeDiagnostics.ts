@@ -97,6 +97,8 @@ export type CliLocalRuntimeAdapterDeps = {
   /** 重试进度上报（TUI 活动行显示「自动重试 N/M」）。透传给 fetchWithTransientRetry.onRetry。 */
   activityReporter?: (label: string | null) => void;
   buildProviderOpenAiTools?: typeof buildOpenAiTools;
+  /** Fail closed on destructive shell commands when this host cannot prompt. */
+  blockDestructiveWithoutConfirmation?: boolean;
   confirmDestructiveAction?: (request: PermissionRequest) => Promise<import("../../agent-runtime/actionGate").HostConfirmDecision>;
   requestUserChoice?: (request: UserChoiceRequest) => Promise<UserChoiceResult>;
   pastedTextStore?: CollapsedPasteStore;
@@ -183,6 +185,39 @@ export const hybridStoreCache = new Map<string, Promise<HybridRecordStore>>();
 
 export function normalizeRuntimeCacheCwd(cwd?: string) {
   return (cwd?.trim() || process.cwd()).replace(/\/+$/, "") || ".";
+}
+
+function readEffectiveStoreEnvValue(env: EnvLike | undefined, key: string): string {
+  const fromEnv = env?.[key]?.trim();
+  if (fromEnv) return fromEnv;
+  if (env && Object.prototype.hasOwnProperty.call(env, key)) return "";
+  return process.env[key]?.trim() ?? "";
+}
+
+export function hasAuthorityEnvOverride(env?: EnvLike): boolean {
+  if (!env) return false;
+  return Boolean(
+    (env.NOLO_HOME?.trim() && env.NOLO_HOME.trim() !== process.env.NOLO_HOME?.trim()) ||
+    (env.NOLO_SERVER_DB_PATH?.trim() && env.NOLO_SERVER_DB_PATH.trim() !== process.env.NOLO_SERVER_DB_PATH?.trim()) ||
+    (env.NOLO_CLI_AUTHORITY_BROKER_PORT?.trim() &&
+      env.NOLO_CLI_AUTHORITY_BROKER_PORT.trim() !== process.env.NOLO_CLI_AUTHORITY_BROKER_PORT?.trim()) ||
+    (env.NOLO_CLI_AUTHORITY_BROKER_ENDPOINT?.trim() &&
+      env.NOLO_CLI_AUTHORITY_BROKER_ENDPOINT.trim() !== process.env.NOLO_CLI_AUTHORITY_BROKER_ENDPOINT?.trim()),
+  );
+}
+
+export function buildSharedStoreCacheKey(deps: { cwd?: string; env?: EnvLike }): string {
+  const cwdKey = normalizeRuntimeCacheCwd(deps.cwd);
+  const env = deps.env;
+  const identity = [
+    readEffectiveStoreEnvValue(env, "NOLO_HOME"),
+    readEffectiveStoreEnvValue(env, "NOLO_SERVER_DB_PATH"),
+    readEffectiveStoreEnvValue(env, "NOLO_CLI_AUTHORITY_BROKER_PORT"),
+    readEffectiveStoreEnvValue(env, "NOLO_CLI_AUTHORITY_BROKER_ENDPOINT"),
+    readEffectiveStoreEnvValue(env, "NOLO_SERVER") || readEffectiveStoreEnvValue(env, "BASE_URL"),
+    readEffectiveStoreEnvValue(env, "NOLO_LOCAL_USER_ID") || readEffectiveStoreEnvValue(env, "NOLO_USER_ID"),
+  ];
+  return `${cwdKey}\0${JSON.stringify(identity)}`;
 }
 
 export function buildPreparedAgentCacheKey(args: {
@@ -320,8 +355,8 @@ export function buildLocalAgentConfigFingerprint(
   return JSON.stringify(ordered);
 }
 
-export async function defaultLocalRuntimeDb(): Promise<CliLocalRuntimeDb> {
-  return getDefaultCliLocalRuntimeDb();
+export async function defaultLocalRuntimeDb(env?: EnvLike): Promise<CliLocalRuntimeDb> {
+  return getDefaultCliLocalRuntimeDb(env ? { env } : {});
 }
 
 export function createFallbackId() {

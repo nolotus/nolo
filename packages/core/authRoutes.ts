@@ -16,6 +16,11 @@ export const authRoutes = {
     method: "POST" as const,
     createPath: () => `${API_VERSION}/users/signup`,
   },
+  providers: {
+    path: `${API_VERSION}/users/auth-providers`,
+    method: "GET" as const,
+    createPath: () => `${API_VERSION}/users/auth-providers`,
+  },
   github: {
     start: { path: `${API_VERSION}/users/github/start`, method: "POST" as const, createPath: () => `${API_VERSION}/users/github/start` },
     callback: { path: `${API_VERSION}/users/github/callback`, method: "GET" as const, createPath: () => `${API_VERSION}/users/github/callback` },

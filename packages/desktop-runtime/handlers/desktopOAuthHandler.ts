@@ -11,8 +11,6 @@ const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
 const DESKTOP_OAUTH_PROVIDERS = new Set<OAuthProvider>([
   "chatgpt",
   "xai",
-  "antigravity",
-  "claude",
   "cursor",
   "devin",
 ]);
@@ -68,10 +66,6 @@ async function defaultRunLogin(
 ): Promise<OAuthCredential> {
   const { defaultOpenBrowser } = await import("../../cli/authCommands");
   const flowDeps = { ...deps, openBrowser: defaultOpenBrowser };
-  if (provider === "claude") {
-    const { runAnthropicOAuthLogin } = await import("../../cli/oauth/flows/anthropic");
-    return runAnthropicOAuthLogin(flowDeps);
-  }
   if (provider === "chatgpt") {
     const { runOpenAiCodexBrowserPkce } = await import(
       "../../cli/oauth/flows/openai-codex"
@@ -81,12 +75,6 @@ async function defaultRunLogin(
   if (provider === "xai") {
     const { runXaiOAuthLogin } = await import("../../cli/oauth/flows/xai");
     return runXaiOAuthLogin(flowDeps);
-  }
-  if (provider === "antigravity") {
-    const { runAntigravityOAuthLogin } = await import(
-      "../../cli/oauth/flows/antigravity"
-    );
-    return runAntigravityOAuthLogin(flowDeps);
   }
   if (provider === "cursor") {
     const { runCursorOAuthLogin } = await import("../../cli/oauth/flows/cursor");

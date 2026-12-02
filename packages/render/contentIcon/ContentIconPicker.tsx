@@ -163,7 +163,7 @@ import {
   LuWorkflow,
   LuZap,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { Input } from "render/web/form/Input";
 import Button from "render/web/ui/Button";

@@ -14,7 +14,7 @@ import type { AgentRuntimeOptions } from "./types";
 import type { TurnToolContext } from "./turnToolContext";
 
 export type ServerOwnedWebForegroundEligibilityInput = {
-  /** Explicit caller surface. This gate is Web-only; not-desktop is not enough. */
+  /** Explicit caller surface. Only Web and RN are supported; not-desktop is not enough. */
   surface?: string | null;
   agentConfig?: Record<string, any> | null;
   /**
@@ -122,18 +122,25 @@ function hasSupportedDurableToolSurface(
 /**
  * Conservative migration gate for ordinary Web chat.
  *
- * This plane is explicitly Web-only. Desktop, RN/mobile and TUI have their own
- * execution ownership and must not become server-owned merely because an auth
- * token exists. Direct-browser BYOK, CLI/machine-bound agents, unproven tool
- * surfaces, rich/editing turns and runtime-specialized quick-chat turns keep
- * their established client/device-owned path.
+ * Ordinary Web/RN server turns share the proven durable tool surface. Explicit
+ * RN machine targets use the server’s existing authenticated connector route.
  */
 export function shouldUseServerOwnedWebForegroundTurn(
   input: ServerOwnedWebForegroundEligibilityInput,
 ): boolean {
-  if (input.surface !== "web") return false;
+  if (input.surface !== "web" && input.surface !== "rn") return false;
   if (input.isDesktopApp) return false;
   if (!input.currentServer?.trim() || !input.token?.trim()) return false;
+
+  const agent = input.agentConfig;
+  if (!agent || agent.useServerProxy === false) return false;
+  const target = input.runtimeOptions?.runtimeTarget;
+  if (target?.kind === "machine") {
+    return input.surface === "rn" && Boolean(target.machineId?.trim()) &&
+      (typeof input.userInput === "string" ? Boolean(input.userInput.trim()) :
+        Array.isArray(input.userInput) && input.userInput.length > 0);
+  }
+
   if (typeof input.userInput !== "string" || !input.userInput.trim()) return false;
 
   if (input.turnToolContext) {
@@ -150,9 +157,6 @@ export function shouldUseServerOwnedWebForegroundTurn(
     }
   }
 
-  const agent = input.agentConfig;
-  if (!agent) return false;
-  if (agent.useServerProxy === false) return false;
   if (agent.apiSource === "cli") return false;
   if (agent.runtimeBinding?.machineId) return false;
   if (!hasSupportedDurableToolSurface(agent, input.effectiveToolSurface)) return false;

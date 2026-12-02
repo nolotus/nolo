@@ -1,0 +1,58 @@
+.github-connect__card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-lg);
+  margin-block: var(--space-lg);
+}
+
+.github-connect__card h2 {
+  font-size: var(--fontSize-lg);
+  margin-block: 0 var(--space-sm);
+}
+
+.github-connect__scope {
+  margin-block: var(--space-md);
+}
+
+.github-connect__scope-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.github-connect__scope-hint {
+  margin-block: var(--space-xs) 0;
+  font-size: var(--fontSize-sm, 0.875rem);
+  color: var(--color-text-secondary, inherit);
+}
+
+.github-connect__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.github-connect__actions button {
+  margin: 0;
+}
+
+.github-connect__confirm {
+  margin-block-start: var(--space-md);
+}
+
+.github-connect__advanced {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-md) var(--space-lg);
+}
+
+.github-connect__advanced-summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.github-connect__advanced-body {
+  margin-block-start: var(--space-md);
+}

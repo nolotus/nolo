@@ -140,6 +140,14 @@ export interface DialogConfig {
   parentTaskKey?: string;
   /** 自动化运行产生的对话归属的 automation key；关联真值仍是 subjectRefs。 */
   parentAutomationKey?: string;
+  /** 本次自动化运行的实际执行者与 fallback 追溯信息。 */
+  automationExecutor?: {
+    configuredAgentKey?: string;
+    effectiveAgentKey: string;
+    usedDefaultNolo: boolean;
+    fallbackApplied: boolean;
+    fallbackReason?: AutomationExecutorFallbackReason;
+  };
   /** 定时任务去重 key */
   idempotencyKey?: string;
   /** cron 表达式，用于重复执行，如 "0 2 * * *" */
@@ -156,6 +164,13 @@ export interface DialogConfig {
    * 不同于运行态 status（实时、易变），unreadAt 只在终态产生，进入即清除。
    */
   unreadAt?: number | null;
+  /** Cross-platform import provenance (ChatGPT / Claude / Nolo archive). */
+  importMeta?: {
+    batchId: string;
+    source: "chatgpt" | "claude" | "deepseek" | "grok" | "gemini" | "nolo";
+    externalId: string;
+    importedAt: string;
+  };
 }
 
 export interface ScheduledTaskConfig {
@@ -186,14 +201,33 @@ export type AgentAutomationTrigger =
       expression: string;
       timezone?: string;
       nextWakeAt: number;
-    };
+    }
+  | { type: "once"; runAt: number; timezone?: string };
+
+export type AgentAutomationExecutionTarget =
+  | { kind: "server" }
+  | { kind: "machine"; machineId: string }
+  | { kind: "local" };
+
+export type AgentAutomationMisfirePolicy = "skip" | "coalesce";
+export type AgentAutomationPreflightCheck = { kind: "command"; command: string; args?: string[]; cwd?: string; timeoutMs?: number };
+
+export type AgentAutomationStopPolicy = { maxRuns?: number; stopOnSuccess?: boolean };
+
+export type AutomationExecutorFallbackReason =
+  | "agent_deleted_or_missing"
+  | "agent_config_invalid"
+  | "agent_missing_required_tools";
 
 export interface AgentAutomationConfig {
   id: string;
   dbKey: string;
   type: DataType.AGENT_AUTOMATION;
   title: string;
-  ownerAgentKey: string;
+  /** 指定执行 Agent（可选；省略时默认由内置 Nolo 执行）。 */
+  ownerAgentKey?: string;
+  /** 指定 Agent 在运行前可靠不可用时，是否允许安全回退到默认 Nolo（默认 false；历史记录缺省为 false）。 */
+  fallbackToDefault?: boolean;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -201,14 +235,28 @@ export interface AgentAutomationConfig {
   status: "active" | "paused" | "cancelled" | "completed";
   runStatus?: "idle" | "running" | "done" | "failed";
   instruction: string;
+  /** Server automation runtime dependencies; declaration never grants tools. */
+  requiredToolNames?: string[];
+  /** Configuration generation; run bookkeeping does not change this. */
+  configurationGeneration?: string;
   subjectRefs?: DialogSubjectRef[];
   trigger: AgentAutomationTrigger;
   notifyPolicy?: unknown;
-  stopPolicy?: unknown;
+  executionTarget?: AgentAutomationExecutionTarget;
+  misfirePolicy?: AgentAutomationMisfirePolicy;
+  preflight?: AgentAutomationPreflightCheck;
+  lastPreflightAt?: number;
+  lastPreflightStatus?: "passed" | "skipped" | "error";
+  stopPolicy?: AgentAutomationStopPolicy;
+  runCount?: number;
   lastRunAt?: number;
   lastRunThreadId?: string;
   lastRunDialogKey?: string;
   lastRunError?: string;
+  lastRunExecutorAgentKey?: string;
+  lastRunUsedDefaultNolo?: boolean;
+  lastRunFallbackApplied?: boolean;
+  lastRunFallbackReason?: AutomationExecutorFallbackReason;
 }
 export type ReferenceItem = {
   dbKey: string;

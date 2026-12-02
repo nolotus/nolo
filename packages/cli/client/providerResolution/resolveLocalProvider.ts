@@ -3,9 +3,9 @@
  *
  * **顺序是语义的一部分**，不要随手调整：
  * 1. 本地 CLI 子进程 —— agent 显式声明了 cliProvider，最特殊，先判。
- * 2-4. 三条 OAuth 专用 wire（Antigravity CCA / Anthropic messages / Codex responses）
- *      —— 它们都不是 OpenAI-compatible，必须先于任何通用分支拦下，否则会被
- *      兜底通道当成普通 /chat/completions 打过去（历史上就是这么 404 的）。
+ * 2. Codex responses（OAuth 专用 wire）—— 它不是 OpenAI-compatible，必须先于
+ *    任何通用分支拦下，否则会被兜底通道当成普通 /chat/completions 打过去
+ *    （历史上就是这么 404 的）。
  * 5. Cursor Connect。
  * 6. Gemini 3 + tools 的 native 路由 —— 必须先于 platform proxy，后者传不了
  *    thought_signature。
@@ -17,7 +17,7 @@
  * 10. 直连 OpenAI-compatible —— 兜底，永远命中，返回类型上不为 null。
  *
  * **owner-required 短路（安全关键）**：`ctx.ownerOriginExecution` 存在时，
- * 上面的数组**根本不进入遍历**——Antigravity/Claude/Codex 等更早的 transport
+ * 上面的数组**根本不进入遍历**——更早的 transport
  * 不检查契约，会直接用 `apiKeyRefResolver` 读发起者本机凭据并以其身份执行
  * （既不发 owner 扩展也不验证 owner ack）。契约存在 = adapter 已判定本机
  * 用户 ≠ credential owner，模型必须走服务端 owner-required 代理；此时直接
@@ -29,8 +29,6 @@
  */
 import type { AgentRuntimeProvider } from "../../../agent-runtime";
 
-import { resolveAnthropicOAuthTransport } from "./anthropicOAuthTransport";
-import { resolveAntigravityTransport } from "./antigravityTransport";
 import { resolveCliProviderTransport } from "./cliProviderTransport";
 import { resolveCodexOAuthTransport } from "./codexOAuthTransport";
 import { resolveCustomNativeTransport } from "./customNativeTransport";
@@ -44,8 +42,6 @@ import type { ProviderResolutionContext, ProviderResolver } from "./providerReso
 
 const TRANSPORTS: readonly ProviderResolver[] = [
   resolveCliProviderTransport,
-  resolveAntigravityTransport,
-  resolveAnthropicOAuthTransport,
   resolveCodexOAuthTransport,
   resolveCursorTransport,
   resolveDevinTransport,
@@ -68,8 +64,8 @@ export async function resolveLocalProvider(
   ctx: ProviderResolutionContext,
 ): Promise<AgentRuntimeProvider> {
   if (ctx.ownerOriginExecution) {
-    // owner-required：不遍历旧数组。任何更早的 transport（Antigravity /
-    // Claude / Codex OAuth）命中都会读发起者本机凭据，必须在这里短路。
+    // owner-required：不遍历旧数组。任何更早的 transport（Codex OAuth 等）
+    // 命中都会读发起者本机凭据，必须在这里短路。
     // fail-closed：resolver 返回 null 视为契约损坏，抛错而非落回本机通道。
     const provider = await resolveOwnerOAuthProxyTransport(ctx);
     if (!provider) {

@@ -1,14 +1,19 @@
+import { createDialogTurnAuthority, isDialogTurnAuthorityReservedKey } from "./dialogTurnAuthority";
 import fs from "node:fs";
 import path from "node:path";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { createServer as createTlsServer, type SecureContextOptions } from "node:tls";
 import { toErrorMessage } from "core/errorMessage";
+import { isLevelNotFoundError } from "database/levelNotFoundError";
 
 import { createCliAuthorityBrokerClient } from "./cliAuthorityBrokerClient";
-import type {
-  AuthorityIteratorOptions,
-  AuthorityStore,
+import {
+  MAX_AUTHORITY_BATCH_GET_KEYS,
+  type AuthorityIteratorOptions,
+  type AuthorityStore,
 } from "./authorityStoreTypes";
+import { createBatchedStoreIterator, readIteratorWindow } from "./batchedIterator";
+import { compareUtf8Keys } from "./compareUtf8Keys";
 import {
   isLevelCorruptionError,
   recoverCorruptedLevelDb,
@@ -17,11 +22,13 @@ import {
   acquireLevelDbOwnershipLock,
   type LevelDbOwnershipLock,
 } from "./levelDbOwnershipLock";
-import type {
-  CliAuthorityBrokerBatchGetItem,
-  CliAuthorityBrokerIteratorPage,
-  CliAuthorityBrokerRequest,
-  CliAuthorityBrokerResponse,
+import {
+  CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
+  MAX_BROKER_ITERATE_PAGE_LIMIT,
+  type CliAuthorityBrokerBatchGetItem,
+  type CliAuthorityBrokerIteratorPage,
+  type CliAuthorityBrokerRequest,
+  type CliAuthorityBrokerResponse,
 } from "./cliAuthorityBrokerTypes";
 
 const brokerRegistry = new Map<string, Promise<CliAuthorityBrokerServerHandle>>();
@@ -103,61 +110,75 @@ function removeFileIfPresent(filePath: string | undefined) {
 
 async function buildIteratorPage(
   store: AuthorityStore,
-  request: Extract<CliAuthorityBrokerRequest, { type: "iterator" }>
+  request: Extract<CliAuthorityBrokerRequest, { type: "iterator" }>,
+  limit: number,
 ): Promise<CliAuthorityBrokerIteratorPage> {
+  if (limit === 0) return { entries: [], nextCursor: null, done: true };
   const base = request.options ?? {};
   const reverse = base.reverse === true;
   const cursor = typeof request.cursor === "string" && request.cursor.length > 0
     ? request.cursor
     : undefined;
   const iterOptions: AuthorityIteratorOptions = { ...base };
+  // A page and its lookahead are bounded here, not by the backing iterator.
+  delete iterOptions.limit;
 
-  if (cursor) {
+  const cursorBytes = cursor === undefined ? undefined : Buffer.from(cursor);
+  if (cursor !== undefined && cursorBytes !== undefined) {
     if (reverse) {
       // Tighten upper bound with `lt: cursor` without relaxing any existing `lte`/`lt`.
       // Note: `level` gives `lte` precedence over `lt`, so drop `lte` whenever `cursor <= lte`.
-      if (iterOptions.lte !== undefined && iterOptions.lte < cursor) {
+      if (iterOptions.lte !== undefined && compareUtf8Keys(iterOptions.lte, cursorBytes) < 0) {
         // Existing `lte` is already strictly smaller than `cursor`.
       } else {
         delete iterOptions.lte;
         iterOptions.lt =
-          iterOptions.lt !== undefined && iterOptions.lt < cursor
+          iterOptions.lt !== undefined && compareUtf8Keys(iterOptions.lt, cursorBytes) < 0
             ? iterOptions.lt
             : cursor;
       }
     } else {
       // Tighten lower bound with `gt: cursor` without relaxing any existing `gte`/`gt`.
       // Note: `level` gives `gte` precedence over `gt`, so drop `gte` whenever `cursor >= gte`.
-      if (iterOptions.gte !== undefined && iterOptions.gte > cursor) {
+      if (iterOptions.gte !== undefined && compareUtf8Keys(iterOptions.gte, cursorBytes) > 0) {
         // Existing `gte` is already strictly greater than `cursor`.
       } else {
         delete iterOptions.gte;
         iterOptions.gt =
-          iterOptions.gt !== undefined && iterOptions.gt > cursor
+          iterOptions.gt !== undefined && compareUtf8Keys(iterOptions.gt, cursorBytes) > 0
             ? iterOptions.gt
             : cursor;
       }
     }
   }
 
-  const limit = Math.max(0, Math.floor(request.limit ?? DEFAULT_ITERATOR_LIMIT));
+  const baseGt = base.gt === undefined ? undefined : Buffer.from(base.gt);
   const entries: Array<[string, unknown]> = [];
   let hasMore = false;
 
-  for await (const entry of store.iterator(iterOptions)) {
-    const [key] = entry as [string, unknown];
-    if (cursor && (reverse ? key >= cursor : key <= cursor)) {
-      continue;
-    }
-    if (base.gt !== undefined && key <= base.gt) {
-      continue;
-    }
-    if (entries.length >= limit) {
-      hasMore = true;
-      break;
-    }
-    entries.push(entry as [string, unknown]);
-  }
+  await readIteratorWindow(createBatchedStoreIterator(store, iterOptions), {
+    batchSize: () => Math.min(Math.max(1, limit + 1 - entries.length), 256),
+    onBatch: (chunk) => {
+      for (const entry of chunk) {
+        const [key] = entry;
+        if (isDialogTurnAuthorityReservedKey(key)) continue;
+        if (cursorBytes || baseGt) {
+          const keyBytes = Buffer.from(key);
+          if (cursorBytes) {
+            const order = compareUtf8Keys(keyBytes, cursorBytes);
+            if (reverse ? order >= 0 : order <= 0) continue;
+          }
+          if (baseGt && compareUtf8Keys(keyBytes, baseGt) <= 0) continue;
+        }
+        if (entries.length >= limit) {
+          hasMore = true;
+          return false;
+        }
+        entries.push(entry);
+      }
+      return true;
+    },
+  });
 
   const lastEntry = entries.at(-1) ?? null;
   return {
@@ -222,6 +243,7 @@ export function dispatchCliAuthorityBrokerRequest(
   const state = ownerQueue(store);
   if (state.closed) return Promise.resolve({ ok: false, error: { code: "BROKER_CLOSING", message: "Authority broker is closing" } });
   const isRead =
+    request?.type === "dialogTurnGetState" ||
     request?.type === "get" ||
     request?.type === "batchGet" ||
     request?.type === "status" ||
@@ -245,27 +267,56 @@ async function executeCliAuthorityBrokerRequest(
     if (!request || typeof request !== "object") {
       return { ok: false, error: { code: "BROKER_INVALID_REQUEST", message: "Invalid broker request" } };
     }
+    // Local generic requests must not bypass the same persisted token/receipt fences.
+    const forbidden = { ok: false as const, error: { code: "BROKER_FORBIDDEN", message: "Reserved dialog turn key" } };
+    if (("key" in request && isDialogTurnAuthorityReservedKey(request.key)) ||
+      (request.type === "batchGet" && Array.isArray(request.keys) && request.keys.some(isDialogTurnAuthorityReservedKey)) ||
+      (request.type === "batchWrite" && Array.isArray(request.ops) && request.ops.some(op => isDialogTurnAuthorityReservedKey(op?.key)))) return forbidden;
     switch (request.type) {
-      case "conditionalPut": {
-        if (!validConditionalPut(request)) {
-          return { ok: false, error: { code: "BROKER_INVALID_REQUEST", message: "Invalid conditionalPut request" } };
+      case "dialogTurnGetState":
+        return { ok: true, result: { type: request.type, response: await createDialogTurnAuthority(store).getDialogTurnState(request.input) } };
+      case "dialogTurnBegin":
+        return { ok: true, result: { type: request.type, response: await createDialogTurnAuthority(store).beginDialogTurn(request.input) } };
+      case "dialogTurnHeartbeat":
+        return { ok: true, result: { type: request.type, response: await createDialogTurnAuthority(store).heartbeatDialogTurn(request.input) } };
+      case "dialogTurnEnd":
+        return { ok: true, result: { type: request.type, response: await createDialogTurnAuthority(store).endDialogTurn(request.input) } };
+      case "dialogTurnCommit":
+        return { ok: true, result: { type: request.type, response: await createDialogTurnAuthority(store).commitDialogTurn(request.input) } };
+      case "dialogTurnPatchMetadata":
+        return { ok: true, result: { type: request.type, response: await createDialogTurnAuthority(store).patchDialogMetadata(request.input) } };
+
+      case "conditionalPut":
+      case "conditionalDelete": {
+        const deleting = request.type === "conditionalDelete";
+        const valid = deleting
+          ? Object.keys(request).length === 3 && typeof request.key === "string" && request.key.length > 0 &&
+            Number.isSafeInteger(request.expectedRevision) && request.expectedRevision >= 0
+          : validConditionalPut(request);
+        if (!valid) {
+          return { ok: false, error: { code: "BROKER_INVALID_REQUEST", message: `Invalid ${request.type} request` } };
         }
         let current: unknown;
         try { current = await store.get(request.key); }
         catch (error) {
-          if ((error as { code?: string })?.code !== "LEVEL_NOT_FOUND") throw error;
+          if (!isLevelNotFoundError(error)) throw error;
         }
         const matches = request.expectedRevision === null
           ? current === undefined
           : typeof current === "object" && current !== null && !Array.isArray(current) &&
             Object.hasOwn(current, "revision") &&
             (current as { revision: unknown }).revision === request.expectedRevision;
-        if (!matches) return { ok: true, result: { type: "conditionalPut", status: "conflict" } };
-        await store.put(request.key, request.value);
-        return { ok: true, result: { type: "conditionalPut", status: "updated" } };
+        if (!matches) return { ok: true, result: { type: request.type, status: "conflict" } };
+        if (deleting) await store.del(request.key);
+        else await store.put(request.key, request.value);
+        return { ok: true, result: { type: request.type, status: "updated" } };
       }
       case "status":
-        return { ok: true, result: { type: "status", ...(request.includeLocation && store.location ? { location: store.location } : {}) } };
+        return { ok: true, result: {
+          type: "status",
+          protocolVersion: CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
+          ...(request.includeLocation && store.location ? { location: store.location } : {}),
+        } };
       case "open":
         await store.open();
         return { ok: true, result: { type: "open" } };
@@ -278,6 +329,19 @@ async function executeCliAuthorityBrokerRequest(
       case "batchGet": {
         if (!Array.isArray(request.keys) || !request.keys.every((key) => typeof key === "string")) {
           return { ok: false, error: { code: "BROKER_INVALID_REQUEST", message: "Invalid batchGet request" } };
+        }
+        if (request.keys.length > MAX_AUTHORITY_BATCH_GET_KEYS) {
+          return {
+            ok: false,
+            error: {
+              code: "BROKER_INVALID_REQUEST",
+              message: `batchGet exceeds maximum batch size (${MAX_AUTHORITY_BATCH_GET_KEYS})`,
+            },
+          };
+        }
+        if (typeof store.batchGet === "function") {
+          const items = await store.batchGet(request.keys);
+          return { ok: true, result: { type: "batchGet", items } };
         }
         const items = await Promise.all(
           request.keys.map(async (key): Promise<CliAuthorityBrokerBatchGetItem> => {
@@ -305,19 +369,24 @@ async function executeCliAuthorityBrokerRequest(
       case "batchWrite":
         await store.batchWrite(request.ops);
         return { ok: true, result: { type: "batchWrite" } };
-      case "iterator":
+      case "iterator": {
+        const limit = request.limit === undefined ? DEFAULT_ITERATOR_LIMIT : request.limit;
+        if (!Number.isSafeInteger(limit) || limit < 0 || limit > MAX_BROKER_ITERATE_PAGE_LIMIT) {
+          return { ok: false, error: { code: "BROKER_INVALID_REQUEST", message: "Invalid iterator page limit" } };
+        }
         return {
           ok: true,
           result: {
             type: "iterator",
-            page: await buildIteratorPage(store, request),
+            page: await buildIteratorPage(store, request, limit),
           },
         };
+      }
       default:
         return { ok: false, error: { code: "BROKER_UNSUPPORTED_REQUEST", message: "Unsupported broker request" } };
     }
   } catch (error) {
-    if (request?.type === "conditionalPut") {
+    if (request?.type === "conditionalPut" || request?.type === "conditionalDelete") {
       return { ok: false, error: { code: "BROKER_CONDITIONAL_WRITE_FAILED", message: "Conditional write failed" } };
     }
     return createErrorResponse(error);
@@ -441,6 +510,7 @@ async function createBrokerHandle(
       : options.endpoint;
     writeJsonFile(options.metadataPath, {
       pid: process.pid,
+      protocolVersion: CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
       ...(options.tls ? { transportSecurity: "mutual-tls" } : {}),
       ...(options.supervisorPid === undefined ? {} : { supervisorPid: options.supervisorPid }),
       endpoint: listeningEndpoint,
@@ -450,6 +520,7 @@ async function createBrokerHandle(
     writeJsonFile(options.healthPath, {
       ok: true,
       pid: process.pid,
+      protocolVersion: CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
       endpoint: listeningEndpoint,
       checkedAt: new Date(now()).toISOString(),
     });

@@ -10,6 +10,15 @@
  * 用法：
  *   bun scripts/dev/checkDangling.mjs <dir>          # 扫描目录下所有 .js
  *   bun scripts/dev/checkDangling.mjs <file.js>      # 扫描单文件
+ *   bun scripts/dev/checkDangling.mjs <dir> --manifest <build-manifest.json>
+ *                                                    # 只分析清单列出的当前构建 .js
+ *
+ * 清单模式（--manifest；清单由 esBuild.js 的 keepRecentAssetBuilds 写成
+ * public/.asset-builds/<timestamp>.json，形如 { timestamp, files: [...] }）：
+ *   public/assets 保留最近 N 次构建的 hash 产物（keepRecentAssetBuilds），整目录扫描会把
+ *   历史产物重复分析（本机实测 1854 个 .js vs 当前构建 782 个：6897ms → 4716ms，检出结果逐文件一致）。
+ *   清单不可用（不存在 / 解析失败 / 无 .js / 列出的 .js 不在磁盘）时告警并回退整目录扫描，
+ *   宁可慢，也不跳过任何当前构建产物。
  *
  * 判定（启发式，针对 esbuild esm 压缩产物）：
  *   1. 提取 import 绑定（import{a as X,...} → X + a；import X；import * as X）
@@ -143,37 +152,117 @@ export function analyze(content) {
   return [...refs.entries()].map(([name, cnt]) => ({ name, count: cnt }));
 }
 
-function scanDir(dir) {
+function scanFiles(files) {
   const hits = [];
+  for (const file of files) {
+    const dangling = analyze(readFileSync(file, "utf8"));
+    if (dangling.length) hits.push({ file, dangling });
+  }
+  return hits;
+}
+
+function listDirFiles(dir) {
+  const files = [];
   const walk = (current) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
       if (entry.isDirectory()) {
         walk(path);
       } else if (entry.name.endsWith(".js")) {
-        const content = readFileSync(path, "utf8");
-        const dangling = analyze(content);
-        if (dangling.length) hits.push({ file: path, dangling });
+        files.push(path);
       }
     }
   };
   walk(dir);
-  return hits;
+  return files;
+}
+
+function scanDir(dir) {
+  return scanFiles(listDirFiles(dir));
+}
+
+/**
+ * 读取当前构建清单里的 .js 产物（唯一权威来源：写盘时的 metafile.outputs）。
+ * 返回 { ok: true, files } 或 { ok: false, reason }；不可靠时调用方回退整目录扫描。
+ */
+export function readBuildManifest(manifestPath) {
+  if (!existsSync(manifestPath)) {
+    return { ok: false, reason: `清单不存在: ${manifestPath}` };
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: `清单无法解析: ${manifestPath} (${message})` };
+  }
+  if (!Array.isArray(manifest?.files)) {
+    return { ok: false, reason: `清单缺少 files 数组: ${manifestPath}` };
+  }
+  const files = manifest.files.filter((file) => typeof file === "string" && file.endsWith(".js"));
+  if (!files.length) {
+    return { ok: false, reason: `清单未列出任何 .js 产物: ${manifestPath}` };
+  }
+  const missing = files.filter((file) => !existsSync(file));
+  if (missing.length) {
+    return {
+      ok: false,
+      reason: `清单列出的 ${missing.length} 个 .js 不在磁盘（例: ${missing[0]}）: ${manifestPath}`,
+    };
+  }
+  return { ok: true, files };
 }
 
 function main() {
   const args = process.argv.slice(2);
   const warnOnly = args.includes("--warn");
-  const positional = args.filter((a) => !a.startsWith("--"));
+  const positional = [];
+  let manifestPath = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--manifest") {
+      manifestPath = args[i + 1] && !args[i + 1].startsWith("--") ? args[++i] : null;
+      if (!manifestPath) {
+        console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]");
+        process.exit(2);
+      }
+      continue;
+    }
+    if (arg.startsWith("--manifest=")) {
+      manifestPath = arg.slice("--manifest=".length) || null;
+      if (!manifestPath) {
+        console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]");
+        process.exit(2);
+      }
+      continue;
+    }
+    if (arg.startsWith("--")) continue;
+    positional.push(arg);
+  }
   if (!positional.length) {
-    console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn]");
+    console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]");
     process.exit(2);
   }
   const target = positional[0];
+  const isDirectory = statSync(target).isDirectory();
   let hits;
-  if (statSync(target).isDirectory()) {
-    hits = scanDir(target);
+  let scope = "目录";
+  if (isDirectory) {
+    const inventory = manifestPath ? readBuildManifest(manifestPath) : null;
+    if (inventory && !inventory.ok) {
+      console.warn(`[checkDangling] 当前构建清单不可用，回退扫描目录: ${inventory.reason}`);
+    }
+    if (inventory?.ok) {
+      hits = scanFiles(inventory.files);
+      scope = `清单（${inventory.files.length} 个当前构建 .js）`;
+    } else {
+      hits = scanDir(target);
+    }
   } else {
+    if (manifestPath) {
+      console.warn("[checkDangling] --manifest 只作用于目录目标，本次按单文件扫描");
+    }
+    scope = "文件";
     const content = readFileSync(target, "utf8");
     const dangling = analyze(content);
     hits = dangling.length ? [{ file: target, dangling }] : [];
@@ -191,7 +280,7 @@ function main() {
     console.error("[checkDangling] 构建产物存在悬空引用（esbuild splitting+minify 缺陷），请检查相关 re-export 层。");
     process.exit(1);
   }
-  console.log(`[checkDangling] 通过：${statSync(target).isDirectory() ? "目录" : "文件"}无悬空引用`);
+  console.log(`[checkDangling] 通过：${scope}无悬空引用`);
 }
 
-main();
+if (import.meta.main) main();

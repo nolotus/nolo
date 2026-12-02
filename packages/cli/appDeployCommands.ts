@@ -25,6 +25,7 @@ Options:
   --files <json>          JSON array of {name, code} for multi-file apps
   --framework <type>      worker | react-spa | nolo-react
   --space-id <id>         Attach app to a space
+  --target <mode>         production | preview (default: production)
   --deploy-target <t>     Deploy target hint
   --json                  Print machine-readable JSON
   --server <url>          Server to deploy to
@@ -47,6 +48,10 @@ export function parseDeployArgs(args: string[]): {
   const filesFlag = readOption(args, "--files");
   const framework = readOption(args, "--framework");
   const spaceId = readOption(args, "--space-id");
+  const target = readOption(args, "--target");
+  if (target && target !== "production" && target !== "preview") {
+    return { body: {}, error: `Invalid --target "${target}". Expected "production" or "preview".` };
+  }
   const deployTarget = readOption(args, "--deploy-target");
 
   if (!name && !appId) {
@@ -89,7 +94,7 @@ export function parseDeployArgs(args: string[]): {
     return { body: {}, error: t("app.deploy.error.codeRequired") };
   }
 
-  const body = pickDefined({ name, appId, code, files, framework, spaceId, deployTarget });
+  const body = pickDefined({ name, appId, code, files, framework, spaceId, target, deployTarget });
   return { body };
 }
 

@@ -1,4 +1,5 @@
-import { getAccountChatDisplayOwner } from "./accountChatDisplayOwner";
+import { getRuntimeServerSnapshot } from "./storeRuntimeServer";
+import { getUserPreferencesStore } from "./storeUserPreferences";
 // packages/app/settings/settingsWriteRetry.ts
 //
 // 单一职责:settings 写云失败后的**有界重试**与**显式对账**的判定逻辑。
@@ -34,7 +35,7 @@ import { getAccountChatDisplayOwner } from "./accountChatDisplayOwner";
 //  (b) settings 记录是 **authority-scoped** 的：只有该账号的权威服务器副本可采信，
 //      任意副本（本机家服务器、当前连接服务器、跟随读取的其它 sync 服务器）都可能
 //      陈旧，会给出假 mismatched / 假 matched。因此这里**只**认
-//      `state.settings.userAuthorityRegistry[accountId]`（hydrate 时由 authorityHome
+//      `runtimeServerStore.userAuthorityRegistry[accountId]`（hydrate 时由 authorityHome
 //      派生，见 settingPersistence.ts 的 hydrateStoredSettings）；不拿
 //      currentServer 冒充权威，也绝不因为权威未知而改读别的副本。
 //  (c) 对账发生在同账号写队列里，必须整体有界：单请求 5s 超时
@@ -72,25 +73,9 @@ export const delaySettingsWriteRetry = (ms: number): Promise<void> =>
 /**
  * 单调本地意图世代。字段缺失/非数值一律读作 0，使早期 store 行为与旧代码一致。
  */
-export const readLocalIntentEpoch = (getState: () => unknown): number => {
-  const value = (getState() as { settings?: { localIntentEpoch?: unknown } })
-    ?.settings?.localIntentEpoch;
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-};
-
-/**
- * 某个设置键最近一次本地意图的世代。字段缺失/非数值一律读作 0（与
- * `readLocalIntentEpoch` 同口径）。
- */
-export const readLocalIntentKeyEpoch = (
-  getState: () => unknown,
-  key: string,
-): number => {
-  const epochs = (getState() as { settings?: { localIntentKeyEpochs?: unknown } })
-    ?.settings?.localIntentKeyEpochs;
-  if (!epochs || typeof epochs !== "object") return 0;
-  const value = (epochs as Record<string, unknown>)[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+export const readLocalIntentKeyEpoch = (getState: () => unknown, key: string): number => {
+  const epochs = getUserPreferencesStore(getState).getRuntimeSnapshot().localIntentKeyEpochs;
+  return Object.hasOwn(epochs, key) ? epochs[key] : 0;
 };
 
 /**
@@ -160,9 +145,7 @@ export const readSettingsAuthorityServer = (
   getState: () => unknown,
   accountId: string,
 ): string | null => {
-  const registry = (getState() as {
-    settings?: { userAuthorityRegistry?: Record<string, unknown> };
-  })?.settings?.userAuthorityRegistry;
+  const registry = getRuntimeServerSnapshot(getState() as object).userAuthorityRegistry;
   if (!registry || typeof registry !== "object") return null;
   const value = registry[accountId];
   if (typeof value !== "string") return null;
@@ -344,11 +327,10 @@ export const describeSettingsWriteFailure = async ({
     };
   }
 
-  const localSettings = ((getState() as { settings?: Record<string, unknown> })
-    ?.settings ?? {}) as Record<string, unknown>;
-  const owner = getAccountChatDisplayOwner(getState);
-  const localValues = owner.getAccountId() === accountId
-    ? { ...localSettings, ...owner.getSnapshot() }
+  const localSettings: Record<string, unknown> = getRuntimeServerSnapshot(getState() as object);
+  const owner = getUserPreferencesStore(getState);
+  const localValues = owner.getSession()?.accountId === accountId
+    ? { ...localSettings, ...owner.getSnapshot(), uiPlugins: owner.getRuntimeSnapshot().plugins?.value }
     : localSettings;
   const unresolvedKeys = persistedKeys
     .filter((key) => !isSameSettingValue(localValues[key], serverRecord[key]))

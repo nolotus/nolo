@@ -10,6 +10,7 @@ import {
   resolveAuthToken,
   resolveServerUrl,
 } from "./cliEnvHelpers";
+import { hasCliFlag } from "./cliParseArgs";
 import { ensurePageAttachedToSpace } from "./docSpaceHelpers";
 import type { EnvLike } from "./cliEnvHelpers";
 
@@ -31,11 +32,11 @@ export type PageRecordTarget = {
 };
 
 export function hasHelpArg(args: string[]) {
-  return args.includes("--help") || args.includes("-h");
+  return hasCliFlag(args, "--help") || hasCliFlag(args, "-h");
 }
 
 export function hasFlag(args: string[], flag: string) {
-  return args.includes(flag);
+  return hasCliFlag(args, flag);
 }
 
 export function normalizeBaseUrl(base: string) {

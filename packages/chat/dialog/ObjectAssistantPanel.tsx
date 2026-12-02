@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuBot } from "react-icons/lu";
 import { useAppSelector } from "app/store";
 import { useCurrentUser } from "identity";
@@ -118,7 +118,7 @@ const ObjectAssistantPanelBase: React.FC<ObjectAssistantPanelProps> = ({
   const skillExtraReferences = useMemo(() => {
     if (!currentUser?.userId) return undefined;
     if (kind === "app") {
-      return [buildSpecialistSkillReference("app-builder", currentUser.userId)];
+      return [buildSpecialistSkillReference("nolo-app", currentUser.userId)];
     }
     return [buildBuiltinObjectSkillReference(OBJECT_ASSISTANT_TO_SKILL[kind], currentUser.userId)];
   }, [kind, currentUser?.userId]);

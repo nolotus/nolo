@@ -10,7 +10,7 @@
 | `gemini`   | `gemini`                |
 | `codex`    | `codex exec`            |
 | `claude`   | `claude -p`             |
-| `agy`      | `agy --print`           |
+| `agy`      | `agy --print` / `agy acp` |
 | `qoder`    | `qoder -p`              |
 | `opencode` | `opencode run --format json` |
 | `grok`     | `grok -p --output-format json` |
@@ -18,7 +18,14 @@
 
 ### AGY (Google Antigravity CLI)
 
-**命令调用：**
+agy 有两条互不替代的通道：
+
+| 通道 | 实现 | 用途 |
+|------|------|------|
+| `agy --print`（一次性） | `cliExecutor.ts` 的 `executeAgy` / `executeAgyStreaming` | subagent、后台单轮委托 |
+| `agy acp`（常驻多轮） | `executors/agyAcpClient.ts` | 主 Agent 交互会话（`cliSessionId` 那条路径） |
+
+**命令调用（一次性）：**
 
 ```bash
 agy \
@@ -58,16 +65,66 @@ Nolo **会**转发模型：agent 记录里有 `model` 时，`cliExecutor.ts` 的
   并返回结果，但无法确认它实际用了哪个模型——也没有证据表明该值被拒。因此无法确认时，
   以 `agy models` 的输出为准，不要把「能跑通」当成「按你指定的模型跑」。
 
-**ACP（可选，能拿到动态模型列表）：**
+**ACP（主 Agent 常驻多轮，`executors/agyAcpClient.ts`）：**
 
 ```bash
-agy acp   # Start the Agent Client Protocol (ACP) stdio server
+agy acp        # stdio 上的 ACP server（NDJSON JSON-RPC 2.0）
+agy acp --help # 列出 --add-dir / --app-data-dir / --gemini-dir / --sandbox / --login 等
 ```
 
-走 ACP 时不需要硬编码模型 id：`initialize` / `session/new` 会返回 agent 声明的
-configOptions（`category` 为 `model` / `model_config`），客户端用
-`session/set_config_option`（`sessionId` + `configId` + `value`）切换。代价是要实现
-JSON-RPC over stdio 与 fs/terminal 回调。
+握手与回合（实测 agy 1.5.21 返回 `agentInfo.name = "Antigravity ACP Server"`、`protocolVersion: 1`）：
+
+```text
+initialize {protocolVersion:1, clientCapabilities:{fs:{readTextFile,writeTextFile}, terminal:true}}
+  → {protocolVersion, agentCapabilities:{loadSession,…}, authMethods:[…]}
+session/new {cwd, mcpServers: []}
+  → {sessionId, configOptions:[{id:"model", category:"model", currentValue, options:[{value,name}]}]}
+session/set_config_option {sessionId, configId:"model", value:"claude-sonnet-4-6"}
+session/prompt {sessionId, prompt:[{type:"text", text}]}
+  ← session/update 通知（sessionUpdate: agent_message_chunk / agent_thought_chunk / tool_call / tool_call_update / plan）
+  → {stopReason:"end_turn", usage:{inputTokens, outputTokens, totalTokens}}
+```
+
+要点：
+
+- **动态模型列表**：模型 id 不再硬编码，来自 `session/new`（或 `set_config_option` 回包）里的
+  `configOptions`。请求的模型不在列表里时只告警、不改当前模型（不假装切换成功）。
+- **多轮上下文**：同一 `sessionId` 由 agy 进程自己持有，不再每轮重放 transcript。因此主 Agent
+  的会话默认走 ACP，`cliSessionId` 仍然是对外标识。
+- **图片输入**：与其它 provider 走同一条 `resolveCliExecution` 预处理（materialize + 引用注入），
+  ACP 的 prompt 里带的是本地文件路径引用，并附带「图片以引用形式传入」的 warning。
+- **进程回收（精确口径）**：只有在**没有在途 turn** 时才开始计空闲；`runTurn` 一开始就清掉 idle
+  timer，turn 收尾时在统一 `finally` 里重新计时——**成功、失败、超时、取消四条路径都算**（漏掉任一条
+  都会让 warm 会话失去回收器，槽被永久占用、`agy --print` 全部被挡）。空闲超过 10 分钟关闭子进程；
+  再下次 turn 自动重启，并把本客户端记录的历史作为「上下文重建」前导重发一次（agent 侧上下文不丢，
+  只多花一次输入）。
+- **异常退出**：在途请求全部失败（错误里带 exit code/signal 与 stderr 尾部），监听器与 timer
+  清理干净；下一次 turn 自动重建。
+- **取消（精确口径）**：`AbortSignal` → 发 `session/cancel` 通知；**agent 在 800ms 内确认取消**
+  时保留进程（会话不销毁，下一轮无需历史重放），**只有宽限期内不确认**才终止进程组。两种情况
+  都抛 `AbortError`，且被取消的 turn 不写入历史。握手窗口（spawn/initialize/session/new）内的
+  abort 同样生效（在 `ensureReady` 之后与竞速结束后各判一次）。
+- **回调映射（权限 / fs / terminal）**：
+  - `session/request_permission`：`yolo !== false` 时自动选 `allow_*`；`yolo === false` 时选
+    `reject_*`，**找不到 reject 选项则回 `cancelled`（fail-closed，绝不回落成自动批准）**，
+    并给 `agy acp` 加 `--sandbox`。**默认不传 `--dangerously-skip-permissions`**。
+  - `fs/read_text_file` / `fs/write_text_file`：边界判定用 **realpath** 真身，不是词法路径——
+    `cwd` 内指向外部的符号链接会被拒绝（读：`realpathSync` 解真身；写：取最近已存在祖先的真身后
+    拼后缀）。另外写路径会先 `lstat` 链上第一个缺失的组件：**悬空符号链接一律拒绝**（`existsSync`
+    对它返回 false，但 `writeFileSync` 会跟随它写到沙箱外）。读目标不存在、写路径无法解析同样拒绝。
+    越界一律返回 JSON-RPC error，不静默放行。残留风险：`realpath` 与真正 open 之间仍有极短的
+    TOCTOU 窗口（路径式沙箱固有限制，未用 `O_NOFOLLOW`）。
+  - `terminal/create`：**非 yolo 会话直接拒绝**（命令内容无法被 cwd 约束）。yolo 会话里只校验
+    启动 cwd 的真身在沙箱内；命令本身能读写什么，取决于 agy/子进程的操作系统权限——这条边界
+    是本实现的**已知局限**，不要据此认为 terminal 被限制在 `cwd` 内。
+- **开关**：`NOLO_AGY_ACP=0|false|off` 可让会话回合退回旧的 transcript 重放路径。
+
+**认证（实测，注意环境差异）**：`initialize` 不需要登录。未登录环境下 `session/new` 返回
+`-32000 Authentication required`；另有环境（本机已有凭据）`session/new` 直接成功——两种都实测过。
+客户端会把 `Authentication required`（握手期**与** `session/prompt` 期）翻译成可操作提示
+（`agy acp --login` 交互登录一次），不会静默挂起。`authenticate` 的 `oauth-personal`
+是交互式浏览器流程，客户端不替用户自动触发。
+
 
 **超时行为：**
 `--print-timeout` 控制 agy 等待会话完全空闲的时间。日志中出现 `Print mode: timed out ...` 表示 agy 在会话仍处于活跃状态时达到了截止时间。常见失败：`PlannerResponse without ModifiedResponse` —— agent 产生了 planner/tool 循环事件但从未发出最终的 modified response。这最常见于过长或过于宽泛的 prompt。
@@ -93,6 +150,26 @@ JSON-RPC over stdio 与 fs/terminal 回调。
 **并发：**
 
 观察到：本地 AGY/agy 安装同时只能运行一个稳定的委托会话。对于多个并发工作负载，请分散到不同的 agent/runtime 实例，或等待前一个会话在同一订阅上完成。CLI provider 层使用 `CliProviderQuotaError` + 快速重新调度，而非预检 `admission.maxConcurrent` 门控。
+
+ACP 常驻会话把这条约束变成显式门（`agyAcpClient.ts`，语义仍是 `CliProviderQuotaError`，没有第二套并发语义）：
+
+- 常驻 ACP 会话活跃期间，`agy --print`（subagent / 一次性委托）在 spawn 之前就抛
+  `CliProviderQuotaError("agy", "… blocked: an agy ACP session is active …")`，上层照既有
+  快速重调度逻辑走，**不会**静默卡在 spawn 上。
+- 同一 `cliSessionId` 的多个 turn 在客户端内串行排队（ACP 一个会话同时只能跑一个 prompt）。
+- 第二个不同的 ACP 会话（另一个对话/另一个 cliSessionId）请求进来时同样快速失败；
+  占槽判定用显式状态（`starting | warm | closed`），**握手窗口内也算占用**，不是只看「已 warm」。
+- 关闭 cli 会话（`closeCliSession`）会连带终止其 ACP 子进程；**先终止、后摘注册表**，终止中
+  （`terminating`，含进程组升级 kill）仍算占槽，所以正常的升级 kill 流程里不会出现「槽已判空、
+  旧 agy 还没退」的窗口。`closeCliSession` 本身不阻塞调用方，终止失败只记 warning。
+  **残留窗口（已知局限）**：终止有 12s 硬上限，`terminateCliProcessGroupEscalating` 在 10s 内
+  未确认进程组退出时只 warn、永不 resolve；上限到期后 `terminating` 清零、槽被释放，而旧进程可能
+  仍未退出——这段极窄窗口内不排除新旧 agy 并存。
+- 注册表关闭后的会话**不可复生**：`closeAgyAcpSession` 先置 `retired` 再终止，终止窗口里排队的
+  turn 以及之后任何 turn 都直接抛错（`... was closed; refusing to start a new agent process`），
+  不会拉起一个不在注册表里、`liveSessionCount` 数不到的 agy 进程。
+- 尚未覆盖的方向：`agy --print` 已在跑时再启动 ACP 会话没有预检（print 路径不登记计数器），
+  这条仍依赖上面「同一时刻只有一个稳定会话」的运维约束。
 
 ### OpenCode CLI
 

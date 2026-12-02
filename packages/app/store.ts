@@ -1,7 +1,18 @@
-import { configureStore, combineReducers, type ThunkDispatch, type UnknownAction } from "@reduxjs/toolkit";
+import { createMessageStore } from "chat/messages/messageStore";
+import { bindStoreMessage } from "chat/messages/storeMessage";
+import { withMessageStoreState } from "chat/messages/messageReduxBridge";
+import { createDbEntityStore, type DbEntitySnapshot } from "database/dbEntityStore";
+import { createDbReduxBridge } from "database/dbReduxBridge";
+import { bindStoreRuntimeServer, getRuntimeServerStore } from "app/settings/storeRuntimeServer";
+import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
+import { initialState as initialRuntimeServer } from "app/settings/settingInitialState";
+import type { RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
+import type { SettingState } from "app/settings/settingTypes";
+import { bindUserPreferencesToSettings } from "app/settings/settingThunks";
+import { configureStore, type ThunkDispatch, type UnknownAction } from "@reduxjs/toolkit";
 import { useContext } from "react";
 import { ReactReduxContext, TypedUseSelectorHook, useDispatch, useSelector } from "react-redux";
-import { reducer, type RootReducer } from "./reducer";
+import { createReduxShell, type ReduxShellState } from "./reducer";
 import { bindStoreDeviceAppearance } from "app/theme/storeDeviceAppearance";
 import { createDeviceAppearanceController } from "app/theme/deviceAppearanceController";
 import { SYSTEM_DARK_MEDIA_QUERY } from "app/theme/themeModeBootstrap";
@@ -21,12 +32,10 @@ import { selectIdentityUserBalance, selectIdentityUserId, selectIdentityToken } 
 import type { TokenManager } from "identity/authTypes";
 import type { Level } from "level";
 
-// RootState: automatically derived from the active root reducer map.
-// Only active legacy slices (message, db, settings) remain.
-// Historical slices (auth, plan, doc, space, table) have been migrated out.
-export type RootState = {
-  [K in keyof RootReducer]: ReturnType<RootReducer[K]>;
-};
+export type RootState = ReduxShellState;
+
+// Transport snapshot only; neither field lives in the Redux root.
+export type AppPreloadedState = { db?: DbEntitySnapshot; settings?: Partial<SettingState> };
 
 export type AppExtra = {
   db: Level<string, any> | null;
@@ -93,7 +102,8 @@ export type AppThunkApi = {
 interface CreateStoreOptions {
   dbInstance?: Level<string, any>;
   tokenManager?: TokenManager;
-  preloadedState?: Partial<RootState>;
+  preloadedState?: AppPreloadedState;
+  preloadedRuntimeServer?: Partial<RuntimeServerSnapshot>;
   accountSessionCore?: AccountSessionCore;
 }
 
@@ -131,13 +141,15 @@ export const createAppStore = (options: CreateStoreOptions = {}): any => {
       userId: selectIdentityUserId(state) ?? null,
       servers: selectRemoteServers(state),
     }));
-    attachSessionSnapshot(created);
+    attachSessionSnapshot(created, getRuntimeServerStore(created)!.subscribe);
   }
   return created;
 };
 
 const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
-  const { dbInstance, tokenManager, preloadedState } = options;
+  const { dbInstance, tokenManager, preloadedState, preloadedRuntimeServer } = options;
+  const { settings: legacySettings, db: preloadedDb } = preloadedState ?? {};
+  const { currentServer, syncServers, isAutoSync, userAuthorityRegistry } = legacySettings ?? {};
 
   // Bind durable explicit-sync mapping persistence to the same client DB.
   // Dynamic import avoids static cycles; best-effort when DB is present.
@@ -169,25 +181,37 @@ const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
   const sessionCore =
     options.accountSessionCore || createStoreSessionCore();
 
+  const messageStore = createMessageStore();
+  const dbEntityStore = createDbEntityStore(preloadedDb);
+  const dbBridge = createDbReduxBridge(dbEntityStore);
+  const rootReducer = createReduxShell();
   const store = configureStore({
     // Per-store identity binding (Phase 5): every state this store produces
     // carries its own runtime's snapshot reader, so the non-React identity
     // selectors resolve the owning store's session even when several stores
     // are composed in one process (tests, RN fast refresh). SSR (no Core)
     // stays unwrapped and reads logged-out.
-    reducer: sessionCore
-      ? withIdentitySessionReader(
-          combineReducers(reducer as Record<string, any>),
-          sessionCore
-        )
-      : reducer,
+    reducer: dbBridge.withState(withMessageStoreState(
+      sessionCore ? withIdentitySessionReader(rootReducer, sessionCore) : rootReducer,
+      messageStore,
+    )),
     middleware: (getDefaultMiddleware) =>
       getDefaultMiddleware({
         serializableCheck: false,
         thunk: { extraArgument: extra },
-      }),
-    preloadedState,
+      }).concat(dbBridge.middleware),
   });
+
+  bindStoreMessage(store, messageStore);
+  dbBridge.bind(store);
+  const disposeRuntimeServer = bindStoreRuntimeServer(store, {
+    ...initialRuntimeServer,
+    ...(currentServer !== undefined ? { currentServer } : {}),
+    ...(syncServers !== undefined ? { syncServers } : {}),
+    ...(isAutoSync !== undefined ? { isAutoSync } : {}),
+    userAuthorityRegistry,
+    ...preloadedRuntimeServer,
+  }, sessionCore);
 
   bindStoreSessionRuntime({
     store,
@@ -196,6 +220,18 @@ const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
     tokenManager,
     getServerUrl: () => selectRemoteServer(store.getState() as any),
   });
+
+  const disposePreferences = bindUserPreferencesToSettings(store, sessionCore, typeof window !== "undefined");
+  if (legacySettings) {
+    const preferences = getUserPreferencesStore(store.getState);
+    preferences.hydrate(preferences.getSession(), legacySettings);
+  }
+  const disposeSession = (store as any).disposeAccountSession;
+  (store as any).disposeAccountSession = () => {
+    disposePreferences();
+    disposeRuntimeServer();
+    disposeSession?.();
+  };
 
   // Wire the chat queue adapter now that the store exists. Dynamic import to
   // avoid pulling the chat package into SSR/test bundles that never dispatch
@@ -247,7 +283,7 @@ export const useAccountSessionService = (): AccountSessionService | null => {
 
 declare global {
   interface Window {
-    __PRELOADED_STATE__?: RootState;
+    __PRELOADED_STATE__?: AppPreloadedState;
     __NOLO_DESKTOP__?: boolean;
     __NOLO_DESKTOP_CWD__?: string;
     __appInitPerf?: {

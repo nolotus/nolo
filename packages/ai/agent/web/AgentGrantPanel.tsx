@@ -1,10 +1,9 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuUserPlus, LuX, LuRefreshCw } from "react-icons/lu";
 import Button from "render/web/ui/Button";
 import { useToken } from "identity";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { toast } from "app/utils/toast";
@@ -58,7 +57,7 @@ async function callGrantApi(args: {
 export default function AgentGrantPanel({ agentKey }: AgentGrantPanelProps) {
   const { t } = useTranslation("ai");
   const token = useToken();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const server = normalizeServerOrigin(currentServer) || "";
 
   const [granteeInput, setGranteeInput] = useState("");

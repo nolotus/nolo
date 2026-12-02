@@ -1,4 +1,4 @@
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useLocation, useNavigate } from "app/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import {

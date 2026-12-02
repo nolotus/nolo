@@ -2,7 +2,7 @@
 
 import "../form.css";
 import React, { useState, useId } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuX } from "react-icons/lu";
 
 interface TagsInputProps {

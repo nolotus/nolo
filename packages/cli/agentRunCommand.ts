@@ -910,6 +910,14 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   let memoryPromptBlock: string | null = null;
   let memoryOverlayLayer: ReturnType<typeof buildMemoryOverlayLayer> = null;
   let memoryUseGuidanceLayer: ReturnType<typeof buildMemoryUseGuidanceLayer> = null;
+  const recallVerifiedLocalWork = (dialogId: string) => resolveCliWorkContext({
+    env,
+    dialogId,
+    spaceId: parsed.spaceId ?? null,
+    requireLocalDialogAccess: true,
+    userInput: effectiveMessage,
+  });
+
   if (!isSubtask) {
   // AGENTS.md project instructions（共享实现：agent-runtime/agentsMd，
   // 预算内全文、超预算降级，保留 CLAUDE.md 回退，三 host 同源）
@@ -943,20 +951,11 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     }
   }
 
-  // 工作接续块：只读本地库、独立于上面的远端语义块、每轮重读（不缓存）。
-  // 一次性 run 只有在 `--continue <dialogId>` 时才知道当前对话；新建对话首轮
-  // 没有可信作用域，按「不伪造 owner/dialog」跳过。
-  // 它按 turn-scope 注入（不含进 session 稳定的 memory-overlay），因为进度会变。
-  let workContextBlock: string | null = null;
-  if (!deps.memoryRecallDisabled) {
-    workContextBlock = await resolveCliWorkContext({
-      env,
-      dialogId: parsed.continueDialogId ?? null,
-      spaceId: parsed.spaceId ?? null,
-      // 本轮真实用户输入（不是历史摘要）：跨 dialog 的近期关闭项只按它匹配。
-      userInput: effectiveMessage,
-    });
-  }
+  // A continuation has an ID to validate now. A fresh local turn waits until
+  // the local runner has persisted its actual dialog and user message.
+  const workContextBlock = !deps.memoryRecallDisabled && parsed.continueDialogId && !parsed.ephemeral
+    ? await recallVerifiedLocalWork(parsed.continueDialogId)
+    : null;
 
   memoryOverlayLayer = buildMemoryOverlayLayer({ promptBlock: memoryPromptBlock });
   memoryUseGuidanceLayer = buildMemoryUseGuidanceLayer({ promptBlock: memoryPromptBlock });
@@ -1036,7 +1035,8 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   const imageUrls = await normalizeCliRunImages(parsed.imageUrls, normalizeCliImageInput);
   const buildRunOptions = (
     targetAgentKey: string,
-    turnMessage: string = effectiveMessage
+    turnMessage: string = effectiveMessage,
+    turnScopes = contextBlockScopes,
   ): RunAgentTurnOptions => ({
     ...(mcpApprovalChild ? { mcpConfirmation: targetAgentKey === agentKey ? mcpApprovalChild.confirm : async () => "unavailable" as const,
       mcpApprovalSignal: mcpApprovalChild.signal } : {}),
@@ -1107,17 +1107,22 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     traceTools: parsed.traceTools,
     ...(parsed.eventsMode ? { eventsMode: parsed.eventsMode } : {}),
     ...(parsed.taskEvidence ? { taskEvidence: parsed.taskEvidence } : {}),
-    ...(contextBlockScopes.length > 0
-      ? { contextBlockScopes }
+    ...(turnScopes.length > 0
+      ? { contextBlockScopes: turnScopes }
       : extraContextBlocks.length > 0
         ? { extraContextBlocks }
         : {}),
   });
 
+  const freshWorkRecall = !deps.memoryRecallDisabled && !isSubtask && !parsed.continueDialogId &&
+    !parsed.ephemeral && !parsed.background && !parsed.spaceId
+    ? { freshLocalWorkRecallQuery: effectiveMessage }
+    : {};
   terminalStatus.working();
   let result: RunAgentTurnResult = await raceWithWatchdog(
     runner({
       ...buildRunOptions(effectiveAgentKey),
+      ...freshWorkRecall,
       ...(parsed.freshDialog ? { freshDialog: true } : {}),
       ...(modelOverride ? { modelOverride } : {}),
       // `--reasoning-effort`：本次 run 的有效推理档覆盖（内存生效，不写回记录）。
@@ -1147,10 +1152,16 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     // First failure may already have saveTurn()'d a dialog — continue THAT
     // dialog so the fallback retry stays in one conversation instead of
     // forking a second dialog and looking like amnesia.
+    const fallbackWorkBlock = result.dialogId && freshWorkRecall.freshLocalWorkRecallQuery !== undefined
+      ? await recallVerifiedLocalWork(result.dialogId)
+      : null;
+    const fallbackScopes = fallbackWorkBlock
+      ? [...contextBlockScopes, { content: fallbackWorkBlock, cacheScope: "turn" as const }]
+      : contextBlockScopes;
     const fallbackResult: RunAgentTurnResult = await raceWithWatchdog(
       runner({
-        ...buildRunOptions(fallbackAgentKey),
-        ...(result.dialogId ? { continueDialogId: result.dialogId } : {}),
+        ...buildRunOptions(fallbackAgentKey, effectiveMessage, fallbackScopes),
+        ...(result.dialogId ? { continueDialogId: result.dialogId } : freshWorkRecall),
       }),
     );
     clearWatchdogs();

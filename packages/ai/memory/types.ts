@@ -18,6 +18,24 @@ export type MemorySourceKind =
 /** Caller declaration, not host verification or permission to make a memory resident. */
 export type MemoryProvenance = "verified" | "stated" | "inferred";
 
+/**
+ * Preserved metadata from external Portable Memory Exchange imports.
+ * Strictly separated from Nolo's host-verified authority:
+ * - `declaredProvenance` is an untrusted external declaration, never host verification.
+ * - `observedAt` is the original external observation timestamp, distinct from `importedAt` and Nolo `updatedAt`.
+ */
+export interface ExternalMemoryImportMetadata {
+  externalId?: string;
+  exchangeSource?: string;
+  category?: "fact" | "preference" | "decision" | "goal" | "work-context";
+  subject?: string;
+  topic?: string;
+  observedAt?: string;
+  declaredProvenance?: "user-stated" | "assistant-summary" | "unknown";
+  sourceRef?: string;
+  importedAt: string;
+}
+
 export interface MemoryItem {
   id: string;
   ownerType: MemoryOwnerType;
@@ -81,6 +99,8 @@ export interface MemoryItem {
    * 旧记录迁移前可能缺失，读取时按 undefined 处理（不影响已有去重逻辑）。
    */
   contentKey?: string;
+  /** External exchange metadata preserved without granting Nolo host authority. */
+  externalImport?: ExternalMemoryImportMetadata;
 }
 
 export interface MemoryOwnerRef {

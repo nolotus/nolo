@@ -13,9 +13,9 @@ import React, {
   lazy,
 } from "react";
 import { Outlet, useLocation } from "app/routing";
-import { useAppDispatch, useAppSelector } from "app/store";
 import { zIndex } from "render/styles/zIndex";
-import { setSidebarWidth, selectSidebarWidth } from "app/settings/settingSlice";
+import { setSidebarWidth, useSidebarWidth } from "app/settings/localDevicePreferences";
+import { DEFAULT_SIDEBAR_WIDTH } from "app/settings/layoutConstants";
 import { useViewMode, setViewMode } from "create/space/spaceCurrentStore";
 import PageContentErrorBoundary from "./PageContentErrorBoundary";
 import PageLoading from "../web/ui/PageLoading";
@@ -57,7 +57,7 @@ import { MobileDownloadBanner } from "./MobileDownloadBanner";
 import { getIsDesktopUiPreview } from "app/utils/env";
 import { getGuestNaturePage } from "./guestNaturePages";
 import { SidebarToggleContext } from "./SidebarToggleContext";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuPanelLeftClose, LuPanelLeftOpen } from "react-icons/lu";
 import "./layout.css";
 import "./sidebarContextToggle.css";
@@ -101,10 +101,8 @@ interface MainSidebarState {
 const MainLayout: React.FC = () => {
   const location = useLocation();
   const isLoggedIn = useIsLoggedIn();
-  const dispatch = useAppDispatch();
-  const sidebarWidth = useAppSelector(selectSidebarWidth);
+  const sidebarWidth = useSidebarWidth();
   const viewMode = useViewMode();
-  const isOpen = sidebarWidth > 0;
   const hasMounted = useHasMounted();
 
   const [isResizing, setIsResizing] = useState(false);
@@ -112,6 +110,8 @@ const MainLayout: React.FC = () => {
   const isMobile = useIsMobile(768);
   // Keep the first client render identical to SSR; media-query behavior starts after mount.
   const shouldRenderMobileLayout = hasMounted && isMobile;
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const isOpen = shouldRenderMobileLayout ? mobileDrawerOpen : sidebarWidth > 0;
 
   // Explore 窄视口：分类入口挪到内容区顶部横条，Context 列折叠成 Rail。
   const isCompactExploreViewport = useIsMobile(EXPLORE_COMPACT_CATEGORY_BAR_MAX_WIDTH);
@@ -129,9 +129,6 @@ const MainLayout: React.FC = () => {
   const lastWidthRef = useRef(sidebarWidth);
   /** 用户主动折叠后，All-View 恢复 effect 不能把折叠态静默展开。 */
   const userCollapsedRef = useRef(false);
-  const autoClosedByViewportRef = useRef(false);
-  // 移动端抽屉只认用户主动打开：登录后服务端设置回填的 sidebarWidth 不算。
-  const mobileUserOpenedRef = useRef(false);
   const hasRestoredAllViewSidebar = useRef(false);
   const bodyOverflowRef = useRef<string | null>(null);
 
@@ -314,8 +311,8 @@ const MainLayout: React.FC = () => {
     if (sidebarWidth > 0 || hasRestoredAllViewSidebar.current) return;
     if (userCollapsedRef.current) return;
     hasRestoredAllViewSidebar.current = true;
-      dispatch(setSidebarWidth(lastWidthRef.current || 280));
-  }, [dispatch, isMobile, sidebarWidth, useAllViewSidebar]);
+    setSidebarWidth(lastWidthRef.current || DEFAULT_SIDEBAR_WIDTH);
+  }, [isMobile, sidebarWidth, useAllViewSidebar]);
 
   const defaultSidebarContent = useAllViewSidebar ? (
     renderChatSidebar ? (
@@ -337,7 +334,7 @@ const MainLayout: React.FC = () => {
   const { t } = useTranslation();
   const hasRail = !isMobile && renderChatSidebar && mainSidebar.content === null;
   // Explore 窄视口把 Context 列折叠成 Rail —— **只派生，不写 sidebarWidth**。
-  // sidebarWidth 是服务端持久化的用户偏好（settingPersistence 的 appearance keys）；
+  // sidebarWidth 是设备持久化的布局偏好；
   // 自动折叠若写进去，下次在宽窗口打开 Explore 会继承折叠态，而宽视口不显示顶部横条，
   // 结果是分类入口两处都看不见。派生值同时修掉了「跨断点连续 resize 时恢复被覆盖」的竞态。
   const exploreContextFolded =
@@ -352,6 +349,10 @@ const MainLayout: React.FC = () => {
     : t("expandSidebar", "展开侧边栏");
 
   const toggleSidebar = useCallback(() => {
+    if (isMobile) {
+      setMobileDrawerOpen((open) => !open);
+      return;
+    }
     // Explore 窄视口下「点一次就必须展开」有两种起点，两者都要覆盖：
     // ① store 宽度 > 0、但被派生折叠 —— 只要撤销本地覆盖，不动持久化宽度；
     // ② store 宽度本来就是 0（用户此前自己收起过）—— 派生折叠此时不成立，必须同时
@@ -365,8 +366,7 @@ const MainLayout: React.FC = () => {
     if (exploreContextFolded) {
       return;
     }
-    mobileUserOpenedRef.current = isOpening;
-    const newWidth = isOpening ? lastWidthRef.current || 280 : 0;
+    const newWidth = isOpening ? lastWidthRef.current || DEFAULT_SIDEBAR_WIDTH : 0;
     userCollapsedRef.current = !isOpening;
 
     const prefersReducedMotion =
@@ -400,15 +400,15 @@ const MainLayout: React.FC = () => {
         if (committed) return;
         committed = true;
         pendingSidebarWidthRef.current = null;
-        dispatch(setSidebarWidth(newWidth));
+        setSidebarWidth(newWidth);
       };
       requestAnimationFrame(commitWidth);
       setTimeout(commitWidth, 32);
       return;
     }
 
-    dispatch(setSidebarWidth(newWidth));
-  }, [dispatch, isMobile, hasRail, sidebarWidth, finishSidebarTransition, shouldFoldExploreContext, exploreContextFolded]);
+    setSidebarWidth(newWidth);
+  }, [isMobile, hasRail, sidebarWidth, finishSidebarTransition, shouldFoldExploreContext, exploreContextFolded]);
 
   const openRightSidebar = useCallback(
     (content: React.ReactNode, options?: RightSidebarOptions) => {
@@ -550,7 +550,7 @@ const MainLayout: React.FC = () => {
         rootEl?.style.removeProperty("--sidebar-shell-width");
         if (finalWidth !== null && !isNaN(finalWidth)) {
           lastWidthRef.current = finalWidth;
-          dispatch(setSidebarWidth(finalWidth));
+          setSidebarWidth(finalWidth);
         }
       }
       setIsResizing(false);
@@ -652,23 +652,10 @@ const MainLayout: React.FC = () => {
     };
   }, [toggleSidebar, hasSidebar]);
 
-  // 视口跨过移动断点：收窄时自动收起左侧栏，重新变宽时恢复自动收起前的宽度。
-  // 移动端还要盯住 sidebarWidth 本身：登录成功后服务端设置回填 280，
-  // 抽屉会盖住首页——只有用户点开（toggleSidebar）才算主动打开。
+  // A mobile drawer is transient. Never save its state over the desktop width.
   useEffect(() => {
-    if (!isMobile) {
-      if (autoClosedByViewportRef.current) {
-        autoClosedByViewportRef.current = false;
-        dispatch(setSidebarWidth(lastWidthRef.current || 280));
-      }
-      mobileUserOpenedRef.current = false;
-      return;
-    }
-    if (sidebarWidth > 0 && !mobileUserOpenedRef.current) {
-      autoClosedByViewportRef.current = true;
-      dispatch(setSidebarWidth(0));
-    }
-  }, [isMobile, sidebarWidth, dispatch]);
+    if (!isMobile) setMobileDrawerOpen(false);
+  }, [isMobile]);
 
   // 离开 explore 或视口变宽后，本地展开覆盖作废：下次进窄视口 explore 重新折叠。
   useEffect(() => {
@@ -764,7 +751,7 @@ const MainLayout: React.FC = () => {
                 ? undefined
                 : {
                     width: railOnly ? 52 : effectiveSidebarWidth,
-                    ["--sidebar-shell-width" as any]: `${(railOnly ? lastWidthRef.current : effectiveSidebarWidth) || 280}px`,
+                    ["--sidebar-shell-width" as any]: `${(railOnly ? lastWidthRef.current : effectiveSidebarWidth) || DEFAULT_SIDEBAR_WIDTH}px`,
                   }
             }
           >

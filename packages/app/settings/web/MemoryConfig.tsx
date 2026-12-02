@@ -1,9 +1,10 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // packages/app/settings/web/MemoryConfig.tsx
 //
 // 长期记忆与工作接续管理；历史用户提示词不再编辑或注入。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuPlus,
   LuTrash2,
@@ -14,14 +15,13 @@ import {
   LuBriefcase,
 } from "react-icons/lu";
 import { toast } from "app/utils/toast";
-import { useAppSelector } from "app/store";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useToken } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import Button from "render/web/ui/Button";
 import { Select, SelectItem } from "render/web/ui/Select";
 import { TextArea } from "render/web/form/TextArea";
 import SettingSection from "./chat-config/SettingSection";
+import { DataPortabilitySection } from "./DataPortabilitySection";
 import "./MemoryConfig.css";
 
 type MemoryKind = "episodic" | "semantic" | "procedural";
@@ -233,7 +233,7 @@ export default function MemoryConfig() {
   const tRef = useRef(t);
   tRef.current = t;
   const currentToken = useToken();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
 
   const [activeView, setActiveView] = useState<MemoryConfigView>("memories");
 
@@ -1060,6 +1060,7 @@ export default function MemoryConfig() {
           )}
         </>
       )}
+      <DataPortabilitySection onMemoriesImported={() => { void loadMemories(); }} />
     </div>
   );
 }

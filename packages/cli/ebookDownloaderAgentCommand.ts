@@ -1,3 +1,5 @@
+import { parseAuthTokenUserId } from "core/authToken";
+import { hasCliFlag, readCliOptionOptional } from "./cliParseArgs";
 import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { PUBLIC_AGENT_KEY_PREFIX, isOwnedAgentKey, ownedAgentKey, publicAgentKey } from "core/prefix";
@@ -212,25 +214,15 @@ function buildEbookDownloaderPrompt(skillDocKey: string | null): string {
 }
 
 function readFlagValue(args: string[], flag: string) {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
+  return readCliOptionOptional(args, flag);
 }
 
 function hasFlag(args: string[], flag: string) {
-  return args.includes(flag);
+  return hasCliFlag(args, flag);
 }
 
 function parseUserIdFromToken(token: string) {
-  const payload = token.split(".")[1];
-  if (!payload) return undefined;
-  try {
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
-    const parsed = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
-    return asOptionalTrimmedString(parsed?.userId);
-  } catch {
-    return undefined;
-  }
+  return parseAuthTokenUserId(token) || undefined;
 }
 
 /**

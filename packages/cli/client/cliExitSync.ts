@@ -40,7 +40,11 @@ export function classifyDialogSyncFailure(error: unknown): string {
 }
 
 /** Register before I/O; HTTP success counts include evidence and parent-wake record writes, not storage proof. */
-export function startOwnedDialogSync(fetchImpl: CliFetchImpl, start: (fetch: CliFetchImpl) => Promise<unknown>): Promise<unknown> {
+export function startOwnedDialogSync<T>(
+  fetchImpl: CliFetchImpl,
+  start: (fetch: CliFetchImpl) => Promise<T>,
+  failureClassForResult?: (result: T) => string | undefined,
+): Promise<T> {
   const scope = scopes.getStore();
   if (!scope) return start(fetchImpl);
   if (scope.closed) return Promise.reject(new Error("dialog_sync_scope_closed"));
@@ -54,15 +58,19 @@ export function startOwnedDialogSync(fetchImpl: CliFetchImpl, start: (fetch: Cli
     if (response.ok && String(url).includes("/api/v1/db/write/")) entry.httpOkRecords++;
     return response;
   };
-  entry.done = Promise.resolve().then(() => start(trackedFetch)).then(result => {
-    if (entry.state === "pending") entry.state = "completed";
+  const done = Promise.resolve().then(() => start(trackedFetch)).then(result => {
+    if (entry.state === "pending") {
+      entry.failureClass = failureClassForResult?.(result);
+      entry.state = entry.failureClass ? "failed" : "completed";
+    }
     return result;
   }, error => {
     if (entry.state === "pending") {entry.state = "failed"; entry.failureClass = classifyDialogSyncFailure(error);}
     throw error;
   });
-  void entry.done.catch(() => {});
-  return entry.done;
+  entry.done = done;
+  void done.catch(() => {});
+  return done;
 }
 
 function drain(scope: Scope, unsafeRunner = false): Promise<boolean> {

@@ -14,11 +14,11 @@ import {
   LuArrowRight,
 } from "react-icons/lu";
 import { toast } from "app/utils/toast";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   GridList,
   GridListItem,
-} from "react-aria-components";
+} from "react-aria-components/GridList";
 
 import AgentBlock from "ai/agent/web/AgentBlock";
 

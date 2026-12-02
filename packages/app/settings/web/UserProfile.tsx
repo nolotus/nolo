@@ -1,3 +1,4 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 // 直接引用 auth/hooks 实现而非 identity re-export：
@@ -6,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 // 直接 import 后 hook 随 UserProfile chunk 内联，产物自洽。
 import { useDeleteOwnAccountFlow } from "identity/useDeleteOwnAccountFlow";
 import { useCurrentUser } from "identity";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
 
 import {
@@ -32,7 +33,6 @@ import {
   readFileContent,
   selectById,
 } from "database/dbSlice";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { buildDatabaseFileContentUrl } from "database/fileUrl";
 import { createUserKey } from "database/keys";
 import { toast } from "app/utils/toast"
@@ -227,7 +227,7 @@ const UserProfile: React.FC = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
 
   const userId = user?.userId;
   const profileKey = useMemo(() => (userId ? createUserKey.profile(userId) : null), [userId]);

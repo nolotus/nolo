@@ -125,6 +125,14 @@ export function buildStartAgentRunFunctionSchema(opts?: {
                 description:
                     "精简 brief；传路径:行号/commit/id 等引用让子任务自读，勿嵌原文。",
             },
+            resourcePointers: {
+                type: "array", maxItems: 16,
+                description: "Optional server-side minimal handoff. Each item contains ref ({kind,id,tenantId?,tableId?,spaceId?}), optional fields and revision. Do not combine with input. References do not grant access. For a synchronous child (wait:true), the parent receives a bounded terminal summary and resource revisions observed in successful agentResource calls.",
+                items: { type: "object", properties: {
+                    ref: { type: "object" }, fields: { type: "array", items: { type: "string" } },
+                    revision: { type: "string" },
+                }, required: ["ref"], additionalProperties: false },
+            },
             input: {
                 description:
                     "仅子任务读不到的外部数据；勿重复 task。",

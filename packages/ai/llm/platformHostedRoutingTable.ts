@@ -673,10 +673,10 @@ export const PLATFORM_MODEL_ALIASES: Readonly<
   Record<string, PlatformModelAlias>
 > = {
   [PLATFORM_HOSTED_GPT_56_SOL_MODEL]: {
-    aliasOf: PLATFORM_HOSTED_GPT_6_1_SOL_MODEL,
+    aliasOf: PLATFORM_HOSTED_GPT_6_2_SOL_MODEL,
     since: "2026-10-13",
     reason:
-      "CF 官方目录换代：gpt-5.6-sol 由 gpt-6.1-sol 承接（owner 授权透明映射，按 6.1 计费）。",
+      "CF 官方目录换代：gpt-5.6-sol 先由 gpt-6.1-sol 承接（owner 授权透明映射）；GPT-6.1 Sol 于 2026-12-01 撤下后转指 GPT-6.2 Sol，按 6.2 计费。",
   },
   // 家族内换代（owner 2026-11-01 决定）：每个模型指向**自己家族的最新版本**，
   // 不跨家族合并——故 luna 仍落 luna（不并到 terra，避免廉价档被抬到 10 倍价），
@@ -694,10 +694,10 @@ export const PLATFORM_MODEL_ALIASES: Readonly<
       "同家族换代（owner 2026-11-01 决定）：gpt-5.6-luna 指向同家族最新代 gpt-6-luna（上游无 6.1-luna），透明映射，按 6 Luna 计费。",
   },
   [PLATFORM_HOSTED_GPT_6_SOL_MODEL]: {
-    aliasOf: PLATFORM_HOSTED_GPT_6_1_SOL_MODEL,
+    aliasOf: PLATFORM_HOSTED_GPT_6_2_SOL_MODEL,
     since: "2026-11-01",
     reason:
-      "同家族换代（owner 2026-11-01 决定）：gpt-6-sol 指向同家族最新代 gpt-6.1-sol，透明映射，按 6.1 Sol 计费。",
+      "同家族换代（owner 2026-11-01 决定）：gpt-6-sol 指向同家族最新代；GPT-6.1 Sol 于 2026-12-01 撤下后转指 GPT-6.2 Sol，按 6.2 计费。",
   },
   // 2026-11-18 owner 决定：平台目录收缩，旧代 transparent 映射到接替者，
   // 上游与计费都按接替者（旧价目常量只做历史只读重放）。
@@ -730,6 +730,19 @@ export const PLATFORM_MODEL_ALIASES: Readonly<
     since: "2026-11-18",
     reason:
       "Gemini 2.5 Pro 从平台目录撤下（2026-11-18）：透明映射到 Gemini 4 Carbon，按 Carbon 计费。",
+  },
+  // 更便宜且为新一代）；GPT-6.1 Sol 撤下，由 GPT-6.2 Sol 接替。
+  [PLATFORM_HOSTED_GEMINI_4_ARGON_MODEL]: {
+    aliasOf: PLATFORM_HOSTED_GEMINI_4_NEON_MODEL,
+    since: "2026-12-01",
+    reason:
+      "Gemini 4 Argon 从平台目录撤下（2026-12-01）：透明映射到接替者 Gemini 4 Neon，按 Neon 计费。",
+  },
+  [PLATFORM_HOSTED_GPT_6_1_SOL_MODEL]: {
+    aliasOf: PLATFORM_HOSTED_GPT_6_2_SOL_MODEL,
+    since: "2026-12-01",
+    reason:
+      "GPT-6.1 Sol 从平台目录撤下（2026-12-01）：透明映射到接替者 GPT-6.2 Sol，按 6.2 计费。",
   },
 };
 

@@ -2,11 +2,11 @@ import "../page.css";
 import React, { useEffect, useState, useCallback } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { read, readFileContent } from "database/dbSlice";
-import format from "date-fns/format";
+import { formatLocalDate } from "core/dateDisplay";
 import { LuDownload, LuFileText, LuInfo, LuCalendar, LuTag, LuType, LuUser, LuHardDrive, LuTrash2, LuInbox } from "react-icons/lu";
 import PageLoading from "render/web/ui/PageLoading";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 import { useNavigate } from "app/routing";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
@@ -106,7 +106,7 @@ const FileInfoPanel: React.FC<FileInfoPanelProps> = ({ pageKey }) => {
   { label: "空间 ID", value: data.spaceId || currentSpaceId || "未知", icon: LuInbox },
   {
     label: "更新时间",
-    value: data.lastSavedAt ? format(new Date(data.lastSavedAt), "yyyy-MM-dd HH:mm:ss") : "未知",
+    value: data.lastSavedAt ? formatLocalDate(new Date(data.lastSavedAt), "yyyy-MM-dd HH:mm:ss") : "未知",
     icon: LuCalendar
   },
   { label: "标签", value: data.tags?.join(", ") || "无", icon: LuTag },

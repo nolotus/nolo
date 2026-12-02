@@ -1,15 +1,15 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { memo, useCallback, lazy, Suspense, useState, useRef } from "react";
 import { useParams } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useUserId, useIsLoggedIn, useCouldEdit } from "identity";
 import { Agent } from "app/types";
 import { deleteDbKey } from "app/hooks/deleteDbKey";
 import { isSystemAdmin } from "core/init";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { Dialog } from "render/web/ui/modal/Dialog";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { normalizeSpaceId } from "create/space/spaceKeys";
 import AgentAvatar from "./AgentAvatar";
 import { resolveDialogLaunchSpaceId } from "chat/dialog/dialogLaunchScope";
@@ -77,7 +77,7 @@ const AgentBlockComponent = ({
   const closeEdit = useCallback(() => setEditVisible(false), []);
 
   const currentUserId = useUserId();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const server = item.authorityServer || item.originServer || currentServer;
   const allowEditFromKey = useCouldEdit(agentKey);
   const allowEdit =

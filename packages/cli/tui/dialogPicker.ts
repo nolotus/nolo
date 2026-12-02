@@ -1,3 +1,7 @@
+import { loadCliDialogHistoryWithSource } from "../client/cliDialogHistoryFallback";
+import { resolveLocalUserId } from "../client/cliAgentConfigHelpers";
+import { getOrCreateSharedStore } from "../client/localRuntimeDialog";
+import type { HybridRecordStore } from "../client/hybridRecordStore";
 import type { CliFetchImpl } from "../cliFetch";
 import {
   parseUserIdFromAuthToken,
@@ -167,20 +171,39 @@ export async function loadDialogHistoryForDisplay(args: {
   dialog: ListedDialog;
   env: EnvLike;
   fetchImpl?: CliFetchImpl;
+  cwd?: string;
+  store?: HybridRecordStore;
+  log?: (message: string) => void;
 }): Promise<DialogHistoryTurn[]> {
   const authToken = resolveAuthToken(args.env);
-  if (!authToken) throw new Error(t("historyNoToken"));
-
-  const read = await readDialogSnapshot({
-    authToken,
-    base: resolveServerUrl(args.env),
-    dialogId: args.dialog.id,
-    dialogKey: args.dialog.dbKey,
-    fetchImpl: args.fetchImpl ?? fetch,
-    limit: MAX_TUI_HISTORY_TURNS * HISTORY_OVERSAMPLE_FACTOR,
-    messagesOnly: true,
-  });
-  const messages = Array.isArray(read.msgs) ? [...read.msgs].reverse() : [];
+  let loaded: Awaited<ReturnType<typeof loadCliDialogHistoryWithSource>> | undefined;
+  const userId = resolveLocalUserId(args.env);
+  // Avoid attributing another account's dialog to the local account's authority.
+  if (args.dialog.dbKey === `dialog-${userId}-${args.dialog.id}`) {
+    const store = args.store ?? await getOrCreateSharedStore(args).catch(() => undefined);
+    if (store) loaded = await loadCliDialogHistoryWithSource({
+      ...args, store, dialogId: args.dialog.id, preferLocalHistory: true,
+    });
+  }
+  let messages: Array<{ role?: unknown; authorRole?: unknown; content?: any }>;
+  if (loaded && (loaded.messages.length > 0 || loaded.source === "remote")) {
+    messages = loaded.messages;
+  } else if (authToken) {
+    const read = await readDialogSnapshot({
+      authToken,
+      base: resolveServerUrl(args.env),
+      dialogId: args.dialog.id,
+      dialogKey: args.dialog.dbKey,
+      fetchImpl: args.fetchImpl ?? fetch,
+      limit: MAX_TUI_HISTORY_TURNS * HISTORY_OVERSAMPLE_FACTOR,
+      messagesOnly: true,
+    });
+    messages = Array.isArray(read.msgs) ? [...read.msgs].reverse() : [];
+  } else if (loaded) {
+    messages = [];
+  } else {
+    throw new Error(t("historyNoToken"));
+  }
   const turns: DialogHistoryTurn[] = [];
   for (const message of messages) {
     const role = message?.role ?? message?.authorRole;

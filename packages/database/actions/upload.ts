@@ -1,3 +1,4 @@
+import type { DbDataAccessContext } from "../dbDataAccess";
 // 文件路径: database/actions/upload.ts
 
 import { getRuntimeServerContext } from "database/runtimeServerContext";
@@ -67,10 +68,10 @@ export const uploadFileAction = async (
     /** 可选：取消主副本上传（例如用户移除了上传中的卡片）。 */
     signal?: AbortSignal;
   },
-  thunkApi: any
+  thunkApi: DbDataAccessContext
 ): Promise<any> => {
-  const { db: clientDb } = thunkApi.extra;
-  const state = thunkApi.getState();
+  const { db: clientDb } = thunkApi.extra as import("app/store").AppExtra;
+  const state = thunkApi.getState() as import("app/store").RootState;
   const { currentServer, syncServers, currentUserId } =
     getRuntimeServerContext(state);
 

@@ -1,6 +1,6 @@
 import { DataType } from "create/types";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { readAndWait } from "database/dbSlice";
+import { readAndWait, unwrapDbResult } from "database/dbSlice";
 import { shareResourceAction } from "share/action";
 import { hasExplicitPublicShareRequest } from "share/publicSharePolicy";
 import { selectAllMsgs, selectCurrentDialogId } from "chat/messages/messageSlice";
@@ -79,10 +79,13 @@ const readSharedTableMeta = async (
 ): Promise<Record<string, unknown> | null> => {
   if (typeof thunkApi?.dispatch !== "function") return null;
   const result = await thunkApi.dispatch(readAndWait(tableDbKey));
-  if (!readAndWait.fulfilled.match(result) || !result.payload || typeof result.payload !== "object") {
+  try {
+    const meta = unwrapDbResult(result);
+    return meta && typeof meta === "object" ? meta as Record<string, unknown> : null;
+  } catch {
+    // Metadata is optional; sharing still uses the caller's fields or key.
     return null;
   }
-  return result.payload as Record<string, unknown>;
 };
 
 export async function shareTableFunc(

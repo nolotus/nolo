@@ -1,7 +1,7 @@
 // render/web/ui/LanguageSwitcher.tsx
 import * as stylex from "@stylexjs/stylex";
 import React, { memo, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Language } from "app/i18n/types";
 import { switchClientLanguage } from "app/i18n/clientResources";
 import { ClientLocaleScopeContext } from "app/i18n/clientLocaleGate";
@@ -35,7 +35,7 @@ type LanguageSwitcherProps = {
 };
 
 const LanguageSwitcher = memo(({ iconOnly = false }: LanguageSwitcherProps) => {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const readScope = useContext(ClientLocaleScopeContext);
 
   const currentLanguage =
@@ -113,10 +113,10 @@ const LanguageSwitcher = memo(({ iconOnly = false }: LanguageSwitcherProps) => {
             iconOnly && langSwitcherStyles.iconOnly,
           ).className
         }
-        aria-label="切换语言"
+        aria-label={t("switchLanguage", "Switch language")}
         aria-haspopup="menu"
         aria-expanded={open}
-        {...(iconOnly ? { title: "语言" } : {})}
+        {...(iconOnly ? { title: t("language", "Language") } : {})}
         onClick={() => {
           if (open) {
             setOpen(false);
@@ -150,7 +150,7 @@ const LanguageSwitcher = memo(({ iconOnly = false }: LanguageSwitcherProps) => {
       {open && (
         <div
           role="menu"
-          aria-label="切换语言"
+          aria-label={t("switchLanguage", "Switch language")}
           {...stylex.props(langSwitcherStyles.menu)}
         >
           {languages.map((lang, index) => {

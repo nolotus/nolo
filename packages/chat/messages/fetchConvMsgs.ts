@@ -1,3 +1,6 @@
+import { isAbortError } from "core/abortError";
+import { toErrorMessage } from "core/errorMessage";
+import type { Message } from "./types";
 import { googleSessionRequestToken, isGoogleAuthoritySession } from "core/googleSessionScope";
 /**
  * Phase-aware budgets for one getConvMsgs exchange, in ms.
@@ -69,7 +72,25 @@ const readJsonBody = async (
   return JSON.parse(text);
 };
 
-export const fetchConvMsgs = async (
+export type FetchConvMsgsFailure = {
+  ok: false;
+  kind: "http" | "timeout" | "network" | "invalid_response";
+  status?: number;
+  errorMessage: string;
+};
+
+export type FetchConvMsgsResult =
+  | { ok: true; messages: Message[]; status: number }
+  | FetchConvMsgsFailure;
+
+type FetchConvMsgsParams = { dialogId: string; dialogKey?: string; limit?: number; beforeKey?: string };
+type FetchConvMsgsOptions = { signal?: AbortSignal };
+
+export function throwIfHistoryReadAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+}
+
+export const fetchConvMsgsResult = async (
   server: string,
   token: string,
   {
@@ -77,21 +98,33 @@ export const fetchConvMsgs = async (
     dialogKey,
     limit,
     beforeKey,
-  }: { dialogId: string; dialogKey?: string; limit?: number; beforeKey?: string },
-  options: { signal?: AbortSignal } = {}
-) => {
-  googleSessionRequestToken(token, server);
+  }: FetchConvMsgsParams,
+  options: FetchConvMsgsOptions = {},
+): Promise<FetchConvMsgsResult> => {
   const { signal: externalSignal } = options;
+  throwIfHistoryReadAborted(externalSignal);
+  googleSessionRequestToken(token, server);
+  let status: number | undefined;
 
   const controller = new AbortController();
   const startedAt = now();
   let phase: "connect" | "body" = "connect";
   let receivedBytes = 0;
   let receivedChunks = 0;
-  // Written only by the internal watchdogs. An external abort leaves it null so
-  // the catch block can keep "we gave up" apart from "the user navigated away"
-  // (the latter must keep re-throwing).
+  // An external cancellation is never classified as a watchdog timeout.
   let watchdogCause: WatchdogCause | null = null;
+
+  // Some RN response implementations do not reject an in-flight body read
+  // when the signal is aborted. Bound the exchange even on those platforms.
+  let rejectAborted!: (reason: Error) => void;
+  const aborted = new Promise<never>((_, reject) => { rejectAborted = reject; });
+  const abort = (cause?: WatchdogCause) => {
+    if (controller.signal.aborted) return;
+    watchdogCause = cause ?? null;
+    const error = Object.assign(new Error(cause ?? "Aborted"), { name: "AbortError" });
+    controller.abort();
+    rejectAborted(error);
+  };
 
   let connectTimer: ReturnType<typeof setTimeout> | undefined;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -112,33 +145,23 @@ export const fetchConvMsgs = async (
    * total body duration. */
   const armStallTimer = () => {
     clearStallTimer();
-    stallTimer = setTimeout(() => {
-      watchdogCause = "stall-timeout";
-      controller.abort();
-    }, FETCH_BUDGETS.stallMs);
+    if (!controller.signal.aborted) {
+      stallTimer = setTimeout(() => abort("stall-timeout"), FETCH_BUDGETS.stallMs);
+    }
   };
 
   // Absolute ceiling, armed before the first await that could hang.
-  const totalTimer = setTimeout(() => {
-    watchdogCause = "total-timeout";
-    controller.abort();
-  }, FETCH_BUDGETS.totalMs);
+  const totalTimer = setTimeout(() => abort("total-timeout"), FETCH_BUDGETS.totalMs);
   // Short budget for "cannot reach the server / no response at all".
-  connectTimer = setTimeout(() => {
-    watchdogCause = "connect-timeout";
-    controller.abort();
-  }, FETCH_BUDGETS.connectMs);
+  connectTimer = setTimeout(() => abort("connect-timeout"), FETCH_BUDGETS.connectMs);
 
-  const onExternalAbort = () => controller.abort();
+  const onExternalAbort = () => abort();
   externalSignal?.addEventListener("abort", onExternalAbort);
-  // Covers a signal that was already aborted, plus an abort that lands between
-  // the `aborted` read and the listener registration.
-  if (externalSignal?.aborted) {
-    controller.abort();
-  }
+  // Attach before starting I/O; both phases reuse the same cancellation.
+  const bounded = <T>(work: Promise<T>) => Promise.race([work, aborted]);
 
   try {
-    const response = await fetch(`${server}/rpc/getConvMsgs`, {
+    const response = await bounded(fetch(`${server}/rpc/getConvMsgs`, {
       method: "POST",
       ...(isGoogleAuthoritySession(token) ? { redirect: "error" as const, credentials: "omit" as const } : {}),
       headers: {
@@ -152,48 +175,69 @@ export const fetchConvMsgs = async (
         ...(beforeKey && { beforeKey }),
       }),
       signal: controller.signal,
-    });
+    }));
 
-    // Headers are the first bytes back from the server: the connect budget did
-    // its job, and body progress takes over from here.
+    throwIfHistoryReadAborted(externalSignal);
+    if (controller.signal.aborted) throw new Error("History request aborted");
+    status = response.status;
+    if (!response.ok) {
+      if (status === 404) {
+        console.info(`fetchConvMsgs: Failed ${status} from ${server}`);
+      } else {
+        console.warn("[chat] message history request failed", { server, status });
+      }
+      return { ok: false, kind: "http", status, errorMessage: `HTTP ${status}` };
+    }
+
     phase = "body";
     clearConnectTimer();
     armStallTimer();
-
-    if (!response.ok) {
-      console.error(`fetchConvMsgs: Failed ${response.status} from ${server}`);
-      return [];
-    }
-
-    const data = await readJsonBody(response, (byteLength) => {
+    const data = await bounded(readJsonBody(response, (byteLength) => {
       receivedBytes += byteLength;
       receivedChunks += 1;
       armStallTimer();
-    });
-    return Array.isArray(data) ? data : [];
-  } catch (error) {
-    // Only re-throw when external signal was aborted (user navigated away)
-    if (externalSignal?.aborted) {
-      throw error;
+    }));
+    throwIfHistoryReadAborted(externalSignal);
+    if (watchdogCause !== null) throw new Error(watchdogCause);
+    if (!Array.isArray(data)) {
+      return { ok: false, kind: "invalid_response", status, errorMessage: "Expected a JSON array" };
     }
+    return { ok: true, messages: data, status };
+  } catch (error) {
+    if (externalSignal?.aborted && isAbortError(error)) throw error;
+    throwIfHistoryReadAborted(externalSignal);
+    const responseStatus = status === undefined ? {} : { status };
     if (watchdogCause !== null) {
-      // Never silent: callers turn `[]` into "server has no more messages", so
-      // an internal abort has to say which budget expired, at which phase, and
-      // how much had already arrived (the connect case arrives empty).
-      console.error(
+      console.warn(
         `fetchConvMsgs: Error fetching from ${server}: ${watchdogCause} ` +
           `elapsedMs=${Math.round(now() - startedAt)} phase=${phase} ` +
           `receivedBytes=${receivedBytes} chunks=${receivedChunks} — ` +
-          "internal watchdog abort, returning [] (NOT evidence of an empty history)",
+          "internal watchdog abort (NOT evidence of an empty history)",
       );
-      return [];
+      return { ok: false, kind: "timeout", ...responseStatus, errorMessage: watchdogCause };
     }
-    console.error(`fetchConvMsgs: Error fetching from ${server}:`, error);
-    return [];
+    console.warn(`fetchConvMsgs: Error fetching from ${server}:`, error);
+    return {
+      ok: false,
+      kind: phase === "body" && error instanceof SyntaxError ? "invalid_response" : "network",
+      ...responseStatus,
+      errorMessage: toErrorMessage(error),
+    };
   } finally {
     clearConnectTimer();
     clearStallTimer();
     clearTimeout(totalTimer);
     externalSignal?.removeEventListener("abort", onExternalAbort);
   }
+};
+
+/** Compatibility for best-effort readers; pagination/recovery must use the result API. */
+export const fetchConvMsgs = async (
+  server: string,
+  token: string,
+  params: FetchConvMsgsParams,
+  options?: FetchConvMsgsOptions,
+): Promise<Message[]> => {
+  const result = await fetchConvMsgsResult(server, token, params, options);
+  return result.ok ? result.messages : [];
 };

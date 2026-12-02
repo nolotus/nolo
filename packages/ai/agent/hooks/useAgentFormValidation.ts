@@ -6,7 +6,7 @@ import { useAppDispatch } from "app/store";
 import { useIdentity } from "identity";
 import { useCreateDialog } from "chat/dialog/useCreateDialog";
 import { createAgentKey } from "database/keys";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import { useCurrentSpaceFromEntity } from "create/space/useCurrentSpaceFromEntity";
 import { addContentToSpace, updateContentTitle } from "create/space/content/contentThunks";

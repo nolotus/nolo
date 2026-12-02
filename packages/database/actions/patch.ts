@@ -1,7 +1,7 @@
 // 文件路径: database/actions/patch.ts
 
 import { patchProtectedPage } from "./protectedPagePatch";
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { actionToast as toast } from "./actionToast";
 import { fetchFromServer } from "./common";
@@ -82,7 +82,7 @@ export const patchAction = async (
     preferredServerOrigin,
     requireServerConfirmation,
   }: { dbKey: string; changes: any; preferredServerOrigin?: string | null; requireServerConfirmation?: boolean },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<any> => {
   // 1. 从 thunkApi.extra 中获取数据库实例
   const { db } = thunkApi.extra as import("app/store").AppExtra;

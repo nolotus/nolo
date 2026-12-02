@@ -1,3 +1,4 @@
+import { createListAgentsKeyMatcher } from "core/listAgentsKeys";
 import { t } from "./i18n";
 import { toErrorMessage } from "core/errorMessage";
 
@@ -105,7 +106,7 @@ export async function runAgentListCommand(
   } catch { /* Missing/malformed host context remains unknown, never inferred from names. */ }
 
   const output = deps.output ?? process.stdout;
-  const { wantJson, wantSafe, publicOnly, scope: requestedScope, idsOnly, showUnavailable, verbose, compact, limit, offset, query, fragmentOffset, fragmentAgentKey, fragmentDigest } = parseAgentListArgs(args);
+  const { wantJson, wantSafe, publicOnly, scope: requestedScope, idsOnly, showUnavailable, verbose, compact, limit, offset, query, agentKeys, fragmentOffset, fragmentAgentKey, fragmentDigest } = parseAgentListArgs(args);
   if (requestedScope && !["preferred", "public", "all"].includes(requestedScope)) {
     throw new Error(`Invalid scope '${requestedScope}'`);
   }
@@ -143,7 +144,7 @@ export async function runAgentListCommand(
     const MAX_UPSTREAM_CEILING = 2000;
     const upstreamLimit = Math.min(
       MAX_UPSTREAM_CEILING,
-      hasQuery
+      hasQuery || agentKeys.length
         ? MAX_UPSTREAM_CEILING
         : Math.max(500, (pagination.offset ?? 0) + (pagination.limit ?? 100))
     );
@@ -399,6 +400,11 @@ export async function runAgentListCommand(
       await decoratePromise;
     }
 
+    if ((idsOnly || !wantSafe) && agentKeys.length) {
+      const matchesKey = createListAgentsKeyMatcher(agentKeys);
+      agentsForOutput = agentsForOutput.filter(agent => matchesKey(toDiscoverySafeAgentSummary(agent, { userId })));
+      unavailableCount = agentsForOutput.filter(agent => isAgentUnavailableNow(agent)).length;
+    }
     const totalCount = agentsForOutput.length;
     const pagedAgents =
       typeof pagination.limit === "number" || typeof pagination.offset === "number"
@@ -497,6 +503,7 @@ export async function runAgentListCommand(
         poolRestricted: Boolean(resolvedSpaceId) || serverFailures.length > 0 || source !== "global-cache",
         scope: requestedScope ?? (publicOnly ? "public" : "all"),
         query,
+        agentKeys,
         showUnavailable,
         verbose,
         compact,
@@ -542,13 +549,14 @@ export async function runAgentListCommand(
         // 参考标注），不再单列 unavailableAgents，避免两套真相。
         agents: discovery.agents,
         credentialGroups: discovery.credentialGroups,
-      }, null, 2);
+      }, null, agentKeys.length ? undefined : 2);
       // 速度上下文恢复（仅派发实测速度）：不恢复 qualityContext，也不引入自动 tier。
       // 来源按共享契约验证：server 运行元数据 / local 注册记录，未知来源不计入。
       const cliNoloHome =
         env.NOLO_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.nolo` : "");
       const speedAwareListResult = await injectSpeedContextIntoListAgentsResult(listResult, {
         compactPage,
+        targetedRecheck: agentKeys.length > 0,
         fragmentOffset, fragmentAgentKey, fragmentDigest,
         db: createCliDispatchSampleDb(deps.db ?? (await getReadableCliDb(output)), userId, env),
         userId,
@@ -569,6 +577,7 @@ export async function runAgentListCommand(
         targetServers: serverUrls,
         ...(serverFailures.length ? { serverFailures } : {}),
         total: totalCount,
+        ...(agentKeys.length ? { poolComplete: false } : {}),
         ...(typeof pagination.offset === "number" ? { offset: pagination.offset } : {}),
         ...(typeof pagination.limit === "number" ? { limit: pagination.limit } : {}),
         publicCount: agentsForOutput.filter((agent) => agent.publicRecordExists).length,

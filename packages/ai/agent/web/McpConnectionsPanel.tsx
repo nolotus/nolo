@@ -29,7 +29,108 @@ const ERROR_MESSAGES: Record<string, string> = {
   network_denied: "远端地址被安全策略拒绝（服务端仅允许公网 HTTPS，拦截私网与重定向）。",
   transport_error: "无法连接到远端 MCP 服务，请检查服务地址、HTTPS 证书或服务运行状态。",
   timeout: "连接远端 MCP 服务超时，请稍后重试。",
+  disabled: "该连接当前处于禁用状态，请先启用后再操作。",
+  access_denied: "你已取消本次 OAuth 授权，原有配置与账号数据未受影响。",
+  invalid_state: "本次 OAuth 授权状态已过期、已被使用或与当前浏览器会话不匹配，请重新发起授权。",
+  oauth_registration_unsupported:
+    "该 MCP 服务要求 OAuth 授权，但未提供动态客户端注册能力，暂不支持自动注册；请改用 Bearer Token 或联系服务提供方。",
+  oauth_failed: "OAuth 授权未能完成（探测、授权或换取令牌失败），请确认服务端点可达并重试。",
 };
+
+export type McpOAuthProbeStartResult =
+  | { mode: "oauth_redirect"; authorizationUrl: string; expiresAt: number }
+  | { mode: "no_auth_needed" }
+  | { mode: "bearer_required" };
+
+type OAuthCallbackPayload =
+  | { kind: "claim"; claimToken: string }
+  | { kind: "error"; errorCode: string };
+
+export function validateSameOriginOAuthServer(
+  server: string,
+): { ok: true } | { ok: false; message: string } {
+  const trimmed = server.trim();
+  if (!trimmed || typeof window === "undefined" || !window.location?.href) {
+    return {
+      ok: false,
+      message: "当前环境不支持 OAuth 同源校验，请在浏览器 HTTP(S) 页面打开后再试。",
+    };
+  }
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      message: "当前服务器地址格式无效，无法发起 OAuth 授权。",
+    };
+  }
+  let currentUrl: URL;
+  try {
+    currentUrl = new URL(window.location.href);
+  } catch {
+    return {
+      ok: false,
+      message: "无法识别当前页面地址，仅支持在 HTTP(S) 同源页面发起 OAuth 授权。",
+    };
+  }
+  const isCurrentHttp = currentUrl.protocol === "http:" || currentUrl.protocol === "https:";
+  const isTargetHttp = targetUrl.protocol === "http:" || targetUrl.protocol === "https:";
+  if (!isCurrentHttp || currentUrl.origin === "null") {
+    return {
+      ok: false,
+      message:
+        "当前页面非 HTTP(S) 同源环境（如本地文件或受限容器），无法安全携带 OAuth Cookie；请在目标服务的 HTTP(S) 页面打开后再发起授权。",
+    };
+  }
+  if (!isTargetHttp || targetUrl.origin === "null") {
+    return {
+      ok: false,
+      message: "仅支持与当前页面同源的 HTTP(S) 服务站点发起 OAuth 授权。",
+    };
+  }
+  if (targetUrl.origin !== currentUrl.origin) {
+    return {
+      ok: false,
+      message: `为保障 OAuth 安全 Cookie 正常传递，不支持跨源发起授权；请直接打开 ${targetUrl.origin} 进入本页面后再授权。`,
+    };
+  }
+  return { ok: true };
+}
+
+function readOAuthCallbackFromLocation(): OAuthCallbackPayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const claim = params.get("mcp_oauth_claim")?.trim();
+    if (claim) {
+      return { kind: "claim", claimToken: claim };
+    }
+    const err = params.get("mcp_oauth_error")?.trim();
+    if (err || params.has("mcp_oauth_error")) {
+      return { kind: "error", errorCode: err || "oauth_failed" };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function stripOAuthCallbackParamsFromLocation(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("mcp_oauth_claim") && !url.searchParams.has("mcp_oauth_error")) {
+      return;
+    }
+    url.searchParams.delete("mcp_oauth_claim");
+    url.searchParams.delete("mcp_oauth_error");
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  } catch {
+    // Ignore environments with locked history API
+  }
+}
 
 export type DiscoveredMcpTool = {
   name: string;
@@ -238,6 +339,7 @@ async function request<T>(
   try {
     response = await fetch(`${server.replace(/\/+$/, "")}${API}${path}`, {
       method: method ?? (body === undefined ? "GET" : "POST"),
+      credentials: "same-origin",
       headers: {
         Authorization: `Bearer ${token}`,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -276,7 +378,7 @@ export async function saveMcpConfiguration(input: {
   label: string;
   endpoint: string;
   credential: string;
-  authKind: "none" | "bearer";
+  authKind: "none" | "bearer" | "oauth";
   enabled: boolean;
   allowedToolNames?: readonly string[] | string;
   readPolicies?: readonly McpReadPolicy[] | string;
@@ -321,6 +423,9 @@ export async function saveMcpConfiguration(input: {
   }
 
   if (!input.previous) {
+    if (input.authKind === "oauth") {
+      throw new Error("新建 OAuth 2.1 连接请点击「自动检测并授权」完成服务端授权流程。");
+    }
     if (!endpoint || !isValidHttpsUrl(endpoint)) {
       throw new Error("请输入有效的公网 HTTPS 地址（不含用户名、密码或锚点）。");
     }
@@ -352,18 +457,21 @@ export async function saveMcpConfiguration(input: {
   }
 
   const previous = input.previous;
-  if (!endpoint && !previous.endpointConfigured) {
-    throw new Error("当前连接尚未保存服务地址，请输入有效的公网 HTTPS 地址。");
-  }
-  if (endpoint && !isValidHttpsUrl(endpoint)) {
-    throw new Error("请输入有效的公网 HTTPS 地址（不含用户名、密码或锚点）。");
-  }
-  if (
-    input.authKind === "bearer" &&
-    !credential &&
-    (!previous.credentialConfigured || previous.authKind !== "bearer")
-  ) {
-    throw new Error("切换为 Bearer 认证且此前未保存令牌时，必须填写 Bearer Token。");
+  const effectiveAuthKind = previous.authKind === "oauth" ? "oauth" : input.authKind;
+  if (effectiveAuthKind !== "oauth") {
+    if (!endpoint && !previous.endpointConfigured) {
+      throw new Error("当前连接尚未保存服务地址，请输入有效的公网 HTTPS 地址。");
+    }
+    if (endpoint && !isValidHttpsUrl(endpoint)) {
+      throw new Error("请输入有效的公网 HTTPS 地址（不含用户名、密码或锚点）。");
+    }
+    if (
+      effectiveAuthKind === "bearer" &&
+      !credential &&
+      (!previous.credentialConfigured || previous.authKind !== "bearer")
+    ) {
+      throw new Error("切换为 Bearer 认证且此前未保存令牌时，必须填写 Bearer Token。");
+    }
   }
 
   const effectivePresetId = previous.presetId ?? input.presetId;
@@ -375,9 +483,9 @@ export async function saveMcpConfiguration(input: {
     ...(effectivePresetId ? { presetId: effectivePresetId } : {}),
     allowedToolNames,
     readPolicies: resolvedPolicies,
-    authKind: input.authKind,
-    ...(endpoint ? { endpoint } : {}),
-    ...(input.authKind === "bearer" && credential ? { credential } : {}),
+    authKind: effectiveAuthKind,
+    ...(effectiveAuthKind !== "oauth" && endpoint ? { endpoint } : {}),
+    ...(effectiveAuthKind === "bearer" && credential ? { credential } : {}),
   };
   const parsed = parseMcpServerUpdateInput(updateBody);
   if (!parsed.ok) {
@@ -438,6 +546,67 @@ export async function discoverMcpConfigurationTools(input: {
     `/connections/${encodeURIComponent(input.connectionId)}/discover`,
     input.signal,
     undefined,
+    "POST",
+  );
+}
+
+export async function probeAndStartMcpOAuth(input: {
+  server: string;
+  token: string;
+  signal: AbortSignal;
+  endpoint?: string;
+  connectionId?: string;
+  expectedRevision?: number;
+  label?: string;
+  presetId?: McpPresetId;
+  returnPath: string;
+}): Promise<McpOAuthProbeStartResult> {
+  const originCheck = validateSameOriginOAuthServer(input.server);
+  if (!originCheck.ok) {
+    throw new Error(originCheck.message);
+  }
+  const body: Record<string, unknown> = {
+    returnPath: input.returnPath,
+  };
+  if (input.connectionId !== undefined) {
+    body.connectionId = input.connectionId;
+    body.expectedRevision = input.expectedRevision;
+  } else {
+    const endpoint = input.endpoint?.trim() ?? "";
+    if (!endpoint || !isValidHttpsUrl(endpoint)) {
+      throw new Error("请输入有效的公网 HTTPS 地址（不含用户名、密码或锚点）。");
+    }
+    body.endpoint = endpoint;
+    const label = input.label?.trim();
+    if (label) body.label = label;
+    if (input.presetId) body.presetId = input.presetId;
+  }
+  return request<McpOAuthProbeStartResult>(
+    input.server,
+    input.token,
+    "/oauth/probe-and-start",
+    input.signal,
+    body,
+    "POST",
+  );
+}
+
+export async function completeMcpOAuth(input: {
+  server: string;
+  token: string;
+  signal: AbortSignal;
+  claimToken: string;
+}): Promise<McpConnectionSummary> {
+  const originCheck = validateSameOriginOAuthServer(input.server);
+  if (!originCheck.ok) {
+    throw new Error(originCheck.message);
+  }
+  return request<McpConnectionSummary>(
+    input.server,
+    input.token,
+    "/oauth/complete",
+    input.signal,
+    { claimToken: input.claimToken },
     "POST",
   );
 }
@@ -504,11 +673,24 @@ export default function McpConnectionsPanel({
   server,
   token,
   presetId,
+  embedded = false,
+  navigate,
 }: {
   server: string;
   token: string | null | undefined;
   presetId?: McpPresetId;
+  embedded?: boolean;
+  navigate?: (url: string) => void;
 }) {
+  const [pendingCallback, setPendingCallback] = useState<OAuthCallbackPayload | null>(() =>
+    readOAuthCallbackFromLocation(),
+  );
+  const claimedTokensRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    stripOAuthCallbackParamsFromLocation();
+  }, []);
+
   // Remount on server/token/preset change: aborts in-flight requests and drops sensitive inputs immediately.
   const identity = useRef({ server, token, presetId, generation: 0 });
   if (
@@ -529,6 +711,11 @@ export default function McpConnectionsPanel({
       server={server}
       token={token}
       presetId={presetId}
+      embedded={embedded}
+      navigate={navigate}
+      pendingCallback={pendingCallback}
+      claimedTokensRef={claimedTokensRef}
+      clearPendingCallback={() => setPendingCallback(null)}
     />
   );
 }
@@ -537,10 +724,20 @@ function McpSettings({
   server,
   token,
   presetId,
+  embedded,
+  navigate,
+  pendingCallback,
+  claimedTokensRef,
+  clearPendingCallback,
 }: {
   server: string;
   token: string | null | undefined;
   presetId?: McpPresetId;
+  embedded?: boolean;
+  navigate?: (url: string) => void;
+  pendingCallback: OAuthCallbackPayload | null;
+  claimedTokensRef: React.MutableRefObject<Set<string>>;
+  clearPendingCallback: () => void;
 }) {
   const preset = presetId ? getMcpPresetSpec(presetId) : undefined;
   const defaultAuthKind = preset?.defaultAuthKind ?? "none";
@@ -551,17 +748,19 @@ function McpSettings({
   const [allowedToolsInput, setAllowedToolsInput] = useState("");
   const [readPoliciesInput, setReadPoliciesInput] = useState("");
   const [enabled, setEnabled] = useState(false);
-  const [authKind, setAuthKind] = useState<"none" | "bearer">(defaultAuthKind);
+  const [authKind, setAuthKind] = useState<"none" | "bearer" | "oauth">(defaultAuthKind);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [discoveredTools, setDiscoveredTools] = useState<DiscoveredMcpTool[]>([]);
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [probing, setProbing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
 
   const aliveRef = useRef(true);
+  const listErrorRef = useRef(false);
   const activeAbortRef = useRef<AbortController | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
@@ -584,6 +783,14 @@ function McpSettings({
     setAuthKind(defaultAuthKind);
   };
 
+  const performNavigate = (url: string) => {
+    if (navigate) {
+      navigate(url);
+    } else if (typeof window !== "undefined") {
+      window.location.assign(url);
+    }
+  };
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -595,19 +802,27 @@ function McpSettings({
     };
   }, []);
 
+  const shouldDeferListLoad =
+    pendingCallback?.kind === "claim" &&
+    Boolean(token && server && validateSameOriginOAuthServer(server).ok);
+
   useEffect(() => {
-    if (!token || !server) return;
+    if (!token || !server || shouldDeferListLoad) return;
     const controller = new AbortController();
     setLoading(true);
     request<McpConnectionSummary[]>(server, token, "/connections", controller.signal)
       .then((value) => {
         if (!controller.signal.aborted && aliveRef.current) {
           setConnections(value);
-          setError("");
+          if (listErrorRef.current) {
+            listErrorRef.current = false;
+            setError("");
+          }
         }
       })
       .catch(() => {
         if (!controller.signal.aborted && aliveRef.current) {
+          listErrorRef.current = true;
           setError("无法读取连接列表，请检查登录状态、服务器地址或网络后刷新。");
         }
       })
@@ -617,7 +832,92 @@ function McpSettings({
         }
       });
     return () => controller.abort();
-  }, [server, token, reload]);
+  }, [server, token, reload, shouldDeferListLoad]);
+
+  useEffect(() => {
+    if (!pendingCallback) return;
+    if (pendingCallback.kind === "error") {
+      clearPendingCallback();
+      setError(
+        ERROR_MESSAGES[pendingCallback.errorCode] ?? "OAuth 授权未能完成，请重新发起授权。",
+      );
+      return;
+    }
+    if (!token) {
+      setError("检测到 OAuth 授权回调，但当前尚未登录；请先登录后再完成授权认领（未发送认领请求）。");
+      return;
+    }
+    if (!server) {
+      clearPendingCallback();
+      setError("未配置服务器，无法认领 OAuth 授权结果。");
+      return;
+    }
+    const originCheck = validateSameOriginOAuthServer(server);
+    if (!originCheck.ok) {
+      clearPendingCallback();
+      setError(originCheck.message);
+      return;
+    }
+    if (claimedTokensRef.current.has(pendingCallback.claimToken)) return;
+    claimedTokensRef.current.add(pendingCallback.claimToken);
+
+    const controller = new AbortController();
+    setBusy(true);
+    setError("");
+    setNotice("正在完成 OAuth 2.1 授权认领…");
+
+    void (async () => {
+      try {
+        const completed = await completeMcpOAuth({
+          server,
+          token,
+          signal: controller.signal,
+          claimToken: pendingCallback.claimToken,
+        });
+        if (!aliveRef.current) return;
+        setConnections((current) => [
+          completed,
+          ...current.filter((item) => item.id !== completed.id),
+        ]);
+        handleEdit(completed);
+        setNotice("OAuth 2.1 授权已完成并加密保存，正在自动发现可用工具…");
+
+        try {
+          const discovered = await discoverMcpConfigurationTools({
+            server,
+            token,
+            signal: controller.signal,
+            connectionId: completed.id,
+          });
+          if (!aliveRef.current) return;
+          setDiscoveredTools(discovered.tools);
+          setNotice(
+            discovered.tools.length
+              ? `OAuth 2.1 授权已完成并加密保存，已自动发现 ${discovered.tools.length} 个工具；勾选后点「保存更新」即可生效。`
+              : "OAuth 2.1 授权已完成并加密保存；远端服务暂未返回可用工具。",
+          );
+        } catch {
+          if (aliveRef.current) {
+            setNotice("OAuth 2.1 授权已完成并加密保存；可稍后点击「发现工具」查看可用工具。");
+          }
+        }
+      } catch (failure) {
+        if (aliveRef.current) {
+          setNotice("");
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : "OAuth 授权认领未成功，请重新发起授权。",
+          );
+        }
+      } finally {
+        clearPendingCallback();
+        if (aliveRef.current) {
+          setBusy(false);
+        }
+      }
+    })();
+  }, [pendingCallback, server, token]);
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -745,10 +1045,130 @@ function McpSettings({
     setAllowedToolsInput(connection.allowedToolNames.join(", "));
     setReadPoliciesInput(formatReadPoliciesInput(connection.readPolicies));
     setEnabled(connection.enabled);
-    setAuthKind(connection.authKind === "bearer" ? "bearer" : "none");
+    setAuthKind(connection.authKind);
     setError("");
     setNotice("");
     labelInputRef.current?.focus();
+  }
+
+  async function handleProbeAndStart() {
+    if (!token || !server || busy || loading || activeAbortRef.current) return;
+    const endpoint = endpointInputRef.current?.value.trim() ?? "";
+    if (!endpoint || !isValidHttpsUrl(endpoint)) {
+      setError("请输入有效的公网 HTTPS 地址（不含用户名、密码或锚点）。");
+      return;
+    }
+    const originCheck = validateSameOriginOAuthServer(server);
+    if (!originCheck.ok) {
+      setError(originCheck.message);
+      return;
+    }
+
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    setBusy(true);
+    setProbing(true);
+    setError("");
+    setNotice("");
+    try {
+      const returnPath = presetId ? `/plugins/mcp-${presetId}` : "/plugins/mcp";
+      const result = await probeAndStartMcpOAuth({
+        server,
+        token,
+        signal: controller.signal,
+        endpoint,
+        label: labelValue.trim() || undefined,
+        presetId,
+        returnPath,
+      });
+      if (!aliveRef.current || controller.signal.aborted) return;
+      if (result.mode === "oauth_redirect") {
+        setNotice("已识别 OAuth 2.1 服务，正在跳转到授权页面…");
+        performNavigate(result.authorizationUrl);
+        return;
+      }
+      if (!labelValue.trim()) {
+        try {
+          const derived = new URL(endpoint).hostname.replace(/^\[|\]$/g, "").replace(/:/g, "-");
+          if (derived) setLabelValue(derived);
+        } catch {
+          // ignore
+        }
+      }
+      if (result.mode === "no_auth_needed") {
+        setAuthKind("none");
+        setNotice("该服务无需认证令牌，可直接点保存配置。");
+      } else {
+        setAuthKind("bearer");
+        setNotice("该服务需要 Bearer Token 认证，请在下方填写令牌。");
+      }
+    } catch (failure) {
+      if (aliveRef.current && !controller.signal.aborted) {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "自动检测服务认证方式失败，请检查地址与网络后重试。",
+        );
+      }
+    } finally {
+      if (aliveRef.current) {
+        activeAbortRef.current = null;
+        setProbing(false);
+        setBusy(false);
+      }
+    }
+  }
+
+  async function handleReauthorize(connection: McpConnectionSummary) {
+    if (!token || !server || busy || loading || activeAbortRef.current) return;
+    const originCheck = validateSameOriginOAuthServer(server);
+    if (!originCheck.ok) {
+      setError(originCheck.message);
+      return;
+    }
+
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    setBusy(true);
+    setProbing(true);
+    setError("");
+    setNotice("");
+    try {
+      const returnPath = presetId ? `/plugins/mcp-${presetId}` : "/plugins/mcp";
+      const result = await probeAndStartMcpOAuth({
+        server,
+        token,
+        signal: controller.signal,
+        connectionId: connection.id,
+        expectedRevision: connection.revision,
+        returnPath,
+      });
+      if (!aliveRef.current || controller.signal.aborted) return;
+      if (result.mode === "oauth_redirect") {
+        setNotice("正在跳转到服务方 OAuth 授权页面完成重新授权…");
+        performNavigate(result.authorizationUrl);
+        return;
+      }
+      setNotice(
+        result.mode === "no_auth_needed"
+          ? "探测结果显示该服务当前无需认证令牌。"
+          : "探测结果显示该服务已切换为需要 Bearer Token 认证。",
+      );
+    } catch (failure) {
+      if (aliveRef.current && !controller.signal.aborted) {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "重新发起 OAuth 授权失败，请刷新列表后重试。",
+        );
+      }
+    } finally {
+      if (aliveRef.current) {
+        activeAbortRef.current = null;
+        setProbing(false);
+        setBusy(false);
+      }
+    }
   }
 
   async function handleDiscover(connection: McpConnectionSummary) {
@@ -852,18 +1272,27 @@ function McpSettings({
   }
 
   const endpointKeepExisting = Boolean(previous?.endpointConfigured);
+  const isEditingOAuth = previous?.authKind === "oauth";
   const credentialKeepExisting = Boolean(
     previous && previous.credentialConfigured && previous.authKind === "bearer",
   );
 
   return (
     <section
-      className="plugin-card plugin-card--full mcp-settings"
+      className={
+        embedded
+          ? "mcp-settings mcp-settings--embedded"
+          : "plugin-card plugin-card--full mcp-settings"
+      }
       aria-label="MCP 连接配置"
       data-testid="mcp-connections-panel"
     >
       <div className="mcp-settings__intro">
-        <h1 className="plugin-card__title">{preset?.title ?? "自定义 HTTPS MCP"}</h1>
+        {embedded ? (
+          <h2 className="plugin-card__title">{preset?.title ?? "自定义 HTTPS MCP"}</h2>
+        ) : (
+          <h1 className="plugin-card__title">{preset?.title ?? "自定义 HTTPS MCP"}</h1>
+        )}
         <p className="plugin-card__desc">
           {preset?.summary ??
             "管理服务端公网 HTTPS（Streamable HTTP）MCP 连接；保存配置不会立即发起网络连接，调用外部工具前须命中白名单并通过确认门。"}
@@ -905,7 +1334,6 @@ function McpSettings({
                   const editable =
                     connection.placement.kind === "server" &&
                     connection.transportKind === "streamable-http" &&
-                    connection.authKind !== "oauth" &&
                     (!presetId || connection.presetId === presetId);
                   const isServerPlacement = connection.placement.kind === "server";
                   const confirmingDelete = confirmDeleteId === connection.id;
@@ -926,8 +1354,12 @@ function McpSettings({
                         </div>
                         <p className="mcp-settings__item-meta">
                           {connection.enabled ? "配置已启用" : "配置已禁用"} · 未验证连接 · 认证：
-                          {connection.authKind === "bearer" ? "Bearer" : connection.authKind === "oauth" ? "OAuth" : "无"} · r
-                          {connection.revision}
+                          {connection.authKind === "bearer"
+                            ? "Bearer"
+                            : connection.authKind === "oauth"
+                              ? "OAuth 2.1"
+                              : "无"}{" "}
+                          · r{connection.revision}
                         </p>
                         <p className="mcp-settings__item-tools">
                           允许工具白名单：
@@ -956,6 +1388,16 @@ function McpSettings({
                         >
                           编辑配置
                         </button>
+                        {editable && connection.authKind === "oauth" && (
+                          <button
+                            type="button"
+                            className="mcp-settings__btn"
+                            disabled={busy || loading}
+                            onClick={() => void handleReauthorize(connection)}
+                          >
+                            重新授权
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="mcp-settings__btn"
@@ -1031,25 +1473,56 @@ function McpSettings({
                   />
                 </label>
 
-                <label className="mcp-settings__field">
-                  <span>HTTPS 服务地址（Endpoint）</span>
-                  <input
-                    ref={endpointInputRef}
-                    name="endpoint"
-                    type="password"
-                    className="plugin-form-input"
-                    required={!endpointKeepExisting}
-                    maxLength={16384}
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    placeholder={
-                      endpointKeepExisting
-                        ? ENCRYPTED_KEEP_PLACEHOLDER
-                        : preset?.endpointPlaceholder ?? "https://example.com/mcp"
-                    }
-                  />
-                </label>
+                <div className="mcp-settings__field">
+                  <label htmlFor="mcp-endpoint-input">HTTPS 服务地址（Endpoint）</label>
+                  <div className="mcp-settings__endpoint-row">
+                    <input
+                      id="mcp-endpoint-input"
+                      ref={endpointInputRef}
+                      name="endpoint"
+                      type="password"
+                      className="plugin-form-input"
+                      required={!endpointKeepExisting && !isEditingOAuth}
+                      disabled={isEditingOAuth}
+                      maxLength={16384}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      placeholder={
+                        isEditingOAuth
+                          ? "OAuth 2.1 连接的服务地址已加密托管；如需重连请点「重新授权」"
+                          : endpointKeepExisting
+                            ? ENCRYPTED_KEEP_PLACEHOLDER
+                            : preset?.endpointPlaceholder ?? "https://example.com/mcp"
+                      }
+                    />
+                    {!previous && (
+                      <button
+                        type="button"
+                        className="mcp-settings__btn mcp-settings__btn--primary"
+                        disabled={busy || loading}
+                        onClick={() => void handleProbeAndStart()}
+                      >
+                        {probing ? "正在检测…" : "自动检测并授权"}
+                      </button>
+                    )}
+                    {isEditingOAuth && previous && (
+                      <button
+                        type="button"
+                        className="mcp-settings__btn"
+                        disabled={busy || loading}
+                        onClick={() => void handleReauthorize(previous)}
+                      >
+                        {probing ? "正在跳转…" : "重新授权"}
+                      </button>
+                    )}
+                  </div>
+                  {!previous && (
+                    <span className="mcp-settings__hint">
+                      填入公网 HTTPS MCP 地址后可点击「自动检测并授权」，自动识别 OAuth 2.1、Bearer Token 或无认证服务。
+                    </span>
+                  )}
+                </div>
 
                 <label className="mcp-settings__field">
                   <span>认证方式</span>
@@ -1057,12 +1530,14 @@ function McpSettings({
                     name="authKind"
                     className="mcp-settings__select"
                     value={authKind}
+                    disabled={isEditingOAuth}
                     onChange={(event) =>
-                      setAuthKind(event.target.value as "none" | "bearer")
+                      setAuthKind(event.target.value as "none" | "bearer" | "oauth")
                     }
                   >
                     <option value="none">无额外认证（None）</option>
                     <option value="bearer">Bearer Token</option>
+                    {isEditingOAuth && <option value="oauth">OAuth 2.1（服务端加密托管）</option>}
                   </select>
                 </label>
 

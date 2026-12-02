@@ -1,13 +1,16 @@
+import type { DialogTurnAuthority } from "shared/contracts/dialogTurnAuthority";
 import type {
   AuthorityBatchOperation,
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
   AuthorityStore,
 } from "./authorityStoreTypes";
-import type {
-  CliAuthorityBrokerBatchGetItem,
-  CliAuthorityBrokerRequest,
-  CliAuthorityBrokerResponse,
+import {
+  CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
+  MAX_BROKER_ITERATE_PAGE_LIMIT,
+  type CliAuthorityBrokerBatchGetItem,
+  type CliAuthorityBrokerRequest,
+  type CliAuthorityBrokerResponse,
 } from "./cliAuthorityBrokerTypes";
 import { createConnection, type Socket } from "node:net";
 import { connect as connectTls, type SecureContextOptions } from "node:tls";
@@ -124,12 +127,38 @@ export type CliAuthorityBrokerRequestInvoker = (
   request: CliAuthorityBrokerRequest
 ) => Promise<CliAuthorityBrokerResponse>;
 
-export type CliAuthorityBrokerClientOptions = {
+type BrokerProcessInfo = { pid: number; supervisorPid?: number };
+
+type BrokerUpgradeContext = {
   endpoint: string;
+  readBrokerProcess?: () => BrokerProcessInfo | undefined;
+};
+
+function outdatedBrokerError(options: BrokerUpgradeContext, version?: number) {
+  const { endpoint } = options;
+  const metadata = options.readBrokerProcess?.();
+  const owner = metadata?.supervisorPid ?? metadata?.pid;
+  const command = metadata?.supervisorPid ? "__authority-broker-supervise" : "__authority-broker";
+  const processInfo = metadata
+    ? ` (worker PID ${metadata.pid}${metadata.supervisorPid ? `, supervisor PID ${metadata.supervisorPid}` : ""})`
+    : "";
+  const instructions = owner
+    ? `Run \`ps -p ${owner} -o pid,ppid,args\` and confirm it belongs to this endpoint and is the old ${command} process. Only then run \`kill -TERM ${owner}\`.`
+    : "Run `ps -ax -o pid,ppid,args | grep '[a]uthority-broker'` and match the endpoint. Stop the verified old `__authority-broker-supervise` (or standalone `__authority-broker`) with `kill -TERM <verified-pid>`.";
+  return new CliAuthorityBrokerProtocolError({
+    code: "BROKER_PROTOCOL_OUTDATED",
+    message: `The running CLI Authority Broker at ${endpoint}${processInfo} is outdated${version === undefined ? "" : ` (protocol ${version}; requires ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION})`} and lacks the dialogTurn protocol. Let any active Nolo runs finish before restarting the broker. On Linux/macOS: ${instructions} If managed as a service, stop the old broker through its service manager instead. Wait for it to exit, then rerun the updated CLI; it starts a new broker using the same database. Do not delete any data files.`,
+  });
+}
+
+type BrokerInvokeOptions = BrokerUpgradeContext & { invoke: CliAuthorityBrokerRequestInvoker };
+
+export type CliAuthorityBrokerClientOptions = BrokerInvokeOptions & {
   location?: string;
   status?: string;
-  invoke: CliAuthorityBrokerRequestInvoker;
   iteratorPageSize?: number;
+  requireDialogTurn?: boolean;
+  verifyLocation?: (location?: string) => void;
 };
 
 type BrokerSocketTarget =
@@ -673,7 +702,7 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
 }
 
 async function invokeBrokerRequest(
-  options: CliAuthorityBrokerClientOptions,
+  options: BrokerInvokeOptions,
   request: CliAuthorityBrokerRequest
 ) {
   try {
@@ -719,10 +748,31 @@ async function invokeBrokerRequest(
   }
 }
 
+export function createCliAuthorityDialogTurnClient(options: BrokerInvokeOptions): DialogTurnAuthority {
+  const request = async <T extends Extract<CliAuthorityBrokerRequest, { input: unknown }>>(args: T) => {
+    const result = await invokeBrokerRequest(options, args).catch(error => {
+      if (isUnsupportedBrokerRequestError(error)) throw outdatedBrokerError(options);
+      throw error;
+    });
+    if (result.type !== args.type || !("response" in result)) {
+      throw new CliAuthorityBrokerProtocolError({ code: "MALFORMED_RESPONSE", message: `CLI authority broker protocol mismatch for ${args.type}` });
+    }
+    return result as Extract<typeof result, { type: T["type"] }>;
+  };
+  return {
+    getDialogTurnState: async input => (await request({ type: "dialogTurnGetState", input })).response,
+    beginDialogTurn: async input => (await request({ type: "dialogTurnBegin", input })).response,
+    heartbeatDialogTurn: async input => (await request({ type: "dialogTurnHeartbeat", input })).response,
+    endDialogTurn: async input => (await request({ type: "dialogTurnEnd", input })).response,
+    commitDialogTurn: async input => (await request({ type: "dialogTurnCommit", input })).response,
+    patchDialogMetadata: async input => (await request({ type: "dialogTurnPatchMetadata", input })).response,
+  };
+}
+
 export function createCliAuthorityBrokerClient(
   options: CliAuthorityBrokerClientOptions
 ): AuthorityStore {
-  const pageSize = options.iteratorPageSize ?? DEFAULT_ITERATOR_PAGE_SIZE;
+  const pageSize = Math.min(options.iteratorPageSize ?? DEFAULT_ITERATOR_PAGE_SIZE, MAX_BROKER_ITERATE_PAGE_LIMIT);
   let batchGetUnsupported = false;
 
   const fallbackBatchGet = (keys: string[]): Promise<CliAuthorityBrokerBatchGetItem[]> =>
@@ -764,7 +814,24 @@ export function createCliAuthorityBrokerClient(
       return options.status ?? "broker";
     },
     async open() {
-      await invokeBrokerRequest(options, { type: "status" });
+      const result = await invokeBrokerRequest(options, options.verifyLocation
+        ? { type: "status", includeLocation: true }
+        : { type: "status" });
+      if (result.type !== "status") {
+        throw new CliAuthorityBrokerProtocolError({
+          code: "MALFORMED_RESPONSE", message: `CLI authority broker protocol mismatch for status at ${options.endpoint}`,
+        });
+      }
+      if (options.requireDialogTurn) {
+        const version = result.protocolVersion === undefined ? 1 : result.protocolVersion;
+        if (!Number.isInteger(version) || version < 1) {
+          throw new CliAuthorityBrokerProtocolError({
+            code: "MALFORMED_RESPONSE", message: `Invalid status protocolVersion from CLI authority broker at ${options.endpoint}`,
+          });
+        }
+        if (version < CLI_AUTHORITY_BROKER_PROTOCOL_VERSION) throw outdatedBrokerError(options, version);
+      }
+      options.verifyLocation?.(result.location);
     },
     async close() {},
     async get(key: string): Promise<any> {
@@ -804,6 +871,15 @@ export function createCliAuthorityBrokerClient(
       }
       return { status: result.status };
     },
+    async conditionalDelete(key: string, expectedRevision: number) {
+      const result = await invokeBrokerRequest(options, { type: "conditionalDelete", key, expectedRevision });
+      if (!result || result.type !== "conditionalDelete" ||
+          (result.status !== "updated" && result.status !== "conflict") ||
+          Object.keys(result).some((key) => key !== "type" && key !== "status")) {
+        throw new CliAuthorityBrokerProtocolError({ code: "BROKER_PROTOCOL_MISMATCH", message: "Invalid conditionalDelete response" });
+      }
+      return { status: result.status };
+    },
     async put(key: string, value: unknown) {
       await invokeBrokerRequest(options, { type: "put", key, value });
     },
@@ -827,15 +903,16 @@ export function createCliAuthorityBrokerClient(
         },
       };
     },
-    iterator(iteratorOptions: AuthorityIteratorOptions = {}) {
+    iterator({ limit, ...iteratorOptions }: AuthorityIteratorOptions = {}) {
       return (async function* iterate() {
         let cursor: string | null | undefined = undefined;
-        while (true) {
+        let remaining = limit !== undefined && Number.isSafeInteger(limit) && limit >= 0 ? limit : Infinity;
+        while (remaining > 0) {
           const result = await invokeBrokerRequest(options, {
             type: "iterator",
             options: iteratorOptions,
             cursor,
-            limit: pageSize,
+            limit: Math.min(pageSize, remaining),
           });
           if (result.type !== "iterator") {
             throw new Error(
@@ -843,7 +920,9 @@ export function createCliAuthorityBrokerClient(
             );
           }
           for (const entry of result.page.entries) {
+            remaining--;
             yield entry;
+            if (remaining === 0) return;
           }
           if (result.page.done || !result.page.nextCursor) return;
           cursor = result.page.nextCursor;

@@ -12,7 +12,7 @@ import {
   addToolMessage,
   updateToolMessage,
 } from "chat/messages/messageSlice";
-import { handleToolCalls } from "chat/messages/toolThunks";
+import { handleToolCalls, type ToolRuntimeContext } from "chat/messages/toolThunks";
 import { persistToolMessage } from "chat/messages/persistToolMessage";
 import {
   MessageContentPart,
@@ -43,7 +43,7 @@ import {
   type OutboundDiagnosticsOption,
   type OutboundTerminalOutcome,
 } from "agent-runtime/outboundRequestDiagnostics";
-import { selectCurrentServer } from "app/settings/serverSelectors";
+import { getRequestConfig } from "ai/tools/toolApiClient";
 import { getCurrentSpaceId } from "create/space/spaceCurrentStore";
 import { getApiEndpoint } from "ai/llm/providers";
 import { createDialogMessageKeyAndId, dialogMessageKey } from "database/keys";
@@ -188,7 +188,7 @@ type FinalizeContext = {
   messageMetadata?: Partial<Message>;
 };
 
-type ToolCallsContext = {
+type ToolCallsContext = ToolRuntimeContext & {
   userMessageId?: string;
   dispatch: any;
   agentConfig: any;
@@ -198,7 +198,7 @@ type ToolCallsContext = {
   messageMetadata?: Partial<Message>;
 };
 
-type StreamCompletionContext = {
+type StreamCompletionContext = ToolRuntimeContext & {
   userMessageId?: string;
   dispatch: any;
   dialogId: string;
@@ -920,6 +920,8 @@ async function processAccumulatedToolCalls(
         dialogId: ctx.dialogId,
         dialogKey: ctx.dialogKey,
         userMessageId: ctx.userMessageId,
+        serverBase: ctx.serverBase,
+        runtimeServers: ctx.runtimeServers,
       })
     )
     .unwrap();
@@ -1007,6 +1009,8 @@ async function handleStreamCompletion(
       dialogKey: ctx.dialogKey,
       messageId: ctx.messageId,
       userMessageId: ctx.userMessageId,
+      serverBase: ctx.serverBase,
+      runtimeServers: ctx.runtimeServers,
     });
 
     let next = toolResult.state;
@@ -1089,7 +1093,7 @@ export const sendOpenAICompletionsRequest = async ({
     buildFinalCompletionsRequestBody(bodyData, agentConfig, disableToolsForThisRequest),
     {
       shouldInline: shouldInlineImageUrlsForAgent(agentConfig),
-      serverUrl: selectCurrentServer(getState() as RootState),
+      serverUrl: getRequestConfig(thunkApi).currentServer,
       signal,
     },
   );
@@ -1225,7 +1229,7 @@ export const sendOpenAICompletionsRequest = async ({
       agentConfig,
       api,
       bodyData: requestBody,
-      currentServer: selectCurrentServer(getState() as RootState),
+      currentServer: getRequestConfig(thunkApi).currentServer,
       signal,
       token,
       dialogId,
@@ -1391,7 +1395,7 @@ export const sendOpenAICompletionsRequest = async ({
             agentConfig,
             api,
             bodyData: repairRequestBody,
-            currentServer: selectCurrentServer(getState() as RootState),
+            currentServer: getRequestConfig(thunkApi).currentServer,
             signal,
             token,
             dialogId,
@@ -1435,6 +1439,8 @@ export const sendOpenAICompletionsRequest = async ({
         messageId,
         agentConfig,
         userMessageId,
+        serverBase: thunkApi.serverBase,
+        runtimeServers: thunkApi.runtimeServers,
       },
           finalizeCtx
         );

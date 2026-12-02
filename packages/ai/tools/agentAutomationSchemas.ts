@@ -19,6 +19,20 @@ export const agentAutomationTriggerSchema = {
     },
     {
       type: "object",
+      description: "One-time scheduled trigger. Completes after a successful run.",
+      properties: {
+        type: { type: "string", enum: ["once"] },
+        runAt: {
+          oneOf: [{ type: "string", format: "date-time" }, { type: "integer", minimum: 1 }],
+          description: "ISO 8601 date-time with offset or Unix epoch milliseconds.",
+        },
+        timezone: { type: "string", description: "Optional display timezone." },
+      },
+      required: ["type", "runAt"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
       description:
         "Inbound email trigger. Cheap code-side filters are evaluated before starting an Agent run. " +
         "Set acceptAll=true to fire on every inbound email. Otherwise provide at least one of " +
@@ -65,4 +79,37 @@ export const agentAutomationTriggerSchema = {
       additionalProperties: false,
     },
   ],
+};
+
+export const automationMachineIdPattern = "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$";
+
+export const agentAutomationExecutionTargetSchema = {
+  oneOf: [
+    {
+      type: "object",
+      properties: { kind: { type: "string", enum: ["server"] } },
+      required: ["kind"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["machine"] },
+        machineId: { type: "string", pattern: automationMachineIdPattern },
+      },
+      required: ["kind", "machineId"],
+      additionalProperties: false,
+    },
+  ],
+  description: "Execution location. Defaults to server. A named machine never falls back to server.",
+};
+
+export const agentAutomationStopPolicySchema = {
+  type: "object",
+  properties: {
+    maxRuns: { type: "integer", minimum: 1, maximum: 10000 },
+    stopOnSuccess: { type: "boolean" },
+  },
+  additionalProperties: false,
+  description: "Stop conditions for timed runs (once or cron).",
 };

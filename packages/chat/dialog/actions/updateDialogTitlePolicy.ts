@@ -1,4 +1,5 @@
-import differenceInMinutes from "date-fns/differenceInMinutes";
+const differenceInMinutes = (later: Date, earlier: Date): number =>
+  Math.trunc((later.getTime() - earlier.getTime()) / 60_000);
 
 export const TITLE_UPDATE_INTERVAL_MINUTES = 30;
 

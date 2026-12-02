@@ -1,14 +1,14 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { GITHUB_SESSION_KIND } from "core/githubAuthContract";
 import GoogleBinding from "identity/GoogleBinding";
 import GoogleButton from "identity/GoogleButton";
 import React, { useEffect, useMemo, useState } from "react";
 import { isCloudEdition, useCurrentUser, useToken } from "identity";
 import { BrowserAccountNotice } from "../../../identity/GoogleAccountSecurity.public";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuClock3 } from "react-icons/lu";
 
-import { useAccountSessionService, useAppSelector } from "app/store";
-import { selectRemoteServer } from "app/settings/settingSlice";
+import { useAccountSessionService } from "app/store";
 import { authRoutes } from "core/authRoutes";
 import { toast } from "app/utils/toast"
 import Button from "render/web/ui/Button";
@@ -16,6 +16,7 @@ import { Dialog } from "render/web/ui/modal/Dialog";
 import { parseToken } from "core/authToken";
 import { buildRecentAccessFlags } from "./userSecurityUtils";
 import { executeRevokeSessionsFlow } from "identity/revokeSessionsClient";
+import { AuthorizedAppsSection } from "./AuthorizedAppsSection";
 
 type RecentAccessEntry = {
   timestamp: number;
@@ -62,7 +63,7 @@ const SecuritySettings: React.FC = () => {
   const user = useCurrentUser();
   const { t } = useTranslation();
   const accountSession = useAccountSessionService();
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
   const currentToken = useToken();
   const isGoogleSession = useMemo(() => {
     try { return parseToken(currentToken || "")?.authKind === "google-session-v1"; } catch { return false; }
@@ -313,6 +314,10 @@ const SecuritySettings: React.FC = () => {
             </Button>)}
           </div>}
         </section>
+
+        {userId && (
+          <AuthorizedAppsSection serverOrigin={currentServer} token={currentToken} />
+        )}
       </div>
 
       <Dialog

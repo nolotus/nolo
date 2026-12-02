@@ -20,7 +20,7 @@
  * 没记」，历史数据无法回溯区分；新数据在补齐写入路径后为真实读数。
  */
 
-import { format } from "date-fns";
+import { formatLocalDate as format } from "core/dateDisplay";
 import { createTokenStatsKey } from "database/keys";
 import type { DayStats, ModelStats } from "ai/token/applyTokenUsageToDayStats";
 import { normalizeStats } from "ai/token/applyTokenUsageToDayStats";

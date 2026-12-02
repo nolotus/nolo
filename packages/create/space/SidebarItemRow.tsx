@@ -20,7 +20,7 @@ import { NavLink } from "app/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { deleteDbKey } from "app/hooks/deleteDbKey";
 import type { DeleteContentCommand } from "./components/useDeleteContentEntry";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   getSnapshot as getRecentlyCreatedSnapshot,
   isRecentlyCreated,
@@ -171,6 +171,15 @@ export interface SidebarItemRowProps {
    */
   aggregatedRunning?: boolean;
 }
+
+const IMPORT_SOURCE_LABELS: Record<string, string> = {
+  chatgpt: "ChatGPT",
+  claude: "Claude",
+  deepseek: "DeepSeek",
+  grok: "Grok",
+  gemini: "Gemini",
+  nolo: "Nolo",
+};
 
 function SidebarItemRow({
   contentKey,
@@ -663,13 +672,25 @@ function SidebarItemRow({
                 {displayTitle}
               </span>
             ) : (
-              <span
-                {...stylex.props(styles.title, isActive && styles.titleActive, isChildRow && styles.titleChild)}
-                data-status={dialogStatusTone}
-                title={displayTitle}
-              >
-                {displayTitle}
-              </span>
+              <>
+                <span
+                  {...stylex.props(styles.title, isActive && styles.titleActive, isChildRow && styles.titleChild)}
+                  data-status={dialogStatusTone}
+                  title={displayTitle}
+                >
+                  {displayTitle}
+                </span>
+                {type === "dialog" &&
+                  typeof entity?.importMeta?.source === "string" &&
+                  Object.hasOwn(IMPORT_SOURCE_LABELS, entity.importMeta.source) && (
+                    <span
+                      {...stylex.props(styles.importSourceBadge)}
+                      data-import-source={entity.importMeta.source}
+                    >
+                      {IMPORT_SOURCE_LABELS[entity.importMeta.source]}
+                    </span>
+                  )}
+              </>
             )}
           </NavLink>
         )}

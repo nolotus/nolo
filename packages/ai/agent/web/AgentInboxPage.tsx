@@ -1,10 +1,10 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import "./AgentInboxPage.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "app/routing";
 import { LuArrowLeft, LuInbox, LuMail, LuRefreshCw, LuX } from "react-icons/lu";
 import { useAppSelector } from "app/store";
 import { selectById } from "database/dbSlice";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useToken } from "identity";
 import { useFetchData } from "app/hooks";
 import { Agent } from "app/types";
@@ -43,7 +43,7 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
     asOptionalTrimmedString(agentKeyProp) ??
     asOptionalTrimmedString(agentPageKey) ??
     "";
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const token = useToken();
   const item = useAppSelector((state) => selectById(state, agentKey)) as Agent | undefined;
 

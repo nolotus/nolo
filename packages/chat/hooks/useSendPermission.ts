@@ -1,19 +1,18 @@
-import { useAppSelector } from "app/store";
+import { useDialogMessages } from "chat/messages/storeMessage";
 import { useUserId } from "identity";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import useAgentConfig from "ai/agent/hooks/useAgentConfig";
 import { useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { getActiveDialogAgentId } from "chat/dialog/dialogAgents";
 import { resolveDialogAutoAgentConfig } from "chat/dialog/dialogAgentPolicy";
 import { getModelPricing } from "ai/llm/getPricing";
-import { selectAllMsgs } from "chat/messages/messageSlice";
+
 import { extractCustomId } from "core/prefix";
 import { useMemo } from "react";
 
 import { resolveSendPermissionState } from "./sendPermissionResolver";
 
-const EMPTY_MESSAGES: any[] = [];
 
 export interface SendPermissionCheck {
   allowed: boolean;
@@ -72,11 +71,7 @@ export const useSendPermission = (userBalance: number = 0) => {
     isDesktop: typeof process !== "undefined" ? process.env?.NOLO_DESKTOP === "1" : false,
   });
 
-  const messages = useAppSelector((state) =>
-    currentDialogId
-      ? (selectAllMsgs(state, currentDialogId) ?? EMPTY_MESSAGES)
-      : EMPTY_MESSAGES
-  );
+  const messages = useDialogMessages(currentDialogId);
 
   const hasInlineHandoffMessage = useMemo(() => {
     return messages.some((message: any) => {

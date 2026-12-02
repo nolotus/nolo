@@ -1,9 +1,8 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { LuCircleAlert, LuCircleCheck, LuLogIn, LuUserPlus } from "react-icons/lu";
 import { authRoutes as authApiRoutes } from "core/authRoutes";
 import { AppRoutePaths } from "app/constants/routePaths";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useCurrentUser, useToken } from "identity";
 import { NavLink, useNavigate, useSearchParams } from "app/routing";
 import Button from "render/web/ui/Button";
@@ -72,7 +71,7 @@ const getErrorMessage = (payload: any, fallback: string) =>
 export default function SpaceInvite() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const token = useToken();
   const currentUser = useCurrentUser();
   const [invite, setInvite] = useState<InviteSummary | null>(null);

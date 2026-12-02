@@ -269,7 +269,8 @@ function buildLaunchProcessTool(): OpenAiCompatibleTool {
     type: "function",
     function: {
       name: "launchProcess",
-      description: "Track a dev server, watcher or REPL; returns pid/label/taskId/status immediately unless readyPattern waits (ready/readyOutcome/matchedLine/waitedMs/tails). Exit is notice-only on the next real turn, never wakes one. Inspect/read/wait/stop via listProcesses/readProcessOutput/taskWait/taskStop. Finite jobs needing wakeup: execShell background:true.",
+      description: "Track a dev server, watcher or REPL; returns pid/label/taskId/status immediately unless readyPattern waits (ready/readyOutcome/matchedLine/waitedMs/tails). Exit is notice-only on the next real turn, never wakes one. Inspect/read/wait/stop via listProcesses/readProcessOutput/taskWait/taskStop. Finite jobs needing wakeup: execShell background:true. "
+        + "Temporary preview servers: one you start for your own objective verification belongs to the turn that started it — stop it with taskStop before you return, or run the whole check as one finite job (execShell background:true / a foreground command) so it ends by itself. A preview the user is watching stays up: a new turn is NOT proof that verification finished (the next message may be \"it does not open\", \"keep going\", or a background wake). Close a user-facing preview only after you have confirmed all four yourself: it is the task/PID you started (listProcesses, then taskStop with that exact taskId), it holds no state you need (stateless — restarting loses nothing), verification is actually finished, and the user no longer needs it. The stop path only refuses a foreground grace-window command or an already-terminal task; tasks from other turns and other conversations share the same registry, so nothing else identifies your ownership — when you cannot match the task/PID, ask the user instead of guessing.",
       parameters: {
         type: "object",
         properties: {
@@ -336,10 +337,12 @@ function buildListProcessesTool(): OpenAiCompatibleTool {
     function: {
       name: "listProcesses",
       description:
-        "List active background processes launched via launchProcess. Returns {pid, label, command, status, startedAt, persist}[].",
+        "List running process tasks by default, or include finished tasks. Returns {taskId, pid, pgid, label, command (preview up to 240 characters), status, startedAt, persist, promoted, transient, ownerDialogId?, exitCode?, durationMs?, outputRef?}[].",
       parameters: {
         type: "object",
-        properties: {},
+        properties: {
+          includeFinished: { type: "boolean", default: false, description: "Include finished tasks. Defaults to false (running only)." },
+        },
       },
     },
   };
@@ -438,7 +441,8 @@ function buildTaskStopTool(): OpenAiCompatibleTool {
     type: "function",
     function: {
       name: "taskStop",
-      description: "Signal background process group: SIGTERM, then SIGKILL after a short grace period if alive. Returns {outcome,status,signal,escalated}: stopped only if signalled; else not-stoppable (finished/foreground) or not-found. Never pass runId/empty IDs; stop agent runs with controlAgentRun(action: \"stop\").",
+      description: "Signal background process group: SIGTERM, then SIGKILL after a short grace period if alive. Returns {outcome,status,signal,escalated}: stopped only if signalled; else not-stoppable (finished/foreground) or not-found. Never pass runId/empty IDs; stop agent runs with controlAgentRun(action: \"stop\"). "
+        + "This is the close path for cleanup you decided on (e.g. a preview server you started, once the user is done with it): only the named taskId is signalled, and a foreground grace-window command or an already-terminal task is refused. Nothing else is checked — every task in this process shares one registry, other turns' and other conversations' tasks and any running deploy included — so match the taskId/PID against the task you started before calling, and never use it as blanket cleanup.",
       parameters: {
         type: "object",
         properties: {
@@ -508,7 +512,7 @@ export function buildWorkspaceToolDefinition(toolName: string) {
             caseSensitive: { type: "boolean", description: "Default true." },
             include: { type: "string", description: "Include glob, e.g. *.{ts,md}." },
             exclude: { type: "array", items: { type: "string" } },
-            contextLines: { type: "integer", minimum: 0, maximum: 5 },
+            contextLines: { type: "integer", minimum: 0, maximum: 5, description: "Context lines around each match (0..5)." },
             maxResults: { type: "integer", minimum: 1, maximum: 1000, description: "Stop at this many matches; default 100." },
             includeIgnored: { type: "boolean", description: "Include gitignored files; default false." },
           },

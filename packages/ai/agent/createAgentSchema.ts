@@ -31,7 +31,7 @@ import {
 import { ReferenceItem } from "app/types"; // 确保 app/types 里有 ReferenceItem 定义
 import { isRecord } from "core/isRecord";
 import { isLoopbackUrl } from "core/localOrigins";
-import { TFunction } from "i18next";
+import { TFunction } from "app/i18n/fastI18n";
 import { CLI_PROVIDER_VALUES } from "./cliProviders";
 
 // Re-export form-facing CLI list from the single browser-safe authority.
@@ -424,7 +424,7 @@ export const getCreateAgentSchema = (t: TFunction) => {
   // 1) 自定义 URL 必填：
   //    - 只要 apiSource === "custom"，必须填写 customProviderUrl
   //    - 例外：apiKeyRef 是已知 OAuth provider（如 claude、chatgpt、xai、
-  //      cursor、antigravity）时跳过——这些 agent 的 endpoint
+  //      cursor）时跳过——这些 agent 的 endpoint
   //      由 agentCallPlan 或 OAuth flow 内部解析，不需要用户手填 URL。
   // 2) model 必填规则：platform / custom 模式必填；cli 模式有默认值，不强制
   // 3) machineId 绑定校验：仅 cli 或 custom+本地 URL 可用 machine 绑定
@@ -434,7 +434,7 @@ export const getCreateAgentSchema = (t: TFunction) => {
       check((data) => {
         if (data.apiSource === "custom") {
           const oauthRefs = new Set([
-            "chatgpt", "xai", "antigravity", "claude", "cursor",
+            "chatgpt", "xai", "cursor", "devin",
           ]);
           if (typeof data.apiKeyRef === "string" && oauthRefs.has(data.apiKeyRef)) {
             return true;

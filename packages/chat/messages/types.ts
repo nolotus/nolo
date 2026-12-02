@@ -252,6 +252,7 @@ export interface Message {
   cybotKey?: string;
   agentKey?: string;
   agentName?: string;
+  senderId?: string;
 
   isStreaming?: boolean;
   imageGenerationState?: ImageGenerationState;

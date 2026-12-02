@@ -1,4 +1,3 @@
-import { isAntigravityOAuthAgent } from "agent-runtime/antigravityOAuth";
 import { isOAuthApiKeyRef } from "agent-runtime/serverProxyPolicy";
 import { isSubscriptionEndpoint, isSubscriptionOAuthCredential } from "./providerRegistry";
 
@@ -51,7 +50,7 @@ export function resolveBillingSource(candidate: AgentBillingCandidate): BillingS
     // platform_credits，会让模型误判成「需要平台积分扣费授权」（2026-09-18 实际
     // 发生过一次误判，代价是一次多余的授权请求）。这里如实归属 owner。
     // 谓词刻意镜像 runtime 自己的判定（packages/cli/client/agentRun.ts ~350-371）：
-    //   owner 字段存在 && owner !== 本机用户 && (isOAuthApiKeyRef(apiKeyRef) || isAntigravity)
+    //   owner 字段存在 && owner !== 本机用户 && isOAuthApiKeyRef(apiKeyRef)
     // 因而标签描述的就是运行时会真做的事，不会「说一套做一套」。
     const ownerUserId =
       typeof candidate?.userId === "string" && candidate.userId.trim()
@@ -61,14 +60,7 @@ export function resolveBillingSource(candidate: AgentBillingCandidate): BillingS
           : "";
     if (
       ownerUserId &&
-      (candidate?.isOAuth === true ||
-        isOAuthApiKeyRef(candidate?.apiKeyRef) ||
-        isAntigravityOAuthAgent({
-          key: "billing-source-probe",
-          apiKeyRef: candidate?.apiKeyRef ?? undefined,
-          provider: candidate?.provider ?? undefined,
-          customProviderUrl: candidate?.customProviderUrl ?? undefined,
-        }))
+      (candidate?.isOAuth === true || isOAuthApiKeyRef(candidate?.apiKeyRef))
     ) {
       return "owner_subscription";
     }

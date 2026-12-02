@@ -1,11 +1,6 @@
-import React, { useCallback } from "react";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
-import {
-  selectDeveloperModeEnabled,
-  selectDiagnosticModeEnabled,
-  setSettings,
-} from "app/settings/settingSlice";
+import React from "react";
+import { useTranslation } from "app/i18n/react";
+import { useUserPreference, useUserPreferencesActions } from "app/settings/userPreferencesStore";
 import ToggleSwitch from "render/web/ui/ToggleSwitch";
 
 const SettingSection: React.FC<{
@@ -24,34 +19,9 @@ const SettingSection: React.FC<{
 
 const DeveloperConfig: React.FC = () => {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
-  const developerMode = useAppSelector(selectDeveloperModeEnabled);
-  const diagnosticMode = useAppSelector(selectDiagnosticModeEnabled);
-
-  const handleDeveloperModeChange = useCallback(
-    (enabled: boolean) => {
-      if (enabled) {
-        void dispatch(setSettings({ developerModeEnabled: true }));
-        return;
-      }
-      // Turning off developer mode also clears diagnostic mode.
-      void dispatch(
-        setSettings({
-          developerModeEnabled: false,
-          diagnosticModeEnabled: false,
-        }),
-      );
-    },
-    [dispatch],
-  );
-
-  const handleDiagnosticModeChange = useCallback(
-    (enabled: boolean) => {
-      if (!developerMode) return;
-      void dispatch(setSettings({ diagnosticModeEnabled: enabled }));
-    },
-    [dispatch, developerMode],
-  );
+  const preferences = useUserPreferencesActions();
+  const developerMode = useUserPreference((value) => value.developerModeEnabled);
+  const diagnosticMode = useUserPreference((value) => value.diagnosticModeEnabled);
 
   return (
     <div className="productivity-page developer-config-page">
@@ -68,7 +38,7 @@ const DeveloperConfig: React.FC = () => {
       >
         <ToggleSwitch
           checked={developerMode}
-          onChange={handleDeveloperModeChange}
+          onChange={(enabled) => void preferences.setDeveloperMode(enabled).catch(() => {})}
           label={t("settings.developer.developerMode.label", "开发者模式")}
         />
       </SettingSection>
@@ -83,7 +53,7 @@ const DeveloperConfig: React.FC = () => {
         <ToggleSwitch
           checked={developerMode && diagnosticMode}
           disabled={!developerMode}
-          onChange={handleDiagnosticModeChange}
+          onChange={(enabled) => void preferences.setDiagnosticMode(enabled).catch(() => {})}
           label={t("settings.developer.diagnosticMode.label", "诊断模式")}
         />
       </SettingSection>

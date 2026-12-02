@@ -618,6 +618,10 @@ export function buildServerPlatformToolExecutors(args: {
     const fields = write ? ["itemKey", "activityId", "expectedRevision", "changeId", "patch"] : ["activityId", "status", "query", "limit", "discovery"];
     const payload = Object.fromEntries(fields.filter(k => parsed[k] !== undefined && parsed[k] !== "").map(k => [k, parsed[k]]));
     if (parsed.storage !== undefined && parsed.storage !== "server" && parsed.storage !== "local") throw new Error("invalid work storage");
+    if (write) {
+      const { validateWorkContextGoal } = await import("../../ai/memory/vnext/workContext");
+      validateWorkContextGoal(payload.patch, payload.activityId === undefined);
+    }
     // 写侧回执：updateWorkContext 的冲突（revision 过期 / scope mismatch / changeId 复用）
     // 是正常返回而不是 error，裸传 JSON 会让模型把「没写进去」当成「已记住」。
     // 服务端与本地两条路径都用同一句话，保证 Web 与 CLI 口径一致。
@@ -647,12 +651,14 @@ export function buildServerPlatformToolExecutors(args: {
     const { scope, sourceRef } = await resolveWorkContextAccess(ctx.db, localUserId, dialogId, write ? userMessageId : undefined);
     // Local membership cannot be proven from a model-supplied space ID.
     if (scope.spaceId) throw new Error("local work memory cannot verify space membership");
-    const result = write ? await updateWorkContext(ctx.db, scope, { ...(payload.activityId !== undefined ? { activityId: payload.activityId, expectedRevision: payload.expectedRevision } : { itemKey: payload.itemKey, originRef: sourceRef }), changeId: payload.changeId, sourceRefs: [sourceRef], patch: payload.patch } as any) : await readWorkContexts(ctx.db, scope, payload);
     const storageNotice = "Local and server stores are independent; changeId deduplication covers actual changes only.";
-    const content = write
-      ? { ...writeResult(result, storageNotice, "local"), storage: "local" }
-      : { ...result, storage: "local", notice: storageNotice };
-    return { content: JSON.stringify(content), metadata: workMetadata };
+    if (write) {
+      const result = await updateWorkContext(ctx.db, scope, { ...(payload.activityId !== undefined ? { activityId: payload.activityId, expectedRevision: payload.expectedRevision } : { itemKey: payload.itemKey, originRef: sourceRef }), changeId: payload.changeId, sourceRefs: [sourceRef], patch: payload.patch } as any);
+      return { content: JSON.stringify({ ...writeResult(result, storageNotice, "local"), storage: "local" }), metadata: workMetadata };
+    }
+    const { projectWorkContextQuery } = await import("../../ai/memory/vnext/workContextQueryProjection");
+    const page = projectWorkContextQuery(await readWorkContexts(ctx.db, scope, payload));
+    return { content: JSON.stringify({ ...page, storage: "local", notice: storageNotice }), metadata: workMetadata };
   };
 
   const queryMemory = async (call: any) => {

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from "react";
-import { nanoid } from "nanoid";
+import { ulid } from "ulid";
 import { readFileAsDataURL } from "app/utils/fileReaders";
 import {
   clearComposerImageDraft,
@@ -223,7 +223,7 @@ export const useChatInput = (options: UseChatInputOptions = {}) => {
       });
 
       allowedFiles.forEach((file, idx) => {
-        const id = nanoid();
+        const id = ulid();
 
         if (
           typeof URL !== "undefined" &&

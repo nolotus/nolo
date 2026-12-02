@@ -1,6 +1,6 @@
 // 文件路径: src/database/actions/delete.ts
 
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { selectIdentityToken } from "identity/selectors";
 
@@ -23,7 +23,7 @@ import { buildTombstoneRecord } from "../tombstones";
  */
 export const removeAction = async (
   payload: string | { dbKey: string; preferredServerOrigin?: string | null },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<{ dbKey: string }> => {
   const { db: clientDb } = thunkApi.extra as import("app/store").AppExtra;
   const dbKey = typeof payload === "string" ? payload : payload.dbKey;

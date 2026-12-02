@@ -8,8 +8,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "database": "workspace:database",
-    "date-fns": "^2.30.0",
-    "date-fns-tz": "^2.0.0"
+    "database": "workspace:database"
   }
 }

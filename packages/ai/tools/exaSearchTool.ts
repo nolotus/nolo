@@ -1,3 +1,4 @@
+import { selectAllMsgs } from "chat/messages/storeMessage";
 import { toolRequestDialogId } from "./toolRequestDialogId";
 import { callToolApi } from "./toolApiClient";
 
@@ -77,27 +78,7 @@ const EXA_SEARCH_TOOL_NAME = "exa_search";
 /** 这些状态说明该行只是占位/进行中，不算「已发生」。 */
 const NON_COMPLETED_TOOL_STATUS = new Set(["running", "pending"]);
 
-/** 从 Redux message slice（`state.message[dialogId].msgs`，EntityAdapter 形状）取消息列表。 */
-const collectDialogMessages = (
-  state: any,
-  dialogId: string | undefined
-): any[] => {
-  if (!dialogId) return [];
-  const slice = state?.message ?? state?.messages;
-  const dialogState = slice?.[dialogId];
-  const msgs = dialogState?.msgs ?? dialogState;
-  if (!msgs || typeof msgs !== "object") return [];
-  const entities = (msgs as any).entities ?? {};
-  const ids: string[] = Array.isArray((msgs as any).ids)
-    ? (msgs as any).ids
-    : Object.keys(entities);
-  const out: any[] = [];
-  for (const id of ids) {
-    const m = entities[id];
-    if (m && typeof m === "object") out.push(m);
-  }
-  return out;
-};
+
 
 const isExaSearchRow = (m: any): boolean => {
   if (!m || typeof m !== "object") return false;
@@ -146,10 +127,7 @@ const resolvePlanSignals = (
   if (priorSearches === undefined) {
     let rows: any[] = [];
     try {
-      rows = collectDialogMessages(
-        thunkApi?.getState?.(),
-        context?.dialogId
-      );
+      if (context?.dialogId) rows = selectAllMsgs(thunkApi?.getState?.(), context.dialogId);
     } catch {
       rows = [];
     }

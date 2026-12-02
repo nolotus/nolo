@@ -1,12 +1,14 @@
 import fs from "fs";
 import path from "path";
-import { Level } from "level";
-
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { withPublicationBatch } from "./publicationBatch";
 import type { AuthorityStore } from "./authorityStoreTypes";
 import { createLegacyServerDb, type LegacyServerDb } from "./legacyServerDb";
-import { createLevelAuthorityStore } from "./levelAuthorityStore";
+import {
+  createLevelAuthorityStore,
+  safeJsonEncoding,
+  type LevelAuthorityStoreOptions,
+} from "./levelAuthorityStore";
 import { createMemoryAuthorityStore } from "./memoryAuthorityStore";
 import { createSqliteAuthorityStore } from "./sqliteAuthorityStore";
 import { shouldOpenDatabase } from "core/runtimeRole";
@@ -21,19 +23,7 @@ export type ServerStoreFactoryEnv = {
   NOLO_SERVER_AUTHORITY_DRIVER?: string | undefined;
 };
 
-export const safeJsonEncoding = {
-  name: "safe-json",
-  format: "utf8" as const,
-  encode: (data: any) => JSON.stringify(data),
-  decode: (data: string) => {
-    try {
-      return JSON.parse(data);
-    } catch {
-      console.warn("[LevelDB] Corrupted value:", data?.substring?.(0, 60));
-      return null;
-    }
-  },
-};
+export { safeJsonEncoding };
 
 export type ServerStoreRuntime = {
   authorityStore: AuthorityStore;
@@ -53,12 +43,11 @@ export function ensureServerDbDirectory(dbPath: string) {
   }
 }
 
-export function createLevelBackedAuthorityStore(dbPath: string): AuthorityStore {
-  const levelDb = new Level<string, any>(dbPath, {
-    valueEncoding: safeJsonEncoding,
-  });
-  // Level package typings are stricter than the store's LevelLike surface.
-  return createLevelAuthorityStore(levelDb as any);
+export function createLevelBackedAuthorityStore(
+  dbPath: string,
+  options?: LevelAuthorityStoreOptions,
+): AuthorityStore {
+  return createLevelAuthorityStore(dbPath, options);
 }
 
 export function resolveServerStoreDriver(

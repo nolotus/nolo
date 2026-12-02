@@ -1,3 +1,4 @@
+import { useRemoteServers } from "app/settings/storeRuntimeServer";
 import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useEffect, useState } from "react";
 import { NavLink } from "app/routing";
@@ -10,12 +11,9 @@ import {
   LuTable,
   LuTrash2,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useTranslation } from "app/i18n/react";
+import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
-import {
-  selectRemoteServers,
-} from "app/settings/settingSlice";
 import { remove } from "database/dbSlice";
 import type { ShareSummary } from "share/types";
 import { createWebSharePath } from "share/link";
@@ -43,7 +41,7 @@ const MySharesPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const userId = useUserId();
   const currentToken = useToken();
-  const servers = useAppSelector(selectRemoteServers);
+  const servers = useRemoteServers();
   const [shares, setShares] = useState<ShareSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

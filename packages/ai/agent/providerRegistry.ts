@@ -1,5 +1,4 @@
 // 路径: ai/agent/providerRegistry.ts
-import { ANTIGRAVITY_CLOUD_CODE_BASE_URL } from "../../agent-runtime/antigravityOAuth";
 import { qwenModels, qwenTokenPlanModels } from "../../integrations/qwen/models";
 import { moonshotModels, kimiCodeModels } from "../../integrations/moonshot/models";
 import { opencodeGoModels } from "../../integrations/opencode/models";
@@ -11,7 +10,7 @@ import { minimaxModels } from "../../integrations/minimax/models";
 import type { ReasoningEffort } from "./createAgentSchema";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 // 统一维护 agent 创建时可选择的 provider：
-// - subscription OAuth 提供商（如 ChatGPT Plus/Pro、SuperGrok、Antigravity）
+// - subscription OAuth 提供商（如 ChatGPT Plus/Pro、SuperGrok）
 // - 自定义 API-key 模板（如 OpenCode Go、OpenAI API、Anthropic、Gemini API 等）
 
 /**
@@ -272,8 +271,6 @@ export type OAuthProviderConfig = {
     recommended?: boolean;
     hasVision?: boolean;
   }>;
-  /** Cloud Code Assist base URL for direct HTTP (Antigravity) */
-  cloudCodeBaseUrl?: string;
   /**
    * 订阅场景下的默认推理强度（reasoning_effort）。
    * 订阅已付费、不按 token 计费，可按订阅定位/模型能力给出更激进的默认值。
@@ -387,79 +384,6 @@ export const SUBSCRIPTION_OAUTH_PROVIDERS: OAuthProviderConfig[] = [
     defaultReasoningEffort: "high",
     modelOptions: [
       { id: "grok-4.6", label: "Grok 4.6", hasVision: true, recommended: true },
-    ],
-  },
-  {
-    kind: "oauth",
-    id: "antigravity",
-    label: "Antigravity",
-    description: "Gemini 3, Claude, GPT-OSS",
-    apiKeyRef: "antigravity",
-    provider: "google-antigravity",
-    defaultModel: "gemini-3.8-flash",
-    defaultReasoningEffort: "medium",
-    modelOptions: [
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", hasVision: true, recommended: true },
-      { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash", hasVision: true },
-      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", hasVision: true },
-      // Gemini 4 Argon 需 Google AI Ultra / 符合条件的企业订阅（官方 2026-10-13 公告）；
-      // 非 Ultra 账号 discovery 返回 gemini-4-argon-disabled，选中后调用 404。标签明示门槛，
-      // 让不具备资格的 Antigravity 用户不会误选；3.1 Pro 保留为所有档位可用的回退。
-      { id: "gemini-4-argon", label: "Gemini 4 Argon（需 Ultra）", hasVision: true },
-      // Exact wire IDs observed in Antigravity discovery with supportsImages=true.
-      { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen Medium", hasVision: true },
-      // Discovery (2026-11-17) 确认 Carbon 存在且 supportsImages=true；逻辑 id 用裸
-      // gemini-4-carbon，effort 变体由 antigravityWireModel 折叠（裸 id 直传会 404）。
-      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", hasVision: true },
-      // Gemini 4 Neon（官方 2026-11-18 公告：仅 Google AI Pro / Ultra / Enterprise）：
-      // 2026-11-19 订阅档账号刷新 token 后 discovery 给出 gemini-4-neon-low/-medium/-high/-xhigh
-      // 全部 enabled（与官方 agy 模型列表同形），仍无裸 `gemini-4-neon`。四个 effort 是独立
-      // wire id，故按实测 id 原样登记（不做 effort 折叠）；标签沿用 Argon 的门槛明示，避免
-      // 无权账号把它们误当可用——free-tier discovery 只有 `gemini-4-neon-disabled`，选中即 404。
-      // hasVision 未在 discovery 证据中确认，先不声明，等实测再补。
-      { id: "gemini-4-neon-low", label: "Gemini 4 Neon Low（需 Pro/Ultra）" },
-      { id: "gemini-4-neon-medium", label: "Gemini 4 Neon Medium（需 Pro/Ultra）" },
-      { id: "gemini-4-neon-high", label: "Gemini 4 Neon High（需 Pro/Ultra）" },
-      { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon XHigh（需 Pro/Ultra）" },
-      { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 Medium", hasVision: true },
-      { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 High", hasVision: true },
-      { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", hasVision: true },
-      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", hasVision: true },
-      { id: "claude-sonnet-5", label: "Claude Sonnet 5", hasVision: true },
-      // Claude 可用 id 随 Antigravity 账号档位变化：2026-11-17 实测 Ultra 账号的
-      // discovery 只给 claude-sonnet-4-6 / claude-opus-4-6-thinking，Pro 档位此前给
-      // claude-sonnet-5-5-high / claude-opus-5-5-medium。两套都保留在目录里，
-      // 谁账号有什么就用什么；缺失的那档调用时上游回 404，不因此删掉另一档。
-      { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", hasVision: true },
-      { id: "claude-opus-4-6-thinking", label: "Claude Opus 4.6 Thinking", hasVision: true },
-    ],
-    cloudCodeBaseUrl: ANTIGRAVITY_CLOUD_CODE_BASE_URL,
-    // Google 的 Antigravity 条款不允许第三方客户端登录，且已有账号因此被停用的
-    // 报告（oh-my-pi #18341，该仓库据此停用了同一通道）。保留条目与运行时支持，
-    // 只是不再进入新建选择器。
-    officialBan: {
-      reason: "Google 的 Antigravity 条款不允许第三方登录，已有账号因此被停用",
-      guidance: "改用 GEMINI_API_KEY（AI Studio）或 google-vertex 通道",
-      source: "oh-my-pi #18341",
-    },
-  },
-  {
-    kind: "oauth",
-    id: "claude-oauth",
-    label: "Claude Pro/Max",
-    description: "Anthropic Subscription",
-    apiKeyRef: "claude",
-    provider: "anthropic",
-    defaultModel: "claude-sonnet-5-5",
-    defaultReasoningEffort: "high",
-    modelOptions: [
-      { id: "claude-opus-5-5", label: "Claude Opus 5.5", hasVision: true, recommended: true },
-      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", hasVision: true },
-      { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", hasVision: true },
-      { id: "claude-sonnet-5", label: "Claude Sonnet 5", hasVision: true },
-      { id: "claude-opus-5", label: "Claude Opus 5", hasVision: true },
-      { id: "claude-opus-4-8", label: "Claude Opus 4.8", hasVision: true },
-      { id: "claude-fable-5", label: "Claude Fable 5", hasVision: true },
     ],
   },
   {

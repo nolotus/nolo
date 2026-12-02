@@ -12,23 +12,50 @@ import {
   isTableSeparatorLine,
   parseMarkdownTableBlock,
   renderMarkdownTable,
-  splitTableCells,
 } from "./markdownTable";
 import { renderMathBlock } from "./mathText";
 import { colorSeq, STYLE, styleInlineMarkdown } from "./inlineMarkdown";
 
-/** `| a | b |` shaped line (pipe-wrapped, at least two cells). */
-function isPipeWrappedTableRow(line: string) {
-  const trimmed = line.trim();
-  return (
-    trimmed.startsWith("|") &&
-    trimmed.endsWith("|") &&
-    isTableRow(line)
-  );
+type CodeFenceOpen = {
+  char: "`" | "~";
+  len: number;
+  rawLang: string;
+};
+
+/**
+ * CommonMark §4.5 fenced code block opener:
+ * up to 3 leading spaces, 3+ backticks or tildes; backtick info strings
+ * cannot contain backticks.
+ */
+function parseCodeFenceOpen(line: string): CodeFenceOpen | null {
+  const m = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+  if (!m) return null;
+  const marker = m[1]!;
+  const rest = m[2] ?? "";
+  const char = marker[0] as "`" | "~";
+  if (char === "`" && rest.includes("`")) return null;
+  const langMatch = rest.trim().match(/^([a-zA-Z0-9+#_-]*)/);
+  return {
+    char,
+    len: marker.length,
+    rawLang: (langMatch?.[1] ?? "").toLowerCase(),
+  };
 }
 
-function isCodeFenceLine(line: string) {
-  return /^\s*```/.test(line);
+/**
+ * CommonMark §4.5 closing fence:
+ * up to 3 leading spaces, same fence char with length >= opening length,
+ * followed only by optional spaces/tabs.
+ */
+function isCodeFenceClose(line: string, char: "`" | "~", minLen: number): boolean {
+  const m = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/);
+  if (!m) return false;
+  const marker = m[1]!;
+  return marker[0] === char && marker.length >= minLen;
+}
+
+function isCodeFenceLine(line: string): boolean {
+  return parseCodeFenceOpen(line) !== null || /^[ ]{0,3}(?:`{3,}|~{3,})[ \t]*$/.test(line);
 }
 
 // ─── Code-block syntax highlighting (line-local) ───────────────────────────
@@ -42,11 +69,6 @@ function isCodeFenceLine(line: string) {
 // The only cross-line state allowed is the `inFence` flag plus the current
 // fence's language, both maintained across lines by FenceTracker.
 
-/** ```ts / ```bash / ``` → "ts" / "bash" / "" (closing fence → ""). */
-function readFenceLanguage(line: string): string {
-  const m = line.match(/^\s*```\s*([a-zA-Z0-9+#_-]*)/);
-  return m ? (m[1] ?? "").toLowerCase() : "";
-}
 
 export type CodeLang = "js" | "py" | "sh" | "json" | "diff" | "unknown";
 
@@ -457,8 +479,14 @@ const LIST_LIKE_RE_FOR_GUARD = /^\s*(?:•|◦|☐|☑|\d+\.)\s|^\s*[\u2460-\u24
  * 呼吸判定必须整块跳过：哨兵与围栏标记相邻时若当成普通 prose，
  * 会在代码块内部（最后一行代码与闭围栏之间）插进一个空行。
  */
+const TABLE_MASK_SENTINEL_RE = /^\x00T(\d+)\x00$/;
+
 function isPolishFenceInteriorLine(line: string): boolean {
   return /^\x00F\d+\x00$/.test(line);
+}
+
+function isPolishTableMaskLine(line: string): boolean {
+  return TABLE_MASK_SENTINEL_RE.test(line);
 }
 
 /** 标题层级（1-6）；非标题返回 null。剥掉 ANSI 后判定。 */
@@ -510,19 +538,26 @@ export function polishBreathInsertsBlankBetween(cur: string, next: string): bool
   return isPolishListLikeLine(cur) !== isPolishListLikeLine(next);
 }
 
-export function convertMarkdownTablesForTerminal(text: string) {
+function convertMarkdownTablesInternal(
+  text: string,
+  options: { width?: number; collectMasks?: string[] } = {},
+) {
   const lines = text.split("\n");
   const out: string[] = [];
-  let inFence = false;
+  let activeFence: { char: "`" | "~"; len: number } | null = null;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    if (isCodeFenceLine(line)) {
-      inFence = !inFence;
+    if (activeFence !== null) {
+      if (isCodeFenceClose(line, activeFence.char, activeFence.len)) {
+        activeFence = null;
+      }
       out.push(line);
       continue;
     }
-    if (inFence) {
+    const open = parseCodeFenceOpen(line);
+    if (open !== null) {
+      activeFence = { char: open.char, len: open.len };
       out.push(line);
       continue;
     }
@@ -545,28 +580,21 @@ export function convertMarkdownTablesForTerminal(text: string) {
       if (table && hasBody) {
         // 真实框线表（超宽自动压缩列宽 + 软换行，极窄降级为记录卡片）。
         // 宽度/主题在此解析，/theme 切换后重绘自动跟随。
-        out.push(renderMarkdownTable(table));
+        const rendered = renderMarkdownTable(
+          table,
+          options.width ? { width: options.width } : undefined,
+        );
+        if (options.collectMasks) {
+          const id = options.collectMasks.length;
+          options.collectMasks.push(rendered);
+          out.push(`\x00T${id}\x00`);
+        } else {
+          out.push(rendered);
+        }
         if (out[out.length - 1] !== "") out.push("");
       } else {
         // 退化块（header-only / 无 body）：整块保持原样，避免空表格。
         for (const l of block) out.push(l);
-      }
-      continue;
-    }
-    // Orphan table fragments: streamed tables can leak a header-less row or a
-    // separator on its own line, which used to render as raw `| … | … |`.
-    // 无 header 的孤儿行没有字段语义：首格作记录名，其余格按位置编号。
-    if (isPipeWrappedTableRow(line)) {
-      if (!isTableSeparatorLine(line)) {
-        const cells = splitTableCells(line);
-        out.push(
-          renderMarkdownTable({
-            headers: ["record", ...cells.slice(1).map((_, i) => `col${i + 1}`)],
-            aligns: ["left", ...cells.slice(1).map(() => "left" as const)],
-            rows: [cells],
-          }),
-        );
-        if (out[out.length - 1] !== "") out.push("");
       }
       continue;
     }
@@ -576,32 +604,45 @@ export function convertMarkdownTablesForTerminal(text: string) {
   return out.join("\n");
 }
 
-export function polishAssistantStructure(
+export function convertMarkdownTablesForTerminal(
   text: string,
-  options: { trimEdges?: boolean } = {}
+  options: { width?: number } = {},
 ) {
-  // Drop NUL before masking. The fence mask below encodes interior lines as
-  // \x00F<n>\x00, so text that already contained a literal \x00 could be
-  // mistaken for a sentinel and restored as the wrong line. NUL is never
-  // meaningful in markdown — the TUI transcript path strips it anyway — so
-  // removing it here closes the collision instead of relying on callers.
-  const converted = convertMarkdownTablesForTerminal(text)
-    .replace(/\r\n/g, "\n")
-    .replace(/\x00/g, "");
+  return convertMarkdownTablesInternal(text, options);
+}
+
+function polishAssistantStructureInternal(
+  text: string,
+  options: { trimEdges?: boolean; width?: number; keepTableMasks?: boolean } = {},
+): { text: string; maskedTables: string[] } {
+  // Drop NUL before masking. The fence/table masks below encode interior lines
+  // as \x00F<n>\x00 / \x00T<n>\x00, so text that already contained a literal
+  // \x00 could be mistaken for a sentinel and restored as the wrong line.
+  const sanitized = text.replace(/\r\n/g, "\n").replace(/\x00/g, "");
+  const maskedTables: string[] = [];
+  const converted = convertMarkdownTablesInternal(sanitized, {
+    width: options.width,
+    collectMasks: options.keepTableMasks ? maskedTables : undefined,
+  });
   const lines = converted.split("\n");
 
-  // 遮罩：逐行扫描并标记围栏内部。
-  // 围栏标记行（```）本身不属于围栏内部内容，保持参与围栏外逻辑；
+  // 遮罩：逐行扫描并标记围栏内部（遵循 CommonMark 围栏字符与长度配对）。
+  // 围栏标记行本身不属于围栏内部内容，保持参与围栏外逻辑；
   // 而开围栏与闭围栏之间的行被判定为围栏内部，替换为形如 \x00F<n>\x00 的非空哨兵串，
-  // 避免匹配标题加空行正则，且防止围栏内连续空行被正则 3 压缩。
-  let inFence = false;
+  // 避免匹配标题加空行正则，且防止围栏内连续空行被正则压缩。
+  let activeFence: { char: "`" | "~"; len: number } | null = null;
   const maskedLines = lines.map((line, index) => {
-    if (isCodeFenceLine(line)) {
-      inFence = !inFence;
-      return line;
-    }
-    if (inFence) {
+    if (activeFence !== null) {
+      if (isCodeFenceClose(line, activeFence.char, activeFence.len)) {
+        activeFence = null;
+        return line;
+      }
       return `\x00F${index}\x00`;
+    }
+    const open = parseCodeFenceOpen(line);
+    if (open !== null) {
+      activeFence = { char: open.char, len: open.len };
+      return line;
     }
     return line;
   });
@@ -640,7 +681,7 @@ export function polishAssistantStructure(
   }
   const polishedMasked = breathed.join("\n");
 
-  // 还原：将哨兵串按行号还原为原始围栏行
+  // 还原：将围栏哨兵串按行号还原为原始围栏行
   const polished = polishedMasked.replace(
     /\x00F(\d+)\x00/g,
     (_, id) => lines[Number(id)] ?? ""
@@ -648,7 +689,17 @@ export function polishAssistantStructure(
 
   // Streamed per-line blocks must keep their indentation (bullets, list items);
   // only whole-message formatting trims outer whitespace.
-  return options.trimEdges === false ? polished : polished.trim();
+  return {
+    text: options.trimEdges === false ? polished : polished.trim(),
+    maskedTables,
+  };
+}
+
+export function polishAssistantStructure(
+  text: string,
+  options: { trimEdges?: boolean; width?: number } = {}
+) {
+  return polishAssistantStructureInternal(text, options).text;
 }
 
 function styleRichMarkdownLine(line: string, brightness: TuiBrightness) {
@@ -659,18 +710,20 @@ function styleRichMarkdownLine(line: string, brightness: TuiBrightness) {
   if (heading) {
     const level = heading[1].length;
     const title = heading[2];
-    const styledTitle = styleInlineMarkdown(title, brightness);
     // Calm three-tier heading hierarchy (reserves warning amber strictly for alerts):
     //   H1 → accent + bold (primary ocean ink anchor)
     //   H2 → info + bold (glacier/fjord cyan-blue subsection)
     //   H3+ → muted + bold (granite/silver mist sub-labels)
-    if (level === 1) {
-      return `${STYLE.bold}${colorSeq("accent", brightness)}${styledTitle}${STYLE.reset}`;
-    }
-    if (level === 2) {
-      return `${STYLE.bold}${colorSeq("info", brightness)}${styledTitle}${STYLE.reset}`;
-    }
-    return `${STYLE.bold}${colorSeq("muted", brightness)}${styledTitle}${STYLE.reset}`;
+    const headingPrefix =
+      level === 1
+        ? `${STYLE.bold}${colorSeq("accent", brightness)}`
+        : level === 2
+          ? `${STYLE.bold}${colorSeq("info", brightness)}`
+          : `${STYLE.bold}${colorSeq("muted", brightness)}`;
+    const styledTitle = styleInlineMarkdown(title, brightness)
+      .split(STYLE.reset)
+      .join(`${STYLE.reset}${headingPrefix}`);
+    return `${headingPrefix}${styledTitle}${STYLE.reset}`;
   }
   // 状态行弱化：repo 规范强制每条回复首句是"进入 nolo-plan…"，连续多条
   // 回复堆叠时视觉噪声大。把它降级成 chrome 的弱化行，和正文拉开
@@ -777,6 +830,8 @@ function renderCodeFenceLine(
 class FenceTracker {
   private inFence = false;
   private inMermaid = false;
+  private fenceChar: "`" | "~" = "`";
+  private fenceLen = 3;
   private fenceLang: CodeLang = "unknown";
   private mermaidBody: string[] = [];
 
@@ -789,38 +844,39 @@ class FenceTracker {
   }
 
   processLine(line: string): FenceEvent {
-    if (isCodeFenceLine(line)) {
-      if (this.inMermaid) {
-        const body = this.mermaidBody;
-        this.mermaidBody = [];
-        this.inMermaid = false;
-        this.inFence = false;
-        this.fenceLang = "unknown";
-        return { kind: "close-mermaid", body };
-      }
-      if (this.inFence) {
+    if (this.inFence) {
+      if (isCodeFenceClose(line, this.fenceChar, this.fenceLen)) {
+        if (this.inMermaid) {
+          const body = this.mermaidBody;
+          this.mermaidBody = [];
+          this.inMermaid = false;
+          this.inFence = false;
+          this.fenceLang = "unknown";
+          return { kind: "close-mermaid", body };
+        }
         this.inFence = false;
         this.fenceLang = "unknown";
         return { kind: "close-code" };
       }
-      const rawLang = readFenceLanguage(line);
-      this.fenceLang = normalizeCodeLang(rawLang);
+      if (this.inMermaid) {
+        this.mermaidBody.push(line);
+        return { kind: "mermaid-body" };
+      }
+      return { kind: "code-line", lang: this.fenceLang };
+    }
+
+    const open = parseCodeFenceOpen(line);
+    if (open !== null) {
+      this.fenceChar = open.char;
+      this.fenceLen = open.len;
+      this.fenceLang = normalizeCodeLang(open.rawLang);
       this.inFence = true;
-      if (/^mermaid$/i.test(rawLang)) {
+      if (/^mermaid$/i.test(open.rawLang)) {
         this.inMermaid = true;
         this.mermaidBody = [];
         return { kind: "open-mermaid" };
       }
-      return { kind: "open-code", rawLang };
-    }
-
-    if (this.inMermaid) {
-      this.mermaidBody.push(line);
-      return { kind: "mermaid-body" };
-    }
-
-    if (this.inFence) {
-      return { kind: "code-line", lang: this.fenceLang };
+      return { kind: "open-code", rawLang: open.rawLang };
     }
 
     return { kind: "outside" };
@@ -865,10 +921,13 @@ function renderMermaidBody(
 
 export function formatAssistantDisplay(
   text: string,
-  options: { trimEdges?: boolean } = {}
+  options: { trimEdges?: boolean; width?: number } = {}
 ) {
   const brightness = resolveTuiBrightness();
-  const polished = polishAssistantStructure(text, options);
+  const { text: polished, maskedTables } = polishAssistantStructureInternal(text, {
+    ...options,
+    keepTableMasks: true,
+  });
   const lines = polished.split("\n");
   const out: string[] = [];
   let i = 0;
@@ -942,6 +1001,13 @@ export function formatAssistantDisplay(
       }
     }
 
+    const tableMask = line.match(TABLE_MASK_SENTINEL_RE);
+    if (tableMask) {
+      out.push(maskedTables[Number(tableMask[1])] ?? "");
+      i++;
+      continue;
+    }
+
     out.push(styleRichMarkdownLine(line, brightness));
     i++;
   }
@@ -956,10 +1022,11 @@ export function formatAssistantDisplay(
 function emitFormattedAssistantBlock(
   write: (chunk: string) => void,
   text: string,
-  trailingNewline = false
+  trailingNewline = false,
+  width?: number,
 ) {
   if (!text) return;
-  write(formatAssistantDisplay(text, { trimEdges: false }));
+  write(formatAssistantDisplay(text, { trimEdges: false, width }));
   if (trailingNewline) write("\n");
 }
 
@@ -1045,6 +1112,7 @@ function needsListProseBreath(
 
 export function createRenderAwareStreamWriter(args: {
   write: (chunk: string) => void;
+  width?: number;
 }) {
   const brightness = resolveTuiBrightness();
   let buffer = "";
@@ -1106,7 +1174,7 @@ export function createRenderAwareStreamWriter(args: {
       /!\[/.test(prefix);
     if (hasUnsafeMarkdownPrefix) return;
     emitBreathIfNeeded("prose");
-    emitFormattedAssistantBlock(args.write, prefix, false);
+    emitFormattedAssistantBlock(args.write, prefix, false, args.width);
     lastKind = "prose";
     lastLine = prefix;
     buffer = prefix.length === buffer.length
@@ -1250,7 +1318,8 @@ export function createRenderAwareStreamWriter(args: {
           emitFormattedAssistantBlock(
             args.write,
             lines.slice(0, end).join("\n"),
-            true
+            true,
+            args.width,
           );
           lastKind = "list";
           lastLine = lines[end - 1] ?? firstLine;
@@ -1270,7 +1339,7 @@ export function createRenderAwareStreamWriter(args: {
         continue;
       }
       emitBreathIfNeeded(kind, firstLine);
-      emitFormattedAssistantBlock(args.write, firstLine, true);
+      emitFormattedAssistantBlock(args.write, firstLine, true, args.width);
       lastKind = kind;
       lastLine = firstLine;
       buffer = lines.slice(1).join("\n");
@@ -1333,7 +1402,7 @@ export function createRenderAwareStreamWriter(args: {
         // 工具组规则只是沿用了同一条路径）。判据与整段 polish 共用
         // needsListProseBreath，两条路径不能漂移。
         emitBreathIfNeeded(classifyStreamLine(buffer), buffer);
-        emitFormattedAssistantBlock(args.write, buffer);
+        emitFormattedAssistantBlock(args.write, buffer, false, args.width);
       }
       buffer = "";
     },

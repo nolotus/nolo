@@ -1,22 +1,6 @@
 import { normalizeHost } from "./normalizeHost";
 
-/**
- * Shared pure platform-host detector for custom-domain binds and Host routing.
- *
- * Request Host handling and app custom-domain allowlists treat the same hosts
- * as platform-owned: static apex/loopback hosts, optional deployment extra
- * host, and any `*.nolo.chat` subdomain. Keep one definition so the closed
- * allowlist and subdomain suffix rule cannot drift across server request
- * handlers.
- *
- * `platformHosts` is the closed allowlist (static + optional env extra). The
- * `*.nolo.chat` suffix check is always applied on top. Callers own env reads
- * via `createPlatformHostSet(process.env.PLATFORM_SERVER_HOST)`.
- *
- * Depends only on `normalizeHost` so pure unit tests do not pull server modules.
- */
-
-/** Static apex + loopback hosts treated as platform-owned everywhere. */
+/** Default platform hosts for public-cluster and unconfigured development instances. */
 export const STATIC_PLATFORM_HOSTS = [
   "nolo.chat",
   "us.nolo.chat",
@@ -25,12 +9,38 @@ export const STATIC_PLATFORM_HOSTS = [
   "::1",
 ] as const;
 
-/** Closed allowlist from static hosts plus one optional deployment host. */
-export function createPlatformHostSet(extraHost?: string | null): Set<string> {
+/** Extract normalized hostname from a full http(s) URL (e.g. APP_BASE_URL), or null. */
+export function extractHostnameFromOrigin(rawUrl?: string | null): string | null {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return normalizeHost(parsed.hostname) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Closed allowlist from static hosts plus optional deployment host(s). */
+export function createPlatformHostSet(
+  ...extraHosts: Array<string | null | undefined>
+): Set<string> {
   const hosts = new Set<string>(STATIC_PLATFORM_HOSTS);
-  const extra = normalizeHost(extraHost);
-  if (extra) hosts.add(extra);
+  for (const extraHost of extraHosts) {
+    const extra = normalizeHost(extraHost);
+    if (extra) hosts.add(extra);
+  }
   return hosts;
+}
+
+/** Custom deployments trust only configured names and the local loopback hosts. */
+export function createDeploymentPlatformHostSet(env: Readonly<Record<string, string | undefined>>): Set<string> {
+  const host = extractHostnameFromOrigin(env.APP_BASE_URL);
+  const extraHost = normalizeHost(env.PLATFORM_SERVER_HOST);
+  const isPublicOrigin = host === "nolo.chat" || host === "us.nolo.chat";
+  const usesDefaults = !env.APP_BASE_URL?.trim() && !env.PLATFORM_SERVER_HOST?.trim();
+  if (isPublicOrigin || usesDefaults) return createPlatformHostSet(extraHost);
+  return new Set(["localhost", "127.0.0.1", "::1", host, extraHost].filter((value): value is string => Boolean(value)));
 }
 
 /** Default allowlist with no deployment extra (tests / pure callers). */
@@ -43,5 +53,5 @@ export function isPlatformHost(
   const normalized = normalizeHost(value);
   if (!normalized) return false;
   if (platformHosts.has(normalized)) return true;
-  return normalized.endsWith(".nolo.chat");
+  return platformHosts.has("nolo.chat") && platformHosts.has("us.nolo.chat") && normalized.endsWith(".nolo.chat");
 }

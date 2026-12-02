@@ -1,3 +1,4 @@
+import type { RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
 // 文件路径: chat/messages/toolThunks.ts
 
 import { createAsyncThunk } from "@reduxjs/toolkit";
@@ -104,7 +105,13 @@ const buildRawDataLlmContextFallback = (
   return asOptionalTrimmedString(clipped.content);
 };
 
-interface ProcessToolDataPayload {
+export interface ToolRuntimeContext {
+  readonly serverBase?: string;
+  readonly runtimeServers?: RuntimeServerSnapshot;
+  readonly currentReferenceImageUrls?: string[];
+}
+
+interface ProcessToolDataPayload extends ToolRuntimeContext {
   effectiveModel?: string;
   toolCall: any;
   parentMessageId: string;
@@ -115,7 +122,7 @@ interface ProcessToolDataPayload {
   userMessageId?: string;
 }
 
-export interface HandleToolCallsPayload {
+export interface HandleToolCallsPayload extends ToolRuntimeContext {
   accumulatedCalls: any[];
   currentContentBuffer: any[];
   agentConfig: any;
@@ -130,6 +137,7 @@ const processToolData = createAsyncThunk(
   async (args: ProcessToolDataPayload, thunkApi: any) => {
     const { toolCall, parentMessageId, toolRunId, agentKey } = args;
     const { dispatch, rejectWithValue } = thunkApi;
+    const toolThunkApi = { ...thunkApi, serverBase: args.serverBase, runtimeServers: args.runtimeServers };
 
     const func = toolCall.function;
     if (!func || !func.name) {
@@ -195,7 +203,7 @@ const processToolData = createAsyncThunk(
 
         const previewExecutor = def?.previewExecutor;
         const previewResult = previewExecutor
-          ? await previewExecutor(executionToolArgs, thunkApi, { parentMessageId })
+          ? await previewExecutor(executionToolArgs, toolThunkApi, { parentMessageId })
           : {
             rawData: {
               previewOnly: true,
@@ -289,7 +297,7 @@ const processToolData = createAsyncThunk(
     let executorThrew = false;
     try {
       try {
-        toolResult = await found.executor(executionToolArgs, thunkApi, {
+        toolResult = await found.executor(executionToolArgs, toolThunkApi, {
           parentMessageId,
           toolRunId,
           agentKey,
@@ -298,6 +306,7 @@ const processToolData = createAsyncThunk(
           // 定档信号：这里是前台对话流式路径，来源恒为 chat；对话 id 用于数历史搜索。
           ...(args.dialogId ? { dialogId: args.dialogId } : {}),
           ...(args.userMessageId ? { userMessageId: args.userMessageId } : {}),
+          ...(canonicalName === "openAIGptImageGenerate" ? { currentReferenceImageUrls: args.currentReferenceImageUrls } : {}),
           origin: "chat" as const,
         });
       } catch (executorError) {
@@ -432,7 +441,7 @@ const processToolData = createAsyncThunk(
       // 只传身份与异常本身：input / output / rawData 一律不进上报 body。
       if (executorThrew) {
         reportToolExecutionErrorInBackground({
-          thunkApi,
+          thunkApi: toolThunkApi,
           dialogId: args.dialogId,
           callId: toolCallId,
           toolName: canonicalName,
@@ -605,6 +614,9 @@ export const handleToolCalls = createAsyncThunk(
             effectiveModel: agentConfig.model,
             dialogId,
             userMessageId: args.userMessageId,
+            currentReferenceImageUrls: args.currentReferenceImageUrls,
+            serverBase: args.serverBase,
+            runtimeServers: args.runtimeServers,
           })
         ).unwrap();
 

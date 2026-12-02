@@ -35,5 +35,13 @@ export function getDialogInternalCommandEntries(): CommandEntry[] {
       const { runDialogTraceCommand } = await import("./dialogTraceCommand");
       return runDialogTraceCommand(args, deps);
     }),
+    createEnvCommand(["dialog", "import"], "Import dialogs from ChatGPT, Claude, DeepSeek, Grok, Gemini Takeout, or Nolo ZIP archive", async (args, deps) => {
+      const { runDialogImportCommand } = await import("./dialogPortabilityCommands");
+      return runDialogImportCommand(args, deps);
+    }),
+    createEnvCommand(["dialog", "export"], "Export dialogs to a ChatGPT/Gemini-compatible or Nolo native ZIP archive", async (args, deps) => {
+      const { runDialogExportCommand } = await import("./dialogPortabilityCommands");
+      return runDialogExportCommand(args, deps);
+    }),
   ];
 }

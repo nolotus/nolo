@@ -108,6 +108,8 @@ type LocalWorkspaceToolArgs = {
    * created internally per executor map.
    */
   readFileNoLedger?: boolean;
+  /** Strict workspace consumers do not inherit the runtime-owned external spill exception. */
+  denyExternalReadSpills?: boolean;
   abortSignal?: AbortSignal;
   detachMs?: number;
   disableBackgroundDetach?: boolean;
@@ -1212,6 +1214,7 @@ async function readFileTool(args: {
   /** Session-scoped dedup ledger; created per executor map. */
   readLedger?: Map<string, LedgerEntry>;
   batchItem?: boolean;
+  denyExternalReadSpills?: boolean;
 }): Promise<AgentRuntimeToolResult> {
   const parsed = parseWorkspaceToolArguments(args.call.arguments);
   if (parsed.files !== undefined && !args.batchItem) {
@@ -1271,7 +1274,7 @@ async function readFileTool(args: {
   const approval = await resolveLocalWorkspaceToolApproval({
     workspaceRoot: args.workspaceRoot,
     requestedPath,
-    allowRuntimeOwnedSpill: true,
+    allowRuntimeOwnedSpill: !args.denyExternalReadSpills,
     ...(args.confirmExternalFileAccess
       ? { confirmExternalFileAccess: args.confirmExternalFileAccess }
       : {}),
@@ -2517,7 +2520,10 @@ async function launchProcessTool(args: {
 async function listProcessesTool(args: {
   call: AgentRuntimeToolCallInput;
 }): Promise<AgentRuntimeToolResult> {
-  const list = getProcessRegistry().list().map(toProcessTaskView);
+  const { includeFinished } = parseWorkspaceToolArguments(args.call.arguments) as { includeFinished?: unknown };
+  const list = getProcessRegistry().list()
+    .filter((task) => includeFinished === true || task.status === "running")
+    .map(toProcessTaskView);
   return {
     content: JSON.stringify(list),
     metadata: {
@@ -2867,6 +2873,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
       call,
       workspaceRoot: args.workspaceRoot,
       ...(readFileLedger ? { readLedger: readFileLedger } : {}),
+      denyExternalReadSpills: args.denyExternalReadSpills,
       ...fileAccess,
     }), { resetReadLedger: () => readFileLedger?.clear() }),
     writeFile: (call: AgentRuntimeToolCallInput) => writeFileTool({

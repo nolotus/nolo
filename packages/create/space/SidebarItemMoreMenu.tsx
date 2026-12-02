@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuArrowDown,
   LuArrowUp,
@@ -11,7 +11,7 @@ import {
   LuTrash2,
   LuZap,
 } from "react-icons/lu";
-import { nanoid } from "nanoid";
+import { ulid } from "ulid";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { addPendingFile, useCurrentDialogKey } from "chat/dialog/dialogSlice";
@@ -113,7 +113,7 @@ export function SidebarItemMoreMenu({
     );
     const sourceDialogKey = type === "dialog" ? routeContentKey : undefined;
     dispatch(addPendingFile({
-      id: nanoid(),
+      id: ulid(),
       name: title || contentKey,
       pageKey: routeContentKey,
       dialogKey: sourceDialogKey,

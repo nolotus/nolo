@@ -1,28 +1,62 @@
-/* 站点页脚：安静版设计（暖底、细顶边、法务链接 + 邮箱 + 版权）。颜色见 render/layout/naturePalette.css。 */
+/* 站点页脚：低存在感安静版（透明底融入纸面、细分割线、产品与法务链接 + 版权）。颜色见 render/layout/naturePalette.css。 */
 
 .SiteFooter {
   position: relative;
   flex-shrink: 0;
   margin-top: auto;
+  background: transparent;
 }
 
 .SiteFooter__inner {
-  background: var(--hl-warm);
-  border-top: 1px solid color-mix(in srgb, var(--hl-ink) 10%, transparent);
-  padding: 24px 24px 28px;
+  background: transparent;
+  width: min(var(--pub-container-max, 1080px), calc(100% - 48px));
+  margin: 0 auto;
+  border-top: 1px solid color-mix(in srgb, var(--hl-ink) 8%, transparent);
+  padding: 16px 0 24px;
   display: flex;
   flex-direction: column;
+  gap: 4px;
+}
+
+.SiteFooter__row,
+.SiteFooter__meta {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  text-align: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.SiteFooter__brandLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--hl-muted);
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+  min-height: 32px;
+  transition: color 0.16s ease;
+}
+
+.SiteFooter__brandLink:hover {
+  color: var(--hl-ink);
+}
+
+.SiteFooter__wordmark {
+  font-size: var(--type-small, 14px);
+  font-weight: 500;
+  color: inherit;
 }
 
 .SiteFooter__links {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   align-items: center;
-  gap: 8px 24px;
+  gap: 4px 16px;
+}
+
+.SiteFooter__links--legal {
+  gap: 4px 12px;
 }
 
 /* 行内文本链接：桌面纵向热区 ≥24px（标准 §7），用 32px 行高留出呼吸感 */
@@ -30,9 +64,10 @@
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  font-size: var(--type-small);
+  font-size: var(--type-micro, 12px);
+  font-weight: 400;
   line-height: 1.4;
-  color: var(--hl-muted);
+  color: var(--hl-faint);
   text-decoration: none;
   transition: color 0.16s ease;
   border-radius: var(--radius-xs);
@@ -43,23 +78,43 @@
   text-decoration: underline;
 }
 
+.SiteFooter__link:focus-visible,
+.SiteFooter__brandLink:focus-visible {
+  outline: 2px solid var(--hl-ink);
+  outline-offset: 2px;
+}
+
 .SiteFooter__copyright {
   margin: 0;
-  font-size: var(--type-micro);
+  font-size: var(--type-micro, 12px);
+  font-weight: 400;
   line-height: 1.5;
   color: var(--hl-faint);
 }
 
 @media (max-width: 768px) {
   .SiteFooter__inner {
-    padding: 16px 16px 24px;
+    width: calc(100% - 32px);
+    padding: 16px 0 24px;
+  }
+  .SiteFooter__row,
+  .SiteFooter__meta {
+    justify-content: flex-start;
+    gap: 4px 12px;
   }
   .SiteFooter__links {
-    gap: 4px 12px;
+    gap: 4px 8px;
   }
   /* 移动端触达 ≥44×44（--tap-target-min） */
   .SiteFooter__link {
     min-height: var(--tap-target-min);
-    padding: 0 8px;
+    padding: 0 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .SiteFooter__link,
+  .SiteFooter__brandLink {
+    transition: none;
   }
 }

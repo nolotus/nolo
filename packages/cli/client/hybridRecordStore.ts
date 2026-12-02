@@ -1,4 +1,5 @@
 import { normalizeServerOrigin } from "core/serverOrigin";
+import { isLevelNotFoundError } from "database/levelNotFoundError";
 import { DEFAULT_NOLO_SERVER_URL } from "../defaultServer";
 import { NOLO_CLUSTER_SERVERS } from "../../database/config";
 import { resolvePlatformAuthToken } from "../../agent-runtime/providerResolution";
@@ -8,14 +9,29 @@ import {
   shouldCacheHybridRemoteRecord,
   DEFAULT_HYBRID_READ_TIMEOUT_MS,
   type HybridRecordKvDb,
-  type HybridRecordStore,
+  type HybridRecordStore as BaseHybridRecordStore,
 } from "../agentRuntimeLocal";
 import type { CliFetchImpl } from "../cliFetch";
+import {
+  propagateLocalDialogTurnAuthority,
+  registerHybridStoreUnderlyingDb,
+} from "./localDialogTurnAuthority";
 
 type EnvLike = Record<string, string | undefined>;
 
-export type CliKvDb = HybridRecordKvDb;
-export type { HybridRecordStore };
+export type ConditionalPutFn = (
+  key: string,
+  expectedRevision: number | null,
+  value: unknown,
+) => Promise<{ status: "updated" | "conflict" }>;
+
+export type CliKvDb = HybridRecordKvDb & {
+  conditionalPut?: ConditionalPutFn;
+};
+
+export type HybridRecordStore = BaseHybridRecordStore & {
+  conditionalPut?: ConditionalPutFn;
+};
 
 type CliHybridRecordStoreDeps = {
   db: CliKvDb;
@@ -60,10 +76,69 @@ export function resolveHybridReadTimeoutMs(
   return parsed;
 }
 
+const inProcessConditionalPutQueues = new WeakMap<object, Promise<unknown>>();
+
+function serializeInProcessDb<T>(db: object, task: () => Promise<T>): Promise<T> {
+  const prev = inProcessConditionalPutQueues.get(db) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const settled = next.then(() => undefined, () => undefined);
+  inProcessConditionalPutQueues.set(db, settled);
+  void settled.then(() => {
+    if (inProcessConditionalPutQueues.get(db) === settled) {
+      inProcessConditionalPutQueues.delete(db);
+    }
+  });
+  return next;
+}
+
+export function createInProcessConditionalPut(
+  db: Pick<HybridRecordKvDb, "get" | "put">,
+): ConditionalPutFn {
+  return (key: string, expectedRevision: number | null, value: unknown) => {
+    if (
+      typeof key !== "string" ||
+      key.length === 0 ||
+      (expectedRevision !== null &&
+        (!Number.isSafeInteger(expectedRevision) ||
+          expectedRevision < 0 ||
+          expectedRevision >= Number.MAX_SAFE_INTEGER)) ||
+      typeof value !== "object" ||
+      value === null ||
+      Array.isArray(value) ||
+      !Object.hasOwn(value, "revision") ||
+      (value as { revision: unknown }).revision !==
+        (expectedRevision === null ? 1 : expectedRevision + 1)
+    ) {
+      return Promise.reject(new Error("Invalid conditionalPut arguments"));
+    }
+    return serializeInProcessDb(db, async () => {
+      let current: unknown;
+      try {
+        current = await db.get(key);
+      } catch (error) {
+        if (!isLevelNotFoundError(error)) throw error;
+      }
+      const matches =
+        expectedRevision === null
+          ? current === undefined
+          : typeof current === "object" &&
+            current !== null &&
+            !Array.isArray(current) &&
+            Object.hasOwn(current, "revision") &&
+            (current as { revision: unknown }).revision === expectedRevision;
+      if (!matches) {
+        return { status: "conflict" as const };
+      }
+      await db.put(key, value);
+      return { status: "updated" as const };
+    });
+  };
+}
+
 export function createCliHybridRecordStore(
   deps: CliHybridRecordStoreDeps
 ): HybridRecordStore {
-  return createHybridRecordStore({
+  const baseStore = createHybridRecordStore({
     db: deps.db,
     defaultServer: normalizeServerOrigin(
       deps.env.NOLO_SERVER || deps.env.BASE_URL || DEFAULT_NOLO_SERVER_URL
@@ -73,4 +148,14 @@ export function createCliHybridRecordStore(
     fetchImpl: deps.fetchImpl,
     requestTimeoutMs: resolveHybridReadTimeoutMs(deps.env),
   });
+  const conditionalPut: ConditionalPutFn =
+    typeof deps.db.conditionalPut === "function"
+      ? deps.db.conditionalPut.bind(deps.db)
+      : createInProcessConditionalPut(deps.db);
+  const store: HybridRecordStore = {
+    ...baseStore,
+    conditionalPut,
+  };
+  registerHybridStoreUnderlyingDb(store, deps.db);
+  return propagateLocalDialogTurnAuthority(deps.db, store);
 }

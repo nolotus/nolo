@@ -22,10 +22,10 @@
 
 import { useSyncExternalStore } from "react";
 
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { toErrorMessage } from "core/errorMessage";
-import { readAndWait, patch } from "database/dbSlice";
+import { readAndWait, patch, unwrapDbResult } from "database/dbSlice";
 import { DataType } from "create/types";
 import type { EditorContent } from "create/editor/utils/slateUtils";
 import type { PageSkillMetadata } from "ai/skills/skillDocProtocol";
@@ -391,8 +391,13 @@ export async function initDocState(
     // 等待期间可能有更新的 initDocState 或 resetDocState 落地：丢弃本次结果，
     // 否则 store 会停在别的 pageKey 上，渲染层将永久停在 loading。
     if (latestInitRequestKey !== pageKey) return;
-    if (readAndWait.fulfilled.match(readAction) && readAction.payload) {
-      const data = readAction.payload as PageData;
+    let data: PageData | undefined;
+    try {
+      data = unwrapDbResult(readAction) as PageData | undefined;
+    } catch {
+      // Rejected reads use the same load error as missing data below.
+    }
+    if (data) {
       if (data.type !== DataType.DOC) {
         const msg = `加载的内容 ${pageKey} 不是文档类型 (${data.type})`;
         setState((prev) => ({
@@ -545,7 +550,7 @@ export async function saveDocState(
     const skillSummary = buildSkillSummaryMarker(meta);
     const content = slateToRenderMarkdown(slateData);
     const now = new Date();
-    const updatedAt = formatISO(now);
+    const updatedAt = formatLocalIso(now);
 
     await dispatch(
       patch({

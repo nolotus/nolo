@@ -1,8 +1,8 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { useEffect } from "react";
 
 import { fetchAccountProfile } from "identity/accountProfile";
-import { useAccountSessionService, useAppSelector } from "app/store";
-import { selectRemoteServer } from "app/settings/settingSlice";
+import { useAccountSessionService } from "app/store";
 import { useUserId } from "identity";
 
 /**
@@ -33,7 +33,7 @@ export const useAccountProfileRefresh = (
   const refreshVersion = options.refreshVersion ?? 0;
   const accountSession = useAccountSessionService();
   const userId = useUserId();
-  const serverUrl = useAppSelector(selectRemoteServer);
+  const serverUrl = useRemoteServer();
 
   useEffect(() => {
     if (!enabled || !accountSession || !userId) return;

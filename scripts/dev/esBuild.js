@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { config, timestamp, publicPath, webEdition, outdir } from "./esbuild.config";
+import { resolveWebBuilderKind } from "./webBuilderKind.js";
 import { shouldPrecompressWebAssets } from "./webBuildPolicy";
 import { publishDevWebBuildSignal } from "./devAssetManifest.js";
 import { copyRouteStyles } from "./routeStyles.js";
@@ -42,7 +43,7 @@ const brotliCompressAsync = promisify(brotliCompress);
 function resolveBrotliQuality() {
   const raw = process.env.NOLO_WEB_BROTLI_QUALITY?.trim();
   const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 11 ? parsed : 10;
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 11 ? parsed : 9;
 }
 const ASSET_BUILD_MANIFEST_DIR = "public/.asset-builds";
 const ASSET_OUTPUT_DIR = outdir;
@@ -114,7 +115,23 @@ export const reserveRoutePreload = (
   return [entry, route, ...candidates];
 };
 
-const getEntryFiles = (metafile) => {
+// entry 产物识别：优先按 entryPoint 源路径（esbuild 与 Bun 都会记录），命名启发式只作回落。
+// Bun 的分块命名与 esbuild 不同（chunk 可能叫 chunks/entry-*），只按文件名匹配会把
+// chunk 误认成 entry —— 因此精确识别不依赖文件名。
+const WEB_ENTRY_SOURCE = config.entryPoints[0].replace(/^\.\//, "");
+const ARTIFACT_RUNTIME_ENTRY_SOURCE = config.entryPoints[1].replace(/^\.\//, "");
+
+const normalizeEntrySource = (value) =>
+  typeof value === "string" ? value.replace(/^\.\//, "") : "";
+
+const findOutputByEntryPoint = (outputs, source, extension) =>
+  Object.keys(outputs).find(
+    (path) =>
+      path.endsWith(extension) &&
+      normalizeEntrySource(outputs[path]?.entryPoint) === source
+  );
+
+export const getEntryFiles = (metafile, entrySource = WEB_ENTRY_SOURCE) => {
   const entryFiles = {
     js: "",
     css: "",
@@ -129,16 +146,35 @@ const getEntryFiles = (metafile) => {
     return entryFiles;
   }
 
+  const applyEntryJs = (path) => {
+    // 示例：public/assets/entry-xxx.js → /public/assets/entry-xxx.js
+    entryFiles.js = "/" + path;
+    const preloadBudget = resolvePreloadBudget();
+    entryFiles.entryPreloads = collectStaticImportClosure(metafile.outputs, path, preloadBudget);
+    const routePath = (metafile.outputs[path]?.imports || []).find(
+      ({ kind, path: importedPath }) => kind === "dynamic-import" &&
+        metafile.outputs[importedPath]?.entryPoint === defaultRouteEntryPoint
+    )?.path;
+    const preloads = routePath && reserveRoutePreload(
+      metafile.outputs, entryFiles.entryPreloads, routePath, preloadBudget, true
+    );
+    entryFiles.entryPreloadsBySite = preloads ? { default: preloads } : {};
+  };
+
+  const applyArtifactRuntime = (path) => {
+    entryFiles.artifactRuntimeJs = "/" + path;
+    const staticImports = (metafile.outputs[path]?.imports || []).flatMap((item) => {
+      if (item.kind !== "import-statement" || typeof item.path !== "string") return [];
+      return [toPublicUrl(item.path)];
+    });
+    entryFiles.artifactRuntimePreloads = Array.from(
+      new Set([entryFiles.artifactRuntimeJs, ...staticImports])
+    );
+  };
+
   Object.entries(metafile.outputs).forEach(([path, output]) => {
-    if (path.endsWith(".js") && path.includes("artifactRuntime")) {
-      entryFiles.artifactRuntimeJs = "/" + path;
-      const staticImports = (output.imports || []).flatMap((item) => {
-        if (item.kind !== "import-statement" || typeof item.path !== "string") return [];
-        return [toPublicUrl(item.path)];
-      });
-      entryFiles.artifactRuntimePreloads = Array.from(
-        new Set([entryFiles.artifactRuntimeJs, ...staticImports])
-      );
+    if (path.endsWith(".js") && path.includes("artifactRuntime") && !entryFiles.artifactRuntimeJs) {
+      applyArtifactRuntime(path);
       return;
     }
 
@@ -148,22 +184,27 @@ const getEntryFiles = (metafile) => {
     }
 
     if (path.endsWith(".js")) {
-      // 示例：public/assets/entry-xxx.js → /public/assets/entry-xxx.js
-      entryFiles.js = "/" + path;
-      const preloadBudget = resolvePreloadBudget();
-      entryFiles.entryPreloads = collectStaticImportClosure(metafile.outputs, path, preloadBudget);
-      const routePath = (output.imports || []).find(
-        ({ kind, path: importedPath }) => kind === "dynamic-import" &&
-          metafile.outputs[importedPath]?.entryPoint === defaultRouteEntryPoint
-      )?.path;
-      const preloads = routePath && reserveRoutePreload(
-        metafile.outputs, entryFiles.entryPreloads, routePath, preloadBudget, true
-      );
-      entryFiles.entryPreloadsBySite = preloads ? { default: preloads } : {};
+      if (!entryFiles.js) applyEntryJs(path);
     } else if (path.endsWith(".css")) {
-      entryFiles.css = "/" + path;
+      if (!entryFiles.css) entryFiles.css = "/" + path;
     }
   });
+
+  // 精确识别（entryPoint / cssBundle）覆盖命名启发式，保证与产物清单同源。
+  const preciseEntryJs = findOutputByEntryPoint(metafile.outputs, entrySource, ".js");
+  if (preciseEntryJs) applyEntryJs(preciseEntryJs);
+  const preciseArtifactRuntimeJs = findOutputByEntryPoint(
+    metafile.outputs,
+    ARTIFACT_RUNTIME_ENTRY_SOURCE,
+    ".js"
+  );
+  if (preciseArtifactRuntimeJs) applyArtifactRuntime(preciseArtifactRuntimeJs);
+  const declaredCss = preciseEntryJs ? metafile.outputs[preciseEntryJs]?.cssBundle : undefined;
+  const preciseEntryCss =
+    declaredCss && metafile.outputs[declaredCss]
+      ? declaredCss
+      : findOutputByEntryPoint(metafile.outputs, entrySource, ".css");
+  if (preciseEntryCss) entryFiles.css = "/" + preciseEntryCss;
 
   if (!entryFiles.js || !entryFiles.css) {
     console.warn(
@@ -392,6 +433,20 @@ const copyPdfWorker = async () => {
   await copyFile(PDF_WORKER_SOURCE, PDF_WORKER_OUTPUT);
 };
 
+/**
+ * 悬空检测的生产参数：只分析当前构建清单（public/.asset-builds/<timestamp>.json，
+ * 由 keepRecentAssetBuilds 从本次 metafile.outputs 落盘）里的 .js，避免把 public/assets
+ * 保留的历史 hash 产物重复分析（本机实测 1854 个 .js vs 当前 782 个：6897ms → 4716ms，检出一致）。
+ * 清单缺失/不可靠时 checkDangling 自身告警并回退整目录扫描，不跳过任何当前产物。
+ */
+export const getDanglingScanArgs = (buildTimestamp) => [
+  "scripts/dev/checkDangling.mjs",
+  ASSET_OUTPUT_DIR,
+  "--warn",
+  "--manifest",
+  `${ASSET_BUILD_MANIFEST_DIR}/${buildTimestamp}.json`,
+];
+
 // -----------------------------
 // 主构建流程
 // -----------------------------
@@ -410,11 +465,25 @@ export const publishThemeBootstrap = async (result) => {
 export const runMetaBuild = async () => {
   const totalStart = performance.now();
 
-  // 1. esbuild + independent prep (route-styles / locales) share the wall clock.
+  // 打包引擎在任何构建/发布动作之前确定：不支持的组合（dev/watch、desktop
+  // edition、NOLO_WEB_SKIP_METAFILE=1、sourcemap）在这里当场失败，
+  // 不会产出半套产物或悄悄落回别的引擎。
+  const webBuilder = resolveWebBuilderKind();
+
+  const runWebBundle = async () => {
+    if (webBuilder !== "bun") return esbuild.build(config);
+    const { buildWebBundleWithBun } = await import("./bunWebBuild.js");
+    return buildWebBundleWithBun({ cwd: process.cwd() });
+  };
+  const bundle = webBuilder === "bun"
+    ? () => measureTime("bun 构建", runWebBundle)
+    : () => measureTime("esbuild 构建", runWebBundle);
+
+  // 1. 打包 + independent prep (route-styles / locales) share the wall clock.
   // PDF worker is copied *after* asset cleanup so keepRecentAssetBuilds does not
   // delete public/assets/pdf.worker.mjs (it is not in the esbuild metafile).
   const [result] = await Promise.all([
-    measureTime("esbuild 构建", () => esbuild.build(config)),
+    bundle(),
     measureTime("复制路由级样式", copyRouteStyles),
     measureTime("写入客户端语言包", writeClientLocaleFiles),
   ]);
@@ -431,7 +500,7 @@ export const runMetaBuild = async () => {
   // 2. 提取入口 JS / CSS。开发环境默认不用 metafile，直接走固定 entry 路径。
   const assets =
     result.metafile
-      ? getEntryFiles(result.metafile)
+      ? getEntryFiles(result.metafile, result.entrySource)
       : timestamp === "dev"
         ? getDevEntryFiles()
         : await resolveEntryFilesFromOutputDir();
@@ -459,6 +528,10 @@ export const runMetaBuild = async () => {
 
     // Web edition 声明（desktop pre-build 据此 fail closed 校验打包的是
     // nolo-desktop edition 产物，而不是旧 cloud/local 构建）。
+    // settings.css 的交付模式：bun 生产 cloud 包把它从 entry CSS 排除，改走
+    // route-style（scripts/dev/bunWebBuild.js 的 nolo-settings-route-css 插件 +
+    // packages/server/render.tsx 的 settingsRouteCss）。
+    settingsCssMode: webBuilder === "bun" ? "route" : "entry",
     edition: webEdition,
   };
 
@@ -485,10 +558,11 @@ export const runMetaBuild = async () => {
   if (timestamp !== "dev") {
     // 悬空引用检测（esbuild splitting+minify 缺陷防护，2026-08-21 生产事故）
     // 警告模式：检出候选仅告警不失败，人工确认（已知误报：第三方库方法名/字符串/正则）。
+    // 只分析当前构建清单里的 .js；清单不可用时 checkDangling 自身告警并回退整目录扫描。
     await measureTime("检测悬空引用", async () => {
       const { execFileSync } = await import("node:child_process");
       try {
-        execFileSync(process.execPath, ["scripts/dev/checkDangling.mjs", ASSET_OUTPUT_DIR, "--warn"], {
+        execFileSync(process.execPath, getDanglingScanArgs(timestamp), {
           stdio: "inherit",
         });
       } catch (error) {

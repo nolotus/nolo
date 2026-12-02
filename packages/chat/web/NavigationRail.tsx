@@ -3,7 +3,7 @@ import CreateMenuButton from "render/layout/CreateMenuButtonContainer";
 import { useIsLoggedIn } from "identity";
 const SidebarUserSection = lazy(() => import("./sidebar/SidebarUserSection"));
 import { NavLink, useLocation } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuMusic, LuCalendar, LuHouse, LuStar, LuCompass, LuSearch, LuBot, LuFileText, LuTable2, LuLayoutGrid, LuMessageSquare, LuLink } from "react-icons/lu";
 import { setViewMode } from "create/space/spaceCurrentStore";
 import { useUserId } from "identity";

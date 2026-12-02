@@ -1,7 +1,7 @@
 import "./ShareCard.css";
 import { useRef, useState } from "react";
 import { NavLink, useNavigate } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toTrimmedString } from "core/toTrimmedString";
 import { LuArrowRight, LuBot, LuClock3, LuFileText, LuLayoutDashboard, LuMessagesSquare, LuTable } from "react-icons/lu";
 import Avatar from "render/web/ui/Avatar";

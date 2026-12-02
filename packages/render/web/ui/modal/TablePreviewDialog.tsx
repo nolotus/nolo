@@ -4,7 +4,7 @@ import "./previewShared.css"
 import "./TablePreviewDialog.css"
 import React from "react";
 import { Dialog } from "./Dialog";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuTable, LuLoaderCircle } from "react-icons/lu";
 import { SEPARATOR } from "database/keys";
 import { useTable } from "render/table/useTable";

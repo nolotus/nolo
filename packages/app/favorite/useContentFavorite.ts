@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 
 import {

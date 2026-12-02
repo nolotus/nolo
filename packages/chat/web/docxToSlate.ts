@@ -1,4 +1,13 @@
-import PizZip from "pizzip";
+import { strFromU8, unzipSync } from "fflate";
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
 
 // ====================== 类型定义 ======================
 
@@ -477,17 +486,30 @@ export const convertDocxToSlate = async (
     // 1. 读取文件
     const arrayBuffer = await file.arrayBuffer();
 
-    // 2. 用 PizZip 解压 DOCX（同步）
-    const zip = new PizZip(new Uint8Array(arrayBuffer));
+    // 2. 用 fflate 按需解压 DOCX 核心文件与媒体（过滤无关条目，限制单条目体积防 zip bomb）
+    const MAX_DOCX_ENTRY_BYTES = 50 * 1024 * 1024;
+    const zipFiles = unzipSync(new Uint8Array(arrayBuffer), {
+      filter(entry) {
+        if ((entry.originalSize ?? 0) > MAX_DOCX_ENTRY_BYTES) return false;
+        return (
+          entry.name === "word/document.xml" ||
+          entry.name === "word/_rels/document.xml.rels" ||
+          entry.name.startsWith("word/media/") ||
+          entry.name.startsWith("media/")
+        );
+      },
+    });
 
     // 3. 主文档 XML
-    const documentXml = zip.file("word/document.xml")?.asText();
+    const documentBytes = zipFiles["word/document.xml"];
+    const documentXml = documentBytes ? strFromU8(documentBytes) : undefined;
     if (!documentXml) {
       throw new Error("无法找到 word/document.xml 文件");
     }
 
     // 4. 关系文件（用于解析超链接、图片等引用）
-    const relsXml = zip.file("word/_rels/document.xml.rels")?.asText() || "";
+    const relsBytes = zipFiles["word/_rels/document.xml.rels"];
+    const relsXml = relsBytes ? strFromU8(relsBytes) : "";
     const relsMap = parseRelsXml(relsXml);
 
     // 4b. 提取图片 base64（从 zip 中的 word/media/ 目录）
@@ -509,21 +531,20 @@ export const convertDocxToSlate = async (
       const normalized = relPath.startsWith("../")
         ? relPath.slice(3)
         : `word/${relPath}`;
-      const zipFile = zip.file(normalized);
-      if (!zipFile) continue;
+      const bytes = zipFiles[normalized];
+      if (!bytes) continue;
       const ext = normalized.split(".").pop()?.toLowerCase() ?? "png";
       const mimeType = MIME[ext] ?? "image/png";
       try {
         if (uploadImage) {
           // 上传路径：提取 Blob 并上传到服务器，存 fileId
-          const bytes = zipFile.asUint8Array();
           const blob = new Blob([bytes as BlobPart], { type: mimeType });
           const filename = normalized.split("/").pop() || `image.${ext}`;
           const fileId = await uploadImage(blob, filename);
           imageFileIdMap[relId] = fileId;
         } else {
           // 内嵌路径：base64 data URI（回退方案）
-          const b64 = (zipFile as any).asBase64();
+          const b64 = uint8ArrayToBase64(bytes);
           imageDataMap[relId] = `data:${mimeType};base64,${b64}`;
         }
       } catch {

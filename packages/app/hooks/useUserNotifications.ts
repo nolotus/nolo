@@ -1,7 +1,7 @@
+import { useRuntimeRemoteServers, useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useCallback, useEffect } from "react";
-import { useTranslation } from "react-i18next";
-import { selectRuntimeRemoteServers, selectRuntimeSnapshot } from "app/stateViews/runtime";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useTranslation } from "app/i18n/react";
+import { useAppDispatch } from "app/store";
 import { fetchUserDataThunk } from "database/actions/fetchUserData";
 import { cacheMergedUserDataThunk } from "database/actions/cacheMergedUserData";
 import { DataType } from "create/types";
@@ -103,8 +103,8 @@ export function useUserNotifications() {
   const dispatch = useAppDispatch();
   const { t } = useTranslation();
   const { currentServer, currentToken, currentUserId } =
-    useAppSelector(selectRuntimeSnapshot);
-  const remoteServers = useAppSelector(selectRuntimeRemoteServers);
+    useRuntimeSnapshot();
+  const remoteServers = useRuntimeRemoteServers();
   // 多个入口（侧栏用户菜单、页面头部的通知入口）会各自挂载此 hook，
   // 用 hydrated flag 去重，避免重复远端拉取（3 server × 2 组件 = 6 次请求 → 3 次）。
   const hydrated = useNotificationsHydrated();

@@ -1,7 +1,7 @@
 import "./SpaceHomeFeaturedAgent.css";
 import React, { useMemo } from "react";
 import { useNavigate } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuBot, LuArrowRight, LuSparkles, LuPlus } from "react-icons/lu";
 import { Agent, SpaceContent, ContentType } from "app/types";
 import AgentCard from "ai/agent/web/AgentCard";

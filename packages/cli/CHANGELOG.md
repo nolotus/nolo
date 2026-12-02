@@ -1,5 +1,306 @@
 
-## 0.228.0 (2026-11-19)
+## 0.259.0-alpha.1 (2026-11-25)
+
+### Features
+
+* **cli:** space upload 支持重命名与个人私有存储，新增纯 Skill 电子书 Agent 脚手架 ([cafa3b5](https://github.com/nolotus/bun-nolo/commit/cafa3b58a90e6ac20ed681a3baa738a9faeb4322))
+* **sandbox:** Web Sandbox 通用底座补齐白名单外网出口、加密 Secret 注入与配额 ([f7cccbc](https://github.com/nolotus/bun-nolo/commit/f7cccbc1c1c15c76314ffcbece8c154e52fac755))
+* **space:** EPUB 阅读器 v2 迁入主区域 FilePage，支持排版主题与文件助手 AI 联动 ([d13da44](https://github.com/nolotus/bun-nolo/commit/d13da4476aa8982fce11e3155aced3d1b0d84ae7))
+
+
+## 0.258.0-alpha.1 (2026-11-25)
+
+### Features
+
+* **agent-run:** add client execution bridge, cursor catch-up, and idempotent db batch contract ([bace172](https://github.com/nolotus/bun-nolo/commit/bace172e3562234e61cf5e718ed6af15042277e5))
+
+
+## 0.257.0-alpha.1 (2026-11-25)
+
+### Features
+
+* **agent-run:** unify ApiContract auth/client and wire cross-device execution control bridge ([0dce2f3](https://github.com/nolotus/bun-nolo/commit/0dce2f3d72bffe15be2e21ec8049593b2a298fa7))
+
+
+## 0.256.0-alpha.1 (2026-11-24)
+
+### Features
+
+* **cli:** collapse consecutive TUI Run output and add /tools last ([4e4609d](https://github.com/nolotus/bun-nolo/commit/4e4609d838b29913090d8276a96473f3d6ede36b))
+* **core:** expand read-only shell gist coverage and reject side-effect flags ([a09697a](https://github.com/nolotus/bun-nolo/commit/a09697a789ecd842063352476e46d7a3eb4b2089))
+* **space:** 空间内 EPUB 在线阅读器 v1 ([f2ac37f](https://github.com/nolotus/bun-nolo/commit/f2ac37fdb715fa19c081475d3988b9ea3eb9e477)), closes [#g](https://github.com/nolotus/bun-nolo/issues/g)
+
+### Bug Fixes
+
+* **space-upload:** 支持任意文件类型，并阻止主动内容同源内联 ([9472768](https://github.com/nolotus/bun-nolo/commit/947276846927becb2eb0a90ad5ec289dcf6c426a))
+
+
+## 0.255.0-alpha.1 (2026-11-24)
+
+### Features
+
+* **agent-runtime:** add live process output reading and launchProcess readyPattern ([cfb07e9](https://github.com/nolotus/bun-nolo/commit/cfb07e95183bbf91c8cddabaee9b0794ab7365d7))
+* **agent:** add pool-relative callerIsPoolTop posture with server and CLI wiring ([54e0283](https://github.com/nolotus/bun-nolo/commit/54e028356375f6cf468957a6047bb003beebd5bf))
+* **cli:** add structured dialog trace CLI and RunRecord token/tier fields ([b57481d](https://github.com/nolotus/bun-nolo/commit/b57481dd959f26ebbeacce55bfb70a18773574d1))
+* **cli:** inline redacted result summary capsules in wake notifications ([d6208ef](https://github.com/nolotus/bun-nolo/commit/d6208ef1ded689e3e677352a6540e8fdce7eda6c))
+* **diagnostics:** add protected web tool error reporting ([7d9a8b9](https://github.com/nolotus/bun-nolo/commit/7d9a8b9b9e9ee6be0bd2a3c731c970bef0fb862d))
+* **diagnostics:** integrate protected tool error reporting and dedupe ([85927b9](https://github.com/nolotus/bun-nolo/commit/85927b94416d1e0724a39176fa130a564e83a308))
+* **sandbox:** support Space AGENTS.md and Space Skill Docs in hosted runs ([d64c933](https://github.com/nolotus/bun-nolo/commit/d64c9338ff66dd9d3be4ccf159b8b6df5b6b17a8))
+
+### Bug Fixes
+
+* **ci:** restore alpha release gate coverage ([5764358](https://github.com/nolotus/bun-nolo/commit/576435821fa5c27c33ab5361f46917a33080fa9c))
+* **cli:** make MCP tool exposure on-demand, align estimator env, and restore skill contract wording ([d0fe216](https://github.com/nolotus/bun-nolo/commit/d0fe216db85f14ff530e99f861474aa5e479f096))
+
+### Performance Improvements
+
+* **cli:** make structured questions opt-in ([9aca38a](https://github.com/nolotus/bun-nolo/commit/9aca38a15286093f544c16f29ee4f2ac8b51cbad))
+* **context:** shorten startAgentRun guidance ([c6c6f64](https://github.com/nolotus/bun-nolo/commit/c6c6f6448237625539cc42584038494cf9c7617a))
+* **context:** slim default prompt layers, tool schemas, and align CLI estimator ([5de53b7](https://github.com/nolotus/bun-nolo/commit/5de53b703c0362937a1084bcdd051cc742060c51))
+
+
+## 0.254.0-alpha.1 (2026-11-24)
+
+### Features
+
+* **agent:** prefer cross-credentialGroup candidates within same priority in tierHints ([7cbeb77](https://github.com/nolotus/bun-nolo/commit/7cbeb77b6ced6bc6cbfee68bc906b9bdd843d4dd))
+
+
+## 0.253.0-alpha.1 (2026-11-24)
+
+### Features
+
+* **agent:** strengthen tiered caller posture, callerModel wiring, and offload nudge ([6f80dc1](https://github.com/nolotus/bun-nolo/commit/6f80dc1a7138bb5e3fe2a9a0e069bc4b5e55075a))
+
+### Performance Improvements
+
+* **agent:** deduplicate shared credentialGroup quota in compact listAgents ([116fe90](https://github.com/nolotus/bun-nolo/commit/116fe903992072d3213b7ea1a22c3b2c6e1bce5a))
+* **tools:** deduplicate orchestration and workspace tool descriptions ([331134d](https://github.com/nolotus/bun-nolo/commit/331134d90857db2d761a4d167cc5306ae8558b8c))
+
+
+## 0.252.0-alpha.3 (2026-11-24)
+
+### Bug Fixes
+
+* **cli:** tie test-owned authority broker lifetime to launcher exit ([86f69a0](https://github.com/nolotus/bun-nolo/commit/86f69a0bf6209b9d41f17d6b06dfeecc22f47926))
+
+
+## 0.252.0-alpha.2 (2026-11-23)
+
+### Bug Fixes
+
+* **database:** skip remote replication for server-authoritative token-stats keys ([f8d001e](https://github.com/nolotus/bun-nolo/commit/f8d001e1c3b90c75afe1bccfd656c755e140355e))
+
+### Performance Improvements
+
+* **chat:** cap sidebar auto-load rounds and add progressive render window for large dialog groups ([7a2d2e2](https://github.com/nolotus/bun-nolo/commit/7a2d2e29c80e43124a224d8c52aeee55de65ccba))
+* **server:** replace full dialog-* scans in stale sweep and recovery with active run index ([a2a938c](https://github.com/nolotus/bun-nolo/commit/a2a938c606b2c1fd6ebd75634fc404d262f9b9be))
+
+
+## 0.252.0-alpha.1 (2026-11-23)
+
+### Features
+
+* **agent-form:** rework the edit page and make model discovery honest ([e96f6e8](https://github.com/nolotus/bun-nolo/commit/e96f6e8da9a3c3d552aa3dc8e32912efb9ab7d8b))
+* **ai:** 按 AA 2026-11-21 实测重校档位表、按计费口径排价并放宽跨 1 档拦截 ([b8493ad](https://github.com/nolotus/bun-nolo/commit/b8493ad451f0853370294adcf21273c1936d0f9f))
+* **ai:** 支持主 Agent 强弱姿态自适应与单模型多实例精简模式 ([bf5fcb3](https://github.com/nolotus/bun-nolo/commit/bf5fcb37f2a71d837880db36bcb2ec3efa5d6369))
+* **ai:** 补全模型档位正则、隔离跨通道 quota 并补充 roleHint 与 tierHints ([4212cab](https://github.com/nolotus/bun-nolo/commit/4212cab70d07e69a4a72f1f3e1b71c7a9b058be9))
+* **ai:** 补齐 min 档主动拆派触发条件、小改动复核降档引导与子任务 need_escalation 熔断 ([02e9688](https://github.com/nolotus/bun-nolo/commit/02e9688428e3dc5cb611f28b407f912818cb3614))
+* **auth:** App 预算预留与实时语音按秒计费 ([04dda8f](https://github.com/nolotus/bun-nolo/commit/04dda8f07dad548153d5528bd09169f8c9ca7c87))
+* **cli:** 升级用户消息紧凑中性底色气泡并支持 VTE 滚轮加速与滚动条拖拽 ([37658d4](https://github.com/nolotus/bun-nolo/commit/37658d4d9beb5231757f7dc7b7edddd967c54a86))
+* **cli:** 在 RunRecord 中补记可信宿主来源的 callerAgentKey ([666281e](https://github.com/nolotus/bun-nolo/commit/666281e38e4fa4b48edb6eea26e0f54b98b3403d))
+* **cli:** 实现 reasoningEffort 随任务难度自动联动与生产 fail-closed 护栏 ([3fdea5f](https://github.com/nolotus/bun-nolo/commit/3fdea5f71b6707cf0fcb15a5d336c09582a880df))
+* **cli:** 宿主审批卡改成可选中的交互，覆盖浏览器与 MCP 审批 ([8cdd03d](https://github.com/nolotus/bun-nolo/commit/8cdd03d19b2ee6025fbfe2e39848ed920f70c638))
+* **cli:** 新增 24h 快败坏通道标注 healthContext 并补齐 CLI listAgents tierHints 透传 ([f7c5baa](https://github.com/nolotus/bun-nolo/commit/f7c5baaa2aaf1a5f30af3bacae97eb9bbf3ce19d))
+* **cli:** 补全 RunRecord 终态观测字段与服务端可信派发 callerAgentKey 归因 ([0845baa](https://github.com/nolotus/bun-nolo/commit/0845baadc382970ed55dcb87fb735386f3cf0f86))
+* **database:** 批量换签接口，签名绑定实际命中的文件主键 ([dba911b](https://github.com/nolotus/bun-nolo/commit/dba911bed997761f366889e4848ce3b1265fd34d))
+* **database:** 无状态短效签名读取 URL，给带不了 Authorization 的消费方用 ([547e06c](https://github.com/nolotus/bun-nolo/commit/547e06cdbed57d69356dd4aae16d0fcebd5d1030))
+* **rn:** 媒体接入公开确认与签名 URL ([01cadaf](https://github.com/nolotus/bun-nolo/commit/01cadaf2fc9e13123dd61bdffcb576e84bc05ea1))
+* **scripts:** read-only runtime resource inventory (Phase S0) ([5b9eac2](https://github.com/nolotus/bun-nolo/commit/5b9eac2987e74b3ef886bbc8994a6b15ba531fc2))
+* **server:** materialize built-in skill assets into the sandbox workspace ([90c8dd0](https://github.com/nolotus/bun-nolo/commit/90c8dd02009538774c8d94b9a2caeaaead622c24))
+* **share:** 公开发布面补 accessPolicy public，切 enforce 的前置 ([b44d3c6](https://github.com/nolotus/bun-nolo/commit/b44d3c64cdffe9dbbcb863e5f9375c58fb6c160a))
+* **sidebar:** add space-scoped creation and tidy workspace groups ([634da07](https://github.com/nolotus/bun-nolo/commit/634da078982b9958b26d550d71c0d3303a971299))
+* **tui:** animate thinking spinner in terminal window title ([3b0e83b](https://github.com/nolotus/bun-nolo/commit/3b0e83b500f465bceefbfc944a853d5ef0a9bc97))
+* **web:** 3D viewer for GLB artifacts in the file preview page ([5d637a2](https://github.com/nolotus/bun-nolo/commit/5d637a2dc36116865f79c15e5b13df1b3e38aeb4))
+* **web:** 媒体接入短时签名 URL ([6294262](https://github.com/nolotus/bun-nolo/commit/6294262f18b3179a4e968b7d41032ed356b955d5))
+
+### Bug Fixes
+
+* **agent-create:** derive the subscription footnote from the registry ([b426a94](https://github.com/nolotus/bun-nolo/commit/b426a945b7601b4cedee72abd62d8726f4314108))
+* **agent-create:** keep local-only keys off nolo and say what sharing does ([69b321d](https://github.com/nolotus/bun-nolo/commit/69b321d45804eaf9e36143463ee1f23c8903a4ed))
+* **agent-create:** tighten the quick-create first screen ([fad96f3](https://github.com/nolotus/bun-nolo/commit/fad96f35b1089d789b4c44586b0ea0587ace1bb0))
+* **agent-create:** translate remaining hardcoded copy and split plan keys ([940743d](https://github.com/nolotus/bun-nolo/commit/940743db7555e0351f76f78ba28a402589190c86))
+* **agent-form:** unify the thinking control and stop legacy flag overrides ([30c8ad5](https://github.com/nolotus/bun-nolo/commit/30c8ad56dbafff6fe4b9d1429a05743b58a0347f))
+* **agent-runtime:** refine confirm boundary and task continuity guidance ([7a0d8e7](https://github.com/nolotus/bun-nolo/commit/7a0d8e7480774b279014957f4b84b5b7f053ccf0))
+* **auth:** 登录页 GitHub 按钮补上品牌图标 ([30ed2eb](https://github.com/nolotus/bun-nolo/commit/30ed2ebf8537498f247332cd8be78a505f66d74e))
+* **cli:** 补上审批测试的类型缺口，过 typecheckCli 基线门 ([98d5e67](https://github.com/nolotus/bun-nolo/commit/98d5e677d602d776820eaf2fe7d6c147fd9b3aac))
+* **codex-oauth:** actually enable the 6.2 developer-prefix layout ([47f0db7](https://github.com/nolotus/bun-nolo/commit/47f0db73983388761180aaa04e6101984499b0eb))
+* **codex-oauth:** stop sending the agent prompt twice over the OAuth hop ([233f6f3](https://github.com/nolotus/bun-nolo/commit/233f6f35c80fbd7fda3bfaceb6a04f5ad74248f3))
+* **database:** 公开 metadata 字段白名单与匿名公开确认端点 ([1e5fc78](https://github.com/nolotus/bun-nolo/commit/1e5fc78b186fd745c7855d47c2b4f9f8144c0b17))
+* **db:** 拒绝通用 HTTP 路径写/改/删 sp: 命名空间，堵住跨 Space 越权 ([d8e9a16](https://github.com/nolotus/bun-nolo/commit/d8e9a1661f2318e8abcf2634833d909d33df6611))
+* **i18n:** add ja/de/es copy for the agent-create page ([44561cd](https://github.com/nolotus/bun-nolo/commit/44561cda3f6d7d1735a900dac6542cce1b2a405e))
+* **memory:** prepare local dialog before first work memory query ([d3b3fdf](https://github.com/nolotus/bun-nolo/commit/d3b3fdf93210321e5f76b70877a33c255a6b4581))
+* **render:** 文件页改接公开确认端点，恢复匿名公开媒体 ([97632aa](https://github.com/nolotus/bun-nolo/commit/97632aa014589a125ae4b9ec34cf614e36e02a29))
+* **server:** bind sandbox artifacts to the execution that produced them ([e7916b3](https://github.com/nolotus/bun-nolo/commit/e7916b38ce3ce54289046fed89850e288e52e917))
+* **server:** make Space uploads a Space asset and keep bookmarking out of authorization ([eb05fe3](https://github.com/nolotus/bun-nolo/commit/eb05fe3be120b63045d180d8bacafcb393b3feaf))
+* **server:** make upload ownership server-authoritative ([2dc70fc](https://github.com/nolotus/bun-nolo/commit/2dc70fcf3c4754afab9459e96ab37cba21adf114))
+* **server:** unify file-read authorization across metadata, content, HEAD and replicas ([ffb2889](https://github.com/nolotus/bun-nolo/commit/ffb288935084c3b707561ea7b301e9b44a793e8a))
+* **server:** 内联图只接受显式公开且来源可信的文件 ([d87900d](https://github.com/nolotus/bun-nolo/commit/d87900d88b46a4300f00df06cf60c9bc9e77e79d))
+* **server:** 模型看图不再绕过文件归属校验，堵住跨用户读取与 URL 外泄 ([8160405](https://github.com/nolotus/bun-nolo/commit/8160405576f3f9bc76b91d452e5cd9601adf119b))
+* **thinking:** align Hosted Kimi effort mapping and stop guessing wire values ([97b37df](https://github.com/nolotus/bun-nolo/commit/97b37df215a9532b10814e6a89e0da2720fbcfd6))
+* **tui:** preserve drafts during image path copying ([a4391e2](https://github.com/nolotus/bun-nolo/commit/a4391e2bf4d5945967234574444458955a335dcd))
+* **tui:** read the canvas from Ptyxis instead of its lying VTE reply ([ed50f58](https://github.com/nolotus/bun-nolo/commit/ed50f58a2932e1db4461fead07aeba9017495393))
+* **tui:** stop late rendering after terminal teardown ([fba1d98](https://github.com/nolotus/bun-nolo/commit/fba1d98105ff5f342319b5001a1edb67d8a9ef0a))
+* **tui:** treat trusted host canvas brightness as canvas evidence ([df96a36](https://github.com/nolotus/bun-nolo/commit/df96a362ff16fbb6e7ec7eeced1724ec0f9a66e8))
+* **types:** parameterise the MCP preset link slot so typecheck:web is green again ([9b61b0b](https://github.com/nolotus/bun-nolo/commit/9b61b0b9b0943f969afa7e8838fd2b85b9030fff))
+* **web:** preserve guest loading and restore eager signed-in create menu ([f25c809](https://github.com/nolotus/bun-nolo/commit/f25c80975fdf9482d09859f20be01755d8870e35))
+* **web:** restore sidebar workspace scrolling and short-column fallback ([5353081](https://github.com/nolotus/bun-nolo/commit/5353081e41d0e6bd97447b6cc2de2fd234ae440d))
+
+### Performance Improvements
+
+* **auth:** 账本审计改分页批读，默认仍串行，并发修掉共享事务竞争 ([d577c41](https://github.com/nolotus/bun-nolo/commit/d577c41b993f3fff714dd06a62083f51341213c8))
+* **codex-oauth:** cache the 6.2 system-prompt prefix from input ([484ba08](https://github.com/nolotus/bun-nolo/commit/484ba08d1306533f9639e816c839b2a06ad50480))
+
+
+## 0.251.0-alpha.1 (2026-11-20)
+
+### Features
+
+* **sandbox:** persist Space artifacts across hosted runs ([4a56584](https://github.com/nolotus/bun-nolo/commit/4a56584a4d894d23e209ad1055e1eb488d4e8c8c))
+
+### Bug Fixes
+
+* **browser:** make one-time click approval explicit ([87c7d14](https://github.com/nolotus/bun-nolo/commit/87c7d14bfe67ef05d1f30c9ddd94826eb0f2a951))
+* **ci:** make SSH egress test guard work on Windows ([9faf15a](https://github.com/nolotus/bun-nolo/commit/9faf15a14b16ffcd31f8a80a7b03a2ee14699b32))
+* **cli:** align release gates with authenticated broker and sandbox tools ([8939793](https://github.com/nolotus/bun-nolo/commit/893979388537063f1b68cd59fd027f167dc0f25b))
+* **cli:** identify legacy broker upgrade contention ([7677beb](https://github.com/nolotus/bun-nolo/commit/7677beb1279d489051cecb3463bd076158125684))
+* **cli:** preserve read-only tool restrictions across source updates ([829e30a](https://github.com/nolotus/bun-nolo/commit/829e30a208526f29d748fd28e977a95de06508f2))
+* **cli:** supervise the local authority broker independently ([c733176](https://github.com/nolotus/bun-nolo/commit/c733176b507241a1209c14b6870f5db0e2f82266))
+* **web:** advertise scoped MCP support for built-in auto turns ([f84f47e](https://github.com/nolotus/bun-nolo/commit/f84f47e60cd98b4817f785e8724f6a5bb619d686))
+* **web:** keep flat sidebar conversations at natural row height ([76383a3](https://github.com/nolotus/bun-nolo/commit/76383a31bba2a1dee2b4da428505a4677fb5be4a))
+* **web:** return foreground MCP confirmations to their originating turn ([96116c3](https://github.com/nolotus/bun-nolo/commit/96116c3a0f3708a0bf7e14dbfebb26c2eb609ddc))
+
+
+## 0.250.0-alpha.1 (2026-11-20)
+
+### Features
+
+* **mcp:** add full Odoo 19 Streamable HTTP MCP gateway, operator demo wiring, and Web tool discovery ([8fb7a2b](https://github.com/nolotus/bun-nolo/commit/8fb7a2b2194658976f53d7a1c42995a9ff04362a))
+
+### Performance Improvements
+
+* **app:** 日夜切换圆扩散改用线性半径，消除瞬间跳变的观感 ([a0b60ea](https://github.com/nolotus/bun-nolo/commit/a0b60ea2422dec6af1bf609bf982c464c8aade80))
+* **app:** 日夜切换改为整体淡入，去掉横穿文字的硬边圆扩散 ([3a4f4ea](https://github.com/nolotus/bun-nolo/commit/3a4f4ea607fab266655b9c115a36763b6200ab17))
+
+
+## 0.249.0-alpha.10 (2026-11-20)
+
+### Bug Fixes
+
+* **agent:** classify Gemini 4 Neon as extreme ([aad650c](https://github.com/nolotus/bun-nolo/commit/aad650c8c43294be4267a03b268b0ffc4ecf80ec))
+* **auth:** advertise HTTPS for hosted device authorization ([8b0c3c7](https://github.com/nolotus/bun-nolo/commit/8b0c3c71d14cfc38daf38cdbf3b00e169ebea086))
+* **web:** flatten sidebar conversation history ([cbe601b](https://github.com/nolotus/bun-nolo/commit/cbe601b09487480df05a356e9e1be8cf2f86df97))
+
+
+## 0.249.0-alpha.9 (2026-11-20)
+
+### Bug Fixes
+
+* **web:** routeState 按 unknown 收窄，修 typecheck:ci 失败 ([4684bbd](https://github.com/nolotus/bun-nolo/commit/4684bbda8c191ce2a6ec98d3182ed13752b72cc6))
+
+
+## 0.249.0-alpha.8 (2026-11-20)
+
+### Performance Improvements
+
+* **web:** 打开即可打字并无缝跳转对话（修三个结构性阻塞） ([df9f34a](https://github.com/nolotus/bun-nolo/commit/df9f34a4f03904733530b8106b6fc29b98e74428))
+* **web:** 首屏提前发出 routes 与词典，压平两层请求瀑布 ([de86de2](https://github.com/nolotus/bun-nolo/commit/de86de23f7fffefdccdeab6c5180197e85c913fd))
+
+
+## 0.249.0-alpha.7 (2026-11-19)
+
+### Performance Improvements
+
+* **web:** 访客首页只加载访客词典，进入应用前补齐整包 ([bb9c9bf](https://github.com/nolotus/bun-nolo/commit/bb9c9bfb8e51eef1f85c2fd239c5debeae915d12))
+
+
+## 0.249.0-alpha.6 (2026-11-19)
+
+### Performance Improvements
+
+* **web:** 编排演示延迟到进入视口再挂载 ([f123b2b](https://github.com/nolotus/bun-nolo/commit/f123b2b6b4f5eec3a5b804288f2f4a99cb1243ef))
+
+
+## 0.249.0-alpha.5 (2026-11-19)
+
+### Bug Fixes
+
+* **agent-runtime:** detach 回执带上近场 turnAction 指引 ([64dbe3b](https://github.com/nolotus/bun-nolo/commit/64dbe3be04dd3ee157e81969b338902ad14776ef))
+
+### Performance Improvements
+
+* **web:** 删除访客首页的 ?present=1 演讲翻页模式 ([cb65a31](https://github.com/nolotus/bun-nolo/commit/cb65a317bb71fff73483c6ca2a45df2454f065b9))
+* **web:** 登录态首页面板拆成 lazy chunk，访客不再拉内容列表 ([678710e](https://github.com/nolotus/bun-nolo/commit/678710ea68680d704465c5486b8664f32ea9b599))
+
+
+## 0.249.0-alpha.4 (2026-11-19)
+
+### Performance Improvements
+
+* **web:** 清空访客首页的 react-aria 五条静态边 ([6fc9f96](https://github.com/nolotus/bun-nolo/commit/6fc9f9613706d2f2f0d3a0ea0f862b35f87c6955))
+
+
+## 0.249.0-alpha.3 (2026-11-19)
+
+### Performance Improvements
+
+* **ai:** 拆出零依赖的 prompt skill 偏好层，entry 减 303KB ([d12b7ec](https://github.com/nolotus/bun-nolo/commit/d12b7ec6646e7a65994d99977dd5743e36d0084b))
+
+
+## 0.249.0-alpha.2 (2026-11-19)
+
+### Performance Improvements
+
+* **web:** 移除访客也付费的 ChatSidebar 无条件预取 ([26475f5](https://github.com/nolotus/bun-nolo/commit/26475f5ddca12acad8d1e12ba07a325765b34dc1))
+
+
+## 0.249.0-alpha.1 (2026-11-19)
+
+### Features
+
+* **agent-runtime:** 系统层写入「逐个验证 ≠ 逐个实现」的串行边界 ([6f3ca19](https://github.com/nolotus/bun-nolo/commit/6f3ca190a34a4b744adac0156478faf1d9527559))
+
+### Bug Fixes
+
+* **memory:** clarify when to use work mode and goal requirements ([0abc48f](https://github.com/nolotus/bun-nolo/commit/0abc48f604d3dc4dfd6bbd2a439228fc9df93fc1))
+
+
+## 0.248.0-alpha.2 (2026-11-19)
+
+### Bug Fixes
+
+* **web:** route foreground turn confirmations to the original server ([aa0a46c](https://github.com/nolotus/bun-nolo/commit/aa0a46c6408be63f00239b80390b5b48896dabde))
+
+
+## 0.248.0-alpha.1 (2026-11-19)
+
+### Features
+
+* **render:** 游客页左上角品牌入口可点回首页 ([5e54232](https://github.com/nolotus/bun-nolo/commit/5e542324baee7433021d50b7f3a84485cc436ed1))
+
+### Bug Fixes
+
+* **home:** 去掉 landing 的 scroll-snap，滚动不再粘滞 ([dfc04fd](https://github.com/nolotus/bun-nolo/commit/dfc04fde1e7e7acc711803c492d4514ef11d9e38))
+
+
+## 0.247.0-alpha.2 (2026-11-19)
+
+### Bug Fixes
+
+* **cli:** persist verified source for direct work memory writes ([e2b6c98](https://github.com/nolotus/bun-nolo/commit/e2b6c988759dcb1e55113072ff46ace90e888525))
+
+
+## 0.247.0-alpha.1 (2026-11-19)
 
 ### Features
 
@@ -8,21 +309,16 @@
 * **cli:** TUI 显示 agent 产出的图片产物 ([5247e3f](https://github.com/nolotus/bun-nolo/commit/5247e3f18917363cfe9e78226264e0541031ada5))
 * **mcp:** add Odoo Alpha demo and self-hosted preset ([6f9c250](https://github.com/nolotus/bun-nolo/commit/6f9c250f1c18d1a17e491b2f2e6d0ff88a9c96f0))
 * **mcp:** add self-hosted Odoo connection preset ([bc156e4](https://github.com/nolotus/bun-nolo/commit/bc156e4e01d4eafc62762b12d3c7f2f673ad2e42))
-* **mcp:** 新增 GitHub 官方 MCP Server 预设 ([0ae38c6](https://github.com/nolotus/bun-nolo/commit/0ae38c69f538e9c7b97c2d1903a868067ad373e7))
 * **mcp:** 新增 Zoho Calendar 预设，并把预设 id 收敛为单一真源 ([9887acc](https://github.com/nolotus/bun-nolo/commit/9887accc430481a0b7fb4c4afe4ce988d96079f1))
-* **render:** 游客页左上角品牌入口可点回首页 ([5e54232](https://github.com/nolotus/bun-nolo/commit/5e542324baee7433021d50b7f3a84485cc436ed1))
 * **skills:** add opt-in unslop-ui to the market ([74cbb8e](https://github.com/nolotus/bun-nolo/commit/74cbb8e67dab9eb644973082ce1b97752ba07738))
-* **skills:** add website replication guidance to the catalog ([365eacd](https://github.com/nolotus/bun-nolo/commit/365eacda18522da3904c1553aa74bf4537f7f105))
 * **skills:** consolidate overlapping marketplace entries ([6c30e53](https://github.com/nolotus/bun-nolo/commit/6c30e53dd41c176983e67f8a1e9489c1006d9899))
 
 ### Bug Fixes
 
 * **ci:** handle CLI typecheck engine exit codes ([0f816e7](https://github.com/nolotus/bun-nolo/commit/0f816e762023e918a33d61060d47d8bb0b2e2652))
 * **cli:** open rendered assistant links on Ctrl-click ([736fcd3](https://github.com/nolotus/bun-nolo/commit/736fcd311c83884694073d0328113af700b17bc0))
-* **cli:** persist verified source for direct work memory writes ([e2b6c98](https://github.com/nolotus/bun-nolo/commit/e2b6c988759dcb1e55113072ff46ace90e888525))
 * **cli:** 子 run 不再被内层 nolo 命令判死 ([39ce561](https://github.com/nolotus/bun-nolo/commit/39ce561c7716ca1e99dbaf459e92ebf2c4ea4e86))
 * **cli:** 浏览器授权改用专用确认端口，视觉与文案一并收敛 ([0046afd](https://github.com/nolotus/bun-nolo/commit/0046afdd7241af0e7bb579983febe7250d84e267))
-* **home:** 去掉 landing 的 scroll-snap，滚动不再粘滞 ([dfc04fd](https://github.com/nolotus/bun-nolo/commit/dfc04fde1e7e7acc711803c492d4514ef11d9e38))
 * **runtime:** load workspace AGENTS.md by default within budget ([56ed99b](https://github.com/nolotus/bun-nolo/commit/56ed99bfb7737140c737ff2ca758f365d6f6da2d))
 * **tui:** retain links panel during streaming replies ([ad76a7c](https://github.com/nolotus/bun-nolo/commit/ad76a7c0285ad8e8787c556841dbb293a719e0ed))
 * **ui:** animate trigger-based popovers and menus from trigger origin ([f1b0ae7](https://github.com/nolotus/bun-nolo/commit/f1b0ae78a5baca01c560dc182d9f00cca0c5e868))
@@ -32,28 +328,45 @@
 * **typecheck:** 默认引擎切换到 tsrs，tsc 保留兜底 ([735cc94](https://github.com/nolotus/bun-nolo/commit/735cc94682b20088f561f7b94d061fdf61e21873))
 
 
-## 0.227.2 (2026-11-19)
+## 0.246.0-alpha.1 (2026-11-19)
+
+### Features
+
+* **skills:** add website replication guidance to the catalog ([365eacd](https://github.com/nolotus/bun-nolo/commit/365eacda18522da3904c1553aa74bf4537f7f105))
+
+
+## 0.245.0-alpha.1 (2026-11-19)
+
+### Features
+
+* **mcp:** 新增 GitHub 官方 MCP Server 预设 ([0ae38c6](https://github.com/nolotus/bun-nolo/commit/0ae38c69f538e9c7b97c2d1903a868067ad373e7))
+
+
+## 0.244.0-alpha.4 (2026-11-19)
+
+### Bug Fixes
+
+* **chat:** 未完成回复的重试先就地确认一次 ([39bb68e](https://github.com/nolotus/bun-nolo/commit/39bb68e6061b589bc35db946fa57638b200250db))
+
+
+## 0.244.0-alpha.3 (2026-11-19)
 
 ### Bug Fixes
 
 * **chat:** 明确追赶信号绕过补读节流，推断信号仍节流 ([ddc54ea](https://github.com/nolotus/bun-nolo/commit/ddc54ea6a0cf39e96488f4116a757b220dae3fa9))
-* **chat:** 未完成回复提示去掉边框盒子，改成一行无边框提示 ([b205fe0](https://github.com/nolotus/bun-nolo/commit/b205fe0025839b9ccb1008e6f9018f63b1aed9cf))
-* **chat:** 未完成回复的重试先就地确认一次 ([39bb68e](https://github.com/nolotus/bun-nolo/commit/39bb68e6061b589bc35db946fa57638b200250db))
 
 
-## 0.227.1 (2026-11-19)
+## 0.244.0-alpha.2 (2026-11-19)
 
 ### Bug Fixes
 
-* **desktop:** electrobun 依赖回到 2.0.6，并追溯登记 main 发布合并提交 ([ec8f3ba](https://github.com/nolotus/bun-nolo/commit/ec8f3bae3a7e8b50525f76332b87fbb51c923546))
+* **chat:** 未完成回复提示去掉边框盒子，改成一行无边框提示 ([b205fe0](https://github.com/nolotus/bun-nolo/commit/b205fe0025839b9ccb1008e6f9018f63b1aed9cf))
 
 
-## 0.227.0 (2026-11-19)
+## 0.244.0-alpha.1 (2026-11-19)
 
 ### Features
 
-* **agent:** /create/agent 平台模型旁新增「查看价格」入口 ([a5f1105](https://github.com/nolotus/bun-nolo/commit/a5f1105937502d1f5228b5b3d74b6550acdaf5ef))
-* **ai:** 平台模型目录换代 Kimi K3.1 Pro，五条旧代撤下并透明指向接替者 ([f0f08f7](https://github.com/nolotus/bun-nolo/commit/f0f08f710ac9d35f9fe0f82a5fdc27a455d57f09))
 * **antigravity:** register verified Gemini Neon effort variants ([bc7edc2](https://github.com/nolotus/bun-nolo/commit/bc7edc205d7930892e519347de603c32f4a44d92))
 * **gemini:** add Neon hosting with consistent synchronous billing ([c339738](https://github.com/nolotus/bun-nolo/commit/c33973834942d56e6e6b7c81ac8223e31f7d440a))
 * **search:** add opt-in DeepSeek search provider ([460fcd1](https://github.com/nolotus/bun-nolo/commit/460fcd175a111a8ec13f94cd23cf81155230f983))
@@ -62,23 +375,52 @@
 
 * **agent:** require task-specific evidence for difficulty escalation ([05a0f8a](https://github.com/nolotus/bun-nolo/commit/05a0f8a34388b355bbfbbbf6cf4113db2efe7975))
 * **agent:** verify user outcomes before closing tasks ([b7d75d4](https://github.com/nolotus/bun-nolo/commit/b7d75d438ea9968ae4bca135879cc01ede140025))
-* **app:** 删除前向服务端确认实体不存在再清理残留行 ([51f3825](https://github.com/nolotus/bun-nolo/commit/51f382523a938f3f14d41eb176d8a4637d6656c0))
-* **chat:** preserve first-send ownership and report unstarted replies ([6c5e841](https://github.com/nolotus/bun-nolo/commit/6c5e84184d659ca984206bf8ea0dd648c407756a))
 * **cli:** compact historical tool calls without recorded results ([c7d50a6](https://github.com/nolotus/bun-nolo/commit/c7d50a6200a3811a8ade2c937e2319613c7b5268))
-* **cli:** 优先读取 Wayland 剪贴板的 UTF-8 文本 ([2cba312](https://github.com/nolotus/bun-nolo/commit/2cba3123d28aa66274def4a225c7583ea8e9665c))
 * **context:** compact interrupted tool batches across CLI and web ([ae3ffa8](https://github.com/nolotus/bun-nolo/commit/ae3ffa836e8d443c2b1eaeff4ad17b9ffaa63a3b))
-* **database:** 同步失败日志带上服务端稳定错误码 ([b213e6c](https://github.com/nolotus/bun-nolo/commit/b213e6c43eb7bbd194826ee2ad013cf7ee1aa118))
-* **desktop:** /rpc/* 不再落 SPA 壳，桌面不再为内嵌 runtime 打误导性 error ([7a513ac](https://github.com/nolotus/bun-nolo/commit/7a513ac39e55324956b910f9edbd784c2d17752b))
-* **desktop:** 4K 下软化活动指示器并给对话页「更多」按钮加毛玻璃底 ([ab8259b](https://github.com/nolotus/bun-nolo/commit/ab8259bf65f732daad3c17935c4e0528fb8cec1e))
-* **desktop:** 升级 electrobun 到 2.0.6 ([799963e](https://github.com/nolotus/bun-nolo/commit/799963e4b085d2f3c13f2f2166ed064499a69c10))
-* **desktop:** 桌面 turn 请求带上会话 bearer，修复已登录却 AUTH_NO_TOKEN ([6499b4a](https://github.com/nolotus/bun-nolo/commit/6499b4ae6f8b450ca1bfea3671d1bc2be0a60f60))
-* **desktop:** 桌面凭据链读旧文件库并统一删除语义 ([5ed5498](https://github.com/nolotus/bun-nolo/commit/5ed5498bd6984b47024d62961303ff99362dabb6))
-* **desktop:** 桌面壳按系统 locale 注入界面语言 ([4b4fa8f](https://github.com/nolotus/bun-nolo/commit/4b4fa8f96377cb5d9ca119208ebefdec793d36c7))
 * **openai:** scope GPT-6.2 Responses prompt layout to official routes ([7398e8d](https://github.com/nolotus/bun-nolo/commit/7398e8da3bf50341221945c7f77d367c551ac9c4))
 * **tui:** retry terminal background query after cold mount ([4273be7](https://github.com/nolotus/bun-nolo/commit/4273be7630106ffb7894da1eb352cba1363a2099))
 
 
-## 0.226.0 (2026-11-18)
+## 0.243.0-alpha.4 (2026-11-19)
+
+### Bug Fixes
+
+* **database:** 同步失败日志带上服务端稳定错误码 ([b213e6c](https://github.com/nolotus/bun-nolo/commit/b213e6c43eb7bbd194826ee2ad013cf7ee1aa118))
+
+
+## 0.243.0-alpha.3 (2026-11-18)
+
+### Bug Fixes
+
+* **desktop:** /rpc/* 不再落 SPA 壳，桌面不再为内嵌 runtime 打误导性 error ([7a513ac](https://github.com/nolotus/bun-nolo/commit/7a513ac39e55324956b910f9edbd784c2d17752b))
+
+
+## 0.243.0-alpha.2 (2026-11-18)
+
+### Bug Fixes
+
+* **cli:** 优先读取 Wayland 剪贴板的 UTF-8 文本 ([2cba312](https://github.com/nolotus/bun-nolo/commit/2cba3123d28aa66274def4a225c7583ea8e9665c))
+* **desktop:** 4K 下软化活动指示器并给对话页「更多」按钮加毛玻璃底 ([ab8259b](https://github.com/nolotus/bun-nolo/commit/ab8259bf65f732daad3c17935c4e0528fb8cec1e))
+* **desktop:** 桌面凭据链读旧文件库并统一删除语义 ([5ed5498](https://github.com/nolotus/bun-nolo/commit/5ed5498bd6984b47024d62961303ff99362dabb6))
+
+
+## 0.243.0-alpha.1 (2026-11-18)
+
+### Features
+
+* **agent:** /create/agent 平台模型旁新增「查看价格」入口 ([a5f1105](https://github.com/nolotus/bun-nolo/commit/a5f1105937502d1f5228b5b3d74b6550acdaf5ef))
+* **ai:** 平台模型目录换代 Kimi K3.1 Pro，五条旧代撤下并透明指向接替者 ([f0f08f7](https://github.com/nolotus/bun-nolo/commit/f0f08f710ac9d35f9fe0f82a5fdc27a455d57f09))
+
+### Bug Fixes
+
+* **app:** 删除前向服务端确认实体不存在再清理残留行 ([51f3825](https://github.com/nolotus/bun-nolo/commit/51f382523a938f3f14d41eb176d8a4637d6656c0))
+* **chat:** preserve first-send ownership and report unstarted replies ([6c5e841](https://github.com/nolotus/bun-nolo/commit/6c5e84184d659ca984206bf8ea0dd648c407756a))
+* **desktop:** 升级 electrobun 到 2.0.6 ([799963e](https://github.com/nolotus/bun-nolo/commit/799963e4b085d2f3c13f2f2166ed064499a69c10))
+* **desktop:** 桌面 turn 请求带上会话 bearer，修复已登录却 AUTH_NO_TOKEN ([6499b4a](https://github.com/nolotus/bun-nolo/commit/6499b4ae6f8b450ca1bfea3671d1bc2be0a60f60))
+* **desktop:** 桌面壳按系统 locale 注入界面语言 ([4b4fa8f](https://github.com/nolotus/bun-nolo/commit/4b4fa8f96377cb5d9ca119208ebefdec793d36c7))
+
+
+## 0.242.0-alpha.1 (2026-11-18)
 
 ### Features
 
@@ -110,7 +452,7 @@
 * **web:** 按需懒加载首屏与弹窗重型模块减小入口预载体积 ([5352786](https://github.com/nolotus/bun-nolo/commit/53527861004ffc604f68ca06bb6d0cefad8903a1))
 
 
-## 0.225.0 (2026-11-18)
+## 0.241.0-alpha.1 (2026-11-18)
 
 ### Features
 
@@ -169,32 +511,33 @@
 * **server:** index scheduled automations in memory and enforce ownerAgentKey ownership ([1da0d08](https://github.com/nolotus/bun-nolo/commit/1da0d08229c1ef0d54fa6719df2b8b582353d720))
 
 
-## 0.224.1 (2026-11-17)
+## 0.240.0-alpha.3 (2026-11-17)
 
 ### Bug Fixes
 
 * **cli:** exclude alpha tags from stable release gate base and omit undefined title ([13a3043](https://github.com/nolotus/bun-nolo/commit/13a30431a52864281d7bdc1ec1575c335a35a96a))
 
 
-## 0.224.0 (2026-11-17)
-
-### Features
-
-* **ci:** 给 scripts/ci 与 scripts/ops 补类型门（带基线，只拦新增） ([8a34699](https://github.com/nolotus/bun-nolo/commit/8a34699c35449418039de647bb3f7f49e9238ad9))
+## 0.240.0-alpha.2 (2026-11-17)
 
 ### Bug Fixes
 
 * **auth:** prevent recursive cluster peer lookup loop and cache misses ([bf4b8d9](https://github.com/nolotus/bun-nolo/commit/bf4b8d96dae6b1e34f844a4032b5074b6196b958))
 
 
-## 0.223.0 (2026-11-17)
+## 0.240.0-alpha.1 (2026-11-17)
+
+### Features
+
+* **ci:** 给 scripts/ci 与 scripts/ops 补类型门（带基线，只拦新增） ([8a34699](https://github.com/nolotus/bun-nolo/commit/8a34699c35449418039de647bb3f7f49e9238ad9))
+
+
+## 0.239.0-alpha.1 (2026-11-17)
 
 ### Features
 
 * **agent-runtime:** 支持 Antigravity Gemini 4 Carbon 的 wire 折叠与目录条目 ([1bf14ee](https://github.com/nolotus/bun-nolo/commit/1bf14ee4784a6a42ec7fc4bbd6dec18226a6605a))
 * **ai:** antigravity 目录补齐 claude-sonnet-4-6，与 5.5 两档并存 ([2273a6d](https://github.com/nolotus/bun-nolo/commit/2273a6d20416ae2982aaf5124e1aab80260b85d2))
-* **cli:** default write dispatches to the host instead of a docker sandbox ([dbd726c](https://github.com/nolotus/bun-nolo/commit/dbd726caa88ce4b16b09d9d848b6488eeb770563))
-* **cli:** show one row per tool call with a family icon ([1831021](https://github.com/nolotus/bun-nolo/commit/1831021b80f7cc0bdf391f8e840818871dd580b7))
 
 ### Bug Fixes
 
@@ -206,121 +549,204 @@
 * **cli:** 同族连续工具行省略重复族图标 ([139ff8d](https://github.com/nolotus/bun-nolo/commit/139ff8db43fdc5ccbe7dcbd2f4171ccb578580a4))
 * **cli:** 探不到终端底色时 TUI 仍有底色 ([bcb315e](https://github.com/nolotus/bun-nolo/commit/bcb315e26da7352cbeda29a040f5f5fee12e48c9))
 * **cli:** 状态行去噪并让输入区底色边缘成为边界 ([7750781](https://github.com/nolotus/bun-nolo/commit/77507813e1bb64c89ab72eca1624f505b96d7999))
-* **database:** 本地 LevelDB 路径允许覆盖，修测试污染与并发抢锁 ([f4eba4f](https://github.com/nolotus/bun-nolo/commit/f4eba4f4da55b07c1b41da238ddf3f166080882c))
 * **infra:** 基础设施 IP 收敛到单一真源，修紧急接管部署到旧机 ([28f463c](https://github.com/nolotus/bun-nolo/commit/28f463c9aa7a5b7f4185ed708be57670935e3986))
-* **memory:** bind tool attribution to execution context, not the open view ([0fa73f3](https://github.com/nolotus/bun-nolo/commit/0fa73f3fc86fa023e97f73b8b189480cf0bcbdfa))
-* **memory:** surface work memory write conflicts instead of silent success ([194fa3b](https://github.com/nolotus/bun-nolo/commit/194fa3be4de85be5a864f46b11a123eb4b654bb2))
-* **tools:** attach skills and agents to the calling dialog, not the open one ([9d80f84](https://github.com/nolotus/bun-nolo/commit/9d80f84614e8db4386572a4cf5627be17f5a847f))
-* **tools:** pin image tool attribution before the request, not after it ([e0e2a4d](https://github.com/nolotus/bun-nolo/commit/e0e2a4db089635bdd184a8ca8d5ef54423ec4bd2))
-* **tools:** resolve artifact and subtask attribution from the call, not the open dialog ([92c23c1](https://github.com/nolotus/bun-nolo/commit/92c23c1d852b7e47c631fe2f2de76f64746c0b31))
-* **tools:** resolve request attribution from the call context, never the open dialog ([6f9b8b2](https://github.com/nolotus/bun-nolo/commit/6f9b8b23379836c4351f1144943a45e609a4a99d))
-* **tui:** probe native terminal background once at startup ([9daf23d](https://github.com/nolotus/bun-nolo/commit/9daf23d6a20ee27afe5dee7baa84ccf9ae1c6509))
 
 
-## 0.222.0 (2026-11-17)
+## 0.238.0-alpha.1 (2026-11-17)
 
 ### Features
 
-* **auth:** add Google web login with tab-bound completion ([6c45425](https://github.com/nolotus/bun-nolo/commit/6c4542505987efcc3ed151ee3c01d6efbcaf79ff))
-* **auth:** add same-origin Google login and explicit account binding ([45f8e13](https://github.com/nolotus/bun-nolo/commit/45f8e13c4cdb9b729e996f69dc448ec9ab523004))
-* **auth:** define Google login and external account activation contracts ([c7cbbfd](https://github.com/nolotus/bun-nolo/commit/c7cbbfd0203593dc3ded83e639fa4f1ff7ace6d4))
-* **auth:** support encrypted systemd Google credentials ([c954f7a](https://github.com/nolotus/bun-nolo/commit/c954f7af68993b935aa8e3c009c3cdbad2372be7))
+* **cli:** default write dispatches to the host instead of a docker sandbox ([dbd726c](https://github.com/nolotus/bun-nolo/commit/dbd726caa88ce4b16b09d9d848b6488eeb770563))
+
+### Bug Fixes
+
+* **database:** 本地 LevelDB 路径允许覆盖，修测试污染与并发抢锁 ([f4eba4f](https://github.com/nolotus/bun-nolo/commit/f4eba4f4da55b07c1b41da238ddf3f166080882c))
+* **tools:** attach skills and agents to the calling dialog, not the open one ([9d80f84](https://github.com/nolotus/bun-nolo/commit/9d80f84614e8db4386572a4cf5627be17f5a847f))
+* **tools:** resolve artifact and subtask attribution from the call, not the open dialog ([92c23c1](https://github.com/nolotus/bun-nolo/commit/92c23c1d852b7e47c631fe2f2de76f64746c0b31))
+* **tools:** resolve request attribution from the call context, never the open dialog ([6f9b8b2](https://github.com/nolotus/bun-nolo/commit/6f9b8b23379836c4351f1144943a45e609a4a99d))
+
+
+## 0.237.0-alpha.1 (2026-11-17)
+
+### Features
+
+* **cli:** show one row per tool call with a family icon ([1831021](https://github.com/nolotus/bun-nolo/commit/1831021b80f7cc0bdf391f8e840818871dd580b7))
+
+### Bug Fixes
+
+* **memory:** bind tool attribution to execution context, not the open view ([0fa73f3](https://github.com/nolotus/bun-nolo/commit/0fa73f3fc86fa023e97f73b8b189480cf0bcbdfa))
+* **tools:** pin image tool attribution before the request, not after it ([e0e2a4d](https://github.com/nolotus/bun-nolo/commit/e0e2a4db089635bdd184a8ca8d5ef54423ec4bd2))
+
+
+## 0.236.0-alpha.2 (2026-11-17)
+
+### Bug Fixes
+
+* **memory:** surface work memory write conflicts instead of silent success ([194fa3b](https://github.com/nolotus/bun-nolo/commit/194fa3be4de85be5a864f46b11a123eb4b654bb2))
+* **tui:** probe native terminal background once at startup ([9daf23d](https://github.com/nolotus/bun-nolo/commit/9daf23d6a20ee27afe5dee7baa84ccf9ae1c6509))
+
+
+## 0.236.0-alpha.1 (2026-11-17)
+
+### Features
+
 * **chat:** show persisted TUI subagents in a split agent panel ([1bef040](https://github.com/nolotus/bun-nolo/commit/1bef040ffa8ee41d9f3b7a579b511edc2b14139e))
-* **cli:** pin adaptive background task list to terminal top ([9e88073](https://github.com/nolotus/bun-nolo/commit/9e88073bef375bcbce3cd2578c8b3537cdea697d))
-* **context:** project work-attributed summaries without splitting tool groups ([8439906](https://github.com/nolotus/bun-nolo/commit/8439906ba6315354a056b6d90b7b0c82f35d67ea))
-* **database:** add scoped local broker conditional writes ([90f9253](https://github.com/nolotus/bun-nolo/commit/90f9253b8e22ad82c00dd4e15042e36475b49bc8))
 * **identity:** open Google account security in the browser ([23dfc3d](https://github.com/nolotus/bun-nolo/commit/23dfc3d864da822c8f29928352bb001ccb569f6c))
-* **mcp:** add local Zoho Mail OAuth and guarded MCP execution ([879c818](https://github.com/nolotus/bun-nolo/commit/879c818946c753afe2a1d964c86c9a045d59ee39))
 * **memory:** connect source-backed work context across clients ([619c0c4](https://github.com/nolotus/bun-nolo/commit/619c0c4f6845b1f79666875329814c63c914b026))
-* **memory:** retire fixed preferences and user global prompt ([ba08c51](https://github.com/nolotus/bun-nolo/commit/ba08c512997f874c4370a8d4b1c7e31a1c9a5f3d))
-* **plugins:** add opt-in music and calendar navigation and retire project entry points ([8833ef0](https://github.com/nolotus/bun-nolo/commit/8833ef0bf82073f097ac962f652b7dd376682f1a))
-* **runtime:** define evidence-bound work continuity contracts ([da3775a](https://github.com/nolotus/bun-nolo/commit/da3775a91b39a6f9d228bd64d51cd3df8e0ad7ce))
+
+### Bug Fixes
+
+* **agent:** grade task difficulty before selecting delegates ([b2b4a45](https://github.com/nolotus/bun-nolo/commit/b2b4a45e1aac5b2c9966f4bf21c2a4a7d1d97494))
+* **cli:** scope restart guards to dialog and live host resources ([9f53545](https://github.com/nolotus/bun-nolo/commit/9f53545c6b36a500d1fccf533b4955b75869dbf1))
+* **cli:** 活动指示符改为 braille 转圈帧 ([1d9ee8b](https://github.com/nolotus/bun-nolo/commit/1d9ee8b6ef4dffc122f61fdbe022bf2e34acb6e1))
+* **release:** map public identity imports at projection boundary ([9936f86](https://github.com/nolotus/bun-nolo/commit/9936f86b97f5379e4863acca500d5dbe57760d4d))
+* **tui:** unify top task dock and separate composer draft ([2e3feed](https://github.com/nolotus/bun-nolo/commit/2e3feed28dd8e40f706530cbd16a1bdb937c3f7a))
+
+
+## 0.235.0-alpha.2 (2026-11-17)
+
+### Bug Fixes
+
+* **cli:** restore unique piped image attachment receipts ([67b2356](https://github.com/nolotus/bun-nolo/commit/67b23563029d14cc387bffbc640ee132628a4091))
+
+
+## 0.235.0-alpha.1 (2026-11-17)
+
+### Features
+
+* **cli:** pin adaptive background task list to terminal top ([9e88073](https://github.com/nolotus/bun-nolo/commit/9e88073bef375bcbce3cd2578c8b3537cdea697d))
+* **database:** add scoped local broker conditional writes ([90f9253](https://github.com/nolotus/bun-nolo/commit/90f9253b8e22ad82c00dd4e15042e36475b49bc8))
+* **mcp:** add local Zoho Mail OAuth and guarded MCP execution ([879c818](https://github.com/nolotus/bun-nolo/commit/879c818946c753afe2a1d964c86c9a045d59ee39))
 * **secrets:** add explicit-save private credential input in TUI ([7acf65a](https://github.com/nolotus/bun-nolo/commit/7acf65ae2012492f352d564e5809ed435c7f14ad))
 * **secrets:** present credential requests inline in their conversation ([9fa8bde](https://github.com/nolotus/bun-nolo/commit/9fa8bde189a6198dae3d7e3b4ffce6586edfd11d))
 * **skills:** add MiHome guidance and strengthen Android phone workflow ([37cdbf7](https://github.com/nolotus/bun-nolo/commit/37cdbf73f2b5a025dd02928bc13dbd4d1aafa2f5))
 
 ### Bug Fixes
 
-* **agent-runtime:** balance planning scrutiny and investment checkpoints ([4ab5cda](https://github.com/nolotus/bun-nolo/commit/4ab5cda902c3d5493e7aaa18f343e63286850740))
-* **agent:** accept empty fragment placeholders in normal discovery ([200358e](https://github.com/nolotus/bun-nolo/commit/200358e3179c8c73f81b13c5efe9f1507540b962))
-* **agent:** grade task difficulty before selecting delegates ([b2b4a45](https://github.com/nolotus/bun-nolo/commit/b2b4a45e1aac5b2c9966f4bf21c2a4a7d1d97494))
 * **agent:** keep speed samples outside candidate fragment integrity ([67050b6](https://github.com/nolotus/bun-nolo/commit/67050b6ccab6f9f40885bb925926021b583a9f18))
-* **agent:** preserve complete discovery evidence with safe fragment recovery ([d8b4ced](https://github.com/nolotus/bun-nolo/commit/d8b4ced9763afd407c7f76b22b6c359b4676d6d0))
-* **agent:** require real acceptance without blocking test deployment ([d650cdf](https://github.com/nolotus/bun-nolo/commit/d650cdf67afbfa633d8323d383f0fa3cc98eb88b))
-* **agent:** scope model family preference to frontend design ([2ca14d8](https://github.com/nolotus/bun-nolo/commit/2ca14d8766540efe06ef71aa968bbe4136f07245))
-* **agy:** route Argon to available reasoning variants ([9b0d0e0](https://github.com/nolotus/bun-nolo/commit/9b0d0e06eb4c2be54cc8a7200492170c09d469ef))
 * **auth:** isolate concurrent Google transaction cookies ([c5c48cc](https://github.com/nolotus/bun-nolo/commit/c5c48cc92695bf7e1b8f0c453eec990dce57d898))
-* **auth:** preserve authority availability errors across authentication ([769ce1d](https://github.com/nolotus/bun-nolo/commit/769ce1d08316b106fb99b8ccc15d5cab186ca779))
 * **auth:** scope Google session requests to browser authority ([dccf32a](https://github.com/nolotus/bun-nolo/commit/dccf32a668efc6e4094884cb86712627d52777ba))
-* **chat:** annotate sidebar section occurrence type ([67186b8](https://github.com/nolotus/bun-nolo/commit/67186b81560f531714122458ba1d0fa0f066c67c))
-* **chat:** default sidebar to all with account-scoped filters ([5151a52](https://github.com/nolotus/bun-nolo/commit/5151a5207171b675acd4cbfd511e54c933bb19b3))
-* **chat:** keep repeated sidebar date sections uniquely keyed ([042f8b0](https://github.com/nolotus/bun-nolo/commit/042f8b0ff6c9ec6a2a2996e16760dd3041ae3da5))
-* **chat:** keep web reading stable after sending messages ([b24061c](https://github.com/nolotus/bun-nolo/commit/b24061c6449928f905dd41d530a0dd2b31b1ba95))
-* **chat:** simplify choice panel borders while retaining focus ([c8026fd](https://github.com/nolotus/bun-nolo/commit/c8026fd84c52399c40e87ad031ba1741b02a283e))
 * **cli:** normalize stored tool results before manual compaction ([f3af18e](https://github.com/nolotus/bun-nolo/commit/f3af18eaec0410d1ca80b410592aef4c774d78f3))
-* **cli:** preserve durable context across manual compact forks ([123d71c](https://github.com/nolotus/bun-nolo/commit/123d71c1673c7179e148bcf169e500bb5b9bc3d3))
 * **cli:** preserve stored message identity in compaction ([136721e](https://github.com/nolotus/bun-nolo/commit/136721eef63c3b2fa318d8ddaf5e6c2645f740ed))
-* **cli:** restore unique piped image attachment receipts ([67b2356](https://github.com/nolotus/bun-nolo/commit/67b23563029d14cc387bffbc640ee132628a4091))
-* **cli:** scope restart guards to dialog and live host resources ([9f53545](https://github.com/nolotus/bun-nolo/commit/9f53545c6b36a500d1fccf533b4955b75869dbf1))
-* **cli:** 活动指示符改为 braille 转圈帧 ([1d9ee8b](https://github.com/nolotus/bun-nolo/commit/1d9ee8b6ef4dffc122f61fdbe022bf2e34acb6e1))
-* **instabox:** handle changing free runtime limits during recovery ([899885e](https://github.com/nolotus/bun-nolo/commit/899885e27d1f9760c6db6ffbc68995b028bab718))
 * **mcp:** accept explicitly approved Zoho Mail creation scope ([0741db8](https://github.com/nolotus/bun-nolo/commit/0741db80565ccb7084f191c34b626612f8b13cc7))
 * **mcp:** validate schemas only for explicitly allowed tools ([cf90d27](https://github.com/nolotus/bun-nolo/commit/cf90d275041af665f5e5733499f8fe5d202f5038))
 * **memory:** accept empty archive cursor for first-page queries ([e3af19f](https://github.com/nolotus/bun-nolo/commit/e3af19f9c040083debd1ec4c30ddbbc8440c14d3))
-* **memory:** preserve recall provenance and archive query options ([7b58b2e](https://github.com/nolotus/bun-nolo/commit/7b58b2e8fbf22d93737701495a0155076a69d78f))
-* **memory:** preserve write provenance without transferring evidence trust ([8af4092](https://github.com/nolotus/bun-nolo/commit/8af409214dfa9611233f852f56ed4a13c5822a79))
 * **prompt:** preserve skill identity across sources and avoid duplicate provider prompts ([430cc94](https://github.com/nolotus/bun-nolo/commit/430cc9403b8c655135c8408f19328435faf6818c))
-* **release:** map public identity imports at projection boundary ([9936f86](https://github.com/nolotus/bun-nolo/commit/9936f86b97f5379e4863acca500d5dbe57760d4d))
-* **runtime:** expose a single path for model file reads ([9f87239](https://github.com/nolotus/bun-nolo/commit/9f87239f4de780c3b0c4aabef740093f38c4070b))
-* **runtime:** preserve complete instruction reads across execution hosts ([e798721](https://github.com/nolotus/bun-nolo/commit/e798721d53e1bd2190bc4a8c45020f444c055baf))
 * **secrets:** resume credential requests only after successful storage ([60f78fa](https://github.com/nolotus/bun-nolo/commit/60f78faa4f3bb9b3fca60bdd728a90c5c630e397))
 * **settings:** remove retired fields on normal owner settings saves ([efb64e0](https://github.com/nolotus/bun-nolo/commit/efb64e0797b6c1b9d8e1ae8b78248ac9c92a757d))
-* **settings:** rename personalization settings to memory ([a3fc202](https://github.com/nolotus/bun-nolo/commit/a3fc202b0a6ecb66d05e31991adb65310344a4a5))
 * **tui:** keep background task summary visible beside composer ([ae73fc9](https://github.com/nolotus/bun-nolo/commit/ae73fc9935b26a272d9447dbfecbd64d422613ca))
 * **tui:** restore adaptive context usage and capacity display ([bdcfa5d](https://github.com/nolotus/bun-nolo/commit/bdcfa5dafc25b5e42005967117a74d6907ad99dc))
-* **tui:** unify top task dock and separate composer draft ([2e3feed](https://github.com/nolotus/bun-nolo/commit/2e3feed28dd8e40f706530cbd16a1bdb937c3f7a))
 * **ui:** keep text button icons subordinate to labels ([123a58a](https://github.com/nolotus/bun-nolo/commit/123a58a614b3901f7c1d7bea95e174e62c654d3a))
+
+
+## 0.234.0-alpha.1 (2026-11-16)
+
+### Features
+
+* **memory:** retire fixed preferences and user global prompt ([ba08c51](https://github.com/nolotus/bun-nolo/commit/ba08c512997f874c4370a8d4b1c7e31a1c9a5f3d))
+* **plugins:** add opt-in music and calendar navigation and retire project entry points ([8833ef0](https://github.com/nolotus/bun-nolo/commit/8833ef0bf82073f097ac962f652b7dd376682f1a))
+
+### Bug Fixes
+
+* **cli:** preserve durable context across manual compact forks ([123d71c](https://github.com/nolotus/bun-nolo/commit/123d71c1673c7179e148bcf169e500bb5b9bc3d3))
+* **settings:** rename personalization settings to memory ([a3fc202](https://github.com/nolotus/bun-nolo/commit/a3fc202b0a6ecb66d05e31991adb65310344a4a5))
+
+
+## 0.233.0-alpha.3 (2026-11-16)
+
+### Bug Fixes
+
+* **chat:** annotate sidebar section occurrence type ([67186b8](https://github.com/nolotus/bun-nolo/commit/67186b81560f531714122458ba1d0fa0f066c67c))
+* **chat:** keep repeated sidebar date sections uniquely keyed ([042f8b0](https://github.com/nolotus/bun-nolo/commit/042f8b0ff6c9ec6a2a2996e16760dd3041ae3da5))
+
+
+## 0.233.0-alpha.2 (2026-11-16)
+
+### Bug Fixes
+
+* **agent:** accept empty fragment placeholders in normal discovery ([200358e](https://github.com/nolotus/bun-nolo/commit/200358e3179c8c73f81b13c5efe9f1507540b962))
+* **auth:** preserve authority availability errors across authentication ([769ce1d](https://github.com/nolotus/bun-nolo/commit/769ce1d08316b106fb99b8ccc15d5cab186ca779))
+* **chat:** default sidebar to all with account-scoped filters ([5151a52](https://github.com/nolotus/bun-nolo/commit/5151a5207171b675acd4cbfd511e54c933bb19b3))
+* **chat:** keep web reading stable after sending messages ([b24061c](https://github.com/nolotus/bun-nolo/commit/b24061c6449928f905dd41d530a0dd2b31b1ba95))
+* **chat:** simplify choice panel borders while retaining focus ([c8026fd](https://github.com/nolotus/bun-nolo/commit/c8026fd84c52399c40e87ad031ba1741b02a283e))
+* **runtime:** expose a single path for model file reads ([9f87239](https://github.com/nolotus/bun-nolo/commit/9f87239f4de780c3b0c4aabef740093f38c4070b))
+
+
+## 0.233.0-alpha.1 (2026-11-16)
+
+### Features
+
+* **auth:** add Google web login with tab-bound completion ([6c45425](https://github.com/nolotus/bun-nolo/commit/6c4542505987efcc3ed151ee3c01d6efbcaf79ff))
+
+### Bug Fixes
+
+* **agent:** require real acceptance without blocking test deployment ([d650cdf](https://github.com/nolotus/bun-nolo/commit/d650cdf67afbfa633d8323d383f0fa3cc98eb88b))
+
+
+## 0.232.0-alpha.1 (2026-11-16)
+
+### Features
+
+* **auth:** support encrypted systemd Google credentials ([c954f7a](https://github.com/nolotus/bun-nolo/commit/c954f7af68993b935aa8e3c009c3cdbad2372be7))
+
+
+## 0.231.0-alpha.1 (2026-11-16)
+
+### Features
+
+* **auth:** add same-origin Google login and explicit account binding ([45f8e13](https://github.com/nolotus/bun-nolo/commit/45f8e13c4cdb9b729e996f69dc448ec9ab523004))
+
+
+## 0.230.0-alpha.1 (2026-11-16)
+
+### Features
+
+* **auth:** define Google login and external account activation contracts ([c7cbbfd](https://github.com/nolotus/bun-nolo/commit/c7cbbfd0203593dc3ded83e639fa4f1ff7ace6d4))
+* **context:** project work-attributed summaries without splitting tool groups ([8439906](https://github.com/nolotus/bun-nolo/commit/8439906ba6315354a056b6d90b7b0c82f35d67ea))
+
+### Bug Fixes
+
+* **memory:** preserve write provenance without transferring evidence trust ([8af4092](https://github.com/nolotus/bun-nolo/commit/8af409214dfa9611233f852f56ed4a13c5822a79))
 
 ### Reverts
 
 * **runtime:** remove speculative work continuity and summary attribution ([d1fa6b7](https://github.com/nolotus/bun-nolo/commit/d1fa6b75152883e62416c5301c140f1f166e050f))
 
 
-## 0.221.0 (2026-11-15)
+## 0.229.0-alpha.1 (2026-11-16)
 
 ### Features
 
-* **chat:** unify readable tool activity states and safe summaries ([9bea867](https://github.com/nolotus/bun-nolo/commit/9bea86715a1214a386f8f1d2cc4ebaf3284d69f3))
+* **runtime:** define evidence-bound work continuity contracts ([da3775a](https://github.com/nolotus/bun-nolo/commit/da3775a91b39a6f9d228bd64d51cd3df8e0ad7ce))
+
+
+## 0.228.0-alpha.2 (2026-11-16)
 
 ### Bug Fixes
 
-* **ai:** guard skill diagnostics in browser runtimes ([93f0970](https://github.com/nolotus/bun-nolo/commit/93f0970c098656c2339491c07b77c1c3420f5933))
-* **chat:** synchronize sidebar width and scoped category updates ([4e7936c](https://github.com/nolotus/bun-nolo/commit/4e7936c2812038f15bd2a64c4b6b4dfb7007001a))
+* **agent-runtime:** balance planning scrutiny and investment checkpoints ([4ab5cda](https://github.com/nolotus/bun-nolo/commit/4ab5cda902c3d5493e7aaa18f343e63286850740))
+* **agent:** preserve complete discovery evidence with safe fragment recovery ([d8b4ced](https://github.com/nolotus/bun-nolo/commit/d8b4ced9763afd407c7f76b22b6c359b4676d6d0))
+* **agent:** scope model family preference to frontend design ([2ca14d8](https://github.com/nolotus/bun-nolo/commit/2ca14d8766540efe06ef71aa968bbe4136f07245))
+* **agy:** route Argon to available reasoning variants ([9b0d0e0](https://github.com/nolotus/bun-nolo/commit/9b0d0e06eb4c2be54cc8a7200492170c09d469ef))
+* **instabox:** handle changing free runtime limits during recovery ([899885e](https://github.com/nolotus/bun-nolo/commit/899885e27d1f9760c6db6ffbc68995b028bab718))
+* **memory:** preserve recall provenance and archive query options ([7b58b2e](https://github.com/nolotus/bun-nolo/commit/7b58b2e8fbf22d93737701495a0155076a69d78f))
+* **runtime:** preserve complete instruction reads across execution hosts ([e798721](https://github.com/nolotus/bun-nolo/commit/e798721d53e1bd2190bc4a8c45020f444c055baf))
 
 
-## 0.220.0 (2026-11-15)
-
-### ⚠ BREAKING CHANGES
-
-* **cli:** 移除 typed review、auto-review 续跑状态机与 host task 基础设施
-* **cli:** 合并「移除 typed review 与 host task 基础设施」到本地 alpha
+## 0.228.0-alpha.1 (2026-11-15)
 
 ### Features
 
-* **agent-runtime:** 统一平台规划执行与请教规则 ([67373b9](https://github.com/nolotus/bun-nolo/commit/67373b91a87bd07410aef866dcb21fc0641652c5))
 * **agent:** choose cost-effective reasoning defaults by model ([c60c56e](https://github.com/nolotus/bun-nolo/commit/c60c56ec1365f0503ae9bc4f3930e6ba34016008))
 * **agent:** hand off local images to child runs ([451ebd9](https://github.com/nolotus/bun-nolo/commit/451ebd9bed5438fdea4970f6869da12e930e1572))
-* **agent:** 为真实候选列表提供高智能规划推荐 ([bb24f0d](https://github.com/nolotus/bun-nolo/commit/bb24f0d5800125aeb0eb0648c233364a8585f75d))
 * **chat:** present RN tool activities with persistent expansion choices ([5cb0be2](https://github.com/nolotus/bun-nolo/commit/5cb0be2d7ca62769a03729dfcf6c22b67fcd7214))
+* **chat:** unify readable tool activity states and safe summaries ([9bea867](https://github.com/nolotus/bun-nolo/commit/9bea86715a1214a386f8f1d2cc4ebaf3284d69f3))
 * **cli:** improve TUI readability and activity feedback ([2048cd2](https://github.com/nolotus/bun-nolo/commit/2048cd247f9113feda003e9a6159242339bbcca6))
 * **cli:** integrate idle restart with current TUI commands ([14f3bbf](https://github.com/nolotus/bun-nolo/commit/14f3bbf0fe54d40bda32bbc773b02b21be774aee))
 * **cli:** merge reviewed TUI restart integration ([a7c6f3b](https://github.com/nolotus/bun-nolo/commit/a7c6f3b7886e1ec0b66bb4ef99dd9bae7e803e8c))
 * **cli:** present grouped tool activities with visible exceptions ([2aaca1f](https://github.com/nolotus/bun-nolo/commit/2aaca1f5fa0fa3cc6c3b5130495d07cc338b6fa5))
 * **cli:** restart idle TUI while preserving dialog identity ([5314899](https://github.com/nolotus/bun-nolo/commit/5314899928049d9345f5137caba49affff3c5297))
 * **cli:** show terminal task state and opt-in attention bell ([746e106](https://github.com/nolotus/bun-nolo/commit/746e1067e2a4fbeeeab05495920b84e310211341))
-* **cli:** TUI Run 行改用可读摘要替代整条命令 ([0668df0](https://github.com/nolotus/bun-nolo/commit/0668df0acfb84652f47db1eaa6f6e5a497baed3f))
-* **cli:** 优化 TUI 工具记录排版与图片附件交互 ([98c0eb9](https://github.com/nolotus/bun-nolo/commit/98c0eb90245ca4f60f8f8ee69a8b7f9c945ac7dd))
-* **cli:** 合并「TUI Run 行可读摘要」到本地 alpha ([25fefc1](https://github.com/nolotus/bun-nolo/commit/25fefc1ea3ed59c5ed65bcfce1ec0ba090382aa9))
 * **core:** align tool activity summaries and TUI visual hierarchy ([d91f283](https://github.com/nolotus/bun-nolo/commit/d91f283246b6fd0ad2b74d1a78fad701c2d1c12e))
 * **core:** share tool activity action and object summaries ([038afab](https://github.com/nolotus/bun-nolo/commit/038afabe014c58a11f434c5b5d644974018e299a))
 * **memory:** allow explicit archive queries in pure mode ([5893cee](https://github.com/nolotus/bun-nolo/commit/5893cee75f32ef21c0370f31830c10c9dc88fad8))
@@ -335,7 +761,6 @@
 * **memory:** observe final injected memory line attribution ([bc88225](https://github.com/nolotus/bun-nolo/commit/bc882258ce264334ddc7b3b58dc71aa227a0fbd4))
 * **memory:** send persisted user message identity from clients ([60a3ef7](https://github.com/nolotus/bun-nolo/commit/60a3ef735fbd44c0a4c5a7483c6057c36c1819e1))
 * **memory:** wire native completed-turn capture with protocol compatibility ([968b3d5](https://github.com/nolotus/bun-nolo/commit/968b3d53c8c348d5b6bb03bbadd34b60b7b969bd))
-* **models:** 其余 3 个 GPT 文本模型切 OpenAI 官方直连 ([bc27d55](https://github.com/nolotus/bun-nolo/commit/bc27d5589ec6329649121ac90fa707a6add86569))
 
 ### Bug Fixes
 
@@ -344,10 +769,11 @@
 * **agent:** integrate continuation and completion semantics ([34903af](https://github.com/nolotus/bun-nolo/commit/34903af875dc24de78f9d79e287034ba77f8ef67))
 * **agent:** preserve continuation evidence and clarify completion semantics ([60530b7](https://github.com/nolotus/bun-nolo/commit/60530b72ca52182ceb6b85ca6cdf8b4f742f42c3))
 * **agent:** recommend DeepSeek Flash for aggregated subscriptions ([453631f](https://github.com/nolotus/bun-nolo/commit/453631f7f2ae09dc2e42524adc4966b8d98ee8e9))
-* **agent:** 缺失调用者身份时保持规划档位未知 ([d6ae2f2](https://github.com/nolotus/bun-nolo/commit/d6ae2f221c342ccc96fefbbf411f62e5d42f834d))
+* **ai:** guard skill diagnostics in browser runtimes ([93f0970](https://github.com/nolotus/bun-nolo/commit/93f0970c098656c2339491c07b77c1c3420f5933))
 * **ai:** isolate Antigravity model quota pools and cooldowns ([daa6419](https://github.com/nolotus/bun-nolo/commit/daa6419c677f5f83952a639b8dbce9e796ae77b7))
 * **ai:** pass CLI arguments without shell interpolation ([cc32ad8](https://github.com/nolotus/bun-nolo/commit/cc32ad86e8424fa8fd23d32caaecf9a857693428))
 * **ai:** separate favorite and owned badges in listAgents card ([89cef44](https://github.com/nolotus/bun-nolo/commit/89cef4425b03b4bf81edf188d7966dc9eda56b13))
+* **chat:** synchronize sidebar width and scoped category updates ([4e7936c](https://github.com/nolotus/bun-nolo/commit/4e7936c2812038f15bd2a64c4b6b4dfb7007001a))
 * **cli:** allow compatible runtime content changes during dispatch ([6a8f0cc](https://github.com/nolotus/bun-nolo/commit/6a8f0ccf13a4e56e4f20d25c4c1e8cb0e8743d91))
 * **cli:** decode CSI-u shift-enter as multiline input ([8b8ff89](https://github.com/nolotus/bun-nolo/commit/8b8ff890822893399c97f607de8ac604bda6cb00))
 * **cli:** preserve accepted batch authority during evidence resync ([cfee47b](https://github.com/nolotus/bun-nolo/commit/cfee47b40b10a372f7d3de4288425d5fa5b49251))
@@ -356,25 +782,16 @@
 * **cli:** redact credential flags and clipped quoted values ([df0d16b](https://github.com/nolotus/bun-nolo/commit/df0d16bc2e9e7f8950770ba9174f24fc9e12759d))
 * **cli:** remove persistent busy input shortcut hint ([18e2a8b](https://github.com/nolotus/bun-nolo/commit/18e2a8b2b07dec0e0dac72638a94395b3cec50ca))
 * **cli:** route memory_capture telemetry to diagLog instead of stdout ([c703012](https://github.com/nolotus/bun-nolo/commit/c703012b3798217bfb2a388eb96d0c410bf06790))
-* **cli:** skill 诊断默认关闭，避免 JSON 盖住 TUI 输入行 ([0643eaa](https://github.com/nolotus/bun-nolo/commit/0643eaa26579b4ed13a172a029d10a3bdb8f9e80))
 * **cli:** widen wheel acceleration window for sustained reports ([5264871](https://github.com/nolotus/bun-nolo/commit/52648717e3fb0674d704c27951d5c74649bd2cc0))
-* **cli:** 删除 child-run 完成通知的 acceptance 门 ([6cf027e](https://github.com/nolotus/bun-nolo/commit/6cf027e32a2b29d037d1125f7fee4d0211ce8ff3))
-* **cli:** 合并「skill 诊断默认关闭」到本地 alpha ([5f12cf0](https://github.com/nolotus/bun-nolo/commit/5f12cf03124c3ec39150f3e75c040b8140ed5c24))
-* **cli:** 合并「删除 child-run acceptance 门」到本地 alpha ([85d10b7](https://github.com/nolotus/bun-nolo/commit/85d10b7107a07390215a806329049707a6d5599e))
 * **cli:** 将更新安装到独立版本目录并保留旧运行时 ([f4722f7](https://github.com/nolotus/bun-nolo/commit/f4722f75f2bcfac5d15d2807b342c1ec90401c7e))
 * **cli:** 明确子任务启动终态并校验运行时身份 ([3ed448f](https://github.com/nolotus/bun-nolo/commit/3ed448f65b51cdb730fbec8b49ea9b18efc2f892))
 * **cli:** 集成固定运行时入口与不可变版本更新 ([3eb882a](https://github.com/nolotus/bun-nolo/commit/3eb882a640c575a266704f0ff0d1e9e205d62907))
 * **database:** keep startup diagnostics out of SSR error and JSON streams ([0a3a236](https://github.com/nolotus/bun-nolo/commit/0a3a2368ce6fa5ef924cd0f952d12623042cfa5a))
 * **database:** reject incomplete app payload replacements ([8c372f5](https://github.com/nolotus/bun-nolo/commit/8c372f5e05c7c47eb37a82817482a5fbc5486421))
-* **downloads:** manifest 读真源 R2，切断主站磁盘陈旧副本的回环 ([44147cd](https://github.com/nolotus/bun-nolo/commit/44147cda223c8f6331df33925a926a6094fca865))
 * **memory:** align capture guidance with explicit write semantics ([79002ba](https://github.com/nolotus/bun-nolo/commit/79002ba9b6da7458927b8985ddfd014bee46a990))
 * **memory:** integrate explicit vnext memory writes ([f437d7b](https://github.com/nolotus/bun-nolo/commit/f437d7bf40776b2bd97e72536ac97435350df7ea))
 * **memory:** persist explicit memories through vnext native writes ([6ea778a](https://github.com/nolotus/bun-nolo/commit/6ea778ab6c7c7560a6d55459b5080c52a3ab33cd))
-* **memory:** rare 词带宽加绝对上限，止住随语料线性缩放 ([5537e7a](https://github.com/nolotus/bun-nolo/commit/5537e7af3c1429ece692efee42125d5c925cac4b))
 * **memory:** retry failed completed-turn capture ([9eb1abf](https://github.com/nolotus/bun-nolo/commit/9eb1abf4e4fd324d0747630e67c5e9dab899ad66))
-* **memory:** 串行协调正式mutation并统一benchmark写入 ([2468936](https://github.com/nolotus/bun-nolo/commit/24689363824c2a99e41acdfe7329f5b3ac9bd4ba))
-* **memory:** 把 resident 守卫收敛到全部四条合成路径 ([6bc645d](https://github.com/nolotus/bun-nolo/commit/6bc645d2940a17f1048c5fa1b2a2c0832dd12628))
-* **memory:** 补齐安全运行分支结果观测 ([e3dee64](https://github.com/nolotus/bun-nolo/commit/e3dee6446dedbd09e4600b0ebfcee7d5594a8bcd))
 * **prompt:** aggregate completion details and pass line ranges in review briefs ([ef7735e](https://github.com/nolotus/bun-nolo/commit/ef7735ee8dfeacbb8845d2681d441863a3e6ecdb))
 * **runtime:** align readFile delivery windows with provider budgets ([73c56c0](https://github.com/nolotus/bun-nolo/commit/73c56c01965e419be968210f0165888db2eb3518))
 * **tui:** allow scrolling transcript while ask_user dialog is open ([d25ff91](https://github.com/nolotus/bun-nolo/commit/d25ff914f926aac111c5cd5e1597b898c7521670))
@@ -388,20 +805,76 @@
 * **chat:** reuse unchanged historical tool group projections ([b5ce6c2](https://github.com/nolotus/bun-nolo/commit/b5ce6c2cfa545593b8b915542436397fbd3afe5d))
 * **tui:** discover run records without blocking the event loop ([41ed0db](https://github.com/nolotus/bun-nolo/commit/41ed0db88f3bdd4a472297da0286ad7ddb14b2e4))
 
+
+## 0.227.0-alpha.1 (2026-11-15)
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** 移除 typed review、auto-review 续跑状态机与 host task 基础设施
+* **cli:** 合并「移除 typed review 与 host task 基础设施」到本地 alpha
+
+### Features
+
+* **agent-runtime:** 统一平台规划执行与请教规则 ([67373b9](https://github.com/nolotus/bun-nolo/commit/67373b91a87bd07410aef866dcb21fc0641652c5))
+* **agent:** 为真实候选列表提供高智能规划推荐 ([bb24f0d](https://github.com/nolotus/bun-nolo/commit/bb24f0d5800125aeb0eb0648c233364a8585f75d))
+* **cli:** 优化 TUI 工具记录排版与图片附件交互 ([98c0eb9](https://github.com/nolotus/bun-nolo/commit/98c0eb90245ca4f60f8f8ee69a8b7f9c945ac7dd))
+
+### Bug Fixes
+
+* **agent:** 缺失调用者身份时保持规划档位未知 ([d6ae2f2](https://github.com/nolotus/bun-nolo/commit/d6ae2f221c342ccc96fefbbf411f62e5d42f834d))
+* **memory:** 串行协调正式mutation并统一benchmark写入 ([2468936](https://github.com/nolotus/bun-nolo/commit/24689363824c2a99e41acdfe7329f5b3ac9bd4ba))
+* **memory:** 补齐安全运行分支结果观测 ([e3dee64](https://github.com/nolotus/bun-nolo/commit/e3dee6446dedbd09e4600b0ebfcee7d5594a8bcd))
+
 ### Code Refactoring
 
 * **cli:** 合并「移除 typed review 与 host task 基础设施」到本地 alpha ([96cd5d3](https://github.com/nolotus/bun-nolo/commit/96cd5d3eb328766d8a90aae1c1b42fcdef0e5083))
 * **cli:** 移除 typed review、auto-review 续跑状态机与 host task 基础设施 ([7e98f97](https://github.com/nolotus/bun-nolo/commit/7e98f9739b1f0086fb707363206b897979b0901d))
 
 
-## 0.219.0 (2026-11-14)
+## 0.226.0-alpha.2 (2026-11-15)
+
+### Bug Fixes
+
+* **cli:** skill 诊断默认关闭，避免 JSON 盖住 TUI 输入行 ([0643eaa](https://github.com/nolotus/bun-nolo/commit/0643eaa26579b4ed13a172a029d10a3bdb8f9e80))
+* **cli:** 合并「skill 诊断默认关闭」到本地 alpha ([5f12cf0](https://github.com/nolotus/bun-nolo/commit/5f12cf03124c3ec39150f3e75c040b8140ed5c24))
+
+
+## 0.226.0-alpha.1 (2026-11-15)
 
 ### Features
 
-* **agent:** 打扰强度由默认档 + 记忆偏好共同决定 ([cd56712](https://github.com/nolotus/bun-nolo/commit/cd56712658f2788dd35b12c525ecec403609081d))
-* **agent:** 把 attention 分级接进共享工作原则 ([f6fccdd](https://github.com/nolotus/bun-nolo/commit/f6fccdd58d66d28a79a26d2e96b104ef589a1f6b))
-* **app:** 域名与可见性入口迁到 app 页面，AppCard 去管理化 ([ce29645](https://github.com/nolotus/bun-nolo/commit/ce296457db686973004dcc2e21349b3e006d9ef6))
-* **chat:** 凭据缺失时桌面端弹窗重填并自动重试一次 ([8ffb67d](https://github.com/nolotus/bun-nolo/commit/8ffb67d48619e661dbf56967221bac34ef099471))
+* **cli:** TUI Run 行改用可读摘要替代整条命令 ([0668df0](https://github.com/nolotus/bun-nolo/commit/0668df0acfb84652f47db1eaa6f6e5a497baed3f))
+* **cli:** 合并「TUI Run 行可读摘要」到本地 alpha ([25fefc1](https://github.com/nolotus/bun-nolo/commit/25fefc1ea3ed59c5ed65bcfce1ec0ba090382aa9))
+
+### Bug Fixes
+
+* **cli:** 删除 child-run 完成通知的 acceptance 门 ([6cf027e](https://github.com/nolotus/bun-nolo/commit/6cf027e32a2b29d037d1125f7fee4d0211ce8ff3))
+* **cli:** 合并「删除 child-run acceptance 门」到本地 alpha ([85d10b7](https://github.com/nolotus/bun-nolo/commit/85d10b7107a07390215a806329049707a6d5599e))
+* **downloads:** manifest 读真源 R2，切断主站磁盘陈旧副本的回环 ([44147cd](https://github.com/nolotus/bun-nolo/commit/44147cda223c8f6331df33925a926a6094fca865))
+
+
+## 0.225.0-alpha.1 (2026-11-14)
+
+### Features
+
+* **models:** 其余 3 个 GPT 文本模型切 OpenAI 官方直连 ([bc27d55](https://github.com/nolotus/bun-nolo/commit/bc27d5589ec6329649121ac90fa707a6add86569))
+
+### Bug Fixes
+
+* **memory:** rare 词带宽加绝对上限，止住随语料线性缩放 ([5537e7a](https://github.com/nolotus/bun-nolo/commit/5537e7af3c1429ece692efee42125d5c925cac4b))
+
+
+## 0.224.0-alpha.2 (2026-11-14)
+
+### Bug Fixes
+
+* **memory:** 把 resident 守卫收敛到全部四条合成路径 ([6bc645d](https://github.com/nolotus/bun-nolo/commit/6bc645d2940a17f1048c5fa1b2a2c0832dd12628))
+
+
+## 0.224.0-alpha.1 (2026-11-14)
+
+### Features
+
 * **image:** GPT Image 2.5 → 2.6 换代（含已发布 agent 统一） ([97549ed](https://github.com/nolotus/bun-nolo/commit/97549ed9954d6661b69b28f2a176df4197d7ae47))
 * **models:** gpt-6.1-sol 切 OpenAI 官方直连，下掉 5.6 冗余条目 ([3a425dc](https://github.com/nolotus/bun-nolo/commit/3a425dcdc8e0c4c20fed676d2b56518279a6b6ac))
 * **models:** 接入 Claude Fable 5.2（换代降价） ([c6cb658](https://github.com/nolotus/bun-nolo/commit/c6cb658751b1bee47c78bb1f65c889ab8b066e4c))
@@ -409,72 +882,136 @@
 
 ### Bug Fixes
 
-* **agent-runtime:** 凭据提示不再把用户引向 CLI，且不谎报弹窗状态 ([a700455](https://github.com/nolotus/bun-nolo/commit/a700455b77e99d61702600d4353cee2b37bc570c))
 * **billing:** OpenAI 官方直连也必须走 canonical 4 桶计费 ([c2413bd](https://github.com/nolotus/bun-nolo/commit/c2413bdf9d42ea6943003ee0e2160e850972149f))
 * **memory:** pure 读取模式下记忆写入完全停止 ([45dfe31](https://github.com/nolotus/bun-nolo/commit/45dfe3159f98cf08ac9b5b934164590bc3c27003))
 * **memory:** pure 路径的 resident 判定补上 ownerType 与长度约束 ([1ce3901](https://github.com/nolotus/bun-nolo/commit/1ce3901824b6b5035169f5e0682a5d96f79e1930))
-* **release:** stop the credentials glob from eating real source files ([8f04b53](https://github.com/nolotus/bun-nolo/commit/8f04b53e8a97bdd115e93f7233db1a412de21a58))
 
 
-## 0.218.0 (2026-11-14)
+## 0.223.0-alpha.1 (2026-11-14)
 
 ### Features
 
-* **ai:** 官方限制提示接入订阅入口与 i18n ([2ae00e3](https://github.com/nolotus/bun-nolo/commit/2ae00e3503dfab8f0fc6bbf96cb95512d0731724))
-* **ai:** 订阅 OAuth 通道标注官方禁用提示 ([a53dc29](https://github.com/nolotus/bun-nolo/commit/a53dc296fb719884014a246c18c5666bc350eb57))
-* **cli:** secret --prompt 在非 TTY 下自动降级到图形输入框 ([a6a7729](https://github.com/nolotus/bun-nolo/commit/a6a7729b6093ceaa661ac584d009b521a0c3d8b2))
+* **app:** 域名与可见性入口迁到 app 页面，AppCard 去管理化 ([ce29645](https://github.com/nolotus/bun-nolo/commit/ce296457db686973004dcc2e21349b3e006d9ef6))
+
+
+## 0.222.0-alpha.2 (2026-11-14)
+
+### Bug Fixes
+
+* **release:** stop the credentials glob from eating real source files ([8f04b53](https://github.com/nolotus/bun-nolo/commit/8f04b53e8a97bdd115e93f7233db1a412de21a58))
+
+
+## 0.222.0-alpha.1 (2026-11-14)
+
+### Features
+
+* **agent:** 打扰强度由默认档 + 记忆偏好共同决定 ([cd56712](https://github.com/nolotus/bun-nolo/commit/cd56712658f2788dd35b12c525ecec403609081d))
+
+
+## 0.221.0-alpha.1 (2026-11-14)
+
+### Features
+
+* **agent:** 把 attention 分级接进共享工作原则 ([f6fccdd](https://github.com/nolotus/bun-nolo/commit/f6fccdd58d66d28a79a26d2e96b104ef589a1f6b))
+* **chat:** 凭据缺失时桌面端弹窗重填并自动重试一次 ([8ffb67d](https://github.com/nolotus/bun-nolo/commit/8ffb67d48619e661dbf56967221bac34ef099471))
+
+### Bug Fixes
+
+* **agent-runtime:** 凭据提示不再把用户引向 CLI，且不谎报弹窗状态 ([a700455](https://github.com/nolotus/bun-nolo/commit/a700455b77e99d61702600d4353cee2b37bc570c))
+
+
+## 0.220.0-alpha.1 (2026-11-14)
+
+### Features
+
 * **cli:** secret get 默认脱敏，--reveal 仅在交互式终端可用 ([065a158](https://github.com/nolotus/bun-nolo/commit/065a1582dadb262e65d0792c805b81c39cd4c632))
 * **server:** OpenDesign 接入实时模型发现 ([2cb7d74](https://github.com/nolotus/bun-nolo/commit/2cb7d7407ae16f25fc0969468b23c63efe762f7a))
 
 ### Bug Fixes
 
-* **agent-runtime:** 稳定 antigravity 会话标识 ([9483c22](https://github.com/nolotus/bun-nolo/commit/9483c22d152cd3baba75d7af464c4fc1ce97e83d))
-* **agy:** 传 --effort 并解析真实 usage ([818a57d](https://github.com/nolotus/bun-nolo/commit/818a57dd271571191536511a506ad6c73af7d961))
-* **agy:** 非流式改用 json 输出；收敛重复的 CLI 结果契约 ([f8db8cf](https://github.com/nolotus/bun-nolo/commit/f8db8cf90eb9c5a690317d8d58434a1eab7ce946))
 * **ai:** 复位时刻解析补上单数 reset_at ([c289f50](https://github.com/nolotus/bun-nolo/commit/c289f50c9a017b6b0851acd9870c27fe52dc5c10))
 * **cli:** 对 Antigravity 的 Google 429 从严不重试 ([3bb871f](https://github.com/nolotus/bun-nolo/commit/3bb871f2e80547d34ff80083554fad3b2dc16a31))
+
+
+## 0.219.0-alpha.3 (2026-11-14)
+
+### Bug Fixes
+
+* **agy:** 非流式改用 json 输出；收敛重复的 CLI 结果契约 ([f8db8cf](https://github.com/nolotus/bun-nolo/commit/f8db8cf90eb9c5a690317d8d58434a1eab7ce946))
+
+
+## 0.219.0-alpha.2 (2026-11-14)
+
+### Bug Fixes
+
 * **cli:** 对 Antigravity 的 Google 429 从严不重试 ([cbe33f9](https://github.com/nolotus/bun-nolo/commit/cbe33f92f06c9126a981fa3ff62938de787ff8f0))
 
 
-## 0.217.0 (2026-11-14)
+## 0.219.0-alpha.1 (2026-11-14)
 
 ### Features
 
-* **agent-runtime:** 系统提示词补「表达通俗」准则 ([c0c855e](https://github.com/nolotus/bun-nolo/commit/c0c855ec30a6390f6a9f300899c2b792b0dc3cca))
+* **cli:** secret --prompt 在非 TTY 下自动降级到图形输入框 ([a6a7729](https://github.com/nolotus/bun-nolo/commit/a6a7729b6093ceaa661ac584d009b521a0c3d8b2))
+
+
+## 0.218.0-alpha.2 (2026-11-14)
+
+### Bug Fixes
+
+* **agy:** 传 --effort 并解析真实 usage ([818a57d](https://github.com/nolotus/bun-nolo/commit/818a57dd271571191536511a506ad6c73af7d961))
+
+
+## 0.218.0-alpha.1 (2026-11-14)
+
+### Features
+
+* **ai:** 官方限制提示接入订阅入口与 i18n ([2ae00e3](https://github.com/nolotus/bun-nolo/commit/2ae00e3503dfab8f0fc6bbf96cb95512d0731724))
+* **ai:** 订阅 OAuth 通道标注官方禁用提示 ([a53dc29](https://github.com/nolotus/bun-nolo/commit/a53dc296fb719884014a246c18c5666bc350eb57))
+
+### Bug Fixes
+
+* **agent-runtime:** 稳定 antigravity 会话标识 ([9483c22](https://github.com/nolotus/bun-nolo/commit/9483c22d152cd3baba75d7af464c4fc1ce97e83d))
+
+
+## 0.217.0-alpha.1 (2026-11-14)
+
+### Features
+
 * **app:** 详情页与完整编辑器合并为单一路由组件 ([afff302](https://github.com/nolotus/bun-nolo/commit/afff302d47f39f68ff6675fcc9117fd368ee35b9))
-* **sidebar:** 空间分组侧边栏收敛新建分类入口、新增空间外作用域与行级键盘 ([6ac84a2](https://github.com/nolotus/bun-nolo/commit/6ac84a23d0100dd29e8053add624105b3cd477c7))
 * **space:** 空间首页显示四格空间导航 ([9934e7c](https://github.com/nolotus/bun-nolo/commit/9934e7c96b52210e1909833e539187f3ab7f56fd))
 
 ### Bug Fixes
 
-* **app:** legacy 载荷缺 ownerUserId 时仍重建同步记录 ([269d831](https://github.com/nolotus/bun-nolo/commit/269d831a036964338e988c3a295e5c23b8510236))
-* **cli:** 补 dialog notify 的命令描述，修 i18n 覆盖门 ([6637399](https://github.com/nolotus/bun-nolo/commit/6637399e109ab987db8ae2fa5ca30137f3a43041))
 * **space:** 全部内容页移除快速对话输入框 ([1e3684d](https://github.com/nolotus/bun-nolo/commit/1e3684d8dd32a65dead8c9c54c223b5da610c0e9))
 
 
-## 0.216.0 (2026-11-14)
+## 0.216.0-alpha.1 (2026-11-14)
 
 ### Features
 
+* **agent-runtime:** 系统提示词补「表达通俗」准则 ([c0c855e](https://github.com/nolotus/bun-nolo/commit/c0c855ec30a6390f6a9f300899c2b792b0dc3cca))
 * **app:** 详情页与编辑器重做，分享收敛为单一实现 ([0b437cd](https://github.com/nolotus/bun-nolo/commit/0b437cdb789b5b2a7e4f9d1cf71e2ec9176b1b0f))
 * **cli:** /update 补齐 i18n，支持 status/force 并在已最新时跳过安装 ([5d7c745](https://github.com/nolotus/bun-nolo/commit/5d7c7452f4143b8df28fd436e19a7ad1d5adccf0))
 * **explore:** 增加「应用」分类与公开应用落地页 ([73f923c](https://github.com/nolotus/bun-nolo/commit/73f923ccc499f49178040ead0f8d7822de2f66fc))
+* **sidebar:** 空间分组侧边栏收敛新建分类入口、新增空间外作用域与行级键盘 ([6ac84a2](https://github.com/nolotus/bun-nolo/commit/6ac84a23d0100dd29e8053add624105b3cd477c7))
 
 ### Bug Fixes
 
+* **app:** legacy 载荷缺 ownerUserId 时仍重建同步记录 ([269d831](https://github.com/nolotus/bun-nolo/commit/269d831a036964338e988c3a295e5c23b8510236))
 * **cli:** auto-resolve agentName and eliminate subagent fallback for legacy records ([0b9f538](https://github.com/nolotus/bun-nolo/commit/0b9f5382c2a0ae2b9ffc5b0246818f18bbf20373))
+* **cli:** 补 dialog notify 的命令描述，修 i18n 覆盖门 ([6637399](https://github.com/nolotus/bun-nolo/commit/6637399e109ab987db8ae2fa5ca30137f3a43041))
 * **server:** 应用分享归属校验、可见性门禁与失败页收敛 ([0eed633](https://github.com/nolotus/bun-nolo/commit/0eed633e69796fea18678b7f2b586fbcdb1e5097))
 * **sidebar:** 类型筛选在内容页跳转后回落为全部 ([39e5ddf](https://github.com/nolotus/bun-nolo/commit/39e5ddfda5e84eba73da51bca9070e531a6bc808))
 
 
-## 0.215.2 (2026-11-14)
+## 0.215.1-alpha.2 (2026-11-14)
 
 ### Bug Fixes
 
 * **context:** 压缩摘要请求去掉逐条占位骨架，长会话不再永久 no-budget ([408e9f1](https://github.com/nolotus/bun-nolo/commit/408e9f17ffa6796840ad050f6f718108bb6def35))
 
 
-## 0.215.1 (2026-11-13)
+## 0.215.1-alpha.1 (2026-11-13)
 
 ### Bug Fixes
 

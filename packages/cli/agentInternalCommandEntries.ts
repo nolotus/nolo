@@ -49,6 +49,14 @@ export function getAgentInternalCommandEntries(): CommandEntry[] {
       const { runAgentRecoverPreparedWriterCommand } = await import("./agentRunControl");
       return runAgentRecoverPreparedWriterCommand(args, { ...deps, output: process.stdout });
     }),
+    createEnvCommand(["agent", "run-status"], "Get remote agent run status and events", async (args, deps) => {
+      const { runAgentRemoteRunStatusCommand } = await import("./parityCommands");
+      return runAgentRemoteRunStatusCommand(args, deps);
+    }),
+    createEnvCommand(["agent", "run-append"], "Append an instruction to an active remote agent run", async (args, deps) => {
+      const { runAgentRemoteRunAppendCommand } = await import("./parityCommands");
+      return runAgentRemoteRunAppendCommand(args, deps);
+    }),
     createEnvCommand(["agent", "ps"], "List active and recent local agent runs (--json for machine-readable output)", async (_args, deps) => {
       const { runAgentPsCommand } = await import("./agentRunControl");
       return runAgentPsCommand(_args, { ...deps, output: process.stdout });

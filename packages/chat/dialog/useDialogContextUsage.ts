@@ -1,9 +1,9 @@
+import { useDialogMessages } from "chat/messages/storeMessage";
 import { resolveAgentContextWindow } from "ai/context/agentContextWindow";
 import { extractCustomId } from "core/prefix";
 import { useMemo, useRef } from "react";
-import { useAppSelector } from "app/store";
 import type { Agent } from "app/types";
-import { selectAllMsgs } from "chat/messages/messageSlice";
+
 import { useCurrentDialogKey, useDialogProviderInput } from "./dialogRuntimeStore";
 import { advanceContextOccupancy, estimateCachedHistory, type HistoryCache, type OccupancyBaseline } from "./dialogContextUsage";
 
@@ -13,7 +13,7 @@ export type ContextWindowState = "known" | "unknown" | "loading";
 export function useDialogContextUsage(agent?: Agent | null, summary?: string, opts?: { isLoading?: boolean }) {
   const key = useCurrentDialogKey();
   const usage = useDialogProviderInput(key);
-  const messages = useAppSelector((state: any) => selectAllMsgs(state, key ? extractCustomId(key) : null));
+  const messages = useDialogMessages(key ? extractCustomId(key) : null);
   const historyCache = useRef<{ key: typeof key; entries: HistoryCache }>({ key, entries: new Map() });
   const history = estimateCachedHistory(messages, historyCache.current.key === key ? historyCache.current.entries : new Map());
   historyCache.current = { key, entries: history.cache };

@@ -1,9 +1,9 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useEffect, useState } from "react";
 
 import type { Agent } from "app/types";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { read, selectById } from "database/dbSlice";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 
 import { useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
@@ -24,7 +24,7 @@ const useAgentConfig = () => {
   const currentDialogKey = useCurrentDialogKey();
   const currentDialogConfig = useCurrentDialogConfig();
   const agentKey = getActiveDialogAgentId(currentDialogConfig);
-  const { currentToken, currentServer } = useAppSelector(selectRuntimeSnapshot);
+  const { currentToken, currentServer } = useRuntimeSnapshot();
   const agentConfig = useAppSelector((state) =>
     agentKey ? ((selectById(state, agentKey) as Agent | null) ?? null) : null
   );

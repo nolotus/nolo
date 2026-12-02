@@ -4,6 +4,7 @@ export const queryMemoryFunctionSchema = {
     "按需查用户/Space/助手主体长期记忆：预载不足或提及既往约定、偏好、纠正、未完事项时查。普通事实不查，不换近义词反复查。",
     "保留来源、置信度和变更历史，不推断填补；inferred 标存疑，验证后采纳。",
     "状态意图用 mode=work + status，不写入 query。只返回工作记录，不判定子事项是否完成。",
+    "completed / cancelled 是记录者判断，不是验收或授权；historicalSteps 只保留当时的步骤和未决项，不是当前待办，也不表示这些子项已完成。",
   ].join("\n"),
   parameters: {
     type: "object",

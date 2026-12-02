@@ -1,5 +1,5 @@
 import React, { useId } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { PLATFORM_HOSTED_KIMI_K31_PRO_MODEL, PLATFORM_HOSTED_KIMI_PROVIDER } from "ai/llm/kimi";
 import { resolvePlatformEffectiveModel, resolvePlatformHostedRouting } from "ai/llm/platformHostedRoutingTable";
 import { clampReasoningEffort, isModelSupportReasoningEffort } from "ai/llm/reasoningModels";

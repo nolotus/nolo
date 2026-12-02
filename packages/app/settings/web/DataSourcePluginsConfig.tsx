@@ -11,7 +11,7 @@
 // （服务端是权威）。界面绝不能显示「已开」而服务端没开。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuDatabase, LuRefreshCw } from "react-icons/lu";
 import { useToken } from "identity";
 import { useAuthTargetServer } from "app/settings/useAuthTargetServer";

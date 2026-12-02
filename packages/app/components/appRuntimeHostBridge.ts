@@ -1,0 +1,359 @@
+import {
+  APP_RUNTIME_DEFAULT_TIMEOUT_MS,
+  APP_RUNTIME_MAX_CONCURRENT_REQUESTS,
+  APP_RUNTIME_MAX_PAYLOAD_BYTES,
+  APP_RUNTIME_PROTOCOL_VERSION,
+  safeParseAppRuntimeRequest,
+  utf8ByteLength,
+  type AppRuntimeResourceKind,
+  type AppSdkOperation,
+} from "shared/contracts/appRuntimeProtocol";
+
+/**
+ * Trusted Host ↔ Sandboxed Opaque-Origin App MessageChannel Bridge (Section 11).
+ *
+ * Security invariants:
+ * - Preserves Phase 1A CSP Sandbox (`allow-scripts`, NO `allow-same-origin`).
+ * - Never treats `Origin: null` as identity; binds a dedicated `MessageChannel`
+ *   to a specific `iframe.contentWindow` during handshake.
+ * - Never exposes platform auth tokens, cookies, or host `localStorage` to the iframe.
+ * - Validates every message with Valibot, caps payload size (64KB), caps concurrency (8),
+ *   enforces timeout, and closes the channel on unmount/navigation.
+ */
+export interface AppRuntimeHostErrorEvent {
+  code: string;
+  status: number;
+  message: string;
+  resourceKind: AppRuntimeResourceKind;
+  alias: string;
+  operation: string;
+}
+
+export interface AppRuntimeHostBridgeOptions {
+  /** Target sandboxed iframe element (or minimal window reference for tests). */
+  getTargetWindow: () => Window | null;
+  appId: string;
+  deploymentId?: string;
+  baseUrl: string;
+  getAuthHeaders: () => Record<string, string> | Promise<Record<string, string>>;
+  fetchImpl?: typeof fetch;
+  credentials?: RequestCredentials;
+  maxConcurrent?: number;
+  timeoutMs?: number;
+  /**
+   * Optional Trusted Host UI hook invoked on recoverable auth/consent/deployment errors.
+   * Returning `"retry"` re-runs the pending runtime request once after consent completes.
+   */
+  onRecoverableError?: (
+    event: AppRuntimeHostErrorEvent,
+  ) => Promise<"retry" | "handled" | "pass">;
+}
+
+export interface AppRuntimeHostBridgeHandle {
+  /** Initiates handshake by transferring port2 to the sandboxed iframe window. */
+  connect(): MessagePort | null;
+  /** Closes active channel and aborts in-flight requests (e.g., on user switch/sign-out) without permanently disabling reconnect. */
+  resetChannel(): void;
+  /** Closes port1 and aborts all in-flight host requests (call on unmount or navigation). */
+  destroy(): void;
+  /** Number of currently in-flight requests. */
+  getInFlightCount(): number;
+}
+
+export function createAppRuntimeHostBridge(
+  options: AppRuntimeHostBridgeOptions,
+): AppRuntimeHostBridgeHandle {
+  const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const maxConcurrent = Math.max(1, options.maxConcurrent ?? APP_RUNTIME_MAX_CONCURRENT_REQUESTS);
+  const timeoutMs = Math.max(1000, options.timeoutMs ?? APP_RUNTIME_DEFAULT_TIMEOUT_MS);
+
+  let port1: MessagePort | null = null;
+  let destroyed = false;
+  const inFlight = new Set<AbortController>();
+
+  const sendResponse = (
+    targetPort: MessagePort,
+    requestId: string,
+    result: { ok: true; data: unknown } | { ok: false; code: string; message: string; status?: number },
+  ) => {
+    if (destroyed || port1 !== targetPort) return;
+    targetPort.postMessage(
+      result.ok
+        ? {
+            version: APP_RUNTIME_PROTOCOL_VERSION,
+            type: "nolo:runtime:response",
+            requestId,
+            ok: true,
+            data: result.data,
+          }
+        : {
+            version: APP_RUNTIME_PROTOCOL_VERSION,
+            type: "nolo:runtime:response",
+            requestId,
+            ok: false,
+            error: {
+              code: result.code,
+              message: result.message,
+              ...(result.status !== undefined ? { status: result.status } : {}),
+            },
+          },
+    );
+  };
+
+  const handlePortMessage = async (targetPort: MessagePort, event: MessageEvent) => {
+    if (destroyed || port1 !== targetPort) return;
+    const raw = event.data;
+    const fallbackRequestId =
+      raw && typeof raw === "object" && typeof (raw as any).requestId === "string"
+        ? (raw as any).requestId
+        : "";
+
+    if (utf8ByteLength(raw) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+      if (fallbackRequestId) {
+        sendResponse(targetPort, fallbackRequestId, {
+          ok: false,
+          code: "PAYLOAD_TOO_LARGE",
+          message: "Runtime message exceeds 64KB limit",
+          status: 413,
+        });
+      }
+      return;
+    }
+
+    const parsed = safeParseAppRuntimeRequest(raw);
+    if (!parsed.success) {
+      if (fallbackRequestId) {
+        sendResponse(targetPort, fallbackRequestId, {
+          ok: false,
+          code: "INVALID_MESSAGE",
+          message: parsed.issues[0]?.message ?? "Invalid runtime request message",
+          status: 400,
+        });
+      }
+      return;
+    }
+
+    const req = parsed.output;
+    if (inFlight.size >= maxConcurrent) {
+      sendResponse(targetPort, req.requestId, {
+        ok: false,
+        code: "TOO_MANY_REQUESTS",
+        message: `Max concurrent runtime requests (${maxConcurrent}) exceeded`,
+        status: 429,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    inFlight.add(controller);
+    let timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    const normalizeErrorPayload = (
+      status: number,
+      body: Record<string, any> | null,
+    ): { code: string; message: string } => {
+      const rawCode = typeof body?.code === "string" ? body.code : `HTTP_${status}`;
+      const rawMsg =
+        typeof body?.error === "string"
+          ? body.error
+          : typeof body?.message === "string"
+            ? body.message
+            : `Runtime call failed (${status})`;
+
+      if (status === 401 || rawCode === "UNAUTHORIZED" || rawCode === "UNAUTHENTICATED") {
+        return {
+          code: "AUTH_REQUIRED",
+          message: "Please sign in to Nolo to access personal data in this app.",
+        };
+      }
+      if (rawMsg.includes("GRANT_REVOKED") || rawMsg.includes("has been revoked")) {
+        return {
+          code: "GRANT_REVOKED",
+          message: "Access to your data for this app was revoked. Approve access again to continue.",
+        };
+      }
+      if (
+        rawMsg.includes("CONSENT_REQUIRED") ||
+        rawMsg.includes("Consent is required") ||
+        rawMsg.includes("not bound in your grant") ||
+        rawMsg.includes("External data handling notice")
+      ) {
+        return {
+          code: "CONSENT_REQUIRED",
+          message: "Please review and approve data access before continuing.",
+        };
+      }
+      if (
+        status === 409 &&
+        (rawMsg.includes("DEPLOYMENT_CHANGED") || rawMsg.includes("no longer active"))
+      ) {
+        return {
+          code: "DEPLOYMENT_CHANGED",
+          message: "This app has been updated. Reload the page to use the latest version.",
+        };
+      }
+      if (rawCode === "RESOURCE_UNAVAILABLE" || status === 404) {
+        return {
+          code: "RESOURCE_UNAVAILABLE",
+          message: "The requested resource is no longer available.",
+        };
+      }
+      return { code: rawCode, message: rawMsg };
+    };
+
+    const executeRuntimeFetch = async (): Promise<Response> => {
+      const authHeaders = await options.getAuthHeaders();
+      const kind: AppRuntimeResourceKind = req.resourceKind ?? "table";
+      const url = `${baseUrl}/api/apps/${encodeURIComponent(options.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(req.alias)}/${encodeURIComponent(req.operation as AppSdkOperation)}`;
+      return fetchImpl(url, {
+        method: "POST",
+        ...(options.credentials ? { credentials: options.credentials } : {}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Nolo-App-Runtime": "1",
+          ...(options.deploymentId ? { "X-Nolo-Deployment-Id": options.deploymentId } : {}),
+          ...authHeaders,
+        },
+        body: JSON.stringify(req.payload ?? {}),
+        signal: controller.signal,
+      });
+    };
+
+    try {
+      const kind: AppRuntimeResourceKind = req.resourceKind ?? "table";
+      let res = await executeRuntimeFetch();
+      if (!res.ok) {
+        let body = (await res.json().catch(() => null)) as Record<string, any> | null;
+        if (destroyed || port1 !== targetPort) return;
+        let normalized = normalizeErrorPayload(res.status, body);
+
+        if (
+          options.onRecoverableError &&
+          (normalized.code === "AUTH_REQUIRED" ||
+            normalized.code === "CONSENT_REQUIRED" ||
+            normalized.code === "GRANT_REVOKED" ||
+            normalized.code === "DEPLOYMENT_CHANGED")
+        ) {
+          clearTimeout(timer);
+          const action = await options.onRecoverableError({
+            code: normalized.code,
+            status: res.status,
+            message: normalized.message,
+            resourceKind: kind,
+            alias: req.alias,
+            operation: String(req.operation),
+          });
+          if (action === "retry" && !destroyed && port1 === targetPort) {
+            timer = setTimeout(() => controller.abort(), timeoutMs);
+            res = await executeRuntimeFetch();
+            if (!res.ok) {
+              body = (await res.json().catch(() => null)) as Record<string, any> | null;
+              if (destroyed || port1 !== targetPort) return;
+              normalized = normalizeErrorPayload(res.status, body);
+            }
+          }
+        }
+
+        if (!res.ok) {
+          sendResponse(targetPort, req.requestId, {
+            ok: false,
+            code: normalized.code,
+            message: normalized.message,
+            status: res.status,
+          });
+          return;
+        }
+      }
+      if (kind === "attachment" && req.operation === "read") {
+        const bytes = await res.arrayBuffer();
+        const metaHeader = res.headers.get("X-Nolo-Attachment-Meta");
+        const metadata = metaHeader
+          ? JSON.parse(decodeURIComponent(metaHeader))
+          : {
+              alias: req.alias,
+              fileName: "attachment",
+              mimeType: res.headers.get("Content-Type") ?? "application/octet-stream",
+              sizeBytes: bytes.byteLength,
+              isActiveContent: false,
+            };
+        if (!destroyed && port1 === targetPort) {
+          targetPort.postMessage(
+            {
+              version: APP_RUNTIME_PROTOCOL_VERSION,
+              type: "nolo:runtime:response",
+              requestId: req.requestId,
+              ok: true,
+              data: { metadata, bytes },
+            },
+            [bytes],
+          );
+        }
+        return;
+      }
+      const body = (await res.json().catch(() => null)) as Record<string, any> | null;
+      sendResponse(targetPort, req.requestId, {
+        ok: true,
+        data: body && "data" in body ? body.data : body,
+      });
+    } catch (err) {
+      const aborted = (err as Error)?.name === "AbortError";
+      sendResponse(targetPort, req.requestId, {
+        ok: false,
+        code: aborted ? "TIMEOUT" : "NETWORK_ERROR",
+        message: aborted ? `Runtime request timed out after ${timeoutMs}ms` : ((err as Error)?.message ?? "Network error"),
+      });
+    } finally {
+      clearTimeout(timer);
+      inFlight.delete(controller);
+    }
+  };
+
+  const connect = (): MessagePort | null => {
+    if (destroyed) return null;
+    // Close any previous channel and abort in-flight requests before opening a new one.
+    resetChannel();
+    const targetWindow = options.getTargetWindow();
+    if (!targetWindow) return null;
+
+    const channel = new MessageChannel();
+    const activePort = channel.port1;
+    port1 = activePort;
+    activePort.onmessage = (event) => {
+      void handlePortMessage(activePort, event);
+    };
+    port1.start?.();
+
+    // Transfer port2 exclusively to the specific iframe window; targetOrigin "*" is required
+    // for opaque-origin sandboxed iframes, and security comes from transferring the unforgeable
+    // MessagePort directly to `iframe.contentWindow`.
+    targetWindow.postMessage(
+      { version: APP_RUNTIME_PROTOCOL_VERSION, type: "nolo:runtime:handshake", appId: options.appId },
+      "*",
+      [channel.port2],
+    );
+    return channel.port2;
+  };
+
+  const resetChannel = () => {
+    for (const ctrl of inFlight) ctrl.abort();
+    inFlight.clear();
+    if (port1) {
+      port1.close();
+      port1 = null;
+    }
+  };
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    resetChannel();
+  };
+
+  return {
+    connect,
+    resetChannel,
+    destroy,
+    getInFlightCount: () => inFlight.size,
+  };
+}

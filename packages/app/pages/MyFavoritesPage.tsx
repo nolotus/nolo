@@ -1,6 +1,6 @@
 import "./MyFavoritesPage.css";
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 
 import RequireSignedIn from "identity/RequireSignedIn";
 

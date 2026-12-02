@@ -1,4 +1,5 @@
 import type {
+  ExternalMemoryImportMetadata,
   MemoryItem,
   MemoryKind,
   MemoryOwnerRef,
@@ -205,6 +206,11 @@ export async function loadManageableMemoryItems(
       state.facet === "explicit-memory"
         ? v.resident === true
         : deriveStateResident(state, owner.ownerType);
+    const externalImport =
+      state.externalImport ??
+      (v.externalImport && typeof v.externalImport === "object"
+        ? (v.externalImport as ExternalMemoryImportMetadata)
+        : undefined);
 
     return [
       {
@@ -226,6 +232,7 @@ export async function loadManageableMemoryItems(
         ...(resident ? { resident: true } : {}),
         ...(Array.isArray(v.tags) ? { tags: asStringArray(v.tags) } : {}),
         ...(typeof v.patternKey === "string" ? { patternKey: v.patternKey } : {}),
+        ...(externalImport ? { externalImport } : {}),
         ...(typeof v.recurrenceEvidence === "string"
           ? { recurrenceEvidence: v.recurrenceEvidence }
           : {}),

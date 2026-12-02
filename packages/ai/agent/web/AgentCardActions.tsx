@@ -1,5 +1,5 @@
 import { memo, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuMessageSquare } from "react-icons/lu";
 import type { Agent } from "app/types";
 import Button from "render/web/ui/Button";

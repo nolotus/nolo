@@ -160,26 +160,27 @@ export const parseMemoryInterpreterWireMutation = (
   return { ok: true, value: parsed as unknown as MemoryInterpreterWireMutation };
 };
 
-export const buildMemoryInterpreterWireContract = (): string => `
+export const buildMemoryInterpreterWireContract = (persistedEvidenceId?: string): string => `
 Return ONLY one JSON object:
 {
   "action": "no_op|create|update|specialize|supersede|ambiguous",
   "reason": "short explanation",
-  "evidence": [{ "key": "e1", "text": "...", "confidence": 0.9, "sourceRef": "optional" }],
+  "evidence": ${persistedEvidenceId === undefined ? '[{ "key": "e1", "text": "...", "confidence": 0.9, "sourceRef": "optional" }]' : "[]"},
   "entities": [{ "key": "n1", "type": "person|organization|project|place|object|activity|concept", "name": "...", "subtype": "optional", "aliases": [] }],
-  "states": [{ "stateId": "optional-existing-state-id", "supersedes": "optional-existing-state-id-this-statement-replaces", "entityRef": "existing-entity-id-or-new-entity-key", "facet": "...", "value": {}, "text": "...", "evidenceRefs": ["e1"] }],
+  "states": [{ "stateId": "optional-existing-state-id", "supersedes": "optional-existing-state-id-this-statement-replaces", "entityRef": "existing-entity-id-or-new-entity-key", "facet": "...", "value": {}, "text": "...", "evidenceRefs": [${JSON.stringify(persistedEvidenceId ?? "e1")}] }],
   "relations": [{ "fromRef": "existing-id-or-local-key", "type": "related_to|part_of|uses|involves|supersedes", "toRef": "existing-id-or-local-key" }]
 }
 
 Do not generate persistent ids, owner ids, timestamps or storage keys. Runtime owns identity and time.
-Use short local keys only to connect records created in the SAME response. Every local key must be unique across evidence/entities.
-State evidenceRefs may reference Evidence emitted in this response. Evidence ids marked referenceable in the supplied memory context may be referenced directly. Do not reference any other prior Evidence id.
+${persistedEvidenceId === undefined ? `Use short local keys only to connect records created in the SAME response. Every local key must be unique across evidence/entities.
+State evidenceRefs may reference Evidence emitted in this response. Evidence ids marked referenceable in the supplied memory context may be referenced directly. Do not reference any other prior Evidence id.` : `Use unique short local keys for newly created Entities only.
+The host already saved the current Evidence. Keep the top-level evidence array empty or omit it. Every emitted State must set evidenceRefs to [${JSON.stringify(persistedEvidenceId)}] exactly, without additional ids or local evidence keys. Prior Evidence is context only. For no_op or ambiguous, omit or leave empty all mutation arrays.`}
 When updating an existing State, reuse its exact stateId, exact entityRef and exact facet. Runtime preserves that State's original entity/facet/createdAt and appends new Evidence provenance.
 When creating a new State, omit stateId.
 For supersede: emit the replacing statement as a NEW State (omit stateId) and set supersedes to the exact id of the replaced current State. Runtime retires the replaced State — it stays recoverable as history but is no longer current, and the new State becomes the only current one for that facet. Never update or supersede an already retired State.
 supersedes and stateId are mutually exclusive on one State.
 Do not emit an existing Entity again merely to update its State; reference its exact id in entityRef.
-Relations may reference only known persisted Entity/State/Evidence ids or local Entity/Evidence keys emitted in the same response.
+${persistedEvidenceId === undefined ? "Relations may reference only known persisted Entity/State/Evidence ids or local Entity/Evidence keys emitted in the same response." : "Relations may reference only known Entity/State ids, new local Entity keys, or the supplied current Evidence id."}
 Do not invent new Entity or Relation types. Keep expressive detail in subtype/facet/value/text.
 `.trim();
 

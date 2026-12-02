@@ -7,6 +7,7 @@
 // 不直接 dispatch settings slice action;只产出数据。调用方(如 setSettings thunk)
 // 负责把 normalized changes 应用到 state。
 
+import { selectById } from "database/dbSlice";
 import { stripRetiredSettingsFields } from "database/retiredSettings";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { createUserKey, createUserPreferenceKey } from "database/keys";
@@ -16,36 +17,43 @@ import {
   readUserPreferenceRegisterValue,
   type UserPreferenceRegisterRecord,
 } from "database/userPreferenceRegister";
-import { DEFAULT_USER_PREFERENCE_PROFILE } from "ai/policy/types";
-import { normalizeAgentUpdateFieldList } from "ai/policy/selfUpdateFields";
+import { USER_PREFERENCE_KEYS, pickUserPreferences, type UserPreferencePatch } from "./userPreferencesStore";
 import { getSettingDbActionThunks } from "./dbActionThunks";
 import { withSettingsRecordSchema } from "./settingsRecord";
 import {
   hasOwn,
   normalizeAuthorityHomeServerSetting,
   normalizeDefaultAgentIdSetting,
-  normalizePolicyLevelSetting,
-  normalizeTonePresetSetting,
-  normalizeSystemBuiltinSkills,
   omitKeys,
 } from "./settingNormalizers";
+import type { UiPlugins } from "app/plugins/uiPlugins";
 import { SYSTEM_DEFAULT_AGENT_ID, type SettingState } from "./settingTypes";
-import { DEFAULT_SYSTEM_AGENT_CAPABILITIES as DEFAULT_SYSTEM_BUILTIN_SKILLS } from "ai/tools/agentCapabilities";
 import { normalizeUiPlugins } from "app/plugins/uiPlugins";
 import { normalizeEnabledPromptSkills } from "ai/skills/userPromptSkillSlugs";
 import { normalizeEnabledSkills } from "ai/skills/userSkills";
+
+// Old records and untyped callers may still send fields that no longer belong
+// to account settings. Never hydrate them (including into device storage) or write them back.
+const LEGACY_DEVICE_SETTING_FIELDS = [
+  "themeName", "themeMode", "isDark", "density", "fontPreset",
+  "sidebarWidth", "headerHeight", "deleteShortcut", "desktopChromeConnectorEnabled",
+] as const;
 
 /**
  * Run every field-level normalizer that may apply to a `setSettings` payload.
  * Returned object contains only keys that survived normalization.
  */
+export type SettingsPayload = Partial<SettingState> & { uiPlugins?: UiPlugins; autoApproveCredits?: number };
+
 export const normalizeSettingChanges = (
-  changes: Partial<SettingState>,
-): Partial<SettingState> => {
+  changes: object,
+): SettingsPayload => {
   // Retired account fields and legacy paths never enter local state or writes.
-  let normalizedChanges: Partial<SettingState> = omitKeys(stripRetiredSettingsFields(changes), [
-    // 本地意图世代只活在 redux 状态里：既不能从服务端 record 写回，也不能写云。
+  let normalizedChanges: SettingsPayload = omitKeys(stripRetiredSettingsFields(changes as Record<string, unknown>), [
+    // 本地意图世代只活在本地：既不能从服务端 record 写回，也不能写云。
     "localIntentEpoch",
+    "defaultSpaceId",
+    ...USER_PREFERENCE_KEYS,
     // 每个键的本地意图世代同理：纯本地判据，不入云端 record、不被远端回灌。
     "localIntentKeyEpochs",
     // 权威回显世代同理：纯本地世代标记，不入云端 record、不被远端回灌。
@@ -55,73 +63,8 @@ export const normalizeSettingChanges = (
     // uiPlugins 的归属账号同样只活在本地：不写云端、不被 record 回灌。
     "uiPluginsOwnerAccountId",
     "uiPluginsGeneration",
-    // Retired device appearance is never accepted by Redux, including legacy callers.
-    "themeName", "themeMode", "isDark", "density", "fontPreset",
+    ...LEGACY_DEVICE_SETTING_FIELDS,
   ]) as Partial<SettingState>;
-
-  if (hasOwn(normalizedChanges, "defaultAgentId")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      defaultAgentId: normalizeDefaultAgentIdSetting(
-        normalizedChanges.defaultAgentId,
-      ),
-    };
-  }
-
-  if (hasOwn(normalizedChanges, "defaultSpaceId")) {
-    // Sticky default space was removed — strip legacy payloads.
-    normalizedChanges = omitKeys(normalizedChanges, [
-      "defaultSpaceId",
-    ]) as Partial<SettingState>;
-  }
-
-  if (hasOwn(normalizedChanges, "userTonePreset")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      userTonePreset: normalizeTonePresetSetting(
-        normalizedChanges.userTonePreset,
-      ),
-    };
-  }
-
-  if (hasOwn(normalizedChanges, "knowledgeCaptureLevel")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      knowledgeCaptureLevel: normalizePolicyLevelSetting(
-        normalizedChanges.knowledgeCaptureLevel,
-        DEFAULT_USER_PREFERENCE_PROFILE.knowledgeCaptureLevel,
-      ) as SettingState["knowledgeCaptureLevel"],
-    };
-  }
-
-  if (hasOwn(normalizedChanges, "spaceContextLevel")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      spaceContextLevel: normalizePolicyLevelSetting(
-        normalizedChanges.spaceContextLevel,
-        DEFAULT_USER_PREFERENCE_PROFILE.spaceContextLevel,
-      ) as SettingState["spaceContextLevel"],
-    };
-  }
-
-  if (hasOwn(normalizedChanges, "autoApproveSelfUpdateFields")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      autoApproveSelfUpdateFields: normalizeAgentUpdateFieldList(
-        normalizedChanges.autoApproveSelfUpdateFields,
-      ),
-    };
-  }
-
-  if (hasOwn(normalizedChanges, "systemBuiltinSkills")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      systemBuiltinSkills: normalizeSystemBuiltinSkills(
-        normalizedChanges.systemBuiltinSkills,
-        DEFAULT_SYSTEM_BUILTIN_SKILLS,
-      ),
-    };
-  }
 
   // UI 插件启用状态：写入口一律补全为完整映射，非法/缺失键归 absent。
   // 放在这里而不是只在 hydrate 里，保证 `setSettings({ uiPlugins: { music: "enabled" } })`
@@ -133,102 +76,17 @@ export const normalizeSettingChanges = (
     };
   }
 
-  if (hasOwn(normalizedChanges, "enabledPromptSkills")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      enabledPromptSkills: normalizeEnabledPromptSkills(
-        normalizedChanges.enabledPromptSkills,
-      ),
-    };
-  }
-
-  if (hasOwn(normalizedChanges, "enabledSkills")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      enabledSkills: normalizeEnabledSkills(
-        normalizedChanges.enabledSkills,
-      ),
-    };
-  }
-
   return normalizedChanges;
-};
-
-/**
- * Appearance-only keys that are pure local preference: never written to the
- * server-side settings record and stripped from remotely stored records on
- * hydrate.
- */
-const LOCAL_APPEARANCE_KEY_NAMES = [
-  "themeName",
-  "themeMode",
-  "isDark",
-  "density",
-  "fontPreset",
-] as const;
-
-/**
- * Keys a guest (no logged-in user) may still update in local redux state.
- * Superset of the appearance keys: sidebarWidth stays server-persisted for
- * logged-in users, but must remain adjustable when logged out (desktop
- * local-first sidebar toggle/resize).
- */
-const GUEST_UPDATABLE_KEY_NAMES = [
-  "sidebarWidth",
-] as const satisfies ReadonlyArray<keyof SettingState>;
-
-/**
- * Appearance-only changes that should still update local state even when no
- * user is logged in (no server-side persistence).
- */
-export const LOCAL_FIRST_APPEARANCE_KEYS: Readonly<
-  Record<(typeof LOCAL_APPEARANCE_KEY_NAMES)[number], true>
-> = Object.freeze(
-  Object.fromEntries(
-    LOCAL_APPEARANCE_KEY_NAMES.map((key) => [key, true]),
-  ) as Record<(typeof LOCAL_APPEARANCE_KEY_NAMES)[number], true>,
-);
-
-/**
- * Keys that must NEVER be written back to the server-side settings record,
- * because they're either register-backed elsewhere (userAuthorityRegistry)
- * or pure local preference (appearance).
- */
-export const LOCAL_ONLY_SETTINGS_KEYS: Readonly<
-  Record<(typeof LOCAL_APPEARANCE_KEY_NAMES)[number], true>
-> = LOCAL_FIRST_APPEARANCE_KEYS;
-
-const GUEST_UPDATABLE_KEYS: Readonly<
-  Record<(typeof GUEST_UPDATABLE_KEY_NAMES)[number], true>
-> = Object.freeze(
-  Object.fromEntries(
-    GUEST_UPDATABLE_KEY_NAMES.map((key) => [key, true]),
-  ) as Record<(typeof GUEST_UPDATABLE_KEY_NAMES)[number], true>,
-);
-
-const isGuestUpdatableKey = (
-  key: string,
-): key is (typeof GUEST_UPDATABLE_KEY_NAMES)[number] =>
-  key in GUEST_UPDATABLE_KEYS;
-
-export const isLocalFirstAppearanceChange = (
-  changes: Partial<SettingState>,
-): boolean => {
-  const keys = Object.keys(changes);
-  if (keys.length === 0) return false;
-  return keys.every((key): key is (typeof GUEST_UPDATABLE_KEY_NAMES)[number] =>
-    isGuestUpdatableKey(key),
-  );
 };
 
 export const stripRegisterBackedFieldsFromSettingsWrite = (
   changes: Partial<SettingState>,
 ): Partial<SettingState> => {
-  return omitKeys(stripRetiredSettingsFields(changes), [
+  return omitKeys(stripRetiredSettingsFields(changes as Record<string, unknown>), [
     "autoApproveCredits",
     "defaultSpaceId",
     "userAuthorityRegistry",
-    ...LOCAL_APPEARANCE_KEY_NAMES,
+    ...LEGACY_DEVICE_SETTING_FIELDS,
   ]) as Partial<SettingState>;
 };
 
@@ -251,7 +109,7 @@ export const sanitizeStoredSettingsRecord = (
     // 归属标记只活在本地；远端 record 里的同名键一律丢弃。
     "uiPluginsOwnerAccountId",
     "uiPluginsGeneration",
-    ...LOCAL_APPEARANCE_KEY_NAMES,
+    ...LEGACY_DEVICE_SETTING_FIELDS,
   ]);
   return Object.keys(sanitizedSettings).length > 0 ? sanitizedSettings : null;
 };
@@ -323,7 +181,7 @@ export const hydrateStoredSettings = ({
 const SERVER_AUTHORITATIVE_SETTINGS_KEYS = [
   "autoApproveCredits",
   "userAuthorityRegistry",
-] as const satisfies ReadonlyArray<keyof SettingState>;
+] as const satisfies ReadonlyArray<keyof SettingsPayload>;
 
 /**
  * 从 hydrate 结果里挑出服务端权威字段，作为可独立应用的最小 payload。
@@ -336,14 +194,14 @@ const SERVER_AUTHORITATIVE_SETTINGS_KEYS = [
  */
 export const pickServerAuthoritativeSettings = (
   hydrated: Record<string, unknown>,
-): Partial<SettingState> => {
+): SettingsPayload => {
   const picked: Record<string, unknown> = {};
   for (const key of SERVER_AUTHORITATIVE_SETTINGS_KEYS) {
     if (hasOwn(hydrated, key)) {
       picked[key] = hydrated[key];
     }
   }
-  return picked as Partial<SettingState>;
+  return picked as SettingsPayload;
 };
 
 export const buildSettingsPersistencePlan = ({
@@ -353,13 +211,16 @@ export const buildSettingsPersistencePlan = ({
   previousDefaultAgentRecord,
 }: {
   userId: string;
-  currentSettings: Partial<SettingState>;
-  changes: Partial<SettingState>;
+  currentSettings: SettingsPayload & UserPreferencePatch;
+  changes: SettingsPayload & UserPreferencePatch;
   previousDefaultAgentRecord: Partial<UserPreferenceRegisterRecord<string>> | null | undefined;
 }) => {
-  const normalizedChanges = normalizeSettingChanges(changes);
-  const persistedChanges =
-    stripRegisterBackedFieldsFromSettingsWrite(normalizedChanges);
+  const preferences = pickUserPreferences(changes);
+  const normalizedChanges = { ...normalizeSettingChanges(changes), ...preferences };
+  const persistedChanges = {
+    ...stripRegisterBackedFieldsFromSettingsWrite(normalizedChanges),
+    ...preferences,
+  };
   const previousDefaultAgentId =
     normalizeDefaultAgentIdSetting(currentSettings.defaultAgentId) ??
     SYSTEM_DEFAULT_AGENT_ID;
@@ -413,7 +274,7 @@ export const getCachedDefaultAgentRegisterRecord = (
   getState: () => { db: { entities: Record<string, unknown> } },
   registerKey: string,
 ): Partial<UserPreferenceRegisterRecord<string>> | null => {
-  const record = getState().db.entities[registerKey];
+  const record = selectById(getState(), registerKey);
   if (!record || typeof record !== "object") return null;
   return record as Partial<UserPreferenceRegisterRecord<string>>;
 };

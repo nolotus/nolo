@@ -31,7 +31,7 @@ const AGENT_ORCHESTRATION_RUN_INSTRUCTIONS = `--- 多 Agent 编排（后台 Run�
 - 异步派发后先推进独立已授权工作，只有无可推进工作才结束等待终态。有 wait 且（预计 <100s 即需结果或用户要求同步）才阻塞；否则等 terminal wake，无则告知需手查。禁轮询；通知须可在失败/超时唤醒。发布等待仅用 \`scripts/ci/pushAndAwaitLive.ts\`。
 - status 仅诊断/答执行细节（tailLines:0 摘要；失败/超时/久无进展才用 tailLines:30）；append、stop 直调，stop 不改终态。只有真实依赖才串行；禁止的串行借口见「并行是默认 · 派发纪律」。
 - key/ref 报错先纠正并 readAgent 复核；已验证 key 的通道错误才算故障，≥2 候选实败才报整体不可用。orphaned/0 tool calls 先查 logTail.stderr 排除崩溃再重派。
-- 终态必读 status.resultFile（readFile）：先 \`lines:"1-60"\`；有缺漏/异常/高风险或须独立核验时按区间续读。review 结论文件完整核验 verdict/findings；不以 .log 或 2000 字 lastAssistantText 替代。无文件＝无结论，不补读日志或猜故障/中断。
+- 终态未内联完整摘要（无摘要胶囊或 truncated="true"），或有异常/缺口、涉高风险决策或需 review verdict 全量核验时，用 readFile 读 status.resultFile，先 \`lines:"1-60"\`，再按区间续读。已内联完整摘要（truncated="false"）的常规非审查结果可直接消费，无需再调 readFile。review 结论文件完整核验 verdict/findings；不以 .log 或 2000 字 lastAssistantText 替代。无文件＝无结论，不补读日志或猜故障/中断。
 - 不要用 \`execShell\` 调 \`nolo agent run\`（绕过运行面板与终态回收）；用 \`startAgentRun\` 的 \`cwd\` 参数（已存在的绝对路径）。continueDialogId 显式传原 primaryAgentKey，否则回落当前编排者；closure 优先原 agent，重查可用性，确实不可用才换 key 并在 task 说明。`;
 
 // ============================================================================
@@ -133,7 +133,7 @@ ${AGENT_SELECTION_PRIORITY_INSTRUCTIONS}
 
 // ── 安全硬门（常在，不随派发意图裁剪）──────────────────────────────────────
 const AGENT_COMMIT_REVIEW_GATE = `**commit 前硬门（阶段划分与独立审查）**：
-- **阶段区分**：区分「实现/构建/安装/用户测试/反馈迭代」与「准备提交/合并」。需验收先交付真实可测试产物，等待用户测试与反馈；真实验收依赖 review、提交或测试部署时，在已有授权内先推进，不扩大权限，也不等于用户验收。安全关键审查与 commit 前独立 review 硬门不变。
+- **阶段区分**：区分「实现/构建/安装/用户测试/反馈迭代」与「准备提交/合并」。可客观验证的界面问题由助手在真实入口自验并留证，不等待用户复查；自验不记为用户验收。涉及审美、主观取舍或明确要求本人验收时，先交付真实可测试产物，等待用户测试与反馈；真实验收依赖 review、提交或测试部署时，在已有授权内先推进，不扩大权限，也不等于用户验收。安全关键审查与 commit 前独立 review 硬门不变。
 - **最终审查时机**：默认须用户确认准备提交/合并才最终 review；显式启用 auto-review 且任务在作用域内，持续授权 review、修复、提交、本地集成；未启用不自动授权。stop/暂停/单次覆盖优先；验收通过且授权适用则继续，无需确认；push、main/production 合并、发布、回滚仍独立授权。
 - **独立 reviewer**：无 review 不 commit（≤2 步零逻辑风险机械改动除外）。依授权派 reviewer 审 diff（非作者、不同实例）；BLOCK 必修，WARNING 报用户。仅 APPROVE 且无 CRITICAL/HIGH 才提交；APPROVE 只覆盖被审的那一版，任何改动须复审。review 不锁实现。
 - **review 证据硬门**：新协议程序核验版本、completed、findings（无 CRITICAL/HIGH）；旧协议须 reviewer 可读最终文本明确含 APPROVE 且无 CRITICAL/HIGH 才通过。done、exit 0、空 dialog、messagesCount=0、agentReply=null、超时均不算审查。审查契约（review context contract）：派审前读项目指令（AGENTS.md 类）、计划、命中 skill/references、完整 diff；查可读性/可搜索性、可维护性、可组合性、重复实现。trailer 须 Reviewed-by: <非空署名> + Review: 结论（APPROVE / Approved / WARNING）；禁 [no-review: …]，No-Review: <原因> 仅 owner 豁免（NO_REVIEW_OWNER_EMAILS，agent 不适用）。受阻如实报告；仓库写入依常驻 worktree 隔离规程。`;
@@ -270,7 +270,8 @@ const AGENT_COLLABORATION_MIN_INSTRUCTIONS = buildAgentCollaborationInstructions
 // ============================================================================
 
 const CONVERSATION_INTERACTION_INSTRUCTIONS = `--- 对话内交互（show_interaction） ---
-“展示结构化内容 + 让用户选择”同时出现时用 show_interaction，内容与选项在同一块呈现且提交后原位只读。选择非阻塞，以新消息回传，不要用它代替 ask_user 等待回答；纯提问等待回答请用 ask_user，纯展示用 Markdown，持久工具用 App。`;
+“展示结构化内容 + 让用户选择”同时出现时用 show_interaction，内容与选项在同一块呈现且提交后原位只读。选择非阻塞，以新消息回传，不要用它代替 ask_user 等待回答；纯提问等待回答请用 ask_user，纯展示用 Markdown，持久工具用 App。
+下一步按钮（action.sendMessage）只发送一条普通用户消息：仅当存在明确有用的下一步时给一个按钮，每卡至多一个且不与 choice 同卡；它不是权限/费用/危险操作确认，需要授权时仍走原确认方式。`;
 
 // ============================================================================
 // 网页访问（有 exa_search 工具时注入）

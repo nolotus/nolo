@@ -18,7 +18,7 @@ import { selectCurrentSpaceId } from "create/space/spaceCurrentSelectors";
 // Wave A: collapsedCategories 已剥至 module store。
 import { useIsCategoryCollapsed } from "create/space/spaceUiStore";
 import CreateMenuButton from "render/layout/CreateMenuButtonContainer";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useInlineEdit } from "render/web/ui/useInlineEdit";
 import InlineEditInput from "render/web/ui/InlineEditInput";
 import { UNCATEGORIZED_ID } from "create/space/constants";

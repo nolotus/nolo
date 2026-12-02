@@ -1,8 +1,7 @@
 /**
  * 桌面端的账号级 settings 读取：**按 TTL 收敛到服务器**。
  *
- * 桌面端此前有两处（chrome connector 开关、systemBuiltinSkills 内置 skill
- * 开关）只用 `read(key, { remote: false })` 读本地副本——本地一旦有记录就永不
+ * 桌面端的 systemBuiltinSkills 内置 skill 开关此前只用 `read(key, { remote: false })` 读本地副本——本地一旦有记录就永不
  * 刷新，用户在 Web 上改的账号级偏好在桌面端同样会永久陈旧。这与 CLI 侧的
  * bug 是同一个成因（CLI 侧已在 packages/cli/client/localRuntimeAdapter.ts 修好）。
  *

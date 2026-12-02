@@ -8,7 +8,7 @@ import {
   useMemo,
 } from "react";
 import type { MouseEvent } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuEllipsis, LuPencil, LuTrash2, LuStar, LuCloudUpload, LuCheck, LuCopy } from "react-icons/lu";
 import { useAgentFavorite } from "app/favorite/useAgentFavorite";
 import { useAppDispatch } from "app/store";

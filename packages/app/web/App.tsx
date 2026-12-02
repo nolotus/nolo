@@ -1,5 +1,6 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
+import { useStoreRuntimeServer } from "app/settings/storeRuntimeServer";
 import { WebMediaSources } from "render/web/ui/useWebMediaSrc";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
 import { useAccountSession } from "identity/useAccountSession";
 // 文件路径：app/web/App.tsx
 
@@ -22,12 +23,12 @@ import {
 
 const DesktopActionGateDialog = lazy(() => import("app/components/DesktopActionGateDialog"));
 
-import { useAccountSessionService, useAppDispatch, useAppSelector } from "app/store";
+import { useAccountSessionService, useAppDispatch } from "app/store";
 import { isCloudEdition, useIdentity } from "identity";
 import { detectSite } from "./siteConstants";
 import { getIsDesktopUiPreview } from "app/utils/env";
 import { ClientLocalePending, ClientLocaleScopeContext, clientLocaleScope, useClientLocaleGate, useClientLocaleScopeReader } from "app/i18n/clientLocaleGate";
-import { addHostToCurrentServer, getSettings } from "app/settings/settingSlice";
+import { getSettings } from "app/settings/settingSlice";
 import { isNonApiSiteHostname } from "app/settings/serverBootstrap";
 import {
   fetchUserSpaceMemberships,
@@ -75,12 +76,13 @@ type BackgroundState = {
 
 export default function App({ hostname, manageClientLocales = false, guestLocaleEligible = detectSite(hostname) === "default", desktopShell = false, initialRoutes }: AppProps) {
   const dispatch = useAppDispatch();
+  const runtimeServer = useStoreRuntimeServer();
   const accountSession = useAccountSessionService();
   // useIdentity().userId 是 SSR-safe（mount 前返回 undefined，与 SSR 一致），
   // 避免 hydrate 首帧 userId 不匹配导致 React 丢弃 SSR DOM → 白屏。
   const { userId, currentUser } = useIdentity();
   const session = useAccountSession();
-  const mediaServer = useAppSelector(selectRuntimeCurrentServer);
+  const mediaServer = useRuntimeCurrentServer();
   const runtimeOrigin =
     typeof window !== "undefined" && typeof window.location?.origin === "string"
       ? window.location.origin
@@ -92,7 +94,7 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
     // All settings reads (startup, session recovery and foreground refresh)
     // capture their server only after the existing runtime-origin bootstrap.
     if (!isDesktopApp) {
-      dispatch(addHostToCurrentServer(runtimeOrigin));
+      runtimeServer.addHostToCurrentServer(runtimeOrigin);
     }
     if (!settingsSessionKey) return Promise.resolve(null);
     if (settingsHydration.current?.key === settingsSessionKey) return settingsHydration.current.promise;
@@ -101,7 +103,7 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
     });
     settingsHydration.current = { key: settingsSessionKey, promise };
     return promise;
-  }, [dispatch, settingsSessionKey, hostname, runtimeOrigin]);
+  }, [runtimeServer, dispatch, settingsSessionKey, hostname, runtimeOrigin]);
   useEffect(() => {
     if (settingsSessionKey && session.activeAccountId) void hydrateSessionSettings().catch(error => console.error("Session settings hydration failed", error));
   }, [settingsSessionKey, hydrateSessionSettings]);

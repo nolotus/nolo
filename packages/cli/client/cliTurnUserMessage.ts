@@ -1,3 +1,4 @@
+import { isDialogTurnRef } from "shared/contracts/dialogTurnAuthority";
 import { buildDialogKey, dialogMessageKey } from "database/dialogKey";
 import { dialogOwnerKey, registerDialogOwner } from "database-engine/dialogOwner";
 import { isTombstoneRecord } from "database/tombstones";
@@ -6,6 +7,14 @@ import { dialogTurnUserMessageId } from "../../agent-runtime/dialogHistoryOrder"
 import type { AgentRuntimeSaveTurnInput } from "../agentRuntimeLocal";
 import type { HybridRecordStore } from "./hybridRecordStore";
 import { buildLocalDialogWritePlan } from "./localDialogRecords";
+import {
+  acquireLocalDialogTurnLease,
+  DialogTurnCommitError,
+  isDialogAuthorityProtectedStore,
+  resolveLocalDialogTurnAuthority,
+  sanitizeDialogTurnIdentifier,
+  type DialogTurnLease,
+} from "./localDialogTurnAuthority";
 
 interface ResolvePersistedTurnUserMessageInput {
   store: Pick<HybridRecordStore, "read">;
@@ -40,6 +49,7 @@ export async function persistDirectWorkMemorySource(args: {
   freshDialog: boolean;
   input: Pick<AgentRuntimeSaveTurnInput, "agentKey" | "spaceId" | "category" | "parentDialogId" | "inheritedFromDialogKey" | "runtimeContext">;
   message: AgentRuntimeSaveTurnInput["messages"][number];
+  dialogTurnLease?: DialogTurnLease;
 }): Promise<string | undefined> {
   const { store, userId, dialogId, turnId, message } = args;
   if (!userId || userId === "server" || !/^[A-Za-z0-9_-]{1,128}$/.test(dialogId)) return undefined;
@@ -65,6 +75,7 @@ export async function persistDirectWorkMemorySource(args: {
     // A new dialog needs its header before access can be proven. Do not set
     // completion fields until the actual turn save, or update an existing header.
     const { status, finishedAt, ...openDialog } = dialogOp.value;
+    let targetDialog: Record<string, unknown> | undefined;
     if (!existingDialog) {
       // Match pending-user writes: register before publishing the header, and
       // never overwrite an existing owner. The helper logs failures, so read
@@ -83,10 +94,87 @@ export async function persistDirectWorkMemorySource(args: {
       const currentDialog = await store.read(dialogKey, { remote: false });
       if (currentDialog) {
         await resolveWorkContextAccess({ get: async () => currentDialog }, userId, dialogId);
-        await store.batch([userOp]);
+        targetDialog = currentDialog as Record<string, unknown>;
       } else {
-        await store.batch([{ ...dialogOp, value: openDialog }, userOp]);
+        targetDialog = openDialog;
       }
+    } else {
+      targetDialog = existingDialog as Record<string, unknown>;
+    }
+
+    const dialogRef = { userId, dialogId };
+    const prewriteCommandId = sanitizeDialogTurnIdentifier(`prewrite-${turnId}`, "prewrite");
+    const sanitizedDialog = JSON.parse(
+      JSON.stringify({ ...targetDialog, id: dialogId, userId, type: "dialog" }),
+    ) as Record<string, unknown>;
+    const sanitizedUserMsg = JSON.parse(JSON.stringify(userOp.value)) as Record<string, unknown>;
+
+    if (args.dialogTurnLease) {
+      const authority = args.dialogTurnLease.authority ?? resolveLocalDialogTurnAuthority(store);
+      const commitRes = await authority.commitDialogTurn({
+        dialogRef,
+        runToken: args.dialogTurnLease.runToken,
+        baseRevision: args.dialogTurnLease.baseRevision,
+        commandId: prewriteCommandId,
+        dialogRecord: sanitizedDialog,
+        messageRecords: [{ key: userOp.key, value: sanitizedUserMsg }],
+        keepTurnActive: true,
+      });
+      if (commitRes.status !== "committed") {
+        throw new DialogTurnCommitError({
+          status: commitRes.status,
+          dialogRef,
+          activeTurn: "activeTurn" in commitRes ? commitRes.activeTurn : undefined,
+          expectedRevision: "expectedRevision" in commitRes ? commitRes.expectedRevision : undefined,
+          actualRevision: "actualRevision" in commitRes ? commitRes.actualRevision : undefined,
+        });
+      }
+      args.dialogTurnLease.baseRevision = commitRes.dialogRevision;
+    } else if (isDialogTurnRef(dialogRef)) {
+      const authority = resolveLocalDialogTurnAuthority(store);
+      const acquired = await acquireLocalDialogTurnLease({
+        authority,
+        dialogRef,
+        runId: sanitizeDialogTurnIdentifier(`pre-${turnId}`, "pre"),
+        holder: "cli-prewrite",
+        holderKind: "cli",
+        commandId: prewriteCommandId,
+      });
+      if (!acquired.ok) return undefined;
+      let committed = false;
+      try {
+        const commitRes = await authority.commitDialogTurn({
+          dialogRef,
+          runToken: acquired.lease.runToken,
+          baseRevision: acquired.lease.baseRevision,
+          commandId: acquired.lease.commandId,
+          dialogRecord: sanitizedDialog,
+          messageRecords: [{ key: userOp.key, value: sanitizedUserMsg }],
+        });
+        if (commitRes.status !== "committed") return undefined;
+        committed = true;
+      } finally {
+        if (!committed) {
+          await authority
+            .endDialogTurn({
+              dialogRef,
+              runToken: acquired.lease.runToken,
+              reason: "prewrite_aborted",
+            })
+            .catch(() => {});
+        }
+      }
+    } else if (
+      isDialogAuthorityProtectedStore(store) ||
+      typeof existingDialog?.dialogRevision === "number"
+    ) {
+      throw new DialogTurnCommitError({
+        status: "invalid_request",
+        dialogRef,
+        message: "Protected dialog requires valid dialogRef for prewrite commit",
+      });
+    } else if (!existingDialog && targetDialog === openDialog) {
+      await store.batch([{ ...dialogOp, value: openDialog }, userOp]);
     } else {
       await store.batch([userOp]);
     }

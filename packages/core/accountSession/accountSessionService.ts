@@ -83,6 +83,16 @@ export interface AccountSessionServiceDeps {
 
 export class AccountSessionService {
   private readonly deps: AccountSessionServiceDeps;
+  /**
+   * 单调认证代次。每次 signIn / signUp / acceptExternalAuthentication 开始时推进。
+   * 认证必须跨重挂载互斥：旧请求晚到时既不能写 token，也不能覆盖新激活的账号。
+   */
+  private authEpoch = 0;
+  /**
+   * 串行化所有「重置运行时 → 持久化 token → 激活会话」尾链，
+   * 避免 RN 先读整表再异步写回的 tokenManager 发生并发交错，导致旧写入覆盖新登录的 token。
+   */
+  private commitQueue: Promise<void> = Promise.resolve();
 
   constructor(deps: AccountSessionServiceDeps) {
     this.deps = deps;
@@ -138,20 +148,20 @@ export class AccountSessionService {
 
   /** Network sign-in, then persist + activate. A→B ordering preserved. */
   async signIn(input: SessionSignInInput): Promise<SessionAuthResult> {
-    this.deps.core.beginTransition("signing-in");
+    const epoch = this.beginAuthEpoch();
     try {
       const result = await this.deps.authenticate(input);
-      await this.persistAndActivate(result.token, result.account);
+      await this.persistAndActivate(result.token, result.account, epoch);
       return result;
     } catch (error) {
-      this.deps.core.failTransition();
+      this.failAuthTransition(epoch);
       throw error;
     }
   }
 
   /** Accept an already authenticated external session; caller supplies no profile override. */
   async acceptExternalAuthentication(result: { token: string }): Promise<void> {
-    this.deps.core.beginTransition("signing-in");
+    const epoch = this.beginAuthEpoch();
     try {
       // The external session wire payload is display-only; reject additional fields before
       // the existing core parser can project them as account privileges.
@@ -168,9 +178,9 @@ export class AccountSessionService {
           !isExternalSessionKind((payload as { authKind?: unknown }).authKind)) {
         throw new Error("invalid_session_token");
       }
-      await this.persistAndActivate(result.token);
+      await this.persistAndActivate(result.token, undefined, epoch);
     } catch (error) {
-      this.deps.core.failTransition();
+      this.failAuthTransition(epoch);
       throw error;
     }
   }
@@ -180,13 +190,13 @@ export class AccountSessionService {
     if (!this.deps.signUpWithApi) {
       throw new Error("sign_up_unavailable");
     }
-    this.deps.core.beginTransition("signing-in");
+    const epoch = this.beginAuthEpoch();
     try {
       const result = await this.deps.signUpWithApi(input);
-      await this.persistAndActivate(result.token, result.account);
+      await this.persistAndActivate(result.token, result.account, epoch);
       return result;
     } catch (error) {
-      this.deps.core.failTransition();
+      this.failAuthTransition(epoch);
       throw error;
     }
   }
@@ -304,18 +314,46 @@ export class AccountSessionService {
    * BEFORE reset/persist and leaves the Core untouched (the caller's catch
    * then fails the transition explicitly).
    */
-  private async persistAndActivate(
+  private beginAuthEpoch(): number {
+    this.authEpoch += 1;
+    this.deps.core.beginTransition("signing-in");
+    return this.authEpoch;
+  }
+
+  /** 只有仍是最新一次认证时才允许收尾 transition，避免旧请求把新流程打回 idle。 */
+  private failAuthTransition(epoch: number): void {
+    if (epoch === this.authEpoch) this.deps.core.failTransition();
+  }
+
+  private persistAndActivate(
     token: string,
-    account?: AccountIdentity | null
+    account: AccountIdentity | null | undefined,
+    epoch: number
   ): Promise<void> {
     if (!parseUserToken(token)) {
-      throw new Error("invalid_session_token");
+      return Promise.reject(new Error("invalid_session_token"));
     }
-    await this.deps.resetRuntime?.();
-    await this.deps.tokenManager.storeToken(token);
-    const activated = this.deps.core.activateToken(token, account ?? undefined);
-    if (!activated) {
-      throw new Error("invalid_session_token");
+    const run = this.commitQueue.then(async () => {
+      // 已被更新的认证取代：既不重置运行时，也不持久化旧 token。
+      this.assertAuthStillCurrent(epoch);
+      await this.deps.resetRuntime?.();
+      // 进入持久化之前是最后一个可被取代点；一旦开始 storeToken，
+      // 持久存储与内存激活作为不可拆分提交尾链同步完成，避免存储队首与内存脑裂。
+      // 若此时已有更新的认证成功，它将在 commitQueue 下一步紧接着持久化并激活自己。
+      this.assertAuthStillCurrent(epoch);
+      await this.deps.tokenManager.storeToken(token);
+      const activated = this.deps.core.activateToken(token, account ?? undefined);
+      if (!activated) {
+        throw new Error("invalid_session_token");
+      }
+    });
+    this.commitQueue = run.catch(() => {});
+    return run;
+  }
+
+  private assertAuthStillCurrent(epoch: number): void {
+    if (epoch !== this.authEpoch) {
+      throw new Error("auth_superseded");
     }
   }
 }

@@ -1,3 +1,4 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { resolveNewAgentThinkingSelection } from "../modelReasoningCapability";
 import type { ThinkingSelection } from "./ThinkingControlField";
 import { useThinkingControl } from "./useModelReasoningCapability";
@@ -5,7 +6,7 @@ import { useThinkingControl } from "./useModelReasoningCapability";
 // AgentCreateSourceStep 的状态与 draft 编排（与 UI 渲染分离）。
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "ai/llm/platformHosted";
 import { getModelsByProvider } from "ai/llm/providers";
 import {
@@ -24,8 +25,6 @@ import {
   resolveProviderPresetFields,
 } from "../providerPresetApply";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { useToken, useIsLoggedIn, useUserId } from "identity";
 import { useSubscriptionOAuthConnection } from "./useSubscriptionOAuthConnection";
 import { getLocalProviderSecret, getServerProviderSecret, providerCredentialRef, saveProviderSecret } from "../providerSecrets";
@@ -215,7 +214,7 @@ export function useAgentCreateSourceState({
   const [cliMachineId, setCliMachineId] = useState<string>("");
   const [cliMachines, setCliMachines] = useState<MachineSummary[]>([]);
   const [cliMachinesError, setCliMachinesError] = useState<string | null>(null);
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const cliAuthToken = useToken() ?? "";
   const cliLoggedIn = useIsLoggedIn();
   const userId = useUserId();

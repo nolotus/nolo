@@ -1,6 +1,6 @@
 // chat/web/MessageInput/FileUploadButton.tsx
 import React, { useRef } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuPlus, LuUpload } from "react-icons/lu";
 
 export interface FileUploadButtonProps {

@@ -1,7 +1,6 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import "./ReadOnlyMarkdownContent.css";
 import React, { useEffect, useMemo, useState } from "react";
-import { useAppSelector } from "app/store";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
 import { getRenderableReadOnlyMarkdown } from "core/readOnlyMarkdown";
 import PageLoading from "./PageLoading";
 
@@ -18,7 +17,7 @@ const ReadOnlyMarkdownContent: React.FC<Props> = ({
 }) => {
   const [html, setHtml] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const currentServer = useAppSelector(selectRuntimeCurrentServer);
+  const currentServer = useRuntimeCurrentServer();
 
   const normalizedMarkdown = getRenderableReadOnlyMarkdown(markdown);
   const canRenderMarkdown = normalizedMarkdown !== null;

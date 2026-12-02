@@ -1,3 +1,4 @@
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 // ai/tools/searchWorkspaceTool.ts
 
 import {
@@ -33,13 +34,10 @@ type SearchWorkspaceResult = {
   displayData: string;
 };
 
-type SearchWorkspaceState = {
-  settings?: {
-    currentServer?: string;
-  };
-};
+type SearchWorkspaceState = object;
 
 type SearchWorkspaceThunkApi = {
+  serverBase?: string;
   getState: () => SearchWorkspaceState;
   dispatch: (action: unknown) => unknown;
   extra: {
@@ -179,6 +177,7 @@ const loadLocalMyContentResults = async (
   thunkApi: SearchWorkspaceThunkApi,
   state: SearchWorkspaceState
 ): Promise<MyContentListItem[]> => {
+  const serverBase = thunkApi.serverBase ?? getRuntimeServerSnapshot(state).currentServer;
   const userId = selectIdentityUserId(state)?.trim();
   if (!userId) {
     throw new Error("无法搜索全部内容，因为当前用户未登录。");
@@ -203,7 +202,7 @@ const loadLocalMyContentResults = async (
 
   return buildMyContentItemsFromUserData(
     sortedRecords,
-    state.settings?.currentServer || "",
+    serverBase,
     spaceNameById,
     "我的应用",
     "我的内容"

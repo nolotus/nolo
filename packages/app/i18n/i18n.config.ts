@@ -19,6 +19,7 @@ import localFirstLocale from "./translations/localFirst.locale";
 import openAuditableLocale from "./translations/openAuditable.locale";
 import homeLandingLocale from "./translations/homeLanding.locale";
 import homeLandingV2Locale from "./translations/homeLandingV2.locale";
+import mcpConsentLocale from "./translations/mcpConsent.locale";
 
 /**
  * Assemble one namespace for a language whose translation files may still be
@@ -49,6 +50,7 @@ export const resources = {
       ...openAuditableLocale[Language.EN].translation,
       ...homeLandingLocale[Language.EN].translation,
       ...homeLandingV2Locale[Language.EN]!.translation,
+      ...mcpConsentLocale[Language.EN].translation,
       seo: seoLocale[Language.EN],
     },
     space: spaceLocale[Language.EN].translation,
@@ -71,6 +73,7 @@ export const resources = {
       ...openAuditableLocale[Language.ZH_CN].translation,
       ...homeLandingLocale[Language.ZH_CN].translation,
       ...homeLandingV2Locale[Language.ZH_CN]!.translation,
+      ...mcpConsentLocale[Language.ZH_CN].translation,
       seo: seoLocale[Language.ZH_CN],
     },
     space: spaceLocale[Language.ZH_CN].translation,
@@ -93,6 +96,7 @@ export const resources = {
       ...openAuditableLocale[Language.ZH_HANT].translation,
       ...homeLandingLocale[Language.ZH_HANT].translation,
       ...homeLandingV2Locale[Language.ZH_HANT]!.translation,
+      ...mcpConsentLocale[Language.ZH_HANT].translation,
       seo: seoLocale[Language.ZH_HANT],
     },
     space: spaceLocale[Language.ZH_HANT].translation,
@@ -115,6 +119,7 @@ export const resources = {
       ...openAuditableLocale[Language.JA].translation,
       ...homeLandingLocale[Language.JA].translation,
       ...homeLandingV2Locale[Language.JA]!.translation,
+      ...mcpConsentLocale[Language.JA].translation,
       seo: seoLocale[Language.JA],
     },
     space: spaceLocale[Language.JA].translation,
@@ -137,6 +142,7 @@ export const resources = {
       ...((openAuditableLocale as any)[Language.KO]?.translation ?? openAuditableLocale[Language.EN].translation),
       ...((homeLandingLocale as any)[Language.KO]?.translation ?? homeLandingLocale[Language.EN].translation),
       ...homeLandingV2Locale[Language.KO]!.translation,
+      ...((mcpConsentLocale as any)[Language.KO]?.translation ?? mcpConsentLocale[Language.EN].translation),
       seo: seoLocale[Language.KO],
     },
     space: (spaceLocale as any)[Language.KO]?.translation ?? spaceLocale[Language.EN].translation,
@@ -159,6 +165,7 @@ export const resources = {
       ...openAuditableLocale[Language.EN].translation,
       ...homeLandingLocale[Language.EN].translation,
       ...homeLandingV2Locale[Language.EN]!.translation,
+      ...withFallback(mcpConsentLocale, Language.DE),
       seo: seoLocale[Language.EN],
     },
     space: withFallback(spaceLocale, Language.DE),
@@ -181,6 +188,7 @@ export const resources = {
       ...openAuditableLocale[Language.EN].translation,
       ...homeLandingLocale[Language.EN].translation,
       ...homeLandingV2Locale[Language.EN]!.translation,
+      ...withFallback(mcpConsentLocale, Language.ES),
       seo: seoLocale[Language.EN],
     },
     space: withFallback(spaceLocale, Language.ES),

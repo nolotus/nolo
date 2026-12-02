@@ -3,6 +3,14 @@ import type { CommandEntry } from "./cliCommandTypes";
 
 export function getSpaceInternalCommandEntries(): CommandEntry[] {
   return [
+    createEnvCommand(["space", "list"], "List spaces", async (args, deps) => {
+      const { runSpaceListCommand } = await import("./parityCommands");
+      return runSpaceListCommand(args, deps);
+    }),
+    createEnvCommand(["space", "search"], "Search across spaces, docs, tables, and dialogs", async (args, deps) => {
+      const { runSpaceSearchCommand } = await import("./parityCommands");
+      return runSpaceSearchCommand(args, deps);
+    }),
     createEnvCommand(["space", "create"], "Create a space", async (args, deps) => {
       const { runSpaceCreateCommand } = await import("./spaceCommands");
       return runSpaceCreateCommand(args, deps);

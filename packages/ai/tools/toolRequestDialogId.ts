@@ -1,3 +1,4 @@
+import { selectOptionalEntities } from "database/dbSlice";
 import { isDialogRecordKey, parseDialogKey } from "database/dialogKey";
 
 export interface ToolRequestDialogContext {
@@ -32,7 +33,7 @@ export function toolRequestDialogId(context: ToolRequestDialogContext | undefine
   } catch {
     return invalid("无法读取已加载的对话记录。");
   }
-  const entities = (state as any)?.db?.entities;
+  const entities = selectOptionalEntities(state);
   const matches = Object.entries(entities ?? {}).filter(([recordKey, record]) => {
     if (key !== undefined && recordKey !== key) return false;
     if (!isDialogRecordKey(recordKey)) return false;

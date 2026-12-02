@@ -1,3 +1,4 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 /**
  * 模型与来源区——从 AdvancedSettingsTab 拆出。
  *
@@ -6,7 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Input, PasswordInput } from "render/web/form/Input";
 import { FormField } from "render/web/form/FormField";
 import AllModelsSelector from "ai/llm/AllModelsSelector";
@@ -49,8 +50,6 @@ import {
   resolveProviderPresetFields,
 } from "../providerPresetApply";
 import { isLocalCustomProviderUrl } from "../createAgentSchema";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useToken } from "identity";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import type { FormData } from "../createAgentSchema";
@@ -163,7 +162,7 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
   discoveryConnectionSaved,
 }) => {
   const { t } = useTranslation("ai");
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const currentToken = useToken();
   const serverOrigin =
     normalizeServerOrigin(currentServer) ||

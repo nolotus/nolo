@@ -5,7 +5,7 @@
 
 import "./CreatorExplore.css";
 import React, { memo, useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuUsers, LuRefreshCw, LuBoxes, LuLayers } from "react-icons/lu";
 import { Link } from "app/routing";
 import Avatar from "render/web/ui/Avatar";

@@ -99,7 +99,104 @@ function renderMarkdownLink(
   return `\x1b]8;;${safeHttpUrl}\x1b\\\x1b[4m${linkColor}${safeText}${STYLE.reset}${muted} ↗${STYLE.reset}\x1b]8;;\x1b\\`;
 }
 
-const MARKDOWN_LINK_RE = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+// Match a complete SGR first so its `[` cannot start a Markdown label.
+// An orphan ESC before a real link is discarded, not used to skip cleaning it.
+const MARKDOWN_LINK_RE = /\x1b\[[0-9;]*m|\x1b?\[([^\]]+)\]\(([^)\s]+)\)/g;
+const CODE_SPAN_SENTINEL_RE = /\x00C(\d+)\x00/g;
+
+/**
+ * Mask CommonMark inline code spans (supporting multi-backtick delimiters like
+ * `` `` `code` `` ``) before link/bold/italic/strikethrough rules run, so
+ * characters like `*`, `**`, `~~`, and `[a](b)` inside code spans are never
+ * corrupted by outer inline markdown rules.
+ */
+function maskCodeSpans(
+  text: string,
+  inlineCode: string,
+  reset: string,
+): { maskedText: string; restore: (styled: string) => string } {
+  const spans: string[] = [];
+  let out = "";
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let runLen = 1;
+      while (i + runLen < text.length && text[i + runLen] === "`") {
+        runLen += 1;
+      }
+      // CommonMark: closing backtick string must have the exact same length.
+      let closeIdx = -1;
+      let j = i + runLen;
+      while (j < text.length) {
+        if (text[j] === "`") {
+          let closeRun = 1;
+          while (j + closeRun < text.length && text[j + closeRun] === "`") {
+            closeRun += 1;
+          }
+          if (closeRun === runLen) {
+            closeIdx = j;
+            break;
+          }
+          j += closeRun;
+          continue;
+        }
+        j += 1;
+      }
+
+      if (closeIdx !== -1 && closeIdx > i + runLen) {
+        let inner = text.slice(i + runLen, closeIdx);
+        // CommonMark §6.1: strip one leading & trailing space if both exist
+        // and the span is not entirely spaces.
+        if (
+          inner.length >= 2 &&
+          inner.startsWith(" ") &&
+          inner.endsWith(" ") &&
+          !/^ +$/.test(inner)
+        ) {
+          inner = inner.slice(1, -1);
+        }
+        const id = spans.length;
+        spans.push(`${inlineCode}${inner}${reset}`);
+        out += `\x00C${id}\x00`;
+        i = closeIdx + runLen;
+        continue;
+      }
+
+      // Unmatched backtick run: emit verbatim so we never rescan inside it.
+      out += text.slice(i, i + runLen);
+      i += runLen;
+      continue;
+    }
+
+    out += text[i];
+    i += 1;
+  }
+
+  return {
+    maskedText: out,
+    restore: (styled: string) =>
+      styled.replace(CODE_SPAN_SENTINEL_RE, (_, id) => spans[Number(id)] ?? ""),
+  };
+}
+
+/**
+ * Wrap inner inline-styled text with an outer SGR prefix and reset, ensuring
+ * that any nested reset (from links, code spans, etc.) re-applies `openSeq`
+ * so the trailing half of `**bold \`code\` bold**` does not lose its styling.
+ */
+function wrapNestedInlineStyle(
+  inner: string,
+  openSeq: string,
+  closeSeq: string,
+  reset: string,
+): string {
+  const reapplied = inner
+    .split(reset)
+    .join(`${reset}${openSeq}`)
+    .replace(CODE_SPAN_SENTINEL_RE, `$&${openSeq}`);
+  return `${openSeq}${reapplied}${closeSeq}`;
+}
 
 export function styleInlineMarkdown(line: string, brightness: TuiBrightness) {
   // Inline code uses `info` (crisp sky/cyan across light and dark palettes) so
@@ -116,26 +213,37 @@ export function styleInlineMarkdown(line: string, brightness: TuiBrightness) {
   // 现在在 renderMarkdownTable 内先消费反引号再 pad），仅对字面 ZWSP 生效。
   const zwsCode = "\u200b";
 
-  // 先进行数学公式 mask 保护，防止行内规则破坏数学公式内容
-  const mathMask = maskMathInLine(line, brightness);
+  // 1. 先进行数学公式 mask 保护，防止行内规则破坏数学公式内容
+  const mathMask = maskMathInLine(line.replace(/\x00/g, ""), brightness);
+  // 2. 再 mask 行内代码（支持多反引号），防止 code span 内的 `[a](b)`、`**`、`*`、`~~` 被破坏
+  const codeMask = maskCodeSpans(mathMask.maskedText, inlineCode, reset);
 
   // Order matters: bold (**) runs before italic (*) so that "**a**" is
   // consumed first; after bold replacement the remaining single-* pairs are
   // genuine italics. Strikethrough (~~) is independent. Without this, the
   // markers would leak into terminal output as literal asterisks/tildes.
-  const styled = mathMask.maskedText
-    .replace(MARKDOWN_LINK_RE, (_m, t, u) => renderMarkdownLink(t, u, brightness))
+  const styled = codeMask.maskedText
+    .replace(MARKDOWN_LINK_RE, (match, text, url) =>
+      text === undefined ? match : renderMarkdownLink(text, url, brightness),
+    )
     .replace(/\u200b([^\u200b\n]+)\u200b/g, (_m, inner: string) =>
       `${zwsCode}${inlineCode}${inner}${reset}${zwsCode}`
     )
-    .replace(/`([^`]+)`/g, `${inlineCode}$1${reset}`)
-    .replace(/\*\*(.+?)\*\*/g, `${bold}$1${reset}`)
+    .replace(/\*\*(.+?)\*\*/g, (_m, inner: string) =>
+      wrapNestedInlineStyle(inner, bold, reset, reset)
+    )
     // Italic: only `*x*`, not `_x_`. CommonMark gives `_` an intra-word
     // limitation (snake_case identifiers must not trigger italic), which
     // requires a word-boundary guard. Agent output contains snake_case
     // variables frequently; supporting `_italic_` would corrupt them.
-    .replace(/(?<!\*)\*([^*]+?)\*(?!\*)/g, `${dim}$1${reset}`)
-    .replace(/~~([^~]+?)~~/g, `${dim}\x1b[9m$1\x1b[29m${reset}`);
+    // Enforce CommonMark flanking whitespace boundaries so globs (`*.ts and *.tsx`)
+    // and multiplication (`a * b * c`) are never misparsed as italic.
+    .replace(/(?<!\*)\*(?!\*|\s)([^*]*?(?<!\s))\*(?!\*)/g, (_m, inner: string) =>
+      wrapNestedInlineStyle(inner, dim, reset, reset)
+    )
+    .replace(/~~([^~]+?)~~/g, (_m, inner: string) =>
+      wrapNestedInlineStyle(inner, `${dim}\x1b[9m`, `\x1b[29m${reset}`, reset)
+    );
 
-  return mathMask.restore(styled);
+  return mathMask.restore(codeMask.restore(styled));
 }

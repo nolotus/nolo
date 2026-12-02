@@ -2,15 +2,13 @@ import { useState, useCallback } from "react";
 
 
 import type { PendingFile } from "chat/dialog/dialogSlice";
-import type { ReferenceItem } from "app/types";
 import { pendingAttachmentsToMessageParts } from "chat/messages/pendingAttachmentParts";
 import { asTrimmedString } from "core/trimmedString";
 import { BUILTIN_FEEDBACK_AGENT_KEY } from "core/builtinAgents";
-import {
-  buildSpecialistRuntimeToolGrants,
-  buildSpecialistSkillReference,
-  type SpecialistSkillSlug,
-} from "ai/skills/specialistSkills";
+// 只取类型：本模块被首页占位 composer 静态引用，值导入会把 specialistSkills
+// → skillDocProtocol → js-yaml 拉进首页首屏。运行期挂载物见
+// ./quickChatSpecialistLaunch.ts（由 QuickChatRuntime 持有）。
+import type { SpecialistSkillSlug } from "ai/skills/specialistSkills";
 import { QUICK_CHAT_AUTO_FALLBACK_AGENT_KEY } from "app/settings/quickChatTierDefaults";
 
 /**
@@ -19,11 +17,11 @@ import { QUICK_CHAT_AUTO_FALLBACK_AGENT_KEY } from "app/settings/quickChatTierDe
  */
 export type QuickChatSpecialistSkillSlug = Extract<
   SpecialistSkillSlug,
-  "app-builder" | "agent-creator"
+  "nolo-app" | "agent-creator"
 >;
 
 export const QUICK_CHAT_PENDING_SPECIALIST_SLUGS: readonly QuickChatSpecialistSkillSlug[] =
-  ["app-builder", "agent-creator"];
+  ["nolo-app", "agent-creator"];
 
 export function isQuickChatPendingSpecialistSlug(
   value: unknown,
@@ -74,13 +72,13 @@ export const QUICK_CHAT_LAUNCH_SPECIALISTS: Record<
   },
   "create-app": {
     target: "skill",
-    skillSlug: "app-builder",
+    skillSlug: "nolo-app",
     promptKey: "quickChat.chipCreateAppPrompt",
     promptFallback: "我想创建一个新应用",
   },
   "create-app-surf": {
     target: "skill",
-    skillSlug: "app-builder",
+    skillSlug: "nolo-app",
     promptKey: "quickChat.chipCreateAppSurfPrompt",
     promptFallback: "我想用冲浪模板构建我的冲浪工作台，包含实时浪况与风向潮汐数据，并支持添加和管理我的自定义浪点。",
   },
@@ -93,29 +91,6 @@ export const resolveQuickChatLaunchSpecialist = (
   if (!key) return null;
   return QUICK_CHAT_LAUNCH_SPECIALISTS[key] ?? null;
 };
-
-/**
- * 专职入口落到对话上的挂载物：技能引用（说明书）+ 工具授权（能力包）。
- *
- * 两者必须成套：`app-builder` 的工具由能力包持有、skill 侧 `toolNames` 为空
- * （见 builtinSkillRegistry 的 CAPABILITY_SLUG_COLLISIONS 约定），只挂引用
- * 会得到「有说明书没工具」的入口。
- */
-export function buildQuickChatSpecialistLaunchArgs(args: {
-  skillSlug: SpecialistSkillSlug;
-  userId?: string | null;
-}): { extraReferences?: ReferenceItem[]; extraTools?: string[] } {
-  const userId = asTrimmedString(args.userId ?? "");
-  const extraTools = buildSpecialistRuntimeToolGrants(args.skillSlug);
-  return {
-    // 技能 page key 是 `page-<userId>-<skillId>`：没有 userId 就没有可挂的页，
-    // 此时不伪造引用（buildSpecialistSkillReference 会抛错）。
-    ...(userId
-      ? { extraReferences: [buildSpecialistSkillReference(args.skillSlug, userId)] }
-      : {}),
-    ...(extraTools.length > 0 ? { extraTools } : {}),
-  };
-}
 
 const QUICK_CHAT_DEBUG = false;
 

@@ -1,3 +1,4 @@
+import { normalizeServerOrigin } from "core/serverOrigin";
 import { registerDialogOwner } from "database-engine/dialogOwner";
 import { dialogIdFromKey } from "core/dialogKeyIdentity";
 import { classifyDialogSyncFailure, startOwnedDialogSync } from "./cliExitSync";
@@ -5,18 +6,25 @@ import type {
   AgentRuntimeChatMessage,
   AgentRuntimeSaveTurnInput,
 } from "../../agent-runtime";
-import {
-  sanitizeSummarySourceSegments,
-  type SummarySourceSegment,
-} from "../../ai/context/compactionShared";
 import type { HybridRecordStore } from "./hybridRecordStore";
 import { createCliHybridRecordStore } from "./hybridRecordStore";
 import {
+  buildSharedStoreCacheKey,
   defaultLocalRuntimeDb,
+  hasAuthorityEnvOverride,
   normalizeRuntimeCacheCwd,
   hybridStoreCache,
   type CliLocalRuntimeAdapterDeps,
 } from "./localRuntimeDiagnostics";
+import {
+  acquireLocalDialogTurnLease,
+  DialogTurnBusyError,
+  DialogTurnCommitError,
+  isDialogAuthorityProtectedStore,
+  resolveLocalDialogTurnAuthority,
+  sanitizeDialogTurnIdentifier,
+  type DialogTurnLease,
+} from "./localDialogTurnAuthority";
 import {
   canUsePlatformChatProvider,
   hasDirectOpenAiCompatibleProvider,
@@ -36,8 +44,9 @@ import { applyTokenUsageToDayStats } from "../../ai/token/applyTokenUsageToDaySt
 import { createTokenKey, createTokenStatsKey } from "../../database/keys";
 import { buildTokenDialogIndexOps } from "../../ai/token/tokenDialogIndex";
 import { runKeyed } from "core/keyedTaskQueue";
-import format from "date-fns/format";
+import { formatLocalDate as format } from "core/dateDisplay";
 import { appendFileSync, mkdirSync } from "fs";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "os";
 import { join } from "path";
 import { resolveRuntimeAuthToken, resolveRuntimeServerUrl, type EnvLike } from "./localRuntimeHelpers";
@@ -46,7 +55,18 @@ import {
   localTurnHasSubjectRefs,
 } from "./cliAgentConfigHelpers";
 import { buildLocalDialogWritePlan, buildCliBatchCompletionOp } from "./localDialogRecords";
-import { syncLocalDialogEvidenceToRemote } from "./cliRemoteDialogSync";
+import { readExistingMachineId } from "connector-experimental/machineInfo";
+import {
+  patchRemoteDialogMetadata,
+  syncLocalDialogEvidenceToRemote,
+  type RemoteDialogSyncResult,
+} from "./cliRemoteDialogSync";
+import {
+  isDialogTurnRef,
+  type DialogMetadataPatch,
+  type DialogTurnAuthority,
+  type DialogTurnRef,
+} from "shared/contracts/dialogTurnAuthority";
 import { captureCliCompletedTurn, readCliCaptureSources, type CliMemoryCaptureResult } from "./cliCompletedTurnCapture";
 import { resolveCliOpenAiProviderConfig } from "./localProviderResolver";
 import { buildDialogFallbackTitleFromUserInput } from "../../chat/dialog/dialogTitle";
@@ -144,7 +164,7 @@ function debugCaptureRawUsage(item: {
 export async function resolveStore(deps: CliLocalRuntimeAdapterDeps) {
   if (deps.store) return deps.store;
   return createCliHybridRecordStore({
-    db: deps.db ?? (await defaultLocalRuntimeDb()),
+    db: deps.db ?? (await defaultLocalRuntimeDb(deps.env)),
     env: deps.env,
     fetchImpl: deps.fetchImpl,
   });
@@ -152,8 +172,14 @@ export async function resolveStore(deps: CliLocalRuntimeAdapterDeps) {
 
 export async function getOrCreateSharedStore(deps: CliLocalRuntimeAdapterDeps) {
   if (deps.store) return deps.store;
-  const cacheKey = normalizeRuntimeCacheCwd(deps.cwd);
+  if (deps.db) return resolveStore(deps);
+  const cacheKey = buildSharedStoreCacheKey({ cwd: deps.cwd, env: deps.env });
   let storePromise = hybridStoreCache.get(cacheKey);
+  if (!storePromise && !hasAuthorityEnvOverride(deps.env)) {
+    const legacyKey = normalizeRuntimeCacheCwd(deps.cwd);
+    const legacy = hybridStoreCache.get(legacyKey);
+    if (legacy) return legacy;
+  }
   if (!storePromise) {
     storePromise = resolveStore(deps);
     hybridStoreCache.set(cacheKey, storePromise);
@@ -395,6 +421,41 @@ export function extractLastProviderInputTokens(input: {
   return undefined;
 }
 
+async function commitLocalDialogTurn(args: {
+  authority: DialogTurnAuthority;
+  dialogRef: DialogTurnRef;
+  runToken: string;
+  baseRevision: number;
+  commandId: string;
+  dialogRecord: Record<string, unknown>;
+  messageRecords: Array<{ key: string; value: Record<string, unknown> }>;
+  keepTurnActive?: boolean;
+}): Promise<number> {
+  const commitRes = await args.authority.commitDialogTurn({
+    dialogRef: args.dialogRef,
+    runToken: args.runToken,
+    baseRevision: args.baseRevision,
+    commandId: args.commandId,
+    dialogRecord: args.dialogRecord,
+    messageRecords: args.messageRecords,
+    ...(args.keepTurnActive ? { keepTurnActive: true } : {}),
+  });
+  if (commitRes.status !== "committed") {
+    throw new DialogTurnCommitError({
+      status: commitRes.status,
+      dialogRef: args.dialogRef,
+      activeTurn: "activeTurn" in commitRes ? commitRes.activeTurn : undefined,
+      expectedRevision: "expectedRevision" in commitRes ? commitRes.expectedRevision : undefined,
+      actualRevision: "actualRevision" in commitRes ? commitRes.actualRevision : undefined,
+    });
+  }
+  return commitRes.dialogRevision;
+}
+
+// Track successful writeDialog calls on the lease instance, not the starting
+// revision: hydration and other fenced prewrites can also advance that revision.
+const keptLeaseWriteCounts = new WeakMap<object, number>();
+
 export async function writeDialog(args: {
   store: HybridRecordStore;
   input: AgentRuntimeSaveTurnInput;
@@ -406,12 +467,33 @@ export async function writeDialog(args: {
   output?: { write(chunk: string): unknown };
   cwd?: string;
   /**
+   * Existing local machine identity recorded as dialog origin metadata.
+   * Defaults to a strictly read-only read of `NOLO_HOME/machine-id` (never
+   * minted, never hostname-derived), so unregistered/signed-out devices simply
+   * persist no `machineId`. Evidence only: `dialog.runtimeBinding.target` is
+   * preserved as-is and never rewritten from this.
+   */
+  originMachineId?: string;
+  /**
    * Atomic batch completion evidence: when present, the tail message's
    * `cliBatchPhase:"completed"` op is appended to the SAME `store.batch` as the
    * reply save. A batch failure therefore leaves the reply unpersisted and the
    * tail at `requested` (recovery stays unknown); a success persists both.
    */
   cliBatchCompletion?: { batchIds: string[] };
+  /**
+   * Active turn lease acquired before the turn started (TUI / Connector).
+   * When present, writeDialog commits atomically through commitDialogTurn
+   * (failing closed on fenced/revision_conflict without bypassing to store.batch).
+   * When absent, writeDialog acquires + commits through the local authority.
+   */
+  dialogTurn?: {
+    authority?: DialogTurnAuthority;
+    runToken: string;
+    baseRevision?: number;
+    commandId: string;
+    keepTurnActive?: boolean;
+  };
   titleGenerator?: ((input: {
     messages: AgentRuntimeChatMessage[];
     fallbackTitle: string;
@@ -503,6 +585,7 @@ export async function writeDialog(args: {
     createId: args.createId,
     existingDialog,
     cwd: args.cwd,
+    originMachineId: args.originMachineId ?? readExistingMachineId(args.env),
   });
 
   // Re-saving this host turn must keep its source immutable (including time).
@@ -550,10 +633,6 @@ export async function writeDialog(args: {
     }
   }
 
-  await registerDialogOwner({
-    store: { get: (key) => args.store.read(key, { remote: false }), put: (key, value) => args.store.write(key, value) },
-    dialogId: plan.dialogId, ownerId: args.userId, spaceId: args.input.spaceId, source: "cli-local",
-  });
   if (args.cliBatchCompletion) {
     const completionOps = await Promise.all(
       args.cliBatchCompletion.batchIds.map((batchId) =>
@@ -562,7 +641,115 @@ export async function writeDialog(args: {
     );
     plan.ops.push(...completionOps);
   }
-  await args.store.batch(plan.ops);
+
+  const dialogKey = `dialog-${args.userId}-${plan.dialogId}`;
+  const dialogOp = plan.ops.find((op) => op.type === "put" && op.key === dialogKey);
+  if (!dialogOp || !dialogOp.value || typeof dialogOp.value !== "object") {
+    throw new Error(`Missing dialog header op for ${dialogKey}`);
+  }
+  const sanitizeJsonRecord = (record: Record<string, any>): Record<string, unknown> =>
+    JSON.parse(JSON.stringify(record)) as Record<string, unknown>;
+  const dialogRecord = sanitizeJsonRecord(dialogOp.value);
+  const messageRecords = plan.ops
+    .filter((op) => op !== dialogOp)
+    .map((op) => ({ key: op.key, value: sanitizeJsonRecord(op.value) }));
+  const inputDialogTurn = (
+    args.input as AgentRuntimeSaveTurnInput & { cliDialogTurn?: DialogTurnLease }
+  ).cliDialogTurn;
+  const effectiveDialogTurn = args.dialogTurn ?? inputDialogTurn;
+  const localAuthority = effectiveDialogTurn?.authority ?? resolveLocalDialogTurnAuthority(args.store);
+  const dialogRef = { userId: args.userId, dialogId: plan.dialogId };
+  const autoRunId = effectiveDialogTurn
+    ? undefined
+    : sanitizeDialogTurnIdentifier(`cli-${randomUUID()}`, "cli");
+  const baseRevision = effectiveDialogTurn?.baseRevision ??
+    (typeof existingDialog?.dialogRevision === "number" ? existingDialog.dialogRevision : 0);
+  const keptLease = effectiveDialogTurn?.keepTurnActive ? effectiveDialogTurn : undefined;
+  const writeCount = keptLease ? keptLeaseWriteCounts.get(keptLease) ?? 0 : 0;
+  const initialCommandId = sanitizeDialogTurnIdentifier(effectiveDialogTurn?.commandId ?? `commit-${autoRunId}`, "commit");
+  const turnCommandId = writeCount === 0
+    ? initialCommandId
+    : `commit-${createHash("sha256").update(initialCommandId).digest("hex")}-${baseRevision}-${writeCount}`;
+
+  let committedDialogRevision: number | undefined;
+  if (effectiveDialogTurn) {
+    committedDialogRevision = await commitLocalDialogTurn({
+      authority: localAuthority,
+      dialogRef,
+      runToken: effectiveDialogTurn.runToken,
+      baseRevision,
+      commandId: turnCommandId,
+      dialogRecord,
+      messageRecords,
+      keepTurnActive: effectiveDialogTurn.keepTurnActive,
+    });
+  } else if (isDialogTurnRef(dialogRef)) {
+    const acquired = await acquireLocalDialogTurnLease({
+      authority: localAuthority,
+      dialogRef,
+      runId: autoRunId!,
+      holder: "cli-writeDialog",
+      holderKind: "cli",
+      commandId: turnCommandId,
+    });
+    if (!acquired.ok) {
+      if (acquired.status === "busy") {
+        throw new DialogTurnBusyError({
+          dialogRef,
+          dialogRevision: acquired.dialogRevision,
+          activeTurn: acquired.activeTurn,
+        });
+      }
+      throw new DialogTurnCommitError({
+        status: acquired.status,
+        dialogRef,
+      });
+    }
+    let committed = false;
+    try {
+      committedDialogRevision = await commitLocalDialogTurn({
+        authority: localAuthority,
+        dialogRef,
+        runToken: acquired.lease.runToken,
+        baseRevision: acquired.lease.baseRevision,
+        commandId: acquired.lease.commandId,
+        dialogRecord,
+        messageRecords,
+      });
+      committed = true;
+    } finally {
+      if (!committed) {
+        await localAuthority
+          .endDialogTurn({
+            dialogRef,
+            runToken: acquired.lease.runToken,
+            reason: "write_dialog_commit_aborted",
+          })
+          .catch(() => {});
+      }
+    }
+  } else {
+    if (
+      isDialogAuthorityProtectedStore(args.store) ||
+      typeof existingDialog?.dialogRevision === "number"
+    ) {
+      throw new DialogTurnCommitError({
+        status: "invalid_request",
+        dialogRef,
+        message: "Protected dialog requires valid dialogRef for authority commit",
+      });
+    }
+    // Unprotected minimal-mock legacy synthetic hyphenated test fixture IDs only.
+    await args.store.batch(plan.ops);
+  }
+
+  if (committedDialogRevision !== undefined) {
+    dialogOp.value = { ...dialogOp.value, dialogRevision: committedDialogRevision };
+  }
+  await registerDialogOwner({
+    store: { get: (key) => args.store.read(key, { remote: false }), put: (key, value) => args.store.write(key, value) },
+    dialogId: plan.dialogId, ownerId: args.userId, spaceId: args.input.spaceId, source: "cli-local",
+  });
 
   if (__perfEnabled) {
     const ms = (performance.now() - __perfT0).toFixed(1);
@@ -605,15 +792,29 @@ export async function writeDialog(args: {
       ? Promise.resolve(prefetchedUserMessages.get(key))
       : args.store.read(key, { remote: false }),
   }).catch(() => []);
+  let remoteSyncResult: RemoteDialogSyncResult = { attempted: false };
   const syncAndCapture = async (fetchImpl: CliFetchImpl) => {
     try {
-      const syncResult = args.userId === "local" ? { attempted: false } :
+      const targetServerUrl = resolveRuntimeServerUrl(args.env);
+      const remoteBaseRevision =
+        targetServerUrl &&
+        typeof existingDialog?.serverOrigin === "string" &&
+        normalizeServerOrigin(existingDialog.serverOrigin) ===
+          normalizeServerOrigin(targetServerUrl) &&
+        typeof existingDialog?.dialogRevision === "number"
+          ? existingDialog.dialogRevision
+          : undefined;
+      const syncResult = args.userId === "local" ? { attempted: false as const } :
         await syncLocalDialogEvidenceToRemote({
-          env: args.env, fetchImpl, input: args.input,
+          env: args.env, fetchImpl,
+          input: args.input,
           ops: [...plan.ops, ...tokenOps, ...captureSources],
           localStore: args.store,
           output: args.output, userId: args.userId,
+          commandId: turnCommandId,
+          ...(remoteBaseRevision !== undefined ? { remoteBaseRevision } : {}),
         });
+      remoteSyncResult = syncResult;
       if (!syncResult.attempted) {
         if (hasSubjectRefs) args.output?.write(
           "[nolo] Local dialog evidence is local-only; set NOLO_SERVER and AUTH_TOKEN to make subjectRefs remotely queryable.\n");
@@ -622,37 +823,52 @@ export async function writeDialog(args: {
           : { status: "deferred" as const, reason: !resolveRuntimeServerUrl(args.env) ? "server_not_configured" :
             args.userId === "local" || !resolveRuntimeAuthToken(args.env) ? "not_authenticated" : "remote_sync_unavailable" };
         reportCapture([result]);
-        return;
+        return syncResult;
+      }
+      if (!syncResult.synced) {
+        args.output?.write(
+          `[nolo] Remote dialog sync skipped (${syncResult.reason}); local history retained.\n`,
+        );
+        reportCapture([{ status: "deferred", reason: syncResult.reason }]);
+        return syncResult;
       }
       reportCapture(await captureCliCompletedTurn({ input: args.input, dialogId: plan.dialogId,
         sources: captureSources, env: args.env, fetchImpl }));
+      return syncResult;
     } catch (error) {
       reportCapture([{ status: "deferred", reason: "remote_sync_failed" }]);
       throw error;
     }
   };
-  // The exit-owned task includes capture, so CLI shutdown drains both upload and capture.
-  const remoteSyncPromise = hasSubjectRefs
-    ? syncAndCapture(args.fetchImpl)
-    : startOwnedDialogSync(args.fetchImpl, syncAndCapture).catch(error => {
-      args.output?.write(`[nolo] Remote dialog evidence sync failed; class=${classifyDialogSyncFailure(error)}; local history retained; remote sync incomplete.\n`);
-    });
+  // One-shot subjectRef writes surface remote failure to the caller. Kept leases
+  // instead report failure to the command drain without invalidating the local commit.
+  // The exit-owned task includes both upload and capture.
+  const syncPromise = hasSubjectRefs && !keptLease
+    ? syncAndCapture(args.fetchImpl).then(result => {
+        if (result.attempted && !result.synced) {
+          throw new Error(`remote dialog evidence write failed: ${result.reason}`);
+        }
+      })
+    : startOwnedDialogSync(args.fetchImpl, syncAndCapture, result =>
+        result.attempted && !result.synced ? result.reason : undefined,
+      );
+  // Once a kept lease has committed locally, a failed upload must not make
+  // callers retry that history write as a fresh command. Report it separately.
+  const syncCompletion = syncPromise.then(() => undefined);
+  const remoteSyncPromise = hasSubjectRefs && !keptLease ? syncCompletion : syncCompletion.catch(error => {
+    args.output?.write(`[nolo] Remote dialog evidence sync failed; class=${classifyDialogSyncFailure(error)}; local history retained; remote sync incomplete.\n`);
+  });
   if (hasSubjectRefs) await remoteSyncPromise;
 
-  // PERF: title 后台 patch——titlePromise resolve 后读回 dialog 记录、
-  // patch title + titleSource + titleUpdatedAt，再 write 回去。
-  // 不阻塞 writeDialog 返回；失败静默（下一轮节流会重试）。
-  // 返回 titlePatchPromise 让测试可等待 patch 完成；调用方（saveTurn）
-  // 不 await 它——patch 完成与否不影响 turn 返回。
-  // patch 成功时 resolve 携带最终标题（失败/被跳过为 null），供长驻宿主
-  // （TUI）在 patch 完成后刷新窗口标题（OSC），不必等下一轮 turn。
+  // PERF: title 后台 patch——titlePromise resolve 后通过持库者 patchDialogMetadata
+  // 原子更新 title + titleSource + titleUpdatedAt（若同步到远端则走 /api/v1/dialogs/turn/metadata），
+  // 绝不覆盖历史或伪造高 revision。
   let titlePatchPromise: Promise<string | null> | undefined;
   if (titlePromise) {
-    const dialogKey = `dialog-${args.userId}-${plan.dialogId}`;
     titlePatchPromise = titlePromise.then(async (resolvedTitle) => {
       if (!resolvedTitle) return null;
       try {
-        const existing = await args.store.read(dialogKey);
+        const existing = await args.store.read(dialogKey, { remote: false }) ?? await args.store.read(dialogKey);
         if (!existing || typeof existing !== "object") return null;
         // 尊重 manual title：用户手动设的标题不被 LLM 覆盖。
         if (existing?.titleSource === "manual") return null;
@@ -662,12 +878,50 @@ export async function writeDialog(args: {
         // 新 turn 的 title 30 分钟节流判断）。
         const existingTitleUpdatedAtMs = parseTitleUpdatedAtMs(existing);
         if (existingTitleUpdatedAtMs > nowMs) return null;
-        await args.store.write(dialogKey, {
-          ...existing,
+        const patch: DialogMetadataPatch = {
           title: resolvedTitle,
           titleSource: "auto",
           titleUpdatedAt: new Date(nowMs).toISOString(),
-        });
+        };
+        const expectedTitleUpdatedAt =
+          typeof existing.titleUpdatedAt === "string" ? existing.titleUpdatedAt : null;
+        const titleCommandId = sanitizeDialogTurnIdentifier(`title-${plan.dialogId}-${nowMs}`, "title");
+        if (
+          isDialogTurnRef(dialogRef) ||
+          effectiveDialogTurn ||
+          isDialogAuthorityProtectedStore(args.store) ||
+          typeof existing.dialogRevision === "number"
+        ) {
+          const patchRes = await runKeyed(`local-dialog-post:${dialogKey}`, () =>
+            localAuthority.patchDialogMetadata({
+              dialogRef,
+              commandId: titleCommandId,
+              patch,
+              expectedTitleUpdatedAt,
+            }),
+          );
+          if (patchRes.status !== "patched") return null;
+        } else {
+          await args.store.write(dialogKey, {
+            ...existing,
+            ...patch,
+          });
+        }
+        if (args.userId !== "local" && resolveRuntimeServerUrl(args.env) && resolveRuntimeAuthToken(args.env)) {
+          await remoteSyncPromise.catch(() => {});
+          if (remoteSyncResult.attempted && remoteSyncResult.synced) {
+            await patchRemoteDialogMetadata({
+              env: args.env,
+              fetchImpl: args.fetchImpl,
+              userId: args.userId,
+              dialogId: plan.dialogId,
+              patch,
+              expectedTitleUpdatedAt,
+              commandId: titleCommandId,
+              localStore: args.store,
+            }).catch(() => {});
+          }
+        }
         return resolvedTitle;
       } catch {
         // 静默失败：下一轮 needsTitleUpdate 仍为 true（titleUpdatedAt 未刷新），
@@ -681,7 +935,11 @@ export async function writeDialog(args: {
     const ms = (performance.now() - __perfT0).toFixed(1);
     diagLog.info(`perf writeDialog total (blocking): ${ms}ms`);
   }
-  return { dialogId: plan.dialogId, title: plan.title, titlePatchPromise, remoteSyncPromise, get memoryCaptureResults() { return memoryCaptureResults; } };
+  if (keptLease && committedDialogRevision !== undefined) {
+    keptLease.baseRevision = committedDialogRevision;
+    keptLeaseWriteCounts.set(keptLease, writeCount + 1);
+  }
+  return { dialogId: plan.dialogId, title: plan.title, dialogRevision: committedDialogRevision, titlePatchPromise, remoteSyncPromise, get remoteSyncResult() { return remoteSyncResult; }, get memoryCaptureResults() { return memoryCaptureResults; } };
 }
 
 export function resolveCliDialogRecordKey(userId: string, dialogId: string): string {
@@ -701,7 +959,6 @@ export async function loadCliDialogSummary(args: {
   sourceHash?: string;
   sourceCount?: number;
   schemaVersion?: unknown;
-  sourceSegments?: SummarySourceSegment[];
   referenceKeys?: string[];
 } | null> {
   const dialogKey = resolveCliDialogRecordKey(args.userId, args.dialogId);
@@ -718,7 +975,6 @@ export async function loadCliDialogSummary(args: {
   // 键存在即透传（值为任意），由 validateStoredSummary 判无效：
   // 畸形值（null / "2" / 非数字）也必须触发失效，不能静默当成字段缺失按 v1 信任。
   const schemaVersion = (record as any).schemaVersion;
-  const sourceSegments = sanitizeSummarySourceSegments((record as any).sourceSegments);
   return {
     summary,
     ...(typeof summarizedBeforeId === "string" && summarizedBeforeId
@@ -731,7 +987,6 @@ export async function loadCliDialogSummary(args: {
       ? { sourceCount }
       : {}),
     ...("schemaVersion" in record ? { schemaVersion } : {}),
-    ...(sourceSegments ? { sourceSegments } : {}),
     ...(Array.isArray((record as any).referenceKeys)
       ? { referenceKeys: (record as any).referenceKeys.filter((key: unknown): key is string => typeof key === "string") }
       : {}),
@@ -747,7 +1002,6 @@ export async function saveCliDialogSummary(args: {
   sourceHash?: string;
   sourceCount?: number;
   schemaVersion?: number;
-  sourceSegments?: ReadonlyArray<SummarySourceSegment>;
   referenceKeys?: string[];
 }): Promise<void> {
   const dialogKey = resolveCliDialogRecordKey(args.userId, args.dialogId);
@@ -765,7 +1019,6 @@ export async function saveCliDialogSummary(args: {
     typeof (existing as any).compressionCount === "number"
       ? (existing as any).compressionCount + 1
       : 1;
-  const sanitizedSourceSegments = sanitizeSummarySourceSegments(args.sourceSegments);
   await registerDialogOwner({
     store: { get: (key) => args.store.read(key, { remote: false }), put: (key, value) => args.store.write(key, value) },
     dialogId: bareId, ownerId: args.userId, source: "cli-summary",
@@ -788,9 +1041,6 @@ export async function saveCliDialogSummary(args: {
       : {}),
     ...(args.schemaVersion !== undefined
       ? { schemaVersion: args.schemaVersion }
-      : {}),
-    ...(sanitizedSourceSegments !== undefined
-      ? { sourceSegments: sanitizedSourceSegments }
       : {}),
     referenceKeys: Array.from(new Set([
       ...(Array.isArray((existing as any).referenceKeys)

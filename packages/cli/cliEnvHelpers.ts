@@ -1,5 +1,6 @@
 import { getHostRuntimeExecutable } from "./agentRunProtocol";
 import { DEFAULT_LOCAL_API_ORIGIN } from "../core/localOrigins";
+import { parseAuthTokenUserId } from "core/authToken";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
@@ -7,6 +8,7 @@ import { NOLO_CLUSTER_SERVERS } from "../database/config";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, realpathSync } from "node:fs";
+import { readCliOptionOptional } from "./cliParseArgs";
 
 export type EnvLike = Record<string, string | undefined>;
 
@@ -147,23 +149,11 @@ export function resolveAuthToken(
 }
 
 export function parseUserIdFromAuthToken(token: string) {
-  const parts = token.trim().split(".").filter(Boolean);
-  const payloadCandidates = parts.length >= 3 ? [parts[1], parts[0]] : [parts[0]];
-  for (const payload of payloadCandidates) {
-    if (!payload) continue;
-    try {
-      const parsed = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
-      if (typeof parsed?.userId === "string") return parsed.userId;
-    } catch {
-      // Try the next token shape.
-    }
-  }
-  return "";
+  return parseAuthTokenUserId(token);
 }
 
 export function readOption(args: string[], flag: string) {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
+  return readCliOptionOptional(args, flag);
 }
 
 /**

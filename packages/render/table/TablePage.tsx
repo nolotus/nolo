@@ -79,6 +79,12 @@ import { useKanbanBoard, type TableViewChoice } from "./useKanbanBoard";
 import { TableViewControls } from "./TableViewControls";
 import { KanbanBoard } from "./KanbanBoard";
 import { TableGridSection } from "./TableGridSection";
+import { TableMapView } from "./TableMapView";
+import { TableChartView } from "./TableChartView";
+import { TableFormView } from "./TableFormView";
+import { applyRowFilters } from "./toolValueUtils";
+import { detectGeoColumn } from "./tableViewSchema";
+import type { TableChartViewConfig, TableFormViewConfig, TableMapViewConfig } from "./types";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import PageObjectActions from "render/page/PageObjectActions";
 
@@ -209,7 +215,12 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
     const [longTextPayload, setLongTextPayload] = useState<LongTextCellInfo | null>(null);
 
     const [selectedViewChoice, setSelectedViewChoice] = useState<TableViewChoice | "">(
-        () => { const view = new URLSearchParams(initialSearch).get("view"); return view === "grid" || view === "kanban" ? view : ""; }
+        () => {
+            const view = new URLSearchParams(initialSearch).get("view");
+            return view === "grid" || view === "kanban" || view === "map" || view === "chart" || view === "form"
+                ? view
+                : "";
+        }
     );
 
     const [selectedStatusFilters, setSelectedStatusFilters] = useState<string[]>(() => {
@@ -507,6 +518,43 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
         });
         return map;
     }, [columns]);
+
+    const savedMapView = tableMeta?.views?.find((view) => view.type === "map" && view.map);
+    const savedChartView = tableMeta?.views?.find((view) => view.type === "chart" && view.chart);
+    const mapRows = useMemo(() => applyRowFilters(filteredRows, savedMapView?.filter), [filteredRows, savedMapView]);
+    const chartRows = useMemo(() => applyRowFilters(filteredRows, savedChartView?.filter), [filteredRows, savedChartView]);
+
+    const resolvedMapConfig = useMemo<TableMapViewConfig | null>(() => {
+        if (savedMapView?.map) return savedMapView.map;
+        const geoCol = detectGeoColumn(columns);
+        if (!geoCol) return null;
+        return {
+            geoColumnId: geoCol.id,
+            ...(primaryColumn && primaryColumn.id !== geoCol.id ? { labelColumnId: primaryColumn.id } : {}),
+        };
+    }, [columns, primaryColumn, savedMapView]);
+
+    const resolvedChartConfig = useMemo<TableChartViewConfig | null>(() => {
+        if (savedChartView?.chart) return savedChartView.chart;
+        if (columns.length === 0) return null;
+        const dimCol = columns.find((c) => c.type === "select" || c.type === "text" || c.isPrimary) ?? columns[0];
+        const metricCol = columns.find((c) => c.type === "number" && c.id !== dimCol.id);
+        return {
+            chartType: "bar",
+            dimensionColumnId: dimCol.id,
+            ...(metricCol ? { metricColumnId: metricCol.id, aggregation: "sum" as const } : { aggregation: "count" as const }),
+        };
+    }, [columns, savedChartView]);
+
+    const resolvedFormConfig = useMemo<TableFormViewConfig | undefined>(() => {
+        return tableMeta?.views?.find((v) => v.type === "form" && v.form)?.form;
+    }, [tableMeta?.views]);
+
+    const handleFormSubmitRow = useCallback(async (values: Record<string, unknown>) => {
+        if (!tenantId || !tableId) return;
+        const action = await dispatch(addRow({ tenantId, tableId, values }));
+        await action.unwrap();
+    }, [dispatch, tableId, tenantId]);
 
     const shouldWindowGridRows =
         activeViewChoice === "grid" &&
@@ -891,6 +939,9 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                     activeViewChoice={activeViewChoice}
                     setSelectedViewChoice={setSelectedViewChoice}
                     canUseKanbanView={canUseKanbanView}
+                    canUseMapView={Boolean(resolvedMapConfig)}
+                    canUseChartView={Boolean(resolvedChartConfig)}
+                    canUseFormView={columns.length > 0}
                     filteredCount={filteredRows.length}
                     totalCount={rows.length}
                     columns={columns}
@@ -953,6 +1004,24 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                         handleResizerPointerDown={handleResizerPointerDown}
                         resizingColumnId={resizingColumnId}
                         resizingRef={resizingRef}
+                    />
+                ) : activeViewChoice === "map" && tableMeta && resolvedMapConfig ? (
+                    <TableMapView
+                        tableMeta={tableMeta}
+                        rows={mapRows}
+                        config={resolvedMapConfig}
+                    />
+                ) : activeViewChoice === "chart" && tableMeta && resolvedChartConfig ? (
+                    <TableChartView
+                        tableMeta={tableMeta}
+                        rows={chartRows}
+                        config={resolvedChartConfig}
+                    />
+                ) : activeViewChoice === "form" && tableMeta ? (
+                    <TableFormView
+                        tableMeta={tableMeta}
+                        config={resolvedFormConfig}
+                        onSubmitRow={handleFormSubmitRow}
                     />
                 ) : (
                     <KanbanBoard

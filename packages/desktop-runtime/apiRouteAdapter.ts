@@ -35,20 +35,79 @@ const json = (payload: unknown, status: number, enableCors: boolean) =>
 const nextRequestId = () =>
   `api-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-async function parseInput(req: Request, method: ApiMethod): Promise<unknown> {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function resolveRouteParams(
+  req: Request,
+  explicitParams?: Record<string, string>,
+): Record<string, string> | undefined {
+  const fromReq = (req as Request & { params?: Record<string, string> }).params;
+  const candidate =
+    explicitParams && Object.keys(explicitParams).length > 0
+      ? explicitParams
+      : fromReq && Object.keys(fromReq).length > 0
+        ? fromReq
+        : undefined;
+  if (!candidate) return undefined;
+
+  const decoded: Record<string, string> = {};
+  for (const [key, value] of Object.entries(candidate)) {
+    try {
+      decoded[key] = decodeURIComponent(value);
+    } catch {
+      throw createApiError({
+        code: "invalid_input",
+        message: `Invalid percent-encoding in route parameter: ${key}`,
+        status: 400,
+      });
+    }
+  }
+  return decoded;
+}
+
+async function parseInput(
+  req: Request,
+  method: ApiMethod,
+  routeParams?: Record<string, string>,
+): Promise<unknown> {
+  let raw: unknown;
   if (method === "GET" || method === "HEAD") {
-    return Object.fromEntries(new URL(req.url).searchParams);
+    raw = Object.fromEntries(new URL(req.url).searchParams);
+  } else {
+    const text = await req.text();
+    if (text.trim().length === 0) {
+      if (routeParams) {
+        raw = {};
+      } else {
+        throw createApiError({
+          code: "invalid_input",
+          message: "Request body must be valid JSON",
+          status: 400,
+        });
+      }
+    } else {
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        throw createApiError({
+          code: "invalid_input",
+          message: "Request body must be valid JSON",
+          status: 400,
+        });
+      }
+    }
   }
 
-  try {
-    return await req.json();
-  } catch {
-    throw createApiError({
-      code: "invalid_input",
-      message: "Request body must be valid JSON",
-      status: 400,
-    });
+  // Path params always take precedence over query/body keys so callers cannot
+  // spoof route parameters (e.g. :dialogId, :jobId) via request payload.
+  if (routeParams && isPlainRecord(raw)) {
+    return { ...raw, ...routeParams };
   }
+  return raw;
 }
 
 export type ApiTokenAuthenticator = (
@@ -169,7 +228,10 @@ export function createApiRoute<TInput, TOutput>(
   const enableCors = options.enableCors ?? true;
   const authMode: ApiAuthMode = procedure.auth ?? "none";
 
-  const handler = async (req: Request): Promise<Response> => {
+  const handler = async (
+    req: Request,
+    params?: Record<string, string>,
+  ): Promise<Response> => {
     try {
       // Authenticate BEFORE parsing/validating input when auth is required so
       // unauthenticated callers never probe input schemas or business state.
@@ -179,7 +241,8 @@ export function createApiRoute<TInput, TOutput>(
         options.authenticateToken,
       );
 
-      const rawInput = await parseInput(req, procedure.method);
+      const routeParams = resolveRouteParams(req, params);
+      const rawInput = await parseInput(req, procedure.method, routeParams);
       const input = safeParse(procedure.input, rawInput);
       if (!input.success) {
         const error = createApiError({
@@ -252,7 +315,8 @@ export function createApiRoute<TInput, TOutput>(
 }
 
 export type ApiLegacyRouteHandler = (
-  req: Request
+  req: Request,
+  params?: Record<string, string>,
 ) => Response | Promise<Response>;
 
 export interface ApiLegacyRouteConfig {

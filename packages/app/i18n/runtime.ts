@@ -14,7 +14,7 @@
 //   - Initialized here first → `app/i18n` (if imported later) detects
 //     RUNTIME_SLIM_MARKER and tops up the full resources, so callers of the
 //     full entry still see every namespace.
-import i18n, { type Resource, type ResourceLanguage } from "i18next";
+import i18n, { type Resource, type ResourceLanguage } from "app/i18n/fastI18n";
 import { Language } from "app/i18n/types";
 import { i18nBaseConfig } from "./i18n.base";
 import aiLocale from "ai/ai.locale";
@@ -45,7 +45,6 @@ if (!i18n.isInitialized) {
     resources,
     lng: Language.ZH_CN,
     fallbackLng: Language.ZH_CN,
-    compatibilityJSON: "v3",
   });
   (i18n as unknown as Record<string, unknown>)[RUNTIME_SLIM_MARKER] = true;
 }

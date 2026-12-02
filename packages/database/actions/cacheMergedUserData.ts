@@ -5,7 +5,7 @@ import { asTrimmedString } from "core/trimmedString";
 
 import { fetchFromClientDb } from "./common";
 import { isTombstoneRecord, prepareTombstoneRecordForCache, shouldReplaceWithNextRecord } from "../tombstones";
-import { isPageBodyDowngrade } from "./readResolution";
+import { isDialogRecord, isDialogSummaryDowngrade, isPageBodyDowngrade, shouldReplaceLocalWithRemoteRecord, withDialogCacheWrite } from "./readResolution";
 
 type CacheableUserDataRecord = {
   dbKey?: string;
@@ -28,11 +28,13 @@ export const shouldUpdateLocalUserDataCache = (
   // 页面元数据投影（summary：无 slateData / content）不得覆盖已缓存的完整正文，
   // 也不得把较新的 summary 时间盖到旧正文上冒充"已确认的新正文"。
   // 列表展示仍消费 summary —— 这里只跳过正文降级的缓存写入。
-  if (isPageBodyDowngrade(nextRecord, localRecord)) {
+  if (isPageBodyDowngrade(nextRecord, localRecord) || isDialogSummaryDowngrade(nextRecord, localRecord)) {
     return false;
   }
 
-  if (shouldReplaceWithNextRecord(nextRecord, localRecord)) {
+  if (isDialogRecord(nextRecord)
+    ? shouldReplaceLocalWithRemoteRecord({ localData: localRecord, remoteData: nextRecord })
+    : shouldReplaceWithNextRecord(nextRecord, localRecord)) {
     return true;
   }
 
@@ -63,7 +65,7 @@ export const cacheMergedUserDataThunk = createAsyncThunk<
   }
 
   await Promise.all(
-    Array.from(uniqueByDbKey.entries()).map(async ([dbKey, record]) => {
+    Array.from(uniqueByDbKey.entries()).map(async ([dbKey, record]) => withDialogCacheWrite(dbKey, async () => {
       try {
         const recordForCache = prepareTombstoneRecordForCache(record);
         const localRecord = await fetchFromClientDb(clientDb, dbKey);
@@ -77,6 +79,6 @@ export const cacheMergedUserDataThunk = createAsyncThunk<
           error,
         });
       }
-    }),
+    })),
   );
 });

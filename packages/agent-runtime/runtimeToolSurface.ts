@@ -1,3 +1,4 @@
+import { UNCLASSIFIED_MCP_CALL_TOOL } from "./agentRunIsolation";
 import { canonicalizeToolName } from "./toolNameAliases";
 import { isRecord } from "core/isRecord";
 import { isOwnedAgentKey } from "core/prefix";
@@ -74,15 +75,36 @@ export const HIGH_RISK_MUTATION_TOOL_NAMES = [
   "applyLineEdits",
   "launchProcess",
   "rememberMemory",
+  "importMemories",
+  "appCreate",
   "appFileWrite",
   "appFileReplace",
+  "appFileDelete",
+  "appMetadataUpdate",
+  "appVisibilityConfigure",
+  "appResourceBind",
+  "appResourceUnbind",
+  "appMigrate",
   "appDeploy",
+  "appDeployPromote",
   "appDelete",
+  "createAgentAutomation",
+  "updateAgentAutomation",
+  "deleteAgentAutomation",
+  "runAgentAutomationNow",
   "createTable",
   "addTableRow",
   "addTableRows",
   "updateTableRow",
+  "updateTableRows",
+  "tableUpsertRows",
   "deleteTableRow",
+  "deleteTableRows",
+  "addTableColumn",
+  "deleteTableColumn",
+  "renameTableColumn",
+  "renameTableColumnLabel",
+  "renameTable",
   // 媒体任务译文写回：改写 job 的 translate 产物（服务端零计费、无外部副作用），
   // 但仍是「写」，只读 run 不该拿到写回能力；契约测试按名字关键字钉住这份分类。
   "writeTranslations",
@@ -96,6 +118,7 @@ export const HIGH_RISK_MUTATION_TOOL_NAMES = [
   "cloud_exec",
   // Sandbox 产物持久化提交：会写入 Space / 用户持久存储，只读 run 不允许调用。
   "commitSandboxArtifact",
+  UNCLASSIFIED_MCP_CALL_TOOL,
 ] as const;
 
 /**
@@ -290,7 +313,9 @@ export function resolveRuntimeToolSurfaceForAgent(
       : inferOwnerIdFromRuntimeAgentKey(agentKey));
   const publicRef = isPublicRuntimeAgentRef(agentKey);
   const visibility =
-    args.trustedPrivateInvocation === true
+    args.sharingLevel === "shared"
+      ? "shared"
+      : args.trustedPrivateInvocation === true
       ? "private"
       : publicRef || args.isPublic === true || args.sharingLevel === "public"
       ? "public"

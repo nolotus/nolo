@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useStoreDeviceAppearance } from "../storeDeviceAppearance";
 import { LuAlignJustify, LuList } from "react-icons/lu";
 

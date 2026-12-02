@@ -14,18 +14,15 @@ import { parse as babelParse } from "@babel/parser";
  * rather than leaking new Redux selectors or dispatches.
  */
 
-/** Files allowed to declare Redux slices via createSlice / buildCreateSlice. */
-export const WHITELISTED_SLICE_FILES: readonly string[] = [
-  "packages/database/dbSlice.ts",
-  "packages/chat/messages/messageSlice.ts",
-  "packages/app/settings/settingSlice.tsx",
-  "packages/ai/agent/agentSlice.ts",
-] as const;
+/** Production slice and entity-adapter exemptions (none after Wave D4). */
+export const WHITELISTED_SLICE_FILES: readonly string[] = [];
 
 /** Production files allowed to import from "react-redux". */
 export const WHITELISTED_REACT_REDUX_FILES: readonly string[] = [
+  "packages/app/reduxContext.ts",
+  "packages/app/settings/userPreferencesStore.ts",
+  "packages/identity/session/accountSessionReact.tsx",
   "packages/ai/agent/web/AgentCard.tsx",
-  "packages/ai/agent/web/AgentForkDialog.tsx",
   "packages/ai/agent/web/LinkedSpacesSelector.tsx",
   "packages/ai/agent/web/PublicAgentsList.tsx",
   "packages/ai/agent/web/useAgentCardNavigation.ts",
@@ -34,10 +31,8 @@ export const WHITELISTED_REACT_REDUX_FILES: readonly string[] = [
   "packages/app/hooks/useNewMessageNotification.ts",
   "packages/app/hooks/useUnifiedStore.ts",
   "packages/app/pages/LocalQuickCreateAgent.tsx",
-  "packages/app/settings/accountChatDisplayOwner.ts",
   "packages/app/store.ts",
   "packages/app/theme/storeDeviceAppearance.ts",
-  "packages/auth/session/react.ts",
   "packages/chat/messages/web/MediaJobToolCard.tsx",
   "packages/chat/messages/web/MediaStepCard.tsx",
   "packages/chat/messages/web/MessageActions.tsx",
@@ -46,8 +41,6 @@ export const WHITELISTED_REACT_REDUX_FILES: readonly string[] = [
   // through the react-redux store context as its public boundary.
   "packages/create/space/useCurrentSpaceFromEntity.ts",
   "packages/identity/cloudRoutes.desktop.tsx",
-  "packages/identity/useIdentity.desktop.ts",
-  "packages/life/web/useRuntimeResources.ts",
   "packages/render/layout/CreateMenuButtonContainer.tsx",
   "packages/render/layout/DialogMenu.tsx",
   "packages/render/layout/useTopBarState.tsx",
@@ -64,6 +57,7 @@ export const WHITELISTED_REACT_REDUX_FILES: readonly string[] = [
  * use domain hooks/services instead of adding another Redux consumer.
  */
 export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
+  "packages/create/space/epub/EpubReaderView.tsx",
   "packages/ai/agent/_executeModel.ts",
   "packages/ai/agent/agentSlice.ts",
   "packages/ai/agent/buildEditingContext.ts",
@@ -79,26 +73,22 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/ai/agent/serverOwnedWebEffectiveToolSurface.ts",
   "packages/ai/agent/serverOwnedWebForegroundTurn.ts",
   "packages/ai/agent/streamAgentChatTurn.ts",
+  "packages/ai/tools/agent/updateSelfTool.ts",
   "packages/ai/agent/streamAgentChatTurnUtils.ts",
   "packages/ai/agent/streamTurnMessageBuild.ts",
   "packages/ai/agent/streamTurnQuickChat.ts",
   "packages/ai/agent/turnToolContext.ts",
-  "packages/ai/agent/web/AgentAvatar.tsx",
   "packages/ai/agent/web/AgentBlock.tsx",
   "packages/ai/agent/web/AgentCard.tsx",
   "packages/ai/agent/web/AgentForkDialog.tsx",
   "packages/ai/agent/web/AgentForm.tsx",
-  "packages/ai/agent/web/AgentGrantPanel.tsx",
   "packages/ai/agent/web/AgentInboxPage.tsx",
-  "packages/ai/agent/web/AgentMemoryTab.tsx",
   "packages/ai/agent/web/AgentMoreActions.tsx",
   "packages/ai/agent/web/AgentPage.tsx",
   "packages/ai/agent/web/CreatorPage.tsx",
   "packages/ai/agent/web/FavoritesCollection.tsx",
-  "packages/ai/agent/web/ModelSourceSection.tsx",
   "packages/ai/agent/web/PersonaSection.tsx",
   "packages/ai/agent/web/PluginConfigPage.tsx",
-  "packages/ai/agent/web/PluginExplore.tsx",
   "packages/ai/agent/web/PublicAgentsList.tsx",
   "packages/ai/agent/web/ReferencesSelector.tsx",
   "packages/ai/agent/web/ReferencesTab.tsx",
@@ -106,8 +96,6 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/ai/agent/web/ToolsTab.tsx",
   "packages/ai/agent/web/seedAgentPreview.ts",
   "packages/ai/agent/web/useAgentCardNavigation.ts",
-  "packages/ai/agent/web/useAgentCreateSourceState.ts",
-  "packages/ai/agent/web/useSubscriptionOAuthConnection.ts",
   "packages/ai/chat/sendOpenAICompletionsRequest.native.ts",
   "packages/ai/chat/sendOpenAICompletionsRequest.ts",
   "packages/ai/chat/sendOpenAIResponseRequest.ts",
@@ -116,7 +104,6 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/ai/tools/agent/createAgentTool.ts",
   "packages/ai/tools/agent/createDialogTool.ts",
   "packages/ai/tools/agent/updateAgentTool.ts",
-  "packages/ai/tools/agent/updateSelfTool.ts",
   "packages/ai/tools/category/createCategoryTool.ts",
   "packages/ai/tools/category/queryContentsByCategoryTool.ts",
   "packages/ai/tools/category/updateContentCategoryTool.ts",
@@ -127,64 +114,39 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/ai/tools/listUserSpacesTool.ts",
   "packages/app/actions/syncAppRecord.ts",
   "packages/app/components/AppCard.tsx",
-  "packages/app/email/AgentEmailE2EPage.tsx",
   "packages/app/favorite/useFavoriteDeps.ts",
   "packages/app/favorite/useFavoriteSidebarItems.ts",
   "packages/app/fetchOwnedApps.ts",
   "packages/app/hooks.ts",
   "packages/app/hooks/deleteDbKey.ts",
   "packages/app/hooks/index.ts",
-  "packages/app/hooks/useAccountProfileRefresh.ts",
   "packages/app/hooks/useAppDetail.ts",
-  "packages/app/hooks/useAppVersions.ts",
   "packages/app/hooks/useChatPageTitle.ts",
-  "packages/app/hooks/useDesktopLocalConnectorAutostart.ts",
   "packages/app/hooks/useMyApps.ts",
-  "packages/app/hooks/useMyContentItems.ts",
   "packages/app/hooks/useNewMessageNotification.ts",
-  "packages/app/hooks/useTrashedContentItems.ts",
   "packages/app/hooks/useUnifiedStore.ts",
   "packages/app/hooks/useUserNotifications.ts",
   "packages/app/notifications/useNotificationActions.ts",
   "packages/app/pages/AppDetailPage.tsx",
   "packages/app/pages/ClientDownloadsPage.tsx",
-  "packages/app/pages/EmailAdmin.tsx",
   "packages/app/pages/Lab.tsx",
   "packages/app/pages/LocalPreviewPanel.tsx",
   "packages/app/pages/LocalQuickCreateAgent.tsx",
   "packages/app/pages/MyContentCollection.tsx",
   "packages/app/pages/MySharesPage.tsx",
   "packages/app/pages/NotificationsPage.tsx",
-  "packages/app/pages/ProviderHealthAdmin.tsx",
   "packages/app/pages/QuickChat.tsx",
-  "packages/app/pages/QuickChatModeSelector.tsx",
   "packages/app/pages/QuickChatRuntime.tsx",
   "packages/app/pages/Recharge.tsx",
-  "packages/app/pages/ShareCommunityPage.tsx",
-  "packages/app/pages/ShareCommunityPreview.tsx",
   "packages/app/pages/ShareImportPage.tsx",
-  "packages/app/pages/share/DocImportView.tsx",
   "packages/app/settings/fieldSelectors.ts",
   // 归位（2026-11-14）：本条目在 `4754d96fc` 搬目录（auth/web → app/settings）时被
   // 错写成 react-redux 白名单条目（它 import 的是 app/store），旧路径删掉后没补新
   // 路径 → 守卫误报 + react-redux 表 30→31 超上限。这里恢复消费白名单，react-redux
   // 表里的错条目删除（净额：消费 +1 / react-redux -1，总条数不变）。
-  "packages/app/settings/useAuthTargetServer.ts",
-  "packages/app/settings/serverSelectors.ts",
-  "packages/app/settings/web/ChatConfig.tsx",
-  "packages/app/settings/web/DesktopMachines.tsx",
-  "packages/app/settings/web/DeveloperConfig.tsx",
-  "packages/app/settings/web/EditorConfig.tsx",
-  "packages/app/settings/web/EmailPreferences.tsx",
   "packages/app/settings/web/MediaAllowance.tsx",
-  "packages/app/settings/web/MemoryConfig.tsx",
   "packages/app/settings/web/Productivity.tsx",
-  "packages/app/settings/web/SecretsConfig.tsx",
-  "packages/app/settings/web/SecuritySettings.tsx",
-  "packages/app/settings/web/SystemBuiltinSkills.tsx",
   "packages/app/settings/web/UserProfile.tsx",
-  "packages/app/settings/web/chat-config/useAutoSaveGlobalPrompt.ts",
-  "packages/app/stateViews/runtime.ts",
   "packages/app/theme/GlobalThemeController.tsx",
   "packages/app/theme/useDeviceThemeTokens.ts",
   "packages/app/theme/useSystemTheme.ts",
@@ -192,25 +154,12 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/app/theme/web/DensitySwitch.tsx",
   "packages/app/theme/web/FontPresetPicker.tsx",
   "packages/app/theme/web/ThemePicker.tsx",
-  "packages/app/theme/webEditorCodeTheme.ts",
   "packages/app/web/App.tsx",
   "packages/auth/hooks/useDeleteOwnAccount.ts",
-  "packages/auth/hooks/useDeleteUser.ts",
-  "packages/auth/hooks/useDisableUser.tsx",
-  "packages/auth/hooks/useEnableUser.ts",
-  "packages/auth/hooks/useFetchUsers.ts",
   "packages/auth/hooks/useRechargeUser.ts",
-  "packages/auth/web/CliAuthorize.tsx",
   "packages/auth/web/InviteSignup.tsx",
-  "packages/auth/web/UserGrowthPage.tsx",
-  "packages/auth/web/UserUsagePage.tsx",
-  "packages/auth/web/UsersPage.tsx",
   "packages/chat/dialog/AgentDraftPanel.tsx",
-  "packages/chat/dialog/AppendInstructionControl.tsx",
-  "packages/chat/dialog/ChildRunDetailModal.tsx",
-  "packages/chat/dialog/ChildRunObserverPanel.tsx",
   "packages/chat/dialog/DialogPage.tsx",
-  "packages/chat/dialog/DialogRuntimeTargetBadge.tsx",
   "packages/chat/dialog/ObjectAssistantPanel.tsx",
   "packages/chat/dialog/PageAssistantPanel.tsx",
   "packages/chat/dialog/actions/addDialogAgentAction.ts",
@@ -243,7 +192,6 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/chat/messages/web/UpdateAgentToolCard.tsx",
   "packages/chat/task/TaskPage.tsx",
   "packages/chat/web/AgentPickerControl.tsx",
-  "packages/chat/web/AgentRunsPanel.tsx",
   "packages/chat/web/AttachmentsPreview.tsx",
   "packages/chat/web/ChatSidebar.tsx",
   "packages/chat/web/CreateTaskModal.tsx",
@@ -252,15 +200,12 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/chat/web/IncompleteBrowserTurnNotice.tsx",
   "packages/chat/web/MessageInputContainer.tsx",
   "packages/chat/web/MessageInputCore.tsx",
-  "packages/chat/web/QuickChatRuntimeSelector.tsx",
-  "packages/chat/web/VoiceInputButton.tsx",
   "packages/chat/web/WorkDialogGroupsPreview.tsx",
   "packages/chat/web/fileProcessor.ts",
   "packages/chat/web/sidebar/AllViewSidebar.tsx",
   "packages/chat/web/sidebar/SidebarCommandPalette.tsx",
   "packages/chat/web/sidebar/SidebarPinnedBlock.tsx",
   "packages/chat/web/sidebar/SidebarUserSection.tsx",
-  "packages/chat/web/skillCandidates.ts",
   "packages/chat/web/useMessageInputDeleteConfirm.ts",
   "packages/chat/web/useMessageInputFiles.ts",
   "packages/chat/web/useMessageInputSend.ts",
@@ -280,7 +225,6 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/create/space/category/CategoryHeader.tsx",
   "packages/create/space/category/categoryActions.ts",
   "packages/create/space/components/ImagePreviewFetcher.tsx",
-  "packages/create/space/components/SpaceContentList.tsx",
   "packages/create/space/components/SpaceLayout.tsx",
   "packages/create/space/components/SpaceNavigation.tsx",
   "packages/create/space/components/useContentImageSrc.ts",
@@ -288,25 +232,18 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/create/space/content/updateContentCategoryAction.ts",
   "packages/create/space/hooks/useAgentFetcher.ts",
   "packages/create/space/hooks/useSpaceData.tsx",
-  "packages/create/space/hooks/useSpaceEvents.ts",
   "packages/create/space/member/fetchUserSpaceMembershipsAction.ts",
   "packages/create/space/pages/SpaceContent.tsx",
-  "packages/create/space/pages/SpaceInvite.tsx",
   "packages/create/space/pages/SpaceMembers.tsx",
   "packages/create/space/pages/SpaceSettings.tsx",
   "packages/create/space/updateSpaceAction.ts",
-  "packages/create/version/VersionHistoryPanel.tsx",
   "packages/database/actions/cacheMergedUserData.ts",
   "packages/database/actions/fetchUserData.ts",
-  "packages/database/hooks/useOwnedDialogPages.ts",
   "packages/database/hooks/useUserData.ts",
   "packages/database/runtimeServerContext.ts",
   "packages/database/thunkApiTypes.ts",
-  "packages/life/web/InviteRewards.tsx",
-  "packages/life/web/RechargeRecord.tsx",
   "packages/life/web/RecycleBin.tsx",
   "packages/render/layout/CreateMenuButtonContainer.tsx",
-  "packages/render/layout/DialogMenu.tsx",
   "packages/render/layout/MainLayout.tsx",
   "packages/render/layout/TopbarDeleteButton.tsx",
   "packages/render/layout/TopbarTableSlot.tsx",
@@ -320,34 +257,23 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/render/table/useCreateTable.ts",
   "packages/render/table/useTableShareActions.ts",
   "packages/render/web/elements/ImageElement.tsx",
-  "packages/render/web/ui/ReadOnlyMarkdownContent.tsx",
   "packages/render/web/ui/Table.tsx",
   "packages/render/web/ui/modal/DocxPreviewDialog.tsx",
   "packages/render/web/ui/modal/ImagePreviewModal.tsx",
   "packages/render/web/ui/modal/PagePreviewDialog.tsx",
   "packages/rn/components/shared/AppSidebarContent.tsx",
-  "packages/rn/screens/AuthScreen.tsx",
 ] as const;
 
 /** Production files allowed to import from "@reduxjs/toolkit". */
 export const WHITELISTED_RTK_FILES: readonly string[] = [
-  "packages/ai/agent/agentSlice.ts",
   "packages/ai/agent/runAgentBackground.ts",
   "packages/ai/tools/toolRunStore.ts",
   "packages/app/fetchOwnedApps.ts",
-  "packages/app/settings/editorConfigSelectors.ts",
-  "packages/app/settings/fieldSelectors.ts",
-  "packages/app/settings/serverSelectors.ts",
-  "packages/app/settings/settingActions.ts",
-  "packages/app/settings/settingSlice.tsx",
   "packages/app/settings/settingThunks.ts",
-  "packages/app/settings/themeSelectors.ts",
-  "packages/app/stateViews/runtime.ts",
   "packages/app/store.ts",
   "packages/chat/dialog/actions/addReferenceKeysAction.ts",
   "packages/chat/dialog/actions/compactDialogAndForkAction.ts",
   "packages/chat/dialog/dialogSlice.ts",
-  "packages/chat/messages/messageSlice.ts",
   "packages/chat/messages/toolThunks.ts",
   "packages/chat/queue/chatQueueReduxAdapter.ts",
   "packages/create/space/category/categoryActions.ts",
@@ -357,7 +283,6 @@ export const WHITELISTED_RTK_FILES: readonly string[] = [
   "packages/create/space/spaceThunks.ts",
   "packages/database/actions/cacheMergedUserData.ts",
   "packages/database/actions/fetchUserData.ts",
-  "packages/database/dbSlice.ts",
   "packages/database/thunkApiTypes.ts",
   "packages/rn/redux/store.ts",
 ] as const;
@@ -402,12 +327,12 @@ export function scanReduxSource(rel: string, source: string): ReduxBoundaryViola
   const violations: ReduxBoundaryViolation[] = [];
   const code = stripComments(source);
 
-  // Check createSlice / buildCreateSlice: only allowed in whitelisted legacy slices
-  if (/\b(createSlice|buildCreateSlice)\s*\(/.test(code)) {
+  // Catch imports, aliases and qualified access as well as direct calls.
+  if (/\b(createSlice|buildCreateSlice|createEntityAdapter)\b/.test(code)) {
     if (!WHITELISTED_SLICE_FILES.includes(rel)) {
       violations.push({
         file: rel,
-        reason: `New Redux slice forbidden (${rel}). Redux is in deprecation mode — do not add new createSlice / buildCreateSlice calls.`,
+        reason: `New Redux slice forbidden (${rel}). Redux is in deprecation mode — do not use createSlice, buildCreateSlice or createEntityAdapter.`,
       });
     }
   }
@@ -1021,4 +946,78 @@ export function scanPeeledStoreDispatches(root: string): ReduxBoundaryViolation[
     violations.push(...scanPeeledStoreDispatch(rel, source, modules));
   }
   return violations;
+}
+
+const DB_SLICE_MODULE = "packages/database/dbSlice";
+const DB_THUNK_BARREL = "packages/database/dbActionThunks";
+const UNUSED_DB_EXPORTS = ["selectAll", "selectIds", "selectTotal", "upsert"];
+
+function dbMember(node: AstNode | null | undefined, name?: string): string | undefined {
+  if (node?.type !== "MemberExpression" && node?.type !== "OptionalMemberExpression") return;
+  const property = !node.computed || node.property.type === "StringLiteral"
+    ? exportedName(node.property) : undefined;
+  return name === undefined || name === property ? property : undefined;
+}
+
+/** D0 inventory: source module bindings, not text matches on generic `upsert` or `fulfilled`. */
+export function scanDbSliceSource(rel: string, source: string): {
+  directState: boolean;
+  unusedExports: string[];
+  fulfilledMatcher: boolean;
+} {
+  let directState = false;
+  let fulfilledMatcher = false;
+  const unusedExports = new Set<string>();
+  if (!/\bdb\b|dbSlice|dbActionThunks/.test(source)) return { directState, unusedExports: [], fulfilledMatcher };
+  const program = parseModule(source, rel);
+  const bindings = new Set<string>();
+  const namespaces = new Set<string>();
+  const recordUnused = (name: string | undefined) => {
+    if (name && UNUSED_DB_EXPORTS.includes(name)) unusedExports.add(name);
+  };
+  for (const node of program.body) {
+    if (!node.source || (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration")) continue;
+    if (node.importKind === "type" || node.exportKind === "type") continue;
+    const module = resolveSpecifier(rel, node.source.value);
+    if (module !== DB_SLICE_MODULE && module !== DB_THUNK_BARREL) continue;
+    if (node.type === "ExportAllDeclaration") {
+      for (const name of module === DB_SLICE_MODULE ? UNUSED_DB_EXPORTS : ["upsert"]) recordUnused(name);
+    }
+    for (const spec of node.specifiers ?? []) {
+      if (spec.importKind === "type" || spec.exportKind === "type") continue;
+      if (spec.type === "ImportNamespaceSpecifier") namespaces.add(spec.local.name);
+      if (spec.type === "ImportSpecifier") {
+        recordUnused(exportedName(spec.imported));
+        bindings.add(spec.local.name);
+      }
+      if (spec.type === "ExportSpecifier" && moduleKey(rel) !== DB_THUNK_BARREL) {
+        recordUnused(exportedName(spec.local));
+      }
+    }
+  }
+
+  const isDbBinding = (node: AstNode) =>
+    (node.type === "Identifier" && bindings.has(node.name)) ||
+    (dbMember(node) !== undefined && node.object.type === "Identifier" && namespaces.has(node.object.name));
+
+  walk(program as unknown as AstNode, (node) => {
+    const member = dbMember(node);
+    if (member !== undefined) {
+      const receiver = unwrap(node.object);
+      // Slice fields identify a direct read regardless of the root expression.
+      // A bare DB handle is not a slice read, except for the existing
+      // non-optional whole-slice access `state.db` (e.g. adapter selectors).
+      if (
+        ((member === "entities" || member === "ids") && dbMember(receiver) === "db") ||
+        (member === "db" && !node.optional && receiver.type === "Identifier" && receiver.name === "state")
+      ) directState = true;
+    }
+    if (dbMember(node) !== undefined && node.object.type === "Identifier" && namespaces.has(node.object.name)) {
+      recordUnused(dbMember(node));
+    }
+    if (dbMember(node, "match") && dbMember(node.object, "fulfilled") && isDbBinding(node.object.object)) {
+      fulfilledMatcher = true;
+    }
+  });
+  return { directState, unusedExports: [...unusedExports].sort(), fulfilledMatcher };
 }

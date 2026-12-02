@@ -1,14 +1,8 @@
-import { useAppSelector } from "app/store";
-import {
-  selectEditorDarkCodeTheme,
-  selectEditorLightCodeTheme,
-} from "app/settings/settingSlice";
+import { useUserPreference } from "app/settings/userPreferencesStore";
 import { useDeviceAppearanceSnapshot } from "./storeDeviceAppearance";
 
 /** Account editor theme choices are independent of device-owned light/dark. */
 export const useWebEditorCodeTheme = () => {
-  const light = useAppSelector(selectEditorLightCodeTheme);
-  const dark = useAppSelector(selectEditorDarkCodeTheme);
-  const snapshot = useDeviceAppearanceSnapshot();
-  return snapshot.isDark ? dark : light;
+  const { isDark } = useDeviceAppearanceSnapshot();
+  return useUserPreference((value) => isDark ? value.editorDarkCodeTheme : value.editorLightCodeTheme);
 };

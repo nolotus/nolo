@@ -1,5 +1,6 @@
 import { buildLegacyMemoryEvidence, type LegacyMemoryRecord } from "./legacyMigration";
-import { getMemoryEvidenceVNextStrict, putMemoryEvidenceVNext } from "./store";
+import { applyMemoryInterpreterMutation } from "./applyMutation";
+import { getMemoryEvidenceVNextStrict, getMemoryStateVNext, putMemoryEvidenceVNext } from "./store";
 import type { MemoryEvidenceVNext } from "./types";
 
 export type ApplyLegacyMemoryEvidenceResult =
@@ -58,4 +59,39 @@ export const applyLegacyMemoryEvidence = async (
 
   await putMemoryEvidenceVNext(db, incoming);
   return { status: "created", evidence: incoming };
+};
+/**
+ * Project one already-persisted rekey archive record for topic recall. This
+ * deliberately does not infer a preference, attach dialog provenance, merge a
+ * native topic, or resurrect a retired state.
+ */
+export const applyRekeyedLegacyMemoryRecall = async (
+  db: any,
+  item: LegacyMemoryRecord,
+): Promise<void> => {
+  const incoming = buildLegacyMemoryEvidence(item);
+  const { ownerId, id, text, createdAt } = incoming;
+  const stateId = `rekey-${id}`;
+  await applyMemoryInterpreterMutation(db, ownerId, async () => {
+    if (await getMemoryStateVNext(db, ownerId, stateId)) {
+      return { action: "no_op", reason: "Rekey archive record already projected" };
+    }
+    const existing = await getMemoryEvidenceVNextStrict(db, ownerId, id);
+    // An earlier legacy migration may have captured the same record at a
+    // different confidence. Cite that immutable snapshot, not a new claim.
+    if (existing && !isSameLegacyMemoryEvidence(existing, { ...incoming, confidence: existing.confidence })) {
+      throw new Error("Conflicting legacy memory evidence");
+    }
+    return {
+      action: "create",
+      reason: "Rekey archive record projection",
+      evidence: existing ? [] : [incoming],
+      entities: [{ id: stateId, ownerId, type: "concept", name: text, createdAt, updatedAt: createdAt }],
+      states: [{
+        id: stateId, ownerId, entityId: stateId, facet: "legacy-import", text,
+        value: { confidence: (existing ?? incoming).confidence },
+        evidenceIds: [id], createdAt, updatedAt: createdAt,
+      }],
+    };
+  });
 };

@@ -1531,6 +1531,15 @@ export function createRunActivityTracker(
   return { onLoopEvent, onPartialText, getActivity, flush, dispose };
 }
 
+// The runs directory also contains JSON for other record types. A run record
+// must identify itself with the ID used to look up its file.
+function parseRunRecord(text: string, runId: string): RunRecord | null {
+  const record: unknown = JSON.parse(text);
+  if (record === null || typeof record !== "object" || !runId ||
+      !("runId" in record) || record.runId !== runId) return null;
+  return record as RunRecord;
+}
+
 export function readRunRecord(runId: string, deps: AgentRunControlDeps = {}): RunRecord | null {
   const fs = deps.fs ?? nodeFs;
   const path = resolveRunRecordPath(runId, deps.env, deps.homedir);
@@ -1539,7 +1548,7 @@ export function readRunRecord(runId: string, deps: AgentRunControlDeps = {}): Ru
   // swallowing that would turn a torn read into a phantom disappearance.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return JSON.parse(fs.readFileSync(path, "utf8")) as RunRecord;
+      return parseRunRecord(fs.readFileSync(path, "utf8"), runId);
     } catch {
       if (attempt === 1) return null;
     }
@@ -1661,10 +1670,11 @@ export async function listRunRecordsAsync(deps: Pick<AgentRunControlDeps, "env" 
       const index = next++;
       const entry = entries[index]!;
       if (!entry.endsWith(".json")) continue;
-      const path = resolveRunRecordPath(entry.slice(0, -5), deps.env, deps.homedir);
+      const runId = entry.slice(0, -5);
+      const path = resolveRunRecordPath(runId, deps.env, deps.homedir);
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          records[index] = JSON.parse(await nodeFs.promises.readFile(path, "utf8")) as RunRecord;
+          records[index] = parseRunRecord(await nodeFs.promises.readFile(path, "utf8"), runId) ?? undefined;
           break;
         } catch { /* Concurrent writers may temporarily expose partial JSON. */ }
       }
@@ -1778,11 +1788,20 @@ export function queryRunRecords(
       ? query.parentDialogId.trim()
       : undefined;
 
-  let filtered = records.filter((record) => {
+  const filtered = records.filter((record) => {
     if (batchId && record.batchId !== batchId) return false;
     if (parentDialogId && record.parentDialogId !== parentDialogId) return false;
     if (statusSet && !statusSet.has(record.status)) return false;
     return true;
+  });
+  filtered.sort((a, b) => {
+    if ((a.status === "running") !== (b.status === "running")) {
+      return a.status === "running" ? -1 : 1;
+    }
+    const aStarted = Date.parse(a.startedAt);
+    const bStarted = Date.parse(b.startedAt);
+    return ((Number.isNaN(bStarted) ? -Infinity : bStarted) -
+      (Number.isNaN(aStarted) ? -Infinity : aStarted)) || b.runId.localeCompare(a.runId);
   });
 
   const total = filtered.length;

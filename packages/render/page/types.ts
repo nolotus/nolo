@@ -6,6 +6,7 @@ export interface PageData {
   id: string; // 通常与 pageKey 中的 id 部分相同
   dbKey: string; // pageKey (例如 'page-userid-ulid')
   type: DataType.DOC | DataType.FILE | DataType.IMAGE;
+  userId?: string; // 页面所有者 userId（用于 authority/ACL 解析）
   title: string;
   content?: string | null; // 只读展示 markdown 缓存 / legacy bridge，不是真源
   slateData?: any | null; // 文档真源

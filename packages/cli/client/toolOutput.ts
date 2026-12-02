@@ -1033,6 +1033,33 @@ function memoryToolGist(
   return "";
 }
 
+/** Keep the filename at the right edge, even when the terminal narrows. */
+function clipReadPath(value: string, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  if (displayWidth(value) <= maxWidth) return value;
+  const marker = "…";
+  const available = maxWidth - displayWidth(marker);
+  const basename = value.slice(Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\")) + 1);
+  const suffixBudget = Math.max(available - Math.floor(available / 3), Math.min(available, displayWidth(basename)));
+  const chars = Array.from(value);
+  let suffix = "";
+  let suffixWidth = 0;
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const width = displayWidth(chars[i]);
+    if (suffixWidth + width > suffixBudget) break;
+    suffix = chars[i] + suffix;
+    suffixWidth += width;
+  }
+  const prefix = truncateByDisplayWidth(value, available - suffixWidth + displayWidth(marker)).slice(0, -marker.length);
+  return `${prefix}${marker}${suffix}`;
+}
+
+function compactReadPath(path: string, metadata: Record<string, unknown>): string {
+  // Redact before eliding so clipping cannot split a secret-shaped token.
+  const safePath = withholdIfSecretLike(redactSecrets(formatReadItemPath(path, metadata, undefined, Infinity)));
+  return clipReadPath(safePath, 52);
+}
+
 function formatReadImageSummary(metadata: Record<string, unknown>): string {
   const rawPaths = Array.isArray(metadata.paths)
     ? metadata.paths.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
@@ -1041,7 +1068,7 @@ function formatReadImageSummary(metadata: Record<string, unknown>): string {
     (typeof metadata.path === "string" && metadata.path.trim()) ||
     (rawPaths.length === 1 ? rawPaths[0].trim() : "");
   if (singlePath && rawPaths.length <= 1) {
-    return gistClip(redactSecrets(formatReadItemPath(singlePath, metadata)), 52);
+    return compactReadPath(singlePath, metadata);
   }
   if (rawPaths.length > 1) {
     const firstRaw = rawPaths[0];
@@ -1061,7 +1088,7 @@ function normalToolGistRaw(event: LocalAgentToolEvent): string {
   // These fields are runtime-produced projections (not model-controlled
   // arguments), so they are safe to show in the compact TUI activity line.
   // Keep the same clipping rules as the expanded Read/Run/Fetch trees.
-  if (toolName === "read_image") {
+  if (toolName === "read_image" || toolName === "readImage") {
     const summary = formatReadImageSummary(metadata);
     if (summary) return summary;
   }
@@ -1069,7 +1096,7 @@ function normalToolGistRaw(event: LocalAgentToolEvent): string {
     const path = typeof metadata.path === "string"
       ? metadata.path
       : typeof metadata.filePath === "string" ? metadata.filePath : "";
-    if (path) return gistClip(formatReadItemPath(path, metadata), 52);
+    if (path) return compactReadPath(path, metadata);
   }
   if (toolName === "fetchWebpage") {
     const url = typeof metadata.url === "string" ? metadata.url : "";
@@ -1202,7 +1229,7 @@ function formatNormalToolLine(
   // 默认视图只留「图标 + gist」：一行一个 emoji 承担工具族语义，不再铺本地化
   // 工具名（`▸ 读取 · src/a.ts` → `▸ 📄 · src/a.ts`）。工具名没丢：`/tools`
   // 详情走 toolRowDetailLine 把图标换回双语族名（Read / 读取）。
-  const label = toolIcon(toolName);
+  const label = toolName === "read_image" || toolName === "readImage" ? toolLabel(toolName) : toolIcon(toolName);
   const cols =
     typeof process !== "undefined" && typeof process.stdout?.columns === "number" && process.stdout.columns > 0
       ? process.stdout.columns
@@ -1223,7 +1250,8 @@ function formatNormalToolLine(
     return formatToolTraceLine(fitNormalLine(`▸ ${title}`, `✗ ${reason}`, totalBudget), colorEnabled, "error");
   }
   const resultSummary = normalResultSummary(event);
-  const gist = [normalToolGist(event), resultSummary].filter(Boolean).join(" · ");
+  const operand = normalToolGist(event);
+  const gist = [operand, resultSummary].filter(Boolean).join(" · ");
   // editFile：gist 行追加 (+a, -r) 统计 + 多行 diff 色带块（Zed-style），
   // 让用户不打开文件也能看到改了什么。多行 chunk 天然不参与 ×N 折叠。
   const hint = editFileResultHint(event);
@@ -1242,7 +1270,10 @@ function formatNormalToolLine(
     const suffixWidth = displayWidth(suffix);
     const maxGistWidth = Math.max(0, totalBudget - prefixWidth - suffixWidth);
     if (displayWidth(gist) > maxGistWidth) {
-      fittedGist = maxGistWidth > 0 ? truncateByDisplayWidth(gist, maxGistWidth) : "";
+      const imageCount = Array.isArray(event.metadata?.paths)
+        ? event.metadata.paths.filter((path) => typeof path === "string" && path.trim()).length : 0;
+      const pathTarget = toolName === "readFile" || ((toolName === "read_image" || toolName === "readImage") && imageCount <= 1);
+      fittedGist = pathTarget && operand ? clipReadPath(operand, maxGistWidth) : truncateByDisplayWidth(gist, maxGistWidth);
     }
   }
 
@@ -1369,7 +1400,7 @@ export const TUI_TREE_MARKER = "\u0001TUI_TREE\n";
 export const TUI_TREE_END = "\u0002";
 export const TUI_TREE_TOOLS = {
   Run: ["execShell", "runCommand", "launchProcess"],
-  Read: ["readFile", "read_image"],
+  Read: ["readFile", "read_image", "readImage"],
   Search: ["exa_search", "globFiles", "searchFiles", "codeSearch"],
   Fetch: ["fetchWebpage"],
 } as const;
@@ -1575,10 +1606,10 @@ export function createToolEventFormatter(
           : [activity.action, activity.object].filter(Boolean).join(" "));
     }
     if (kind === "Read") {
-      if (name === "read_image") {
-        item = formatReadImageSummary(m) || toolIcon("read_image");
+      if (name === "read_image" || name === "readImage") {
+        item = formatReadImageSummary(m) || toolIcon(name);
       } else {
-        item = formatReadItemPath(typeof m.path === "string" ? m.path : typeof m.filePath === "string" ? m.filePath : "file", m);
+        item = compactReadPath(typeof m.path === "string" ? m.path : typeof m.filePath === "string" ? m.filePath : "file", m);
       }
     }
     if (kind === "Search") item = formatSearchItemQuery(typeof m.query === "string" ? m.query : typeof m.pattern === "string" ? m.pattern : "search", typeof m.path === "string" ? m.path : undefined);

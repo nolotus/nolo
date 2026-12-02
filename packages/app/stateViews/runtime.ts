@@ -1,6 +1,8 @@
+import { useMemo } from "react";
+import { useAccountSession } from "identity/useAccountSession";
+import { getRuntimeServerSnapshot, useRuntimeServers } from "app/settings/storeRuntimeServer";
 import { googleSessionServer, scopeGoogleSessionServers } from "core/googleSessionScope";
-import { createSelector } from "@reduxjs/toolkit";
-import type { RootState } from "app/store";
+import type { RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
 import {
   selectIdentityToken,
   selectIdentityUserId,
@@ -24,39 +26,28 @@ export type RuntimeSnapshot = {
 // 予以保留。
 // Phase 5：identity selector 读显式绑定的 AccountSessionCore，不依赖 Redux auth
 // slice（该 slice 已删除）。未绑定运行时的环境（SSR、局部 state）返回未登录值。
-const selectCurrentToken = (state: RootState) => {
+const selectCurrentToken = (state: object) => {
   const token = selectIdentityToken(state as never);
   return typeof token === "string" ? token : undefined;
 };
 
-const selectCurrentUserId = (state: RootState) => {
+const selectCurrentUserId = (state: object) => {
   const userId = selectIdentityUserId(state as never);
   return typeof userId === "string" ? userId : undefined;
 };
 
 const EMPTY_SYNC_SERVERS: string[] = [];
 
-const selectRuntimeRemoteServer = (state: RootState): string => {
-  const configuredServer = normalizeKnownServerOrigin(state.settings?.currentServer) ?? undefined;
-  if (!getIsDesktopApp()) return configuredServer || SERVERS.MAIN;
-  return isLocalServerUrl(configuredServer) ? SERVERS.MAIN : configuredServer || SERVERS.MAIN;
+const normalizeServer = (currentServer: string): string => {
+  const configured = normalizeKnownServerOrigin(currentServer) ?? undefined;
+  return (getIsDesktopApp() && isLocalServerUrl(configured) ? undefined : configured) || SERVERS.MAIN;
 };
 
-const selectConfiguredSyncServers = (state: RootState) => state.settings?.syncServers;
-
-const selectRuntimeRemoteSyncServers = createSelector(
-  [selectConfiguredSyncServers],
-  (syncServers): string[] => {
-    if (!Array.isArray(syncServers) || syncServers.length === 0) {
-      return EMPTY_SYNC_SERVERS;
-    }
-    const normalized = syncServers
-      .map(normalizeKnownServerOrigin)
-      .filter((server): server is string => !!server);
-    if (!getIsDesktopApp()) return normalized;
-    return normalized.filter((server) => !isLocalServerUrl(server));
-  }
-);
+const normalizeSyncServers = (syncServers: readonly string[]): string[] => {
+  if (!syncServers.length) return EMPTY_SYNC_SERVERS;
+  return syncServers.map(normalizeKnownServerOrigin).filter((server): server is string =>
+    !!server && (!getIsDesktopApp() || !isLocalServerUrl(server)));
+};
 
 const selectLocalRuntimeOrigin = (): string | undefined => {
   if (
@@ -69,29 +60,42 @@ const selectLocalRuntimeOrigin = (): string | undefined => {
   return undefined;
 };
 
-export const selectRuntimeSnapshot = createSelector(
-  [
-    selectCurrentToken,
-    selectCurrentUserId,
-    selectRuntimeRemoteServer,
-    selectRuntimeRemoteSyncServers,
-    selectLocalRuntimeOrigin,
-  ],
-  (currentToken, currentUserId, currentServer, syncServers, localRuntimeOrigin): RuntimeSnapshot => ({
-    currentToken,
-    currentUserId,
-    currentServer: googleSessionServer(currentToken, currentServer) ?? currentServer,
-    syncServers: googleSessionServer(currentToken, currentServer) === undefined ? syncServers : [],
+function resolveRuntimeSnapshot(
+  servers: RuntimeServerSnapshot,
+  currentToken?: string,
+  currentUserId?: string,
+  localRuntimeOrigin?: string,
+): RuntimeSnapshot {
+  const currentServer = normalizeServer(servers.currentServer);
+  const googleServer = googleSessionServer(currentToken, currentServer);
+  return {
+    currentToken, currentUserId,
+    currentServer: googleServer ?? currentServer,
+    syncServers: googleServer === undefined ? normalizeSyncServers(servers.syncServers) : EMPTY_SYNC_SERVERS,
     localRuntimeOrigin,
-  })
-);
+  };
+}
 
-export const selectRuntimeCurrentServer = createSelector(
-  [selectRuntimeSnapshot],
-  (runtime) => runtime.currentServer
+export const selectRuntimeSnapshot = (state: object) => resolveRuntimeSnapshot(
+  getRuntimeServerSnapshot(state), selectCurrentToken(state), selectCurrentUserId(state), selectLocalRuntimeOrigin(),
 );
+export const selectRuntimeCurrentServer = (state: object) => selectRuntimeSnapshot(state).currentServer;
 
-export const selectRuntimeRemoteServers = createSelector(
-  [selectRuntimeSnapshot],
-  (runtime) => scopeGoogleSessionServers(runtime.currentToken, runtime.currentServer, getAllServers(runtime.currentServer, runtime.syncServers))
-);
+function remoteServers(runtime: RuntimeSnapshot) {
+  return scopeGoogleSessionServers(runtime.currentToken, runtime.currentServer, getAllServers(runtime.currentServer, runtime.syncServers));
+}
+export const selectRuntimeRemoteServers = (state: object) => remoteServers(selectRuntimeSnapshot(state));
+
+export function useRuntimeSnapshot() {
+  const servers = useRuntimeServers();
+  const session = useAccountSession();
+  const token = session.transition === "idle" ? session.activeToken ?? undefined : undefined;
+  const userId = session.transition === "idle" ? session.activeAccountId ?? undefined : undefined;
+  const local = selectLocalRuntimeOrigin();
+  return useMemo(() => resolveRuntimeSnapshot(servers, token, userId, local), [servers, token, userId, local]);
+}
+export const useRuntimeCurrentServer = () => useRuntimeSnapshot().currentServer;
+export function useRuntimeRemoteServers() {
+  const runtime = useRuntimeSnapshot();
+  return useMemo(() => remoteServers(runtime), [runtime]);
+}

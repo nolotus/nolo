@@ -38,7 +38,7 @@ type OutputLike = { write(chunk: string): unknown };
 
 export type ConnectorWebSocketOptions = {
   headers: Record<string, string>;
-  onMessage: (message: string) => void | Promise<void>;
+  onMessage: (message: string, send?: (message: string) => void) => void | Promise<void>;
   sentMessages: string[];
   signal?: AbortSignal;
   /**
@@ -122,6 +122,7 @@ export async function defaultConnectWebSocket(
       headers: options.headers,
     } as any);
     let opened = false;
+    let disposed = false;
     let aborted = options.signal?.aborted ?? false;
     let keepalive: ReturnType<typeof setInterval> | null = null;
     const clearKeepalive = () => {
@@ -163,8 +164,14 @@ export async function defaultConnectWebSocket(
       },
       { once: true },
     );
-    ws.addEventListener("error", () => {
+    const dispose = () => {
+      disposed = true;
       clearKeepalive();
+      options.signal?.removeEventListener("abort", handleAbort);
+      options.teardownSignal?.removeEventListener("abort", handleAbort);
+    };
+    ws.addEventListener("error", () => {
+      dispose();
       if (aborted) {
         resolve();
         return;
@@ -174,21 +181,27 @@ export async function defaultConnectWebSocket(
     ws.addEventListener(
       "close",
       () => {
-        clearKeepalive();
+        dispose();
         if (opened || aborted) resolve();
         else reject(new Error("connector websocket closed before opening"));
       },
       { once: true },
     );
+    const send = (message: string) => {
+      if (disposed || aborted || ws.readyState !== WebSocketCtor.OPEN) return;
+      try {
+        ws.send(message);
+      } catch (error) {
+        dispose();
+        reject(error);
+        try { ws.close(); } catch { /* already disconnected */ }
+      }
+    };
     ws.addEventListener("message", (event) => {
-      const startIndex = options.sentMessages.length;
-      Promise.resolve(options.onMessage(String(event.data)))
-        .then(() => {
-          for (const message of options.sentMessages.slice(startIndex)) {
-            ws.send(message);
-          }
-        })
-        .catch(() => undefined);
+      if (disposed || aborted) return;
+      void Promise.resolve().then(() => {
+        if (!disposed && !aborted) return options.onMessage(String(event.data), send);
+      }).catch(() => undefined);
     });
   });
 }
@@ -210,14 +223,16 @@ export async function runMachineWsSession(options: {
     probeTimeoutMs?: number;
   }) => Promise<string>;
   connectWebSocket: (url: string, options: ConnectorWebSocketOptions) => Promise<void>;
-  onMessage: (message: string, send: (message: string) => void) => void | Promise<void>;
+  onMessage: (message: string, send: (message: string) => void, sessionSignal: AbortSignal) => void | Promise<void>;
 }): Promise<RunMachineWsSessionResult> {
   const sentMessages: string[] = [];
   const heartbeatAbort = new AbortController();
+  const sessionAbort = new AbortController();
   const teardownAbort = new AbortController();
   const teardownTimeoutMs = resolveTeardownTimeoutMs(options.env);
   let heartbeatLoopPromise: Promise<void> | null = null;
   let websocketPromise: Promise<void> | null = null;
+  let onAbort: (() => void) | undefined;
   const settleTeardown = async () => {
     const { timedOut } = await settleWithinTimeout(
       [websocketPromise, heartbeatLoopPromise].filter(Boolean) as Promise<unknown>[],
@@ -259,10 +274,11 @@ export async function runMachineWsSession(options: {
       signal: options.signal,
       teardownSignal: teardownAbort.signal,
       sentMessages,
-      onMessage: (message) =>
-        options.onMessage(message, (response) => {
-          sentMessages.push(response);
-        }),
+      // Injected transports can still capture replies through sentMessages.
+      onMessage: (message, send) => {
+        if (sessionAbort.signal.aborted) return;
+        return options.onMessage(message, send ?? (response => { sentMessages.push(response); }), sessionAbort.signal);
+      },
     });
     const abortPromise = options.signal
       ? new Promise<"aborted">((resolve) => {
@@ -270,12 +286,14 @@ export async function runMachineWsSession(options: {
             resolve("aborted");
             return;
           }
-          options.signal?.addEventListener("abort", () => resolve("aborted"), { once: true });
+          onAbort = () => resolve("aborted");
+          options.signal?.addEventListener("abort", onAbort, { once: true });
         })
       : null;
     const raceResult = await Promise.race(
       [websocketPromise, heartbeatMonitorPromise, abortPromise].filter(Boolean) as Promise<void | "aborted">[]
     );
+    sessionAbort.abort();
     heartbeatAbort.abort();
     await settleTeardown();
     if (raceResult === "aborted") {
@@ -283,6 +301,7 @@ export async function runMachineWsSession(options: {
     }
     return { exitCode: 0 };
   } catch (error) {
+    sessionAbort.abort();
     heartbeatAbort.abort();
     await settleTeardown();
     if (isConnectorWebSocketAuthError(error)) {
@@ -307,5 +326,8 @@ export async function runMachineWsSession(options: {
       `[nolo] Connector websocket failed: ${toErrorMessage(error)}\n`
     );
     return { exitCode: 1 };
+  } finally {
+    sessionAbort.abort();
+    if (onAbort) options.signal?.removeEventListener("abort", onAbort);
   }
 }

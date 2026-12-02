@@ -1,6 +1,5 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useEffect, useMemo, useState } from "react";
-import { useAppSelector } from "app/store";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { formatSkillSlashReference } from "../../agent-runtime/skillSlashReference";
 import { listBuiltinSkills, resolveBuiltinSkillSlug } from "ai/skills/builtinSkillRegistry";
 import { collectSkillCandidatesFromSpace } from "ai/tools/loadSkillTool";
@@ -115,7 +114,7 @@ export async function loadSpaceSkillCandidates(
 }
 
 export function useSkillCandidates(agent?: AgentSkillConfigSource | null): readonly SkillCandidate[] {
-  const runtime = useAppSelector(selectRuntimeSnapshot);
+  const runtime = useRuntimeSnapshot();
   const { currentServer, currentToken, currentUserId } = runtime;
   const context = useMemo(() => ({ currentServer, currentToken, currentUserId }),
     [currentServer, currentToken, currentUserId]);

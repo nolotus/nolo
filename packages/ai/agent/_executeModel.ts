@@ -9,7 +9,7 @@ import { selectAllMsgs } from "chat/messages/messageSlice";
 import { mergeReferences } from "./referenceUtils";
 import { generateRequestBody } from "ai/llm/generateRequestBody";
 import { getApiEndpoint } from "ai/llm/providers";
-import { selectCurrentServer } from "app/settings/serverSelectors";
+import { getRequestConfig } from "ai/tools/toolApiClient";
 import { selectIdentityToken } from "identity/selectors";
 import { applyChatCompletionsStreamMode } from "integrations/openai/chatCompletionStreamMode";
 
@@ -164,7 +164,7 @@ export const _executeModel = async (
         bodyData: sanitizedBodyData,
         signal: thunkApi.signal,
         preserveStructuredError: args.summaryCompletion,
-        currentServer: selectCurrentServer(state),
+        currentServer: getRequestConfig(thunkApi).currentServer,
         token: selectIdentityToken(state) ?? "",
         dialogId:
           extractCustomId(args.billingDialogKey ?? currentDialogKey) ||

@@ -1,9 +1,11 @@
 import { toErrorMessage } from "core/errorMessage";
+import { parseAuthTokenUserId } from "core/authToken";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { ownedAgentKey, publicAgentKey } from "core/prefix";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
 import type { CliFetchImpl } from "./cliFetch";
+import { hasCliFlag, readCliOptionOptional } from "./cliParseArgs";
 
 type EnvLike = Record<string, string | undefined>;
 
@@ -40,25 +42,15 @@ const TOOL_NAME = "convertMarxistsBookToOfflineHtml";
 const AGENT_TOOLS = [TOOL_NAME];
 
 function readFlagValue(args: string[], flag: string) {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
+  return readCliOptionOptional(args, flag);
 }
 
 function parseUserIdFromToken(token: string) {
-  const payload = token.split(".")[1];
-  if (!payload) return undefined;
-  try {
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
-    const parsed = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
-    return asOptionalTrimmedString(parsed?.userId);
-  } catch {
-    return undefined;
-  }
+  return parseAuthTokenUserId(token) || undefined;
 }
 
 function parseArgs(args: string[], env: EnvLike): ParsedArgs | null {
-  if (args.includes("--help") || args.includes("-h")) return null;
+  if (hasCliFlag(args, "--help") || hasCliFlag(args, "-h")) return null;
   const serverUrl = normalizeServerOrigin(
     readFlagValue(args, "--server") ??
       readFlagValue(args, "--server-url") ??
@@ -99,8 +91,8 @@ function parseArgs(args: string[], env: EnvLike): ParsedArgs | null {
     targetAgentKey,
     spaceId,
     name: readFlagValue(args, "--name") ?? DEFAULT_AGENT_NAME,
-    publicAgent: args.includes("--public"),
-    json: args.includes("--json"),
+    publicAgent: hasCliFlag(args, "--public"),
+    json: hasCliFlag(args, "--json"),
   };
 }
 

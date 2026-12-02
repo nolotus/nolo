@@ -1,8 +1,9 @@
+import { useCurrentServer, useRemoteServers } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
 import { DataType } from "create/types";
 import { share } from "database/dbSlice";
@@ -11,7 +12,6 @@ import {
   loadTableShareState,
   type TableShareState,
 } from "share/tableShareState";
-import { selectCurrentServer, selectRemoteServers } from "app/settings/settingSlice";
 
 import type { TableMeta } from "./types";
 import { getTableShareErrorMessage } from "./tableShareError";
@@ -57,8 +57,8 @@ export function useTableShareActions({
   const dispatch = useAppDispatch();
   const userId = useUserId();
   const currentToken = useToken();
-  const currentServer = useAppSelector(selectCurrentServer);
-  const remoteServers = useAppSelector(selectRemoteServers);
+  const currentServer = useCurrentServer();
+  const remoteServers = useRemoteServers();
 
   const [tableShareState, setTableShareState] = useState<TableShareState | null>(
     null,

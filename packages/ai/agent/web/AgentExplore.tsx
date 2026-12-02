@@ -1,17 +1,20 @@
 import "./AgentExplore.css";
-import React from "react";
-import { useTranslation } from "react-i18next";
+import React, { lazy, Suspense } from "react";
+import PageLoading from "render/web/ui/PageLoading";
+import { useTranslation } from "app/i18n/react";
 import { useLocation } from "app/routing";
 import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
 import PublicAgents from "ai/agent/web/PublicAgents";
 import { useSSRPublicAgents } from "ai/agent/publicAgentsSSRStore";
-import ShareCommunityPreview from "app/pages/ShareCommunityPreview";
-import MySharesPage from "app/pages/MySharesPage";
 import { resolveExploreCategory } from "app/navigation/exploreCategory";
 import { ExploreCategoryNav } from "chat/web/ExploreCategoryNav";
-import PluginExplore from "./PluginExplore";
-import CreatorExplore from "./CreatorExplore";
 import SkillExplore from "./SkillExplore";
+
+// Keep the default catalog eager for SSR. Keep Skill eager for fast category switching.
+const ShareCommunityPreview = lazy(() => import("app/pages/ShareCommunityPreview"));
+const MySharesPage = lazy(() => import("app/pages/MySharesPage"));
+const PluginExplore = lazy(() => import("./PluginExplore"));
+const CreatorExplore = lazy(() => import("./CreatorExplore"));
 
 /**
  * One Explore destination, driven by `?category=`.
@@ -47,18 +50,22 @@ const AgentExplore: React.FC = () => {
         <div className="agent-explore-content">
           {category === "agent" ? (
             <PublicAgents limit={200} reloadMode="catalog" summary initialData={ssrAgents} />
-          ) : category === "my-shares" ? (
-            <MySharesPage />
-          ) : category === "dialog" || category === "article" || category === "app" ? (
-            <ShareCommunityPreview key={category} contentCategory={category} />
-          ) : category === "user" ? (
-            <CreatorExplore />
-          ) : category === "plugin" ? (
-            <PluginExplore />
-          ) : category === "skill" ? (
-            <SkillExplore />
           ) : (
-            <p role="status">{t("explorePage.categoryEmpty.skill", "暂无公开的 Skill。")}</p>
+            <Suspense fallback={<PageLoading fullHeight={false} />}>
+              {category === "my-shares" ? (
+                <MySharesPage />
+              ) : category === "dialog" || category === "article" || category === "app" ? (
+                <ShareCommunityPreview key={category} contentCategory={category} />
+              ) : category === "user" ? (
+                <CreatorExplore />
+              ) : category === "plugin" ? (
+                <PluginExplore />
+              ) : category === "skill" ? (
+                <SkillExplore />
+              ) : (
+                <p role="status">{t("explorePage.categoryEmpty.skill", "暂无公开的 Skill。")}</p>
+              )}
+            </Suspense>
           )}
         </div>
       </div>

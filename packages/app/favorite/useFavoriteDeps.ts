@@ -1,3 +1,4 @@
+import { useRemoteServers } from "app/settings/storeRuntimeServer";
 // File: app/favorite/useFavoriteDeps.ts
 // Web-only hook: 组件内获取 favorite API 依赖（settings/auth 尚未剥离 redux，仍走 selector）。
 // 从 app/favorite/favoriteStore.ts 拆出：favoriteStore 是 module store，会被 headless CLI
@@ -7,7 +8,6 @@
 import { useMemo } from "react";
 import { useAppSelector } from "app/store";
 import { selectIdentityToken } from "identity/selectors";
-import { selectRemoteServers } from "app/settings/serverSelectors";
 // FavoriteDeps 是纯数据接口，定义在 module store（favoriteStore.ts）一侧；
 // 这里只做类型引入，不会给 favoriteStore 反向注入本文件的运行时依赖。
 import type { FavoriteDeps } from "./favoriteStore";
@@ -18,6 +18,6 @@ export type { FavoriteDeps };
 
 export function useFavoriteDeps(): FavoriteDeps | null {
     const token = useAppSelector(selectIdentityToken) ?? "";
-    const servers = useAppSelector(selectRemoteServers) ?? [];
+    const servers = useRemoteServers() ?? [];
     return useMemo(() => ({ token, servers }), [token, servers]);
 }

@@ -1,3 +1,5 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useUserPreference } from "app/settings/userPreferencesStore";
 // file: packages/app/pages/QuickChat.tsx
 import React, { useCallback, useRef, useMemo, useState, useEffect } from "react";
 import { TextField, TextArea } from "react-aria-components";
@@ -8,7 +10,7 @@ import {
   QUICK_CHAT_COMPOSER_VT_NAME,
 } from "app/viewTransitions";
 import { toast } from "app/utils/toast"
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   useAccountSessionService,
   useAppDispatch,
@@ -21,7 +23,7 @@ import { markRecentlyCreated } from "chat/web/sidebar/recentlyCreatedStore";
 import { sendFirstMessage } from "chat/messages/sendFirstMessage";
 import { preparePendingAttachmentParts } from "chat/messages/preparePendingAttachmentParts";
 import { resolveBrowserModelImageUrl } from "chat/messages/browserImageUrl";
-import { selectDefaultAgentId } from "app/settings/settingSlice";
+import { selectResolvedDefaultAgentId } from "app/settings/settingNormalizers";
 import { useFetchData } from "app/hooks";
 import { isAbortError } from "core/abortError";
 import * as stylex from "@stylexjs/stylex";
@@ -39,15 +41,14 @@ import { useFileDropZone } from "app/hooks/useFileDropZone";
 import { shouldDeferEnterForIme } from "app/utils/ime";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { compactWorkspacePath } from "app/utils/compactWorkspacePath";
-import { read, selectEntities } from "database/dbSlice";
+import { read, selectOptionalEntities } from "database/dbSlice";
 import { fetchAccountProfile } from "identity/accountProfile";
 import {
   selectSpaceById,
 } from "create/space/spaceCurrentSelectors";
 import { selectIdentityUserBalance } from "identity/selectors";
 import { useIdentity, useUserId } from "identity";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
-import { selectOcrModel } from "app/settings/settingSlice";
+import { useOcrModel } from "app/settings/userPreferencesStore";
 import AttachmentsPreview from "chat/web/AttachmentsPreview";
 import { BrowseContextIndicator } from "chat/web/BrowseContextIndicator";
 import FileUploadButton from "chat/web/FileUploadButton";
@@ -59,7 +60,6 @@ import {
   buildQuickChatExtraParts,
   buildQuickChatFirstMessageText,
   buildQuickChatRouteState,
-  buildQuickChatSpecialistLaunchArgs,
   formatQuickChatDialogTitle,
   getQuickChatPerfNow,
   logQuickChatPerf,
@@ -68,6 +68,9 @@ import {
   savePendingQuickChatDraft,
 } from "./quickChatFlow";
 import type { SpecialistSkillSlug } from "ai/skills/specialistSkills";
+// 专职入口的运行期挂载物由 runtime 自己持有，避免首页占位 composer 的静态图
+// 连带拉入 specialistSkills/skillDocProtocol（js-yaml）。
+import { buildQuickChatSpecialistLaunchArgs } from "./quickChatSpecialistLaunch";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import {
   BUILTIN_NOLO_AGENT_KEY,
@@ -78,7 +81,7 @@ import {
   resolveQuickChatPlaceholderMeta,
   type QuickChatMode,
 } from "./quickChatFlow";
-import { LiveVoicePanel } from "chat/web/LiveVoicePanel";
+import { liveVoiceProviderForAgent } from "chat/web/liveVoiceWebRtcClient";
 import { isLiveAudioOnlyAgent } from "ai/agent/isLiveAudioOnlyAgent";
 import { LuSettings2 } from "react-icons/lu";
 import QuickChatModeSelector from "./QuickChatModeSelector";
@@ -191,19 +194,13 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const [isSending, setIsSending] = useState(false);
-  const [isVoicePanelOpen, setIsVoicePanelOpen] = useState(false);
-  const dialogKeyRef = useRef<string | null>(null);
-  // 发送时解析出的实际 agent，供 live-audio 面板回退使用。
-  const dialogAgentIdRef = useRef<string | null>(null);
-  const defaultAgentId = useAppSelector(selectDefaultAgentId);
+  const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
   // 自动模式「模型层覆盖」agent：用户选择的收藏 agent，路由落到通用档时
   // 替换档位 agent 的 model 层并合并其技能；空字符串 = 不覆盖。
   const autoAgentId =
-    useAppSelector(
-      (state) => state.settings?.quickChatAutoAgentId as string | undefined,
-    ) || "";
+    useUserPreference((value) => value.quickChatAutoAgentId) || "";
   const { data: autoOverrideAgent } = useFetchData<Agent>(autoAgentId || null);
-  const allDbEntities = useAppSelector((state) => state.db?.entities ?? {});
+  const allDbEntities = useAppSelector((state) => selectOptionalEntities(state) ?? {});
   // 发送前用默认 agent（nolo）承载 live-audio 检测与语音面板回退。
   const currentModeAgentId = defaultAgentId;
   const shouldReadCurrentAgent =
@@ -226,17 +223,11 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const { isInitialized: isIdentityInitialized } = useIdentity();
   const currentUserBalance = useAppSelector(selectIdentityUserBalance);
   const { currentServer, currentToken: token } =
-    useAppSelector(selectRuntimeSnapshot);
+    useRuntimeSnapshot();
   // Phase 5：余额刷新直连 auth/session，写入显式解析的 AccountSessionService。
   const accountSession = useAccountSessionService();
-  const ocrModel = useAppSelector(selectOcrModel);
-  const quickChatRuntimeTarget = useAppSelector(
-    (state) =>
-      (state.settings as Record<string, unknown> | undefined)
-        ?.quickChatRuntimeTarget as
-        | { kind: "server" | "machine"; machineId?: string; serverOrigin?: string }
-        | undefined,
-  );
+  const ocrModel = useOcrModel();
+  const quickChatRuntimeTarget = useUserPreference((value) => value.quickChatRuntimeTarget);
   const isComposingRef = useRef(false);
   const lastCompositionEndAtRef = useRef(0);
   const isStartingRef = useRef(false);
@@ -309,13 +300,6 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       window.removeEventListener("nolo-desktop-e2e-quick-chat", handleDesktopE2eQuickChat);
     };
   }, []);
-
-  React.useEffect(() => {
-    if (agent && "defaultInteractionMode" in agent && agent.defaultInteractionMode === "live_audio") {
-      setIsVoicePanelOpen(true);
-    }
-  }, [agent]);
-
 
   const {
     isDragOver,
@@ -405,13 +389,14 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const startQuickChat = useCallback(async (
     overrideText?: string,
     overrideAgentId?: string | null,
-    overrideSpecialistSkillSlug?: SpecialistSkillSlug | null
+    overrideSpecialistSkillSlug?: SpecialistSkillSlug | null,
+    voiceAgentId?: string,
   ) => {
     const startedAt = getQuickChatPerfNow();
     const trimmedText = (overrideText ?? text).trim();
     // 入口携带的专职技能：本轮显式 override 优先；否则取登录往返恢复的一次性
     // 草稿意图（未登录时保存、登录回 /chat 后由 QuickChat 读回并传进来）。
-    const requestedSpecialistSkillSlug =
+    const requestedSpecialistSkillSlug = voiceAgentId ? null :
       overrideSpecialistSkillSlug ?? pendingSpecialistSkillSlugRef.current ?? null;
     if (
       isStartingRef.current ||
@@ -419,7 +404,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       // 媒体上传/建任务中：此时发送会丢掉还没生成的任务卡。
       processingFileIds.size > 0 ||
       hasInFlightMediaUpload() ||
-      (!trimmedText && !imageFiles.size && !pendingFiles.length)
+      (!voiceAgentId && !trimmedText && !imageFiles.size && !pendingFiles.length)
     )
       return;
 
@@ -471,7 +456,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
           })
         : undefined;
       // 专职直达入口优先；其次首页选中的 agent（autoAgentId）；兜底走默认 agent（内置 nolo 本体）。
-      const selectedAgentId = specialistAgentId || autoAgentId;
+      const selectedAgentId = voiceAgentId || specialistAgentId || autoAgentId;
       const resolvedAgent = selectedAgentId
         ? { agentKey: selectedAgentId }
         : await resolveQuickChatAgentKey();
@@ -485,7 +470,6 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
         dialogTitle,
         defaultAgentId,
       });
-      dialogAgentIdRef.current = effectiveAgentId;
 
       let dialogKey = "";
       let dialogSpaceId: string | null = null;
@@ -537,7 +521,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
             cybots: selectedAgentId ? [effectiveAgentId] : [],
             skipGreeting: true,
             skipAgentConfigRead: true,
-            optimisticReturnBeforeWrite: true,
+            optimisticReturnBeforeWrite: !voiceAgentId,
             spaceId: currentSpaceId,
             title: dialogTitle,
             ...(specialistLaunch?.extraReferences?.length
@@ -547,7 +531,6 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
           })
         ).unwrap();
         dialogKey = (result as { dbKey?: string } | undefined)?.dbKey ?? "";
-        dialogKeyRef.current = dialogKey;
         dialogSpaceId = (result as { spaceId?: string } | undefined)?.spaceId ?? null;
         initialAgentIdRef.current = null;
         if (!dialogKey) {
@@ -575,7 +558,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       // in the background; staying on /chat after create is a broken UX
       // (dialog appears in sidebar but the shell never leaves QuickChat).
       markRecentlyCreated(dialogKey);
-      const routeState = buildQuickChatRouteState(trimmedText);
+      const routeState = buildQuickChatRouteState(voiceAgentId ? "" : trimmedText);
       const dialogUrl = buildDialogUrl(dialogKey, dialogSpaceId);
       if (surface === "home-primary") {
         // Join the tier-two import before replacing the home surface. On a
@@ -602,6 +585,8 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       logQuickChatPerf("navigated", startedAt, {
         dialogKey,
       });
+
+      if (voiceAgentId) return;
 
       logQuickChatPerf("prepare-first-message-started", startedAt, {
         dialogKey,
@@ -757,10 +742,11 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
     });
   }, [submission, isSending, setText, startQuickChat]);
 
-  const isLiveAudioOnly = useMemo(() => {
-    if (!agent) return false;
-    return isLiveAudioOnlyAgent(agent as any);
-  }, [agent]);
+  const voiceAgentId = initialAgentId || autoAgentId || currentModeAgentId;
+  const { data: initialVoiceAgent } = useFetchData<Agent>(initialAgentId);
+  const voiceAgent = initialAgentId ? initialVoiceAgent : autoAgentId ? autoOverrideAgent : agent;
+  const isLiveAudioOnly = !!voiceAgent && isLiveAudioOnlyAgent(voiceAgent);
+  const voiceProvider = liveVoiceProviderForAgent(voiceAgent);
 
   const isSendDisabled = useMemo(() => {
     if (isLiveAudioOnly) return true;
@@ -973,7 +959,12 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
                 </button>
               )}
 
-              {showVoiceInput ? (
+              {isLiveAudioOnly ? (
+                <button type="button" disabled={isSending || !voiceProvider || !voiceAgentId}
+                  onClick={() => void startQuickChat("", null, null, voiceAgentId)}>
+                  {voiceProvider ? t("liveVoice.start", "Start live voice") : t("liveVoice.unsupported", "Live voice model not supported")}
+                </button>
+              ) : showVoiceInput ? (
                 <VoiceInputButton
                   onTranscribed={handleTranscribed}
                   onSend={handleVoiceSend}
@@ -991,13 +982,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
             </div>
           </div>
         </div>
-        {isVoicePanelOpen && dialogKeyRef.current && (
-          <LiveVoicePanel
-            agentId={dialogAgentIdRef.current ?? currentModeAgentId}
-            dialogId={dialogKeyRef.current}
-            onClose={() => setIsVoicePanelOpen(false)}
-          />
-        )}
+
       </div>
 
     </>

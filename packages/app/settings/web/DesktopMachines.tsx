@@ -1,5 +1,6 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Navigate, useNavigate } from "app/routing";
 import {
   LuArrowRight,
@@ -15,8 +16,6 @@ import {
 } from "react-icons/lu";
 import Button from "render/web/ui/Button";
 import { useToken } from "identity";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { getIsDesktopApp } from "app/utils/env";
 import { startDesktopLocalConnectorFromSession } from "app/utils/desktopLocalConnectorClient";
 import { toErrorMessage } from "core/errorMessage";
@@ -204,7 +203,7 @@ const DesktopMachines: React.FC = () => {
   >("idle");
   const [desktopConnectorError, setDesktopConnectorError] = useState<string | null>(null);
   const currentToken = useToken();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const isDesktop = getIsDesktopApp();
 
   const serverBase = useMemo(() => {

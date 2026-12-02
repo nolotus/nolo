@@ -23,6 +23,7 @@ export interface SummaryAttemptContext {
 
 export interface SummaryBudget extends SummaryAttemptContext {
   remainingMs(): number;
+  child(maxMs: number): SummaryBudget;
   /** Bounds preparation and attempts even if an adapter ignores cancellation. */
   run<T>(operation: (context: SummaryAttemptContext) => Promise<T>): Promise<T>;
   /** Call after the entire operation, not between attempts. Disposing cancels pending work. */
@@ -46,7 +47,10 @@ export function createSummaryBudget(options: {
   const cancel = () => controller.abort(new DOMException("Summary cancelled", "AbortError"));
   const expire = () => controller.abort(new DOMException("Summary deadline exceeded", "TimeoutError"));
   const remainingMs = () => Math.max(0, deadlineMs - clock.now());
+  let disposed = false;
+  let active = 0;
   const check = () => {
+    if (disposed) cancel();
     if (!controller.signal.aborted && remainingMs() === 0) expire();
     if (controller.signal.aborted) throw controller.signal.reason;
   };
@@ -65,8 +69,11 @@ export function createSummaryBudget(options: {
     deadlineMs,
     signal: controller.signal,
     remainingMs,
+    child: maxMs => createSummaryBudget({ ...options, clock, signal: controller.signal,
+      deadlineMs: Math.min(deadlineMs, clock.now() + maxMs) }),
     async run(operation) {
       check();
+      active++;
       let onAbort: (() => void) | undefined;
       const stopped = new Promise<never>((_, reject) => {
         onAbort = () => reject(controller.signal.reason);
@@ -80,10 +87,11 @@ export function createSummaryBudget(options: {
         check();
         return value;
       } finally {
+        active--;
         if (onAbort) controller.signal.removeEventListener("abort", onAbort);
       }
     },
-    dispose() { cancel(); cleanup(); },
+    dispose() { disposed = true; if (active) cancel(); cleanup(); },
   };
   return budget;
 }

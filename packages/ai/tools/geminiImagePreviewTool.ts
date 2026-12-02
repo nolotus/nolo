@@ -1,8 +1,10 @@
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 import type { ToolExecutorContext } from "./index";
 import { resolveToolAttributionContext } from "./memoryToolContext";
 // 文件路径: ai/tools/geminiImagePreviewTool.ts
 
 import { callToolApi } from "./toolApiClient";
+import { MEDIA_API_PATHS } from "shared/contracts/mediaApi";
 import { fileKey } from "database/keys";
 import { buildDatabaseFileContentUrl } from "database/fileUrl";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -40,9 +42,6 @@ const selectUserIdFromState = (state: any): string | null => {
     const userId = selectIdentityUserId(state);
     return typeof userId === "string" ? userId : null;
 };
-
-const selectCurrentServerFromState = (state: any): string | null =>
-    typeof state?.settings?.currentServer === "string" ? state.settings.currentServer : null;
 
 async function addImageContentToSpace(input: {
     thunkApi: any;
@@ -402,12 +401,12 @@ const createGeminiImageExecutor =
                 requireAgentKey: true, errorLabel: "无法确定图像归属",
             });
             const userId = selectUserIdFromState(state);
-            const currentServer = selectCurrentServerFromState(state);
+            const currentServer = thunkApi.serverBase ?? getRuntimeServerSnapshot(state).currentServer;
 
             const result = await callToolApi(
                 thunkApi,
-                "/api/gemini-image-preview",
-                { prompt: trimmedPrompt, images, aspectRatio, imageSize, model, dialogId },
+                MEDIA_API_PATHS.image,
+                { provider: "gemini", prompt: trimmedPrompt, images, aspectRatio, imageSize, model, dialogId },
                 { withAuth: true }
             );
 

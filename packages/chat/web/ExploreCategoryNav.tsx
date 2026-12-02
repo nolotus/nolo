@@ -1,6 +1,6 @@
 import React from "react";
 import { NavLink, useLocation } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   EXPLORE_CATEGORIES,
   exploreCategoryPath,

@@ -28,9 +28,11 @@ const LANGUAGE_NAMES: Record<string, string> = {
   ru: "Russian",
 };
 
-const LANGUAGE_DISPLAY_NAMES = new Intl.DisplayNames(["en"], {
-  type: "language",
-});
+// Android Hermes provides getCanonicalLocales but not DisplayNames or Locale.
+// A missing optional display-name API must not break prompt module evaluation.
+const LANGUAGE_DISPLAY_NAMES = typeof Intl.DisplayNames === "function"
+  ? new Intl.DisplayNames(["en"], { type: "language" })
+  : undefined;
 
 const asLocale = (value: unknown): string =>
   typeof value === "string"
@@ -39,15 +41,18 @@ const asLocale = (value: unknown): string =>
 
 const normalizeLocale = (value: string): string => {
   if (!value) return "en-US";
-  let locale: Intl.Locale;
+  let canonical: string;
   try {
-    locale = new Intl.Locale(value);
+    [canonical] = Intl.getCanonicalLocales(value);
   } catch {
     return "en-US";
   }
-  const language = locale.language.toLowerCase();
-  const region = locale.region?.toUpperCase();
-  const script = locale.script;
+  // The canonical tag starts with language, optional script and optional region.
+  // Ignore variants and extensions, just as we did when reading Intl.Locale fields.
+  const [language, first, second] = canonical.split("-");
+  const script = first?.length === 4 && /^[A-Za-z]+$/.test(first) ? first : undefined;
+  const regionPart = script ? second : first;
+  const region = regionPart && /^(?:[A-Z]{2}|[0-9]{3})$/.test(regionPart) ? regionPart : undefined;
   if (language === "zh") {
     if (script === "Hant" || region === "TW" || region === "HK" || region === "MO") {
       return "zh-TW";
@@ -69,7 +74,7 @@ export const resolveUserResponseLanguage = (
     languageName:
       LANGUAGE_NAMES[locale] ??
       LANGUAGE_NAMES[locale.split("-")[0]] ??
-      LANGUAGE_DISPLAY_NAMES.of(locale) ??
+      LANGUAGE_DISPLAY_NAMES?.of(locale) ??
       locale,
   };
 };

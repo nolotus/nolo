@@ -1,3 +1,4 @@
+import { LIST_AGENTS_KEYS_SCHEMA, normalizeListAgentsKeys } from "core/listAgentsKeys";
 import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { selectIdentityToken, selectIdentityUserId } from "identity/selectors";
 import { DataType } from "create/types";
@@ -82,9 +83,8 @@ const getRuntime = (thunkApi: any) => {
       state.currentToken ??
       selectIdentityToken(state),
     currentServer:
-      snapshot?.currentServer ??
-      state.currentServer ??
-      state.settings?.currentServer,
+      thunkApi?.serverBase ?? snapshot?.currentServer ??
+      state.currentServer,
   };
 };
 
@@ -277,7 +277,7 @@ export const READ_DIALOG_TOOL_DESCRIPTION =
 
 /** 与 `packages/agent-runtime/noloWorkspaceTools.ts` 的 listAgents description 逐字同步，见上。 */
 export const LIST_AGENTS_TOOL_DESCRIPTION =
-  "Default scope='all': dedupe own/favorites + marketplace. scope='public': shared/marketplace only; check billingSource for credits. Copy runnable agentKey verbatim into startAgentRun, never infer from display name. planningRecommendation incl. requiresPaidApproval advises, never authorizes. availabilityStatus/availabilityReason/nextAvailableAt advisory, not gates (unavailableCount). Same-batch unknown-credential fan-out is guarded; sharing a credential alone is not a dependency. allowUnknownCredential only if credentials are confirmed independent.";
+  "Default scope='all': dedupe own/favorites + marketplace. scope='public': shared/marketplace only; check billingSource for credits. Copy runnable agentKey verbatim into startAgentRun, never infer from display name. planningRecommendation incl. requiresPaidApproval advises, never authorizes. availabilityStatus/availabilityReason/nextAvailableAt advisory, not gates (unavailableCount). Same-batch unknown-credential fan-out is guarded; sharing a credential alone is not a dependency. allowUnknownCredential only if credentials are confirmed independent. Use agentKeys only to recheck known candidates; never instead of the initial full-pool scan.";
 
 export const readDialogFunctionSchema = {
   name: "readDialog",
@@ -656,6 +656,7 @@ export const listAgentsFunctionSchema = {
         description:
           "Case-insensitive substring: name/model/provider/handle/agentKey.",
       },
+      agentKeys: LIST_AGENTS_KEYS_SCHEMA,
       verbose: { type: "boolean", description: "Full safe summary (prices, introduction, timestamps); default compact." },
       compact: { type: "boolean", description: "Explicit compact selection/admission fields (incl. credentials, quota, economics); omit intro/greeting. If hasMore, use nextOffset with same filters. truncated means incomplete upstream pool. Oversized candidates error." },
       offset: { type: "integer", description: "Candidate offset; default 0." },
@@ -667,6 +668,7 @@ export const listAgentsFunctionSchema = {
 } as const;
 
 export async function listAgentsFunc(args: any, thunkApi: any, context?: import("./index").ToolExecutorContext): Promise<ToolResult> {
+  const agentKeys = normalizeListAgentsKeys(args?.agentKeys);
   const runtime = getRuntime(thunkApi);
   // 匿名（缺 currentUserId / currentToken）：既无法确定自有收藏，也无法认证公开目录请求。
   // 直接返回空结果，且不向公开目录发请求（默认 scope='all' 也不拉公共目录）。
@@ -689,7 +691,7 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
   }
   const pagination = resolvePaginationArgs({ limit: args?.limit, offset: args?.offset });
   const hasQuery = Boolean(args?.query && typeof args?.query === "string" && args?.query.trim());
-  const upstreamFetchLimit = hasQuery
+  const upstreamFetchLimit = hasQuery || agentKeys.length
     ? Number.POSITIVE_INFINITY
     : Math.max(500, (pagination.offset ?? 0) + (pagination.limit ?? 100));
   const userRecords = await queryBestRecords(
@@ -826,6 +828,7 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
     },
     scope: args?.scope,
     query: args?.query,
+    agentKeys,
     publicOnly: args?.publicOnly,
     // showUnavailable 已无过滤语义（保留兼容入参，见 BuildAgentDiscoveryResultOptions）。
     showUnavailable: args?.showUnavailable,
@@ -854,9 +857,11 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
       ...(discovery.tierHints ? { tierHints: discovery.tierHints } : {}),
       credentialGroups: discovery.credentialGroups,
     };
-  const delivered = args?.compact === true && args?.verbose !== true
+  const compactPage = args?.compact === true && args?.verbose !== true;
+  const delivered = compactPage || agentKeys.length
     ? JSON.parse(await injectSpeedContextIntoListAgentsResult(JSON.stringify(rawData), {
-        compactPage: true,
+        compactPage,
+        targetedRecheck: agentKeys.length > 0,
         fragmentOffset: args?.fragmentOffset,
         fragmentAgentKey: args?.fragmentAgentKey,
         fragmentDigest: args?.fragmentDigest,

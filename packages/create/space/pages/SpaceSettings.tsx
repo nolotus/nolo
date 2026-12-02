@@ -8,7 +8,7 @@ import { useViewMode, setViewMode } from "create/space/spaceCurrentStore";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { createSpaceKey, normalizeSpaceId } from "../spaceKeys";
 import { useSpaceData } from "../hooks/useSpaceData";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useIsLoggedIn, useUserId } from "identity";
 import { toErrorMessage } from "core/errorMessage";
 import { asTrimmedString } from "core/trimmedString";

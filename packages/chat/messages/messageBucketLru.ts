@@ -1,10 +1,10 @@
 import { selectPendingUserMessages } from "./pendingUserMessages";
-import { GLOBAL_MESSAGE_DIALOG_ID } from "./messageSessionStore";
+import { GLOBAL_MESSAGE_DIALOG_ID } from "./messageSessionCore";
 import type { Message } from "./types";
 
 /**
  * Maximum number of cold/inactive historical dialog message buckets retained
- * in Redux memory (`state.dialogStateById`). Active, streaming, loading,
+ * in memory. Active, streaming, loading,
  * pending-queue, draft/save-failed, and `__global__` buckets are exempt from
  * this cap and are never evicted.
  */

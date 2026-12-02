@@ -6,9 +6,8 @@
 export type OAuthProvider =
   | "chatgpt"
   | "xai"
-  | "antigravity"
-  | "claude"
   | "cloudflare"
+  | "cursor"
   | "devin";
 
 export type OAuthCredential = {

@@ -1,7 +1,8 @@
+import { useDialogMessages, useLastAssistantMessageId } from "chat/messages/storeMessage";
 // 文件路径: packages/chat/messages/web/MessageList.tsx
 
 import * as stylex from "@stylexjs/stylex";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import React, {
   useRef,
   useLayoutEffect,
@@ -11,13 +12,11 @@ import React, {
   useMemo,
   Component,
 } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import {
-  selectAllMsgs,
   useForegroundTurnSettledVisible,
   useHasStreamingMessage,
   loadOlderMessages,
-  selectLastAssistantMessage,
   useMessagesLoadingState,
 } from "chat/messages/messageSlice";
 import MessageItem from "./MessageItem";
@@ -38,7 +37,7 @@ import { withLiteralClass } from "./toolMessageShared";
 import "./messagesStylexEscapeHatch.css";
 import { ScrollToBottomButton } from "chat/web/ScrollToBottomButton";
 import { ScrollToTopButton } from "chat/web/ScrollToTopButton";
-import { useAccountChatDisplayPreferences } from "app/settings/accountChatDisplayOwner";
+import { useChatUiPreferences } from "app/settings/userPreferencesStore";
 
 import { useActiveControllers, useDialogTurnPhase } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
@@ -220,7 +219,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
   const dispatch = useAppDispatch();
   const listRef = useRef<HTMLDivElement>(null);
 
-  const messages = useAppSelector((state) => selectAllMsgs(state, dialogId));
+  const messages = useDialogMessages(dialogId);
   const location = useLocation();
   const currentUserId = useUserId();
   // 固定运行区（composer 上方 AgentRunsPanel）的覆盖范围：与 MessageInputCore
@@ -251,9 +250,9 @@ const MessagesList: React.FC<MessagesListProps> = ({
     };
     return [optimisticUserMessage, ...messages];
   }, [messages, quickChatFirstMessageText, currentUserId, dialogId]);
-  const { isLoadingOlder, hasMoreOlder } = useMessagesLoadingState(dialogId);
+  const { isLoadingOlder, hasMoreOlder, olderLoadError } = useMessagesLoadingState(dialogId);
   // Wave11: read streaming flag from the session store index via
-  // useSyncExternalStore, not useAppSelector(selectHasStreamingMessage), so
+  // useSyncExternalStore, not a Redux selector, so
   // streaming-token mutations re-render without scanning Redux msgs.
   const hasStreamingMessage = useHasStreamingMessage(dialogId);
   // Visible turn-settled fact: after the SSE `done` frame the client stops its
@@ -261,9 +260,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
   // canonical handoff. Without this the pending row falls back to "正在处理…".
   const foregroundTurnSettledVisible = useForegroundTurnSettledVisible(dialogId);
   // Primitive id only — content stream tokens must not invalidate list-level branch flags.
-  const lastAssistantMessageId = useAppSelector(
-    (state) => selectLastAssistantMessage(state, dialogId)?.id ?? null
-  );
+  const lastAssistantMessageId = useLastAssistantMessageId(dialogId) ?? null;
 
   const currentDialogConfig = useCurrentDialogConfig();
   const activeDialogKey =
@@ -316,12 +313,13 @@ const MessagesList: React.FC<MessagesListProps> = ({
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [showScrollToTop, setShowScrollToTop] = useState(false);
 
-  const { showScrollToTopButton: scrollToTopEnabled, showScrollToBottomButton: scrollToBottomEnabled } = useAccountChatDisplayPreferences();
+  const { showScrollToTopButton: scrollToTopEnabled, showScrollToBottomButton: scrollToBottomEnabled } = useChatUiPreferences();
   // 首次加载标记：跳过入场动画，避免大量消息时动画过慢
   const [isInitialRender, setIsInitialRender] = useState(true);
 
   const stateRef = useRef({
     isLoadingOlder: false,
+    hasOlderLoadError: false,
     hasMoreOlder: true,
     scrollContainer: null as HTMLElement | null,
     isNearBottom: true,
@@ -333,6 +331,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
   const anchoredRowRef = useRef<HTMLElement | null>(null);
 
   stateRef.current.isLoadingOlder = isLoadingOlder;
+  stateRef.current.hasOlderLoadError = !!olderLoadError;
   stateRef.current.hasMoreOlder = hasMoreOlder;
 
   // NEW: handleCreateNewDialog
@@ -460,9 +459,10 @@ const MessagesList: React.FC<MessagesListProps> = ({
   }, []);
 
   // 加载旧消息
-  const handleLoadOlder = useCallback(() => {
+  const handleLoadOlder = useCallback((retry = false) => {
     if (
       stateRef.current.isLoadingOlder ||
+      (!retry && stateRef.current.hasOlderLoadError) ||
       !stateRef.current.hasMoreOlder ||
       messages.length === 0
     )
@@ -470,7 +470,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
 
     const scroller = getScroller();
     if (!scroller) return;
-    if (scroller.scrollHeight <= scroller.clientHeight + 20) return;
+    if (!retry && scroller.scrollHeight <= scroller.clientHeight + 20) return;
 
     const prevScrollHeight = scroller.scrollHeight;
     const prevScrollTop = scroller.scrollTop;
@@ -560,7 +560,14 @@ const MessagesList: React.FC<MessagesListProps> = ({
   const renderEntries = useMemo(
     () =>
       mergeWakeEventsIntoEntries(
-        groupToolEntries(buildMessageRenderEntries(renderMessages, coveredAgentRunIds)),
+        // 第 2 个参数传未过滤的 renderMessages：标准工具轮的 assistant 是
+        // 「有 tool_calls、无正文」的 stub，会被 buildMessageRenderEntries 里的
+        // isAssistantToolStub 过滤掉；不传原始消息，历史回放的 tool 行就查不到
+        // 入参（无旁白 MCP 轮会退化成没有操作数的裸工具名）。
+        groupToolEntries(
+          buildMessageRenderEntries(renderMessages, coveredAgentRunIds),
+          renderMessages
+        ),
         (currentDialogConfig as any)?.wakeEvents
       ),
     [renderMessages, coveredAgentRunIds, currentDialogConfig, groupToolEntries]
@@ -602,6 +609,13 @@ const MessagesList: React.FC<MessagesListProps> = ({
         {isLoadingOlder && (
           <div className="top-loading">
             <TopLoadingIndicator />
+          </div>
+        )}
+
+        {olderLoadError && !isLoadingOlder && (
+          <div className="summary-divider" role="status">
+            <span>{olderLoadError.message}</span>
+            <button type="button" onClick={() => handleLoadOlder(true)}>重试</button>
           </div>
         )}
 
@@ -654,10 +668,23 @@ const MessagesList: React.FC<MessagesListProps> = ({
               canCollapse && !hasStreamingMessage
                 ? settleToolMessages(entry.messages)
                 : entry.messages;
+            // 归属只做语义标记，绝不叠加缩进：ToolMessageGroup 的 toolStyles.row
+            // 已经是助手内容列缩进的**唯一所有者**
+            // （marginLeft: --chat-assistant-content-offset），外层再给一次
+            // margin-left 会在桌面端变成双重缩进（2 × 48px）并让 width:100% 的
+            // 卡片右边溢出，窄屏还会和 `@media (max-width:960px)` 的 tr-row
+            // 归零规则打架；而且流式期间 nextEntry 尚未出现，会变成
+            // 「回复到达时整块横向跳变」。所以这里只在「本组之后紧跟同一轮助手
+            // 回复」时打 data-tool-attribution，供样式/测试做归属查询。
+            const nextEntry = renderEntries[entryIndex + 1];
+            const leadsAssistantTurn =
+              nextEntry?.type === "single" &&
+              nextEntry.message?.role === "assistant";
             return (
               <React.Fragment key={entry.key}>
                 <div
                   className="chat-messages__item-wrapper"
+                  data-tool-attribution={leadsAssistantTurn ? "assistant" : undefined}
                   data-spacing={messageRowSpacing(renderEntries, entryIndex) ?? undefined}
                 >
                   <MessageRowErrorBoundary>
@@ -706,7 +733,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
               >
                 <MessageRowErrorBoundary>
                   {isTool ? (
-                    <ToolMessageItem message={msg} />
+                    <ToolMessageItem message={msg} sourceDialogKey={activeDialogKey} />
                   ) : isIntermediateNarration ? (
                     <IntermediateNarrationRow message={msg} />
                   ) : (

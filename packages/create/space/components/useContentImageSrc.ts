@@ -1,7 +1,7 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
+import { useAppDispatch } from "app/store";
 import { readFileContent } from "database/dbSlice";
 import {
   buildSpaceContentImageUrl,
@@ -12,7 +12,7 @@ import {
 
 export const useContentImageSrc = (item: MinimalContentMediaItem) => {
   const dispatch = useAppDispatch();
-  const runtimeServer = useAppSelector(selectRuntimeCurrentServer);
+  const runtimeServer = useRuntimeCurrentServer();
   const currentServer = item.serverOrigin || runtimeServer;
 
   const isImage = isSpaceContentImage(item);

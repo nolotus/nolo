@@ -6,7 +6,7 @@
 // 共同调用，保证两端同源、无 hydration mismatch。
 //
 // 为什么存在：旧逻辑把生产默认写成 SERVERS.MAIN，App.tsx mount effect 才
-// dispatch(addHostToCurrentServer(runtimeOrigin)) 改写。在 us.nolo.chat 上
+// 调用 runtime owner 的 addHostToCurrentServer(runtimeOrigin) 改写。在 us.nolo.chat 上
 // 首屏会先把一批单服务器请求打到 nolo.chat，改写后对 us.nolo.chat 重发。
 // 首帧就用运行时 origin 即可消掉这个窗口。
 //
@@ -26,7 +26,7 @@
 // 渲染进 URL，见 render/web/elements/ImageElement.tsx、
 // render/web/ui/ReadOnlyMarkdownContent.tsx）。非白名单 host（localhost 开发、
 // 局域网、自建域名）两端都保持默认，由 App.tsx 的 mount effect
-// dispatch(addHostToCurrentServer(runtimeOrigin)) 在挂载后按运行时 origin 纠正
+// 调用 runtime owner 的 addHostToCurrentServer(runtimeOrigin) 在挂载后按运行时 origin 纠正
 // （= 本改动之前的路径）。
 
 import { getIsDesktopApp } from "app/utils/env";
@@ -34,7 +34,7 @@ import { NON_API_SITE_HOSTNAMES } from "app/web/siteConstants";
 
 /**
  * SSR 注入白名单：允许把请求推导出的浏览器 origin 写进序列化状态
- * （preloadedState.settings.currentServer）的正式站点主机名。
+ * （preloadedRuntimeServer.currentServer）的正式站点主机名。
  *
  * 为什么需要闸门：SSR 只能从 Host / X-Forwarded-Host / X-Forwarded-Proto 猜浏览器
  * 所见 origin，而反代的改写语义不受本仓控制（Host 被改写成内网名、XFH 被设成
@@ -102,10 +102,10 @@ const isTrustedSiteHostname = (hostname?: string | null): boolean =>
   SSR_TRUSTED_SITE_HOSTNAMES.has(normalizeHostname(hostname));
 
 /**
- * 浏览器端 hydrate 前覆盖 preloadedState.settings.currentServer 的闸门
+ * 浏览器端 hydrate 前覆盖 preloadedRuntimeServer.currentServer 的闸门
  * （entry.tsx 消费）：只有运行时 host 命中正式站点白名单才返回运行时 origin；
  * 其余 host 返回 undefined → 调用方保留 SSR 下发的值（= 本改动之前的行为），
- * 由 App.tsx 的 mount effect dispatch(addHostToCurrentServer(runtimeOrigin))
+ * 由 App.tsx 的 mount effect 调用 runtime owner 的 addHostToCurrentServer(runtimeOrigin)
  * 在挂载后纠正。
  *
  * 为什么必须与 SSR 同闸门：SSR 只在白名单站点注入。若客户端对任意未被排除的
@@ -130,7 +130,7 @@ export const resolveClientHydrateServer = (input: {
 /**
  * SSR 侧专用入口：入参是 resolveRequestBrowserOrigin(req) 推导出的「浏览器所见
  * origin」。只有该 origin 的主机名属于 SSR_TRUSTED_SITE_HOSTNAMES 时才返回可注入
- * 值；否则返回 undefined，调用方保持 preloadedState 默认（= 本改动之前的行为）。
+ * 值；否则返回 undefined，调用方保持 runtime server 默认（= 本改动之前的行为）。
  *
  * 与客户端共用一个闸门（resolveClientHydrateServer），保证 SSR 注入值与客户端
  * hydrate 前覆盖值同源。

@@ -41,8 +41,9 @@
 //
 // 接受的取舍：老收藏（没有摘要的）继续显示类型标签，直到用户重新收藏一次。
 
+import { selectEntities } from "database/dbSlice";
 import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppSelector } from "app/store";
 import { getSpaceContentTypeLabel } from "create/space/contentLabels";
 import { resolveUserContentTitle } from "app/utils/myContentItems";
@@ -118,7 +119,7 @@ export const useFavoriteSidebarItems = (
 
   // 读本地已有的实体。用 useAppSelector + useMemo 避免每次渲染返回新对象
   // 导致 useAppSelector 引发无限循环。
-  const dbEntities = useAppSelector((s) => s.db.entities) as Record<
+  const dbEntities = useAppSelector(selectEntities) as Record<
     string,
     any
   > | undefined;

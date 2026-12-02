@@ -1,6 +1,7 @@
 // 文件路径: ai/agent/buildEditingContext.ts
 
 import type { RootState } from "app/store";
+import { selectOptionalEntities } from "database/dbSlice";
 import type { AgentRuntimeOptions } from "./types";
 import { buildCanvasNodeEditingContextSummary } from "./canvasEditingContext";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -283,7 +284,7 @@ export const buildEditingContextSummary = (
         const targetDbKey = metaKey(tenantId, tableId);
 
         // 1. 优先从 DB / state 缓存读取对应表
-        const dbEntities = (state as any)?.db?.entities;
+        const dbEntities = selectOptionalEntities(state);
         const metaFromDb = dbEntities?.[targetDbKey];
 
         // 2. 检查 state.table (用于兼容单元测试传入的 mock state)

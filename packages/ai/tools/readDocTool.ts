@@ -1,7 +1,7 @@
 // 文件路径: ai/tools/readDocTool.ts
 
 import { toErrorMessage } from "core/errorMessage";
-import { slateToSimplifiedMarkdown } from "create/editor/transforms/slateToSimplifiedMarkdown";
+import { resolvePageMarkdown } from "render/page/pageDocumentOps";
 import type { PageData } from "render/page/types";
 
 export interface ReadPageToolArgs {
@@ -15,23 +15,15 @@ export interface ReadPageToolArgs {
 /**
  * Resolve the text an AI read should see for a document.
  *
- * slateData is the document source of truth for current records. Older records
- * can legitimately be content-only, though, and read-only UI already treats
- * `content` as the legacy bridge. Keeping the same fallback here prevents a
- * durable legacy document from being projected as an empty document merely
- * because it predates slateData.
- *
- * Important: a present, non-empty slate document wins over the legacy cache;
- * content is only a compatibility fallback when slateData has no nodes.
+ * `slateData` is the authoritative source of truth for current records:
+ * - An explicit Slate array (including empty `[]` or an empty paragraph) ALWAYS
+ *   wins over the read-only `content` Markdown cache so stale cache text never
+ *   resurrects cleared content.
+ * - `content` is used ONLY as a legacy compatibility bridge when `slateData` is
+ *   absent (`null` or `undefined`).
  */
-export const resolvePageReadMarkdown = (pageData: PageData): string => {
-    const slateData = pageData.slateData;
-    if (Array.isArray(slateData) && slateData.length > 0) {
-        return slateToSimplifiedMarkdown(slateData);
-    }
-
-    return typeof pageData.content === "string" ? pageData.content : "";
-};
+export const resolvePageReadMarkdown = (pageData: PageData): string =>
+    resolvePageMarkdown(pageData, { format: "simplified" });
 
 /**
  * [Schema] 定义了 'readDoc' 工具的结构。

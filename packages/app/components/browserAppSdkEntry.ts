@@ -1,0 +1,187 @@
+import {
+  APP_RUNTIME_PROTOCOL_VERSION,
+  type AppRuntimeResourceKind,
+  type AppSdkOperation,
+} from "shared/contracts/appRuntimeProtocol";
+import {
+  createMessagePortAppRuntimeTransport,
+  createNoloAppSdk,
+  NoloSdkError,
+  type NoloAppRuntimeTransport,
+  type NoloAppSdk,
+  type NoloSdkCallOptions,
+} from "shared/contracts/noloAppSdk";
+
+/**
+ * Single-truth Browser entry for `GET /api/apps/sdk/nolo-app-sdk.js`.
+ * Bundled via `Bun.build` from `shared/contracts/noloAppSdk.ts` so the browser
+ * runtime SDK never drifts from the shared protocol or TypeScript SDK.
+ */
+declare global {
+  interface Window {
+    NoloAppSdk?: {
+      connect(timeoutMs?: number): Promise<NoloAppSdk>;
+    };
+  }
+}
+
+type SwappableTransportHandle = {
+  transport: NoloAppRuntimeTransport;
+  replacePort(nextPort: MessagePort): boolean;
+};
+
+let bufferedPort: MessagePort | null = null;
+let activeClient: NoloAppSdk | null = null;
+let activeTransport: SwappableTransportHandle | null = null;
+let pendingClientPromise: Promise<NoloAppSdk> | null = null;
+let waiters: Array<{ resolve: (client: NoloAppSdk) => void; reject: (err: unknown) => void }> = [];
+
+function createSwappableTransport(initialPort: MessagePort): SwappableTransportHandle {
+  let current = createMessagePortAppRuntimeTransport(initialPort);
+  let closedByUser = false;
+  return {
+    transport: {
+      invoke<T>(
+        alias: string,
+        operation: AppSdkOperation,
+        payload: Record<string, unknown>,
+        options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
+      ): Promise<T> {
+        if (closedByUser) {
+          return Promise.reject(new NoloSdkError("CHANNEL_CLOSED", "App runtime channel is closed"));
+        }
+        return current.invoke<T>(alias, operation, payload, options);
+      },
+      close() {
+        closedByUser = true;
+        current.close?.();
+      },
+    },
+    replacePort(nextPort: MessagePort) {
+      if (closedByUser) return false;
+      const previous = current;
+      current = createMessagePortAppRuntimeTransport(nextPort);
+      previous.close?.();
+      return true;
+    },
+  };
+}
+
+function activatePort(port: MessagePort): NoloAppSdk {
+  const swappable = createSwappableTransport(port);
+  const inner = createNoloAppSdk({ transport: swappable.transport });
+  const managed: NoloAppSdk = {
+    ...inner,
+    close() {
+      if (activeClient === managed) {
+        activeClient = null;
+        activeTransport = null;
+      }
+      bufferedPort = null;
+      inner.close();
+    },
+  };
+  activeTransport = swappable;
+  activeClient = managed;
+  return managed;
+}
+
+function notifyHostSdkReady(): void {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        {
+          version: APP_RUNTIME_PROTOCOL_VERSION,
+          type: "nolo:runtime:sdk-ready",
+        },
+        "*",
+      );
+    }
+  } catch {
+    // Ignore when executed in a standalone top-level window.
+  }
+}
+
+window.addEventListener("message", (event: MessageEvent) => {
+  if (!window.parent || window.parent === window || event.source !== window.parent) {
+    return;
+  }
+  const msg = event.data;
+  if (
+    !msg ||
+    typeof msg !== "object" ||
+    (msg as Record<string, unknown>).version !== APP_RUNTIME_PROTOCOL_VERSION ||
+    (msg as Record<string, unknown>).type !== "nolo:runtime:handshake"
+  ) {
+    return;
+  }
+  const port = event.ports?.[0];
+  if (!port) return;
+  if (activeTransport && activeTransport.replacePort(port)) {
+    return;
+  }
+  if (waiters.length > 0) {
+    const client = activatePort(port);
+    const currentWaiters = waiters;
+    waiters = [];
+    for (const w of currentWaiters) {
+      w.resolve(client);
+    }
+  } else {
+    bufferedPort = port;
+  }
+});
+
+window.NoloAppSdk = {
+  connect(timeoutMs = 10_000): Promise<NoloAppSdk> {
+    if (activeClient) {
+      return Promise.resolve(activeClient);
+    }
+    if (bufferedPort) {
+      const port = bufferedPort;
+      bufferedPort = null;
+      return Promise.resolve(activatePort(port));
+    }
+    if (pendingClientPromise) {
+      return pendingClientPromise;
+    }
+    pendingClientPromise = new Promise<NoloAppSdk>((resolve, reject) => {
+      // Request handshake immediately when document is already loaded (e.g. dynamic script)
+      // and periodically retry while waiting in case the host bridge script loads slightly later.
+      if (document.readyState === "complete") {
+        notifyHostSdkReady();
+      }
+      const readyRetryInterval = setInterval(() => {
+        if (waiters.length > 0) {
+          notifyHostSdkReady();
+        }
+      }, 200);
+
+      const timer = setTimeout(() => {
+        clearInterval(readyRetryInterval);
+        pendingClientPromise = null;
+        const idx = waiters.indexOf(entry);
+        if (idx >= 0) waiters.splice(idx, 1);
+        reject(new NoloSdkError("HANDSHAKE_TIMEOUT", "Did not receive host MessageChannel handshake"));
+      }, timeoutMs);
+
+      const entry = {
+        resolve(client: NoloAppSdk) {
+          clearInterval(readyRetryInterval);
+          clearTimeout(timer);
+          pendingClientPromise = null;
+          resolve(client);
+        },
+        reject(err: unknown) {
+          clearInterval(readyRetryInterval);
+          clearTimeout(timer);
+          pendingClientPromise = null;
+          reject(err);
+        },
+      };
+
+      waiters.push(entry);
+    });
+    return pendingClientPromise;
+  },
+};

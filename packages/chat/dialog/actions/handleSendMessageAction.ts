@@ -1,3 +1,4 @@
+import { isLevelNotFoundError } from "database/levelNotFoundError";
 import { selectPendingUserMessages } from "chat/messages/pendingUserMessages";
 import { extractErrorDiagnostics } from "../../../ai/chat/errorDiagnostics";
 // 文件路径: chat/dialog/actions/handleSendMessageAction.ts
@@ -6,6 +7,7 @@ import type { RootState } from "app/store";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import {
     messageStreamEnd,
+    clearHistoryErrorAfterSuccessfulSend,
     prepareAndPersistUserMessage,
     admitPendingUserMessages,
     selectAllMsgs,
@@ -25,7 +27,7 @@ import { readAndWait, selectById } from "database/dbSlice";
 import type { DialogConfig, ReferenceItem } from "app/types";
 import { readDialogProjectId } from "chat/web/desktopFolderProjects";
 import { projectContextForDialog } from "chat/web/projectContext";
-import { createDialogMessageKeyAndId } from "database/keys";
+import { createDialogMessageKeyAndId, dialogMessageKey } from "database/keys";
 import { extractCustomId } from "core/prefix";
 import { isAbortError } from "core/abortError";
 import { waitForAbortableDelay } from "core/abortableDelay";
@@ -48,7 +50,14 @@ import {
 export interface HandleSendMessageArgs {
     userInput?: string | any[];
     dialogKey?: string;
+    /** Stable identity of an already-admitted card action's user message. */
+    userMessageId?: string;
     runtimeOptions?: AgentRuntimeOptions;
+    rnAdmission?: {
+        target?: NonNullable<AgentRuntimeOptions["runtimeTarget"]>;
+        requestedWorkspacePath?: string;
+        onAccepted?: () => void;
+    };
     /** 可选：本轮显式指定要调用的 Agent ID（来自 @mention） */
     targetAgentKey?: string;
     quickChatPerfStartedAt?: number;
@@ -276,6 +285,21 @@ export const handleSendMessageAction = async (
             cybotCount: dialogConfig.cybots?.length ?? 0,
         });
 
+        if (args.userMessageId) {
+            const db = (thunkApi.extra as import("app/store").AppExtra | undefined)?.db;
+            if (!db) throw new Error("Cannot check the user message dedupe key without the local database");
+            const dialogId = dialogConfig.id ?? extractCustomId(dialogConfig.dbKey ?? "");
+            const existing = await db.get(dialogMessageKey(dialogId, args.userMessageId)).catch((error: unknown) => {
+                if (!isLevelNotFoundError(error)) throw error;
+                return undefined;
+            });
+            if (existing) return;
+        }
+
+        const clearHistoryBannerAfterSend = () => {
+            const dialogId = dialogConfig?.id ?? (dialogConfig?.dbKey ? extractCustomId(dialogConfig.dbKey) : undefined);
+            if (dialogId) clearHistoryErrorAfterSuccessfulSend(getState(), dialogId);
+        };
         let effectiveRawUserInput = args.userInput;
         let turnUserMessageId: string | undefined;
 
@@ -318,16 +342,18 @@ export const handleSendMessageAction = async (
                 console.warn("[handleSendMessage] isRetry: No preceding user message found to retry.");
                 return rejectWithValue("未找到可重试的用户输入");
             }
-        } else {
+        }
+        const persistUserMessage = async (dialogConfig: DialogConfig) => {
             // Explicit user send is also the recovery boundary after reload/stop.
             // It admits saved pending identities without preparing them again.
             const pendingHistory = selectAllMsgs(getState() as any, dialogConfig.id ?? extractCustomId(dialogConfig.dbKey ?? ""));
             if (selectPendingUserMessages(pendingHistory ?? []).length || pendingHistory?.some(message => message.metadata?.userBatchPhase === "admitted")) {
-                await dispatch(admitPendingUserMessages({ dialogKey: dialogConfig.dbKey, resumeUnrequested: true })).unwrap();
+                await dispatch(admitPendingUserMessages({ dialogKey: dialogConfig.dbKey ?? args.dialogKey ?? dialogConfig.id, resumeUnrequested: true })).unwrap();
             }
             const persistedUserMessage = await dispatch(
                 prepareAndPersistUserMessage({
                     userInput: (args.userInput ?? "") as string,
+                    userMessageId: args.userMessageId,
                     dialogConfig,
                 })
             ).unwrap();
@@ -335,10 +361,11 @@ export const handleSendMessageAction = async (
             logQuickChatPerfStage(args.quickChatPerfStartedAt, "handle-send-message-user-persisted", {
                 dialogKey: dialogConfig.dbKey,
             });
-        }
+        };
+        if (!args.isRetry && !args.rnAdmission) await persistUserMessage(dialogConfig);
 
         // 步骤 2: 计算本轮要实际调用的 agentKey
-        const selectedRuntimeTarget = dialogConfig.runtimeBinding?.target;
+        const selectedRuntimeTarget = args.rnAdmission?.target ?? dialogConfig.runtimeBinding?.target;
         const resolvedContext = resolveHandleSendMessageContext({
             dialogConfig,
             targetAgentKey: args.targetAgentKey,
@@ -355,6 +382,11 @@ export const handleSendMessageAction = async (
 
         // 没有可用 Agent 时，只保存用户消息，不触发 Agent 回复
         if (!agentKeyToUse) {
+            if (args.rnAdmission?.target?.kind === "machine") return rejectWithValue("无法确认原机的执行助手");
+            if (args.rnAdmission && !args.isRetry) {
+                await persistUserMessage(dialogConfig);
+                args.rnAdmission.onAccepted?.();
+            }
             return;
         }
 
@@ -385,10 +417,9 @@ export const handleSendMessageAction = async (
             : "";
         const browseContextPrefix = [projectContext, browserContext].filter(Boolean).join("\n\n");
 
-        // 普通同服务器 Web turn 迁到 /api/agent/run server-owned execution plane。
-        // 用户行仍先按旧契约落库，保证点击发送后立刻刷新也不会丢输入；server
-        // continuation 会识别该 durable tail user，只负责一次 execution + assistant/tool
-        // 终态持久化。direct-browser BYOK / CLI / machine / 富编辑输入继续走旧路径。
+        // Keep the legacy pre-persisted path for Web and client fallbacks.
+        // RN server-owned turns let the server publish the user row after admission,
+        // so a rejected 409 leaves neither local nor durable phantom messages.
         const serverOwnedCandidate = await canRunServerOwnedWebForegroundTurn(
             {
                 agentKey: agentKeyToUse,
@@ -396,6 +427,7 @@ export const handleSendMessageAction = async (
                 userInput: effectiveRawUserInput,
                 dialogConfig,
                 runtimeOptions: effectiveRuntimeOptions,
+                rnAdmission: args.rnAdmission,
                 contextBlocks: browseContextPrefix ? [browseContextPrefix] : undefined,
             },
             { dispatch, getState },
@@ -403,23 +435,36 @@ export const handleSendMessageAction = async (
         if (serverOwnedCandidate.eligible && serverOwnedCandidate.agentConfig) {
             const serverOwnedResult = await runServerOwnedWebForegroundTurn(
                 {
+                    userMessageId: turnUserMessageId,
                     agentKey: agentKeyToUse,
                     agentConfig: serverOwnedCandidate.agentConfig,
                     userInput: effectiveRawUserInput,
                     dialogConfig,
                     runtimeOptions: effectiveRuntimeOptions,
+                    rnAdmission: args.rnAdmission,
                     contextBlocks: browseContextPrefix ? [browseContextPrefix] : undefined,
                 },
                 { dispatch, getState },
             );
             // detached means the browser lost transport after an at-most-once admission;
             // ForegroundTurnRecovery owns discovery. Never re-POST from here.
+            if (serverOwnedResult.busy) return rejectWithValue(serverOwnedResult.busy);
+            if (serverOwnedResult.offline) return rejectWithValue({ code: "connector_offline" });
             if (serverOwnedResult.aborted || serverOwnedResult.detached) return;
+            clearHistoryBannerAfterSend();
             logQuickChatPerfStage(args.quickChatPerfStartedAt, "handle-send-message-server-owned-finished", {
                 dialogKey: dialogConfig.dbKey,
                 agentKey: agentKeyToUse,
             });
             return;
+        }
+
+        if (args.rnAdmission && effectiveRuntimeOptions?.runtimeTarget?.kind === "machine") {
+            return rejectWithValue("所选电脑当前无法执行，未发送消息");
+        }
+        if (args.rnAdmission && !args.isRetry) {
+            await persistUserMessage(dialogConfig);
+            args.rnAdmission.onAccepted?.();
         }
 
         // Web 客户端回退路径（不经服务端 loop）：支持行首 /skill@ 精确引用预加载
@@ -564,6 +609,9 @@ export const handleSendMessageAction = async (
                 agentKeyToUse,
             );
             return;
+        }
+        if (streamResult) {
+            clearHistoryBannerAfterSend();
         }
         logQuickChatPerfStage(args.quickChatPerfStartedAt, "handle-send-message-stream-finished", {
             dialogKey: dialogConfig.dbKey,

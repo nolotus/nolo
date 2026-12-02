@@ -269,6 +269,11 @@ export type RunAgentTurnOptions = {
   background?: boolean;
   noStream?: boolean;
   /**
+   * Active turn lease acquired by TUI or Connector before the turn starts.
+   * Propagated through saveTurn -> writeDialog -> commitDialogTurn.
+   */
+  dialogTurnLease?: import("./localDialogTurnAuthority").DialogTurnLease;
+  /**
    * Memory-only / ephemeral mode: skip all dialog & message persistence
    * (LevelDB writes and remote server sync). The turn runs in-process and
    * its result is discarded once the run returns. Intended for liveness
@@ -331,6 +336,8 @@ export type RunAgentTurnOptions = {
   actionGateHandler?: (
     gate: LocalAgentActionGate,
   ) => Promise<AgentRuntimeToolResult | void>;
+  /** Fail closed on destructive shell commands when this host cannot prompt. */
+  blockDestructiveWithoutConfirmation?: boolean;
   confirmDestructiveAction?: (request: PermissionRequest) => Promise<import("../../agent-runtime/actionGate").HostConfirmDecision>;
   /** Interactive ask_user dialog; absent in headless/CI mode. */
   requestUserChoice?: (request: UserChoiceRequest) => Promise<UserChoiceResult>;
@@ -390,6 +397,8 @@ export type RunAgentTurnOptions = {
    * turn-scope block once.
    */
   contextBlockScopes?: ContextBlockScope[];
+  /** Raw user text for authorized first-turn work recall in the one-shot CLI local path only. */
+  freshLocalWorkRecallQuery?: string;
   /**
    * 当前活动标签的外部接收者（TUI 用来在 composer 上方画 docked 活动行）。
    * 传入时 Spinner 不再向 output 写帧，避免两个 live 指示重复。

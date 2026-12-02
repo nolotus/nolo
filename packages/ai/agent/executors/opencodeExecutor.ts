@@ -7,9 +7,8 @@
  */
 
 import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { buildCliProcessEnv } from "../cliExecutor";
+import { attachExecutionStoppedPromise, buildCliProcessEnv, terminateCliProcessGroupEscalating } from "../cliExecutor";
 import type { CliExecuteOptions, CliExecuteResult } from "../cliExecutor";
 import type { AgentRuntimeCompleteOptions } from "../../../agent-runtime/hostAdapter";
 
@@ -22,81 +21,6 @@ export type OpenCodeExecuteOptions = CliExecuteOptions & {
   onToolEvent?: AgentRuntimeCompleteOptions["onToolEvent"];
   toolEventRound?: number;
 };
-
-/**
- * Process group termination helper.
- * Politely sends SIGTERM to process group, then direct process, with Windows taskkill fallback.
- */
-function terminateProcessGroup(proc: ChildProcess, signal: NodeJS.Signals = "SIGTERM"): void {
-  const pid = proc.pid;
-  if (!pid || pid <= 0) return;
-  if (process.platform !== "win32") {
-    try {
-      process.kill(-pid, signal);
-    } catch {
-      // Group kill may fail if group is already empty
-    }
-  } else {
-    try {
-      const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.on("error", () => {});
-      (killer as any).unref?.();
-    } catch {
-      // Best effort on windows
-    }
-  }
-  try {
-    proc.kill(signal);
-  } catch {
-    // Ignore already exited process
-  }
-}
-
-/**
- * Process group termination with escalation.
- * Inspects process group survival without ignoring descendants if parent PID already exited.
- */
-async function killProcessGroupEscalating(proc: ChildProcess, graceMs = 1200): Promise<void> {
-  const pid = proc.pid;
-  if (!pid || pid <= 0) return;
-
-  terminateProcessGroup(proc, "SIGTERM");
-
-  const start = Date.now();
-  while (Date.now() - start < graceMs) {
-    let alive = false;
-    if (process.platform !== "win32") {
-      try {
-        process.kill(-pid, 0);
-        alive = true;
-      } catch {
-        try {
-          process.kill(pid, 0);
-          alive = true;
-        } catch {
-          alive = false;
-        }
-      }
-    } else {
-      try {
-        process.kill(pid, 0);
-        alive = true;
-      } catch {
-        alive = false;
-      }
-    }
-
-    if (!alive) {
-      return; // Exited cleanly
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-
-  terminateProcessGroup(proc, "SIGKILL");
-}
 
 /**
  * Executes a prompt using OpenCode over its live HTTP/SSE service interface.
@@ -204,42 +128,23 @@ export async function executeOpenCodeStreaming(
     }
   });
 
-  const cleanup = async () => {
-    if (hasCleanedUp) return;
+  const cleanup = () => {
     hasCleanedUp = true;
-
-    // Abort internal controller if still active
-    try {
-      if (!internalAbortController.signal.aborted) {
-        internalAbortController.abort();
-      }
-    } catch {
-      // Ignore
-    }
-
-    // Attempt bounded abort for active session before process kill
-    // Independent controller avoids canceled signal making cleanup fail
-    if (activeSessionId && serverBaseUrl) {
-      try {
-        const cleanupAbortController = new AbortController();
-        const abortTimeout = setTimeout(() => cleanupAbortController.abort(), 800);
+    if (!internalAbortController.signal.aborted) internalAbortController.abort();
+    // Give the session a bounded opportunity to cancel, without making either
+    // that HTTP request or process-group confirmation block the result.
+    return (async () => {
+      if (activeSessionId && serverBaseUrl) {
+        const timeout = AbortSignal.timeout(800);
         try {
-          await fetch(`${serverBaseUrl}/session/${activeSessionId}/abort`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: "{}",
-            signal: cleanupAbortController.signal,
-          });
-        } finally {
-          clearTimeout(abortTimeout);
-        }
-      } catch {
-        // Ignore abort request failure during cleanup
+          await Promise.race([
+            fetch(`${serverBaseUrl}/session/${activeSessionId}/abort`, { method: "POST", signal: timeout }),
+            new Promise<void>(resolve => timeout.addEventListener("abort", () => resolve(), { once: true })),
+          ]);
+        } catch { /* process-group cleanup remains authoritative */ }
       }
-    }
-
-    // Kill process group
-    await killProcessGroupEscalating(serveProc);
+      await terminateCliProcessGroupEscalating(serveProc);
+    })();
   };
 
   try {
@@ -617,11 +522,9 @@ export async function executeOpenCodeStreaming(
     }
 
     const elapsed = Date.now() - startTime;
-    return {
-      text: fullText,
-      raw: fullText,
-      elapsed,
-    };
+    return attachExecutionStoppedPromise({ text: fullText, raw: fullText, elapsed }, cleanup());
+  } catch (error) {
+    throw attachExecutionStoppedPromise(error instanceof Error ? error : new Error(String(error)), cleanup());
   } finally {
     if (deadlineTimer) {
       clearTimeout(deadlineTimer);
@@ -631,6 +534,5 @@ export async function executeOpenCodeStreaming(
       options.signal.removeEventListener("abort", onExternalAbort);
     }
     serveProc.off("exit", onProcExit);
-    await cleanup();
   }
 }

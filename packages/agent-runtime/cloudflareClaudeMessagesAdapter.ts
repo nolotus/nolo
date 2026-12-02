@@ -1,3 +1,4 @@
+import { createSseEventParser } from "core/sseParser";
 import { hasAssembledAgentPrompt } from "./types";
 import type { AgentRuntimeAgentConfig } from "./hostAdapter";
 import { mapAnthropicStopReason } from "./anthropicMessagesProvider";
@@ -114,7 +115,6 @@ export function adaptCloudflareClaudeMessagesStream(args: {
     start(controller) {
       reader = args.body.getReader();
       const blocks = new Map<number, Json>();
-      let buf = "";
       const decoder = new TextDecoder();
       let toolN = 0;
       // Anthropic 内容块 index ≠ OpenAI tool_calls 序号：thinking/text 块也在
@@ -212,15 +212,17 @@ export function adaptCloudflareClaudeMessagesStream(args: {
           emit("[DONE]");
         }
       };
+      const sseParser = createSseEventParser({
+        onEvent(sseEvent) {
+          if (cancelled) return;
+          const data = sseEvent.data.trim();
+          if (data && data !== "[DONE]") {
+            try { processEvent(obj(JSON.parse(data))); } catch { /* malformed frame ignored */ }
+          }
+        },
+      });
       const parse = (chunk: string) => {
-        buf += chunk;
-        let boundary: number;
-        while ((boundary = buf.search(/\r?\n\r?\n/)) >= 0) {
-          const raw = buf.slice(0, boundary);
-          buf = buf.slice(boundary).replace(/^\r?\n\r?\n/, "");
-          const data = raw.replace(/\r\n/g, "\n").split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
-          if (data && data !== "[DONE]") try { processEvent(obj(JSON.parse(data))); } catch { /* malformed frame ignored */ }
-        }
+        if (chunk) sseParser.feed(chunk);
       };
       void (async () => {
         try {

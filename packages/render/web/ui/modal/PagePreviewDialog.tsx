@@ -2,7 +2,7 @@ import "./PagePreviewDialog.css"
 import React, { Suspense, useEffect, useMemo } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { Dialog } from "render/web/ui/modal/Dialog";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuExternalLink, LuFileText } from "react-icons/lu";
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 import Button from "render/web/ui/Button";

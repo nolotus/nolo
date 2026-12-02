@@ -63,6 +63,9 @@ export interface ProviderResolutionContext {
    * 服务端 admission 从 store 权威解析，客户端永不在 body 里声称。
    */
   ownerOriginExecution?: OwnerOriginExecution;
+  /** Trusted CLI host lookup. Only the final native discovery transport calls it. */
+  loadMcpDiscoveryTools?(options: { dialogId?: string; signal?: AbortSignal }):
+    Promise<readonly import("../../../agent-runtime/toolDiscovery").AuthorizedMcpDiscoveryTool[] | undefined>;
 }
 
 /**
