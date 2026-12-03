@@ -9,7 +9,7 @@ import {
   useSelected,
   useSlateStatic,
 } from "slate-react";
-import { LuTrash2, LuType, LuView } from "react-icons/lu";
+import { Trash2 as LuTrash2, Type as LuType, View as LuView } from "lucide-react";
 
 import { useAppDispatch } from "app/store";
 import { readFileContent } from "database/dbSlice";

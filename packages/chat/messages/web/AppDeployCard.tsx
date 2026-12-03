@@ -5,13 +5,13 @@ import * as stylex from "@stylexjs/stylex";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuBot,
-  LuChevronDown,
-  LuChevronUp,
-  LuExternalLink,
-  LuLoaderCircle,
-  LuMonitor,
-} from "react-icons/lu";
+  Bot as LuBot,
+  ChevronDown as LuChevronDown,
+  ChevronUp as LuChevronUp,
+  ExternalLink as LuExternalLink,
+  LoaderCircle as LuLoaderCircle,
+  Monitor as LuMonitor,
+} from "lucide-react";
 import { useNavigate } from "app/routing";
 import {
   buildAppEditorPath,

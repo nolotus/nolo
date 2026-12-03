@@ -19,18 +19,18 @@
 // The extension never decides what a file "is" (no content sniffing, no
 // safety verdict): a hostile file name can only pick an icon.
 
-import type { IconType } from "react-icons";
+type IconType = import("react").ComponentType<{ size?: number | string; className?: string; style?: import("react").CSSProperties; title?: string; color?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 import {
-  PiImage,
-  PiVideoCamera,
-  PiFileAudio,
-  PiFilePdf,
-  PiFileText,
-  PiFileXls,
-  PiFileZip,
-  PiFileCode,
-  PiFile,
-} from "react-icons/pi";
+  Image as PiImage,
+  Video as PiVideoCamera,
+  FileAudio as PiFileAudio,
+  FileType as PiFilePdf,
+  FileText as PiFileText,
+  FileSpreadsheet as PiFileXls,
+  FileArchive as PiFileZip,
+  FileCode as PiFileCode,
+  File as PiFile,
+} from "lucide-react";
 
 export type AttachmentIconKind =
   | "image"

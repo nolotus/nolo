@@ -10,12 +10,12 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useTheme } from "app/theme";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import {
-  LuCheck,
-  LuPlus,
-  LuRefreshCw,
-  LuSearch,
-  LuX,
-} from "react-icons/lu";
+  Check as LuCheck,
+  Plus as LuPlus,
+  RefreshCw as LuRefreshCw,
+  Search as LuSearch,
+  X as LuX,
+} from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useUserId } from "identity";
 import {

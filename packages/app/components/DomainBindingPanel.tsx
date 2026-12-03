@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  LuGlobe,
-  LuTrash2,
-  LuPlus,
-  LuLoader,
-  LuExternalLink,
-  LuCopy,
-  LuCheck,
-  LuTriangleAlert,
-} from "react-icons/lu";
+  Globe as LuGlobe,
+  Trash2 as LuTrash2,
+  Plus as LuPlus,
+  Loader as LuLoader,
+  ExternalLink as LuExternalLink,
+  Copy as LuCopy,
+  Check as LuCheck,
+  TriangleAlert as LuTriangleAlert,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import type { CustomDomain, DomainDnsVerification } from "app/types/appSummary";
 import "./DomainBindingPanel.css";

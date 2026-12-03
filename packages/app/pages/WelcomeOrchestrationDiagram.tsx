@@ -1,20 +1,22 @@
 import React from "react";
 import type { TFunction } from "app/i18n/fastI18n";
 import {
-  LuMessageSquare,
-  LuAppWindow,
-  LuBrain,
-  LuZap,
-  LuVideo,
-  LuLayoutDashboard,
-} from "react-icons/lu";
-import OpenAIMono from "@lobehub/icons/es/OpenAI/components/Mono";
-import ClaudeMono from "@lobehub/icons/es/Claude/components/Mono";
-import GeminiMono from "@lobehub/icons/es/Gemini/components/Mono";
-import GrokMono from "@lobehub/icons/es/Grok/components/Mono";
-import MinimaxMono from "@lobehub/icons/es/Minimax/components/Mono";
-import AntigravityMono from "@lobehub/icons/es/Antigravity/components/Mono";
-import CodexMono from "@lobehub/icons/es/Codex/components/Mono";
+  MessageSquare as LuMessageSquare,
+  AppWindow as LuAppWindow,
+  Brain as LuBrain,
+  Zap as LuZap,
+  Video as LuVideo,
+  LayoutDashboard as LuLayoutDashboard,
+} from "lucide-react";
+import {
+  OpenAIMono,
+  ClaudeMono,
+  GeminiMono,
+  GrokMono,
+  MinimaxMono,
+  AntigravityMono,
+  CodexMono,
+} from "ai/llm/providerBrandIcons";
 
 export type OrchestrationDiagramTab = "coding" | "brainstorm" | "consensus" | "video";
 

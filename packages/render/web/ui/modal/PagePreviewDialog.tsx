@@ -3,7 +3,7 @@ import React, { Suspense, useEffect, useMemo } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import { useTranslation } from "app/i18n/react";
-import { LuExternalLink, LuFileText } from "react-icons/lu";
+import { ExternalLink as LuExternalLink, FileText as LuFileText } from "lucide-react";
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 import Button from "render/web/ui/Button";
 import {

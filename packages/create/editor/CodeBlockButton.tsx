@@ -4,7 +4,7 @@ import React from "react";
 import { useSlate } from "slate-react";
 import { Editor, Transforms, Element as SlateElement, Node } from "slate";
 
-import { LuFileCode2 } from "react-icons/lu"; // Lucide 文件 + 代码 图标
+import { FileCode2 as LuFileCode2 } from "lucide-react"; // Lucide 文件 + 代码 图标
 import {
   CodeBlockType,
   CodeLineType,

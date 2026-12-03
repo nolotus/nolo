@@ -10,7 +10,7 @@ import { useRemoteServer } from "app/settings/storeRuntimeServer";
 
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuKey, LuPlus, LuTrash2, LuEye, LuEyeOff, LuRefreshCw } from "react-icons/lu";
+import { Key as LuKey, Plus as LuPlus, Trash2 as LuTrash2, Eye as LuEye, EyeOff as LuEyeOff, RefreshCw as LuRefreshCw } from "lucide-react";
 import { toast } from "app/utils/toast"
 import { useToken } from "identity";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";

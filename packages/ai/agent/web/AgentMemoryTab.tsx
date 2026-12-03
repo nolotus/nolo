@@ -6,7 +6,7 @@ import { useCurrentServer } from "app/settings/storeRuntimeServer";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuBrain, LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
+import { Brain as LuBrain, Plus as LuPlus, RefreshCw as LuRefreshCw, Trash2 as LuTrash2 } from "lucide-react";
 import { toast } from "app/utils/toast";
 import { useToken, useUserId } from "identity";
 import { createAgentKey } from "database/keys";

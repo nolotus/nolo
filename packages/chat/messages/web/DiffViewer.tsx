@@ -1,7 +1,7 @@
 
 import React, { useMemo } from "react";
-import { LuFileDiff } from "react-icons/lu";
-import { LuFileCode2 } from "react-icons/lu";
+import { FileDiff as LuFileDiff } from "lucide-react";
+import { FileCode2 as LuFileCode2 } from "lucide-react";
 import { withLiteralClass } from "./toolMessageShared";
 import { toolMessageContentStyles as cs } from "./toolMessageContentStyles";
 import {

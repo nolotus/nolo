@@ -10,7 +10,7 @@
 import React, { useState, useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
 import { useSelector } from "react-redux";
-import { LuPlus, LuX, LuFolder } from "react-icons/lu";
+import { Plus as LuPlus, X as LuX, Folder as LuFolder } from "lucide-react";
 import Button from "render/web/ui/Button";
 import Combobox from "render/web/ui/Combobox"; // Reuse existing Combobox
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";

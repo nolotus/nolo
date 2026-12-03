@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { sidebarItemStyles as styles } from "./sidebarItemStyles";
 /* SidebarItemActions.tsx */
 import React from "react";
-import { LuChevronRight } from "react-icons/lu";
+import { ChevronRight as LuChevronRight } from "lucide-react";
 
 const ICON_SIZE = 16 as const;
 

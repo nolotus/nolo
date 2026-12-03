@@ -37,17 +37,17 @@ import {
 } from "render/web/ui/attachmentTypeIcons";
 
 import {
-  LuLoaderCircle,
-  LuFile,
-  LuGripVertical,
-  LuEllipsis,
-  LuSquare,
-  LuSquareCheck,
-  LuPin,
-  LuPinOff,
-  LuChevronRight,
-  LuChevronDown,
-} from "react-icons/lu";
+  LoaderCircle as LuLoaderCircle,
+  File as LuFile,
+  GripVertical as LuGripVertical,
+  Ellipsis as LuEllipsis,
+  Square as LuSquare,
+  SquareCheck as LuSquareCheck,
+  Pin as LuPin,
+  PinOff as LuPinOff,
+  ChevronRight as LuChevronRight,
+  ChevronDown as LuChevronDown,
+} from "lucide-react";
 
 import { useUserId } from "identity";
 import {

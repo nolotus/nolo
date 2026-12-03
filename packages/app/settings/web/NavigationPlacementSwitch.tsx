@@ -5,7 +5,7 @@ import {
   setNavigationPlacement,
   type NavigationPlacement,
 } from "app/layout/navigationPlacementPreference";
-import { LuPanelLeft, LuPanelRight } from "react-icons/lu";
+import { PanelLeft as LuPanelLeft, PanelRight as LuPanelRight } from "lucide-react";
 
 export const NavigationPlacementSwitch: React.FC = () => {
   const { t } = useTranslation();

@@ -1,7 +1,7 @@
 import React from "react";
 import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
-import { LuBell, LuCheck, LuCircleX, LuLoaderCircle, LuUsers } from "react-icons/lu";
+import { Bell as LuBell, Check as LuCheck, CircleX as LuCircleX, LoaderCircle as LuLoaderCircle, Users as LuUsers } from "lucide-react";
 import { useNotificationActions } from "app/notifications/useNotificationActions";
 import {
   type AppNotification,

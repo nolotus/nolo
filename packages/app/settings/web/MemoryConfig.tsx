@@ -6,14 +6,14 @@ import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuPlus,
-  LuTrash2,
-  LuRefreshCw,
-  LuX,
-  LuSearch,
-  LuBrain,
-  LuBriefcase,
-} from "react-icons/lu";
+  Plus as LuPlus,
+  Trash2 as LuTrash2,
+  RefreshCw as LuRefreshCw,
+  X as LuX,
+  Search as LuSearch,
+  Brain as LuBrain,
+  Briefcase as LuBriefcase,
+} from "lucide-react";
 import { toast } from "app/utils/toast";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useToken } from "identity";

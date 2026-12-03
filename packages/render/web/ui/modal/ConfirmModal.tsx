@@ -5,11 +5,11 @@ import React from "react";
 import Button from "render/web/ui/Button";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import {
-  LuCircleX,
-  LuTriangleAlert,
-  LuCircleCheck,
-  LuInfo,
-} from "react-icons/lu";
+  CircleX as LuCircleX,
+  TriangleAlert as LuTriangleAlert,
+  CircleCheck as LuCircleCheck,
+  Info as LuInfo,
+} from "lucide-react";
 
 type ConfirmType = "info" | "warning" | "error" | "success";
 

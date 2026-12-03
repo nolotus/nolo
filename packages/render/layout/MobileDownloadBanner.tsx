@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "app/i18n/react";
 import { useNavigate, useLocation } from "app/routing";
-import { LuDownload, LuX } from "react-icons/lu";
+import { Download as LuDownload, X as LuX } from "lucide-react";
 import { useIsMobile } from "app/hooks/useIsMobile";
 import { isDesktopApp } from "app/utils/env";
 import "./MobileDownloadBanner.css";

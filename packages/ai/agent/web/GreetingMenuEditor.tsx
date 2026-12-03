@@ -3,7 +3,7 @@
 import React, { useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
 import { ulid } from "ulid";
-import { LuPlus, LuTrash2 } from "react-icons/lu";
+import { Plus as LuPlus, Trash2 as LuTrash2 } from "lucide-react";
 import { Input } from "render/web/form/Input";
 import * as stylex from "@stylexjs/stylex";
 import { greetingMenuStyles as styles } from "./greetingMenuStyles";

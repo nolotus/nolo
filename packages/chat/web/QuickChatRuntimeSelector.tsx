@@ -4,13 +4,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { DialogTrigger, Button as RACButton } from "react-aria-components";
 import {
-  LuBox,
-  LuCheck,
-  LuChevronDown,
-  LuExternalLink,
-  LuLaptop,
-  LuServer,
-} from "react-icons/lu";
+  Box as LuBox,
+  Check as LuCheck,
+  ChevronDown as LuChevronDown,
+  ExternalLink as LuExternalLink,
+  Laptop as LuLaptop,
+  Server as LuServer,
+} from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import { useToken } from "identity";
 import { useNavigate } from "app/routing";

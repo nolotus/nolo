@@ -23,7 +23,7 @@ import { useAppDispatch } from "app/store";
 import { upload } from "database/dbSlice";
 import { useUserId } from "identity";
 import { resolveAvatarUrl } from "../avatarUtils";
-import { LuCamera } from "react-icons/lu";
+import { Camera as LuCamera } from "lucide-react";
 import { isRecord } from "core/isRecord";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import type { FormData } from "../createAgentSchema";

@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { useStoreDeviceAppearance } from "../storeDeviceAppearance";
-import { LuAlignJustify, LuList } from "react-icons/lu";
+import { AlignJustify as LuAlignJustify, List as LuList } from "lucide-react";
 
 export const DensitySwitch: React.FC = () => {
   const { t } = useTranslation();

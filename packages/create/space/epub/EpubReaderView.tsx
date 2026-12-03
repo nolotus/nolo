@@ -11,14 +11,14 @@ import "./EpubReaderView.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuChevronLeft,
-  LuChevronRight,
-  LuList,
-  LuQuote,
-  LuSearch,
-  LuTriangleAlert,
-  LuTypeOutline,
-} from "react-icons/lu";
+  ChevronLeft as LuChevronLeft,
+  ChevronRight as LuChevronRight,
+  List as LuList,
+  Quote as LuQuote,
+  Search as LuSearch,
+  TriangleAlert as LuTriangleAlert,
+  TypeOutline as LuTypeOutline,
+} from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { useIsDark } from "app/theme";

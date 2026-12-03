@@ -3,7 +3,7 @@ import "./ShareImportPage.css";
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, useNavigate, useParams } from "app/routing";
 import Avatar from "render/web/ui/Avatar";
-import { LuTrash2 } from "react-icons/lu";
+import { Trash2 as LuTrash2 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useToken, useUserId } from "identity";
 import { isRecord } from "core/isRecord";

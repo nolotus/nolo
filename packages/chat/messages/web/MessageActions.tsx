@@ -1,13 +1,13 @@
 import * as stylex from "@stylexjs/stylex";
 import React from "react";
 import {
-  LuCopy,
-  LuBookmark,
-  LuCheck,
-  LuGitBranch,
-  LuPencilLine,
-  LuTrash2,
-} from "react-icons/lu";
+  Copy as LuCopy,
+  Bookmark as LuBookmark,
+  Check as LuCheck,
+  GitBranch as LuGitBranch,
+  PencilLine as LuPencilLine,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import copyToClipboard from "app/utils/clipboard";
 import { runLlm } from "ai/agent/agentSlice";
 import { BUILTIN_TITLE_LLM_CONFIG } from "chat/dialog/actions/builtinDialogLlm";

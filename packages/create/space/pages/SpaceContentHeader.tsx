@@ -1,10 +1,10 @@
 import "./SpaceContentHeader.css";
 import React from "react";
 import {
-  LuScanText,
-  LuTrash2,
-  LuX,
-} from "react-icons/lu";
+  ScanText as LuScanText,
+  Trash2 as LuTrash2,
+  X as LuX,
+} from "lucide-react";
 import { TFunction } from "app/i18n/fastI18n";
 import Button from "render/web/ui/Button";
 

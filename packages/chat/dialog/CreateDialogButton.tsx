@@ -1,4 +1,4 @@
-import { LuMessageCirclePlus } from "react-icons/lu";
+import { MessageCirclePlus as LuMessageCirclePlus } from "lucide-react";
 import { useCreateDialog } from "./useCreateDialog";
 import { Tooltip } from "render/web/ui/Tooltip";
 import { useTranslation } from "app/i18n/react";

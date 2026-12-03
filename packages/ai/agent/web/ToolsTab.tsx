@@ -12,7 +12,7 @@ import { FormField } from "render/web/form/FormField";
 import Button from "render/web/ui/Button";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import ReferencesSelector from "./ReferencesSelector";
-import { LuBot, LuBrain, LuInfo, LuLightbulb, LuSparkles, LuWrench, LuX } from "react-icons/lu";
+import { Bot as LuBot, Brain as LuBrain, Info as LuInfo, Lightbulb as LuLightbulb, Sparkles as LuSparkles, Wrench as LuWrench, X as LuX } from "lucide-react";
 import type { FormData } from "../createAgentSchema";
 import * as stylex from "@stylexjs/stylex";
 import { toolsTabStyles as styles } from "./toolsTabStyles";

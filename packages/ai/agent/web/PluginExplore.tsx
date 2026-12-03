@@ -10,7 +10,7 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { Link } from "app/routing";
 import { useToken } from "identity";
-import { LuPlug, LuSearch, LuTerminal, LuX } from "react-icons/lu";
+import { Plug as LuPlug, Search as LuSearch, Terminal as LuTerminal, X as LuX } from "lucide-react";
 import { CLOUD_PLUGIN_SPECS } from "../../../agent-runtime/cloudPluginSpecs";
 import { MCP_PRESET_SPECS } from "../../../agent-runtime/mcpConnectionSpecs";
 import {

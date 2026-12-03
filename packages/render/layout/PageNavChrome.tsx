@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
 import { NavLink, useLocation } from "app/routing";
-import { LuHouse } from "react-icons/lu";
+import { House as LuHouse } from "lucide-react";
 
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
 import { useIsLoggedIn } from "identity";

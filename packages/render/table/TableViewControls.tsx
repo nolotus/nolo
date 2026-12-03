@@ -8,18 +8,18 @@ import Checkbox from "render/web/form/Checkbox";
 import { Popover } from "render/web/ui/Popover";
 import { Select, SelectItem } from "render/web/ui/Select";
 import {
-    LuChevronDown,
-    LuColumns3,
-    LuFilter,
-    LuChartBar,
-    LuClipboardList,
-    LuLayoutDashboard,
-    LuMap,
-    LuPlus,
-    LuSlidersHorizontal,
-    LuTable,
-    LuX,
-} from "react-icons/lu";
+  ChevronDown as LuChevronDown,
+  Columns3 as LuColumns3,
+  Filter as LuFilter,
+  ChartBar as LuChartBar,
+  ClipboardList as LuClipboardList,
+  LayoutDashboard as LuLayoutDashboard,
+  Map as LuMap,
+  Plus as LuPlus,
+  SlidersHorizontal as LuSlidersHorizontal,
+  Table as LuTable,
+  X as LuX,
+} from "lucide-react";
 import type { TableViewChoice } from "./useKanbanBoard";
 import type { TableColumn } from "./types";
 import { getColumnFilterOptions } from "./tableView";

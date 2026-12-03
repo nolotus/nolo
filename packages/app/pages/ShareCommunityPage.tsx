@@ -1,7 +1,7 @@
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuWaves } from "react-icons/lu";
+import { Waves as LuWaves } from "lucide-react";
 import type { ShareSummary } from "share/types";
 import { DataType } from "create/types";
 import { createWebSharePath, shareApi } from "share/link";

@@ -1,18 +1,18 @@
 // packages/render/table/kanbanHelpers.tsx
 import React from "react";
 import {
-  LuListTodo,
-  LuPlay,
-  LuOctagonAlert,
-  LuClock,
-  LuCheck,
-  LuFolderOpen,
-  LuUser,
-  LuFlag,
-  LuCalendar,
-  LuTag,
-  LuFileText,
-} from "react-icons/lu";
+  ListTodo as LuListTodo,
+  Play as LuPlay,
+  OctagonAlert as LuOctagonAlert,
+  Clock as LuClock,
+  Check as LuCheck,
+  FolderOpen as LuFolderOpen,
+  User as LuUser,
+  Flag as LuFlag,
+  Calendar as LuCalendar,
+  Tag as LuTag,
+  FileText as LuFileText,
+} from "lucide-react";
 
 export interface KanbanStatusHeaderInfo {
   icon: React.ReactNode;

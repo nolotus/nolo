@@ -1,16 +1,16 @@
 import { useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuArrowDown,
-  LuArrowUp,
-  LuDownload,
-  LuFolderMinus,
-  LuPencil,
-  LuPlus,
-  LuStar,
-  LuTrash2,
-  LuZap,
-} from "react-icons/lu";
+  ArrowDown as LuArrowDown,
+  ArrowUp as LuArrowUp,
+  Download as LuDownload,
+  FolderMinus as LuFolderMinus,
+  Pencil as LuPencil,
+  Plus as LuPlus,
+  Star as LuStar,
+  Trash2 as LuTrash2,
+  Zap as LuZap,
+} from "lucide-react";
 import { ulid } from "ulid";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";

@@ -8,7 +8,7 @@ import {
   SearchField,
   useFilter,
 } from "react-aria-components";
-import { LuFolderSymlink, LuLoaderCircle } from "react-icons/lu";
+import { FolderSymlink as LuFolderSymlink, LoaderCircle as LuLoaderCircle } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { toast } from "app/utils/toast";
 import { useNavigate } from "app/routing";

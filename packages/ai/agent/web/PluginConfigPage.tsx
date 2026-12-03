@@ -12,17 +12,17 @@ import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuBox,
-  LuKey,
-  LuSave,
-  LuShieldAlert,
-  LuInfo,
-  LuCheck,
-  LuCopy,
-  LuCheckCheck,
-  LuRefreshCw,
-  LuCloud,
-} from "react-icons/lu";
+  Box as LuBox,
+  Key as LuKey,
+  Save as LuSave,
+  ShieldAlert as LuShieldAlert,
+  Info as LuInfo,
+  Check as LuCheck,
+  Copy as LuCopy,
+  CheckCheck as LuCheckCheck,
+  RefreshCw as LuRefreshCw,
+  Cloud as LuCloud,
+} from "lucide-react";
 import { toast } from "app/utils/toast";
 import { useToken } from "identity";
 import { Link, useParams } from "app/routing";

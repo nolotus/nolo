@@ -1,19 +1,18 @@
 /**
- * GLB / glTF 2.0 二进制预览器（three + @react-three/fiber + @react-three/drei）。
+ * GLB / glTF 2.0 二进制预览器（纯原生 three + OrbitControls，零 @react-three/fiber / drei 依赖）。
  *
  * 职责边界：
  * - 只做「看得见的预览」：旋转/平移/缩放、自动居中、自适应相机、透视↔正交、
- *   标准视角、方向 gizmo（坐标轴参考系）、包围盒辅助框、加载态与错误态；
+ *   标准视角、方向 gizmo（角落独立坐标轴视口）、包围盒辅助框、加载态与错误态；
  * - **不做几何量测**：包围盒只用于摆相机和画辅助框，界面不输出尺寸/体积/面积数字，
  *   精确数值属于 cad-analysis 的 `inspect` JSON（网格近似，单位未知）。
  *
  * 本模块会拉起 three，只在浏览器侧按需 `import()`（见 GlbModelPreview.tsx），
  * 不进 SSR 路径。
  */
-import React, { useEffect, useMemo, useState } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
-import { GizmoHelper, GizmoViewport, OrbitControls } from "@react-three/drei";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GlbViewerStatus } from "./GlbViewerStatus";
 import { glbErrorCodeLabel, loadGlbFromUrl, type GlbLoadError } from "./glbLoader";
 import { disposeObject3D } from "./glbSceneDisposal";
@@ -56,7 +55,7 @@ const hasRenderableMesh = (root: THREE.Object3D): boolean => {
   return found;
 };
 
-/** Box3Like → three 的 Box3（供 box3Helper 使用）。 */
+/** Box3Like → three 的 Box3（供 Box3Helper 使用）。 */
 const box3From = (box: Box3Like): THREE.Box3 =>
   new THREE.Box3(
     new THREE.Vector3(box.min[0], box.min[1], box.min[2]),
@@ -74,68 +73,274 @@ const toBox3Like = (box: THREE.Box3): Box3Like => {
   };
 };
 
-interface CameraRigProps {
+/** 构建右下角独立方向 Gizmo 场景（X 红 / Y 绿 / Z 蓝），不占模型空间、不被网格遮挡。 */
+const createAxesGizmoScene = (): THREE.Scene => {
+  const gizmoScene = new THREE.Scene();
+  const axes: Array<{ dir: [number, number, number]; color: number }> = [
+    { dir: [1, 0, 0], color: 0xe5534b },
+    { dir: [0, 1, 0], color: 0x57ab5a },
+    { dir: [0, 0, 1], color: 0x4184e4 },
+  ];
+  const tipGeom = new THREE.SphereGeometry(0.14, 12, 12);
+  for (const axis of axes) {
+    const end = new THREE.Vector3(...axis.dir);
+    const lineGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), end]);
+    const lineMat = new THREE.LineBasicMaterial({ color: axis.color });
+    gizmoScene.add(new THREE.Line(lineGeom, lineMat));
+    const tip = new THREE.Mesh(tipGeom, new THREE.MeshBasicMaterial({ color: axis.color }));
+    tip.position.copy(end);
+    gizmoScene.add(tip);
+  }
+  return gizmoScene;
+};
+
+interface NativeThreeCanvasProps {
+  modelScene: THREE.Object3D;
   box: Box3Like;
+  displayBox: THREE.Box3;
+  maxSpan: number;
   projection: GlbProjection;
+  showAxes: boolean;
+  showBox: boolean;
   direction: Vec3;
-  /** 视角指令序号：同一方向重复点也要重新贴合。 */
   viewToken: number;
 }
 
-const CameraRig: React.FC<CameraRigProps> = ({ box, projection, direction, viewToken }) => {
-  const camera = useThree((state) => state.camera);
-  const size = useThree((state) => state.size);
-  const invalidate = useThree((state) => state.invalidate);
-  const controls = useThree((state) => state.controls) as
-    | { target: THREE.Vector3; update?: () => void }
-    | null;
+const NativeThreeCanvas: React.FC<NativeThreeCanvasProps> = ({
+  modelScene,
+  box,
+  displayBox,
+  maxSpan,
+  projection,
+  showAxes,
+  showBox,
+  direction,
+  viewToken,
+}) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef<{
+    renderer: THREE.WebGLRenderer;
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+    controls: OrbitControls;
+    boxHelper: THREE.Box3Helper | null;
+    gizmoScene: THREE.Scene;
+    gizmoCamera: THREE.OrthographicCamera;
+    showAxes: boolean;
+    requestRender: () => void;
+    fitCamera: (dir: Vec3) => void;
+  } | null>(null);
 
   const [dirX, dirY, dirZ] = direction;
 
   useEffect(() => {
-    if (!shouldRefitForSize(size.width, size.height)) return;
-    const aspect = size.width / size.height;
-    const dir = normalizeVec3([dirX, dirY, dirZ]);
+    const container = hostRef.current;
+    if (!container) return;
 
-    if (projection === "perspective" && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
-      const perspective = camera as THREE.PerspectiveCamera;
-      const fit = fitPerspectiveCamera({ box, fovDeg: perspective.fov, aspect, direction: dir });
-      perspective.position.set(fit.position[0], fit.position[1], fit.position[2]);
-      perspective.near = fit.near;
-      perspective.far = fit.far;
-      perspective.lookAt(new THREE.Vector3(fit.center[0], fit.center[1], fit.center[2]));
-      perspective.updateProjectionMatrix();
-    } else if (
-      projection === "orthographic" &&
-      (camera as THREE.OrthographicCamera).isOrthographicCamera
-    ) {
-      const orthographic = camera as THREE.OrthographicCamera;
-      const fit = fitOrthographicCamera({ box, aspect, direction: dir });
-      orthographic.left = fit.left;
-      orthographic.right = fit.right;
-      orthographic.top = fit.top;
-      orthographic.bottom = fit.bottom;
-      orthographic.near = fit.near;
-      orthographic.far = fit.far;
-      orthographic.position.set(fit.position[0], fit.position[1], fit.position[2]);
-      orthographic.zoom = 1;
-      orthographic.lookAt(new THREE.Vector3(fit.center[0], fit.center[1], fit.center[2]));
-      orthographic.updateProjectionMatrix();
-    }
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor("#0f1319", 1);
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    container.appendChild(renderer.domElement);
 
-    if (controls) {
+    const rootScene = new THREE.Scene();
+    rootScene.background = new THREE.Color("#0f1319");
+    rootScene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    rootScene.add(new THREE.HemisphereLight(0xffffff, 0x20242c, 1.1));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+    keyLight.position.set(6, 9, 7);
+    rootScene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    fillLight.position.set(-7, -4, -6);
+    rootScene.add(fillLight);
+    rootScene.add(modelScene);
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    renderer.setSize(width, height, false);
+
+    const camera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
+      projection === "orthographic"
+        ? new THREE.OrthographicCamera(-2, 2, 2, -2, 0.01, 5000)
+        : new THREE.PerspectiveCamera(45, width / height, 0.01, 5000);
+    camera.position.set(4, 4, 4);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.12;
+    controls.screenSpacePanning = true;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    controls.rotateSpeed = 0.9;
+    controls.zoomSpeed = 0.9;
+    controls.minDistance = maxSpan * 0.05;
+    controls.maxDistance = maxSpan * 40;
+
+    const gizmoScene = createAxesGizmoScene();
+    const gizmoCamera = new THREE.OrthographicCamera(-1.6, 1.6, 1.6, -1.6, 0.1, 10);
+
+    let rafId: number | null = null;
+    let disposed = false;
+
+    const renderNow = () => {
+      rafId = null;
+      if (disposed) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w <= 0 || h <= 0) return;
+
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, w, h);
+      renderer.render(rootScene, camera);
+
+      if (stateRef.current?.showAxes && w >= 120 && h >= 120) {
+        const gizmoSize = 84;
+        const margin = 14;
+        gizmoCamera.position.set(0, 0, 4).applyQuaternion(camera.quaternion);
+        gizmoCamera.quaternion.copy(camera.quaternion);
+        renderer.clearDepth();
+        renderer.setScissorTest(true);
+        renderer.setViewport(w - gizmoSize - margin, margin, gizmoSize, gizmoSize);
+        renderer.setScissor(w - gizmoSize - margin, margin, gizmoSize, gizmoSize);
+        renderer.render(gizmoScene, gizmoCamera);
+        renderer.setScissorTest(false);
+      }
+    };
+
+    const requestRender = () => {
+      if (disposed || rafId !== null) return;
+      rafId = window.requestAnimationFrame(renderNow);
+    };
+
+    const fitCamera = (dirVec: Vec3) => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (!shouldRefitForSize(w, h)) return;
+      const aspect = w / h;
+      const dir = normalizeVec3(dirVec);
+
+      if (projection === "perspective" && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+        const perspective = camera as THREE.PerspectiveCamera;
+        const fit = fitPerspectiveCamera({ box, fovDeg: perspective.fov, aspect, direction: dir });
+        perspective.aspect = aspect;
+        perspective.position.set(fit.position[0], fit.position[1], fit.position[2]);
+        perspective.near = fit.near;
+        perspective.far = fit.far;
+        perspective.lookAt(fit.center[0], fit.center[1], fit.center[2]);
+        perspective.updateProjectionMatrix();
+      } else if (
+        projection === "orthographic" &&
+        (camera as THREE.OrthographicCamera).isOrthographicCamera
+      ) {
+        const orthographic = camera as THREE.OrthographicCamera;
+        const fit = fitOrthographicCamera({ box, aspect, direction: dir });
+        orthographic.left = fit.left;
+        orthographic.right = fit.right;
+        orthographic.top = fit.top;
+        orthographic.bottom = fit.bottom;
+        orthographic.near = fit.near;
+        orthographic.far = fit.far;
+        orthographic.position.set(fit.position[0], fit.position[1], fit.position[2]);
+        orthographic.zoom = 1;
+        orthographic.lookAt(fit.center[0], fit.center[1], fit.center[2]);
+        orthographic.updateProjectionMatrix();
+      }
+
       controls.target.set(
         (box.min[0] + box.max[0]) / 2,
         (box.min[1] + box.max[1]) / 2,
         (box.min[2] + box.max[2]) / 2,
       );
-      controls.update?.();
-    }
-    // frameloop="demand"：相机改了必须主动申请一帧，否则画面停在旧位置。
-    invalidate();
-  }, [box, camera, controls, dirX, dirY, dirZ, invalidate, projection, size.height, size.width, viewToken]);
+      controls.update();
+      requestRender();
+    };
 
-  return null;
+    controls.addEventListener("change", requestRender);
+
+    stateRef.current = {
+      renderer,
+      scene: rootScene,
+      camera,
+      controls,
+      boxHelper: null,
+      gizmoScene,
+      gizmoCamera,
+      showAxes,
+      requestRender,
+      fitCamera,
+    };
+
+    fitCamera([dirX, dirY, dirZ]);
+
+    const resizeObserver = new ResizeObserver(() => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (!shouldRefitForSize(w, h)) return;
+      renderer.setSize(w, h, false);
+      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+        (camera as THREE.PerspectiveCamera).aspect = w / h;
+        camera.updateProjectionMatrix();
+      } else {
+        fitCamera([dirX, dirY, dirZ]);
+        return;
+      }
+      requestRender();
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      disposed = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      controls.removeEventListener("change", requestRender);
+      controls.dispose();
+      rootScene.remove(modelScene);
+      disposeObject3D(gizmoScene);
+      if (stateRef.current?.boxHelper) {
+        stateRef.current.boxHelper.dispose();
+      }
+      renderer.dispose();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      stateRef.current = null;
+    };
+  }, [modelScene, box, maxSpan, projection]);
+
+  // 响应视角按钮切换
+  useEffect(() => {
+    stateRef.current?.fitCamera([dirX, dirY, dirZ]);
+  }, [dirX, dirY, dirZ, viewToken]);
+
+  // 响应坐标轴显示开关
+  useEffect(() => {
+    if (!stateRef.current) return;
+    stateRef.current.showAxes = showAxes;
+    stateRef.current.requestRender();
+  }, [showAxes]);
+
+  // 响应包围盒辅助框开关
+  useEffect(() => {
+    const st = stateRef.current;
+    if (!st) return;
+    if (st.boxHelper) {
+      st.scene.remove(st.boxHelper);
+      st.boxHelper.dispose();
+      st.boxHelper = null;
+    }
+    if (showBox) {
+      const helper = new THREE.Box3Helper(displayBox, 0x4b9cff);
+      st.scene.add(helper);
+      st.boxHelper = helper;
+    }
+    st.requestRender();
+  }, [showBox, displayBox]);
+
+  return <div ref={hostRef} style={{ width: "100%", height: "100%" }} />;
 };
 
 export interface GlbViewerProps {
@@ -173,8 +378,6 @@ const GlbViewer: React.FC<GlbViewerProps> = ({ url, fileName, className, formatH
         return;
       }
       if (!result.ok) {
-        // 扩展名/MIME 已经说明「不是 GLB」时，用它给出的真实原因解释，
-        // 比泛泛的「缺少 glTF 头」更有用。
         const error =
           result.error.code === "invalid_glb" && formatHint
             ? { ...result.error, message: formatHint }
@@ -329,60 +532,20 @@ const GlbViewer: React.FC<GlbViewerProps> = ({ url, fileName, className, formatH
       </div>
 
       <div className="glb-viewer__canvas">
-        {body ?? (
-          <Canvas
-            key={projection}
-            orthographic={projection === "orthographic"}
-            dpr={[1, 2]}
-            // 静态模型不需要常驻渲染：交互/掉帧由 R3F 的 invalidate 驱动
-            // （drei 的 OrbitControls 在每个 change 事件里都会 invalidate）。
-            frameloop="demand"
-            gl={{ antialias: true }}
-            camera={{ fov: 45, near: 0.01, far: 5000, position: [4, 4, 4] }}
-            onCreated={({ gl }) => {
-              gl.setClearColor("#0f1319");
-            }}
-          >
-            <color attach="background" args={["#0f1319"]} />
-            <ambientLight intensity={0.9} />
-            <hemisphereLight args={["#ffffff", "#20242c", 1.1]} />
-            <directionalLight position={[6, 9, 7]} intensity={2.4} />
-            <directionalLight position={[-7, -4, -6]} intensity={0.8} />
-            {scene ? <primitive object={scene} /> : null}
-            {showBox ? <box3Helper args={[displayBox, 0x4b9cff]} /> : null}
-            <CameraRig
+        {body ??
+          (scene ? (
+            <NativeThreeCanvas
+              modelScene={scene}
               box={box}
+              displayBox={displayBox}
+              maxSpan={maxSpan}
               projection={projection}
+              showAxes={showAxes}
+              showBox={showBox}
               direction={directionState.dir}
               viewToken={directionState.token}
             />
-            <OrbitControls
-              makeDefault
-              enableDamping
-              dampingFactor={0.12}
-              screenSpacePanning
-              // 手机端：单指旋转、双指缩放/平移（显式声明，不依赖库默认值）。
-              touches={{
-                ONE: THREE.TOUCH.ROTATE,
-                TWO: THREE.TOUCH.DOLLY_PAN,
-              }}
-              rotateSpeed={0.9}
-              zoomSpeed={0.9}
-              minDistance={maxSpan * 0.05}
-              maxDistance={maxSpan * 40}
-            />
-            {showAxes ? (
-              // 方向 gizmo 是独立的角落视口：不占模型空间、不被网格遮挡、
-              // 也不会像贴在模型角上的 axesHelper 那样画出比模型还长的轴线。
-              <GizmoHelper alignment="bottom-right" margin={[56, 56]} renderPriority={1}>
-                <GizmoViewport
-                  axisColors={["#e5534b", "#57ab5a", "#4184e4"]}
-                  labelColor="#c9d1d9"
-                />
-              </GizmoHelper>
-            ) : null}
-          </Canvas>
-        )}
+          ) : null)}
 
         {loadState.phase === "ready" ? (
           <>

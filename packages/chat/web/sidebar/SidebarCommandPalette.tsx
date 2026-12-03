@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import type { Key } from "react-aria-components";
-import { LuBoxes, LuBot, LuLoaderCircle, LuStar } from "react-icons/lu";
+import { Boxes as LuBoxes, Bot as LuBot, LoaderCircle as LuLoaderCircle, Star as LuStar } from "lucide-react";
 import { useNavigate } from "app/routing";
 import {
   enableNextStackNavViewTransition,

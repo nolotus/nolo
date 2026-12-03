@@ -5,13 +5,13 @@ import { viewTransitionStyle, QUICK_CHAT_COMPOSER_VT_NAME } from "app/viewTransi
 import { TextField, TextArea } from "react-aria-components";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuBot,
-  LuMic,
-  LuPaperclip,
-  LuArrowUp,
-  LuLayoutGrid,
-  LuDownload,
-} from "react-icons/lu";
+  Bot as LuBot,
+  Mic as LuMic,
+  Paperclip as LuPaperclip,
+  ArrowUp as LuArrowUp,
+  LayoutGrid as LuLayoutGrid,
+  Download as LuDownload,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { selectResolvedDefaultAgentId } from "app/settings/settingNormalizers";
 import { SYSTEM_DEFAULT_AGENT_ID } from "app/settings/settingTypes";

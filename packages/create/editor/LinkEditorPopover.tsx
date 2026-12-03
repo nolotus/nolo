@@ -23,7 +23,7 @@ import { triggerMotionStyles } from "render/web/ui/triggerMotion.styles";
 import { editorFloatingStyles } from "./floatingSurface.styles";
 
 // 1. [图标统一] 从 react-icons/lu 导入图标
-import { LuCheck, LuTrash2 } from "react-icons/lu";
+import { Check as LuCheck, Trash2 as LuTrash2 } from "lucide-react";
 
 interface LinkEditorPopoverProps {
   isOpen: boolean;

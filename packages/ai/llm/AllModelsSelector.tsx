@@ -3,7 +3,7 @@
 import React, { useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
 import Combobox from "render/web/ui/Combobox";
-import { LuImage, LuCheck } from "react-icons/lu";
+import { Image as LuImage, Check as LuCheck } from "lucide-react";
 import { ALL_MODELS, type ModelWithProvider } from "./models";
 
 interface AllModelsSelectorProps {
@@ -120,12 +120,9 @@ const AllModelsSelector: React.FC<AllModelsSelectorProps> = ({
               </span>
 
               {item.hasVision && (
-                <LuImage
-                  size={14}
-                  className="model-selector__vision-icon"
-                  title="Vision Supported"
-                  aria-hidden="true"
-                />
+                <span title="Vision Supported" className="model-selector__vision-icon" style={{ display: "inline-flex" }}>
+                  <LuImage size={14} aria-hidden="true" />
+                </span>
               )}
             </div>
 

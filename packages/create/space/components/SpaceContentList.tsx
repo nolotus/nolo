@@ -7,20 +7,20 @@ import SpaceContentBlock from "./SpaceContentBlock";
 import AgentCard from "ai/agent/web/AgentCard";
 import EmptyState from "./EmptyState";
 import {
-  LuAudioLines,
-  LuFile,
-  LuCheck,
-  LuEye,
-  LuTrash2,
-  LuMessageSquare,
-  LuFileText,
-  LuExternalLink,
-  LuLayoutGrid,
-  LuVideo,
-  LuCalendarClock,
-  LuImage,
-  LuGrid2X2,
-} from "react-icons/lu";
+  AudioLines as LuAudioLines,
+  File as LuFile,
+  Check as LuCheck,
+  Eye as LuEye,
+  Trash2 as LuTrash2,
+  MessageSquare as LuMessageSquare,
+  FileText as LuFileText,
+  ExternalLink as LuExternalLink,
+  LayoutGrid as LuLayoutGrid,
+  Video as LuVideo,
+  CalendarClock as LuCalendarClock,
+  Image as LuImage,
+  Grid2X2 as LuGrid2X2,
+} from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useTranslation } from "app/i18n/react";
 import type { SidebarVisibleType } from "create/space/sidebarVisibleTypes";

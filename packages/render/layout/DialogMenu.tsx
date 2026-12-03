@@ -18,14 +18,14 @@ import {
 } from "react-aria-components";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuClipboard,
-  LuEllipsis,
-  LuLink,
-  LuShare2,
-  LuStar,
-  LuTrash2,
-  LuUsers,
-} from "react-icons/lu";
+  Clipboard as LuClipboard,
+  Ellipsis as LuEllipsis,
+  Link as LuLink,
+  Share2 as LuShare2,
+  Star as LuStar,
+  Trash2 as LuTrash2,
+  Users as LuUsers,
+} from "lucide-react";
 import { Popover } from "render/web/ui/Popover";
 import { Menu, MenuItem, Separator } from "render/web/ui/Menu";
 import { toast } from "app/utils/toast";

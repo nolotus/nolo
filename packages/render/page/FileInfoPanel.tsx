@@ -3,7 +3,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { read, readFileContent } from "database/dbSlice";
 import { formatLocalDate } from "core/dateDisplay";
-import { LuDownload, LuFileText, LuInfo, LuCalendar, LuTag, LuType, LuUser, LuHardDrive, LuTrash2, LuInbox } from "react-icons/lu";
+import { Download as LuDownload, FileText as LuFileText, Info as LuInfo, Calendar as LuCalendar, Tag as LuTag, Type as LuType, User as LuUser, HardDrive as LuHardDrive, Trash2 as LuTrash2, Inbox as LuInbox } from "lucide-react";
 import PageLoading from "render/web/ui/PageLoading";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
 import { useTranslation } from "app/i18n/react";

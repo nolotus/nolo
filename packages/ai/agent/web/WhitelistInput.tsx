@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuUserPlus, LuX } from "react-icons/lu";
+import { UserPlus as LuUserPlus, X as LuX } from "lucide-react";
 import Button from "render/web/ui/Button";
 import { AriaComboBox, ComboBoxItem } from "render/web/ui/AriaComboBox";
 import { useUserId } from "identity";

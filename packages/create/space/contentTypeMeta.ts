@@ -1,17 +1,17 @@
-import type { IconType } from "react-icons";
+type IconType = import("react").ComponentType<{ size?: number | string; className?: string; style?: import("react").CSSProperties; title?: string; color?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 import {
-  LuBot,
-  LuCalendarClock,
-  LuAudioLines,
-  LuFile,
-  LuFileText,
-  LuFolderOpen,
-  LuGrid2X2,
-  LuImage,
-  LuLayoutGrid,
-  LuMessageSquare,
-  LuVideo,
-} from "react-icons/lu";
+  Bot as LuBot,
+  CalendarClock as LuCalendarClock,
+  AudioLines as LuAudioLines,
+  File as LuFile,
+  FileText as LuFileText,
+  FolderOpen as LuFolderOpen,
+  Grid2X2 as LuGrid2X2,
+  Image as LuImage,
+  LayoutGrid as LuLayoutGrid,
+  MessageSquare as LuMessageSquare,
+  Video as LuVideo,
+} from "lucide-react";
 
 import type { ContentTab } from "app/utils/myContentItems";
 import type { SidebarVisibleType } from "./sidebarVisibleTypes";

@@ -58,7 +58,7 @@ import { getIsDesktopUiPreview } from "app/utils/env";
 import { getGuestNaturePage } from "./guestNaturePages";
 import { SidebarToggleContext } from "./SidebarToggleContext";
 import { useTranslation } from "app/i18n/react";
-import { LuPanelLeftClose, LuPanelLeftOpen } from "react-icons/lu";
+import { PanelLeftClose as LuPanelLeftClose, PanelLeftOpen as LuPanelLeftOpen } from "lucide-react";
 import "./layout.css";
 import "./sidebarContextToggle.css";
 

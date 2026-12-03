@@ -1,14 +1,14 @@
 import React, { Suspense, lazy } from "react";
 import { createPortal } from "react-dom";
 import {
-  LuMessageCircle,
-  LuEllipsis,
-  LuHistory,
-  LuStar,
-  LuShare2,
-  LuTrash2,
-  LuInfo,
-} from "react-icons/lu";
+  MessageCircle as LuMessageCircle,
+  Ellipsis as LuEllipsis,
+  History as LuHistory,
+  Star as LuStar,
+  Share2 as LuShare2,
+  Trash2 as LuTrash2,
+  Info as LuInfo,
+} from "lucide-react";
 
 import { zIndex } from "render/styles/zIndex";
 import { Tooltip } from "render/web/ui/Tooltip";

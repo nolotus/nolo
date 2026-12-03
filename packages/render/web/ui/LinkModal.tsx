@@ -5,7 +5,7 @@ import { Dialog } from "render/web/ui/modal/Dialog";
 import Button from "render/web/ui/Button";
 // 假设你有一个标准化的 Input 组件，如果没有，可以使用下面的样式化 input
 // import Input from "render/web/ui/Input";
-import { LuLink, LuTrash2 } from "react-icons/lu";
+import { Link as LuLink, Trash2 as LuTrash2 } from "lucide-react";
 
 declare module "react" {
   interface StyleHTMLAttributes<T> {

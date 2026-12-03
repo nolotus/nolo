@@ -6,7 +6,7 @@
 import "./CreatorExplore.css";
 import React, { memo, useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuUsers, LuRefreshCw, LuBoxes, LuLayers } from "react-icons/lu";
+import { Users as LuUsers, RefreshCw as LuRefreshCw, Boxes as LuBoxes, Layers as LuLayers } from "lucide-react";
 import { Link } from "app/routing";
 import Avatar from "render/web/ui/Avatar";
 import { usePublicAgents } from "ai/agent/hooks/usePublicAgents";

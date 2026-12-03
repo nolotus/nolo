@@ -29,7 +29,7 @@ import ReadOnlyMarkdownContent from "render/web/ui/ReadOnlyMarkdownContent";
 import ContentIcon from "render/contentIcon/ContentIcon";
 import ContentIconPicker from "render/contentIcon/ContentIconPicker";
 import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";
-import { LuFileText, LuPencil } from "react-icons/lu";
+import { FileText as LuFileText, Pencil as LuPencil } from "lucide-react";
 
 import { useEditorWordCountEnabled } from "app/settings/userPreferencesStore";
 import { useTopBarStateContext } from "render/layout/TopBarStateContext";

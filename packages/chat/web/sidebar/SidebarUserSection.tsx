@@ -5,23 +5,23 @@ import { useTranslation } from "app/i18n/react";
 import { useNavigate, useLocation } from "app/routing";
 import { LEGAL_LINKS } from "app/constants/legalLinks";
 import {
-  LuBell,
-  LuSettings,
-  LuPlus,
-  LuUser,
-  LuLogIn,
-  LuLogOut,
-  LuCheck,
-  LuArrowRight,
-  LuCircleX,
-  LuLoaderCircle,
-  LuUsers,
-  LuChevronDown,
-  LuChartColumnBig,
-  LuUserPlus,
-  LuFlag,
-  LuScale,
-} from "react-icons/lu";
+  Bell as LuBell,
+  Settings as LuSettings,
+  Plus as LuPlus,
+  User as LuUser,
+  LogIn as LuLogIn,
+  LogOut as LuLogOut,
+  Check as LuCheck,
+  ArrowRight as LuArrowRight,
+  CircleX as LuCircleX,
+  LoaderCircle as LuLoaderCircle,
+  Users as LuUsers,
+  ChevronDown as LuChevronDown,
+  ChartColumnBig as LuChartColumnBig,
+  UserPlus as LuUserPlus,
+  Flag as LuFlag,
+  Scale as LuScale,
+} from "lucide-react";
 
 import { useAccountSessionService, useAppDispatch, useAppSelector } from "app/store";
 import { useAccountProfileRefresh } from "app/hooks/useAccountProfileRefresh";

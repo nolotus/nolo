@@ -3,11 +3,11 @@ import type { ReactNode } from "react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
-  LuX,
-  LuCircleCheck as LuCheckCircle2,
-  LuCircleAlert as LuAlertCircle,
-  LuLoaderCircle as LuLoader2,
-} from "react-icons/lu";
+  X as LuX,
+  CircleCheck as LuCheckCircle2,
+  CircleAlert as LuAlertCircle,
+  LoaderCircle as LuLoader2,
+} from "lucide-react";
 import { toastStyles } from "./toast.styles";
 import {
   toastManager,

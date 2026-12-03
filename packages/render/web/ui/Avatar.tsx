@@ -1,7 +1,7 @@
 // render/web/ui/Avatar.tsx
 import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useMemo } from "react";
-import { LuUser, LuBot } from "react-icons/lu";
+import { User as LuUser, Bot as LuBot } from "lucide-react";
 import { useImageLoadFallback } from "app/hooks/useImageLoadFallback";
 
 import { useWebMediaSrc } from "./useWebMediaSrc";

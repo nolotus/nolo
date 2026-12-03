@@ -5,7 +5,7 @@ import "./PublicAgentsList.css";
 import { memo, useEffect, useMemo } from "react";
 import { useStore } from "react-redux";
 import { useTranslation } from "app/i18n/react";
-import { LuRefreshCw, LuLayoutGrid } from "react-icons/lu";
+import { RefreshCw as LuRefreshCw, LayoutGrid as LuLayoutGrid } from "lucide-react";
 import {
   GridList,
   GridListItem,

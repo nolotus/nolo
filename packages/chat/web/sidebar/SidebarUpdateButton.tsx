@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  LuArrowDownToLine,
-  LuLoaderCircle,
-  LuRefreshCw,
-  LuRocket,
-} from "react-icons/lu";
+  ArrowDownToLine as LuArrowDownToLine,
+  LoaderCircle as LuLoaderCircle,
+  RefreshCw as LuRefreshCw,
+  Rocket as LuRocket,
+} from "lucide-react";
 import { Tooltip } from "render/web/ui/Tooltip";
 import { isDesktopApp } from "app/utils/env";
 import { describeDesktopUpdaterText } from "core/desktop/desktopUpdaterMessages";

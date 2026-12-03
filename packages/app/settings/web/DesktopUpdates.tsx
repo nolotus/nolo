@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuArrowDownToLine,
-  LuCheck,
-  LuExternalLink,
-  LuLoaderCircle,
-  LuRefreshCw,
-  LuRocket,
-} from "react-icons/lu";
+  ArrowDownToLine as LuArrowDownToLine,
+  Check as LuCheck,
+  ExternalLink as LuExternalLink,
+  LoaderCircle as LuLoaderCircle,
+  RefreshCw as LuRefreshCw,
+  Rocket as LuRocket,
+} from "lucide-react";
 import Button from "render/web/ui/Button";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { isDesktopApp } from "app/utils/env";

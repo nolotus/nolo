@@ -1,7 +1,7 @@
 /** The host persists and sends; this component obtains consent for the exact text. */
 import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useRef, useState } from "react";
-import { LuArrowRight, LuCheck } from "react-icons/lu";
+import { ArrowRight as LuArrowRight, Check as LuCheck } from "lucide-react";
 import type { UiCardSendMessageAction } from "ai/tools/uiCardSchema";
 import type { AskChoiceSubmitOutcome } from "../askChoiceSubmitCommand";
 import { sendMessageActionStyles as styles } from "./sendMessageActionStyles";

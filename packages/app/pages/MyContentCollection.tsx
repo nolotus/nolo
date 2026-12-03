@@ -8,14 +8,14 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "app/routing";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuCheck,
-  LuFile,
-  LuChevronDown,
-  LuImage,
-  LuPaperclip,
-  LuSearch,
-  LuTrash2,
-} from "react-icons/lu";
+  Check as LuCheck,
+  File as LuFile,
+  ChevronDown as LuChevronDown,
+  Image as LuImage,
+  Paperclip as LuPaperclip,
+  Search as LuSearch,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 
 import { useAppDispatch } from "app/store";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";

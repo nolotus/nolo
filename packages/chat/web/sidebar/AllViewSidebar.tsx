@@ -46,7 +46,7 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
 import { useAppDispatch } from "app/store";
 import { useSidebarDelete } from "./useSidebarDelete";
-import { LuInbox } from "react-icons/lu";
+import { Inbox as LuInbox } from "lucide-react";
 import {
   resolveMyContentTab,
   toTimestamp,

@@ -10,19 +10,19 @@ import React, {
 } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuSearch,
-  LuLightbulb,
-  LuX,
-  LuWrench,
-  LuStar,
-  LuExternalLink,
-  LuInfo,
-  LuRefreshCw,
-  LuCheck,
-  LuLayers,
-  LuShieldCheck,
-  LuFileText,
-} from "react-icons/lu";
+  Search as LuSearch,
+  Lightbulb as LuLightbulb,
+  X as LuX,
+  Wrench as LuWrench,
+  Star as LuStar,
+  ExternalLink as LuExternalLink,
+  Info as LuInfo,
+  RefreshCw as LuRefreshCw,
+  Check as LuCheck,
+  Layers as LuLayers,
+  ShieldCheck as LuShieldCheck,
+  FileText as LuFileText,
+} from "lucide-react";
 import { useAppSelector } from "app/store";
 import { useLastWriteFailure } from "app/settings/userPreferencesStore";
 import { isAccountOnDemandWorkflowSkill } from "ai/skills/userSkills";

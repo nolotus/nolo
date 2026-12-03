@@ -3,7 +3,7 @@ import { messageInputStyles } from "./messageInputStyles";
 import { withLiteralClass } from "./withLiteralClass";
 import "./chatStylexEscapeHatch.css";
 import React, { memo } from "react";
-import { LuChevronDown } from "react-icons/lu";
+import { ChevronDown as LuChevronDown } from "lucide-react";
 
 interface ScrollToBottomButtonProps {
   isVisible: boolean;

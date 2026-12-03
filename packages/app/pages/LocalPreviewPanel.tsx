@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
-  LuCheck,
-  LuChevronDown,
-  LuCode,
-  LuCopy,
-  LuEllipsis,
-  LuEraser,
-  LuExternalLink,
-  LuEye,
-  LuMousePointerClick,
-  LuPen,
-  LuRefreshCw,
-  LuSave,
-  LuX,
-} from "react-icons/lu";
+  Check as LuCheck,
+  ChevronDown as LuChevronDown,
+  Code as LuCode,
+  Copy as LuCopy,
+  Ellipsis as LuEllipsis,
+  Eraser as LuEraser,
+  ExternalLink as LuExternalLink,
+  Eye as LuEye,
+  MousePointerClick as LuMousePointerClick,
+  Pen as LuPen,
+  RefreshCw as LuRefreshCw,
+  Save as LuSave,
+  X as LuX,
+} from "lucide-react";
 
 import Button from "render/web/ui/Button";
 import {

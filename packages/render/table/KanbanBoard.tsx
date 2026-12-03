@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import Button from "render/web/ui/Button";
 import ReadOnlyMarkdownContent from "render/web/ui/ReadOnlyMarkdownContent";
-import { LuCheck, LuGripVertical, LuPlus, LuTrash2, LuX } from "react-icons/lu";
+import { Check as LuCheck, GripVertical as LuGripVertical, Plus as LuPlus, Trash2 as LuTrash2, X as LuX } from "lucide-react";
 import {
     formatKanbanRelativeAge,
     getKanbanFieldIcon,

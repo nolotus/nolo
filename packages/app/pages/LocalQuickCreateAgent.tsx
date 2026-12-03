@@ -11,16 +11,16 @@ import { useTranslation } from "app/i18n/react";
 import { useStore } from "react-redux";
 import { useNavigate, useSearchParams } from "app/routing";
 import {
-  LuArrowLeft,
-  LuArrowRight,
-  LuCheck,
-  LuClock,
-  LuCloudUpload,
-  LuKey,
-  LuShield,
-  LuSparkles,
-  LuTerminal,
-} from "react-icons/lu";
+  ArrowLeft as LuArrowLeft,
+  ArrowRight as LuArrowRight,
+  Check as LuCheck,
+  Clock as LuClock,
+  CloudUpload as LuCloudUpload,
+  Key as LuKey,
+  Shield as LuShield,
+  Sparkles as LuSparkles,
+  Terminal as LuTerminal,
+} from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useAppDispatch, type RootState } from "app/store";
 import { useUserId } from "identity";

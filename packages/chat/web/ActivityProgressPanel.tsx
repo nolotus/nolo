@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from "react";
-import { LuChevronDown, LuChevronRight } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 
 import { StatusIcon } from "chat/messages/web/toolMessageShared";
 import {

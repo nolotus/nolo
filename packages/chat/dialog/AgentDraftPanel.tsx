@@ -1,19 +1,19 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "app/routing";
 import {
-  LuArrowRight,
-  LuBookOpen,
-  LuBot,
-  LuCheck,
-  LuFileText,
-  LuFlaskConical,
-  LuMessageSquarePlus,
-  LuGlobe,
-  LuLock,
-  LuRoute,
-  LuWrench,
-  LuX,
-} from "react-icons/lu";
+  ArrowRight as LuArrowRight,
+  BookOpen as LuBookOpen,
+  Bot as LuBot,
+  Check as LuCheck,
+  FileText as LuFileText,
+  FlaskConical as LuFlaskConical,
+  MessageSquarePlus as LuMessageSquarePlus,
+  Globe as LuGlobe,
+  Lock as LuLock,
+  Route as LuRoute,
+  Wrench as LuWrench,
+  X as LuX,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import {
   handleSendMessage,

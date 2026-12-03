@@ -2,11 +2,11 @@ import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuFile,
-  LuRotateCcw,
-  LuTrash2,
-  LuSearch,
-} from "react-icons/lu";
+  File as LuFile,
+  RotateCcw as LuRotateCcw,
+  Trash2 as LuTrash2,
+  Search as LuSearch,
+} from "lucide-react";
 import { toast } from "app/utils/toast";
 import { useAppDispatch } from "app/store";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";

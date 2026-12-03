@@ -3,16 +3,16 @@ import { useTranslation } from "app/i18n/react";
 import { useEditorPreferences } from "app/settings/editorConfigSelectors";
 import { useUserPreferencesActions } from "app/settings/userPreferencesStore";
 import {
-  LuHeading,
-  LuListOrdered,
-  LuList,
-  LuQuote,
-  LuCode,
-  LuSquareCheck,
-  LuHash,
-  LuSettings,
-  LuClock,
-} from "react-icons/lu";
+  Heading as LuHeading,
+  ListOrdered as LuListOrdered,
+  List as LuList,
+  Quote as LuQuote,
+  Code as LuCode,
+  SquareCheck as LuSquareCheck,
+  Hash as LuHash,
+  Settings as LuSettings,
+  Clock as LuClock,
+} from "lucide-react";
 import { Select, SelectItem } from "render/web/ui/Select";
 import { useWebEditorCodeTheme } from "app/theme/webEditorCodeTheme";
 

@@ -1,7 +1,7 @@
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuCheck, LuCornerDownLeft, LuListOrdered, LuLoader, LuPlay } from "react-icons/lu";
+import { Check as LuCheck, CornerDownLeft as LuCornerDownLeft, ListOrdered as LuListOrdered, Loader as LuLoader, Play as LuPlay } from "lucide-react";
 import { useToken } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";
 import type { AppendInstructionMode } from "shared/contracts/appendInstruction";

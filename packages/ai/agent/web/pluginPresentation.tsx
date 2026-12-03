@@ -6,22 +6,22 @@
 
 import React from "react";
 import {
-  LuBox,
-  LuBriefcase,
-  LuCalendar,
-  LuCloud,
-  LuContainer,
-  LuDatabase,
-  LuDroplet,
-  LuGitBranch,
-  LuGlobe,
-  LuHardDrive,
-  LuHouse,
-  LuMail,
-  LuPlug,
-  LuServer,
-  LuSparkles,
-} from "react-icons/lu";
+  Box as LuBox,
+  Briefcase as LuBriefcase,
+  Calendar as LuCalendar,
+  Cloud as LuCloud,
+  Container as LuContainer,
+  Database as LuDatabase,
+  Droplet as LuDroplet,
+  GitBranch as LuGitBranch,
+  Globe as LuGlobe,
+  HardDrive as LuHardDrive,
+  House as LuHouse,
+  Mail as LuMail,
+  Plug as LuPlug,
+  Server as LuServer,
+  Sparkles as LuSparkles,
+} from "lucide-react";
 
 /** 广场全目录图标（云厂商 + Instabox + 通讯/开发 MCP + 内置能力与面板）。 */
 export const PLUGIN_ICONS: Record<string, React.ReactNode> = {

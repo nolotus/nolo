@@ -1,5 +1,5 @@
 import React from "react";
-import { LuCircleAlert, LuCircleCheck } from "react-icons/lu";
+import { CircleAlert as LuCircleAlert, CircleCheck as LuCircleCheck } from "lucide-react";
 import { useAppSelector } from "app/store";
 import { useWebTheme } from "app/theme/webTheme";
 

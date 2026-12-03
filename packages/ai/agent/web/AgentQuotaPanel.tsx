@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import * as stylex from "@stylexjs/stylex";
-import { LuGauge } from "react-icons/lu";
+import { Gauge as LuGauge } from "lucide-react";
 import { parseQuotaWindowScope, selectQuotaWindowsForModel, type AgentQuota, type QuotaWindow } from "ai/agent/quotaSnapshot";
 import { agentPageStyles as styles } from "./agentPageStyles";
 // 口径来源标签：面板显示的是「我们探测到的上游接口」，不是官方用量页面的镜像。

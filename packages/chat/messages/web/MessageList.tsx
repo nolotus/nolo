@@ -73,7 +73,7 @@ import {
   hydrateToolRunsFromMessages,
 } from "ai/tools/toolRunStore";
 import { finalizeConfirmedToolMessages } from "../toolThunks";
-import { LuBrain } from "react-icons/lu";
+import { Brain as LuBrain } from "lucide-react";
 import { getSavedMemories } from "../savedMemories";
 import { AssistantReplyPending } from "./AssistantReplyPending";
 import { deriveConversationActivity } from "../../runtime/conversationActivity";

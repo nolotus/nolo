@@ -9,14 +9,14 @@
 import React, { memo, useMemo, useState } from "react";
 import { DialogTrigger, Button as RACButton } from "react-aria-components";
 import {
-  LuBot,
-  LuCheck,
-  LuChevronDown,
-  LuCoins,
-  LuStar,
-  LuUser,
-  LuZap,
-} from "react-icons/lu";
+  Bot as LuBot,
+  Check as LuCheck,
+  ChevronDown as LuChevronDown,
+  Coins as LuCoins,
+  Star as LuStar,
+  User as LuUser,
+  Zap as LuZap,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import { Popover } from "render/web/ui/Popover";
 import { useAppSelector } from "app/store";

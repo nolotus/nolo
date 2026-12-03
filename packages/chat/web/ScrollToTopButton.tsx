@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { LuChevronUp } from "react-icons/lu";
+import { ChevronUp as LuChevronUp } from "lucide-react";
 
 interface ScrollToTopButtonProps {
   isVisible: boolean;

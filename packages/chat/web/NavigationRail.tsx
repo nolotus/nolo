@@ -4,7 +4,7 @@ import { useIsLoggedIn } from "identity";
 const SidebarUserSection = lazy(() => import("./sidebar/SidebarUserSection"));
 import { NavLink, useLocation } from "app/routing";
 import { useTranslation } from "app/i18n/react";
-import { LuHouse, LuStar, LuCompass, LuSearch, LuBot, LuFileText, LuTable2, LuLayoutGrid, LuMessageSquare, LuLink } from "react-icons/lu";
+import { House as LuHouse, Star as LuStar, Compass as LuCompass, Search as LuSearch, Bot as LuBot, FileText as LuFileText, Table2 as LuTable2, LayoutGrid as LuLayoutGrid, MessageSquare as LuMessageSquare, Link as LuLink } from "lucide-react";
 import { setViewMode } from "create/space/spaceCurrentStore";
 import { useUserId } from "identity";
 import { useQuickFavorites } from "./quickFavoriteStore";

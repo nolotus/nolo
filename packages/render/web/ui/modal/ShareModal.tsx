@@ -3,13 +3,13 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuGlobe,
-  LuCopy,
-  LuCheck,
-  LuUsers,
-  LuExternalLink,
-  LuShare2,
-} from "react-icons/lu";
+  Globe as LuGlobe,
+  Copy as LuCopy,
+  Check as LuCheck,
+  Users as LuUsers,
+  ExternalLink as LuExternalLink,
+  Share2 as LuShare2,
+} from "lucide-react";
 import { Link } from "app/routing";
 import { Dialog } from "./Dialog";
 import Button from "../Button";

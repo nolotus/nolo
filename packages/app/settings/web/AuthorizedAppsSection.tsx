@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuShieldCheck, LuTrash2 } from "react-icons/lu";
+import { ShieldCheck as LuShieldCheck, Trash2 as LuTrash2 } from "lucide-react";
 import Button from "render/web/ui/Button";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import { toast } from "app/utils/toast";

@@ -3,17 +3,17 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from
 import { useTranslation } from "app/i18n/react";
 import { Navigate, useNavigate } from "app/routing";
 import {
-  LuArrowRight,
-  LuCircleCheck,
-  LuCircleX,
-  LuClock,
-  LuCopy,
-  LuLaptop,
-  LuPlay,
-  LuRefreshCw,
-  LuTerminal,
-  LuTrash2,
-} from "react-icons/lu";
+  ArrowRight as LuArrowRight,
+  CircleCheck as LuCircleCheck,
+  CircleX as LuCircleX,
+  Clock as LuClock,
+  Copy as LuCopy,
+  Laptop as LuLaptop,
+  Play as LuPlay,
+  RefreshCw as LuRefreshCw,
+  Terminal as LuTerminal,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useToken } from "identity";
 import { getIsDesktopApp } from "app/utils/env";

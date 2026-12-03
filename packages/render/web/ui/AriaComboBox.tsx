@@ -14,7 +14,7 @@ import {
   SelectListBox as ComboBoxListBox,
 } from "./Select";
 import { Popover } from "./Popover";
-import { LuChevronDown } from "react-icons/lu";
+import { ChevronDown as LuChevronDown } from "lucide-react";
 
 import { comboBoxStyles } from "./ariaComboBox.styles";
 

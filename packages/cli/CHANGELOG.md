@@ -1,4 +1,18 @@
 
+## 0.261.0-alpha.2 (2026-12-03)
+
+### Bug Fixes
+
+* **deps:** declare lucide-react explicitly in root package.json ([#451](https://github.com/nolotus/bun-nolo/issues/451)) ([e0b6797](https://github.com/nolotus/bun-nolo/commit/e0b679789583706ce42472c0a6e7b861936cd8dc))
+* **icons:** migrate remaining multiline react-icons/lu import in FileDetailsPanel and widen MyContentSelectableCard.Icon ([#452](https://github.com/nolotus/bun-nolo/issues/452)) ([0943a1e](https://github.com/nolotus/bun-nolo/commit/0943a1e22582f059c4941b116ef5f2b4958bc06f))
+
+### Performance Improvements
+
+* **deps:** migrate all react-icons imports to lucide-react (removes ~85 MB react-icons) ([#448](https://github.com/nolotus/bun-nolo/issues/448)) ([835be95](https://github.com/nolotus/bun-nolo/commit/835be95e908996a5ef9891f16c254f6496976ba8))
+* **deps:** replace @lobehub/icons with inline SVG brand icons (drops ~232 MB antd/[@lobehub](https://github.com/lobehub)) ([#445](https://github.com/nolotus/bun-nolo/issues/445)) ([0f1cf7c](https://github.com/nolotus/bun-nolo/commit/0f1cf7cc705f0655990fe902b6b03ea860190790))
+* **deps:** replace @react-three/fiber and @react-three/drei with native three in GlbViewer (~120 MB removed) ([#449](https://github.com/nolotus/bun-nolo/issues/449)) ([3a4dee3](https://github.com/nolotus/bun-nolo/commit/3a4dee3ee4acf69acc89f005cd3334e4c3c25fa7))
+
+
 ## 0.261.0-alpha.1 (2026-12-03)
 
 ### Features

@@ -8,26 +8,26 @@ import { isTreeListingCommand } from "./shellTreeCommand";
 import * as stylex from "@stylexjs/stylex";
 import React, { useState, useEffect, useMemo } from "react";
 import {
-  LuFileText,
-  LuImage,
-  LuExternalLink,
-  LuTriangle,
-  LuTable,
-  LuShieldAlert,
-  LuFileWarning,
-  LuTerminal,
-  LuChevronDown,
-  LuChevronUp,
-  LuCircle,
-  LuCheck,
-  LuSave,
-  LuVideo,
-  LuDownload,
-  LuCopy,
-  LuUsers,
-  LuDatabase,
-  LuTrash2,
-} from "react-icons/lu";
+  FileText as LuFileText,
+  Image as LuImage,
+  ExternalLink as LuExternalLink,
+  Triangle as LuTriangle,
+  Table as LuTable,
+  ShieldAlert as LuShieldAlert,
+  FileWarning as LuFileWarning,
+  Terminal as LuTerminal,
+  ChevronDown as LuChevronDown,
+  ChevronUp as LuChevronUp,
+  Circle as LuCircle,
+  Check as LuCheck,
+  Save as LuSave,
+  Video as LuVideo,
+  Download as LuDownload,
+  Copy as LuCopy,
+  Users as LuUsers,
+  Database as LuDatabase,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useStore } from "react-redux";
 import { readFileContent } from "database/dbSlice";

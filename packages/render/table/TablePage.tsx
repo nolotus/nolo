@@ -49,7 +49,7 @@ import {
 } from "./tableView";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import LongTextDialog, { LongTextCellInfo } from "./LongTextDialog";
-import { LuCircleAlert, LuLoaderCircle, LuStar } from "react-icons/lu";
+import { CircleAlert as LuCircleAlert, LoaderCircle as LuLoaderCircle, Star as LuStar } from "lucide-react";
 import Button from "render/web/ui/Button";
 
 import { useTable as useTanStackTable } from "@tanstack/react-table";

@@ -32,13 +32,13 @@ import "./chatStylexEscapeHatch.css";
 
 import { SidebarCoachmark } from "./sidebar/SidebarCoachmark";
 import {
-  LuPlus,
-  LuStar,
-  LuChevronDown,
-  LuSearch,
-  LuPanelLeftClose,
-  LuPanelLeftOpen,
-} from "react-icons/lu";
+  Plus as LuPlus,
+  Star as LuStar,
+  ChevronDown as LuChevronDown,
+  Search as LuSearch,
+  PanelLeftClose as LuPanelLeftClose,
+  PanelLeftOpen as LuPanelLeftOpen,
+} from "lucide-react";
 import {
   SidebarTypeFilter,
   matchesTypeFilter,

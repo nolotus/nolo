@@ -21,15 +21,15 @@ import Button from "render/web/ui/Button";
 import InlineEditInput from "render/web/ui/InlineEditInput";
 import { Tooltip } from "render/web/ui/Tooltip";
 import {
-    LuArrowDown,
-    LuArrowUp,
-    LuArrowUpDown,
-    LuChevronLeft,
-    LuChevronRight,
-    LuLoaderCircle,
-    LuStar,
-    LuTrash2,
-} from "react-icons/lu";
+  ArrowDown as LuArrowDown,
+  ArrowUp as LuArrowUp,
+  ArrowUpDown as LuArrowUpDown,
+  ChevronLeft as LuChevronLeft,
+  ChevronRight as LuChevronRight,
+  LoaderCircle as LuLoaderCircle,
+  Star as LuStar,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import type { TableSortRule } from "./tablePrefs";
 import { isImeComposingKeyEvent } from "./keyboardUtils";
 import { TableGridRow, type TableGridRowProps } from "./TableGridRow";

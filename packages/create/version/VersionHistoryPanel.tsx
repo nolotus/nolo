@@ -2,16 +2,16 @@ import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import React, { useState, useEffect, useCallback } from "react";
 import "./VersionHistoryPanel.css";
 import {
-  LuHistory,
-  LuPin,
-  LuPinOff,
-  LuRefreshCw,
-  LuTrash2,
-  LuPencil,
-  LuCheck,
-  LuX,
-  LuClock,
-} from "react-icons/lu";
+  History as LuHistory,
+  Pin as LuPin,
+  PinOff as LuPinOff,
+  RefreshCw as LuRefreshCw,
+  Trash2 as LuTrash2,
+  Pencil as LuPencil,
+  Check as LuCheck,
+  X as LuX,
+  Clock as LuClock,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import {
   buildVersionDeleteRequest,

@@ -38,27 +38,27 @@ import { patch } from "database/dbSlice";
 import ContentIcon from "render/contentIcon/ContentIcon";
 import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";
 import {
-  LuArrowLeft,
-  LuBot,
-  LuCode,
-  LuEllipsisVertical,
-  LuExternalLink,
-  LuFileCode2,
-  LuGitBranch,
-  LuGlobe,
-  LuLayoutGrid,
-  LuLink,
-  LuLoader,
-  LuLock,
-  LuMessagesSquare,
-  LuMousePointerClick,
-  LuRefreshCw,
-  LuSave,
-  LuSettings2,
-  LuShare2,
-  LuTrash2,
-  LuTriangleAlert,
-} from "react-icons/lu";
+  ArrowLeft as LuArrowLeft,
+  Bot as LuBot,
+  Code as LuCode,
+  EllipsisVertical as LuEllipsisVertical,
+  ExternalLink as LuExternalLink,
+  FileCode2 as LuFileCode2,
+  GitBranch as LuGitBranch,
+  Globe as LuGlobe,
+  LayoutGrid as LuLayoutGrid,
+  Link as LuLink,
+  Loader as LuLoader,
+  Lock as LuLock,
+  MessagesSquare as LuMessagesSquare,
+  MousePointerClick as LuMousePointerClick,
+  RefreshCw as LuRefreshCw,
+  Save as LuSave,
+  Settings2 as LuSettings2,
+  Share2 as LuShare2,
+  Trash2 as LuTrash2,
+  TriangleAlert as LuTriangleAlert,
+} from "lucide-react";
 import { useOpenAppEditorPanel } from "app/actions/openAppEditorPanel";
 import { openObjectAssistantSidebar } from "chat/dialog/objectAssistantSidebar";
 import { useRightSidebarOptional } from "render/layout/RightSidebarContext";

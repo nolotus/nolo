@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { MouseEvent } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuEllipsis, LuPencil, LuTrash2, LuStar, LuCloudUpload, LuCheck, LuCopy } from "react-icons/lu";
+import { Ellipsis as LuEllipsis, Pencil as LuPencil, Trash2 as LuTrash2, Star as LuStar, CloudUpload as LuCloudUpload, Check as LuCheck, Copy as LuCopy } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { useIsLoggedIn, useUserId } from "identity";
 import { asTrimmedString } from "core/trimmedString";

@@ -5,7 +5,7 @@
  * **不拉起 WebGL** 的前提下就能显示（否则用户看到的是空白画布）。
  */
 import React from "react";
-import { LuInfo, LuRotateCw } from "react-icons/lu";
+import { Info as LuInfo, RotateCw as LuRotateCw } from "lucide-react";
 import "./glbViewer.css";
 
 export type GlbStatusKind = "loading" | "error" | "empty";

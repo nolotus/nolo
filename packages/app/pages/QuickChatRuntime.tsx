@@ -83,7 +83,7 @@ import {
 } from "./quickChatFlow";
 import { liveVoiceProviderForAgent } from "chat/web/liveVoiceWebRtcClient";
 import { isLiveAudioOnlyAgent } from "ai/agent/isLiveAudioOnlyAgent";
-import { LuSettings2 } from "react-icons/lu";
+import { Settings2 as LuSettings2 } from "lucide-react";
 import QuickChatModeSelector from "./QuickChatModeSelector";
 import QuickChatRuntimeSelector from "chat/web/QuickChatRuntimeSelector";
 import type {

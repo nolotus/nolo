@@ -9,7 +9,7 @@ import {
   type NumberFieldProps as AriaNumberFieldProps,
   type ValidationResult,
 } from "react-aria-components";
-import { LuPlus, LuMinus } from "react-icons/lu";
+import { Plus as LuPlus, Minus as LuMinus } from "lucide-react";
 import "./NumberField.css";
 
 export interface NumberFieldProps extends AriaNumberFieldProps {

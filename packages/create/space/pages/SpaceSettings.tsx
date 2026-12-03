@@ -33,16 +33,16 @@ import { TextArea } from "render/web/form/TextArea";
 
 // Icons (已核对参考列表，确保全部存在)
 import {
-  LuSettings,
-  LuLock,
-  LuGlobe,
-  LuTriangleAlert,
-  LuTrash2,
-  LuArchiveRestore,
-  LuBan,
-  LuFolderOutput,
-  LuCloudUpload,
-} from "react-icons/lu";
+  Settings as LuSettings,
+  Lock as LuLock,
+  Globe as LuGlobe,
+  TriangleAlert as LuTriangleAlert,
+  Trash2 as LuTrash2,
+  ArchiveRestore as LuArchiveRestore,
+  Ban as LuBan,
+  FolderOutput as LuFolderOutput,
+  CloudUpload as LuCloudUpload,
+} from "lucide-react";
 import type { DeleteSpaceStrategy } from "create/space/deleteSpaceAction";
 
 type UnwrapDispatch = {

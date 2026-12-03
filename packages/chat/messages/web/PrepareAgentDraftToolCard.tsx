@@ -3,12 +3,12 @@ import React from "react";
 import { useLocation, useNavigate } from "app/routing";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuArrowRight,
-  LuBot,
-  LuCheck,
-  LuFileText,
-  LuSparkles,
-} from "react-icons/lu";
+  ArrowRight as LuArrowRight,
+  Bot as LuBot,
+  Check as LuCheck,
+  FileText as LuFileText,
+  Sparkles as LuSparkles,
+} from "lucide-react";
 import type { GuidedAgentDraft } from "ai/agent/guidedCreation/types";
 import { getGuidedCapabilityLabels } from "ai/agent/guidedCreation/capabilityPresentation";
 import { formatProviderModelLine } from "ai/llm/providerDisplay";

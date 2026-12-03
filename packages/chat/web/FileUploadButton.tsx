@@ -1,7 +1,7 @@
 // chat/web/MessageInput/FileUploadButton.tsx
 import React, { useRef } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuPlus, LuUpload } from "react-icons/lu";
+import { Plus as LuPlus, Upload as LuUpload } from "lucide-react";
 
 export interface FileUploadButtonProps {
   /** "round"：胶囊输入框最左的圆形 + 按钮（附件选择逻辑不变）。 */

@@ -10,7 +10,7 @@ import { Dialog } from "render/web/ui/modal/Dialog";
 import ReferencesSelector from "./ReferencesSelector";
 import LinkedSpacesSelector from "./LinkedSpacesSelector";
 import ContextBudgetIndicator from "./ContextBudgetIndicator";
-import { LuBrain, LuLightbulb } from "react-icons/lu";
+import { Brain as LuBrain, Lightbulb as LuLightbulb } from "lucide-react";
 import PagePreviewDialog from "render/web/ui/modal/PagePreviewDialog";
 import { buildRoutableContentPath } from "create/space/contentKeyUtils";
 import * as stylex from "@stylexjs/stylex";

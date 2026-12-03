@@ -3,18 +3,18 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import ReactDOM from "react-dom";
 import { Link } from "app/routing";
 import {
-  LuHistory,
-  LuRefreshCw,
-  LuExternalLink,
-  LuBot,
-  LuInfo,
-  LuX,
-  LuFileCode,
-  LuPackage,
-  LuTrash2,
-  LuEllipsisVertical,
-  LuShare2,
-} from "react-icons/lu";
+  History as LuHistory,
+  RefreshCw as LuRefreshCw,
+  ExternalLink as LuExternalLink,
+  Bot as LuBot,
+  Info as LuInfo,
+  X as LuX,
+  FileCode as LuFileCode,
+  Package as LuPackage,
+  Trash2 as LuTrash2,
+  EllipsisVertical as LuEllipsisVertical,
+  Share2 as LuShare2,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import { useClickOutside } from "app/hooks/useClickOutside";
 import type { AppDetail } from "app/hooks/useAppDetail";

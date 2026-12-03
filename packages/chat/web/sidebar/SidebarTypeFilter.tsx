@@ -5,9 +5,9 @@ import { withLiteralClass } from "../withLiteralClass";
 import "../chatStylexEscapeHatch.css";
 import { useTranslation } from "app/i18n/react";
 import { Tooltip } from "render/web/ui/Tooltip";
-import { PiSquaresFour, PiSquaresFourFill } from "react-icons/pi";
+import { LayoutGrid as PiSquaresFour, LayoutGrid as PiSquaresFourFill } from "lucide-react";
 import { SIDEBAR_TYPE_ICONS } from "render/web/ui/sidebarTypeIcons";
-import type { IconType } from "react-icons";
+type IconType = import("react").ComponentType<{ size?: number | string; className?: string; style?: import("react").CSSProperties; title?: string; color?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
 import type { SidebarVisibleType } from "create/space/sidebarVisibleTypes";
 import {

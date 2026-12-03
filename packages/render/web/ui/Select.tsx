@@ -20,7 +20,7 @@ import {
   type ListBoxItemProps as AriaListBoxItemProps,
   type ValidationResult,
 } from "react-aria-components";
-import { LuChevronDown, LuCheck } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, Check as LuCheck } from "lucide-react";
 import { Popover } from "./Popover";
 import { Description, FieldError } from "./Form";
 import "./Select.css";

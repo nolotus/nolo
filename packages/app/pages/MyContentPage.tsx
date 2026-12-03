@@ -22,7 +22,7 @@ import "./MyContentPage.css";
 import React, { useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
-import { LuPlus } from "react-icons/lu";
+import { Plus as LuPlus } from "lucide-react";
 
 import RequireSignedIn from "identity/RequireSignedIn";
 import {

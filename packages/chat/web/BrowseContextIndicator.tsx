@@ -2,7 +2,7 @@
 // 输入框上方的浏览上下文指示器：桌面端浏览器窗口开着时显示当前页面信息。
 
 import { memo, useEffect, useState } from "react";
-import { LuGlobe } from "react-icons/lu";
+import { Globe as LuGlobe } from "lucide-react";
 
 export type BrowseContextInfo = {
   url: string;

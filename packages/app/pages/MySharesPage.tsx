@@ -3,14 +3,14 @@ import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useEffect, useState } from "react";
 import { NavLink } from "app/routing";
 import {
-  LuBot,
-  LuFileText,
-  LuImage,
-  LuLayoutDashboard,
-  LuMessageSquare,
-  LuTable,
-  LuTrash2,
-} from "react-icons/lu";
+  Bot as LuBot,
+  FileText as LuFileText,
+  Image as LuImage,
+  LayoutDashboard as LuLayoutDashboard,
+  MessageSquare as LuMessageSquare,
+  Table as LuTable,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";

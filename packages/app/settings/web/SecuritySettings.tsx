@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { isCloudEdition, useCurrentUser, useToken } from "identity";
 import { BrowserAccountNotice } from "../../../identity/GoogleAccountSecurity.public";
 import { useTranslation } from "app/i18n/react";
-import { LuClock3 } from "react-icons/lu";
+import { Clock3 as LuClock3 } from "lucide-react";
 
 import { useAccountSessionService } from "app/store";
 import { authRoutes } from "core/authRoutes";

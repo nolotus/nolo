@@ -4,7 +4,7 @@ import { MediaJobAttachment } from "./MediaJobAttachment";
 import { useTranslation } from "app/i18n/react";
 import { formatFileSize } from "app/utils/fileUtils";
 import type { PendingMediaUploadState } from "./useMessageInputFiles";
-import { LuX, LuTrash2 } from "react-icons/lu";
+import { X as LuX, Trash2 as LuTrash2 } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import ImagePreviewModal from "render/web/ui/modal/ImagePreviewModal";
 import { FileItem } from "chat/messages/web/FileItem";

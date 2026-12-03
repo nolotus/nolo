@@ -24,7 +24,7 @@ import {
   useFloating,
   useInteractions,
 } from "@floating-ui/react";
-import { LuFileCode, LuCalendarClock } from "react-icons/lu";
+import { FileCode as LuFileCode, CalendarClock as LuCalendarClock } from "lucide-react";
 import { SIDEBAR_TYPE_OUTLINE_ICONS } from "render/web/ui/sidebarTypeIcons";
 import {
   placementEnterTravel,

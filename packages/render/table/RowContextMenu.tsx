@@ -7,8 +7,8 @@
 
 import React, { useMemo } from "react";
 import * as stylex from "@stylexjs/stylex";
-import type { IconType } from "react-icons";
-import { LuArrowDown, LuArrowUp, LuTrash2 } from "react-icons/lu";
+type IconType = import("react").ComponentType<{ size?: number | string; className?: string; style?: import("react").CSSProperties; title?: string; color?: string; "aria-hidden"?: boolean | "true" | "false" }>;
+import { ArrowDown as LuArrowDown, ArrowUp as LuArrowUp, Trash2 as LuTrash2 } from "lucide-react";
 import {
     computePopupPosition,
     computePopupTransformOrigin,

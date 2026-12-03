@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuFolder, LuFolderOpen } from "react-icons/lu";
+import { Folder as LuFolder, FolderOpen as LuFolderOpen } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import { useUserId } from "identity";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
