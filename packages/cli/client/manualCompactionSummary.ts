@@ -26,7 +26,7 @@ export function createManualCompactionSummaryCaller(args: {
       const result = await runSummaryWithContract({ budget,
         eligibility: { userId: "authenticated-account", authenticated: eligible, platformAvailable: eligible, credits: eligible ? 1 : undefined },
         platform: { model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL, provider: "nolo", attemptId: options?.attemptId,
-          run: () => platform.complete(content, callOptions) },
+          run: context => platform.complete(content, { ...callOptions, ...context }) },
         current: { attemptId: options?.attemptId, run: async ({ signal, deadlineMs }) => {
           if (!args.agentRef) throw { code: "SUMMARY_CURRENT_UNAVAILABLE", stage: "resolve" };
           const adapter = await args.loadAdapter();

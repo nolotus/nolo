@@ -1,3 +1,4 @@
+import { getMessageStore } from "chat/messages/storeMessage";
 import { dedupeSkillPromptPatches, type SkillPromptPatch } from "ai/skills/referenceRuntime";
 // packages/ai/agent/turnToolContext.ts
 
@@ -235,7 +236,7 @@ export async function resolveTurnToolContext(
   const hasContextEngine = Boolean(
     input.state &&
     input.dispatch &&
-    (input.state as any).message,
+    getMessageStore(input.state),
   );
   if (hasContextEngine) {
     try {

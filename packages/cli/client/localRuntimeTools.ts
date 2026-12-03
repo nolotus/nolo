@@ -212,6 +212,7 @@ function buildOrchestrationOpenAiTools(args: {
   const startSchema = buildStartAgentRunFunctionSchema({
     supportsWait: false,
     wakeEnabled: wakeChannel,
+    includeInstabox: hostExposesInstaboxParams(args.env),
   });
   // prepareTools 的返回值与其内部缓存共享对象，只能替换不能就地改写。
   return [
@@ -322,6 +323,12 @@ export const MCP_EXPOSURE_ENV = "NOLO_EXPOSE_MCP_TOOLS";
 
 function hostExposesMcpTools(env: EnvLike): boolean {
   return String(env[MCP_EXPOSURE_ENV] ?? "").trim() === "1";
+}
+
+export const INSTABOX_SCHEMA_EXPOSURE_ENV = "NOLO_EXPOSE_INSTABOX_PARAMS";
+
+function hostExposesInstaboxParams(env: EnvLike): boolean {
+  return String(env[INSTABOX_SCHEMA_EXPOSURE_ENV] ?? "").trim() === "1";
 }
 
 export function resolveCliRequestedToolNames(

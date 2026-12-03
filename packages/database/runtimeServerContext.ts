@@ -1,3 +1,4 @@
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 import { scopeGoogleSessionServers } from "core/googleSessionScope";
 import type { RootState } from "app/store";
 import { selectRuntimeSnapshot } from "app/stateViews/runtime";
@@ -42,7 +43,7 @@ export const getRuntimeServerContext = (
 const resolveRuntimeUserAuthorityRegistry = (
   state: RootState
 ): UserAuthorityRegistry | undefined => {
-  const settingsRegistry = (state.settings as any)?.userAuthorityRegistry;
+  const settingsRegistry = getRuntimeServerSnapshot(state).userAuthorityRegistry;
   if (settingsRegistry && typeof settingsRegistry === "object") {
     return settingsRegistry as UserAuthorityRegistry;
   }

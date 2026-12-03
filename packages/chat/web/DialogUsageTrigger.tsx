@@ -1,7 +1,7 @@
 import { applyBuiltinAgentRuntimeOverride } from "agent-runtime/builtinPlatformAgentConfigs";
 import React from "react";
 import { DialogTrigger, Button as RACButton } from "react-aria-components";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Popover } from "render/web/ui/Popover";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useFetchData } from "app/hooks";

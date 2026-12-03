@@ -1,11 +1,12 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useLocation } from "app/routing";
 import type { MyContentListItem } from "app/utils/myContentItems";
 import { isRoutableContentActive } from "create/space/contentKeyUtils";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import SidebarItemRow from "create/space/SidebarItemRow";
 import { SidebarItemMoreMenu } from "create/space/SidebarItemMoreMenu";
+import { useSidebarDelete } from "./sidebar/useSidebarDelete";
 import { MenuPopover } from "render/web/ui/MenuPopover";
 
 /**
@@ -103,6 +104,7 @@ function OtherContentGroupsList({
 }: { items: readonly MyContentListItem[]; userId: string }) {
   const location = useLocation();
   const currentSpaceId = useCurrentSpaceId();
+  const { deleteContent } = useSidebarDelete();
   const { t } = useTranslation();
   const groups = useMemo(() => groupByType(items), [items]);
   const itemsByKey = useMemo(
@@ -198,6 +200,14 @@ function OtherContentGroupsList({
             onEditTitle={() => {
               setEditRequest({ key: activeItem.contentKey, nonce: Date.now() });
               closeMenu();
+            }}
+            onDeleteContent={() => {
+              void deleteContent({
+                contentKey: activeItem.contentKey,
+                title: activeItem.title || activeItem.contentKey,
+                spaceIdOverride: currentSpaceId,
+                sourceServerOrigin: activeItem.serverOrigin,
+              });
             }}
             onClose={closeMenu}
           />

@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuChevronDown, LuChevronRight } from "react-icons/lu";
 import { StatusIcon, safeParse, withLiteralClass } from "./toolMessageShared";
 import ToolMessageContent from "./ToolMessageContent";
@@ -508,6 +508,9 @@ export const ToolMessageGroup = memo(
       );
     };
 
+    const latestRow = !expanded && !isSingleOrdinaryRow && visibleMessages.length > 1
+      ? toToolCallPresentation(visibleMessages[visibleMessages.length - 1])
+      : undefined;
     const headerMain = (
       <div  {...withLiteralClass("tr-main", toolStyles.main)}>
         <div {...withLiteralClass(`tr-icon ${overallStatus}`, toolStyles.icon)}>
@@ -517,7 +520,7 @@ export const ToolMessageGroup = memo(
         <span  data-hook="messages-esc-tr-summary" {...withLiteralClass("tr-summary u-truncate", toolStyles.truncate, toolStyles.summary)}>{summary}{!expanded && attentionKinds.map((kind) => {
           const fallback = kind === "blocked" ? "已阻塞" : kind === "permission" ? "需要授权" : "等待删除确认";
           return <React.Fragment key={kind}>{" · "}{toolNameTranslator(`toolActivity.attention.${kind}`, fallback)}</React.Fragment>;
-        })}</span>
+        })}{latestRow && <> · {[latestRow.verb, latestRow.target].filter(Boolean).join(" · ")}</>}</span>
       </div>
     );
 

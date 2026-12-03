@@ -28,10 +28,6 @@ const scopedOAuthTokenStoreBrowserStub = join(
   configDir,
   "../../packages/agent-runtime/scopedOAuthTokenStore.browser.stub.ts",
 );
-const neteaseCryptoBrowserStub = join(
-  configDir,
-  "../../packages/integrations/netease/neteaseCrypto.browser.stub.ts",
-);
 const clipHeadAndTailBrowserStub = join(
   configDir,
   "../../packages/core/clipHeadAndTail.browser.stub.ts",
@@ -116,14 +112,6 @@ const agentRuntimeBrowserCompatPlugin = {
       if (args.kind === "entry-point") return;
       if (args.path.includes("scopedOAuthTokenStore.browser.stub")) return;
       return { path: scopedOAuthTokenStoreBrowserStub };
-    });
-    // netease 加解密用 node:crypto：只有桌面端音乐功能需要，但 web 依赖图会经
-    // desktop-runtime 走到它 —— 不重定向就整条 web bundle 构建失败
-    // （2026-11-03 实测：Could not resolve "node:crypto"）。浏览器侧 stub 显式抛错。
-    build.onResolve({ filter: /neteaseCrypto(\.ts)?$/ }, (args) => {
-      if (args.kind === "entry-point") return;
-      if (args.path.includes("neteaseCrypto.browser.stub")) return;
-      return { path: neteaseCryptoBrowserStub };
     });
     // clipHeadAndTail 用 node:fs/path/os 落盘临时日志，不能进 web 构建；
     // 重定向到浏览器 stub（裁剪语义一致，仅去掉临时落盘）。
@@ -320,6 +308,21 @@ const stylexEsbuildCssRedirectPlugin = {
 /**
  * 公共（环境无关）的基础配置
  */
+/**
+ * 与打包引擎无关的解析策略（浏览器 fail-closed 重定向 + i18n web slim +
+ * desktop edition 闸门）。esbuild 直接用它们；Bun 打包器（NOLO_WEB_BUILDER=bun）
+ * 复用同一批插件实例，避免把 stub 表复制第二份。
+ */
+export const webResolverPlugins = [
+  agentRuntimeBrowserCompatPlugin,
+  i18nRuntimeWebSlimPlugin,
+  // Desktop edition fail-closed gate（仅 NOLO_WEB_EDITION=desktop 时注入）。
+  ...(desktopEditionFailClosedPlugin ? [desktopEditionFailClosedPlugin] : []),
+];
+
+/** StyleX 规则收集实例（esbuild CSS 重定向与 Bun 打包器共用同一份规则池）。 */
+export const getStylexCollectInstance = () => stylexCollectInstance;
+
 const baseConfig = {
   entryPoints: [INPUT_ENTRY, ARTIFACT_RUNTIME_ENTRY],
   outdir,
@@ -385,10 +388,7 @@ const baseConfig = {
   external: ["react-native*", "/public/*"],
 
   plugins: [
-    agentRuntimeBrowserCompatPlugin,
-    i18nRuntimeWebSlimPlugin,
-    // Desktop edition fail-closed gate（仅 NOLO_WEB_EDITION=desktop 时注入）。
-    ...(desktopEditionFailClosedPlugin ? [desktopEditionFailClosedPlugin] : []),
+    ...webResolverPlugins,
     // StyleX（@stylexjs/unplugin 的 esbuild 适配器）：
     // - 构建期用 Babel 编译 stylex.create / stylex.props（仅对 import 了 stylex 源的文件生效）；
     // - 构建结束后把聚合出的 StyleX CSS 追加到 metafile 定位的 CSS 产物（即 entry CSS）。

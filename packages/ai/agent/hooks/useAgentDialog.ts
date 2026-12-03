@@ -1,6 +1,6 @@
 // ai/agent/hooks/useAgentDialog.ts
 import { useCallback, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 import { useNavigate } from "app/routing";
 import { useAppDispatch } from "app/store";

@@ -1,110 +1,92 @@
 import { Language } from "../types";
 
-// Guest home copy (2026-10-04 redesign). Source of truth for claims:
-// docs/product-positioning.md §3.1 ("能说 / 不能说"). No competitor names.
-// Relay steps replay a real cross-machine run; keep numbers faithful.
+// Guest home copy (Phase 2 revamp — subtraction first).
+// Source of truth: docs/product-positioning.md (v0.5).
+// Subscriptions / BYOK / local models appear strictly ONCE on the page (in `traits`).
+// Relay steps replay a real cross-machine run recorded 2026-10-04 on production.
 
-// 英文文案里的 U+00A0 是刻意的（避免 "start over" / "to make" 这类词组被拆行）；
-// CJK 文案一律不用 NBSP——NBSP 夹在中文之间会留约 4.6px 可见缝隙，改由 CSS
-// text-wrap: pretty 治行尾孤字（见 HomeLanding.css 的 .hl-pillar p / .hl-compare-card li）。
 const en = {
   homeLandingV2: {
     hero: {
-      tag: "Your own subscriptions or API keys · Open-source client",
-      title: "Your AI team\nhands off the work.",
-      lead: "They split the task, work in parallel, talk it over and check each other's work. You choose the model for every step, and which connected computer runs it.",
+      title: "Your AI team,\nworking on your own data.",
+      lead: "Build persistent agents around your tables, pages, and apps—collaborating, reviewing, and shipping on your terms.",
     },
     cta: {
-      primary: "Start a task",
+      primary: "Start for free",
+      workspace: "Open workspace",
       download: "Download Nolo",
+      starterNote: "Free to start upon signup · Pay-as-you-go",
+    },
+    stage: {
+      label: "User-built Apps and Agent Relay",
+      appEyebrow: "Apps on your data",
+      appTitle: "Custom apps and persistent agents, sharing the same workspace",
+      appDesc: "Your apps read and write directly to your own tables and pages while agents plan, build, and review in the background.",
+      deliverableTag: "Live deliverable",
+      deliverableTitle: "Nolo 3D World-Maker",
+      deliverableDesc: "A playable 3D building app shipped with Nolo Agents—try it in the browser, with workspace drafts and controller settings backed by your own Table.",
+      deliverableAction: "Try /game",
     },
     relay: {
       label: "A real handoff",
       done: "Review passed",
-      replay: "Replay",
       viewRun: "View this run",
-      note: "Replayed from a real run: one sentence in, three agents handing off across two computers.",
+      note: "Recorded run: one prompt, three agents handing off across two machines.",
       steps: [
         { role: "Plan", model: "GPT", machine: "Mac", seconds: "9.7s" },
         { role: "Build", model: "DeepSeek", machine: "Linux", seconds: "12.7s" },
         { role: "Review", model: "Gemini", machine: "Mac", seconds: "17.7s" },
       ],
     },
-    pillars: {
-      title: "Three things that make it a team",
+    steps: {
+      title: "How a team runs in Nolo",
       items: [
         {
-          title: "A companion that\u00a0stays",
-          body: "Each agent keeps its name, role, model and memory, and gets to know you better the more you work together. Call it next week and it is still the same one.",
-          example: "Tell it once to answer in English and lead with the conclusion, and it already does so in a brand-new conversation. Switch models and you don't start over.",
+          num: "01",
+          title: "Define persistent agents",
+          body: "Each agent keeps its role, model, and long-term memory across conversations.",
         },
         {
-          title: "It hands off by itself",
-          body: "When one finishes, the next one picks it up, and you can have a model from another vendor check the work. Say one sentence, then go do something else.",
+          num: "02",
+          title: "Work directly on your data",
+          body: "Agents collaborate around your tables, pages, and custom apps—handing off automatically.",
         },
         {
-          title: "You pick",
-          body: "Which model takes each step, and where it runs. Models: your subscriptions, your own API keys, or local models. Machines: your Mac, your Linux box, your own server.",
+          num: "03",
+          title: "Cross-check and ship",
+          body: "An independent model reviews the work with traceable outputs before it lands.",
         },
       ],
     },
-    orchestration: {
-      title: "More than one way to work together",
-      lead: "Split a task across agents, send one question to several models at once, or have them answer on their own and then cross-check, with disagreements kept on the record. No flowchart to draw.",
-    },
-    compare: {
-      title: "You already juggle several AIs by hand. Nolo makes them one team.",
-      lead: "What you do across tabs today becomes one conversation with agents you define.",
-      handLabel: "Juggling AI windows yourself",
-      handItems: ["Copy context between tabs by\u00a0hand", "Paste output into another model to check it", "Start over when a subscription hits its limit", "Conclusions scattered across chat\u00a0logs"],
-      noloItems: ["Agents keep their role, prompt, model and memory", "An independent agent reviews the\u00a0work", "Switch agents mid-conversation; history carries over", "Conclusions land in pages and\u00a0docs"],
-    },
+    traits: [
+      "Your subscriptions, API keys (BYOK), or local models",
+      "Run locally or in the cloud",
+      "Open-source client, your data stays yours",
+    ],
     faq: {
       title: "Questions people ask",
       items: [
         {
           question: "How is this different from giving an AI skills or MCP tools?",
-          answer: "Those add abilities to one agent. Nolo runs a team: who does the work, whose subscription pays for it, which computer it runs on, who picks it up next, and who reviews it.",
-        },
-        {
-          question: "Can I use my own subscriptions?",
-          answer: "Yes. Your subscriptions, your own API keys (BYOK) and local models all work.",
+          answer: "Skills and MCP add capabilities to one agent. Nolo coordinates a team—who builds, who reviews, where it runs, and what data it operates on.",
         },
         {
           question: "Where do the agents run?",
-          answer: "On a computer or server you have connected. It needs to be switched on and running nolo connect. If an agent uses a subscription you signed into on that machine, the sign-in there has to still be valid.",
+          answer: "In the cloud or on a computer you connect via nolo connect. Local machines stay in your control and must be online when targeted.",
         },
         {
           question: "Where do my conversations and data live?",
-          answer: "When agents run on your own computers, files and commands stay on those machines. The client is open source, so you can read exactly what it does and what it sends.",
-        },
-      ],
-    },
-    whyNow: {
-      title: "Why now",
-      lead: "Three things are already true for many people who use AI every day.",
-      items: [
-        {
-          title: "More than one AI, already paid for",
-          body: "Many people already pay for several AI subscriptions or keys, each good at something different. What's missing is a way to make them work together.",
-        },
-        {
-          title: "Agents can finish real work",
-          body: "An agent can now take a whole piece of work from plan to checked result on its own. Handing off between agents is the next step.",
-        },
-        {
-          title: "Your work lives on several devices",
-          body: "A laptop, a desktop, a server, a phone. The work should run where your files and tools already are.",
+          answer: "When agents run on your own machines, files and commands stay there. The client is open source so you can audit what it does.",
         },
       ],
     },
     closing: {
-      label: "Closing",
-      lead: "AI can research, build, compare, check, and move in parallel.",
-      lines: ["Why you do it.", "What good looks like.", "What you truly want to make."],
-      end: "That stays with you.",
-      trust: ["Open-source client", "Releases match public source", "Your subscriptions or BYOK"],
-      source: "View source",
+      label: "Get started",
+      title: "Put your AI team to work.",
+      trust: ["Open-source client", "Releases match public source"],
+      source: "View source",
+      makerLead: "Built by independent developer Zhang Bin ·",
+      makerNote: "Used daily to build and run Nolo itself",
     },
   },
 };
@@ -112,101 +94,85 @@ const en = {
 const zhCN = {
   homeLandingV2: {
     hero: {
-      tag: "用你自己的订阅或 Key · 客户端开源",
-      title: "你的 AI 团队，\n自己接力把活干完。",
-      lead: "它们会拆分任务、分头干活，还会互相讨论、互相检查。\n用哪个模型、在你连上的哪台电脑上跑，由你来定。",
+      title: "让你的 AI 团队，\n在你的数据上持续干活。",
+      lead: "围绕你的表格、文档与应用，用自然语言组建多个 Agent 持续协作、审查并交付结果。",
     },
     cta: {
-      primary: "开始一个任务",
+      primary: "免费开始",
+      workspace: "进入工作区",
       download: "下载 Nolo",
+      starterNote: "注册即可免费开始 · 按实际消耗计费",
+    },
+    stage: {
+      label: "用户自建 App 与 Agent 接力协作",
+      appEyebrow: "长在你的数据上",
+      appTitle: "自建应用与持久 Agent，共用同一份工作区数据",
+      appDesc: "你制作的应用直接读写自己的表格与文档，持久化 Agent 在后台持续规划、执行、审查并沉淀结果。",
+      deliverableTag: "真实交付物",
+      deliverableTitle: "Nolo 3D 世界构建器",
+      deliverableDesc: "由 Nolo Agent 协作交付的可交互 3D 沙盒——不仅是一个静态网页，登录工作区后世界草稿与手柄设置可直接存入你自己的 Table。",
+      deliverableAction: "打开 /game 试玩",
     },
     relay: {
       label: "一次真实的接力",
       done: "审查通过",
-      replay: "重播",
       viewRun: "查看这次运行",
-      note: "这是一次真实运行的回放：你说一句话，三个 Agent 在两台电脑上接力完成。",
+      note: "真实运行记录：一句话触发，三个 Agent 在两台机器上接力完成。",
       steps: [
         { role: "规划", model: "GPT", machine: "Mac", seconds: "9.7 秒" },
         { role: "实现", model: "DeepSeek", machine: "Linux", seconds: "12.7 秒" },
         { role: "审查", model: "Gemini", machine: "Mac", seconds: "17.7 秒" },
       ],
     },
-    pillars: {
-      title: "它为什么是一支团队",
+    steps: {
+      title: "一支 AI 团队如何运转",
       items: [
         {
-          title: "长期的同伴",
-          body: "每个 Agent 都有自己的名字、角色、模型和记忆，越用越懂你。下周再叫它，还是它。",
-          example: "你说过一次「回复用中文、先给结论」，新开的对话它直接照做。换了模型，也不用从头教。",
+          num: "01",
+          title: "定义持久 Agent",
+          body: "每个 Agent 长期保留角色、模型与记忆，跨对话持续协作，不用每次重教。",
         },
         {
-          title: "自己接力",
-          body: "一个做完，下一个自然接上；还可以让另一家的模型来把关。你说一句话，就可以去做别的事。",
+          num: "02",
+          title: "围绕你的数据接力",
+          body: "直接读写你的表格、文档与自建 App，一步完成后自动唤醒下一棒。",
         },
         {
-          title: "你来挑",
-          body: "每个 Agent 用哪个模型、在哪台电脑上跑，都由你决定。模型：你的订阅、自带 Key、本地模型。机器：你的 Mac、Linux、你自己的服务器。",
+          num: "03",
+          title: "独立审查并交付",
+          body: "由另一家模型独立把关，保留分歧与完整过程证据，结论沉淀可追溯。",
         },
       ],
     },
-    orchestration: {
-      title: "协作不只有一种方式",
-      lead: "把任务拆给不同 Agent，把同一个问题同时交给多个模型，或让它们先各自作答、再互相复议，有分歧也会如实留下。不用你画流程图。",
-    },
-    compare: {
-      title: "你已经在手动拼好几个 AI 了。Nolo 让它们成为一支团队。",
-      lead: "以前在几个窗口之间来回做的事，现在放进一段对话，交给你定义的 Agent 一起完成。",
-      handLabel: "自己开几个 AI 窗口拼",
-      handItems: ["在窗口之间手动搬上下文", "把结果复制给另一个模型挑错", "订阅额度用完就得重开对话", "结论散落在各个聊天记录里"],
-      noloItems: ["Agent 长期保留角色、提示词、模型和记忆", "另一个 Agent 独立检查", "同一段对话里换 Agent，历史接着用", "结论沉淀成页面和文档"],
-    },
+    traits: [
+      "自带订阅、API Key（BYOK）或本地模型",
+      "本地或云端运行",
+      "客户端开源，数据归你所有",
+    ],
     faq: {
       title: "常见问题",
       items: [
         {
           question: "这和给 AI 装 skill、接 MCP 有什么不同？",
-          answer: "那些是给一个 Agent 加能力。Nolo 管的是一支团队：谁来做、用谁的订阅、在哪台电脑上、做完谁接、谁来审。",
-        },
-        {
-          question: "能用我自己的订阅吗？",
-          answer: "可以。你的订阅、自带的 API Key（BYOK）和本地模型都能用。",
+          answer: "skill 和 MCP 是给单个 Agent 加能力；Nolo 管理的是一支团队——谁来做、谁来审、在哪台机器跑、围绕哪些数据持续协作。",
         },
         {
           question: "Agent 跑在哪里？",
-          answer: "在你连上的电脑或服务器上。那台机器需要开着，并运行 nolo connect；如果 Agent 用的是在那台机器上登录的订阅，那边的登录要仍然有效。",
+          answer: "可在云端运行，也可跑在你通过 nolo connect 连上的 Mac、Linux 或自有服务器上（目标机器需在线）。",
         },
         {
-          question: "我的对话和数据在哪？",
-          answer: "Agent 跑在你自己的电脑上时，文件和命令都留在那台机器上。客户端开源，它做了什么、发出了什么，你都可以看到。",
-        },
-      ],
-    },
-    whyNow: {
-      title: "为什么是现在",
-      lead: "下面三件事，在很多天天用 AI 的人身上已经同时发生。",
-      items: [
-        {
-          title: "订阅已经不止一家",
-          body: "很多人同时付着好几家 AI 的订阅或 Key，各有所长。缺的是让它们一起干活的方式。",
-        },
-        {
-          title: "Agent 已能独立干完一段活",
-          body: "从规划、动手到自查，一个 Agent 已经能自己完成一整段工作。下一步是让它们彼此接力。",
-        },
-        {
-          title: "你不只有一台设备",
-          body: "笔记本、台式机、服务器、手机。活应该在你的文件和工具所在的那台机器上跑。",
+          question: "我的对话和数据归谁？",
+          answer: "在自有机器上运行时，文件与命令留在本地；客户端代码开源，行为可审计，数据归你所有。",
         },
       ],
     },
     closing: {
-      label: "结语",
-      lead: "AI 可以研究、执行、比较、检查和并行推进。",
-      lines: ["你为什么做。", "什么是好的。", "你真正想创造什么。"],
-      end: "始终是你。",
-      trust: ["客户端开源", "发布版本可对应源码", "用你的订阅或自带 Key"],
+      label: "开始使用",
+      title: "让你的 AI 团队开始干活。",
+      trust: ["客户端开源", "发布版本可对应源码"],
       source: "查看源码",
+      makerLead: "独立开发者张斌出品 ·",
+      makerNote: "Nolo 本身也运行在这套工作区与 Agent 接力之上",
     },
   },
 };
@@ -214,101 +180,85 @@ const zhCN = {
 const zhHant = {
   homeLandingV2: {
     hero: {
-      tag: "用你自己的訂閱或 Key · 客戶端開源",
-      title: "你的 AI 團隊，\n自己接力把活幹完。",
-      lead: "它們會拆分任務、分頭幹活，還會互相討論、互相檢查。\n用哪個模型、在你連上的哪台電腦上跑，由你來定。",
+      title: "讓你的 AI 團隊，\n在你的資料上持續工作。",
+      lead: "圍繞你的表格、文件與應用，用自然語言組建多個 Agent 持續協作、審查並交付結果。",
     },
     cta: {
-      primary: "開始一個任務",
+      primary: "免費開始",
+      workspace: "進入工作區",
       download: "下載 Nolo",
+      starterNote: "註冊即可免費開始 · 按實際消耗計費",
+    },
+    stage: {
+      label: "用戶自建 App 與 Agent 接力協作",
+      appEyebrow: "長在你的資料上",
+      appTitle: "自建應用與持久 Agent，共用同一份工作區資料",
+      appDesc: "你製作的應用直接讀寫自己的表格與文件，持久化 Agent 在背景持續規劃、執行、審查並沉澱結果。",
+      deliverableTag: "真實交付物",
+      deliverableTitle: "Nolo 3D 世界構建器",
+      deliverableDesc: "由 Nolo Agent 協作交付的可互動 3D 沙盒——不只是靜態網頁，登入工作區後世界草稿與手把設定可直接寫入你自己的 Table。",
+      deliverableAction: "開啟 /game 試玩",
     },
     relay: {
       label: "一次真實的接力",
       done: "審查通過",
-      replay: "重播",
       viewRun: "查看這次運行",
-      note: "這是一次真實運行的回放：你說一句話，三個 Agent 在兩台電腦上接力完成。",
+      note: "真實運行記錄：一句話觸發，三個 Agent 在兩台機器上接力完成。",
       steps: [
         { role: "規劃", model: "GPT", machine: "Mac", seconds: "9.7 秒" },
         { role: "實現", model: "DeepSeek", machine: "Linux", seconds: "12.7 秒" },
         { role: "審查", model: "Gemini", machine: "Mac", seconds: "17.7 秒" },
       ],
     },
-    pillars: {
-      title: "它為什麼是一支團隊",
+    steps: {
+      title: "一支 AI 團隊如何運轉",
       items: [
         {
-          title: "長期的同伴",
-          body: "每個 Agent 都有自己的名字、角色、模型和記憶，越用越懂你。下週再叫它，還是它。",
-          example: "你說過一次「回應用中文、先給結論」，新開的對話它直接照做。換了模型，也不用從頭教。",
+          num: "01",
+          title: "定義持久 Agent",
+          body: "每個 Agent 長期保留角色、模型與記憶，跨對話持續協作。",
         },
         {
-          title: "自己接力",
-          body: "一個做完，下一個自然接上；還可以讓另一家的模型來把關。你說一句話，就可以去做別的事。",
+          num: "02",
+          title: "圍繞你的資料接力",
+          body: "直接讀寫你的表格、文件與自建 App，一步完成後自動喚醒下一棒。",
         },
         {
-          title: "你來挑",
-          body: "每個 Agent 用哪個模型、在哪台電腦上跑，都由你決定。模型：你的訂閱、自帶 Key、本地模型。機器：你的 Mac、Linux、你自己的伺服器。",
+          num: "03",
+          title: "獨立審查並交付",
+          body: "由另一家模型獨立把關，保留分歧與完整過程證據。",
         },
       ],
     },
-    orchestration: {
-      title: "協作不只有一種方式",
-      lead: "把任務拆給不同 Agent，把同一個問題同時交給多個模型，或讓它們先各自作答、再互相複議，有分歧也會如實留下。不用你畫流程圖。",
-    },
-    compare: {
-      title: "你已經在手動拼好幾個 AI 了。Nolo 讓它們成為一支團隊。",
-      lead: "以前在幾個視窗之間來回做的事，現在放進一段對話，交給你看定義的 Agent 一起完成。",
-      handLabel: "自己開幾個 AI 視窗拼",
-      handItems: ["在視窗之間手動搬上下文", "把結果複製給另一個模型挑錯", "訂閱額度用完就得重開對話", "結論散落在各個聊天記錄裡"],
-      noloItems: ["Agent 長期保留角色、提示詞、模型和記憶", "另一個 Agent 獨立檢查", "同一段對話裡換 Agent，歷史接著用", "結論沉澱成頁面和文檔"],
-    },
+    traits: [
+      "自帶訂閱、API Key（BYOK）或本機模型",
+      "本機或雲端運行",
+      "用戶端開源，資料歸你所有",
+    ],
     faq: {
       title: "常見問題",
       items: [
         {
           question: "這和給 AI 裝 skill、接 MCP 有什麼不同？",
-          answer: "那些是給一個 Agent 加能力。Nolo 管的是一支團隊：誰來做、用誰的訂閱、在哪台電腦上、做完誰接、誰來審。",
-        },
-        {
-          question: "能用我自己的訂閱嗎？",
-          answer: "可以。你的訂閱、自帶的 API Key（BYOK）和本地模型都能用。",
+          answer: "skill 和 MCP 是給單個 Agent 加能力；Nolo 管理的是一支團隊——誰來做、誰來審、在哪台機器跑、圍繞哪些資料持續協作。",
         },
         {
           question: "Agent 跑在哪裡？",
-          answer: "在你連上的電腦或伺服器上。那台機器需要開著，並運行 nolo connect；如果 Agent 用的是在那台機器上登入的訂閱，那邊的登入要仍然有效。",
+          answer: "可在雲端運行，也可跑在你透過 nolo connect 連上的 Mac、Linux 或自有伺服器上。",
         },
         {
-          question: "我的對話和數據在哪？",
-          answer: "Agent 跑在你自己的電腦上時，文件和命令都留在那台機器上。客戶端開源，它做了什麼、發出了什麼，你都可以看到。",
-        },
-      ],
-    },
-    whyNow: {
-      title: "為什麼是現在",
-      lead: "下面三件事，在很多天天用 AI 的人身上已經同時發生。",
-      items: [
-        {
-          title: "訂閱已經不只一家",
-          body: "很多人同時付著好幾家 AI 的訂閱或 Key，各有所長。缺的是讓它們一起幹活的方式。",
-        },
-        {
-          title: "Agent 已能獨立幹完一段活",
-          body: "從規劃、動手到自查，一個 Agent 已經能自己完成一整段工作。下一步是讓它們彼此接力。",
-        },
-        {
-          title: "你不只有一台裝置",
-          body: "筆電、桌機、伺服器、手機。活應該在你的檔案和工具所在的那台機器上跑。",
+          question: "我的對話和資料歸誰？",
+          answer: "在自有機器上運行時，檔案與命令留在本地；用戶端程式碼開源，行為可審計。",
         },
       ],
     },
     closing: {
-      label: "結語",
-      lead: "AI 可以研究、執行、比較、檢查和並行推進。",
-      lines: ["你為什麼做。", "什麼是好的。", "你真正想創造什麼。"],
-      end: "始終是你。",
-      trust: ["客戶端開源", "發布版本可對應源碼", "用你的訂閱或自帶 Key"],
+      label: "開始使用",
+      title: "讓你的 AI 團隊開始工作。",
+      trust: ["用戶端開源", "發布版本可對應源碼"],
       source: "查看源碼",
+      makerLead: "獨立開發者張斌出品 ·",
+      makerNote: "Nolo 本身也運行在這套工作區與 Agent 接力之上",
     },
   },
 };
@@ -316,101 +266,85 @@ const zhHant = {
 const ja = {
   homeLandingV2: {
     hero: {
-      tag: "自分のサブスクリプションや API キーを使用 · クライアントはオープンソース",
-      title: "あなたの AI チームが、\n自律してタスクを引き継ぐ。",
-      lead: "タスクを分割し、並行して進め、互いに議論し、チェックし合います。\n各ステップで使うモデルも、実行する接続先コンピューターも、すべてあなたが選べます。",
+      title: "あなたの AI チームが、\nあなたのデータで動き続ける。",
+      lead: "テーブル、ページ、自作アプリを軸に複数のエージェントを組み、協調・レビュー・納品まで一貫して進められます。",
     },
     cta: {
-      primary: "タスクを始める",
+      primary: "無料で始める",
+      workspace: "ワークスペースを開く",
       download: "Nolo をダウンロード",
+      starterNote: "登録してすぐ無料で開始 · 使った分だけ課金",
+    },
+    stage: {
+      label: "自作アプリとエージェントの連携",
+      appEyebrow: "自分のデータの上で動くアプリ",
+      appTitle: "自作アプリと永続エージェントが同じワークスペースを共有",
+      appDesc: "アプリは自分のテーブルやページを直接読み書きし、エージェントが裏側で計画・実装・レビューを続けます。",
+      deliverableTag: "実際の成果物",
+      deliverableTitle: "Nolo 3D ワールドビルダー",
+      deliverableDesc: "Nolo エージェントで構築された遊べる 3D サンドボックス。ワークスペース連携時はワールド下書きやパッド設定を自分の Table に保存できます。",
+      deliverableAction: "/game を試す",
     },
     relay: {
-      label: "実際のタスク引き継ぎ",
+      label: "実際のリレー記録",
       done: "レビュー通過",
-      replay: "もう一度再生",
       viewRun: "この実行を見る",
-      note: "実際の実行記録より：一言指示するだけで、3 つの Agent が 2 台のコンピューターにまたがって連携・完結します。",
+      note: "実測ログ：ひとことの指示で 3 つのエージェントが 2 台のマシンをまたいで完遂。",
       steps: [
         { role: "計画", model: "GPT", machine: "Mac", seconds: "9.7 秒" },
         { role: "実装", model: "DeepSeek", machine: "Linux", seconds: "12.7 秒" },
         { role: "レビュー", model: "Gemini", machine: "Mac", seconds: "17.7 秒" },
       ],
     },
-    pillars: {
-      title: "チームとして機能する 3 つの理由",
+    steps: {
+      title: "Nolo でチームが動く仕組み",
       items: [
         {
-          title: "ずっとそばにいるパートナー",
-          body: "各 Agent は名前、役割、モデル、記憶を保持し、使い込むほどあなたを理解します。来週呼び出しても、変わらずその Agent です。",
-          example: "一度「日本語で回答し、結論から先に書いて」と伝えれば、新しい会話でもそのまま従います。モデルを変えても最初から教え直す必要はありません。",
+          num: "01",
+          title: "永続エージェントを定義",
+          body: "役割・モデル・長期記憶を保持したまま、会話をまたいで働き続けます。",
         },
         {
-          title: "自動でリレー・引き継ぎ",
-          body: "ひとつの作業が終われば次の Agent が自然に引き継ぎ、他社モデルに品質チェックを任せることも可能です。一言指示を出したら、別の作業に移れます。",
+          num: "02",
+          title: "自分のデータ上でリレー",
+          body: "テーブル・ページ・自作アプリを直接操作し、次工程へ自動で引き継ぎます。",
         },
         {
-          title: "あなたが選べる自由",
-          body: "どのステップをどのモデルが担当し、どのマシンで実行するかは自由です。モデル：契約中のサブスク、持ち込み API キー（BYOK）、ローカルモデル。マシン：Mac、Linux、自前のサーバー。",
+          num: "03",
+          title: "独立レビューで仕上げる",
+          body: "別モデルが独立して検証し、根拠と結果を追跡可能な形で残します。",
         },
       ],
     },
-    orchestration: {
-      title: "連携方法はひとつだけではない",
-      lead: "タスクを複数の Agent に分担させる、ひとつの質問を複数モデルへ同時に投げる、または各自で回答させてから突き合わせ、食い違いも記録としてそのまま残す。フローチャートを描く必要はありません。",
-    },
-    compare: {
-      title: "複数の AI を手作業で切り替えるのは終わり。Nolo がひとつのチームにします。",
-      lead: "これまで複数のタブを行き来して行っていた作業が、あなたが定義した Agent たちとのひとつの会話にまとまります。",
-      handLabel: "複数の AI ウィンドウを手作業で操作",
-      handItems: ["タブ間で文脈を手作業でコピー", "出力を別のモデルに貼り付けてチェック", "サブスクの上限に達したら最初からやり直し", "結論がチャット履歴のあちこちに散らばる"],
-      noloItems: ["Agent は役割・プロンプト・モデル・記憶を長期保持", "独立した Agent が客観的にレビュー", "同じ会話内で Agent を切り替えても履歴を継承", "結論はページやドキュメントとして蓄積"],
-    },
+    traits: [
+      "ご自身のサブスク・API キー（BYOK）・ローカルモデル対応",
+      "ローカルまたはクラウドで実行",
+      "オープンソースクライアント・データは自分の手元に",
+    ],
     faq: {
       title: "よくある質問",
       items: [
         {
-          question: "AI に skill や MCP を導入するのと何が違うのですか？",
-          answer: "それらは単一の Agent に機能を追加するものです。Nolo はチーム全体を管理します：誰が担当し、誰のサブスクを使い、どのマシンで動かし、終わったら誰が引き継ぎ、誰がレビューするかを担います。",
+          question: "単一 AI にスキルや MCP を足すのと何が違いますか？",
+          answer: "スキルや MCP は 1 体の能力拡張です。Nolo は誰が作り、誰がレビューし、どこで動かすかというチーム全体を運用します。",
         },
         {
-          question: "手持ちのサブスクリプションは使えますか？",
-          answer: "はい。ご契約中のサブスクリプション、お持ちの API キー（BYOK）、ローカルモデルのいずれも利用可能です。",
+          question: "エージェントはどこで動きますか？",
+          answer: "クラウド、または nolo connect で接続したご自身の Mac / Linux / サーバー上で実行できます。",
         },
         {
-          question: "Agent はどこで実行されますか？",
-          answer: "接続済みのコンピューターまたはサーバー上で動きます。そのマシンが起動しており、nolo connect が実行されている必要があります。また、マシン上でログインしたサブスクを利用する場合は、その認証が有効である必要があります。",
-        },
-        {
-          question: "会話内容やデータはどこに保存されますか？",
-          answer: "ご自身のコンピューターで Agent を実行する場合、ファイルや実行コマンドはそのマシン内にとどまります。クライアントはオープンソースであり、何を実行し何を送信しているかをすべて確認できます。",
-        },
-      ],
-    },
-    whyNow: {
-      title: "なぜ今なのか",
-      lead: "毎日 AI を使う多くの人にとって、次の三つはすでに当たり前になっています。",
-      items: [
-        {
-          title: "AI の契約はひとつではない",
-          body: "複数の AI のサブスクリプションや API キーを持ち、得意なことで使い分けている人は少なくありません。足りないのは、それらを一緒に働かせる仕組みです。",
-        },
-        {
-          title: "Agent はひとまとまりの仕事をこなせる",
-          body: "計画から実装、自己チェックまで、一つの Agent が自分で仕事をやり切れるようになりました。次は、Agent 同士で引き継ぐことです。",
-        },
-        {
-          title: "デバイスは一台ではない",
-          body: "ノート PC、デスクトップ、サーバー、スマートフォン。仕事は、ファイルとツールがあるそのマシンで動くべきです。",
+          question: "会話やデータはどこに保存されますか？",
+          answer: "自分のマシンで実行する場合、ファイルとコマンドは手元に残ります。クライアントはオープンソースで監査可能です。",
         },
       ],
     },
     closing: {
-      label: "おわりに",
-      lead: "AI は調査、実装、比較、検証、そして並行しての進行を担えます。",
-      lines: ["なぜそれを作るのか。", "何が良いものなのか。", "あなたが本当に生み出したいものは何か。"],
-      end: "それを決めるのは、いつだってあなたです。",
-      trust: ["オープンソースクライアント", "公開ソースと一致するリリース", "手持ちのサブスクまたは BYOK を利用可能"],
-      source: "ソースコードを見る",
+      label: "さあ始めよう",
+      title: "あなたの AI チームを動かそう。",
+      trust: ["オープンソースクライアント", "リリースと公開ソースが一致"],
+      source: "ソースを見る",
+      makerLead: "個人開発者 Zhang Bin が開発 ·",
+      makerNote: "Nolo 自身の開発・運用にも毎日使われています",
     },
   },
 };
@@ -418,101 +352,257 @@ const ja = {
 const ko = {
   homeLandingV2: {
     hero: {
-      tag: "기존 구독 또는 API 키 사용 · 오픈소스 클라이언트",
-      title: "당신의 AI 팀이\n스스로 바통을 넘기며 일합니다.",
-      lead: "작업을 나누고, 병렬로 실행하며, 서로 논의하고 검토합니다.\n모든 단계에서 사용할 모델과 실행할 연결 컴퓨터를 직접 선택할 수 있습니다.",
+      title: "내 데이터 위에서 계속 일하는\n나만의 AI 팀.",
+      lead: "테이블, 페이지, 직접 만든 앱을 중심으로 여러 에이전트를 구성해 협업·검토·완료까지 자동으로 이어갑니다.",
     },
     cta: {
-      primary: "작업 시작하기",
+      primary: "무료로 시작하기",
+      workspace: "워크스페이스 열기",
       download: "Nolo 다운로드",
+      starterNote: "가입 즉시 무료 시작 · 사용한 만큼 결제",
+    },
+    stage: {
+      label: "사용자 제작 앱과 에이전트 협업",
+      appEyebrow: "내 데이터 위의 앱",
+      appTitle: "직접 만든 앱과 영속 에이전트가 같은 워크스페이스를 공유",
+      appDesc: "앱이 내 테이블과 페이지를 직접 읽고 쓰는 동안, 에이전트가 백그라운드에서 계획·구현·검토를 이어갑니다.",
+      deliverableTag: "실제 결과물",
+      deliverableTitle: "Nolo 3D 월드 빌더",
+      deliverableDesc: "Nolo 에이전트와 함께 만든 실행 가능한 3D 샌드박스 앱입니다. 워크스페이스에서는 월드 초안과 패드 설정을 내 Table에 저장합니다.",
+      deliverableAction: "/game 실행해보기",
     },
     relay: {
-      label: "실제 바통 터치",
+      label: "실제 릴레이 기록",
       done: "검토 통과",
-      replay: "다시 재생",
       viewRun: "이 실행 보기",
-      note: "실제 실행 리플레이: 문장 하나로 시작해 세 Agent가 두 대의 컴퓨터를 넘나들며 이어받아 완수했습니다.",
+      note: "실제 실행 기록: 한 문장으로 세 에이전트가 두 대의 머신에서 이어서 완료.",
       steps: [
-        { role: "기획", model: "GPT", machine: "Mac", seconds: "9.7초" },
+        { role: "계획", model: "GPT", machine: "Mac", seconds: "9.7초" },
         { role: "구현", model: "DeepSeek", machine: "Linux", seconds: "12.7초" },
         { role: "검토", model: "Gemini", machine: "Mac", seconds: "17.7초" },
       ],
     },
-    pillars: {
-      title: "하나의 팀이 되는 세 가지 이유",
+    steps: {
+      title: "Nolo에서 팀이 작동하는 방식",
       items: [
         {
-          title: "곁에 남는 동료",
-          body: "각 Agent는 이름, 역할, 모델, 기억을 그대로 유지하며 함께 일할수록 나를 더 잘 이해합니다. 다음 주에 다시 불러도 바로 그 Agent입니다.",
-          example: "한 번만 '한국어로 답변하고 결론부터 제시해 줘'라고 말해 두면 새로운 대화에서도 그대로 적용됩니다. 모델을 바꿔도 처음부터 다시 가르칠 필요가 없습니다.",
+          num: "01",
+          title: "영속 에이전트 정의",
+          body: "각 에이전트가 역할, 모델, 장기 기억을 유지한 채 대화를 넘어 협업합니다.",
         },
         {
-          title: "스스로 이어받는 협업",
-          body: "하나가 끝나면 다음 Agent가 자연스럽게 이어받고, 다른 제조사의 모델에 검토를 맡길 수도 있습니다. 한마디만 남겨두고 다른 일을 하러 가시면 됩니다.",
+          num: "02",
+          title: "내 데이터 위에서 자동 릴레이",
+          body: "테이블, 페이지, 커스텀 앱을 직접 다루며 다음 단계로 자동 인계합니다.",
         },
         {
-          title: "직접 선택하는 유연함",
-          body: "각 단계를 어떤 모델이 맡고 어디서 실행할지 직접 결정합니다. 모델: 이용 중인 구독, 보유한 API 키(BYOK), 로컬 모델. 기기: Mac, Linux, 개인 서버.",
+          num: "03",
+          title: "독립 검토 후 완료",
+          body: "다른 모델이 독립적으로 교차 검증하고 추적 가능한 결과를 남깁니다.",
         },
       ],
     },
-    orchestration: {
-      title: "협업 방식은 하나가 아닙니다",
-      lead: "작업을 여러 Agent에 분할하거나, 같은 질문을 여러 모델에 동시에 보내거나, 각자 답변한 뒤 서로 교차 검토하게 하여 이견까지 충실히 기록합니다. 복잡한 플로우차트를 그릴 필요가 없습니다.",
-    },
-    compare: {
-      title: "이미 여러 AI를 손으로 조합해 쓰고 계셨나요? Nolo가 하나의 팀으로 만듭니다.",
-      lead: "여러 브라우저 탭을 오가며 하던 작업을 이제 직접 정의한 Agent들과 하나의 대화 안에서 진행할 수 있습니다.",
-      handLabel: "여러 AI 창을 손으로 직접 전환",
-      handItems: ["탭 사이에서 맥락을 손으로 복사", "출력 결과를 다른 모델에 붙여넣어 검토", "구독 한도에 도달하면 대화를 처음부터 다시 시작", "채팅 기록 여기저기에 흩어지는 결론"],
-      noloItems: ["Agent가 역할, 프롬프트, 모델, 기억을 영구 유지", "독립된 Agent가 객관적으로 검토", "같은 대화 안에서 Agent를 전환해도 이전 기록 유지", "페이지와 문서로 축적되는 결론"],
-    },
+    traits: [
+      "내 구독, API 키(BYOK), 로컬 모델 모두 지원",
+      "로컬 또는 클라우드 실행",
+      "오픈소스 클라이언트, 데이터 소유권 보장",
+    ],
     faq: {
       title: "자주 묻는 질문",
       items: [
         {
-          question: "AI에 skill이나 MCP를 연결하는 것과 무엇이 다른가요?",
-          answer: "그것들은 하나의 Agent에 능력을 더해주는 것입니다. Nolo는 팀 전체를 조율합니다: 누가 일하고, 누구의 구독을 쓰며, 어느 컴퓨터에서 실행하고, 끝나면 누가 이어받고 누가 검토할지를 관리합니다.",
+          question: "단일 AI에 스킬이나 MCP를 붙이는 것과 무엇이 다른가요?",
+          answer: "스킬과 MCP는 하나의 에이전트에 기능을 더합니다. Nolo는 누가 만들고, 누가 검토하고, 어디서 실행할지 팀 전체를 조율합니다.",
         },
         {
-          question: "기존에 쓰던 구독을 그대로 사용할 수 있나요?",
-          answer: "네. 사용 중인 구독, 보유한 API 키(BYOK), 로컬 모델 모두 사용 가능합니다.",
+          question: "에이전트는 어디에서 실행되나요?",
+          answer: "클라우드나 nolo connect로 연결한 본인의 Mac, Linux, 서버에서 실행됩니다.",
         },
         {
-          question: "Agent는 어디서 실행되나요?",
-          answer: "연결된 컴퓨터나 서버에서 실행됩니다. 해당 기기가 켜져 있고 nolo connect가 실행 중이어야 합니다. 기기에서 로그인한 구독을 사용하는 경우 해당 인증이 유효해야 합니다.",
-        },
-        {
-          question: "내 대화와 데이터는 어디에 남나요?",
-          answer: "Agent가 본인의 컴퓨터에서 실행될 때 파일과 명령은 해당 기기에 그대로 남습니다. 클라이언트는 오픈소스이므로 어떤 작업을 수행하고 무엇을 전송하는지 직접 투명하게 확인할 수 있습니다.",
-        },
-      ],
-    },
-    whyNow: {
-      title: "왜 지금인가",
-      lead: "매일 AI를 쓰는 많은 사람에게 다음 세 가지는 이미 현실입니다.",
-      items: [
-        {
-          title: "AI 구독은 이미 하나가 아닙니다",
-          body: "여러 AI 구독이나 API 키를 함께 쓰며 잘하는 일에 따라 나눠 쓰는 사람이 많습니다. 부족한 것은 이들을 함께 일하게 하는 방법입니다.",
-        },
-        {
-          title: "Agent는 한 덩어리의 일을 끝낼 수 있습니다",
-          body: "계획부터 구현, 자체 점검까지 Agent 하나가 스스로 일을 끝낼 수 있게 되었습니다. 다음 단계는 Agent끼리 일을 이어받는 것입니다.",
-        },
-        {
-          title: "기기는 한 대가 아닙니다",
-          body: "노트북, 데스크톱, 서버, 휴대폰. 일은 파일과 도구가 있는 바로 그 기기에서 돌아가야 합니다.",
+          question: "내 대화와 데이터는 어디에 저장되나요?",
+          answer: "본인 머신에서 실행할 때 파일과 명령은 로컬에 남습니다. 클라이언트는 오픈소스로 투명하게 확인할 수 있습니다.",
         },
       ],
     },
     closing: {
-      label: "마치며",
-      lead: "AI는 조사하고, 만들고, 비교하고, 검토하며 병렬로 작업을 진행할 수 있습니다.",
-      lines: ["왜 만드는가.", "무엇이 좋은 것인가.", "진정으로 창조하고 싶은 것은 무엇인가."],
-      end: "그 답은 언제나 당신에게 있습니다.",
-      trust: ["오픈소스 클라이언트", "공개 소스와 일치하는 릴리스", "보유한 구독 또는 BYOK 사용 가능"],
-      source: "소스 코드 보기",
+      label: "시작하기",
+      title: "지금 AI 팀에게 일을 맡겨보세요.",
+      trust: ["오픈소스 클라이언트", "공개 소스와 일치하는 릴리스"],
+      source: "소스 보기",
+      makerLead: "독립 개발자 Zhang Bin 제작 ·",
+      makerNote: "Nolo 자체 개발과 운영에도 매일 사용합니다",
+    },
+  },
+};
+
+const de = {
+  homeLandingV2: {
+    hero: {
+      title: "Dein KI-Team,\ndirekt auf deinen eigenen Daten.",
+      lead: "Stelle dauerhafte Agenten rund um deine Tabellen, Seiten und Apps zusammen – sie planen, prüfen und liefern gemeinsam.",
+    },
+    cta: {
+      primary: "Kostenlos starten",
+      workspace: "Workspace öffnen",
+      download: "Nolo herunterladen",
+      starterNote: "Kostenloser Start nach Anmeldung · Nutzungsgerechte Abrechnung",
+    },
+    stage: {
+      label: "Eigene Apps und Agenten-Übergabe",
+      appEyebrow: "Apps auf deinen Daten",
+      appTitle: "Eigene Apps und dauerhafte Agenten im selben Workspace",
+      appDesc: "Deine Apps lesen und schreiben direkt in deine Tabellen und Seiten, während Agenten im Hintergrund planen, bauen und prüfen.",
+      deliverableTag: "Echtes Ergebnis",
+      deliverableTitle: "Nolo 3D World-Maker",
+      deliverableDesc: "Eine direkt im Browser spielbare 3D-Bau-App aus Nolo – im Workspace speichern Entwürfe und Controller-Einstellungen in deiner eigenen Table.",
+      deliverableAction: "/game ausprobieren",
+    },
+    relay: {
+      label: "Eine echte Übergabe",
+      done: "Prüfung bestanden",
+      viewRun: "Lauf ansehen",
+      note: "Aufgezeichneter Lauf: ein Satz, drei Agenten auf zwei Rechnern.",
+      steps: [
+        { role: "Planen", model: "GPT", machine: "Mac", seconds: "9,7s" },
+        { role: "Bauen", model: "DeepSeek", machine: "Linux", seconds: "12,7s" },
+        { role: "Prüfen", model: "Gemini", machine: "Mac", seconds: "17,7s" },
+      ],
+    },
+    steps: {
+      title: "So arbeitet ein Team in Nolo",
+      items: [
+        {
+          num: "01",
+          title: "Dauerhafte Agenten definieren",
+          body: "Jeder Agent behält Rolle, Modell und Langzeitgedächtnis über Gespräche hinweg.",
+        },
+        {
+          num: "02",
+          title: "Direkt auf deinen Daten übergeben",
+          body: "Agenten arbeiten auf deinen Tabellen, Seiten und Apps und übergeben automatisch weiter.",
+        },
+        {
+          num: "03",
+          title: "Unabhängig prüfen und liefern",
+          body: "Ein anderes Modell prüft das Ergebnis nachvollziehbar vor dem Abschluss.",
+        },
+      ],
+    },
+    traits: [
+      "Eigene Abos, API-Keys (BYOK) oder lokale Modelle",
+      "Lokal oder in der Cloud ausführen",
+      "Open-Source-Client, deine Daten bleiben deine",
+    ],
+    faq: {
+      title: "Häufige Fragen",
+      items: [
+        {
+          question: "Worin liegt der Unterschied zu Skills oder MCP-Tools?",
+          answer: "Skills und MCP erweitern einen einzelnen Agenten. Nolo koordiniert ein ganzes Team – wer baut, wer prüft, wo es läuft und auf welchen Daten.",
+        },
+        {
+          question: "Wo laufen die Agenten?",
+          answer: "In der Cloud oder auf einem per nolo connect verbundenen Mac, Linux-Rechner oder eigenen Server.",
+        },
+        {
+          question: "Wo bleiben meine Gespräche und Daten?",
+          answer: "Auf deinen eigenen Rechnern bleiben Dateien und Befehle lokal. Der Client ist Open Source und vollständig einsehbar.",
+        },
+      ],
+    },
+    closing: {
+      label: "Loslegen",
+      title: "Lass dein KI-Team an die Arbeit gehen.",
+      trust: ["Open-Source-Client", "Releases entsprechen dem öffentlichen Code"],
+      source: "Quellcode ansehen",
+      makerLead: "Entwickelt vom unabhängigen Entwickler Zhang Bin ·",
+      makerNote: "Täglich im Einsatz für Bau und Betrieb von Nolo selbst",
+    },
+  },
+};
+
+const es = {
+  homeLandingV2: {
+    hero: {
+      title: "Tu equipo de IA,\ntrabajando sobre tus propios datos.",
+      lead: "Crea agentes persistentes en torno a tus tablas, páginas y apps: colaboran, revisan y entregan resultados a tu manera.",
+    },
+    cta: {
+      primary: "Empezar gratis",
+      workspace: "Abrir espacio de trabajo",
+      download: "Descargar Nolo",
+      starterNote: "Empieza gratis al registrarte · Pago por uso",
+    },
+    stage: {
+      label: "Apps propias y relevo entre agentes",
+      appEyebrow: "Apps sobre tus datos",
+      appTitle: "Tus apps y agentes persistentes en el mismo espacio",
+      appDesc: "Tus apps leen y escriben directamente en tus tablas y páginas mientras los agentes planifican, construyen y revisan en segundo plano.",
+      deliverableTag: "Entregable real",
+      deliverableTitle: "Nolo 3D World-Maker",
+      deliverableDesc: "Una app 3D interactiva entregada con agentes de Nolo: pruébala en el navegador y guarda borradores y ajustes de mando en tu propia Table.",
+      deliverableAction: "Probar /game",
+    },
+    relay: {
+      label: "Un relevo real",
+      done: "Revisión aprobada",
+      viewRun: "Ver esta ejecución",
+      note: "Ejecución registrada: una instrucción, tres agentes relevándose en dos equipos.",
+      steps: [
+        { role: "Plan", model: "GPT", machine: "Mac", seconds: "9,7s" },
+        { role: "Build", model: "DeepSeek", machine: "Linux", seconds: "12,7s" },
+        { role: "Revisión", model: "Gemini", machine: "Mac", seconds: "17,7s" },
+      ],
+    },
+    steps: {
+      title: "Cómo trabaja un equipo en Nolo",
+      items: [
+        {
+          num: "01",
+          title: "Define agentes persistentes",
+          body: "Cada agente conserva su rol, modelo y memoria a largo plazo entre conversaciones.",
+        },
+        {
+          num: "02",
+          title: "Trabaja sobre tus datos",
+          body: "Los agentes operan directamente sobre tus tablas, páginas y apps con relevo automático.",
+        },
+        {
+          num: "03",
+          title: "Revisión independiente y entrega",
+          body: "Otro modelo revisa el trabajo con trazabilidad completa antes de cerrar.",
+        },
+      ],
+    },
+    traits: [
+      "Tus suscripciones, API keys (BYOK) o modelos locales",
+      "Ejecuta en local o en la nube",
+      "Cliente open source, tus datos siguen siendo tuyos",
+    ],
+    faq: {
+      title: "Preguntas frecuentes",
+      items: [
+        {
+          question: "¿En qué se diferencia de añadir skills o herramientas MCP?",
+          answer: "Skills y MCP amplían un solo agente. Nolo coordina un equipo: quién ejecuta, quién revisa, dónde corre y sobre qué datos trabaja.",
+        },
+        {
+          question: "¿Dónde se ejecutan los agentes?",
+          answer: "En la nube o en tu propio Mac, Linux o servidor conectado mediante nolo connect.",
+        },
+        {
+          question: "¿Dónde viven mis conversaciones y datos?",
+          answer: "Al ejecutarse en tus equipos, archivos y comandos permanecen locales. El cliente es de código abierto y auditable.",
+        },
+      ],
+    },
+    closing: {
+      label: "Empezar",
+      title: "Pon a trabajar a tu equipo de IA.",
+      trust: ["Cliente open source", "Versiones verificables con el código público"],
+      source: "Ver código",
+      makerLead: "Creado por el desarrollador independiente Zhang Bin ·",
+      makerNote: "Usado a diario para construir y mantener Nolo",
     },
   },
 };
@@ -523,4 +613,6 @@ export default {
   [Language.ZH_HANT]: { translation: zhHant },
   [Language.JA]: { translation: ja },
   [Language.KO]: { translation: ko },
-} as Partial<Record<Language, { translation: typeof en }>>;
+  [Language.DE]: { translation: de },
+  [Language.ES]: { translation: es },
+};

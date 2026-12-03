@@ -24,7 +24,7 @@ const good = <T>(value: T): McpResult<T> => ({ ok: true, value });
 const bad = (code: McpErrorCode): McpResult<never> => ({ ok: false, error: { code } });
 const uuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 
-/** Local authority ONLY: no hybrid store, sync, fetch, delete or raw record writes.
+/** Local authority ONLY: no hybrid store, sync, fetch or raw record writes.
  * The authenticated account and actual placement are bound by the host at construction. */
 export function createMcpLocalConnectionRepository(deps: {
   authority: AuthorityStore; broker: CredentialBroker; authenticatedUserId: string; placement: McpPlacement;
@@ -66,7 +66,7 @@ export function createMcpLocalConnectionRepository(deps: {
     const current = await fromContext(ctx);
     if (!current.ok || ctx.signal.aborted) return undefined;
     const c = current.value;
-    const ref = purpose === "endpoint" ? c.transport.endpointRef
+    const ref = purpose === "endpoint" ? (c.transport.kind === "streamable-http" ? c.transport.endpointRef : undefined)
       : (c.auth.kind === "bearer" ? c.auth.credentialRef : undefined);
     if (!ref) return undefined;
     const value = await broker.get(ref);
@@ -99,11 +99,11 @@ export function createMcpLocalConnectionRepository(deps: {
       const values: [string, string][] = [];
       const install = (value: string) => { const ref = refPrefix + randomUUID(); values.push([ref, value]); return ref; };
       const validValue = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 16384 && !v.includes("\0");
-      {
+      if (c.transport.kind === "streamable-http") {
         const value = input.endpoint;
         if (!validValue(value)) return bad("credential_unavailable");
-        (c.transport as { endpointRef: string }).endpointRef = install(value);
-      }
+        c.transport.endpointRef = install(value);
+      } else if (input.endpoint !== undefined || input.credential !== undefined) return bad("invalid_input");
       if (c.auth.kind === "bearer") {
         if (!validValue(input.credential)) return bad("invalid_input");
         c.auth.credentialRef = install(input.credential);
@@ -134,6 +134,15 @@ export function createMcpLocalConnectionRepository(deps: {
       const updated = await writer.update(connectionId, expectedRevision, { ...value, enabled });
       return updated.status === "updated" ? good(toMcpConnectionSummary({ ...row, enabled, revision: expectedRevision + 1 })) : bad("revision_conflict");
     },
+    async remove(connectionId: string, expectedRevision: number) {
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) return bad("invalid_input");
+      const row = await read(connectionId);
+      if (!row) return bad("forbidden");
+      if (row.revision !== expectedRevision) return bad("revision_conflict");
+      // As with updates, leave any HTTP broker refs unreachable; don't delete credentials here.
+      const removed = await writer.remove(connectionId, expectedRevision);
+      return removed.status === "updated" ? good({ connectionId }) : bad("revision_conflict");
+    },
     resolveEndpoint: (ctx: McpExecutionContext) => resolve(ctx, "endpoint"),
     async resolveCredential(ctx: McpExecutionContext) {
       if (ctx.connection.auth.kind === "oauth") {
@@ -154,5 +163,6 @@ export function createMcpLocalConnectionRepository(deps: {
   };
 }
 function installedRefs(c: McpConnectionWrite): string[] {
+ if (c.transport.kind === "stdio") return [];
  return [c.transport.endpointRef, ...(c.auth.kind === "bearer" ? [c.auth.credentialRef] : [])];
 }

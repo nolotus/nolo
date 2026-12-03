@@ -1,6 +1,4 @@
-import { useAccountSession } from "identity/useAccountSession";
-import { setUiPluginState } from "app/settings/settingThunks";
-import { useUiPlugins } from "app/hooks/index";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 // packages/ai/agent/web/PluginConfigPage.tsx
 //
 // 插件配置页 /plugins/:pluginId。
@@ -12,7 +10,7 @@ import { useUiPlugins } from "app/hooks/index";
 // 口径、CLOUD_PLUGIN_SPECS 契约均未改动。
 
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuBox,
   LuKey,
@@ -26,10 +24,7 @@ import {
   LuCloud,
 } from "react-icons/lu";
 import { toast } from "app/utils/toast";
-import { useAppDispatch, useAppSelector } from "app/store";
 import { useToken } from "identity";
-import { UI_PLUGIN_SPECS } from "app/plugins/uiPlugins";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { Link, useParams } from "app/routing";
 import {
   CLOUD_PLUGIN_SPECS,
@@ -52,6 +47,9 @@ import {
   type SecretsMap,
 } from "./pluginStatus";
 import McpConnectionsPanel from "./McpConnectionsPanel";
+import GmailConnectPanel from "./GmailConnectPanel";
+import GitHubConnectPanel from "./GitHubConnectPanel";
+import ZohoMailConnectPanel from "./ZohoMailConnectPanel";
 import { getMcpPresetSpec } from "../../../agent-runtime/mcpConnectionSpecs";
 import "./PluginExplore.css";
 
@@ -89,7 +87,7 @@ type CloudCardState = PluginCardState;
 // 当前身份与服务器快照：与原实现完全相同的取法（同源 origin 优先）。
 const usePluginEndpoint = () => {
   const currentToken = useToken();
-  const configuredServer = useAppSelector(selectRemoteServer);
+  const configuredServer = useRemoteServer();
   const currentServer =
     typeof window !== "undefined" && /^https?:\/\//.test(window.location.origin)
       ? window.location.origin.replace(/\/+$/, "")
@@ -1054,35 +1052,83 @@ const ExistingPluginConfig: React.FC<{ id: "agent-capabilities" | "data-sources"
   </div>
 );
 
-const UiPluginConfig: React.FC<{ id: "music" | "calendar" }> = ({ id }) => {
-  const dispatch = useAppDispatch();
-  // 按归属账号校验后的快照（FULL-IDENTITY-001）：非归属身份一律全 absent，
-  // 配置页的读写都不能建立在别的账号的启用状态上。
-  const uiPlugins = useUiPlugins();
-  const session = useAccountSession();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const spec = UI_PLUGIN_SPECS.find(item => item.id === id)!;
-  const save = async () => {
-    setSaving(true); setError(null);
-    try {
-      await dispatch(setUiPluginState({ id, value: uiPlugins[id] === "enabled" ? "disabled" : "enabled", session })).unwrap();
-    } catch (cause) {
-      const detail = cause && typeof cause === "object" && "message" in cause ? String(cause.message) : "";
-      const message = detail ? `插件设置保存失败：${detail}` : "插件设置保存失败，请重试";
-      setError(message); toast.error(message);
-    } finally { setSaving(false); }
-  };
-  return <div className="plugin-config-page" data-testid={`ui-plugin-config-${id}`}>
-    <BackToPlazaLink /><header className="plugin-config-page__head"><h1 className="plugin-config-page__title">{spec.title}</h1></header>
-    <section className="plugin-card plugin-card--full">
-      <p>{id === "music" ? "开启后在侧栏进入独立音乐面板。关闭不会删除音乐库或连接凭据。" : "开启后在侧栏显示日历占位面板；日程、提醒与同步尚未实现。"}</p>
-      <p role="status">{uiPlugins[id] === "enabled" ? "已开启" : uiPlugins[id] === "disabled" ? "已关闭" : "尚未创建"}</p>
-      <button className="plugin-btn-save" type="button" disabled={saving} onClick={() => void save()}>{saving ? "保存中…" : uiPlugins[id] === "enabled" ? "关闭插件" : uiPlugins[id] === "absent" ? "创建并开启" : "开启插件"}</button>
-      {error && <p role="alert">{error}</p>}
-      {uiPlugins[id] === "enabled" && <Link to={spec.path}>进入{spec.title}</Link>}
-    </section>
-  </div>;
+export type PluginConfigConnectionRoute =
+  | { kind: "gmail" }
+  | { kind: "google-calendar" }
+  | { kind: "github" }
+  | { kind: "zoho-mail" }
+  | { kind: "zoho-calendar" }
+  | { kind: "mcp"; presetId?: NonNullable<ReturnType<typeof getMcpPresetSpec>>["id"] }
+  | { kind: "other" };
+
+export function resolvePluginConfigRoute(pluginId: string): PluginConfigConnectionRoute {
+  if (pluginId === "mcp-gmail" || pluginId === "gmail") return { kind: "gmail" };
+  if (pluginId === "mcp-google-calendar" || pluginId === "google-calendar") {
+    return { kind: "google-calendar" };
+  }
+  if (pluginId === "mcp-github" || pluginId === "github") return { kind: "github" };
+  if (pluginId === "mcp-zoho-mail" || pluginId === "zoho-mail") {
+    return { kind: "zoho-mail" };
+  }
+  if (pluginId === "mcp-zoho-calendar" || pluginId === "zoho-calendar") {
+    return { kind: "zoho-calendar" };
+  }
+  const mcpPreset = pluginId.startsWith("mcp-") ? getMcpPresetSpec(pluginId.slice(4)) : undefined;
+  if (pluginId === "mcp" || mcpPreset) {
+    return { kind: "mcp", presetId: mcpPreset?.id };
+  }
+  return { kind: "other" };
+}
+
+export const PluginConnectionRouteView: React.FC<{
+  pluginId: string;
+  server: string;
+  token: string | null | undefined;
+}> = ({ pluginId, server, token }) => {
+  const route = resolvePluginConfigRoute(pluginId);
+  if (route.kind === "gmail") {
+    return <div className="plugin-config-page" data-testid="plugin-config-page">
+      <BackToPlazaLink />
+      <GmailConnectPanel server={server} token={token} />
+    </div>;
+  }
+  if (route.kind === "google-calendar") {
+    return (
+      <div className="plugin-config-page" data-testid="plugin-config-page">
+        <BackToPlazaLink />
+        <GmailConnectPanel
+          server={server}
+          token={token}
+          entryPreset="google-calendar"
+        />
+      </div>
+    );
+  }
+  if (route.kind === "github") {
+    return (
+      <div className="plugin-config-page" data-testid="plugin-config-page">
+        <BackToPlazaLink />
+        <GitHubConnectPanel server={server} token={token} />
+      </div>
+    );
+  }
+  if (route.kind === "zoho-mail" || route.kind === "zoho-calendar") {
+    return (
+      <div className="plugin-config-page" data-testid="plugin-config-page">
+        <BackToPlazaLink />
+        <ZohoMailConnectPanel server={server} token={token} entryPreset={route.kind} />
+      </div>
+    );
+  }
+  if (route.kind === "mcp") {
+    return (
+      <div className="plugin-config-page" data-testid="plugin-config-page">
+        <BackToPlazaLink />
+        <McpConnectionsPanel server={server} token={token} presetId={route.presetId} />
+      </div>
+    );
+  }
+  return null;
 };
 
 const PluginConfigPage: React.FC = () => {
@@ -1091,18 +1137,14 @@ const PluginConfigPage: React.FC = () => {
   const pluginId = params.pluginId ?? "";
   const { currentToken, currentServer } = usePluginEndpoint();
   if (pluginId === "agent-capabilities" || pluginId === "data-sources") return <ExistingPluginConfig id={pluginId} />;
-  if (pluginId === "music" || pluginId === "calendar") return <UiPluginConfig id={pluginId} />;
-  const mcpPreset = pluginId.startsWith("mcp-") ? getMcpPresetSpec(pluginId.slice(4)) : undefined;
-  if (pluginId === "mcp" || mcpPreset) {
+  const connectionRoute = resolvePluginConfigRoute(pluginId);
+  if (connectionRoute.kind !== "other") {
     return (
-      <div className="plugin-config-page" data-testid="plugin-config-page">
-        <BackToPlazaLink />
-        <McpConnectionsPanel
-          server={currentServer ?? ""}
-          token={currentToken}
-          presetId={mcpPreset?.id}
-        />
-      </div>
+      <PluginConnectionRouteView
+        pluginId={pluginId}
+        server={currentServer ?? ""}
+        token={currentToken}
+      />
     );
   }
   const spec = CLOUD_PLUGIN_SPECS.find((item) => item.id === pluginId);

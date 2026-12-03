@@ -1,12 +1,14 @@
 import { readSseFrames } from "../../agent-runtime/sseFrames";
 import { parseSseDataLineObject } from "../../agent-runtime/sseDataLine";
 import { projectChatUsage } from "./responsesJsonToChatCompletions";
+import { TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX } from "../../agent-runtime/toolDiscovery";
 import {
   toResponsesStreamFailure,
   extractOutputTextFromItem,
 } from "../../agent-runtime/responsesSseStream";
 import {
   extractReasoningFromResponseOutput,
+  extractToolCallsFromResponseOutput,
 } from "./responsesHelpers";
 import {
   normalizeResponsesToolArguments,
@@ -120,6 +122,7 @@ export function responsesStreamToChatCompletionsStream(
 
     let toolCount = 0;
     const toolList: ToolState[] = [];
+    const clientSearches = new Set<string>();
     const aliasToTool = new Map<string, ToolState>();
     // 身份未定的工具参数暂存桶：不分配 ordinal、不下发任何 tool_calls 帧
     const pendingBuckets: PendingToolBucket[] = [];
@@ -127,6 +130,7 @@ export function responsesStreamToChatCompletionsStream(
 
     let pendingTerminalChunk: Obj | null = null;
     let terminalErrorChunk: Obj | null = null;
+    let invalidToolSnapshot = false;
 
     const makeChunk = (
       delta: Record<string, unknown>,
@@ -539,6 +543,14 @@ export function responsesStreamToChatCompletionsStream(
           // 工具调用创建或文本 item 补正文
           if (type === "response.output_item.added" || type === "response.output_item.done") {
             const item = event.item as Record<string, any> | undefined;
+            if (item?.type === "tool_search_call" && item.execution === "client") {
+              if (typeof item.call_id === "string" && item.call_id) {
+                clientSearches.add(item.call_id);
+                const callId = TOOL_DISCOVERY_ID_PREFIX + item.call_id;
+                yield* applyIdentity([callId], { callId, itemId: "", name: TOOL_DISCOVERY_CALL_NAME }, undefined);
+              }
+              continue;
+            }
             if (item?.type === "message") {
               const itemText = extractOutputTextFromItem(item);
               if (itemText) {
@@ -630,6 +642,23 @@ export function responsesStreamToChatCompletionsStream(
 
             // 1. 从 completed.output 按 item 补齐 message 正文
             const outputItems = Array.isArray(resp?.output) ? resp.output : [];
+            const completedSearches = new Map<string, ReturnType<typeof extractToolCallsFromResponseOutput>[number]>();
+            try {
+              for (const call of extractToolCallsFromResponseOutput(resp, { strictSnapshot: true })) {
+                if (call.function.name === TOOL_DISCOVERY_CALL_NAME) completedSearches.set(call.id, call);
+              }
+              if ([...clientSearches].some((callId) => !completedSearches.has(TOOL_DISCOVERY_ID_PREFIX + callId))) {
+                throw new Error("Responses ended without a completed snapshot for tool discovery.");
+              }
+            } catch (error) {
+              invalidToolSnapshot = true;
+              terminalErrorChunk = makeErrorChunk({
+                message: error instanceof Error ? error.message : "Invalid tool discovery snapshot.",
+                code: "tool_discovery_history_incomplete",
+                type: "responses_stream_error",
+              });
+              continue;
+            }
             let itemIdx = 0;
             for (const outItem of outputItems) {
               if (outItem && typeof outItem === "object" && outItem.type === "message") {
@@ -664,7 +693,16 @@ export function responsesStreamToChatCompletionsStream(
             // 3. 从 completed.output 统一走 applyIdentity 恢复或补齐工具快照
             let itemOutputIdx = 0;
             for (const outItem of outputItems) {
-              if (outItem && typeof outItem === "object" && outItem.type === "function_call") {
+              if (outItem?.type === "tool_search_call" && outItem.execution === "client") {
+                const searchId = TOOL_DISCOVERY_ID_PREFIX + outItem.call_id;
+                const call = completedSearches.get(searchId);
+                completedSearches.delete(searchId);
+                if (call) yield* applyIdentity(
+                  [call.id],
+                  { callId: call.id, itemId: "", name: call.function.name },
+                  call.function.arguments,
+                );
+              } else if (outItem && typeof outItem === "object" && outItem.type === "function_call") {
                 const itemKeys: string[] = [];
                 if (typeof outItem.call_id === "string" && outItem.call_id) itemKeys.push(outItem.call_id);
                 if (typeof outItem.id === "string" && outItem.id) itemKeys.push(outItem.id);
@@ -744,7 +782,7 @@ export function responsesStreamToChatCompletionsStream(
       // 上游到达 [DONE] 或 clean EOF 终态：
       if (terminalErrorChunk) {
         yield terminalErrorChunk;
-        yield { raw: "data: [DONE]\n\n" };
+        if (!invalidToolSnapshot) yield { raw: "data: [DONE]\n\n" };
         return;
       }
 

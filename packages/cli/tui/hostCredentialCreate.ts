@@ -288,7 +288,7 @@ async function executeApprovedCredentialCreateOnce(args: {
 
   let deviceId = "";
   try {
-    const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+    const { detectMachineInfo } = await import("connector/machineInfo");
     const machine = await detectMachineInfo({ probeLaunchable: false });
     deviceId = typeof machine?.machineId === "string" ? machine.machineId : "";
   } catch {

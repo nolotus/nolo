@@ -9,6 +9,7 @@ import { CodeBlockButton } from "./CodeBlockButton";
 import { isCustomElement, type Element, type LinkElement } from "./types";
 import {
   getActiveListVariant,
+  insertResourceEmbed,
   isBlockActive,
   setBlockType,
   toggleBulletedList,
@@ -40,6 +41,7 @@ import {
   LuLink,
   LuTable2,
   LuImagePlus,
+  LuBlocks,
 } from "react-icons/lu";
 
 const TEXT_ALIGN_TYPES = ["left", "center", "right", "justify"];
@@ -366,6 +368,111 @@ const LinkButton: React.FC = () => {
   );
 };
 
+const ResourceEmbedButton: React.FC = () => {
+  const editor = useSlate();
+  const [open, setOpen] = useState(false);
+  const [resourceType, setResourceType] = useState<"table" | "page" | "attachment" | "app">("table");
+  const [resourceId, setResourceId] = useState("");
+  const [title, setTitle] = useState("");
+
+  const handleInsert = () => {
+    const trimmedId = resourceId.trim();
+    if (!trimmedId) return;
+    insertResourceEmbed(editor, {
+      resourceType,
+      resourceId: trimmedId,
+      displayMode: "embed",
+      ...(title.trim() ? { title: title.trim() } : {}),
+    });
+    setResourceId("");
+    setTitle("");
+    setOpen(false);
+  };
+
+  return (
+    <span style={{ position: "relative", display: "inline-flex" }}>
+      <Button
+        role="button"
+        title="嵌入资源"
+        aria-label="嵌入资源"
+        data-insert-resource-embed-trigger="true"
+        onMouseDown={(e: React.MouseEvent) => {
+          e.preventDefault();
+          setOpen((v) => !v);
+        }}
+      >
+        <LuBlocks size={18} aria-hidden="true" />
+      </Button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="嵌入资源"
+          data-insert-resource-embed-popover="true"
+          style={{
+            position: "absolute",
+            top: "100%",
+            right: 0,
+            zIndex: 40,
+            marginTop: "6px",
+            width: "260px",
+            padding: "12px",
+            borderRadius: "10px",
+            background: "var(--surface, #fff)",
+            border: "1px solid var(--border, #e5e7eb)",
+            boxShadow: "0 10px 28px rgba(0,0,0,0.16)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <select
+            aria-label="资源类型"
+            data-embed-resource-type="true"
+            value={resourceType}
+            onChange={(e) => setResourceType(e.target.value as any)}
+            style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid var(--border, #d1d5db)" }}
+          >
+            <option value="table">Table</option>
+            <option value="page">Page</option>
+            <option value="attachment">Attachment</option>
+            <option value="app">App</option>
+          </select>
+          <input
+            type="text"
+            aria-label="资源 ID"
+            data-embed-resource-id="true"
+            placeholder="资源 ID（例如 tbl-123）"
+            value={resourceId}
+            onChange={(e) => setResourceId(e.target.value)}
+            style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid var(--border, #d1d5db)" }}
+          />
+          <input
+            type="text"
+            aria-label="显示标题（可选）"
+            data-embed-resource-title="true"
+            placeholder="显示标题（可选）"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid var(--border, #d1d5db)" }}
+          />
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "6px" }}>
+            <button type="button" onClick={() => setOpen(false)}>取消</button>
+            <button
+              type="button"
+              data-embed-resource-submit="true"
+              disabled={!resourceId.trim()}
+              onClick={handleInsert}
+            >
+              插入
+            </button>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+};
+
 export const EditorToolbar: React.FC = () => {
   const groupStyle: React.CSSProperties = {
     display: "flex",
@@ -419,10 +526,11 @@ export const EditorToolbar: React.FC = () => {
         <CodeBlockButton />
       </div>
       {divider}
-      {/* 图片 / 表格组 */}
+      {/* 图片 / 表格 / 资源嵌入组 */}
       <div style={groupStyle}>
         <ImageButton />
         <TableButton />
+        <ResourceEmbedButton />
       </div>
     </Toolbar>
   );

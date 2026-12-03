@@ -260,6 +260,8 @@ function codeBlockGutterWidth(
   const bar = charset === "ascii" ? "|" : "│";
   if (plainAfterPrefix.startsWith(`${bar} `)) return 2;
   if (plainAfterPrefix === bar) return 1;
+  if (plainAfterPrefix.startsWith(`  ${bar} `)) return 4;
+  if (plainAfterPrefix === `  ${bar}`) return 3;
   return 0;
 }
 

@@ -1,6 +1,10 @@
+import { DbEntityStoreContext, getDbEntityStore } from "database/storeDbEntity";
+import { RuntimeServerContext, getRuntimeServerStore } from "app/settings/storeRuntimeServer";
 // web/entry.tsx
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
+import { UserPreferencesContext } from "app/settings/userPreferencesStore";
+import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
 import React from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { Provider } from "react-redux";
@@ -9,8 +13,6 @@ import { syncWebAuthTokenCookie, webTokenManager, readBootstrappedAuthState } fr
 import App from "app/web/App";
 import { createAppStore } from "app/store";
 import {
-  readStoredFontPreset,
-  readStoredThemeDensity,
   readStoredThemeName,
   resolveThemeModePreload,
   SYSTEM_DARK_MEDIA_QUERY,
@@ -36,12 +38,16 @@ registerDatabaseActionToast({
 import { setSSRCommunityShares } from "share/shareStore";
 import { setSSRPublicAgents } from "ai/agent/publicAgentsSSRStore";
 import { installChunkLoadRecovery } from "./chunkLoadRecovery";
-import "./input.css";
-import "render/table.css";
-import "app/settings/web/settings.css";
-// StyleX 管线冒烟：导入后其 CSS 宿主进入 entry CSS，StyleX 聚合规则会追加到 entry CSS 产物；
-// 模块副作用会把 StyleX 生成的类名写到 <html data-stylex-smoke>（见 ./stylexSmoke.ts）。
-import "./stylexSmoke";
+import {
+  DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE,
+  resolveDesktopWindowCommand,
+  resolveDesktopWindowPlatform,
+  shouldInstallDesktopWindowCommands,
+} from "./desktopWindowCommands";
+// 与 EPUB 阅读器共用「焦点在可编辑区」判定，避免两处各写一份字符级重复实现。
+import { isEditableTarget } from "create/space/epub/epubKeyboard";
+// 样式清单单一真值（Bun 拆分壳 packages/web/bun/entry.tsx 共用同一份）。
+import "./entryStyles";
 
 declare global {
   interface Window {
@@ -94,6 +100,8 @@ if (pubAgentsBoot && Array.isArray(pubAgentsBoot.data)) {
 const {
   share: _omitShare,
   agent: _omitAgent,
+  runtimeServer: runtimeServerBoot,
+  settings: legacySettingsBoot,
   ...serverPreloadedWithoutShare
 } = serverPreloadedState;
 
@@ -168,8 +176,6 @@ const themeModePreload = resolveThemeModePreload({
 
 // 同步读主题名，但仅尊重显式选择或非旧默认值，避免历史 neutral 持续覆盖新默认主题。
 const storedThemeName = readStoredThemeName(window.localStorage);
-const storedThemeDensity = readStoredThemeDensity(window.localStorage);
-const storedFontPreset = readStoredFontPreset(window.localStorage);
 
 try {
   const rawStoredThemeName = window.localStorage.getItem("nolo-theme-name");
@@ -194,22 +200,15 @@ applyAgentThemeToElement(
 // 逐字节一致。
 // 非白名单 host（localhost 开发 / 局域网 / 自建域名）保持 SSR 下发的默认值，
 // 与改动前一致；运行时 origin 由 App.tsx 的 mount effect 在挂载后经
-// dispatch(addHostToCurrentServer(runtimeOrigin)) 纠正。
+// runtime server owner 的 addHostToCurrentServer(runtimeOrigin) 纠正。
 const cloudBootstrapServer = resolveClientHydrateServer({
   hostname: window.location.hostname,
   origin: window.location.origin,
 });
-const preloadedState = {
-  ...serverPreloadedWithoutShare,
-  settings: {
-    ...serverPreloadedWithoutShare.settings,
-    ...themeModePreload,
-    ...(cloudBootstrapServer ? { currentServer: cloudBootstrapServer } : {}),
-    ...devLoginSettings,
-    ...(storedThemeName ? { themeName: storedThemeName } : {}),
-    ...(storedThemeDensity ? { density: storedThemeDensity } : {}),
-    ...(storedFontPreset ? { fontPreset: storedFontPreset } : {}),
-  },
+const preloadedRuntimeServer = {
+  ...runtimeServerBoot,
+  ...(cloudBootstrapServer ? { currentServer: cloudBootstrapServer } : {}),
+  ...devLoginSettings,
 };
 const hostname = window.location.hostname;
 // SSR injects the negotiated language (query > persisted cookie >
@@ -352,6 +351,33 @@ if (isDesktopShell) {
   });
   installDesktopInputDiagnostics();
 
+  // 窗口内快捷键：缩放 / 刷新 / 前进后退。
+  // Linux 打包版没有原生应用菜单（宿主侧 setupDesktopNavigationMenu 直接返回），
+  // Windows 也只有空菜单，所以这组命令只能由页面内 keydown 触发。
+  // 刻意不注册任何系统级热键：只在页面聚焦时生效，不抢其它应用的按键。
+  // macOS 由原生菜单的 accelerator 承担，这里不安装（避免重复执行，见
+  // shouldInstallDesktopWindowCommands）。命令名由宿主侧白名单校验。
+  {
+    const platform = resolveDesktopWindowPlatform();
+    if (shouldInstallDesktopWindowCommands(platform)) {
+      window.addEventListener("keydown", (event) => {
+        const action = resolveDesktopWindowCommand(event, {
+          platform,
+          editableTarget: isEditableTarget(event.target),
+        });
+        if (!action) return;
+        if (typeof sendToHost !== "function") return;
+        // 只有真的能交给宿主才吞键，避免预览态里白吃掉原生行为。
+        event.preventDefault();
+        try {
+          sendToHost({ type: DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE, action });
+        } catch {
+          // ignore send error
+        }
+      });
+    }
+  }
+
   if (typeof sendToHost === "function") {
     const originalConsole = {
       log: console.log,
@@ -458,7 +484,8 @@ if (isDesktopShell) {
 const browserStore = createAppStore({
   dbInstance: getDb(),
   tokenManager: webTokenManager,
-  preloadedState,
+  preloadedState: { ...serverPreloadedWithoutShare, settings: legacySettingsBoot },
+  preloadedRuntimeServer,
 });
 // Cloud web only: local/desktop bootstrap adapters return null. These tokens
 // restore UI identity, not trust/permissions; server validation is unchanged.
@@ -499,9 +526,15 @@ const domNode = document.getElementById("root") as HTMLElement;
   const AppRoot = () => (
     <React.StrictMode>
       <Provider store={browserStore}>
-        <RouterProvider>
-          <App hostname={hostname} manageClientLocales desktopShell={isDesktopShell} guestLocaleEligible={siteId === "default"} initialRoutes={initialRoutes} />
-        </RouterProvider>
+        <DbEntityStoreContext.Provider value={getDbEntityStore(browserStore) ?? null}>
+          <RuntimeServerContext.Provider value={getRuntimeServerStore(browserStore)!}>
+            <UserPreferencesContext.Provider value={getUserPreferencesStore(browserStore.getState)}>
+              <RouterProvider>
+                <App hostname={hostname} manageClientLocales desktopShell={isDesktopShell} guestLocaleEligible={siteId === "default"} initialRoutes={initialRoutes} />
+              </RouterProvider>
+            </UserPreferencesContext.Provider>
+          </RuntimeServerContext.Provider>
+        </DbEntityStoreContext.Provider>
       </Provider>
     </React.StrictMode>
   );

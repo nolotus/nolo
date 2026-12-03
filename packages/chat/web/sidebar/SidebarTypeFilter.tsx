@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { sidebarStyles } from "../sidebarStyles";
 import { withLiteralClass } from "../withLiteralClass";
 import "../chatStylexEscapeHatch.css";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Tooltip } from "render/web/ui/Tooltip";
 import { PiSquaresFour, PiSquaresFourFill } from "react-icons/pi";
 import { SIDEBAR_TYPE_ICONS } from "render/web/ui/sidebarTypeIcons";

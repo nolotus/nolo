@@ -1183,11 +1183,9 @@ export function createCliControlAgentRunExecutor(deps: CliAgentRunToolExecutorDe
     const tailLines = typeof args.tailLines === "number" ? args.tailLines : 0;
 
     if (action === "list") {
-      // Lazy reconcile + filter + paginate happen in queryRunRecords. The old
-      // code called listRunRecords() directly and returned every record (1000+),
-      // ignoring statusFilter/limit entirely — that was the bug. GC runs
-      // opportunistically on the same call; it never touches non-terminal
-      // records, so it's safe to run alongside active runs.
+      // queryRunRecords reconciles and filters, then sorts running first and
+      // newest first within each group before paging. GC runs opportunistically
+      // on the same call and never removes non-terminal records.
       await gcRunRecords(deps);
       const requestedLimit = typeof args.limit === "number" && Number.isFinite(args.limit) ? Math.max(1, Math.min(50, Math.floor(args.limit))) : 10;
       const requestedOffset = typeof args.offset === "number" && Number.isFinite(args.offset) && args.offset > 0 ? Math.floor(args.offset) : 0;

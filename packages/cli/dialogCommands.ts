@@ -33,7 +33,7 @@ import {
   splitDialogKeyIdentity,
 } from "core/dialogKeyIdentity";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { DEFAULT_LOCAL_API_ORIGIN } from "../core/localOrigins";
+import { DEFAULT_LOCAL_API_ORIGIN, isLoopbackHostname } from "../core/localOrigins";
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeAuthority";
@@ -575,20 +575,56 @@ function readDialogOwnerId(args: string[], env: Record<string, string | undefine
     "";
 }
 
-export function resolveDialogReadTarget(args: string[], env: Record<string, string | undefined>, authToken: string) {
+/**
+ * 解析 dialog 读取目标，并**同时**给出最终选中地址的来源（`baseSource`）。
+ *
+ * 来源必须精确到「最终生效的那个值」：`--server/--server-url` 优先，其次
+ * `READ_DIALOG_BASE`，最后是 URL 自身的 origin / env 默认值。这样
+ * `http://127.0.0.1/<key>` 配远端 `READ_DIALOG_BASE` 会判成 `env`（而非显式
+ * 远端目标），不会因为输入形态就强制远端读取。
+ *
+ * `dialog read` / `dialog status` / `dialog trace` 共用这一份解析。
+ */
+export function resolveDialogReadTarget(
+  args: string[],
+  env: Record<string, string | undefined>,
+  authToken: string,
+): {
+  base: string;
+  dialogId: string;
+  dialogKey: string;
+  userId: string;
+  spaceId?: string;
+  baseSource: DialogReadBaseSource;
+} | null {
   const rawInput = readFirstPositional(args);
   if (!rawInput) return null;
-  const preferredServer = readOption(args, "--server") ?? readOption(args, "--server-url");
+  const explicitServer = asOptionalTrimmedString(
+    readOption(args, "--server") ?? readOption(args, "--server-url"),
+  );
+  const envServer = asOptionalTrimmedString(env.READ_DIALOG_BASE);
   const ownerFallback = readDialogOwnerId(args, env, authToken);
+
+  /**
+   * 来源判定：显式 flag > `READ_DIALOG_BASE` > 输入自身/环境默认值。
+   * 每个分支都带自己的 fallback 来源，绝不靠猜测。
+   */
+  const resolveBase = (fallback: string, fallbackSource: DialogReadBaseSource) =>
+    explicitServer
+      ? { base: explicitServer, baseSource: "server-flag" as DialogReadBaseSource }
+      : envServer
+        ? { base: envServer, baseSource: "env" as DialogReadBaseSource }
+        : { base: fallback, baseSource: fallbackSource };
 
   const raw = rawInput.trim();
   if (raw.startsWith("http://") || raw.startsWith("https://")) {
     const url = new URL(raw);
     const identity = parseDialogPathIdentity(url.pathname);
     if (!identity) throw new Error(`Unsupported dialog URL path: ${url.pathname}`);
-    const base = preferredServer ?? env.READ_DIALOG_BASE ?? url.origin;
+    const { base, baseSource } = resolveBase(url.origin, "url");
     return {
       base,
+      baseSource,
       dialogId: identity.dialogId,
       dialogKey: `dialog-${identity.ownerId}-${identity.dialogId}`,
       userId: identity.ownerId,
@@ -600,7 +636,7 @@ export function resolveDialogReadTarget(args: string[], env: Record<string, stri
     const identity = splitDialogKeyIdentity(raw);
     if (!identity) throw new Error(`Unsupported dialog key: ${raw}`);
     return {
-      base: preferredServer ?? env.READ_DIALOG_BASE ?? resolveServerUrl(args, env),
+      ...resolveBase(resolveServerUrl(args, env), "env"),
       dialogId: identity.dialogId,
       dialogKey: raw,
       userId: identity.userId,
@@ -615,7 +651,7 @@ export function resolveDialogReadTarget(args: string[], env: Record<string, stri
     throw new Error("raw dialog ids require an auth token userId or --user");
   }
   return {
-    base: preferredServer ?? env.READ_DIALOG_BASE ?? resolveServerUrl(args, env),
+    ...resolveBase(resolveServerUrl(args, env), "env"),
     dialogId: raw,
     dialogKey: `dialog-${ownerFallback}-${raw}`,
     userId: ownerFallback,
@@ -774,7 +810,7 @@ async function readDialogOverHttp(args: {
         base: args.base,
       });
     }
-    return { meta: null, msgs: await msgsOnlyRes.json(), source: "http" as ReadSource };
+    return { meta: null, msgs: await readDialogMessagesPayload(msgsOnlyRes), source: "http" as ReadSource };
   }
 
   // GET 读操作，天然幂等：保持共享层默认 retryNetworkErrors: true。
@@ -808,9 +844,26 @@ async function readDialogOverHttp(args: {
   }
   return {
     meta,
-    msgs: await msgsRes.json(),
+    msgs: await readDialogMessagesPayload(msgsRes),
     source: "http" as ReadSource,
   };
+}
+
+/**
+ * 读取 `/rpc/getConvMsgs` 的 body 并校验形态：200 也可能是对象/错误包装，
+ * 非数组不得当成「合法空消息」（否则空对话与传输故障无法区分）。
+ */
+async function readDialogMessagesPayload(res: Response) {
+  const payload: unknown = await res.json();
+  if (!Array.isArray(payload)) {
+    throw Object.assign(
+      new Error(
+        `dialog messages response is not an array (got ${payload === null ? "null" : typeof payload})`,
+      ),
+      { code: "unexpected-messages-payload" },
+    );
+  }
+  return payload;
 }
 
 async function tryHttpDialogCandidates(args: {
@@ -821,12 +874,25 @@ async function tryHttpDialogCandidates(args: {
   authToken: string;
   fetchImpl: CliFetchImpl;
   messagesOnly?: boolean;
+  /**
+   * 消息优先模式（meta-only stub 补读用）：首选候选返回 200 + `[]` 时不立刻收口
+   * ——空 200 未必权威（首选候选可能只是空壳），继续查其余可信候选；
+   * 全部候选都空但至少一台可达时，返回第一台可达候选的空结果。
+   */
+  preferNonEmptyMessages?: boolean;
 }) {
+  const { preferNonEmptyMessages, ...readArgs } = args;
   const attempts: HttpAttempt[] = [];
+  let emptyHit: { base: string; result: Awaited<ReturnType<typeof readDialogOverHttp>> } | null = null;
   for (const base of args.bases) {
     try {
-      const result = await readDialogOverHttp({ ...args, base });
+      const result = await readDialogOverHttp({ ...readArgs, base });
       attempts.push({ base, ok: true });
+      const msgs = Array.isArray(result.msgs) ? result.msgs : [];
+      if (preferNonEmptyMessages && msgs.length === 0) {
+        emptyHit ??= { base, result };
+        continue;
+      }
       return { ...result, resolvedBase: base, attempts };
     } catch (error) {
       attempts.push({
@@ -839,6 +905,9 @@ async function tryHttpDialogCandidates(args: {
         message: toErrorMessage(error),
       });
     }
+  }
+  if (emptyHit) {
+    return { ...emptyHit.result, resolvedBase: emptyHit.base, attempts };
   }
   throw Object.assign(new Error("All HTTP dialog reads failed"), { attempts });
 }
@@ -1080,6 +1149,190 @@ async function readDialogFromLocalDbWithFallback(args: {
   throw aggregate(new Error(missMessage), "LEVEL_NOT_FOUND");
 }
 
+/** 本地 meta 里能证明「这条 dialog 在远端产生过」的用量字段。 */
+const REMOTE_USAGE_META_FIELDS = [
+  "inputTokens",
+  "outputTokens",
+  "totalCost",
+  "toolCallCount",
+] as const;
+
+/**
+ * 读取目标 base 的来源：精确区分「调用方显式指定」与「环境变量 / 默认值」。
+ * `resolveDialogReadTarget` 返回它，`dialog read` / `status` / `trace` 三处复用。
+ */
+export type DialogReadBaseSource = "url" | "server-flag" | "env";
+
+/** 是否属于显式指定（`--server` / `--server-url` 或 URL 输入）的来源。 */
+export function isExplicitDialogReadBaseSource(source: DialogReadBaseSource) {
+  return source === "url" || source === "server-flag";
+}
+
+/**
+ * 环回判定只看 `URL.hostname`，不受原始字符串格式影响：
+ * `http://127.0.0.1/`、`http://127.0.0.1:38123`、`http://[::1]:8080` 一致命中。
+ */
+function isLoopbackOrigin(value: string) {
+  const raw = asOptionalTrimmedString(value);
+  if (!raw) return false;
+  try {
+    return isLoopbackHostname(new URL(raw).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 解析 http(s) origin（`origin` 归一，含协议/主机/端口）。
+ * 非 http(s)（含 `javascript:` / `file:` 这类 origin 为 `"null"` 的形态）一律无效。
+ */
+function parseHttpOrigin(value: unknown) {
+  const raw = asOptionalTrimmedString(value);
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin && url.origin !== "null" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function originOf(value: string) {
+  return parseHttpOrigin(value) ?? "";
+}
+
+/**
+ * `meta.serverOrigin` 纳不纳入候选（是否可携带 authToken）：
+ * origin 必须已在本轮可信候选内（显式目标 / env / 集群默认值），或是本机环回。
+ * 否则一律忽略——本地脏数据不得把凭据引流到任意域名。
+ */
+export function trustedServerOriginBase(meta: unknown, trustedBases: string[]) {
+  if (!isRecord(meta)) return "";
+  const target = parseHttpOrigin((meta as { serverOrigin?: unknown }).serverOrigin);
+  if (!target) return "";
+  // 只放行「已配置可信候选」的精确 origin（protocol + host + port）。
+  // 环回不是放行理由：`http://127.0.0.1:9988` 这类未配置端口不得收到
+  // Authorization。默认本机端口 `http://127.0.0.1:38123` 本来就在候选里，
+  // 因此仍会被放行。
+  return trustedBases.some((base) => originOf(base) === target) ? target : "";
+}
+
+/**
+ * 候选顺序：首选/显式目标保持第一，可信 `serverOrigin` 紧随其后，
+ * 其余候选按原顺序。仅按 origin 去重。
+ */
+function buildStubHttpDialogBases(candidateBases: string[], serverOriginBase: string) {
+  const [primary, ...rest] = candidateBases;
+  const primaryOrigin = originOf(primary ?? "");
+  const trustedOrigin = originOf(serverOriginBase);
+  // 顺序契约：[primary, trustedOrigin, ...rest]，**先重排再去重**：
+  // 已在候选列表里的可信 `serverOrigin`（例如集群里的 us.nolo.chat）也必须被
+  // 提到首选之后、其余候选之前，否则会先拿别的集群白试一轮。
+  const ordered =
+    trustedOrigin && trustedOrigin !== primaryOrigin
+      ? [primary, serverOriginBase, ...rest]
+      : candidateBases;
+  const seen = new Set<string>();
+  return ordered.filter((base) => {
+    if (!base) return false;
+    const key = originOf(base) || base;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * 本地命中但 0 条消息（meta-only stub）时，判断消息是否还可能在远端。
+ *
+ * 背景：本地 LevelDB 可能只同步了 dialog 的 meta（远端 stub / 用量残留），
+ * 此时 `local.meta` 存在而 `msgs` 为空。若沿用「本地命中即返回」，调用方会拿到
+ * 0 条消息的「空对话」，即使消息就在远端。只有存在明确远端线索才追加 HTTP：
+ * - `meta.serverOrigin` 非空：记录本就是从某台服务器同步下来的；
+ * - 用量字段 > 0：远端跑过的 dialog 必有 token/cost/tool 计数；
+ * - 调用方显式指定了远端 URL / `--server`（`explicitServer`），且 base 的
+ *   hostname 不是环回地址（`http://127.0.0.1/` 这类也按环回处理）。
+ * 无 authToken 时无法远端读取，保持本地语义（离线降级）。
+ */
+function hasRemoteDialogReadSignals(args: {
+  meta: unknown;
+  base: string;
+  authToken: string;
+  /** 本轮可信候选（`serverOrigin` 必须落在其中或为环回才算线索）。 */
+  trustedBases: string[];
+  explicitServer?: boolean;
+}) {
+  if (!asOptionalTrimmedString(args.authToken)) return false;
+  if (!isRecord(args.meta)) return false;
+  // serverOrigin 既是「有远端来源」的线索，也是「能不能带 token 去读」的凭据边界：
+  // 不可信域名既不进候选，也不单独构成补读理由。
+  if (trustedServerOriginBase(args.meta, args.trustedBases)) return true;
+  const meta = args.meta as Record<string, unknown>;
+  for (const field of REMOTE_USAGE_META_FIELDS) {
+    const value = Number(meta[field]);
+    if (Number.isFinite(value) && value > 0) return true;
+  }
+  return Boolean(args.explicitServer && !isLoopbackOrigin(args.base));
+}
+
+/**
+ * meta-only stub 的补充读取：本地命中但 0 条消息时补读远端。
+ *
+ * 契约：
+ * - 远端拿到消息 → 返回 `source: "http"` 结果，`resolvedBase` 是**实际命中**
+ *   的候选（不是失败的首选 `args.base`）；
+ * - 首选候选 200 + `[]` 时继续查其余可信候选（空 200 未必权威）；
+ * - 全部候选都没有消息但至少一台可达 → 返回该可达候选的远端结果（0 条消息）；
+ * - 全部候选失败（网络/离线/404）→ 不吞成「空对话」：返回本地回退结果 + `attempts`。
+ */
+async function readDialogAfterMetaOnlyStub(args: {
+  local: { meta: any; msgs: any[]; source: ReadSource };
+  base: string;
+  candidateBases: string[];
+  dialogKey: string;
+  dialogId: string;
+  limit: number;
+  authToken: string;
+  fetchImpl: CliFetchImpl;
+  messagesOnly?: boolean;
+}) {
+  const serverOriginBase = trustedServerOriginBase(args.local.meta, args.candidateBases);
+  const bases = buildStubHttpDialogBases(args.candidateBases, serverOriginBase);
+  try {
+    const remote = await tryHttpDialogCandidates({
+      bases,
+      dialogKey: args.dialogKey,
+      dialogId: args.dialogId,
+      limit: args.limit,
+      authToken: args.authToken,
+      fetchImpl: args.fetchImpl,
+      messagesOnly: args.messagesOnly,
+      preferNonEmptyMessages: true,
+    });
+    return {
+      ...remote,
+      msgs: Array.isArray(remote.msgs) ? remote.msgs : [],
+      resolvedBase: remote.resolvedBase ?? args.base,
+      candidateBases: args.candidateBases,
+    };
+  } catch (error) {
+    const attempts = Array.isArray((error as { attempts?: HttpAttempt[] }).attempts)
+      ? (error as { attempts: HttpAttempt[] }).attempts
+      : [];
+    logger.debug(
+      { dialogKey: args.dialogKey, dialogId: args.dialogId, attempts, error: toErrorMessage(error) },
+      "local dialog stub has remote read signals but HTTP read failed; keeping local fallback",
+    );
+    return {
+      ...args.local,
+      resolvedBase: args.base,
+      attempts,
+      candidateBases: args.candidateBases,
+    };
+  }
+}
+
 export async function readDialogSnapshot(args: {
   authToken: string;
   base: string;
@@ -1092,6 +1345,11 @@ export async function readDialogSnapshot(args: {
   readLocalDialogAtDbPath?: LocalDialogReadAtDbPath;
   /** Skip the meta fetch and only return messages. */
   messagesOnly?: boolean;
+  /**
+   * 调用方显式指定了远端 URL / `--server`（不是 env 默认值）。
+   * 本地只读到 meta-only stub 时据此优先尝试远端 HTTP。
+   */
+  explicitServer?: boolean;
 }) {
   const candidateBases = [
     ...resolveServerCandidates({ NOLO_SERVER: args.base }, args.base),
@@ -1120,6 +1378,30 @@ export async function readDialogSnapshot(args: {
         : "";
     if (localKey && localKey !== args.dialogKey) {
       logger.debug({ dialogKey: args.dialogKey, recordDbKey: localKey }, "local dialog record dbKey differs from storage key");
+    }
+    // 本地只有 meta、没有消息（meta-only stub）时不能就此收口：消息可能还在远端。
+    const localMsgs = Array.isArray(local.msgs) ? local.msgs : [];
+    if (
+      localMsgs.length === 0 &&
+      hasRemoteDialogReadSignals({
+        meta: localMeta,
+        base: args.base,
+        authToken: args.authToken,
+        trustedBases: candidateBases,
+        explicitServer: args.explicitServer,
+      })
+    ) {
+      return await readDialogAfterMetaOnlyStub({
+        local: { ...local, msgs: localMsgs },
+        base: args.base,
+        candidateBases,
+        dialogKey: args.dialogKey,
+        dialogId: args.dialogId,
+        limit: args.limit,
+        authToken: args.authToken,
+        fetchImpl: args.fetchImpl,
+        messagesOnly: args.messagesOnly,
+      });
     }
     return {
       ...local,
@@ -1683,6 +1965,7 @@ export async function runDialogReadCommand(
       limit,
       readLocalDialog: deps.readLocalDialog,
       readLocalDialogAtDbPath: deps.readLocalDialogAtDbPath,
+      explicitServer: isExplicitDialogReadBaseSource(target.baseSource),
     });
     const orderedMsgs = Array.isArray(read.msgs) ? [...read.msgs].reverse() : read.msgs;
     // Agent bridge 预算：带 --max-response-chars 时在子进程内、打印前应用共享
@@ -1883,6 +2166,7 @@ export async function runDialogStatusCommand(
       limit: 1,
       readLocalDialog: deps.readLocalDialog,
       readLocalDialogAtDbPath: deps.readLocalDialogAtDbPath,
+      explicitServer: isExplicitDialogReadBaseSource(target.baseSource),
     });
     output.write(renderCompactDialogStatus({
       ...(read.meta ?? {}),

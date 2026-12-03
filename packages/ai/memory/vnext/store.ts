@@ -44,12 +44,15 @@ const relationFromIndexPrefix = (ownerId: string, from: string) =>
 const relationToIndexPrefix = (ownerId: string, to: string) =>
   `mem2-rt-${enc(ownerId)}-${enc(to)}-`;
 
-const readIndexed = async <T>(db: any, prefix: string): Promise<T[]> => {
+const readIndexed = async <T>(db: any, prefix: string, strict = false): Promise<T[]> => {
   const refs: string[] = [];
   for await (const [, value] of db.iterator({ ...rangeOf(prefix), reverse: false })) {
     if (typeof value?.key === "string") refs.push(value.key);
   }
-  const rows = await Promise.all(refs.map((key) => db.get(key).catch(() => null)));
+  const rows = await Promise.all(refs.map((key) => db.get(key).catch((error: unknown) => {
+    if (strict) throw error; // A present index must point at a readable row.
+    return null;
+  })));
   return rows.filter((row): row is T => !!row);
 };
 
@@ -136,9 +139,19 @@ export const getMemoryStateVNext = async (
 export const listMemoryStatesForEntityVNext = (
   db: any,
   ownerId: string,
-  entityId: string
+  entityId: string,
+  options?: { strict?: boolean },
 ): Promise<MemoryStateVNext[]> =>
-  readIndexed<MemoryStateVNext>(db, stateEntityIndexPrefix(ownerId, entityId));
+  readIndexed<MemoryStateVNext>(db, stateEntityIndexPrefix(ownerId, entityId), options?.strict);
+
+/** Stable owner-key order without scanning Entities or loading Evidence. */
+export async function* iterateMemoryStatesForOwnerVNext(
+  db: any, ownerId: string,
+): AsyncGenerator<MemoryStateVNext> {
+  for await (const [, state] of db.iterator(rangeOf(`mem2-s-${enc(ownerId)}-`))) {
+    if (state?.ownerId === ownerId) yield state;
+  }
+}
 
 /**
  * Supersede primitive: marks a State as retired in place. The record (value,

@@ -1,3 +1,4 @@
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 // Wave17 — UI-turn understanding memory capture (Redux-free helpers).
 // Callers pass `messages` so this module does not import messageSlice (cycle).
 
@@ -36,10 +37,7 @@ export function getDialogSpaceIdFromState(
  * capture and recall cannot end up pointed at different servers.
  */
 function resolveMemoryCaptureBaseUrl(state: any): string {
-  const currentServer =
-    typeof state?.settings?.currentServer === "string"
-      ? state.settings.currentServer
-      : null;
+  const { currentServer } = getRuntimeServerSnapshot(state);
   const _window = (globalThis as any).window;
   if (!_window) return (currentServer || "").replace(/\/+$/, "");
   if (!currentServer) return _window.location.origin;

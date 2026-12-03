@@ -1,9 +1,9 @@
 // ai/tools/updateDocTool.ts
 
-import { parseSkillDocProtocol } from "ai/skills/skillDocProtocol";
 import { toErrorMessage } from "core/errorMessage";
 import { readAction } from "database/actions/read";
 import { write } from "database/dbSlice";
+import { applyPageContentMutation } from "render/page/pageDocumentOps";
 import type { PageData } from "render/page/types";
 
 export const updateDocFunctionSchema = {
@@ -51,48 +51,18 @@ export async function updateDocFunc(
             throw new Error(`未找到 ID 为 ${id} 的页面。`);
         }
 
-        const [
-            { markdownToSlate },
-            { slateToRenderMarkdown },
-            { extractMentionsFromSlate },
-        ] = await Promise.all([
-            import("create/editor/transforms/markdownToSlate"),
-            import("create/editor/transforms/slateToRenderMarkdown"),
-            import("create/editor/utils/slateUtils"),
-        ]);
+        // 2. 以 slateData 为真源执行无损追加或显式全量替换，并保护 Skill/可执行元数据
+        const { updatedPage: updatedPageData, slateData: finalSlateData, renderMarkdown, tools } =
+            applyPageContentMutation(originalData, {
+                mode,
+                markdown: content,
+                allowSkillMetadataWrite: false,
+            });
 
-        const currentMarkdown =
-            typeof originalData.content === "string" && originalData.content.trim()
-                ? originalData.content
-                : slateToRenderMarkdown(
-                    Array.isArray(originalData.slateData) ? originalData.slateData : [],
-                );
-
-        const mergedMarkdown = mode === "append"
-            ? [currentMarkdown, content].filter(Boolean).join("\n\n")
-            : content;
-        const parsedProtocol = parseSkillDocProtocol(
-            mergedMarkdown,
-            originalData.meta,
-            originalData.tools,
-        );
-        const finalSlateData = markdownToSlate(parsedProtocol.content);
-        const tools = extractMentionsFromSlate(finalSlateData as any);
-
-        // 3. 构造更新后的数据
-        const updatedPageData: PageData = {
-            ...originalData,
-            slateData: finalSlateData,
-            content: parsedProtocol.content,
-            tools,
-            ...(parsedProtocol.meta ? { meta: parsedProtocol.meta } : {}),
-            updated_at: new Date().toISOString(),
-        };
-
-        // 4. 写入数据库
+        // 3. 写入数据库
         await (dispatch as any)(write({ data: updatedPageData, customKey: id })).unwrap();
 
-        // 5. 若更新的正是当前打开的文档，把新内容直接应用到编辑器。
+        // 4. 若更新的正是当前打开的文档，把新内容直接应用到编辑器。
         // docStore 持有编辑器的渲染态（slateData），只写记录不会触发重渲染，
         // 表现为「AI 说改好了但编辑器没变化」；且编辑器随后可能用过期的
         // in-memory slate 自动保存，把刚写的内容覆盖掉。
@@ -105,11 +75,11 @@ export async function updateDocFunc(
         if (getDocState().pageKey === id) {
             applyExternalDocUpdate({
                 slateData: finalSlateData as any,
-                content: parsedProtocol.content,
+                content: renderMarkdown,
                 title: originalData.title,
                 tools,
                 savedAt: updatedPageData.updated_at,
-                ...(parsedProtocol.meta ? { meta: parsedProtocol.meta } : {}),
+                ...(updatedPageData.meta ? { meta: updatedPageData.meta } : {}),
             });
         }
 

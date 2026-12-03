@@ -927,7 +927,11 @@ export function readNodeStream(
         markSpillFailed(new Error(reason));
         void settleSpillRetention();
       }
-      resolveCapture(`${snapshot}\n\n[${reason}]`);
+      resolveCapture(
+        options.suppressIncomplete
+          ? "[incomplete confidential output withheld]"
+          : `${snapshot}\n\n[${reason}]`,
+      );
     };
     capture?.stopSignal.addEventListener("abort", stopCapture, { once: true });
     if (capture?.stopSignal.aborted) stopCapture();

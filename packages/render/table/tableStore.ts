@@ -7,7 +7,7 @@
 //   - pure domain commands for mutations without Redux slice dependency
 
 import { useSyncExternalStore } from "react";
-import formatISO from "date-fns/formatISO";
+import { formatLocalIso } from "core/dateDisplay";
 import { ulid } from "ulid";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import {
@@ -15,6 +15,7 @@ import {
   readAndWait,
   patch,
   upsertSSREntity,
+  unwrapDbResult,
 } from "database/dbSlice";
 import { metaKey, rowKey } from "database/keys";
 import { DataType } from "create/types";
@@ -36,6 +37,7 @@ import type { CreateTableArgs } from "./createTableAction";
 import { createTableAction } from "./createTableAction";
 import { deleteTableAction, type DeleteTableArgs } from "./deleteTableAction";
 import type { TableMeta } from "./types";
+import { inferColumnsFromRows } from "./inferTableColumns";
 import type { ContentIcon } from "render/contentIcon/types";
 
 async function safeDispatch(dispatch: any, action: any): Promise<any> {
@@ -265,8 +267,12 @@ export const initTable = createTableCommand(
         throw new Error("dispatch is required to initialize table");
       }
       const readAction = await dispatch(readAndWait(dbKey));
-      const isMatch = typeof readAndWait?.fulfilled?.match === "function" && readAndWait.fulfilled.match(readAction);
-      const meta = ((isMatch && readAction.payload) ? readAction.payload : (readAction?.payload || readAction)) as TableMeta;
+      let meta: TableMeta | undefined;
+      try {
+        meta = (unwrapDbResult(readAction) || readAction) as TableMeta;
+      } catch {
+        // Rejected reads use the same load error as invalid metadata below.
+      }
 
       if (meta && typeof meta === "object" && ("columns" in meta || "displayName" in meta || "tableId" in meta)) {
         // 翻表竞态守卫（2026-10-08）：await 期间若已被后续 initTable(B) 改写
@@ -451,7 +457,7 @@ export const addRow = createTableCommand(
 
     try {
       const { dbKey, rowId } = rowKey.create(tenantId, tableId);
-      const nowIso = formatISO(new Date());
+      const nowIso = formatLocalIso(new Date());
 
       const row = {
         dbKey,
@@ -530,7 +536,7 @@ export const deleteRow = createTableCommand(
         throw new Error(`当前表中找不到要删除的行：${dbKey}`);
       }
 
-      const nowIso = formatISO(new Date());
+      const nowIso = formatLocalIso(new Date());
       const tombstoneRow = {
         ...row,
         deletedAt: nowIso,
@@ -623,7 +629,7 @@ export const addColumn = createTableCommand(
     const result = addColumnToMeta(
       meta,
       { columnName },
-      { id: ulid(), nowIso: formatISO(new Date()) }
+      { id: ulid(), nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -677,7 +683,7 @@ export const deleteColumn = createTableCommand(
       meta,
       state.rows,
       { columnName },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -734,7 +740,7 @@ export const reorderColumn = createTableCommand(
     const result = reorderColumnInMeta(
       meta,
       { fromIndex, toIndex },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -789,7 +795,7 @@ export const renameColumnLabel = createTableCommand(
     const result = renameColumnLabelInMeta(
       meta,
       { columnId, label: newLabel },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -841,7 +847,7 @@ export const updateColumnWidth = createTableCommand(
     const result = updateColumnWidthInMeta(
       meta,
       { columnId, width },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -893,7 +899,7 @@ export const addColumnOption = createTableCommand(
     const result = addColumnOptionInMeta(
       meta,
       { columnId, option },
-      { nowIso: formatISO(new Date()) }
+      { nowIso: formatLocalIso(new Date()) }
     );
     if (!result.ok) {
       throw new Error(result.error);
@@ -950,7 +956,7 @@ export const renameTable = createTableCommand(
       throw new Error("当前没有加载对应的表定义");
     }
 
-    const nowIso = formatISO(new Date());
+    const nowIso = formatLocalIso(new Date());
 
     setState((s) => ({ ...s, error: null }));
 
@@ -1010,7 +1016,7 @@ export const updateTableIcon = createTableCommand(
       throw new Error("当前没有加载对应的表定义");
     }
 
-    const nowIso = formatISO(new Date());
+    const nowIso = formatLocalIso(new Date());
 
     setState((s) => ({ ...s, error: null }));
 
@@ -1067,7 +1073,7 @@ export const updateCell = createTableCommand(
     setState((s) => ({ ...s, error: null }));
 
     try {
-      const nowIso = formatISO(new Date());
+      const nowIso = formatLocalIso(new Date());
 
       if (dispatch) {
         await safeDispatch(
@@ -1099,6 +1105,68 @@ export const updateCell = createTableCommand(
       return { dbKey, columnName, value, updatedAt: nowIso };
     } catch (e: any) {
       const msg = e?.message || "更新单元格失败";
+      setState((s) => ({ ...s, error: msg }));
+      throw e;
+    }
+  }
+);
+
+export interface RepairTableSchemaArgs {
+  tenantId: string;
+  tableId: string;
+  rows?: Record<string, unknown>[];
+}
+
+export const repairTableSchema = createTableCommand(
+  "table/repairTableSchema",
+  async (args: RepairTableSchemaArgs, { dispatch }: any = {}) => {
+    const { tenantId, tableId } = args;
+    const targetDbKey = metaKey(tenantId, tableId);
+    const meta = state.currentTable;
+    const sourceRows = args.rows ?? state.rows;
+    const inferredColumns = inferColumnsFromRows(sourceRows);
+    if (inferredColumns.length === 0) {
+      throw new Error("当前表中没有可用于推断列定义的业务字段。");
+    }
+    const nowIso = formatLocalIso(new Date());
+    const metaChanges = {
+      dbKey: targetDbKey,
+      tenantId,
+      tableId,
+      type: DataType.TABLE as const,
+      schemaVersion: meta?.schemaVersion ?? 1,
+      columns: inferredColumns,
+      columnCount: inferredColumns.length,
+      updatedAt: nowIso,
+    };
+
+    setState((s) => ({ ...s, error: null }));
+    try {
+      if (dispatch) {
+        await safeDispatch(
+          dispatch,
+          patch({
+            dbKey: targetDbKey,
+            changes: metaChanges,
+          })
+        );
+      }
+      const nextMeta: TableMeta = {
+        ...(meta ?? {}),
+        ...metaChanges,
+        displayName: meta?.displayName ?? tableId,
+        views: meta?.views ?? [],
+        triggers: meta?.triggers ?? [],
+        createdAt: meta?.createdAt ?? nowIso,
+      };
+      setState((s) => ({
+        ...s,
+        currentTable: nextMeta,
+        isInitialized: true,
+      }));
+      return nextMeta;
+    } catch (e: any) {
+      const msg = e?.message || "修复表结构失败";
       setState((s) => ({ ...s, error: msg }));
       throw e;
     }

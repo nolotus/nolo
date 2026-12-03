@@ -6,6 +6,7 @@ export const DEFAULT_OG_IMAGE_PATH_ZH = "/public/nolo-og-card-v2-zh.jpg";
 export const DEFAULT_OG_IMAGE_PATH = DEFAULT_OG_IMAGE_PATH_EN;
 export const DEFAULT_PAGE_ROBOTS = "index, follow";
 export const NOINDEX_PAGE_ROBOTS = "noindex";
+export const NOINDEX_FOLLOW_ROBOTS = "noindex, follow";
 
 /**
  * 登录态/私有页面的路径前缀。这些页面不应被搜索引擎索引。
@@ -58,10 +59,15 @@ export type StaticPageMetaKey =
   | "default"
   | "home"
   | "pricing"
+  | "downloads"
+  | "login"
+  | "signup"
   | "explore"
   | "shareCommunity"
   | "privacy"
-  | "terms";
+  | "terms"
+  | "aup"
+  | "guide";
 
 export interface AlternateLanguageLink {
   href: string;
@@ -93,7 +99,7 @@ type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 
 const STATIC_PAGE_META_CONFIG: Record<
   StaticPageMetaKey,
-  { path: string; titleKey: string; descriptionKey: string }
+  { path: string; titleKey: string; descriptionKey: string; defaultRobots?: string }
 > = {
   default: {
     path: "/",
@@ -109,6 +115,23 @@ const STATIC_PAGE_META_CONFIG: Record<
     path: "/pricing",
     titleKey: "seo.pricing.title",
     descriptionKey: "seo.pricing.description",
+  },
+  downloads: {
+    path: "/downloads",
+    titleKey: "seo.downloads.title",
+    descriptionKey: "seo.downloads.description",
+  },
+  login: {
+    path: "/login",
+    titleKey: "seo.login.title",
+    descriptionKey: "seo.login.description",
+    defaultRobots: NOINDEX_FOLLOW_ROBOTS,
+  },
+  signup: {
+    path: "/signup",
+    titleKey: "seo.signup.title",
+    descriptionKey: "seo.signup.description",
+    defaultRobots: NOINDEX_FOLLOW_ROBOTS,
   },
   explore: {
     path: "/explore",
@@ -129,6 +152,16 @@ const STATIC_PAGE_META_CONFIG: Record<
     path: "/terms",
     titleKey: "seo.terms.title",
     descriptionKey: "seo.terms.description",
+  },
+  aup: {
+    path: "/aup",
+    titleKey: "seo.aup.title",
+    descriptionKey: "seo.aup.description",
+  },
+  guide: {
+    path: "/guide",
+    titleKey: "seo.guide.title",
+    descriptionKey: "seo.guide.description",
   },
 };
 
@@ -221,7 +254,7 @@ export const buildStaticPageMeta = (
       title: t(config.titleKey, { ns: "common" }),
       description: t(config.descriptionKey, { ns: "common" }),
       lang,
-      robots,
+      robots: robots ?? config.defaultRobots ?? DEFAULT_PAGE_ROBOTS,
     },
     origin
   );
@@ -252,11 +285,20 @@ export const buildNotFoundPageMeta = (
 export const resolveStaticPageMetaKey = (
   pathname: string
 ): StaticPageMetaKey | null => {
-  if (pathname === "/") return "home";
-  if (pathname === "/pricing") return "pricing";
-  if (pathname === "/explore") return "explore";
-  if (pathname === "/share/community") return "shareCommunity";
-  if (pathname === "/privacy") return "privacy";
-  if (pathname === "/terms") return "terms";
+  const normalized =
+    pathname.length > 1 && pathname.endsWith("/")
+      ? pathname.slice(0, -1)
+      : pathname;
+  if (normalized === "/") return "home";
+  if (normalized === "/pricing") return "pricing";
+  if (normalized === "/downloads") return "downloads";
+  if (normalized === "/login") return "login";
+  if (normalized === "/signup") return "signup";
+  if (normalized === "/explore") return "explore";
+  if (normalized === "/share/community") return "shareCommunity";
+  if (normalized === "/privacy") return "privacy";
+  if (normalized === "/terms") return "terms";
+  if (normalized === "/aup") return "aup";
+  if (normalized === "/guide") return "guide";
   return null;
 };

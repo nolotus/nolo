@@ -15,6 +15,7 @@
  *   - 任一服务器失败 -> exit code 1
  */
 
+import { parseArgs } from "node:util";
 import { toErrorMessage } from "core/errorMessage";
 import { t } from "./tui/i18n";
 
@@ -35,23 +36,44 @@ import { clearAgentKeysFromLocalLevelDbs } from "./localLevelDbCleanup";
 const AGENT_PRIVATE_KEY_RE = /^agent-([^-]+)-(.+)$/i;
 const AGENT_PUBLIC_KEY_RE = /^agent-pub-(.+)$/i;
 
-function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(flag);
+export interface ParsedAgentDeleteArgs {
+  help: boolean;
+  yes: boolean;
+  json: boolean;
+  id?: string;
+  user?: string;
+  server?: string;
+  token?: string;
+  positionals: string[];
 }
 
-function readOption(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  return idx !== -1 ? args[idx + 1] : undefined;
-}
-
-function readAllPositional(args: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i];
-    if (!a || a.startsWith("-")) continue;
-    out.push(a);
-  }
-  return out;
+export function parseAgentDeleteArgs(args: string[]): ParsedAgentDeleteArgs {
+  const { values, positionals } = parseArgs({
+    args,
+    strict: true,
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h", default: false },
+      yes: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
+      id: { type: "string" },
+      user: { type: "string" },
+      server: { type: "string" },
+      token: { type: "string" },
+    },
+  });
+  const asStr = (v: string | boolean | undefined): string | undefined =>
+    typeof v === "string" ? v : undefined;
+  return {
+    help: values.help === true,
+    yes: values.yes === true,
+    json: values.json === true,
+    id: asStr(values.id),
+    user: asStr(values.user),
+    server: asStr(values.server),
+    token: asStr(values.token),
+    positionals,
+  };
 }
 
 function extractAgentId(agentKey: string): string | undefined {
@@ -109,14 +131,22 @@ export async function runAgentDeleteCommand(
   const env = deps.env ?? process.env;
   const output = deps.output ?? process.stdout;
 
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
+  let parsed: ParsedAgentDeleteArgs;
+  try {
+    parsed = parseAgentDeleteArgs(args);
+  } catch (error) {
+    output.write(`[nolo] agent delete: ${toErrorMessage(error)}
+`);
+    printUsage(output);
+    return 1;
+  }
+
+  if (parsed.help) {
     printUsage(output);
     return 0;
   }
 
-  const explicitId = readOption(args, "--id");
-  const positionals = readAllPositional(args);
-  const agentInput = explicitId?.trim() || positionals[0]?.trim();
+  const agentInput = parsed.id?.trim() || parsed.positionals[0]?.trim();
   if (!agentInput) {
     printUsage(output);
     return 1;
@@ -138,7 +168,7 @@ export async function runAgentDeleteCommand(
     return 1;
   }
 
-  const userOverride = readOption(args, "--user");
+  const userOverride = parsed.user;
   if (userOverride && userOverride !== tokenUserId) {
     output.write(
       `[nolo] agent delete --user (${userOverride}) does not match AUTH_TOKEN userId (${tokenUserId}).\n`,
@@ -150,8 +180,8 @@ export async function runAgentDeleteCommand(
   const db = deps.db ?? await getReadableCliDb(output);
   const fetchImpl = deps.fetchImpl ?? fetch;
   const fallbackFetchImpl = deps.fallbackFetchImpl;
-  const json = hasFlag(args, "--json");
-  const shouldDelete = hasFlag(args, "--yes");
+  const json = parsed.json;
+  const shouldDelete = parsed.yes;
 
   const serverUrl = resolveServerUrl(args, env);
   const serverUrls = resolveDeleteServerCandidates(args, env, serverUrl);

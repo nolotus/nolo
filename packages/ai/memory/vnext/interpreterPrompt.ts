@@ -46,7 +46,7 @@ Examples:
 Preserve ambiguity. Do not ask the user merely to clean memory. A later task may ask only if the unresolved state materially changes the answer.
 `.trim();
 
-export const buildMemoryVNextInterpreterPrompt = (): string =>
+export const buildMemoryVNextInterpreterPrompt = (persistedEvidenceId?: string): string =>
   [
     "You maintain long-lived adaptive relationship memory backed by evidence.",
     "External dialogs/files/web facts remain authoritative outside memory.",
@@ -54,5 +54,5 @@ export const buildMemoryVNextInterpreterPrompt = (): string =>
     MEMORY_VNEXT_ENTITY_CREATION_CONTRACT,
     MEMORY_VNEXT_THIRD_PARTY_RELEVANCE_CONTRACT,
     MEMORY_VNEXT_RECONCILIATION_CONTRACT,
-    buildMemoryInterpreterWireContract(),
+    buildMemoryInterpreterWireContract(persistedEvidenceId),
   ].join("\n\n");

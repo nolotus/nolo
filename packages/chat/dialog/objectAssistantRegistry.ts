@@ -1,3 +1,4 @@
+import { expandEnabledPacks } from "ai/tools/toolPacks";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import { createAgentKey } from "database/keys";
 import { APP_BUILDER_PUBLIC_AGENT_KEY } from "app/constants/appEditor";
@@ -55,40 +56,46 @@ export const BUILTIN_OBJECT_ASSISTANT_IDS: Record<BuiltinObjectAssistantKind, st
 type ObjectAssistantUiConfig = {
   panelTitle: string;
   activePanelTitle: string;
+  skillBadge: string;
   loginMessage: string;
   emptyMessage: string;
 };
 
 const OBJECT_ASSISTANT_UI: Record<ObjectAssistantKind, ObjectAssistantUiConfig> = {
   app: {
-    panelTitle: "应用助手",
-    activePanelTitle: "应用助手",
-    loginMessage: "登录后可在侧边栏使用助手继续修改当前应用",
-    emptyMessage: "还没有收藏 AI 助手，先去 AI 广场逛逛吧",
+    panelTitle: "AI 助手",
+    activePanelTitle: "AI 助手",
+    skillBadge: "应用开发技能",
+    loginMessage: "登录后可在侧边栏使用 AI 助手",
+    emptyMessage: "AI 助手暂时不可用，请稍后重试",
   },
   page: {
-    panelTitle: "文档助手",
-    activePanelTitle: "文档助手",
-    loginMessage: "登录后可在侧边栏使用文档助手",
-    emptyMessage: "文档助手暂时不可用，请稍后重试",
+    panelTitle: "AI 助手",
+    activePanelTitle: "AI 助手",
+    skillBadge: "文档技能",
+    loginMessage: "登录后可在侧边栏使用 AI 助手",
+    emptyMessage: "AI 助手暂时不可用，请稍后重试",
   },
   table: {
-    panelTitle: "表格助手",
-    activePanelTitle: "表格助手",
-    loginMessage: "登录后可在侧边栏使用表格助手",
-    emptyMessage: "表格助手暂时不可用，请稍后重试",
+    panelTitle: "AI 助手",
+    activePanelTitle: "AI 助手",
+    skillBadge: "表格技能",
+    loginMessage: "登录后可在侧边栏使用 AI 助手",
+    emptyMessage: "AI 助手暂时不可用，请稍后重试",
   },
   image: {
-    panelTitle: "图片助手",
-    activePanelTitle: "图片助手",
-    loginMessage: "登录后可在侧边栏使用图片助手",
-    emptyMessage: "图片助手暂时不可用，请稍后重试",
+    panelTitle: "AI 助手",
+    activePanelTitle: "AI 助手",
+    skillBadge: "图片技能",
+    loginMessage: "登录后可在侧边栏使用 AI 助手",
+    emptyMessage: "AI 助手暂时不可用，请稍后重试",
   },
   file: {
-    panelTitle: "文件助手",
-    activePanelTitle: "文件助手",
-    loginMessage: "登录后可在侧边栏使用文件助手",
-    emptyMessage: "文件助手暂时不可用，请稍后重试",
+    panelTitle: "AI 助手",
+    activePanelTitle: "AI 助手",
+    skillBadge: "文件技能",
+    loginMessage: "登录后可在侧边栏使用 AI 助手",
+    emptyMessage: "AI 助手暂时不可用，请稍后重试",
   },
 };
 
@@ -148,20 +155,7 @@ export const buildObjectAssistantRuntimeOptions = (
 
   if (kind === "app") {
     return {
-      extraTools: [
-        "appRead",
-        // appList：skill 正文「持续迭代」一节要求先用它找到目标应用，
-        // 缺了这条工具面就断链（与 CAPABILITY_PACK_BY_ID["app-builder"].tools 对齐）。
-        "appList",
-        "appFileList",
-        "appFileSearch",
-        "appFileRead",
-        "appFileWrite",
-        "appFileReplace",
-        "appPreflight",
-        "appDeploy",
-        "openAIGptImage",
-      ],
+      extraTools: expandEnabledPacks(["nolo-app"]).filter((t) => t !== "appDelete"),
       editingTarget: {
         kind: "app",
         key: contentKey ?? undefined,

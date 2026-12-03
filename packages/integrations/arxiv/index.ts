@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import { buildFunctionToolSchema } from "../toolSchema";
 import { compactWhitespace } from "core/compactWhitespace";
 import { XMLParser } from "fast-xml-parser";
 
@@ -36,26 +38,28 @@ export async function searchArxivPapers(query: string, maxResults: number = 5) {
   }
 }
 
+export const searchArxivInputSchema = v.object({
+  query: v.pipe(
+    v.string(),
+    v.description(
+      "The search query (e.g., 'machine learning', 'quantum computing').",
+    ),
+  ),
+  maxResults: v.optional(
+    v.pipe(
+      v.number(),
+      v.description("Maximum number of results to return (default: 5)."),
+    ),
+  ),
+});
+
+export type SearchArxivInput = v.InferOutput<typeof searchArxivInputSchema>;
+
 export const ARXIV_TOOLS_SCHEMA = [
-  {
-    type: "function",
-    function: {
-      name: "searchArxivPapers",
-      description: "Search for academic papers and preprints on arXiv by query string.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: {
-            type: "string",
-            description: "The search query (e.g., 'machine learning', 'quantum computing').",
-          },
-          maxResults: {
-            type: "number",
-            description: "Maximum number of results to return (default: 5).",
-          },
-        },
-        required: ["query"],
-      },
-    },
-  },
+  buildFunctionToolSchema({
+    name: "searchArxivPapers",
+    description:
+      "Search for academic papers and preprints on arXiv by query string.",
+    parameters: searchArxivInputSchema,
+  }),
 ];

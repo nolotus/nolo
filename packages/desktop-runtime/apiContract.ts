@@ -17,7 +17,30 @@ export type ApiErrorCode =
   | "forbidden"
   | "not_found"
   | "conflict"
-  | "internal";
+  | "timeout"
+  | "aborted"
+  | "internal"
+  | "MANAGED_APP_AUTHORITY_CONTROLLED"
+  /** 凭证错误（用户名/密码不匹配）：HTTP 仍可为 403，但语义上不是权限拒绝。 */
+  | "invalid_credentials";
+
+const API_ERROR_CODES = new Set<string>([
+  "invalid_input",
+  "invalid_output",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "conflict",
+  "timeout",
+  "aborted",
+  "internal",
+  "MANAGED_APP_AUTHORITY_CONTROLLED",
+  "invalid_credentials",
+]);
+
+export function isApiErrorCode(value: unknown): value is ApiErrorCode {
+  return typeof value === "string" && API_ERROR_CODES.has(value);
+}
 
 export interface ApiErrorShape {
   code: ApiErrorCode;
@@ -91,6 +114,7 @@ export function apiErrorCodeFromStatus(status: number): ApiErrorCode {
   if (status === 401) return "unauthorized";
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
+  if (status === 408) return "timeout";
   return "internal";
 }
 
@@ -105,8 +129,11 @@ export function apiErrorCodeFromStatus(status: number): ApiErrorCode {
 export function apiStatusFromErrorCode(code: string): number {
   if (code === "unauthorized") return 401;
   if (code === "forbidden") return 403;
+  if (code === "invalid_credentials") return 403;
   if (code === "not_found") return 404;
   if (code === "invalid_input") return 400;
+  if (code === "timeout") return 408;
+  if (code === "aborted") return 499;
   return 500;
 }
 
@@ -125,6 +152,46 @@ export function apiErr(error: ApiError): ApiResult<never> {
 /** Legacy aliases preserved for `desktop-runtime/index.ts` re-exports. */
 export const apiSuccess = apiOk;
 export const apiError = apiErr;
+
+export interface SanitizedValidationIssue {
+  message: string;
+  path?: Array<{ key: string | number }>;
+}
+
+const RECEIVED_SUFFIX_RE = /\bbut received\s+[\s\S]+$/i;
+
+function sanitizeIssueMessage(message: string, received?: unknown): string {
+  if (RECEIVED_SUFFIX_RE.test(message)) {
+    return message.replace(RECEIVED_SUFFIX_RE, "but received [redacted]");
+  }
+  if (typeof received === "string" && received.length > 0 && message.includes(received)) {
+    return message.split(received).join("[redacted]");
+  }
+  return message;
+}
+
+function sanitizePathKey(key: unknown): string | number {
+  return typeof key === "string" || typeof key === "number" ? key : "[key]";
+}
+
+/**
+ * Strips raw `input`, `value`, and `received` fields (and redacts echoed values in
+ * `message`) from Valibot/Standard Schema issues before serializing across
+ * HTTP/process boundaries so sensitive request fields or internal handler payloads
+ * are never echoed in error responses.
+ */
+export function sanitizeValidationIssues(
+  issues: readonly Pick<BaseIssue<unknown>, "message" | "path" | "received">[],
+): SanitizedValidationIssue[] {
+  return issues.map((issue) => {
+    const message = sanitizeIssueMessage(issue.message, issue.received);
+    const path =
+      Array.isArray(issue.path) && issue.path.length > 0
+        ? issue.path.map((segment) => ({ key: sanitizePathKey(segment.key) }))
+        : undefined;
+    return path ? { message, path } : { message };
+  });
+}
 
 export function serializeApiError(error: ApiError): ApiErrorShape {
   return {
@@ -186,12 +253,118 @@ export function extractApiAuthToken(
   }
 }
 
+export type ApiEnvelopeMode = "standard" | "raw";
+
+export type ApiFetchFn = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
+export type ApiRequestDispatcher = (
+  req: Request,
+) => Response | Promise<Response>;
+
+/**
+ * Adapts an in-process `(req: Request) => Promise<Response>` dispatcher (such as
+ * `createRouteTableDispatcher`) into a `fetch`-compatible transport so SSR and
+ * server-side contract clients avoid loopback HTTP round-trips.
+ */
+export function createInProcessFetch(
+  dispatch: ApiRequestDispatcher,
+): ApiFetchFn {
+  return async (input, init) => {
+    const req =
+      input instanceof Request && init === undefined
+        ? input
+        : new Request(input, init);
+    const signal = req.signal;
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    }
+    if (!signal) {
+      return dispatch(req);
+    }
+    let onAbort: (() => void) | undefined;
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+      onAbort = () => {
+        reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([Promise.resolve(dispatch(req)), abortPromise]);
+    } finally {
+      if (onAbort) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    }
+  };
+}
+
 export interface CallApiProcedureOptions {
   baseUrl: string;
   authToken?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
-  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  fetchImpl?: ApiFetchFn;
+  /**
+   * Response wire format:
+   * - `"standard"` (default): expects `{ ok: true, data }` / `{ ok: false, error }`
+   * - `"raw"`: validates direct JSON response body on 2xx and extracts `{ error }` on non-2xx
+   */
+  envelope?: ApiEnvelopeMode;
+}
+
+const PATH_PARAM_RE = /:([A-Za-z0-9_]+)/g;
+
+/**
+ * Replaces `:param` placeholders in a contract path using matching fields from
+ * `input`, returning the resolved path plus remaining (non-path) input fields.
+ */
+export function interpolateContractPath(
+  path: string,
+  input: unknown,
+): { ok: true; path: string; remainingInput: unknown; consumedKeys: string[] } | { ok: false; missingParam: string } {
+  const matches = [...path.matchAll(PATH_PARAM_RE)];
+  if (matches.length === 0) {
+    return { ok: true, path, remainingInput: input, consumedKeys: [] };
+  }
+
+  const record =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined;
+
+  const consumedKeys: string[] = [];
+  let missingParam: string | undefined;
+
+  const resolvedPath = path.replace(PATH_PARAM_RE, (_full, key: string) => {
+    const raw = record?.[key];
+    const str = raw === undefined || raw === null ? "" : String(raw);
+    if (str.length === 0 || str === "." || str === "..") {
+      missingParam ??= key;
+      return "";
+    }
+    consumedKeys.push(key);
+    return encodeURIComponent(str);
+  });
+
+  if (missingParam) {
+    return { ok: false, missingParam };
+  }
+
+  if (!record) {
+    return { ok: true, path: resolvedPath, remainingInput: input, consumedKeys };
+  }
+
+  const remaining: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!consumedKeys.includes(k)) {
+      remaining[k] = v;
+    }
+  }
+  return { ok: true, path: resolvedPath, remainingInput: remaining, consumedKeys };
 }
 
 /**
@@ -212,14 +385,25 @@ export async function callApiProcedure<TInput, TOutput>(
         code: "invalid_input",
         message: "Client input failed contract validation",
         status: 400,
-        details: { issues: parsedInput.issues },
+        details: { issues: sanitizeValidationIssues(parsedInput.issues) },
+      }),
+    );
+  }
+
+  const interpolated = interpolateContractPath(contract.path, parsedInput.output);
+  if (!interpolated.ok) {
+    return apiErr(
+      createApiError({
+        code: "invalid_input",
+        message: `Missing required path parameter: ${interpolated.missingParam}`,
+        status: 400,
       }),
     );
   }
 
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
-  const base = options.baseUrl.replace(/\/$/, "");
-  let url = `${base}${contract.path}`;
+  const base = options.baseUrl.replace(/\/+$/, "");
+  let url = `${base}${interpolated.path}`;
 
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -227,17 +411,79 @@ export async function callApiProcedure<TInput, TOutput>(
     ...(options.headers ?? {}),
   };
 
+  const hasTimeout =
+    typeof options.timeoutMs === "number" &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0;
+
+  let timedOut = false;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController | undefined;
+  let onCallerAbort: (() => void) | undefined;
+  let effectiveSignal: AbortSignal | undefined = options.signal;
+
+  if (hasTimeout) {
+    controller = new AbortController();
+    effectiveSignal = controller.signal;
+    if (options.signal) {
+      if (options.signal.aborted) {
+        controller.abort(options.signal.reason);
+      } else {
+        onCallerAbort = () => controller!.abort(options.signal!.reason);
+        options.signal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+    }
+    if (!controller.signal.aborted) {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller!.abort(
+          new DOMException(`Request timed out after ${options.timeoutMs}ms`, "TimeoutError"),
+        );
+      }, options.timeoutMs);
+    }
+  }
+
+  const cleanupSignal = () => {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+      timeoutId = undefined;
+    }
+    if (onCallerAbort && options.signal) {
+      options.signal.removeEventListener("abort", onCallerAbort);
+      onCallerAbort = undefined;
+    }
+  };
+
+  const classifyAbortOrTimeout = (error: unknown): ApiError | null => {
+    const errorName = error instanceof Error ? error.name : "";
+    if (timedOut || errorName === "TimeoutError") {
+      return createApiError({
+        code: "timeout",
+        message: error instanceof Error ? error.message : String(error),
+        status: 408,
+      });
+    }
+    if (options.signal?.aborted || errorName === "AbortError") {
+      return createApiError({
+        code: "aborted",
+        message: error instanceof Error ? error.message : String(error),
+        status: 0,
+      });
+    }
+    return null;
+  };
+
   const init: RequestInit = {
     method: contract.method,
     headers,
-    ...(options.signal ? { signal: options.signal } : {}),
+    ...(effectiveSignal ? { signal: effectiveSignal } : {}),
   };
 
   if (contract.method === "GET" || contract.method === "HEAD") {
     const params = new URLSearchParams();
-    if (parsedInput.output && typeof parsedInput.output === "object") {
+    if (interpolated.remainingInput && typeof interpolated.remainingInput === "object") {
       for (const [key, value] of Object.entries(
-        parsedInput.output as Record<string, unknown>,
+        interpolated.remainingInput as Record<string, unknown>,
       )) {
         if (value !== undefined && value !== null) {
           params.set(key, String(value));
@@ -247,34 +493,96 @@ export async function callApiProcedure<TInput, TOutput>(
     const qs = params.toString();
     if (qs) url += `${url.includes("?") ? "&" : "?"}${qs}`;
   } else {
-    headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(parsedInput.output);
+    const remaining = interpolated.remainingInput;
+    const isEmptyAfterPathParams =
+      interpolated.consumedKeys.length > 0 &&
+      remaining &&
+      typeof remaining === "object" &&
+      !Array.isArray(remaining) &&
+      Object.keys(remaining as Record<string, unknown>).length === 0;
+    if (!isEmptyAfterPathParams && remaining !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(remaining);
+    }
   }
 
   let response: Response;
-  try {
-    response = await fetchFn(url, init);
-  } catch (error) {
-    return apiErr(
-      createApiError({
-        code: "internal",
-        message: error instanceof Error ? error.message : String(error),
-        status: 0,
-      }),
-    );
-  }
-
   let payload: unknown;
   try {
-    payload = await response.json();
-  } catch {
-    return apiErr(
-      createApiError({
-        code: apiErrorCodeFromStatus(response.status),
-        message: `Non-JSON response (HTTP ${response.status})`,
-        status: response.status,
-      }),
-    );
+    try {
+      response = await fetchFn(url, init);
+    } catch (error) {
+      const classified = classifyAbortOrTimeout(error);
+      return apiErr(
+        classified ??
+          createApiError({
+            code: "internal",
+            message: error instanceof Error ? error.message : String(error),
+            status: 0,
+          }),
+      );
+    }
+
+    try {
+      payload = await response.json();
+    } catch (error) {
+      const classified = classifyAbortOrTimeout(error);
+      if (classified) {
+        return apiErr(classified);
+      }
+      return apiErr(
+        createApiError({
+          code: apiErrorCodeFromStatus(response.status),
+          message: `Non-JSON response (HTTP ${response.status})`,
+          status: response.status,
+        }),
+      );
+    }
+  } finally {
+    cleanupSignal();
+  }
+
+  if ((options.envelope ?? "standard") === "raw") {
+    if (!response.ok) {
+      const errField =
+        payload && typeof payload === "object"
+          ? (payload as { error?: unknown }).error
+          : undefined;
+      const errObj =
+        errField && typeof errField === "object"
+          ? (errField as { code?: unknown; message?: unknown; details?: unknown })
+          : undefined;
+      const message =
+        typeof errField === "string"
+          ? errField
+          : typeof errObj?.message === "string"
+            ? errObj.message
+            : `HTTP ${response.status}`;
+      const code: ApiErrorCode = isApiErrorCode(errObj?.code)
+        ? errObj.code
+        : apiErrorCodeFromStatus(response.status);
+      return apiErr(
+        createApiError({
+          code,
+          message,
+          status: response.status,
+          ...(errObj?.details !== undefined ? { details: errObj.details } : {}),
+        }),
+      );
+    }
+
+    const parsedOutput = safeParse(contract.output, payload);
+    if (!parsedOutput.success) {
+      return apiErr(
+        createApiError({
+          code: "invalid_output",
+          message: "Server response failed contract output validation",
+          status: response.status,
+          details: { issues: sanitizeValidationIssues(parsedOutput.issues) },
+        }),
+      );
+    }
+    return apiOk(parsedOutput.output);
   }
 
   if (
@@ -296,7 +604,7 @@ export async function callApiProcedure<TInput, TOutput>(
     const err = envelope.error;
     return apiErr(
       createApiError({
-        code: typeof err?.code === "string" ? err.code : apiErrorCodeFromStatus(response.status),
+        code: isApiErrorCode(err?.code) ? err.code : apiErrorCodeFromStatus(response.status),
         message: typeof err?.message === "string" ? err.message : `HTTP ${response.status}`,
         status: typeof err?.status === "number" ? err.status : response.status,
         ...(err?.details !== undefined ? { details: err.details } : {}),
@@ -311,7 +619,7 @@ export async function callApiProcedure<TInput, TOutput>(
         code: "invalid_output",
         message: "Server response failed contract output validation",
         status: response.status,
-        details: { issues: parsedOutput.issues },
+        details: { issues: sanitizeValidationIssues(parsedOutput.issues) },
       }),
     );
   }

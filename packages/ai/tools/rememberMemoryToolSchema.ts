@@ -7,55 +7,57 @@
  */
 export const rememberMemoryFunctionSchema = {
   name: "rememberMemory",
+  // Responses may make optional properties required when strict is omitted.
+  // The two modes rely on omission (including omitted fields inside patch).
+  strict: false,
   description: [
-    "把值得长期记住的用户偏好、纠正或当前 Space 共识写成一条 memory。用户说「记住/以后都/别再/下次」时默认调用；不记一次性任务细节与当前进度，跨轮接续用 mode=work。",
-    "【版本演进】未传 topicKey 时，调用本工具是写入新记录，底层不保证自动识别、合并或替代同一事实的旧记录；同一事实演进请传相同 topicKey，底层退役旧版本并保留审计链。严禁模型自行调用 deleteMemory 维护版本或归档旧条。",
-    "【时效禁入】配额余量、限流冷却、部署当前状态等易过期快照不进长期记忆，用实时查询取当下真值。",
-    "【procedural 硬门】kind=procedural 必须同时传 recurrenceEvidence（同一问题此前何时遇到过），给不出证据一律降级 episodic——只有至少遇到过两次的稳定流程才算 procedural。",
-    "【删除边界】物理删除（deleteMemory）严格受限：仅在用户明确要求删除且在当前用户自身权限范围内时才允许；冲突与偏好演进靠当前输入覆盖，不靠擅自删除。",
-    "【来源】每条须标 provenance（verified / stated / inferred）供召回判断置信度，无法判断的保守标 inferred。内容写成一句未来仍可理解的话，默认静默执行、不向用户汇报。",
+    "记长期用户偏好、纠正、Space 共识；「记住/以后都/别再/下次」默认写。个人表达、语气、回复结构等长期偏好用 content + scope=user，省略 mode 和工作字段；仅当前回复的要求不固化。只有真实任务接续进度才用 mode=work + patch。",
+    "无 topicKey 时，调用本工具是写入新记录，底层不保证自动识别、合并或替代同一事实的旧记录；同一事实沿用 topicKey：退役旧版，留审计链。严禁模型自行调用 deleteMemory 维护版本或归档旧条。",
+    "物理删除（deleteMemory）严格受限：仅在用户明确要求删除且仅限自身权限；冲突从当前输入。",
+    "禁存易过期快照（配额、冷却、部署状态），实时查。kind=procedural 须 recurrenceEvidence，否则降级 episodic。",
+    "须标 provenance：verified / stated / inferred；不确定用 inferred。默认静默写入。",
   ].join("\n"),
   parameters: {
     type: "object",
     properties: {
-      storage: { type: "string", enum: ["local", "server"], description: "CLI 工作记忆存储，默认 local；两端独立不同步。" },
-      mode: { type: "string", enum: ["work"], description: "工作接续传 work；省略=普通长期记忆。状态是可能过时的记录者判断，不是验收结论、授权或任何行动权限；来源 ID 由宿主提供。" },
-      itemKey: { type: "string", description: "创建工作时的稳定项目键。" },
-      activityId: { type: "string", description: "更新时传已有工作 ID。" },
-      expectedRevision: { type: "integer", minimum: 1, description: "更新时传上次读取的版本。" },
-      changeId: { type: "string", description: "每次逻辑请求用新 ID；重试保持不变。" },
-      patch: { type: "object", description: "仅 mode=work。新建必填非空 goal；更新已有工作可省略 goal 而沿用旧值。", properties: { goal: { type: "string", description: "新建必填；更新可省略。非空，长度 ≤ 4096。" }, constraints: { type: "array", items: { type: "string" } }, openItems: { type: "array", items: { type: "string" } }, nextStep: { type: "string" }, status: { type: "string", enum: ["active", "paused", "completed", "cancelled"] } } },
+      storage: { type: "string", enum: ["local", "server"], description: "CLI 工作存储；默认 local，两端不同步。" },
+      mode: { type: "string", enum: ["work"], description: "省略=长期记忆；work 状态可能过时，非验收或授权。" },
+      itemKey: { type: "string", description: "新建：稳定项目键。" },
+      activityId: { type: "string", description: "更新：已有工作 ID。" },
+      expectedRevision: { type: "integer", minimum: 1, description: "更新：上次读取版本。" },
+      changeId: { type: "string", description: "每逻辑请求新 ID，重试复用。" },
+      patch: { type: "object", description: "work 专用。新建必须给真实 goal；更新若目标未变则完全省略 goal，不填空字符串或 null。", properties: { goal: { type: "string", description: "新建必填，非空，≤4096。" }, constraints: { type: "array", items: { type: "string" } }, openItems: { type: "array", items: { type: "string" } }, nextStep: { type: "string" }, status: { type: "string", enum: ["active", "paused", "completed", "cancelled"] } } },
       content: {
         type: "string",
         description:
-          "要记住的内容，写成一句未来仍可理解的简洁描述。",
+          "一句能长期读懂的话。",
       },
       scope: {
         type: "string",
         enum: ["auto", "user", "space"],
         description:
-          "记忆范围：Space 协作共识传 space；用户个人身份/偏好传 user；与当前助手关系挂钩的偏好传 auto。auto 时 runtime 使用当前 auto/fixed 助手主体。",
+          "space=协作共识；user=个人身份/偏好；auto=助手相关偏好（当前 auto/fixed 主体）。",
       },
       kind: {
         type: "string",
         enum: ["episodic", "semantic", "procedural"],
         description:
-          "记忆类型，默认 episodic。只有至少遇到过两次的可执行流程才用 procedural，且必须同时给 recurrenceEvidence，否则降级 episodic。",
+          "默认 episodic；procedural 仅限重复≥2次的稳定可执行流程。",
       },
       provenance: {
         type: "string",
         enum: ["verified", "stated", "inferred"],
-        description: "来源声明：verified=调用者声明实测，stated=用户陈述，inferred=推断（未验证）；无法判断时用 inferred。",
+        description: "verified=声明实测；stated=用户陈述；inferred=未验证推断。",
       },
       recurrenceEvidence: {
         type: "string",
         description:
-          "kind=procedural 时必填：同一问题此前在什么时候遇到过（时间/场景/对话）。缺失则降级 episodic。",
+          "同一问题的上次时间/场景/对话。",
       },
       topicKey: {
         type: "string",
         description:
-          "可选稳定主题键（小写字母/数字/._:-，≤128 字符）。同一偏好或事实演进时传相同键，底层自动退役旧版本并保留审计链；不传则按独立新记录保留。",
+          "可选稳定键（小写字母/数字/._:-，≤128 字符）。",
       },
     },
     required: [],

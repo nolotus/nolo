@@ -82,7 +82,8 @@ export function t(key: CliStringKey, ...params: string[]): string {
 const TOOL_LABELS: Record<string, { en: string; zh: string }> = {
   // Local workspace tools (packages/agent-runtime/localWorkspaceTools.ts)
   readFile: { en: "Read", zh: "读取" },
-  read_image: { en: "Image", zh: "看图" },
+  read_image: { en: "Read image", zh: "查看图片" },
+  readImage: { en: "Read image", zh: "查看图片" },
   writeFile: { en: "Write", zh: "写入" },
   editFile: { en: "Edit", zh: "编辑" },
   codeSearch: { en: "Search", zh: "搜索" },
@@ -206,6 +207,7 @@ export const DEFAULT_TOOL_ICON: string = TOOL_FAMILIES.default.icon;
 const TOOL_FAMILY_OVERRIDES: Record<string, ToolFamily> = {
   readFile: TOOL_FAMILIES.read,
   read_image: TOOL_FAMILIES.media,
+  readImage: TOOL_FAMILIES.media,
   readDoc: TOOL_FAMILIES.read,
   readDialog: TOOL_FAMILIES.read,
   readSpace: TOOL_FAMILIES.read,
@@ -398,14 +400,6 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Authorize xAI Grok OAuth (SuperGrok subscription)",
     zh: "授权 xAI Grok OAuth（SuperGrok 订阅）",
   },
-  "auth antigravity": {
-    en: "Authorize Google Antigravity OAuth",
-    zh: "授权 Google Antigravity OAuth",
-  },
-  "auth claude": {
-    en: "Authorize Claude Pro/Max OAuth",
-    zh: "授权 Claude Pro/Max OAuth",
-  },
   "auth cursor": {
     en: "Authorize Cursor Pro OAuth",
     zh: "授权 Cursor Pro OAuth",
@@ -453,6 +447,14 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "agent recover-prepared-writer": {
     en: "Revoke an exact fenced-launch-v1 prepared writer attempt (--attempt-id required; no force)",
     zh: "撤销某个精确匹配的 fenced-launch-v1 已准备写入者尝试（必须带 --attempt-id，不支持强制）",
+  },
+  "agent run-status": {
+    en: "Get remote agent run status and events",
+    zh: "获取远程智能体运行状态与事件",
+  },
+  "agent run-append": {
+    en: "Append an instruction to an active remote agent run",
+    zh: "向活跃的远程智能体运行追加指令",
   },
   "agent ps": {
     en: "List active and recent local agent runs (--json for machine-readable output)",
@@ -505,10 +507,6 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "agent delete": {
     en: "Hard-delete an agent's private and public records",
     zh: "硬删除智能体的私有与公开记录",
-  },
-  "agent favorite": {
-    en: "Favorite an agent for the current user (--off to unfavorite)",
-    zh: "收藏智能体（--off 取消收藏）",
   },
   "agent grant": {
     en: "Grant another user access to this agent's owner credentials",
@@ -567,6 +565,14 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Deliver a notification into a live CLI dialog's existing queue (--message/--file, --idempotency-key; --status for the receipt)",
     zh: "向正在运行的 CLI 对话队列投递通知（--message/--file、--idempotency-key；--status 查投递回执）",
   },
+  "dialog import": {
+    en: "Import dialogs from ChatGPT, Claude, DeepSeek, Grok, Gemini Takeout, or Nolo ZIP archive",
+    zh: "从 ChatGPT、Claude、DeepSeek、Grok、Gemini Takeout 或 Nolo 归档（.zip）导入对话",
+  },
+  "dialog export": {
+    en: "Export dialogs to a ChatGPT/Gemini-compatible or Nolo native ZIP archive",
+    zh: "导出对话为 ChatGPT/Gemini 兼容或 Nolo 原生归档（.zip）",
+  },
   "doc create": {
     en: "Create a normal doc",
     zh: "创建普通文档",
@@ -607,13 +613,29 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "List long-term memories by filter",
     zh: "按条件列出长期记忆",
   },
+  "memory query": {
+    en: "Recall relevant long-term memories",
+    zh: "检索相关的长期记忆",
+  },
   "memory remember": {
     en: "Store a long-term memory",
     zh: "写入一条长期记忆",
   },
+  "memory export": {
+    en: "Export memories in Portable Memory Exchange v1 JSON",
+    zh: "以 Portable Memory Exchange v1 JSON 格式导出记忆",
+  },
+  "memory import": {
+    en: "Preview or apply memory import from JSON",
+    zh: "从 JSON 预览或导入记忆",
+  },
   "memory delete": {
     en: "Delete long-term memories by filter",
     zh: "按条件删除长期记忆",
+  },
+  "space search": {
+    en: "Search across spaces, docs, tables, and dialogs",
+    zh: "跨空间、文档、表格和对话进行搜索",
   },
   "space create": {
     en: "Create a space",
@@ -631,9 +653,25 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Upload a file to a space",
     zh: "上传文件到空间",
   },
+  "space prune": {
+    en: "Inspect or prune dangling references in a space",
+    zh: "检查或清理空间中的悬空引用",
+  },
   "table": {
     en: "Show table command help",
     zh: "显示 table 命令帮助",
+  },
+  "table create": {
+    en: "Create a table with column schema",
+    zh: "按列结构创建表格",
+  },
+  "table schema": {
+    en: "Read table schema",
+    zh: "读取表格结构",
+  },
+  "table upsert-rows": {
+    en: "Atomically upsert table rows by uniqueBy columns",
+    zh: "按 uniqueBy 列原子化插入或更新表格行",
   },
   "table delete-rows": {
     en: "Delete table rows",
@@ -679,6 +717,50 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Get app details",
     zh: "获取应用详情",
   },
+  "app create": {
+    en: "Create a private Managed Git or external Git app",
+    zh: "创建私有托管 Git 或外部 Git 应用",
+  },
+  "app guide": {
+    en: "Print the shared Nolo App creation & UI design spec",
+    zh: "输出共享的 Nolo 应用创建与 UI 设计规范",
+  },
+  "app source list": {
+    en: "App source list",
+    zh: "列出应用源码文件",
+  },
+  "app source read": {
+    en: "App source read",
+    zh: "读取应用源码文件",
+  },
+  "app source search": {
+    en: "App source search",
+    zh: "搜索应用源码",
+  },
+  "app source update": {
+    en: "App source update",
+    zh: "更新应用源码文件",
+  },
+  "app metadata": {
+    en: "Update app name or Space assignment",
+    zh: "更新应用名称或所属空间",
+  },
+  "app visibility": {
+    en: "Check publish readiness or update app visibility",
+    zh: "检查发布就绪状态或更新应用可见性",
+  },
+  "app bindings list": {
+    en: "Manage app resource bindings (list)",
+    zh: "管理应用资源绑定（列出）",
+  },
+  "app bindings bind": {
+    en: "Manage app resource bindings (bind)",
+    zh: "管理应用资源绑定（绑定）",
+  },
+  "app bindings unbind": {
+    en: "Manage app resource bindings (unbind)",
+    zh: "管理应用资源绑定（解绑）",
+  },
   "app deploy": {
     en: "Deploy an app",
     zh: "部署应用",
@@ -687,9 +769,21 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Check app deploy status",
     zh: "查看应用部署状态",
   },
+  "app deploy list": {
+    en: "List app deployments (live & preview)",
+    zh: "列出应用部署记录（正式与预览）",
+  },
+  "app deploy promote": {
+    en: "Promote or roll back a deployment to live (0ms)",
+    zh: "将部署提升或回滚为正式版本（0ms）",
+  },
   "app delete": {
     en: "Delete an app",
     zh: "删除应用",
+  },
+  "app migrate": {
+    en: "Migrate a legacy app to an independent repository",
+    zh: "将旧版应用迁移到独立仓库",
   },
   "table list": {
     en: "List table metadata",
@@ -720,20 +814,20 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     zh: "列出可控制的浏览器标签页",
   },
   "browser open-tab": {
-    en: "Open a URL in a new tab (--url <url> [--active])",
-    zh: "在新标签页中打开 URL（--url <url> [--active]）",
+    en: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active]; active by default)",
+    zh: "在新标签页中打开 URL（--url <url> [--active|--active true|false|--no-active]，默认 active）",
   },
   "browser close-tab": {
     en: "Close a tab (--tab <id>)",
     zh: "关闭标签页（--tab <id>）",
   },
   "browser read-page": {
-    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport])",
-    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--offset N] [--viewport]）",
+    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text])",
+    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]）",
   },
   "browser click": {
-    en: "Click an element (--tab <id> --ref|--selector)",
-    zh: "点击元素（--tab <id> --ref|--selector）",
+    en: "Click an element (--tab <id> --ref|--selector [--settle-ms N (0..2000)])",
+    zh: "点击元素（--tab <id> --ref|--selector [--settle-ms N (0..2000)]）",
   },
   "browser type": {
     en: "Type text into an element (--tab <id> --ref|--selector --text <text>)",
@@ -792,20 +886,20 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     zh: "列出可控制的浏览器标签页（`nolo browser list-tabs` 的兼容别名）",
   },
   "chrome open-tab": {
-    en: "Open a URL in a new tab (--url <url> [--active]) (Compatibility alias of `nolo browser open-tab`)",
-    zh: "在新标签页中打开 URL（--url <url> [--active]）（`nolo browser open-tab` 的兼容别名）",
+    en: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active]; active by default) (Compatibility alias of `nolo browser open-tab`)",
+    zh: "在新标签页中打开 URL（--url <url> [--active|--active true|false|--no-active]，默认 active）（`nolo browser open-tab` 的兼容别名）",
   },
   "chrome close-tab": {
     en: "Close a tab (--tab <id>) (Compatibility alias of `nolo browser close-tab`)",
     zh: "关闭标签页（--tab <id>）（`nolo browser close-tab` 的兼容别名）",
   },
   "chrome read-page": {
-    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport]) (Compatibility alias of `nolo browser read-page`)",
-    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--offset N] [--viewport]）（`nolo browser read-page` 的兼容别名）",
+    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]) (Compatibility alias of `nolo browser read-page`)",
+    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]）（`nolo browser read-page` 的兼容别名）",
   },
   "chrome click": {
-    en: "Click an element (--tab <id> --ref|--selector) (Compatibility alias of `nolo browser click`)",
-    zh: "点击元素（--tab <id> --ref|--selector）（`nolo browser click` 的兼容别名）",
+    en: "Click an element (--tab <id> --ref|--selector [--settle-ms N (0..2000)]) (Compatibility alias of `nolo browser click`)",
+    zh: "点击元素（--tab <id> --ref|--selector [--settle-ms N (0..2000)]）（`nolo browser click` 的兼容别名）",
   },
   "chrome type": {
     en: "Type text into an element (--tab <id> --ref|--selector --text <text>) (Compatibility alias of `nolo browser type`)",
@@ -842,6 +936,86 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "chrome eval": {
     en: "Evaluate JS in a tab, user-approved per call (--tab <id> --expr <js> [--await] [--timeout-ms N]) (Compatibility alias of `nolo browser eval`)",
     zh: "在标签页中执行 JS，每次调用需用户批准（--tab <id> --expr <js> [--await] [--timeout-ms N]）（`nolo browser eval` 的兼容别名）",
+  },
+  "automation list": {
+    en: "List cloud automations",
+    zh: "列出云端自动化任务",
+  },
+  "automation get": {
+    en: "Get one cloud automation and revision",
+    zh: "获取单个云端自动化任务及其版本",
+  },
+  "automation create": {
+    en: "Create a cloud automation (cron, once, or email)",
+    zh: "创建云端自动化任务（定时、单次或邮件触发）",
+  },
+  "automation update": {
+    en: "Update a cloud automation by revision",
+    zh: "按版本更新云端自动化任务",
+  },
+  "automation preflight": {
+    en: "Inspect static capabilities for a cloud automation",
+    zh: "检查云端自动化任务的静态能力要求",
+  },
+  "automation run-now": {
+    en: "Trigger one manual run of a cloud automation",
+    zh: "手动触发一次云端自动化任务运行",
+  },
+  "automation runs": {
+    en: "List execution history for a cloud automation",
+    zh: "列出云端自动化任务的执行历史",
+  },
+  "automation local list": {
+    en: "List local automations",
+    zh: "列出本地自动化任务",
+  },
+  "automation local add": {
+    en: "Add a local automation",
+    zh: "添加本地自动化任务",
+  },
+  "automation local pause": {
+    en: "Pause a local automation",
+    zh: "暂停本地自动化任务",
+  },
+  "automation local resume": {
+    en: "Resume a local automation",
+    zh: "恢复本地自动化任务",
+  },
+  "automation local remove": {
+    en: "Remove a local automation after confirmation",
+    zh: "确认后删除本地自动化任务",
+  },
+  "automation local run-now": {
+    en: "Run one local automation immediately",
+    zh: "立即运行一个本地自动化任务",
+  },
+  "automation local tick": {
+    en: "Scan for due local automations once",
+    zh: "扫描一次到期的本地自动化任务",
+  },
+  "mcp local list": {
+    en: "List local MCP connections",
+    zh: "列出本地 MCP 连接",
+  },
+  "mcp local add": {
+    en: "Install a local stdio MCP connection",
+    zh: "安装本地 stdio MCP 连接",
+  },
+  "mcp local enable": {
+    en: "Enable a local MCP connection",
+    zh: "启用本地 MCP 连接",
+  },
+  "mcp local disable": {
+    en: "Disable a local MCP connection",
+    zh: "停用本地 MCP 连接",
+  },
+  "mcp local remove": {
+    en: "Remove a local MCP connection after confirmation",
+    zh: "确认后删除本地 MCP 连接",
+  },
+  "mcp local test": {
+    en: "Discover tools from a local MCP connection without calling them",
+    zh: "从本地 MCP 连接发现工具但不调用",
   },
   "dialog trace": {
     en: "Trace one dialog: messages, token usage and subagent runs (--json)",
@@ -908,6 +1082,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     zh: "显示帮助",
   },
   "-h": {
+    en: "Show help",
+    zh: "显示帮助",
+  },
+  "help": {
     en: "Show help",
     zh: "显示帮助",
   },

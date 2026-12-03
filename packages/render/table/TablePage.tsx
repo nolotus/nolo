@@ -22,9 +22,10 @@ import {
     reorderColumn,
     updateColumnWidth,
     setTableFocusContext,
-    updateTableIcon,
     loadTableRows,
+    repairTableSchema,
 } from "./tableStore";
+import { TABLE_SYSTEM_ROW_FIELDS } from "./inferTableColumns";
 import { useTable } from "./useTable";
 import NoMatch from "../NoMatch";
 import { logger } from "core/logger";
@@ -39,8 +40,6 @@ import RowContextMenu from "./RowContextMenu";
 import SelectCellEditor, {
     type SelectCellEditorAnchor,
 } from "./SelectCellEditor";
-import { selectCurrentSpaceId } from "create/space/spaceCurrentSelectors";
-import { renameTableWithSpace } from "./renameTableWithSpace";
 import {
     findColumnByNameOrLabel,
     getColumnFilterOptions,
@@ -49,8 +48,6 @@ import {
     GRID_DISPLAY_MODE,
 } from "./tableView";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
-import ContentIconPicker from "render/contentIcon/ContentIconPicker";
-import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";
 import LongTextDialog, { LongTextCellInfo } from "./LongTextDialog";
 import { LuCircleAlert, LuLoaderCircle, LuStar } from "react-icons/lu";
 import Button from "render/web/ui/Button";
@@ -79,6 +76,12 @@ import { useKanbanBoard, type TableViewChoice } from "./useKanbanBoard";
 import { TableViewControls } from "./TableViewControls";
 import { KanbanBoard } from "./KanbanBoard";
 import { TableGridSection } from "./TableGridSection";
+import { TableMapView } from "./TableMapView";
+import { TableChartView } from "./TableChartView";
+import { TableFormView } from "./TableFormView";
+import { applyRowFilters } from "./toolValueUtils";
+import { detectGeoColumn } from "./tableViewSchema";
+import type { TableChartViewConfig, TableFormViewConfig, TableMapViewConfig } from "./types";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import PageObjectActions from "render/page/PageObjectActions";
 
@@ -87,6 +90,7 @@ export interface TablePageProps {
 }
 
 const GRID_WINDOWING_ROW_THRESHOLD = 50;
+const EMPTY_ROWS: any[] = [];
 
 function TableActivityBadge({
     row,
@@ -121,36 +125,6 @@ function TableActivityBadge({
     );
 }
 
-// TODO(legacy-grid-removal)：缺列只读兜底网格是临时过渡物，P3 数据回填脚本跑完后删除此块。
-// 样式未入 table.css 的原因：本块为待删除兜底，样式迁移是白做的工。
-//
-// 兜底网格不展示的行级系统字段（只影响缺列时的只读展示，不改行数据本身）。
-// 权威来源（仓库里没有可 import 的共享常量：server 侧 BASE_ROW_FIELDS 是
-// packages/server/handlers/tableToolHandlers.ts:423 的模块私有 Set，render 侧
-// packages/render/table/toolValueUtils.ts:357 也只是内联字面量；render 反向 import
-// server/handlers 会破坏分层，故在此本地罗列并逐项标注注入点）：
-// - dbKey / userId：database/actions/write.ts:104-108（每次写入自动注入）
-// - createdAt / updatedAt：database/actions/common.ts:214-219（normalizeTimeFields）
-// - authorName / authorAvatar：database/server/routes/write.ts:434-437（服务端回填作者）
-// - dbKey / tenantId / tableId / rowId / type / createdAt / updatedAt：render/table/tableStore.ts:453-472（建行）
-// - type / userId / ownerId / deletedAt：server/handlers/tableToolHandlers.ts:423-435（BASE_ROW_FIELDS）；
-//   deletedAt 另见 tableStore.ts:536-548 的 tombstone 写入
-const LEGACY_GRID_HIDDEN_FIELDS = new Set([
-    "dbKey",
-    "tenantId",
-    "tableId",
-    "rowId",
-    "type",
-    "userId",
-    "authorName",
-    "authorAvatar",
-    "ownerId",
-    "createdAt",
-    "updatedAt",
-    "deletedAt",
-]);
-
-// 兜底网格最多渲染这么多行：没有列定义的老表可能很大，不能把整表拍进 DOM。
 const LEGACY_GRID_MAX_ROWS = 100;
 
 const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = ({ tableKey, initialSearch }) => {
@@ -191,10 +165,6 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
 
     // 4. 本地状态（Hook）
     const [newColumnName, setNewColumnName] = useState("");
-    const [isRenamingTable, setIsRenamingTable] = useState(false);
-    const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
-    const [tableTitleInput, setTableTitleInput] = useState("");
-    const tableTitleInputRef = useRef<HTMLInputElement | null>(null);
 
     const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
     const [editingColumnText, setEditingColumnText] = useState("");
@@ -207,9 +177,16 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
     } | null>(null);
 
     const [longTextPayload, setLongTextPayload] = useState<LongTextCellInfo | null>(null);
+    const [isRepairingSchema, setIsRepairingSchema] = useState(false);
+    const [legacyEditCell, setLegacyEditCell] = useState<{ dbKey: string; field: string; value: string } | null>(null);
 
     const [selectedViewChoice, setSelectedViewChoice] = useState<TableViewChoice | "">(
-        () => { const view = new URLSearchParams(initialSearch).get("view"); return view === "grid" || view === "kanban" ? view : ""; }
+        () => {
+            const view = new URLSearchParams(initialSearch).get("view");
+            return view === "grid" || view === "kanban" || view === "map" || view === "chart" || view === "form"
+                ? view
+                : "";
+        }
     );
 
     const [selectedStatusFilters, setSelectedStatusFilters] = useState<string[]>(() => {
@@ -402,18 +379,19 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
     } = useCellEditing(rows, filteredRows, columns, dispatch);
 
     const {
-        kanbanDisplayMode,
         canUseKanbanView,
+        showKanbanInPrimaryBar,
         activeViewChoice,
         activeDisplayMode,
         kanbanGroupCandidates,
+        activeGroupColumn,
         effectiveGroupColumnName,
         allDetailColumns,
+        defaultVisibleCardColumnNames,
         kanbanTitleColumn,
         kanbanDetailColumns,
         kanbanGroups,
         kanbanDropTargetGroup,
-        setKanbanDropTargetGroup,
         handleKanbanCardDragStart,
         handleKanbanCardDragEnd,
         handleKanbanColumnDragOver,
@@ -443,19 +421,13 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
         setVisibleCardColumnNames,
     });
 
-    const effectiveGroupColumn = useMemo(() => {
-        // hook 的 activeGroupColumn 已优先采用「有效」选中项，这里直接用它，避免第二份 name→column 解析
-        if (!effectiveGroupColumnName) return null;
-        return columns.find((c) => c.name === effectiveGroupColumnName) ?? null;
-    }, [columns, effectiveGroupColumnName]);
-
     const effectiveKanbanGroupCandidates = useMemo(() => {
-        if (!effectiveGroupColumn) return kanbanGroupCandidates;
-        if (kanbanGroupCandidates.some((c) => c.name === effectiveGroupColumn.name)) {
+        if (!activeGroupColumn) return kanbanGroupCandidates;
+        if (kanbanGroupCandidates.some((c) => c.name === activeGroupColumn.name)) {
             return kanbanGroupCandidates;
         }
-        return [effectiveGroupColumn, ...kanbanGroupCandidates];
-    }, [effectiveGroupColumn, kanbanGroupCandidates]);
+        return [activeGroupColumn, ...kanbanGroupCandidates];
+    }, [activeGroupColumn, kanbanGroupCandidates]);
 
     const sortedAndOrderedRows = useMemo(() => {
         if (activeDisplayMode.type === "kanban") return filteredRows;
@@ -480,10 +452,8 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
     }, [editingCell, sortedAndOrderedRows]);
 
     const {
-        insertRowAt,
         handleInsertRowBelow,
         handleInsertRowAbove,
-        handleAddRowTop,
     } = useRowInsertion({
         tenantId,
         tableId,
@@ -508,18 +478,74 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
         return map;
     }, [columns]);
 
+    const rowsByKey = useMemo(() => {
+        const map = new Map<string, any>();
+        for (const row of rows as any[]) {
+            if (row?.dbKey) map.set(row.dbKey, row);
+        }
+        return map;
+    }, [rows]);
+
+    const savedMapView = tableMeta?.views?.find((view) => view.type === "map" && view.map);
+    const savedChartView = tableMeta?.views?.find((view) => view.type === "chart" && view.chart);
+    const savedFormView = tableMeta?.views?.find((view) => view.type === "form" && view.form);
+    const mapRows = useMemo(
+        () => (activeViewChoice === "map" ? applyRowFilters(filteredRows, savedMapView?.filter) : EMPTY_ROWS),
+        [activeViewChoice, filteredRows, savedMapView]
+    );
+    const chartRows = useMemo(
+        () => (activeViewChoice === "chart" ? applyRowFilters(filteredRows, savedChartView?.filter) : EMPTY_ROWS),
+        [activeViewChoice, filteredRows, savedChartView]
+    );
+
+    const resolvedMapConfig = useMemo<TableMapViewConfig | null>(() => {
+        if (savedMapView?.map) return savedMapView.map;
+        const geoCol = detectGeoColumn(columns);
+        if (!geoCol) return null;
+        return {
+            geoColumnId: geoCol.id,
+            ...(primaryColumn && primaryColumn.id !== geoCol.id ? { labelColumnId: primaryColumn.id } : {}),
+        };
+    }, [columns, primaryColumn, savedMapView]);
+
+    const resolvedChartConfig = useMemo<TableChartViewConfig | null>(() => {
+        if (savedChartView?.chart) return savedChartView.chart;
+        if (activeViewChoice !== "chart" || columns.length === 0) return null;
+        const dimCol = columns.find((c) => c.type === "select" || c.type === "text" || c.isPrimary) ?? columns[0];
+        const metricCol = columns.find((c) => c.type === "number" && c.id !== dimCol.id);
+        return {
+            chartType: "bar",
+            dimensionColumnId: dimCol.id,
+            ...(metricCol ? { metricColumnId: metricCol.id, aggregation: "sum" as const } : { aggregation: "count" as const }),
+        };
+    }, [activeViewChoice, columns, savedChartView]);
+
+    const resolvedFormConfig = savedFormView?.form;
+
+    const handleFormSubmitRow = useCallback(async (values: Record<string, unknown>) => {
+        if (!tenantId || !tableId) return;
+        const action = await dispatch(addRow({ tenantId, tableId, values }));
+        await action.unwrap();
+    }, [dispatch, tableId, tenantId]);
+
+    const handleAddKanbanCard = useCallback(async (laneValue: unknown, title: string) => {
+        if (!tenantId || !tableId) return;
+        const titleCol = kanbanTitleColumn ?? primaryColumn;
+        const values: Record<string, unknown> = {};
+        if (titleCol) {
+            values[titleCol.name] = title;
+        }
+        if (activeGroupColumn && laneValue !== null && laneValue !== undefined) {
+            values[activeGroupColumn.name] = laneValue;
+        }
+        await dispatch(addRow({ tenantId, tableId, values }));
+    }, [activeGroupColumn, dispatch, kanbanTitleColumn, primaryColumn, tableId, tenantId]);
+
     const shouldWindowGridRows =
         activeViewChoice === "grid" &&
         sortedAndOrderedRows.length >= GRID_WINDOWING_ROW_THRESHOLD;
 
     // 5. 同步副作用（Hook）
-    useEffect(() => {
-        if (isRenamingTable && tableTitleInputRef.current) {
-            tableTitleInputRef.current.focus();
-            tableTitleInputRef.current.select();
-        }
-    }, [isRenamingTable]);
-
     useEffect(() => {
         if (editingColumnId && editingColumnInputRef.current) {
             editingColumnInputRef.current.focus();
@@ -701,23 +727,6 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
         [dispatch, tenantId, tableId]
     );
 
-    const handleUpdateTitle = useCallback(
-        (title: string) => {
-            if (!tableMeta) return;
-            renameTableWithSpace(dispatch, tableMeta, title);
-            setIsRenamingTable(false);
-        },
-        [dispatch, tableMeta]
-    );
-
-    const handleUpdateIcon = useCallback(
-        (nextIcon: ContentIconValue | null) => {
-            if (!tenantId || !tableId) return;
-            void dispatch(updateTableIcon({ tenantId, tableId, icon: nextIcon }));
-        },
-        [dispatch, tableId, tenantId]
-    );
-
     const handleOpenLongText = useCallback((payload: LongTextCellInfo) => {
         setLongTextPayload(payload);
     }, []);
@@ -731,7 +740,7 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
         [selectEditorColumn, rows]
     );
     const selectEditorRow = selectEditor
-        ? rows.find((r: any) => r.dbKey === selectEditor.dbKey)
+        ? (rowsByKey.get(selectEditor.dbKey) ?? null)
         : null;
     const selectEditorValue =
         selectEditor && selectEditorRow
@@ -778,32 +787,63 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
         );
     }
 
-    // 老 schema 的 meta 没有 columns：不假装正常（不给一份"空表"），但也不隐藏行。
-    // 只用行数据自身的字段名做兜底表头做只读展示：不推导列类型、不生成列 ID、
-    // 不写回 meta，也不改变筛选/看板/列宽逻辑（这些仍依赖真 columns）。
+    // 缺列降级视图：不再整表锁死只读——支持一键修复表结构、纯文本降级编辑、以及无列依赖的删行/删表。
     if (columns.length === 0) {
         const fieldNames: string[] = [];
         for (const row of rows as any[]) {
             for (const field of Object.keys(row)) {
-                if (LEGACY_GRID_HIDDEN_FIELDS.has(field)) continue;
+                if (TABLE_SYSTEM_ROW_FIELDS.has(field)) continue;
                 if (!fieldNames.includes(field)) fieldNames.push(field);
             }
         }
-        // 表头按全量行推导（列越多越完整），但行本身只渲染前 LEGACY_GRID_MAX_ROWS 行，
-        // 避免大表把整表塞进 DOM；不做分页/虚拟化（本块是待删除兜底）。
         const visibleRows = rows.slice(0, LEGACY_GRID_MAX_ROWS);
         const isTruncated = rows.length > visibleRows.length;
 
+        const handleRepairSchema = async () => {
+            if (!tenantId || !tableId || isRepairingSchema) return;
+            setIsRepairingSchema(true);
+            try {
+                await dispatch(repairTableSchema({ tenantId, tableId, rows }));
+            } finally {
+                setIsRepairingSchema(false);
+            }
+        };
+
+        const commitLegacyEdit = () => {
+            if (!legacyEditCell) return;
+            const { dbKey, field, value } = legacyEditCell;
+            setLegacyEditCell(null);
+            const targetRow = rowsByKey.get(dbKey);
+            const prevValue = targetRow?.[field] === null || targetRow?.[field] === undefined
+                ? ""
+                : String(targetRow[field]);
+            if (value !== prevValue) {
+                void dispatch(updateCell({ dbKey, columnName: field, value }));
+            }
+        };
+
         return (
             <div className="table-page">
+                <PageObjectActions />
                 <div
                     className="table-page__center-state"
                     data-testid="table-page-columns-repair-pending"
                     style={{ padding: "12px 16px", alignItems: "flex-start", gap: 8 }}
                 >
                     <LuCircleAlert size={20} color="var(--warning, #d97706)" aria-hidden="true" />
-                    <span>表结构待修复：这张表缺少列定义（columns），当前按行数据字段只读展示。</span>
+                    <span>表结构待修复：这张表缺少列定义（columns），当前可按纯文本降级编辑或直接删除数据。</span>
                     <span>共 {rows.length} 行</span>
+                    {fieldNames.length > 0 && tenantId && tableId && (
+                        <Button
+                            variant="primary"
+                            size="small"
+                            data-testid="table-page-repair-schema-btn"
+                            disabled={isRepairingSchema}
+                            onClick={() => void handleRepairSchema()}
+                        >
+                            {isRepairingSchema ? "修复中..." : "一键修复表结构"}
+                        </Button>
+                    )}
                     {isTruncated && (
                         <span data-testid="table-page-legacy-grid-truncated">
                             仅显示前 {visibleRows.length} 行，共 {rows.length} 行
@@ -830,24 +870,95 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                                         {field}
                                     </th>
                                 ))}
+                                <th
+                                    data-action-col="true"
+                                    style={{
+                                        textAlign: "right",
+                                        padding: "6px 10px",
+                                        whiteSpace: "nowrap",
+                                        borderBottom: "1px solid var(--border, #ddd)",
+                                    }}
+                                >
+                                    操作
+                                </th>
                             </tr>
                         </thead>
                         <tbody>
                             {visibleRows.map((row: any, index: number) => (
                                 <tr key={row.dbKey ?? index}>
-                                    {fieldNames.map((field) => (
-                                        <td
-                                            key={field}
-                                            style={{
-                                                padding: "6px 10px",
-                                                borderBottom: "1px solid var(--border, #eee)",
-                                            }}
-                                        >
-                                            {row[field] === null || row[field] === undefined
+                                    {fieldNames.map((field) => {
+                                        const cellText =
+                                            row[field] === null || row[field] === undefined
                                                 ? ""
-                                                : String(row[field])}
-                                        </td>
-                                    ))}
+                                                : String(row[field]);
+                                        const isEditingThis =
+                                            legacyEditCell?.dbKey === row.dbKey &&
+                                            legacyEditCell?.field === field;
+                                        return (
+                                            <td
+                                                key={field}
+                                                data-field={field}
+                                                onClick={() => {
+                                                    if (!isEditingThis && row.dbKey) {
+                                                        setLegacyEditCell({
+                                                            dbKey: row.dbKey,
+                                                            field,
+                                                            value: cellText,
+                                                        });
+                                                    }
+                                                }}
+                                                style={{
+                                                    padding: "6px 10px",
+                                                    borderBottom: "1px solid var(--border, #eee)",
+                                                    cursor: "text",
+                                                }}
+                                            >
+                                                {isEditingThis ? (
+                                                    <input
+                                                        autoFocus
+                                                        data-testid="table-page-legacy-cell-input"
+                                                        value={legacyEditCell.value}
+                                                        onChange={(e) =>
+                                                            setLegacyEditCell((prev) =>
+                                                                prev ? { ...prev, value: e.target.value } : null
+                                                            )
+                                                        }
+                                                        onBlur={commitLegacyEdit}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === "Enter") {
+                                                                commitLegacyEdit();
+                                                            } else if (e.key === "Escape") {
+                                                                setLegacyEditCell(null);
+                                                            }
+                                                        }}
+                                                        style={{ width: "100%", fontSize: "inherit" }}
+                                                    />
+                                                ) : (
+                                                    cellText
+                                                )}
+                                            </td>
+                                        );
+                                    })}
+                                    <td
+                                        data-action-col="true"
+                                        style={{
+                                            textAlign: "right",
+                                            padding: "6px 10px",
+                                            borderBottom: "1px solid var(--border, #eee)",
+                                            whiteSpace: "nowrap",
+                                        }}
+                                    >
+                                        {row.dbKey && (
+                                            <Button
+                                                variant="secondary"
+                                                size="small"
+                                                data-testid="table-page-legacy-delete-row"
+                                                onClick={() => void dispatch(deleteRow(row.dbKey))}
+                                            >
+                                                删除
+                                            </Button>
+                                        )}
+                                    </td>
                                 </tr>
                             ))}
                         </tbody>
@@ -891,6 +1002,13 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                     activeViewChoice={activeViewChoice}
                     setSelectedViewChoice={setSelectedViewChoice}
                     canUseKanbanView={canUseKanbanView}
+                    canUseMapView={Boolean(resolvedMapConfig)}
+                    canUseChartView={columns.length > 0}
+                    canUseFormView={columns.length > 0}
+                    showKanbanInPrimaryBar={showKanbanInPrimaryBar}
+                    showMapInPrimaryBar={Boolean(resolvedMapConfig)}
+                    showChartInPrimaryBar={Boolean(savedChartView)}
+                    showFormInPrimaryBar={Boolean(savedFormView)}
                     filteredCount={filteredRows.length}
                     totalCount={rows.length}
                     columns={columns}
@@ -901,6 +1019,7 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                     customFilters={customFilters}
                     setCustomFilters={setCustomFilters}
                     allDetailColumns={allDetailColumns}
+                    defaultVisibleCardColumnNames={defaultVisibleCardColumnNames}
                     visibleCardColumnNames={visibleCardColumnNames}
                     setVisibleCardColumnNames={setVisibleCardColumnNames}
                     newColumnName={newColumnName}
@@ -954,6 +1073,24 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                         resizingColumnId={resizingColumnId}
                         resizingRef={resizingRef}
                     />
+                ) : activeViewChoice === "map" && tableMeta && resolvedMapConfig ? (
+                    <TableMapView
+                        tableMeta={tableMeta}
+                        rows={mapRows}
+                        config={resolvedMapConfig}
+                    />
+                ) : activeViewChoice === "chart" && tableMeta && resolvedChartConfig ? (
+                    <TableChartView
+                        tableMeta={tableMeta}
+                        rows={chartRows}
+                        config={resolvedChartConfig}
+                    />
+                ) : activeViewChoice === "form" && tableMeta ? (
+                    <TableFormView
+                        tableMeta={tableMeta}
+                        config={resolvedFormConfig}
+                        onSubmitRow={handleFormSubmitRow}
+                    />
                 ) : (
                     <KanbanBoard
                         tableId={tableMeta?.tableId}
@@ -962,6 +1099,13 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                         kanbanDropTargetGroup={kanbanDropTargetGroup}
                         draggingRowKey={draggingRowKey}
                         dropTarget={dropTarget}
+                        editingCell={editingCell}
+                        editingValue={editingValue}
+                        handleEditingValueChange={handleEditingValueChange}
+                        finishEdit={finishEdit}
+                        handleKeyDown={handleKeyDown}
+                        handleOpenSelectEditor={handleOpenSelectEditor}
+                        onAddCard={tenantId && tableId ? handleAddKanbanCard : undefined}
                         handleKanbanColumnDragOver={handleKanbanColumnDragOver}
                         handleKanbanColumnDragLeave={handleKanbanColumnDragLeave}
                         handleKanbanColumnDrop={handleKanbanColumnDrop}
@@ -1039,7 +1183,7 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
                 payload={longTextPayload}
                 onClose={() => setLongTextPayload(null)}
                 onSave={({ dbKey, columnName, value }) => {
-                    const row = rows.find((r: any) => r.dbKey === dbKey);
+                    const row = rowsByKey.get(dbKey);
                     const oldValue = row ? String(row[columnName] ?? "") : "";
                     if (value === oldValue) {
                         return;

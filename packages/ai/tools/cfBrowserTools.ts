@@ -4,6 +4,7 @@ import { toolRequestDialogId, type ToolRequestDialogContext } from "./toolReques
 // Docs: https://developers.cloudflare.com/browser-rendering/rest-api/
 
 import { callToolApi } from "./toolApiClient";
+import { CLOUDFLARE_API_PATHS } from "shared/contracts/cloudflareApi";
 import {
   assertFetchableDocsUrl,
   detectExtractionIssue,
@@ -93,8 +94,8 @@ export async function cfScreenshotFunc(
     source: string;
   }>(
     thunkApi,
-    "/api/cf-screenshot",
-    { url: targetUrl, html, fullPage, viewport, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) },
+    CLOUDFLARE_API_PATHS.browserRender,
+    { mode: "screenshot", url: targetUrl, html, fullPage, viewport, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) },
     { withAuth: true }
   );
 
@@ -160,7 +161,7 @@ export async function cfGetMarkdownFunc(
     success: boolean;
     browserMsUsed?: number;
     source: string;
-  }>(thunkApi, "/api/cf-markdown", { url: targetUrl, html, gotoOptions, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) }, { withAuth: true });
+  }>(thunkApi, CLOUDFLARE_API_PATHS.browserRender, { mode: "markdown", url: targetUrl, html, gotoOptions, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) }, { withAuth: true });
 
   const extractionIssue = detectExtractionIssue(data.markdown ?? "", targetUrl ?? url ?? "网页");
   if (extractionIssue) {
@@ -231,7 +232,7 @@ export async function cfGeneratePDFFunc(
     filename: string;
     browserMsUsed?: number;
     source: string;
-  }>(thunkApi, "/api/cf-pdf", { url: targetUrl, html, pdfOptions, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) }, { withAuth: true });
+  }>(thunkApi, CLOUDFLARE_API_PATHS.browserRender, { mode: "pdf", url: targetUrl, html, pdfOptions, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) }, { withAuth: true });
 
   const seconds = data.browserMsUsed ? (data.browserMsUsed / 1000).toFixed(2) : "?";
 
@@ -305,8 +306,8 @@ export async function cfExtractJSONFunc(
     source: string;
   }>(
     thunkApi,
-    "/api/cf-json",
-    { url: targetUrl, html, prompt, response_format, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) },
+    CLOUDFLARE_API_PATHS.browserRender,
+    { mode: "json", url: targetUrl, html, prompt, response_format, dialogId: toolRequestDialogId(context, () => thunkApi.getState()) },
     { withAuth: true }
   );
 

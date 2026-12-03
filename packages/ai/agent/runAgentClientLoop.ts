@@ -286,7 +286,7 @@ export async function runAgentClientLoop(
         toolResultContent
       );
       if (stopReason) {
-        finalContent = stopReason;
+        finalContent = stopReason.content;
         messages.push({
           role: "tool",
           tool_call_id: tc.id,

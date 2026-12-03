@@ -7,6 +7,8 @@ export default {
     translation: {
       footer: {
         legal: "Legal",
+        product: "Product & Community",
+        tagline: "Agent-first AI work platform",
         rights: "All rights reserved.",
       },
     },
@@ -15,6 +17,8 @@ export default {
     translation: {
       footer: {
         legal: "法律条款",
+        product: "产品与社区",
+        tagline: "以多 Agent 为核心的 AI 工作平台",
         rights: "保留所有权利。",
       },
     },
@@ -23,6 +27,8 @@ export default {
     translation: {
       footer: {
         legal: "法律條款",
+        product: "產品與社群",
+        tagline: "以多 Agent 為核心的 AI 工作平台",
         rights: "保留所有權利。",
       },
     },
@@ -31,6 +37,8 @@ export default {
     translation: {
       footer: {
         legal: "法的事項",
+        product: "製品とコミュニティ",
+        tagline: "マルチエージェント AI ワークプラットフォーム",
         rights: "All rights reserved.",
       },
     },

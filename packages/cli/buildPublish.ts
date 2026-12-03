@@ -1,5 +1,5 @@
 import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
@@ -49,6 +49,7 @@ export const CLI_PUBLISH_DEPENDENCY_DENYLIST = [
 ];
 
 export const CLI_PUBLISH_DEPENDENCY_ALLOWLIST = [
+  "@modelcontextprotocol/client",
   "clipboardy",
   "detect-libc",
   "diff",
@@ -56,11 +57,8 @@ export const CLI_PUBLISH_DEPENDENCY_ALLOWLIST = [
   "level",
   "tweetnacl",
   "selfsigned",
-  "js-base64",
-  "crypto-js",
   "js-yaml",
   "pino",
-  "rambda",
   "zod",
   "sharp",
 ];
@@ -202,22 +200,7 @@ export async function buildPublishArtifactBundled(
   // "secure crypto unusable, insecure Math.random not allowed"，导致 Node（含
   // Windows Node 26）加载 ulid chunk 即崩。保持 external 后 Node 通过包解析加载
   // ulid 的 CJS/UMD，require("crypto") 在其 CJS 上下文中可用，安全随机数正常工作。
-  const PUBLISH_EXTERNAL = [
-    "level",           // → classic-level (native .node prebuild)
-    "classic-level",   // 直接依赖时也 external
-    "ulid",            // UMD 初始化需 require("crypto")，不能 inline 进 ESM chunk
-    "tweetnacl",       // CJS 入口 require("crypto")，inline 进 ESM chunk 会触发 Dynamic require 崩溃
-    "selfsigned",      // Its CommonJS entry loads crypto on first broker startup.
-    "pino",            // pino（经 sonic-boom）在 CJS 里 require("node:os")，被 inline 进 ESM chunk 后 esbuild 的 __require shim 会抛 Dynamic require of "node:os" is not supported（Node 26 实测崩溃）
-    "clipboardy",      // 虽然只被 TUI 粘贴流 await import，但它带着 CJS 依赖簇（fs/path/os/child_process…）一起 inline 后全是 __require("fs") 这类 shim 调用，一旦触发即同一类崩溃
-    "crypto-js",       // UMD 里 hasBinary 分支 require("crypto")，inline 进 ESM chunk 即变成 __require("crypto") 的 Dynamic require 崩溃
-    "detect-libc",     // sharp/lightningcss 的传递依赖，CJS 里 require("fs")/require("child_process")，同上
-    "sharp",           // 原生可选依赖（@img/sharp-<platform>）不能 inline；Windows 靠安装侧解析 @img/sharp-win32-x64
-    "react-native",
-    "react-native/*",
-  ];
-
-  await bundleCliEntry({ sourceDir, distDir, external: PUBLISH_EXTERNAL });
+  await bundleCliEntry({ sourceDir, distDir });
 
   // 发布依赖只留 bundle 产物实际引用的 external 包；其余纯 JS 已 inline。
   // 不能只依据源码可达图保留依赖，因为 tree shaking 可能移除整个 external import。
@@ -245,7 +228,7 @@ export async function buildPublishArtifactBundled(
 
   const publishVersionMap = buildPublishVersionMap(sourceDir);
   const keptDeps: Record<string, string> = {};
-  for (const name of ["level", "ulid", "tweetnacl", "selfsigned", "pino", "clipboardy", "crypto-js", "detect-libc", "sharp"]) {
+  for (const name of ["level", "ulid", "tweetnacl", "selfsigned", "pino", "clipboardy", "detect-libc", "sharp", "@modelcontextprotocol/client"]) {
     if (!emittedExternalDeps.has(name)) continue;
     const declaredVersion = distPkg.dependencies?.[name] ?? publishVersionMap[name];
     if (declaredVersion) {
@@ -523,10 +506,73 @@ export async function buildPublishArtifactCompiled(
   chmodSync(binaryPath, 0o755);
 }
 
+const PUBLISH_EXTERNAL = [
+  "level",           // → classic-level (native .node prebuild)
+  "classic-level",   // 直接依赖时也 external
+  "ulid",            // UMD 初始化需 require("crypto")，不能 inline 进 ESM chunk
+  "tweetnacl",       // CJS 入口 require("crypto")，inline 进 ESM chunk 会触发 Dynamic require 崩溃
+  "selfsigned",      // Its CommonJS entry loads crypto on first broker startup.
+  "pino",            // pino（经 sonic-boom）在 CJS 里 require("node:os")，被 inline 进 ESM chunk 后 esbuild 的 __require shim 会抛 Dynamic require of "node:os" is not supported（Node 26 实测崩溃）
+  "clipboardy",      // 虽然只被 TUI 粘贴流 await import，但它带着 CJS 依赖簇（fs/path/os/child_process…）一起 inline 后全是 __require("fs") 这类 shim 调用，一旦触发即同一类崩溃
+  "detect-libc",     // sharp/lightningcss 的传递依赖，CJS 里 require("fs")/require("child_process")，同上
+  "sharp",           // 原生可选依赖（@img/sharp-<platform>）不能 inline；Windows 靠安装侧解析 @img/sharp-win32-x64
+  "@modelcontextprotocol/client",     // MCP stdio client 的 CJS 依赖簇（cross-spawn → which → isexe/windows.js）在 CJS 里 require("fs")/("path")/("child_process")，inline 进 ESM chunk 后全变成 __require("<builtin>") shim，Node 执行到即抛 Dynamic require 崩溃
+  "@modelcontextprotocol/client/*",   // 子路径入口（/stdio）同样必须 external：只 external 顶层包会让 /stdio 入口重新 inline 同一簇
+  "react-native",
+  "react-native/*",
+];
+
+function cliPublishBundleConfig(sourceDir: string, distDir: string) {
+  return {
+    entryPoints: [join(sourceDir, "index.ts")],
+    outdir: distDir,
+    bundle: true,
+    splitting: true,
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    external: PUBLISH_EXTERNAL,
+    alias: {
+      level: join(sourceDir, "levelLazyShim.mjs"),
+      // bun:sqlite 是 Bun 内置模块，Node 运行时无等价实现；CLI 可达图（经
+      // database-engine/serverStoreFactory 的 sqlite driver）默认走 level，不
+      // 实例化 sqlite Database。仅当用户显式设置 NOLO_SERVER_AUTHORITY_DRIVER=sqlite
+      // 时才会触发 shim 抛错——这是有意的显式失败（防静默损坏），错误信息会
+      // 指导移除该环境变量（见 bunSqliteLazyShim.mjs）。
+      "bun:sqlite": join(sourceDir, "bunSqliteLazyShim.mjs"),
+    },
+    legalComments: "none",
+    sourcemap: false,
+    logLevel: "warning",
+  };
+}
+
+/** Repository source inputs of the real npm JS bundle (including split chunks). */
+export function cliPublishBundleInputs(repoRoot: string): string[] {
+  const sourceDir = join(repoRoot, "packages/cli");
+  const config = cliPublishBundleConfig(sourceDir, join(sourceDir, "dist"));
+  const result = spawnSync(process.execPath, ["-e", `
+    const { buildSync } = require("esbuild");
+    const config = JSON.parse(process.env.NOLO_ESBUILD_CONFIG);
+    const { metafile } = buildSync({ ...config, write: false, metafile: true });
+    console.log(JSON.stringify(Object.keys(metafile.inputs)));
+  `], {
+    cwd: repoRoot,
+    env: { ...process.env, NOLO_ESBUILD_CONFIG: JSON.stringify(config) },
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0) {
+    throw new Error(`Unable to resolve CLI publish bundle inputs: ${result.error ?? result.stderr}`);
+  }
+  return (JSON.parse(result.stdout) as string[])
+    .map((path) => relative(repoRoot, resolve(repoRoot, path)).replaceAll(sep, "/"))
+    .filter((path) => !path.startsWith("../") && !path.split("/").includes("node_modules"));
+}
+
 async function bundleCliEntry(args: {
   sourceDir: string;
   distDir: string;
-  external: string[];
 }): Promise<void> {
   const entryPath = join(args.sourceDir, "index.ts");
   const outPath = join(args.distDir, "index.js");
@@ -534,29 +580,7 @@ async function bundleCliEntry(args: {
     throw new Error(`CLI entry not found: ${entryPath}`);
   }
 
-  const config = {
-    entryPoints: [entryPath],
-    outdir: args.distDir,
-    bundle: true,
-    splitting: true,
-    platform: "node",
-    format: "esm",
-    target: "node22",
-    external: args.external,
-    alias: {
-      level: join(args.sourceDir, "levelLazyShim.mjs"),
-      // bun:sqlite 是 Bun 内置模块，Node 运行时无等价实现；CLI 可达图（经
-      // database-engine/serverStoreFactory 的 sqlite driver）默认走 level，不
-      // 实例化 sqlite Database。仅当用户显式设置 NOLO_SERVER_AUTHORITY_DRIVER=sqlite
-      // 时才会触发 shim 抛错——这是有意的显式失败（防静默损坏），错误信息会
-      // 指导移除该环境变量（见 bunSqliteLazyShim.mjs）。
-      "bun:sqlite": join(args.sourceDir, "bunSqliteLazyShim.mjs"),
-    },
-    legalComments: "none",
-    sourcemap: false,
-    logLevel: "warning",
-  };
-
+  const config = cliPublishBundleConfig(args.sourceDir, args.distDir);
   const runner = `const {buildSync}=require("esbuild");const c=JSON.parse(process.env.NOLO_ESBUILD_CONFIG||"{}");buildSync(c);`;
   // 用当前运行时（bun）而不是裸 "node"：本仓是 bun 项目，构建机上不一定装 node。
   // 裸 "node" 在缺 node 的环境里 spawn 直接 ENOENT → result.status 是 undefined，

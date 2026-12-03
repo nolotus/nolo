@@ -94,56 +94,65 @@ export function __resetBatchFanoutRegistryForTests(): void {
 export function buildStartAgentRunFunctionSchema(opts?: {
     supportsWait?: boolean;
     wakeEnabled?: boolean;
+    includeInstabox?: boolean;
 }) {
     const supportsWait = opts?.supportsWait !== false;
     const wakeEnabled = opts?.wakeEnabled === true;
+    const includeInstabox = opts?.includeInstabox === true;
     return {
     name: "startAgentRun",
     description:
-        "异步启动子任务并立即返回 runId；用 controlAgentRun 控制或诊断，勿轮询。" +
-        "同一轮应并发派发无真实依赖的多个 run；等待不得阻塞其它独立工作的推进。派发后先推进其它独立工作。" +
-        "派发前重查可用性；config_unresolved 降级前重试一次。同一凭证默认允许并发（受准入和限流约束）；仅确认凭证独立时用 allowUnknownCredential。" +
+        "异步派发子任务并返回 runId（勿轮询，控管/诊断用 controlAgentRun）。同一轮应并发派发无真实依赖的多个 run；等待不得阻塞其它独立工作的推进。" +
+        "派发前重查可用性；config_unresolved 重试一次。同一凭证默认允许并发；仅确认独立时传 allowUnknownCredential。" +
         (supportsWait
-            ? "符合下述同步等待条件时仍可使用 wait:true（冻结对话）：预计 <100s 且马上要用结果、用户明确要求同步、无并行工作可推进。resultMode：full=完整输出；summary=只回头尾总结。"
+            ? "符合下述同步等待条件时仍可使用 wait:true（见参数）；先推进其它独立工作。"
             : wakeEnabled
-                ? "只支持异步派发；run 到终态会自动通过 terminal wake 把父对话接回来；派发后先推进其它独立工作，再收尾等待唤醒，不要轮询"
-                : "只支持异步派发，startAgentRun 不提供同步等待；需要等终态时可用 controlAgentRun(wait)（若该 action 可用）；不要假设会自动 terminal wake"),
+                ? "仅异步派发；终态自动通过 terminal wake 接回，派发后先推进其它独立工作再等唤醒。"
+                : "仅异步派发；需等终态可用 controlAgentRun(wait)（若该 action 可用），不假设会唤醒；先推进其它独立工作。"),
     parameters: {
         type: "object",
         properties: {
-            dimension: { type: "string", enum: ["general", "design_frontend", "writing"], default: "general", description: "任务领域，优先于档位；仅选人参考，不改变准入。" },
-            difficulty: { type: "string", description: "easy / normal / complex / extreme，默认 normal；所选 Agent 档位与之不一致（跨档）且未给 selectionReason 时拒绝启动，未知不拦。", default: "normal" },
-            selectionReason: { type: "string", description: "可选。跨档选择理由（如领域优势、用户指定）；只校验是否存在，不代表已核实真实性或授权。", },
+            dimension: { type: "string", enum: ["general", "design_frontend", "writing"], default: "general", description: "任务领域（选人参考，不改准入）。" },
+            difficulty: { type: "string", description: "easy/normal/complex/extreme；跨档需 selectionReason。", default: "normal" },
+            selectionReason: { type: "string", description: "跨档理由（仅校验非空）。", },
             agentKey: {
                 type: "string",
                 description:
-                    "listAgents / readAgent 的 agentKey（agent-<userId>-<id> 或 agent-pub-<id>）；不接受 name/handle/裸 id，省略或 'self' 表示当前 Agent。",
+                    "照抄 listAgents/readAgent 的 agentKey（禁 name/id）；省略或 'self'=自身。",
             },
             task: {
                 type: "string",
                 description:
-                    "委托给该 Agent 的精简 brief。用共享引用（commit hash、路径:1-50、dialogId、artifact id）让子任务自读，不复制文件内容、diff、长日志或仓库说明。",
+                    "精简 brief；传路径:行号/commit/id 等引用让子任务自读，勿嵌原文。",
+            },
+            resourcePointers: {
+                type: "array", maxItems: 16,
+                description: "Optional server-side minimal handoff. Each item contains ref ({kind,id,tenantId?,tableId?,spaceId?}), optional fields and revision. Do not combine with input. References do not grant access. For a synchronous child (wait:true), the parent receives a bounded terminal summary and resource revisions observed in successful agentResource calls.",
+                items: { type: "object", properties: {
+                    ref: { type: "object" }, fields: { type: "array", items: { type: "string" } },
+                    revision: { type: "string" },
+                }, required: ["ref"], additionalProperties: false },
             },
             input: {
                 description:
-                    "可选。仅子任务读不到的真实外部输入（如 API 响应）；有共享引用时省略，不复制 task 内容。",
+                    "仅子任务读不到的外部数据；勿重复 task。",
             },
             agentName: {
                 type: "string",
-                description: "可选。覆盖运行卡片的展示名；省略取配置中的 name。",
+                description: "卡片展示名；省略取配置 name。",
             },
             title: {
                 type: "string",
                 description:
-                    `必填。子任务短标题（≤${RUN_TITLE_MAX} 字，一行）；随运行记录持久化以区分并发 run，不得为空或纯空白。`,
+                    `必填，≤${RUN_TITLE_MAX} 字单行短标题，区分并发 run。`,
             },
             workspaceIsolation: {
                 type: "string", enum: ["none", "auto"],
-                description: "可选。'none'（默认）原地启动；'auto' 为 Git 仓库建独立 worktree（挂依赖链接）、普通目录建轻量隔离副本（超限拒绝），仅 CLI 本地写型任务（readOnly=true 视为 'none'）；服务端/沙盒不支持时报错。",
+                description: "仅 CLI 本地写型（readOnly 时为 none，服务端/沙盒报错）：none=原地（默认）；auto=Git 建 worktree/目录副本。",
             },
             cwd: {
                 type: "string",
-                description: "可选。子 run 工作目录（绝对路径，如另一 worktree），进程 cwd 与工具工作区都指向它；仅 nolo CLI 本地生效，相对路径或不存在目录直接报错；服务端收到即报错；不传沿用宿主 cwd。",
+                description: "子 run 绝对路径工作目录；仅 CLI 本地生效（相对路径/不存在/服务端均报错），省略用宿主 cwd。",
             },
             // 刻意不向模型暴露 ephemeral：AI 不需要知道这个选项，不提供即默认持久化。
             // 非持久化 run 在失败/stall/输出被截断时不会留下任何可找回的结论，而
@@ -154,75 +163,77 @@ export function buildStartAgentRunFunctionSchema(opts?: {
             // Evidence never inherits a tier or bypasses selection_reason_required.
             continueDialogId: {
                 type: "string",
-                description: "可选。续跑当前用户已有的 dialog（不存在或非本人时显式报错，不新建），仅用于同一定向闭合，禁用于评审独立判断。必须显式传该 dialog 原本的 agentKey：省略会回落当前编排者，等于换模型并作废其 prompt 缓存。只有续跑才带此前对话历史；同一 agentKey 也不等于同一上下文。",
+                description: "续跑本人已有 dialog（禁用于评审独立判断）；须传原 agentKey，省略会作废缓存。只有续跑才带此前对话历史，同一 agentKey 也不等于同一上下文。",
             },
             batchId: {
                 type: "string",
-                description: "可选。归组并行 run，供 controlAgentRun(list, batchId) 按批查询；未传自动生成并随返回值带回。",
+                description: "并行归组 id，供 controlAgentRun(list) 按批查；省略自动生成。",
             },
             credentialGroup: {
                 type: "string",
-                description: "可选。listAgents 的 credentialGroup 提示，非权威身份：解析不到即未知（不视为独立）。",
+                description: "listAgents 的 credentialGroup（提示，非权威）。",
             },
             allowUnknownCredential: {
                 type: "boolean",
-                description: "可选。显式确认「凭证归属未知」的并发风险后放行（同 CLI --force-unknown-credential）；默认 false，未知凭证并发拒绝。",
+                description: "仅确认凭证独立时放行未知凭证并发；默认 false 拒绝。",
                 default: false,
             },
             allowCredentialConcurrency: {
                 type: "boolean",
                 description:
-                    "可选。同一凭证默认允许并发；传 false 禁止同凭证并发。默认 true。",
+                    "false=禁止同凭证并发；默认 true。",
                 default: true,
             },
             readOnly: {
                 type: "boolean",
                 description:
-                    "可选。true 时移除专用写/改/删工具（writeFile/editFile/deleteMemory 等），保留读取与 shell；shell 仍可写文件，不是沙箱。默认 false。" +
-                    "只由本参数声明，不从 task 文本推断。",
+                    "true=移除写/改/删工具但保留 shell（仍可写，非沙箱）；不从 task 推断。",
                 default: false,
             },
             trackTodo: {
                 type: "boolean",
-                description: "可选。true 时记入 runtime todo（~/.nolo/todos.json），传 batchId 时默认记录；用 controlAgentRun(action:\"todo\") 查。",
+                description: "记入 runtime todo（传 batchId 默认开启），controlAgentRun(todo) 查。",
             },
             ...(supportsWait
                 ? {
                       wait: {
                           type: "boolean",
                           description:
-                              "可选。true 时同步等待并直接返回结果（订阅 SSE 等 done/failed），不返回 runId；" +
-                              "冻结对话，仅限 ①<100s 且马上要用 ②用户要求同步 ③无并行工作。默认 false（异步：返回 runId 后先推进其它独立工作，由宿主终态唤醒接回，不轮询）。",
+                              "true=同步等待结果并冻结对话（仅 <100s 且急用/用户要求/无并行）；默认 false 异步返回 runId。",
                           default: false,
                       },
                       resultMode: {
                           type: "string",
                           enum: ["full", "summary"],
                           default: "full",
-                          description: "可选。full=完整输出；summary=只返回子任务总结。默认 full。",
+                          description: "full=完整输出；summary=仅总结。",
                       },
                   }
                 : {}),
             parentDialogId: {
                 type: "string",
-                description: "可选。父对话 id，默认取运行时当前对话。",
+                description: "父 dialogId；默认当前对话。",
             },
-            imagePaths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "本机图片绝对路径 1–4 张（PNG/JPEG/WebP/GIF）；仅 CLI host-local，须 runtimeKey=local 且 allowHostWrites=true；作首轮视觉输入，不传 URL/base64；单图 2MiB、总 8MiB。" },
+            imagePaths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "本机图片绝对路径 1–4 张（PNG/JPEG/WebP/GIF，单≤2MiB/总≤8MiB，禁 URL/base64）；仅 CLI 且须 runtimeKey=local 与 allowHostWrites=true。" },
             runtimeKey: {
                 type: "string",
-                description: "可选。执行位置：listRuntimes 的 key（local | server | machine:<machineId> | docker:<runtimeId> | instabox | gcp）。云后端按 run 计费，点名即同意在该处执行；非法 / 未配置 / 机器离线或非本人所有时报错；不填用宿主默认。",
+                description: "listRuntimes 的 key（local | server | machine:<id> | docker:<id> | instabox | gcp）；云后端按 run 计费，点名即同意。",
             },
-            instaboxWorkspace: {
-                type: "string", enum: ["empty", "snapshot"],
-                description: "仅 runtimeKey=instabox 且本机 CLI；默认 empty，snapshot 须给 instaboxManifest。沙盒不兑现宿主 cwd，cwd + instabox 一律拒绝。",
-            },
-            instaboxManifest: { type: "string", description: "snapshot 的 manifest 路径；empty 不得提供。" },
-            instaboxArtifactDir: { type: "string", description: "宿主产物接收绝对路径；默认在 runs 下每次派发建独立目录。" },
-            instaboxAllowRemoteRelease: { type: "boolean", description: "显式允许远端释放；默认 false。" },
-            instaboxAllowPaid: { type: "boolean", description: "显式允许付费建机；默认 false，保留免费额度门禁。" },
+            ...(includeInstabox
+                ? {
+                      instaboxWorkspace: {
+                          type: "string", enum: ["empty", "snapshot"],
+                          description: "仅 runtimeKey=instabox 且本机 CLI；默认 empty，snapshot 须给 instaboxManifest；沙盒不兑现宿主 cwd，cwd + instabox 一律拒绝。",
+                      },
+                      instaboxManifest: { type: "string", description: "snapshot 的 manifest 路径；empty 不得提供。" },
+                      instaboxArtifactDir: { type: "string", description: "宿主产物接收绝对路径；默认在 runs 下每次派发建独立目录。" },
+                      instaboxAllowRemoteRelease: { type: "boolean", description: "显式允许远端释放；默认 false。" },
+                      instaboxAllowPaid: { type: "boolean", description: "显式允许付费建机；默认 false，保留免费额度门禁。" },
+                  }
+                : {}),
             allowHostWrites: {
                 type: "boolean",
-                description: "可选。CLI 本地通道未点名 runtimeKey 的写型派发默认宿主，及 runtimeKey='local' 时，必须声明 allowHostWrites: true：同意子 run 直接读写宿主文件系统（无隔离）。未确认即显式拒绝，不回落 docker；要沙盒请显式指定 runtimeKey='docker' 或 'docker:<id>'。只读派发无需确认。",
+                description: "CLI 写型派发默认宿主或 runtimeKey='local' 时须传 allowHostWrites: true（无隔离，未确认即显式拒绝）；要沙盒请显式指定 runtimeKey='docker'。",
             },
         },
         required: ["task", "title"],

@@ -49,6 +49,14 @@ export function getAgentInternalCommandEntries(): CommandEntry[] {
       const { runAgentRecoverPreparedWriterCommand } = await import("./agentRunControl");
       return runAgentRecoverPreparedWriterCommand(args, { ...deps, output: process.stdout });
     }),
+    createEnvCommand(["agent", "run-status"], "Get remote agent run status and events", async (args, deps) => {
+      const { runAgentRemoteRunStatusCommand } = await import("./parityCommands");
+      return runAgentRemoteRunStatusCommand(args, deps);
+    }),
+    createEnvCommand(["agent", "run-append"], "Append an instruction to an active remote agent run", async (args, deps) => {
+      const { runAgentRemoteRunAppendCommand } = await import("./parityCommands");
+      return runAgentRemoteRunAppendCommand(args, deps);
+    }),
     createEnvCommand(["agent", "ps"], "List active and recent local agent runs (--json for machine-readable output)", async (_args, deps) => {
       const { runAgentPsCommand } = await import("./agentRunControl");
       return runAgentPsCommand(_args, { ...deps, output: process.stdout });
@@ -108,10 +116,6 @@ export function getAgentInternalCommandEntries(): CommandEntry[] {
     createEnvCommand(["agent", "grant"], "Grant another user access to this agent's owner credentials", async (args, deps) => {
       const { runAgentGrantCommand } = await import("./agentGrantCommands");
       return runAgentGrantCommand(args, deps);
-    }),
-    createEnvCommand(["agent", "favorite"], "Favorite an agent for the current user (--off to unfavorite)", async (args, deps) => {
-      const { runAgentFavoriteCommand } = await import("./agentFavoriteCommands");
-      return runAgentFavoriteCommand(args, deps);
     }),
     createEnvCommand(["agent", "grants"], "List active credential grants for an agent", async (args, deps) => {
       const { runAgentGrantsListCommand } = await import("./agentGrantCommands");

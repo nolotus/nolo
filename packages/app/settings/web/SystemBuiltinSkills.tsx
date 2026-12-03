@@ -1,10 +1,6 @@
+import { useUserPreference, useUserPreferencesActions } from "app/settings/userPreferencesStore";
 import React, { useCallback, useMemo } from "react";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
-import {
-  setSettings,
-  selectSystemBuiltinSkills,
-} from "app/settings/settingSlice";
+import { useTranslation } from "app/i18n/react";
 import ToggleSwitch from "render/web/ui/ToggleSwitch";
 import { SYSTEM_AGENT_CAPABILITIES } from "ai/tools/agentCapabilities";
 
@@ -26,15 +22,15 @@ const SettingSection: React.FC<{
  * Agent 能力全局开关设置页。
  *
  * 每个 Nolo 自带的 Agent 能力（首个为「联网搜索」/web-search）在这里有一个开关，
- * 状态存入 `SettingState.systemBuiltinSkills`，默认全开。关闭后三端运行时
+ * 状态存入 `userPreferencesStore`，默认全开。关闭后三端运行时
  * （Web / CLI / 桌面）统一从工具面过滤掉该能力包含的工具——agent 不再注入
  * 对应工具，也无法调用。这是全局层开关，与每个 agent 的 `enabledPacks`
  * （单个 agent 的能力勾选）正交：全局关 = 所有 agent 都失去该能力。
  */
 const SystemBuiltinSkills: React.FC = () => {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
-  const systemBuiltinSkills = useAppSelector(selectSystemBuiltinSkills);
+  const preferences = useUserPreferencesActions();
+  const systemBuiltinSkills = useUserPreference((value) => value.systemBuiltinSkills);
 
   // Agent 能力展示元数据直接来自统一注册表；仅覆盖可翻译文案。
   // 新增全局能力时只需修改 agentCapabilities.ts。
@@ -59,16 +55,9 @@ const SystemBuiltinSkills: React.FC = () => {
 
   const handleToggle = useCallback(
     (packId: string, enabled: boolean) => {
-      void dispatch(
-        setSettings({
-          systemBuiltinSkills: {
-            ...systemBuiltinSkills,
-            [packId]: enabled,
-          },
-        }),
-      );
+      void preferences.setSystemBuiltinSkill(packId, enabled).catch(console.error);
     },
-    [dispatch, systemBuiltinSkills],
+    [preferences],
   );
 
   return (

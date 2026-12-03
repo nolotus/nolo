@@ -1,6 +1,7 @@
 // chat/dialogs/updateDialogTitleAction.ts
 
 import { runLlm } from "ai/agent/agentSlice";
+import { isInternalNoticeMessage } from "ai/agent/dispatchIntent";
 import type { RootState } from "app/store";
 import { selectIdentityUserId } from "identity/selectors";
 import {
@@ -10,7 +11,6 @@ import { normalizeSpaceId } from "create/space/spaceKeys";
 import { patch, selectById } from "database/dbSlice";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedString } from "core/trimmedString";
-import format from "date-fns/format";
 import { selectAllMsgs } from "../../messages/messageSlice";
 import { serializeMessageContent } from "../../messages/messageContent";
 import { isAssistantToolStub } from "../../messages/web/assistantReplyPendingState";
@@ -56,7 +56,12 @@ const getMessageContextForTitle = (
     : [];
 
   const normalized = flattened
-    .filter((msg: any) => msg?.role !== "tool" && !isAssistantToolStub(msg))
+    .filter(
+      (msg: any) =>
+        msg?.role !== "tool" &&
+        !isAssistantToolStub(msg) &&
+        !(msg?.role === "user" && isInternalNoticeMessage(msg))
+    )
     .map((msg: any) => {
       const textContent = serializeMessageContent(msg?.content, "[图片]");
       if (!textContent) return null;
@@ -158,7 +163,7 @@ export const updateDialogTitleActionWithDeps = async (
 
   const fallbackTitle =
     buildDialogFallbackTitleFromMessages(messageContext) ||
-    `Conversation on ${format(new Date(), "MMM d")}`;
+    `Conversation on ${new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date())}`;
 
   let generatedTitle: unknown = "";
   const currentUserId = selectCurrentUserId(state as any) as string | null | undefined;

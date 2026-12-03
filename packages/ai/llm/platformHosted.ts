@@ -513,7 +513,8 @@ export const PLATFORM_HOSTED_GEMINI_25_PRO_PRICE = {
 /**
  * Gemini 4 Argon（平台托管语义）：直连 Google 官方原生 API（gemini-4-argon，
  * key 用 GEMINI_API_KEY / GOOGLE_API_KEY）。
- * × 8 = 16.0 / 80.0 / 0.8 credits。
+ * × 8 = 16.0 / 80.0 / 0.8 credits（常量保留作历史只读重放）。
+ * 2026-12-01 起从平台目录撤下（由 Gemini 4 Neon 接替）：PRICING_HIDDEN_MODELS 隐藏、
  * 仅隐式缓存，无单独缓存写入价，cachingWrite 与 cachingRead 同价。
  */
 export const PLATFORM_HOSTED_GEMINI_4_ARGON_PRICE = {
@@ -540,14 +541,14 @@ export const PLATFORM_HOSTED_GEMINI_4_HYDROGEN_PRICE = {
  * Gemini 4 Carbon（平台托管语义）：直连 Google 官方原生 API（gemini-4-carbon，
  * key 用 GEMINI_API_KEY / GOOGLE_API_KEY）。
  * 价格来源：cloud.google.com/vertex-ai/generative-ai/pricing（核对日期 2026-11-15，Global 区域）。
- * × 8 = 16.0 / 80.0 / 0.8 credits。
+ * × 8 = 32.0 / 160.0 / 1.6 credits。
  * 仅隐式缓存，无单独缓存写入价，cachingWrite 与 cachingRead 同价。
  */
 export const PLATFORM_HOSTED_GEMINI_4_CARBON_PRICE = {
-  input: toPlatformCredits(2.0), // 16.0 credits
-  output: toPlatformCredits(10.0), // 80.0 credits
-  cachingWrite: toPlatformCredits(0.1), // 0.8 credits
-  cachingRead: toPlatformCredits(0.1), // 0.8 credits
+  input: toPlatformCredits(4.0), // 32.0 credits
+  output: toPlatformCredits(20.0), // 160.0 credits
+  cachingWrite: toPlatformCredits(0.2), // 1.6 credits
+  cachingRead: toPlatformCredits(0.2), // 1.6 credits
 } as const;
 
 /**
@@ -974,19 +975,9 @@ export const platformHostedModels: Model[] = [
     supportsTool: true,
     supportsReasoningEffort: true,
   },
-  // Gemini 2.5 Pro 已从**上架目录**撤下（2026-11-18）：存量记录由
-  // modelUpgradeTable 迁到 Gemini 4 Carbon；下架 ≠ 删除，价格常量与 routing 条目
-  // 保留供未迁移记录继续解析与计价。
-  {
-    name: PLATFORM_HOSTED_GEMINI_4_ARGON_MODEL,
-    displayName: "Gemini 4 Argon",
-    hasVision: true,
-    price: { ...PLATFORM_HOSTED_GEMINI_4_ARGON_PRICE },
-    maxOutputTokens: 65536,
-    contextWindow: 1_048_576,
-    supportsTool: true,
-    supportsReasoningEffort: true,
-  },
+  // Gemini 4 Argon 已从**上架目录**撤下（2026-12-01，接替者为 Gemini 4 Neon）：
+  // 下架 ≠ 删除，PLATFORM_HOSTED_GEMINI_4_ARGON_PRICE 与 routing 条目保留，供存量
+  // agent/消息记录继续解析上游并计价（PLATFORM_MODEL_ALIASES 透明映射到 Neon）。
   {
     name: PLATFORM_HOSTED_GEMINI_4_HYDROGEN_MODEL,
     displayName: "Gemini 4 Hydrogen",
@@ -1238,33 +1229,9 @@ export const platformHostedModels: Model[] = [
     supportsTool: true,
     supportsReasoningEffort: true,
   },
-  {
-    // GPT-6.1 Sol（2026-10-13 收进广场，上游 Cloudflare AI Responses）：
-    // 事实仅取 CF 官方模型页（developers.cloudflare.com/ai/models/openai/gpt-6.1-sol/，
-    // 2026-10-13 核对）：上下文 1,050,000 tokens；请求格式 Responses / Chat Completions；
-    // 价格见 PLATFORM_HOSTED_GPT_6_1_SOL_PRICE；示例使用 reasoning.effort。
-    // 未声明视觉能力（官方页无 vision/图像输入声明）→ hasVision: false（声明式缺省，
-    // 不等同于「该模型不支持视觉」这一未经验证的能力主张——待官方页确认前不作断言）；
-    // 同理不声明 supportsTool（官方页无模型级 tools 能力声明）；
-    // 官方页未给出该模型的 max output → 不填 maxOutputTokens（沿用缺省，不猜数值）。
-    name: PLATFORM_HOSTED_GPT_6_1_SOL_MODEL,
-    displayName: "GPT-6.1 Sol",
-    hasVision: false,
-    price: { ...PLATFORM_HOSTED_GPT_6_1_SOL_PRICE },
-    pricingStrategy: {
-      type: "tiered_context",
-      tiers: [
-        {
-          minContext: PLATFORM_HOSTED_GPT_LONG_CONTEXT_MIN_TOKENS,
-          price: { ...PLATFORM_HOSTED_GPT_6_1_SOL_LONG_CONTEXT_PRICE },
-        },
-      ],
-    },
-    // 2026-10-13 收进广场（= 平台上架日；出处：PLATFORM_HOSTED_GPT_6_1_SOL_PRICE 注释）。
-    releasedAtMs: catalogReleasedAt(2026, 10, 13),
-    contextWindow: 1_050_000,
-    supportsReasoningEffort: true,
-  },
+  // GPT-6.1 Sol 已从**上架目录**撤下（2026-12-01，接替者为 GPT-6.2 Sol）：
+  // 下架 ≠ 删除，PLATFORM_HOSTED_GPT_6_1_SOL_PRICE / 长档价目与 routing 条目保留，
+  // 供存量 agent/消息记录继续解析上游并计价（PLATFORM_MODEL_ALIASES 透明映射到 6.2）。
   {
     // GPT-6.1 Terra（2026-11-01 收进广场，上游 Cloudflare AI Responses）：
     // 事实仅取 CF 官方模型页（developers.cloudflare.com/ai/models/openai/gpt-6.1-terra/，

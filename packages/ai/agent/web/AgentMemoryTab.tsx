@@ -1,14 +1,13 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // 路径: ai/agent/web/AgentMemoryTab.tsx
 //
 // "这个 Agent 记得你什么"：按 agent subject 列出当前用户的记忆，
 // 支持单条删除和全部清除。隐私入口：用户可见、可删。
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuBrain, LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { toast } from "app/utils/toast";
-import { useAppSelector } from "app/store";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useToken, useUserId } from "identity";
 import { createAgentKey } from "database/keys";
 import Button from "render/web/ui/Button";
@@ -63,7 +62,7 @@ type AgentMemoryTabProps = {
 const AgentMemoryTab: React.FC<AgentMemoryTabProps> = ({ agentId, agentKey }) => {
   const { t } = useTranslation("ai");
   const token = useToken();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const userId = useUserId();
 
   const [items, setItems] = useState<AgentMemoryItem[]>([]);

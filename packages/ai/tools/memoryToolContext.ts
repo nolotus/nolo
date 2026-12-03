@@ -1,3 +1,4 @@
+import { selectOptionalEntities } from "database/dbSlice";
 import { resolveDialogRuntimeAgentKey } from "chat/dialog/dialogAgentPolicy";
 import { isDialogRecordKeyForId, parseDialogKey } from "database/dialogKey";
 import type { DialogConfig } from "app/types";
@@ -49,7 +50,7 @@ function findLoadedDialogs(
   dialogId: string,
   exactKey?: string
 ): LoadedDialogMatch[] {
-  const entities = (state as any)?.db?.entities;
+  const entities = selectOptionalEntities(state);
   if (!entities || typeof entities !== "object") return [];
   const matches: LoadedDialogMatch[] = [];
   for (const key of Object.keys(entities)) {

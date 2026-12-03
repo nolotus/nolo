@@ -26,6 +26,13 @@ function trimCache(): void {
   }
 }
 
+const executionListeners = new Set<() => void>();
+export function subscribeForegroundExecutions(listener: () => void): () => void {
+  executionListeners.add(listener);
+  return () => executionListeners.delete(listener);
+}
+const notifyExecutionListeners = () => executionListeners.forEach(listener => listener());
+
 export function setForegroundExecutionClientState(args: {
   dialogId: string;
   executionId: string;
@@ -39,6 +46,7 @@ export function setForegroundExecutionClientState(args: {
   stateByDialogId.delete(dialogId);
   stateByDialogId.set(dialogId, { dialogId, executionId, status: "running" });
   trimCache();
+  notifyExecutionListeners();
 }
 
 export function clearForegroundExecutionClientState(
@@ -52,7 +60,7 @@ export function clearForegroundExecutionClientState(
     const current = stateByDialogId.get(normalizedDialogId);
     if (current && current.executionId !== expectedExecutionId) return;
   }
-  stateByDialogId.delete(normalizedDialogId);
+  if (stateByDialogId.delete(normalizedDialogId)) notifyExecutionListeners();
 }
 
 export function getForegroundExecutionClientState(
@@ -102,4 +110,5 @@ export function observeForegroundExecutionPayload(payload: unknown): void {
 
 export function _clearForegroundExecutionClientStateForTests(): void {
   stateByDialogId.clear();
+  notifyExecutionListeners();
 }

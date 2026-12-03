@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { readAndWait } from "database/dbSlice";
 import { selectCurrentSpace, selectViewMode } from "create/space/spaceCurrentSelectors";

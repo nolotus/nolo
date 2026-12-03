@@ -3,6 +3,8 @@
 import React, { Suspense, lazy, useCallback } from "react";
 import { useSlateStatic, ReactEditor } from "slate-react";
 import { CodeBlockType, CodeLineType } from "./types";
+import { removeResourceEmbed } from "./blockCommands";
+import { ResourceEmbedBlock } from "render/page/ResourceEmbedBlock";
 import { Table, TableRow, TableCell } from "render/web/ui/Table";
 import { ImageElement } from "render/web/elements/ImageElement";
 import { List, ListItem } from "render/web/elements/List";
@@ -230,6 +232,59 @@ export const ElementWrapper: React.FC<ElementWrapperProps> = (props) => {
           {children}
         </span>
       );
+
+    case "resource-embed": {
+      const resourceType =
+        element.resourceType === "app" ||
+        element.resourceType === "table" ||
+        element.resourceType === "page" ||
+        element.resourceType === "attachment"
+          ? element.resourceType
+          : "page";
+      const embedRef = {
+        resourceType,
+        resourceId: typeof element.resourceId === "string" ? element.resourceId : "",
+        displayMode: (element.displayMode === "card" || element.displayMode === "inline" ? element.displayMode : "embed") as "card" | "embed" | "inline",
+        ...(typeof element.title === "string" ? { title: element.title } : {}),
+        ...(typeof element.viewId === "string" ? { viewId: element.viewId } : {}),
+      };
+      const resolution = element.resolution ?? {
+        status: "ready" as const,
+        title: embedRef.title ?? `${resourceType}:${embedRef.resourceId}`,
+      };
+      return (
+        <div
+          {...attributes}
+          contentEditable={false}
+          data-slate-resource-embed={embedRef.resourceId}
+          style={getStyle({ margin: "var(--space-3) 0", position: "relative" })}
+        >
+          <ResourceEmbedBlock embed={embedRef} resolution={resolution} />
+          {!readOnly && (
+            <button
+              type="button"
+              aria-label="Remove embed"
+              data-remove-resource-embed={embedRef.resourceId}
+              onClick={() => {
+                const path = ReactEditor.findPath(editor as ReactEditor, element);
+                removeResourceEmbed(editor, path);
+              }}
+              style={{
+                position: "absolute",
+                top: 6,
+                right: 6,
+                padding: "2px 8px",
+                fontSize: "12px",
+                cursor: "pointer",
+              }}
+            >
+              Remove
+            </button>
+          )}
+          {children}
+        </div>
+      );
+    }
 
     case "html-block":
       return (

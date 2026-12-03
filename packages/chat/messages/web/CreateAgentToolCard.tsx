@@ -3,7 +3,7 @@
 import * as stylex from "@stylexjs/stylex";
 import React from "react";
 import { useAppSelector } from "app/store";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuBot, LuSparkles, LuCpu, LuShieldCheck } from "react-icons/lu";
 import { useAgentDialog } from "ai/agent/hooks/useAgentDialog";
 import { resolveDialogLaunchSpaceId } from "chat/dialog/dialogLaunchScope";

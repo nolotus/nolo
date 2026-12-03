@@ -1,6 +1,5 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useState } from "react";
-import { useAppSelector } from "app/store";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { useToken } from "identity";
 import { fetchAppVersionsCurrentServerFirst } from "create/version/appVersionReplication";
 
@@ -15,7 +14,7 @@ export interface AppVersionEntry {
 }
 
 export function useAppVersions(appId?: string, sourceServerOrigin?: string | null) {
-  const server = useAppSelector(selectRemoteServer);
+  const server = useRemoteServer();
   const token = useToken();
   const [versions, setVersions] = useState<AppVersionEntry[]>([]);
   const [loading, setLoading] = useState(false);

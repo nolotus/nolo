@@ -1,0 +1,83 @@
+/**
+ * 三端能力面一致性真相表（MCP Outbound ↔ CLI ↔ Web Tool / Builtin Skill）。
+ *
+ * 规则：
+ * - 每一个对外暴露的 MCP Outbound 工具都必须在此表登记；
+ * - 除显式标注 `exemptReason` 的极少数纯协议工具（如 OAuth 身份查询）外，
+ *   必须同时具备对应的 CLI 命令路径与 Web 工具/内置 Skill；
+ * - 由 `packages/server/mcp-outbound/capabilityParity.contract.test.ts` 在 CI 中硬校验。
+ */
+
+export type CapabilityParityEntry = {
+  mcpTool: string;
+  domain: "app" | "automation" | "table" | "memory" | "agent" | "space" | "profile";
+  cli: readonly string[];
+  webTools?: readonly string[];
+  webSkill?: string;
+  exemptReason?: string;
+};
+
+export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
+  // ─── App (16) ───
+  { mcpTool: "list_apps", domain: "app", cli: ["app", "list"], webTools: ["appList"], webSkill: "nolo-app" },
+  { mcpTool: "get_app", domain: "app", cli: ["app", "get"], webTools: ["appRead"], webSkill: "nolo-app" },
+  { mcpTool: "create_app", domain: "app", cli: ["app", "create"], webTools: ["appCreate"], webSkill: "nolo-app" },
+  { mcpTool: "update_app_metadata", domain: "app", cli: ["app", "metadata"], webTools: ["appMetadataUpdate"], webSkill: "nolo-app" },
+  { mcpTool: "read_app_source", domain: "app", cli: ["app", "source", "read"], webTools: ["appFileList", "appFileRead", "appFileSearch"], webSkill: "nolo-app" },
+  { mcpTool: "update_app_source", domain: "app", cli: ["app", "source", "update"], webTools: ["appFileWrite", "appFileReplace", "appFileDelete"], webSkill: "nolo-app" },
+  { mcpTool: "deploy_app", domain: "app", cli: ["app", "deploy"], webTools: ["appDeploy"], webSkill: "nolo-app" },
+  { mcpTool: "get_app_deployment", domain: "app", cli: ["app", "deploy", "status"], webTools: ["appDeployStatus"], webSkill: "nolo-app" },
+  { mcpTool: "list_app_deployments", domain: "app", cli: ["app", "deploy", "list"], webTools: ["appDeployList"], webSkill: "nolo-app" },
+  { mcpTool: "promote_app_deployment", domain: "app", cli: ["app", "deploy", "promote"], webTools: ["appDeployPromote"], webSkill: "nolo-app" },
+  { mcpTool: "delete_app", domain: "app", cli: ["app", "delete"], webTools: ["appDelete"], webSkill: "nolo-app" },
+  { mcpTool: "migrate_app", domain: "app", cli: ["app", "migrate"], webTools: ["appMigrate"], webSkill: "nolo-app" },
+  { mcpTool: "configure_app_visibility", domain: "app", cli: ["app", "visibility"], webTools: ["appVisibilityConfigure"], webSkill: "nolo-app" },
+  { mcpTool: "list_app_bindings", domain: "app", cli: ["app", "bindings", "list"], webTools: ["appBindingsList"], webSkill: "nolo-app" },
+  { mcpTool: "bind_app_resource", domain: "app", cli: ["app", "bindings", "bind"], webTools: ["appResourceBind"], webSkill: "nolo-app" },
+  { mcpTool: "unbind_app_resource", domain: "app", cli: ["app", "bindings", "unbind"], webTools: ["appResourceUnbind"], webSkill: "nolo-app" },
+
+  // ─── Automation (7) ───
+  { mcpTool: "automation_list", domain: "automation", cli: ["automation", "list"], webTools: ["listAgentAutomations"], webSkill: "automation" },
+  { mcpTool: "automation_get", domain: "automation", cli: ["automation", "get"], webTools: ["getAgentAutomation"], webSkill: "automation" },
+  { mcpTool: "automation_create", domain: "automation", cli: ["automation", "create"], webTools: ["createAgentAutomation"], webSkill: "automation" },
+  { mcpTool: "automation_update", domain: "automation", cli: ["automation", "update"], webTools: ["updateAgentAutomation"], webSkill: "automation" },
+  { mcpTool: "automation_preflight", domain: "automation", cli: ["automation", "preflight"], webTools: ["preflightAgentAutomation"], webSkill: "automation" },
+  { mcpTool: "automation_run_now", domain: "automation", cli: ["automation", "run-now"], webTools: ["runAgentAutomationNow"], webSkill: "automation" },
+  { mcpTool: "automation_list_runs", domain: "automation", cli: ["automation", "runs"], webTools: ["listAgentAutomationRuns"], webSkill: "automation" },
+
+  // ─── Table (9) ───
+  { mcpTool: "table_list", domain: "table", cli: ["table", "list"], webTools: ["tableList"], webSkill: "table" },
+  { mcpTool: "table_get_schema", domain: "table", cli: ["table", "schema"], webTools: ["tableGetSchema"], webSkill: "table" },
+  { mcpTool: "table_query_rows", domain: "table", cli: ["table", "query"], webTools: ["queryTableRows"], webSkill: "table" },
+  { mcpTool: "table_create", domain: "table", cli: ["table", "create"], webTools: ["createTable"], webSkill: "table" },
+  { mcpTool: "table_update_rows", domain: "table", cli: ["table", "update-rows"], webTools: ["updateTableRows"], webSkill: "table" },
+  { mcpTool: "table_delete_rows", domain: "table", cli: ["table", "delete-rows"], webTools: ["deleteTableRow"], webSkill: "table" },
+  { mcpTool: "table_upsert_rows", domain: "table", cli: ["table", "upsert-rows"], webTools: ["tableUpsertRows"], webSkill: "table" },
+  { mcpTool: "table_update_schema", domain: "table", cli: ["table", "add-column"], webTools: ["createTable"], webSkill: "table" },
+  { mcpTool: "table_delete", domain: "table", cli: ["table", "delete-rows"], webTools: ["deleteTableRow"], webSkill: "table" },
+
+  // ─── Memory (4) ───
+  { mcpTool: "list_memories", domain: "memory", cli: ["memory", "list"], webTools: ["listMemories"], webSkill: "memory" },
+  { mcpTool: "query_memory", domain: "memory", cli: ["memory", "query"], webTools: ["queryMemory"], webSkill: "memory" },
+  { mcpTool: "export_memories", domain: "memory", cli: ["memory", "export"], webTools: ["exportMemories"], webSkill: "memory" },
+  { mcpTool: "import_memories", domain: "memory", cli: ["memory", "import"], webTools: ["importMemories"], webSkill: "memory" },
+
+  // ─── Agent Run (4) ───
+  { mcpTool: "list_agents", domain: "agent", cli: ["agent", "list"], webTools: ["listAgents"] },
+  { mcpTool: "start_agent_run", domain: "agent", cli: ["agent", "run"], webTools: ["startAgentRun"] },
+  { mcpTool: "get_agent_run", domain: "agent", cli: ["agent", "run-status"], webTools: ["controlAgentRun"] },
+  { mcpTool: "control_agent_run", domain: "agent", cli: ["agent", "run-append"], webTools: ["controlAgentRun"] },
+
+  // ─── Space / Doc (3) ───
+  { mcpTool: "search", domain: "space", cli: ["space", "search"], webTools: ["search_workspace"], webSkill: "search-all-spaces" },
+  { mcpTool: "fetch", domain: "space", cli: ["doc", "read"], webTools: ["read", "readDoc"], webSkill: "doc" },
+  { mcpTool: "upsert_space_item", domain: "space", cli: ["doc", "create"], webTools: ["createDoc"], webSkill: "doc" },
+
+  // ─── Profile (1) ───
+  {
+    mcpTool: "get_profile",
+    domain: "profile",
+    cli: ["whoami"],
+    exemptReason: "OAuth multi-account identity inspection; Web runtime already carries authenticated user context.",
+  },
+];

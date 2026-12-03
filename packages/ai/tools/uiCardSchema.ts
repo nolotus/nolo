@@ -12,9 +12,23 @@ const MAX_JSON_DEPTH = 12;
 const MAX_JSON_NODES = 2_000;
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+/**
+ * Stable identifier grammar for card ids and in-card button ids.
+ * Must stay in sync with the `id` patterns in `showInteractionFunctionSchema`.
+ */
+export const UI_STABLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export type UiCardSendMessageAction = {
+  type: "sendMessage";
+  /** Stable button id; the submit path addresses the button by this id. */
+  id: string;
+  label: string;
+  /** Plain user message sent as the next turn. Read from the card, never from the UI. */
+  userMessage: string;
+};
 export type UiCardAction =
   | { type: "submit"; payload?: Record<string, JsonValue> }
-  | { type: "openApp"; appId: string; url?: string };
+  | { type: "openApp"; appId: string; url?: string }
+  | UiCardSendMessageAction;
 export type UiCardBlock =
   | { type: "text"; text: string }
   | { type: "metric"; label: string; value: string; detail?: string }
@@ -108,6 +122,16 @@ function isBlock(value: unknown): value is UiCardBlock {
       if (value.action.type === "openApp") {
         return hasOnlyKeys(value, ["type", "action"]) && hasOnlyKeys(value.action, ["type", "appId", "url"]) && isText(value.action.appId) && !!value.action.appId.trim() && (value.action.url === undefined || (isText(value.action.url) && isAppUrl(value.action.url)));
       }
+      // sendMessage is a plain user turn, never an execution of the legacy
+      // submit/openApp actions: it carries only a stable id, a button label and
+      // the authored message, so the two older action shapes stay untouched.
+      if (value.action.type === "sendMessage") {
+        return hasOnlyKeys(value, ["type", "action"])
+          && hasOnlyKeys(value.action, ["type", "id", "label", "userMessage"])
+          && typeof value.action.id === "string" && UI_STABLE_ID_PATTERN.test(value.action.id)
+          && isText(value.action.label) && !!value.action.label.trim()
+          && isText(value.action.userMessage) && !!value.action.userMessage.trim();
+      }
       return false;
     }
     default: return false;
@@ -116,13 +140,26 @@ function isBlock(value: unknown): value is UiCardBlock {
 
 export function parseUiCard(input: unknown): UiCardParseResult {
   if (!isRecord(input) || !hasOnlyKeys(input, ["id", "version", "source", "blocks"])) return { ok: false, error: "invalid card shape" };
-  if (typeof input.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.id)) return { ok: false, error: "invalid card id" };
+  if (typeof input.id !== "string" || !UI_STABLE_ID_PATTERN.test(input.id)) return { ok: false, error: "invalid card id" };
   if (input.version !== UI_CARD_VERSION || input.source !== "tool") return { ok: false, error: "unsupported card version or source" };
   if (!Array.isArray(input.blocks) || input.blocks.length > MAX_BLOCKS || !input.blocks.every(isBlock)) return { ok: false, error: "invalid blocks" };
+  // First version stays unambiguous: one message button per card, and never
+  // alongside a choice block (a card is either a form or a single next step).
+  const sendMessages = input.blocks.filter((block): block is Extract<UiCardBlock, { type: "action" }> => block.type === "action" && block.action.type === "sendMessage");
+  if (sendMessages.length > 1) return { ok: false, error: "at most one sendMessage action per card" };
+  if (sendMessages.length === 1 && input.blocks.some((block) => block.type === "choice")) return { ok: false, error: "sendMessage action cannot be combined with choice blocks" };
   try {
     if (new TextEncoder().encode(JSON.stringify(input)).byteLength > UI_CARD_MAX_BYTES) return { ok: false, error: "card too large" };
   } catch { return { ok: false, error: "unserializable card" }; }
   return { ok: true, value: input as unknown as UiCard };
+}
+
+/** The single message button of a parsed card, if any (schema guarantees ≤1). */
+export function findUiCardSendMessageAction(card: UiCard): UiCardSendMessageAction | null {
+  for (const block of card.blocks) {
+    if (block.type === "action" && block.action.type === "sendMessage") return block.action;
+  }
+  return null;
 }
 
 /** Deterministic text projection; preserves payload and performs no action. */
@@ -134,9 +171,14 @@ export function uiCardFallback(card: UiCard): string {
       case "list": return `${block.title ? `${block.title}\n` : ""}${block.items.map((item) => `- ${item}`).join("\n")}`;
       case "table": return [block.columns.join(" | "), ...block.rows.map((row) => row.join(" | "))].join("\n");
       case "choice": return `${block.question.question}\n${block.question.choices.map((item) => `- ${item.label}${item.detail ? ` — ${item.detail}` : ""}`).join("\n")}`;
-      case "action": return block.action.type === "submit"
-        ? `Submit action (not executed): ${block.action.payload === undefined ? "{}" : JSON.stringify(block.action.payload)}`
-        : `Open app (not authorized): ${block.action.appId}${block.action.url ? ` (${block.action.url})` : ""}`;
+      case "action": {
+        if (block.action.type === "submit") return `Submit action (not executed): ${block.action.payload === undefined ? "{}" : JSON.stringify(block.action.payload)}`;
+        if (block.action.type === "sendMessage") {
+          const { label, userMessage } = block.action;
+          return `Send message (plain user message only, not executed): ${label}${userMessage === label ? "" : ` — ${userMessage}`}`;
+        }
+        return `Open app (not authorized): ${block.action.appId}${block.action.url ? ` (${block.action.url})` : ""}`;
+      }
     }
   }).join("\n\n");
 }

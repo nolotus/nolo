@@ -15,11 +15,11 @@ import {
     messageStreaming,
     addToolMessage,
 } from "chat/messages/messageSlice";
-import { handleToolCalls } from "chat/messages/toolThunks";
+import { handleToolCalls, type ToolRuntimeContext } from "chat/messages/toolThunks";
 import { CompletionFinishReason, CompletionUsage, MessageContentPart, OpenAITextContent, Message } from "chat/messages/types";
 import { DataType } from "create/types";
 import { write } from "database/dbSlice";
-import { selectCurrentServer } from "app/settings/serverSelectors";
+import { getRequestConfig } from "ai/tools/toolApiClient";
 import { getApiEndpoint } from "ai/llm/providers";
 import { createDialogMessageKeyAndId, dialogMessageKey } from "database/keys";
 import { selectIdentityToken } from "identity/selectors";
@@ -184,7 +184,7 @@ type FinalizeContext = {
     messageMetadata?: Partial<Message>;
 };
 
-type ToolCallsContext = {
+type ToolCallsContext = ToolRuntimeContext & {
     userMessageId?: string;
     dispatch: any;
     agentConfig: any;
@@ -193,7 +193,7 @@ type ToolCallsContext = {
     messageId: string;
 };
 
-type StreamCompletionContext = {
+type StreamCompletionContext = ToolRuntimeContext & {
     userMessageId?: string;
     dispatch: any;
     dialogId: string;
@@ -636,6 +636,8 @@ async function processAccumulatedToolCalls(
                 dialogId: ctx.dialogId,
                 dialogKey: ctx.dialogKey,
                 userMessageId: ctx.userMessageId,
+                serverBase: ctx.serverBase,
+                runtimeServers: ctx.runtimeServers,
             })
         )
         .unwrap();
@@ -702,6 +704,8 @@ async function handleStreamCompletion(
             dialogKey: ctx.dialogKey,
             messageId: ctx.messageId,
             userMessageId: ctx.userMessageId,
+            serverBase: ctx.serverBase,
+            runtimeServers: ctx.runtimeServers,
         });
 
         let next = toolResult.state;
@@ -948,6 +952,8 @@ export const sendOpenAICompletionsRequest = async ({
                         messageId,
                         agentConfig,
                         userMessageId,
+                        serverBase: thunkApi.serverBase,
+                        runtimeServers: thunkApi.runtimeServers,
                     },
                     finalizeCtx
                 );
@@ -964,7 +970,7 @@ export const sendOpenAICompletionsRequest = async ({
                     agentConfig,
                     api,
                     bodyData: requestBody,
-                    currentServer: selectCurrentServer(getState() as RootState),
+                    currentServer: getRequestConfig(thunkApi).currentServer,
                     signal,
                     token,
                     dialogId,

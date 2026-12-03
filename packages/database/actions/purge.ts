@@ -1,6 +1,6 @@
 // 文件路径: database/actions/purge.ts
 
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { isTombstoneRecord } from "../tombstones";
 import {
@@ -8,6 +8,7 @@ import {
 } from "../requests";
 import { resolveAuthorityReplicationServers } from "./replication";
 import { fetchFromClientDb } from "./common";
+import { emitUserDataUpdated } from "../userDataEvents";
 
 /**
  * purgeAction: 从回收站永久删除一条记录。
@@ -17,7 +18,7 @@ import { fetchFromClientDb } from "./common";
  */
 export const purgeAction = async (
   payload: string | { dbKey: string; preferredServerOrigin?: string | null },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<{ dbKey: string; servers: string[] }> => {
   const { db: clientDb } = thunkApi.extra as import("app/store").AppExtra;
   const dbKey = typeof payload === "string" ? payload : payload.dbKey;
@@ -41,6 +42,7 @@ export const purgeAction = async (
 
   // 2. 物理删除本地记录（不再写 tombstone）。
   await clientDb.del(dbKey);
+  emitUserDataUpdated({ deletedDbKey: dbKey });
 
   // 3. 通知所有相关服务器物理删除该记录。
   const servers = resolveAuthorityReplicationServers({

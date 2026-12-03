@@ -1,6 +1,6 @@
 import * as stylex from "@stylexjs/stylex";
 import React, { useMemo, useCallback, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppSelector, useAppDispatch } from "app/store";
 import {
   useToolRunsByMessageId,

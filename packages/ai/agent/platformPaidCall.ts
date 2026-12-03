@@ -16,15 +16,12 @@
 // 无 agent 字段白名单），服务端没有任何一处写入 isOAuth，所以 `isOAuth: true` 只是
 // 自声明。通道归属改由**形态证明**给出，口径与 safeAgentSummary（其 isOAuth 亦由
 // isOAuthApiKeyRef 重算）及 agentBilling 非自有分支一致：apiKeyRef 是已知 OAuth 订阅
-// id，或记录本身是 Antigravity OAuth agent（该分支不复刻判定逻辑，一律回落到 runtime 的
-// antigravityOAuth.isAntigravityOAuthAgent —— 与 runtime 保持同一口径：Cloud Code 端点在
-// 该模块内按 `new URL(...)` 解析出的 hostname 精确比对官方 host 表，不做整串子串匹配）。
+// id。
 // 真实 OAuth 记录（含 sshare 形状：
 // provider=openai / model=gpt-6.1-sol / isOAuth=true / userId=owner-1 /
 // apiKeyRef=chatgpt）仍如实归属 owner_subscription，不受影响。
 import { isGptProModel } from "core/gptProTier";
 import { isOAuthApiKeyRef } from "agent-runtime/serverProxyPolicy";
-import { isAntigravityOAuthAgent } from "agent-runtime/antigravityOAuth";
 import { resolveBillingSource } from "./agentBilling";
 import { isOwnedAgentRecord } from "./safeAgentSummary";
 
@@ -33,18 +30,12 @@ const asTrimmed = (value: unknown): string =>
 
 /**
  * OAuth 通道的**形态证明**：不接受记录自声明的 `isOAuth` 布尔（客户端可自declare），
- * 要求 apiKeyRef 是已知 OAuth 订阅 id，或记录本身是 Antigravity OAuth agent。
+ * 要求 apiKeyRef 是已知 OAuth 订阅 id。
  * 谓词与 agentBilling 非自有分支 / safeAgentSummary 同口径，避免「闸门说一套、计费
  * 说另一套」。
  */
 const hasOAuthCredentialShape = (agentConfig: Record<string, any>): boolean =>
-  isOAuthApiKeyRef(agentConfig?.apiKeyRef) ||
-  isAntigravityOAuthAgent({
-    key: "platform-paid-call-probe",
-    apiKeyRef: agentConfig?.apiKeyRef ?? undefined,
-    provider: agentConfig?.provider ?? undefined,
-    customProviderUrl: agentConfig?.customProviderUrl ?? undefined,
-  });
+  isOAuthApiKeyRef(agentConfig?.apiKeyRef);
 
 /** 判定「谁出钱」所需的最小输入。 */
 export interface PlatformPaidCallProbe {

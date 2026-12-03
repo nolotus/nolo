@@ -1,4 +1,4 @@
-import type { MachineHeartbeat } from "connector-experimental/protocol";
+import type { MachineHeartbeat } from "connector/protocol";
 import type { CliFetchImpl } from "./cliFetch";
 import { resolveConnectorWebSocketTarget } from "./connectorWebSocketTarget";
 import { resolveCliAgentKeyInput } from "./agentAliases";
@@ -46,7 +46,7 @@ async function forwardConnectorRunMessage(
 }
 
 async function detectLaunchableMachineInfo() {
-  const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+  const { detectMachineInfo } = await import("connector/machineInfo");
   return detectMachineInfo({ probeLaunchable: true });
 }
 

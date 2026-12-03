@@ -1,3 +1,4 @@
+import { PUBLIC_GPT_IMAGE_2_GENERATOR_AGENT_KEY } from "core/builtinAgents";
 import {
   addActiveController,
   removeActiveController,
@@ -252,7 +253,18 @@ export function buildResponsesRequestBodyWithTools(bodyData: any, agentConfig: a
   // （arguments 无法 JSON.parse），provider 会拒绝并让对话永久卡死。
   // 这里清洗 input：替换坏 arguments 为 {"_invalid":true}，并为缺配对
   // function_call_output 的 function_call 补占位输出，避免孤儿调用。
-  const sourceBodyData = bodyData;
+  // The fixed generator delegates image understanding to its image tool. Do
+  // not send reference URLs or pixels to the text coordinator, even on replay.
+  const sourceBodyData = agentConfig.dbKey === PUBLIC_GPT_IMAGE_2_GENERATOR_AGENT_KEY && Array.isArray(bodyData.input)
+    ? { ...bodyData, input: bodyData.input.map((item: any) => {
+        if (item?.role !== "user" || !Array.isArray(item.content) ||
+          !item.content.some((part: any) => part?.type === "input_image")) return item;
+        return { ...item, content: [
+          ...item.content.filter((part: any) => part?.type !== "input_image"),
+          { type: "input_text", text: "This message includes image attachments. For the current generation request, call openAIGptImageGenerate with the prompt; the runtime supplies current-turn reference images automatically." },
+        ] };
+      }) }
+    : bodyData;
   const sanitizedInput = Array.isArray(sourceBodyData?.input)
     ? sanitizeOutboundResponsesInput(sourceBodyData.input)
     : sourceBodyData?.input;
@@ -277,8 +289,10 @@ export const sendOpenAIResponseRequest = async ({
   quickChatPerfStartedAt,
   fallbackBodyData,
   userMessageId,
+  currentReferenceImageUrls,
 }: {
   userMessageId?: string;
+  currentReferenceImageUrls?: string[];
   bodyData: any;
   agentConfig: any;
   thunkApi: any;
@@ -587,6 +601,9 @@ export const sendOpenAIResponseRequest = async ({
         dialogId,
         dialogKey,
         userMessageId,
+        currentReferenceImageUrls,
+        serverBase: thunkApi.serverBase,
+        runtimeServers: thunkApi.runtimeServers,
       })
     ).unwrap();
 
@@ -640,13 +657,14 @@ export const sendOpenAIResponseRequest = async ({
       api,
       dialogKey,
     });
+    const currentServer = thunkApi.serverBase ?? selectRuntimeCurrentServer(getState() as RootState);
     attemptLoop:
     for (let attempt = 0; attempt <= MAX_INITIAL_STREAM_RETRIES; attempt += 1) {
       const response = await performFetchRequest({
         agentConfig,
         api,
         bodyData: requestBody,
-        currentServer: selectRuntimeCurrentServer(getState() as RootState),
+        currentServer,
         signal,
         token: token ?? "",
         dialogId,

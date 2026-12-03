@@ -1,9 +1,8 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { useToken } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { isRecord } from "core/isRecord";
 import { dialogRuntimeTargetBadgeStyles } from "./dialogRuntimeTargetBadgeStyles";
@@ -45,7 +44,7 @@ export const DialogRuntimeTargetBadge: React.FC<
 > = ({ runtimeBinding }) => {
   const { t } = useTranslation("chat");
   const token = useToken();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
 
   const target = isRecord(runtimeBinding?.target)
     ? runtimeBinding.target

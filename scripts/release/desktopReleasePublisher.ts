@@ -427,6 +427,10 @@ function isAlphaMacosAppTarball(args: {
   );
 }
 
+export const DESKTOP_PLATFORM_PRIMARY_NAMES = PLATFORM_PRIMARY_NAMES;
+export const DESKTOP_PLATFORM_UPDATE_JSON_NAMES = PLATFORM_UPDATE_JSON_NAMES;
+export const DESKTOP_ALPHA_MACOS_APP_TARBALL_NAME = ALPHA_MACOS_APP_TARBALL_NAME;
+
 function findDesktopPrimarySource(args: {
   channel: DesktopReleaseChannel;
   platform: DesktopReleasePlatform;

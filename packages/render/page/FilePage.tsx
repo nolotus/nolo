@@ -1,9 +1,10 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 // 文件: render/page/FilePage.tsx
 
 import "../page.css";
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 
-import { useAppDispatch, useAppSelector, type AppExtra } from "app/store";
+import { useAppDispatch, type AppExtra } from "app/store";
 import {
   isAudioMimeType,
   isImageResourceLike,
@@ -17,7 +18,6 @@ import { buildDatabaseFileContentUrl } from "database/fileUrl";
 import { fileKey } from "database/keys";
 import { readWebSpaceUploadFileId } from "database/spaceUploadFileMapping";
 import { confirmPublicWebFile, parseWebMedia } from "render/web/ui/webMediaSources";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import { readFileContent, read } from "database/dbSlice";
 
@@ -78,7 +78,7 @@ function isEpubFileRenderable({ page, isImage, isPdf, isVideo, isAudio, is3dMode
 
 const SignedInFilePage: React.FC<FilePageProps> = ({ pageKey }) => {
   const dispatch = useAppDispatch();
-  const { currentServer, currentUserId } = useAppSelector(selectRuntimeSnapshot);
+  const { currentServer, currentUserId } = useRuntimeSnapshot();
   const [file, setFile] = useState<{ metadata: FilePreviewMetadata; localFileId?: string } | null>(null);
   const fileMetadata = file?.metadata;
   const [loadingMeta, setLoadingMeta] = useState(true);
@@ -404,7 +404,7 @@ function GuestFilePage({ pageKey, source }: FilePageProps & { source: string | n
 }
 
 const FilePage: React.FC<FilePageProps> = ({ pageKey }) => {
-  const { currentToken, currentServer } = useAppSelector(selectRuntimeSnapshot);
+  const { currentToken, currentServer } = useRuntimeSnapshot();
   if (currentToken?.trim()) return <SignedInFilePage key={pageKey} pageKey={pageKey} />;
   const source = buildDatabaseFileContentUrl(currentServer, pageKey);
   return <GuestFilePage key={JSON.stringify([currentServer, pageKey])} pageKey={pageKey} source={source} />;

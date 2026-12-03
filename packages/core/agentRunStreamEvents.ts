@@ -1,3 +1,4 @@
+import type { AgentRunStopEvidence } from "./agentRunStopReason";
 /**
  * SSE 事件词汇表的单一真值（discriminated union）。
  *
@@ -22,6 +23,12 @@ export interface AgentRunStreamTextEvent {
   content: string;
 }
 
+/** Canonical final text supersedes the live assistant text, rather than appending. */
+export interface AgentRunStreamTextReplaceEvent {
+  type: "text_replace";
+  content: string;
+}
+
 /** 思考增量（reasoning） */
 export interface AgentRunStreamThinkingEvent {
   type: "thinking";
@@ -29,7 +36,7 @@ export interface AgentRunStreamThinkingEvent {
 }
 
 /** 完成信号（SSE 分支完整版） */
-export interface AgentRunStreamDoneEvent {
+export interface AgentRunStreamDoneEvent extends Partial<AgentRunStopEvidence> {
   type: "done";
   usage?: Record<string, any>;
   provider?: string;
@@ -289,6 +296,7 @@ export interface AgentRunStreamActionGateEvent {
 /** SSE 事件 discriminated union */
 export type AgentRunStreamEvent =
   | AgentRunStreamTextEvent
+  | AgentRunStreamTextReplaceEvent
   | AgentRunStreamThinkingEvent
   | AgentRunStreamDoneEvent
   | AgentRunStreamErrorEvent

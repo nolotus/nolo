@@ -84,6 +84,7 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ isOpen, onClose, spac
   const [weekday, setWeekday]           = useState(1);
   const [rawCron, setRawCron]           = useState("0 2 * * *");
   const [selectedAgentKey, setSelectedAgentKey] = useState("");
+  const [fallbackToDefault, setFallbackToDefault] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError]               = useState<string | null>(null);
 
@@ -104,18 +105,17 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ isOpen, onClose, spac
     if (isOpen) {
       setTitle(""); setTaskPrompt(""); setFreq("daily");
       setHour(2); setMinute(0); setWeekday(1); setRawCron("0 2 * * *");
-      setSelectedAgentKey(""); setError(null);
+      setSelectedAgentKey(""); setFallbackToDefault(false); setError(null);
     }
   }, [isOpen]);
 
   const handleSubmit = useCallback(async () => {
     if (!taskPrompt.trim()) { setError("请填写任务描述"); return; }
-    if (!selectedAgentKey)  { setError("请选择一个 Agent"); return; }
     setIsSubmitting(true); setError(null);
     try {
       const result = await dispatch(
         createAgentAutomation({
-          agentKey: selectedAgentKey,
+          ...(selectedAgentKey ? { agentKey: selectedAgentKey, fallbackToDefault } : {}),
           title: title.trim() || `定时任务 ${new Date().toLocaleString("zh-CN")}`,
           schedule: cronExpr,
           taskPrompt: taskPrompt.trim(),
@@ -133,7 +133,7 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ isOpen, onClose, spac
     } finally {
       setIsSubmitting(false);
     }
-  }, [dispatch, navigate, onClose, title, taskPrompt, cronExpr, selectedAgentKey, spaceId]);
+  }, [dispatch, navigate, onClose, title, taskPrompt, cronExpr, selectedAgentKey, fallbackToDefault, spaceId]);
 
   return (
     <Dialog
@@ -372,12 +372,26 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ isOpen, onClose, spac
           </div>
           {loading ? (
             <p {...stylex.props(messageInputStyles.ctmHint)}>加载中…</p>
-          ) : agents.length === 0 ? (
-            <p {...stylex.props(messageInputStyles.ctmHint)}>暂无 Agent，请先在"Agent"页面创建</p>
           ) : (
+            <>
             <div
               {...stylex.props(messageInputStyles.ctmAgentList)}
             >
+              <button
+                type="button"
+                onClick={() => setSelectedAgentKey("")}
+                {...stylex.props(
+                  messageInputStyles.ctmAgentBtn,
+                  selectedAgentKey === "" && messageInputStyles.ctmAgentBtnActive
+                )}
+              >
+                <span {...stylex.props(messageInputStyles.ctmAgentName)}>
+                  默认 Nolo
+                </span>
+                <span {...stylex.props(messageInputStyles.ctmBadge)}>
+                  推荐
+                </span>
+              </button>
               {(agents as (Agent & { dbKey: string })[]).map(agent => (
                 <button key={agent.dbKey} type="button"
                   onClick={() => setSelectedAgentKey(agent.dbKey)}
@@ -414,6 +428,17 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ isOpen, onClose, spac
                 </button>
               ))}
             </div>
+            {selectedAgentKey ? (
+              <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, fontSize: 12, color: "#475569" }}>
+                <input
+                  type="checkbox"
+                  checked={fallbackToDefault}
+                  onChange={(e) => setFallbackToDefault(e.target.checked)}
+                />
+                指定 Agent 不可用时安全回退到默认 Nolo（不绕过授权或机器边界）
+              </label>
+            ) : null}
+            </>
           )}
         </div>
 

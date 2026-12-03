@@ -1,8 +1,9 @@
+import { getRequestConfig } from "ai/tools/toolApiClient";
 import type { ToolExecutorContext } from "./index";
 import { resolveToolAttributionContext } from "./memoryToolContext";
 import { callToolApi } from "./toolApiClient";
+import { MEDIA_API_PATHS } from "shared/contracts/mediaApi";
 import { selectIdentityUserId } from "identity/selectors";
-import { selectCurrentServer } from "app/settings/serverSelectors";
 import { addContentAction } from "create/space/content/addContentAction";
 import { ContentType } from "app/types";
 import { fileKey } from "database/keys";
@@ -91,12 +92,13 @@ export const chatgptWebImageGenerateFunc = async (
     requireAgentKey: true, errorLabel: "无法确定图像归属",
   });
   const userId = selectIdentityUserId(state);
-  const currentServer = selectCurrentServer(state);
+  const currentServer = getRequestConfig(thunkApi).currentServer;
 
   const result = await callToolApi(
     thunkApi,
-    "/api/chatgpt-web-image",
+    MEDIA_API_PATHS.image,
     {
+      provider: "chatgpt-web",
       prompt: trimmedPrompt,
       dialogId,
       ...(agentKey ? { agentKey } : {}),

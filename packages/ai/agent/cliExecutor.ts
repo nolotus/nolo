@@ -13,7 +13,7 @@
   *   const result = await executeCli("copilot", prompt, { model: "claude-haiku-4.5" });
  */
 
-import { execFile, spawn } from "child_process";
+import { spawn } from "child_process";
 import type { ChildProcessByStdio } from "child_process";
 import type { Readable } from "stream";
 import { randomUUID } from "node:crypto";
@@ -21,11 +21,17 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
-import { resolveLaunchableCodexCommand } from "connector-experimental/codexBinary";
-import { buildCliProcessEnv } from "connector-experimental/cliProcessEnv";
-export { buildCliProcessEnv } from "connector-experimental/cliProcessEnv";
+import { resolveLaunchableCodexCommand } from "connector/codexBinary";
+import { buildCliProcessEnv } from "connector/cliProcessEnv";
+export { buildCliProcessEnv } from "connector/cliProcessEnv";
 import type { AgentRuntimeCompleteOptions } from "agent-runtime/hostAdapter";
 import { executeOpenCodeStreaming } from "./executors/opencodeExecutor";
+import {
+  assertAgyPrintAllowed,
+  closeAgyAcpSession,
+  getAgyAcpSession,
+  isAgyAcpEnabled,
+} from "./executors/agyAcpClient";
 import { buildCliPrompt } from "./cliPrompt";
 import type { CliProvider } from "./cliProviders";
 
@@ -596,32 +602,12 @@ function executeCopilot(
     if (reasoningEffort) args.push("--reasoning-effort", reasoningEffort);
     if (yolo) args.push("--yolo");
 
-    const start = Date.now();
-
-    execFile(
-      "gh", args,
-      { timeout, cwd, env: { ...buildCliProcessEnv(options.env), NO_COLOR: "1" } },
-      (error, stdout, stderr) => {
-        if (error) {
-          if (error.killed && (error as any).signal === "SIGTERM") {
-            return reject(new Error(`Copilot CLI timed out after ${timeout}ms`));
-          }
-          return reject(
-            new Error(`Copilot CLI failed: ${error.message}\nstderr: ${stderr}`)
-          );
-        }
-
-        const text = stdout
-          .split("\n")
-          .filter((l) => !l.includes("A new release of gh is available"))
-          .filter((l) => !l.includes("To upgrade, run:"))
-          .filter((l) => !l.includes("https://github.com/cli/cli/releases"))
-          .join("\n")
-          .trim();
-
-        resolve({ text, raw: stdout, elapsed: Date.now() - start });
-      }
-    );
+    runBufferedCli("Copilot", "gh", args, cwd,
+      { ...buildCliProcessEnv(options.env), NO_COLOR: "1" }, timeout, options.signal, stdout => stdout
+        .split("\n")
+        .filter(line => !line.includes("A new release of gh is available") &&
+          !line.includes("To upgrade, run:") && !line.includes("https://github.com/cli/cli/releases"))
+        .join("\n").trim()).then(resolve, reject);
   });
 }
 
@@ -728,30 +714,10 @@ function executeGemini(
     if (yolo) args.push("--yolo");
     args.push("-e", "none");
 
-    const start = Date.now();
-
     const env = { ...buildCliProcessEnv(options.env), NO_COLOR: "1", NODE_OPTIONS: "--no-deprecation" };
     const launcher = resolveGeminiCommand(env);
-    execFile(
-      launcher.command, [...launcher.args, ...args],
-      { timeout, cwd, env },
-      (error, stdout, stderr) => {
-        if (error) {
-          if (error.killed && (error as any).signal === "SIGTERM") {
-            return reject(new Error(`Gemini CLI timed out after ${timeout}ms`));
-          }
-          return reject(
-            new Error(`Gemini CLI failed: ${error.message}\nstderr: ${stderr}`)
-          );
-        }
-
-        resolve({
-          text: parseGeminiStreamJson(stdout),
-          raw: stdout,
-          elapsed: Date.now() - start,
-        });
-      }
-    );
+    runBufferedCli("Gemini", launcher.command, [...launcher.args, ...args], cwd, env, timeout,
+      options.signal, parseGeminiStreamJson).then(resolve, reject);
   });
 }
 
@@ -800,7 +766,7 @@ function executeCodex(
       env: buildCliProcessEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
 
@@ -815,7 +781,7 @@ function executeCodex(
       stderr.write(data);
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       const stdoutText = stdout.end();
       const stderrText = stderr.end();
       if (code !== 0 && code !== null) {
@@ -848,7 +814,7 @@ function executeCodex(
 
     proc.on("error", (err) => {
       rmSync(tempDir, { recursive: true, force: true });
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -891,15 +857,14 @@ function executeClaude(
       env: buildCliProcessEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     if (timeout > 0) {
       timer = setTimeout(() => {
-        proc.kill("SIGTERM");
-        reject(new Error(`Claude CLI timed out after ${timeout}ms`));
+        reject(stoppingCliError(new Error(`Claude CLI timed out after ${timeout}ms`), proc));
       }, timeout);
     }
 
@@ -911,7 +876,7 @@ function executeClaude(
       stderr.write(data);
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       if (timer) clearTimeout(timer);
       const stdoutText = stdout.end();
       const stderrText = stderr.end();
@@ -934,7 +899,7 @@ function executeClaude(
 
     proc.on("error", (err) => {
       if (timer) clearTimeout(timer);
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -982,7 +947,8 @@ const CLI_ABORT_SIGKILL_GRACE_MS = 5_000;
 
 function terminateCliProcessGroup(
   proc: ReturnType<typeof spawn>,
-  signal: NodeJS.Signals
+  signal: NodeJS.Signals,
+  onWindowsTreeStopped: () => void,
 ) {
   const pid = typeof proc.pid === "number" ? proc.pid : 0;
   if (pid > 0 && process.platform !== "win32") {
@@ -1002,7 +968,8 @@ function terminateCliProcessGroup(
         windowsHide: true,
       });
       killer.on("error", () => {});
-      (killer as any).unref?.();
+      killer.once("close", code => { if (code === 0) onWindowsTreeStopped(); });
+      return;
     } catch {
       // Best effort only.
     }
@@ -1020,16 +987,100 @@ function terminateCliProcessGroup(
  * group only when the child was spawned with its own process group (detached),
  * which `spawnCliProcess` guarantees for abort-aware spawns.
  */
-function terminateCliProcessGroupEscalating(proc: ReturnType<typeof spawn>) {
-  terminateCliProcessGroup(proc, "SIGTERM");
-  const escalate = setTimeout(() => {
-    // The grace window must not be cancelled just because the CLI parent
-    // exited first: an in-group descendant may ignore SIGTERM and outlive it.
-    // An empty group fails the kill with ESRCH and is caught below; the
-    // timer is unref'd so it never holds the runtime open.
-    terminateCliProcessGroup(proc, "SIGKILL");
-  }, CLI_ABORT_SIGKILL_GRACE_MS);
-  (escalate as any).unref?.();
+const executionStopped = Symbol.for("nolo.cli.executionStopped");
+
+export function attachExecutionStoppedPromise<T extends object>(error: T, stoppedPromise: Promise<void>): T {
+  Object.defineProperty(error, executionStopped, { value: stoppedPromise, configurable: true, enumerable: true });
+  return error;
+}
+
+export function getExecutionStoppedPromise(error: unknown): Promise<void> | undefined {
+  const seen = new Set<object>();
+  const visit = (value: unknown): Promise<void> | undefined => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    const entry = value as { [executionStopped]?: Promise<void>; cause?: unknown };
+    if (entry[executionStopped]) return entry[executionStopped];
+    const pending = [visit(entry.cause), ...(value instanceof AggregateError ? value.errors.map(visit) : [])]
+      .filter((promise): promise is Promise<void> => promise !== undefined);
+    return pending.length ? Promise.all(pending).then(() => {}) : undefined;
+  };
+  return visit(error);
+}
+
+// Windows child close is not proof of tree shutdown. Leased Connector CLI
+// execution is disabled until it can be contained in a Windows Job Object.
+const unconfirmedWindowsClose = new Promise<void>(() => {});
+const stoppingProcesses = new WeakMap<ReturnType<typeof spawn>, Promise<void>>();
+export function terminateCliProcessGroupEscalating(proc: ReturnType<typeof spawn>): Promise<void> {
+  const existing = stoppingProcesses.get(proc);
+  if (existing) return existing;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  stoppingProcesses.set(proc, promise);
+  const pid = proc.pid;
+  if (!pid) {
+    terminateCliProcessGroup(proc, "SIGTERM", () => {});
+    resolve();
+    return promise;
+  } // No child was spawned.
+  const startedAt = performance.now();
+  let escalated = false;
+  let windowsTreeStopped = false;
+  const markWindowsTreeStopped = () => { windowsTreeStopped = true; };
+  let timer: ReturnType<typeof setInterval>;
+  const inspect = () => {
+    let groupEmpty = windowsTreeStopped;
+    if (process.platform !== "win32") {
+      try { process.kill(-pid, 0); }
+      catch (error) { groupEmpty = (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    }
+    if (groupEmpty && (proc.exitCode != null || proc.signalCode != null)) {
+      clearInterval(timer);
+      resolve();
+      return;
+    }
+    const elapsed = performance.now() - startedAt;
+    if (!escalated && elapsed >= CLI_ABORT_SIGKILL_GRACE_MS) {
+      escalated = true;
+      terminateCliProcessGroup(proc, "SIGKILL", markWindowsTreeStopped);
+    }
+    // A deadline bounds observation, not ownership: never confirm a stop we couldn't establish.
+    if (elapsed >= CLI_ABORT_SIGKILL_GRACE_MS + 10_000) {
+      clearInterval(timer);
+      console.warn("[cliExecutor] Could not confirm CLI process group shutdown", { pid });
+    }
+  };
+  terminateCliProcessGroup(proc, "SIGTERM", markWindowsTreeStopped);
+  timer = setInterval(inspect, 25);
+  (timer as { unref?: () => void }).unref?.();
+  inspect();
+  return promise;
+}
+
+function onCliClose<T extends object>(proc: ReturnType<typeof spawn>, resolve: (value: T) => void,
+  reject: (error: unknown) => void, settle: (
+    resolve: (value: T) => void, reject: (error: unknown) => void, code: number | null, signal: NodeJS.Signals | null,
+  ) => void) {
+  proc.on("close", (code, signal) => {
+    // A closed child can leave descendants that deliberately detached stdio.
+    // Probe before reporting either success or failure; only ESRCH proves emptiness.
+    let stopped = stoppingProcesses.get(proc);
+    if (!stopped && proc.pid && process.platform === "win32") {
+      stopped = unconfirmedWindowsClose; // Never probe or kill by a PID whose owner has exited.
+    } else if (!stopped && proc.pid) {
+      try { process.kill(-proc.pid, 0); stopped = terminateCliProcessGroupEscalating(proc); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") stopped = terminateCliProcessGroupEscalating(proc);
+      }
+    }
+    const annotate = <V extends object>(value: V): V => stopped ? attachExecutionStoppedPromise(value, stopped) : value;
+    settle(value => resolve(annotate(value)), error => reject(stopped ? annotate(error instanceof Error ? error : new Error(String(error))) : error), code, signal);
+  });
+}
+
+function stoppingCliError(error: unknown, proc: ReturnType<typeof spawn>) {
+  return attachExecutionStoppedPromise(error instanceof Error ? error : new Error(String(error)),
+    terminateCliProcessGroupEscalating(proc));
 }
 
 function createCliAbortError(message = "CLI execution aborted"): DOMException {
@@ -1043,15 +1094,11 @@ function attachCliAbortSignal(
   onAbort: (error: DOMException) => void,
 ): () => void {
   if (!signal) return () => {};
+  const handleAbort = () => onAbort(stoppingCliError(createCliAbortError(), proc) as DOMException);
   if (signal.aborted) {
-    terminateCliProcessGroupEscalating(proc);
-    onAbort(createCliAbortError());
+    handleAbort();
     return () => {};
   }
-  const handleAbort = () => {
-    terminateCliProcessGroupEscalating(proc);
-    onAbort(createCliAbortError());
-  };
   signal.addEventListener("abort", handleAbort, { once: true });
   return () => signal.removeEventListener("abort", handleAbort);
 }
@@ -1067,13 +1114,8 @@ type CliSpawnOptions = {
 /**
  * Unified abort-aware spawn for CLI providers.
  *
- * - A caller-supplied signal makes the child its own process group (POSIX
- *   `detached: true`) so the abort path can SIGTERM/SIGKILL the whole group —
- *   descendants of the CLI included. Without a signal the previous spawn
- *   semantics are kept untouched.
- * - Abort only kills; the executor promise still settles through its normal
- *   close/error path (a killed child surfaces as a null exit code), and the
- *   server loop classifies the aborted turn as cancelled.
+ * POSIX children have their own group so both timeout and abort can stop
+ * descendants. Early rejection carries the separate shutdown confirmation.
  *
  * Overloads preserve the stdio-specialized child type for the shared
  * `["ignore", "pipe", "pipe"]` shape so call sites keep non-null stdout/stderr.
@@ -1082,27 +1124,57 @@ function spawnCliProcess(
   executable: string,
   args: string[],
   options: CliSpawnOptions & { stdio: ["ignore", "pipe", "pipe"] },
+  onAbort?: (error: DOMException) => void,
 ): ChildProcessByStdio<null, Readable, Readable>;
 function spawnCliProcess(
   executable: string,
   args: string[],
   options: CliSpawnOptions,
+  onAbort?: (error: DOMException) => void,
 ): ReturnType<typeof spawn>;
 function spawnCliProcess(
   executable: string,
   args: string[],
   options: CliSpawnOptions,
+  onAbort?: (error: DOMException) => void,
 ): ReturnType<typeof spawn> {
   const { signal, ...spawnOptions } = options;
   const proc = spawn(executable, args, {
     ...spawnOptions,
-    ...(signal ? { detached: true } : {}),
+    detached: process.platform !== "win32",
   } as Parameters<typeof spawn>[2]);
   if (signal) {
-    const detachAbort = attachCliAbortSignal(proc, signal, () => {});
+    const detachAbort = attachCliAbortSignal(proc, signal, onAbort ?? (() => {}));
     proc.once("exit", detachAbort);
   }
   return proc;
+}
+
+function runBufferedCli(label: string, executable: string, args: string[], cwd: string,
+  env: NodeJS.ProcessEnv, timeout: number, signal: AbortSignal | undefined,
+  parseText: (raw: string) => string): Promise<CliExecuteResult> {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const stdout = createUtf8Collector();
+    const stderr = createUtf8Collector();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fail = (error: Error) => { if (timer) clearTimeout(timer); reject(error); };
+    const proc = spawnCliProcess(executable, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], signal }, fail);
+    if (timeout > 0 && !signal?.aborted) timer = setTimeout(() =>
+      fail(stoppingCliError(new Error(`${label} CLI timed out after ${timeout}ms`), proc)), timeout);
+    proc.stdout.on("data", chunk => stdout.write(chunk));
+    proc.stderr.on("data", chunk => stderr.write(chunk));
+    proc.on("error", error => fail(proc.pid ? stoppingCliError(error, proc) : error));
+    onCliClose(proc, resolve, reject, (resolve, reject, code, exitSignal) => {
+      if (timer) clearTimeout(timer);
+      if (code !== 0 || exitSignal) {
+        reject(new Error(`${label} CLI failed: ${exitSignal ?? code}\nstderr: ${stderr.end()}`));
+        return;
+      }
+      const raw = stdout.end();
+      resolve({ text: parseText(raw), raw, elapsed: Date.now() - start });
+    });
+  });
 }
 
 function buildAgyTimeoutError(timeout: number, stdout: string, stderr: string) {
@@ -1128,6 +1200,10 @@ function executeAgy(
     reasoningEffort,
   } = options;
 
+  // 本机 agy 只能有一个稳定委托会话：常驻 ACP 会话活跃时这里快速失败，
+  // 用 CliProviderQuotaError 让上层按既有语义重调度，而不是静默卡住。
+  assertAgyPrintAllowed("agy --print");
+
   return new Promise((resolve, reject) => {
     const args = [
       "--add-dir",
@@ -1152,27 +1228,21 @@ function executeAgy(
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let forceTimer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
 
     const clearTimers = () => {
       if (timer) clearTimeout(timer);
-      if (forceTimer) clearTimeout(forceTimer);
     };
 
     if (timeout > 0) {
       timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        terminateCliProcessGroup(proc, "SIGTERM");
-        forceTimer = setTimeout(() => {
-          terminateCliProcessGroup(proc, "SIGKILL");
-        }, 3_000);
-        reject(buildAgyTimeoutError(timeout, stdout.end(), stderr.end()));
+        reject(stoppingCliError(buildAgyTimeoutError(timeout, stdout.end(), stderr.end()), proc));
       }, timeout + 1_000);
     }
 
@@ -1184,7 +1254,7 @@ function executeAgy(
       stderr.write(data);
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       if (settled) {
         clearTimers();
         return;
@@ -1221,7 +1291,7 @@ function executeAgy(
       settled = true;
       clearTimers();
       console.error("[cliExecutor] agy process error event:", err);
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -1238,6 +1308,9 @@ function executeAgyStreaming(
     reasoningEffort,
     onChunk,
   } = options;
+
+  // 与 executeAgy 同一扇门：常驻 ACP 会话活跃时一次性 --print 必须快速失败。
+  assertAgyPrintAllowed("agy --print");
 
   return new Promise((resolve, reject) => {
     const args = [
@@ -1277,8 +1350,7 @@ function executeAgyStreaming(
     };
     const fail = (error: unknown) => {
       if (settled) return;
-      terminateCliProcessGroupEscalating(proc);
-      finish(() => reject(error));
+      finish(() => reject(stoppingCliError(error, proc)));
     };
     detachAbort = attachCliAbortSignal(proc, options.signal, (error) => {
       finish(() => reject(error));
@@ -1329,7 +1401,7 @@ function executeAgyStreaming(
     proc.stderr.on("data", (data: Buffer) => {
       if (!settled) stderr.write(data);
     });
-    proc.on("close", (code, signal) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code, signal) => {
       if (settled) return;
       pending += stdout.finish();
       consumeLine(pending);
@@ -1386,7 +1458,7 @@ function executeQoder(
       env: buildCliProcessEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1396,12 +1468,10 @@ function executeQoder(
         const partial = stdout.end() + "\n" + stderr.end();
         const q = detectCliProviderQuotaLimit("qoder", "", partial, null);  // partial is stderr biased in practice
         if (q.limited) {
-          proc.kill("SIGTERM");
-          reject(new CliProviderQuotaError("qoder", q.message || "Qoder quota signal seen before timeout"));
+          reject(stoppingCliError(new CliProviderQuotaError("qoder", q.message || "Qoder quota signal seen before timeout"), proc));
           return;
         }
-        proc.kill("SIGTERM");
-        reject(new Error(`Qoder CLI timed out after ${timeout}ms`));
+        reject(stoppingCliError(new Error(`Qoder CLI timed out after ${timeout}ms`), proc));
       }, timeout);
     }
 
@@ -1414,13 +1484,12 @@ function executeQoder(
       const currentStderr = stderr.text;
       if (detectCliProviderQuotaLimit("qoder", "", currentStderr, null).limited) {
         if (timer) clearTimeout(timer);
-        proc.kill("SIGTERM");
-        reject(new CliProviderQuotaError("qoder", "quota signal detected incrementally in stderr"));
+        reject(stoppingCliError(new CliProviderQuotaError("qoder", "quota signal detected incrementally in stderr"), proc));
         return;
       }
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       if (timer) clearTimeout(timer);
       const stdoutText = stdout.end();
       const stderrText = stderr.end();
@@ -1446,7 +1515,7 @@ function executeQoder(
     proc.on("error", (err) => {
       if (timer) clearTimeout(timer);
       console.error("[cliExecutor] qoder process error event:", err);
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -1516,7 +1585,7 @@ function executeOpenCode(
       env: buildCliProcessEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1528,12 +1597,10 @@ function executeOpenCode(
         const stderrPartial = stderr.end();
         const q = detectCliProviderQuotaLimit("opencode", stdoutPartial, stderrPartial, null);
         if (q.limited) {
-          proc.kill("SIGTERM");
-          reject(new CliProviderQuotaError("opencode", q.message || "OpenCode quota signal seen before timeout"));
+          reject(stoppingCliError(new CliProviderQuotaError("opencode", q.message || "OpenCode quota signal seen before timeout"), proc));
           return;
         }
-        proc.kill("SIGTERM");
-        reject(new Error(`OpenCode CLI timed out after ${timeout}ms`));
+        reject(stoppingCliError(new Error(`OpenCode CLI timed out after ${timeout}ms`), proc));
       }, timeout);
     }
 
@@ -1548,13 +1615,12 @@ function executeOpenCode(
       const currentStderr = stderr.text;
       if (detectCliProviderQuotaLimit("opencode", "", currentStderr, null).limited) {
         if (timer) clearTimeout(timer);
-        proc.kill("SIGTERM");
-        reject(new CliProviderQuotaError("opencode", "quota signal detected incrementally in stderr"));
+        reject(stoppingCliError(new CliProviderQuotaError("opencode", "quota signal detected incrementally in stderr"), proc));
         return;
       }
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       if (timer) clearTimeout(timer);
       const stdoutText = stdout.end();
       const stderrText = stderr.end();
@@ -1583,7 +1649,7 @@ function executeOpenCode(
     proc.on("error", (err) => {
       if (timer) clearTimeout(timer);
       console.error("[cliExecutor] opencode process error event:", err);
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -1644,7 +1710,7 @@ function executeGrok(
       env: buildGrokProcessEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1654,12 +1720,10 @@ function executeGrok(
         const partial = stdout.end() + "\n" + stderr.end();
         const q = detectCliProviderQuotaLimit("grok", "", partial, null);
         if (q.limited) {
-          proc.kill("SIGTERM");
-          reject(new CliProviderQuotaError("grok", q.message || "Grok quota signal seen before timeout"));
+          reject(stoppingCliError(new CliProviderQuotaError("grok", q.message || "Grok quota signal seen before timeout"), proc));
           return;
         }
-        proc.kill("SIGTERM");
-        reject(new Error(`Grok CLI timed out after ${timeout}ms`));
+        reject(stoppingCliError(new Error(`Grok CLI timed out after ${timeout}ms`), proc));
       }, timeout);
     }
 
@@ -1672,13 +1736,12 @@ function executeGrok(
       const currentStderr = stderr.text;
       if (detectCliProviderQuotaLimit("grok", "", currentStderr, null).limited) {
         if (timer) clearTimeout(timer);
-        proc.kill("SIGTERM");
-        reject(new CliProviderQuotaError("grok", "quota signal detected incrementally in stderr"));
+        reject(stoppingCliError(new CliProviderQuotaError("grok", "quota signal detected incrementally in stderr"), proc));
         return;
       }
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       if (timer) clearTimeout(timer);
       const stdoutText = stdout.end();
       const stderrText = stderr.end();
@@ -1708,7 +1771,7 @@ function executeGrok(
     proc.on("error", (err) => {
       if (timer) clearTimeout(timer);
       console.error("[cliExecutor] grok process error event:", err);
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -1754,7 +1817,7 @@ function executeKimi(
       env: buildCliProcessEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
-    });
+    }, reject);
     const stdout = createUtf8Collector();
     const stderr = createUtf8Collector();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1764,12 +1827,10 @@ function executeKimi(
         const partial = stdout.end() + "\n" + stderr.end();
         const q = detectCliProviderQuotaLimit("kimi", "", partial, null);
         if (q.limited) {
-          proc.kill("SIGTERM");
-          reject(new CliProviderQuotaError("kimi", q.message || "Kimi quota signal seen before timeout"));
+          reject(stoppingCliError(new CliProviderQuotaError("kimi", q.message || "Kimi quota signal seen before timeout"), proc));
           return;
         }
-        proc.kill("SIGTERM");
-        reject(new Error(`Kimi CLI timed out after ${timeout}ms`));
+        reject(stoppingCliError(new Error(`Kimi CLI timed out after ${timeout}ms`), proc));
       }, timeout);
     }
 
@@ -1782,13 +1843,12 @@ function executeKimi(
       const currentStderr = stderr.text;
       if (detectCliProviderQuotaLimit("kimi", "", currentStderr, null).limited) {
         if (timer) clearTimeout(timer);
-        proc.kill("SIGTERM");
-        reject(new CliProviderQuotaError("kimi", "quota signal detected incrementally in stderr"));
+        reject(stoppingCliError(new CliProviderQuotaError("kimi", "quota signal detected incrementally in stderr"), proc));
         return;
       }
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       if (timer) clearTimeout(timer);
       const stdoutText = stdout.end();
       const stderrText = stderr.end();
@@ -1814,7 +1874,7 @@ function executeKimi(
     proc.on("error", (err) => {
       if (timer) clearTimeout(timer);
       console.error("[cliExecutor] kimi process error event:", err);
-      reject(err);
+      reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
   });
 }
@@ -1940,7 +2000,73 @@ export function getCliSession(sessionId: string): CliSessionState | null {
 }
 
 export function closeCliSession(sessionId: string): boolean {
+  // ACP 常驻会话必须跟着 cli 会话一起收尾，否则会留下 agy 子进程占着本机唯一的委托槽。
+  // 终止是异步的（进程组确认），这里显式吞掉失败：关会话不该因为清理失败而报错。
+  void closeAgyAcpSession(sessionId).catch((error: unknown) => {
+    console.warn("[cliExecutor] closeAgyAcpSession failed:", error);
+  });
   return cliSessions.delete(sessionId);
+}
+
+/**
+ * agy 主 Agent 会话走 ACP（常驻、真·多轮上下文）。
+ *
+ * 与旧路径的区别：ACP 里上下文由 agy 进程自己持有，不再每轮把 transcript 重放一遍；
+ * 进程被回收后本客户端会自动重建上下文（见 agyAcpClient 的 needsContextReplay）。
+ *
+ * 图片输入与其它 provider 走同一条 `resolveCliExecution` 预处理（materialize + 引用注入），
+ * 否则 imageInputs 会被静默丢弃——既不生效也不告警。
+ */
+async function executeAgyAcpTurn(
+  session: CliSessionState,
+  userInput: string,
+  options: Partial<CliExecuteOptions>,
+  onChunk?: (chunk: string) => void,
+): Promise<CliSessionTurnResult> {
+  const resolved = resolveCliExecution(session.provider, userInput, {
+    ...session.options,
+    ...options,
+  });
+  try {
+    const acp = getAgyAcpSession(session.sessionId, {
+      cwd: resolved.options.cwd ?? process.cwd(),
+      env: { ...session.options.env, ...resolved.options.env },
+      model: resolved.options.model,
+      // 用 resolveCliExecution 的产物：非原生 systemPrompt 的 provider 已经被内联进 prompt，
+      // 这里再传一份会让 ACP 的 buildPromptText 前置第二次（首轮系统提示重复）。
+      systemPrompt: resolved.options.systemPrompt,
+      yolo: session.options.yolo,
+    });
+
+    const result = await acp.prompt(resolved.prompt, {
+      signal: resolved.options.signal,
+      timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_TIMEOUT_MS,
+      ...(onChunk ? { onChunk } : {}),
+      onToolEvent: resolved.options.onToolEvent,
+      toolEventRound: resolved.options.toolEventRound,
+    });
+
+    // 历史里记原始用户输入，不把图片引用块写进 transcript。
+    session.messages.push(
+      { role: "user", content: userInput },
+      { role: "assistant", content: result.text },
+    );
+    session.updatedAt = Date.now();
+
+    const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
+    return {
+      text: result.text,
+      raw: result.raw,
+      elapsed: result.elapsed,
+      ...(result.usage ? { usage: result.usage } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      sessionId: session.sessionId,
+    };
+  } finally {
+    if (resolved.imageTempDir) {
+      rmSync(resolved.imageTempDir, { recursive: true, force: true });
+    }
+  }
 }
 
 export async function executeCliSessionTurn(
@@ -1954,6 +2080,11 @@ export async function executeCliSessionTurn(
   }
 
   const session = getCliSessionOrThrow(sessionId);
+  // 只有 agy 走 ACP；其它 provider 必须保持原有的同步启动路径（不要插入额外的 await）。
+  if (session.provider === "agy" && isAgyAcpEnabled()) {
+    return executeAgyAcpTurn(session, trimmedInput, options);
+  }
+
   const prompt = buildCliSessionPrompt(session, trimmedInput);
   const result = await executeCli(session.provider, prompt, {
     ...session.options,
@@ -1983,6 +2114,11 @@ export async function executeCliSessionTurnStreaming(
   }
 
   const session = getCliSessionOrThrow(sessionId);
+  // 同 executeCliSessionTurn：非 agy provider 保持同步启动，避免插入微任务边界。
+  if (session.provider === "agy" && isAgyAcpEnabled()) {
+    return executeAgyAcpTurn(session, trimmedInput, options, options.onChunk);
+  }
+
   const prompt = buildCliSessionPrompt(session, trimmedInput);
   const result = await executeCliStreaming(session.provider, prompt, {
     ...session.options,
@@ -2120,7 +2256,8 @@ export function executeCliStreaming(
       detachAbort();
       cb();
     };
-    const detachAbort = attachCliAbortSignal(
+    let detachAbort = () => {};
+    detachAbort = attachCliAbortSignal(
       proc,
       resolved.options.signal,
       (error) => finish(() => reject(error)),
@@ -2128,8 +2265,7 @@ export function executeCliStreaming(
 
     if (timeout > 0) {
       timer = setTimeout(() => {
-        terminateCliProcessGroup(proc, "SIGTERM");
-        finish(() => reject(new Error(`Copilot CLI timed out after ${timeout}ms`)));
+        finish(() => reject(stoppingCliError(new Error(`Copilot CLI timed out after ${timeout}ms`), proc)));
       }, timeout);
     }
 
@@ -2140,10 +2276,13 @@ export function executeCliStreaming(
         .split("\n")
         .filter(filterNoiseLine)
         .join("\n");
-      if (cleaned) onChunk(cleaned);
+      if (cleaned && !settled) {
+        try { onChunk(cleaned); }
+        catch (error) { finish(() => reject(stoppingCliError(error, proc))); }
+      }
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       const raw = stdout.end();
       if (code !== 0 && code !== null) {
         finish(() => reject(new Error(`Copilot CLI exited with code ${code}`)));
@@ -2165,7 +2304,7 @@ export function executeCliStreaming(
     });
 
     proc.on("error", (err) => {
-      finish(() => reject(err));
+      finish(() => reject(proc.pid ? stoppingCliError(err, proc) : err));
     });
   }));
 }
@@ -2194,7 +2333,7 @@ function executeGeminiStreaming(
         ...options.env,
         NODE_OPTIONS: "--no-deprecation",
       }),
-      ...(options.signal ? { detached: true } : {}),
+      detached: process.platform !== "win32",
     });
 
     const stdout = createUtf8Collector();
@@ -2209,13 +2348,15 @@ function executeGeminiStreaming(
       detachAbort();
       cb();
     };
-    const detachAbort = attachCliAbortSignal(
+    let detachAbort = () => {};
+    detachAbort = attachCliAbortSignal(
       proc,
       options.signal,
       (error) => finish(() => reject(error)),
     );
 
     const flushLineBuffer = () => {
+      if (settled) return;
       const trimmed = lineBuffer.trim();
       if (!trimmed) return;
       try {
@@ -2230,8 +2371,7 @@ function executeGeminiStreaming(
 
     if (timeout > 0) {
       timer = setTimeout(() => {
-        terminateCliProcessGroup(proc, "SIGTERM");
-        finish(() => reject(new Error(`Gemini CLI timed out after ${timeout}ms`)));
+        finish(() => reject(stoppingCliError(new Error(`Gemini CLI timed out after ${timeout}ms`), proc)));
       }, timeout);
     }
 
@@ -2247,7 +2387,10 @@ function executeGeminiStreaming(
           try {
             const event = JSON.parse(line);
             const text = extractGeminiEventText(event);
-            if (text) onChunk(text);
+            if (text && !settled) {
+              try { onChunk(text); }
+              catch (error) { finish(() => reject(stoppingCliError(error, proc))); }
+            }
           } catch {
             // ignore malformed lines
           }
@@ -2260,7 +2403,7 @@ function executeGeminiStreaming(
       stderr.write(data);
     });
 
-    proc.on("close", (code) => {
+    onCliClose(proc, resolve, reject, (resolve, reject, code) => {
       lineBuffer += stdout.finish();
       const raw = stdout.text;
       const stderrText = stderr.end();
@@ -2283,7 +2426,7 @@ function executeGeminiStreaming(
     });
 
     proc.on("error", (err) => {
-      finish(() => reject(err));
+      finish(() => reject(proc.pid ? stoppingCliError(err, proc) : err));
     });
   });
 }

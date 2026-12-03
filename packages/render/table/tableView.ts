@@ -59,6 +59,15 @@ export function normalizeKanbanStatusValue(status: string | null | undefined): s
   return val;
 }
 
+/** 判断列是否属于天然适合做看板泳道的分类/状态列（select / multi_select / 带 options / 状态类命名） */
+export function isPreferredKanbanGroupColumn(column: TableColumn): boolean {
+  if (column.isPrimary || isKanbanSequenceColumn(column)) return false;
+  if (column.type === "select" || column.type === "multi_select") return true;
+  if (Array.isArray(column.options) && column.options.length > 0) return true;
+  return /^(status|state|stage|phase|priority|category|状态|阶段|优先级|分类)$/i.test(column.name.trim())
+    || /^(状态|阶段|优先级|分类)$/.test(column.label?.trim() ?? "");
+}
+
 /** 获取适合作为看板分组候选的列清单（排除 primary 标题列与序号/编号列） */
 export function getKanbanGroupColumnCandidates(columns: TableColumn[]): TableColumn[] {
   if (!Array.isArray(columns) || columns.length === 0) return [];

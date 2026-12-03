@@ -1,6 +1,8 @@
 import type { Message } from "app/types";
 import { isRecord } from "core/isRecord";
 import { asOptionalTrimmedString } from "core/optionalString";
+import { bridgeResponsesToolSearch } from "./responsesToolDiscovery";
+import { TOOL_DISCOVERY_CALL_NAME } from "../../agent-runtime/toolDiscovery";
 import {
   toolImages,
   hadToolImages,
@@ -395,23 +397,59 @@ export const extractImagePartsFromResponseOutput = (
 };
 
 export const extractToolCallsFromResponseOutput = (
-  response: any
+  response: any,
+  options?: { strictSnapshot?: boolean },
 ): AssistantToolCall[] => {
   const calls: AssistantToolCall[] = [];
+  const wireCalls = new Map<string, AssistantToolCall>();
+  const projectedIds = new Set<string>();
   for (const item of response?.output ?? []) {
-    if (item?.type !== "function_call") continue;
-    if (!item.call_id || !item.name) continue;
-    calls.push({
-      id: item.call_id,
-      type: "function",
-      function: {
-        name: item.name,
-        arguments:
-          typeof item.arguments === "string"
-            ? item.arguments
-            : JSON.stringify(item.arguments ?? {}),
-      },
-    });
+    const isSearch = item?.type === "tool_search_call" && item.execution === "client";
+    if (!isSearch && item?.type !== "function_call") continue;
+    if (options?.strictSnapshot && (!asOptionalTrimmedString(item.call_id) ||
+      (!isSearch && !asOptionalTrimmedString(item.name)))) {
+      throw new Error(`Responses completed snapshot contains a ${item.type} without a valid call_id or name.`);
+    }
+    let call: AssistantToolCall;
+    if (isSearch) {
+      call = bridgeResponsesToolSearch(item);
+    } else {
+      if (!item.call_id || !item.name) continue;
+      if (item.name === TOOL_DISCOVERY_CALL_NAME) {
+        throw new Error("Responses used a reserved tool discovery name for a function call.");
+      }
+      call = {
+        id: item.call_id,
+        type: "function",
+        function: {
+          name: item.name,
+          arguments: typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments ?? {}),
+        },
+      };
+    }
+    if (options?.strictSnapshot) {
+      const previous = wireCalls.get(item.call_id);
+      if (previous) {
+        if (previous.function.name === call.function.name &&
+          previous.function.arguments === call.function.arguments) continue;
+        throw new Error("Responses returned a conflicting duplicate wire tool call ID.");
+      }
+      if (projectedIds.has(call.id)) throw new Error("Responses returned a conflicting duplicate projected tool call ID.");
+      wireCalls.set(item.call_id, call);
+      projectedIds.add(call.id);
+    }
+    calls.push(call);
+  }
+  if (!options?.strictSnapshot && calls.some((call) => call.function.name === TOOL_DISCOVERY_CALL_NAME)) {
+    const firstById = new Map<string, AssistantToolCall>();
+    for (const call of calls) {
+      const first = firstById.get(call.id);
+      if (!first) firstById.set(call.id, call);
+      else if (first.function.name !== call.function.name || first.function.arguments !== call.function.arguments) {
+        throw new Error("Responses returned a conflicting duplicate tool call ID.");
+      }
+    }
+    return [...firstById.values()];
   }
   return calls;
 };

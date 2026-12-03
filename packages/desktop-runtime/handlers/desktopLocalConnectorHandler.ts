@@ -1,6 +1,6 @@
-import type { MachineHeartbeat } from "connector-experimental/protocol";
-import { CORS_HEADERS, corsOptionsResponse } from "../sharedCors";
-import { detectMachineInfo } from "connector-experimental/machineInfo";
+import type { MachineHeartbeat } from "connector/protocol";
+import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
+import { detectMachineInfo } from "connector/machineInfo";
 import { toErrorMessage } from "core/errorMessage";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { asTrimmedString } from "core/trimmedString";
@@ -27,17 +27,26 @@ export async function handleDesktopLocalConnectorStart(
   if (!isLocalDesktopRuntime()) {
     return new Response(JSON.stringify({ error: "Desktop runtime only" }), {
       status: 404,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
     });
   }
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: {} });
   }
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), {
       status: 405,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
     });
+  }
+  if (!isTrustedDesktopSameOriginRequest(req)) {
+    return new Response(
+      JSON.stringify({ error: "Forbidden: trusted desktop same-origin required" }),
+      {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
   }
 
   const body = await req.json().catch(() => ({})) as {
@@ -49,7 +58,7 @@ export async function handleDesktopLocalConnectorStart(
   if (!serverUrl || !authToken) {
     return new Response(JSON.stringify({ error: "serverUrl and authToken are required" }), {
       status: 400,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
     });
   }
 
@@ -62,7 +71,7 @@ export async function handleDesktopLocalConnectorStart(
       ...(lastStartedMachineId ? { machineId: lastStartedMachineId } : {}),
     }), {
       status: 200,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
     });
   }
 
@@ -131,7 +140,7 @@ export async function handleDesktopLocalConnectorStart(
       error: chunks.join("").trim() || `Connector exited before staying online with code ${startupResult.exitCode}`,
     }), {
       status: 500,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
     });
   }
 
@@ -143,7 +152,7 @@ export async function handleDesktopLocalConnectorStart(
     ...(machineId ? { machineId } : {}),
   }), {
     status: 200,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
   });
 }
 

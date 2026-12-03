@@ -1,6 +1,6 @@
 // render/web/ui/ErrorView.tsx
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuTriangleAlert } from "react-icons/lu";
 import { toErrorMessage } from "core/errorMessage";
 

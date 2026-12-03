@@ -10,23 +10,26 @@ import { ulid } from "ulid";
 import { parseUserIdFromAuthToken } from "../cliEnvHelpers";
 import type { CliFetchImpl } from "../cliFetch";
 import type { Message } from "../../chat/messages/types";
-import { planCompression } from "../../ai/context/planCompression";
+import { prepareCompactHistory, resolveCompactHistory } from "../../ai/context/compactHistoryCore";
 import { getModelContextWindow, findModelContextWindow, DEFAULT_CONTEXT_WINDOW } from "../../ai/llm/getModelContextWindow";
 import { BUILTIN_DIALOG_LLM_FALLBACK_MODEL, BUILTIN_SUMMARY_LLM_CONFIG } from "../../chat/dialog/actions/builtinDialogLlm";
 import { extractReferenceKeysFromMessage } from "../../chat/dialog/actions/extractReferenceKeys";
 import {
-  computeSummarySourceMetadata,
-  buildHistoricalCompactionRequest,
-  buildCompactionMetricsFromPlan,
+  extractFileOperationsFromCalls,
   formatCompactionMetricsLog,
-  type SummarySourceMessageInput,
+  type FileOperation,
 } from "../../ai/context/compactionShared";
+import { inspectCompactionSummaryQuality } from "../../ai/context/summaryQuality";
+import {
+  appendCompactionTelemetryRecord,
+  COMPACTION_TELEMETRY_SCHEMA_VERSION,
+  type CompactionTelemetryOutcome,
+} from "../../agent-runtime/compactionTelemetryLog";
 
 import { createManualCompactionSummaryCaller } from "./manualCompactionSummary";
 import { getActiveDialogAgentId } from "../../chat/dialog/dialogAgents";
 import {
-  findSummaryAnchorIndex,
-  validateStoredSummary,
+  toPlanCompressionMessages,
   type LocalCompactionSummaryFallbackOptions,
 } from "../../agent-runtime/localAutoCompaction";
 import { dialogMessageRecordToAgentRuntimeMessage } from "../../agent-runtime/dialogMessageRecord";
@@ -361,6 +364,8 @@ export interface CompactDialogOptions {
   summaryLlmCaller?: SummaryLlmCaller;
   /** Progress phase callback (called at start of reading -> summarizing -> forking). */
   onProgress?: (phase: CompactPhase) => void;
+  /** Optional override for compaction.jsonl path (used in tests). */
+  telemetryLogFile?: string;
 }
 
 /**
@@ -502,35 +507,13 @@ export async function compactDialog(
       if (!parsed) throw new Error("[nolo] compact: invalid current history message");
       return parsed;
     });
-    const storedSummaryValid = validateStoredSummary({ history, stored: {
-      summarizedBeforeId: current.summarizedBeforeId as string | undefined,
-      sourceHash: current.sourceHash as string | undefined,
-      sourceCount: current.sourceCount as number | undefined,
-      schemaVersion: current.schemaVersion,
-    } });
-    let activeSummary = typeof current.summary === "string" ? current.summary.trim() : "";
-    let activeSummarizedBeforeId: string | undefined;
-    pendingHistory = allMsgs;
-    if (storedSummaryValid === false) {
-      // Stored summary failed integrity/schema validation: discard it and recompute from full allMsgs.
-      activeSummary = "";
-      activeSummarizedBeforeId = undefined;
-      generatedSummary = undefined;
-    } else if (typeof current.summarizedBeforeId === "string" && current.summarizedBeforeId) {
-      const anchor = findSummaryAnchorIndex(allMsgs, current.summarizedBeforeId);
-      if (anchor < 0) {
-        // Anchor cannot be located (including legacy local-N): discard stale summary and recompute from full allMsgs.
-        activeSummary = "";
-        activeSummarizedBeforeId = undefined;
-        generatedSummary = undefined;
-      } else {
-        activeSummarizedBeforeId = allMsgs[anchor]?.id ?? current.summarizedBeforeId;
-        generatedSummary = activeSummary || undefined;
-        pendingHistory = allMsgs.slice(anchor + 1);
-      }
-    } else {
-      generatedSummary = activeSummary || undefined;
-    }
+    const source = toPlanCompressionMessages(history);
+    const active = resolveCompactHistory(source, { summary: current.summary,
+      summarizedBeforeId: current.summarizedBeforeId as string | undefined, sourceHash: current.sourceHash as string | undefined,
+      sourceCount: current.sourceCount as number | undefined, schemaVersion: current.schemaVersion });
+    const activeSummary = active.summary.trim();
+    generatedSummary = activeSummary || undefined;
+    pendingHistory = allMsgs.slice(allMsgs.length - active.pending.length);
     if (allMsgs.length > 0) {
       const agentKey =
         Array.isArray(current.cybots) && current.cybots.length > 0
@@ -544,39 +527,64 @@ export async function compactDialog(
         localStore,
       );
 
-      const plan = planCompression({
+      const core = prepareCompactHistory({
         allMsgs,
-        summarizedBeforeId: activeSummarizedBeforeId,
+        summarizedBeforeId: active.anchor,
         summary: activeSummary,
         contextWindow,
         force: true,
         reason: "manual",
-      });
-
-      if (plan.shouldCompress && plan.msgsToCompress.length > 0) {
+      }, source, message => ({ ...dialogMessageRecordToAgentRuntimeMessage(message)!, id: message.id }), SUMMARY_CONTEXT_WINDOW);
+      const { request, plan } = core;
+      if (request) {
         const previousSummary = activeSummary;
-        const request = buildHistoricalCompactionRequest({
-          // Planning/persistence retain stored records (toolCallId); the bounded
-          // request validates runtime messages (tool_call_id). Reuse the canonical
-          // projection already validated above, without changing source coverage.
-          msgsToCompress: plan.msgsToCompress.map(message => ({
-            ...dialogMessageRecordToAgentRuntimeMessage(message)!,
-            id: message.id,
-          })),
-          previousSummary,
-          contextWindow: SUMMARY_CONTEXT_WINDOW,
-        });
-
+        const telemetryOpts = options.telemetryLogFile ? { logFile: options.telemetryLogFile } : undefined;
+        const manualT0 = Date.now();
         if (request.status === "blocked") {
+          appendCompactionTelemetryRecord(
+            {
+              schemaVersion: COMPACTION_TELEMETRY_SCHEMA_VERSION,
+              ts: new Date().toISOString(),
+              dialogId: options.dialogId,
+              outcome: "blocked",
+              trigger: "manual",
+              attempts: 0,
+              model: null,
+              provider: null,
+              contextWindow: SUMMARY_CONTEXT_WINDOW,
+              triggerPromptTokens: null,
+              realUsageRatio: null,
+              estimatedTokens: plan.diagnostics?.totalUsed ?? null,
+              elapsedMs: Date.now() - manualT0,
+              primaryElapsedMs: null,
+              saveElapsedMs: null,
+              summaryInputTokens: null,
+              summaryInputCapTokens: request.diagnostics?.cap ?? null,
+              summaryExpandedMessages: request.diagnostics?.expandedMessages ?? null,
+              summaryOmittedMessages: null,
+              pendingMessageCount: plan.diagnostics?.pendingMsgCount ?? null,
+              compressedCount: null,
+              retainedCount: null,
+              compressedTokens: null,
+              newSummaryTokens: null,
+              residentReductionTokens: null,
+              beforeProjectedTokens: null,
+              afterProjectedTokens: null,
+              finishReason: null,
+              mode: "cli-manual",
+              route: null,
+              blockedReason: request.reason,
+              previousSummaryTokens: request.diagnostics?.previousSummaryTokens ?? null,
+              fileOpsCount: request.diagnostics?.fileOpsCount ?? null,
+            },
+            telemetryOpts,
+          );
           throw new Error(`[nolo] compact: summary blocked: ${request.reason}`);
         } else {
           options.onProgress?.("summarizing");
           const summaryBudget = createSummaryBudget({ mode: "manual", signal: options.signal });
           try {
-            const newSummary = await summaryBudget.run(({ signal, deadlineMs }) => summaryLlmCaller(request.promptContent, {
-              signal, deadlineMs,
-              maxOutputTokens: request.outputTokenBudget,
-            }));
+            const newSummary = await summaryBudget.run(({ signal, deadlineMs }) => core.summarize((content, maxOutputTokens) => summaryLlmCaller(content, { signal, deadlineMs, maxOutputTokens })));
 
             if (!newSummary?.trim()) throw new Error("[nolo] compact: empty summary");
             if (newSummary.trim()) {
@@ -600,20 +608,7 @@ export async function compactDialog(
                 }
               }
 
-              // Message 无 index signature，不能直接赋给 SummarySourceMessageInput；
-              // computeSummarySourceMetadata 只消费 id / role / content / tool_calls，
-              // 显式投影出这四个字段（值与原 message 完全一致）。
-              const summarySourceMsgs: SummarySourceMessageInput[] = allMsgs.map((m) => ({
-                id: m.id,
-                role: m.role,
-                content: m.content,
-                ...(m.tool_calls !== undefined ? { tool_calls: m.tool_calls } : {}),
-              }));
-              const sourceMeta = await computeSummarySourceMetadata(
-                summarySourceMsgs,
-                request.summarizedBeforeId,
-              );
-
+              const sourceMeta = core.metadata();
               if (options.signal?.aborted) throw new DOMException("summary aborted", "AbortError");
               if (summaryBudget.remainingMs() <= 0) throw new DOMException("Summary deadline exceeded", "TimeoutError");
               // referenceKeys participate in the fork carry (FORKED_CARRY_FIELDS);
@@ -656,30 +651,115 @@ export async function compactDialog(
               pendingHistory = allMsgs.slice(allMsgs.findIndex(msg => msg.id === request.summarizedBeforeId) + 1);
               compactedMessageCount = request.coveredMessages.length;
               // P1-8 压缩埋点
-              const metrics = buildCompactionMetricsFromPlan({
-                reason: "manual",
-                previousSummary,
-                plan: {
-                  msgsToCompress: request.coveredMessages,
-                  msgsToKeep: [...plan.msgsToCompress.slice(request.coveredMessages.length), ...plan.msgsToKeep],
-                },
-                newSummary: newSummary.trim(),
-                summaryInput: {
-                  inputTokens: request.inputTokens,
-                  capTokens: request.capTokens,
-                  expandedMessages: request.expandedMessages,
-                  omittedMessages: request.omittedMessages,
-                },
-                planCounts: {
-                  pendingMessageCount: plan.diagnostics?.pendingMsgCount,
-                  plannedCompressCount: plan.diagnostics?.compressCount,
-                },
-              });
+              const metrics = core.metrics("manual", newSummary.trim());
               console.log(formatCompactionMetricsLog(metrics));
+              const coveredFileOps: FileOperation[] = [];
+              for (const msg of request.coveredMessages) {
+                if (!Array.isArray(msg.tool_calls)) continue;
+                coveredFileOps.push(...extractFileOperationsFromCalls(msg.tool_calls, (n) => n));
+              }
+              const quality = inspectCompactionSummaryQuality({
+                newSummary: newSummary.trim(),
+                previousSummary,
+                fileOps: coveredFileOps,
+              });
+              appendCompactionTelemetryRecord(
+                {
+                  schemaVersion: COMPACTION_TELEMETRY_SCHEMA_VERSION,
+                  ts: new Date().toISOString(),
+                  dialogId: options.dialogId,
+                  outcome: "success",
+                  trigger: "manual",
+                  attempts: 1,
+                  model: null,
+                  provider: null,
+                  contextWindow,
+                  triggerPromptTokens: null,
+                  realUsageRatio: null,
+                  estimatedTokens: plan.diagnostics?.totalUsed ?? null,
+                  elapsedMs: Date.now() - manualT0,
+                  primaryElapsedMs: null,
+                  saveElapsedMs: null,
+                  summaryInputTokens: request.inputTokens,
+                  summaryInputCapTokens: request.capTokens,
+                  summaryExpandedMessages: request.expandedMessages,
+                  summaryOmittedMessages: request.omittedMessages,
+                  pendingMessageCount: plan.diagnostics?.pendingMsgCount ?? null,
+                  compressedCount: metrics.compressedCount,
+                  retainedCount: metrics.retainedCount,
+                  compressedTokens: metrics.compressedTokens,
+                  newSummaryTokens: metrics.newSummaryTokens,
+                  residentReductionTokens: metrics.residentReductionTokens,
+                  beforeProjectedTokens: null,
+                  afterProjectedTokens: null,
+                  finishReason: null,
+                  mode: "cli-manual",
+                  route: null,
+                  blockedReason: null,
+                  previousSummaryTokens: metrics.previousSummaryTokens,
+                  fileOpsCount: coveredFileOps.length,
+                  qualitySectionsPresent: quality.sectionsPresent,
+                  qualitySlotsPresent: quality.requiredSlotsPresent,
+                  qualityOriginalGoalPreserved: quality.originalGoalPreserved,
+                  qualityWrittenPathsTotal: quality.writtenPathsTotal,
+                  qualityWrittenPathsCovered: quality.writtenPathsCovered,
+                },
+                telemetryOpts,
+              );
             }
           } catch (error) {
+            const safeErr = classifySummaryError(error);
+            const outcome: CompactionTelemetryOutcome =
+              options.signal?.aborted || isAbortError(error) || safeErr.category === "cancelled"
+                ? "aborted"
+                : safeErr.category === "timeout"
+                  ? "timeout"
+                  : safeErr.code === "SUMMARY_TRUNCATED"
+                    ? "truncated"
+                    : error instanceof Error && error.message.includes("empty summary")
+                      ? "empty"
+                      : "provider-error";
+            appendCompactionTelemetryRecord(
+              {
+                schemaVersion: COMPACTION_TELEMETRY_SCHEMA_VERSION,
+                ts: new Date().toISOString(),
+                dialogId: options.dialogId,
+                outcome,
+                trigger: "manual",
+                attempts: 1,
+                model: safeErr.model ?? null,
+                provider: safeErr.provider ?? null,
+                contextWindow,
+                triggerPromptTokens: null,
+                realUsageRatio: null,
+                estimatedTokens: plan.diagnostics?.totalUsed ?? null,
+                elapsedMs: Date.now() - manualT0,
+                primaryElapsedMs: null,
+                saveElapsedMs: null,
+                summaryInputTokens: request.inputTokens,
+                summaryInputCapTokens: request.capTokens,
+                summaryExpandedMessages: request.expandedMessages,
+                summaryOmittedMessages: null,
+                pendingMessageCount: plan.diagnostics?.pendingMsgCount ?? null,
+                compressedCount: null,
+                retainedCount: null,
+                compressedTokens: null,
+                newSummaryTokens: null,
+                residentReductionTokens: null,
+                beforeProjectedTokens: null,
+                afterProjectedTokens: null,
+                finishReason: safeErr.finishReason ?? null,
+                mode: "cli-manual",
+                route: null,
+                blockedReason: null,
+              },
+              telemetryOpts,
+            );
             if (options.signal?.aborted || isAbortError(error)) throw new DOMException("summary aborted", "AbortError");
-            throw new Error(`[nolo] compact: summary failed (${classifySummaryError(error).category ?? "unknown"})`, { cause: error });
+            const httpDetail = safeErr.category === "http" && safeErr.status !== undefined
+              ? `: HTTP ${safeErr.status}${safeErr.code ? ` ${safeErr.code}` : ""}`
+              : "";
+            throw new Error(`[nolo] compact: summary failed (${safeErr.category})${httpDetail}`, { cause: error });
           } finally { summaryBudget.dispose(); }
         }
       }

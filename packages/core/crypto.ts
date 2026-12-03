@@ -1,5 +1,5 @@
 import nacl from "tweetnacl";
-import { Base64 } from "js-base64";
+import { Base64 } from "./base64";
 
 export const signMessage = (
   message: string,

@@ -54,7 +54,7 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
       name: toolName,
       description:
         `Execute a shell command from the workspace root. Prefer one compound command (e.g. 'git status && git diff --stat') to finish verification in one step; do not cd into guessed paths. Commands block until exit; long-running ones (sleep over ${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s, dev servers, watchers) auto-detach returning {detached: true, pid, label}; for persistent services prefer launchProcess.${WINDOWS_SHELL_NOTE} ` +
-        `LIFECYCLE: (1) A normal command waits synchronously for at most 120 seconds; a result carrying exitCode means it already finished — parse it immediately, never read it as "still running". (2) Only metadata.detached === true AND a taskId yields an automatic completion turn; that taskId is NOT a file path and NOT a result file — never rerun the command just to obtain its output; that turn delivers the result inline, and when truncated it carries a full-output path in its overflow marker, read it with readFile only when present; meanwhile continue independent work on other parts of the task. (3) Text the command itself prints (STARTED, ...) has zero lifecycle meaning. (4) Shell-level backgrounding (&, nohup, disown, setsid, Start-Process) is NOT tracked: no completion notice. Use background: true to make a finite job tracked; no standalone sleeps to pause. When a synchronous result's core output was redirected to a file, read it in the same turn.`,
+        `LIFECYCLE: (1) A normal command waits synchronously up to 120s; a result carrying exitCode already finished — parse it now, never read it as "still running". (2) Only metadata.detached === true AND a taskId yields an automatic completion turn; that taskId is NOT a path or result file — never rerun the command just for its output; that turn delivers the result inline (if truncated it carries a full-output path in its overflow marker, read it with readFile only when present). (3) Text the command prints (STARTED, ...) has zero lifecycle meaning. (4) Shell-level backgrounding (&, nohup, disown, setsid, Start-Process) is NOT tracked: no completion notice. Use background: true to track a finite job; no standalone sleeps. When a sync result's core output went to a file, read it in the same turn.`,
       parameters: {
         type: "object",
         properties: {
@@ -69,12 +69,12 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
           background: {
             type: "boolean",
             description:
-              "Immediately detach this command into a tracked background task (no 120s synchronous wait): returns {detached: true, taskId}, and on completion the platform resumes this conversation with a bounded result capsule (exitCode, duration, stdout/stderr tail). Default false. Use for finite jobs (tests, builds, batch) whose result you need later; NOT for dev servers/watchers — use launchProcess for those.",
+              "Detach this command into a tracked background task (no 120s wait): returns {detached: true, taskId}; on completion the platform resumes this conversation with a bounded result capsule (exitCode, duration, tails). Default false. Use for finite jobs (tests, builds, batch) whose result you need later; NOT for dev servers/watchers — use launchProcess.",
           },
           label: {
             type: "string",
             description:
-              "Optional human-readable label for the resulting background task, shown in task lists and completion notices. Defaults to the last token.",
+              "Optional label for the background task, shown in task lists and completion notices. Defaults to the last token.",
           },
         },
       },

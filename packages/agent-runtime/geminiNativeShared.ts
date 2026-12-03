@@ -1,13 +1,14 @@
 import { resolveToolImagePolicy, type ToolImagePolicyInput } from "../ai/llm/agentCapabilities";
 /**
- * Gemini Native generateContent 共享协议与模型怪癖适配器（Google/Antigravity Quirk Matrix）。
+ * Gemini Native generateContent 共享协议与模型怪癖适配器（Google/Gemini Quirk Matrix）。
  *
  * 遵循 Agent Harness Playbook 原则：将 Google/Gemini 专有的线格式、状态机与怪癖隔离在共享层。
  *
- * 核心调用路径（三条共用）：
- * - 路径A: antigravityCloudCodeProvider（Google Cloud Code Assist / Antigravity OAuth）
- * - 路径B: server chatHandler → googleNativeChat（平台托管代理直连 Google AI API）
- * - 路径C: googleNativeChat image（多模态视觉图像专属路径）
+ * 核心调用路径（共用，与凭证/通道类型无关）：
+ * - server chatHandler → googleNativeChat（平台托管代理直连 Google AI API，Gemini API Key 线）
+ * - googleNativeChat image（多模态视觉图像专属路径）
+ * - agent-runtime/customNativeProvider 与 cli/client/providerResolution/customNativeTransport
+ *   （自定义网关声明 nativeProtocol="gemini" 时的原生 wire）
  *
  * 核心模型怪癖与契约（Gemini Specific Quirks）：
  * 1. 【Thought Signature 签名不变式】：
@@ -82,8 +83,8 @@ export function isGemini3Model(modelId: string): boolean {
  *      `google/ai/generativelanguage/v1beta/content.proto` 第 642/166 行。）
  * 2. 混合 Part 与投影设计的保守选择：
  *    虽然 Gemini `Content` 允许 `repeated Part parts`，理论上一个 user turn 内部可以并列包含
- *    `function_response` 与 `inline_data`，但此种多模态混排在各类下游网关（如 Antigravity
- *    Cloud Code Assist 反向映射回 Claude tool_result、第三方代理与各企业网关）上的兼容性
+ *    `function_response` 与 `inline_data`，但此种多模态混排在各类下游网关（如把 Gemini
+ *    contents 反向映射回 Claude tool_result 的网关、第三方代理与各企业网关）上的兼容性
  *    未经官方端点实测验证，是否触发 400 属**兼容性未验证**（不是协议禁止）。
  *    因此采用保守选择：将工具图片通过 `projectOpenAiToolImages` 投影为紧随工具批次之后的
  *    合成 user 消息（或紧随其后的 user turn parts），既符合官方 Proto 结构，又规避了未知网关
@@ -341,7 +342,7 @@ export function convertOpenAiMessagesToGemini(
 
       // Gemini 原生 generateContent 支持在同一个 model turn 内同时包含 text 和 functionCall。
       // 历史上的 commit (0cf98483c) 曾尝试用空 user 轮 `{ role: "user", parts: [{ text: "" }] }` 桥接，
-      // 但 Google Antigravity / Gemini 网关会过滤掉空文本 user turn，导致连续两个 model turn 直接相撞，
+      // 但 Google Gemini 网关会过滤掉空文本 user turn，导致连续两个 model turn 直接相撞，
       // 触发 HTTP 400 "Please ensure that function call turn comes immediately after a user turn..."。
       // 因此将 text 与 tool_calls 统一放入当前 model turn，由 pushOrMergeContent 保持标准 user ↔ model 交替。
       const parts: GeminiPart[] = [];
@@ -411,7 +412,7 @@ export function convertOpenAiMessagesToGemini(
           functionResponse: {
             name,
             response: { output },
-            // 保留 OpenAI tool_call_id：antigravity Cloud Code Assist 网关把
+            // 保留 OpenAI tool_call_id：Gemini 网关把
             // Gemini contents 转成 Claude messages 时需要 functionResponse →
             // tool_result 的 tool_use_id；缺 id 时网关报
             // "tool_result.tool_use_id: Field required"（HTTP 400）。
@@ -938,7 +939,7 @@ export type GeminiChunkAccumulatorOptions = {
 
 /**
  * Provider-neutral Gemini decode event：Gemini native generateContent 流解码产生的
- * 语义事件，供 Antigravity CCA / platform native / image 三条路径共用。
+ * 语义事件，供 platform native / custom native / image 等路径共用。
  *
  * thought_signature 不单独建事件：它附着在 tool_call.toolCall.thought_signature
  * （AgentRuntimeToolCall）与 accumulator 的 pendingThoughtSignature 上，
@@ -1226,7 +1227,7 @@ export function shouldUseGeminiNativeToolRoute(
 
 /**
  * 构建 Gemini generateContent 请求体（含 tools + thoughtSignature 回放）。
- * antigravity / server native / CLI native 三条路径共用。
+ * server native / custom native / CLI native 共用。
  */
 export function buildGeminiGenerateContentRequest(args: {
   messages: unknown[];

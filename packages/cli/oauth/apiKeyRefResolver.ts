@@ -4,9 +4,8 @@ import {
   isTokenExpired,
   resolveFreshAccessToken,
 } from "./token-store";
-import { refreshAntigravityOAuthToken } from "./flows/antigravity";
 import { refreshOpenAiCodexToken } from "./flows/openai-codex";
-import { anthropicRefresh, cursorRefresh, xaiRefresh } from "../../agent-runtime/oauthProviders";
+import { cursorRefresh, xaiRefresh } from "../../agent-runtime/oauthProviders";
 import type { OAuthProvider, OAuthRefreshFn } from "./types";
 import type { CredentialMigrationOptions } from "../../agent-runtime/credentialLocationMigration";
 import { createServerAccessTokenPuller } from "./serverAccessTokenPull";
@@ -15,12 +14,10 @@ import { parseUserIdFromAuthToken } from "../cliEnvHelpers";
 
 const REFRESH_BY_PROVIDER: Partial<Record<OAuthProvider, OAuthRefreshFn>> = {
   chatgpt: refreshOpenAiCodexToken,
-  // Previously only chatgpt was wired; expired antigravity/xai tokens then
+  // Previously only chatgpt was wired; expired xai tokens then
   // surfaced as "OAuth credential not found" even when `$NOLO_HOME/credentials` (or `~/.nolo/credentials` when `NOLO_HOME` is unset)
   // still held a valid refresh_token.
-  antigravity: refreshAntigravityOAuthToken,
   xai: xaiRefresh,
-  claude: anthropicRefresh,
   cursor: cursorRefresh,
 };
 
@@ -28,8 +25,6 @@ function isOAuthProvider(value: string): value is OAuthProvider {
   return (
     value === "chatgpt" ||
     value === "xai" ||
-    value === "antigravity" ||
-    value === "claude" ||
     value === "cursor" ||
     value === "devin"
   );

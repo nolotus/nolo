@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuBot } from "react-icons/lu";
 import { useAppSelector } from "app/store";
 import { useCurrentUser } from "identity";
@@ -29,6 +29,23 @@ import {
 } from "./objectAssistantRegistry";
 import { buildBuiltinObjectSkillReference } from "ai/skills/builtinObjectSkills";
 import { buildSpecialistSkillReference } from "ai/skills/specialistSkills";
+
+export const EPUB_QUICK_PROMPTS = [
+  {
+    label: "提炼本章要点",
+    prompt: "请提炼当前这一章的核心论点、关键案例和可跳读部分。",
+  },
+  {
+    label: "核查本章争议说法",
+    prompt:
+      "请核查当前这一章里有哪些缺乏可靠出处、容易引起争议或把推测说成定论的说法，并给出反方视角或原始出处线索。",
+  },
+  {
+    label: "整理成空间笔记",
+    prompt:
+      "请把当前这一章的核心观点和关键结论整理成一篇结构化的读书笔记（适合直接保存到当前空间）。",
+  },
+] as const;
 
 interface ObjectAssistantPanelProps {
   kind: ObjectAssistantKind;
@@ -101,7 +118,7 @@ const ObjectAssistantPanelBase: React.FC<ObjectAssistantPanelProps> = ({
   const skillExtraReferences = useMemo(() => {
     if (!currentUser?.userId) return undefined;
     if (kind === "app") {
-      return [buildSpecialistSkillReference("app-builder", currentUser.userId)];
+      return [buildSpecialistSkillReference("nolo-app", currentUser.userId)];
     }
     return [buildBuiltinObjectSkillReference(OBJECT_ASSISTANT_TO_SKILL[kind], currentUser.userId)];
   }, [kind, currentUser?.userId]);
@@ -253,11 +270,14 @@ const ObjectAssistantPanelBase: React.FC<ObjectAssistantPanelProps> = ({
       key={effectiveContentKey}
       panelTitle={t(`chat:${kind}AssistantPanelTitle`, ui.panelTitle)}
       activePanelTitle={t(`chat:${kind}AssistantTitle`, ui.activePanelTitle)}
+      skillBadge={t(`chat:${kind}AssistantSkillBadge`, ui.skillBadge)}
       emptyMessage={t(`chat:${kind}AssistantEmpty`, ui.emptyMessage)}
       loginMessage={t(`chat:${kind}AssistantLogin`, ui.loginMessage)}
       preferredAgentKeys={preferredAgentKeys}
       extraReferences={skillExtraReferences}
       runtimeOptions={runtimeOptions}
+      epubContentKey={kind === "file" ? contentKey : undefined}
+      quickPrompts={kind === "file" && epubContext ? EPUB_QUICK_PROMPTS : undefined}
     />
   );
 };

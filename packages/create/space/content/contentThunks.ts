@@ -14,7 +14,6 @@ import { moveContentAction } from "./moveContentAction";
 import { updateContentTitleAction } from "./updateContentTitleAction";
 import { updateContentPinnedAction } from "./updateContentPinnedAction";
 import { updateContentCategoryAction } from "./updateContentCategoryAction";
-import { deleteMultipleContentAction } from "./deleteMultipleContentAction";
 import {
   restoreSpaceFileVersionAction,
   uploadAndAddFileToSpaceAction,
@@ -132,18 +131,6 @@ export const unlinkSpaceContent = createAsyncThunk(
 export const deleteContentFromSpace = createAsyncThunk(  "space/deleteContentFromSpace",
   async (arg: any, thunkAPI: any) => {
     const payload = await deleteContentFromSpaceAction(arg, thunkAPI);
-    syncCurrentSpaceIfNormalizedMatch(
-      payload.spaceId,
-      payload.updatedSpaceData
-    );
-    return payload;
-  }
-);
-
-export const deleteMultipleContent = createAsyncThunk(
-  "space/deleteMultipleContent",
-  async (arg: any, thunkAPI: any) => {
-    const payload = await deleteMultipleContentAction(arg, thunkAPI);
     syncCurrentSpaceIfNormalizedMatch(
       payload.spaceId,
       payload.updatedSpaceData

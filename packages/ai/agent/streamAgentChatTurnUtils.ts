@@ -1,3 +1,4 @@
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 // 文件路径: packages/ai/agent/streamAgentChatTurnUtils.ts
 
 import type { RootState } from "app/store";
@@ -14,8 +15,6 @@ import { getViewMode, getCurrentSpaceIdRaw } from "create/space/spaceCurrentStor
 import {
     type TurnContextSource,
 } from "agent-runtime/turnContext";
-import {
-} from "app/settings/fieldSelectors";
 import {
     getFullChatContextKeys,
     deduplicateContextKeys,
@@ -423,10 +422,10 @@ export const validateAccessAndBalance = (
     if (isCustomApi || isCliApi) {
         return null;
     }
-    // Subscription OAuth providers (Cursor/ChatGPT/xAI/Antigravity/Claude) are
-    // billed by the upstream subscription, not per-token via Nolo balance.
+    // Subscription OAuth providers (Cursor/ChatGPT/xAI/Devin) are billed by the
+    // upstream subscription, not per-token via Nolo balance.
     const SUBSCRIPTION_OAUTH_REFS = new Set([
-        "cursor", "chatgpt", "xai", "antigravity", "claude",
+        "cursor", "chatgpt", "xai", "devin",
     ]);
     if (SUBSCRIPTION_OAUTH_REFS.has((agentConfig.apiKeyRef ?? "").trim().toLowerCase())) {
         return null;
@@ -495,13 +494,12 @@ export const fetchMemoryOverlayContext = async (
     agentConfig: Agent,
     userInput: string | any[],
     dialogConfig?: DialogConfig,
+    serverBase = getRuntimeServerSnapshot(state).currentServer,
 ): Promise<string | null> => {
     // Phase 5：auth slice 已删除（恒为 {}），token 与 hasSessionUser 同源，
     // 直读显式绑定的会话快照（绕开可被兄弟套件 mock 的 selector 表）。
     const token = getSessionSnapshotForState(state)?.activeToken ?? null;
-    const currentServer = typeof (state as any)?.settings?.currentServer === "string"
-        ? (state as any).settings.currentServer
-        : null;
+    const currentServer = serverBase;
     const agentKey = asOptionalTrimmedString(agentConfig.dbKey) ?? "";
     if (!token || !currentServer || !agentKey) return null;
 
@@ -601,6 +599,7 @@ export const buildDynamicContexts = async (
     runtimeOptions?: AgentRuntimeOptions,
     referenceContentCache?: Map<string, any>,
     dialogKey?: string,
+    serverBase?: string,
 ): Promise<DynamicContexts> => {
     // 读取 dialog summary 和 config
     let dialogSummary: string | null = null;
@@ -657,6 +656,7 @@ export const buildDynamicContexts = async (
         agentConfig,
         userInput,
         dialogConfig,
+        serverBase,
     );
 
     return {
@@ -749,6 +749,7 @@ export const mergeAgentToolsWithRuntime = (
     runtimeOptions?: AgentRuntimeOptions,
     state?: RootState,
     accountSkillRuntime?: ResolvedSkillGraph | null,
+    systemBuiltinSkills?: Readonly<Record<string, boolean>>,
 ): Agent & { runtimeBaseSkillPromptPatches: string[]; runtimeBaseSkillPromptContributions: SkillPromptPatch[]; skillPromptContributions: SkillPromptPatch[] } => {
     // Account graph traversal belongs to async callers, not synchronous tool assembly.
     // Server-prepared messages already contain account prompt contributions.
@@ -875,9 +876,7 @@ export const mergeAgentToolsWithRuntime = (
 
     // 系统内置 Skill 全局开关：用户在设置页关闭「联网搜索」等内置 skill 后，
     // 从工具面过滤掉对应 pack 的工具。三端统一走 applySystemBuiltinSkillFilter。
-    // Web 端直接从 Redux state 读 systemBuiltinSkills（已 hydrate 归一化）；
-    // 缺失 key 视为开启（默认全开）。
-    const systemBuiltinSkills = (state as any)?.settings?.systemBuiltinSkills;
+    // Pass the account snapshot captured at turn start; missing keys default to enabled.
     // Default-on system capabilities (agent-orchestration) are mounted right
     // before the global filter — same pipeline order as the CLI
     // (resolveCliRequestedToolNames): mount first, then the user's global

@@ -1,3 +1,5 @@
+import { googleSessionServer } from "core/googleSessionScope";
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 /**
  * toolApiClient.ts
  *
@@ -55,8 +57,7 @@ const resolveDesktopSafeServer = (value?: string | null): string => {
   return isLocalServerUrl(value) ? MAIN_SERVER : value || MAIN_SERVER;
 };
 
-const selectCurrentServerFromState = (state: any): string =>
-  resolveDesktopSafeServer(state?.settings?.currentServer);
+
 
 const selectCurrentTokenFromState = (state: any): string | null => {
   const token = selectIdentityToken(state);
@@ -145,7 +146,15 @@ export const resolveToolDialogId = (
 export const resolveToolBaseUrl = (currentServer?: string | null): string => {
   const _window = (globalThis as any).window;
   if (!_window) return (currentServer || "").replace(/\/+$/, "");
-  const fallbackLocal = _window.location.origin;
+  const origin = _window.location?.origin;
+  if (
+    !getIsDesktopApp() &&
+    typeof origin === "string" &&
+    /^https?:\/\//.test(origin)
+  ) {
+    return origin.replace(/\/+$/, "");
+  }
+  const fallbackLocal = typeof origin === "string" ? origin.replace(/\/+$/, "") : "";
   if (!currentServer) return fallbackLocal;
   return currentServer.replace(/\/+$/, "");
 };
@@ -190,8 +199,11 @@ export const resolveToolApiBaseUrl = (
 
 export const getRequestConfig = (thunkApi: any): RequestConfig => {
   const state = thunkApi.getState();
-  const currentServer = selectCurrentServerFromState(state);
   const token = selectCurrentTokenFromState(state);
+  const currentServer = thunkApi.serverBase ?? (() => {
+    const server = getRuntimeServerSnapshot(state).currentServer;
+    return googleSessionServer(token, server) ?? resolveDesktopSafeServer(server);
+  })();
   if (!currentServer) throw new Error("无法获取当前服务器地址。");
   return { currentServer, token };
 };
@@ -232,7 +244,7 @@ export interface CallToolApiOptions {
    * 默认 false，避免污染无状态接口或破坏既有严格 body 契约。
    */
   injectDialogId?: boolean;
-  method?: "POST" | "GET";
+  method?: "POST" | "GET" | "PATCH" | "PUT" | "DELETE";
   /**
    * 可选取消信号：原样透传给 fetch 的 init。abort 后请求真正被取消
    * （连接中止），而不是让调用方单纯放弃等待、请求继续挂到服务端结束。
@@ -330,7 +342,7 @@ const looksLikeHtmlResponse = (
 
 /**
  * 向本项目后端发起 POST 请求的统一封装。
- * - 自动从 Redux state 中读取 currentServer，构建完整 URL（兼容 Web & RN）。
+ * - 优先使用 Run 启动时捕获的 serverBase，构建完整 URL（兼容 Web & RN）。
  * - 自动处理错误响应，抛出包含状态码和错误信息的 Error。
  *
  * @param thunkApi  Redux Thunk API
@@ -357,7 +369,7 @@ export async function callToolApi<T = any>(
     method,
     headers,
     ...(options.signal ? { signal: options.signal } : {}),
-    ...(method === "GET"
+    ...(method === "GET" || (method === "DELETE" && Object.keys(body ?? {}).length === 0)
       ? {}
       : { body: JSON.stringify(buildToolRequestBody(thunkApi, body, options)) }),
   });

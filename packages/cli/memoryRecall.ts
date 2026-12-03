@@ -14,10 +14,11 @@
  */
 import { resolveMemoryRuntime } from "../ai/memory/runtime";
 import { recallWorkContextBlock } from "../ai/memory/vnext/workContextRecall";
+import { resolveWorkContextAccess } from "../ai/memory/vnext/workContextAccess";
 import { isMemoryVNextShadowReadEnabled } from "../ai/memory/vnext/shadowRead";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeDb";
 import { resolveLocalUserId } from "./client/cliAgentConfigHelpers";
-import { resolveMachineId } from "../connector-experimental/machineInfo";
+import { resolveMachineId } from "../connector/machineInfo";
 import { getLogger, normalizeError } from "./diagnostics";
 
 const logger = getLogger("cli.memoryRecall");
@@ -220,7 +221,8 @@ export const resolveCliMemory = async (
 
 export interface CliWorkContextRecallInput {
   env: Record<string, string | undefined>;
-  /** 宿主已确定的对话 id（TUI: state.dialogId；一次性 run: --continue 的 dialogId）。 */
+  /** 宿主已确定的对话 id。 */
+  requireLocalDialogAccess?: boolean;
   dialogId?: string | null;
   spaceId?: string | null;
   signal?: AbortSignal;
@@ -252,14 +254,21 @@ export const resolveCliWorkContext = async (
   }
   try {
     const localDb = input.db ?? (await getDefaultCliLocalRuntimeDb({ env: input.env }));
+    const userId = resolveLocalUserId(input.env);
+    if (input.requireLocalDialogAccess) {
+      const { scope } = await resolveWorkContextAccess(localDb, userId, dialogId);
+      // Match the local work tool: no local proof of space membership.
+      if (scope.spaceId || input.spaceId) return null;
+    }
     const trimmedUserInput = input.userInput?.trim().slice(0, 200);
     const result = await recallWorkContextBlock({
       db: localDb,
       // owner 必须与写入侧（工具经 resolveLocalUserId 校验并写个人 owner）一致，
       // 否则工具成功写入后这里按机器 id 去查，永远召回不到。
-      owner: { ownerType: "user", ownerId: resolveLocalUserId(input.env) },
+      owner: { ownerType: "user", ownerId: userId },
       spaceId: input.spaceId ?? null,
       dialogId,
+      ...(input.requireLocalDialogAccess ? { canonicalOwnerOnly: true } : {}),
       ...(trimmedUserInput ? { relatedQuery: trimmedUserInput } : {}),
     });
     if (result.status === "error") {

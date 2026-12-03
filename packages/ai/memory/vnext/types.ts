@@ -1,3 +1,5 @@
+import type { ExternalMemoryImportMetadata } from "../types";
+
 export const MEMORY_ENTITY_TYPES = [
   "person",
   "organization",
@@ -40,6 +42,8 @@ export interface MemoryStateVNext {
   /** Stable natural-language projection for semantic recall and model portability. */
   text: string;
   evidenceIds: string[];
+  /** Host-stamped verbatim user message; never copied from the generic State value. */
+  globalResponsePreference?: { quote: string; evidenceId: string };
   createdAt: string;
   updatedAt: string;
   /**
@@ -48,6 +52,8 @@ export interface MemoryStateVNext {
    * it is no longer current for its facet.
    */
   retiredAt?: string;
+  /** Preserved external import metadata; never elevates Nolo authority or resident status. */
+  externalImport?: ExternalMemoryImportMetadata;
 }
 
 export interface MemoryEvidenceVNext {
@@ -66,6 +72,8 @@ export interface MemoryEvidenceVNext {
     agentKey?: string;
     outcome?: "applied" | "no_op";
   };
+  /** Preserved external import declaration metadata attached to this evidence record. */
+  externalImport?: ExternalMemoryImportMetadata;
 }
 
 /**

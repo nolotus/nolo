@@ -1,3 +1,6 @@
+import { prepareAnthropicToolDiscovery, resolveAnthropicToolDiscovery } from "../integrations/anthropic/anthropicToolDiscovery";
+import { resolveNativeToolDiscoveryProtocol, splitHostedToolDiscovery, toolDiscoveryReference } from "./toolDiscovery";
+import { resolveLocalToolPolicy } from "./localToolPolicy";
 import { estimateTokenCount } from "../ai/context/tokenUtils";
 /**
  * packages/agent-runtime/customNativeProvider.ts
@@ -117,6 +120,7 @@ export type CreateCustomNativeProviderArgs = {
    */
   endpoint: string;
   apiKey: string;
+  toolDiscoveryEnv?: Record<string, string | undefined>;
   /**
    * agent 配置里**显式**声明的自定义鉴权头名（`apiKeyHeader`）。非空时替换该 wire
    * 的默认凭据头（`x-goog-api-key` / `Authorization: Bearer` / `x-api-key`），空/
@@ -168,6 +172,7 @@ type ResolvedCustomNative = {
   /** 按 wire 拼出的真实上游 URL（供 fetch 与日志 `requestUrl`）。 */
   nativeEndpoint: string;
   apiKey: string;
+  toolDiscoveryEnv?: Record<string, string | undefined>;
   /** 已校验的显式 `apiKeyHeader` 覆盖；`undefined` = 用该 wire 的默认凭据头。 */
   apiKeyHeader?: string;
   agentConfig: AgentRuntimeAgentConfig;
@@ -201,6 +206,7 @@ export function createCustomNativeProvider(
     endpoint: args.endpoint,
     nativeEndpoint: resolveCustomNativeEndpoint(args.endpoint, args.wire, args.model),
     apiKey: args.apiKey,
+    toolDiscoveryEnv: args.toolDiscoveryEnv,
     ...(apiKeyHeader ? { apiKeyHeader } : {}),
     agentConfig: args.agentConfig,
     tools: args.tools,
@@ -439,21 +445,41 @@ function buildOpenAiResponsesCustomNativeProvider(p: ResolvedCustomNative): Agen
 
 function buildAnthropicMessagesCustomNativeProvider(p: ResolvedCustomNative): AgentRuntimeProvider {
   const { model, endpoint, nativeEndpoint, apiKey, apiKeyHeader, agentConfig, tools, fetchImpl, fallbackSessionId, requestedToolNames, transport, log, recordAvailability } = p;
+  const env = p.toolDiscoveryEnv;
+  const discover = !!env && resolveNativeToolDiscoveryProtocol({
+    provider: "anthropic", model, endpoint: nativeEndpoint, apiFormat: "anthropic-messages",
+    optInFlag: env.NOLO_NATIVE_TOOL_DISCOVERY === "1",
+  }) === "anthropic-hosted";
   const budgetBody = buildAnthropicMessagesBody({ agentConfig, openAiBody: { model, messages: [], tools, max_tokens: agentConfig.max_tokens } });
   return {
     requestBudget: { toolSchemaTokens: estimateTokenCount(JSON.stringify(budgetBody.tools ?? [])),
       // Anthropic overflow acceptance differs by model/beta. Do not claim universal joint admission.
       output: { semantics: "unknown", fallbackReserveTokens: 8192 } },
     model,
+    ...(discover ? { retainToolDiscoveryHistory: true as const } : {}),
     complete: async (messages, options) => {
-      const body = buildAnthropicMessagesBody({ agentConfig, openAiBody: { model, messages, tools, max_tokens: agentConfig.max_tokens } });
-      body.stream = true;
+      const namedTools = tools as Array<{ function?: { name?: string } }>;
+      const names = namedTools.flatMap((tool) => tool.function?.name ? [tool.function.name] : []);
+      const requestTools = discover ? namedTools.filter((tool) => !tool.function?.name ||
+        resolveLocalToolPolicy({ env, agentToolNames: names, toolName: tool.function.name }).allowed) : tools;
+      const body = buildAnthropicMessagesBody({ agentConfig,
+        openAiBody: { model, messages, tools: requestTools, max_tokens: agentConfig.max_tokens },
+        retainToolDiscoveryHistory: discover,
+      });
+      const discovery = discover ? prepareAnthropicToolDiscovery(body,
+        messages.find((message) => message.compactedToolLoading)?.compactedToolLoading,
+        new Map((toResponsesTools(requestTools) ?? []).map((tool) => {
+          const ref = toolDiscoveryReference(tool);
+          return [ref.name, ref.version];
+        }))) : undefined;
+      if (discover && !discovery) throw new Error("Anthropic Messages could not build the authorized tool catalog.");
+      body.stream = discover ? Boolean(options?.onTextDelta) : true;
       if (!body.max_tokens) body.max_tokens = 4096; // Anthropic requires max_tokens; conservative fallback if builder input is absent.
       if (Array.isArray(body.tools)) body.tools = body.tools.map((tool: any) => ({ ...tool, cache_control: undefined }));
       // 与 sibling 通道一致：timeoutMs 缺失时兜底 120s，避免直接调用方拿到无界 fetch。
       const timeout = AbortSignal.timeout(options?.timeoutMs ?? 120000);
       const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-      log("provider.request.start", { agentKey: agentConfig.key, transport, requestUrl: nativeEndpoint, model, messageCount: messages.length, toolCount: tools.length, requestedToolNames });
+      log("provider.request.start", { agentKey: agentConfig.key, transport, requestUrl: nativeEndpoint, model, messageCount: messages.length, toolCount: tools.length, requestedToolNames, toolDiscovery: discovery?.canSearch ? "anthropic-hosted" : "static" });
       const response = await fetchImpl(nativeEndpoint, { method: "POST", headers: { "Content-Type": "application/json", ...customNativeAuthHeaders("anthropic-messages", apiKey, apiKeyHeader), ...buildProviderSessionHeaders({ endpoint, sessionId: options?.dialogId ?? fallbackSessionId }) }, body: JSON.stringify(body), signal });
       if (!response.ok || !response.body) {
         const errText = await response.text();
@@ -463,10 +489,14 @@ function buildAnthropicMessagesCustomNativeProvider(p: ResolvedCustomNative): Ag
         if (!isCallerCancellation(failure, options?.signal)) await recordAvailability(response.status, errText);
         throw failure;
       }
-      const aggregated = await aggregateAnthropicMessageStream(response.body, () => {}, (delta) => options?.onTextDelta?.(delta));
+      const aggregated = discover && !response.headers.get("content-type")?.includes("text/event-stream")
+        ? { ok: true as const, payload: await response.json() as Record<string, any> }
+        : await aggregateAnthropicMessageStream(response.body, () => {}, (delta) => options?.onTextDelta?.(delta), undefined,
+          { strictToolBlocks: discover });
       if (!aggregated.ok) {
         const errText = JSON.stringify(aggregated.body);
-        const failure = new Error(`Anthropic messages custom provider failed: ${errText.slice(0, 200)}`);
+        const failure = Object.assign(new Error(`Anthropic messages custom provider failed: ${errText.slice(0, 200)}`),
+          aggregated.usage ? { usage: mapAnthropicMessageToOpenAi({ usage: aggregated.usage }).usage } : {});
         log("provider.request.failed", { agentKey: agentConfig.key, transport, status: aggregated.status, error: errText.slice(0, 200) });
         // 取消不落冷却：调用方取消时上游常以「error 事件」或「无 message_stop 的
         // 干净 EOF」收尾（后者聚合为 502 stream_truncated），把它当上游故障记冷却
@@ -478,6 +508,29 @@ function buildAnthropicMessagesCustomNativeProvider(p: ResolvedCustomNative): Ag
       const choice = mapped.choices?.[0] ?? {};
       const content = typeof choice.message?.content === "string" ? choice.message.content : "";
       const result: AgentRuntimeResult = { content, ...(choice.message?.reasoning_content ? { reasoning_content: choice.message.reasoning_content } : {}), model, tool_calls: choice.message?.tool_calls, finish_reason: choice.finish_reason ?? "stop", stream_complete: true, ...(mapped.usage ? { usage: mapped.usage } : {}), trace: messages };
+      if (discover) {
+        const stop = aggregated.payload.stop_reason;
+        if (!Array.isArray(aggregated.payload.content) || !["end_turn", "stop_sequence", "tool_use", "refusal"].includes(stop)) {
+          throw Object.assign(new Error(`Anthropic Messages did not complete the tool discovery round (stop_reason: ${String(stop)}).`),
+            { usage: result.usage });
+        }
+        if (stop !== "tool_use" && result.tool_calls?.length) {
+          throw Object.assign(new Error(`Anthropic Messages returned tool_use with stop_reason: ${stop}.`), { usage: result.usage });
+        }
+      }
+      if (discovery) {
+        try {
+          const resolved = resolveAnthropicToolDiscovery(aggregated.payload.content, result.tool_calls ?? [], discovery);
+          const recorded = splitHostedToolDiscovery(resolved.toolCalls, resolved.results);
+          if (recorded.results.length) result.toolDiscoveryResults = recorded.results;
+          if (recorded.completed?.length) result.completedToolDiscovery = recorded.completed;
+          result.tool_calls = recorded.calls;
+          if (recorded.calls.length) result.finish_reason = "tool_calls";
+        } catch (error) {
+          if (error instanceof Error) Object.assign(error, { usage: result.usage });
+          throw error;
+        }
+      }
       await recordAvailability(200);
       log("provider.request.result", { agentKey: agentConfig.key, transport, ok: true, contentChars: content.length, toolCallCount: result.tool_calls?.length ?? 0 });
       return result;

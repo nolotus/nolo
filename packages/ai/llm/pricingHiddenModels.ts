@@ -16,6 +16,10 @@ export const PRICING_HIDDEN_MODELS: ReadonlySet<string> = new Set([
   "gpt-5.6-luna",
   // 已被 Gemini 4 Argon / 3.8 Flash 取代。
   "gemini-2.5-pro",
+  // 2026-12-01：Gemini 4 Argon 由 Gemini 4 Neon 接替、GPT-6.1 Sol 由 GPT-6.2 Sol 接替，
+  // 运行时由 PLATFORM_MODEL_ALIASES 透明映射，价格页不再单独列出。
+  "gemini-4-argon",
+  "gpt-6.1-sol",
   // 已被 Claude Haiku 5.5 取代（5.5 已上架）；条目保留供存量记录解析。
   "anthropic/claude-haiku-4-5",
 ]);

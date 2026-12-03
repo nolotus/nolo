@@ -31,6 +31,8 @@ export type McpNetworkPolicyOptions = {
   maxResponseBytes?: number; maxRequestBytes?: number; timeoutMs?: number;
 };
 export interface McpNetworkPolicy {
+  /** Validates browser-bound destinations without making a server request. */
+  validateDestination?: (input: string | URL, signal?: AbortSignal) => Promise<void>;
   fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }
 function urlOf(value: string): URL {
@@ -49,18 +51,17 @@ export function createMcpNetworkPolicy(options: McpNetworkPolicyOptions): McpNet
   const maxResponse = options.maxResponseBytes ?? 2 * 1024 * 1024;
   const maxRequest = options.maxRequestBytes ?? 256 * 1024;
   const timeoutMs = options.timeoutMs ?? 30_000;
-  return { async fetch(input, init) {
-    const req = input instanceof Request ? input : undefined;
-    const url = urlOf(req ? req.url : String(input));
-    const signal = AbortSignal.any([...(init?.signal ?? req?.signal ? [init?.signal ?? req!.signal] : []), AbortSignal.timeout(timeoutMs)]);
-    signal?.throwIfAborted();
+  const deadline = (signal?: AbortSignal | null) => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(timeoutMs)]);
+  const hostname = (url: URL) => url.hostname.replace(/^\[|\]$/g, "");
+  async function resolveAllowed(url: URL, signal: AbortSignal) {
+    signal.throwIfAborted();
     const isExactOperatorLoopback = Boolean(
       options.allowOperatorLoopback &&
       url.origin === saved.origin &&
       (saved.hostname === "127.0.0.1" || saved.hostname === "[::1]" || saved.hostname === "::1"),
     );
     if (options.placement.kind === "server" && url.protocol !== "https:" && !isExactOperatorLoopback) throw new Error("network_denied");
-    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const host = hostname(url);
     const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await new Promise<McpResolvedAddress[]>((done, reject) => {
       const abort = () => reject(new Error(signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled"));
       signal.addEventListener("abort", abort, { once: true });
@@ -78,6 +79,17 @@ export function createMcpNetworkPolicy(options: McpNetworkPolicyOptions): McpNet
       if (options.placement.kind === "server" || url.origin !== saved.origin || !lan.check(entry.address, entry.family === 4 ? "ipv4" : "ipv6")) throw new Error("network_denied");
     }
     if (url.protocol === "http:" && url.origin !== saved.origin) throw new Error("network_denied");
+    return addresses[0]!;
+  }
+  const validateDestination: NonNullable<McpNetworkPolicy["validateDestination"]> = async (input, signal) => {
+    await resolveAllowed(urlOf(String(input)), deadline(signal));
+  };
+  return { validateDestination, async fetch(input, init) {
+    const req = input instanceof Request ? input : undefined;
+    const url = urlOf(req ? req.url : String(input));
+    const signal = deadline(init?.signal ?? req?.signal);
+    const address = await resolveAllowed(url, signal);
+    const host = hostname(url);
     const headers = new Headers(init?.headers ?? req?.headers);
     for (const key of ["host", "connection", "transfer-encoding", "content-length", "proxy-authorization", "cookie", "accept-encoding"]) headers.delete(key);
     headers.set("host", url.host); headers.set("accept-encoding", "identity");
@@ -94,7 +106,6 @@ export function createMcpNetworkPolicy(options: McpNetworkPolicyOptions): McpNet
     await options.beforeSend?.(input, init);
     signal.throwIfAborted();
     return await new Promise<Response>((resolveResponse, reject) => {
-      const address = addresses[0]!;
       // Literal IP dial + original SNI/certificate identity + Host. DNS cannot be
       // queried a second time between validation and connect (including Bun).
       const request = (url.protocol === "https:" ? httpsRequest : httpRequest)({

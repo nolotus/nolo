@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from "react";
+import React, { Suspense, lazy, useEffect } from "react";
 import { Navigate } from "app/routing";
 import Home from "app/pages/Home";
 import MainLayout from "render/layout/MainLayout";
@@ -32,23 +32,15 @@ import { getIsDesktopApp } from "app/utils/env";
 // Non-shell pages: route-level lazy so dialog/home first paint does not sync-pull lab/create/pricing.
 const Lab = lazy(() => import("app/pages/Lab"));
 // Cloud-only pages: 用 cloudLazy 包装，local 模式返回 null 组件。
-const PricePage = cloudLazy("app/pages/Pricing/Price", () => null);
 const RechargePage = cloudLazy("app/pages/Recharge", () => null);
 const AgentExplore = lazy(() => import("ai/agent/web/AgentExplore"));
 const GuidedAgentCreatePage = lazy(() => import("ai/agent/web/GuidedAgentCreatePage"));
 const LocalQuickCreateAgent = lazy(() => import("app/pages/LocalQuickCreateAgent"));
 const CreatorPage = lazy(() => import("ai/agent/web/CreatorPage"));
-const UiPluginPage = lazy(() => import("app/pages/UiPluginPage"));
 const PluginConfigPage = lazy(() => import("ai/agent/web/PluginConfigPage"));
 const MyContentPage = lazy(() => import("app/pages/MyContentPage"));
 const ShareCommunityPage = lazy(() => import("app/pages/ShareCommunityPage"));
-const MyFavoritesPage = lazy(() => import("app/pages/MyFavoritesPage"));
-const ClientDownloadsPage = lazy(() => import("app/pages/ClientDownloadsPage"));
 const NotificationsPage = lazy(() => import("app/pages/NotificationsPage"));
-const QuickStartGuidePage = lazy(() => import("app/pages/QuickStartGuidePage"));
-const PrivacyPolicyPage = lazy(() => import("app/pages/PrivacyPolicyPage"));
-const TermsOfServicePage = lazy(() => import("app/pages/TermsOfServicePage"));
-const AUPPage = lazy(() => import("app/pages/AUPPage"));
 const BrowserPage = lazy(() => import("app/pages/browser-workbench/BrowserPage"));
 const BrowserFixturePage = lazy(
   () => import("app/pages/browser-workbench/BrowserFixturePage"),
@@ -70,6 +62,19 @@ const ADMIN_EMAIL_PATH = isCloudEdition ? "/life/users/email" : "/";
  * - 使用 PageLoading 作为 fallback
  * - message 会根据传入的 pageName 生成「在加载什么」
  */
+
+/** First-party marketing/policy/download routes are owned by standalone nolo-site (NOLO_SITE_APP_ID). */
+const FirstPartySiteHandoff = () => {
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.location.replace(
+        `${window.location.pathname}${window.location.search}${window.location.hash}`,
+      );
+    }
+  }, []);
+  return null;
+};
+
 const withSuspense = (element: React.ReactNode, pageName?: string) => {
   const message = pageName ? `${pageName}加载中...` : "内容加载中，请稍候...";
 
@@ -91,7 +96,7 @@ const renderMySectionRoute = (section: MySectionDefinition) => {
   if (section.kind === "favorites") {
     return {
       path: section.path,
-      element: withSuspense(<MyFavoritesPage />, section.defaultTitle),
+      element: <Navigate to="/" replace />,
     };
   }
 
@@ -168,6 +173,8 @@ export const routes = () => [
     path: "/",
     element: <MainLayout />,
     children: [
+      { path: "blog", id: NOT_FOUND_ROUTE_ID, element: <NotFoundPage /> },
+      { path: "blog/*", id: NOT_FOUND_ROUTE_ID, element: <NotFoundPage /> },
       ...commonRoutes,
       { index: true, element: <Home /> },
       {
@@ -179,7 +186,7 @@ export const routes = () => [
       { path: "lab", element: withSuspense(<Lab />, "实验室页面") },
       {
         path: "pricing",
-        element: withSuspense(<PricePage />, "定价与套餐信息"),
+        element: <FirstPartySiteHandoff />,
       },
       {
         path: "recharge",
@@ -191,23 +198,23 @@ export const routes = () => [
       },
       {
         path: AppRoutePaths.GUIDE.slice(1),
-        element: withSuspense(<QuickStartGuidePage />, "使用指南"),
+        element: <FirstPartySiteHandoff />,
       },
       {
         path: "privacy",
-        element: withSuspense(<PrivacyPolicyPage />, "隐私政策"),
+        element: <FirstPartySiteHandoff />,
       },
       {
         path: "terms",
-        element: withSuspense(<TermsOfServicePage />, "服务条款"),
+        element: <FirstPartySiteHandoff />,
       },
       {
         path: "aup",
-        element: withSuspense(<AUPPage />, "AIGC使用规范"),
+        element: <FirstPartySiteHandoff />,
       },
       {
         path: AppRoutePaths.CLIENT_DOWNLOADS.slice(1),
-        element: withSuspense(<ClientDownloadsPage />, "客户端下载"),
+        element: <FirstPartySiteHandoff />,
       },
       {
         // 单数 /download 曾是导航与外部链接里的常见手误，落进 SPA 兜底后只渲染
@@ -229,8 +236,6 @@ export const routes = () => [
         path: "explore",
         element: withSuspense(<AgentExplore />, "智能体广场"),
       },
-      { path: "music", element: withSuspense(<UiPluginPage id="music" />, "音乐") },
-      { path: "calendar", element: withSuspense(<UiPluginPage id="calendar" />, "日历") },
       {
         // 插件广场只做介绍，配置在独立页面（PluginConfigPage）。
         path: "plugins/:pluginId",

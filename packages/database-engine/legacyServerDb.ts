@@ -1,4 +1,5 @@
 import type {
+  AuthorityBatchGetItem,
   AuthorityBatchOperation,
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
@@ -12,6 +13,7 @@ export type LegacyServerDb = {
   close(): Promise<void>;
   get(key: string): Promise<any>;
   get<T>(key: string): Promise<T>;
+  batchGet?(keys: string[]): Promise<AuthorityBatchGetItem[]>;
   put(key: string, value: unknown): Promise<void>;
   del(key: string): Promise<void>;
   batch(ops: AuthorityBatchOperation[]): Promise<void>;
@@ -45,6 +47,7 @@ export function createLegacyServerDb(store: AuthorityStore): LegacyServerDb {
     async get(key: string): Promise<any> {
       return store.get(key);
     },
+    ...(store.batchGet ? { batchGet: (keys: string[]) => store.batchGet!(keys) } : {}),
     async put(key: string, value: unknown) {
       await store.put(key, value);
     },

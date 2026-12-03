@@ -1,4 +1,4 @@
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuMoon, LuSun } from "react-icons/lu";
 import { useThemeModeControl } from "./useThemeModeControl";
 

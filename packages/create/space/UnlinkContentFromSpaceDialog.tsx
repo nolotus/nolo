@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 import { toast } from "app/utils/toast";
 import { unlinkSpaceContent } from "create/space/content/contentThunks";

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { toErrorMessage } from "core/errorMessage";
+import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
 import {
   createChromeConnectorClient,
   NOLO_CHROME_CONNECTOR_PROTOCOL_VERSION,
@@ -274,7 +275,7 @@ export async function buildDesktopChromeConnectorStatus(args: {
 }
 
 export async function handleDesktopChromeConnectorStatusGet(
-  _req: Request,
+  req: Request,
   deps: {
     env?: Record<string, string | undefined>;
     connectorRoot?: string;
@@ -283,6 +284,9 @@ export async function handleDesktopChromeConnectorStatusGet(
 ) {
   const env = deps.env ?? process.env;
   if (!desktopOnly(env)) return jsonResponse({ error: "Desktop runtime only" }, 404);
+  if (!isTrustedDesktopSameOriginRequest(req, env)) {
+    return jsonResponse({ error: "Forbidden: trusted desktop same-origin required" }, 403);
+  }
   try {
     return jsonResponse(await buildDesktopChromeConnectorStatus(deps));
   } catch (error) {
@@ -314,6 +318,9 @@ export async function handleDesktopChromeConnectorInstallNativeHostPost(
 ) {
   const env = deps.env ?? process.env;
   if (!desktopOnly(env)) return jsonResponse({ error: "Desktop runtime only" }, 404);
+  if (!isTrustedDesktopSameOriginRequest(req, env)) {
+    return jsonResponse({ error: "Forbidden: trusted desktop same-origin required" }, 403);
+  }
   try {
     const requested = await readRequestedBrowser(req);
     const { installs, errors } = installNativeHostManifests({
@@ -467,7 +474,7 @@ export async function runDesktopChromeConnectorSmokeTest(args: {
 }
 
 export async function handleDesktopChromeConnectorSmokeTestPost(
-  _req: Request,
+  req: Request,
   deps: {
     env?: Record<string, string | undefined>;
     createSmokePageServer?: () => Promise<SmokePageServer>;
@@ -476,6 +483,9 @@ export async function handleDesktopChromeConnectorSmokeTestPost(
 ) {
   const env = deps.env ?? process.env;
   if (!desktopOnly(env)) return jsonResponse({ error: "Desktop runtime only" }, 404);
+  if (!isTrustedDesktopSameOriginRequest(req, env)) {
+    return jsonResponse({ error: "Forbidden: trusted desktop same-origin required" }, 403);
+  }
   try {
     const smoke = await runDesktopChromeConnectorSmokeTest(deps);
     return jsonResponse({ ok: smoke.passed, smoke }, smoke.passed ? 200 : 502);

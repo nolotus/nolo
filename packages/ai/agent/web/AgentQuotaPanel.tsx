@@ -8,7 +8,7 @@
 // devin/codex/kimi/glm/mistral，两份名单一旦分叉就静默出错。
 // 于是：拿得到窗口就渲染，拿不到就整块不渲染。
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { LuGauge } from "react-icons/lu";
 import { parseQuotaWindowScope, selectQuotaWindowsForModel, type AgentQuota, type QuotaWindow } from "ai/agent/quotaSnapshot";

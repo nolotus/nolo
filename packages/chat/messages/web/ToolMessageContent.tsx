@@ -2,7 +2,7 @@ import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 import { API_ENDPOINTS } from "database/config";
 // 文件路径: chat/messages/web/ToolMessageContent.tsx
 
-import { useAccountChatDisplayPreferences } from "app/settings/accountChatDisplayOwner";
+import { useChatUiPreferences } from "app/settings/userPreferencesStore";
 import { isTreeListingCommand } from "./shellTreeCommand";
 
 import * as stylex from "@stylexjs/stylex";
@@ -305,7 +305,7 @@ export function isNewFileCodeChange(
 }
 
 const CodeChangeViewer: React.FC<ToolProps> = ({ rawData, isError, t }) => {
-  const { showNewFileDiff } = useAccountChatDisplayPreferences();
+  const { showNewFileDiff } = useChatUiPreferences();
   const [view, setView] = useState<"final" | "diff">("final");
 
   const path =
@@ -437,7 +437,7 @@ const ExecShellViewer: React.FC<ToolProps> = ({
   t,
   presentation = "default",
 }) => {
-  const { showShellTreeOutput } = useAccountChatDisplayPreferences();
+  const { showShellTreeOutput } = useChatUiPreferences();
   const dispatch = useAppDispatch();
   if (isError || !rawData) return null;
 

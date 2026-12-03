@@ -1,3 +1,4 @@
+import { LIST_AGENTS_KEYS_SCHEMA, normalizeListAgentsKeys } from "core/listAgentsKeys";
 import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { selectIdentityToken, selectIdentityUserId } from "identity/selectors";
 import { DataType } from "create/types";
@@ -82,9 +83,8 @@ const getRuntime = (thunkApi: any) => {
       state.currentToken ??
       selectIdentityToken(state),
     currentServer:
-      snapshot?.currentServer ??
-      state.currentServer ??
-      state.settings?.currentServer,
+      thunkApi?.serverBase ?? snapshot?.currentServer ??
+      state.currentServer,
   };
 };
 
@@ -277,7 +277,7 @@ export const READ_DIALOG_TOOL_DESCRIPTION =
 
 /** 与 `packages/agent-runtime/noloWorkspaceTools.ts` 的 listAgents description 逐字同步，见上。 */
 export const LIST_AGENTS_TOOL_DESCRIPTION =
-  "List agents for delegation. Default scope='all' dedupes the user's own/favorite agents (owned, OAuth, custom-API, local) with the public marketplace; scope='public' discovers shared/marketplace agents only (they may consume platform credits — check billingSource). Each entry has a runnable agentKey (agent-<userId>-<id> / agent-pub-<id>): Copy the agentKey verbatim and do not infer it from the display name. Copy `agentKey` verbatim into startAgentRun. Returns planningRecommendation (reason, currentTier, requiresPaidApproval): advice when planning is needed, not authorization. availabilityStatus/availabilityReason/nextAvailableAt are advisory reference info, not dispatch gates; unavailableCount counts them. The fan-out guard limits same-batch concurrency only (sharing a credential alone is not a dependency) unless allowUnknownCredential confirms.";
+  "Default scope='all': dedupe own/favorites + marketplace. scope='public': shared/marketplace only; check billingSource for credits. Copy runnable agentKey verbatim into startAgentRun, never infer from display name. planningRecommendation incl. requiresPaidApproval advises, never authorizes. availabilityStatus/availabilityReason/nextAvailableAt advisory, not gates (unavailableCount). Same-batch unknown-credential fan-out is guarded; sharing a credential alone is not a dependency. allowUnknownCredential only if credentials are confirmed independent. Use agentKeys only to recheck known candidates; never instead of the initial full-pool scan.";
 
 export const readDialogFunctionSchema = {
   name: "readDialog",
@@ -551,11 +551,11 @@ export async function deleteDialogsFunc(args: any, thunkApi: any): Promise<ToolR
   const deletedDialogIds: string[] = [];
   const deletedDialogKeys: string[] = [];
   const failures: Array<{ dbKey: string; detail: string }> = [];
-  const { deleteDialog } = await import("chat/dialog/dialogSlice");
+  const { deleteDbKey } = await import("app/hooks/deleteDbKey");
 
   for (const target of targets) {
     try {
-      await thunkApi.dispatch(deleteDialog(target.dbKey)).unwrap();
+      await thunkApi.dispatch(deleteDbKey(target.dbKey));
     } catch (error: any) {
       failures.push({
         dbKey: target.dbKey,
@@ -642,31 +642,33 @@ export const listAgentsFunctionSchema = {
   parameters: {
     type: "object",
     properties: {
-      limit: { type: "integer", description: "Maximum agents to return. Default 100, max 500." },
+      limit: { type: "integer", description: "Page size: default 100, max 500." },
       scope: {
         type: "string",
         enum: ["all", "public"],
         description:
-          "Discovery scope. 'all' (default): deduplicated union of the user's own/favorite agents and public/shared agents. 'public': only shared/marketplace agents (may use platform credits).",
+          "all (default) or public only.",
       },
-      publicOnly: { type: "boolean", description: "Deprecated compatibility alias for scope='public'." },
-      showUnavailable: { type: "boolean", description: "Deprecated no-op: rate-limited agents are always included now (reference info, not a gate). Kept for compatibility." },
+      publicOnly: { type: "boolean", description: "Deprecated alias for scope='public'." },
+      showUnavailable: { type: "boolean", description: "Deprecated no-op; cooldown agents remain listed." },
       query: {
         type: "string",
         description:
-          "Optional case-insensitive search substring matching agent name, model, provider, handle, or agentKey. Use to locate specific candidates like 'opus', 'devin', or 'claude'.",
+          "Case-insensitive substring: name/model/provider/handle/agentKey.",
       },
-      verbose: { type: "boolean", description: "Return the full safe-summary field set (prices, introduction, timestamps) for troubleshooting. Default false returns the compact agent-selection projection." },
-      compact: { type: "boolean", description: "Explicit compact projection mode. Responses have hasMore and nextOffset when more locally fetched candidates remain; repeat with offset=nextOffset and the same filters. truncated separately indicates an incomplete upstream pool. Oversized individual candidates return an error. Retains essential agent-selection and admission evidence (agentKey, name, model, tier, billingSource, availabilityStatus, credentialGroup, tools, apiSource, credentialed, quota, economics) while omitting non-admission verbose text like introduction and greeting." },
-      offset: { type: "integer", description: "Optional pagination offset for agent candidates. Default 0." },
-      fragmentOffset: { type: "integer", description: "Recover an oversized candidate as JSON fragments; start at 0, then use nextFragmentOffset with the same offset, filters, fragmentAgentKey and returned fragmentDigest." },
-      fragmentAgentKey: { type: "string", description: "Exact agentKey from the oversized-candidate response." },
-      fragmentDigest: { type: "string", description: "SHA-256 digest from the first fragment; required for subsequent fragments to detect candidate changes." },
+      agentKeys: LIST_AGENTS_KEYS_SCHEMA,
+      verbose: { type: "boolean", description: "Full safe summary (prices, introduction, timestamps); default compact." },
+      compact: { type: "boolean", description: "Explicit compact selection/admission fields (incl. credentials, quota, economics); omit intro/greeting. If hasMore, use nextOffset with same filters. truncated means incomplete upstream pool. Oversized candidates error." },
+      offset: { type: "integer", description: "Candidate offset; default 0." },
+      fragmentOffset: { type: "integer", description: "Oversized: 0 then nextFragmentOffset; same offset, filters, fragmentAgentKey and returned fragmentDigest." },
+      fragmentAgentKey: { type: "string", description: "Exact oversized response agentKey." },
+      fragmentDigest: { type: "string", description: "First-fragment SHA-256; required later to detect changes." },
     },
   },
 } as const;
 
 export async function listAgentsFunc(args: any, thunkApi: any, context?: import("./index").ToolExecutorContext): Promise<ToolResult> {
+  const agentKeys = normalizeListAgentsKeys(args?.agentKeys);
   const runtime = getRuntime(thunkApi);
   // 匿名（缺 currentUserId / currentToken）：既无法确定自有收藏，也无法认证公开目录请求。
   // 直接返回空结果，且不向公开目录发请求（默认 scope='all' 也不拉公共目录）。
@@ -689,7 +691,7 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
   }
   const pagination = resolvePaginationArgs({ limit: args?.limit, offset: args?.offset });
   const hasQuery = Boolean(args?.query && typeof args?.query === "string" && args?.query.trim());
-  const upstreamFetchLimit = hasQuery
+  const upstreamFetchLimit = hasQuery || agentKeys.length
     ? Number.POSITIVE_INFINITY
     : Math.max(500, (pagination.offset ?? 0) + (pagination.limit ?? 100));
   const userRecords = await queryBestRecords(
@@ -826,6 +828,7 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
     },
     scope: args?.scope,
     query: args?.query,
+    agentKeys,
     publicOnly: args?.publicOnly,
     // showUnavailable 已无过滤语义（保留兼容入参，见 BuildAgentDiscoveryResultOptions）。
     showUnavailable: args?.showUnavailable,
@@ -854,9 +857,11 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
       ...(discovery.tierHints ? { tierHints: discovery.tierHints } : {}),
       credentialGroups: discovery.credentialGroups,
     };
-  const delivered = args?.compact === true && args?.verbose !== true
+  const compactPage = args?.compact === true && args?.verbose !== true;
+  const delivered = compactPage || agentKeys.length
     ? JSON.parse(await injectSpeedContextIntoListAgentsResult(JSON.stringify(rawData), {
-        compactPage: true,
+        compactPage,
+        targetedRecheck: agentKeys.length > 0,
         fragmentOffset: args?.fragmentOffset,
         fragmentAgentKey: args?.fragmentAgentKey,
         fragmentDigest: args?.fragmentDigest,

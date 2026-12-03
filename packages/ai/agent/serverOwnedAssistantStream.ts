@@ -36,6 +36,9 @@ export function applyServerOwnedAssistantStreamPayload(
       segmentThinking: state.segmentThinking + payload.content,
     };
   }
+  if (payload?.type === "text_replace" && typeof payload.content === "string") {
+    return { ...state, text: payload.content, segmentText: payload.content };
+  }
   if (payload?.type === "text" && typeof payload.content === "string") {
     return {
       ...state,

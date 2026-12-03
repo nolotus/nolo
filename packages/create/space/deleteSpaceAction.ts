@@ -19,6 +19,7 @@ import {
   isDeviceLocalSpaceBody,
 } from "database/authority/deviceLocal";
 import { buildTombstoneRecord } from "database/tombstones";
+import { emitUserDataUpdated } from "database/userDataEvents";
 import { DataType } from "create/types";
 
 // 定义ThunkAPI的通用类型（根据redux-thunk的用法）
@@ -364,6 +365,8 @@ export const deleteSpaceAction = async (
     await deleteAllMembers(spaceData, spaceId, dispatch);
     await deleteCurrentUserMember(accountUserId as string, spaceId, dispatch);
   }
+
+  emitUserDataUpdated({ deletedDbKey: createSpaceKey.space(spaceId) });
 
   return { spaceId, strategy };
 };

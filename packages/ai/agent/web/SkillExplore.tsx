@@ -1,3 +1,4 @@
+import { useEnabledSkills, useUserPreferencesActions, useUserPreferencesSession } from "app/settings/userPreferencesStore";
 import React, {
   useId,
   useMemo,
@@ -7,7 +8,7 @@ import React, {
   useCallback,
   useEffect,
 } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuSearch,
   LuLightbulb,
@@ -22,13 +23,8 @@ import {
   LuShieldCheck,
   LuFileText,
 } from "react-icons/lu";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { selectIdentityUserId } from "identity/selectors";
-import {
-  selectEnabledSkills,
-  selectLastWriteFailure,
-  setSettings,
-} from "app/settings/settingSlice";
+import { useAppSelector } from "app/store";
+import { useLastWriteFailure } from "app/settings/userPreferencesStore";
 import { isAccountOnDemandWorkflowSkill } from "ai/skills/userSkills";
 import type { BuiltinSkillEntry } from "ai/skills/builtinSkillRegistry";
 import {
@@ -1087,13 +1083,14 @@ const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
 
 export const SkillExplore: React.FC = () => {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
+  const preferences = useUserPreferencesActions();
   const [query, setQuery] = useState("");
 
   // 用户登录状态与持久化状态
-  const userId = useAppSelector(selectIdentityUserId);
-  const enabledSkills = useAppSelector(selectEnabledSkills);
-  const lastWriteFailure = useAppSelector(selectLastWriteFailure);
+  const preferenceSession = useUserPreferencesSession();
+  const userId = preferenceSession?.accountId;
+  const enabledSkills = useEnabledSkills();
+  const lastWriteFailure = useLastWriteFailure();
 
   // 跨账号异步守卫：useRef 记录当前账号 ID 与 epoch
   const currentAccountRef = useRef<string | null>(userId ?? null);
@@ -1120,7 +1117,7 @@ export const SkillExplore: React.FC = () => {
     setPendingSlug(null);
     setSaveErrors({});
     setFailedTargets({});
-  }, [userId]);
+  }, [preferenceSession]);
 
   // 判断 enabledSkills / enabledPromptSkills 是否处于已知的写失败未对账状态
   const isSkillsWriteFailed = Boolean(
@@ -1199,10 +1196,8 @@ export const SkillExplore: React.FC = () => {
       : currentList.filter((item) => item !== slug);
 
     try {
-      // 乐观更新 + dispatch unwrap
-      const result = await dispatch(
-        setSettings({ enabledSkills: nextList }),
-      ).unwrap();
+      // 乐观更新后等待云端写入确认
+      await preferences.updatePolicy({ enabledSkills: nextList });
 
       // 异步返回守卫：若用户已登出或切换账号，旧异步结果不得污染新账号状态
       if (
@@ -1210,12 +1205,6 @@ export const SkillExplore: React.FC = () => {
         accountEpochRef.current !== capturedEpoch
       ) {
         return;
-      }
-
-      if (!result) {
-        throw new Error(
-          t("explorePage.skill.saveFailedEmpty", "保存未确认完成，请重试"),
-        );
       }
 
       // 成功：清除错误与记录的目标

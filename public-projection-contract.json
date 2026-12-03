@@ -7,7 +7,7 @@
     "billing",
     "chat",
     "cli",
-    "connector-experimental",
+    "connector",
     "core",
     "create",
     "database",
@@ -16,11 +16,13 @@
     "desktop-chrome-connector",
     "desktop-runtime",
     "form",
+    "i18n",
     "identity",
     "integrations",
     "render",
     "share",
     "shared",
+    "theme",
     "web"
   ],
   "requiredPaths": [
@@ -74,6 +76,30 @@
     },
     {
       "path": "scripts/dev/esBuild.js",
+      "role": "build"
+    },
+    {
+      "path": "scripts/dev/webBuilderKind.js",
+      "role": "build"
+    },
+    {
+      "path": "scripts/dev/bunWebBuild.js",
+      "role": "build"
+    },
+    {
+      "path": "scripts/dev/bunCssProjection.js",
+      "role": "build"
+    },
+    {
+      "path": "scripts/dev/bunWebOutputWriter.js",
+      "role": "build"
+    },
+    {
+      "path": "scripts/dev/bunMetafile.js",
+      "role": "build"
+    },
+    {
+      "path": "scripts/dev/clientLocaleFiles.js",
       "role": "build"
     },
     {

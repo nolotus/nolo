@@ -1,6 +1,5 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { useMemo } from "react";
-import { useAppSelector } from "app/store";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { useUserId } from "identity";
 import { useUserData } from "database/hooks/useUserData";
 import {
@@ -14,7 +13,7 @@ export function useTrashedContentItems(): {
   items: MyContentListItem[];
   loading: boolean;
 } {
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
   const userId = useUserId() ?? "";
   const hasUser = userId.trim().length > 0;
   const memberSpaces = useAllMemberSpaces();

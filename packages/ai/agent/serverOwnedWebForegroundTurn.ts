@@ -1,7 +1,13 @@
+import { DIALOG_TURN_HOLDER_KINDS, isDialogTurnRecord, type DialogActiveTurnSummary } from "shared/contracts/dialogTurnAuthority";
+import { openForegroundSse, readForegroundSseResponse, type ForegroundSseResponse } from "ai/chat/foregroundSseTransport";
+import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
 import type { RootState } from "app/store";
 import type { Agent, DialogConfig } from "app/types";
 import { selectCurrentServer } from "app/settings/serverSelectors";
+import { isDeviceLocalDbKey } from "database/authority/deviceLocal";
 import { getIsDesktopApp } from "app/utils/env";
+import { resolveDialogAgentMode } from "chat/dialog/dialogAgentPolicy";
+import { resolveToolBaseUrl } from "ai/tools/toolApiClient";
 import {
   clearGateTurn,
   getSnapshot as getActionGateSnapshot,
@@ -12,6 +18,7 @@ import { selectIdentityToken, selectIdentityUserId } from "identity/selectors";
 import { extractCustomId } from "core/prefix";
 import { BUILTIN_NOLO_AGENT_KEY } from "core/builtinAgents";
 import { MCP_TOOL_NAMES } from "../../agent-runtime/mcpConnectionSpecs";
+import { ZOHO_MAIL_TOOL_NAMES } from "../../agent-runtime/zohoMailSpecs";
 import { createDialogMessageKeyAndId } from "database/keys";
 import {
   addActiveController,
@@ -24,13 +31,7 @@ import {
   selectAllMsgs,
   setMessages,
 } from "chat/messages/messageSlice";
-import {
-  clearForegroundTurnSettledVisible,
-  markForegroundTurnSettledVisible,
-  protectTransientForCanonicalHandoff,
-  releaseTransientCanonicalHandoff,
-  setStreamingMessageId,
-} from "chat/messages/messageSessionStore";
+import { sessionForState } from "chat/messages/messageSessionStore";
 import { createForegroundTurnStageLog } from "./foregroundTurnStageLog";
 import { createSSEParser } from "ai/chat/parseMultilineSSE";
 import { performServerProxyFetchWithRetry } from "ai/chat/serverProxyRetry";
@@ -59,9 +60,37 @@ export type ServerOwnedWebForegroundTurnArgs = {
   userInput: unknown;
   dialogConfig: DialogConfig;
   runtimeOptions?: AgentRuntimeOptions;
+  /** RN defers user-row publication to successful server admission. */
+  rnAdmission?: { requestedWorkspacePath?: string; onAccepted?: () => void };
   /** Browser-only context belongs in context layers, never in persisted user text. */
   contextBlocks?: string[];
 };
+
+export type DialogBusyTurn = { code: "dialog_busy"; activeRunId: string; activeTurn?: DialogActiveTurnSummary; dialogRevision?: number };
+
+const exactId = (value: unknown): value is string => typeof value === "string" && value.trim() === value && value.length > 0;
+
+export function readActiveTurnSummary(value: unknown): DialogActiveTurnSummary | undefined {
+  if (!isDialogTurnRecord(value)) return;
+  const { runId, holder, holderKind, startedAt, heartbeatAt, expiresAt } = value;
+  if (!exactId(runId) || typeof holder !== "string" || !DIALOG_TURN_HOLDER_KINDS.some(kind => kind === holderKind) ||
+      typeof startedAt !== "number" || !Number.isFinite(startedAt) ||
+      typeof heartbeatAt !== "number" || !Number.isFinite(heartbeatAt) ||
+      typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return;
+  // Explicit projection: runToken never crosses into UI state.
+  return { runId, holder, holderKind: holderKind as DialogActiveTurnSummary["holderKind"], startedAt, heartbeatAt, expiresAt };
+}
+
+export function readDialogBusyTurn(status: number, value: unknown): DialogBusyTurn | undefined {
+  if (status !== 409 || !isDialogTurnRecord(value) || (value.error !== "dialog_busy" && value.code !== "dialog_busy")) return;
+  const activeTurn = readActiveTurnSummary(value.activeTurn);
+  if (value.activeTurn !== undefined && !activeTurn) return;
+  const activeRunId = value.activeRunId ?? activeTurn?.runId;
+  if (!exactId(activeRunId) || (activeTurn && activeTurn.runId !== activeRunId)) return;
+  const dialogRevision = typeof value.dialogRevision === "number" && Number.isSafeInteger(value.dialogRevision) && value.dialogRevision >= 0
+    ? value.dialogRevision : undefined;
+  return { code: "dialog_busy", activeRunId, activeTurn, dialogRevision };
+}
 
 type ThunkLike = {
   dispatch: any;
@@ -95,7 +124,8 @@ export function resolveServerOwnedWebAllowedToolNames(
   );
 }
 
-function detectServerOwnedCandidateSurface(): "web" | "non-web" {
+function detectServerOwnedCandidateSurface(): "web" | "rn" | "non-web" {
+  if (globalThis.navigator?.product === "ReactNative") return "rn";
   return typeof window !== "undefined" && typeof document !== "undefined"
     ? "web"
     : "non-web";
@@ -111,7 +141,7 @@ export async function canRunServerOwnedWebForegroundTurn(
     let token: string | undefined;
     try {
       state = thunk.getState();
-      currentServer = selectCurrentServer(state);
+      currentServer = resolveToolBaseUrl(selectCurrentServer(state));
       const rawToken = selectIdentityToken(state as never);
       token = typeof rawToken === "string" ? rawToken : undefined;
     } catch {
@@ -119,6 +149,7 @@ export async function canRunServerOwnedWebForegroundTurn(
     }
     if (!currentServer?.trim() || !token?.trim()) return { eligible: false };
 
+    const accountPolicy = getUserPreferencesStore(thunk.getState).getSnapshot();
     let agentConfig = args.agentConfig ?? undefined;
     if (!agentConfig) {
       try {
@@ -129,6 +160,16 @@ export async function canRunServerOwnedWebForegroundTurn(
       }
     }
     if (!agentConfig) return { eligible: false };
+
+    const surface = args.rnAdmission ? "rn" : detectServerOwnedCandidateSurface();
+    if (surface === "rn" && isDeviceLocalDbKey(args.dialogConfig.dbKey)) return { eligible: false };
+    if (surface === "rn" && args.runtimeOptions?.runtimeTarget?.kind === "machine") {
+      const eligible = shouldUseServerOwnedWebForegroundTurn({
+        surface, agentConfig, userInput: args.userInput, runtimeOptions: args.runtimeOptions,
+        currentServer, token, isDesktopApp: getIsDesktopApp(),
+      });
+      return { eligible, agentConfig };
+    }
 
     const turnToolContext = await resolveTurnToolContext({
       agentConfig,
@@ -141,7 +182,7 @@ export async function canRunServerOwnedWebForegroundTurn(
 
     const accountSkillRuntime = agentConfig.runtimePromptAlreadyInMessages
       ? null
-      : await resolveUserSkillRuntime(agentConfig, state.settings);
+      : await resolveUserSkillRuntime(agentConfig, accountPolicy);
 
     const effectiveToolSurface = resolveServerOwnedWebEffectiveToolSurface({
       agentConfig,
@@ -149,10 +190,11 @@ export async function canRunServerOwnedWebForegroundTurn(
       state,
       turnToolContext,
       accountSkillRuntime,
+      systemBuiltinSkills: accountPolicy.systemBuiltinSkills,
     });
 
     const eligible = shouldUseServerOwnedWebForegroundTurn({
-      surface: detectServerOwnedCandidateSurface(),
+      surface,
       agentConfig: agentConfig as any,
       effectiveToolSurface,
       turnToolContext,
@@ -189,11 +231,11 @@ export async function canRunServerOwnedWebForegroundTurn(
  * visible locally.
  */
 export async function runServerOwnedWebForegroundTurn(
-  args: ServerOwnedWebForegroundTurnArgs & { agentConfig: Agent },
+  args: ServerOwnedWebForegroundTurnArgs & { agentConfig: Agent; userMessageId?: string },
   thunk: ThunkLike,
-): Promise<{ serverOwned: true; aborted?: true; detached?: true }> {
+): Promise<{ serverOwned: true; aborted?: true; detached?: true; busy?: DialogBusyTurn; offline?: true }> {
   const state = thunk.getState();
-  const currentServer = String(selectCurrentServer(state) ?? "").replace(/\/+$/, "");
+  const currentServer = resolveToolBaseUrl(selectCurrentServer(state));
   const token = selectIdentityToken(state as never);
   if (!currentServer || !token) {
     throw new Error("Server-owned foreground turn requires an authenticated server");
@@ -205,8 +247,12 @@ export async function runServerOwnedWebForegroundTurn(
     throw new Error("Server-owned foreground turn requires an existing dialog");
   }
 
-  const userInput = typeof args.userInput === "string" ? args.userInput : "";
-  if (!userInput.trim()) {
+  const isNative = args.rnAdmission !== undefined || detectServerOwnedCandidateSurface() === "rn";
+  const runtimeTarget = isNative ? args.runtimeOptions?.runtimeTarget : undefined;
+  const machineTarget = runtimeTarget?.kind === "machine";
+  const userInput = machineTarget && Array.isArray(args.userInput) ? args.userInput
+    : typeof args.userInput === "string" ? args.userInput : "";
+  if (typeof userInput === "string" ? !userInput.trim() : !userInput.length) {
     throw new Error("Server-owned foreground turn requires text input");
   }
 
@@ -284,6 +330,7 @@ export async function runServerOwnedWebForegroundTurn(
     );
   };
 
+  const messageSession = sessionForState(thunk.getState());
   const releaseClientController = () => {
     if (clientControllerReleased) return;
     clientControllerReleased = true;
@@ -292,7 +339,7 @@ export async function runServerOwnedWebForegroundTurn(
     // step, and AFTER the controller is gone, so the projection is already idle
     // and clearing can never flash "正在处理…" back on.
     thunk.dispatch(removeActiveController({ messageId: loopKey, dialogKey }));
-    clearForegroundTurnSettledVisible(dialogId);
+    messageSession.clearForegroundTurnSettledVisible(dialogId);
     stageLog.stage("controller-release");
   };
 
@@ -314,13 +361,13 @@ export async function runServerOwnedWebForegroundTurn(
   const finalizeVisibleProjectionOnDone = () => {
     if (visibleFinalized) return;
     visibleFinalized = true;
-    protectTransientForCanonicalHandoff(
+    messageSession.protectTransientForCanonicalHandoff(
       dialogId,
       transientId,
       SERVER_OWNED_CANONICAL_HANDOFF_PROTECT_MS,
     );
     finishTransientImmediately();
-    markForegroundTurnSettledVisible(dialogId);
+    messageSession.markForegroundTurnSettledVisible(dialogId);
   };
 
   const finishTransientImmediately = () => {
@@ -339,7 +386,7 @@ export async function runServerOwnedWebForegroundTurn(
         }),
       );
     }
-    setStreamingMessageId(dialogId, null);
+    messageSession.setStreamingMessageId(dialogId, null);
   };
 
   const removeTransientWhenCanonicalArrives = () => {
@@ -367,19 +414,20 @@ export async function runServerOwnedWebForegroundTurn(
       // Stop shielding the transient from initMsgs replace once reconciliation
       // settled — either the canonical row is in (transient removed above) or
       // the protection TTL is the only remaining backstop against a stuck guard.
-      releaseTransientCanonicalHandoff(dialogId, transientId);
+      messageSession.releaseTransientCanonicalHandoff(dialogId, transientId);
     });
   };
 
   thunk.dispatch(addActiveController({ messageId: loopKey, controller, dialogKey }));
-  projectAssistant();
+  if (!args.rnAdmission) projectAssistant();
 
   const allowedToolNames = resolveServerOwnedWebAllowedToolNames(
     Array.isArray(args.agentConfig.tools) ? args.agentConfig.tools : [],
   );
   // This advertises client support, not permission. The server alone
   // admits the fixed read-only demo scope for the authenticated turn.
-  const supportsMcpConfirmation = args.dialogConfig.agentMode === "auto" &&
+  const dialogAgentMode = resolveDialogAgentMode(args.dialogConfig);
+  const supportsMcpConfirmation = !isNative && dialogAgentMode === "auto" &&
     args.agentKey === BUILTIN_NOLO_AGENT_KEY;
   const body = JSON.stringify({
     agentKey: args.agentKey,
@@ -387,18 +435,23 @@ export async function runServerOwnedWebForegroundTurn(
     stream: true,
     persistDialog: true,
     continueDialogId: dialogId,
+    // The RN pin is per send. runtimeOptions is an explicit dispatch target
+    // without the top-level target's persisted re-selection side effect.
+    ...(runtimeTarget && !args.rnAdmission ? { runtimeTarget } : {}),
+    ...(runtimeTarget?.kind === "machine" && args.rnAdmission?.requestedWorkspacePath !== undefined
+      ? { requestedWorkspacePath: args.rnAdmission.requestedWorkspacePath } : {}),
     runtimeContext: {
-      surface: "web",
-      host: "browser",
-      runtime: "react",
+      surface: isNative ? "react-native" : "web",
+      host: isNative ? "mobile" : "browser",
+      runtime: isNative ? "react-native" : "react",
       entrypoint: "chat-dialog-server-owned",
-      userMessageId: (selectAllMsgs(thunk.getState() as any, dialogId) as any[])
-        .filter(message => message.role === "user" && message.metadata?.queueState !== "pending").at(-1)?.id,
+      ...(!args.rnAdmission ? { userMessageId: args.userMessageId ?? (selectAllMsgs(thunk.getState() as any, dialogId) as any[])
+        .filter(message => message.role === "user" && message.metadata?.queueState !== "pending").at(-1)?.id } : {}),
       capabilities: [
         "streaming",
         "dialog-ui",
         "durable-foreground",
-        "client-user-prepersisted",
+        ...(!args.rnAdmission ? ["client-user-prepersisted"] : []),
         "durable-user-batch",
         "durable-tool-cards",
         ...(supportsMcpConfirmation ? ["mcp-confirmation"] : []),
@@ -407,10 +460,14 @@ export async function runServerOwnedWebForegroundTurn(
       // global durable superset. Server-private defaults and machine tools are
       // injected before this constraint, then intersected back to this turn's
       // admitted names. Direct run() callers are sanitized again above.
-      allowedToolNames: supportsMcpConfirmation
-        ? [...new Set([...allowedToolNames, ...MCP_TOOL_NAMES])]
-        : allowedToolNames,
-      ...(args.dialogConfig.agentMode === "auto"
+      ...(!machineTarget ? { allowedToolNames: [
+        ...new Set([
+          ...allowedToolNames,
+          ...ZOHO_MAIL_TOOL_NAMES,
+          ...(supportsMcpConfirmation ? MCP_TOOL_NAMES : []),
+        ]),
+      ] } : {}),
+      ...(dialogAgentMode === "auto"
         ? { dialogAgentMode: "auto" as const }
         : { dialogAgentMode: "fixed" as const }),
     },
@@ -435,14 +492,16 @@ export async function runServerOwnedWebForegroundTurn(
   );
   controller.signal.addEventListener("abort", closeActionGates, { once: true });
   try {
-    let response: Response;
+    let response: ForegroundSseResponse;
     try {
-      response = await performServerProxyFetchWithRetry({
+      response = isNative
+        ? await openForegroundSse(`${currentServer}/api/agent/run`, init)
+        : readForegroundSseResponse(await performServerProxyFetchWithRetry({
         execute: () => fetch(`${currentServer}/api/agent/run`, init),
         signal: controller.signal,
         retryNetworkErrors: false,
         logPrefix: "[serverOwnedWebForegroundTurn]",
-      });
+      }));
     } catch (error) {
       if (controller.signal.aborted) return { serverOwned: true, aborted: true };
       console.warn("[chat] server-owned foreground detached before response", {
@@ -455,9 +514,20 @@ export async function runServerOwnedWebForegroundTurn(
     stageLog.stage("headers", `status=${response.status} ok=${response.ok}`);
     if (!response.ok) {
       const text = await response.text().catch(() => "");
+      if (args.rnAdmission) {
+        let payload: unknown;
+        try { payload = JSON.parse(text); } catch { /* Not a structured rejection. */ }
+        const busy = readDialogBusyTurn(response.status, payload);
+        if (busy) return { serverOwned: true, busy };
+        if (isDialogTurnRecord(payload) && (payload.reason === "connector_offline" || payload.code === "connector_offline")) {
+          return { serverOwned: true, offline: true };
+        }
+      }
       throw new Error(text || `Agent run failed (${response.status})`);
     }
-    const reader = response.body?.getReader();
+    args.rnAdmission?.onAccepted?.();
+    if (args.rnAdmission && response.reader) projectAssistant();
+    const reader = response.reader;
     if (!reader) {
       stageLog.stage("no-stream-body");
       return { serverOwned: true, detached: true };
@@ -467,6 +537,7 @@ export async function runServerOwnedWebForegroundTurn(
     const decoder = new TextDecoder();
     const outcome = await consumeAgentRunStream({
       reader,
+      retainExecutionOnDisconnect: isNative,
       decoder,
       parseChunk: (raw) => parseSSE(raw),
       isAborted: () => controller.signal.aborted,
@@ -486,10 +557,12 @@ export async function runServerOwnedWebForegroundTurn(
 
         if (payload?.type === "action_gate") {
           const gate = payload.gate;
+          const action = gate?.payload?.action;
           // Gates never reach message or tool projection, even if unrecognized.
           if (
             actionGatesClosed || controller.signal.aborted ||
-            gate?.kind !== "confirm" || gate.payload?.action !== "mcp_confirmation" ||
+            gate?.kind !== "confirm" ||
+            (action !== "mcp_confirmation" && action !== "zoho_mail_read_confirmation") ||
             typeof gate.id !== "string" || !gate.id.trim() || typeof gate.title !== "string" ||
             (gate.body !== undefined && typeof gate.body !== "string")
           ) return;
@@ -501,7 +574,7 @@ export async function runServerOwnedWebForegroundTurn(
           receivedGateIds.add(gate.id);
           pushGate(
             { id: gate.id, kind: "confirm", title: gate.title, body: gate.body,
-              payload: { action: "mcp_confirmation" } },
+              payload: { action } },
             actionGateTarget,
             { dialogId, turnId: loopKey, messageId: transientId },
           );
@@ -533,7 +606,11 @@ export async function runServerOwnedWebForegroundTurn(
           finalizeVisibleProjectionOnDone();
         }
       },
-    });
+    }).catch((error) => {
+      if (!isNative) throw error;
+      console.warn("[chat] RN server-owned foreground transport disconnected", { dialogId, error });
+      return { outcome: "streamEnded", sawDone: false } as const;
+    }).finally(() => reader.releaseLock());
 
     stageLog.stage(
       "eof",
@@ -592,7 +669,7 @@ export async function runServerOwnedWebForegroundTurn(
     }
 
     if (canonicalVisible) {
-      releaseTransientCanonicalHandoff(dialogId, transientId);
+      messageSession.releaseTransientCanonicalHandoff(dialogId, transientId);
       toolProjection.cleanup();
       thunk.dispatch(removeTransientMessage({ id: transientId, dialogId }));
     } else {
@@ -616,7 +693,7 @@ export async function runServerOwnedWebForegroundTurn(
     // finished transient: the authoritative answer was received, so deleting it
     // on a post-`done` tail error would blank a completed reply.
     if (!sawDone && !visibleFinalized) {
-      releaseTransientCanonicalHandoff(dialogId, transientId);
+      messageSession.releaseTransientCanonicalHandoff(dialogId, transientId);
       toolProjection.cleanup();
       thunk.dispatch(removeTransientMessage({ id: transientId, dialogId }));
     }

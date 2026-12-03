@@ -9,7 +9,7 @@ import {
   SlateTable,
   SlateTableCell as SlateTableCellType,
 } from "create/editor/transforms/fromMarkdown/table";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
 import { toast } from "app/utils/toast";
 import { LuDownload, LuFileText, LuTable, LuTable2 } from "react-icons/lu";

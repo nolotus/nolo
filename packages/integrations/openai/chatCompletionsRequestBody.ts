@@ -1,3 +1,4 @@
+import { projectStaticToolDiscoveryBody } from "../../agent-runtime/toolDiscovery";
 import {
   convertResponsesInputToMessages,
   convertResponsesToolsToChatCompletions,
@@ -22,7 +23,7 @@ import { applyFunctionToolReasoningCompatibility } from "./providerBodyCompatibi
  * `Field required`.
  *
  * Only fills the gap: an existing non-empty `messages` always wins, so bodies
- * that are already correct pass through untouched.
+ * keep the Chat conversation and discard Responses-only fields.
  */
 export function buildChatCompletionsRequestBody(
   body: Record<string, any>,
@@ -30,6 +31,8 @@ export function buildChatCompletionsRequestBody(
   providerName?: string,
   endpoint?: string | null,
 ): Record<string, any> {
+  const hasResponsesInput = Array.isArray(body.input);
+  body = projectStaticToolDiscoveryBody(body);
   const usageRequestOptions =
     body.stream === true && providerName
       ? getUsageRequestOptions(providerName, { api: "chat-completions", endpoint })
@@ -43,42 +46,35 @@ export function buildChatCompletionsRequestBody(
   const withTools = normalizedTools ? { tools: normalizedTools } : {};
 
   const hasMessages = Array.isArray(body.messages) && body.messages.length > 0;
-  const outboundBody =
-    hasMessages || !Array.isArray(body.input) || body.input.length === 0
-      ? { ...body, ...usageRequestOptions, ...withTools, model }
-      : {
-          ...body,
-          ...usageRequestOptions,
-          ...withTools,
-          model,
-          messages: [
-            // Responses 线的系统提示在顶层 `instructions`，不在 input 里；
-            // 转 chat.completions 时必须落成 system message，否则降级那一轮
-            // 模型拿不到 agent 的身份/工具契约/安全规则（静默行为退化）。
-            ...(typeof body.instructions === "string" && body.instructions.trim()
-              ? [{ role: "system", content: body.instructions }]
-              : []),
-            ...convertResponsesInputToMessages(body.input),
-          ],
-          input: undefined,
-          // Responses-only knobs have no completions equivalent.
-          instructions: undefined,
-          // Responses 的 `reasoning:{effort}` 在 completions 线是顶层 `reasoning_effort`；
-          // 显式给了 reasoning_effort 的以它为准，只补缺口，不覆盖。
-          reasoning: undefined,
-          ...(typeof body.reasoning?.effort === "string" &&
-          body.reasoning.effort.trim() &&
-          !body.reasoning_effort
-            ? { reasoning_effort: body.reasoning.effort }
-            : {}),
-          store: undefined,
-          include: undefined,
-          previous_response_id: undefined,
-          max_output_tokens: undefined,
-          ...(typeof body.max_output_tokens === "number" && body.max_tokens === undefined
-            ? { max_tokens: body.max_output_tokens }
-            : {}),
-        };
+  const convertedMessages = hasResponsesInput && !hasMessages
+    ? convertResponsesInputToMessages(body.input)
+    : undefined;
+  if (convertedMessages?.length === 0) {
+    throw new Error("Cannot convert Responses input to Chat Completions: no conversation messages remain.");
+  }
+  const outboundBody: Record<string, any> = { ...body, ...usageRequestOptions, ...withTools, model };
+  if (convertedMessages) {
+    outboundBody.messages = [
+      ...(typeof body.instructions === "string" && body.instructions.trim()
+        ? [{ role: "system", content: body.instructions }]
+        : []),
+      ...convertedMessages,
+    ];
+    if (typeof body.reasoning?.effort === "string" && body.reasoning.effort.trim() && !body.reasoning_effort) {
+      outboundBody.reasoning_effort = body.reasoning.effort;
+    }
+    if (typeof body.max_output_tokens === "number" && body.max_tokens === undefined) {
+      outboundBody.max_tokens = body.max_output_tokens;
+    }
+  }
+  if (hasMessages || convertedMessages) {
+    // `store` is also valid Chat Completions input; preserve it whenever messages win.
+    if (convertedMessages) delete outboundBody.store;
+    for (const key of ["input", "instructions", "reasoning", "include", "previous_response_id", "max_output_tokens",
+      "text", "truncation", "background", "conversation", "max_tool_calls", "prompt", "context_management"]) {
+      delete outboundBody[key];
+    }
+  }
 
   return applyFunctionToolReasoningCompatibility(outboundBody, model);
 }

@@ -25,7 +25,7 @@
 import { isRecord } from "core/isRecord";
 import { summarizeShellCommand } from "core/shellCommandGist";
 import { redactSecrets } from "core/redactSecrets";
-import { projectToolActivity, type AttentionEvidence } from "core/toolActivityPresentation";
+import { projectToolActivity, toolShellActionTranslationKey, type AttentionEvidence } from "core/toolActivityPresentation";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
@@ -34,6 +34,7 @@ import {
   projectToolExecutionLocation,
   type ToolExecutionLocation,
 } from "agent-runtime/ownerOriginExecution";
+import { resolveToolExecutionSemantics } from "ai/tools/toolExecutionSemantics";
 import {
   buildFallbackActivity,
   extractToolCallArgs,
@@ -43,6 +44,11 @@ import {
   resolveToolDisplayName,
   shortenActivityTitle,
 } from "./toolDisplayName";
+import {
+  buildMcpToolTarget,
+  isMcpPresentationToolName,
+  resolveMcpToolVerb,
+} from "./mcpToolPresentation";
 
 /** I18n-aware translate with a hard fallback; mirrors createToolNameTranslator output. */
 export type ToolCallTranslate = ((key: string, fallback: string) => string) & { locale?: string };
@@ -230,7 +236,7 @@ export function resolveToolCallVerb(
   normalized: string,
   translate?: ToolCallTranslate
 ): string {
-  const fallback = TOOL_VERBS[normalized];
+  const fallback = resolveMcpToolVerb(normalized) ?? TOOL_VERBS[normalized];
   if (!fallback) {
     return resolveToolDisplayName(toolName || undefined, translate);
   }
@@ -376,6 +382,10 @@ export function readToolCallArgs(
         hasField = true;
       }
     }
+    if (Array.isArray(meta.paths)) {
+      derived.paths = meta.paths;
+      hasField = true;
+    }
     if (hasField) return derived;
   }
 
@@ -428,8 +438,12 @@ export function readToolCallActivity(
   };
 }
 
-function truncateDetail(value: string, maxLength: number): string {
+function truncateDetail(value: string, maxLength: number, path = false): string {
   if (value.length <= maxLength) return value;
+  if (path) {
+    const head = Math.floor((maxLength - 1) / 3);
+    return `${value.slice(0, head)}…${value.slice(-(maxLength - head - 1))}`;
+  }
   return `${value.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
@@ -442,8 +456,14 @@ export function buildToolCallTarget(
   toolName: string | undefined,
   args: Record<string, unknown> | undefined
 ): string | undefined {
-  if (!args) return undefined;
   const normalized = normalizeToolNameKey(toolName);
+  // MCP discovery/call tools carry their operand inside the arguments
+  // (connectionId / toolName / arguments) — resolve them before the generic
+  // "no args → no target" path so `listMcpConnections` still reads as a call.
+  if (isMcpPresentationToolName(normalized)) {
+    return buildMcpToolTarget(normalized, args);
+  }
+  if (!args) return undefined;
   let target = "";
   switch (normalized) {
     case "readFile":
@@ -705,7 +725,10 @@ export function buildToolCallPresentation(
   const normalized = normalizeToolNameKey(toolName);
   const rawArgs = readToolCallArgs(message);
   const args = rawArgs && Object.fromEntries(Object.entries(rawArgs).map(([key, value]) =>
-    [key, typeof value === "string" ? redactSecrets(value) : value]
+    [key, typeof value === "string" ? redactSecrets(value)
+      : key === "paths" && Array.isArray(value)
+        ? value.map((path) => typeof path === "string" ? redactSecrets(path) : path)
+        : value]
   ));
   const activity = readToolCallActivity(message, args);
   const parsedContent = safeParseContent(message?.content);
@@ -716,37 +739,33 @@ export function buildToolCallPresentation(
   // Project only redacted argument strings; persisted arguments remain unchanged.
   // No coalescing/batch inference here: the containing message group owns scope.
   const projected = projectToolActivity({
-    key: String(toolCallKey(message)), toolName, args, state: status, attention,
+    key: String(toolCallKey(message)), toolName: normalized === "shell" ? "execShell" : normalized, args, state: status, attention,
     mode: resolveToolCallMode(toolName) === "row" ? "ordinary" : resolveToolCallMode(toolName) as "interactive" | "handoff" | "artifact",
     scopeKey: "", evidenceKey: String(toolCallKey(message)),
   }, translate);
   const localizedVerb = resolveToolCallVerb(toolName, normalized, translate);
-  const shell = ["execShell", "exec_shell", "shell"].includes(normalized);
-  // Projection operands can lose credential-bearing prefixes during extraction.
-  const safeObject = shell && projected.object
-    ? withholdIfSecretLike(redactSecrets(projected.object))
-    : "";
-  const safeAction = shell && projected.action
-    ? withholdIfSecretLike(redactSecrets(projected.action))
-    : "";
-  const shellCommand = shell ? asOptionalTrimmedString(args?.cmd) ?? asOptionalTrimmedString(args?.command) : undefined;
+  const shell = ["execShell", "exec_shell", "shell", "runCommand", "launchProcess"].includes(normalized);
+  const image = normalized === "read_image" || normalized === "readImage";
+  const shellCommand = shell ? asOptionalTrimmedString(args?.command) ?? asOptionalTrimmedString(args?.cmd) : undefined;
   const gist = shellCommand ? summarizeShellCommand(shellCommand) : null;
-  const actionKeys: Record<string, string> = { "查看": "toolVerbs.readFile", "编辑": "toolVerbs.editFile", "删除": "delete" };
-  const actionKey = gist?.action ? actionKeys[gist.action] : undefined;
-  const verb = !translate && safeObject && safeAction ? safeAction
-    : translate && actionKey ? translate(actionKey, localizedVerb) : localizedVerb;
-  const rawFallback = shellCommand ? withholdIfSecretLike(redactSecrets(shellCommand)) : "";
-  const safeSummary = gist ? withholdIfSecretLike(redactSecrets(gist.summary)) : "";
-  // Never reintroduce an operand withheld after the core projection.
-  const objectWithheld = !!gist?.object && !safeObject;
+  // Projection operands can lose credential-bearing prefixes during extraction.
+  // Do not reintroduce withheld operands through a summary or a raw fallback.
+  const safeObject = projected.object ? withholdIfSecretLike(redactSecrets(projected.object)) : "";
+  const concrete = !!toolShellActionTranslationKey(gist?.action) || (!translate && !!gist?.action && !!gist.object);
+  let verb = image ? projected.action : localizedVerb;
   let target: string | undefined;
-  if (translate && shell && gist) {
-    if (objectWithheld) target = undefined;
-    else if (actionKey) target = safeObject ? truncateDetail(safeObject, 80) : undefined;
-    else if (translate.locale === "zh-CN") target = safeSummary ? truncateDetail(safeSummary, 80) : undefined;
-    else target = rawFallback ? truncateDetail(rawFallback, 80) : undefined;
+  if (shell) {
+    if (concrete && gist?.action) verb = projected.action;
+    const detail = gist?.object && !safeObject ? ""
+      : concrete ? safeObject
+      : gist && (translate?.locale === "zh-CN" || !translate) ? withholdIfSecretLike(redactSecrets(gist.summary))
+      : shellCommand ? withholdIfSecretLike(redactSecrets(shellCommand)) : "";
+    target = detail ? truncateDetail(detail, 80, concrete) : undefined;
+  } else if (projected.objectKind === "path" || image) {
+    target = safeObject ? truncateDetail(safeObject, 80, true) : undefined;
   } else {
-    target = safeObject ? truncateDetail(safeObject, 80) : buildToolCallTarget(toolName, args);
+    target = buildToolCallTarget(toolName, args)
+      ?? (projected.confidence === "recognized" && safeObject ? truncateDetail(safeObject, 80) : undefined);
   }
 
   const rawContext = buildToolCallContext(toolName, args, contentRecord) ?? projected.context;
@@ -824,7 +843,7 @@ const interpolateCount = (template: string, count: number) =>
  * render duration; timing appears only in each tool-call row.
  *
  * i18n keys (zh fallbacks; the chat locale may override):
- * - toolGroup.totalCalls   "{{count}} 个调用"
+ * - toolActivity.batchCount "{{count}} 次工具调用"
  * - toolGroup.runningCalls "{{count}} 个运行中"
  * - toolGroup.failedCalls  "{{count}} 个失败"
  */
@@ -834,7 +853,7 @@ export function formatToolGroupStatusSummary(
 ): string {
   const t: ToolCallTranslate = translate ?? ((_key, fallback) => fallback);
   const parts = [
-    interpolateCount(t("toolGroup.totalCalls", "{{count}} 个调用"), counts.total),
+    interpolateCount(t("toolActivity.batchCount", "{{count}} 次工具调用"), counts.total),
   ];
   if (counts.running > 0) {
     parts.push(
@@ -895,4 +914,52 @@ export function formatToolExecutionLocationLine(
   return template
     .replace("{{device}}", redactSecrets(device))
     .replace("{{root}}", redactSecrets(projected.workspace.root));
+}
+
+/**
+ * Executor-locality fallback for the location line (Web only).
+ *
+ * Why this exists: the F1 contract can only name a location when the producer
+ * has a verified device identity + workspace snapshot (`{status:"unknown"}`
+ * otherwise). Tools whose executor runs inside the server process — the MCP
+ * bridge (`listMcpConnections` / `listMcpTools` / `callMcpTool`) and the other
+ * `locality: "server"` tools — have no device/workspace at all, so the Web turn
+ * never gets a non-unknown projection and the detail header said
+ * "执行位置未知" forever.
+ *
+ * The fallback is NOT a guessed host: it is read from the canonical per-tool
+ * execution contract (`toolExecutionSemantics.TOOL_EXECUTION_CONTRACT`), which
+ * states where the executor itself runs. It only fires when the projection is
+ * unknown AND the contract says `server`; every tool that really executes on a
+ * device/workspace (execShell, readFile, …) keeps "执行位置未知" so old records
+ * missing the field are never fabricated.
+ */
+export function formatToolExecutionLocationLineForTool(
+  toolName: string | undefined,
+  location: ToolExecutionLocation,
+  translate?: ToolCallTranslate
+): string {
+  const projected = projectToolExecutionLocation(location);
+  if (projected.status === "unknown") {
+    const locality = resolveToolExecutionSemantics(toolName).locality;
+    if (locality === "server") {
+      return resolveExecLocationText(translate, "toolExecLocation.server", "在服务端执行");
+    }
+  }
+  return formatToolExecutionLocationLine(location, translate);
+}
+
+/** Resolve a `toolExecLocation.*` string, treating an echoed key as a miss. */
+function resolveExecLocationText(
+  translate: ToolCallTranslate | undefined,
+  key: string,
+  fallback: string
+): string {
+  if (!translate) return fallback;
+  try {
+    const value = translate(key, fallback);
+    return typeof value === "string" && value.trim() && value !== key ? value : fallback;
+  } catch {
+    return fallback;
+  }
 }

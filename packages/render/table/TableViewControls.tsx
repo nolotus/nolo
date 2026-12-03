@@ -1,5 +1,5 @@
 // packages/render/table/TableViewControls.tsx
-// 视图切换、看板分组配置、多选筛选与新列添加统一工具栏组件。
+// 视图切换（主栏精简 + 更多视图按需展开）、看板分组配置、多选筛选与新列添加统一工具栏组件。
 
 import React, { useMemo, useState } from "react";
 import { Button as AriaButton, Dialog, DialogTrigger } from "react-aria-components";
@@ -8,11 +8,13 @@ import Checkbox from "render/web/form/Checkbox";
 import { Popover } from "render/web/ui/Popover";
 import { Select, SelectItem } from "render/web/ui/Select";
 import {
-    LuCheck,
     LuChevronDown,
     LuColumns3,
     LuFilter,
+    LuChartBar,
+    LuClipboardList,
     LuLayoutDashboard,
+    LuMap,
     LuPlus,
     LuSlidersHorizontal,
     LuTable,
@@ -39,6 +41,13 @@ export interface TableViewControlsProps {
     activeViewChoice: TableViewChoice;
     setSelectedViewChoice: (choice: TableViewChoice) => void;
     canUseKanbanView: boolean;
+    canUseMapView?: boolean;
+    canUseChartView?: boolean;
+    canUseFormView?: boolean;
+    showKanbanInPrimaryBar?: boolean;
+    showMapInPrimaryBar?: boolean;
+    showChartInPrimaryBar?: boolean;
+    showFormInPrimaryBar?: boolean;
     filteredCount: number;
     totalCount: number;
     columns?: TableColumn[];
@@ -49,6 +58,7 @@ export interface TableViewControlsProps {
     customFilters?: Record<string, string[]>;
     setCustomFilters?: React.Dispatch<React.SetStateAction<Record<string, string[]>>>;
     allDetailColumns?: TableColumn[];
+    defaultVisibleCardColumnNames?: string[];
     visibleCardColumnNames?: string[] | null;
     setVisibleCardColumnNames?: (names: string[] | null) => void;
     newColumnName?: string;
@@ -61,11 +71,13 @@ function ChoicePopover({
     label,
     children,
     active = false,
+    hideArrow = false,
 }: {
     title: string;
     label: React.ReactNode;
     children: (close: () => void) => React.ReactNode;
     active?: boolean;
+    hideArrow?: boolean;
 }) {
     const [isOpen, setIsOpen] = useState(false);
 
@@ -82,7 +94,9 @@ function ChoicePopover({
                     aria-expanded={isOpen}
                 >
                     {label}
-                    <LuChevronDown size={14} className="table-page__filter-chip-arrow" />
+                    {!hideArrow && (
+                        <LuChevronDown size={14} className="table-page__filter-chip-arrow" />
+                    )}
                 </Button>
                 <Popover
                     placement="bottom start"
@@ -169,6 +183,17 @@ const summary = (values: string[], prefix: string, fallback: string = prefix) =>
 const choices = (values: string[]) =>
     values.map((value) => ({ value, label: value || "（空）" }));
 
+const SECONDARY_VIEW_META: Array<{
+    choice: Exclude<TableViewChoice, "grid">;
+    label: string;
+    icon: React.ReactNode;
+}> = [
+    { choice: "kanban", label: "看板", icon: <LuLayoutDashboard size={14} /> },
+    { choice: "map", label: "地图", icon: <LuMap size={14} /> },
+    { choice: "chart", label: "图表", icon: <LuChartBar size={14} /> },
+    { choice: "form", label: "表单", icon: <LuClipboardList size={14} /> },
+];
+
 export const TableViewControls: React.FC<TableViewControlsProps> = ({
     statusFilterColumn,
     selectedStatusFilter = "",
@@ -185,6 +210,13 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
     activeViewChoice,
     setSelectedViewChoice,
     canUseKanbanView,
+    canUseMapView = false,
+    canUseChartView = false,
+    canUseFormView = false,
+    showKanbanInPrimaryBar,
+    showMapInPrimaryBar,
+    showChartInPrimaryBar,
+    showFormInPrimaryBar,
     filteredCount,
     totalCount,
     columns = [],
@@ -195,12 +227,21 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
     customFilters = {},
     setCustomFilters,
     allDetailColumns = [],
+    defaultVisibleCardColumnNames,
     visibleCardColumnNames = null,
     setVisibleCardColumnNames,
     newColumnName = "",
     setNewColumnName,
     onAddColumn,
 }) => {
+    const columnsById = useMemo(() => {
+        const map = new Map<string, TableColumn>();
+        for (const col of columns) {
+            map.set(col.id, col);
+        }
+        return map;
+    }, [columns]);
+
     const availableFilterColumns = useMemo(
         () =>
             columns.filter(
@@ -228,10 +269,36 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
         selectedOwnerFilters.length > 0 ||
         Object.values(customFilters).some((vals) => vals.length > 0);
 
+    // 主视图栏仅常驻「表格」与当前表确实适用/已配置的视图；其余可用视图收纳进「更多视图」弹层
+    const availability: Record<Exclude<TableViewChoice, "grid">, boolean> = {
+        kanban: canUseKanbanView,
+        map: canUseMapView,
+        chart: canUseChartView,
+        form: canUseFormView,
+    };
+    const pinned: Record<Exclude<TableViewChoice, "grid">, boolean> = {
+        kanban: (showKanbanInPrimaryBar ?? canUseKanbanView) || activeViewChoice === "kanban",
+        map: (showMapInPrimaryBar ?? canUseMapView) || activeViewChoice === "map",
+        chart: (showChartInPrimaryBar ?? canUseChartView) || activeViewChoice === "chart",
+        form: (showFormInPrimaryBar ?? canUseFormView) || activeViewChoice === "form",
+    };
+
+    const primarySecondaryViews = SECONDARY_VIEW_META.filter(
+        (item) => availability[item.choice] && pinned[item.choice]
+    );
+    const overflowViews = SECONDARY_VIEW_META.filter(
+        (item) => availability[item.choice] && !pinned[item.choice]
+    );
+
+    const effectiveVisibleCardColumns =
+        visibleCardColumnNames ??
+        defaultVisibleCardColumnNames ??
+        allDetailColumns.map((col) => col.name);
+
     return (
         <div className="table-page__view-controls" aria-label="表格筛选与视图">
             <div className="table-page__toolbar-left">
-                {/* 1. 一级视图切换：表格 | 看板 位于最左侧 */}
+                {/* 1. 一级视图切换：默认聚焦「表格」，仅展示适用/已配置的视图，其余收纳进「更多视图」 */}
                 <div className="table-page__view-switch" role="group" aria-label="视图切换">
                     <Button
                         variant="ghost"
@@ -243,18 +310,53 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
                         <LuTable size={14} />
                         <span>表格</span>
                     </Button>
-                    <Button
-                        variant="ghost"
-                        size="small"
-                        className={`table-page__view-switch-btn${activeViewChoice === "kanban" ? " table-page__view-switch-btn--active" : ""}`}
-                        disabled={!canUseKanbanView}
-                        aria-pressed={activeViewChoice === "kanban"}
-                        onClick={() => setSelectedViewChoice("kanban")}
-                    >
-                        <LuLayoutDashboard size={14} />
-                        <span>看板</span>
-                    </Button>
+                    {primarySecondaryViews.map((item) => (
+                        <Button
+                            key={item.choice}
+                            variant="ghost"
+                            size="small"
+                            className={`table-page__view-switch-btn${activeViewChoice === item.choice ? " table-page__view-switch-btn--active" : ""}`}
+                            aria-pressed={activeViewChoice === item.choice}
+                            onClick={() => setSelectedViewChoice(item.choice)}
+                        >
+                            {item.icon}
+                            <span>{item.label}</span>
+                        </Button>
+                    ))}
                 </div>
+
+                {overflowViews.length > 0 && (
+                    <ChoicePopover
+                        title="更多视图"
+                        hideArrow
+                        label={
+                            <>
+                                <LuPlus size={13} />
+                                <span>视图</span>
+                            </>
+                        }
+                    >
+                        {(close) => (
+                            <div className="table-page__filter-popover-options">
+                                {overflowViews.map((item) => (
+                                    <Button
+                                        key={item.choice}
+                                        variant="ghost"
+                                        size="small"
+                                        className="table-page__add-filter-menu-item"
+                                        onClick={() => {
+                                            setSelectedViewChoice(item.choice);
+                                            close();
+                                        }}
+                                    >
+                                        {item.icon}
+                                        <span>{item.label}</span>
+                                    </Button>
+                                ))}
+                            </div>
+                        )}
+                    </ChoicePopover>
+                )}
 
                 <div className="table-page__toolbar-divider" aria-hidden="true" />
 
@@ -292,9 +394,9 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
                                     <>
                                         <LuSlidersHorizontal size={13} />
                                         <span>显示字段</span>
-                                        {visibleCardColumnNames !== null && (
+                                        {effectiveVisibleCardColumns.length < allDetailColumns.length && (
                                             <span className="table-page__kanban-fields-count">
-                                                ({visibleCardColumnNames.length}/
+                                                ({effectiveVisibleCardColumns.length}/
                                                 {allDetailColumns.length})
                                             </span>
                                         )}
@@ -304,9 +406,7 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
                                     value: col.name,
                                     label: col.label || col.name,
                                 }))}
-                                selected={
-                                    visibleCardColumnNames ?? allDetailColumns.map((col) => col.name)
-                                }
+                                selected={effectiveVisibleCardColumns}
                                 onChange={(values) => setVisibleCardColumnNames?.(values)}
                                 onReset={() => setVisibleCardColumnNames?.(null)}
                                 resetLabel="恢复全部显示"
@@ -316,7 +416,7 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
                     </>
                 )}
 
-                {/* 3. 统一筛选组（紧凑并列展开，不再东一块西一块） */}
+                {/* 3. 统一筛选组 */}
                 <div className="table-page__filters">
                     {statusFilterColumn && (
                         <MultiSelect
@@ -341,7 +441,7 @@ export const TableViewControls: React.FC<TableViewControlsProps> = ({
                         />
                     )}
                     {Object.entries(customFilters).map(([columnId, selected]) => {
-                        const col = columns.find((column) => column.id === columnId);
+                        const col = columnsById.get(columnId);
                         if (!col) return null;
                         const label = col.label || col.name;
                         const change = (values: string[]) =>

@@ -485,7 +485,11 @@ export function prepareMessagesForProviderCall(
   let projectedToolContentChars = 0;
   let truncatedToolResults = 0;
   const projected = paired.map((message) => {
-    const { context_reference: _contextReference, ...providerMessage } = message;
+    const {
+      context_reference: _contextReference,
+      internalNotice: _internalNotice,
+      ...providerMessage
+    } = message;
     const sanitizedContent =
       providerMessage.content == null
         ? ""

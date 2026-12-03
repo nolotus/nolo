@@ -2,8 +2,8 @@ import { Mutex } from "async-mutex";
 
 /** Shared by foreground commits, batch authority, and client replication.
  * Single authority process only: not a distributed lock or store CAS. */
-export const dialogCommitMutexes = new Map<string, Mutex>();
-export function getDialogCommitMutex(dialogId: string): Mutex {
+const dialogCommitMutexes = new Map<string, Mutex>();
+function getDialogCommitMutex(dialogId: string): Mutex {
   let mutex = dialogCommitMutexes.get(dialogId);
   if (!mutex) { mutex = new Mutex(); dialogCommitMutexes.set(dialogId, mutex); }
   return mutex;
@@ -14,6 +14,11 @@ export async function withDialogCommitGate<T>(dialogId: string, fn: () => Promis
   finally {
     if (!mutex.isLocked() && dialogCommitMutexes.get(dialogId) === mutex) dialogCommitMutexes.delete(dialogId);
   }
+}
+
+/** Test-only reset. */
+export function _clearDialogCommitGatesForTests(): void {
+  dialogCommitMutexes.clear();
 }
 
 /** A message key has no escaping: both dialog and message IDs may contain

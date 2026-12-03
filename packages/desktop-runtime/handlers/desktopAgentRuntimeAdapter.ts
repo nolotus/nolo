@@ -1,3 +1,4 @@
+import { resolveNativeToolDiscoveryProtocol } from "agent-runtime/toolDiscovery";
 import { registerDialogOwner } from "database-engine/dialogOwner";
 import { resolveSessionKey } from "../../agent-runtime/sessionIdentity";
 import { isSystemBuiltinTrustedAgentKey } from "core/builtinAgents";
@@ -31,9 +32,9 @@ import {
   type CredentialBroker,
 } from "agent-runtime";
 import { resolveAgentCallPlan, type AgentCallPlan, type WireFormat } from "agent-runtime/agentCallPlan";
+import { readExistingMachineId } from "connector/machineInfo";
 import { createCustomNativeProvider, type CustomNativeWire } from "agent-runtime/customNativeProvider";
 import { detectDeclaredCustomNativeWire } from "agent-runtime/customNativeWire";
-import { fetchAntigravityCloudCodeCompletion } from "agent-runtime/antigravityCloudCodeProvider";
 import { fetchAnthropicMessagesCompletion } from "agent-runtime/anthropicMessagesProvider";
 import { ensureCodexOAuthModelCatalog } from "agent-runtime/codexOAuthModelCatalog";
 import { fetchCodexResponsesCompletion } from "agent-runtime/codexResponsesProvider";
@@ -63,11 +64,10 @@ import { CHROME_CONNECTOR_ACCEPTED_TOOL_NAMES, CHROME_CONNECTOR_TOOL_NAMES } fro
 import { appendEnabledPackPromptPatches } from "ai/tools/toolPacks";
 import { createAgentKey, createTokenKey, createTokenStatsKey, dialogMessageRange } from "database/keys";
 import { isTombstoneRecord } from "database/tombstones";
-import { readDesktopAccountSettings } from "./desktopAccountSettings";
 import { buildTokenDialogIndexOps } from "ai/token/tokenDialogIndex";
 import { prepareTokenUsageData } from "ai/token/prepareTokenUsageData";
 import { applyTokenUsageToDayStats } from "ai/token/applyTokenUsageToDayStats";
-import format from "date-fns/format";
+import { formatLocalDate as format } from "core/dateDisplay";
 import { recordAgentAvailabilityFromResponse } from "./desktopAgentAvailability";
 
 export type DesktopAgentRuntimeActions = {
@@ -172,20 +172,9 @@ function stripChromeToolsFromRuntimeBinding(binding: unknown): unknown {
   };
 }
 
-export async function loadDesktopChromeConnectorEnabledFromRecordStore(args: {
-  store: Pick<DesktopAgentRuntimeRecordStore, "read">;
-  userId: string;
-  env: DesktopAgentRuntimeEnv;
-}): Promise<boolean> {
-  if (args.env.NOLO_DESKTOP !== "1") return false;
-  // 账号级 settings 走 desktopAccountSettings：按 TTL 与服务器对齐，
-  // 远端不可用时回退本地副本（不抛错、不清空偏好）。
-  const record = await readDesktopAccountSettings({
-    store: args.store,
-    userId: args.userId,
-  }).catch(() => null);
-  return Boolean(record && record.desktopChromeConnectorEnabled === true);
-}
+/** The desktop runtime is a separate process from the browser preference store. */
+export const isDesktopChromeConnectorEnabled = (env: DesktopAgentRuntimeEnv): boolean =>
+  env.NOLO_DESKTOP === "1" && env.NOLO_DESKTOP_CHROME_CONNECTOR_ENABLED === "1";
 
 function applyDesktopChromeConnectorCapabilityPack(args: {
   agentConfig: AgentRuntimeAgentConfig;
@@ -230,11 +219,7 @@ export async function loadDesktopAgentRuntimeAgentConfigFromRecordStore(args: {
       } as Record<string, unknown>,
     );
     if (!args.env) return agentConfig as AgentRuntimeAgentConfig;
-    const enabled = await loadDesktopChromeConnectorEnabledFromRecordStore({
-      store: args.store,
-      userId: args.userId,
-      env: args.env,
-    });
+    const enabled = isDesktopChromeConnectorEnabled(args.env);
     return applyDesktopChromeConnectorCapabilityPack({
       agentConfig,
       toolNames: agentConfig.toolNames ?? [],
@@ -265,12 +250,11 @@ export async function loadDesktopAgentRuntimeDialogHistoryFromRecordStore(args: 
  * Apply desktop tool-surface gating + optional Chrome connector pack after a
  * config is loaded from the record store or a request-scoped snapshot.
  */
-export async function finalizeDesktopAgentRuntimeLoadedConfig(args: {
+export function finalizeDesktopAgentRuntimeLoadedConfig(args: {
   agentConfig: AgentRuntimeAgentConfig;
-  store: Pick<DesktopAgentRuntimeRecordStore, "read">;
   userId: string;
   env: DesktopAgentRuntimeEnv;
-}): Promise<AgentRuntimeAgentConfig> {
+}): AgentRuntimeAgentConfig {
   const rawRecord = (args.agentConfig as any).rawRecord ?? {};
   const ownerId = asOptionalTrimmedString(rawRecord.userId) ?? null;
   const agentKey = rawRecord.dbKey ?? args.agentConfig.key;
@@ -284,11 +268,7 @@ export async function finalizeDesktopAgentRuntimeLoadedConfig(args: {
     trustedPrivateInvocation: isSystemBuiltinTrustedAgentKey(agentKey),
     runtimeHost: "desktop",
   });
-  const chromeEnabled = await loadDesktopChromeConnectorEnabledFromRecordStore({
-    store: args.store,
-    userId: args.userId,
-    env: args.env,
-  });
+  const chromeEnabled = isDesktopChromeConnectorEnabled(args.env);
   const gatedConfig = applyDesktopChromeConnectorCapabilityPack({
     agentConfig: args.agentConfig,
     toolNames: toolSurface.finalToolNames,
@@ -341,7 +321,6 @@ export function createDesktopAgentRuntimeRecordStoreReadActions(args: {
       if (!agentConfig) return agentConfig;
       return finalizeDesktopAgentRuntimeLoadedConfig({
         agentConfig,
-        store: args.store,
         userId,
         env: args.env,
       });
@@ -386,7 +365,6 @@ export function createDesktopAgentRuntimeRequestScopedActions(args: {
         const fromSnapshot = agentRuntimeConfigFromDesktopSnapshot(agentSnapshot);
         return finalizeDesktopAgentRuntimeLoadedConfig({
           agentConfig: fromSnapshot,
-          store: args.store,
           userId,
           env: args.env,
         });
@@ -423,6 +401,16 @@ export async function saveDesktopAgentRuntimeTurnToRecordStore(args: {
   createId: () => string;
   workspaceRoot?: string;
   workspaceAuthorized?: boolean;
+  /** Optional isolated env (e.g. custom NOLO_HOME) forwarded to readExistingMachineId. */
+  env?: DesktopAgentRuntimeEnv;
+  /**
+   * Existing local machine identity recorded as dialog origin metadata.
+   * Defaults to a strictly read-only read of `NOLO_HOME/machine-id` (never
+   * minted, never hostname-derived, no file/directory creation), so an
+   * unregistered device persists no `machineId` and the turn still saves.
+   * Evidence only: `dialog.runtimeBinding.target` is never touched.
+   */
+  originMachineId?: string;
 }) {
   let existingDialog: Record<string, unknown> | null = null;
   if (args.input.continueDialogId) {
@@ -430,6 +418,8 @@ export async function saveDesktopAgentRuntimeTurnToRecordStore(args: {
     const record = await args.store.read(dialogKey, { remote: false });
     existingDialog = record && typeof record === "object" ? record as Record<string, unknown> : null;
   }
+
+  const originMachineId = args.originMachineId ?? readExistingMachineId(args.env);
 
   const plan = buildAgentRuntimeDialogWritePlan({
     input: args.input,
@@ -440,6 +430,7 @@ export async function saveDesktopAgentRuntimeTurnToRecordStore(args: {
     runtimeHost: "desktop",
     runtimeMetadata: {
       ...(args.workspaceRoot ? { worktreePath: args.workspaceRoot } : {}),
+      ...(originMachineId ? { machineId: originMachineId } : {}),
       ...(args.workspaceRoot && args.workspaceAuthorized
         ? {
             workspaceKind:
@@ -560,6 +551,7 @@ export function createDesktopAgentRuntimeRecordStoreActions(args: {
       userId,
       now: args.now,
       createId: args.createId,
+      env: args.env,
       workspaceRoot: args.getWorkspaceRoot?.() ?? args.workspaceRoot,
       workspaceAuthorized: args.getWorkspaceAuthorized?.() ?? args.workspaceAuthorized,
     }),
@@ -681,6 +673,7 @@ async function resolveDesktopCustomNativeProvider(args: {
   if (!providerConfig.apiKey) return null;
   return createCustomNativeProvider({
     wire: args.wire,
+    toolDiscoveryEnv: args.env,
     model: providerConfig.model,
     // 契约端点（chat/completions 形状）；native 路径由共享执行器按 wire 拼。
     endpoint: providerConfig.endpoint,
@@ -732,7 +725,8 @@ export async function resolveDesktopOpenAiCompatibleProvider(args: {
     model: providerConfig.model,
     complete: async (messages, options) =>
       executeOpenAiCompatibleChatCompletion({
-        providerConfig: options?.max_tokens !== undefined ? { ...providerConfig, requestOptions: { ...providerConfig.requestOptions, max_tokens: options.max_tokens } } : providerConfig,
+        providerConfig: { ...providerConfig, enableToolDiscovery: false,
+          ...(options?.max_tokens !== undefined ? { requestOptions: { ...providerConfig.requestOptions, max_tokens: options.max_tokens } } : {}) },
         messages,
         tools: args.tools as any,
         fetchImpl,
@@ -914,28 +908,6 @@ export async function resolveDesktopConfiguredProvider(args: {
       ...(tools.length > 0 ? { tools } : {}),
     });
 
-    if (ref === "claude") {
-      return {
-        model,
-        complete: async (messages, options) => {
-          const result = await fetchAnthropicMessagesCompletion({
-            signal: options?.signal,
-            ...(options?.noRetries ? { noRetries: true as const } : {}),
-            agentConfig: args.agentConfig,
-            accessToken,
-            openAiBody: openAiBody(messages),
-            fetchImpl,
-          });
-          if (result.status !== 200) {
-            await recordAgentAvailabilityFromResponse({ agent: args.agentConfig as any, status: result.status, body: result.body });
-            throw new Error(`local Claude OAuth provider failed: HTTP ${result.status} ${JSON.stringify(result.body)}`);
-          }
-          await recordAgentAvailabilityFromResponse({ agent: args.agentConfig as any, status: result.status, body: result.body });
-          return completeFromOpenAiShape(result.body, messages, options?.onTextDelta);
-        },
-      };
-    }
-
     if (ref === "chatgpt") {
       const credential = (args.oauthTokenStore ?? createOAuthTokenStore()).read("chatgpt");
       return {
@@ -966,51 +938,6 @@ export async function resolveDesktopConfiguredProvider(args: {
           }
           await recordAgentAvailabilityFromResponse({ agent: args.agentConfig as any, status: result.status, body: result.body });
           return completeFromOpenAiShape(result.body, messages, options?.onTextDelta);
-        },
-      };
-    }
-
-    if (ref === "antigravity") {
-      const credential = (args.oauthTokenStore ?? createOAuthTokenStore()).read("antigravity");
-      return {
-        model,
-        complete: async (messages, options) => {
-          const result = await fetchAntigravityCloudCodeCompletion({
-            signal: options?.signal,
-            agentConfig: args.agentConfig,
-            accessToken,
-            metadata: credential?.metadata ?? null,
-            openAiBody: openAiBody(messages),
-            onTextDelta: options?.onTextDelta,
-            onReasoningDelta: options?.onReasoningDelta,
-            fetchImpl,
-          });
-          await recordAgentAvailabilityFromResponse({ agent: args.agentConfig as any, status: result.status, body: result.body });
-          if (result.providerFailure) {
-            return {
-              content: "",
-              model,
-              provider: args.agentConfig.provider || "google-antigravity",
-              finish_reason: "error",
-              stream_complete: true,
-              error: true,
-              errorMessage: result.providerFailure.message,
-              providerEvents: result.providerEvents,
-              providerFailure: result.providerFailure,
-              runtimeProviderFailure: result.runtimeProviderFailure,
-              trace: messages,
-            };
-          }
-          if (result.status !== 200) {
-            throw new Error(`local Antigravity OAuth provider failed: HTTP ${result.status} ${JSON.stringify(result.body)}`);
-          }
-          const res = completeFromOpenAiShape(result.body, messages);
-          return {
-            ...res,
-            providerEvents: result.providerEvents,
-            ...(result.providerFailure ? { providerFailure: result.providerFailure } : {}),
-            ...(result.runtimeProviderFailure ? { runtimeProviderFailure: result.runtimeProviderFailure } : {}),
-          };
         },
       };
     }
@@ -1111,7 +1038,10 @@ export async function resolveDesktopConfiguredProvider(args: {
   const customNativeWire = resolveDesktopCustomNativeWire({
     callPlan,
     agentConfig: args.agentConfig,
-  });
+  }) ?? (resolveNativeToolDiscoveryProtocol({
+    provider: "anthropic", model: args.agentConfig.model ?? "", endpoint: args.agentConfig.customProviderUrl ?? "",
+    apiFormat: "anthropic-messages", optInFlag: args.env.NOLO_NATIVE_TOOL_DISCOVERY === "1",
+  }) === "anthropic-hosted" ? "anthropic-messages" : null);
   if (customNativeWire) {
     const customNativeProvider = await resolveDesktopCustomNativeProvider({
       wire: customNativeWire,

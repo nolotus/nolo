@@ -7,11 +7,20 @@ import { toErrorMessage } from "core/errorMessage";
 import {
   createCliAuthorityBrokerClient,
   createCliAuthorityBrokerSocketInvoker,
+  createCliAuthorityDialogTurnClient,
   isCliAuthorityBrokerTimeoutError,
   isCliAuthorityBrokerUnavailableError,
 } from "../database-engine/cliAuthorityBrokerClient";
 import type { CliAuthorityBrokerClientOptions } from "../database-engine/cliAuthorityBrokerClient";
+import { CLI_AUTHORITY_BROKER_PROTOCOL_VERSION } from "../database-engine/cliAuthorityBrokerTypes";
+import type { DialogTurnAuthority } from "shared/contracts/dialogTurnAuthority";
+import {
+  attachLocalDialogTurnAuthority,
+  propagateLocalDialogTurnAuthority,
+  resolveLocalDialogTurnAuthority,
+} from "./client/localDialogTurnAuthority";
 import { startCliAuthorityBrokerProcess } from "./cliAuthorityBrokerProcess";
+import { getLogger } from "./diagnostics";
 import { loadCliAuthorityBrokerTls } from "./cliAuthorityBrokerTls";
 import type { CliAuthorityBrokerServerOptions } from "../database-engine/cliAuthorityBrokerServer";
 import {
@@ -143,6 +152,33 @@ function verifyBrokerDatabase(args: { endpoint: string; metadataPath: string; db
   }
 }
 
+function readBrokerUpgradeMetadata(args: { endpoint: string; metadataPath: string }) {
+  try {
+    const metadata = JSON.parse(fs.readFileSync(args.metadataPath, "utf8"));
+    if (metadata.endpoint !== args.endpoint || !isBrokerPid(metadata.pid)) return undefined;
+    return {
+      pid: metadata.pid,
+      supervisorPid: isBrokerPid(metadata.supervisorPid) ? metadata.supervisorPid : undefined,
+      protocolVersion: metadata.protocolVersion === undefined ? 1 : metadata.protocolVersion,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function isBrokerPid(pid: unknown): pid is number {
+  return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
+}
+
+function brokerPidHasExited(pid: number): boolean {
+  try {
+    process.kill(pid, 0); // Liveness probe only; never signal an existing broker to stop.
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
 function findLegacyBrokerOwner(args: { endpoint: string; metadataPath: string; dbPath: string }): number | undefined {
   try {
     const metadata = JSON.parse(fs.readFileSync(args.metadataPath, "utf8"));
@@ -172,15 +208,14 @@ export async function connectCliAuthorityBroker(args: {
 
   async function connectClient() {
     const invoke = createCliAuthorityBrokerSocketInvoker({ endpoint: args.endpoint, tls: args.tls });
+    const readBrokerProcess = () => readBrokerUpgradeMetadata(args);
+    const clientOptions = { endpoint: args.endpoint, invoke, readBrokerProcess };
     const client = deps.createClient({
-      endpoint: args.endpoint,
-      invoke: async (request) => {
-        if (request.type !== "status" || !deps.verifyBroker) return invoke(request);
-        const response = await invoke({ type: "status", includeLocation: true });
-        if (response.ok && response.result.type === "status") deps.verifyBroker(args, response.result.location);
-        return response;
-      },
+      ...clientOptions,
+      requireDialogTurn: true,
+      ...(deps.verifyBroker ? { verifyLocation: (location?: string) => deps.verifyBroker!(args, location) } : {}),
     });
+    attachLocalDialogTurnAuthority(client, createCliAuthorityDialogTurnClient(clientOptions));
 
     const backoffSchedule = deps.attachBackoffMs?.length
       ? deps.attachBackoffMs
@@ -230,6 +265,15 @@ export async function connectCliAuthorityBroker(args: {
         if (!isTransientBrokerOpenError(error)) throw error;
         lastAttachError = error;
       }
+    }
+
+    const metadata = readBrokerProcess();
+    if (metadata && Number.isInteger(metadata.protocolVersion) && metadata.protocolVersion >= 1 &&
+        metadata.protocolVersion < CLI_AUTHORITY_BROKER_PROTOCOL_VERSION && brokerPidHasExited(metadata.pid) &&
+        (metadata.supervisorPid === undefined || brokerPidHasExited(metadata.supervisorPid))) {
+      getLogger("cli.authorityBroker").warn(
+        `Stale CLI Authority Broker metadata at ${args.metadataPath} for ${args.endpoint} (protocol ${metadata.protocolVersion}, worker PID ${metadata.pid}). The recorded broker is no longer running; attempting normal startup with protocol ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION} on the same database.`,
+      );
     }
 
     try {
@@ -334,7 +378,7 @@ export async function connectCliAuthorityBroker(args: {
     }
   }
 
-  return {
+  const wrappedStore: AuthorityStore = {
     get location() {
       return client.location;
     },
@@ -351,6 +395,13 @@ export async function connectCliAuthorityBroker(args: {
           throw new Error("CLI authority broker does not support conditionalPut");
         }
         return activeClient.conditionalPut(key, expectedRevision, value);
+      }),
+    conditionalDelete: (key: string, expectedRevision: number) =>
+      runWithSelfHealing((activeClient) => {
+        if (!activeClient.conditionalDelete) {
+          throw new Error("CLI authority broker does not support conditionalDelete");
+        }
+        return activeClient.conditionalDelete(key, expectedRevision);
       }),
     put: (key: string, value: unknown) =>
       runWithSelfHealing((activeClient) => activeClient.put(key, value)),
@@ -420,6 +471,29 @@ export async function connectCliAuthorityBroker(args: {
       })();
     },
   } satisfies AuthorityStore;
+
+  const dialogTurnAuthority: DialogTurnAuthority = {
+    getDialogTurnState: (input) =>
+      runWithSelfHealing((activeClient) =>
+        resolveLocalDialogTurnAuthority(activeClient).getDialogTurnState(input)),
+    beginDialogTurn: (input) =>
+      runWithSelfHealing((activeClient) =>
+        resolveLocalDialogTurnAuthority(activeClient).beginDialogTurn(input)),
+    heartbeatDialogTurn: (input) =>
+      runWithSelfHealing((activeClient) =>
+        resolveLocalDialogTurnAuthority(activeClient).heartbeatDialogTurn(input)),
+    endDialogTurn: (input) =>
+      runWithSelfHealing((activeClient) =>
+        resolveLocalDialogTurnAuthority(activeClient).endDialogTurn(input)),
+    commitDialogTurn: (input) =>
+      runWithSelfHealing((activeClient) =>
+        resolveLocalDialogTurnAuthority(activeClient).commitDialogTurn(input)),
+    patchDialogMetadata: (input) =>
+      runWithSelfHealing((activeClient) =>
+        resolveLocalDialogTurnAuthority(activeClient).patchDialogMetadata(input)),
+  };
+
+  return attachLocalDialogTurnAuthority(wrappedStore, dialogTurnAuthority);
 }
 
 export async function getDefaultCliLocalRuntimeAuthority(
@@ -433,9 +507,13 @@ export async function getDefaultCliLocalRuntimeAuthority(
   // NOLO_HOME in the caller's env still wins.
   const ambientNoloHome = process.env.NOLO_HOME?.trim();
   const ambientBrokerPort = process.env.NOLO_CLI_AUTHORITY_BROKER_PORT?.trim();
+  const callerHome = options.env?.NOLO_HOME?.trim();
+  const homeOverridden = Boolean(callerHome && callerHome !== ambientNoloHome);
   const env = {
     ...(ambientNoloHome ? { NOLO_HOME: ambientNoloHome } : {}),
-    ...(ambientBrokerPort ? { NOLO_CLI_AUTHORITY_BROKER_PORT: ambientBrokerPort } : {}),
+    ...(ambientBrokerPort && !homeOverridden
+      ? { NOLO_CLI_AUTHORITY_BROKER_PORT: ambientBrokerPort }
+      : {}),
     ...(options.env ?? process.env),
   };
   const dbPath = resolveCliLocalRuntimeDbPath({
@@ -472,14 +550,24 @@ export async function getDefaultCliLocalRuntimeDb(
   options: ResolveCliLocalRuntimeAuthorityOptions = {}
 ) {
   const authorityStore = await getDefaultCliLocalRuntimeAuthority(options);
-  return createLegacyServerDb(authorityStore);
+  const legacyDb = createLegacyServerDb(authorityStore);
+  if (typeof authorityStore.conditionalPut === "function") {
+    (legacyDb as typeof legacyDb & { conditionalPut?: AuthorityStore["conditionalPut"] }).conditionalPut =
+      authorityStore.conditionalPut.bind(authorityStore);
+  }
+  return propagateLocalDialogTurnAuthority(authorityStore, legacyDb);
+}
+
+export async function getDefaultCliLocalDialogTurnAuthority(
+  options: ResolveCliLocalRuntimeAuthorityOptions = {}
+): Promise<DialogTurnAuthority> {
+  const authorityStore = await getDefaultCliLocalRuntimeAuthority(options);
+  return resolveLocalDialogTurnAuthority(authorityStore);
 }
 
 
 /** Narrow lifecycle entry for local MCP consumers: generated, never-reused IDs;
- * no delete, explicit-ID create, or unconditional write capability is exposed.
- * Disabling is an update with enabled:false, not deletion. Callers must not mix raw
- * authority writes into this namespace. No storage-generation/ABA guarantee is made.
+ * Compare-and-swap only. Never mix raw authority writes into this namespace.
  */
 export function createCliLocalMcpConnectionRevisionWriter(
   authority: AuthorityStore,
@@ -489,7 +577,13 @@ export function createCliLocalMcpConnectionRevisionWriter(
   const prefix = `mcp-private:v1:${encodeURIComponent(authenticatedUserId)}:connection:`;
   const conditionalPut = authority.conditionalPut?.bind(authority);
   if (!conditionalPut) throw new Error("CLI authority broker does not support conditionalPut");
+  const validId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
   return {
+    async remove(id: string, expectedRevision: number) {
+      if (!validId(id) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("Invalid local MCP connection identity or revision");
+      if (!authority.conditionalDelete) throw new Error("CLI authority broker does not support conditionalDelete");
+      return authority.conditionalDelete(prefix + id, expectedRevision);
+    },
     async create(value: Record<string, unknown>) {
       const id = randomUUID();
       const result = await conditionalPut(prefix + id, null, { ...value, revision: 1 });
@@ -497,11 +591,47 @@ export function createCliLocalMcpConnectionRevisionWriter(
       return { id, ...result };
     },
     async update(id: string, expectedRevision: number, value: Record<string, unknown>) {
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ||
+      if (!validId(id) ||
           !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision >= Number.MAX_SAFE_INTEGER) {
         throw new Error("Invalid local MCP connection identity or revision");
       }
       return conditionalPut(prefix + id, expectedRevision, { ...value, revision: expectedRevision + 1 });
+    },
+  };
+}
+
+/** Local-only authority namespace. All writes require broker CAS; IDs are never reused. */
+export function createCliLocalAutomationRevisionWriter(authority: AuthorityStore, authenticatedUserId: string) {
+  if (!authenticatedUserId) throw new Error("Local automation owner is required");
+  const prefix = `local-automation:v1:${encodeURIComponent(authenticatedUserId)}:`;
+  const conditionalPut = authority.conditionalPut?.bind(authority);
+  const conditionalDelete = authority.conditionalDelete?.bind(authority);
+  if (!conditionalPut || !conditionalDelete) throw new Error("CLI authority broker does not support automation CAS");
+  const key = (id: string) => {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) {
+      throw new Error("Invalid local automation ID");
+    }
+    return prefix + id;
+  };
+  const revision = (expected: number) => {
+    if (!Number.isSafeInteger(expected) || expected < 1 || expected >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Invalid local automation revision");
+    }
+    return expected;
+  };
+  return {
+    prefix,
+    key,
+    async create<T extends object>(value: T) {
+      const id = randomUUID();
+      const row = { ...value, id, revision: 1 };
+      return { row, result: await conditionalPut(key(id), null, row) };
+    },
+    update(id: string, expected: number, value: object) {
+      return conditionalPut(key(id), revision(expected), { ...value, id, revision: expected + 1 });
+    },
+    remove(id: string, expected: number) {
+      return conditionalDelete(key(id), revision(expected));
     },
   };
 }

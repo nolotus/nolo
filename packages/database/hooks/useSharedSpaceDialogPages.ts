@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  getEmptySessionTombstones,
+  getSessionTombstones,
+  subscribeSessionTombstones,
+} from "../userDataEvents";
 import { fetchSharedSpaceDialogPage, type SharedSpaceDialogSummary } from "database/client/sharedSpaceDialogPage";
 import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
 
@@ -376,9 +381,24 @@ export function useSharedSpaceDialogPages({ enabled, spaceIds, account, token, o
     await runLoad(requested === undefined ? null : normalizeSpaceId(requested), { retryFailed });
   }, [runLoad]);
   useEffect(() => { if (enabled) void loadMore(); }, [loadMore, enabled, identityKey]);
+  const tombstones = useSyncExternalStore(
+    subscribeSessionTombstones,
+    getSessionTombstones,
+    getEmptySessionTombstones,
+  );
   const valid = state.key === identityKey;
   const recordsBySpace: Record<string, SharedSpaceDialogSummary[]> = valid
-    ? Object.fromEntries(sortedSpaces.map((space) => [space, sortedOrigins.flatMap((origin) => state.sources[`${space}\n${origin}`] ?? [])]))
+    ? Object.fromEntries(
+        sortedSpaces.map((space) => [
+          space,
+          sortedOrigins
+            .flatMap((origin) => state.sources[`${space}\n${origin}`] ?? [])
+            .filter((record) => {
+              const key = record.contentKey || record.dbKey;
+              return !key || !tombstones.has(key);
+            }),
+        ]),
+      )
     : {};
   const pendingSourceCount = valid
     ? sortedSpaces.reduce((sum, space) => sum + sortedOrigins.filter((origin) => {

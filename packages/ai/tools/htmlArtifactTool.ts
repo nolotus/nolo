@@ -1,3 +1,4 @@
+import { selectEntities } from "database/dbSlice";
 import { callToolApi } from "./toolApiClient";
 import { resolveToolAttributionContext } from "./memoryToolContext";
 import { isDialogRecordKeyForId } from "database/dialogKey";
@@ -109,8 +110,9 @@ const resolveArtifactDialogKey = (thunkApi: any, explicitDialogKey?: string, con
   });
   if (context?.dialogKey?.trim()) return context.dialogKey.trim();
   // The shared resolver has already established a unique loaded owner/id match.
-  return Object.keys(state.db.entities).find((key) =>
-    isDialogRecordKeyForId(key, dialogId) && state.db.entities[key]?.id?.trim() === dialogId
+  const entities = selectEntities(state);
+  return Object.keys(entities).find((key) =>
+    isDialogRecordKeyForId(key, dialogId) && entities[key]?.id?.trim() === dialogId
   )!;
 };
 

@@ -18,6 +18,7 @@
 // decided by AGENT_SELECTION_PRIORITY_INSTRUCTIONS. Every failure path returns
 // the listAgents result unchanged; this module never throws to the caller.
 
+import { isEmptyListAgentsFragmentRequest } from "core/listAgentsFragment";
 import { scrubSecrets } from "../../agent-runtime/secretScrubber";
 import { sanitizeToolOutputText } from "../../agent-runtime/toolOutputSanitizer";
 import { LIST_AGENTS_PAGE_BUDGET } from "./toolOutputPolicy";
@@ -654,6 +655,7 @@ async function loadCachedSpeedSamples(
 
 export interface InjectSpeedContextOptions {
   compactPage?: boolean;
+  targetedRecheck?: boolean;
   fragmentOffset?: number | string;
   fragmentAgentKey?: string;
   fragmentDigest?: string;
@@ -726,7 +728,7 @@ async function serializeCompactAgentPage(parsed: any, samples: SpeedSamplesByMod
   const candidates = parsed.agents as any[];
   const availableCount = typeof parsed.availableCount === "number" ? parsed.availableCount : parsed.total;
   const groups = Array.isArray(parsed.credentialGroups) ? parsed.credentialGroups : [];
-  if (options.fragmentOffset !== undefined) {
+  if (!isEmptyListAgentsFragmentRequest(options)) {
     const fragmentOffset = Number(options.fragmentOffset);
     const agentKey = candidates[0]?.agentKey;
     if ((typeof options.fragmentOffset !== "number" && (typeof options.fragmentOffset !== "string" || !/^\d+$/.test(options.fragmentOffset))) || !Number.isSafeInteger(fragmentOffset) || fragmentOffset < 0 || typeof agentKey !== "string" || agentKey !== options.fragmentAgentKey) {
@@ -779,7 +781,7 @@ async function serializeCompactAgentPage(parsed: any, samples: SpeedSamplesByMod
     let end = Math.min(serialized.length, fragmentOffset + 3000);
     if (end < serialized.length && /[\uD800-\uDBFF]/.test(serialized[end - 1]) && /[\uDC00-\uDFFF]/.test(serialized[end])) end--;
     const fragment = serialized.slice(fragmentOffset, end);
-    const result = JSON.stringify({ success: true, agentKey, offset, digest, fragment, fragmentOffset, nextFragmentOffset: end, hasMoreFragments: end < serialized.length, nextOffset: offset + 1, ...(speedContext ? { speedContext: cleanText(speedContext) } : {}) });
+    const result = JSON.stringify({ success: true, agentKey, offset, digest, fragment, fragmentOffset, nextFragmentOffset: end, hasMoreFragments: end < serialized.length, nextOffset: offset + 1, ...(options.targetedRecheck ? { poolComplete: false } : {}), ...(speedContext ? { speedContext: cleanText(speedContext) } : {}) });
     return fits(result) ? result : JSON.stringify({ success: false, error: "LIST_AGENTS_FRAGMENT_METADATA_TOO_LARGE", offset });
   }
 

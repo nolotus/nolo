@@ -4,6 +4,7 @@ import { getMemoryEvidenceVNextStrict, listMemoryStatesForEntityVNext, loadMemor
 import type { MemoryStateVNext } from "./types";
 
 export type WorkStatus = "active" | "paused" | "completed" | "cancelled";
+export const isClosedWorkStatus = (status: WorkStatus) => status === "completed" || status === "cancelled";
 /** Host constructs this after authorization of owner, space, dialog and source references. */
 export interface WorkContextScope { ownerId: string; spaceId: string | null; dialogId: string }
 export interface WorkContextValue {
@@ -28,10 +29,23 @@ const validScope = (s: WorkContextScope) => { if (!s || !bounded(s.ownerId, 256)
 function validValue(v: unknown): v is WorkContextValue {
   return object(v) && v.version === 1 && Number.isSafeInteger(v.revision) && (v.revision as number) > 0 && statuses.includes(v.status as WorkStatus) && bounded(v.goal, 4096) && list(v.constraints, 50, 2048) && list(v.openItems, 50, 2048) && (v.nextStep === undefined || (typeof v.nextStep === "string" && v.nextStep.length <= 4096)) && list(v.latestSourceRefs, 20, 2048) && v.latestSourceRefs.length > 0 && (v.spaceId === null || bounded(v.spaceId, 256)) && list(v.dialogIds, 100, 512) && v.dialogIds.length > 0;
 }
+function workGoalError(code: string, message: string) {
+  return Object.assign(new Error(message), { code });
+}
+
+/** Pure goal validation, also used before the CLI crosses the storage boundary. */
+export function validateWorkContextGoal(patch: unknown, creating: boolean): void {
+  const goal = object(patch) ? patch.goal : undefined;
+  if (goal === undefined) {
+    if (creating) throw workGoalError("WORK_MEMORY_GOAL_REQUIRED", "goal required: new work needs a real patch.goal (nonblank, up to 4096 characters).");
+  } else if (!bounded(goal, 4096)) {
+    throw workGoalError("WORK_MEMORY_INVALID_GOAL", "invalid goal: patch.goal must be a nonblank string up to 4096 characters; omit it on update to keep the existing goal.");
+  }
+}
+
 function validPatch(p: WorkContextPatch) {
   if (!object(p) || Object.keys(p).some(k => !["status", "goal", "constraints", "openItems", "nextStep"].includes(k))) throw new Error("invalid patch");
   if (p.status !== undefined && !statuses.includes(p.status)) throw new Error("invalid status");
-  if (p.goal !== undefined && !bounded(p.goal, 4096)) throw new Error("invalid goal");
   if (p.nextStep !== undefined && (typeof p.nextStep !== "string" || p.nextStep.length > 4096)) throw new Error("invalid nextStep");
   for (const a of [p.constraints, p.openItems]) if (a !== undefined && !list(a, 50, 2048)) throw new Error("invalid list");
 }
@@ -39,9 +53,10 @@ function validPatch(p: WorkContextPatch) {
 export async function updateWorkContext(db: any, scope: WorkContextScope, input: WorkContextInput): Promise<WorkContextResult> {
   validScope(scope);
   if (!object(input) || Object.keys(input).some(k => !["activityId", "expectedRevision", "itemKey", "originRef", "changeId", "sourceRefs", "patch"].includes(k))) throw new Error("invalid input");
+  const creating = input.activityId === undefined;
+  validateWorkContextGoal(input.patch, creating);
   validPatch(input.patch);
   if (!bounded(input.changeId, 256) || !list(input.sourceRefs, 20, 2048) || !input.sourceRefs.length) throw new Error("source and changeId required");
-  const creating = input.activityId === undefined;
   if (creating && (!bounded(input.itemKey, 256) || !bounded(input.originRef, 2048) || input.expectedRevision !== undefined)) throw new Error("origin and itemKey required");
   if (!creating && (!bounded(input.activityId, 256) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision! < 1 || input.itemKey !== undefined || input.originRef !== undefined)) throw new Error("activityId and revision required");
   const activityId = creating ? `work-${hash([scope.ownerId, scope.spaceId, input.originRef, input.itemKey])}` : input.activityId!;
@@ -66,7 +81,6 @@ export async function updateWorkContext(db: any, scope: WorkContextScope, input:
     if ((creating && current) || (!creating && (!old || old.revision !== input.expectedRevision))) {
       result = { activityId, revision: old?.revision ?? 0, outcome: "conflict" }; return { action: "no_op", reason: "revision conflict" };
     }
-    if (!old && !input.patch.goal) throw new Error("goal required");
     const status = input.patch.status ?? old?.status ?? "active";
     const dialogIds = [...new Set([...(old?.dialogIds ?? []), scope.dialogId])];
     if (dialogIds.length > 100) throw new Error("dialog association limit exceeded");

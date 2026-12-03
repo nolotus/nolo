@@ -16,7 +16,7 @@ import { isRoutableContentActive } from "create/space/contentKeyUtils";
  */
 
 /** Primary Rail destinations. */
-export type RailView = "home" | "favorites" | "explore" | "music" | "calendar";
+export type RailView = "home" | "favorites" | "explore";
 
 /**
  * Home content views (a filter of Home, never Rail destinations).
@@ -33,8 +33,6 @@ export const RAIL_VIEW_PATHS: Record<RailView, string> = {
   home: "/",
   favorites: "/favorites",
   explore: "/explore",
-  music: "/music",
-  calendar: "/calendar",
 };
 
 /**
@@ -45,8 +43,6 @@ export const RAIL_VIEW_PATHS: Record<RailView, string> = {
  */
 export function resolveRailView(pathname: string | undefined | null): RailView {
   if (!pathname) return "home";
-  if (pathname === "/music") return "music";
-  if (pathname === "/calendar") return "calendar";
   if (pathname === RAIL_VIEW_PATHS.favorites) return "favorites";
   if (
     pathname === RAIL_VIEW_PATHS.explore ||
@@ -105,7 +101,7 @@ export function resolveRailSelection({
   pathname: string | undefined | null;
   railView?: RailView;
   promoted: readonly RailPromotedShortcut[];
-  favoriteKeys: ReadonlySet<string>;
+  favoriteKeys?: ReadonlySet<string>;
   userId?: string | null;
 }): {
   activeView: RailView | null;
@@ -116,7 +112,7 @@ export function resolveRailSelection({
     return { activeView: destination, activeQuickKey: null };
   }
   for (const item of promoted) {
-    if (!favoriteKeys.has(item.key)) continue;
+    if (favoriteKeys && !favoriteKeys.has(item.key)) continue;
     if (
       pathOf(item.path) === pathname ||
       isRoutableContentActive({

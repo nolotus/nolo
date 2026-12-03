@@ -1,10 +1,9 @@
 export const deleteMemoryFunctionSchema = {
   name: "deleteMemory",
   description: [
-    "在用户明确要求下，删除当前用户自身权限范围内的长期记忆（物理删除，不可逆）。",
-    "【两阶段确认】confirmed: false（默认）只做 Dry-Run 预检并返回匹配总数与预览；向用户汇报预检结果、得到明确确认后才传 confirmed: true 真正执行。",
-    "【权限边界】仅限当前用户拥有的记忆（ownerType: user），严禁删除他人或系统数据。",
-    "【禁止全量清空】必须至少给一项过滤条件（ids / contentKeyword / kinds / tags）。",
+    "仅用户明确要求才可物理删除（不可逆）；仅当前用户自有记忆（ownerType: user），禁止删他人/系统数据。",
+    "禁止全量清空：至少一项过滤（ids / contentKeyword / kinds / tags）。",
+    "confirmed:false（默认）预检匹配总数、预览和 deletionToken；给用户完整待删清单并获明确确认，才带 token 传 confirmed:true 执行。",
   ].join("\n"),
   parameters: {
     type: "object",
@@ -12,11 +11,11 @@ export const deleteMemoryFunctionSchema = {
       ids: {
         type: "array",
         items: { type: "string" },
-        description: "可选。要精确删除的记忆 ID 列表。",
+        description: "精确记忆 ID。",
       },
       contentKeyword: {
         type: "string",
-        description: "可选。按内容关键词/子串匹配。",
+        description: "内容子串。",
       },
       kinds: {
         type: "array",
@@ -24,21 +23,21 @@ export const deleteMemoryFunctionSchema = {
           type: "string",
           enum: ["episodic", "semantic", "procedural"],
         },
-        description: "可选。按记忆类型过滤。",
+        description: "类型过滤。",
       },
       tags: {
         type: "array",
         items: { type: "string" },
-        description: "可选。按标签过滤。",
+        description: "标签过滤。",
       },
       confirmed: {
         type: "boolean",
-        description: "可选。两阶段确认标志：初次 false（仅预览），用户明确确认后才传 true。",
+        description: "默认仅预检。",
         default: false,
       },
       deletionToken: {
         type: "string",
-        description: "可选。预检返回的防篡改 token，确认阶段带回以保证原子性。",
+        description: "确认时原样回传预检防篡改 token，保证原子性。",
       },
       reason: {
         type: "string",

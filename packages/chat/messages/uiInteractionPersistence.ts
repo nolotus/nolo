@@ -1,6 +1,11 @@
+import { sha256Hex } from "core/sha256";
 import { normalizeAskChoiceArgs, type AskChoiceQuestion } from "ai/tools/askChoiceState";
-import { parseUiCard } from "ai/tools/uiCardSchema";
-import { buildAskChoiceResolution, type AskChoiceResolution } from "./askChoicePersistence";
+import {
+  findUiCardSendMessageAction,
+  parseUiCard,
+  UI_STABLE_ID_PATTERN,
+} from "ai/tools/uiCardSchema";
+import { buildAskChoiceResolution, isAskChoiceResolved, type AskChoiceResolution } from "./askChoicePersistence";
 
 function normalizedCardQuestions(card: unknown): AskChoiceQuestion[] {
   const parsed = parseUiCard(card);
@@ -91,4 +96,49 @@ export function buildUiInteractionPersistChanges(rawData: unknown, resolution: u
   const { selected: _oldSelected, cancelled: _cancelled, ...rest } = source;
   void _oldSelected; void _cancelled;
   return { ...rest, ...canonicalResolution, type: "show_interaction" as const };
+}
+
+/**
+ * Persist a `sendMessage` (next-step button) click: the card stays intact, the
+ * record lands in `phase: "submitted"` with `submittedActionId`.
+ *
+ * Contract:
+ * - returns the full next rawData (card preserved), same flat shape as
+ *   `buildUiInteractionPersistChanges` — hosts persist it as the tool message
+ *   content;
+ * - the caller supplies only the clicked button id, never the text: the
+ *   outbound message lives on the parsed card and is read back from the
+ *   returned record (`findUiCardSendMessageAction(next.card).userMessage`);
+ * - the id must be a stable id that exists on the parsed card;
+ * - an already submitted/cancelled card is rejected (no double send);
+ * - the legacy `submit` / `openApp` actions are untouched: this path sends a
+ *   plain user turn and executes nothing.
+ */
+export function buildUiInteractionSendMessagePersistChanges(
+  rawData: unknown,
+  actionId: string,
+): Record<string, unknown> {
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) throw new Error("Invalid show_interaction source");
+  const source = rawData as Record<string, unknown>;
+  if (source.type !== "show_interaction") throw new Error("Invalid show_interaction source");
+  const parsed = parseUiCard(source.card);
+  if (!parsed.ok) throw new Error(`Invalid show_interaction card: ${parsed.error}`);
+  if (isAskChoiceResolved(source) || source.submittedActionId !== undefined) throw new Error("show_interaction already submitted");
+  if (typeof actionId !== "string" || !UI_STABLE_ID_PATTERN.test(actionId)) throw new Error("Invalid show_interaction action id");
+  const action = findUiCardSendMessageAction(parsed.value);
+  if (!action) throw new Error("show_interaction card has no sendMessage action");
+  if (action.id !== actionId) throw new Error("Unknown show_interaction sendMessage action id");
+  const { selected: _oldSelected, cancelled: _cancelled, submittedActionId: _staleActionId, ...rest } = source;
+  void _oldSelected; void _cancelled; void _staleActionId;
+  return {
+    ...rest,
+    phase: "submitted",
+    submittedActionId: action.id,
+    type: "show_interaction" as const,
+  };
+}
+
+/** Stable identity for the resulting user message, not a new id per click or tab. */
+export function uiInteractionSendMessageId(sourceMessageKey: string, actionId: string): string {
+  return `interaction_${sha256Hex(JSON.stringify([sourceMessageKey, actionId]))}`;
 }

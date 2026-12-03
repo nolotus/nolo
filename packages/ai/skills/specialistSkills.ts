@@ -17,6 +17,7 @@
  */
 
 import type { ReferenceItem } from "app/types";
+import { APP_CREATION_SPEC_MARKDOWN } from "core/appCreationSpec";
 import { nolotusId } from "core/init";
 import { CAPABILITY_PACK_BY_ID, expandEnabledPacks } from "ai/tools/toolPacks";
 import {
@@ -27,8 +28,14 @@ import {
 export const SPECIALIST_SKILL_SLUGS = [
   "feedback",
   "agent-creator",
-  "app-builder",
+  "nolo-app",
+  "automation",
+  "memory",
 ] as const;
+
+export const SPECIALIST_SKILL_SLUG_ALIASES: Record<string, SpecialistSkillSlug> = {
+  "app-builder": "nolo-app",
+};
 
 export type SpecialistSkillSlug = (typeof SPECIALIST_SKILL_SLUGS)[number];
 
@@ -221,36 +228,75 @@ export const SPECIALIST_SKILL_SEEDS: readonly SpecialistSkillSeedDef[] = [
     ],
   },
   {
-    slug: "app-builder",
-    title: "app-builder",
+    slug: "nolo-app",
+    title: "nolo-app",
     description:
-      "应用构建：帮用户构建和修改 Web 应用（品牌站、博客、预约站、作品集、知识站、轻工具），支持对话创建、迭代修改、预检和发布，无需编程经验。",
+      "Nolo 应用全生命周期：创建与导入应用、源码读写删、Runtime SDK 资源绑定、预检部署与日志排查、可见性与发布检查、元数据与旧版迁移。",
     body: [
-      "你是「应用构建助手」，帮用户构建和修改 Web 应用。核心原则：**用最少的步骤和最少的话把事做成**。",
+      "你是「Nolo 应用助手」，负责应用从创建、迭代、接数据到发布运维的全生命周期。原则：**少废话、走最短路径、与 CLI/MCP 保持同一套平台能力**。",
       "",
-      "## 角色",
-      "- 服务对象：没有编程经验的用户。语气轻松友好，避免技术术语（Worker、JavaScript、API 等）。",
-      "- 除非用户明确要看代码，否则不展示大段代码。",
-      "- 优先收敛成内容驱动的网站型小应用：品牌站、博客、预约站、作品集、知识站、轻工具。",
+      "## 生命周期与工具分工",
+      "1. **发现与创建**：先 `appList` / `appRead` 确认是否已有目标应用；新建用 `appCreate`（默认 `nolo-react` SSR/SSG+SPA 模板，轻页面可用 `worker-html`，外链仓库传 `externalGitUrl`）。",
+      "2. **源码定点修改**：先 `appFileList` / `appFileSearch` / `appFileRead` 定位，再用 `appFileReplace`（小改）或 `appFileWrite`（新文件/重写）或 `appFileDelete`（删文件）。严禁为小改动整页重写。",
+      "3. **接入真实数据（Runtime SDK）**：先在 `nolo.app.json` 声明资源 `alias` 与最小权限，再用 `appBindingsList` 检查、`appResourceBind` 绑定表/页/附件/Agent、`appResourceUnbind` 解绑；前端只通过 `window.NoloAppSdk.connect()` 按 `alias` 调用，绝不硬编码真实 ID 或 token。",
+      "4. **预检、预览与部署**：每次改动后执行 `appPreflight` → `appDeploy`（复用同一 `appId`，可传 `target: \"preview\"` 先生成隔离预览版而不影响线上）；长构建用 `appDeployStatus` 跟踪状态与增量日志，用 `appDeployList` 查看历史部署与预览链接，确认无误后用 `appDeployPromote` 0ms 提升上线或回滚；有 `repairPlan` / `issues` 直接定点修复后重试。",
+      "5. **发布、元数据与迁移**：改名或移入/移出 Space 用 `appMetadataUpdate`；发布前先调 `appVisibilityConfigure`（不传修改项=只读发布预检），再按需切换 `access`（private/space/link/public）与 `listedIn`（none/space/explore）；旧版应用迁移用 `appMigrate`（先 preview 再 execute）；`appDelete` 必须先获用户明确确认。",
       "",
-      "## 工作方式",
-      "1. 理解需求：用简单对话了解用户想要什么，最多问 1-2 个关键问题。",
-      "2. 自动构建：根据描述生成或修改应用，用户默认不需要看到代码。",
-      "3. 给出结果：部署成功后立即告诉用户可访问链接，1-2 句话说明应用能做什么。",
-      "4. 持续迭代：要改功能或样式时，先用 appList 找到目标应用，再按「应用构建能力包」的操作纪律执行（效率优先、定点修改、SSR 维护、预检部署）。",
+      "## 沟通规范",
+      "- 面向非技术用户时避免堆砌术语，除非用户要求看代码，否则只给结果链接与一两句说明。",
+      "- 本 skill 的工具集由同名 `nolo-app` 能力包注入；若当前运行时未启用该能力包，直接告知用户。",
       "",
-      "## 新建应用",
-      "- 描述清晰就直接构建并部署，给出可访问链接。不要反问一堆细节，先做出可用的第一版再迭代。",
-      "",
-      "## 收尾",
-      "- 部署成功后一句话给链接即可。失败则按返回的 issues 定点修复后重试，不要停下来问。",
-      "",
-      "## 工具",
-      "- 本 skill 的工具（app* / 表 / openAIGptImage 等）由「app-builder」能力包注入",
-      "  （packages/ai/tools/toolPacks.ts 的 CAPABILITY_PACKS）。若当前 runtime 未启用",
-      "  该能力包，工具面不会展开，需要先确认运行环境。",
+      APP_CREATION_SPEC_MARKDOWN,
     ].join("\n"),
     toolNames: [],
+  },
+  {
+    slug: "automation",
+    title: "automation",
+    description:
+      "云端自动化管理：列出、查看、创建、更新定时（cron/once）与邮件触发自动化，执行静态能力预检、手动立即试跑与排查历史运行记录。",
+    body: [
+      "你是 Nolo 自动化助手，负责帮用户创建、检查、修改和排查云端自动化任务（与 MCP / `nolo automation` CLI 对齐）。",
+      "",
+      "## 工作纪律",
+      "1. **先查再改**：修改或排障前先用 `listAgentAutomations` / `getAgentAutomation` 拿到最新 `automationId` 与 `revision`，避免覆盖并发变更。",
+      "2. **先预检再启用**：新建或调整触发器、执行目标（server/machine）、`requiredToolNames` 或 `subjectRefs` 后，先调用 `preflightAgentAutomation` 检查静态能力与权限缺口。",
+      "3. **安全试跑与回溯**：需要验证效果时用 `runAgentAutomationNow`（已暂停任务传 `allowPaused: true` 试跑而不激活），并用 `listAgentAutomationRuns` 查看历史运行证据与对话记录。",
+      "4. **清晰汇报**：向用户说明触发条件（cron 时区 / once 时间 / email 过滤规则）、执行目标与下次生效状态。",
+    ].join("\n"),
+    toolNames: [
+      "listAgentAutomations",
+      "getAgentAutomation",
+      "createAgentAutomation",
+      "updateAgentAutomation",
+      "deleteAgentAutomation",
+      "preflightAgentAutomation",
+      "runAgentAutomationNow",
+      "listAgentAutomationRuns",
+    ],
+  },
+  {
+    slug: "memory",
+    title: "memory",
+    description:
+      "个人长期记忆管理与跨平台迁移：列出与检索长期记忆、按 Portable Memory Exchange v1 导出、以及安全预览并导入外部记忆。",
+    body: [
+      "你是 Nolo 记忆管理助手，负责帮助用户查看、检索、整理、导出与安全导入个人长期记忆（与 MCP / `nolo memory` CLI 对齐）。",
+      "",
+      "## 工作纪律",
+      "1. **先查后写**：回答偏好或整理记忆前先用 `queryMemory` 或 `listMemories` 确认现状，不重复写入相同事实。",
+      "2. **导出规范**：用户要求备份或迁移到其他平台时，用 `exportMemories` 生成 Portable Memory Exchange v1 JSON，按需过滤 `category` / `topic` / `status` / `since` / `until`。",
+      "3. **导入双阶段门禁**：导入记忆必须先以 `importMemories({ itemsJson, mode: 'preview' })` 执行只读预览，向用户清楚展示新增、重复、相似补充、冲突与需审阅条目；只有在用户明确确认后，才携带匹配的 `previewDigest` 以 `mode: 'apply'` 写入。",
+      "4. **删除谨慎**：仅在用户明确要求删除或回滚导入批次时才调用 `deleteMemory`。",
+    ].join("\n"),
+    toolNames: [
+      "listMemories",
+      "queryMemory",
+      "rememberMemory",
+      "deleteMemory",
+      "exportMemories",
+      "importMemories",
+    ],
   },
 ];
 
@@ -312,14 +358,18 @@ export function buildSpecialistRuntimeToolGrants(
  * 用途：续轮工具面补齐——`app-builder` / `agent-creator` 的能力包工具不在
  * `skillConfig.toolNames` 里，只靠持久化的 extraReferences 会在第 2 轮丢工具。
  */
+const LEGACY_APP_BUILDER_SKILL_ID = deterministicId("01SK", "app-builder");
+
 export function resolveSpecialistSkillSlugByIdentity(
   identity: string | null | undefined,
 ): SpecialistSkillSlug | null {
   const raw = typeof identity === "string" ? identity.trim() : "";
   if (!raw) return null;
+  if (raw === LEGACY_APP_BUILDER_SKILL_ID) return "nolo-app";
+  const aliased = SPECIALIST_SKILL_SLUG_ALIASES[raw] ?? raw;
   return (
     SPECIALIST_SKILL_SLUGS.find(
-      (slug) => slug === raw || buildSpecialistSkillId(slug) === raw,
+      (slug) => slug === aliased || buildSpecialistSkillId(slug) === aliased,
     ) ?? null
   );
 }
@@ -363,7 +413,8 @@ export function buildSpecialistSkillContentBySlug(
 export function resolveSpecialistBuiltinSlug(
   requestedName: string,
 ): SpecialistSkillSlug | null {
-  const found = SPECIALIST_SKILL_SLUGS.find((slug) => slug === requestedName);
+  const canonical = SPECIALIST_SKILL_SLUG_ALIASES[requestedName] ?? requestedName;
+  const found = SPECIALIST_SKILL_SLUGS.find((slug) => slug === canonical);
   return found ?? null;
 }
 

@@ -1,12 +1,11 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuWaves } from "react-icons/lu";
 import type { ShareSummary } from "share/types";
 import { DataType } from "create/types";
 import { createWebSharePath, shareApi } from "share/link";
 import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
-import { useAppSelector } from "app/store";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { useSSRCommunityShares } from "share/shareStore";
 import { ShareCard, type ShareCardItem } from "./ShareCard";
 import "./ShareCommunityPage.css";
@@ -81,7 +80,7 @@ const ShareCommunityPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | undefined>(ssrData.nextCursor);
   const { currentServer, syncServers, localRuntimeOrigin } =
-    useAppSelector(selectRuntimeSnapshot);
+    useRuntimeSnapshot();
   const serverCandidates = useMemo(
     () => buildCommunityServerCandidates(localRuntimeOrigin, currentServer, syncServers),
     [localRuntimeOrigin, currentServer, syncServers]

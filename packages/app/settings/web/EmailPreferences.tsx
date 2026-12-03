@@ -1,3 +1,4 @@
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 // packages/app/settings/web/EmailPreferences.tsx
 //
 // 邮件偏好独立设置页。首屏只放四样东西：
@@ -9,7 +10,7 @@
 // 的措辞，所以只在那个开关旁边给一句纠正。
 
 import React, { useEffect, useId, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuWallet,
   LuClipboard,
@@ -19,8 +20,6 @@ import {
   LuX,
 } from "react-icons/lu";
 
-import { useAppSelector } from "app/store";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { useCurrentUser, useToken } from "identity";
 import { toast } from "app/utils/toast";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
@@ -370,7 +369,7 @@ const NotificationRow: React.FC<{
 const EmailPreferences: React.FC = () => {
   const user = useCurrentUser();
   const { t } = useTranslation();
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
   const currentToken = useToken();
 
   const userId = user?.userId;

@@ -6,7 +6,7 @@ import { Tabs, TabList, Tab } from "render/web/ui/Tabs";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuCheck,
   LuFile,
@@ -391,6 +391,7 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
   const {
     apps: managedApps,
     loading: appsLoading,
+    error: appsError,
   } = useMyAppListData(null, { enabled: isAppsManageView });
 
   const tabs = useMemo(
@@ -836,7 +837,11 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
         allowCancelWhileLoading={false}
       />
 
-      {(isAppsManageView ? appsLoading : itemsLoading) &&
+      {isAppsManageView && appsError === "APP_IDENTITY_COLLISION" ? (
+        <div className="MyContentCollection__status" role="alert">
+          {t("appCatalog_collision", "应用 ID 同时存在于两个来源，已阻止访问。")}
+        </div>
+      ) : (isAppsManageView ? appsLoading : itemsLoading) &&
       sourceItems.length === 0 ? (
         <div className="MyContentCollection__status">
           {t("loading", "加载中...")}

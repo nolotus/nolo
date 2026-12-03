@@ -1,5 +1,5 @@
 import { toErrorMessage } from "core/errorMessage";
-import type { MachineHeartbeat } from "connector-experimental/protocol";
+import type { MachineHeartbeat } from "connector/protocol";
 import type { CliKvDb } from "./client/hybridRecordStore";
 import type { EnvLike } from "./cliEnvHelpers";
 import type { CliFetchImpl } from "./cliFetch";

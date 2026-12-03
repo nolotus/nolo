@@ -9,8 +9,8 @@ import {
   LuCheck,
   LuTriangleAlert,
 } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
-import type { CustomDomain } from "app/types/appSummary";
+import { useTranslation } from "app/i18n/react";
+import type { CustomDomain, DomainDnsVerification } from "app/types/appSummary";
 import "./DomainBindingPanel.css";
 
 interface DomainBindingPanelProps {
@@ -25,15 +25,37 @@ interface DomainBindingPanelProps {
     code?: string;
     mode?: string;
     pendingDns?: boolean;
+    dnsVerification?: DomainDnsVerification;
     aRecords?: string[];
+    cnameTargets?: string[];
   }>;
   onUnbind: (appId: string, hostname: string) => Promise<{ ok: boolean; error?: string }>;
   onList: (appId: string) => Promise<CustomDomain[]>;
 }
 
-const ARecordInstructions: React.FC<{ hostname: string; aRecords: string[] }> = ({
+function formatDnsVerificationLabel(mode?: DomainDnsVerification): string | null {
+  switch (mode) {
+    case "verified_a":
+      return "A";
+    case "verified_cname":
+      return "CNAME";
+    case "verified_proxy":
+      return "Proxy";
+    case "lookup_error":
+      return "DNS retry";
+    default:
+      return null;
+  }
+}
+
+const ARecordInstructions: React.FC<{
+  hostname: string;
+  aRecords: string[];
+  cnameTargets?: string[];
+}> = ({
   hostname,
   aRecords,
+  cnameTargets,
 }) => {
   const { t } = useTranslation();
   const [copied, setCopied] = useState<string | null>(null);
@@ -44,6 +66,8 @@ const ARecordInstructions: React.FC<{ hostname: string; aRecords: string[] }> = 
       setTimeout(() => setCopied(null), 1500);
     });
   };
+
+  const primaryCname = cnameTargets?.[0];
 
   return (
     <div className="DomainPanel__dns-card">
@@ -91,6 +115,34 @@ const ARecordInstructions: React.FC<{ hostname: string; aRecords: string[] }> = 
               </td>
             </tr>
           ))}
+          {primaryCname ? (
+            <tr key={`cname-${primaryCname}`}>
+              <td>
+                <span className="DomainPanel__dns-badge">CNAME</span>
+              </td>
+              <td>
+                <code>{hostname}</code>
+              </td>
+              <td>
+                <code className="DomainPanel__dns-value">{primaryCname}</code>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="DomainPanel__copy-btn"
+                  onClick={() => copy(primaryCname)}
+                  title="Copy"
+                  aria-label={copied === primaryCname ? "Copied" : "Copy"}
+                >
+                  {copied === primaryCname ? (
+                    <LuCheck size={13} aria-hidden="true" />
+                  ) : (
+                    <LuCopy size={13} aria-hidden="true" />
+                  )}
+                </button>
+              </td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
       <p className="DomainPanel__dns-note">{t("domain_a_note")}</p>
@@ -115,6 +167,7 @@ export const DomainBindingPanel: React.FC<DomainBindingPanelProps> = ({
     hostname: string;
     pendingDns?: boolean;
     aRecords?: string[];
+    cnameTargets?: string[];
   } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -150,6 +203,7 @@ export const DomainBindingPanel: React.FC<DomainBindingPanelProps> = ({
       hostname: hostname.trim(),
       pendingDns: result.pendingDns,
       aRecords: result.aRecords ?? [],
+      cnameTargets: result.cnameTargets ?? [],
     });
     setHostname("");
     void refresh();
@@ -177,39 +231,48 @@ export const DomainBindingPanel: React.FC<DomainBindingPanelProps> = ({
 
       {!loading && domains.length > 0 && (
         <div className="DomainPanel__list">
-          {domains.map((domain) => (
-            <div key={domain.hostname} className="DomainPanel__item">
-              <span className="DomainPanel__hostname">{domain.hostname}</span>
-              <span
-                className={`DomainPanel__status ${domain.pendingDns ? "DomainPanel__status--pending" : ""}`}
-              >
-                {domain.pendingDns ? t("domain_status_pending") : t("domain_status_active")}
-              </span>
-              <a
-                href={`https://${domain.hostname}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="DomainPanel__link"
-                aria-label={domain.hostname}
-              >
-                <LuExternalLink size={13} aria-hidden="true" />
-              </a>
-              <button
-                type="button"
-                className="DomainPanel__unbind"
-                disabled={unbinding === domain.hostname}
-                onClick={() => void handleUnbind(domain.hostname)}
-                title={t("domain_unbind_tip")}
-                aria-label={t("domain_unbind_tip")}
-              >
-                {unbinding === domain.hostname ? (
-                  <LuLoader size={13} className="spin" aria-hidden="true" />
-                ) : (
-                  <LuTrash2 size={13} aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          ))}
+          {domains.map((domain) => {
+            const verifyBadge = formatDnsVerificationLabel(domain.dnsVerification);
+            return (
+              <div key={domain.hostname} className="DomainPanel__item">
+                <span className="DomainPanel__hostname">{domain.hostname}</span>
+                {verifyBadge ? (
+                  <span className="DomainPanel__axis-badge">{verifyBadge}</span>
+                ) : null}
+                {domain.httpsReachability === "reachable" ? (
+                  <span className="DomainPanel__axis-badge DomainPanel__axis-badge--https">HTTPS</span>
+                ) : null}
+                <span
+                  className={`DomainPanel__status ${domain.pendingDns ? "DomainPanel__status--pending" : ""}`}
+                >
+                  {domain.pendingDns ? t("domain_status_pending") : t("domain_status_active")}
+                </span>
+                <a
+                  href={`https://${domain.hostname}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="DomainPanel__link"
+                  aria-label={domain.hostname}
+                >
+                  <LuExternalLink size={13} aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  className="DomainPanel__unbind"
+                  disabled={unbinding === domain.hostname}
+                  onClick={() => void handleUnbind(domain.hostname)}
+                  title={t("domain_unbind_tip")}
+                  aria-label={t("domain_unbind_tip")}
+                >
+                  {unbinding === domain.hostname ? (
+                    <LuLoader size={13} className="spin" aria-hidden="true" />
+                  ) : (
+                    <LuTrash2 size={13} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -237,7 +300,11 @@ export const DomainBindingPanel: React.FC<DomainBindingPanelProps> = ({
       )}
       <div className="DomainPanel__hint">{t("domain_hint_platform_a")}</div>
       {lastResult?.aRecords?.length ? (
-        <ARecordInstructions hostname={lastResult.hostname} aRecords={lastResult.aRecords} />
+        <ARecordInstructions
+          hostname={lastResult.hostname}
+          aRecords={lastResult.aRecords}
+          cnameTargets={lastResult.cnameTargets}
+        />
       ) : null}
     </div>
   );

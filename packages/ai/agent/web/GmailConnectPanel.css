@@ -1,0 +1,20 @@
+.gmail-connect__card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-lg);
+  margin-block: var(--space-lg);
+}
+
+.gmail-connect__card h2 {
+  font-size: var(--fontSize-lg);
+  margin-block: 0 var(--space-sm);
+}
+
+.gmail-connect__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.gmail-connect__actions button { margin: 0; }
+.gmail-connect__confirm { margin-block-start: var(--space-md); }

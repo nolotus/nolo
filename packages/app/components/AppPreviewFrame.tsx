@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { LuTriangleAlert, LuImageOff } from "react-icons/lu";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 
 import {
   PREVIEW_DESIGN_HEIGHT,

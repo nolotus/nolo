@@ -1,18 +1,7 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
-import { useAppDispatch, useAppSelector } from "app/store";
-import {
-  // 聚合选择器，一次拿到所有编辑器配置
-  selectEditorConfig,
-  // 单独 action（去掉 setEditorDefaultMode）
-  setEditorLightCodeTheme,
-  setEditorDarkCodeTheme,
-  toggleEditorWordCount,
-  toggleEditorShortcut,
-  setEditorFontSize,
-  toggleEditorAutoSave,
-  setEditorAutoSaveInterval,
-} from "app/settings/settingSlice";
+import { useTranslation } from "app/i18n/react";
+import { useEditorPreferences } from "app/settings/editorConfigSelectors";
+import { useUserPreferencesActions } from "app/settings/userPreferencesStore";
 import {
   LuHeading,
   LuListOrdered,
@@ -68,19 +57,16 @@ const ShortcutToggle: React.FC<{
 
 const EditorConfig: React.FC = () => {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
-
-  // 用聚合 selector，一次取出所有编辑器相关配置
+  const preferences = useUserPreferencesActions();
   const {
-    // defaultMode 已删除
-    lightCodeTheme,
-    darkCodeTheme,
-    wordCountEnabled,
-    shortcuts,
-    fontSize,
-    autoSave,
-    autoSaveInterval,
-  } = useAppSelector(selectEditorConfig);
+    editorLightCodeTheme: lightCodeTheme,
+    editorDarkCodeTheme: darkCodeTheme,
+    editorWordCountEnabled: wordCountEnabled,
+    editorShortcuts: shortcuts,
+    editorFontSize: fontSize,
+    editorAutoSave: autoSave,
+    editorAutoSaveInterval: autoSaveInterval,
+  } = useEditorPreferences();
   const codeTheme = useWebEditorCodeTheme();
 
   const shortcutItems = [
@@ -114,7 +100,7 @@ const EditorConfig: React.FC = () => {
       label: t("editor.shortcuts.code", "代码块"),
       icon: <LuCode size={16} aria-hidden="true" />,
     },
-  ];
+  ] as const;
 
   // 这里的 value 要和 PRISM_CODE_THEMES 的 key 对得上
   const codeThemes = [
@@ -150,7 +136,7 @@ const EditorConfig: React.FC = () => {
               <Select
                 selectedKey={lightCodeTheme}
                 onSelectionChange={(key) =>
-                  dispatch(setEditorLightCodeTheme(String(key ?? "")))
+                  void preferences.updateEditor({ editorLightCodeTheme: String(key ?? "") }).catch(() => {})
                 }
               >
                 {codeThemes.map((opt) => (
@@ -168,7 +154,7 @@ const EditorConfig: React.FC = () => {
               <Select
                 selectedKey={darkCodeTheme}
                 onSelectionChange={(key) =>
-                  dispatch(setEditorDarkCodeTheme(String(key ?? "")))
+                  void preferences.updateEditor({ editorDarkCodeTheme: String(key ?? "") }).catch(() => {})
                 }
               >
                 {codeThemes.map((opt) => (
@@ -199,7 +185,7 @@ const EditorConfig: React.FC = () => {
                 style={{ width: "100px" }}
                 selectedKey={fontSize}
                 onSelectionChange={(key) =>
-                  dispatch(setEditorFontSize(Number(key)))
+                  void preferences.updateEditor({ editorFontSize: Number(key) }).catch(() => {})
                 }
               >
                 {fontSizes.map((s) => (
@@ -214,7 +200,7 @@ const EditorConfig: React.FC = () => {
               icon={<LuClock size={16} aria-hidden="true" />}
               label={t("editor.autoSave", "自动保存")}
               enabled={autoSave}
-              onToggle={() => dispatch(toggleEditorAutoSave())}
+              onToggle={() => void preferences.updateEditor({ editorAutoSave: !autoSave }).catch(() => {})}
             />
 
             {autoSave && (
@@ -226,7 +212,7 @@ const EditorConfig: React.FC = () => {
                   style={{ width: "120px" }}
                   selectedKey={autoSaveInterval}
                   onSelectionChange={(key) =>
-                    dispatch(setEditorAutoSaveInterval(Number(key)))
+                    void preferences.updateEditor({ editorAutoSaveInterval: Number(key) }).catch(() => {})
                   }
                 >
                   {autoSaveIntervals.map((i) => {
@@ -258,7 +244,7 @@ const EditorConfig: React.FC = () => {
             icon={<LuHash size={16} aria-hidden="true" />}
             label={t("editor.wordCount.enable", "显示字数统计")}
             enabled={wordCountEnabled}
-            onToggle={() => dispatch(toggleEditorWordCount())}
+            onToggle={() => void preferences.updateEditor({ editorWordCountEnabled: !wordCountEnabled }).catch(() => {})}
           />
         </SettingSection>
 
@@ -277,7 +263,7 @@ const EditorConfig: React.FC = () => {
                 icon={item.icon}
                 label={item.label}
                 enabled={(shortcuts as Record<string, boolean>)[item.key] ?? false}
-                onToggle={() => dispatch(toggleEditorShortcut(item.key))}
+                onToggle={() => void preferences.toggleEditorShortcut(item.key).catch(() => {})}
               />
             ))}
           </div>

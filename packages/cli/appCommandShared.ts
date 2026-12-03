@@ -22,3 +22,24 @@ export { pickDefined, formatFields, outputResult } from "./cliOutputHelpers";
 
 // 参数解析原语（re-export 方便命令文件统一从一个地方 import）
 export { hasFlag, hasHelpArg, readOption };
+
+export function formatAppDomainsSummary(domains: unknown): string | undefined {
+  if (!Array.isArray(domains) || domains.length === 0) return undefined;
+  const formatted = domains
+    .map((entry) => {
+      if (typeof entry === "string" && entry.trim().length > 0) return entry.trim();
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof (entry as { hostname?: unknown }).hostname === "string"
+      ) {
+        const domain = entry as { hostname: string; pendingDns?: boolean };
+        return domain.pendingDns
+          ? `${domain.hostname} (pending DNS)`
+          : domain.hostname;
+      }
+      return null;
+    })
+    .filter((item): item is string => Boolean(item));
+  return formatted.length > 0 ? formatted.join(", ") : undefined;
+}

@@ -3,7 +3,7 @@
 import "./styles.css";
 import type React from "react";
 import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   toolDescriptions,
   toolDefinitionsByName,

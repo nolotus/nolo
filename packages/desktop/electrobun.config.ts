@@ -4,13 +4,13 @@ import { DESKTOP_APP_VERSION } from "./desktopVersion";
 import { resolveMacSigningPlan } from "./scripts/macSigningPlan";
 
 /**
- * Minimum supported electrobun: 2.0.7.
+ * Minimum supported electrobun: 2.0.8.
  *
  * 2.0.2 first carried the upstream fix that makes the native websocket server
  * fall through to the next free port instead of crashing on Windows "port
- * already in use" (TCP 50000). We now require 2.0.7 because that is the
+ * already in use" (TCP 50000). We now require 2.0.8 because that is the
  * release we pin, build and test against: its bootstrap pairs with hutch
- * 0.30.0 / cottontail 0.7.3 (build) and cottontail 0.7.8 (app runtime), and
+ * 0.31.0 / cottontail 0.7.3 (build) and cottontail 0.7.9-canary.1 (app runtime), and
  * its devkit is the one projected into `.hutch/devkit`.
  *
  * 2.0.7 moved update checking, download, preparation and apply handoff into
@@ -37,7 +37,7 @@ import { resolveMacSigningPlan } from "./scripts/macSigningPlan";
  * The npm dependency AND the `electrobun.version` pin in `hutch.config.ts`
  * must move together: the npm package version decides which Hutch release
  * the bootstrap downloads, the pin decides which devkit Hutch projects.
- * Do not lower either below 2.0.7.
+ * Do not lower either below 2.0.8.
  */
 
 /**
@@ -153,6 +153,10 @@ export default {
     },
     copy: {
       ".generated/public": "public",
+      // Nolo Browser 的壳页：宿主读入后用 data:text/html 承载（views:// 在 flat
+      // files 打包下不可用，见 src/bun/browserShellPage.ts 的实测记录）。
+      // 源/目标路径的唯一真值在 src/bun/browserShellPage.ts，改这里要同步那边。
+      "src/views/browser/index.html": "browser-shell/index.html",
       // electrobun 2: copy keys/values may not escape the project root
       // (UnsafeOutputPath) and "../x" destinations are rejected outright.
       // Everything that used to come from repo-root node_modules / workspace
@@ -246,6 +250,12 @@ export default {
       defaultRenderer: "native",
       icon: "assets/icon.ico",
     },
+  },
+  runtime: {
+    // Electrobun 2.0.8: route WebView RPC over native IPC instead of opening an
+    // extra localhost WebSocket listener, shrinking local attack surface and
+    // startup overhead while keeping typed RPC intact on both WebKit and CEF.
+    rpcTransport: "native",
   },
   scripts: {
     preBuild: "./scripts/pre-build.ts",

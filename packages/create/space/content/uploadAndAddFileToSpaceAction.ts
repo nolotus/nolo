@@ -1,3 +1,4 @@
+import { emitUserDataUpdated } from "database/userDataEvents";
 
 import { ContentType, SpaceData } from "app/types";
 import { uploadFileAction } from "database/actions/upload";
@@ -247,7 +248,7 @@ const uploadOnce = async (
         });
 
         if (typeof window !== "undefined") {
-            window.dispatchEvent(new Event("nolo-user-data-updated"));
+            emitUserDataUpdated();
         }
 
         return {

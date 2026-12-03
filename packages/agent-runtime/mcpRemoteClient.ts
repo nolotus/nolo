@@ -9,7 +9,7 @@ import { ToolSchema } from "@modelcontextprotocol/core";
 type JsonSchemaType = Record<string, unknown> & { $schema?: string };
 type jsonSchemaValidator = { getValidator<T>(schema: JsonSchemaType): (input: unknown) => { valid: true; data: T; errorMessage: undefined } | { valid: false; data: undefined; errorMessage: string } };
 import { createMcpNetworkPolicy, type McpNetworkPolicy, type McpNetworkPolicyOptions } from "./mcpNetworkPolicy";
-import { parseMcpCallToolInput, parseMcpListToolsInput, sameMcpPlacement, type McpClientAdapter, type McpExecutionContext, type McpConnection, type McpPlacement, type McpToolDescriptor, type McpToolCatalog, type McpErrorCode, type McpResult, type McpCallOutput, type JsonValue } from "./mcpConnectionSpecs";
+import { parseMcpCallToolInput, parseMcpListToolsInput, sameMcpPlacement, type McpCallToolInput, type McpClientAdapter, type McpExecutionContext, type McpConnection, type McpPlacement, type McpToolDescriptor, type McpToolCatalog, type McpErrorCode, type McpResult, type McpCallOutput, type JsonValue } from "./mcpConnectionSpecs";
 
 /** Execution plane MUST be the actual host, never copied from model/request data.
  * Resolvers receive trusted live context and must enforce plane/account scoped refs.
@@ -53,7 +53,7 @@ function bounded(value: unknown, maxBytes = 262144): string {
  * Conservative safety profile: references, regex, formats and recursive/dynamic
  * schemas fail closed (not silently ignored). Limits are checked before compile.
  * C may reuse this provider; it never authorizes a tool based on annotations. */
-export function createMcpRemoteSchemaValidator(): jsonSchemaValidator {
+export function createMcpRemoteSchemaValidator(options: { fastMcpResultAnnotation?: boolean } = {}): jsonSchemaValidator {
   return { getValidator<T>(schema: JsonSchemaType) {
     try {
       bounded(schema, 32768);
@@ -79,6 +79,9 @@ export function createMcpRemoteSchemaValidator(): jsonSchemaValidator {
       if (dialect && !["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft-07/schema#"].includes(dialect)) throw 0;
       const Constructor = dialect?.includes("2020-12") ? Ajv2020 : Ajv;
       const ajv = new Constructor({ strict: true, allErrors: false, validateFormats: true, ownProperties: true, coerceTypes: false, useDefaults: false, removeAdditional: false, inlineRefs: false, loopEnum: 32, loopRequired: 32, code: { optimize: false } });
+      // FastMCP uses this boolean annotation to describe its JSON-RPC result wrapper.
+      // It does not change which JSON instances validate; other extensions stay strict.
+      if (options.fastMcpResultAnnotation) ajv.addKeyword({ keyword: "x-fastmcp-wrap-result", schemaType: "boolean", valid: true });
       const validate = ajv.compile(schema);
       return (input: unknown) => {
         try { bounded(input); return validate(input) ? { valid: true as const, data: input as T, errorMessage: undefined } : { valid: false as const, data: undefined, errorMessage: "invalid_tool_arguments" }; }
@@ -94,6 +97,69 @@ function canonical(value: unknown): string {
 }
 function digest(value: unknown): string { return createHash("sha256").update(canonical(value)).digest("hex"); }
 
+type McpClientLimits = Readonly<Record<"timeoutMs" | "maxPages" | "maxTools" | "maxCatalogBytes" | "maxResponseBytes", number>>;
+export const MCP_CLIENT_LIMITS: McpClientLimits = Object.freeze({ timeoutMs: 30000, maxPages: 16, maxTools: 512, maxCatalogBytes: 1024 * 1024, maxResponseBytes: 2 * 1024 * 1024 });
+
+export async function readMcpToolCatalog(client: Client, context: McpExecutionContext, options: {
+  limits: typeof MCP_CLIENT_LIMITS; validator: jsonSchemaValidator; changed: () => boolean;
+  allows?: (name: string) => boolean; sessionStamp?: string;
+}): Promise<McpToolCatalog> {
+  const { limits, validator, changed, allows, sessionStamp } = options;
+  const tools: McpToolDescriptor[] = [];
+  const names = new Set<string>(); const cursors = new Set<string>();
+  let cursor: string | undefined;
+  let complete = false;
+  for (let page = 0; page < limits.maxPages; page++) {
+    const result = await client.request({ method: "tools/list", params: cursor ? { cursor } : {} }, { signal: context.signal, timeout: limits.timeoutMs });
+    bounded(result, limits.maxCatalogBytes);
+    for (const tool of result.tools) {
+      if (!tool.name || tool.name.length > 256 || names.has(tool.name)) throw new Error("untrusted_schema");
+      names.add(tool.name);
+      if (allows) {
+        if (!allows(tool.name)) continue;
+        validator.getValidator(tool.inputSchema);
+        if (tool.outputSchema) validator.getValidator(tool.outputSchema);
+      }
+      tools.push({ name: tool.name, ...(tool.description !== undefined ? { description: tool.description } : {}), inputSchema: tool.inputSchema, ...(tool.outputSchema !== undefined ? { outputSchema: tool.outputSchema } : {}), ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}) });
+      if (tools.length > limits.maxTools) throw new Error("limit_exceeded");
+    }
+    bounded(tools, limits.maxCatalogBytes);
+    cursor = result.nextCursor;
+    if (!cursor) { complete = true; break; }
+    if (cursor.length > 2048 || cursors.has(cursor)) throw new Error("limit_exceeded");
+    cursors.add(cursor);
+  }
+  if (!complete) throw new Error("limit_exceeded");
+  if (changed()) throw new Error("catalog_stale");
+  const c = context.connection;
+  return { connectionId: c.id, connectionRevision: c.revision, catalogRevision: digest({ owner: context.authenticatedUserId, id: c.id, revision: c.revision, placement: c.placement, tools, ...(sessionStamp ? { sessionStamp } : {}) }), tools };
+}
+export function pageMcpToolCatalog(result: McpToolCatalog, cursor?: string): McpToolCatalog {
+  let offset = 0;
+  if (cursor) {
+    const match = /^([a-f0-9]{64}):([0-9]{1,4})$/u.exec(cursor);
+    if (!match || match[1] !== result.catalogRevision) throw new Error("catalog_stale");
+    offset = Number(match[2]);
+    if (offset >= result.tools.length || offset % 64) throw new Error("catalog_stale");
+  }
+  return { ...result, tools: result.tools.slice(offset, offset + 64), ...(offset + 64 < result.tools.length ? { nextCursor: `${result.catalogRevision}:${offset + 64}` } : {}) };
+}
+
+export async function invokeMcpCatalogTool(client: Client, context: McpExecutionContext, input: McpCallToolInput, snapshot: McpToolCatalog, options: {
+  limits: typeof MCP_CLIENT_LIMITS; validator: jsonSchemaValidator; changed: () => boolean;
+}): Promise<McpCallOutput> {
+  const { validator, limits, changed } = options;
+  const tool = snapshot.tools.find(tool => tool.name === input.toolName);
+  if (!tool) throw new Error("catalog_stale");
+  if (!validator.getValidator(tool.inputSchema as JsonSchemaType)(input.arguments).valid) throw new Error("invalid_tool_arguments");
+  if (changed()) throw new Error("catalog_stale");
+  // Exactly one tools/call. No auth retry, fallback, resumption or replay.
+  const result = await client.callTool({ name: input.toolName, arguments: input.arguments }, { signal: context.signal, timeout: limits.timeoutMs, toolDefinition: ToolSchema.parse(tool) });
+  bounded(result, limits.maxResponseBytes);
+  if (tool.outputSchema && !result.isError && (!result.structuredContent || !validator.getValidator(tool.outputSchema as JsonSchemaType)(result.structuredContent).valid)) throw new Error("untrusted_schema");
+  return { connectionId: snapshot.connectionId, connectionRevision: snapshot.connectionRevision, catalogRevision: snapshot.catalogRevision, content: result.content as JsonValue[], ...(result.structuredContent ? { structuredContent: result.structuredContent as Record<string, JsonValue> } : {}), ...(typeof result.isError === "boolean" ? { isError: result.isError } : {}) };
+}
+
 /** Stateless sessions: handshake + complete bounded discovery per invocation;
  * call re-discovers to detect drift, never replays tools/call. Cursor is an opaque
  * bounded offset bound to a fresh full catalog digest, not a provider cursor.
@@ -101,7 +167,7 @@ function digest(value: unknown): string { return createHash("sha256").update(can
  */
 export function createMcpRemoteClient(deps: McpRemoteClientDependencies): McpClientAdapter {
   const validator = createMcpRemoteSchemaValidator();
-  const limits = { timeoutMs: 30000, maxPages: 16, maxTools: 512, maxCatalogBytes: 1024 * 1024, maxResponseBytes: 2 * 1024 * 1024, ...deps.limits };
+  const limits = { ...MCP_CLIENT_LIMITS, ...deps.limits };
   async function session<T>(context: McpExecutionContext, operation: (client: Client, changed: () => boolean) => Promise<T>, calling = false): Promise<McpResult<T>> {
     const c = context.connection;
     if (c.schemaVersion !== 1) return fail("unsupported_version");
@@ -180,35 +246,9 @@ export function createMcpRemoteClient(deps: McpRemoteClientDependencies): McpCli
       return fail(error instanceof Error && knownCodes.includes(error.message as McpErrorCode) ? error.message as McpErrorCode : "transport_error");
     } finally { await client?.close().catch(() => {}); }
   }
-  async function catalog(client: Client, context: McpExecutionContext, changed: () => boolean): Promise<McpToolCatalog> {
-    const tools: McpToolDescriptor[] = [];
-    const names = new Set<string>(); const cursors = new Set<string>();
-    let cursor: string | undefined;
-    let complete = false;
-    for (let page = 0; page < limits.maxPages; page++) {
-      const result = await client.request({ method: "tools/list", params: cursor ? { cursor } : {} }, { signal: context.signal, timeout: limits.timeoutMs });
-      bounded(result, limits.maxCatalogBytes);
-      for (const tool of result.tools) {
-        if (!tool.name || tool.name.length > 256 || names.has(tool.name)) throw new Error("untrusted_schema");
-        names.add(tool.name);
-        if (!deps.discoverUnfiltered) {
-          if (!permitsMcpRead(context.connection, tool.name)) continue;
-          validator.getValidator(tool.inputSchema);
-          if (tool.outputSchema) validator.getValidator(tool.outputSchema);
-        }
-        tools.push({ name: tool.name, ...(tool.description !== undefined ? { description: tool.description } : {}), inputSchema: tool.inputSchema, ...(tool.outputSchema !== undefined ? { outputSchema: tool.outputSchema } : {}), ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}) });
-        if (tools.length > limits.maxTools) throw new Error("limit_exceeded");
-      }
-      bounded(tools, limits.maxCatalogBytes);
-      cursor = result.nextCursor;
-      if (!cursor) { complete = true; break; }
-      if (cursor.length > 2048 || cursors.has(cursor)) throw new Error("limit_exceeded");
-      cursors.add(cursor);
-    }
-    if (!complete) throw new Error("limit_exceeded");
-    if (changed()) throw new Error("catalog_stale");
-    const c = context.connection;
-    return { connectionId: c.id, connectionRevision: c.revision, catalogRevision: digest({ owner: context.authenticatedUserId, id: c.id, revision: c.revision, placement: c.placement, tools }), tools };
+  function catalog(client: Client, context: McpExecutionContext, changed: () => boolean) {
+    return readMcpToolCatalog(client, context, { limits, validator, changed,
+      allows: deps.discoverUnfiltered ? undefined : name => permitsMcpRead(context.connection, name) });
   }
   function check(context: McpExecutionContext, id: string, revision: number): McpResult<true> {
     return id !== context.connection.id ? fail("not_found") : revision !== context.connection.revision ? fail("revision_conflict") : { ok: true, value: true };
@@ -220,14 +260,7 @@ export function createMcpRemoteClient(deps: McpRemoteClientDependencies): McpCli
       const checked = check(context, input.connectionId, input.expectedRevision); if (!checked.ok) return checked;
       return session(context, async (client, changed) => {
         const result = await catalog(client, context, changed);
-        let offset = 0;
-        if (input.cursor) {
-          const match = /^([a-f0-9]{64}):([0-9]{1,4})$/u.exec(input.cursor);
-          if (!match || match[1] !== result.catalogRevision) throw new Error("catalog_stale");
-          offset = Number(match[2]);
-          if (offset >= result.tools.length || offset % 64) throw new Error("catalog_stale");
-        }
-        return { ...result, tools: result.tools.slice(offset, offset + 64), ...(offset + 64 < result.tools.length ? { nextCursor: `${result.catalogRevision}:${offset + 64}` } : {}) };
+        return pageMcpToolCatalog(result, input.cursor);
       });
     },
     async callTool(context, input) {
@@ -239,15 +272,7 @@ export function createMcpRemoteClient(deps: McpRemoteClientDependencies): McpCli
       return session<McpCallOutput>(context, async (client, changed) => {
         const snapshot = await catalog(client, context, changed);
         if (snapshot.catalogRevision !== input.catalogRevision) throw new Error("catalog_stale");
-        const tool = snapshot.tools.find(tool => tool.name === input.toolName);
-        if (!tool) throw new Error("catalog_stale");
-        if (!validator.getValidator(tool.inputSchema as JsonSchemaType)(input.arguments).valid) throw new Error("invalid_tool_arguments");
-        if (changed()) throw new Error("catalog_stale");
-        // Exactly one tools/call. No auth retry, fallback, resumption or replay.
-        const result = await client.callTool({ name: input.toolName, arguments: input.arguments }, { signal: context.signal, timeout: limits.timeoutMs, toolDefinition: ToolSchema.parse(tool) });
-        bounded(result, limits.maxResponseBytes);
-        if (tool.outputSchema && !result.isError && (!result.structuredContent || !validator.getValidator(tool.outputSchema as JsonSchemaType)(result.structuredContent).valid)) throw new Error("untrusted_schema");
-        return { connectionId: snapshot.connectionId, connectionRevision: snapshot.connectionRevision, catalogRevision: snapshot.catalogRevision, content: result.content as JsonValue[], ...(result.structuredContent ? { structuredContent: result.structuredContent as Record<string, JsonValue> } : {}), ...(typeof result.isError === "boolean" ? { isError: result.isError } : {}) };
+        return invokeMcpCatalogTool(client, context, input, snapshot, { validator, limits, changed });
       }, true);
     },
   };

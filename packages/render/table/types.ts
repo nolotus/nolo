@@ -2,6 +2,7 @@
 
 import { DataType } from "create/types";
 import type { ContentIcon } from "render/contentIcon/types";
+import type { TableIndexDefinition } from "./tableIndexTypes";
 
 /* --------------------------------------------------------------------------
  * 1. 列类型（TableColumn）
@@ -14,8 +15,37 @@ export type TableColumnType =
     | "date"
     | "datetime"
     | "select"
-    | "multi_select";
-// 将来可以扩展: "relation" | "json" | "file" 等
+    | "multi_select"
+    | "json"
+    | "resource_ref";
+
+/** Semantic format hint layered over JSON-compatible column types. */
+export type TableColumnFormat = "uri" | "url" | "email" | "geojson" | (string & {});
+
+export type TableResourceRefKind =
+    | "page"
+    | "file"
+    | "image"
+    | "attachment"
+    | "table"
+    | "table_row"
+    | "app"
+    | "agent";
+
+/**
+ * Structured reference to another Nolo resource.
+ * Expresses a pointer only — never grants read/write authorization on the target.
+ */
+export interface TableResourceReference {
+    kind: TableResourceRefKind;
+    id: string;
+    revision?: string;
+}
+
+export interface TableColumnItemsConstraint {
+    type?: "string" | "number" | "boolean" | "object";
+    enum?: string[];
+}
 
 /**
  * 表字段定义（列）
@@ -50,6 +80,30 @@ export interface TableColumn {
     /** 是否必填 */
     required?: boolean;
 
+    /** 是否允许显式 null（默认：非 required 列允许 null，required 列不允许 null） */
+    nullable?: boolean;
+
+    /** 仅在明确创建（create）且字段未提供（undefined）时应用的默认值 */
+    default?: unknown;
+
+    /** 数值下界（含），仅适用于 number 类型 */
+    minimum?: number;
+
+    /** 数值上界（含），仅适用于 number 类型 */
+    maximum?: number;
+
+    /** 字符串最小长度，仅适用于 text 类型 */
+    minLength?: number;
+
+    /** 字符串最大长度，仅适用于 text 类型 */
+    maxLength?: number;
+
+    /** 语义格式约束，如 text+uri/url、json+geojson */
+    format?: TableColumnFormat;
+
+    /** 数组元素约束（如 multi_select 或 json 数组） */
+    items?: TableColumnItemsConstraint;
+
     /**
      * 离散取值集合，仅在 type 为 select / multi_select 时有意义。
      * 先用 string[] 简化，将来可以扩展为对象数组（带颜色/顺序等）。
@@ -74,7 +128,14 @@ export type CreateTableColumnInput = Omit<TableColumn, "id"> & { id?: string };
  * 2. 视图（TableView）
  * ------------------------------------------------------------------------*/
 
-export type TableViewType = "grid" | "kanban" | "calendar";
+export type TableViewType =
+    | "grid"
+    | "kanban"
+    | "calendar"
+    | "map"
+    | "chart"
+    | "form"
+    | "gallery";
 
 export type SortDirection = "asc" | "desc";
 
@@ -103,9 +164,109 @@ export interface TableViewGroup {
 }
 
 /**
+ * 地图底图 / 瓦片源配置：
+ * - 绝不硬编码单一商业地图商；支持 OSM / 商业源 / 自托管 / 离线投影
+ */
+export type TableMapTileProvider =
+    | "osm"
+    | "commercial"
+    | "self_hosted"
+    | "offline"
+    | "none";
+
+export type TableMapFallbackMode = "svg_projection" | "offline_grid" | "error";
+
+export interface TableMapLoadBudget {
+    maxFeatures?: number;
+    maxTiles?: number;
+    timeoutMs?: number;
+}
+
+export interface TableMapTileSourceConfig {
+    provider: TableMapTileProvider;
+    tileUrlTemplate?: string;
+    attribution?: string;
+    minZoom?: number;
+    maxZoom?: number;
+    fallbackMode?: TableMapFallbackMode;
+    loadBudget?: TableMapLoadBudget;
+}
+
+export interface TableMapColorRule {
+    value: string | number;
+    color: string;
+    label?: string;
+}
+
+export interface TableMapViewport {
+    center?: [number, number];
+    zoom?: number;
+    fitBounds?: boolean;
+}
+
+/**
+ * 地图视图配置（全部引用稳定的 TableColumn.id，不复制行数据）
+ */
+export interface TableMapViewConfig {
+    geoColumnId: string;
+    labelColumnId?: string;
+    colorColumnId?: string;
+    colorScale?: "categorical" | "sequential";
+    colorPalette?: string[];
+    colorRules?: TableMapColorRule[];
+    defaultColor?: string;
+    tileSource?: TableMapTileSourceConfig;
+    initialViewport?: TableMapViewport;
+}
+
+export type TableChartType = "bar" | "line" | "pie" | "scatter";
+
+export type TableChartAggregation = "sum" | "avg" | "count" | "min" | "max";
+
+/**
+ * 图表视图配置（全部引用稳定的 TableColumn.id，不复制行数据）
+ */
+export interface TableChartViewConfig {
+    chartType: TableChartType;
+    dimensionColumnId: string;
+    metricColumnId?: string;
+    aggregation: TableChartAggregation;
+    seriesColumnId?: string;
+    maxCategories?: number;
+    sortByValue?: "asc" | "desc" | "none";
+    showLegend?: boolean;
+}
+
+/**
+ * 数据完整性元信息：
+ * - 当查询结果被分页或截断时，显式暴露 isComplete=false 与警告，绝不伪装成全表汇总
+ */
+export interface TableDataCompleteness {
+    isComplete: boolean;
+    sampledRowCount: number;
+    totalRowCount: number | null;
+    queryLimit: number | null;
+    truncationWarning: string | null;
+}
+
+/**
+ * 表单视图配置：
+ * - 字段与校验规则完全派生自 TableMeta + tableJsonSchema.ts，不维护平行 FormSchema
+ */
+export interface TableFormViewConfig {
+    fieldColumnIds?: string[];
+    submitLabel?: string;
+    successMessage?: string;
+    allowPublicIntake?: boolean;
+    publicIntakeSlug?: string;
+    resetAfterSubmit?: boolean;
+}
+
+/**
  * 视图定义：
  * - 用来描述“这一张表在某个视角下如何展示/筛选/排序”
- * - 未来 UI 和 Agent 都可以基于 View 工作
+ * - 只保存展示/映射配置（引用稳定的 Column ID），绝不复制表行数据
+ * - UI 和 Agent 共用同一契约
  */
 export interface TableView {
     id: string;
@@ -127,11 +288,23 @@ export interface TableView {
     /** 分组（看板/分组表格） */
     group?: TableViewGroup | null;
 
+    /** 地图视图配置（type === "map" 时使用） */
+    map?: TableMapViewConfig;
+
+    /** 图表视图配置（type === "chart" 时使用） */
+    chart?: TableChartViewConfig;
+
+    /** 表单视图配置（type === "form" 时使用） */
+    form?: TableFormViewConfig;
+
     /**
      * 给 AI 的附加说明：
      * - 例如「本视图只展示未完成任务」「按项目分组」等
      */
     aiHint?: string;
+
+    createdAt?: string;
+    updatedAt?: string;
 }
 
 /* --------------------------------------------------------------------------
@@ -254,6 +427,9 @@ export interface TableMeta {
     /** 列定义 */
     columns: TableColumn[];
 
+    /** Low-frequency secondary & unique index definitions (state is stored separately). */
+    indexes?: TableIndexDefinition[];
+
     /** 视图列表（可选） */
     views?: TableView[];
 
@@ -271,6 +447,9 @@ export interface TableMeta {
 
     createdAt: string;
     updatedAt: string;
+
+    /** 软删除标记（tombstone） */
+    deletedAt?: string;
 
     /** 类型标记：table */
     type: DataType.TABLE;

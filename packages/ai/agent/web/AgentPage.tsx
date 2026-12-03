@@ -1,3 +1,4 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // ai/agent/web/AgentPage.tsx
 
 import * as stylex from "@stylexjs/stylex";
@@ -12,11 +13,10 @@ import {
   useState,
 } from "react";
 import { Link, useLocation, useParams } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useFetchData } from "app/hooks";
 import { selectById } from "database/dbSlice";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { useToken, useUserId, useIsLoggedIn } from "identity";
 import { useCouldEdit } from "identity";
@@ -27,7 +27,7 @@ import { createUserKey } from "database/keys";
 import { DataType } from "create/types";
 import { useUserData } from "database/hooks/useUserData";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
-import { deleteDialog } from "chat/dialog/dialogSlice";
+import { deleteDbKey } from "app/hooks/deleteDbKey";
 import { getPublicProviderLabel } from "ai/llm/providerDisplay";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { sanitizeOptionalModelString } from "core/sanitizeModelString";
@@ -39,7 +39,6 @@ import { asTrimmedString } from "core/trimmedString";
 
 // 新增：对话 + 收藏
 import { useAgentDialog } from "ai/agent/hooks/useAgentDialog";
-import AgentFavoriteButton from "app/favorite/AgentFavoriteButton";
 import { updateAgent } from "ai/agent/agentSlice";
 import { toast } from "app/utils/toast";
 import AgentPublishDialog, {
@@ -110,6 +109,9 @@ import {
   type AgentThreadOverviewEntry,
 } from "./agentDisplayUtils";
 import { resolveAgentBadgeMeta } from "./agentBadges";
+import AutomationZohoReadGrantControl, {
+  hasDeclaredZohoTools,
+} from "./AutomationZohoReadGrantControl";
 import { runtimePolicyAllowsHostedExec } from "../createAgentSchema";
 import { resolveDialogLaunchSpaceId } from "chat/dialog/dialogLaunchScope";
 import { viewTransitionStyle } from "app/viewTransitions";
@@ -162,7 +164,13 @@ interface ClientAgentAutomation {
   automationId: string;
   automationKey: string;
   title: string;
-  ownerAgentKey: string;
+  ownerAgentKey?: string;
+  fallbackToDefault?: boolean;
+  requiredToolNames?: string[];
+  lastRunExecutorAgentKey?: string;
+  lastRunUsedDefaultNolo?: boolean;
+  lastRunFallbackApplied?: boolean;
+  lastRunFallbackReason?: string;
   status: "active" | "paused" | "cancelled" | "completed";
   runStatus?: "idle" | "running" | "done" | "failed";
   summary?: {
@@ -542,7 +550,7 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
     if (!deleteDialogKey) return;
     setIsDeletingDialog(true);
     try {
-      await dispatch(deleteDialog(deleteDialogKey)).unwrap();
+      await dispatch(deleteDbKey(deleteDialogKey));
       setDeletedDialogKeys((prev) => new Set([...prev, deleteDialogKey]));
       setActivityRefreshCounter((c) => c + 1);
       setManageModalPage(0);
@@ -558,7 +566,7 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
     string,
     string | undefined
   >;
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const currentToken = useToken();
   const currentUserId = useUserId() ?? "";
   const memberSpaces = useAllMemberSpaces();
@@ -688,6 +696,7 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
     () => new Set(asNonEmptyStringArray([agentKey, currentKey])),
     [agentKey, currentKey],
   );
+  const { data: ownedAgentsForAutomation } = useUserData(DataType.AGENT, currentUserId || "", 100);
   const { data: dialogHistoryRecords, loading: isHistoryLoading } = useUserData(
     DataType.DIALOG,
     currentUserId,
@@ -1353,11 +1362,7 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
               </div>
 
               <div {...stylex.props(styles.headerActionsTop)}>
-                <AgentFavoriteButton
-                  agentKey={currentKey}
-                  {...stylex.props(styles.favBtn)}
-                  iconSize={20}
-                />
+
               </div>
             </div>
 
@@ -1794,6 +1799,90 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
                                     </span>
                                   ) : null}
                                 </div>
+                                {canEdit ? (
+                                  <div
+                                    data-hook="automation-executor-controls"
+                                    style={{
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      alignItems: "center",
+                                      gap: 8,
+                                      marginTop: 6,
+                                      fontSize: 12,
+                                      color: "#475569",
+                                    }}
+                                  >
+                                    <select
+                                      aria-label={t("agentAutomationExecutor", "执行者")}
+                                      data-hook="automation-executor-select"
+                                      disabled={mutationPending}
+                                      value={automation.ownerAgentKey ?? ""}
+                                      onChange={(e) =>
+                                        void mutateAutomation(
+                                          automation.automationKey,
+                                          {
+                                            method: "PATCH",
+                                            body: {
+                                              ownerAgentKey: e.target.value
+                                                ? e.target.value
+                                                : null,
+                                            },
+                                          },
+                                        )
+                                      }
+                                      style={{
+                                        fontSize: 12,
+                                        padding: "2px 6px",
+                                        borderRadius: 6,
+                                        border: "1px solid var(--border, #cbd5e1)",
+                                        background: "transparent",
+                                      }}
+                                    >
+                                      <option value="">
+                                        {t("agentAutomationExecutorDefaultNolo", "默认 Nolo")}
+                                      </option>
+                                      {((ownedAgentsForAutomation as Array<{ dbKey?: string; name?: string }>) ?? []).map(
+                                        (agent) =>
+                                          agent?.dbKey ? (
+                                            <option key={agent.dbKey} value={agent.dbKey}>
+                                              {agent.name || agent.dbKey}
+                                            </option>
+                                          ) : null,
+                                      )}
+                                    </select>
+                                    <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                      <input
+                                        type="checkbox"
+                                        data-hook="automation-fallback-toggle"
+                                        disabled={mutationPending}
+                                        checked={automation.fallbackToDefault === true}
+                                        onChange={(e) =>
+                                          void mutateAutomation(
+                                            automation.automationKey,
+                                            {
+                                              method: "PATCH",
+                                              body: {
+                                                fallbackToDefault: e.target.checked,
+                                              },
+                                            },
+                                          )
+                                        }
+                                      />
+                                      {t("agentAutomationFallbackToDefault", "不可用时安全回退到 Nolo")}
+                                    </label>
+                                    {automation.lastRunFallbackApplied ? (
+                                      <span style={{ color: "#b45309" }}>
+                                        {t("agentAutomationFallbackApplied", "上次运行已回退到 Nolo")}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                                {canEdit && hasDeclaredZohoTools(automation.requiredToolNames) ? (
+                                  <AutomationZohoReadGrantControl
+                                    automationKey={automation.automationKey}
+                                    refreshToken={activityRefreshCounter}
+                                  />
+                                ) : null}
                               </div>
                             );
                           })}

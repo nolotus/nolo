@@ -1,8 +1,8 @@
 import { isGoogleAuthoritySession } from "core/googleSessionScope";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { TFunction } from "i18next";
-import { nanoid } from "nanoid";
+import type { TFunction } from "app/i18n/fastI18n";
+import { ulid } from "ulid";
 import { useUserId } from "identity";
 import type { AppDispatch } from "app/store";
 import {
@@ -134,7 +134,7 @@ export const useMessageInputFiles = (
 
       await Promise.all(
         docs.map(async (file) => {
-          const fileId = nanoid();
+          const fileId = ulid();
 
           await withMapItemProcessing<string, FileStatus>(
             fileId,
@@ -197,7 +197,7 @@ export const useMessageInputFiles = (
       // 媒体文件：同步登记上传卡片（拖入即可见），再异步上传 → 建任务。
       // 这里在任何 await 之前完成 setMediaUploads，drop 事件结束即渲染。
       const mediaEntries = media.map((file) => {
-        const trackingId = nanoid();
+        const trackingId = ulid();
         const withinLimit = isMediaFileWithinLimit(file);
         const entry: MediaUploadEntry = {
           trackingId,

@@ -1,8 +1,9 @@
+import { useUserPreference } from "app/settings/userPreferencesStore";
 // file: packages/app/pages/QuickChat.tsx
 import React, { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { viewTransitionStyle, QUICK_CHAT_COMPOSER_VT_NAME } from "app/viewTransitions";
 import { TextField, TextArea } from "react-aria-components";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuBot,
   LuMic,
@@ -12,11 +13,8 @@ import {
   LuDownload,
 } from "react-icons/lu";
 import { useAppDispatch, useAppSelector } from "app/store";
-import {
-  selectDefaultAgentId,
-  selectDefaultAgentPreference,
-  SYSTEM_DEFAULT_AGENT_ID,
-} from "app/settings/settingSlice";
+import { selectResolvedDefaultAgentId } from "app/settings/settingNormalizers";
+import { SYSTEM_DEFAULT_AGENT_ID } from "app/settings/settingTypes";
 import { noloAgentId } from "core/init";
 import type { SpecialistSkillSlug } from "ai/skills/specialistSkills";
 import { toErrorMessage } from "core/errorMessage";
@@ -25,7 +23,7 @@ import { useNavigate } from "app/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { getIsDesktopApp } from "app/utils/env";
 import { toast } from "app/utils/toast"
-import { read } from "database/dbSlice";
+import { read, selectOptionalEntities } from "database/dbSlice";
 // 只复用 accept 常量：占位 composer 的系统文件选择器必须与 runtime 的
 // FileUploadButton 允许同一批类型，列表在此单点维护，不复制。
 import { DEFAULT_ACCEPT } from "chat/web/FileUploadButton";
@@ -45,7 +43,6 @@ import { useSmoothTextareaHeight } from "app/hooks/useSmoothTextareaHeight";
 import * as stylex from "@stylexjs/stylex";
 import { chatInputCardStyles } from "chat/web/chatInputCardStyles";
 import "chat/web/chatStylexEscapeHatch.css";
-import "render/layout/noloSerifFont.css";
 import "./QuickChat.css";
 
 // 动态 import 必须包一层可重试加载器：React.lazy 会把第一个 rejected promise
@@ -322,9 +319,9 @@ const QuickChat: React.FC<QuickChatProps> = ({
   const { t, i18n } = useTranslation();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const defaultAgentId = useAppSelector(selectDefaultAgentId);
-  const defaultAgentPreference = useAppSelector(selectDefaultAgentPreference);
-  const allDbEntities = useAppSelector((state) => state.db?.entities ?? {});
+  const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
+  const defaultAgentPreference = useUserPreference((value) => value.defaultAgentId);
+  const allDbEntities = useAppSelector((state) => selectOptionalEntities(state) ?? {});
   const [isRuntimeActive, setRuntimeActive] = useState(false);
   const shellInteractedRef = useRef(false);
   const isComposingRef = useRef(false);
@@ -473,10 +470,13 @@ const QuickChat: React.FC<QuickChatProps> = ({
     setDraft(value);
   }, []);
 
-  const handleShellSubmit = useCallback((value = draft) => {
-    if (!value.trim()) return;
-    setDraft(value);
-    setSubmission({ text: value, agentId: null });
+  const handleShellSubmit = useCallback((value?: string) => {
+    // 只接受文本：调用方若把 DOM 事件传进来（点击回调直接挂 onSubmit），
+    // 退回到当前草稿，避免 `value.trim is not a function`。
+    const text = typeof value === "string" ? value : draft;
+    if (!text.trim()) return;
+    setDraft(text);
+    setSubmission({ text, agentId: null });
     prewarmPageLoader();
     activateRuntime();
   }, [activateRuntime, draft]);
@@ -671,6 +671,14 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
   // stylex.props() returns { className } which would clobber the handwritten
   // "quick-chat-box" hook class if spread after it; merge explicitly instead.
   const cardStyleProps = stylex.props(chatInputCardStyles.card);
+  // 发送键不能把点击事件直接交给 onSubmit：那样 MouseEvent 会成为草稿文本参数。
+  const handleSendClick = useCallback(() => {
+    if (disabled) {
+      onVoiceActivate();
+      return;
+    }
+    onSubmit();
+  }, [disabled, onSubmit, onVoiceActivate]);
   return (
     <div onFocus={onFocus} className="quick-chat-container" data-surface={surface} data-testid="quick-chat-shell" style={vtStyle}>
       <div
@@ -729,7 +737,7 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
               type="button"
               className={`send-button ${disabled ? "voice-mode" : "send-mode"}`}
               data-testid="quick-chat-send"
-              onClick={disabled ? onVoiceActivate : onSubmit}
+              onClick={handleSendClick}
               aria-label="Send"
             >
               {disabled ? (
@@ -801,7 +809,7 @@ const QuickChatChips: React.FC<QuickChatChipsProps> = ({
         icon: <LuLayoutGrid size={16} aria-hidden="true" />,
         action: {
           action: "specialist",
-          skillSlug: "app-builder",
+          skillSlug: "nolo-app",
           prompt: t("quickChat.chipCreateAppPrompt", "帮我创建一个应用"),
         },
       },

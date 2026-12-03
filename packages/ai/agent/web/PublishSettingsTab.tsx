@@ -1,7 +1,7 @@
 // 路径: app/features/ai/components/PublishSettingsTab.tsx (自研 useForm 版)
 
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { FormField } from "render/web/form/FormField";
 import { NumberInput } from "render/web/form/Input";
 import { TextArea } from "render/web/form/TextArea";

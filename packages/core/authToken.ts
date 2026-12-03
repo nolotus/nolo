@@ -1,5 +1,5 @@
 import { detachedSign, verifyDetachedSignature } from "core/crypto";
-import { Base64 } from "js-base64";
+import { Base64 } from "./base64";
 
 /**
  * Token 格式：`base64(JSON(payload)).ed25519签名`
@@ -86,3 +86,48 @@ export const parseToken = (token: string) => {
     return null;
   }
 };
+
+/**
+ * Decode unverified JSON object payload candidates from either a 3-part JWT
+ * (`header.payload.signature`) or a 2-part Nolo compact token (`payload.signature`),
+ * supporting both standard Base64 and URL-safe Base64URL.
+ * Do NOT use for security/permission decisions without signature verification.
+ */
+export function parseAuthTokenPayloads(token: string): Array<Record<string, unknown>> {
+  const trimmed = token.trim();
+  if (!trimmed) return [];
+  const rawParts = trimmed.split(".");
+  const candidates = rawParts.length >= 3 ? [rawParts[1], rawParts[0]] : [rawParts[0]];
+  const out: Array<Record<string, unknown>> = [];
+  for (const part of candidates) {
+    if (!part) continue;
+    try {
+      const parsed = JSON.parse(Base64.decode(part));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        out.push(parsed as Record<string, unknown>);
+      }
+    } catch {
+      // Try next candidate shape.
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract unverified `userId` (or optional `sub` fallback for standard JWTs)
+ * from a 3-part JWT or 2-part Nolo compact token. Returns `""` when absent.
+ */
+export function parseAuthTokenUserId(
+  token: string,
+  options?: { allowSub?: boolean },
+): string {
+  for (const payload of parseAuthTokenPayloads(token)) {
+    if (typeof payload.userId === "string" && payload.userId.trim()) {
+      return payload.userId.trim();
+    }
+    if (options?.allowSub && typeof payload.sub === "string" && payload.sub.trim()) {
+      return payload.sub.trim();
+    }
+  }
+  return "";
+}

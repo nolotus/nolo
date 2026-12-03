@@ -4,7 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { messageInputStyles } from "./messageInputStyles";
 import "./chatStylexEscapeHatch.css";
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { Select, SelectItem } from "render/web/ui/Select";
 
 type ImageSizeKey = "1K" | "2K" | "4K";

@@ -47,7 +47,10 @@ export const matchLanguageTag = (rawTag: string): Language | null => {
 };
 
 /** Pick the highest-q supported language out of an Accept-Language header. */
-export const parseAcceptLanguage = (header: string): Language | null => {
+export const parseAcceptLanguage = (
+  header: string | null | undefined,
+  supported?: ReadonlySet<Language>,
+): Language | null => {
   if (!header || !header.trim()) return null;
 
   const parts = header.split(",");
@@ -75,7 +78,7 @@ export const parseAcceptLanguage = (header: string): Language | null => {
     if (q <= 0) continue;
 
     const matchedLang = matchLanguageTag(tag);
-    if (matchedLang) {
+    if (matchedLang && (!supported || supported.has(matchedLang))) {
       candidates.push({ lang: matchedLang, q, order: i });
     }
   }

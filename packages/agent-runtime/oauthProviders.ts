@@ -84,67 +84,6 @@ export {
   xaiRefresh,
 };
 
-// --- Antigravity (Cloud Code Assist) refresh ---
-import {
-  ANTIGRAVITY_ACCESS_TOKEN_CLIENT_SKEW_MS,
-  ANTIGRAVITY_AUTH_URL,
-  ANTIGRAVITY_CALLBACK_PATH,
-  ANTIGRAVITY_CALLBACK_PORT,
-  ANTIGRAVITY_CALLBACK_URL,
-  ANTIGRAVITY_CLIENT_ID,
-  ANTIGRAVITY_CLIENT_SECRET,
-  ANTIGRAVITY_CLOUD_CODE_BASE_URL,
-  ANTIGRAVITY_SCOPES,
-  ANTIGRAVITY_TOKEN_REQUEST_TIMEOUT_MS,
-  ANTIGRAVITY_TOKEN_URL,
-  ANTIGRAVITY_USERINFO_URL,
-  antigravityRefresh,
-  getAntigravityUserAgent,
-  isAntigravityOAuthAgent,
-  normalizeAntigravityTokenPayload,
-  readAntigravityProjectId,
-  refreshAntigravityToken,
-  resolveAntigravityCloudCodeBaseUrl,
-  type AntigravityTokenPayload,
-  type RefreshAntigravityTokenDeps,
-} from "./antigravityOAuth";
-
-export {
-  ANTIGRAVITY_ACCESS_TOKEN_CLIENT_SKEW_MS,
-  ANTIGRAVITY_AUTH_URL,
-  ANTIGRAVITY_CALLBACK_PATH,
-  ANTIGRAVITY_CALLBACK_PORT,
-  ANTIGRAVITY_CALLBACK_URL,
-  ANTIGRAVITY_CLIENT_ID,
-  ANTIGRAVITY_CLIENT_SECRET,
-  ANTIGRAVITY_CLOUD_CODE_BASE_URL,
-  ANTIGRAVITY_SCOPES,
-  ANTIGRAVITY_TOKEN_REQUEST_TIMEOUT_MS,
-  ANTIGRAVITY_TOKEN_URL,
-  ANTIGRAVITY_USERINFO_URL,
-  antigravityRefresh,
-  getAntigravityUserAgent,
-  isAntigravityOAuthAgent,
-  normalizeAntigravityTokenPayload,
-  readAntigravityProjectId,
-  refreshAntigravityToken,
-  resolveAntigravityCloudCodeBaseUrl,
-};
-export type { AntigravityTokenPayload, RefreshAntigravityTokenDeps };
-
-// --- Anthropic Claude Pro/Max refresh ---
-import {
-  ANTHROPIC_OAUTH_CLIENT_ID,
-  ANTHROPIC_OAUTH_TOKEN_URL,
-  anthropicRefresh,
-} from "./anthropicOAuth";
-
-export {
-  ANTHROPIC_OAUTH_CLIENT_ID,
-  ANTHROPIC_OAUTH_TOKEN_URL,
-  anthropicRefresh,
-};
-
 // --- Cursor refresh ---
 import {
   CURSOR_ACCESS_TOKEN_CLIENT_SKEW_MS,
@@ -174,8 +113,6 @@ export const OAUTH_PROVIDER_REFRESH: Record<
 > = {
   chatgpt: openAiCodexRefresh,
   xai: xaiRefresh,
-  antigravity: antigravityRefresh,
-  claude: anthropicRefresh,
   cursor: cursorRefresh,
 };
 

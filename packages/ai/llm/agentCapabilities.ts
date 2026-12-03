@@ -196,8 +196,8 @@ function readLiveImageSupport(agent: AgentCapabilityConfig): boolean | undefined
   const evidence = (agent as AgentCapabilityConfig & { [liveImageSupport]?: LiveEvidence })[liveImageSupport];
   if (!evidence || evidence.model !== agent.model) return undefined;
   const plan = resolveAgentCallPlan({ ...agent, key: "" } as Parameters<typeof resolveAgentCallPlan>[0]);
-  return plan.authMethod.kind === "oauth" && plan.authMethod.ref === "antigravity"
-    ? evidence.supported : undefined;
+  // 证据只对引用型 OAuth 路由有意义：它描述的是「这个模型在该凭证所属账号下能不能看图」。
+  return plan.authMethod.kind === "oauth" ? evidence.supported : undefined;
 }
 
 // User-input vision keeps its historical permissive fallback. Tool images do not.

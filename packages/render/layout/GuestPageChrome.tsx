@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "app/i18n/react";
 import { NavLink, useLocation } from "app/routing";
 import { LuLogIn, LuBadgeDollarSign, LuDownload } from "react-icons/lu";
 
@@ -10,6 +10,7 @@ import { useIsLoggedIn } from "identity";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { getRouteDescriptor } from "./mainLayoutViewMode";
 import {
+  getGuestNaturePage,
   isContentObjectPath,
   shouldShowGuestBrandHome,
 } from "./guestNaturePages";
@@ -17,6 +18,20 @@ import {
 // 语言切换器带 StyleX 样式（需编译产物），懒加载避免把 StyleX 运行时拖进
 // 布局单测等无编译产物的环境。
 const LanguageSwitcher = lazy(() => import("render/web/ui/LanguageSwitcher"));
+
+const SCROLL_BORDER_THRESHOLD_PX = 4;
+
+function readPrimaryScrollTop(): number {
+  if (typeof window === "undefined" || typeof document === "undefined") return 0;
+  const mainEl = document.querySelector(".MainLayout__main");
+  const mainScroll = mainEl instanceof HTMLElement ? mainEl.scrollTop : 0;
+  return Math.max(
+    window.scrollY || 0,
+    document.documentElement?.scrollTop || 0,
+    document.body?.scrollTop || 0,
+    mainScroll,
+  );
+}
 
 /**
  * 游客右侧用户簇：主题 · 语言 · 登录；非内容路由额外保留「价格 / 下载客户端」。
@@ -54,7 +69,7 @@ export const GuestUserChrome: React.FC<{ floating?: boolean }> = ({
       className={`page-top-chrome__user page-top-chrome__user--guest${floating ? " is-floating" : ""}`.trim()}
     >
       {showGuestNavLinks && (
-        <div
+        <nav
           className="topbar__nav-group"
           aria-label={t("common.actions", "常用入口")}
         >
@@ -84,7 +99,7 @@ export const GuestUserChrome: React.FC<{ floating?: boolean }> = ({
             />
             {t("downloadClient", "下载客户端")}
           </NavLink>
-        </div>
+        </nav>
       )}
       <ThemeToggleButton className="topbar__theme-toggle" />
       <Suspense fallback={null}>
@@ -109,9 +124,8 @@ export const GuestUserChrome: React.FC<{ floating?: boolean }> = ({
 };
 
 /**
- * 游客页左上角的品牌入口：登录 / 定价 / 下载 / 法务等游客页没有页头，也没有
- * 侧栏，不给这个入口就只能靠浏览器后退回首页。首页自身和内容对象页不渲染
- * （后者页头自带 Home），桌面壳有原生导航也不叠加。
+ * 游客公开页左上角品牌入口（Nolo Logo + Wordmark，点击回首页）。
+ * 首页、Pricing、Download、Login、Signup、Legal 共享此唯一入口，不复制 SVG。
  */
 export const GuestBrandHome: React.FC = () => {
   const { t } = useTranslation();
@@ -138,7 +152,7 @@ export const GuestBrandHome: React.FC = () => {
         `page-top-chrome__guest-home ${isActive ? "is-active" : ""}`.trim()
       }
       title={t("home", "首页")}
-      aria-label={t("home", "首页")}
+      aria-label={`Nolo — ${t("home", "首页")}`}
     >
       <NoloHeadMark size={26} />
       <span className="page-top-chrome__guest-home-brand">Nolo</span>
@@ -147,23 +161,51 @@ export const GuestBrandHome: React.FC = () => {
 };
 
 /**
- * 非内容对象页（首页 / 登录 / 定价 / 下载 / 法务页等）没有页面头部，
- * 游客的品牌入口与主题·语言·登录入口由这里补上；内容对象页不重复渲染。
- *
- * 本模块是访客首页的顶部 chrome 入口，禁止引入创建入口 / 登录态用户簇，
- * 否则访客要为登录态的菜单依赖付费。
+ * 共享公共 Header：覆盖首页 / Pricing / Download / Login / Signup / Legal 等公开页。
+ * 未滚动前不显示底部分割线，页面向下滚动后才显现细横线。
  */
 export const GuestPageChrome: React.FC = () => {
   const isLoggedIn = useIsLoggedIn();
+  const hasMounted = useHasMounted();
   const location = useLocation();
+  const [isScrolled, setIsScrolled] = useState(false);
+  const isDesktopShell =
+    hasMounted &&
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.noloDesktop === "1";
 
-  if (isLoggedIn) return null;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncScrolled = () => {
+      const next = readPrimaryScrollTop() > SCROLL_BORDER_THRESHOLD_PX;
+      setIsScrolled((prev) => (prev === next ? prev : next));
+    };
+    syncScrolled();
+    window.addEventListener("scroll", syncScrolled, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      window.removeEventListener("scroll", syncScrolled, true);
+    };
+  }, [location.pathname]);
+
+  if (isLoggedIn || isDesktopShell) return null;
   if (isContentObjectPath(location.pathname)) return null;
 
+  const natureMode = getGuestNaturePage(location.pathname, {
+    isLoggedIn,
+    isDesktop: isDesktopShell,
+  });
+
   return (
-    <>
-      <GuestBrandHome />
-      <GuestUserChrome floating />
-    </>
+    <header
+      className={`public-header${natureMode ? ` public-header--${natureMode}` : ""}${isScrolled ? " is-scrolled" : ""}`}
+    >
+      <div className="public-header__inner">
+        <GuestBrandHome />
+        <GuestUserChrome />
+      </div>
+    </header>
   );
 };

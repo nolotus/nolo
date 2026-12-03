@@ -9,6 +9,7 @@
  */
 
 import { BUILTIN_DIALOG_LLM_CHAT_FALLBACK_MODEL, BUILTIN_TITLE_LLM_CONFIG } from "../chat/dialog/actions/builtinDialogLlm";
+import { isInternalNoticeMessage } from "../ai/agent/dispatchIntent";
 import { normalizeDialogTitle } from "../chat/dialog/dialogTitle";
 import type { AgentRuntimeChatMessage } from "./types";
 
@@ -62,9 +63,9 @@ export async function generateLocalDialogTitle(
   const { env, messages, fallbackTitle } = input;
   const timeoutMs = input.timeoutMs ?? 15_000;
 
-  // Context selection: 1-2 early user turns + 8-10 recent turns
+  // Context selection: 1-2 early user turns + 8-10 recent turns (excluding host internal notices)
   const normalized = messages
-    .filter((m) => m.role === "user" || m.role === "assistant")
+    .filter((m) => (m.role === "user" && !isInternalNoticeMessage(m)) || m.role === "assistant")
     .map((m, index) => ({
       id: (m as any).id || `msg-${index}`,
       role: m.role,
@@ -90,8 +91,16 @@ export async function generateLocalDialogTitle(
       return { role: m.role, content };
     });
 
-  while (visibleMessages.length > 1 && transcriptLength(visibleMessages) > 4000) {
-    visibleMessages.shift();
+  // Trim from the second message, never from the leading user request: shifting
+  // from the front evicted the (short) original intent first, letting a long
+  // assistant/tool-list reply dominate the title. The first turn stays pinned
+  // whenever it is a user turn.
+  const pinnedPrefix = visibleMessages[0]?.role === "user" ? 1 : 0;
+  while (
+    visibleMessages.length > pinnedPrefix + 1 &&
+    transcriptLength(visibleMessages) > 4000
+  ) {
+    visibleMessages.splice(pinnedPrefix, 1);
   }
 
   const compactTranscript = buildTitleTranscript(visibleMessages);

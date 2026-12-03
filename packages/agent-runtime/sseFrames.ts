@@ -9,6 +9,7 @@
  */
 export async function* readSseFrames(
   response: Response,
+  signal?: AbortSignal,
 ): AsyncGenerator<string> {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -16,9 +17,13 @@ export async function* readSseFrames(
   }
   const decoder = new TextDecoder();
   let buffer = "";
+  const cancelOnAbort = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  signal?.addEventListener("abort", cancelOnAbort, { once: true });
   try {
+    signal?.throwIfAborted();
     while (true) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let boundary = findSseFrameBoundary(buffer);
@@ -40,6 +45,7 @@ export async function* readSseFrames(
     }
     if (buffer.trim()) yield buffer;
   } finally {
+    signal?.removeEventListener("abort", cancelOnAbort);
     // 关键生命周期管理（Sol & Gemini 4 副作用审查一致发现）：
     // 当外层消费方收到 [DONE] 提前 break 退出生成器时，
     // 由持有锁的 reader 执行 cancel 并释放锁，确保底层流干净关闭、不泄漏 reader 锁。

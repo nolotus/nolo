@@ -10,8 +10,8 @@ import React, {
   useRef,
 } from "react";
 import { useSearchParams } from "app/routing";
-import { useAppDispatch, useAppSelector } from "app/store";
-import { useTranslation } from "react-i18next";
+import { useAppDispatch } from "app/store";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 import { useCouldEdit } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -31,7 +31,7 @@ import ContentIconPicker from "render/contentIcon/ContentIconPicker";
 import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";
 import { LuFileText, LuPencil } from "react-icons/lu";
 
-import { selectEditorWordCountEnabled } from "app/settings/settingSlice";
+import { useEditorWordCountEnabled } from "app/settings/userPreferencesStore";
 import { useTopBarStateContext } from "render/layout/TopBarStateContext";
 import ContentActionBar from "render/layout/ContentActionBar";
 import {
@@ -275,7 +275,7 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
   // 如果有编辑权限，默认进入编辑模式；如果 URL 显式指定了 ?edit= 则以 URL 为准
   const effectiveEditMode = editParam !== null ? editParam === "true" : canEdit;
 
-  const wordCountEnabled = useAppSelector(selectEditorWordCountEnabled);
+  const wordCountEnabled = useEditorWordCountEnabled();
   const [wordCount, setWordCount] = useState<number>(0);
 
   const { isLoading, isInitialized, doc, isReadOnly } = useDocData(

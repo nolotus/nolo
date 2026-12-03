@@ -108,7 +108,7 @@ export const DEFAULT_HOSTED_SANDBOX_RESOURCE_LIMITS: Readonly<BwrapResourceLimit
   maxFileSizeBytes: 64 * 1024 * 1024,
   maxOpenFiles: 256,
   maxProcesses: 256,
-  maxAddressSpaceBytes: 512 * 1024 * 1024,
+  maxAddressSpaceBytes: 1024 * 1024 * 1024,
 };
 
 export type BwrapPrefixArgs = {

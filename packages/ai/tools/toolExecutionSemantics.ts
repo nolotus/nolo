@@ -123,6 +123,15 @@ const serverConfirmedHandoffStep = (): ToolExecutionContract => ({
   durableWebForeground: false,
 });
 
+const zohoMailReadContract: ToolExecutionContract = Object.freeze({
+  locality: "server",
+  sideEffects: "observable",
+  interaction: "confirm",
+  durableWebForeground: false,
+  replay: "unsafe",
+  concurrency: "exclusive",
+});
+
 /**
  * Single execution-policy source for canonical tool names.
  *
@@ -164,6 +173,10 @@ export const TOOL_EXECUTION_CONTRACT: Readonly<
     concurrency: "exclusive",
     durableWebForeground: false,
   },
+  zohoMailListFolders: zohoMailReadContract,
+  zohoMailSearchMessages: zohoMailReadContract,
+  zohoMailReadMessage: zohoMailReadContract,
+  zohoMailReadMessages: zohoMailReadContract,
   // Proven durable network reads. They execute on the server but touch external
   // systems, so replay/cost semantics are intentionally not called "pure".
   exa_search: serverExternalRead("read-only"),

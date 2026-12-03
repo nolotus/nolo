@@ -1,7 +1,6 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useEffect } from "react";
 import { useToken } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { getIsDesktopApp } from "app/utils/env";
 import {
   startDesktopLocalConnectorFromSession,
@@ -18,7 +17,7 @@ export function useDesktopLocalConnectorAutostart(
 ) {
   const onResult = options.onResult;
   const currentToken = useToken();
-  const currentServer = useAppSelector(selectCurrentServer);
+  const currentServer = useCurrentServer();
   const serverBase =
     normalizeServerOrigin(currentServer) ||
     (typeof window !== "undefined" ? window.location.origin : "");

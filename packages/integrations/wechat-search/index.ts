@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import { buildFunctionToolSchema } from "../toolSchema";
 /**
  * 微信公众号文章搜索数据源（后端）。
  *
@@ -39,32 +41,29 @@ const MIN_REQUEST_INTERVAL_MS = 1_000;
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
+export const SearchWechatArticlesParamsSchema = v.object({
+  query: v.pipe(
+    v.string(),
+    v.description("搜索关键词（如 '大模型 推理成本'）。"),
+  ),
+  num: v.optional(
+    v.pipe(
+      v.number(),
+      v.description("返回的文章数量。默认为 10，最大不超过 20。"),
+    ),
+  ),
+});
+
 export const WECHAT_SEARCH_TOOLS_SCHEMA = [
-  {
-    type: "function",
-    function: {
-      name: "searchWechatArticles",
-      description:
-        "搜索微信公众号文章（数据来自搜狗微信搜索）。返回文章标题、摘要、发布时间、公众号名称与链接。" +
-        "注意：返回的是搜狗中间跳转链接（https://weixin.sogou.com/link?url=...），不是 mp.weixin.qq.com 直链，" +
-        "必须在浏览器中打开才会跳转到公众号原文，且这类链接有时效性。" +
-        "搜狗有反爬限制，请低频调用（不要连续高频调用，两次调用之间至少间隔 1 秒），不要用它做批量抓取。",
-      parameters: {
-        type: "object",
-        properties: {
-          query: {
-            type: "string",
-            description: "搜索关键词（如 '大模型 推理成本'）。",
-          },
-          num: {
-            type: "number",
-            description: "返回的文章数量。默认为 10，最大不超过 20。",
-          },
-        },
-        required: ["query"],
-      },
-    },
-  },
+  buildFunctionToolSchema({
+    name: "searchWechatArticles",
+    description:
+      "搜索微信公众号文章（数据来自搜狗微信搜索）。返回文章标题、摘要、发布时间、公众号名称与链接。" +
+      "注意：返回的是搜狗中间跳转链接（https://weixin.sogou.com/link?url=...），不是 mp.weixin.qq.com 直链，" +
+      "必须在浏览器中打开才会跳转到公众号原文，且这类链接有时效性。" +
+      "搜狗有反爬限制，请低频调用（不要连续高频调用，两次调用之间至少间隔 1 秒），不要用它做批量抓取。",
+    parameters: SearchWechatArticlesParamsSchema,
+  }),
 ];
 
 /** 全局并发 1：所有调用方共享同一个限流器（模块级，跨请求生效）。 */

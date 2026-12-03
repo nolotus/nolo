@@ -1,7 +1,6 @@
 // 文件路径: database/server/fileService.ts
 
 import path from "path";
-import { mkdir, rm } from "node:fs/promises";
 import { ulid } from "ulid";
 import { Mutex } from "async-mutex";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -11,10 +10,54 @@ import { blobKey, fileKey, fileIdIndexKey, fileStatKey } from "database/keys";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 import { buildTombstoneRecord, isTombstoneRecord } from "database/tombstones";
 import { DataType } from "create/types";
+import {
+    BlobNotFoundError,
+    BlobStorageRegistry,
+    DEFAULT_LOCAL_PROFILE_ID,
+    DEFAULT_LOCAL_STORAGE_DOMAIN,
+    LocalFsBlobAdapter,
+    createBlobStorageRegistryFromEnv,
+    encodeStorageDomainSegment,
+    isBlobNotFoundError,
+    isStrongBlobEtag,
+    isUniqueBlobVersionId,
+    type BlobByteRange,
+    type BlobStorageAdapter,
+    type BlobStorageDriver,
+} from "./blobStorageAdapter";
 
 const UPLOAD_DIR = path.join(process.cwd(), "data", "uploads");
 
+const defaultLocalAdapter = new LocalFsBlobAdapter({
+    profileId: DEFAULT_LOCAL_PROFILE_ID,
+    baseDir: UPLOAD_DIR,
+});
+
+const blobStorageRegistry: BlobStorageRegistry = createBlobStorageRegistryFromEnv(
+    process.env,
+    defaultLocalAdapter
+);
+
+export const getBlobStorageRegistry = (): BlobStorageRegistry => blobStorageRegistry;
+
+export const registerBlobStorageAdapter = (
+    adapter: BlobStorageAdapter,
+    options?: { setDefault?: boolean }
+): void => {
+    blobStorageRegistry.register(adapter, options);
+};
+
+export const setDefaultBlobStorageProfile = (profileId: string): void => {
+    blobStorageRegistry.setDefaultProfile(profileId);
+};
+
+export const resetBlobStorageRegistry = (): void => {
+    blobStorageRegistry.resetToLocalDefault();
+};
+
 type JsonRecord = Record<string, any>;
+
+export type BlobOrigin = "nolo-managed" | "external-ref";
 
 export interface BlobRecord {
     sha256: string;
@@ -23,6 +66,31 @@ export interface BlobRecord {
     mimeType: string;
     refCount: number;
     createdAt: string;
+    /** Storage profile ID; omitted on legacy Local FS records (always resolves to Local FS). */
+    storageProfileId?: string;
+    /** Storage driver used to persist this blob; omitted on legacy Local FS records. */
+    storageDriver?: BlobStorageDriver;
+    /** Physical location bound at creation; never inferred for historical remote rows. */
+    physicalLocationId?: string;
+    /** Physical object key within the storage adapter (for S3/R2, strictly under objectPrefix). */
+    objectKey?: string;
+    /** Strong validator from our conditional PUT response, never adopted from HEAD. */
+    objectEtag?: string;
+    /** Unique version from our PUT response, independent of the content ETag. */
+    objectVersionId?: string;
+    /** Logical deduplication and security isolation domain. */
+    storageDomain?: string;
+    /** Provenance marker: only "nolo-managed" (or legacy omitted) blobs may be physically deleted. */
+    origin?: BlobOrigin;
+    /** Durable intent set at zero refs before any physical delete, including Local FS. */
+    pendingRemoteDelete?: boolean;
+    /** Last physical deletion failure for diagnostics; not part of the intent. */
+    lastDeleteError?: string;
+    /** null = provably unsent; absent on older intents = unknown. */
+    deleteAttemptedAt?: string | null;
+    manualReconcileRequired?: boolean;
+    /** Compatibility with previous pending records. */
+    deleteNeedsManualReview?: boolean;
 }
 
 /**
@@ -63,6 +131,13 @@ export interface FileMetadata {
     // 生命周期
     createdAt: string;
     deletedAt?: string;
+
+    // 存储定位（可选，缺省按 legacy Local FS 兼容解析）
+    storageProfileId?: string;
+    storageDriver?: BlobStorageDriver;
+    storageDomain?: string;
+    objectKey?: string;
+    blobOrigin?: BlobOrigin;
 
     // 去重 / 变体等预留
     duplicateOf?: string;
@@ -116,6 +191,26 @@ export interface SaveFileOptions {
 
     /** Trusted server callers only: publish related records with the file and its ID index. */
     publicationOps?: (fileId: string, metadata: FileMetadata) => AuthorityBatchOperation[];
+
+    /** Optional explicit storage profile ID (defaults to registry default adapter). */
+    storageProfileId?: string;
+
+    /** Optional explicit deduplication/isolation domain. */
+    storageDomain?: string;
+}
+
+export type DecrementBlobStatus =
+    | "not-found"
+    | "decremented"
+    | "deleted"
+    | "pending-remote-delete"
+    | "external-ref-retained";
+
+export interface DecrementBlobResult {
+    status: DecrementBlobStatus;
+    refCount: number;
+    blobKey: string;
+    error?: string;
 }
 
 /**
@@ -125,24 +220,91 @@ const normalizeTenantId = (tenantId?: string): string =>
     asOptionalTrimmedString(tenantId) ?? "default";
 
 /**
- * 确保上传目录存在
- */
-const ensureUploadDirExists = async (): Promise<void> => {
-    await mkdir(UPLOAD_DIR, { recursive: true });
-};
-
-/**
  * 使用 Bun.CryptoHasher 计算 sha256
  */
-const calculateSha256 = (buffer: Buffer): string => {
+const calculateSha256 = (buffer: Buffer | Uint8Array): string => {
     const hasher = new Bun.CryptoHasher("sha256");
     hasher.update(buffer);
     return hasher.digest("hex");
 };
 
+const sanitizeErrorMessage = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    return raw.slice(0, 300);
+};
+
 /**
- * 封装 LevelDB get，缺失时返回 null
+ * Computes the LevelDB key for a BlobRecord scoped by `(storageDomain, sha256)`.
+ * Preserves exact legacy `blob-{sha256}` key for the default Local FS domain.
  */
+export const scopedBlobKey = (storageDomain: string | undefined, sha256: string): string => {
+    const normalized = storageDomain?.trim();
+    if (!normalized || normalized === DEFAULT_LOCAL_STORAGE_DOMAIN) {
+        return blobKey(sha256);
+    }
+    return `blob-domain-${encodeStorageDomainSegment(normalized)}-${sha256}`;
+};
+
+const resolveWriteStorageDomain = (
+    adapter: BlobStorageAdapter,
+    tenantId: string,
+    explicitDomain?: string
+): string => {
+    const trimmed = explicitDomain?.trim();
+    if (trimmed) return trimmed;
+    if (adapter.driver === "local-fs" && adapter.profileId === DEFAULT_LOCAL_PROFILE_ID) {
+        return DEFAULT_LOCAL_STORAGE_DOMAIN;
+    }
+    return `${adapter.profileId}:${tenantId}`;
+};
+
+const formatBlobDisplayPath = (adapter: BlobStorageAdapter, objectKey: string): string => {
+    if (adapter instanceof LocalFsBlobAdapter) {
+        return adapter.resolvePath(objectKey);
+    }
+    return `${adapter.driver}://${adapter.profileId}/${objectKey}`;
+};
+
+/**
+ * Resolves the storage adapter for an existing BlobRecord.
+ * Legacy records without `storageProfileId` ALWAYS resolve to Local FS,
+ * even after the default write provider changes to S3/R2.
+ */
+const resolveAdapterForBlobRecord = (
+    record?: Pick<BlobRecord, "storageProfileId"> | null,
+    registry: BlobStorageRegistry = blobStorageRegistry
+): BlobStorageAdapter => {
+    if (!record?.storageProfileId) {
+        return registry.getLocalAdapter();
+    }
+    return registry.getAdapter(record.storageProfileId);
+};
+
+function isUnboundLegacyLocalBlob(record: BlobRecord): boolean {
+    return record.physicalLocationId === undefined
+        && (record.storageProfileId === undefined || record.storageProfileId === DEFAULT_LOCAL_PROFILE_ID)
+        && (record.storageDriver === undefined || record.storageDriver === "local-fs");
+}
+
+function assertBlobPhysicalLocation(record: BlobRecord, adapter: BlobStorageAdapter): void {
+    const matches = record.physicalLocationId === adapter.physicalLocationId();
+    const legacyLocal = isUnboundLegacyLocalBlob(record) && adapter.driver === "local-fs"
+        && adapter.profileId === DEFAULT_LOCAL_PROFILE_ID;
+    if ((!matches && !legacyLocal) || (record.storageDriver && record.storageDriver !== adapter.driver)) {
+        throw new Error("Blob physical storage location is missing or no longer matches the registered profile");
+    }
+}
+
+async function createOwnedBlob(adapter: BlobStorageAdapter, key: string, bytes: Buffer, mimeType: string) {
+    if (!adapter.putIfAbsent) throw new Error("Storage profile does not support conditional creation");
+    const result = await adapter.putIfAbsent(key, bytes, { contentType: mimeType });
+    if (result.status === "exists") {
+        throw new Error("Untracked object already exists in the managed namespace (conditional creation conflict)");
+    }
+    return { objectEtag: result.etag, objectVersionId: result.objectVersionId };
+}
+
+/** Returns null only for an absent record. */
 const dbGetOrNull = async <T = any>(key: string): Promise<T | null> => {
     try {
         const value = await serverDb.get(key);
@@ -219,89 +381,224 @@ const updateModelDailyStatsOnCreate = async (
 };
 
 /**
- * 处理 Blob 记录（查重 + refCount）
- * 返回 BlobRecord（包含 path / size / mimeType）
+ * 处理 Blob 记录（按 (storageDomain, sha256) 查重 + refCount）
+ * 返回 BlobRecord（包含 path / size / mimeType / storage locator）
  */
 const ensureBlobRecord = async (
     buffer: Buffer,
-    mimeType: string
+    mimeType: string,
+    options?: {
+        tenantId?: string;
+        storageProfileId?: string;
+        storageDomain?: string;
+    }
 ): Promise<BlobRecord> => {
     const sha256 = calculateSha256(buffer);
-    return blobLock(sha256).runExclusive(async () => {
-        const key = blobKey(sha256);
+    const tenantId = normalizeTenantId(options?.tenantId);
+    const adapter = options?.storageProfileId
+        ? blobStorageRegistry.getAdapter(options.storageProfileId)
+        : blobStorageRegistry.getDefaultAdapter();
+    const storageDomain = resolveWriteStorageDomain(adapter, tenantId, options?.storageDomain);
+    const key = scopedBlobKey(storageDomain, sha256);
+
+    return blobLock(key).runExclusive(async () => {
         const existing = await dbGetOrNull<BlobRecord>(key);
         if (existing) {
-            // 自愈：blob 记录存在 ≠ 磁盘内容完好（历史实现会写空文件 / 写盘失败后仍留记录）。
-            // 磁盘缺失或大小与本次 buffer 不符 → 按本次 buffer 重写，并纠正记录 size。
+            const existingAdapter = resolveAdapterForBlobRecord(existing);
             const expectedSize = buffer.byteLength;
-            const blobPath = path.join(UPLOAD_DIR, sha256);
-            let diskOk = false;
-            try {
-                const diskFile = Bun.file(blobPath);
-                diskOk = (await diskFile.exists()) && diskFile.size === expectedSize;
-            } catch {
-                diskOk = false;
+            const objectKey = existingAdapter.buildObjectKey(sha256, existing.storageDomain ?? storageDomain);
+            if (existing.sha256 !== sha256 || scopedBlobKey(existing.storageDomain, sha256) !== key
+                || existing.origin === "external-ref" || (existing.objectKey !== undefined && existing.objectKey !== objectKey)
+                || (existingAdapter.driver !== "local-fs" && existing.origin !== "nolo-managed")) {
+                throw new Error("Existing blob is not managed by this storage domain");
             }
-            if (!diskOk) {
-                await ensureUploadDirExists();
-                await Bun.write(blobPath, buffer);
+
+            assertBlobPhysicalLocation(existing, existingAdapter);
+            let identity = { objectEtag: existing.objectEtag, objectVersionId: existing.objectVersionId };
+            const stats = await existingAdapter.stat(objectKey);
+            if (!stats) {
+                identity = await createOwnedBlob(existingAdapter, objectKey, buffer, mimeType);
+            } else {
+                // Do not turn a replacement into one of our owned objects, even
+                // if it happens to contain the same bytes.
+                if (existingAdapter.driver !== "local-fs" && existing.pendingRemoteDelete
+                    && (existing.deleteAttemptedAt !== null || existing.manualReconcileRequired || existing.deleteNeedsManualReview)) {
+                    throw new Error("Pending remote deletion needs reconciliation before reusing this object");
+                }
+                const { objectEtag } = identity;
+                if (objectEtag && stats.etag !== objectEtag && `"${stats.etag}"` !== objectEtag) {
+                    throw new Error("Existing blob object ETag no longer matches the stored identity");
+                }
+                const bytes = await existingAdapter.read(objectKey);
+                if (stats.size !== expectedSize || bytes.byteLength !== expectedSize || calculateSha256(bytes) !== sha256) {
+                    throw new Error("Existing blob failed SHA256/size verification");
+                }
             }
+
+            const nextRefCount = existing.pendingRemoteDelete
+                ? 1
+                : (existing.refCount || 0) + 1;
 
             const updated: BlobRecord = {
                 ...existing,
-                path: blobPath,
+                path: formatBlobDisplayPath(existingAdapter, objectKey),
                 size: expectedSize,
-                refCount: (existing.refCount || 0) + 1,
+                refCount: nextRefCount,
+                storageProfileId: existing.storageProfileId ?? existingAdapter.profileId,
+                storageDriver: existing.storageDriver ?? existingAdapter.driver,
+                physicalLocationId: existing.physicalLocationId ?? existingAdapter.physicalLocationId(),
+                ...identity,
+                objectKey,
+                storageDomain: existing.storageDomain ?? storageDomain,
+                origin: existing.origin ?? "nolo-managed",
             };
+            delete updated.pendingRemoteDelete;
+            delete updated.lastDeleteError;
+            delete updated.deleteNeedsManualReview;
+            delete updated.deleteAttemptedAt;
+            delete updated.manualReconcileRequired;
             await serverDb.put(key, updated);
             return updated;
         }
 
         // 新建 Blob
-        await ensureUploadDirExists();
-        const blobFileName = sha256;
-        const blobPath = path.join(UPLOAD_DIR, blobFileName);
-        await Bun.write(blobPath, buffer);
+        const objectKey = adapter.buildObjectKey(sha256, storageDomain);
+        const identity = await createOwnedBlob(adapter, objectKey, buffer, mimeType);
 
         const record: BlobRecord = {
             sha256,
-            path: blobPath,
+            path: formatBlobDisplayPath(adapter, objectKey),
             size: buffer.byteLength,
             mimeType,
             refCount: 1,
             createdAt: new Date().toISOString(),
+            storageProfileId: adapter.profileId,
+            storageDriver: adapter.driver,
+            physicalLocationId: adapter.physicalLocationId(),
+            ...identity,
+            objectKey,
+            storageDomain,
+            origin: "nolo-managed",
         };
         await serverDb.put(key, record);
         return record;
     });
 };
 
-/**
- * 将 Blob refCount -1，若为 0 则删除物理文件和记录
- * （当前 demo 暂时未对外暴露 delete File 的 API，可留 TODO 使用）
- */
-export const decrementBlobRefCount = async (sha256: string): Promise<void> => {
-    await blobLock(sha256).runExclusive(async () => {
-        const key = blobKey(sha256);
-        const existing = await dbGetOrNull<BlobRecord>(key);
-        if (!existing) return;
+class RemoteDeleteIdentityError extends Error {}
 
-        const nextCount = (existing.refCount || 0) - 1;
-        if (nextCount <= 0) {
-            try {
-                await rm(existing.path, { force: true });
-            } catch (err) {
-                // 保留「删除失败也继续删记录」的语义，但必须留痕（不再静默）
-                console.warn(
-                    `[fileService] failed to remove blob file: ${existing.path}`,
-                    err
-                );
-            }
-            await serverDb.del(key);
-            return;
+/** Under the blob lock, only run after the zero-ref intent is durable. */
+const executePhysicalBlobDelete = async (existing: BlobRecord, dbKey: string): Promise<DecrementBlobResult> => {
+    if (existing.origin === "external-ref" || !SHA256_HEX.test(existing.sha256)) {
+        await serverDb.del(dbKey);
+        return { status: "external-ref-retained", refCount: 0, blobKey: dbKey };
+    }
+    let intent = existing;
+    let persistingAttempt = false;
+    try {
+        const adapter = resolveAdapterForBlobRecord(existing);
+        assertBlobPhysicalLocation(existing, adapter);
+        const objectKey = adapter.buildObjectKey(existing.sha256, existing.storageDomain);
+        if (scopedBlobKey(existing.storageDomain, existing.sha256) !== dbKey
+            || (existing.objectKey !== undefined && existing.objectKey !== objectKey)
+            || (adapter.driver !== "local-fs" && existing.origin !== "nolo-managed")) {
+            throw new Error("Blob delete refused: locator or provenance mismatch");
         }
-        const updated: BlobRecord = { ...existing, refCount: nextCount };
-        await serverDb.put(key, updated);
+        if (adapter.driver === "local-fs") {
+            await adapter.delete(objectKey);
+        } else {
+            const version = existing.objectVersionId;
+            const deleteVersion = isUniqueBlobVersionId(version) && adapter.deleteVersion
+                ? () => adapter.deleteVersion!(objectKey, version)
+                : undefined;
+            if (!deleteVersion && existing.deleteAttemptedAt !== null) {
+                throw new RemoteDeleteIdentityError("Remote delete may already have run; reconcile manually without a unique version delete");
+            }
+            if (!deleteVersion && (!isStrongBlobEtag(existing.objectEtag) || !adapter.deleteIfMatch)) {
+                throw new RemoteDeleteIdentityError("Remote blob deletion needs manual review: no reliable object validator or conditional delete");
+            }
+            if (typeof existing.deleteAttemptedAt !== "string") {
+                const attempted = { ...existing, deleteAttemptedAt: new Date().toISOString() };
+                persistingAttempt = true;
+                await serverDb.put(dbKey, attempted);
+                persistingAttempt = false;
+                intent = attempted;
+            }
+            if (deleteVersion) {
+                await deleteVersion();
+            } else {
+                const result = await adapter.deleteIfMatch!(objectKey, existing.objectEtag!);
+                if (result === "unsupported" || result === "mismatch") {
+                    throw new RemoteDeleteIdentityError(`Remote conditional delete needs manual review: ${result}`);
+                }
+            }
+        }
+    } catch (err) {
+        if (persistingAttempt) throw err; // No request was sent. Do not overwrite an ambiguous DB commit.
+        // The intent was already persisted. Preserve it (and the original
+        // fingerprint) even if this best-effort diagnostic write fails.
+        const error = sanitizeErrorMessage(err);
+        await serverDb.put(dbKey, {
+            ...intent, lastDeleteError: error,
+            ...(err instanceof RemoteDeleteIdentityError ? { manualReconcileRequired: true } : {}),
+        }).catch(() => {});
+        return { status: "pending-remote-delete", refCount: 0, blobKey: dbKey, error };
+    }
+    await serverDb.del(dbKey);
+    return { status: "deleted", refCount: 0, blobKey: dbKey };
+};
+
+async function releaseBlobReference(
+    sha256: string,
+    storageDomain: string | undefined,
+    relatedOps: AuthorityBatchOperation[] = [],
+): Promise<DecrementBlobResult> {
+    const key = scopedBlobKey(storageDomain, sha256);
+    return blobLock(key).runExclusive(async () => {
+        const existing = await dbGetOrNull<BlobRecord>(key);
+        if (!existing || existing.pendingRemoteDelete) {
+            if (relatedOps.length) await serverDb.batch(relatedOps);
+            return { status: existing ? "pending-remote-delete" : "not-found", refCount: 0, blobKey: key };
+        }
+        const refCount = Math.max(0, existing.refCount - 1);
+        const updated: BlobRecord = refCount > 0
+            ? { ...existing, refCount }
+            : {
+                ...existing, refCount: 0, pendingRemoteDelete: true, deleteAttemptedAt: null,
+                ...(isUnboundLegacyLocalBlob(existing)
+                    ? { physicalLocationId: blobStorageRegistry.getLocalAdapter().physicalLocationId() }
+                    : {}),
+            };
+        await serverDb.batch([...relatedOps, { type: "put", key, value: updated }]);
+        if (refCount > 0) return { status: "decremented", refCount, blobKey: key };
+        return executePhysicalBlobDelete(updated, key);
+    });
+}
+
+export const decrementBlobRefCount = (sha256: string, options?: { storageDomain?: string }) =>
+    releaseBlobReference(sha256, options?.storageDomain);
+
+/** Retry a durable zero-ref intent (remote or local) without decrementing again. */
+export const retryPendingRemoteBlobDelete = async (
+    sha256: string,
+    options?: { storageDomain?: string },
+): Promise<DecrementBlobResult> => {
+    const key = scopedBlobKey(options?.storageDomain, sha256);
+    return blobLock(key).runExclusive(async () => {
+        const existing = await dbGetOrNull<BlobRecord>(key);
+        if (!existing) return { status: "not-found", refCount: 0, blobKey: key };
+        if (!existing.pendingRemoteDelete || existing.refCount !== 0) {
+            if (existing.pendingRemoteDelete && existing.refCount > 0) {
+                const { pendingRemoteDelete: _pending, deleteAttemptedAt: _attempt, manualReconcileRequired: _reconcile,
+                    deleteNeedsManualReview: _manual, lastDeleteError: _error, ...live } = existing;
+                await serverDb.put(key, live);
+            }
+            return { status: "decremented", refCount: existing.refCount, blobKey: key };
+        }
+        if (existing.manualReconcileRequired || existing.deleteNeedsManualReview) {
+            return { status: "pending-remote-delete", refCount: 0, blobKey: key, error: existing.lastDeleteError };
+        }
+        return executePhysicalBlobDelete(existing, key);
     });
 };
 
@@ -316,7 +613,11 @@ export const saveBufferAsFile = async (
     const mimeType = options.mimeType || "application/octet-stream";
 
     // 1) Blob 处理（查重 + refCount）
-    const blob = await ensureBlobRecord(buffer, mimeType);
+    const blob = await ensureBlobRecord(buffer, mimeType, {
+        tenantId,
+        storageProfileId: options.storageProfileId,
+        storageDomain: options.storageDomain,
+    });
 
     // 2) FileId
     const fileId = options.clientProvidedId || ulid();
@@ -326,7 +627,19 @@ export const saveBufferAsFile = async (
         ...(options.clientMetadata || {}),
     };
     const targetDbKey = options.mainKeyOverride ?? (options.ownerDbKey || clientMetaSanitized.dbKey);
-    for (const serverOwnedField of ["dbKey", "id", "tenantId", "uploadedBy", "filePath", "sha256"]) {
+    for (const serverOwnedField of [
+        "dbKey",
+        "id",
+        "tenantId",
+        "uploadedBy",
+        "filePath",
+        "sha256",
+        "storageProfileId",
+        "storageDriver",
+        "storageDomain",
+        "objectKey",
+        "blobOrigin",
+    ]) {
         delete clientMetaSanitized[serverOwnedField];
     }
 
@@ -356,6 +669,23 @@ export const saveBufferAsFile = async (
         prompt: options.prompt,
 
         createdAt: new Date().toISOString(),
+        ...(blob.storageProfileId && blob.storageProfileId !== DEFAULT_LOCAL_PROFILE_ID
+            ? {
+                  storageProfileId: blob.storageProfileId,
+                  storageDriver: blob.storageDriver,
+                  storageDomain: blob.storageDomain,
+                  objectKey: blob.objectKey,
+                  blobOrigin: blob.origin,
+              }
+            : blob.storageDomain && blob.storageDomain !== DEFAULT_LOCAL_STORAGE_DOMAIN
+              ? {
+                    storageProfileId: blob.storageProfileId,
+                    storageDriver: blob.storageDriver,
+                    storageDomain: blob.storageDomain,
+                    objectKey: blob.objectKey,
+                    blobOrigin: blob.origin,
+                }
+              : {}),
     };
 
     const merged: FileMetadata = {
@@ -381,7 +711,9 @@ export const saveBufferAsFile = async (
                 ...options.publicationOps(fileId, record),
             ]);
         } catch (error) {
-            await decrementBlobRefCount(blob.sha256).catch(() => undefined);
+            await decrementBlobRefCount(blob.sha256, { storageDomain: blob.storageDomain }).catch(
+                () => undefined
+            );
             throw error;
         }
         // Stats are not part of publication and must not turn a durable commit into a failed response.
@@ -446,19 +778,18 @@ export const hasFileTombstoneById = async (fileId: string): Promise<boolean> =>
 /**
  * tombstoneFileById 的进程内串行锁：防止并发调用同时观察到"活文件"、
  * 各自写 tombstone 并各减一次 blob refCount，导致共享 blob 被提前删除。
- * 生产为单实例部署（PM2 fork），进程内锁即可覆盖；多实例场景下仍以
- * refCount 单调递减语义兜底（最坏多减，需人工修复 blob）。
+ * 与写入共用的锁仅在单实例内有效；多写入进程需要跨进程协调。
  */
 const tombstoneLocks = new Map<string, Mutex>();
-// 锁顺序固定为 fileId → sha256：tombstone 先持有 fileId 锁再进入 blob 锁；
+// 锁顺序固定为 fileId → blobKey：tombstone 先持有 fileId 锁再进入 blob 锁；
 // 不允许任何路径持有 blob 锁后再获取 fileId 锁，避免锁顺序反转死锁。
-// 与 tombstone 锁相同，进程内互斥依赖单实例部署；多实例仍依靠 refCount 语义兜底。
+// 与 tombstone 锁相同，进程内互斥依赖单实例部署。
 const blobLocks = new Map<string, Mutex>();
-const blobLock = (sha256: string): Mutex => {
-    let lock = blobLocks.get(sha256);
+const blobLock = (key: string): Mutex => {
+    let lock = blobLocks.get(key);
     if (!lock) {
         lock = new Mutex();
-        blobLocks.set(sha256, lock);
+        blobLocks.set(key, lock);
     }
     return lock;
 };
@@ -482,27 +813,28 @@ const tombstoneLock = (key: string): Mutex => {
  * tombstone 语义一致）。返回 false 表示文件不存在或已是 tombstone。
  * 并发调用按 fileId 串行化，保证只有首个成功者释放 blob 引用。
  */
-export const tombstoneFileById = async (fileId: string): Promise<boolean> => {
+export const tombstoneFileById = async (
+    fileId: string,
+    options?: { removeFileIdIndex?: boolean },
+): Promise<boolean> => {
     if (!fileId?.trim()) return false;
-    return tombstoneLock(fileId).runExclusive(async () => {
-        const resolved = fileId.startsWith("file-")
-            ? { tenantId: null, fileId, mainKey: fileId }
-            : await resolveTenantAndFileId(fileId);
-        if (!resolved) return false;
-
-        const mainKey =
-            resolved.mainKey ||
-            (resolved.tenantId ? fileKey.single(resolved.tenantId, resolved.fileId) : null);
-        if (!mainKey) return false;
-
+    const lookup = await lookupLocalFileById(fileId);
+    if (lookup.kind !== "found") return false;
+    const { fileKey: mainKey } = lookup;
+    return tombstoneLock(mainKey).runExclusive(async () => {
         const metadata = await dbGetOrNull<FileMetadata>(mainKey);
         if (!metadata || isTombstoneRecord(metadata)) return false;
 
-        const nowIso = new Date().toISOString();
-        await serverDb.put(mainKey, buildTombstoneRecord(metadata as any, nowIso));
-        if (metadata.sha256) {
-            await decrementBlobRefCount(metadata.sha256);
+        const ops: AuthorityBatchOperation[] = [{
+            type: "put", key: mainKey, value: buildTombstoneRecord(metadata, new Date().toISOString()),
+        }];
+        if (options?.removeFileIdIndex && metadata.id) {
+            const index = await resolveTenantAndFileId(metadata.id);
+            const indexTarget = index && (index.mainKey || fileKey.single(index.tenantId, index.fileId));
+            if (indexTarget === mainKey) ops.push({ type: "del", key: fileIdIndexKey(metadata.id) });
         }
+        if (metadata.sha256) await releaseBlobReference(metadata.sha256, metadata.storageDomain, ops);
+        else await serverDb.batch(ops);
         return true;
     });
 };
@@ -523,6 +855,39 @@ export const getBlobPathBySha256 = (sha256: string): string => {
     return path.join(UPLOAD_DIR, sha256);
 };
 
+interface ResolvedBlobLocation {
+    adapter: BlobStorageAdapter;
+    objectKey: string;
+    blobRecord: BlobRecord | null;
+}
+
+const resolveBlobLocationForMetadata = async (
+    metadata: Pick<FileMetadata, "sha256" | "storageProfileId" | "storageDomain" | "objectKey">
+): Promise<ResolvedBlobLocation> => {
+    assertValidSha256(metadata.sha256);
+    const dbKey = scopedBlobKey(metadata.storageDomain, metadata.sha256);
+    const blobRecord = await dbGetOrNull<BlobRecord>(dbKey);
+
+    // Legacy records had no profile. A non-local file must resolve through a
+    // server-owned BlobRecord; never trust a free-form FileMetadata locator.
+    if (!blobRecord && (metadata.storageProfileId || metadata.storageDomain || metadata.objectKey)) {
+        throw new BlobNotFoundError("Managed blob record is missing");
+    }
+    if (blobRecord?.pendingRemoteDelete) throw new BlobNotFoundError("Managed blob is pending deletion");
+    const profileId = blobRecord?.storageProfileId;
+    const adapter = profileId
+        ? blobStorageRegistry.getAdapter(profileId)
+        : blobStorageRegistry.getLocalAdapter();
+
+    if (blobRecord) assertBlobPhysicalLocation(blobRecord, adapter);
+
+    const objectKey =
+        blobRecord?.objectKey ??
+        adapter.buildObjectKey(metadata.sha256, blobRecord?.storageDomain ?? metadata.storageDomain);
+
+    return { adapter, objectKey, blobRecord };
+};
+
 /**
  * 通过 fileId 获取文件内容（二进制）+ Metadata
  */
@@ -540,17 +905,22 @@ export const getFileContentById = async (
 /** Read bytes for an already authorized metadata snapshot; do not resolve the ID again. */
 export async function readFileBytesForMetadata(metadata: FileMetadata): Promise<Buffer> {
     const fileId = metadata.id;
-    const blobPath = getBlobPathBySha256(metadata.sha256);
-    const file = Bun.file(blobPath);
-    const exists = await file.exists();
-    if (!exists) {
-        throw new Error(`File content missing on disk: ${fileId}`);
+    const { adapter, objectKey } = await resolveBlobLocationForMetadata(metadata);
+
+    let buffer: Buffer;
+    try {
+        buffer = await adapter.read(objectKey);
+    } catch (err) {
+        if (isBlobNotFoundError(err)) {
+            if (adapter.driver === "local-fs") {
+                throw new Error(`File content missing on disk: ${fileId}`);
+            }
+            throw new Error(`File content missing in storage (${adapter.profileId}): ${fileId}`);
+        }
+        throw err;
     }
 
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    // 完整性校验：磁盘实际字节数必须与记录一致，否则上层会静默返回空 body 的 200。
+    // 完整性校验：实际字节数必须与记录一致，否则上层会静默返回空 body 的 200。
     if (buffer.byteLength !== metadata.size) {
         throw new Error(
             `File content size mismatch for ${fileId}: metadata.size=${metadata.size}, diskBytes=${buffer.byteLength}`
@@ -561,24 +931,348 @@ export async function readFileBytesForMetadata(metadata: FileMetadata): Promise<
 }
 
 /**
- * 按 sha256 读取 blob 的前 maxBytes 字节（流式截断，不整包入内存）。
+ * Opens a genuine streaming read (optional byte range) for an already authorized FileMetadata.
+ * Never wraps a full Buffer in a fake stream.
+ */
+export async function readFileStreamForMetadata(
+    metadata: FileMetadata,
+    range?: BlobByteRange
+): Promise<{ stream: ReadableStream<Uint8Array>; size: number; adapter: BlobStorageAdapter }> {
+    const fileId = metadata.id;
+    const { adapter, objectKey } = await resolveBlobLocationForMetadata(metadata);
+    if (!adapter.readStream || !adapter.capabilities.streamingRead) {
+        throw new Error(`Storage profile "${adapter.profileId}" does not support streaming reads`);
+    }
+    const stats = await adapter.stat(objectKey);
+    if (!stats) {
+        if (adapter.driver === "local-fs") {
+            throw new Error(`File content missing on disk: ${fileId}`);
+        }
+        throw new Error(`File content missing in storage (${adapter.profileId}): ${fileId}`);
+    }
+    return {
+        stream: adapter.readStream(objectKey, range),
+        size: stats.size,
+        adapter,
+    };
+}
+
+/**
+ * 按 sha256 读取 blob 的前 maxBytes 字节（流式/Range 截断，不整包入内存）。
  *
- * 路径只由服务端常量 UPLOAD_DIR + 校验过的 64 位十六进制 sha256 推导，
+ * 路径只由服务端常量 UPLOAD_DIR + 校验过的 64 位十六进制 sha256（或受管 adapter locator）推导，
  * 不读取任何记录里的 filePath（filePath 曾可被客户端写入 → 任意文件读）。
  * 调用方必须先经鉴权拿到 file 记录，再把记录里的 sha256 传进来。
  */
 export const readBlobHeadBySha256 = async (
     sha256: string,
-    maxBytes: number
+    maxBytes: number,
+    options?: {
+        storageProfileId?: string;
+        storageDomain?: string;
+        objectKey?: string;
+    }
 ): Promise<{ bytes: Uint8Array; truncated: boolean; size: number }> => {
     assertValidSha256(sha256);
     const limit = Math.max(0, Math.floor(maxBytes));
-    const blobPath = path.join(UPLOAD_DIR, sha256);
-    const file = Bun.file(blobPath);
-    if (!(await file.exists())) {
-        throw new Error("File content missing on disk");
+    const { adapter, objectKey } = await resolveBlobLocationForMetadata({
+        sha256,
+        storageProfileId: options?.storageProfileId,
+        storageDomain: options?.storageDomain,
+        objectKey: options?.objectKey,
+    });
+
+    const stats = await adapter.stat(objectKey);
+    if (!stats) {
+        throw new Error(
+            adapter.driver === "local-fs"
+                ? "File content missing on disk"
+                : `File content missing in storage (${adapter.profileId})`
+        );
     }
-    const size = file.size;
-    const head = await file.slice(0, limit).arrayBuffer();
+
+    const size = stats.size;
+    if (limit === 0 || size === 0) {
+        return { bytes: new Uint8Array(0), truncated: size > limit, size };
+    }
+    const head = await adapter.read(objectKey, { start: 0, endExclusive: Math.min(limit, size) });
     return { bytes: new Uint8Array(head), truncated: size > limit, size };
 };
+
+export interface MigrateBlobItemInput {
+    sha256: string;
+    storageDomain?: string;
+}
+
+export interface MigrateManagedBlobsOptions {
+    items: MigrateBlobItemInput[];
+    targetProfileId: string;
+    /** Must preserve the source domain: File rows reference the existing domain key. */
+    targetStorageDomain?: string | ((source: BlobRecord) => string);
+    /** Opt-in Local FS source deletion AFTER verification. Remote sources are always retained. */
+    deleteSourceAfterVerify?: boolean;
+    /** Plan only without copying or modifying records. Default: false. */
+    dryRun?: boolean;
+    registry?: BlobStorageRegistry;
+}
+
+export type MigrateBlobItemStatus =
+    | "migrated"
+    | "planned"
+    | "skipped-missing"
+    | "skipped-pending-delete"
+    | "skipped-external-ref"
+    | "skipped-already-on-target"
+    | "failed";
+
+export interface MigrateBlobItemResult {
+    sha256: string;
+    sourceBlobKey: string;
+    targetBlobKey?: string;
+    sourceProfileId?: string;
+    targetProfileId: string;
+    targetObjectKey?: string;
+    status: MigrateBlobItemStatus;
+    sourceDeleted: boolean;
+    error?: string;
+    sourceCleanupWarning?: string;
+}
+
+export interface MigrateManagedBlobsReport {
+    dryRun: boolean;
+    deleteSourceAfterVerify: boolean;
+    targetProfileId: string;
+    counts: {
+        total: number;
+        migrated: number;
+        planned: number;
+        skipped: number;
+        failed: number;
+    };
+    items: MigrateBlobItemResult[];
+}
+
+/**
+ * Safe managed-blob migration helper:
+ *   copy -> SHA256/size verify on target -> atomic DB reference switch -> verify read -> optional source cleanup.
+ *
+ * Guarantees:
+ * - No default dual-write and no auto-delete (`deleteSourceAfterVerify` defaults to `false`).
+ * - Never migrates or deletes `origin: "external-ref"` records.
+ * - Rolls back DB reference if post-switch read verification fails.
+ */
+export async function migrateManagedBlobs(
+    options: MigrateManagedBlobsOptions
+): Promise<MigrateManagedBlobsReport> {
+    const registry = options.registry ?? blobStorageRegistry;
+    const targetAdapter = registry.getAdapter(options.targetProfileId);
+    const deleteSourceAfterVerify = options.deleteSourceAfterVerify === true;
+    const dryRun = options.dryRun === true;
+
+    const results: MigrateBlobItemResult[] = [];
+    const counts = { total: options.items.length, migrated: 0, planned: 0, skipped: 0, failed: 0 };
+
+    for (const item of options.items) {
+        const sourceBlobKey = scopedBlobKey(item.storageDomain, item.sha256);
+        const result = await blobLock(sourceBlobKey).runExclusive(
+            async (): Promise<MigrateBlobItemResult> => {
+                const source = await dbGetOrNull<BlobRecord>(sourceBlobKey);
+                if (!source) {
+                    return {
+                        sha256: item.sha256,
+                        sourceBlobKey,
+                        targetProfileId: targetAdapter.profileId,
+                        status: "skipped-missing",
+                        sourceDeleted: false,
+                    };
+                }
+                if (source.pendingRemoteDelete || (source.refCount || 0) <= 0) {
+                    return {
+                        sha256: source.sha256,
+                        sourceBlobKey,
+                        sourceProfileId: source.storageProfileId ?? DEFAULT_LOCAL_PROFILE_ID,
+                        targetProfileId: targetAdapter.profileId,
+                        status: "skipped-pending-delete",
+                        sourceDeleted: false,
+                    };
+                }
+                if (source.origin === "external-ref") {
+                    return {
+                        sha256: source.sha256,
+                        sourceBlobKey,
+                        sourceProfileId: source.storageProfileId ?? DEFAULT_LOCAL_PROFILE_ID,
+                        targetProfileId: targetAdapter.profileId,
+                        status: "skipped-external-ref",
+                        sourceDeleted: false,
+                    };
+                }
+
+                const sourceAdapter = resolveAdapterForBlobRecord(source, registry);
+                const sourceDomain = source.storageDomain ?? item.storageDomain ?? DEFAULT_LOCAL_STORAGE_DOMAIN;
+                const targetDomain =
+                    typeof options.targetStorageDomain === "function"
+                        ? options.targetStorageDomain(source)
+                        : options.targetStorageDomain?.trim() || sourceDomain;
+                const targetBlobKey = scopedBlobKey(targetDomain, source.sha256);
+                const sourceObjectKey = sourceAdapter.buildObjectKey(source.sha256, sourceDomain);
+                if (targetBlobKey !== sourceBlobKey
+                    || (source.objectKey !== undefined && source.objectKey !== sourceObjectKey)
+                    || (sourceAdapter.driver !== "local-fs" && source.origin !== "nolo-managed")) {
+                    return {
+                        sha256: item.sha256,
+                        sourceBlobKey,
+                        targetProfileId: targetAdapter.profileId,
+                        status: "failed",
+                        sourceDeleted: false,
+                        error: "Migration requires an unchanged reference domain and a canonical, managed source",
+                    };
+                }
+                const targetObjectKey = targetAdapter.buildObjectKey(source.sha256, targetDomain);
+
+                if (
+                    sourceAdapter.profileId === targetAdapter.profileId &&
+                    sourceObjectKey === targetObjectKey &&
+                    sourceBlobKey === targetBlobKey
+                ) {
+                    return {
+                        sha256: source.sha256,
+                        sourceBlobKey,
+                        targetBlobKey,
+                        sourceProfileId: sourceAdapter.profileId,
+                        targetProfileId: targetAdapter.profileId,
+                        targetObjectKey,
+                        status: "skipped-already-on-target",
+                        sourceDeleted: false,
+                    };
+                }
+
+                if (dryRun) {
+                    return {
+                        sha256: source.sha256,
+                        sourceBlobKey,
+                        targetBlobKey,
+                        sourceProfileId: sourceAdapter.profileId,
+                        targetProfileId: targetAdapter.profileId,
+                        targetObjectKey,
+                        status: "planned",
+                        sourceDeleted: false,
+                    };
+                }
+
+                try {
+                    // Step 1: Read & verify source integrity
+                    assertBlobPhysicalLocation(source, sourceAdapter);
+                    const sourceBytes = await sourceAdapter.read(sourceObjectKey);
+                    if (
+                        sourceBytes.byteLength !== source.size ||
+                        calculateSha256(sourceBytes) !== source.sha256
+                    ) {
+                        throw new Error("Source blob failed SHA256/size verification before copy");
+                    }
+
+                    // Step 2: Copy to target and verify SHA256 + size on target
+                    const identity = await createOwnedBlob(targetAdapter, targetObjectKey, sourceBytes, source.mimeType);
+                    const targetReadBack = await targetAdapter.read(targetObjectKey);
+                    if (
+                        targetReadBack.byteLength !== source.size ||
+                        calculateSha256(targetReadBack) !== source.sha256
+                    ) {
+                        throw new Error("Target blob failed SHA256/size verification after copy");
+                    }
+
+                    // Step 3: Atomic reference switch in DB
+                    const switchedRecord: BlobRecord = {
+                        ...source,
+                        path: formatBlobDisplayPath(targetAdapter, targetObjectKey),
+                        storageProfileId: targetAdapter.profileId,
+                        storageDriver: targetAdapter.driver,
+                        physicalLocationId: targetAdapter.physicalLocationId(),
+                        ...identity,
+                        objectKey: targetObjectKey,
+                        storageDomain: targetDomain,
+                        origin: "nolo-managed",
+                    };
+                    delete switchedRecord.pendingRemoteDelete;
+                    delete switchedRecord.lastDeleteError;
+                    delete switchedRecord.deleteNeedsManualReview;
+                    delete switchedRecord.deleteAttemptedAt;
+                    delete switchedRecord.manualReconcileRequired;
+
+                    await serverDb.put(sourceBlobKey, switchedRecord);
+
+                    // Step 4: Verify read through switched record; rollback if read fails
+                    try {
+                        const persisted = await dbGetOrNull<BlobRecord>(targetBlobKey);
+                        if (!persisted || persisted.storageProfileId !== targetAdapter.profileId) {
+                            throw new Error("Switched BlobRecord not readable after DB commit");
+                        }
+                        const verifyAdapter = resolveAdapterForBlobRecord(persisted, registry);
+                        const verifiedBytes = await verifyAdapter.read(
+                            persisted.objectKey ?? targetObjectKey
+                        );
+                        if (
+                            verifiedBytes.byteLength !== source.size ||
+                            calculateSha256(verifiedBytes) !== source.sha256
+                        ) {
+                            throw new Error("Post-switch read verification failed SHA256/size check");
+                        }
+                    } catch (verifyErr) {
+                        // Roll back reference switch to source record
+                        await serverDb.put(sourceBlobKey, source);
+                        throw verifyErr;
+                    }
+
+                    // Step 5: Optional source cleanup (opt-in only)
+                    let sourceDeleted = false;
+                    let sourceCleanupWarning: string | undefined;
+                    if (deleteSourceAfterVerify && sourceAdapter.driver === "local-fs" && targetAdapter.driver !== "local-fs") {
+                        try {
+                            await sourceAdapter.delete(sourceObjectKey);
+                            sourceDeleted = true;
+                        } catch (cleanupErr) {
+                            sourceCleanupWarning = sanitizeErrorMessage(cleanupErr);
+                        }
+                    }
+
+                    return {
+                        sha256: source.sha256,
+                        sourceBlobKey,
+                        targetBlobKey,
+                        sourceProfileId: sourceAdapter.profileId,
+                        targetProfileId: targetAdapter.profileId,
+                        targetObjectKey,
+                        status: "migrated",
+                        sourceDeleted,
+                        sourceCleanupWarning,
+                    };
+                } catch (err) {
+                    return {
+                        sha256: source.sha256,
+                        sourceBlobKey,
+                        targetBlobKey,
+                        sourceProfileId: sourceAdapter.profileId,
+                        targetProfileId: targetAdapter.profileId,
+                        targetObjectKey,
+                        status: "failed",
+                        sourceDeleted: false,
+                        error: sanitizeErrorMessage(err),
+                    };
+                }
+            }
+        );
+
+        results.push(result);
+        if (result.status === "migrated") counts.migrated += 1;
+        else if (result.status === "planned") counts.planned += 1;
+        else if (result.status === "failed") counts.failed += 1;
+        else counts.skipped += 1;
+    }
+
+    return {
+        dryRun,
+        deleteSourceAfterVerify,
+        targetProfileId: targetAdapter.profileId,
+        counts,
+        items: results,
+    };
+}

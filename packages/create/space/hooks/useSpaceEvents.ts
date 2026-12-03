@@ -1,3 +1,4 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 // packages/create/space/hooks/useSpaceEvents.ts
 // 订阅 space SSE 频道，实时更新 Redux state。
 //
@@ -10,16 +11,14 @@
 //   useSpaceEvents();
 
 import { useEffect } from "react";
-import { useAppSelector } from "app/store";
 // Wave E: applySpaceEvent 现在是普通函数，直接调用（不再 dispatch）。
 import { applySpaceEvent } from "../spaceDialogStore";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { subscribeSharedSse } from "app/realtime/sharedSse";
 
 export function useSpaceEvents() {
     const spaceId = useCurrentSpaceId();
     const { currentServer, currentToken: token } =
-        useAppSelector(selectRuntimeSnapshot);
+        useRuntimeSnapshot();
 
     useEffect(() => {
         if (!spaceId || !currentServer) return;

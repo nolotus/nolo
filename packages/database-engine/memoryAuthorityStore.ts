@@ -1,3 +1,4 @@
+import { compareUtf8Keys } from "./compareUtf8Keys";
 import type {
   AuthorityBatchOperation,
   AuthorityBatchWriter,
@@ -7,6 +8,7 @@ import type {
 
 type MemoryEntry = {
   key: string;
+  bytes: Buffer;
   value: unknown;
 };
 
@@ -76,21 +78,34 @@ class MemoryAuthorityBacking {
   async *iterator(
     options: AuthorityIteratorOptions = {}
   ): AsyncIterableIterator<[string, unknown]> {
-    const entries: MemoryEntry[] = Array.from(this.data.entries())
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, value]) => ({ key, value }));
+    const { gt, gte, lte, lt, reverse, values, limit } = options;
+    const includeValues = values !== false;
+    const entries: MemoryEntry[] = [];
 
-    if (options.reverse) {
+    const lowerExclusive = gt === undefined ? undefined : Buffer.from(gt);
+    const lowerInclusive = gte === undefined ? undefined : Buffer.from(gte);
+    const upperExclusive = lt === undefined ? undefined : Buffer.from(lt);
+    const upperInclusive = lte === undefined ? undefined : Buffer.from(lte);
+    // Encode once per key; LevelDB and SQLite BINARY order by UTF-8 bytes.
+    for (const [key, value] of this.data) {
+      const bytes = Buffer.from(key);
+      if (lowerExclusive && compareUtf8Keys(bytes, lowerExclusive) <= 0) continue;
+      if (lowerInclusive && compareUtf8Keys(bytes, lowerInclusive) < 0) continue;
+      if (upperExclusive && compareUtf8Keys(bytes, upperExclusive) >= 0) continue;
+      if (upperInclusive && compareUtf8Keys(bytes, upperInclusive) > 0) continue;
+      entries.push({ key, bytes, value: includeValues ? value : undefined });
+    }
+    entries.sort((left, right) => compareUtf8Keys(left.bytes, right.bytes));
+
+    if (reverse) {
       entries.reverse();
     }
 
+    let remaining = Number.isSafeInteger(limit) && limit! >= 0 ? limit! : Infinity;
     for (const entry of entries) {
-      if (options.gt !== undefined && entry.key <= options.gt) continue;
-      if (options.gte !== undefined && entry.key < options.gte) continue;
-      if (options.lte !== undefined && entry.key > options.lte) continue;
-      if (options.lt !== undefined && entry.key >= options.lt) continue;
-      const value = options.values === false ? undefined : entry.value;
-      yield [entry.key, value];
+      if (remaining === 0) break;
+      remaining--;
+      yield [entry.key, entry.value];
     }
   }
 }

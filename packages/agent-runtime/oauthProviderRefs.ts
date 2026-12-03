@@ -5,8 +5,8 @@
  *
  * 这张判定表有三类消费者，依赖面各不相同：
  *   1. `oauthProviders.ts` 的 `OAUTH_PROVIDER_KEYS`（`parseOAuthProviderKey`）——
- *      它所在的模块拖着整条 OAuth 刷新栈（openaiCodexOAuth / antigravityOAuth /
- *      devinOAuth / oauthRefreshError …）；
+ *      它所在的模块拖着整条 OAuth 刷新栈（openaiCodexOAuth / devinOAuth /
+ *      oauthRefreshError …）；
  *   2. 写入路由（`database/server/routes/write.ts` 的 `handleWrite` 与 CLI 的
  *      `writeAgentRecord`）——它们只需要「合法取值有哪些」这一个事实；
  *   3. 用户面错误文案（`server/oauth/oauthUserFacingErrors.ts`）与审计 detail
@@ -31,13 +31,39 @@
 export const OAUTH_PROVIDER_REFS = [
   "chatgpt",
   "xai",
-  "antigravity",
-  "claude",
   "cursor",
   "devin",
 ] as const;
 
 export type OAuthProviderRef = (typeof OAUTH_PROVIDER_REFS)[number];
+
+/**
+ * 已下线的 OAuth 通道 ref（闭集的历史成员）。
+ *
+ * `"antigravity"`（Google Cloud Code Assist）与 `"claude"`（Anthropic 订阅）两条
+ * 通道已整体移除。存量 agent 记录仍可能带着这两个 ref：它们既不在闭集里，也不会
+ * 再有任何刷新/代理实现，**必须显式 fail-closed**——否则 `resolveAgentCallPlan`
+ * 会把这类记录静默落到 custom-key 或平台默认分支（后者端点多为空），表现为
+ * 「配置看着没坏、请求打到错误的上游」。
+ */
+export const RETIRED_OAUTH_PROVIDER_REFS = ["antigravity", "claude"] as const;
+
+export type RetiredOAuthProviderRef = (typeof RETIRED_OAUTH_PROVIDER_REFS)[number];
+
+/** 该 ref 是否属于已下线的 OAuth 通道（trim + 大小写不敏感）。 */
+export const isRetiredOAuthProviderRef = (
+  ref: unknown,
+): ref is RetiredOAuthProviderRef =>
+  (RETIRED_OAUTH_PROVIDER_REFS as readonly string[]).includes(normalizeRef(ref));
+
+/** 下线通道的可读错误文案（唯一出处，避免调用方各写一份）。 */
+export function formatRetiredOAuthProviderRefMessage(ref: string): string {
+  return (
+    `OAuth 通道 "${ref}" 已移除（Antigravity / Claude Pro-Max 订阅登录不再受支持）。` +
+    `这条 Agent 记录的 apiKeyRef 仍指向它，已拒绝（fail-closed），不会回落到自定义端点或平台默认分支。` +
+    `请改用 API Key（Anthropic / Gemini API）或换用仍支持的通道：${OAUTH_PROVIDER_REF_LIST_COPY}。`
+  );
+}
 
 /**
  * 计量/设备 broker ref 前缀。`apiKeyRef` **合法地**还会是这种形态

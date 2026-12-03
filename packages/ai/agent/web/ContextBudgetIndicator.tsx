@@ -11,7 +11,7 @@
  */
 
 import React, { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuTriangle, LuInfo } from "react-icons/lu";
 import { estimateTokenCount, formatTokenCount, CONTEXT_BUDGET } from "../../context/tokenUtils";
 import { getModelContextWindow } from "../../llm/getModelContextWindow";

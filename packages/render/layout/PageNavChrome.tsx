@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { NavLink, useLocation } from "app/routing";
 import { LuHouse } from "react-icons/lu";
 

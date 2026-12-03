@@ -115,9 +115,19 @@ export function splitTableCells(line: string): string[] {
   return masked.split("|").map((cell) => unmaskCell(cell.trim()));
 }
 
+function splitSeparatorCells(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return [];
+  // Also accept org/pandoc-style `|---+---|` separator junctions.
+  const normalized = /^[|:\-+\s]+$/.test(trimmed)
+    ? trimmed.replace(/\+/g, "|")
+    : trimmed;
+  return splitTableCells(normalized);
+}
+
 /** 对齐分隔行：`:---` 左 / `:---:` 居中 / `---:` 右 / `---` 左（缺省）。 */
 export function parseTableAligns(sepLine: string): TableCellAlign[] {
-  return splitTableCells(sepLine).map((cell) => {
+  return splitSeparatorCells(sepLine).map((cell) => {
     const left = cell.startsWith(":");
     const right = cell.length > 1 && cell.endsWith(":");
     if (left && right) return "center";
@@ -127,7 +137,7 @@ export function parseTableAligns(sepLine: string): TableCellAlign[] {
 }
 
 export function isTableSeparatorLine(line: string): boolean {
-  const cells = splitTableCells(line);
+  const cells = splitSeparatorCells(line);
   return (
     cells.length > 0 &&
     cells.every((cell) => /^:?-+:?$/.test(cell))
@@ -379,7 +389,7 @@ export function computeColumnWidths(
     }
     return max;
   });
-  const border = 2 * colCount + 1; // 每列两侧各一个 │
+  const border = 3 * colCount + 1; // 最左 │ + 每列「 空格 + 内容 + 空格 + │ 」
   const total = () => border + natural.reduce((a, b) => a + b, 0);
   if (total() <= available) return natural;
   const minPerCol = Math.max(2, Math.floor((available - border) / colCount));

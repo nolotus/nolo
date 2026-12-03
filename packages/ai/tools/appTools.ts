@@ -31,6 +31,7 @@ interface AppDeployArgs {
   appId?: string;
   framework?: AppDeployFramework;
   spaceId?: string;
+  target?: "production" | "preview";
 }
 
 interface AppDeployApiResult {
@@ -942,7 +943,7 @@ export const appDeployFunctionSchema = {
           "应用框架。" +
           "'worker'（默认）：直接部署 export default { fetch } 代码。" +
           "'react-spa'：部署多文件 React 单页应用，适合复杂交互、图表和组件化页面。React SPA 模式必须配合 files 使用。" +
-          "'nolo-react'：部署统一 Nolo React SSR 应用，适合自定义域名、SEO、OG/meta 和可维护多文件源码。默认依赖只支持 react 与 react-dom，必须配合 files 使用。",
+          "'nolo-react'：部署统一 Nolo React SSR/SSG + SPA 应用（推荐开启 ssrHydration: 'initialPath' 并通过内置 nolo/router 共享 src/routes.tsx），适合自定义域名、SEO、OG/meta、动态路由与站内无刷新导航。默认依赖支持 react、react-dom 与 nolo/router，必须配合 files 使用。",
       },
       spaceId: {
         type: "string",
@@ -950,6 +951,12 @@ export const appDeployFunctionSchema = {
           "可选的 Space ID。默认会优先使用当前正在编辑/对话的空间。" +
           "如果是尚未绑定空间的旧应用，重新部署时会把它绑定到该空间；" +
           "已经绑定空间的应用不会因为这个字段被迁移。",
+      },
+      target: {
+        type: "string",
+        enum: ["production", "preview"],
+        description:
+          "可选部署目标。默认 production 直接切换线上版本；传 preview 生成隔离预览版本，不覆盖线上流量，确认后再用 appDeployPromote 零重构建提升上线。",
       },
     },
     anyOf: [
@@ -1074,7 +1081,7 @@ export async function appDeployFunc(
   context?: { parentMessageId?: string; signal?: AbortSignal; toolRunId?: string; agentKey?: string; userInput?: string }
 ): Promise<{ rawData: any; displayData: string }> {
   const args = normalizeAppDeployArgs(rawArgs);
-  const { name, code, files, appId, framework } = args;
+  const { name, code, files, appId, framework, target } = args;
   const deploySpaceId = await resolveAppDeploySpaceId(args, thunkApi);
   const toolRunId = context?.toolRunId;
   if (!name && !appId) throw new Error("必须提供 name 参数（新建应用时必填；更新已有应用时可省略，服务端从 appId 记录中自动补充）");
@@ -1266,6 +1273,7 @@ export async function appDeployFunc(
         appId,
         framework,
         ...(deploySpaceId ? { spaceId: deploySpaceId } : {}),
+        ...(target ? { target } : {}),
       },
       { withAuth: true }
     );

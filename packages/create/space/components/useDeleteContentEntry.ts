@@ -8,9 +8,10 @@
 // thunk 与自己的 dispatch 绑成命令；本 hook 只负责状态与用户反馈。
 
 import { useCallback, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useLocation, useNavigate } from "app/routing";
 import { normalizeSpaceId } from "create/space/spaceKeys";
+import { isDialogKey } from "database/keys";
 import { toast } from "app/utils/toast";
 import {
   getDeleteErrorMessage,
@@ -63,6 +64,7 @@ export function useDeleteContentEntry(runDelete: DeleteContentCommand) {
           {
             contentKey,
             serverOrigin: sourceServerOrigin,
+            ...(isDialogKey(contentKey) ? { includeAttachments: true } : {}),
           },
           effectiveSpaceId,
           // 侧栏行删除路径：执行端按实体 owner 复核一次，不只依赖 UI 门控。

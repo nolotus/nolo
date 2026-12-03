@@ -13,6 +13,7 @@ export function dialogMessageRecordToAgentRuntimeMessage(
     ...(Number.isFinite(record.metadata?.cliHistoryOrder)
       ? { cliHistoryOrder: record.metadata.cliHistoryOrder } : {}),
     content: record.content ?? "",
+    ...(record.internalNotice === true ? { internalNotice: true as const } : {}),
     ...(record.contextReference !== undefined
       ? { context_reference: record.contextReference }
       : {}),

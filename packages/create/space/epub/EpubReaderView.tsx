@@ -9,11 +9,13 @@
 // 章节由父组件控制（上一章/下一章/目录/键盘），进度只存章节序号。
 import "./EpubReaderView.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuChevronLeft,
   LuChevronRight,
   LuList,
+  LuQuote,
+  LuSearch,
   LuTriangleAlert,
   LuTypeOutline,
 } from "react-icons/lu";
@@ -21,6 +23,8 @@ import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { useIsDark } from "app/theme";
 import { readAndWait, write } from "database/dbSlice";
+import { useRightSidebarOptional } from "render/layout/RightSidebarContext";
+import { openObjectAssistantSidebar } from "chat/dialog/objectAssistantSidebar";
 import {
   EPUB_READER_SANDBOX,
   EpubError,
@@ -28,12 +32,17 @@ import {
   buildEpubAssistantContext,
   buildTocView,
   computeChapterPercent,
+  formatEpubQuotePrompt,
   getChapterTitle,
+  isSearchableEpubQuery,
   parseEpub,
   resolveEpubTheme,
+  searchEpubBookAsync,
+  truncateEpubQuote,
   type EpubBook,
   type EpubFontFamily,
   type EpubFontSize,
+  type EpubSearchResult,
   type EpubThemePreference,
 } from "./epubParser";
 import {
@@ -51,11 +60,33 @@ import {
   type EpubReaderPreferences,
 } from "./epubPreferences";
 import { resolveChapterKeyTarget } from "./epubKeyboard";
-import { clearEpubAssistantContext, publishEpubAssistantContext } from "./epubAssistantStore";
+import {
+  clearEpubAssistantContext,
+  clearEpubPromptDraft,
+  publishEpubAssistantContext,
+  publishEpubPromptDraft,
+} from "./epubAssistantStore";
 
 const PROGRESS_SAVE_DELAY_MS = 500;
+const SEARCH_DEBOUNCE_MS = 150;
 /** 宽屏默认展开目录抽屉；窄屏默认收起，选中章节后自动收起。 */
 const WIDE_VIEWPORT_PX = 900;
+
+const renderHighlightedSnippet = (item: EpubSearchResult): React.ReactNode => {
+  const { snippet, matchStart, matchEnd } = item;
+  if (matchStart < 0 || matchEnd <= matchStart || matchEnd > snippet.length) {
+    return snippet;
+  }
+  return (
+    <>
+      {matchStart > 0 ? snippet.slice(0, matchStart) : null}
+      <mark className="epub-reader__searchHighlight">
+        {snippet.slice(matchStart, matchEnd)}
+      </mark>
+      {matchEnd < snippet.length ? snippet.slice(matchEnd) : null}
+    </>
+  );
+};
 
 export interface EpubReaderViewProps {
   contentKey: string;
@@ -239,8 +270,20 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
   const dispatch = useAppDispatch();
   const systemIsDark = useIsDark();
   const [index, setIndex] = useState(start.chapterIndex);
+  const rightSidebar = useRightSidebarOptional();
   const [tocOpen, setTocOpen] = useState(() => !isNarrowViewport());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<EpubSearchResult[]>([]);
+  const [quoteHint, setQuoteHint] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const quoteHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const activeContentKeyRef = useRef(contentKey);
+  activeContentKeyRef.current = contentKey;
+  const fallbackTitleRef = useRef((n: number) => t("epub_chapter_fallback", { n }));
+  fallbackTitleRef.current = (n: number) => t("epub_chapter_fallback", { n });
   const [preferences, setPreferences] = useState(initialPreferences);
 
   const total = book.spine.length;
@@ -276,6 +319,68 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
     publishEpubAssistantContext(contentKey, buildEpubAssistantContext(book, index));
     return () => clearEpubAssistantContext(contentKey);
   }, [book, chapterError, contentKey, index]);
+
+  // 切书或离开阅读器时清理未消费的引用草稿（不随翻章清理，确保跨章「问 AI」可用）。
+  useEffect(() => () => clearEpubPromptDraft(contentKey), [contentKey]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }, [searchOpen]);
+
+  useEffect(
+    () => () => {
+      if (quoteHintTimerRef.current) clearTimeout(quoteHintTimerRef.current);
+    },
+    []
+  );
+
+  // 防抖 + 可取消异步分批搜索，避免输入时在 render 同步路径扫描全书卡死 UI。
+  useEffect(() => {
+    if (!searchOpen || !isSearchableEpubQuery(searchQuery)) {
+      setSearchResults((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void searchEpubBookAsync(book, searchQuery, {
+        signal: controller.signal,
+        fallbackTitle: (n) => fallbackTitleRef.current(n),
+      }).then((hits) => {
+        if (!controller.signal.aborted && mountedRef.current) {
+          setSearchResults(hits);
+        }
+      });
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [book, searchOpen, searchQuery]);
+
+  const openBookAssistantWithDraft = useCallback(
+    (draftText?: string) => {
+      if (draftText) {
+        publishEpubPromptDraft(contentKey, draftText);
+      }
+      if (rightSidebar) {
+        openObjectAssistantSidebar(rightSidebar.open, {
+          kind: "file",
+          contentKey,
+        });
+      }
+    },
+    [contentKey, rightSidebar]
+  );
 
   // 进度保存：章节切换后防抖写入，卸载时补写；记录里只有 chapterIndex。
   const latestIndex = useRef(start.chapterIndex);
@@ -353,8 +458,37 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
   );
 
   const chapterTitle = getChapterTitle(book, index) ?? t("epub_chapter_fallback", { n: index + 1 });
+  const displayBookTitle = book.title?.trim() || title;
   const percent = computeChapterPercent(index, total);
   const sizeStep = EPUB_FONT_SIZE_STEPS.indexOf(preferences.fontSize);
+
+  const handleQuoteAskAi = useCallback(async () => {
+    const requestContentKey = contentKey;
+    let copiedText = "";
+    try {
+      copiedText = (await navigator.clipboard?.readText?.())?.trim() ?? "";
+    } catch {
+      copiedText = "";
+    }
+
+    // 剪贴板读取期间若已切书或卸载，直接丢弃，避免把旧书草稿写入新书或重新打开旧侧栏。
+    if (!mountedRef.current || activeContentKeyRef.current !== requestContentKey) {
+      return;
+    }
+
+    const clipped = truncateEpubQuote(copiedText);
+    if (clipped) {
+      if (quoteHintTimerRef.current) clearTimeout(quoteHintTimerRef.current);
+      setQuoteHint(null);
+      openBookAssistantWithDraft(formatEpubQuotePrompt(displayBookTitle, chapterTitle, clipped));
+      return;
+    }
+
+    openBookAssistantWithDraft();
+    setQuoteHint(t("epub_quote_hint"));
+    if (quoteHintTimerRef.current) clearTimeout(quoteHintTimerRef.current);
+    quoteHintTimerRef.current = setTimeout(() => setQuoteHint(null), 6000);
+  }, [chapterTitle, contentKey, displayBookTitle, openBookAssistantWithDraft, t]);
 
   return (
     <div
@@ -378,13 +512,116 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
         <span className="epub-reader__progress" aria-label={t("epub_progress_label")}>
           {t("epub_chapter_of", { current: index + 1, total })} · {percent}%
         </span>
+        <div className="epub-reader__searchWrap">
+          <button
+            type="button"
+            className="epub-reader__iconBtn"
+            aria-label={t("epub_search")}
+            aria-expanded={searchOpen}
+            onClick={() => {
+              setSettingsOpen(false);
+              setSearchOpen((open) => !open);
+            }}
+          >
+            <LuSearch size={18} aria-hidden="true" />
+          </button>
+          {searchOpen && (
+            <div
+              className="epub-reader__searchPanel"
+              role="dialog"
+              aria-label={t("epub_search")}
+            >
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="epub-reader__searchInput"
+                value={searchQuery}
+                placeholder={t("epub_search_placeholder")}
+                aria-label={t("epub_search_placeholder")}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setSearchOpen(false);
+                  }
+                }}
+              />
+              {searchQuery.trim().length > 0 &&
+                !isSearchableEpubQuery(searchQuery) && (
+                  <div className="epub-reader__searchStatus">
+                    {t("epub_search_min_chars")}
+                  </div>
+                )}
+              {isSearchableEpubQuery(searchQuery) && (
+                <div className="epub-reader__searchStatus">
+                  {searchResults.length > 0
+                    ? t("epub_search_count", { count: searchResults.length })
+                    : t("epub_search_empty")}
+                </div>
+              )}
+              {searchResults.length > 0 && (
+                <div className="epub-reader__searchResults">
+                  {searchResults.map((item, idx) => (
+                    <div
+                      key={`${item.spineIndex}-${idx}`}
+                      className="epub-reader__searchItem"
+                    >
+                      <button
+                        type="button"
+                        className="epub-reader__searchHit"
+                        onClick={() => {
+                          goTo(item.spineIndex);
+                          if (isNarrowViewport()) setSearchOpen(false);
+                        }}
+                      >
+                        <span className="epub-reader__searchChapter">{item.chapterTitle}</span>
+                        <span className="epub-reader__searchSnippet">
+                          {renderHighlightedSnippet(item)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="epub-reader__searchAskBtn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openBookAssistantWithDraft(
+                            formatEpubQuotePrompt(
+                              displayBookTitle,
+                              item.chapterTitle,
+                              item.snippet
+                            )
+                          );
+                        }}
+                      >
+                        {t("epub_ask_ai")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          className="epub-reader__iconBtn epub-reader__quoteBtn"
+          aria-label={t("epub_quote_ask_ai")}
+          title={t("epub_quote_ask_ai")}
+          onClick={() => void handleQuoteAskAi()}
+        >
+          <LuQuote size={16} aria-hidden="true" />
+          <span className="epub-reader__quoteBtnText">{t("epub_quote_ask_ai")}</span>
+        </button>
         <div className="epub-reader__settingsWrap">
           <button
             type="button"
             className="epub-reader__iconBtn"
             aria-label={t("epub_settings")}
             aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen((open) => !open)}
+            onClick={() => {
+              setSearchOpen(false);
+              setSettingsOpen((open) => !open);
+            }}
           >
             <LuTypeOutline size={18} aria-hidden="true" />
           </button>
@@ -513,7 +750,9 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
           <LuChevronLeft size={16} aria-hidden="true" />
           {t("epub_prev")}
         </button>
-        <span className="epub-reader__hint">{t("epub_links_hint")}</span>
+        <span className="epub-reader__hint" role={quoteHint ? "status" : undefined}>
+          {quoteHint ?? t("epub_links_hint")}
+        </span>
         <button
           type="button"
           className="epub-reader__navBtn"

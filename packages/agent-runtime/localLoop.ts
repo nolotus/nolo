@@ -1,5 +1,6 @@
 import { dialogTurnUserMessageId, orderDialogHistory } from "./dialogHistoryOrder";
 import { classifyContextRefusal, type ContextRefusalDiagnostics } from "./contextRefusal";
+import { filterToolDiscoveryHistory, isToolDiscoveryCall } from "./toolDiscovery";
 /**
  * Agent 本地执行主循环（Local Execution Loop / Agent Harness Engine）。
  *
@@ -21,7 +22,9 @@ import { normalizeUsage } from "../ai/token/normalizeUsage";
 import { isContextOverflowText } from "../ai/chat/parseApiError";
 import { resolveToolExecutionContract } from "../ai/tools/toolExecutionSemantics";
 import { normalizeLocalToolName } from "./localToolPolicy";
-import { resolve as resolvePath } from "node:path";
+import { relative, resolve as resolvePath, sep } from "node:path";
+import { PATH_FIELD_ALIASES } from "./localWorkspaceTools";
+import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { resolveModelTier } from "../ai/agent/dispatchSelectionPolicy";
 import { toErrorMessage } from "core/errorMessage";
 import { runAbortableWithTimeout } from "./abortableKernel";
@@ -79,7 +82,7 @@ import {
   throwIfAborted,
 } from "./toolCallTransaction";
 export { LOCAL_TURN_ABORTED_CODE } from "./toolCallTransaction";
-import { createTurnTranscript } from "./turnTranscript";
+import { applyPersistedTurnInput, createTurnTranscript } from "./turnTranscript";
 import { TOOL_IMAGE_NOTICES, createToolImageNotices, TOOL_HAD_IMAGES, TOOL_IMAGES, createToolImageLedger, stripToolImages, toolImages, resetToolImageDelivery, toolImageDelivery } from "./toolImages";
 import { createTurnUsageLedger } from "./turnUsageLedger";
 export { addOutOfBandUsage } from "./turnUsageLedger";
@@ -315,6 +318,8 @@ export type LocalAgentTurnInput = {
    * 注入消息进入 `messages`，因此天然随 turnMessages 一起 saveTurn 持久化。
    */
   drainInjections?: () => LocalTurnInjection[] | Promise<LocalTurnInjection[]>;
+  /** One-shot CLI only: persist the sanitized first user row, then recall against that dialog. */
+  recallFreshWorkContext?: (message: AgentRuntimeChatMessage) => Promise<{ block: string | null } | undefined>;
   /** Lazily persist the original direct user input when a work-memory write needs it. */
   prepareDirectWorkMemorySource?: (message: AgentRuntimeChatMessage) => Promise<string | undefined>;
   /** Host-only persisted source resolution after receipt commits, before provider dispatch. */
@@ -528,6 +533,32 @@ export const CONCURRENT_READONLY_TOOLS: ReadonlySet<string> = new Set([
   "fetchWebpage",
   "exa_search",
 ]);
+
+/** Classify the reminder only; never use this to admit or schedule a tool. */
+function classifyOffloadExploration(name: string, raw: string, workspaceRoot?: string): "explore" | "neutral" | "reset" {
+  if (name === "searchFiles" || name === "globFiles") return "explore";
+  if (name === "readPastedText") return "neutral";
+  if (name === "readFile" || name === "read_file" || name === "readWorkspaceFile" || name === "controlAgentRun") {
+    let args: Record<string, unknown>;
+    try { args = asRecordOrEmpty(JSON.parse(raw || "{}")); } catch { args = {}; }
+    if (name === "controlAgentRun") {
+      return args.action === "status" || args.action === "list" ? "neutral" : "reset";
+    }
+    const singlePath = PATH_FIELD_ALIASES.map(key => args[key]).find(value => typeof value === "string" && value.length > 0);
+    const paths = Array.isArray(args.files) && singlePath === undefined
+      ? args.files.map(file => asRecordOrEmpty(file).path)
+      : [singlePath];
+    const base = workspaceRoot?.trim() || process.cwd();
+    const allReferenceMaterial = paths.length > 0 && paths.every(path => {
+      if (typeof path !== "string" || !path.trim()) return false;
+      const target = relative(base, resolvePath(base, path.trim())).split(sep).join("/");
+      return target.endsWith(".result.md") || target.endsWith("/AGENTS.md") || target === "AGENTS.md"
+        || (target.endsWith(".md") && (target.startsWith(".agents/skills/") || target.startsWith("docs/")));
+    });
+    return allReferenceMaterial ? "neutral" : "explore";
+  }
+  return CONCURRENT_READONLY_TOOLS.has(name) ? "neutral" : "reset";
+}
 
 type ToolCallWithIndex = {
   index: number;
@@ -1121,6 +1152,22 @@ export async function runLocalAgentTurn(
     input.contextBlocks,
     input.contextBlockScopes,
   );
+  if (input.recallFreshWorkContext && input.adapter.host === "cli" && input.freshDialog && !input.userMessages?.length) {
+    const id = dialogTurnUserMessageId(input.runtimeContext?.turnId, 0);
+    const [message] = applyPersistedTurnInput(
+      [{ role: "user", id, content: sanitizedInput }],
+      sanitizedPersistedInput,
+      input.persistedInputReference,
+    );
+    throwIfAborted(input);
+    const recalled = await input.recallFreshWorkContext(message);
+    throwIfAborted(input);
+    if (recalled) {
+      // Keep the durable row identical to the one verified during prewrite.
+      sanitizedPersistedInput ??= sanitizedInput;
+      if (recalled.block) callerScopes.push({ content: recalled.block, cacheScope: "turn" });
+    }
+  }
   const callerHasMemoryGuidance = callerScopes.some((scope) =>
     scope.content.includes(MEMORY_USE_GUIDANCE),
   );
@@ -1382,6 +1429,7 @@ export async function runLocalAgentTurn(
 
   const userInputText = extractUserInputText(input.input);
   let toolCallCount = 0;
+  let toolDiscoveryCallCount = 0;
   // 兜底标记（emptyAssistantFallbackReason / emptyAssistantOutputUsable）已
   // 收敛到 AgentRuntimeResult 本体，这里不再需要本地类型放宽。
   // 结果容器：给一个**确定的初值**（content 为空，其余字段缺省）。
@@ -1613,7 +1661,8 @@ export async function runLocalAgentTurn(
       roundResults: ReadonlyArray<AgentRuntimeToolResult | undefined>,
     ): void => {
       if (!offloadNudgeEnabled || roundToolCalls.length === 0) return;
-      let readOnlyRound = true;
+      let explorationRound = false;
+      let resetExploration = false;
       roundToolCalls.forEach((call, index) => {
         // 分类前先归一到派发器认识的规范工具名：模型可能写 `functions.writeFile`、
         // `grep`、`search` 这类别名，按原始名字判断会把只读轮误判成写轮（或反之）。
@@ -1621,12 +1670,12 @@ export async function runLocalAgentTurn(
         if (name === "startAgentRun") {
           // 已派发子 run：这条提醒再没有意义（主动派发已发生）。
           hasDispatchedSubagent = true;
-          readOnlyRound = false;
+          resetExploration = true;
           return;
         }
-        if (!(CONCURRENT_READONLY_TOOLS.has(name) || name === "searchFiles")) {
-          readOnlyRound = false;
-        }
+        const exploration = classifyOffloadExploration(name, call.function.arguments, input.adapter.workspaceRoot);
+        if (exploration === "explore") explorationRound = true;
+        if (exploration === "reset") resetExploration = true;
         if (OFFLOAD_WRITE_TOOLS.has(name)) {
           // 关键：按**原始调用下标**取本次调用的结果，不按 `call.id` 建表。
           // 模型可以在同一轮里重复使用同一 id（同一批"重试同一个文件"就常见）；
@@ -1645,7 +1694,9 @@ export async function runLocalAgentTurn(
           }
         }
       });
-      consecutiveReadOnlyRounds = readOnlyRound ? consecutiveReadOnlyRounds + 1 : 0;
+      // Evidence-only rounds neither advance nor clear the source exploration streak.
+      if (resetExploration) consecutiveReadOnlyRounds = 0;
+      else if (explorationRound) consecutiveReadOnlyRounds++;
     };
     while (true) {
       partialContent = "";
@@ -1664,7 +1715,7 @@ export async function runLocalAgentTurn(
         // 这样若模型看到提示后继续发 tool_calls，该提示自然成为 transcript 历史的一部分，
         // 保证后续轮次的请求严格保持 Append-Only，前缀缓存绝不发生分叉或断裂。
         const prompt = buildRoundBudgetWarningPrompt(roundWarningThreshold);
-        transcript.push({ role: "user", content: prompt });
+        transcript.push({ role: "user", content: prompt, internalNotice: true });
         roundBudgetWarningInjected = true;
       }
       if (offloadNudgeEnabled && !offloadNudgeInjected && !hasDispatchedSubagent) {
@@ -1676,20 +1727,24 @@ export async function runLocalAgentTurn(
         if (reason) {
           // 与轮次预算预警完全相同的 append-only 注入路径：只追加一次 user 消息，
           // 已发出的历史逐字节不变，前缀缓存不分叉。
-          transcript.push({ role: "user", content: buildOffloadNudgePrompt(reason) });
+          transcript.push({ role: "user", content: buildOffloadNudgePrompt(reason), internalNotice: true });
           offloadNudgeInjected = true;
         }
       }
       // 空轮修复：把 repair user message 追加到本轮请求末尾重试一次（系统消息放在末尾会被大部分 Provider API 拒收或返回空消息）。
+      // Resolve transport-owned schema/output facts before either admission check.
+      const admissionProvider = await resolveProviderOnce();
       const projectRequest = (source: AgentRuntimeChatMessage[]) => {
+        source = filterToolDiscoveryHistory(source, admissionProvider.retainToolDiscoveryHistory);
+        if (!admissionProvider.retainToolDiscoveryHistory && source.some((message) => message.compactedToolLoading)) {
+          source = source.map(({ compactedToolLoading: _internal, ...message }) => message);
+        }
         const prepared = prepareMessagesForProviderCall(source);
         const base = filterImagePartsFromMessages(prepared.messages, supportsImages);
         return emptyAssistantRepairPending
           ? [...base, { role: "user" as const, content: EMPTY_ASSISTANT_REPAIR_PROMPT }]
           : base;
       };
-      // Resolve transport-owned schema/output facts before either admission check.
-      const admissionProvider = await resolveProviderOnce();
       throwIfAborted(input);
       const requestOverBudget = (messages: AgentRuntimeChatMessage[]) =>
         !evaluateLocalRequestBudget({ messages, contextWindow,
@@ -1935,6 +1990,8 @@ export async function runLocalAgentTurn(
             }
           }
           if (providerInvoked) usageLedger.recordProviderCall({
+            ...(error && typeof error === "object" && "usage" in error &&
+              error.usage && typeof error.usage === "object" ? { usage: error.usage as Record<string, unknown> } : {}),
             model: agentConfig.model,
             telemetry: { ...requestTelemetry, round, endTs: Date.now(),
               requestState: input.abortSignal?.aborted ? "cancelled" : "failed" },
@@ -1996,6 +2053,7 @@ export async function runLocalAgentTurn(
         provider: result.provider,
         telemetry: { ...finalizeCallTelemetry(requestTelemetry, result, round, callStartedAt), requestState: "completed" },
       });
+      compaction.recordPostCompactionUsage(result.usage as Record<string, unknown> | undefined, result.model ?? agentConfig.model);
       // Canonical text blocks can be the only final reply (flat content is empty).
       // Preserve the full generated reply before empty-result handling and settlement.
       if (!result.content && result.output?.some((block) => block.type === "text") &&
@@ -2032,6 +2090,23 @@ export async function runLocalAgentTurn(
         break;
       }
       const toolCalls = result.tool_calls ?? [];
+      const discoveryResults = new Map(result.toolDiscoveryResults?.map(({ callId, content }) => [callId, content]));
+      if (toolCalls.some((call) => isToolDiscoveryCall(call) && !discoveryResults.has(call.id))) {
+        throw new Error("The provider returned an unresolved tool discovery request.");
+      }
+      const completedDiscovery = result.completedToolDiscovery ?? [];
+      toolDiscoveryCallCount += discoveryResults.size + completedDiscovery.length;
+      if (toolDiscoveryCallCount > 8) throw new Error("The turn exceeded the tool discovery limit (8).");
+      if (completedDiscovery.length) {
+        transcript.push({
+          role: "assistant",
+          content: null,
+          tool_calls: completedDiscovery.map(({ call }) => call),
+        });
+        for (const { call, content } of completedDiscovery) {
+          transcript.pushTool({ role: "tool", tool_call_id: call.id, toolName: call.function.name, content });
+        }
+      }
       const rawToolCallsCount = (result.tool_calls?.length ?? 0) || (Array.isArray((result as any).raw_tool_calls) ? (result as any).raw_tool_calls.length : 0);
       loopTiming.mark("postLlmProcessing", round);
       if (toolCalls.length === 0 && rawToolCallsCount === 0) {
@@ -2201,12 +2276,18 @@ export async function runLocalAgentTurn(
         isClosed = () => false,
       ) => {
         throwIfAborted(executionInput);
+        const discoveryResult = isToolDiscoveryCall(toolCall) ? discoveryResults.get(toolCall.id) : undefined;
+        if (discoveryResult !== undefined) {
+          slotResults[index] = { toolName: toolCall.function.name, toolResult: { content: discoveryResult } };
+          return;
+        }
         const { toolResult, toolExecMs } = await executeToolCall({
           input: executionInput,
           toolCall,
           ...(prepareDirectWorkMemorySource ? { getDirectWorkSource } : {}),
           round,
           boundary: observationBoundary,
+          shouldReportToolError: (name, code) => progressGuard.shouldReportToolError(name, code),
           loopTiming,
           userInputText,
           runToolNames: (agentConfig as any).runScopedToolSurface?.finalToolNames,
@@ -2248,7 +2329,7 @@ export async function runLocalAgentTurn(
         loopTiming.mark("toolResultFormat", round);
         transcript.pushTool({
           role: "tool",
-          content: formatToolMessageContent({
+          content: isToolDiscoveryCall(toolCall) ? toolResult.content ?? "" : formatToolMessageContent({
             toolName,
             content: toolResult.content,
             metadata: observedMetadata,
@@ -2369,6 +2450,7 @@ export async function runLocalAgentTurn(
           transcript.push({
             role: "user",
             content: softBudgetAdvisory.message,
+            internalNotice: true,
           });
         }
       }

@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { sidebarStyles } from "../sidebarStyles";
 import "../chatStylexEscapeHatch.css";
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuSearch } from "react-icons/lu";
 
 interface ChatSidebarEmptySearchProps {

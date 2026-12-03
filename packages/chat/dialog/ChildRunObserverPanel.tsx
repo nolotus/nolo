@@ -1,5 +1,6 @@
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuActivity,
   LuChevronLeft,
@@ -18,8 +19,6 @@ import { buildDialogUrl } from "./dialogUrl";
 import { useMediaQuery } from "app/hooks/useMediaQuery";
 import type { ClientAgentThread } from "ai/agent/web/agentDisplayUtils";
 import { useToken } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
-import { useAppSelector } from "app/store";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { ChildRunDetailModal, type ChildRunDetailTarget } from "./ChildRunDetailModal";
 import {
@@ -59,7 +58,7 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
   const navigate = useNavigate();
   const location = useLocation();
   const token = useToken();
-  const server = useAppSelector(selectCurrentServer);
+  const server = useCurrentServer();
   const serverOrigin = String(server ?? "").replace(/\/+$/, "");
   const parentId = asOptionalTrimmedString(parentThreadId) ?? "";
 

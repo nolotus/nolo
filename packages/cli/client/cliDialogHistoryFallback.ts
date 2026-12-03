@@ -9,8 +9,8 @@ import { orderDialogHistory } from "../../agent-runtime/dialogHistoryOrder";
 // server (`loadDialogHistoryForDisplay` → `readDialogSnapshot`).
 //
 // This loader keeps the local-first behaviour (a *verified complete* local
-// history never hits the network). Strict continuation also accepts unmarked
-// local history; only empty local history triggers remote recovery. Non-strict
+// history avoids downloading messages unless the remote revision is newer).
+// Strict continuation also accepts unmarked local history when the probe is unavailable. Non-strict
 // callers otherwise fetch the full message list from the current server.
 //
 // - Auth / base URL reuse the existing CLI helpers (`cliEnvHelpers`) — no new
@@ -42,6 +42,8 @@ import { orderDialogHistory } from "../../agent-runtime/dialogHistoryOrder";
 
 import { toErrorMessage } from "core/errorMessage";
 import { isRecord } from "core/isRecord";
+import { normalizeServerOrigin } from "core/serverOrigin";
+import { DIALOG_TURN_HOLDER_KINDS, isDialogTurnRef, type DialogActiveTurnSummary } from "shared/contracts/dialogTurnAuthority";
 import type {
   AgentRuntimeChatMessage,
   AgentRuntimeDialogHistoryLoadResult,
@@ -63,7 +65,9 @@ import {
   type CliDialogHistoryState,
 } from "./cliDialogHistoryState";
 import type { HybridRecordStore } from "./hybridRecordStore";
-import { remoteDialogSyncTimeout } from "./localRuntimeHelpers";
+import { remoteDialogSyncTimeout, resolveRuntimeServerUrl } from "./localRuntimeHelpers";
+import { resolveLocalUserId } from "./cliAgentConfigHelpers";
+import { alignCaughtUpRemoteDialogRevision, readPersistedRemoteDialogRevision } from "./cliRemoteDialogSync";
 import { fetchWithTransientRetry } from "./localRuntimeFetchRetry";
 
 type EnvLike = Record<string, string | undefined>;
@@ -131,7 +135,7 @@ function isChatRole(value: unknown): boolean {
  *
  * Returns the messages plus the source so the caller can distinguish a real
  * local/remote load from a degraded one:
- *   `local`   — accepted local history (no network).
+ *   `local`   — accepted local history (no message download).
  *   `remote`  — full remote history fetched, written locally and verified, with
  *               no damage found in the source records.
  *   `partial` — history returned but not a clean full restore (damaged or
@@ -143,14 +147,27 @@ export async function loadCliDialogHistoryWithSource(args: {
   dialogId: string;
   env: EnvLike;
   strictContinueHistory?: boolean;
+  preferLocalHistory?: boolean;
   freshDialog?: boolean;
   fetchImpl?: CliFetchImpl;
   /** Diagnostic sink (best-effort; never affects the result). */
   log?: (message: string) => void;
-}): Promise<AgentRuntimeDialogHistoryLoadResult> {
+}): Promise<AgentRuntimeDialogHistoryLoadResult & { remoteActiveTurn?: DialogActiveTurnSummary }> {
   const { store, dialogId } = args;
-  const localMessages = await readDialogMessages({ store, dialogId });
-  const localState = await readCliDialogHistoryState({ store, dialogId });
+  const authToken = resolveAuthToken(args.env);
+  const configuredOrigin = normalizeServerOrigin(resolveRuntimeServerUrl(args.env));
+  const userId = resolveLocalUserId(args.env);
+  const dialogRef = { userId, dialogId };
+  const dialogKey = `dialog-${userId}-${dialogId}`;
+  const fetchImpl = args.fetchImpl ?? fetch;
+  const scope = { localStore: store, serverOrigin: configuredOrigin, dialogKey };
+  const eligibleForProbe = !args.freshDialog && authToken && /^https?:\/\//i.test(configuredOrigin)
+    && userId !== "local" && isDialogTurnRef(dialogRef);
+  const [localMessages, localState, probe] = await Promise.all([
+    readDialogMessages({ store, dialogId }),
+    readCliDialogHistoryState({ store, dialogId }),
+    eligibleForProbe ? probeRemoteDialogState({ ...scope, authToken, dialogRef, fetchImpl }) : undefined,
+  ]);
 
   // A brand-new dialog created in this session has no remote history to recover;
   // never hit the network and never record an incomplete state.
@@ -165,42 +182,47 @@ export async function loadCliDialogHistoryWithSource(args: {
     throw new Error(`Strict continuation history load failed for ${dialogId}: local history incomplete (remote-damaged; damaged remote records)`);
   }
 
-  // Strict continuation trusts local history unless it is known incomplete.
-  if (args.strictContinueHistory && localMessages.length > 0) {
-    if (localState?.reason === "remote-damaged") {
-      throw new Error(`Strict continuation history load failed for ${dialogId}: local history incomplete (${localState.reason}; damaged remote records, ${localState.issueCount ?? 0} finding(s))`);
-    }
-    if (localState?.complete === false) {
-      // Local history is incomplete because remote was unavailable previously.
-      // Do not throw immediately; proceed to remote fallback to attempt recovery.
-    } else {
-      return { messages: localMessages, source: "local" };
+  if (probe === "auth_required") {
+    (args.log ?? console.warn)("[cli] 无法验证远端对话：登录已失效或没有访问权限。请运行 `nolo login` 后重试。");
+  }
+  const remoteState = probe === "auth_required" ? undefined : probe;
+  const observation = remoteState?.activeTurn ? { remoteActiveTurn: remoteState.activeTurn } : {};
+  if (remoteState?.activeTurn) args.log?.(`[cli] remote dialog turn is active for ${dialogId}`);
+  let needsCatchUp = false;
+  if (remoteState) {
+    try {
+      needsCatchUp = remoteState.dialogRevision > (await readPersistedRemoteDialogRevision(scope) ?? 0);
+    } catch (error) {
+      args.log?.(`[cli] dialog history watermark unavailable for ${dialogId}: ${toErrorMessage(error)}`);
     }
   }
 
-  // Local-first: only a local history *known* to cover the remote prefix keeps
-  // working offline without a network round trip. "Local has messages" is
-  // explicitly not enough — that is exactly the state a resumed-on-another-
-  // machine dialog is left in after a failed fallback (see
-  // `cliDialogHistoryState` for the marker semantics).
-  if (localMessages.length > 0 && localState?.complete === true) {
-    if (localState.reason === "remote-damaged") {
-      // Coverage holds, but the restored source history was already damaged /
-      // truncated. Re-fetching cannot repair it, so keep working from the local
-      // copy — while still surfacing that the history is not pristine.
+  const canUseLocal = localMessages.length > 0 && (localState?.complete === true ||
+    ((args.strictContinueHistory || args.preferLocalHistory) && localState?.complete !== false));
+  const useLocalHistory = () => {
+    if (localState?.reason === "remote-damaged") {
+      // Coverage is verified even though the source history was damaged.
+      // Strict continuation rejects this state above.
       args.log?.(
         `[cli] dialog history for ${dialogId} was restored damaged ` +
           `(${localState.issueCount ?? 0} finding(s)); using the local history (source: local)`,
       );
     }
-    return { messages: localMessages, source: "local" };
+    return { ...observation, messages: localMessages, source: "local" as const };
+  };
+  // A failed probe is not evidence of a newer revision. An active turn can
+  // expose a half-written exchange, so defer catch-up until it completes.
+  if (canUseLocal && (!needsCatchUp || remoteState?.activeTurn)) return useLocalHistory();
+  if (args.preferLocalHistory && !remoteState && localMessages.length > 0) {
+    return { messages: localMessages, source: "partial" };
+  }
+  // For display, retain the legacy reader (including its cluster fallback)
+  // when there is no authority response and no usable history in this store.
+  if (args.preferLocalHistory && !remoteState && localMessages.length === 0) {
+    return { messages: [], source: "none" };
   }
 
-  // `fetchRemoteDialogMessageRecords` needs both; without them nothing can be
-  // restored. Do not record the local history as incomplete either — that would
-  // re-probe a server this machine cannot talk to on every single turn.
-  const authToken = resolveAuthToken(args.env);
-  const base = resolveServerUrl(args.env);
+  const base = remoteState ? configuredOrigin : resolveServerUrl(args.env);
   if (!authToken || !base) {
     if (args.strictContinueHistory) {
       throw new Error(
@@ -229,8 +251,10 @@ export async function loadCliDialogHistoryWithSource(args: {
       base,
       dialogId,
       authToken,
-      fetchImpl: args.fetchImpl ?? fetch,
+      fetchImpl,
       strictContinueHistory: args.strictContinueHistory,
+      confirmedServerOnly: !!remoteState,
+      dialogKey: remoteState ? dialogKey : undefined,
     });
     analysis = analyzeRemoteDialogRecords({ records, dialogId });
   } catch (error) {
@@ -242,8 +266,11 @@ export async function loadCliDialogHistoryWithSource(args: {
     );
   }
 
+  // A failed refresh must not downgrade a previously usable offline history.
+  if (!analysis && canUseLocal && !(isRecord(remoteError) && remoteError.historyDamaged === true)) return useLocalHistory();
+
   if (args.strictContinueHistory && analysis?.complete && analysis.messages.length === 0 && localMessages.length === 0) {
-    return { messages: [], source: "remote" };
+    return { ...observation, messages: [], source: "remote" };
   }
   if (args.strictContinueHistory && (!analysis || !analysis.complete)) {
     // Preserve the incomplete verdict if a failed turn later saves messages.
@@ -279,10 +306,10 @@ export async function loadCliDialogHistoryWithSource(args: {
         `[cli] dialog history incomplete for ${dialogId}: remote fallback unavailable, ` +
           `keeping ${localMessages.length} local message(s) (source: partial)`,
       );
-      return { messages: localMessages, source: "partial" };
+      return { ...observation, messages: localMessages, source: "partial" };
     }
     args.log?.(`[cli] dialog history unavailable for ${dialogId} (source: none)`);
-    return { messages: [], source: "none" };
+    return { ...observation, messages: [], source: "none" };
   }
 
   const restored = await restoreRemoteHistory({
@@ -294,7 +321,50 @@ export async function loadCliDialogHistoryWithSource(args: {
   if (args.strictContinueHistory && restored.source !== "remote") {
     throw new Error(`Strict continuation history load failed for ${dialogId}: restored history is not clean (source: ${restored.source})`);
   }
-  return restored;
+  if (needsCatchUp && remoteState?.activeTurn === null && analysis.complete && restored.source === "remote") {
+    try {
+      // The idle state sampled before the message read is the confirmation
+      // ceiling, even if the server advances again while the read is in flight.
+      await alignCaughtUpRemoteDialogRevision({ ...scope, revision: remoteState.dialogRevision });
+    } catch (error) {
+      args.log?.(`[cli] dialog history watermark not advanced for ${dialogId}: ${toErrorMessage(error)}`);
+    }
+  }
+  return { ...restored, ...observation };
+}
+
+async function probeRemoteDialogState(args: {
+  serverOrigin: string;
+  dialogKey: string;
+  dialogRef: { userId: string; dialogId: string };
+  authToken: string;
+  fetchImpl: CliFetchImpl;
+}): Promise<{ dialogRevision: number; activeTurn: DialogActiveTurnSummary | null } | "auth_required" | undefined> {
+  const signal = AbortSignal.timeout(Math.min(3000, remoteDialogSyncTimeout()));
+  try {
+    const response = await args.fetchImpl(`${args.serverOrigin}/api/v1/dialogs/turn/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${args.authToken}` },
+      body: JSON.stringify({ dialogRef: args.dialogRef }),
+      signal,
+    });
+    if (response.status === 401 || response.status === 403) return "auth_required";
+    if (!response.ok) return undefined;
+    const state: unknown = await response.json();
+    if (!isRecord(state) || state.ok !== true || state.dialogKey !== args.dialogKey ||
+        typeof state.dialogRevision !== "number" || !Number.isSafeInteger(state.dialogRevision) || state.dialogRevision < 0) return undefined;
+    if (state.activeTurn === null) return { dialogRevision: state.dialogRevision, activeTurn: null };
+    if (!isRecord(state.activeTurn)) return undefined;
+    const { runId, holder, holderKind, startedAt, heartbeatAt, expiresAt } = state.activeTurn;
+    if (typeof runId !== "string" || typeof holder !== "string" ||
+        !DIALOG_TURN_HOLDER_KINDS.some((kind) => kind === holderKind) ||
+        typeof startedAt !== "number" || typeof heartbeatAt !== "number" || typeof expiresAt !== "number") return undefined;
+    return { dialogRevision: state.dialogRevision, activeTurn: {
+      runId, holder, holderKind: holderKind as DialogActiveTurnSummary["holderKind"], startedAt, heartbeatAt, expiresAt,
+    } };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -337,7 +407,7 @@ async function restoreRemoteHistory(args: {
   const localAfter = await readLocalEntries(store, dialogId);
   const storedIds = new Set(localAfter.map((entry) => entry.messageId));
   const missing = analysis.entries.filter((entry) => !storedIds.has(entry.messageId));
-  const covered = missing.length === 0;
+  const covered = !writeError && missing.length === 0;
   const cleanRestore = covered && analysis.complete;
 
   // 3) Completeness marker. `complete` = coverage (the local store now holds the
@@ -616,6 +686,8 @@ export function analyzeRemoteDialogRecords(args: {
  */
 async function fetchRemoteDialogMessageRecords(args: {
   strictContinueHistory?: boolean;
+  confirmedServerOnly?: boolean;
+  dialogKey?: string;
   base: string;
   dialogId: string;
   authToken: string;
@@ -634,12 +706,12 @@ async function fetchRemoteDialogMessageRecords(args: {
     {
       method: "POST",
       headers,
-      body: JSON.stringify({ dialogId: args.dialogId, limit: 0, ...(args.strictContinueHistory ? { strictContinueHistory: true } : {}) }),
+      body: JSON.stringify({ dialogId: args.dialogId, ...(args.dialogKey ? { dialogKey: args.dialogKey } : {}), limit: 0, ...(args.strictContinueHistory ? { strictContinueHistory: true } : {}) }),
       signal,
     },
   );
   if (!res.ok) {
-    if (!args.strictContinueHistory && (res.status === 401 || res.status === 403)) {
+    if (!args.strictContinueHistory && !args.confirmedServerOnly && (res.status === 401 || res.status === 403)) {
       return await fetchRemoteDialogMessageRecordsViaBridge({
         ...args,
         headers,

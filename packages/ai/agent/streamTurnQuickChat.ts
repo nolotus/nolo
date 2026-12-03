@@ -86,6 +86,7 @@ export const buildDynamicContextsForTurn = async (
     mergedContentCache: Map<string, any>,
     dialogKey: string | undefined,
     quickChatPerfStartedAt?: number,
+    serverBase?: string,
 ) => {
     if (!quickChatPerfStartedAt) {
         return buildDynamicContexts(
@@ -96,6 +97,7 @@ export const buildDynamicContextsForTurn = async (
             runtimeOptions,
             mergedContentCache,
             dialogKey,
+            serverBase,
         );
     }
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -123,6 +125,7 @@ export const buildDynamicContextsForTurn = async (
             runtimeOptions,
             mergedContentCache,
             dialogKey,
+            serverBase,
         );
         return await Promise.race([
             contextPromise,

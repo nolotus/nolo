@@ -1,7 +1,7 @@
 import type { Agent } from "app/types";
 import type { AppDispatch, RootState } from "app/store";
 import { asTrimmedString } from "core/trimmedString";
-import { upsertSSREntity } from "database/dbSlice";
+import { selectOptionalEntities, upsertSSREntity } from "database/dbSlice";
 import { buildAgentNavPreview } from "./agentNavigationPreview";
 
 /**
@@ -19,13 +19,6 @@ export const resolveAgentDbKey = (agent: { dbKey?: unknown; id?: unknown }): str
   return asTrimmedString(key);
 };
 
-/** Read an entity from the db slice without going through selectById (suite mocks often replace it). */
-const readDbEntity = (state: RootState, dbKey: string): unknown => {
-  const entities = (state as { db?: { entities?: Record<string, unknown> } })?.db
-    ?.entities;
-  return entities?.[dbKey];
-};
-
 export const seedAgentPreviewInStore = (
   dispatch: AppDispatch,
   getState: () => RootState,
@@ -34,7 +27,7 @@ export const seedAgentPreviewInStore = (
   const dbKey = resolveAgentDbKey(agent as { dbKey?: unknown; id?: unknown });
   if (!dbKey) return;
 
-  const existing = readDbEntity(getState(), dbKey);
+  const existing = selectOptionalEntities(getState())?.[dbKey];
   if (looksLikeFullAgentRecord(existing)) return;
 
   const preview = buildAgentNavPreview(agent);

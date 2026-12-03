@@ -39,13 +39,13 @@ export type ControlAgentRunAction = (typeof CONTROL_AGENT_RUN_ACTIONS)[number] |
 
 /** 每个 action 在 `action` 参数描述里的那一句（顺序由调用方给的 actions 决定）。 */
 const ACTION_DESCRIPTIONS: Record<ControlAgentRunAction, string> = {
-    recoverPreparedWriter: "recoverPreparedWriter=仅本地：撤销同一 attemptId 的 fenced-launch-v1 prepared writer 并释放 claim；granted/legacy/unknown 或 attempt 不匹配均拒绝；不终止进程、不提供 force",
-    list: "list=列出 run（省略 runId）",
-    status: "status=查单条 run 状态 + 可选日志；终态结论在 resultFile（先 readFile lines:\"1-60\"，按需续读全文），缺失按「无结论」处理",
-    stop: "stop=取消 run",
-    append: "append=追加指令（运行中入队，终态 continuation）",
-    wait: "wait=终态阻塞等待：订阅 dialog SSE 等 done/failed，已终态立即返回",
-    todo: "todo=列出 runtime todo（由 startAgentRun 的 batchId/trackTodo 产生）",
+    recoverPreparedWriter: "recoverPreparedWriter=仅本地按精确 attemptId 释放 prepared writer（granted/legacy/unknown 或不匹配拒；不杀进程、不提供 force）",
+    list: "list=列 run",
+    status: "status=查单条 run 状态 + 可选日志；终态看 resultFile（readFile lines:\"1-60\"，按需续读），缺失=无结论",
+    stop: "stop=取消",
+    append: "append=追加指令（运行中入队/终态续跑）",
+    wait: "wait=阻塞等终态（SSE）",
+    todo: "todo=列 runtime todo",
 };
 
 /**
@@ -54,7 +54,7 @@ const ACTION_DESCRIPTIONS: Record<ControlAgentRunAction, string> = {
  * 失败详情是什么」，不承担等待完成或常规进度跟踪。
  */
 const WAKE_STATUS_ACTION_DESCRIPTION =
-    "status=按需诊断单条 run：仅在怀疑卡死、失败后看详情/日志（tailLines>0）时调用；终态结论在 resultFile（先 readFile lines:\"1-60\"，按需续读全文），缺失按「无结论」处理；禁止连续 status 查询等待完成";
+    "status=诊断（怀疑卡死/失败后看详情/日志）：终态看 resultFile（lines:\"1-60\"，按需续读），缺失=无结论；禁止连续 status 查询等待完成";
 
 /**
  * 按环境裁剪后的 controlAgentRun schema。
@@ -77,21 +77,15 @@ export function buildControlAgentRunFunctionSchema(opts?: {
     const actions = opts?.actions ?? CONTROL_AGENT_RUN_ACTIONS;
     const hasWait = actions.includes("wait");
     const wake = opts?.wakeEnabled === true;
-    const actionList = actions.filter((a) => a !== "todo").join("/");
     return {
         name: "controlAgentRun",
         description:
-            `观察/控制后台 agent run（action：${actionList}）。` +
+            "控制后台 run。" +
             (wake
-                ? "本环境有终态唤醒（terminal wake）：派发后直接收尾，宿主在终态接回父对话；不用于等待完成或持续跟踪进度，不要用连续查状态代替等待。"
+                ? "有终态唤醒（terminal wake），派发后直接收尾，不用于等待完成或持续跟踪进度，不要用连续查状态代替等待；仅控管与诊断。"
                 : hasWait
-                    ? "startAgentRun 拿到 runId 后跟进度、等结果、追加指令或叫停。"
-                    : "startAgentRun 拿到 runId 后追进度、追加指令或叫停。") +
-            (hasWait
-                ? "阻塞等待（wait action）冻结对话，仅限 ①<100s 且马上要用结果 ②用户要求同步 ③无并行工作。"
-                : wake
-                    ? "无阻塞等待，只用于控制与异常诊断。"
-                    : ""),
+                    ? "跟进度、等结果、追加指令或叫停；阻塞等待（wait action）冻结对话，仅限 <100s 且急用/用户要求同步/无并行。"
+                    : "追进度、追加指令或叫停。"),
         parameters: {
             type: "object",
             properties: {
@@ -108,78 +102,65 @@ export function buildControlAgentRunFunctionSchema(opts?: {
                 },
                 runId: {
                     type: "string",
-                    description:
-                        "目标 run 的 runId（startAgentRun 返回）；action=list 时省略。",
+                    description: "目标 runId（list 省略）。",
                 },
                 ...(actions.includes("recoverPreparedWriter") ? { attemptId: {
                     type: "string",
-                    description: "recoverPreparedWriter 必填：status 返回的 writerLaunch.attemptId，必须完全相同；env 仅 locator，不授予恢复权。",
+                    description: "recoverPreparedWriter 必填，精确匹配 writerLaunch.attemptId。",
                 } } : {}),
                 dialogKey: {
                     type: "string",
-                    description:
-                        "可选。append 的 dialog dbKey，给了 runId 时由它推导。本地 CLI 只给 dialogKey＝向该用户活着的 CLI dialog 投递通知（进队列，不启动 run/模型；离线返回 unsupported/offline）。",
+                    description: "append 用（有 runId 自动推导）；CLI 仅传此项=向在线 CLI dialog 投递通知（不启 run）。",
                 },
                 userInput: {
                     type: "string",
-                    description:
-                        "action=append 时的追加指令或纠偏文本。",
+                    description: "append 指令/纠偏文本。",
                 },
                 mode: {
                     type: "string",
                     enum: ["enqueue", "continue"],
-                    description:
-                        "append 模式：enqueue=入队供下轮消费；continue=终态续跑（需 runId）；缺省按 run 状态适配。",
+                    description: "append：enqueue=入队；continue=终态续跑（需 runId）；缺省自动适配。",
                 },
                 ...(hasWait
                     ? {
                           timeoutMs: {
                               type: "number",
-                              description:
-                                  "可选。action=wait 的等待上限（毫秒），默认 100000；超时返回 status=\"timeout\"（不是失败），可稍后重试或改 status/stop。",
+                              description: "wait 上限 ms，默认 100000；超时返回 timeout（非失败）。",
                               default: 100000,
                           },
                       }
                     : {}),
                 includeCheckpoint: {
                     type: "boolean",
-                    description: "可选。仅 status 且 true 时返回脱敏有界 checkpoint；默认 false，不改变 run 终态。",
+                    description: "status 为 true 时返回脱敏 checkpoint；默认 false。",
                 },
                 tailLines: {
                     type: "number",
                     description:
-                        "可选。status：0=只返回摘要，>0=返回最近 N 行日志。" +
-                        "结论正文在 resultFile（先 readFile lines:\"1-60\"，按需续读；lastAssistantText 只是摘要），缺失按用户中断处理。" +
-                        (wake
-                            ? "含 progress（inFlight、idleMs），用于一次性判断是否卡住，不要反复调用。"
-                            : "含 progress（inFlight、idleMs），可疑才拉日志。"),
+                        "status：0=摘要，>0=最近 N 行日志；结论看 resultFile（lines:\"1-60\"，按需续读）；含 progress " +
+                        (wake ? "供一次性判断是否卡住，不要反复调用。" : "供诊断。"),
                     default: 0,
                 },
                 batchId: {
                     type: "string",
-                    description:
-                        "可选。action=list 时只返回该批次的 run（startAgentRun 的 batchId）。",
+                    description: "list 按 batchId 过滤。",
                 },
                 status: {
                     type: "string",
-                    description:
-                        "可选。list 状态过滤，可逗号分隔（如 'running,orphaned'），优先于 statusFilter；orphaned=pid 已死但记录仍 running 的孤儿 run。默认 all。",
+                    description: "list 过滤（逗号分隔，如 running,orphaned），优先于 statusFilter；orphaned=死 pid。",
                 },
                 statusFilter: {
                     type: "string",
                     enum: ["running", "done", "failed", "cancelled", "orphaned", "all"],
-                    description:
-                        "可选。list 状态过滤，默认 all；与 status 同义（status 优先）。",
+                    description: "同 status（status 优先），默认 all。",
                 },
                 limit: {
                     type: "number",
-                    description:
-                        "可选。local CLI 的 list/todo 条数上限，默认 10、上限 50；输出 ≤8 KiB 按条目分页；server 不受限。",
+                    description: "local list/todo 上限（默认 10，最大 50，≤8KiB 分页）。",
                 },
                 offset: {
                     type: "number",
-                    description:
-                        "可选。list/todo 跳过前 N 条，默认 0。",
+                    description: "list/todo 偏移，默认 0。",
                 },
             },
             required: ["action"],

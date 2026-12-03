@@ -12,6 +12,8 @@
 // 外部依赖：resolveRuntimeServerUrl / resolveRuntimeAuthToken / remoteDialogSyncTimeout /
 // parseUserIdFromAuthToken / clipCompactText
 
+import { setTimeout as sleepWithSignal } from "node:timers/promises";
+import { normalizeServerOrigin } from "core/serverOrigin";
 import {
   DIALOG_AGENT_LIST_INDEX_PREFIX,
   isTokenStatsKey,
@@ -31,6 +33,13 @@ import {
 } from "./localRuntimeHelpers";
 import { fetchWithTransientRetry } from "./localRuntimeFetchRetry";
 import { clipCompactText } from "core/clipCompactText";
+import { runKeyed } from "core/keyedTaskQueue";
+import type {
+  DialogActiveTurnSummary,
+  DialogMetadataPatch,
+  DialogTurnRef,
+} from "shared/contracts/dialogTurnAuthority";
+import { sanitizeDialogTurnIdentifier } from "./localDialogTurnAuthority";
 import { formatDuration } from "../../ai/tools/agent/agentRunDisplayHelpers";
 import { buildCliNoticeText } from "../tui/completionNoticeDisplay";
 import type { AgentRuntimeSaveTurnInput } from "../../agent-runtime";
@@ -58,6 +67,8 @@ const LOCAL_ONLY_EVIDENCE_KEY_PREFIXES = [
   "idx-tokendlg-backfill-",
   "token-charge-stats-",
   "usage-backup-",
+  "cli-remote-sync-watermark:",
+  "cli-remote-sync-inflight:",
 ] as const;
 
 export function isRemoteDialogEvidenceExcludedKey(key: string): boolean {
@@ -406,6 +417,7 @@ export async function postRemoteRecord(args: {
   serverUrl: string;
   userId: string;
 }) {
+  const signal = AbortSignal.timeout(remoteDialogSyncTimeout());
   const response = await fetchWithTransientRetry(
     args.fetchImpl,
     `${args.serverUrl}/api/v1/db/write/`,
@@ -423,7 +435,7 @@ export async function postRemoteRecord(args: {
           isAcceptedBatchMember: args.isAcceptedBatchMember,
         }),
       }),
-      signal: AbortSignal.timeout(remoteDialogSyncTimeout()),
+      signal,
     },
     // evidence 写是 customKey 幂等覆盖写（同 key 重写结果相同），
     // 因此 502 重试安全：即便前一次已被服务端处理，重写结果不变。
@@ -434,7 +446,14 @@ export async function postRemoteRecord(args: {
     // Effect v4 迁移锚点：白名单重试 ≈ Effect.retry({ while: res =>
     // retryableStatuses.has(res.status), schedule: Schedule.exponential })，
     // 退避/抖动由 Schedule 组合表达，测试用 TestClock 免真实 sleep。
-    { retryableStatuses: new Set([402, 429, 502, 503]) },
+    {
+      retryableStatuses: new Set([402, 429, 502, 503]),
+      // Share the deadline across the requests and Retry-After backoff.
+      sleep: async (ms) => {
+        try { await sleepWithSignal(ms, undefined, { signal }); }
+        catch (error) { throw signal.aborted ? signal.reason : error; }
+      },
+    },
   );
   if (!response.ok) {
     const text = await response.text().catch(() => "");
@@ -507,6 +526,7 @@ async function maybeWakeParentDialogAfterLocalSync(args: {
   );
   const wakeResponse = await args.fetchImpl(`${args.serverUrl}/api/agent/run`, {
     method: "POST",
+    signal: AbortSignal.timeout(remoteDialogSyncTimeout()),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${args.authToken}`,
@@ -567,7 +587,742 @@ async function maybeWakeParentDialogAfterLocalSync(args: {
   });
 }
 
+// ── remote turn authority sync + watermarks ─────────────────────────────
+
+export type RemoteDialogSyncUnsyncedReason =
+  | "remote_commit_unsupported"
+  | "remote_commit_uncertain"
+  | "remote_conflict"
+  | "remote_busy"
+  | "remote_payload_too_large"
+  | "remote_auth_required"
+  | "remote_transient"
+  | "remote_forbidden"
+  | "remote_not_found";
+
+export type RemoteDialogSyncResult =
+  | { attempted: false }
+  | { attempted: true; synced: true; dialogRevision?: number }
+  | {
+      attempted: true;
+      synced: false;
+      reason: RemoteDialogSyncUnsyncedReason;
+      remoteSyncSkippedReason: RemoteDialogSyncUnsyncedReason;
+      httpStatus: number;
+      serverStatus?: string;
+      activeTurn?: DialogActiveTurnSummary | null;
+      dialogRevision?: number;
+      expectedRevision?: number;
+      actualRevision?: number;
+      detail?: string;
+    };
+
+export type RemoteDialogMetadataPatchResult =
+  | { attempted: false }
+  | { attempted: true; patched: true; dialogRevision: number; replayed: boolean }
+  | {
+      attempted: true;
+      patched: false;
+      reason: RemoteDialogSyncUnsyncedReason;
+      httpStatus: number;
+      serverStatus?: string;
+      detail?: string;
+    };
+
+const storeRemoteRevisionWatermarks = new WeakMap<object, Map<string, number>>();
+const fallbackRemoteRevisionWatermarks = new Map<string, number>();
+
+export type RemoteIdleSyncCommitPayload = {
+  dialogRef: DialogTurnRef;
+  mode: "idle_sync";
+  baseRevision: number;
+  commandId: string;
+  dialogRecord: Record<string, unknown>;
+  messageRecords: Array<{ key: string; value: Record<string, unknown> }>;
+};
+
+export type RemoteSyncInflightRecord = {
+  serverOrigin: string;
+  payload: RemoteIdleSyncCommitPayload;
+  createdAt: number;
+};
+
+const storeInflightCommits = new WeakMap<object, Map<string, RemoteSyncInflightRecord>>();
+const fallbackInflightCommits = new Map<string, RemoteSyncInflightRecord>();
+
+export function remoteSyncWatermarkRecordKey(serverOrigin: string, dialogKey: string): string {
+  const normalizedOrigin = normalizeServerOrigin(serverOrigin);
+  return `cli-remote-sync-watermark:${encodeURIComponent(normalizedOrigin)}:${dialogKey}`;
+}
+
+export function remoteSyncInflightRecordPrefix(serverOrigin: string, dialogKey: string): string {
+  const normalizedOrigin = normalizeServerOrigin(serverOrigin);
+  return `cli-remote-sync-inflight:${encodeURIComponent(normalizedOrigin)}:${dialogKey}:`;
+}
+
+export function remoteSyncInflightRecordKey(
+  serverOrigin: string,
+  dialogKey: string,
+  commandId: string,
+): string {
+  return `${remoteSyncInflightRecordPrefix(serverOrigin, dialogKey)}${encodeURIComponent(commandId)}`;
+}
+
+function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJsonStringify(item))).join(",")}]`;
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const entries: string[] = [];
+    for (const key of Object.keys(obj).sort()) {
+      const prop = obj[key];
+      if (prop === undefined) continue;
+      entries.push(`${JSON.stringify(key)}:${canonicalJsonStringify(prop)}`);
+    }
+    return `{${entries.join(",")}}`;
+  }
+  return "null";
+}
+
+function fingerprintIdleSyncContent(args: {
+  dialogRecord: Record<string, unknown>;
+  messageRecords: Array<{ key: string; value: Record<string, unknown> }>;
+}): string {
+  return canonicalJsonStringify({
+    dialogRecord: args.dialogRecord,
+    messageRecords: args.messageRecords,
+  });
+}
+
+function watermarkKey(serverUrl: string, dialogKey: string): string {
+  return `${normalizeServerOrigin(serverUrl)}\0${dialogKey}`;
+}
+
+function getWatermarkMap(localStore?: object): Map<string, number> {
+  if (!localStore || typeof localStore !== "object") {
+    return fallbackRemoteRevisionWatermarks;
+  }
+  let map = storeRemoteRevisionWatermarks.get(localStore);
+  if (!map) {
+    map = new Map<string, number>();
+    storeRemoteRevisionWatermarks.set(localStore, map);
+  }
+  return map;
+}
+
+export function getKnownRemoteDialogRevision(args: {
+  serverUrl: string;
+  dialogKey: string;
+  localStore?: object;
+}): number | undefined {
+  return getWatermarkMap(args.localStore).get(watermarkKey(args.serverUrl, args.dialogKey));
+}
+
+function setKnownRemoteDialogRevision(args: {
+  serverUrl: string;
+  dialogKey: string;
+  revision: number;
+  localStore?: object;
+}): void {
+  if (typeof args.revision !== "number" || !Number.isFinite(args.revision) || args.revision < 0) {
+    return;
+  }
+  // Strictly monotonic over confirmed 200 committed receipts (never downgraded
+  // by replaying an older WAL, and never updated from 409 conflict bodies).
+  const map = getWatermarkMap(args.localStore);
+  const key = watermarkKey(args.serverUrl, args.dialogKey);
+  const prev = map.get(key);
+  const next = prev !== undefined ? Math.max(prev, args.revision) : args.revision;
+  map.set(key, next);
+}
+
+export function resetRemoteDialogSyncWatermarksForTest(): void {
+  fallbackRemoteRevisionWatermarks.clear();
+  fallbackInflightCommits.clear();
+}
+
+async function postDialogTurnEndpoint(args: {
+  serverUrl: string;
+  authToken: string;
+  fetchImpl: CliFetchImpl;
+  endpoint: "commit" | "metadata";
+  body: Record<string, unknown>;
+}) {
+  const response = await fetchWithTransientRetry(
+    args.fetchImpl,
+    `${args.serverUrl}/api/v1/dialogs/turn/${args.endpoint}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${args.authToken}`,
+      },
+      body: JSON.stringify(args.body),
+      signal: AbortSignal.timeout(remoteDialogSyncTimeout()),
+    },
+    // commit(idle_sync)/metadata are idempotent on commandId, so retrying
+    // transient 402/429/502/503 is safe; 400/403/404/405/409/413/501 are never retried.
+    { retryableStatuses: new Set([402, 429, 502, 503]) },
+  );
+  let bodyText = "";
+  let bodyReadFailed = false;
+  try {
+    bodyText = await response.text();
+  } catch {
+    bodyReadFailed = true;
+  }
+  let parsed: Record<string, unknown> | null = null;
+  let jsonInvalid = false;
+  if (!bodyReadFailed && bodyText) {
+    try {
+      const json = JSON.parse(bodyText);
+      if (isRecord(json)) parsed = json;
+      else jsonInvalid = true;
+    } catch {
+      parsed = null;
+      jsonInvalid = true;
+    }
+  }
+  return { response, bodyText, parsed, bodyReadFailed, jsonInvalid };
+}
+
+function classifyRemoteTurnFailure(args: {
+  status: number;
+  bodyText: string;
+  parsed: Record<string, unknown> | null;
+}): {
+  reason: RemoteDialogSyncUnsyncedReason;
+  httpStatus: number;
+  serverStatus?: string;
+  activeTurn?: DialogActiveTurnSummary | null;
+  dialogRevision?: number;
+  expectedRevision?: number;
+  actualRevision?: number;
+  detail?: string;
+} | null {
+  const { status, bodyText, parsed } = args;
+  const serverStatus = typeof parsed?.status === "string" ? parsed.status : undefined;
+  const detail = extractSafeRemoteErrorDetail(status, bodyText) || undefined;
+  const failure = (reason: RemoteDialogSyncUnsyncedReason) => ({
+    reason,
+    httpStatus: status,
+    ...(serverStatus ? { serverStatus } : {}),
+    ...(detail ? { detail } : {}),
+  });
+  if (status === 401 || status === 403) return failure("remote_auth_required");
+  if ((status === 408 || status === 429 || (status >= 500 && status <= 599)) &&
+      !(status === 501 && serverStatus === "atomic_batch_unsupported")) {
+    return failure("remote_transient");
+  }
+  if (serverStatus === "forbidden") return failure("remote_forbidden");
+  if (
+    status === 400 ||
+    status === 404 ||
+    status === 405 ||
+    serverStatus === "atomic_batch_unsupported"
+  ) {
+    return {
+      reason: status === 404 && serverStatus === "not_found" ? "remote_not_found" : "remote_commit_unsupported",
+      httpStatus: status,
+      ...(serverStatus ? { serverStatus } : {}),
+      ...(detail ? { detail } : {}),
+    };
+  }
+  if (status === 413 || serverStatus === "payload_too_large") {
+    return {
+      reason: "remote_payload_too_large",
+      httpStatus: status,
+      ...(serverStatus ? { serverStatus } : {}),
+      ...(detail ? { detail } : {}),
+    };
+  }
+  if (status === 409) {
+    const activeTurn = parsed && "activeTurn" in parsed
+      ? (parsed.activeTurn as DialogActiveTurnSummary | null)
+      : undefined;
+    const dialogRevision = typeof parsed?.dialogRevision === "number" ? parsed.dialogRevision : undefined;
+    const expectedRevision = typeof parsed?.expectedRevision === "number" ? parsed.expectedRevision : undefined;
+    const actualRevision = typeof parsed?.actualRevision === "number" ? parsed.actualRevision : undefined;
+    return {
+      reason: serverStatus === "busy" ? "remote_busy" : "remote_conflict",
+      httpStatus: 409,
+      ...(serverStatus ? { serverStatus } : {}),
+      ...(activeTurn !== undefined ? { activeTurn } : {}),
+      ...(dialogRevision !== undefined ? { dialogRevision } : {}),
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      ...(actualRevision !== undefined ? { actualRevision } : {}),
+      ...(detail ? { detail } : {}),
+    };
+  }
+  return null;
+}
+
+export async function patchRemoteDialogMetadata(args: {
+  env: EnvLike;
+  fetchImpl: CliFetchImpl;
+  userId: string;
+  dialogId: string;
+  patch: DialogMetadataPatch;
+  expectedTitleUpdatedAt?: string | null;
+  commandId?: string;
+  localStore?: Pick<HybridRecordStore, "iterator">;
+}): Promise<RemoteDialogMetadataPatchResult> {
+  const serverUrl = resolveRuntimeServerUrl(args.env);
+  const authToken = resolveRuntimeAuthToken(args.env);
+  if (!serverUrl || !authToken || args.userId === "local") {
+    return { attempted: false };
+  }
+  const dialogKey = `dialog-${args.userId}-${args.dialogId}`;
+  return runKeyed(`remote-sync:${serverUrl}:${dialogKey}`, async () => {
+    const dialogRef: DialogTurnRef = { userId: args.userId, dialogId: args.dialogId };
+    const { response, bodyText, parsed } = await postDialogTurnEndpoint({
+      serverUrl,
+      authToken,
+      fetchImpl: args.fetchImpl,
+      endpoint: "metadata",
+      body: {
+        dialogRef,
+        ...(args.commandId ? { commandId: sanitizeDialogTurnIdentifier(args.commandId, "meta") } : {}),
+        patch: args.patch,
+        ...(args.expectedTitleUpdatedAt !== undefined
+          ? { expectedTitleUpdatedAt: args.expectedTitleUpdatedAt }
+          : {}),
+      },
+    });
+    if (response.ok && parsed?.status === "patched" && typeof parsed.dialogRevision === "number") {
+      // Metadata/title PATCH never advances full-turn remoteSyncedRevision / commit baseRevision.
+      return {
+        attempted: true,
+        patched: true,
+        dialogRevision: parsed.dialogRevision,
+        replayed: parsed.replayed === true,
+      };
+    }
+    const classified = classifyRemoteTurnFailure({
+      status: response.status,
+      bodyText,
+      parsed,
+    });
+    if (classified) {
+      return { attempted: true, patched: false, ...classified };
+    }
+    if (!response.ok) {
+      const detail = extractSafeRemoteErrorDetail(response.status, bodyText);
+      throw new Error(
+        detail
+          ? `remote dialog metadata patch failed: HTTP ${response.status} ${detail}`
+          : `remote dialog metadata patch failed: HTTP ${response.status}`,
+      );
+    }
+    return {
+      attempted: true,
+      patched: false,
+      reason: "remote_commit_unsupported",
+      httpStatus: response.status,
+      ...(typeof parsed?.status === "string" ? { serverStatus: parsed.status } : {}),
+    };
+  });
+}
+
+type LocalSyncMetadataStore = Partial<Pick<HybridRecordStore, "read" | "write" | "batch" | "iterator">> & {
+  del?: (key: string) => Promise<unknown>;
+  batchWrite?: (
+    ops: Array<{ type: "put"; key: string; value: any } | { type: "del"; key: string }>,
+  ) => Promise<unknown>;
+  conditionalPut?: (
+    key: string,
+    expectedRevision: number | null,
+    value: unknown,
+  ) => Promise<{ status: "updated" | "conflict" }>;
+};
+
+function getInflightMap(localStore?: object): Map<string, RemoteSyncInflightRecord> {
+  if (!localStore || typeof localStore !== "object") {
+    return fallbackInflightCommits;
+  }
+  let map = storeInflightCommits.get(localStore);
+  if (!map) {
+    map = new Map<string, RemoteSyncInflightRecord>();
+    storeInflightCommits.set(localStore, map);
+  }
+  return map;
+}
+
+function parseInflightRecordRow(args: {
+  row: unknown;
+  normalizedOrigin: string;
+  dialogRef: DialogTurnRef;
+}): RemoteSyncInflightRecord | null {
+  const { row, normalizedOrigin, dialogRef } = args;
+  if (
+    !isRecord(row) ||
+    row.cleared === true ||
+    row.serverOrigin !== normalizedOrigin ||
+    !isRecord(row.payload) ||
+    row.payload.mode !== "idle_sync" ||
+    !isRecord(row.payload.dialogRef) ||
+    row.payload.dialogRef.userId !== dialogRef.userId ||
+    row.payload.dialogRef.dialogId !== dialogRef.dialogId ||
+    typeof row.payload.baseRevision !== "number" ||
+    typeof row.payload.commandId !== "string" ||
+    !row.payload.commandId ||
+    !isRecord(row.payload.dialogRecord) ||
+    !Array.isArray(row.payload.messageRecords)
+  ) {
+    return null;
+  }
+  return {
+    serverOrigin: normalizedOrigin,
+    payload: row.payload as RemoteIdleSyncCommitPayload,
+    createdAt: typeof row.createdAt === "number" ? row.createdAt : Date.now(),
+  };
+}
+
+async function readInflightRecordsLocally(args: {
+  localStore?: LocalSyncMetadataStore;
+  serverOrigin: string;
+  dialogKey: string;
+  dialogRef: DialogTurnRef;
+  currentCommandId: string;
+}): Promise<RemoteSyncInflightRecord[]> {
+  const normalizedOrigin = normalizeServerOrigin(args.serverOrigin);
+  const prefix = remoteSyncInflightRecordPrefix(normalizedOrigin, args.dialogKey);
+  const byCommandId = new Map<string, RemoteSyncInflightRecord>();
+
+  for (const [key, entry] of getInflightMap(args.localStore)) {
+    if (!key.startsWith(prefix)) continue;
+    const parsed = parseInflightRecordRow({
+      row: entry,
+      normalizedOrigin,
+      dialogRef: args.dialogRef,
+    });
+    if (parsed) {
+      byCommandId.set(parsed.payload.commandId, parsed);
+    }
+  }
+
+  if (typeof args.localStore?.iterator === "function") {
+    // Do NOT swallow iterator errors: skipping prefix scan on an iterator-capable
+    // store could hide an earlier unconfirmed WAL and advance a new commit blindly.
+    for await (const [key, row] of args.localStore.iterator({
+      gte: prefix,
+      lt: `${prefix}\uffff`,
+    })) {
+      if (!key.startsWith(prefix)) continue;
+      const parsed = parseInflightRecordRow({
+        row,
+        normalizedOrigin,
+        dialogRef: args.dialogRef,
+      });
+      if (parsed) {
+        byCommandId.set(parsed.payload.commandId, parsed);
+      } else if (isRecord(row) && row.cleared === true) {
+        const cmd = decodeURIComponent(key.slice(prefix.length));
+        byCommandId.delete(cmd);
+      }
+    }
+  } else if (typeof args.localStore?.read === "function") {
+    const pointKey = remoteSyncInflightRecordKey(
+      normalizedOrigin,
+      args.dialogKey,
+      args.currentCommandId,
+    );
+    const row = await args.localStore.read(pointKey, { remote: false }).catch(() => null);
+    const parsed = parseInflightRecordRow({
+      row,
+      normalizedOrigin,
+      dialogRef: args.dialogRef,
+    });
+    if (parsed) {
+      byCommandId.set(parsed.payload.commandId, parsed);
+    }
+  }
+
+  return [...byCommandId.values()].sort(
+    (a, b) => a.createdAt - b.createdAt || a.payload.commandId.localeCompare(b.payload.commandId),
+  );
+}
+
+async function persistInflightRecordLocally(args: {
+  localStore?: LocalSyncMetadataStore;
+  serverOrigin: string;
+  dialogKey: string;
+  payload: RemoteIdleSyncCommitPayload;
+}): Promise<void> {
+  const normalizedOrigin = normalizeServerOrigin(args.serverOrigin);
+  const key = remoteSyncInflightRecordKey(
+    normalizedOrigin,
+    args.dialogKey,
+    args.payload.commandId,
+  );
+  const record: RemoteSyncInflightRecord = {
+    serverOrigin: normalizedOrigin,
+    payload: args.payload,
+    createdAt: Date.now(),
+  };
+  if (typeof args.localStore?.write === "function") {
+    await args.localStore.write(key, record);
+  }
+  getInflightMap(args.localStore).set(key, record);
+}
+
+async function clearInflightRecordLocally(args: {
+  localStore?: LocalSyncMetadataStore;
+  serverOrigin: string;
+  dialogKey: string;
+  commandId: string;
+}): Promise<void> {
+  const normalizedOrigin = normalizeServerOrigin(args.serverOrigin);
+  const key = remoteSyncInflightRecordKey(normalizedOrigin, args.dialogKey, args.commandId);
+  getInflightMap(args.localStore).delete(key);
+  if (typeof args.localStore?.del === "function") {
+    await args.localStore.del(key).catch(() => {});
+  } else if (typeof args.localStore?.write === "function") {
+    await args.localStore
+      .write(key, { serverOrigin: normalizedOrigin, cleared: true, updatedAt: Date.now() })
+      .catch(() => {});
+  }
+}
+
+function readValidWatermarkSyncedRevision(args: {
+  row: unknown;
+  normalizedOrigin: string;
+  dialogKey: string;
+}): number | undefined {
+  const { row, normalizedOrigin, dialogKey } = args;
+  if (
+    isRecord(row) &&
+    row.serverOrigin === normalizedOrigin &&
+    row.dialogKey === dialogKey &&
+    typeof row.syncedRevision === "number" &&
+    Number.isFinite(row.syncedRevision) &&
+    row.syncedRevision >= 0
+  ) {
+    return row.syncedRevision;
+  }
+  return undefined;
+}
+
+type RemoteDialogWatermarkScope = {
+  localStore?: LocalSyncMetadataStore;
+  serverOrigin: string;
+  dialogKey: string;
+};
+
+async function readPersistedWatermarkRow(args: RemoteDialogWatermarkScope): Promise<unknown> {
+  return await args.localStore?.read?.(
+    remoteSyncWatermarkRecordKey(args.serverOrigin, args.dialogKey), { remote: false },
+  );
+}
+
+export async function readPersistedRemoteDialogRevision(args: RemoteDialogWatermarkScope): Promise<number | undefined> {
+  return readValidWatermarkSyncedRevision({
+    row: await readPersistedWatermarkRow(args),
+    normalizedOrigin: normalizeServerOrigin(args.serverOrigin),
+    dialogKey: args.dialogKey,
+  });
+}
+
+function makeWatermarkRecord(args: RemoteDialogWatermarkScope & { revision: number }) {
+  return {
+    serverOrigin: normalizeServerOrigin(args.serverOrigin),
+    dialogKey: args.dialogKey,
+    syncedRevision: args.revision,
+    updatedAt: Date.now(),
+  };
+}
+
+const WATERMARK_CAS_ATTEMPTS = 5;
+
+function readWatermarkCasRevision(row: unknown, key: string): number | null {
+  if (row === null || row === undefined) return null;
+  if (!isRecord(row) || typeof row.revision !== "number" || !Number.isSafeInteger(row.revision) || row.revision < 1) {
+    throw new Error(`Malformed watermark record missing valid CAS revision for ${key}`);
+  }
+  return row.revision;
+}
+
+async function advanceWatermarkWithCas(
+  args: RemoteDialogWatermarkScope & { revision: number },
+  store: Required<Pick<LocalSyncMetadataStore, "read" | "conditionalPut">>,
+): Promise<number>;
+async function advanceWatermarkWithCas(
+  args: RemoteDialogWatermarkScope & { revision: number },
+  store: Required<Pick<LocalSyncMetadataStore, "read" | "conditionalPut">>,
+  canAdvance: () => Promise<boolean>,
+): Promise<number | undefined>;
+async function advanceWatermarkWithCas(
+  args: RemoteDialogWatermarkScope & { revision: number },
+  store: Required<Pick<LocalSyncMetadataStore, "read" | "conditionalPut">>,
+  canAdvance?: () => Promise<boolean>,
+): Promise<number | undefined> {
+  const record = makeWatermarkRecord(args);
+  const key = remoteSyncWatermarkRecordKey(record.serverOrigin, record.dialogKey);
+  for (let attempt = 0; attempt < WATERMARK_CAS_ATTEMPTS; attempt++) {
+    const row = await store.read(key, { remote: false });
+    const expected = readWatermarkCasRevision(row, key);
+    const current = readValidWatermarkSyncedRevision({
+      row, normalizedOrigin: record.serverOrigin, dialogKey: record.dialogKey,
+    });
+    if (current !== undefined && current >= args.revision) return current;
+    if (canAdvance && !(await canAdvance())) return undefined;
+    const result = await store.conditionalPut(key, expected, { ...record, revision: (expected ?? 0) + 1 });
+    if (result.status === "updated") return args.revision;
+  }
+  throw new Error(`Watermark CAS conflict persisted for ${key}`);
+}
+
+function remoteDialogSyncQueueKey(serverOrigin: string, dialogKey: string): string {
+  return `remote-sync:${normalizeServerOrigin(serverOrigin)}:${dialogKey}`;
+}
+
+/** A downloaded, verified snapshot cannot acknowledge or clear an upload WAL. */
+export async function alignCaughtUpRemoteDialogRevision(
+  args: RemoteDialogWatermarkScope & { revision: number },
+): Promise<boolean> {
+  const store = args.localStore;
+  if (!store?.read || !store.conditionalPut || !store.iterator) return false;
+  const casStore = { read: store.read.bind(store), conditionalPut: store.conditionalPut.bind(store) };
+  const iterate = store.iterator.bind(store);
+  const prefix = remoteSyncInflightRecordPrefix(args.serverOrigin, args.dialogKey);
+  const revision = await advanceWatermarkWithCas(args, casStore, async () => {
+    if ([...getInflightMap(store).keys()].some((key) => key.startsWith(prefix))) return false;
+    // Unlike replay, even an unreadable/malformed WAL blocks catch-up. Only
+    // the explicit cleared marker is safe to skip. Iterator failures escape.
+    for await (const [key, row] of iterate({ gte: prefix, lt: `${prefix}\uffff` })) {
+      if (key.startsWith(prefix) && !(isRecord(row) && row.cleared === true)) return false;
+    }
+    return true;
+  });
+  if (revision === undefined) return false;
+  setKnownRemoteDialogRevision({ serverUrl: args.serverOrigin, dialogKey: args.dialogKey, revision, localStore: store });
+  return true;
+}
+
+async function commitWatermarkAndClearInflightLocally(args: RemoteDialogWatermarkScope & {
+  commandId: string;
+  revision: number;
+}): Promise<number> {
+  const watermarkRecord = makeWatermarkRecord(args);
+  const normalizedOrigin = watermarkRecord.serverOrigin;
+  const watermarkKey = remoteSyncWatermarkRecordKey(normalizedOrigin, args.dialogKey);
+  const inflightKey = remoteSyncInflightRecordKey(normalizedOrigin, args.dialogKey, args.commandId);
+  const clear = () => clearInflightRecordLocally({ ...args, serverOrigin: normalizedOrigin });
+  const { localStore } = args;
+  if (localStore?.read && localStore.conditionalPut) {
+    const revision = await advanceWatermarkWithCas(args, {
+      read: localStore.read.bind(localStore), conditionalPut: localStore.conditionalPut.bind(localStore),
+    });
+    await clear();
+    return revision;
+  }
+  const existing = await readPersistedRemoteDialogRevision(args);
+  if (existing !== undefined && existing >= args.revision) {
+    await clear();
+    return existing;
+  }
+
+  if (typeof args.localStore?.batchWrite === "function") {
+    await args.localStore.batchWrite([
+      { type: "put", key: watermarkKey, value: watermarkRecord },
+      { type: "del", key: inflightKey },
+    ]);
+    getInflightMap(args.localStore).delete(inflightKey);
+    return args.revision;
+  }
+
+  if (typeof args.localStore?.batch === "function") {
+    await args.localStore.batch([
+      { type: "put", key: watermarkKey, value: watermarkRecord },
+      {
+        type: "put",
+        key: inflightKey,
+        value: { serverOrigin: normalizedOrigin, cleared: true, updatedAt: Date.now() },
+      },
+    ]);
+    getInflightMap(args.localStore).delete(inflightKey);
+    return args.revision;
+  }
+
+  if (typeof args.localStore?.write === "function") {
+    // No batch capability: persist watermark strictly BEFORE clearing inflight;
+    // any watermark write failure propagates and leaves inflight intact.
+    await args.localStore.write(watermarkKey, watermarkRecord);
+  }
+  await clearInflightRecordLocally({
+    localStore: args.localStore,
+    serverOrigin: normalizedOrigin,
+    dialogKey: args.dialogKey,
+    commandId: args.commandId,
+  });
+  return args.revision;
+}
+
 // ── sync local dialog evidence to remote ─────────────────────────────────
+
+type RemoteSyncPutOp = { type: "put"; key: string; value: any };
+
+type PartitionedRemoteSyncOps = {
+  orderedOps: RemoteSyncPutOp[];
+  turnPayload: {
+    dialogOp: RemoteSyncPutOp;
+    dialogId: string;
+    dialogKey: string;
+    messageOps: RemoteSyncPutOp[];
+  } | null;
+  extraOps: RemoteSyncPutOp[];
+  wakeTargetOp: RemoteSyncPutOp | undefined;
+};
+
+function partitionRemoteSyncOps(
+  ops: ReadonlyArray<{ type: "put"; key: string; value: any }>,
+  userId: string,
+): PartitionedRemoteSyncOps {
+  // Single pass: partition into msg ops (front) and non-msg ops (back),
+  // skipping server-authoritative token stats and local-only index/backup keys.
+  const orderedOps: RemoteSyncPutOp[] = [];
+  const nonMsgOps: RemoteSyncPutOp[] = [];
+  for (const op of ops) {
+    if (op.type !== "put" || isRemoteDialogEvidenceExcludedKey(op.key)) continue;
+    if (op.key.includes("-msg-")) orderedOps.push(op);
+    else nonMsgOps.push(op);
+  }
+  orderedOps.push(...nonMsgOps);
+
+  const dialogPrefix = `dialog-${userId}-`;
+  const dialogOp = nonMsgOps.find(
+    (op) =>
+      op.key.startsWith(dialogPrefix) &&
+      !op.key.includes("-msg-") &&
+      (op.value?.type === "dialog" ||
+        (typeof op.value?.id === "string" && op.key === `dialog-${userId}-${op.value.id}`) ||
+        !op.key.slice(dialogPrefix.length).includes("-")),
+  );
+  const dialogId = dialogOp
+    ? (asOptionalTrimmedString(dialogOp.value?.id) ?? dialogOp.key.slice(dialogPrefix.length))
+    : undefined;
+  const wakeTargetOp = nonMsgOps.find((op) => op.key.startsWith("dialog-")) ?? nonMsgOps[0];
+
+  if (!dialogOp || !dialogId) {
+    return { orderedOps, turnPayload: null, extraOps: orderedOps, wakeTargetOp };
+  }
+  const msgPrefix = `dialog-${dialogId}-msg-`;
+  return {
+    orderedOps,
+    turnPayload: {
+      dialogOp,
+      dialogId,
+      dialogKey: dialogOp.key,
+      messageOps: orderedOps.filter((op) => op.key.startsWith(msgPrefix)),
+    },
+    extraOps: orderedOps.filter((op) => op !== dialogOp && !op.key.startsWith(msgPrefix)),
+    wakeTargetOp,
+  };
+}
 
 export async function syncLocalDialogEvidenceToRemote(args: {
   env: EnvLike;
@@ -577,65 +1332,365 @@ export async function syncLocalDialogEvidenceToRemote(args: {
   output?: { write(chunk: string): unknown };
   userId: string;
   /** Local-only batch context for legacy member-only save/replay. Never remote fallback. */
-  localStore?: Pick<HybridRecordStore, "iterator">;
+  localStore?: LocalSyncMetadataStore;
   /** 可注入 sleep，测试用于断言批间节流；生产路径用默认 setTimeout。 */
   sleep?: (ms: number) => Promise<void>;
-}) {
+  /** Optional explicit remote baseRevision / commandId. */
+  baseRevision?: number;
+  remoteBaseRevision?: number;
+  commandId?: string;
+}): Promise<RemoteDialogSyncResult> {
   const serverUrl = resolveRuntimeServerUrl(args.env);
   const authToken = resolveRuntimeAuthToken(args.env);
   if (!serverUrl || !authToken || args.userId === "local") {
-    return { attempted: false as const };
+    return { attempted: false };
   }
 
-  // Single pass: partition into msg ops (front) and non-msg ops (back),
-  // skipping server-authoritative token stats and local-only index/backup keys.
-  const orderedOps: Array<{ type: "put"; key: string; value: any }> = [];
-  const nonMsgOps: Array<{ type: "put"; key: string; value: any }> = [];
-  for (const op of args.ops) {
-    if (op.type !== "put") continue;
-    if (isRemoteDialogEvidenceExcludedKey(op.key)) continue;
-    if (op.key.includes("-msg-")) {
-      orderedOps.push(op);
-    } else {
-      nonMsgOps.push(op);
-    }
-  }
-  orderedOps.push(...nonMsgOps);
-
-  // Remote post requests are independent — but unbounded Promise.all can
-  // burst past the server's 120/min/IP db-write limit on a large backlog.
-  // Bounded concurrency (4) preserves the msg-then-nonMsg ordering while
-  // keeping the write rate within the throttle budget. 某批失败即中止后续
-  // 批次（fail-fast），由调用方 try/catch 兜底。
-  const acceptedBatchKeys = await collectAcceptedUserBatchMessageKeys(orderedOps, args.localStore);
-  const fallbackAgentKey = asOptionalTrimmedString(args.input?.agentKey);
-  await runThrottledBatches(
-    orderedOps.filter((op) => op.type === "put"),
-    (op) =>
-      postRemoteRecord({
-        authToken,
-        data: op.value,
-        fallbackAgentKey,
-        fetchImpl: args.fetchImpl,
-        isAcceptedBatchMember: acceptedBatchKeys.has(op.key),
-        key: op.key,
-        serverUrl,
-        userId: args.userId,
-      }),
-    args.sleep ? { sleep: args.sleep } : {},
+  const { orderedOps, turnPayload, extraOps, wakeTargetOp } = partitionRemoteSyncOps(args.ops, args.userId);
+  const acceptedBatchKeys = await collectAcceptedUserBatchMessageKeys(
+    orderedOps,
+    typeof args.localStore?.iterator === "function"
+      ? (args.localStore as Pick<HybridRecordStore, "iterator">)
+      : undefined,
   );
+  const fallbackAgentKey = asOptionalTrimmedString(args.input?.agentKey);
 
-  const childDialogOp =
-    nonMsgOps.find((op) => op.key.startsWith("dialog-")) ?? nonMsgOps[0];
+  let committedRevision: number | undefined;
+  let syncedDialogRecord: Record<string, any> | null = null;
+
+  if (turnPayload) {
+    const { dialogOp, dialogId, dialogKey, messageOps } = turnPayload;
+
+    const preparedDialog = prepareRemoteDialogEvidenceRecord(dialogOp.key, dialogOp.value, {
+      fallbackAgentKey,
+    });
+    // Server /commit computes dialogRevision = baseRevision + 1; never send local revision watermarks.
+    const {
+      dialogRevision: _localRevision,
+      remoteSyncedRevision: _localSyncedRevision,
+      ...rawDialogRecord
+    } = preparedDialog;
+    const dialogRecord = JSON.parse(JSON.stringify(rawDialogRecord)) as Record<string, unknown>;
+    syncedDialogRecord = dialogRecord;
+    const messageRecords = messageOps.map((op) => ({
+      key: op.key,
+      value: JSON.parse(
+        JSON.stringify(
+          prepareRemoteDialogEvidenceRecord(op.key, op.value, {
+            fallbackAgentKey,
+            isAcceptedBatchMember: acceptedBatchKeys.has(op.key),
+          }),
+        ),
+      ) as Record<string, unknown>,
+    }));
+
+    const normalizedServerOrigin = normalizeServerOrigin(serverUrl);
+    const turnOutcome = await runKeyed<RemoteDialogSyncResult>(remoteDialogSyncQueueKey(normalizedServerOrigin, dialogKey), async () => {
+      const dialogRef: DialogTurnRef = { userId: args.userId, dialogId };
+
+      const executeIdleSyncCommit = async (
+        payload: RemoteIdleSyncCommitPayload,
+        options: { isReplay: boolean },
+      ): Promise<
+        | { kind: "committed"; dialogRevision: number }
+        | {
+            kind: "rejected";
+            failure: NonNullable<ReturnType<typeof classifyRemoteTurnFailure>>;
+          }
+        | {
+            kind: "uncertain";
+            httpStatus: number;
+            reason?: "remote_transient" | "remote_auth_required";
+            serverStatus?: string;
+            detail?: string;
+          }
+      > => {
+        let commitRes: Awaited<ReturnType<typeof postDialogTurnEndpoint>>;
+        try {
+          commitRes = await postDialogTurnEndpoint({
+            serverUrl,
+            authToken,
+            fetchImpl: args.fetchImpl,
+            endpoint: "commit",
+            body: payload,
+          });
+        } catch (error) {
+          return {
+            kind: "uncertain",
+            httpStatus: 0,
+            detail: toErrorMessage(error),
+          };
+        }
+
+        if (commitRes.bodyReadFailed) {
+          const failure = classifyRemoteTurnFailure({ status: commitRes.response.status, bodyText: "", parsed: null });
+          const reason = failure?.reason;
+          return {
+            kind: "uncertain",
+            httpStatus: commitRes.response.status,
+            ...(reason === "remote_transient" || reason === "remote_auth_required" ? { reason } : {}),
+            detail: "response_body_read_failed",
+          };
+        }
+
+        if (commitRes.response.ok) {
+          if (
+            !commitRes.jsonInvalid &&
+            commitRes.parsed?.status === "committed" &&
+            typeof commitRes.parsed?.dialogRevision === "number"
+          ) {
+            // Persist watermark + clear ONLY this commandId's WAL inflight atomically
+            // BEFORE marking in-memory watermark or returning synced: true.
+            const effectiveWatermark = await commitWatermarkAndClearInflightLocally({
+              localStore: args.localStore,
+              serverOrigin: normalizedServerOrigin,
+              dialogKey,
+              commandId: payload.commandId,
+              revision: commitRes.parsed.dialogRevision,
+            });
+            setKnownRemoteDialogRevision({
+              serverUrl: normalizedServerOrigin,
+              dialogKey,
+              revision: effectiveWatermark,
+              localStore: args.localStore,
+            });
+            return {
+              kind: "committed",
+              dialogRevision: commitRes.parsed.dialogRevision,
+            };
+          }
+          return {
+            kind: "uncertain",
+            httpStatus: commitRes.response.status,
+            ...(typeof commitRes.parsed?.status === "string"
+              ? { serverStatus: commitRes.parsed.status }
+              : {}),
+            detail: "malformed_commit_response",
+          };
+        }
+
+        const commitFailure = classifyRemoteTurnFailure({
+          status: commitRes.response.status,
+          bodyText: commitRes.bodyText,
+          parsed: commitRes.parsed,
+        });
+        if (commitFailure) {
+          // An upstream transient can mask a successful commit. Keep the WAL and
+          // replay the same command before any newer snapshot; do not advance CAS.
+          // An auth rejection on replay likewise cannot disprove an earlier commit.
+          const { reason } = commitFailure;
+          if (reason === "remote_transient" || reason === "remote_auth_required") {
+            return { ...commitFailure, kind: "uncertain", reason };
+          }
+          const isValid409Json =
+            commitRes.response.status !== 409 ||
+            (!commitRes.jsonInvalid && typeof commitRes.parsed?.status === "string");
+          if (isValid409Json) {
+            // Keep inflight on 409 busy during replay so the unconfirmed turn
+            // still replays before any newer snapshot once the remote becomes idle.
+            if (!(options.isReplay && commitFailure.reason === "remote_busy")) {
+              await clearInflightRecordLocally({
+                localStore: args.localStore,
+                serverOrigin: normalizedServerOrigin,
+                dialogKey,
+                commandId: payload.commandId,
+              });
+            }
+            return { kind: "rejected", failure: commitFailure };
+          }
+        }
+
+        const detail = extractSafeRemoteErrorDetail(commitRes.response.status, commitRes.bodyText);
+        return {
+          kind: "uncertain",
+          httpStatus: commitRes.response.status,
+          ...(detail ? { detail } : {}),
+        };
+      };
+
+      const commandId = sanitizeDialogTurnIdentifier(
+        args.commandId ??
+          `sync-${dialogId}-${typeof dialogOp.value?.dialogRevision === "number" ? dialogOp.value.dialogRevision : (dialogOp.value?.updatedAt ?? "turn")}`,
+        "sync",
+      );
+
+      // Preflight CAS revision check BEFORE any WAL replay or remote /commit so a
+      // corrupted watermark row fails fast with 0 remote writes and intact WALs.
+      const watermarkStorageKey = remoteSyncWatermarkRecordKey(normalizedServerOrigin, dialogKey);
+      const watermarkScope = { localStore: args.localStore, serverOrigin: normalizedServerOrigin, dialogKey };
+      const conditionalPut = args.localStore?.read && args.localStore.conditionalPut?.bind(args.localStore);
+      const readWatermark = async () => {
+        const row = await readPersistedWatermarkRow(watermarkScope);
+        return {
+          expected: conditionalPut ? readWatermarkCasRevision(row, watermarkStorageKey) : null,
+          syncedRevision: readValidWatermarkSyncedRevision({ row, normalizedOrigin: normalizedServerOrigin, dialogKey }),
+        };
+      };
+      await readWatermark();
+
+      // WAL step 1: replay all unconfirmed inflight commits for this (origin, dialogKey)
+      // in chronological order before sending a new turn.
+      const pendingInflights = await readInflightRecordsLocally({
+        localStore: args.localStore,
+        serverOrigin: normalizedServerOrigin,
+        dialogKey,
+        dialogRef,
+        currentCommandId: commandId,
+      });
+      for (const existingInflight of pendingInflights) {
+        const replayOutcome = await executeIdleSyncCommit(existingInflight.payload, {
+          isReplay: true,
+        });
+        if (replayOutcome.kind === "rejected") {
+          return {
+            attempted: true,
+            synced: false,
+            ...replayOutcome.failure,
+            remoteSyncSkippedReason: replayOutcome.failure.reason,
+          };
+        }
+        if (replayOutcome.kind === "uncertain") {
+          return {
+            attempted: true,
+            synced: false,
+            reason: replayOutcome.reason ?? "remote_commit_uncertain",
+            remoteSyncSkippedReason: replayOutcome.reason ?? "remote_commit_uncertain",
+            httpStatus: replayOutcome.httpStatus,
+            ...(replayOutcome.serverStatus ? { serverStatus: replayOutcome.serverStatus } : {}),
+            ...(replayOutcome.detail ? { detail: replayOutcome.detail } : {}),
+          };
+        }
+        // Same-turn retry: verify canonical content fingerprint matches before
+        // returning synced: true; mismatched payload with same commandId is idempotency_conflict!
+        if (commandId === existingInflight.payload.commandId) {
+          const incomingFingerprint = fingerprintIdleSyncContent({
+            dialogRecord,
+            messageRecords,
+          });
+          const inflightFingerprint = fingerprintIdleSyncContent({
+            dialogRecord: existingInflight.payload.dialogRecord,
+            messageRecords: existingInflight.payload.messageRecords,
+          });
+          if (incomingFingerprint !== inflightFingerprint) {
+            return {
+              attempted: true,
+              synced: false,
+              reason: "remote_conflict",
+              remoteSyncSkippedReason: "remote_conflict",
+              httpStatus: 409,
+              serverStatus: "idempotency_conflict",
+            };
+          }
+          return {
+            attempted: true,
+            synced: true,
+            dialogRevision: replayOutcome.dialogRevision,
+          };
+        }
+      }
+
+      // Read the shared watermark after replay, before publishing the new WAL.
+      let watermark = await readWatermark();
+      const cachedRevision = getKnownRemoteDialogRevision({
+        serverUrl: normalizedServerOrigin, dialogKey, localStore: args.localStore,
+      });
+      const bestKnownRevision = cachedRevision === undefined && watermark.syncedRevision === undefined
+        ? undefined
+        : Math.max(cachedRevision ?? 0, watermark.syncedRevision ?? 0);
+      let payload: RemoteIdleSyncCommitPayload = {
+        dialogRef,
+        mode: "idle_sync",
+        baseRevision: Math.max(args.baseRevision ?? bestKnownRevision ?? args.remoteBaseRevision ?? 0, watermark.syncedRevision ?? 0),
+        commandId,
+        dialogRecord,
+        messageRecords,
+      };
+      await persistInflightRecordLocally({ ...watermarkScope, payload });
+
+      if (conditionalPut) {
+        // Fence the published WAL on the same key used by catch-up. If catch-up
+        // won after its empty scan, rebase and persist before trying the fence again.
+        for (let attempt = 0; ; attempt++) {
+          const result = await conditionalPut(watermarkStorageKey, watermark.expected, {
+            serverOrigin: normalizedServerOrigin,
+            dialogKey,
+            syncedRevision: watermark.syncedRevision ?? null,
+            updatedAt: Date.now(),
+            revision: (watermark.expected ?? 0) + 1,
+          });
+          if (result.status === "updated") break;
+          if (attempt + 1 === WATERMARK_CAS_ATTEMPTS) {
+            throw new Error(`Watermark CAS conflict persisted for ${watermarkStorageKey}`);
+          }
+          watermark = await readWatermark();
+          if (watermark.syncedRevision !== undefined && watermark.syncedRevision > payload.baseRevision) {
+            payload = { ...payload, baseRevision: watermark.syncedRevision };
+            await persistInflightRecordLocally({ ...watermarkScope, payload });
+          }
+        }
+      }
+
+      const outcome = await executeIdleSyncCommit(payload, { isReplay: false });
+      if (outcome.kind === "committed") {
+        return {
+          attempted: true,
+          synced: true,
+          dialogRevision: outcome.dialogRevision,
+        };
+      }
+      if (outcome.kind === "rejected") {
+        return {
+          attempted: true,
+          synced: false,
+          ...outcome.failure,
+          remoteSyncSkippedReason: outcome.failure.reason,
+        };
+      }
+      return {
+        attempted: true,
+        synced: false,
+        reason: outcome.reason ?? "remote_commit_uncertain",
+        remoteSyncSkippedReason: outcome.reason ?? "remote_commit_uncertain",
+        httpStatus: outcome.httpStatus,
+        ...(outcome.serverStatus ? { serverStatus: outcome.serverStatus } : {}),
+        ...(outcome.detail ? { detail: outcome.detail } : {}),
+      };
+    });
+
+    if (!turnOutcome.attempted || !turnOutcome.synced) {
+      return turnOutcome;
+    }
+    committedRevision = turnOutcome.dialogRevision;
+  }
+
+  if (extraOps.length > 0) {
+    await runThrottledBatches(
+      extraOps,
+      (op) =>
+        postRemoteRecord({
+          authToken,
+          data: op.value,
+          fallbackAgentKey,
+          fetchImpl: args.fetchImpl,
+          isAcceptedBatchMember: acceptedBatchKeys.has(op.key),
+          key: op.key,
+          serverUrl,
+          userId: args.userId,
+        }),
+      args.sleep ? { sleep: args.sleep } : {},
+    );
+  }
+
   const childDialogRecord =
-    childDialogOp?.value && typeof childDialogOp.value === "object"
-      ? childDialogOp.value
-      : null;
-  if (childDialogOp && childDialogRecord) {
+    syncedDialogRecord ??
+    (wakeTargetOp?.value && typeof wakeTargetOp.value === "object"
+      ? wakeTargetOp.value
+      : null);
+  if (wakeTargetOp && childDialogRecord) {
     try {
       await maybeWakeParentDialogAfterLocalSync({
         authToken,
-        childDialogKey: childDialogOp.key,
+        childDialogKey: wakeTargetOp.key,
         childDialogRecord,
         fetchImpl: args.fetchImpl,
         input: args.input,
@@ -651,7 +1706,11 @@ export async function syncLocalDialogEvidenceToRemote(args: {
     }
   }
 
-  return { attempted: true as const };
+  return {
+    attempted: true,
+    synced: true,
+    ...(committedRevision !== undefined ? { dialogRevision: committedRevision } : {}),
+  };
 }
 
 // ── push local dialog to remote (fallback) ───────────────────────────────

@@ -10,9 +10,7 @@
  *
  * 如果要加第四套压缩实现（如 mobile），按以下步骤：
  * 1. 决策：调 `planCompression(input)` 获取 CompressionPlan
- * 2. 格式化：调 `formatMessagesForSummaryWithTruncation(plan.msgsToCompress)`
- *    + `formatFileOperationsFromMessages(msgs, resolveCanonicalName)`
- * 3. 构造 prompt：调 `buildCompactionUserContent({ previousSummary, messagesText, fileOpsText })`
+ * 2. 构造有界请求：调 `buildHistoricalCompactionRequest({ msgsToCompress, previousSummary, contextWindow, canonicalizeToolName })`
  * 4. 调 LLM：system message 用 `COMPACTION_SUMMARY_SYSTEM_PROMPT`
  * 5. 落库：存 summary + summarizedBeforeId + referenceKeys + compressionCount
  * 6. 注入：用 `wrapHistoricalSummaryWithReplayGuard(summary)` 包装后注入
@@ -118,22 +116,6 @@ function formatMessageContentFallback(msg: {
 }
 
 /**
- * 把消息序列格式化成摘要 LLM 可读的纯文本（无截断）。
- *
- * 兼容 web Message 和 local PlanCompressionBridgeMessage。
- * tool_calls 无 content 时用函数名做 fallback 标记，避免空行。
- */
-export function formatMessagesForSummary(
-  msgs: Array<{
-    role: string;
-    content: unknown;
-    tool_calls?: Array<{ function?: { name?: string } }>;
-  }>,
-): string {
-  return formatMessagesForSummaryWithTruncation(msgs, Infinity);
-}
-
-/**
  * 构造摘要 user message 内容：现有记忆 + 文件操作清单 + 新增对话。
  *
  * 文件操作清单可选（web 端首次接入时可不传，降级为两段式输入格式）。
@@ -227,33 +209,6 @@ export function extractFileOperationsFromCalls(
   return result;
 }
 
-/**
- * 从消息序列里提取所有文件操作并格式化为摘要 prompt 用的文本。
- *
- * 需要调用方提供 `resolveCanonicalName` 来把可能的 tool name 别名映射到
- * readFile/writeFile/editFile，避免本模块耦合 tool alias 系统。
- */
-export function formatFileOperationsFromMessages(
-  msgs: Array<Record<string, any>>,
-  resolveCanonicalName: (name: string) => string,
-): string {
-  const allOps: FileOperation[] = [];
-  for (const msg of msgs) {
-    if (!Array.isArray(msg.tool_calls)) continue;
-    allOps.push(
-      ...extractFileOperationsFromCalls(msg.tool_calls, resolveCanonicalName),
-    );
-  }
-  if (allOps.length === 0) return "无";
-
-  const typeLabelMap: Record<FileOperation["type"], string> = {
-    read: "读取",
-    write: "写入",
-    edit: "编辑",
-  };
-  return allOps.map((op) => `- ${typeLabelMap[op.type]}: ${op.path}`).join("\n");
-}
-
 /** A bounded request is a lossy projection; the original messages remain in history. */
 export type CompactionRequestMessage = {
   id: string;
@@ -306,6 +261,8 @@ export type BoundedCompactionDiagnostics = {
   baseTokens?: number;
   /** 文件操作清单的条数（**不含路径内容**）。 */
   fileOpsCount?: number;
+  /** 因超过只读探索上限而被裁剪的 readFile 条数（write/edit 绝不裁剪）。 */
+  fileOpsDroppedReads?: number;
 };
 
 export type BoundedCompactionRequest<T extends CompactionRequestMessage> =
@@ -502,6 +459,46 @@ export function buildHistoricalCompactionRequest<T extends CompactionRequestMess
  * counts use the shared estimator, not the provider's tokenizer. Original
  * messages stay in history; projected message text (including user text) can be lossy.
  */
+/**
+ * 摘要请求中【文件操作清单】保留的最大只读（read）路径条数。
+ * write / edit 路径 100% 保留；超出的旧只读探索路径从最旧侧丢弃并附单行计数声明，
+ * 避免长探索会话的只读路径清单撑爆固定成本（templateTokens）或挤占消息展开预算。
+ */
+export const MAX_SUMMARY_READ_FILE_OPS = 25;
+
+export function formatBoundedFileOperations(
+  operations: readonly FileOperation[],
+  maxReadOps: number = MAX_SUMMARY_READ_FILE_OPS,
+): { text: string; keptCount: number; droppedReads: number } {
+  if (operations.length === 0) {
+    return { text: "无", keptCount: 0, droppedReads: 0 };
+  }
+  const readIndices: number[] = [];
+  for (let i = 0; i < operations.length; i++) {
+    if (operations[i]!.type === "read") readIndices.push(i);
+  }
+  const cap = Math.max(0, Math.floor(maxReadOps));
+  const droppedReadSet = new Set<number>(
+    readIndices.length > cap ? readIndices.slice(0, readIndices.length - cap) : [],
+  );
+  const labelsByOperation = { read: "读取", write: "写入", edit: "编辑" } as const;
+  const lines: string[] = [];
+  for (let i = 0; i < operations.length; i++) {
+    if (droppedReadSet.has(i)) continue;
+    const op = operations[i]!;
+    lines.push(`- ${labelsByOperation[op.type]}: ${op.path}`);
+  }
+  const droppedReads = droppedReadSet.size;
+  if (droppedReads > 0) {
+    lines.push(`- (... 其余 ${droppedReads} 条只读探索路径已省略)`);
+  }
+  return {
+    text: lines.join("\n") || "无",
+    keptCount: operations.length - droppedReads,
+    droppedReads,
+  };
+}
+
 export function buildBoundedCompactionRequest<T extends CompactionRequestMessage>(args: {
   msgsToCompress: T[];
   previousSummary: string;
@@ -583,8 +580,8 @@ export function buildBoundedCompactionRequest<T extends CompactionRequestMessage
       operations.set(JSON.stringify([op.type, op.path]), op);
     }
   }
-  const labelsByOperation = { read: "读取", write: "写入", edit: "编辑" };
-  const fileOpsText = [...operations.values()].map((op) => `- ${labelsByOperation[op.type]}: ${op.path}`).join("\n") || "无";
+  const boundedFileOps = formatBoundedFileOperations([...operations.values()]);
+  const fileOpsText = boundedFileOps.text;
   const note = "以下是有损投影：部分消息被截取，连续省略的区间合并为一行 [...] 声明；原文仍存历史。";
   const omitted = "[... 内容已截取 ...]";
   const contents = msgs.map((msg) => serializeMessageContent(msg.content) || formatMessageContentFallback(msg));
@@ -626,6 +623,7 @@ export function buildBoundedCompactionRequest<T extends CompactionRequestMessage
       omittedMessages,
       baseTokens,
       fileOpsCount: operations.size,
+      ...(boundedFileOps.droppedReads > 0 ? { fileOpsDroppedReads: boundedFileOps.droppedReads } : {}),
     };
   };
   if (availableTokens <= 0) {
@@ -904,48 +902,6 @@ export function computeSummaryInputTokenCap(contextWindow: number): number {
   return Math.max(1, Math.min(SUMMARY_INPUT_MAX_TOKENS, halfWindow));
 }
 
-/** 按 token 二分把文本截到严格 ≤ maxTokens（CJK 用 estimateTokenCount，不按 4 char/token）。 */
-function capTextToTokenBudget(text: string, maxTokens: number): string {
-  const marker = `\n\n[... summary input capped to ${maxTokens} tokens ...]`;
-  const markerTokens = estimateTokenCount(marker);
-  const budget = Math.max(0, maxTokens - markerTokens);
-  if (estimateTokenCount(text) <= budget) return text;
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (estimateTokenCount(text.slice(0, mid)) <= budget) lo = mid;
-    else hi = mid - 1;
-  }
-  return `${text.slice(0, lo)}${marker}`;
-}
-
-/**
- * 把已按 `${role}: ${text}` 拼好的消息列表总量压到 ≤ maxTotalTokens。
- * 从最新（数组尾）往旧累加：放得下的较新消息保留，放不下的较旧消息整条丢弃
- * （越旧越狠 = 先丢最旧，绝不丢最新上下文）。每条只算一次 token，O(n)，
- * 不做逐条折半 + 每轮整串重算（那会在 1M 长历史上同步阻塞数十秒）。纯函数。
- */
-function capSummaryInputToTokenBudget(items: string[], maxTotalTokens: number): string {
-  if (items.length === 0) return "";
-  const sepTokens = estimateTokenCount("\n");
-  const kept: string[] = [];
-  let used = 0;
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const t = estimateTokenCount(items[i]);
-    const sep = kept.length > 0 ? sepTokens : 0;
-    if (kept.length > 0 && used + sep + t > maxTotalTokens) break;
-    used += sep + t;
-    kept.push(items[i]);
-  }
-  kept.reverse();
-  const result = kept.join("\n");
-  // 严格兜底：仅当最新单条本身就超预算时触发，对结果按 token 截到 ≤ 上限。
-  return estimateTokenCount(result) > maxTotalTokens
-    ? capTextToTokenBudget(result, maxTotalTokens)
-    : result;
-}
-
 /**
  * 疑似证据行的信号（纯正则，无依赖）。
  *
@@ -993,192 +949,6 @@ export function selectEvidenceLines(lines: readonly string[]): string[] {
   return lines.filter(isEvidenceLine);
 }
 
-/**
- * 截断保留策略的预算分配（纯函数，导出供测试）：
- * 被截区间挑出的证据行、头部行、尾部行各占多少字符。
- * 头部/尾部均分、证据行拿剩余额度；单一巨型行按字符切片兜底。
- * 纯分数计算——同输入同输出，不依赖时间/随机/环境。
- */
-const EVIDENCE_HEAD_SHARE = 0.4;
-const TAIL_SHARE = 0.4;
-
-export function evidenceTruncateBudget(maxChars: number): {
-  markerReserve: number;
-  headCap: number;
-  tailCap: number;
-  evidenceCap: number;
-} {
-  // 标记 + 「已保留 N 条证据行」备注的最坏长度预留，保证含标记的总长严格 ≤ maxChars
-  const markerReserve = 96;
-  const usable = Math.max(0, maxChars - markerReserve);
-  const headCap = Math.floor(usable * EVIDENCE_HEAD_SHARE);
-  const tailCap = Math.floor(usable * TAIL_SHARE);
-  return {
-    markerReserve,
-    headCap,
-    tailCap,
-    evidenceCap: Math.max(0, usable - headCap - tailCap),
-  };
-}
-
-/** 从头部按整行取到不超过 cap；首行即超 cap 时按字符切片兜底。 */
-function takeHeadLines(
-  lines: readonly string[],
-  cap: number,
-): { text: string; consumed: number } {
-  let text = "";
-  let consumed = 0;
-  for (const line of lines) {
-    const candidate = consumed === 0 ? line : `${text}\n${line}`;
-    if (candidate.length > cap) {
-      if (consumed === 0 && cap > 0) {
-        // 首行即超 cap：字符级头部切片（保证任何输入都有头部上下文）
-        return { text: line.slice(0, cap), consumed: 1 };
-      }
-      break;
-    }
-    text = candidate;
-    consumed += 1;
-  }
-  return { text, consumed };
-}
-
-/** 从尾部按整行取到不超过 cap（takeHeadLines 的镜像）。 */
-function takeTailLines(
-  lines: readonly string[],
-  cap: number,
-): { text: string; consumed: number } {
-  if (cap <= 0 || lines.length === 0) return { text: "", consumed: 0 };
-  let text = "";
-  let consumed = 0;
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const candidate = consumed === 0 ? lines[i] : `${lines[i]}\n${text}`;
-    if (candidate.length > cap) {
-      if (consumed === 0) return { text: lines[i].slice(-cap), consumed: 1 };
-      break;
-    }
-    text = candidate;
-    consumed += 1;
-  }
-  return { text, consumed };
-}
-
-/** 确定性收缩：按「证据行 → 尾行 → 头行」的固定优先级丢整行，直到含标记总长 ≤ maxChars。 */
-function shrinkToFit(
-  head: string[],
-  evidence: string[],
-  tail: string[],
-  makeMarker: (bodyChars: number) => string,
-  maxChars: number,
-): string {
-  const joinBody = () => head.concat(evidence, tail).join("\n");
-  let marker = makeMarker(joinBody().length);
-  while (joinBody().length + marker.length > maxChars) {
-    if (evidence.length > 0) evidence.pop();
-    else if (tail.length > 0) tail.pop();
-    else if (head.length > 0) head.pop();
-    else break;
-    marker = makeMarker(joinBody().length);
-  }
-  const result = joinBody() + marker;
-  // 终极兜底：任何极端输入都不允许越过上限（正常路径不应到达）
-  return result.length > maxChars ? result.slice(0, maxChars) : result;
-}
-
-/**
- * 截断消息的 content 用于摘要输入。
- *
- * 只对 role=tool 的消息截断（工具结果通常最大）；其他消息原样返回。
- *
- * 2026-10-06 压缩评估复评后改版（父方向，覆盖原"提高证据型上限"方案）：
- * **总上限仍是 4000 不变**——本地压缩有 60s 总超时（localLoop.ts
- * DEFAULT_COMPACTION_TIMEOUT_MS，压缩超时会阻止用户消息提交），且"工具结果
- * 不截断/放大"正是 docs/plans/2026-08-16-compaction-research.md 列为 HIGH-2 的
- * 摘要膨胀螺旋。只改"截掉什么"：超长且被截区间含证据行（sha / pass / fail /
- * error / timeout / exitCode / HTTP 码 / 堆栈）时，在 4000 预算内保留
- * 头部行 + 尾部行 + 证据行，其余丢弃；无证据行的普通 prose 维持旧的头部硬切
- * 行为（逐字节一致）。截断标记格式不变：[... N chars truncated ...]；保留
- * 证据行时附一行 [... 已保留 N 条证据行 ...]。输出长度严格 ≤ maxChars（含标记），
- * 纯函数、无时间/随机依赖，同输入同输出。
- */
-export function truncateContentForSummary(
-  role: string,
-  content: string,
-  maxChars: number = TOOL_RESULT_TRUNCATE_CHARS,
-): string {
-  if (role !== "tool" || content.length <= maxChars) return content;
-
-  const lines = content.split("\n");
-  const budget = evidenceTruncateBudget(maxChars);
-  const head = takeHeadLines(lines, budget.headCap);
-  const tail = takeTailLines(
-    lines.slice(0, lines.length - head.consumed),
-    budget.tailCap,
-  );
-  const middle = lines.slice(head.consumed, lines.length - tail.consumed);
-  const evidence = selectEvidenceLines(middle);
-
-  // 无证据行：维持旧行为——头部硬切到 maxChars + 原格式标记
-  if (evidence.length === 0) {
-    return `${content.slice(0, maxChars)}\n\n[... ${content.length - maxChars} chars truncated ...]`;
-  }
-
-  const headLines = head.text ? head.text.split("\n") : [];
-  const tailLines = tail.text ? tail.text.split("\n") : [];
-  const evidenceLines: string[] = [];
-  let evidenceUsed = 0;
-  for (const line of evidence) {
-    if (evidenceUsed + line.length > budget.evidenceCap) break;
-    evidenceLines.push(line);
-    evidenceUsed += line.length;
-  }
-  const marker = (bodyChars: number) => {
-    // 备注按收缩后的实际保留条数走，杜绝"已保留 0 条"这类不实标注
-    const note =
-      evidenceLines.length > 0
-        ? `\n[... 已保留 ${evidenceLines.length} 条证据行 ...]`
-        : "";
-    return `\n\n[... ${content.length - bodyChars} chars truncated ...]${note}`;
-  };
-  return shrinkToFit(headLines, evidenceLines, tailLines, marker, maxChars);
-}
-
-/**
- * 带截断的消息格式化：先截断工具结果，再格式化。
- *
- * 这是 formatMessagesForSummary 的截断增强版，用于实际压缩调用。
- * 显式传 maxToolResultChars 时按旧契约整组覆盖（无调用方使用）。
- */
-export function formatMessagesForSummaryWithTruncation(
-  msgs: Array<{
-    role: string;
-    content: unknown;
-    tool_calls?: Array<{ function?: { name?: string } }>;
-  }>,
-  maxToolResultChars: number = TOOL_RESULT_TRUNCATE_CHARS,
-  maxTotalTokens?: number,
-): string {
-  const items = msgs.map((msg) => {
-    const rawContent = serializeMessageContent(msg.content) || "";
-    const truncated = truncateContentForSummary(
-      msg.role,
-      rawContent,
-      maxToolResultChars,
-    );
-    const text = truncated || formatMessageContentFallback(msg);
-    return `${msg.role}: ${text}`;
-  });
-  // Opus B′：摘要输入绝对 token 上限。tool 单条截断管不住 user/assistant 全量，
-  // 这里对总量封顶（越旧越狠），不传 maxTotalTokens 时保持旧行为逐字节不变。
-  if (
-    typeof maxTotalTokens === "number" &&
-    Number.isFinite(maxTotalTokens) &&
-    maxTotalTokens > 0
-  ) {
-    return capSummaryInputToTokenBudget(items, maxTotalTokens);
-  }
-  return items.join("\n");
-}
 // --- 压缩埋点 metrics (P1-8) ---
 
 /**
@@ -1445,245 +1215,4 @@ export function buildSummarySourceDiagnostics(
       canonicalHash: sha256Hex(JSON.stringify(sorted(content))).slice(0, 16) });
   }
   return rows;
-}
-
-export const MAX_SUMMARY_SOURCE_SEGMENTS = 16;
-
-export type SummarySourceSegment = {
-  start: number;
-  end: number;
-  count: number;
-  roles: string;
-  hash: string;
-};
-
-export type SummarySegmentMismatchReason =
-  | "matched"
-  | "count_changed"
-  | "anchor_missing"
-  | "segment_hash_changed"
-  | "legacy_no_segments";
-
-export type SummarySegmentDiffResult = {
-  matched: boolean;
-  reason: SummarySegmentMismatchReason;
-  firstMismatchIndex: number | null;
-  savedSegmentCount: number;
-  currentSegmentCount: number;
-  savedTotalCount: number;
-  currentTotalCount: number;
-  savedSegment: SummarySourceSegment | null;
-  currentSegment: SummarySourceSegment | null;
-};
-
-/**
- * 生成侧与校验侧共用的有界分段指纹（最多 MAX_SUMMARY_SOURCE_SEGMENTS=16 段）。
- * 只记录区间边界、条数、角色计数与内容寻址哈希前缀，严禁包含消息正文、原始 messageId
- * 或工具参数明文。
- */
-export function buildSummarySourceSegments(
-  messages: SummarySourceMessageInput[],
-  anchor?: string,
-): SummarySourceSegment[] {
-  if (!anchor) return [];
-  let end = messages.findIndex((message) => message.id === anchor);
-  if (end === -1) {
-    const legacy = /^local-(0|[1-9]\d*)$/.exec(anchor);
-    if (legacy) {
-      const index = Number(legacy[1]);
-      if (Number.isSafeInteger(index) && index < messages.length) {
-        end = index;
-      }
-    }
-  }
-  if (end < 0) return [];
-
-  const totalCount = end + 1;
-  const width = Math.max(1, Math.ceil(totalCount / MAX_SUMMARY_SOURCE_SEGMENTS));
-  const segments: SummarySourceSegment[] = [];
-
-  for (let start = 0; start < totalCount; start += width) {
-    const segEnd = Math.min(end, start + width - 1);
-    const group = messages.slice(start, segEnd + 1);
-    const roleCounts = new Map<string, number>();
-    for (const message of group) {
-      const role =
-        typeof message.role === "string" && message.role ? message.role : "unknown";
-      roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
-    }
-    const roles = Array.from(roleCounts.entries())
-      .map(([role, count]) => `${role}:${count}`)
-      .join(",");
-    const canonical = group.map((message, offset) => ({
-      id: `local-${start + offset}`,
-      role: message.role,
-      content: message.content ?? "",
-      ...(Array.isArray(message.tool_calls) ? { tool_calls: message.tool_calls } : {}),
-    }));
-    const hash = sha256Hex(JSON.stringify(canonical)).slice(0, 16);
-    segments.push({
-      start,
-      end: segEnd,
-      count: group.length,
-      roles,
-      hash,
-    });
-  }
-
-  return segments;
-}
-
-/**
- * 纯函数对比生成侧保存的分段指纹与校验侧重算的分段指纹，定位首个失配分段及原因。
- * 旧记录缺 `sourceSegments`（undefined/空数组）时返回 `legacy_no_segments`，不抛错。
- */
-export function diffSummarySourceSegments(
-  savedSegments?: ReadonlyArray<SummarySourceSegment> | null,
-  currentSegments?: ReadonlyArray<SummarySourceSegment> | null,
-): SummarySegmentDiffResult {
-  const saved = Array.isArray(savedSegments) ? savedSegments : [];
-  const current = Array.isArray(currentSegments) ? currentSegments : [];
-  const savedTotalCount = saved.reduce(
-    (sum, seg) =>
-      sum + (typeof seg?.count === "number" && Number.isFinite(seg.count) ? seg.count : 0),
-    0,
-  );
-  const currentTotalCount = current.reduce(
-    (sum, seg) =>
-      sum + (typeof seg?.count === "number" && Number.isFinite(seg.count) ? seg.count : 0),
-    0,
-  );
-
-  if (saved.length === 0) {
-    return {
-      matched: false,
-      reason: "legacy_no_segments",
-      firstMismatchIndex: null,
-      savedSegmentCount: 0,
-      currentSegmentCount: current.length,
-      savedTotalCount: 0,
-      currentTotalCount,
-      savedSegment: null,
-      currentSegment: null,
-    };
-  }
-
-  if (current.length === 0) {
-    return {
-      matched: false,
-      reason: "anchor_missing",
-      firstMismatchIndex: null,
-      savedSegmentCount: saved.length,
-      currentSegmentCount: 0,
-      savedTotalCount,
-      currentTotalCount: 0,
-      savedSegment: saved[0] ?? null,
-      currentSegment: null,
-    };
-  }
-
-  const minLen = Math.min(saved.length, current.length);
-  let firstDiff: number | null = null;
-  for (let i = 0; i < minLen; i++) {
-    const s = saved[i];
-    const c = current[i];
-    if (
-      !s ||
-      !c ||
-      s.start !== c.start ||
-      s.end !== c.end ||
-      s.count !== c.count ||
-      s.roles !== c.roles ||
-      s.hash !== c.hash
-    ) {
-      firstDiff = i;
-      break;
-    }
-  }
-
-  if (savedTotalCount !== currentTotalCount || saved.length !== current.length) {
-    const idx = firstDiff ?? minLen;
-    return {
-      matched: false,
-      reason: "count_changed",
-      firstMismatchIndex: idx,
-      savedSegmentCount: saved.length,
-      currentSegmentCount: current.length,
-      savedTotalCount,
-      currentTotalCount,
-      savedSegment: saved[idx] ?? null,
-      currentSegment: current[idx] ?? null,
-    };
-  }
-
-  if (firstDiff !== null) {
-    const s = saved[firstDiff] ?? null;
-    const c = current[firstDiff] ?? null;
-    const boundsChanged =
-      !s || !c || s.start !== c.start || s.end !== c.end || s.count !== c.count;
-    return {
-      matched: false,
-      reason: boundsChanged ? "count_changed" : "segment_hash_changed",
-      firstMismatchIndex: firstDiff,
-      savedSegmentCount: saved.length,
-      currentSegmentCount: current.length,
-      savedTotalCount,
-      currentTotalCount,
-      savedSegment: s,
-      currentSegment: c,
-    };
-  }
-
-  return {
-    matched: true,
-    reason: "matched",
-    firstMismatchIndex: null,
-    savedSegmentCount: saved.length,
-    currentSegmentCount: current.length,
-    savedTotalCount,
-    currentTotalCount,
-    savedSegment: null,
-    currentSegment: null,
-  };
-}
-
-/**
- * 有界结构清洗：最多保留 MAX_SUMMARY_SOURCE_SEGMENTS (16) 段，仅保留合法的
- * `{ start, end, count, roles, hash }` 白名单字段，严禁透传任意额外字段或消息正文。
- */
-export function sanitizeSummarySourceSegments(
-  raw: unknown,
-): SummarySourceSegment[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const sanitized: SummarySourceSegment[] = [];
-  for (const item of raw.slice(0, MAX_SUMMARY_SOURCE_SEGMENTS)) {
-    if (!item || typeof item !== "object") continue;
-    const candidate = item as Record<string, unknown>;
-    const start = candidate.start;
-    const end = candidate.end;
-    const count = candidate.count;
-    const roles = candidate.roles;
-    const hash = candidate.hash;
-    if (
-      typeof start !== "number" ||
-      !Number.isSafeInteger(start) ||
-      start < 0 ||
-      typeof end !== "number" ||
-      !Number.isSafeInteger(end) ||
-      end < start ||
-      typeof count !== "number" ||
-      !Number.isSafeInteger(count) ||
-      count < 1 ||
-      typeof roles !== "string" ||
-      roles.length === 0 ||
-      roles.length > 128 ||
-      /[\r\n\0]/.test(roles) ||
-      typeof hash !== "string" ||
-      !/^[0-9a-f]{16}$/.test(hash)
-    ) {
-      continue;
-    }
-    sanitized.push({ start, end, count, roles, hash });
-  }
-  return sanitized.length > 0 ? sanitized : undefined;
 }

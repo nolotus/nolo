@@ -194,8 +194,8 @@ function oauthDescriptor(preset: OAuthProviderConfig): AgentSourceDescriptor {
       useServerProxy: false,
       provider: preset.provider,
       model: preset.defaultModel ?? null,
-      // Antigravity uses Cloud Code URL; ChatGPT/xAI leave unset for runtime resolution.
-      customProviderUrl: preset.cloudCodeBaseUrl ?? null,
+      // ChatGPT/xAI leave the endpoint unset for runtime resolution.
+      customProviderUrl: null,
       apiKeyRef: preset.apiKeyRef,
       apiKeyHeader: null,
       cliProvider: null,

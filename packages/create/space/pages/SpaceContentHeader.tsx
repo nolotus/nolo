@@ -5,7 +5,7 @@ import {
   LuTrash2,
   LuX,
 } from "react-icons/lu";
-import { TFunction } from "i18next";
+import { TFunction } from "app/i18n/fastI18n";
 import Button from "render/web/ui/Button";
 
 type ViewMode = "grid" | "list";

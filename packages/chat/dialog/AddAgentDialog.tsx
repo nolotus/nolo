@@ -5,7 +5,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useTheme } from "app/theme";
 import { Dialog } from "render/web/ui/modal/Dialog";

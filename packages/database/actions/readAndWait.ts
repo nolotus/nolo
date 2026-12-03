@@ -4,7 +4,7 @@ import { scopeGoogleSessionServers } from "core/googleSessionScope";
 // 文件路径: database/actions/readAndWait.ts
 
 import { readProtectedPage } from "./protectedPageRead";
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { fetchFromClientDb, fetchFromServer } from "./common";
 import { readRequestManager } from "./readRequestManager";
 import { scheduleExistingRecordReplication } from "./replication";
@@ -101,6 +101,7 @@ const processRemoteData = async (
         localData,
         remoteData: validRemoteData,
         isRemoteNewer: isRemoteDataNewer,
+        fromDetailRead: true,
       })
     ) {
       // 如果本地没有数据，或者远程更新更新，则用远程覆盖本地缓存。
@@ -148,7 +149,7 @@ export const readAndWaitAction = async (
         dbKey: string;
         preferredServerOrigin?: string | null;
       },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<any> => {
   const dbKey = typeof payload === "string" ? payload : payload.dbKey;
   const preferredServerOrigin =

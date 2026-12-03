@@ -1,9 +1,9 @@
 // src/features/chat/web/fileProcessor.ts
 
-import { nanoid } from "nanoid";
+import { ulid } from "ulid";
 import { Descendant } from "slate";
 import { toast } from "app/utils/toast"
-import { TFunction } from "i18next";
+import { TFunction } from "app/i18n/fastI18n";
 import { toErrorMessage } from "core/errorMessage";
 
 import {
@@ -273,7 +273,7 @@ export const processDocumentFile = async ({
       }
 
       // 一个工作簿共享一个 groupId
-      const workbookGroupId = nanoid();
+      const workbookGroupId = ulid();
 
       for (const sheetName of workbook.SheetNames) {
         const worksheet = workbook.Sheets[sheetName];
@@ -325,7 +325,7 @@ export const processDocumentFile = async ({
         // 4. 将该表格引用加入对话（直接作为 table 类型）
         dispatch(
           addPendingFile({
-            id: nanoid(),
+            id: ulid(),
             name: tableTitle,
             pageKey: dbKey,
             type: "table",

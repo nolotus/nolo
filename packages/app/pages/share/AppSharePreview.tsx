@@ -1,7 +1,7 @@
 import "./AppSharePreview.css";
 import React from "react";
 import { NavLink } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuExternalLink, LuLayoutDashboard, LuRefreshCw } from "react-icons/lu";
 import Avatar from "render/web/ui/Avatar";
 import { useUserId } from "identity";

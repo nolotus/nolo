@@ -3,7 +3,7 @@ import { loadMemoryVNextCatalog } from "./store";
 import { recallMemoryVNextLocal } from "./localRecall";
 import { buildMemoryOverlay, DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET } from "../overlay";
 import { RESIDENT_MAX_CONTENT_CHARS } from "../remember";
-import type { MemoryEntityVNext, MemoryStateVNext } from "./types";
+import type { MemoryStateVNext } from "./types";
 import { isWorkContextState } from "./workContext";
 
 export interface PureVNextRuntimeInput {
@@ -48,7 +48,6 @@ export function deriveStateResident(
 
 const buildSynthesizedStateItem = (
   state: MemoryStateVNext,
-  entity: MemoryEntityVNext | undefined,
   ownerType: MemoryItem["ownerType"],
   ownerId: string
 ): MemoryItem => ({
@@ -104,14 +103,27 @@ export async function resolvePureVNextRuntime(
       entities: catalog.entities,
       states: currentStates,
     });
-    const entityById = new Map(catalog.entities.map((e) => [e.id, e]));
-    for (const hit of hits) {
-      const stateKey = `${hit.state.ownerId}\0${hit.state.id}`;
+    // Keep lexical scoring exactly as before; add only source-backed residents
+    // to the existing overlay budget, not to the lexical recall candidate limit.
+    const residents = owner.ownerType === "user" ? currentStates.filter(state => {
+      const preference = state.globalResponsePreference;
+      return state.ownerId === ownerIds[i] && state.facet === "response_style_preference" &&
+        preference?.quote && preference.quote.length <= RESIDENT_MAX_CONTENT_CHARS &&
+        state.evidenceIds.includes(preference.evidenceId);
+    }) : [];
+    const residentIds = new Set(residents.map(state => state.id));
+    for (const state of [...residents, ...hits.map(hit => hit.state)]) {
+      const stateKey = `${state.ownerId}\0${state.id}`;
       if (seenStateKeys.has(stateKey)) continue;
       seenStateKeys.add(stateKey);
-      selectedItems.push(
-        buildSynthesizedStateItem(hit.state, entityById.get(hit.state.entityId), owner.ownerType, owner.ownerId)
-      );
+      const item = buildSynthesizedStateItem(state, owner.ownerType, owner.ownerId);
+      if (residentIds.has(state.id) && state.globalResponsePreference) {
+        item.content = state.globalResponsePreference.quote;
+        item.resident = true;
+        item.sourceKind = "explicit-user-directive";
+        item.provenance = "stated";
+      }
+      selectedItems.push(item);
     }
   }
 

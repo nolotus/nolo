@@ -355,17 +355,16 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
   },
   {
     // deterministicId("01GPT61SOLPB", "shared-space-nolo-gpt-6-1-sol")
+    // 2026-12-01 换代：GPT-6.1 Sol 已从平台目录撤下，广场档改用接替者 GPT-6.2 Sol。
+    // id / deterministicId / presetKey 保持不变（硬 key 引用），只换展示名与 model。
     id: "01GPT61SOLPB00000001DADDP0",
     group: "public",
     lifecycle: "active",
-    name: "GPT-6.1 Sol",
+    name: "GPT-6.2 Sol",
     provider: "nolo",
-    model: "gpt-6.1-sol",
-    // 注意：model 用 gpt-6.1-sol 而不是 gpt-5.6-sol——后者自 2026-10-13 起是
-    // 前一者的兼容别名（PLATFORM_MODEL_ALIASES），上面 retired 的
-    // 「GPT-5.6 Sol（兼容）」条目按原样保留，只服务存量记录的路由兼容。
-    // 出处：platformHosted.ts 的 PLATFORM_HOSTED_GPT_6_1_SOL_PRICE 注释
-    // 「GPT-6.1 Sol（2026-10-13 收进广场）」= 平台上架日。
+    model: "gpt-6.2-sol",
+    // releasedAtMs 沿用原条目上架日（2026-10-13）；模型换代日为 2026-12-01，
+    // 6.2 官方发布日见 platformHosted.ts 的 PLATFORM_HOSTED_GPT_6_2_SOL_PRICE 注释。
     releasedAtMs: releasedAt("2026-10-13"),
   },
   {
@@ -391,11 +390,13 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
     model: "gemini-3.8-flash",
   },
   {
+    // 2026-12-01 换代：Gemini 4 Argon 已从平台目录撤下，广场档改用接替者 Gemini 4 Neon。
+    // id / deterministicId / presetKey 保持不变（硬 key 引用），只换展示名与 model。
     id: "01GEM4ARGPB00000001TDQ94E",
     group: "public",
-    name: "Gemini 4 Argon",
+    name: "Gemini 4 Neon",
     provider: "nolo",
-    model: "gemini-4-argon",
+    model: "gemini-4-neon",
   },
   {
     id: "01GROK46PLAZ00000001PTJZ3K",

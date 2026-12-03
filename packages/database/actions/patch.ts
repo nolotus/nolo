@@ -1,7 +1,7 @@
 // 文件路径: database/actions/patch.ts
 
 import { patchProtectedPage } from "./protectedPagePatch";
-import type { DbThunkApi } from "database/thunkApiTypes";
+import type { DbDataAccessContext } from "../dbDataAccess";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { actionToast as toast } from "./actionToast";
 import { fetchFromServer } from "./common";
@@ -10,6 +10,7 @@ import { toTimestampMs } from "core/timestamp";
 import {
   scheduleConfiguredPatchReplication,
 } from "./replication";
+import { emitUserDataUpdated } from "../userDataEvents";
 
 /**
  * 深度合并两个对象。源对象中的 null 值会删除目标对象中对应的键。
@@ -82,7 +83,7 @@ export const patchAction = async (
     preferredServerOrigin,
     requireServerConfirmation,
   }: { dbKey: string; changes: any; preferredServerOrigin?: string | null; requireServerConfirmation?: boolean },
-  thunkApi: DbThunkApi
+  thunkApi: DbDataAccessContext
 ): Promise<any> => {
   // 1. 从 thunkApi.extra 中获取数据库实例
   const { db } = thunkApi.extra as import("app/store").AppExtra;
@@ -157,6 +158,9 @@ export const patchAction = async (
       if (protectedData !== undefined) return protectedData;
     }
     await db.put(dbKey, persistedData);
+    if (Object.prototype.hasOwnProperty.call(changes, "restoredAt") && changes.restoredAt) {
+      emitUserDataUpdated({ restoredDbKey: dbKey });
+    }
 
     // 5. 异步触发对远程服务器的同步（即发即忘）
     scheduleConfiguredPatchReplication({

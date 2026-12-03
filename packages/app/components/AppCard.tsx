@@ -11,7 +11,7 @@ import {
 } from "react-icons/lu";
 import { useNavigate } from "app/routing";
 import { Button as RacButton } from "react-aria-components";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import Button from "render/web/ui/Button";
 import { Menu, MenuItem, MenuTrigger } from "render/web/ui/Menu";
 import type { AppSummary, AppVisibility } from "app/types/appSummary";
@@ -70,7 +70,9 @@ const AppCard: React.FC<AppCardProps> = ({
     public: { icon: <LuGlobe size={13} aria-hidden="true" />, label: t("appCard_visibility_public_label"), tip: t("appCard_visibility_public_tip") },
   };
 
-  const accessUrl = resolvePreferredAppRuntimeUrl({
+  const isManaged = app.sourceKind === "managed-git" || app.sourceKind === "external-git";
+  const canEdit = !isManaged && app.capabilities?.nativeEdit !== false;
+  const accessUrl = app.deploymentState === "undeployed" ? "" : resolvePreferredAppRuntimeUrl({
     appId: app.appId,
     customUrl: app.customUrl,
     url: app.url,
@@ -93,6 +95,7 @@ const AppCard: React.FC<AppCardProps> = ({
   };
 
   const handleOpenEditor = () => {
+    if (!canEdit) return;
     if (onOpenEditor) {
       onOpenEditor();
       return;
@@ -107,6 +110,7 @@ const AppCard: React.FC<AppCardProps> = ({
 
   // 「完整编辑器」是显式退路（?edit=true&mode=chat，code 模式与 inspector 走它）。
   const handleOpenFullEditor = () => {
+    if (!canEdit) return;
     if (!appRouteKey) return;
     navigate(buildAppEditorPath(appRouteKey, app.spaceId, app.serverOrigin));
   };
@@ -160,6 +164,9 @@ const AppCard: React.FC<AppCardProps> = ({
             </div>
           </div>
           <div className="AppCard__badges">
+            {isManaged && <span className="AppCard__context">
+              {app.deploymentState === "undeployed" ? t("appCatalog_undeployed", "尚未部署。") : app.sourceKind === "external-git" ? "External Git" : "Managed Git"}
+            </span>}
             {contextLabel && (
               <span className="AppCard__context">{contextLabel}</span>
             )}
@@ -203,7 +210,7 @@ const AppCard: React.FC<AppCardProps> = ({
               {t("myApps_open")}
             </Button>
           )}
-          <MenuTrigger>
+          {canEdit && <MenuTrigger>
             {/* 触发器必须是 react-aria 的可 press 组件：普通 <button> 不消费
                 PressResponder，菜单会报 "PressResponder was rendered without a
                 pressable child" 并且根本打不开。 */}
@@ -221,7 +228,7 @@ const AppCard: React.FC<AppCardProps> = ({
                 {t("appEditor_openFullEditor", "打开完整编辑器")}
               </MenuItem>
             </Menu>
-          </MenuTrigger>
+          </MenuTrigger>}
         </div>
       </div>
     );
@@ -292,7 +299,7 @@ const AppCard: React.FC<AppCardProps> = ({
           className="AppCard__btn"
           icon={<LuMessageSquare size={14} aria-hidden="true" />}
           onClick={handleOpenEditor}
-          disabled={!appRouteKey && !onOpenEditor}
+          disabled={!canEdit || (!appRouteKey && !onOpenEditor)}
         >
           {t("appEditor_chatMode_title", "对话编辑")}
         </Button>

@@ -8,7 +8,7 @@
 //
 // 为什么是 data URL：沙箱帧是不透明源（opaque origin），blob: / 站内 URL 都取不到，
 // 所以资源只能随文档内联。不引入 epubjs（RN 端无 DOM，且仓库偏好复用既有依赖）。
-import PizZip from "pizzip";
+import { Unzip, UnzipInflate, unzipSync } from "fflate";
 import { EPUB_MIME_TYPE, isEpubFile, isEpubReaderTarget } from "./epubFile";
 
 export type EpubErrorCode =
@@ -316,42 +316,92 @@ export const parseEpub = (
   if (bytes.length > limits.maxFileBytes) {
     throw new EpubError("too-large", `EPUB file exceeds ${limits.maxFileBytes} bytes`);
   }
-  let zip: PizZip;
+  // 第一遍：用 fflate filter 返回 false 只扫描中央目录，不解压任何条目字节。
+  // 在解压前按声明大小拦下超大条目/总量，避免恶意大包先吃光内存。
+  const declaredSizes = new Map<string, number>();
+  let declaredTotal = 0;
+  let sizeError: EpubError | null = null;
   try {
-    zip = new PizZip(bytes);
+    unzipSync(bytes, {
+      filter(file) {
+        const size = Number(file.originalSize ?? 0);
+        if (!sizeError && size > limits.maxEntryBytes) {
+          sizeError = new EpubError(
+            "too-large",
+            `Entry ${file.name} exceeds ${limits.maxEntryBytes} bytes`
+          );
+        }
+        declaredTotal += size;
+        if (!sizeError && declaredTotal > limits.maxTotalBytes) {
+          sizeError = new EpubError(
+            "too-large",
+            `Archive exceeds ${limits.maxTotalBytes} bytes unpacked`
+          );
+        }
+        declaredSizes.set(file.name, size);
+        return false;
+      },
+    });
   } catch (error) {
     throw new EpubError(
       "invalid-zip",
       `Not a readable ZIP archive: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-
-  // 解压前按 zip 目录里声明的大小拒绝过大条目（pizzip 是同步解压，只能前置拦）。
-  // 声明值可被恶意包伪造；pizzip 解压后会校验长度并抛错，但那时内存已用掉——
-  // 这是 v1 已知的残余风险，由 maxFileBytes 压缩体积上限一并约束。
-  let declaredTotal = 0;
-  for (const [name, entry] of Object.entries(zip.files)) {
-    const size = Number(
-      (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0
-    );
-    if (size > limits.maxEntryBytes) {
-      throw new EpubError("too-large", `Entry ${name} exceeds ${limits.maxEntryBytes} bytes`);
-    }
-    declaredTotal += size;
-    if (declaredTotal > limits.maxTotalBytes) {
-      throw new EpubError("too-large", `Archive exceeds ${limits.maxTotalBytes} bytes unpacked`);
-    }
+  if (sizeError) {
+    throw sizeError;
   }
 
-  const findEntry = (path: string) => zip.file(path) ?? zip.file(safeDecode(path));
+  const resolveEntryName = (path: string): string | null => {
+    if (declaredSizes.has(path)) return path;
+    const decoded = safeDecode(path);
+    if (declaredSizes.has(decoded)) return decoded;
+    return null;
+  };
   const readBytes = (path: string): Uint8Array | null => {
-    const entry = findEntry(path);
-    return entry ? entry.asUint8Array() : null;
+    const targetName = resolveEntryName(path);
+    if (!targetName) return null;
+    const chunks: Uint8Array[] = [];
+    let actualTotal = 0;
+    let found = false;
+    let streamError: unknown = null;
+    const unzipper = new Unzip((file) => {
+      if (file.name !== targetName || found) return;
+      found = true;
+      file.ondata = (err, data) => {
+        if (streamError) return;
+        if (err) {
+          streamError = err;
+          return;
+        }
+        actualTotal += data.length;
+        if (actualTotal > limits.maxEntryBytes) {
+          streamError = new EpubError(
+            "too-large",
+            `Entry ${targetName} exceeds ${limits.maxEntryBytes} bytes`
+          );
+          return;
+        }
+        chunks.push(data);
+      };
+      file.start();
+    });
+    unzipper.register(UnzipInflate);
+    unzipper.push(bytes, true);
+    if (streamError) throw streamError;
+    if (!found) return null;
+    const out = new Uint8Array(actualTotal);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return out;
   };
   const peekSize = (path: string): number | null => {
-    const entry = findEntry(path);
-    if (!entry) return null;
-    return Number((entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0);
+    const targetName = resolveEntryName(path);
+    if (!targetName) return null;
+    return declaredSizes.get(targetName) ?? 0;
   };
 
   const encryptionBytes = readBytes("META-INF/encryption.xml");
@@ -673,6 +723,375 @@ export interface BuildChapterOptions {
  *    也不让外链把帧导航走；翻章与小节定位由宿主通过目录完成），
  *  - 加 CSP（只允许 data: 资源；不允许任何脚本），即使清理有遗漏也出不了网。
  */
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
+const MAX_XML_IMPORT_DEPTH = 512;
+
+const SELF_CLOSING_RAW_TEXT_TAGS = new Set([
+  "script",
+  "title",
+  "style",
+  "textarea",
+  "iframe",
+  "noscript",
+]);
+
+const SKIP_RAW_TEXT_TAGS = new Set([
+  "script",
+  "title",
+  "style",
+  "textarea",
+  "iframe",
+  "noscript",
+  "xmp",
+  "noembed",
+  "noframes",
+]);
+
+const isAsciiAlpha = (code: number): boolean =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+const isTagNameChar = (code: number): boolean =>
+  isAsciiAlpha(code) || (code >= 48 && code <= 57) || code === 45 || code === 58;
+
+const isAsciiWhitespace = (code: number): boolean =>
+  code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
+
+type AttrScanState =
+  | "beforeAttrName"
+  | "attrName"
+  | "afterAttrName"
+  | "beforeAttrValue"
+  | "quotedAttrValue"
+  | "unquotedAttrValue";
+
+/**
+ * 线性 O(n) 状态机：把脏 HTML 中非 void 的 raw-text / rcdata 自闭合开始标签
+ * （`script / title / style / textarea / iframe / noscript`）展开为 `<tag ...></tag>`。
+ * - 按 HTML5 注释规则跳过 `<!-->`、`<!--->` 与 `<!-- ... -->` / `--!>`；
+ * - 按 HTML5 属性状态机扫描属性，仅在 `=` 后紧跟 `'` / `"` 时进入引号值状态，
+ *   未加引号属性值（如 `data-label=it's`）内的撇号/引号不触发引号模式；
+ * - 非自闭合的 raw-text / rcdata 标签（含 `xmp / noembed / noframes`）内部保持原样直到 `</tag>`，
+ *   遇 `<plaintext>` 一直跳过到文末。
+ */
+export const expandSelfClosingRawTextTags = (html: string): string => {
+  const chunks: string[] = [];
+  let lastCopied = 0;
+  let i = 0;
+  const len = html.length;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+
+    if (html.startsWith("<!--", lt)) {
+      const commentStart = lt + 4;
+      if (commentStart < len && html.charCodeAt(commentStart) === 62 /* > */) {
+        i = commentStart + 1;
+        continue;
+      }
+      if (html.startsWith("->", commentStart)) {
+        i = commentStart + 2;
+        continue;
+      }
+      let searchFrom = commentStart;
+      let closedAt = -1;
+      while (searchFrom < len) {
+        const dashDash = html.indexOf("--", searchFrom);
+        if (dashDash === -1) break;
+        const afterDash = dashDash + 2;
+        if (afterDash < len && html.charCodeAt(afterDash) === 62 /* > */) {
+          closedAt = afterDash + 1;
+          break;
+        }
+        if (afterDash + 1 < len && html.charCodeAt(afterDash) === 33 /* ! */ && html.charCodeAt(afterDash + 1) === 62 /* > */) {
+          closedAt = afterDash + 2;
+          break;
+        }
+        // `--->` 形态：从 dashDash + 1 续扫，不跳过紧邻的第二个 `--`
+        searchFrom = dashDash + 1;
+      }
+      if (closedAt !== -1) {
+        i = closedAt;
+        continue;
+      }
+      break;
+    }
+
+    const nameStart = lt + 1;
+    if (nameStart >= len || !isAsciiAlpha(html.charCodeAt(nameStart))) {
+      i = lt + 1;
+      continue;
+    }
+
+    let nameEnd = nameStart + 1;
+    while (nameEnd < len && isTagNameChar(html.charCodeAt(nameEnd))) {
+      nameEnd += 1;
+    }
+    if (nameEnd >= len) break;
+
+    const boundaryCode = html.charCodeAt(nameEnd);
+    if (!isAsciiWhitespace(boundaryCode) && boundaryCode !== 47 /* / */ && boundaryCode !== 62 /* > */) {
+      i = lt + 1;
+      continue;
+    }
+
+    const rawTagName = html.slice(nameStart, nameEnd);
+    const tagLower = rawTagName.toLowerCase();
+
+    let pos = nameEnd;
+    let state: AttrScanState = "beforeAttrName";
+    let quote = 0;
+    let selfClosingSlashPos = -1;
+    while (pos < len) {
+      const ch = html.charCodeAt(pos);
+      if (state === "quotedAttrValue") {
+        if (ch === quote) {
+          quote = 0;
+          state = "beforeAttrName";
+        }
+        pos += 1;
+        continue;
+      }
+      if (state === "unquotedAttrValue") {
+        if (isAsciiWhitespace(ch)) {
+          state = "beforeAttrName";
+          pos += 1;
+          continue;
+        }
+        if (ch === 62 /* > */) break;
+        pos += 1;
+        continue;
+      }
+      if (state === "beforeAttrValue") {
+        if (isAsciiWhitespace(ch)) {
+          pos += 1;
+          continue;
+        }
+        if (ch === 34 /* " */ || ch === 39 /* ' */) {
+          quote = ch;
+          state = "quotedAttrValue";
+          pos += 1;
+          continue;
+        }
+        if (ch === 62 /* > */) break;
+        state = "unquotedAttrValue";
+        pos += 1;
+        continue;
+      }
+      if (state === "attrName") {
+        if (isAsciiWhitespace(ch)) {
+          state = "afterAttrName";
+          pos += 1;
+          continue;
+        }
+        if (ch === 61 /* = */) {
+          state = "beforeAttrValue";
+          pos += 1;
+          continue;
+        }
+        if (ch === 47 /* / */) {
+          selfClosingSlashPos = pos;
+          state = "beforeAttrName";
+          pos += 1;
+          continue;
+        }
+        if (ch === 62 /* > */) break;
+        pos += 1;
+        continue;
+      }
+      if (state === "afterAttrName") {
+        if (isAsciiWhitespace(ch)) {
+          pos += 1;
+          continue;
+        }
+        if (ch === 61 /* = */) {
+          state = "beforeAttrValue";
+          pos += 1;
+          continue;
+        }
+        if (ch === 47 /* / */) {
+          selfClosingSlashPos = pos;
+          state = "beforeAttrName";
+          pos += 1;
+          continue;
+        }
+        if (ch === 62 /* > */) break;
+        selfClosingSlashPos = -1;
+        state = "attrName";
+        pos += 1;
+        continue;
+      }
+      // beforeAttrName
+      if (isAsciiWhitespace(ch)) {
+        pos += 1;
+        continue;
+      }
+      if (ch === 62 /* > */) break;
+      if (ch === 47 /* / */) {
+        selfClosingSlashPos = pos;
+        pos += 1;
+        continue;
+      }
+      selfClosingSlashPos = -1;
+      state = "attrName";
+      pos += 1;
+    }
+    if (pos >= len) break;
+
+    if (selfClosingSlashPos !== -1 && SELF_CLOSING_RAW_TEXT_TAGS.has(tagLower)) {
+      chunks.push(html.slice(lastCopied, selfClosingSlashPos), `></${rawTagName}>`);
+      lastCopied = pos + 1;
+      i = pos + 1;
+      continue;
+    }
+
+    if (tagLower === "plaintext") break;
+
+    if (!SKIP_RAW_TEXT_TAGS.has(tagLower)) {
+      i = pos + 1;
+      continue;
+    }
+
+    // 非自闭合的 raw-text / rcdata 开始标签：原样跳过内部内容直到对应的 </tag>。
+    let search = pos + 1;
+    let foundClose = false;
+    while (search < len) {
+      const closeLt = html.indexOf("</", search);
+      if (closeLt === -1) break;
+      const closeNameStart = closeLt + 2;
+      const closeNameEnd = closeNameStart + tagLower.length;
+      if (
+        closeNameEnd < len &&
+        html.slice(closeNameStart, closeNameEnd).toLowerCase() === tagLower
+      ) {
+        const afterClose = html.charCodeAt(closeNameEnd);
+        if (isAsciiWhitespace(afterClose) || afterClose === 47 /* / */ || afterClose === 62 /* > */) {
+          const closeGt = html.indexOf(">", closeNameEnd);
+          if (closeGt === -1) break;
+          i = closeGt + 1;
+          foundClose = true;
+          break;
+        }
+      }
+      search = closeLt + 2;
+    }
+    if (!foundClose) break;
+  }
+
+  if (lastCopied === 0) return html;
+  chunks.push(html.slice(lastCopied));
+  return chunks.join("");
+};
+
+const STRIP_TAGS = new Set([
+  "script",
+  "iframe",
+  "frame",
+  "object",
+  "embed",
+  "base",
+  "form",
+  "noscript",
+  "foreignobject",
+]);
+
+const isElementNode = (node: Node): node is Element => node.nodeType === 1;
+
+const copyXmlAttributes = (source: Element, target: Element): void => {
+  for (const attr of Array.from(source.attributes)) {
+    if (attr.name === "xmlns" || attr.name.startsWith("xmlns:")) continue;
+    try {
+      target.setAttribute(attr.name, attr.value);
+    } catch {
+      // 跳过 XML 中的非法属性名，避免 HTML5 DOM 抛 InvalidCharacterError。
+    }
+  }
+};
+
+const importXmlInto = (htmlDoc: Document, rootNode: Node, targetParent: Element): void => {
+  const stack: Array<{ src: Node; parent: Element; depth: number }> = [
+    { src: rootNode, parent: targetParent, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const { src, parent, depth } = stack.pop()!;
+    if (isElementNode(src)) {
+      if (depth >= MAX_XML_IMPORT_DEPTH) continue;
+      const ns = src.namespaceURI;
+      let target: Element;
+      try {
+        target =
+          ns === SVG_NS || ns === MATHML_NS
+            ? htmlDoc.createElementNS(ns, src.localName)
+            : htmlDoc.createElement(src.localName);
+      } catch {
+        continue;
+      }
+      copyXmlAttributes(src, target);
+      parent.appendChild(target);
+      const children = src.childNodes;
+      for (let idx = children.length - 1; idx >= 0; idx -= 1) {
+        stack.push({ src: children[idx], parent: target, depth: depth + 1 });
+      }
+    } else if (src.nodeType === 3 || src.nodeType === 4) {
+      parent.appendChild(htmlDoc.createTextNode(src.nodeValue ?? ""));
+    } else if (src.nodeType === 8) {
+      parent.appendChild(htmlDoc.createComment(src.nodeValue ?? ""));
+    }
+    // 跳过 XML 处理指令（nodeType === 7）等非 HTML 节点。
+  }
+};
+
+/**
+ * 解析 EPUB 章节文档为标准 HTML5 `Document`：
+ *  - 优先按 `application/xhtml+xml` 解析，再迭代导入到 HTML5 文档中。
+ *    这样既能正确识别 `<title/>`、`<script .../>`、`<div/>` 等合法 XHTML 自闭合标签
+ *    （HTML5 解析器会把非 void 的 `<script/>`/`<title/>` 一路吞到 EOF），
+ *    也能保证后续 `outerHTML` 序列化出标准闭合标签给 `iframe srcdoc` 使用；
+ *  - 若遇非严格 XML 的老旧 EPUB（出现 `parsererror`），先展开 raw-text 自闭合标签，
+ *    再回退到 `text/html` 解析。
+ */
+export const parseChapterDocument = (raw: string): Document => {
+  const parser = new DOMParser();
+  let xmlDoc: Document | null = null;
+  try {
+    xmlDoc = parser.parseFromString(raw, "application/xhtml+xml");
+  } catch {
+    xmlDoc = null;
+  }
+
+  if (xmlDoc && xmlDoc.documentElement && byLocalName(xmlDoc, "parsererror").length === 0) {
+    const htmlDoc = parser.parseFromString(
+      "<!DOCTYPE html><html><head></head><body></body></html>",
+      "text/html"
+    );
+    const root = xmlDoc.documentElement;
+    if (root.localName.toLowerCase() === "html") {
+      copyXmlAttributes(root, htmlDoc.documentElement);
+      for (const child of Array.from(root.childNodes)) {
+        if (isElementNode(child) && child.localName.toLowerCase() === "head") {
+          copyXmlAttributes(child, htmlDoc.head);
+          for (const grandChild of Array.from(child.childNodes)) {
+            importXmlInto(htmlDoc, grandChild, htmlDoc.head);
+          }
+        } else if (isElementNode(child) && child.localName.toLowerCase() === "body") {
+          copyXmlAttributes(child, htmlDoc.body);
+          for (const grandChild of Array.from(child.childNodes)) {
+            importXmlInto(htmlDoc, grandChild, htmlDoc.body);
+          }
+        } else {
+          importXmlInto(htmlDoc, child, htmlDoc.body);
+        }
+      }
+    } else {
+      importXmlInto(htmlDoc, root, htmlDoc.body);
+    }
+    return htmlDoc;
+  }
+
+  return parser.parseFromString(expandSelfClosingRawTextTags(raw), "text/html");
+};
+
 export const buildChapterDocument = (
   book: EpubBook,
   spineIndex: number,
@@ -687,19 +1106,24 @@ export const buildChapterDocument = (
   const budget: RenderBudget = { used: bytes.length, max: maxOutputChars };
   const appearance: EpubAppearance = { ...DEFAULT_EPUB_APPEARANCE, ...options.appearance };
 
-  const doc = new DOMParser().parseFromString(decodeText(bytes), "text/html");
+  const doc = parseChapterDocument(decodeText(bytes));
   const chapterPath = chapter.path;
 
-  for (const el of Array.from(
-    doc.querySelectorAll(
-      "script, iframe, frame, object, embed, base, form, meta[http-equiv], noscript"
-    )
-  )) {
-    el.remove();
-  }
   for (const el of Array.from(doc.querySelectorAll("*"))) {
+    const tag = el.localName.toLowerCase();
+    if (
+      STRIP_TAGS.has(tag) ||
+      (tag === "meta" &&
+        Array.from(el.attributes).some((attr) => attr.localName.toLowerCase() === "http-equiv"))
+    ) {
+      el.remove();
+      continue;
+    }
     for (const attr of Array.from(el.attributes)) {
-      if (attr.name.toLowerCase().startsWith("on")) el.removeAttribute(attr.name);
+      const local = (attr.localName.split(":").pop() ?? attr.localName).toLowerCase();
+      if (attr.name.toLowerCase().startsWith("on") || local.startsWith("on")) {
+        el.removeAttributeNode(attr);
+      }
     }
   }
 
@@ -745,9 +1169,13 @@ export const buildChapterDocument = (
   }
 
   for (const a of Array.from(doc.querySelectorAll("a, area"))) {
-    a.removeAttribute("href");
-    a.removeAttribute("xlink:href");
-    a.removeAttribute("target");
+    for (const attr of Array.from(a.attributes)) {
+      const local = (attr.localName.split(":").pop() ?? attr.localName).toLowerCase();
+      const name = attr.name.toLowerCase();
+      if (local === "href" || name === "href" || name === "xlink:href" || local === "target") {
+        a.removeAttributeNode(attr);
+      }
+    }
     a.setAttribute("data-epub-link", "");
   }
 
@@ -851,6 +1279,92 @@ const clipAssistantText = (value: string, maxChars: number): string => {
   return `${normalized.slice(0, end)}…`;
 };
 
+export const EPUB_TEXT_CACHE_MAX_CHARS = 8_000_000;
+
+interface EpubTextCacheEntry {
+  raw: string;
+  flat: string;
+  chars: number;
+}
+
+interface EpubTextCache {
+  entries: Map<number, EpubTextCacheEntry>;
+  chars: number;
+  maxChars: number;
+}
+
+const chapterTextCache = new WeakMap<EpubBook, EpubTextCache>();
+
+const getOrCreateTextCache = (book: EpubBook): EpubTextCache => {
+  let cache = chapterTextCache.get(book);
+  if (!cache) {
+    cache = { entries: new Map(), chars: 0, maxChars: EPUB_TEXT_CACHE_MAX_CHARS };
+    chapterTextCache.set(book, cache);
+  }
+  return cache;
+};
+
+const evictTextCacheIfNeeded = (cache: EpubTextCache): void => {
+  while (cache.chars > cache.maxChars && cache.entries.size > 0) {
+    const oldestKey = cache.entries.keys().next().value;
+    if (oldestKey === undefined) break;
+    const victim = cache.entries.get(oldestKey);
+    cache.entries.delete(oldestKey);
+    if (victim) cache.chars = Math.max(0, cache.chars - victim.chars);
+  }
+};
+
+export const configureEpubTextCache = (book: EpubBook, maxChars: number): void => {
+  const cache = getOrCreateTextCache(book);
+  cache.maxChars = Math.max(0, maxChars);
+  evictTextCacheIfNeeded(cache);
+};
+
+export const getEpubTextCacheStats = (book: EpubBook): { entries: number; chars: number; maxChars: number } => {
+  const cache = chapterTextCache.get(book);
+  if (!cache) return { entries: 0, chars: 0, maxChars: EPUB_TEXT_CACHE_MAX_CHARS };
+  return { entries: cache.entries.size, chars: cache.chars, maxChars: cache.maxChars };
+};
+
+const extractChapterTextEntry = (book: EpubBook, spineIndex: number): EpubTextCacheEntry => {
+  const cache = getOrCreateTextCache(book);
+  const cached = cache.entries.get(spineIndex);
+  if (cached) {
+    cache.entries.delete(spineIndex);
+    cache.entries.set(spineIndex, cached);
+    return cached;
+  }
+
+  let raw = "";
+  try {
+    const chapter = book.spine[spineIndex];
+    const bytes = chapter ? book.readBytes(chapter.path) : null;
+    if (chapter && bytes) {
+      const doc = parseChapterDocument(decodeText(bytes));
+      for (const el of Array.from(doc.querySelectorAll("script, style, noscript, svg"))) el.remove();
+      for (const el of Array.from(doc.querySelectorAll("p, div, br, li, h1, h2, h3, h4, h5, h6, tr"))) {
+        el.appendChild(doc.createTextNode("\n"));
+      }
+      raw = (doc.body?.textContent ?? "")
+        .replace(/[ \t\f\v\u00a0]+/g, " ")
+        .replace(/ ?\n ?/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+  } catch {
+    raw = "";
+  }
+
+  const flat = raw ? raw.replace(/\s+/g, " ").trim() : "";
+  const entry: EpubTextCacheEntry = { raw, flat, chars: raw.length + flat.length };
+  if (entry.chars <= cache.maxChars) {
+    cache.entries.set(spineIndex, entry);
+    cache.chars += entry.chars;
+    evictTextCacheIfNeeded(cache);
+  }
+  return entry;
+};
+
 /** 当前章节正文纯文本（不含脚本 / 样式，空白折叠）；读取或解析异常时返回空文本。 */
 export const extractChapterText = (
   book: EpubBook,
@@ -858,19 +1372,11 @@ export const extractChapterText = (
   maxChars = EPUB_ASSISTANT_TEXT_LIMIT
 ): { text: string; truncated: boolean } => {
   try {
-    const chapter = book.spine[spineIndex];
-    const bytes = chapter ? book.readBytes(chapter.path) : null;
-    if (!chapter || !bytes) return { text: "", truncated: false };
-    const doc = new DOMParser().parseFromString(decodeText(bytes), "text/html");
-    for (const el of Array.from(doc.querySelectorAll("script, style, noscript, svg"))) el.remove();
-    for (const el of Array.from(doc.querySelectorAll("p, div, br, li, h1, h2, h3, h4, h5, h6, tr"))) {
-      el.appendChild(doc.createTextNode("\n"));
+    const { raw } = extractChapterTextEntry(book, spineIndex);
+    if (!raw) return { text: "", truncated: false };
+    if (!Number.isFinite(maxChars)) {
+      return { text: raw, truncated: false };
     }
-    const raw = (doc.body?.textContent ?? "")
-      .replace(/[ \t\f\v\u00a0]+/g, " ")
-      .replace(/ ?\n ?/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
     const chars = Array.from(raw);
     return chars.length > maxChars
       ? { text: chars.slice(0, maxChars).join(""), truncated: true }
@@ -928,4 +1434,220 @@ export const buildEpubAssistantContext = (
     chapterText: text,
     truncated,
   };
+};
+
+/* ───────────────────────── 全书本地关键词检索 & 引用 ───────────────────────── */
+
+export const EPUB_SEARCH_MAX_RESULTS = 30;
+export const EPUB_SEARCH_CONTEXT_CHARS = 60;
+export const EPUB_SEARCH_MIN_QUERY_LENGTH = 2;
+export const EPUB_SEARCH_BATCH_SIZE = 6;
+export const EPUB_QUOTE_MAX_CHARS = 2000;
+
+const CJK_UNIFIED_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
+
+export interface EpubSearchResult {
+  spineIndex: number;
+  chapterTitle: string;
+  snippet: string;
+  /** 命中词在 snippet 内的起始 UTF-16 偏移（含前后省略号偏移） */
+  matchStart: number;
+  /** 命中词在 snippet 内的结束 UTF-16 偏移 */
+  matchEnd: number;
+}
+
+export interface SearchEpubBookOptions {
+  maxResults?: number;
+  contextChars?: number;
+  minQueryLength?: number;
+  fallbackTitle?: (n: number) => string;
+}
+
+export interface SearchEpubBookAsyncOptions extends SearchEpubBookOptions {
+  signal?: AbortSignal;
+  batchSize?: number;
+}
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * 校验查询词是否满足最小检索长度：
+ * - trim 后长度 >= minQueryLength（默认 2），或
+ * - 含至少 1 个 CJK 统一表意文字（如单字「猫」允许检索，单字母 `a` 仍拦截）。
+ */
+export const isSearchableEpubQuery = (
+  query: string,
+  minQueryLength = EPUB_SEARCH_MIN_QUERY_LENGTH
+): boolean => {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  return trimmed.length >= minQueryLength || CJK_UNIFIED_RE.test(trimmed);
+};
+
+const sliceSurrogateSafe = (text: string, start: number, end: number): { start: number; end: number } => {
+  let safeStart = Math.max(0, start);
+  let safeEnd = Math.min(text.length, end);
+  if (safeStart > 0 && safeStart < text.length) {
+    const code = text.charCodeAt(safeStart);
+    if (code >= 0xdc00 && code <= 0xdfff) safeStart -= 1;
+  }
+  if (safeEnd > safeStart && safeEnd < text.length) {
+    const code = text.charCodeAt(safeEnd - 1);
+    if (code >= 0xd800 && code <= 0xdbff) safeEnd -= 1;
+  }
+  return { start: safeStart, end: safeEnd };
+};
+
+const collectChapterSearchResults = (
+  book: EpubBook,
+  spineIndex: number,
+  matcherSource: string,
+  contextChars: number,
+  remaining: number,
+  fallbackTitle: (n: number) => string
+): EpubSearchResult[] => {
+  if (remaining <= 0) return [];
+  const { flat: flatText } = extractChapterTextEntry(book, spineIndex);
+  if (!flatText) return [];
+
+  const chapterTitle = getChapterTitle(book, spineIndex) ?? fallbackTitle(spineIndex + 1);
+  const regex = new RegExp(matcherSource, "giu");
+  const hits: EpubSearchResult[] = [];
+
+  let match: RegExpExecArray | null;
+  while (hits.length < remaining && (match = regex.exec(flatText)) !== null) {
+    const matchText = match[0];
+    if (!matchText) {
+      regex.lastIndex += 1;
+      continue;
+    }
+    const matchIndex = match.index;
+    const rawStart = Math.max(0, matchIndex - contextChars);
+    const rawEnd = Math.min(flatText.length, matchIndex + matchText.length + contextChars);
+    const { start, end } = sliceSurrogateSafe(flatText, rawStart, rawEnd);
+    const prefix = contextChars > 0 && start > 0 ? "…" : "";
+    const suffix = contextChars > 0 && end < flatText.length ? "…" : "";
+    const snippet = `${prefix}${flatText.slice(start, end)}${suffix}`;
+    const matchStart = prefix.length + (matchIndex - start);
+    const matchEnd = matchStart + matchText.length;
+
+    hits.push({
+      spineIndex,
+      chapterTitle,
+      snippet,
+      matchStart,
+      matchEnd,
+    });
+  }
+
+  return hits;
+};
+
+/**
+ * 全书本地关键词检索（同步版：大小写不敏感 Unicode 匹配，复用带预算的章节纯文本缓存）。
+ * 损坏章节自动跳过不抛错；空串或过短查询直接返回空数组。
+ */
+export const searchEpubBook = (
+  book: EpubBook,
+  query: string,
+  options: SearchEpubBookOptions = {}
+): EpubSearchResult[] => {
+  const trimmedQuery = query.trim();
+  const minQueryLength = options.minQueryLength ?? EPUB_SEARCH_MIN_QUERY_LENGTH;
+  const maxResults = options.maxResults ?? EPUB_SEARCH_MAX_RESULTS;
+  const contextChars = Math.max(0, options.contextChars ?? EPUB_SEARCH_CONTEXT_CHARS);
+  const effectiveMinLength = options.minQueryLength;
+  const searchable =
+    effectiveMinLength !== undefined
+      ? isSearchableEpubQuery(trimmedQuery, minQueryLength)
+      : isSearchableEpubQuery(trimmedQuery);
+  if (!searchable || maxResults <= 0 || book.spine.length === 0) {
+    return [];
+  }
+
+  const matcherSource = escapeRegExp(trimmedQuery);
+  const fallbackTitle = options.fallbackTitle ?? ((n: number) => `第 ${n} 章`);
+  const results: EpubSearchResult[] = [];
+
+  for (let spineIndex = 0; spineIndex < book.spine.length; spineIndex += 1) {
+    if (results.length >= maxResults) break;
+    const chapterHits = collectChapterSearchResults(
+      book,
+      spineIndex,
+      matcherSource,
+      contextChars,
+      maxResults - results.length,
+      fallbackTitle
+    );
+    results.push(...chapterHits);
+  }
+
+  return results;
+};
+
+/**
+ * 全书本地关键词检索（异步分批让出主线程 + 支持 AbortSignal 取消）。
+ */
+export const searchEpubBookAsync = async (
+  book: EpubBook,
+  query: string,
+  options: SearchEpubBookAsyncOptions = {}
+): Promise<EpubSearchResult[]> => {
+  if (options.signal?.aborted) return [];
+  const trimmedQuery = query.trim();
+  const minQueryLength = options.minQueryLength ?? EPUB_SEARCH_MIN_QUERY_LENGTH;
+  const maxResults = options.maxResults ?? EPUB_SEARCH_MAX_RESULTS;
+  const contextChars = Math.max(0, options.contextChars ?? EPUB_SEARCH_CONTEXT_CHARS);
+  const batchSize = Math.max(1, options.batchSize ?? EPUB_SEARCH_BATCH_SIZE);
+
+  if (!isSearchableEpubQuery(trimmedQuery, minQueryLength) || maxResults <= 0 || book.spine.length === 0) {
+    return [];
+  }
+
+  const matcherSource = escapeRegExp(trimmedQuery);
+  const fallbackTitle = options.fallbackTitle ?? ((n: number) => `第 ${n} 章`);
+  const results: EpubSearchResult[] = [];
+
+  for (let startIdx = 0; startIdx < book.spine.length; startIdx += batchSize) {
+    if (options.signal?.aborted || results.length >= maxResults) break;
+    const endIdx = Math.min(book.spine.length, startIdx + batchSize);
+    for (let spineIndex = startIdx; spineIndex < endIdx; spineIndex += 1) {
+      if (options.signal?.aborted || results.length >= maxResults) break;
+      const chapterHits = collectChapterSearchResults(
+        book,
+        spineIndex,
+        matcherSource,
+        contextChars,
+        maxResults - results.length,
+        fallbackTitle
+      );
+      results.push(...chapterHits);
+    }
+    if (endIdx < book.spine.length && results.length < maxResults && !options.signal?.aborted) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  return options.signal?.aborted ? [] : results;
+};
+
+export const truncateEpubQuote = (value: string, maxChars = EPUB_QUOTE_MAX_CHARS): string => {
+  const normalized = value.trim();
+  if (!normalized || maxChars <= 0) return "";
+  const chars = Array.from(normalized);
+  if (chars.length <= maxChars) return normalized;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join("")}…`;
+};
+
+export const formatEpubQuotePrompt = (
+  bookTitle: string,
+  chapterTitle: string,
+  quote: string,
+  maxChars = EPUB_QUOTE_MAX_CHARS
+): string => {
+  const clipped = truncateEpubQuote(quote, maxChars);
+  if (!clipped) return "";
+  const quotedLines = clipped.replace(/\r?\n/g, "\n> ");
+  return `摘自《${bookTitle}》· ${chapterTitle}：\n> ${quotedLines}\n\n`;
 };

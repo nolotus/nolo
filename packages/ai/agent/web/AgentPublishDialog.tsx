@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import type { Agent } from "app/types";
 import { TextArea } from "render/web/form/TextArea";
 import { NumberField } from "render/web/form/NumberField";

@@ -19,6 +19,8 @@ export type LocalAgentToolImageArtifact = {
 
 export type LocalAgentToolEvent = {
   type: "tool-call" | "tool-result" | "tool-error";
+  /** Keep this error in structured events; human output already showed its cause. */
+  repeatedDeterministicFailure?: boolean;
   round: number;
   toolCallId: string;
   toolName: string;

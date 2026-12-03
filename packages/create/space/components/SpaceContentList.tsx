@@ -1,3 +1,4 @@
+import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 import "./SpaceContentList.css";
 import React, { memo, useCallback, useState } from "react";
@@ -21,10 +22,8 @@ import {
   LuGrid2X2,
 } from "react-icons/lu";
 import Button from "render/web/ui/Button";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import type { SidebarVisibleType } from "create/space/sidebarVisibleTypes";
-import { useAppSelector } from "app/store";
-import { selectRuntimeCurrentServer } from "app/stateViews/runtime";
 import { stageFilesForDialog } from "chat/web/stagedDialogFiles";
 import {
   buildSpaceContentImageUrl,
@@ -74,7 +73,7 @@ const SpaceContentListComponent: React.FC<SpaceContentListProps> = ({
   selectedTypes,
 }) => {
   const { t } = useTranslation("space");
-  const currentServer = useAppSelector(selectRuntimeCurrentServer);
+  const currentServer = useRuntimeCurrentServer();
   // Dialog key whose row/card is the current file-drop hover target.
   const [fileDropDialogKey, setFileDropDialogKey] = useState<string | null>(
     null

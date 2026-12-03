@@ -1,4 +1,4 @@
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuEye, LuImage, LuTerminal, LuLaptop, LuGauge } from "react-icons/lu";
 import type { Agent } from "app/types";
 import { formatPriceAmount, formatModelCostPerMillion, resolveAgentTokenPriceBreakdown } from "ai/llm/getPricing";

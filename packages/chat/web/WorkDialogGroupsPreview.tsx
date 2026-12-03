@@ -1,13 +1,20 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import * as spaceAccessModule from "create/space/spaceAccess";
 import { matchesTypeFilter, type SidebarTypeFilterId } from "./sidebar/SidebarTypeFilter";
 import { resolveEffectiveSidebarType, readStoredSidebarType } from "./sidebar/sidebarTypeQuery";
 import { isAllViewDialogImageAttachment } from "./sidebar/allViewSearch";
 import { WorkDialogSpaceGroups, WorkDialogCategoryGroups } from "./WorkDialogSpaceGroups";
-import { WORK_SPACE_NAME_TTL_MS, readCachedSpaceRecord, projectWorkSpaceDirectories, collectClaimedDirectoryKeys, resolveActiveSpaceGroupId, groupWorkDialogsByCategory, areWorkSpaceRecordsEquivalent, type WorkSpaceRecord, groupWorkDialogsBySpace, canManageSpaceCategories, isSpaceManager, resolveRowOwnership, resolveContentRowCapability, type ContentRowCapability } from "./sidebar/workDialogSpaceGroups";
+import { WORK_SPACE_NAME_TTL_MS, readCachedSpaceRecord, hasMultipleWorkSpaceGroups, projectWorkSpaceDirectories, collectClaimedDirectoryKeys, resolveActiveSpaceGroupId, groupWorkDialogsByCategory, areWorkSpaceRecordsEquivalent, type WorkSpaceRecord, groupWorkDialogsBySpace, canManageSpaceCategories, isSpaceManager, resolveRowOwnership, resolveContentRowCapability, type ContentRowCapability } from "./sidebar/workDialogSpaceGroups";
 import { useContentOwnershipEvidence } from "./sidebar/useContentOwnershipEvidence";
 import { mergeSharedHistoryItems } from "./sharedHistoryMerge";
 import { isAgentRowUnread } from "./sidebar/agentUnread";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  getEmptySessionTombstones,
+  getSessionTombstones,
+  subscribeSessionTombstones,
+  subscribeUserDataUpdated,
+} from "database/userDataEvents";
 import { useLocation } from "app/routing";
 import { pinnedFirst, toTimestamp, type MyContentListItem } from "app/utils/myContentItems";
 import { parseDialogKey } from "database/dialogKey";
@@ -16,29 +23,27 @@ import { isRoutableContentActive } from "create/space/contentKeyUtils";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { deleteDbKey } from "app/hooks/deleteDbKey";
-import type { DeleteContentCommand } from "create/space/components/useDeleteContentEntry";
+import { useSidebarDelete } from "./sidebar/useSidebarDelete";
 import { updateContentPinned } from "create/space/content/contentThunks";
 import { runPinnedToggleWithTransition } from "create/space/content/optimisticPinnedUpdate";
 import { runSidebarViewTransition } from "./sidebar/sidebarViewTransitions";
 import { SidebarAppDeleteDialog } from "create/space/SidebarAppDeleteDialog";
 import { UnlinkContentFromSpaceDialog } from "create/space/UnlinkContentFromSpaceDialog";
-import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import type { HomeScope } from "./homeScopeProjection";
 import { useSharedSpaceDialogPages } from "database/hooks/useSharedSpaceDialogPages";
 import type { SharedSpaceDialogSummary } from "database/client/sharedSpaceDialogPage";
 import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
-import { selectEntities } from "database/dbSlice";
+import { selectOptionalEntities } from "database/dbSlice";
 import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId } from "database/authority/deviceLocal";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { isTombstoneRecord } from "database/tombstones";
 import type { SpaceData } from "app/types";
 import SidebarItemRow from "create/space/SidebarItemRow";
 import { SidebarItemMoreMenu } from "create/space/SidebarItemMoreMenu";
+import { buildQuickShortcutAction, useQuickFavorites } from "./quickFavoriteStore";
 import { MenuPopover } from "render/web/ui/MenuPopover";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { canDeleteSidebarItem } from "create/space/canDeleteSidebarItem";
-import { useDeleteContentEntry } from "create/space/components/useDeleteContentEntry";
 import { sidebarStyles } from "./sidebarStyles";
 import { withLiteralClass } from "./withLiteralClass";
 import { useRovingRowKeyboard } from "./sidebar/useRovingRowKeyboard";
@@ -132,16 +137,16 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   const typeFilter = typeFilterProp ??
     resolveEffectiveSidebarType(location.search, readStoredSidebarType(userId) ?? legacyDefaultTypeFilter);
   const currentSpaceId = useCurrentSpaceId();
-  const runtime = useAppSelector(selectRuntimeSnapshot);
+  const runtime = useRuntimeSnapshot();
   const memberSpaces = useAllMemberSpaces();
+  const sessionTombstones = useSyncExternalStore(
+    subscribeSessionTombstones,
+    getSessionTombstones,
+    getEmptySessionTombstones,
+  );
+  const quickFavorites = useQuickFavorites(userId);
   const dbEntities = useAppSelector((state: any) => {
-    if (state?.db) {
-      try {
-        return selectEntities(state) ?? EMPTY_ENTITIES;
-      } catch {
-        return state.db?.entities ?? EMPTY_ENTITIES;
-      }
-    }
+    if (state?.db) return selectOptionalEntities(state) ?? EMPTY_ENTITIES;
     return state?.entities ?? EMPTY_ENTITIES;
   });
   const dbEntitiesRef = useRef(dbEntities);
@@ -184,8 +189,8 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       const previous = byKey.get(item.contentKey);
       if (!previous || updatedAt > previous.updatedAt) byKey.set(item.contentKey, { key: item.contentKey, updatedAt, item, shared });
     };
-    items.forEach((item) => add(item, false));
-    sharedItems.forEach((item) => add(item, true));
+    items.forEach((item) => { if (!sessionTombstones.has(item.contentKey)) add(item, false); });
+    sharedItems.forEach((item) => { if (!sessionTombstones.has(item.contentKey)) add(item, true); });
     return [...byKey.values()].sort((a, b) => {
       // 置顶排序只对自有条目成立：共享摘要没有置顶归属，
       // 即便共享来源多带了 pinned 字段也不得把它抬到前面（置顶由本人维护）。
@@ -194,7 +199,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       const pinDiff = pinnedFirst({ pinned: pinnedOf(a) }, { pinned: pinnedOf(b) });
       return pinDiff || b.updatedAt - a.updatedAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     });
-  }, [items, sharedItems, userId, dialogEventTimestamps, homeScope.kind, pinnedByKey]);
+  }, [items, sharedItems, userId, dialogEventTimestamps, homeScope.kind, pinnedByKey, sessionTombstones]);
   // Group-layer eligibility is independent of the selected type, including dialog-only.
   const rows = useMemo(() => eligibleRows.filter(row =>
     (row.item.type === "dialog" || includeNonDialogs) &&
@@ -454,6 +459,14 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   const triggerRecordRefresh = useCallback(() => {
     setRecordRefreshNonce(nonce => nonce + 1);
   }, []);
+  useEffect(() => {
+    return subscribeUserDataUpdated((detail) => {
+      if (!detail?.deletedDbKey && !detail?.restoredDbKey) return;
+      readCachedSpaceRecord.invalidate();
+      spaceAccessModule.invalidateSpaceDirectoryScanCache?.();
+      triggerRecordRefresh();
+    });
+  }, [triggerRecordRefresh]);
   const nameSpaceIds = JSON.stringify([...new Set([...eligibleRows.map(row => normalizeSpaceId(row.item.spaceId)), ...memberSpaces.map(space => normalizeSpaceId(space.spaceId))].filter((id): id is string => Boolean(id)))].sort());
   useEffect(() => {
     let active = true;
@@ -891,42 +904,16 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     includeNonDialogs,
     typeFilter,
     recordNames,
+    sessionTombstones,
   ]);
-  const showSpaceGroups = useMemo(() => {
-    if (spaceGroups.length > 1) return true;
-    const allGroups = records
-      ? projectWorkSpaceDirectories(
-          directoryRows,
-          currentSpaceId,
-          memberSpaces,
-          records,
-          labels,
-        )
-      : groupWorkDialogsBySpace(
-          directoryRows,
-          currentSpaceId,
-          memberSpaces,
-          recordNames,
-          labels,
-        );
-    return allGroups.length > 1;
-  }, [
-    spaceGroups.length,
-    records,
-    directoryRows,
-    currentSpaceId,
-    memberSpaces,
-    labels,
-    recordNames,
-  ]);
-
-  // 删除命令：本文件是既有 Redux 消费端，由它把 deleteDbKey thunk 与 dispatch 绑成
-  // 领域命令传给 useDeleteContentEntry（该 hook 自身不依赖 Redux）。
-  const runDelete = useCallback<DeleteContentCommand>(
-    (input, spaceId, options) => dispatch(deleteDbKey(input, spaceId, options)),
-    [dispatch]
+  const showSpaceGroups = useMemo(
+    () =>
+      spaceGroups.length > 1 ||
+      hasMultipleWorkSpaceGroups(directoryRows, memberSpaces, records),
+    [spaceGroups.length, directoryRows, memberSpaces, records],
   );
-  const { deleteContent } = useDeleteContentEntry(runDelete);
+
+  const { deleteContent } = useSidebarDelete();
   const eligibleRowMap = useMemo(
     () => new Map(eligibleRows.map((r) => [r.key, r])),
     [eligibleRows]
@@ -1425,6 +1412,18 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         canEditInSpace={canEditActiveInSpace}
         canMoveToSpace={activeCanDeleteContent && activeItemRow?.type !== "app"}
         canDeleteContent={activeCanDeleteContent}
+        onDeleteContent={() => {
+          void handleDeleteRow(activeMenuKey);
+        }}
+        quickAction={buildQuickShortcutAction({
+          owner: userId,
+          quickFavorites,
+          contentKey: activeMenuKey,
+          type: activeItemRow?.type ?? "dialog",
+          title: titles.get(activeMenuKey) || activeMenuKey,
+          spaceId: activeSpaceId ?? undefined,
+          serverOrigin: serverOriginOfSourceItem(activeItemRow),
+        })}
         canRemoveFromSpace={activeSpaceManager && Boolean(activeSpaceId)}
         onRemoveFromSpace={() =>
           setUnlinkRequest({

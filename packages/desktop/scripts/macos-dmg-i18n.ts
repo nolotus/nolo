@@ -63,12 +63,22 @@ export function resolveMacosDmgInstallerLocale(): MacosDmgLocaleCode {
   return DEFAULT_LOCALE;
 }
 
+// `interfaceLocale` 并不覆盖 `Language` 的全部取值（例如 ko 目前没有整块翻译），
+// 而 DMG 的 locale 解析仍按完整 `Language` 枚举走（系统是韩文时不该改变整条安装
+// 流程的判定）。所以把「该语言没有翻译块」显式建模成 Partial：缺块回落英文，而不是
+// 让类型系统被迫相信表里一定有这个键（这正是 `interfaceLocale[locale]` 报 TS7053 的原因）。
+const localeTable: Partial<
+  Record<Language, (typeof interfaceLocale)[keyof typeof interfaceLocale]>
+> = interfaceLocale;
+
 function readInstallerBlock(locale: MacosDmgLocaleCode): MacosDmgInstallerCopy {
-  const translation = interfaceLocale[locale]?.translation as {
-    clientDownloads?: {
-      macosDmgInstaller?: Partial<MacosDmgInstallerCopy>;
-    };
-  };
+  const translation = localeTable[locale]?.translation as
+    | {
+        clientDownloads?: {
+          macosDmgInstaller?: Partial<MacosDmgInstallerCopy>;
+        };
+      }
+    | undefined;
   const block = translation?.clientDownloads?.macosDmgInstaller;
   const fallback = interfaceLocale[Language.EN].translation as {
     clientDownloads: { macosDmgInstaller: MacosDmgInstallerCopy };

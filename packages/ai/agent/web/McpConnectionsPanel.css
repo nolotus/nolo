@@ -11,6 +11,10 @@
   color: var(--text, #18181b);
 }
 
+.mcp-settings--embedded {
+  gap: var(--space-3, 12px);
+}
+
 .mcp-settings__intro {
   display: flex;
   flex-direction: column;
@@ -210,6 +214,29 @@
 
 .mcp-settings__btn:hover:not(:disabled) {
   background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+}
+
+.mcp-settings__btn--primary {
+  background: var(--primary, #2563eb);
+  color: var(--onPrimary, #ffffff);
+  border-color: transparent;
+  white-space: nowrap;
+}
+
+.mcp-settings__btn--primary:hover:not(:disabled) {
+  background: var(--primaryHover, var(--primary, #1d4ed8));
+}
+
+.mcp-settings__endpoint-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.mcp-settings__endpoint-row > .plugin-form-input {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 .mcp-settings__btn--danger {

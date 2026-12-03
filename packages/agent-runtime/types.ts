@@ -56,12 +56,20 @@ export interface AgentRuntimeChatMessage {
   cliHistoryOrder?: number;
   role: (typeof AGENT_RUNTIME_MESSAGE_ROLES)[number];
   content: AgentRuntimeMessageContent;
+  /** Internal compaction projection. Only the active discovery adapter consumes it. */
+  compactedToolLoading?: import("./toolDiscovery").ToolLoadingReferences;
   /** Internal system-prompt boundary used by explicit-cache providers. */
   stable_prefix_chars?: number;
   /** Internal ChatGPT OAuth metadata, not an upstream message field. */
   agent_prompt_in_messages?: true;
   /** Internal provenance: buildMessages already included the configured agent prompt. */
   [AGENT_PROMPT_IN_MESSAGES]?: true;
+  /**
+   * 宿主内部提醒标记（如连续工具调用轮次预算预警、分工护栏、子任务软预算提醒）。
+   * 这类消息以 `role: "user"` 走 append-only 路径注入以保前缀缓存，读取历史、
+   * 生成对话标题或检测派发意图时必须与真实用户输入区分，发往 provider 前剥离。
+   */
+  internalNotice?: true;
   /**
    * Provider-visible replacement for a durable message body. The complete
    * `content` remains the source of truth; local runtime history projection
@@ -148,6 +156,8 @@ export type RuntimeProviderFailure = {
   retryable: boolean;
 };
 
+export type ToolDiscoveryResult = { callId: string; content: string };
+
 export interface AgentRuntimeResult {
   /** Host loop termination, not provider finish_reason. Missing means unknown. */
   stopReason?: "done" | "pending" | "handoff" | "timeout" | "error" | "aborted";
@@ -169,6 +179,10 @@ export interface AgentRuntimeResult {
   responsesState?: ResponsesConversationState | null;
   trace?: AgentRuntimeChatMessage[];
   tool_calls?: AgentRuntimeToolCall[];
+  /** Discovery results paired with tool calls that need a continuation. */
+  toolDiscoveryResults?: ToolDiscoveryResult[];
+  /** Hosted discovery completed in a terminal response. Journal before the final answer. */
+  completedToolDiscovery?: Array<{ call: AgentRuntimeToolCall; content: string }>;
   reasoning_content?: string;
   /** Generic terminal provider failure used by local/server control flow. */
   runtimeProviderFailure?: RuntimeProviderFailure;

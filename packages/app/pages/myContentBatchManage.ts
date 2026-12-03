@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import type { TFunction } from "app/i18n/fastI18n";
 import type { ContentTab } from "app/utils/myContentItems";
 
 export const MY_CONTENT_BATCH_TABS: ContentTab[] = [

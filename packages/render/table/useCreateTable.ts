@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useNavigate } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";

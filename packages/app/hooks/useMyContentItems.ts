@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
-import { useAppSelector } from "app/store";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useTranslation } from "app/i18n/react";
 import {
   buildMyContentItemsFromUserData,
   deduplicateContentRecordsWithMappings,
@@ -11,7 +11,6 @@ import {
   type UserContentRecord,
 } from "app/utils/myContentItems";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import { useUserId } from "identity";
 import { DataType } from "create/types";
 import { useUserData } from "database/hooks/useUserData";
@@ -24,19 +23,24 @@ import {
 } from "database/sync/syncMapping";
 import { getDb } from "database/client/db";
 import { localFirstLog } from "app/localFirst/localFirstLog";
+import {
+  isDebugFlagEnabled,
+  isLoopbackHostname,
+} from "app/utils/domSafeEnv";
 
 export function useMyContentItems(
   filterTypes?: DataType[],
   limit?: number,
-): { items: MyContentListItem[]; loading: boolean } {
+): { items: MyContentListItem[]; loading: boolean; reload: () => Promise<void> } {
   const { t } = useTranslation();
-  const currentServer = useAppSelector(selectRemoteServer);
+  const currentServer = useRemoteServer();
   const userId = useUserId() ?? "";
   const hasUser = userId.trim().length > 0;
+  // RN/Hermes 无 DOM：window.location 与 localStorage 都可能不存在，
+  // 探测统一走 app/utils/domSafeEnv（与 useUserData 同一套守卫口径）。
   const shouldDebugLog =
-    typeof window !== "undefined" &&
-    /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname) &&
-    (!(window as any).__NOLO_DESKTOP__ || localStorage.getItem("debugMyContent") === "1");
+    isLoopbackHostname() &&
+    (!(window as any).__NOLO_DESKTOP__ || isDebugFlagEnabled("debugMyContent"));
   const memberSpaces = useAllMemberSpaces();
 
   // 按类型过滤拉取：传 filterTypes 时只拉对应类型；不传时拉全部类型。
@@ -58,6 +62,7 @@ export function useMyContentItems(
   const {
     data: localRecords,
     loading: localLoading,
+    reload: localReload,
   } = useUserData(queriedTypes, "local", queryLimit, {
     localOnly: true,
     partialDataStrategy: "hydrated-cache",
@@ -67,6 +72,7 @@ export function useMyContentItems(
   const {
     data: accountRecords,
     loading: accountLoading,
+    reload: accountReload,
   } = useUserData(queriedTypes, userId, queryLimit, {
     partialDataStrategy: "hydrated-cache",
     remoteSummary: true,
@@ -98,6 +104,11 @@ export function useMyContentItems(
 
   const loading = hasUser ? localLoading || accountLoading : localLoading;
 
+  // 下拉刷新：本地窗口与账号窗口一起重拉（不改游标、不清空旧数据）。
+  const reload = useCallback(async () => {
+    await Promise.all([localReload(), hasUser ? accountReload() : Promise.resolve()]);
+  }, [localReload, accountReload, hasUser]);
+
   const spaceNameById = useMemo(
     () =>
       new Map(
@@ -120,7 +131,8 @@ export function useMyContentItems(
 
   useEffect(() => {
     if (!hasUser || loading) return;
-    if (localStorage.getItem("debugPerf") !== "1") return;
+    if (!isDebugFlagEnabled("debugPerf")) return;
+    if (typeof window === "undefined") return;
     const perf = window.__sidebarPerfTiming;
     perf?.measure("my_content_items_ready");
     console.debug(
@@ -152,5 +164,5 @@ export function useMyContentItems(
     }
   }, [records, memberSpaces.length, items, shouldDebugLog, userId]);
 
-  return { items, loading };
+  return { items, loading, reload };
 }

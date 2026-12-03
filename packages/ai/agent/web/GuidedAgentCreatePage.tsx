@@ -1,5 +1,5 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { useLocation } from "app/routing";
 import { LuSettings } from "react-icons/lu";
 import * as stylex from "@stylexjs/stylex";

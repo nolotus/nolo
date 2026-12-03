@@ -7,7 +7,7 @@ import {
   useNavigate,
   type Location as RouterLocation,
 } from "app/routing";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuX } from "react-icons/lu";
 import { BaseModal } from "render/web/ui/modal/BaseModal";
 import { Tabs, TabList, Tab } from "render/web/ui/Tabs";

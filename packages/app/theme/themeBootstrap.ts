@@ -1,3 +1,4 @@
+import { DEFAULT_SIDEBAR_WIDTH, HEADER_HEIGHT } from "app/settings/layoutConstants";
 import {
   DEFAULT_THEME_NAME,
   SPACE,
@@ -125,8 +126,8 @@ export const themeBootstrapSource = `      (function(){try{
           var radiusSm=compact?(14+boost)+'px':(16+boost)+'px';
           var radiusMd=compact?'20px':'24px';
           return generateCssString({
-            sidebarWidth:'280px',
-            headerHeight:'56px',
+            sidebarWidth:'${DEFAULT_SIDEBAR_WIDTH}px',
+            headerHeight:'${HEADER_HEIGHT}px',
             // Keep in sync with packages/app/settings/themeSelectors.ts
             // (sidebar denser than control-md for long lists).
             sidebarItemHeight:compact?'32px':'36px',

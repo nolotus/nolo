@@ -8,9 +8,8 @@ import {
   useMemo,
 } from "react";
 import type { MouseEvent } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import { LuEllipsis, LuPencil, LuTrash2, LuStar, LuCloudUpload, LuCheck, LuCopy } from "react-icons/lu";
-import { useAgentFavorite } from "app/favorite/useAgentFavorite";
 import { useAppDispatch } from "app/store";
 import { useIsLoggedIn, useUserId } from "identity";
 import { asTrimmedString } from "core/trimmedString";
@@ -44,7 +43,6 @@ const AgentMoreActionsComponent = ({
   const dispatch = useAppDispatch();
   const accountUserId = useUserId();
   const isLoggedIn = useIsLoggedIn();
-  const { isFavorited, toggleFavorite } = useAgentFavorite(agentKey);
 
   const mappingVersion = useSyncExternalStore(
     subscribeSyncMappingVersion,
@@ -94,11 +92,6 @@ const AgentMoreActionsComponent = ({
     [preloadEditBundle]
   );
 
-  const handleFavoriteClick = (e: MouseEvent) => {
-    stopEvent(e);
-    setShowActions(false);
-    toggleFavorite();
-  };
   const handleForkClick = (e: MouseEvent) => {
     stopEvent(e);
     setShowActions(false);
@@ -229,22 +222,6 @@ const AgentMoreActionsComponent = ({
 
         {showActions && (
           <div className="agent__actions-menu">
-            <button
-              type="button"
-              className="agent__action-item agent__action-item--favorite"
-              onClick={handleFavoriteClick}
-            >
-              <LuStar
-                size={14}
-                aria-hidden="true"
-                style={{
-                  fill: isFavorited ? "var(--primary)" : "transparent",
-                  color: isFavorited ? "var(--primary)" : "inherit",
-                }}
-              />
-              <span>{isFavorited ? t("unfavorite", "取消收藏") : t("favorite", "收藏")}</span>
-            </button>
-
             {onFork && (
               <button
                 type="button"

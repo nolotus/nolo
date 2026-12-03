@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 
 import { useAppDispatch } from "app/store";
 import { resolveReferenceAssets } from "ai/agent/referenceUtils";

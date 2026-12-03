@@ -1,3 +1,4 @@
+import { selectAllMsgs } from "chat/messages/storeMessage";
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import { extractCustomId } from "core/prefix";
 import { DialogConfig } from "app/types";
@@ -5,7 +6,6 @@ import { selectById } from "database/dbSlice";
 import { createDialog } from "../dialogSlice";
 import { updateDialogSummaryAction } from "./updateDialogSummaryAction";
 
-import type { Message } from "chat/messages/types";
 
 export const runCompactDialogAndForkAction = async (
   args: { dialogKey: string },
@@ -16,14 +16,7 @@ export const runCompactDialogAndForkAction = async (
   const dialogKey = args.dialogKey;
   const dialogId = extractCustomId(dialogKey);
   const dialogConfig = selectById(state, dialogKey) as DialogConfig | null;
-  const preFetchedMessages: Message[] =
-    state.message.dialogStateById[dialogId]?.msgs?.ids?.flatMap(
-      (id: string) => {
-        const msg =
-          state.message.dialogStateById[dialogId]?.msgs?.entities?.[id];
-        return msg ? [msg as Message] : [];
-      },
-    ) ?? [];
+  const preFetchedMessages = selectAllMsgs(state, dialogId);
 
   const nextAgentKey = dialogConfig?.cybots?.[0];
   if (!nextAgentKey) {

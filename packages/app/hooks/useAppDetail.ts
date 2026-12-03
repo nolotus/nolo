@@ -1,9 +1,9 @@
+import type { AppCatalogFields } from "core/appCatalog";
+import { useRemoteServer, useSyncServers } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
 import { getAllServers } from "database/actions/common";
-import { selectRemoteSyncServers } from "app/settings/serverSelectors";
-import { selectRemoteServer } from "app/settings/settingSlice";
 import type { AppVisibility } from "app/types/appSummary";
 import { syncAppRecord } from "app/actions/syncAppRecord";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
@@ -16,14 +16,17 @@ export interface AppSourceFile {
   code: string;
 }
 
-export interface AppDetail {
+export interface AppDetail extends Omit<AppCatalogFields, "sourceKind"> {
   success: boolean;
   appId: string;
   appKey?: string;
+  sourceKind?: AppCatalogFields["sourceKind"] | "external-git";
+  activeCommit?: string;
+  domains?: Array<{ hostname: string; pendingDns?: boolean }>;
   serverOrigin?: string;
   versionServerOrigin?: string;
   userFriendlyName: string;
-  url: string;
+  url: string | null;
   customUrl?: string;
   code: string;
   files?: AppSourceFile[];
@@ -48,6 +51,9 @@ export interface AppDetail {
   reachability?: "owner" | "space" | "link" | "public";
   icon?: ContentIcon | null;
 }
+
+const isManagedAppSource = (sourceKind?: string | null) =>
+  sourceKind === "managed-git" || sourceKind === "external-git";
 
 interface UseAppDetailOptions {
   prepareEdit?: boolean;
@@ -137,8 +143,8 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
   const dispatch = useAppDispatch();
   const token = useToken();
   const currentUserId = useUserId();
-  const server = useAppSelector(selectRemoteServer);
-  const syncServers = useAppSelector(selectRemoteSyncServers);
+  const server = useRemoteServer();
+  const syncServers = useSyncServers();
   const readServersKey = JSON.stringify(getAllServers(server, syncServers));
   // app 与 error 绑定在它们所属的 appKey 上：切换 appKey 后，新请求落地前调用方
   // 只能看到「还没加载」，不会看到上一个应用的数据。
@@ -173,7 +179,6 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
     );
 
     try {
-      const requestPath = options.prepareEdit ? "/api/app/prepare-edit" : "/api/app/get";
       const candidateServers = [
         ...new Set(asTrimmedNonEmptyStringArray([server, options.serverOrigin, ...JSON.parse(readServersKey)])),
       ];
@@ -182,7 +187,7 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
       let fallbackApp: AppDetail | null = null;
       for (let index = 0; index < candidateServers.length; index += 1) {
         const targetServer = candidateServers[index];
-        const res = await fetch(`${targetServer}${requestPath}`, {
+        const requestDetail = (path: string) => fetch(`${targetServer}${path}`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
@@ -191,11 +196,17 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
           body: JSON.stringify({ appKey }),
         });
 
-        const json = await res.json().catch(() => null);
+        let res = await requestDetail("/api/app/get");
+        let json = await res.json().catch(() => null);
+        if (options.prepareEdit && res.ok && json?.success && !isManagedAppSource(json.sourceKind)) {
+          res = await requestDetail("/api/app/prepare-edit");
+          json = await res.json().catch(() => null);
+        }
         if (res.ok && json?.success) {
           const detail = json as AppDetail;
           const shouldTryFallbackForEditableSource =
             options.prepareEdit === true &&
+            !isManagedAppSource(detail.sourceKind) &&
             detail.editSafety !== "safe" &&
             index < candidateServers.length - 1;
           if (shouldTryFallbackForEditableSource) {
@@ -204,7 +215,7 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
           }
           // Explicit source hints retain the existing repair behavior; automatic
           // discovery is read-only and must not fan out remote records.
-          const syncRecord = index > 0 && targetServer === options.serverOrigin
+          const syncRecord = !isManagedAppSource(detail.sourceKind) && index > 0 && targetServer === options.serverOrigin
             ? resolveSyncRecord(json as AppDetail, currentUserId) : null;
           if (index > 0 && json?.appKey && syncRecord) {
             try {

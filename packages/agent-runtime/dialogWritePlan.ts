@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import type { AgentRuntimeSaveTurnInput } from "./hostAdapter";
 import { dialogMessageKey } from "../database/keys";
+import { isInternalNoticeMessage } from "../ai/agent/dispatchIntent";
 import { buildDialogFallbackTitleFromUserInput } from "../chat/dialog/dialogTitle";
 
 type DialogRecord = Record<string, any>;
@@ -22,27 +23,120 @@ type DialogSubjectRef = {
   role?: string;
 };
 
-function extractLastUserText(messages: AgentRuntimeChatMessage[]) {
-  const lastUser = [...messages].reverse().find((message) => message.role === "user");
-  if (typeof lastUser?.content === "string") return lastUser.content;
-  if (Array.isArray(lastUser?.content)) {
-    return lastUser.content
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join(" ");
+/**
+ * Source ("origin") evidence recorded on a dialog: WHERE the turn was produced.
+ *
+ * Persisted as `dialog.localRuntime` — that field name is kept because every
+ * existing reader/test already keys on it; the typed contract lives here and is
+ * the single source of truth for both the TUI/CLI writer and the desktop writer.
+ *
+ * This is *evidence*, never an execution binding:
+ *  - `dialog.runtimeBinding.target` stays the only truth for where a dialog must
+ *    run; it is never derived from these fields and never overwritten by them;
+ *  - recording an origin grants no machine/workspace authority — server-side
+ *    `authorizeMachineUse` and Connector workspace authorization still decide.
+ */
+export type DialogOriginMetadata = {
+  /** Host that produced the turn. */
+  host: AgentRuntimeHost;
+  /**
+   * Existing local machine identity (`NOLO_HOME/machine-id`, read-only).
+   * Absent when the device is unregistered or the id is unreadable — never
+   * synthesized from the hostname.
+   */
+  machineId?: string;
+  /** Working directory / worktree the turn ran in. */
+  worktreePath?: string;
+  /** Epoch ms at which this origin was observed (the turn timestamp). */
+  observedAt?: number;
+};
+
+/** Origin fields plus host-owned extras (`app`, `workspaceKind`, `workspaceAccess`, …). */
+export type DialogLocalRuntimeMetadata = DialogOriginMetadata & Record<string, unknown>;
+
+/** Keys `buildDialogLocalRuntimeMetadata` derives itself — never passed through raw. */
+const DIALOG_ORIGIN_KEYS = new Set(["host", "machineId", "worktreePath", "observedAt"]);
+
+/**
+ * Normalize the origin half of `localRuntime`: keep trimmed non-empty
+ * `machineId`/`worktreePath`, keep a finite `observedAt`, drop everything else
+ * (so a blank/malformed id can never masquerade as a real device). Unknown
+ * host extras pass through unchanged.
+ */
+export function buildDialogLocalRuntimeMetadata(args: {
+  host: AgentRuntimeHost;
+  /** Fallback observation time (the turn timestamp). */
+  observedAt?: number;
+  metadata?: Record<string, unknown> | null;
+}): DialogLocalRuntimeMetadata {
+  const raw = asRecordOrEmpty(args.metadata);
+  // The origin keys are re-derived below, so a raw (un-normalized) copy — or a
+  // caller-supplied `host` — can never win over the normalized values.
+  const rest = Object.fromEntries(
+    Object.entries(raw).filter(([key]) => !DIALOG_ORIGIN_KEYS.has(key)),
+  );
+  const machineId = asOptionalTrimmedString(raw.machineId);
+  const worktreePath = asOptionalTrimmedString(raw.worktreePath);
+  const observedAt =
+    typeof raw.observedAt === "number" && Number.isFinite(raw.observedAt)
+      ? raw.observedAt
+      : args.observedAt;
+  return {
+    host: args.host,
+    ...(machineId ? { machineId } : {}),
+    ...(worktreePath ? { worktreePath } : {}),
+    ...(typeof observedAt === "number" && Number.isFinite(observedAt)
+      ? { observedAt }
+      : {}),
+    ...rest,
+  };
+}
+
+/**
+ * Read a dialog's origin metadata through one tolerant accessor, so later
+ * consumers (P4/P5) never hand-roll field parsing. Returns `null` when the
+ * record carries no usable origin (legacy/foreign records).
+ */
+export function readDialogOriginMetadata(dialog: unknown): DialogOriginMetadata | null {
+  const localRuntime = asRecordOrEmpty(asRecordOrEmpty(dialog).localRuntime);
+  const host = asOptionalTrimmedString(localRuntime.host);
+  if (!host) return null;
+  const machineId = asOptionalTrimmedString(localRuntime.machineId);
+  const worktreePath = asOptionalTrimmedString(localRuntime.worktreePath);
+  const observedAt =
+    typeof localRuntime.observedAt === "number" && Number.isFinite(localRuntime.observedAt)
+      ? localRuntime.observedAt
+      : undefined;
+  return {
+    host: host as AgentRuntimeHost,
+    ...(machineId ? { machineId } : {}),
+    ...(worktreePath ? { worktreePath } : {}),
+    ...(observedAt === undefined ? {} : { observedAt }),
+  };
+}
+
+export function extractLastUserText(messages: readonly AgentRuntimeChatMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.role !== "user" || isInternalNoticeMessage(message)) continue;
+    if (typeof message.content === "string") return message.content;
+    if (Array.isArray(message.content)) {
+      let text = "";
+      for (let j = 0; j < message.content.length; j += 1) {
+        const part = message.content[j];
+        if (part?.type === "text" && typeof part.text === "string" && part.text) {
+          text = text ? `${text} ${part.text}` : part.text;
+        }
+      }
+      return text;
+    }
+    return "";
   }
   return "";
 }
 
-function resolveDialogTitle(args: {
-  existingDialog?: DialogRecord | null;
-  messages: AgentRuntimeChatMessage[];
-}) {
-  const existing = args.existingDialog?.title;
-  if (typeof existing === "string" && existing.trim()) {
-    return existing.trim();
-  }
-  const lastUserText = extractLastUserText(args.messages).trim();
+export function resolveFallbackDialogTitle(messages: readonly AgentRuntimeChatMessage[]): string {
+  const lastUserText = extractLastUserText(messages).trim();
   return buildDialogFallbackTitleFromUserInput(lastUserText) || "Local agent run";
 }
 
@@ -85,10 +179,7 @@ function pickDialogTitle(args: {
     return { title: override, titleSource: "generated" };
   }
   return {
-    title: resolveDialogTitle({
-      existingDialog: args.existingDialog,
-      messages: args.messages,
-    }),
+    title: resolveFallbackDialogTitle(args.messages),
     titleSource: "generated",
   };
 }
@@ -228,6 +319,7 @@ function buildDialogMessageWriteOps(args: {
           dialogId: args.dialogId,
           role: message.role,
           content: message.content ?? "",
+          ...(message.internalNotice === true ? { internalNotice: true } : {}),
           ...(message.context_reference !== undefined
             ? { contextReference: message.context_reference }
             : {}),
@@ -328,6 +420,12 @@ export function buildAgentRuntimeDialogWritePlan(args: {
   now: number;
   createId: () => string;
   runtimeHost: AgentRuntimeHost;
+  /**
+   * Origin evidence merged into `dialog.localRuntime` (see
+   * {@link DialogOriginMetadata}): `machineId` / `worktreePath` / `observedAt`
+   * are normalized, host extras (`app`, `workspaceKind`, …) pass through.
+   * Never an execution binding — `dialog.runtimeBinding.target` is untouched.
+   */
   runtimeMetadata?: Record<string, unknown>;
   existingDialog?: DialogRecord | null;
   /**
@@ -418,10 +516,11 @@ export function buildAgentRuntimeDialogWritePlan(args: {
     ...(typeof args.input.result.toolCallCount === "number"
       ? { toolCallCount: args.input.result.toolCallCount }
       : {}),
-    localRuntime: {
+    localRuntime: buildDialogLocalRuntimeMetadata({
       host: args.runtimeHost,
-      ...(args.runtimeMetadata ?? {}),
-    },
+      observedAt: args.now,
+      metadata: args.runtimeMetadata,
+    }),
     ...buildRuntimeCheckpointField({
       hasExistingCheckpoint: args.existingDialog?.runtimeCheckpoint != null,
       cleanExistingCheckpoint,

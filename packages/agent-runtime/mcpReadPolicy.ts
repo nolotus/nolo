@@ -9,3 +9,9 @@ export function permitsMcpRead(connection: Pick<McpConnectionWrite, "allowedTool
  return Object.entries(args).every(([key, value]) => Object.hasOwn(policy.arguments, key) &&
    (policy.arguments[key]!.length === 0 || policy.arguments[key]!.some(allowed => JSON.stringify(allowed) === JSON.stringify(value))));
 }
+
+/** Dynamic discovery is a local stdio opt-in, never an authorization to skip host confirmation. */
+export function permitsMcpTool(connection: McpConnectionWrite, name: string, args?: Record<string, unknown>): boolean {
+ return (connection.toolAccessMode === "dynamic-confirmed" && connection.placement.kind === "local" &&
+   connection.transport.kind === "stdio" && connection.auth.kind === "none") || permitsMcpRead(connection, name, args);
+}

@@ -1,6 +1,8 @@
 import { asOptionalPositiveFiniteNumber } from "core/optionalPositiveNumber";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import { isTombstoneRecord } from "../tombstones";
+import { getRecordTimestamp, isTombstoneRecord, shouldReplaceWithNextRecord } from "../tombstones";
+import { isDialogRecordKey } from "../dialogKey";
+import { runKeyed } from "core/keyedTaskQueue";
 
 const toComparableTimestamp = (data: any): number => {
   if (!data || typeof data !== "object") return 0;
@@ -119,6 +121,57 @@ export const isPageBodyDowngrade = (
   return !hasRecordBodyPayload(nextRecord) && hasRecordBodyPayload(localRecord);
 };
 
+export const isDialogRecord = (record: any): boolean => {
+  if (!record || typeof record !== "object") return false;
+  if (typeof record.type === "string") return record.type === "dialog";
+  return typeof record.dbKey === "string" && isDialogRecordKey(record.dbKey);
+};
+
+export const hasDialogContinuityMetadata = (record: any): boolean =>
+  record?.runtimeBinding?.target != null ||
+  record?.originMachineId != null || record?.originCwd != null ||
+  record?.localRuntime != null ||
+  asOptionalPositiveFiniteNumber(record?.dialogRevision) !== undefined;
+
+// The list only projects binding.agentKey. A versioned binding is still full
+// when its target is explicitly cleared (and even if it has no origin/revision).
+const hasFullDialogPayload = (record: any): boolean =>
+  hasDialogContinuityMetadata(record) || record?.runtimeBinding?.version === 1;
+
+export const isDialogSummaryDowngrade = (candidate: any, baseline: any): boolean =>
+  isDialogRecord(candidate) && isDialogRecord(baseline) &&
+  !isTombstoneRecord(candidate) && !isTombstoneRecord(baseline) &&
+  !hasFullDialogPayload(candidate) && hasFullDialogPayload(baseline);
+
+export const isTableMetaRecord = (record: any): boolean => {
+  if (!record || typeof record !== "object") return false;
+  if (typeof record.type === "string") return record.type === "table";
+  return typeof record.dbKey === "string" && (record.dbKey.startsWith("meta-") || record.dbKey.startsWith("table-"));
+};
+
+export const hasTableMetaSchemaPayload = (record: any): boolean =>
+  Boolean(record && typeof record === "object" && Array.isArray(record.columns));
+
+export const isTableMetaSummaryDowngrade = (candidate: any, baseline: any): boolean =>
+  isTableMetaRecord(candidate) && isTableMetaRecord(baseline) &&
+  !isTombstoneRecord(candidate) && !isTombstoneRecord(baseline) &&
+  !hasTableMetaSchemaPayload(candidate) && hasTableMetaSchemaPayload(baseline);
+
+export const shouldPreferRemoteTableMetaOverLocalProjection = (
+  localData: any,
+  remoteData: any,
+): boolean => {
+  if (!isTableMetaRecord(localData) || !isTableMetaRecord(remoteData)) return false;
+  if (isTombstoneRecord(localData) || isTombstoneRecord(remoteData)) return false;
+  if (!hasTableMetaSchemaPayload(remoteData) || hasTableMetaSchemaPayload(localData)) return false;
+  return compareRemoteRecordsByComparableTime(localData, remoteData) <= 0;
+};
+
+// A list write must not compare against the old summary while a detail write
+// is replacing it. Both cache paths use the same per-dialog write queue.
+export const withDialogCacheWrite = <T>(dbKey: string, task: () => Promise<T>) =>
+  isDialogRecordKey(dbKey) ? runKeyed(`dialog-client-cache:${dbKey}`, task) : task();
+
 export const pickBestSettledRemoteRecord = ({
   settledResults,
   isBetterCandidate,
@@ -145,16 +198,24 @@ export const pickBestSettledRemoteRecord = ({
 export const shouldReplaceLocalWithRemoteRecord = ({
   localData,
   remoteData,
-  isRemoteNewer,
+  isRemoteNewer = shouldReplaceWithNextRecord,
+  fromDetailRead = false,
 }: {
   localData: any;
   remoteData: any;
-  isRemoteNewer: (remoteData: any, localData: any) => boolean;
+  isRemoteNewer?: (remoteData: any, localData: any) => boolean;
+  fromDetailRead?: boolean;
 }): boolean => {
   if (!remoteData || typeof remoteData !== "object") return false;
   if (!localData || typeof localData !== "object") return true;
-  // 只有元数据的本地投影（无 slateData / content）不得遮蔽带正文的权威记录。
+  // 只有元数据的本地投影（无 slateData / content 或无 table columns）不得遮蔽完整权威记录。
   if (shouldPreferRemoteBodyOverLocalProjection(localData, remoteData)) return true;
+  if (shouldPreferRemoteTableMetaOverLocalProjection(localData, remoteData)) return true;
+  // Only the single-record endpoint can vouch for a legacy full record whose
+  // shape is indistinguishable from a list projection, e.g. after a clear.
+  if (!fromDetailRead && (isDialogSummaryDowngrade(remoteData, localData) || isTableMetaSummaryDowngrade(remoteData, localData))) return false;
+  if (isDialogSummaryDowngrade(localData, remoteData) &&
+      getRecordTimestamp(remoteData) === getRecordTimestamp(localData)) return true;
   return isRemoteNewer(remoteData, localData);
 };
 

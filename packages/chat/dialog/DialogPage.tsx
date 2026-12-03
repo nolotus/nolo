@@ -1,15 +1,18 @@
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useDialogMessages, useLastAssistantMessage } from "chat/messages/storeMessage";
+import { isLoopbackUrl } from "core/localOrigins";
+import { useRuntimeServers, useCurrentServer } from "app/settings/storeRuntimeServer";
 // 文件路径: chat/dialog/DialogPage.tsx
 
 import React, { useEffect, Suspense, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "app/routing";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { useFetchData } from "app/hooks";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { useIdentity, useToken, useUserId } from "identity";
-import { selectCurrentServer } from "app/settings/settingSlice";
 import { useActiveControllers, useRecoveredForegroundTurn } from "chat/dialog/dialogSlice";
 import { useDialogBackgroundWake } from "chat/web/useDialogBackgroundWake";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   markDialogRead,
 } from "create/space/markDialogReadThunk";
@@ -30,7 +33,7 @@ import { subscribeSpaceWorkspaces } from "chat/web/spaceWorkspaces";
 import { resolveDialogWorkspaceFolder } from "chat/web/desktopFolderProjects";
 import { LiveVoicePanel } from "chat/web/LiveVoicePanel";
 import { useMediaJobContextInjection } from "../web/mediaJobContextInjection";
-import { isLiveAudioOnlyAgent } from "ai/agent/isLiveAudioOnlyAgent";
+import { liveVoiceProviderForLoadedAgent } from "chat/web/liveVoiceWebRtcClient";
 import type { Agent } from "app/types";
 import {
   initMsgs,
@@ -39,8 +42,6 @@ import {
   useMessageSessionError,
   useLastAbortTimestamp,
   useHasStreamingMessage,
-  selectLastAssistantMessage,
-  selectAllMsgs,
 } from "chat/messages/messageSlice";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { extractCustomId } from "core/prefix";
@@ -65,7 +66,6 @@ import {
 } from "./dialogAttention";
 
 // 懒加载组件
-const EMPTY_SLOT_MESSAGES: any[] = [];
 
 /**
  * 右栏「运行中进程」槽位的内容组件。消息由它自己从 store 订阅：槽位内容经
@@ -74,9 +74,7 @@ const EMPTY_SLOT_MESSAGES: any[] = [];
  * effect 依赖不稳定。
  */
 function RunningProcessesSlot({ dialogId }: { dialogId?: string | null }) {
-  const messages = useAppSelector((state) =>
-    dialogId ? selectAllMsgs(state, dialogId) : EMPTY_SLOT_MESSAGES
-  );
+  const messages = useDialogMessages(dialogId ?? null);
   return <RunningProcessesPanel messages={messages} />;
 }
 
@@ -243,12 +241,8 @@ const DialogPage = ({
   const memberSpaces = useAllMemberSpaces();
 
   const hasStreamingMessage = useHasStreamingMessage(dialogId);
-  const lastAssistantMessage = useAppSelector((state) =>
-    dialogId ? selectLastAssistantMessage(state, dialogId) : undefined,
-  );
-  const messages = useAppSelector((state) =>
-    dialogId ? selectAllMsgs(state, dialogId) : [],
-  );
+  const lastAssistantMessage = useLastAssistantMessage(dialogId ?? null);
+  const messages = useDialogMessages(dialogId ?? null);
 
   const isMobile = useIsMobile();
   const rightSidebar = useRightSidebarOptional();
@@ -280,7 +274,7 @@ const DialogPage = ({
     // effect → setState → context → effect 的自激循环。
   }, [closeRightSlot, dialogId, hasRunningProcesses, isMobile, openRightSlot]);
   const wakeToken = useToken();
-  const wakeServer = useAppSelector(selectCurrentServer);
+  const wakeServer = useCurrentServer();
   const wakeControllers = useActiveControllers(currentDialogConfig?.dbKey ?? null);
   const wakeRecoveredTurn = useRecoveredForegroundTurn(currentDialogConfig?.dbKey ?? null);
   const hasLocalForegroundOwner = Object.keys(wakeControllers).length > 0;
@@ -425,30 +419,6 @@ const DialogPage = ({
     const firstAgent = Array.isArray(config.cybots) ? config.cybots[0] : null;
     return asOptionalTrimmedString(firstAgent) ?? null;
   }, [currentDialogConfig]);
-
-  const { data: liveAudioAgent } = useFetchData<Agent>(liveAudioAgentKey);
-  const isLiveAudioOnlyAgentDialog = useMemo(
-    () => (liveAudioAgent ? isLiveAudioOnlyAgent(liveAudioAgent) : false),
-    [liveAudioAgent],
-  );
-
-  const [isLiveVoicePanelOpen, setIsLiveVoicePanelOpen] = useState(false);
-  const liveAudioAutoOpenedDialogKeyRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const dialogKey = currentDialogConfig?.dbKey ?? null;
-    if (!isLiveAudioOnlyAgentDialog || !dialogKey) {
-      liveAudioAutoOpenedDialogKeyRef.current = null;
-      return;
-    }
-    if (liveAudioAutoOpenedDialogKeyRef.current === dialogKey) return;
-    liveAudioAutoOpenedDialogKeyRef.current = dialogKey;
-    setIsLiveVoicePanelOpen(true);
-  }, [currentDialogConfig?.dbKey, isLiveAudioOnlyAgentDialog]);
-
-  const liveVoiceDialogId =
-    currentDialogConfig?.dbKey ??
-    (pageKey && pageKey.startsWith("dialog-") ? pageKey : null);
 
   useEffect(() => {
     logDialogPage("State snapshot", {
@@ -1154,12 +1124,8 @@ const DialogPage = ({
             builtinAgent={resolveDialogRuntimeAgentConfig(currentDialogConfig)}
           />
         ) : null}
-        {isLiveVoicePanelOpen && liveAudioAgentKey && liveVoiceDialogId && (
-          <LiveVoicePanel
-            agentId={liveAudioAgentKey}
-            dialogId={liveVoiceDialogId}
-            onClose={() => setIsLiveVoicePanelOpen(false)}
-          />
+        {liveAudioAgentKey && currentDialogConfig?.dbKey === pageKey && (
+          <DialogLiveVoiceEntry key={JSON.stringify([pageKey, liveAudioAgentKey])} agentId={liveAudioAgentKey} dialogId={pageKey} />
         )}
       </div>
     </>
@@ -1167,6 +1133,23 @@ const DialogPage = ({
 };
 
 export default DialogPage;
+
+function DialogLiveVoiceEntry({ agentId, dialogId }: { agentId: string; dialogId: string }) {
+  const { t } = useTranslation("chat");
+  const { data, error } = useFetchData<Agent>(agentId);
+  const provider = liveVoiceProviderForLoadedAgent(agentId, { data, error });
+  const { currentServer, currentToken } = useRuntimeSnapshot();
+  const { currentServer: selectedServer } = useRuntimeServers();
+  // Ordinary desktop routing deliberately normalizes machine-local targets
+  // away. Preserve the explicit loopback selection for voice only; the
+  // panel still requires a native grant before forwarding a cross-origin token.
+  const voiceServer = getIsDesktopApp() && isLoopbackUrl(selectedServer) ? selectedServer : currentServer;
+  const [dismissed, setDismissed] = useState(false);
+  if (!provider) return null;
+  if (dismissed) return <button type="button" onClick={() => setDismissed(false)}>{t("liveVoice.start", "Start live voice")}</button>;
+  return <LiveVoicePanel agentId={agentId} dialogId={dialogId} provider={provider}
+    currentServer={voiceServer} token={currentToken} onClose={() => setDismissed(true)} />;
+}
 
 /**
  * 对话页右上角的悬浮动作菜单：0 高度 sticky 容器（不占行高），

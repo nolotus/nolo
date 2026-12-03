@@ -25,7 +25,9 @@ import {
 import { buildUserResponseLanguageContext } from "../../agent-runtime/userResponseLanguage";
 import { RUN_WAKE_CHANNEL_ENV } from "../../agent-runtime/agentRunIsolation";
 import {
+  INSTABOX_SCHEMA_EXPOSURE_ENV,
   MCP_EXPOSURE_ENV,
+  buildLocalPolicyToolNames,
   buildOpenAiTools,
   resolveCliRequestedToolNames,
 } from "./localRuntimeTools";
@@ -48,19 +50,26 @@ export type CliEstimateEnv = Record<string, string | undefined>;
  * 估算所用的 env：**必须是运行时那一份**。
  *
  * 只写死 `{ NOLO_RUN_WAKE: "1" }` 会让估算器与实际装配分叉：运行时按
- * `NOLO_EXPOSE_MCP_TOOLS=1` 补上 3 个 MCP 工具 schema（约 385 token），而估算器
- * 看不见这个开关，context chip 就会低报。这里只**透传这一个开关**（不是整份
- * env：估算只关心影响工具面的变量，其余变量参与进来只会让口径漂移），缺省读
- * `process.env` 兜底，与宿主的真实来源一致。
+ * `NOLO_EXPOSE_MCP_TOOLS=1` 补上 3 个 MCP 工具 schema（约 385 token），按
+ * `NOLO_EXPOSE_INSTABOX_PARAMS=1` 给 startAgentRun 补上 5 个 `instabox*` 参数
+ * schema；估算器看不见这些开关，context chip 就会低报。这里只**透传这两个开关**
+ * （不是整份 env：估算只关心影响工具面的变量，其余变量参与进来只会让口径漂移），
+ * 缺省读 `process.env` 兜底，与宿主的真实来源一致。
  *
- * 未设置该变量时返回值与旧的 `CLI_ESTIMATE_ENV` 逐字相同，既有估算断言不受影响。
+ * 两个开关都未设置时返回值与旧的 `CLI_ESTIMATE_ENV` 逐字相同，既有估算断言不受影响。
  */
 function resolveEstimateEnv(env?: CliEstimateEnv): Record<string, string | undefined> {
   const source = env ?? process.env;
   const exposeMcp = String(source[MCP_EXPOSURE_ENV] ?? "").trim();
+  const exposeInstaboxParams = String(
+    source[INSTABOX_SCHEMA_EXPOSURE_ENV] ?? "",
+  ).trim();
   return {
     ...CLI_ESTIMATE_ENV,
     ...(exposeMcp ? { [MCP_EXPOSURE_ENV]: exposeMcp } : {}),
+    ...(exposeInstaboxParams
+      ? { [INSTABOX_SCHEMA_EXPOSURE_ENV]: exposeInstaboxParams }
+      : {}),
   };
 }
 
@@ -81,6 +90,29 @@ function resolveDefaultCliToolNames(
       env,
       null,
     ),
+  );
+}
+
+/**
+ * 真正暴露给模型的工具名（= 生产 localLoop 里的 `exposedToolNames`）：
+ * 请求名经同一个 `buildOpenAiTools` 构造后汇总出的 function 名。
+ *
+ * 两套名字必须分开：请求面（resolveCliRequestedToolNames）可能含本地 schema
+ * 不兑现的条目（如 show_interaction 只在 web/server 投影里落地），拿请求名去
+ * 解析工具引导段会白算一段永远不会生效的指引（估算虚高 149 tok，且与生产
+ * 实际发给 provider 的 prompt 不一致）。显式声明 show_interaction 时它本就在
+ * 暴露面里，行为不变。
+ */
+function resolveExposedCliToolNames(
+  requestedToolNames: string[],
+  env: Record<string, string | undefined>,
+): string[] {
+  return canonicalizeToolNames(
+    buildLocalPolicyToolNames({
+      agentKey: BUILTIN_NOLO_AGENT_KEY,
+      toolNames: requestedToolNames,
+      env,
+    }),
   );
 }
 
@@ -141,11 +173,13 @@ export type CliContextEstimateOptions = {
   callerIsPoolTop?: boolean;
   /**
    * 宿主 env（可选）。只为让估算看见**影响工具面**的开关——当前是
-   * `NOLO_EXPOSE_MCP_TOOLS=1`（本地运行时据此补上 3 个 MCP 工具 schema）。
+   * `NOLO_EXPOSE_MCP_TOOLS=1`（本地运行时据此补上 3 个 MCP 工具 schema）与
+   * `NOLO_EXPOSE_INSTABOX_PARAMS=1`（据此给 startAgentRun 补上 5 个 `instabox*`
+   * 参数 schema）。
    *
-   * 缺省读 `process.env`：TUI 各调用点大多不持有 env，而 `NOLO_EXPOSE_MCP_TOOLS`
-   * 本来就是宿主进程级开关，兜底读进程环境与真实装配同源。传 `{}` 表示「明确
-   * 没有宿主开关」，估算退回只含 wake 开关的默认口径。
+   * 缺省读 `process.env`：TUI 各调用点大多不持有 env，而这两个开关本来就是宿主
+   * 进程级开关，兜底读进程环境与真实装配同源。传 `{}` 表示「明确没有宿主开关」，
+   * 估算退回只含 wake 开关的默认口径。
    */
   env?: CliEstimateEnv;
 };
@@ -170,11 +204,16 @@ export function buildCliEstimateSystemText(
   const prompt = opts.agentPrompt?.trim() || DEFAULT_PROMPT_ESTIMATE_BASELINE;
 
   const toolNames = resolveDefaultCliToolNames(resolveEstimateEnv(opts.env));
+  // 引导段按**暴露面**算，与生产 localLoop（agentConfig.exposedToolNames）同口径。
+  const guidanceToolNames = resolveExposedCliToolNames(
+    toolNames,
+    resolveEstimateEnv(opts.env),
+  );
 
-  const guidance = buildRuntimeGuidanceBlocks(toolNames);
+  const guidance = buildRuntimeGuidanceBlocks(guidanceToolNames);
   // Same table the runtimes inject, so the estimate tracks the orchestration /
   // review-gate sections too.
-  const toolSections = resolveToolGuidedSections(toolNames, {
+  const toolSections = resolveToolGuidedSections(guidanceToolNames, {
     callerModel: opts.model?.trim() || undefined,
     callerIsPoolTop: opts.callerIsPoolTop,
   });

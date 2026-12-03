@@ -7,7 +7,7 @@ import { asTrimmedString } from "core/trimmedString";
 import { parseSkillDocProtocol } from "ai/skills/skillDocProtocol";
 import { isSkillSummaryMarker } from "ai/skills/skillSummaryMarker";
 import { setDialogExtraReferencesAction } from "chat/dialog/actions/setDialogExtraReferencesAction";
-import { selectById } from "database/dbSlice";
+import { selectById, selectEntities } from "database/dbSlice";
 import type { DialogConfig, ReferenceItem } from "app/types";
 import { resolveToolAttributionContext } from "./memoryToolContext";
 import { isDialogRecordKeyForId } from "database/dialogKey";
@@ -39,7 +39,7 @@ export const loadSkillFunctionSchema = {
     "执行器支持范围：服务端支持 space/builtin，本地 CLI/desktop 支持 builtin/project；Web 客户端支持 name 与 space/builtin 精确引用，不支持 project。",
     "找不到对应 skill 时返回当前可用的 skill 名称列表（不报错）；精确引用不回退到同名 skill。",
     "系统内置写代码技能：对话转向写代码时用 loadSkill(\"coding\") 载入写代码能力与代码审查纪律（含 review 角色切割）。",
-    "系统内置专职技能：feedback（反馈收集）/ agent-creator（创建 Agent）/ app-builder（应用构建），同样可直接 loadSkill 载入。",
+    "系统内置专职技能：feedback（反馈收集）/ agent-creator（创建 Agent）/ nolo-app（Nolo 应用）/ automation（自动化）/ memory（记忆管理），同样可直接 loadSkill 载入。",
   ].join("\n"),
   parameters: {
     type: "object",
@@ -295,10 +295,10 @@ export async function loadSkillFunc(
     requireAgentKey: false, errorLabel: "loadSkill: 无法确定归属",
   });
   // The shared resolver has verified that this identity matches exactly one loaded record.
-  const dialogKey = context?.dialogKey?.trim() || Object.keys(state.db.entities).find(
-    (key) => isDialogRecordKeyForId(key, attribution.dialogId) &&
-      state.db.entities[key]?.id?.trim() === attribution.dialogId,
-  )!;
+  const dialogKey = context?.dialogKey?.trim() || Object.entries(selectEntities(state)).find(
+    ([key, record]) => isDialogRecordKeyForId(key, attribution.dialogId) &&
+      record?.id?.trim() === attribution.dialogId,
+  )?.[0]!;
 
 
   const candidates = await listSkillCandidates(thunkApi);

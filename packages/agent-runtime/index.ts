@@ -238,7 +238,17 @@ export type {
   DesktopAgentRuntimeDialogHistorySnapshot,
 } from "./desktopRequestSnapshot";
 export { dialogMessageRecordToAgentRuntimeMessage } from "./dialogMessageRecord";
-export { buildAgentRuntimeDialogWritePlan } from "./dialogWritePlan";
+export {
+  buildAgentRuntimeDialogWritePlan,
+  extractLastUserText,
+  resolveFallbackDialogTitle,
+} from "./dialogWritePlan";
+export {
+  buildDialogLocalRuntimeMetadata,
+  readDialogOriginMetadata,
+  type DialogLocalRuntimeMetadata,
+  type DialogOriginMetadata,
+} from "./dialogWritePlan";
 export {
   createHybridRecordStore,
   parseSyncServersEnv,
@@ -426,21 +436,6 @@ export type {
   LocalTurnInjection,
   RuntimeProviderFailure,
 } from "./types";
-export type {
-  AntigravityProviderEvent,
-  AntigravityProviderFailure,
-  AntigravityRuntimeResult,
-  AntigravitySemanticResult,
-} from "./antigravitySemanticTypes";
-
-export {
-  fetchAntigravityCloudCodeCompletion,
-  normalizeAntigravityCompletion,
-  resolveAntigravityFinishReason,
-  snapshotAntigravityProviderCall,
-  type AntigravityProviderCallSnapshot,
-} from "./antigravityCloudCodeProvider";
-
 export {
   assertCloudGrantAllowed,
   createCloudCredentialGrant,

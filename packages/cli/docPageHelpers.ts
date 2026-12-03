@@ -1,17 +1,13 @@
 import { readFileSync } from "node:fs";
+import { readCliOptionOptional } from "./cliParseArgs";
 import { ulid } from "ulid";
 
-function getCliArg(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  return idx !== -1 ? args[idx + 1] : undefined;
-}
-
 export function readBodyArg(args: string[], fallback = "") {
-  const bodyFile = getCliArg(args, "--body-file");
+  const bodyFile = readCliOptionOptional(args, "--body-file");
   if (bodyFile !== undefined) {
     return readFileSync(bodyFile, "utf8");
   }
-  return getCliArg(args, "--body") ?? fallback;
+  return readCliOptionOptional(args, "--body", { allowLeadingDash: true }) ?? fallback;
 }
 
 function textToSlate(text: string) {

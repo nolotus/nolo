@@ -1,5 +1,5 @@
 import { isExternalSessionKind } from "./githubAuthContract";
-import { Base64 } from "js-base64";
+import { Base64 } from "./base64";
 import { normalizeServerOrigin } from "./serverOrigin";
 
 /** Routing restriction only, never token verification or an authorization grant. */

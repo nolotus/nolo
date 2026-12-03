@@ -1,0 +1,141 @@
+/**
+ * Single Source of Truth (SSOT) for Nolo App creation & UI design specification.
+ *
+ * Shared by:
+ * - Internal Nolo `nolo-app` specialist skill (`packages/ai/skills/specialistSkills.ts`)
+ * - External Outbound MCP static resource `nolo://guides/app-creation`
+ *   (`packages/server/mcp-outbound/server.ts`)
+ * - App templates metadata & starter baseline (`packages/app/constants/appTemplates.ts`,
+ *   `packages/server/managedApps/workerTemplate.ts`)
+ *
+ * Clearly separates three layers so general design principles, Nolo platform
+ * contracts, and user personal aesthetic preferences never conflict:
+ * 1. General Design & Engineering Principles (11 framework-agnostic defaults)
+ * 2. Nolo Platform Technical Conventions (theme tokens, SSR/Worker, Runtime SDK, edit guard)
+ * 3. User Aesthetic Preferences & Skill Boundaries (brand/style freedom, unslop-ui, design-taste-frontend)
+ */
+
+export const APP_CREATION_GUIDE_RESOURCE_URI = "nolo://guides/app-creation" as const;
+
+export interface AppDesignPrinciple {
+  readonly number: number;
+  readonly id: string;
+  readonly title: string;
+  readonly rule: string;
+}
+
+export const APP_DESIGN_PRINCIPLES: readonly AppDesignPrinciple[] = [
+  {
+    number: 1,
+    id: "mobile-first-responsive",
+    title: "Mobile-first 响应式布局",
+    rule: "默认按 Mobile-first 设计，兼容手机、平板和桌面端；使用流体布局与合理断点，避免横向溢出与内容裁切。",
+  },
+  {
+    number: 2,
+    id: "light-dark-system-theme",
+    title: "浅色 / 深色 / 跟随系统主题",
+    rule: "默认支持浅色、深色及跟随系统主题（prefers-color-scheme + data-theme=\"light\"|\"dark\"）；已有主题机制优先复用，不另起炉灶。",
+  },
+  {
+    number: 3,
+    id: "semantic-design-tokens",
+    title: "语义化 Design Tokens",
+    rule: "使用语义化 Design Tokens 统一颜色、字体、字号、间距、圆角、阴影及交互状态（hover / active / focus / disabled），不散落魔法值。",
+  },
+  {
+    number: 4,
+    id: "centralized-styles",
+    title: "样式集中管理",
+    rule: "将主题变量与公共样式集中在 token / theme / 公共样式层，避免在业务组件中大量硬编码视觉参数。",
+  },
+  {
+    number: 5,
+    id: "component-reuse",
+    title: "优先复用已有组件",
+    rule: "优先复用项目已有组件、原语与样式类，不为每个页面或区块重复实现相同按钮、卡片、表单、弹窗或状态视图。",
+  },
+  {
+    number: 6,
+    id: "visual-hierarchy-whitespace",
+    title: "清晰视觉层级与克制留白",
+    rule: "保持清晰的排版层级和适当留白，突出核心内容与主操作，避免滥用渐变、重边框、嵌套卡片和无意义装饰。",
+  },
+  {
+    number: 7,
+    id: "purposeful-media-motion",
+    title: "按场景克制使用 Icon、图片与动画",
+    rule: "仅在有助于信息辨识、反馈或品牌表达时使用 Icon、图片和微动效，不添加干扰阅读的无意义装饰。",
+  },
+  {
+    number: 8,
+    id: "a11y-touch-safe-area-motion",
+    title: "触屏、键盘、无障碍、安全区域与 Reduced Motion",
+    rule: "保证 ≥44px 触控热区、完整键盘导航与 :focus-visible、语义化 HTML/ARIA 标签、env(safe-area-inset-*) 适配及 @media (prefers-reduced-motion: reduce) 降级。",
+  },
+  {
+    number: 9,
+    id: "complete-ui-states",
+    title: "完整的交互与数据状态处理",
+    rule: "完整处理 Loading、Empty、Error、Success、Disabled 等状态，提供明确反馈与可恢复操作（如重试或空态引导）。",
+  },
+  {
+    number: 10,
+    id: "inherit-existing-design-system",
+    title: "修改已有 App 时继承原设计系统",
+    rule: "迭代已有 App 时继承其现有设计系统、token 与组件结构，不因局部需求随意重构整个界面或连带改动未点名区域。",
+  },
+  {
+    number: 11,
+    id: "preserve-functionality-and-security",
+    title: "不因视觉修改破坏功能、数据与安全隔离",
+    rule: "任何视觉与布局调整都不得破坏已有业务逻辑、数据流、nolo.app.json 资源绑定或沙箱安全隔离。",
+  },
+] as const;
+
+export const APP_CREATION_SPEC_MARKDOWN: string = [
+  "# Nolo App 创建与 UI 设计规范（唯一真相源）",
+  "",
+  "> 适用于所有内部 Nolo Agent（`nolo-app`）与外部 MCP Agent（`nolo://guides/app-creation`）。",
+  "> 本规范明确区分三层：**通用设计与工程原则**、**Nolo 平台技术规范**、**用户个人审美偏好**。",
+  "> 不强制所有 App 使用相同 UI 框架或视觉风格；简单 App 优先保持轻量，不引入不必要依赖。",
+  "",
+  "## 一、通用设计与工程原则（11 条默认规范）",
+  "",
+  ...APP_DESIGN_PRINCIPLES.map((p) => `${p.number}. **${p.title}**：${p.rule}`),
+  "",
+  "## 二、Nolo 平台技术规范",
+  "",
+  "### 1. 技术栈与轻量原则",
+  "- 不强绑特定 UI 框架：内部新建与维护默认优先 Nolo React SSR/SSG + SPA（`framework: \"nolo-react\", renderMode: \"ssr\", ssrHydration: \"initialPath\"`）；外部 Managed Git / 轻量应用可选用 `nolo-react` 模板或 `worker-html`（`index.ts` + `src/page.ts`）。",
+  "- Nolo React 多页面应用统一使用轻量独立的 `nolo/router`（与 bun-nolo 主站及外部独立部署 App 共享同一套零依赖 Router Core + React Adapter，不引入 React Router / TanStack Router / Next.js / Remix），在 `src/routes.tsx` 维护唯一共享路由表，同时供 `src/entry.server.tsx`（`renderNoloApp`）与 `src/entry.client.tsx`（`NoloRouter` + `readNoloAppManifest`）复用：静态路由构建期 SSG、动态路由（如 `/posts/:slug`）与 404 请求期 SSR、Hydration 后客户端 SPA 无刷新切页并同步每页 SEO `meta`；公共 `<Layout />`、全局状态与 `window.NoloAppSdk.connect()` 放在 `<Outlet />` 之外以保持连接与状态稳定；脱离 Nolo 平台独立部署时可直接使用同一套路由定义与标准 API（`BrowserRouter`、`StaticRouter`、`MemoryRouter`、`Link`、`NavLink`、`Outlet`、`useNavigate`、`useLocation`、`useParams`、`useSearchParams`）。",
+  "- 简单 App 直接使用原生 CSS Custom Properties + 语义化 HTML 即可，不为了简单页面引入重型样式框架或冗余依赖。",
+  "",
+  "### 2. 主题与语义化 Token 约定",
+  "- Nolo 平台样式基线位于 `packages/app/theme/theme-ui.css`（约定 `:root`、`:root[data-theme=\"dark\"]`、`:focus-visible` 与 `forced-colors`）。",
+  "- 独立沙箱 App 应在集中样式表或最小 token 文件（如 `tokens.css` / `theme.ts`）定义语义化变量（颜色、排版、间距、圆角、阴影、动效），通过 `@media (prefers-color-scheme: dark)` 跟随系统，并支持 `data-theme=\"light\" | \"dark\"` 显式切换。",
+  "- 需要明暗模式或与 Nolo 视觉体系对齐的 App 可直接使用内置 `@nolo/theme`（`resolveTheme` / `generateThemeCss` / `getThemeBootstrapScript`）与 `@nolo/theme/react`（`ThemeProvider` / `useTheme` / `useThemeTokens`），零第三方依赖且支持 SSR 防闪烁；不强制覆盖 App 自定义品牌视觉风格。",
+  "- 移动端页面声明 `viewport-fit=cover`，关键顶栏/底栏使用 `env(safe-area-inset-*)`；所有过渡动画遵循 `@media (prefers-reduced-motion: reduce)`。",
+  "",
+  "### 3. 官方数据读写与安全隔离（Runtime SDK / 资源绑定）",
+  "- 读写 Nolo 表格、文档页面、附件、Agent 或读取当前应用用户身份时：",
+  "  1. 在 `nolo.app.json` 中声明固定资源 `alias` 与最小权限 `operations`；",
+  "  2. 通过资源绑定将真实资源授权给该 `alias`（前端代码只引用 `alias`，绝不硬编码真实 `tableId` / `tenantId` / 用户 token）；",
+  "  3. 在页面中加载 `/api/apps/sdk/nolo-app-sdk.js`，通过 `const nolo = await window.NoloAppSdk.connect()` 调用 `nolo.table(alias)`（`describe` / `query` / `get` / `insert` / `update` / `upsert`）、`nolo.page(alias)`、`nolo.attachment(alias)`、`nolo.agent(alias)` 或 `nolo.auth.getUser()`。",
+  "- 公开网页收集表单（无需登录访客提交）走 `publicIntake` + `/api/table/public-submit`，不在公开代码中暴露私有凭据或内部 ID。",
+  "- 使用 Runtime SDK 或 `nolo.app.json` 资源时，部署返回的 `deployment.url` 已由平台自动路由至 Trusted App Host，直接访问该 URL，不要手动拼接 `/host`。",
+  "",
+  "### 4. 已有 App 的局部修改保护",
+  "- 修改已有 App 前先读取现有源码与样式结构（内部用 `appRead` / `appFileSearch` / `appFileRead`；外部 MCP 用 `get_app` / `read_app_source`）。",
+  "- 局部视觉微调优先收敛在既有 token/theme/css 文件或命中的局部元素；不新增无关文件、不删除现有文件、不改未点名元素，也不触碰 `nolo.app.json`、事件逻辑与数据流（与 `appEditGuard` 守卫规则一致）。",
+  "",
+  "### 5. 多语言国际化（按需接入，不强制）",
+  "- **单语言 App 不强制接入 i18n**：个人工具、内部看板或明确单语言页面直接写语义化文案，避免无谓的词典拆文件与间接层。",
+  "- **多语言 / 面向海外用户的 App 统一使用内置 `@nolo/i18n`**（零依赖、与 Nolo 主站和官网同构，禁止另行安装 `i18next` / `react-i18next` / `next-intl`）：通过 `createI18n({ defaultLocale, locales, messages })`（`@nolo/i18n`）与 `I18nProvider` / `useT`（`@nolo/i18n/react`）接入；句中链接与富文本使用 `t.rich(key, { link: (c) => <a ...>{c}</a> })`，日期/货币格式化直接使用原生 `Intl`。",
+  "",
+  "## 三、用户个人审美偏好与既有 UI 技能边界",
+  "",
+  "- **用户审美优先于默认中性视觉**：本规范提供的是可用性、响应式、主题与工程底线，不限制品牌调性、配色方案、信息密度或行业美学。用户明确表达的个人审美偏好优先采用，但不得牺牲无障碍对比度、响应式布局、状态完整性和安全隔离。",
+  "- **`unslop-ui`（内置按需技能）**：专注于既有页面的文案去冗余、装饰标签清理与图表噪音精简，默认不改视觉风格，与本规范互补而不重复。",
+  "- **`design-taste-frontend`（本地可选参考）**：仅在需要 dashboard / settings / inbox 等界面排版与细节灵感时按需参考，不是强制门禁，也不覆盖本规范与用户约束。",
+].join("\n");

@@ -8,7 +8,6 @@ import { useCurrentUser, useIsLoggedIn, useToken } from "identity";
 
 import { ClientLocalePending, useHomeLocaleGate } from "app/i18n/clientLocaleGate";
 
-import HomeLanding from "./HomeLanding";
 import HomePaneSkeleton from "./HomePaneSkeleton";
 
 // 登录态聊天面板（含 `useMyContentItems` 的 IndexedDB 依赖链）与桌面引导只在
@@ -91,15 +90,19 @@ const Home = () => {
             <Suspense fallback={<HomePaneSkeleton />}>
               <DesktopAgentOnboarding onDismiss={handleDismissOnboarding} />
             </Suspense>
-          ) : showAuthedHome ? (
+          ) : !hasMounted || showAuthedHome ? (
             <Suspense fallback={<HomePaneSkeleton />}>
-              <AuthedHomeChat />
+              {showAuthedHome ? <AuthedHomeChat /> : <HomePaneSkeleton />}
             </Suspense>
           ) : (
-            <>
-              {!isDesktopUi && <HomeLanding />}
-
-            </>
+            <div style={{ display: "grid", placeItems: "center", minHeight: "60vh", padding: "32px", textAlign: "center" }}>
+              <div>
+                <h1 style={{ margin: "0 0 12px", fontSize: "24px", fontWeight: 600 }}>Nolo</h1>
+                <a href="/login?returnTo=%2Fchat" style={{ display: "inline-block", padding: "10px 20px", borderRadius: "999px", textDecoration: "none", background: "var(--text, #1f2733)", color: "var(--background, #fff)" }}>
+                  登录 / 打开工作台
+                </a>
+              </div>
+            </div>
           )}
 
         </main>

@@ -18,9 +18,7 @@ import React, {
 } from "react";
 import { NavLink } from "app/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { deleteDbKey } from "app/hooks/deleteDbKey";
-import type { DeleteContentCommand } from "./components/useDeleteContentEntry";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   getSnapshot as getRecentlyCreatedSnapshot,
   isRecentlyCreated,
@@ -83,8 +81,6 @@ import { selectEntities } from "database/dbSlice";
 import AgentAvatar from "ai/agent/web/AgentAvatar";
 import ContentIcon from "render/contentIcon/ContentIcon";
 
-import DeleteContentButton from "./components/DeleteContentButton";
-import { canDeleteSidebarItem } from "./canDeleteSidebarItem";
 import { IconButton } from "./SidebarItemActions";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 
@@ -172,6 +168,15 @@ export interface SidebarItemRowProps {
   aggregatedRunning?: boolean;
 }
 
+const IMPORT_SOURCE_LABELS: Record<string, string> = {
+  chatgpt: "ChatGPT",
+  claude: "Claude",
+  deepseek: "DeepSeek",
+  grok: "Grok",
+  gemini: "Gemini",
+  nolo: "Nolo",
+};
+
 function SidebarItemRow({
   contentKey,
   type,
@@ -209,12 +214,6 @@ function SidebarItemRow({
 }: SidebarItemRowProps) {
   const { t } = useTranslation("space");
   const dispatch = useAppDispatch();
-  // 删除命令：本文件是既有 Redux 消费端，由它把 deleteDbKey thunk 与 dispatch 绑成
-  // 领域命令下传（DeleteContentButton / useDeleteContentEntry 自身不碰 Redux）。
-  const runDelete = useCallback<DeleteContentCommand>(
-    (input, spaceId, options) => dispatch(deleteDbKey(input, spaceId, options)),
-    [dispatch]
-  );
   const currentUserId = useUserId();
   const currentSpaceId = useCurrentSpaceId();
 
@@ -389,11 +388,6 @@ function SidebarItemRow({
   const showContextMenu = type !== "app";
   const showMoreMenu = showContextMenu || type === "app";
   // 删除内容本体只对自有内容开放；他人内容即使可管理空间也不给这个入口。
-  const canDeleteOwnedContent = canDeleteSidebarItem({
-    type,
-    readOnly,
-    canDeleteContent,
-  });
   const canEditInSpace = Boolean(effectiveSpaceId);
   const canMoveToSpace = type !== "app";
   // 「加入对话」已移入「更多」菜单；行内改为置顶按钮，可见性改由 pinAction 决定。
@@ -663,13 +657,25 @@ function SidebarItemRow({
                 {displayTitle}
               </span>
             ) : (
-              <span
-                {...stylex.props(styles.title, isActive && styles.titleActive, isChildRow && styles.titleChild)}
-                data-status={dialogStatusTone}
-                title={displayTitle}
-              >
-                {displayTitle}
-              </span>
+              <>
+                <span
+                  {...stylex.props(styles.title, isActive && styles.titleActive, isChildRow && styles.titleChild)}
+                  data-status={dialogStatusTone}
+                  title={displayTitle}
+                >
+                  {displayTitle}
+                </span>
+                {type === "dialog" &&
+                  typeof entity?.importMeta?.source === "string" &&
+                  Object.hasOwn(IMPORT_SOURCE_LABELS, entity.importMeta.source) && (
+                    <span
+                      {...stylex.props(styles.importSourceBadge)}
+                      data-import-source={entity.importMeta.source}
+                    >
+                      {IMPORT_SOURCE_LABELS[entity.importMeta.source]}
+                    </span>
+                  )}
+              </>
             )}
           </NavLink>
         )}
@@ -690,18 +696,6 @@ function SidebarItemRow({
                 label={pinAction.pinned ? t("unpin") : t("pin")}
                 title={pinAction.pinned ? t("unpin") : t("pin")}
                 aria-pressed={pinAction.pinned}
-              />
-            )}
-            {canDeleteOwnedContent && (
-              <DeleteContentButton
-                runDelete={runDelete}
-                contentKey={contentKey}
-                title={displayTitle}
-                spaceIdOverride={effectiveSpaceId}
-                sourceServerOrigin={sourceServerOrigin}
-                className={stylex.props(styles.actionButton).className}
-                aria-label={t("common:delete")}
-                htmlTitle={t("common:delete")}
               />
             )}
             {showMoreMenu && (

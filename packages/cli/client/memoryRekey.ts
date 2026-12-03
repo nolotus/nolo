@@ -3,7 +3,7 @@
  * to the cloud account (owner={user,accountUserId}) after a successful login.
  *
  * Flow: scan local owner range → upload items to POST /api/memory/rekey →
- * delete local items by snapshot ids (race-safe against background writes).
+ * delete acknowledged legacy ids and archive acknowledged vNext snapshots.
  *
  * Triggered from the login flow (see wireRekeyAfterLogin in authCommands.ts).
  * Failures are logged and never block login — rekey is an enhancement, not a
@@ -12,6 +12,8 @@
 import { deleteMemoriesForOwnerFromDb } from "ai/memory/delete";
 import { createMemoryKey, memoryOwnerRange } from "database/keys";
 import type { MemoryItem } from "ai/memory/types";
+import { archiveRekeyedExplicitSnapshots, scanExplicitRekeyBatches } from "ai/memory/vnext/explicitItems";
+import type { ExplicitRekeyItem } from "ai/memory/vnext/explicitRekey";
 
 export interface PerformLocalMemoryRekeyArgs {
   /** Local LevelDB handle (CliLocalRuntimeDb or compatible). */
@@ -29,6 +31,7 @@ export interface PerformLocalMemoryRekeyArgs {
 export interface RekeyResult {
   migrated: number;
   merged: number;
+  conflicts?: number;
 }
 
 /**
@@ -60,31 +63,12 @@ async function scanLocalMemoryItems(
   return items.filter((item): item is MemoryItem => !!item);
 }
 
-/**
- * Perform the local→cloud memory rekey.
- *
- * Steps:
- * 1. Scan local owner range (read-only).
- * 2. If empty, return {migrated:0, merged:0} immediately.
- * 3. POST items to /api/memory/rekey with Bearer auth.
- * 4. On 2xx: delete local items by snapshot ids (race-safe). Return counts.
- * 5. On non-2xx: throw — caller logs and keeps local data intact.
- */
-export async function performLocalMemoryRekey(
-  args: PerformLocalMemoryRekeyArgs
-): Promise<RekeyResult> {
-  const { localDb, authToken, serverUrl, machineId } = args;
+async function uploadRekeyBatch(
+  args: PerformLocalMemoryRekeyArgs,
+  payload: { items: MemoryItem[]; explicitItems?: ExplicitRekeyItem[] },
+) {
+  const { authToken, serverUrl } = args;
   const fetchImpl = args.fetchImpl ?? fetch;
-
-  const items = await scanLocalMemoryItems(localDb, machineId);
-  if (items.length === 0) {
-    return { migrated: 0, merged: 0 };
-  }
-
-  // Snapshot ids before upload — guards against background remember writes
-  // that happen between scan and delete (new ulids won't be in this set).
-  const snapshotIds = items.map((item) => item.id);
-
   // 30s timeout — rekey runs after login; a hang here would stall the login
   // command. On timeout the fetch rejects → caller try/catch logs + keeps local
   // data intact, login proceeds. AbortSignal.timeout is available in Bun/Node 18+.
@@ -94,7 +78,7 @@ export async function performLocalMemoryRekey(
       Authorization: `Bearer ${authToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ items }),
+    body: JSON.stringify(payload),
     signal: AbortSignal?.timeout?.(30_000),
   } as any).catch((e: any) => {
     if (e?.name === "TimeoutError" || e?.name === "AbortError") {
@@ -116,17 +100,41 @@ export async function performLocalMemoryRekey(
     );
   }
 
-  const body = await response.json().catch(() => ({} as any));
-  const migrated = typeof body?.migratedCount === "number" ? body.migratedCount : 0;
-  const merged = typeof body?.mergedCount === "number" ? body.mergedCount : 0;
+  return response.json().catch(() => ({} as any));
+}
 
-  // Delete local items by snapshot ids only — never delete items written
-  // after the snapshot (new ulids from background remember).
-  await deleteMemoriesForOwnerFromDb(
-    localDb,
-    { ownerType: "user", ownerId: machineId },
-    { ids: snapshotIds }
-  );
+export async function performLocalMemoryRekey(args: PerformLocalMemoryRekeyArgs): Promise<RekeyResult> {
+  const { localDb, machineId } = args;
+  let items = await scanLocalMemoryItems(localDb, machineId);
+  let migrated = 0, merged = 0, conflicts = 0;
 
-  return { migrated, merged };
+  for await (const snapshots of scanExplicitRekeyBatches(localDb, machineId)) {
+    const body = await uploadRekeyBatch(args, { items, explicitItems: snapshots.map(({ item }) => item) });
+    const results: unknown = body?.explicitResults;
+    if (body?.success !== true || !Array.isArray(results) || results.length !== snapshots.length ||
+        results.some((result) => result !== "created" && result !== "no_op" && result !== "conflict")) {
+      throw new Error("server did not acknowledge explicit memory rekey; local copies kept");
+    }
+    await archiveRekeyedExplicitSnapshots(localDb, snapshots.filter((_, index) => results[index] !== "conflict"));
+    conflicts += results.filter((result) => result === "conflict").length;
+    migrated += typeof body.migratedCount === "number" ? body.migratedCount : 0;
+    merged += typeof body.mergedCount === "number" ? body.mergedCount : 0;
+    await deleteLegacySnapshot(localDb, machineId, items);
+    items = [];
+  }
+  if (items.length > 0) {
+    const body = await uploadRekeyBatch(args, { items });
+    migrated = typeof body?.migratedCount === "number" ? body.migratedCount : 0;
+    merged = typeof body?.mergedCount === "number" ? body.mergedCount : 0;
+    await deleteLegacySnapshot(localDb, machineId, items);
+  }
+  return { migrated, merged, ...(conflicts > 0 ? { conflicts } : {}) };
+}
+
+async function deleteLegacySnapshot(localDb: any, machineId: string, items: MemoryItem[]) {
+  if (items.length === 0) return;
+  // Only ids included in the upload, never new legacy writes during rekey.
+  await deleteMemoriesForOwnerFromDb(localDb, { ownerType: "user", ownerId: machineId }, {
+    ids: items.map((item) => item.id),
+  });
 }

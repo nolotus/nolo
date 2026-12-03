@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "app/i18n/react";
 import {
   LuChevronDown,
   LuChevronUp,
@@ -21,7 +21,7 @@ interface ChatConfigSectionsProps {
   onShowNewFileDiffChange: (value: boolean) => void;
   showShellTreeOutput: boolean;
   onShowShellTreeOutputChange: (value: boolean) => void;
-  autoApproveSelfUpdateFields: AgentUpdateField[];
+  autoApproveSelfUpdateFields: readonly AgentUpdateField[];
   onToggleAutoApproveSelfUpdateField: (field: AgentUpdateField) => void;
   aiRecentContentLimit: number;
   onAiRecentContentLimitChange: (value: number) => void;
