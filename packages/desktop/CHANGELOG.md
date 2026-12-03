@@ -1,4 +1,11 @@
 
+## 0.280.0-alpha.1 (2026-12-03)
+
+### Features
+
+* **space:** Wave 1B unified spaceApiClient and atomic remote removeMemberAction ([891c479](https://github.com/nolotus/bun-nolo/commit/891c47995ff224eeb6e9f894081bde8972c11d2f))
+
+
 ## 0.279.0-alpha.1 (2026-12-03)
 
 ### Features
