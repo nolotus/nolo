@@ -1,4 +1,16 @@
 
+## 0.261.0-alpha.1 (2026-12-03)
+
+### Features
+
+* **mcp-outbound:** wire multi-cloud runtimeKey dispatch and owned update_agent ([12f2c85](https://github.com/nolotus/bun-nolo/commit/12f2c8599247e17db5e28903a6f15201e49f5825))
+* **space:** unify atomic Space and Item CRUD across server, MCP, and CLI ([76db223](https://github.com/nolotus/bun-nolo/commit/76db2237b05b64d315159fd3a7ed1182a9768493))
+
+### Bug Fixes
+
+* **database:** default to single-origin server and prevent CliAuthorize auth flash ([56c1530](https://github.com/nolotus/bun-nolo/commit/56c1530bcda46f4eab2000a1824cd9f6171b3f79))
+
+
 ## 0.260.0-alpha.1 (2026-12-03)
 
 ### Features

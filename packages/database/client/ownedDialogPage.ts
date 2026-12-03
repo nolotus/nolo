@@ -78,6 +78,35 @@ export const toOwnedDialogSummary = (raw: unknown): OwnedDialogSummary | null =>
  * Reads the opt-in listing endpoint. This fetches user-owned dialogs only.
  * Shared Space content and device-local dialogs require separate aggregation.
  */
+export class OwnedDialogPageHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Dialog page request failed: ${status}`);
+    this.name = "OwnedDialogPageHttpError";
+    this.status = status;
+  }
+}
+
+const TERMINAL_OWNED_DIALOG_HTTP_STATUSES = new Set([400, 401, 403, 404, 410]);
+
+/**
+ * 区分终态 HTTP 错误（400/401/403/404/410）与可恢复瞬态故障（网络中断/408/429/5xx）。
+ * 终态来源（例如次级节点鉴权不匹配或不支持该端点）必须立即收口，不得退避重试。
+ */
+export const isTerminalOwnedDialogError = (error: unknown): boolean => {
+  if (error instanceof OwnedDialogPageHttpError) {
+    return TERMINAL_OWNED_DIALOG_HTTP_STATUSES.has(error.status);
+  }
+  if (error && typeof error === "object" && "status" in error) {
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === "number") {
+      return TERMINAL_OWNED_DIALOG_HTTP_STATUSES.has(status);
+    }
+  }
+  return false;
+};
+
 export async function fetchOwnedDialogPage(
   request: OwnedDialogPageRequest,
 ): Promise<{ records: OwnedDialogSummary[]; nextCursor: string | null }> {
@@ -97,7 +126,7 @@ export async function fetchOwnedDialogPage(
       dialogPage: true,
     },
   });
-  if (!response.ok) throw new Error(`Dialog page request failed: ${response.status}`);
+  if (!response.ok) throw new OwnedDialogPageHttpError(response.status);
   const payload: unknown = await response.json();
   if (!payload || typeof payload !== "object") throw new Error("Invalid dialog page response");
   const data = (payload as { data?: unknown }).data;

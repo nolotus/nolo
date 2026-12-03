@@ -31,5 +31,33 @@ export function getSpaceInternalCommandEntries(): CommandEntry[] {
       const { runSpacePruneCommand } = await import("./spacePruneCommand");
       return runSpacePruneCommand(args, deps);
     }),
+    createEnvCommand(["space", "update"], "Update a space's name, description, or visibility", async (args, deps) => {
+      const { runSpaceUpdateCommand } = await import("./spaceCommands");
+      return runSpaceUpdateCommand(args, deps);
+    }),
+    createEnvCommand(["space", "delete"], "Delete a space with item disposition and optional dry-run", async (args, deps) => {
+      const { runSpaceDeleteCommand } = await import("./spaceCommands");
+      return runSpaceDeleteCommand(args, deps);
+    }),
+    createEnvCommand(["space", "merge"], "Merge one or more spaces into a target space", async (args, deps) => {
+      const { runSpaceMergeCommand } = await import("./spaceCommands");
+      return runSpaceMergeCommand(args, deps);
+    }),
+    createEnvCommand(["space", "items"], "List items in a space", async (args, deps) => {
+      const { runSpaceItemsListCommand } = await import("./spaceCommands");
+      return runSpaceItemsListCommand(args, deps);
+    }),
+    createEnvCommand(["space", "move"], "Move items to a target space or unlink them", async (args, deps) => {
+      const { runSpaceItemsMoveCommand } = await import("./spaceCommands");
+      return runSpaceItemsMoveCommand(args, deps);
+    }),
+    createEnvCommand(["space", "unlink"], "Unlink items from a space without deleting them", async (args, deps) => {
+      const { runSpaceItemsUnlinkCommand } = await import("./spaceCommands");
+      return runSpaceItemsUnlinkCommand(args, deps);
+    }),
+    createEnvCommand(["space", "delete-items"], "Delete owned items and remove them from their space", async (args, deps) => {
+      const { runSpaceItemsDeleteCommand } = await import("./spaceCommands");
+      return runSpaceItemsDeleteCommand(args, deps);
+    }),
   ];
 }

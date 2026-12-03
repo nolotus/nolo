@@ -6,7 +6,6 @@ import { isAllViewDialogImageAttachment } from "./sidebar/allViewSearch";
 import { WorkDialogSpaceGroups, WorkDialogCategoryGroups } from "./WorkDialogSpaceGroups";
 import { WORK_SPACE_NAME_TTL_MS, readCachedSpaceRecord, hasMultipleWorkSpaceGroups, projectWorkSpaceDirectories, collectClaimedDirectoryKeys, resolveActiveSpaceGroupId, groupWorkDialogsByCategory, areWorkSpaceRecordsEquivalent, type WorkSpaceRecord, groupWorkDialogsBySpace, canManageSpaceCategories, isSpaceManager, resolveRowOwnership, resolveContentRowCapability, type ContentRowCapability } from "./sidebar/workDialogSpaceGroups";
 import { useContentOwnershipEvidence } from "./sidebar/useContentOwnershipEvidence";
-import { mergeSharedHistoryItems } from "./sharedHistoryMerge";
 import { isAgentRowUnread } from "./sidebar/agentUnread";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -30,8 +29,6 @@ import { runSidebarViewTransition } from "./sidebar/sidebarViewTransitions";
 import { SidebarAppDeleteDialog } from "create/space/SidebarAppDeleteDialog";
 import { UnlinkContentFromSpaceDialog } from "create/space/UnlinkContentFromSpaceDialog";
 import type { HomeScope } from "./homeScopeProjection";
-import { useSharedSpaceDialogPages } from "database/hooks/useSharedSpaceDialogPages";
-import type { SharedSpaceDialogSummary } from "database/client/sharedSpaceDialogPage";
 import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
 import { selectOptionalEntities } from "database/dbSlice";
 import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId } from "database/authority/deviceLocal";
@@ -83,12 +80,8 @@ const entityOwnerIdFrom = (record: any): string | null => {
   return ownerId || null;
 };
 
-/**
- * 列表行来源：本地条目（含本人缓存）与空间共享摘要共用同一批行。
- * 摘要只带服务器列出的字段——既没有置顶归属，也没有来源服务器，
- * 因此只能在数据本身带该字段时读取，不能按本地条目字段硬读。
- */
-type WorkRowSourceItem = MyContentListItem | SharedSpaceDialogSummary;
+/** 列表行来源：本地投影条目（含本人缓存与空间目录投影）。 */
+type WorkRowSourceItem = MyContentListItem;
 
 /** 置顶归属：共享摘要没有 pinned，缺失返回 undefined，由调用方决定语义。 */
 const pinnedOfSourceItem = (item: WorkRowSourceItem): boolean | undefined =>
@@ -153,53 +146,35 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   dbEntitiesRef.current = dbEntities;
   const memberSpacesRef = useRef(memberSpaces);
   memberSpacesRef.current = memberSpaces;
-  const sharedEnabled = homeScope.kind === "all" &&
+  const remoteDirectoryEnabled = homeScope.kind === "all" &&
     Boolean(runtime.currentUserId && runtime.currentToken) && runtime.currentUserId === userId;
-  const sharedPages = useSharedSpaceDialogPages({
-    enabled: sharedEnabled,
-    spaceIds: memberSpaces.map((space) => space.spaceId),
-    account: runtime.currentUserId ?? "",
-    token: runtime.currentToken ?? "",
-    origins: runtime.syncServers,
-  });
-  const memberSpaceIds = useMemo(() => new Set(memberSpaces
-    .map((space) => normalizeSpaceId(space.spaceId))
-    .filter((spaceId): spaceId is string => Boolean(spaceId))), [memberSpaces]);
-  const sharedItems = useMemo(() => sharedEnabled ? mergeSharedHistoryItems(sharedPages.records.filter((record) =>
-    record.type === "dialog" && record.ownerUserId && record.ownerUserId !== userId &&
-    parseDialogKey(record.contentKey)?.userId === record.ownerUserId &&
-    memberSpaceIds.has(normalizeSpaceId(record.spaceId) ?? "")
-  )) : [], [sharedEnabled, sharedPages.records, userId, memberSpaceIds]);
   const contentByKey = useMemo(() => new Map(items.map((item) => [item.contentKey, item])), [items]);
-  const titles = useMemo(() => new Map([...items, ...sharedItems].map((item) => [item.contentKey, item.title] as const)), [items, sharedItems]);
+  const titles = useMemo(() => new Map(items.map((item) => [item.contentKey, item.title] as const)), [items]);
   const pinnedByKey = useMemo(() => new Map(items.map((item) => [item.contentKey, Boolean(item.pinned)])), [items]);
 
   const eligibleRows = useMemo(() => {
     const byKey = new Map<string, { key: string; updatedAt: number; item: WorkRowSourceItem; shared: boolean }>();
-    const add = (item: WorkRowSourceItem, shared: boolean) => {
+    const add = (item: WorkRowSourceItem) => {
       const parsed = item.type === "dialog" ? parseDialogKey(item.contentKey) : null;
       if (item.type === "dialog") {
-        if (!parsed || (!shared && parsed.userId !== userId && parsed.userId !== "local")) return;
+        if (!parsed || (parsed.userId !== userId && parsed.userId !== "local")) return;
       } else if (homeScope.kind === "project") return;
       const now = Date.now();
-      const eventAt = !shared && parsed?.userId === userId ? dialogEventTimestamps[parsed.dialogId] : undefined;
+      const eventAt = parsed?.userId === userId ? dialogEventTimestamps[parsed.dialogId] : undefined;
       const sourceAt = toTimestamp(item.updatedAt);
       const updatedAt = Math.max(Number.isFinite(sourceAt) && sourceAt <= now ? sourceAt : 0,
         typeof eventAt === "number" && Number.isFinite(eventAt) && eventAt <= now ? eventAt : 0);
       const previous = byKey.get(item.contentKey);
-      if (!previous || updatedAt > previous.updatedAt) byKey.set(item.contentKey, { key: item.contentKey, updatedAt, item, shared });
+      if (!previous || updatedAt > previous.updatedAt) byKey.set(item.contentKey, { key: item.contentKey, updatedAt, item, shared: false });
     };
-    items.forEach((item) => { if (!sessionTombstones.has(item.contentKey)) add(item, false); });
-    sharedItems.forEach((item) => { if (!sessionTombstones.has(item.contentKey)) add(item, true); });
+    items.forEach((item) => { if (!sessionTombstones.has(item.contentKey)) add(item); });
     return [...byKey.values()].sort((a, b) => {
-      // 置顶排序只对自有条目成立：共享摘要没有置顶归属，
-      // 即便共享来源多带了 pinned 字段也不得把它抬到前面（置顶由本人维护）。
-      const pinnedOf = (row: { key: string; shared: boolean; item: WorkRowSourceItem }): boolean =>
-        !row.shared && Boolean(pinnedOfSourceItem(row.item) ?? pinnedByKey.get(row.key));
+      const pinnedOf = (row: { key: string; item: WorkRowSourceItem }): boolean =>
+        Boolean(pinnedOfSourceItem(row.item) ?? pinnedByKey.get(row.key));
       const pinDiff = pinnedFirst({ pinned: pinnedOf(a) }, { pinned: pinnedOf(b) });
       return pinDiff || b.updatedAt - a.updatedAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     });
-  }, [items, sharedItems, userId, dialogEventTimestamps, homeScope.kind, pinnedByKey, sessionTombstones]);
+  }, [items, userId, dialogEventTimestamps, homeScope.kind, pinnedByKey, sessionTombstones]);
   // Group-layer eligibility is independent of the selected type, including dialog-only.
   const rows = useMemo(() => eligibleRows.filter(row =>
     (row.item.type === "dialog" || includeNonDialogs) &&
@@ -207,90 +182,47 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     (typeFilter === "attachment" || !isAllViewDialogImageAttachment(row.item))),
   [eligibleRows, includeNonDialogs, typeFilter]);
   const total = rows.length;
-  const sharedPagesView = sharedPages as typeof sharedPages & { deferredSourceCount?: number; actionableSourceCount?: number; cursorKey?: string };
-  const sharedDeferred = sharedEnabled ? (sharedPagesView.deferredSourceCount ?? 0) : 0;
-  const sharedFailedCount = sharedEnabled ? (sharedPages.failedSourceCount ?? 0) : 0;
   const ownedFailed = Boolean(ownedPages?.error);
   const ownedBusy = Boolean(ownedPages?.loading);
-  const hardFailure = ownedFailed || sharedFailedCount > 0;
-  const partialFailure = hardFailure || sharedDeferred > 0;
-  const sharedActionable = sharedEnabled && (sharedPagesView.actionableSourceCount === undefined
-    ? (sharedPages.hasMoreSpaces.length > 0 || sharedFailedCount > 0)
-    : sharedPagesView.actionableSourceCount > 0);
-  // loading is aggregate: a slow origin must not block another origin's next page.
-  // B1 owns per-origin in-flight exclusion; legacy callers retain the busy fallback.
+  // 侧边栏统一走本地投影 + 后台静默续页：瞬态远端异常不弹「部分对话未能加载 / 重试加载」报警条。
   const ownedHealthyPending = Boolean(ownedPages && ownedPages.hasMore &&
     (ownedPages.pendingSourceCount ?? (!ownedBusy && !ownedFailed ? 1 : 0)) > 0);
-  const ownedActionable = ownedHealthyPending || Boolean(ownedPages && !ownedBusy && ownedFailed);
-  const sharedHealthyPending = sharedEnabled && sharedActionable &&
-    (sharedPages.pendingSourceCount ?? (sharedFailedCount > 0 ? 0 : sharedPages.hasMoreSpaces.length)) > 0;
-  const loading = (ownedBusy || (sharedEnabled && sharedPages.loadingSpaces.length > 0)) && !ownedActionable && !sharedActionable;
-  const canLoadMore = ownedActionable || sharedActionable || partialFailure || loading;
-  const failed = hardFailure;
-  const [autoLoadStalled, setAutoLoadStalled] = useState(false);
+  const loading = ownedBusy && !ownedHealthyPending;
+  const canLoadMore = ownedHealthyPending || loading;
   const [autoLoadCapReached, setAutoLoadCapReached] = useState(false);
-  // 自动续页的进展信号：游标快照（含耗尽为 null）推进即算进展。
-  // 不能用 total/rows.length——重复页、已缓存、去重、类型过滤都会让行数不动却仍在翻页。
-  const autoLoadProgressKey = `${ownedPages?.cursorKey ?? ""}|${sharedEnabled ? (sharedPagesView.cursorKey ?? "") : ""}`;
-  const stalled = autoLoadStalled && (ownedActionable || sharedActionable);
-  const controlLabel = loading ? "正在加载对话…" : failed ? "重试加载" : stalled ? "加载停滞，点击重试" : (ownedActionable || sharedActionable) ? "加载更多对话" : "稍后重试";
-  const controlDisabled = loading || !(ownedActionable || sharedActionable || (sharedFailedCount > 0 && sharedPages.loadingSpaces.length === 0));
-  const autoLoadActive = typeof IntersectionObserver !== "undefined" && !autoLoadStalled && !autoLoadCapReached && (ownedHealthyPending || sharedHealthyPending);
-  // 身份变化（账号/服务器/空间集合）后，旧身份的停滞与自动翻页上限不再适用：重新交给自动链条。
-  const autoLoadIdentityKey = `${ownedPages?.identityKey ?? ""}|${sharedPages.identityKey}`;
-  const autoLoadFromProgressRef = useRef<string | null>(null);
-  const autoLoadEmptyRoundsRef = useRef(0);
+  const controlLabel = loading ? "正在加载对话…" : "加载更多对话";
+  const controlDisabled = loading || !ownedHealthyPending;
+  const autoLoadActive = typeof IntersectionObserver !== "undefined" && !autoLoadCapReached && ownedHealthyPending;
+  const autoLoadIdentityKey = ownedPages?.identityKey ?? "";
   const autoLoadRoundsRef = useRef(0);
   useEffect(() => {
-    setAutoLoadStalled(false);
     setAutoLoadCapReached(false);
     autoLoadRoundsRef.current = 0;
   }, [autoLoadIdentityKey]);
 
-  const loadCombined = (manual = false): Promise<void> => {
-    // 手动重试重新开启自动续页：点击后若游标重新推进，自动链条继续；若仍停滞，再收敛回手动。
-    // 同时清空停滞计数、自动翻页配额与进展 snapshot，给重试一轮完整预算，避免一次重试就立刻再停滞。
+  const loadMoreOwned = (manual = false): Promise<void> => {
     if (manual) {
-      setAutoLoadStalled(false);
       setAutoLoadCapReached(false);
-      autoLoadEmptyRoundsRef.current = 0;
-      autoLoadFromProgressRef.current = null;
       autoLoadRoundsRef.current = 0;
       autoLoadLastTriggerAtRef.current = Date.now();
     }
-    const tasks: Promise<unknown>[] = [];
-    if (ownedPages && (manual ? ownedActionable : ownedHealthyPending)) {
-      tasks.push(ownedPages.loadMore({ retryFailed: manual && ownedFailed }));
-    }
-    if (sharedEnabled && (manual ? (sharedActionable || (sharedFailedCount > 0 && sharedPages.loadingSpaces.length === 0)) : sharedHealthyPending)) {
-      tasks.push((sharedPages.loadMore as (spaceId?: string, options?: { retryFailed?: boolean }) => Promise<void>)(undefined, { retryFailed: manual && sharedFailedCount > 0 }));
-    }
-    return Promise.allSettled(tasks).then(() => undefined);
+    if (!ownedPages || !ownedHealthyPending) return Promise.resolve();
+    return ownedPages.loadMore({ retryFailed: false }).then(() => undefined, () => undefined);
   };
-  const ownedHasIdlePending = ownedHealthyPending && (
+  const hasIdlePendingSource = ownedHealthyPending && (
     ownedPages?.idlePendingSourceCount !== undefined
       ? ownedPages.idlePendingSourceCount > 0
       : !ownedBusy
   );
-  const sharedHasIdlePending = sharedHealthyPending && (
-    sharedPagesView.actionableSourceCount !== undefined
-      ? sharedPagesView.actionableSourceCount > 0
-      : sharedPages.loadingSpaces.length === 0
-  );
-  const hasIdlePendingSource = ownedHasIdlePending || sharedHasIdlePending;
   const autoLoadSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadVisibleRef = useRef(false);
-  const autoLoadTriggerRef = useRef(loadCombined);
+  const autoLoadTriggerRef = useRef(loadMoreOwned);
   const autoLoadLastTriggerAtRef = useRef(0);
   const autoLoadCanLoadMoreRef = useRef(canLoadMore);
-  const autoLoadProgressRef = useRef(autoLoadProgressKey);
-  const autoLoadLoadingRef = useRef(false);
   const autoLoadHasIdlePendingRef = useRef(hasIdlePendingSource);
   const autoLoadWakeRef = useRef<(() => void) | null>(null);
-  autoLoadTriggerRef.current = loadCombined;
+  autoLoadTriggerRef.current = loadMoreOwned;
   autoLoadCanLoadMoreRef.current = canLoadMore;
-  autoLoadProgressRef.current = autoLoadProgressKey;
-  autoLoadLoadingRef.current = Boolean(ownedPages?.loading) || (sharedEnabled && sharedPages.loadingSpaces.length > 0);
   autoLoadHasIdlePendingRef.current = hasIdlePendingSource;
   useEffect(() => {
     if (!autoLoadActive) return;
@@ -301,40 +233,16 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     const flush = () => {
       timer = undefined;
       if (disposed || !autoLoadVisibleRef.current || !autoLoadCanLoadMoreRef.current) return;
-      const from = autoLoadFromProgressRef.current;
-      const current = autoLoadProgressRef.current;
-      // 只有「没有请求在途、且游标没推进」才算真正空转。在途请求可能马上落地推进，
-      // 既不能算空转，也不能阻塞别的健康来源——hook 内有逐来源在途守卫。
-      if (from !== null && current === from && !autoLoadLoadingRef.current) {
-        autoLoadEmptyRoundsRef.current += 1;
-        if (autoLoadEmptyRoundsRef.current >= 2) {
-          // 所有来源连续两轮游标没动：停手，让渲染分支退回手动按钮，不再无限自动重试。
-          setAutoLoadStalled(true);
-          return;
-        }
-      } else if (current !== from) {
-        autoLoadEmptyRoundsRef.current = 0;
-      }
-      // 全部待翻页来源均已在途（loading）：不空耗配额、不挂 0ms 轮询定时器，
-      // 等待下方 effect 在任一来源转为空闲（hasIdlePendingSource -> true）时唤醒续页。
-      if (!autoLoadHasIdlePendingRef.current) {
-        return;
-      }
+      if (!autoLoadHasIdlePendingRef.current) return;
       if (autoLoadRoundsRef.current >= WORK_DIALOG_AUTO_LOAD_MAX_ROUNDS) {
         setAutoLoadCapReached(true);
         return;
       }
       autoLoadRoundsRef.current += 1;
       autoLoadLastTriggerAtRef.current = Date.now();
-      autoLoadFromProgressRef.current = current;
       autoLoadTriggerRef.current();
-      // 自己接着守候下一轮：一次发起如果没有改变任何 effect 依赖，就不会有新的
-      // observer 通知，链条会在这里断掉，stall 计数也永远累计不到 2。
       schedule();
     };
-    // 节流不能「直接 return 丢掉这次机会」：observer 只在可见性变化时通知，
-    // 一页若在闸门窗口内加载完，重订阅后的首次通知会被丢掉、哨兵又一直可见，
-    // 自动续页就永久停住且没有手动入口。这里改成「到期后再确认一次」。
     const schedule = () => {
       if (timer !== undefined || disposed) return;
       const wait = Math.max(0, AUTO_LOAD_MIN_INTERVAL_MS - (Date.now() - autoLoadLastTriggerAtRef.current));
@@ -470,7 +378,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   const nameSpaceIds = JSON.stringify([...new Set([...eligibleRows.map(row => normalizeSpaceId(row.item.spaceId)), ...memberSpaces.map(space => normalizeSpaceId(space.spaceId))].filter((id): id is string => Boolean(id)))].sort());
   useEffect(() => {
     let active = true;
-    if (!sharedEnabled || !runtime.currentToken || !runtime.currentUserId) return;
+    if (!remoteDirectoryEnabled || !runtime.currentToken || !runtime.currentUserId) return;
     const authToken = runtime.currentToken;
     const servers = [...new Set([runtime.currentServer, ...runtime.syncServers].filter((server): server is string => Boolean(server)))];
     const refresh = (skipWhenHidden = false) => {
@@ -590,7 +498,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
     };
-  }, [nameScope, nameSpaceIds, sharedEnabled, userId, recordRefreshNonce]);
+  }, [nameScope, nameSpaceIds, remoteDirectoryEnabled, userId, recordRefreshNonce]);
 
   const handleSpaceRecordUpdate = useCallback((
     spaceId: string,
@@ -677,7 +585,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     triggerRecordRefresh();
   }, [nameScope, triggerRecordRefresh]);
   const knownRemoteRecords = resolvedRecords?.scope === nameScope ? resolvedRecords.records : undefined;
-  const remoteRecords = sharedEnabled ? knownRemoteRecords : undefined;
+  const remoteRecords = remoteDirectoryEnabled ? knownRemoteRecords : undefined;
   const deviceLocalRecords = useMemo(() => {
     const candidateIds = new Set<string>();
     for (const space of memberSpaces) {
@@ -1362,13 +1270,11 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   );
 
   const isNoSpace = homeScope.kind === "noSpace";
-  const emptyMessage = partialFailure
-    ? "加载失败，请稍后重试。"
-    : isNoSpace
-      ? t("workspace_unassociated_empty", "空间外还没有内容")
-      : includeNonDialogs
-        ? "暂无已加载的内容。"
-        : "暂无已加载的对话。";
+  const emptyMessage = isNoSpace
+    ? t("workspace_unassociated_empty", "空间外还没有内容")
+    : includeNonDialogs
+      ? "暂无已加载的内容。"
+      : "暂无已加载的对话。";
 
   return <div ref={containerRef} {...containerProps} data-hook="home-work-dialog-list" className="home-work-dialog-list">
     {(homeScope.kind === "all" || isNoSpace) && (
@@ -1389,17 +1295,15 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           </WorkDialogSpaceGroups>
         )
     )}
-    {(homeScope.kind === "all" ? spaceGroups.every(group => group.rows.length === 0) : total === 0) ? <p role={partialFailure ? "alert" : undefined}>{emptyMessage}</p> : homeScope.kind === "project" ? renderHierarchy(hierarchyView, `project:${homeScope.projectId}`) : null}
-    {sharedEnabled && records && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id) return false; return !records.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
+    {(homeScope.kind === "all" ? spaceGroups.every(group => group.rows.length === 0) : total === 0) ? <p>{emptyMessage}</p> : homeScope.kind === "project" ? renderHierarchy(hierarchyView, `project:${homeScope.projectId}`) : null}
+    {remoteDirectoryEnabled && records && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id) return false; return !records.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
     {ownershipFailedKeys.size > 0 && <p role="status" data-hook="work-dialog-ownership-unverified">
       {`有 ${ownershipFailedKeys.size} 条内容的归属未能核实（暂时按不可删除处理，内容不受影响）。`}
       <button type="button" onClick={retryOwnershipEvidence}>重新核实</button>
     </p>}
-    {partialFailure && <p role="status">部分对话暂时未能加载，已显示的对话仍可打开。</p>}
-    {stalled && <p role="status">自动加载已暂停，点击下方重试继续加载。</p>}
     {canLoadMore && <>
       {autoLoadActive && <div ref={autoLoadSentinelRef} data-hook="work-dialog-autoload-sentinel" aria-hidden="true" />}
-      {(!autoLoadActive || partialFailure) && <button type="button" disabled={controlDisabled} onClick={() => loadCombined(true)}>{controlLabel}</button>}
+      {!autoLoadActive && <button type="button" disabled={controlDisabled} onClick={() => loadMoreOwned(true)}>{controlLabel}</button>}
     </>}
     {activeMenuKey && !activeIsReadOnly && menuAnchorEl && <MenuPopover triggerRef={{ current: menuAnchorEl }} isOpen onOpenChange={(open) => { if (!open) closeMenu(); }} placement="bottom end">
       <SidebarItemMoreMenu

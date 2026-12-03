@@ -5,7 +5,7 @@ import {
   getSessionTombstones,
   subscribeSessionTombstones,
 } from "../userDataEvents";
-import { fetchOwnedDialogPage, type OwnedDialogSummary } from "database/client/ownedDialogPage";
+import { fetchOwnedDialogPage, isTerminalOwnedDialogError, type OwnedDialogSummary } from "database/client/ownedDialogPage";
 
 export interface OwnedDialogPagesState {
   records: OwnedDialogSummary[];
@@ -213,8 +213,19 @@ export function useOwnedDialogPages(enabled: boolean): OwnedDialogPagesState {
             recordsByServer: { ...previousState.recordsByServer, [server]: nextBucket },
           };
         });
-      } catch {
+      } catch (err) {
         if (run !== generation.current) return;
+        if (isTerminalOwnedDialogError(err)) {
+          // 终态 HTTP 错误（400/401/403/404/410）：立即结束该来源，不做退避重试也不污染错误态
+          failed.current.delete(server);
+          pendingReplace.current.delete(server);
+          attempts.current.delete(server);
+          const timer = timers.current.get(server);
+          if (timer !== undefined) clearTimeout(timer);
+          timers.current.delete(server);
+          cursors.current.set(server, null);
+          return;
+        }
         failed.current.add(server);
         const count = attempts.current.get(server) ?? 0;
         if (count < 2 && !timers.current.has(server)) {

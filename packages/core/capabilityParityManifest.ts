@@ -67,11 +67,21 @@ export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
   { mcpTool: "start_agent_run", domain: "agent", cli: ["agent", "run"], webTools: ["startAgentRun"] },
   { mcpTool: "get_agent_run", domain: "agent", cli: ["agent", "run-status"], webTools: ["controlAgentRun"] },
   { mcpTool: "control_agent_run", domain: "agent", cli: ["agent", "run-append"], webTools: ["controlAgentRun"] },
+  { mcpTool: "update_agent", domain: "agent", cli: ["agent", "update"], exemptReason: "Web manages owned agent configuration and runtimeTools via the Agent Edit UI (AdvancedRuntimeSection)" },
 
   // ─── Space / Doc (3) ───
   { mcpTool: "search", domain: "space", cli: ["space", "search"], webTools: ["search_workspace"], webSkill: "search-all-spaces" },
   { mcpTool: "fetch", domain: "space", cli: ["doc", "read"], webTools: ["read", "readDoc"], webSkill: "doc" },
   { mcpTool: "upsert_space_item", domain: "space", cli: ["doc", "create"], webTools: ["createDoc"], webSkill: "doc" },
+  { mcpTool: "space_list", domain: "space", cli: ["space", "list"], webTools: ["search_workspace"], webSkill: "search-all-spaces" },
+  { mcpTool: "space_create", domain: "space", cli: ["space", "create"], exemptReason: "Web creates Spaces via Space sidebar UI" },
+  { mcpTool: "space_update", domain: "space", cli: ["space", "update"], exemptReason: "Web updates Spaces via Space settings UI" },
+  { mcpTool: "space_delete", domain: "space", cli: ["space", "delete"], exemptReason: "Web deletes Spaces via Space settings UI" },
+  { mcpTool: "space_merge", domain: "space", cli: ["space", "merge"], exemptReason: "Atomic Space merge exposed via Space CRUD API, CLI, and MCP" },
+  { mcpTool: "space_items_list", domain: "space", cli: ["space", "items"], webTools: ["search_workspace"], webSkill: "search-all-spaces" },
+  { mcpTool: "space_items_move", domain: "space", cli: ["space", "move"], exemptReason: "Atomic Space item move exposed via Space CRUD API, CLI, and MCP" },
+  { mcpTool: "space_items_unlink", domain: "space", cli: ["space", "unlink"], exemptReason: "Atomic Space item unlink exposed via Space CRUD API, CLI, and MCP" },
+  { mcpTool: "space_items_delete", domain: "space", cli: ["space", "delete-items"], exemptReason: "Atomic Space item delete exposed via Space CRUD API, CLI, and MCP" },
 
   // ─── Profile (1) ───
   {

@@ -28,5 +28,5 @@ export const initialState: SettingState = {
   isAutoSync: false,
   currentServer:
     _runtimeBootstrapServer ?? (isProduction ? SERVERS.MAIN : SERVERS.US),
-  syncServers: Object.values(SERVERS),
+  syncServers: [],
 };

@@ -7,8 +7,6 @@ import { getIsDesktopApp } from "app/utils/env";
 import { fetchWithTransientReadRetry } from "app/utils/retryFetch";
 import {
   API_ENDPOINTS,
-  NOLO_CLUSTER_SERVERS,
-  isLocalDevServerOrigin,
   isNoloClusterServerOrigin,
   normalizeKnownServerOrigin,
 } from "../config";
@@ -41,12 +39,6 @@ export const mergeConfiguredServers = (
   );
 
   const normalized = raw.map(normalizeServer);
-  const shouldIncludeClusterPeers =
-    normalized.some(isNoloClusterServerOrigin) ||
-    (typeof currentServer === "string" && isLocalDevServerOrigin(currentServer));
-  if (shouldIncludeClusterPeers) {
-    normalized.push(...NOLO_CLUSTER_SERVERS);
-  }
   return Array.from(new Set(normalized));
 };
 // 全局缓存网络状态（仅 React Native 使用）
