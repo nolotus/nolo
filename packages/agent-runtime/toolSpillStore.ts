@@ -44,12 +44,51 @@ export function resetSpillCleanupThrottle(): void {
   lastSpillCleanupAtMsByDir.clear();
 }
 
+export const MIN_SPILL_TTL_MS = 60 * 1000; // 1 minute
+export const MIN_SPILL_DIR_BYTES = 1 * 1024 * 1024; // 1 MB
+
+function parseBoundedPositiveInt(raw: string | undefined, min: number): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^[0-9]+$/.test(trimmed)) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < min) return undefined;
+  return parsed;
+}
+
+/**
+ * Optional env override for spill directory (e.g. `NOLO_SPILL_DIR=%t/nolo-spills`
+ * under systemd user services to place transient spills on tmpfs and keep git
+ * workspaces clean). Only absolute paths are accepted.
+ */
+export function resolveConfiguredSpillDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const configured = env.NOLO_SPILL_DIR?.trim();
+  if (configured && isAbsolute(configured)) {
+    return configured;
+  }
+  return undefined;
+}
+
+export function resolveSpillRetentionDefaults(env: NodeJS.ProcessEnv = process.env): {
+  maxAgeMs: number;
+  maxTotalBytes: number;
+} {
+  return {
+    maxAgeMs: parseBoundedPositiveInt(env.NOLO_SPILL_TTL_MS, MIN_SPILL_TTL_MS) ?? DEFAULT_SPILL_TTL_MS,
+    maxTotalBytes: parseBoundedPositiveInt(env.NOLO_SPILL_MAX_BYTES, MIN_SPILL_DIR_BYTES) ?? DEFAULT_MAX_SPILL_DIR_BYTES,
+  };
+}
+
 export function resolveSpillDirectory(options?: {
   workspaceRoot?: string;
   baseDir?: string;
+  env?: NodeJS.ProcessEnv;
 }): string {
   if (options?.baseDir) {
     return options.baseDir;
+  }
+  const configured = resolveConfiguredSpillDir(options?.env);
+  if (configured) {
+    return configured;
   }
   if (options?.workspaceRoot) {
     return join(options.workspaceRoot, ".nolo", "spills");
@@ -206,8 +245,9 @@ export async function promoteToolSpillFile(
     new Set(
       [
         resolveSpillDirectory({ workspaceRoot }),
+        workspaceRoot ? join(workspaceRoot, ".nolo", "spills") : undefined,
         resolveNoloStateDir("spills"),
-      ].filter(Boolean),
+      ].filter((dir): dir is string => Boolean(dir)),
     ),
   );
 
@@ -252,10 +292,12 @@ export async function promoteToolSpillFile(
       }
 
       const displayPath =
-        workspaceRoot && isAbsolute(workspaceRoot) && dir === candidateDirs[0]
+        workspaceRoot && isAbsolute(workspaceRoot)
           ? (() => {
               const rel = relative(workspaceRoot, final);
-              return !rel.startsWith("..") && !isAbsolute(rel) ? rel : final;
+              return rel !== ".." && !rel.startsWith(".." + "/") && !rel.startsWith(".." + "\\") && !isAbsolute(rel)
+                ? rel
+                : final;
             })()
           : final;
       return { ok: true, spillPath: final, displayPath };
@@ -307,8 +349,9 @@ export function cleanupExpiredSpills(
     }
     lastSpillCleanupAtMsByDir.set(spillDir, now);
   }
-  const maxAge = options?.maxAgeMs ?? DEFAULT_SPILL_TTL_MS;
-  const maxBytes = options?.maxTotalBytes ?? DEFAULT_MAX_SPILL_DIR_BYTES;
+  const envDefaults = resolveSpillRetentionDefaults();
+  const maxAge = options?.maxAgeMs ?? envDefaults.maxAgeMs;
+  const maxBytes = options?.maxTotalBytes ?? envDefaults.maxTotalBytes;
   const now = Date.now();
 
   try {

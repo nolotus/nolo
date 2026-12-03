@@ -8,7 +8,7 @@ import {
   type FormEvent,
 } from "react";
 import { useTranslation } from "app/i18n/react";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { useNavigate, useSearchParams } from "app/routing";
 import {
   ArrowLeft as LuArrowLeft,

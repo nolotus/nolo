@@ -1,8 +1,7 @@
 // store/space/actions/categoryActions.ts
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { ulid } from "ulid";
-import type { AppDispatch, RootState } from "app/store";
 import type { Category, Contents, SpaceContent, SpaceData, ULID } from "app/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys";

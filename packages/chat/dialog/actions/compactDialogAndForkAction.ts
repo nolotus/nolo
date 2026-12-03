@@ -1,5 +1,5 @@
 import { selectAllMsgs } from "chat/messages/storeMessage";
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { extractCustomId } from "core/prefix";
 import { DialogConfig } from "app/types";
 import { selectById } from "database/dbSlice";

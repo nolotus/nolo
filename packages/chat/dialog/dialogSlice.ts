@@ -4,7 +4,7 @@
 // Wave14: empty dialog reducer unmounted; thunks are createAsyncThunk;
 //   side effects run inside thunk bodies; clearDialogState is a store mutator.
 
-import { createAsyncThunk, createSelector } from "@reduxjs/toolkit";
+import { createActionAsyncThunk } from "core/plainAsyncThunk";
 import type { DialogConfig } from "app/types";
 import { isAbortError } from "core/abortError";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
@@ -148,7 +148,7 @@ export function clearDialogState(): { type: "dialog/clearDialogState" } {
 (clearDialogState as typeof clearDialogState & { type: string }).type =
   "dialog/clearDialogState";
 
-export const createPageAndAddReference = createAsyncThunk(
+export const createPageAndAddReference = createActionAsyncThunk(
   "dialog/createPageAndAddReference",
   async (payload: CreatePagePayload, { dispatch, getState, rejectWithValue }) => {
     const { slateData, jsonData, title, type, fileId, groupId, dialogKey } =
@@ -184,7 +184,7 @@ export const createPageAndAddReference = createAsyncThunk(
   }
 );
 
-export const deleteDialog = createAsyncThunk(
+export const deleteDialog = createActionAsyncThunk(
   "dialog/deleteDialog",
   async (payload: any, thunkApi) => {
     const result = await deleteDialogThunk(payload, thunkApi);
@@ -196,7 +196,7 @@ export const deleteDialog = createAsyncThunk(
   }
 );
 
-export const initDialog = createAsyncThunk(
+export const initDialog = createActionAsyncThunk(
   "dialog/initDialog",
   async (id: string, { dispatch, signal, getState }) => {
     // Wave14: former pending reducer side effects — must run before await.
@@ -237,12 +237,12 @@ export const initDialog = createAsyncThunk(
   }
 );
 
-export const handleSendMessage = createAsyncThunk(
+export const handleSendMessage = createActionAsyncThunk(
   "dialog/handleSendMessage",
   runHandleSendMessageAction
 );
 
-export const abortAllMessages = createAsyncThunk(
+export const abortAllMessages = createActionAsyncThunk(
   "dialog/abortAllMessages",
   async (
     args: { dialogKey?: string; all?: boolean } | undefined,
@@ -260,7 +260,7 @@ export const abortAllMessages = createAsyncThunk(
   }
 );
 
-export const updateTokens = createAsyncThunk(
+export const updateTokens = createActionAsyncThunk(
   "dialog/updateTokens",
   async (args: any, thunkApi) => {
     const observedAt = Date.now();
@@ -280,35 +280,35 @@ export const updateTokens = createAsyncThunk(
   }
 );
 
-export const createDialog = createAsyncThunk(
+export const createDialog = createActionAsyncThunk(
   "dialog/createDialog",
   runCreateDialogAction
 );
-export const createAgentAutomation = createAsyncThunk(
+export const createAgentAutomation = createActionAsyncThunk(
   "dialog/createAgentAutomation",
   runCreateAgentAutomationAction
 );
-export const updateDialogTitle = createAsyncThunk(
+export const updateDialogTitle = createActionAsyncThunk(
   "dialog/updateDialogTitle",
   runUpdateDialogTitleAction
 );
-export const addDialogAgent = createAsyncThunk(
+export const addDialogAgent = createActionAsyncThunk(
   "dialog/addDialogAgent",
   runAddDialogAgentAction
 );
-export const removeDialogAgent = createAsyncThunk(
+export const removeDialogAgent = createActionAsyncThunk(
   "dialog/removeDialogAgent",
   runRemoveDialogAgentAction
 );
-export const setPrimaryDialogAgent = createAsyncThunk(
+export const setPrimaryDialogAgent = createActionAsyncThunk(
   "dialog/setPrimaryDialogAgent",
   runSetPrimaryDialogAgentAction
 );
-export const switchDialogAgent = createAsyncThunk(
+export const switchDialogAgent = createActionAsyncThunk(
   "dialog/switchDialogAgent",
   runSwitchDialogAgentAction
 );
-export const setDialogExtraReferences = createAsyncThunk(
+export const setDialogExtraReferences = createActionAsyncThunk(
   "dialog/setDialogExtraReferences",
   runSetDialogExtraReferencesAction
 );
@@ -328,28 +328,25 @@ export function selectCurrentDialogConfig(state: any): DialogConfig | null {
 
 export { getActiveDialogAgentId } from "./dialogAgents";
 
-export const selectDialogConfigByKey = createSelector(
-  (state: any) => state,
-  (_: any, dialogKey?: string | null) => dialogKey,
-  (state, dialogKey) =>
-    dialogKey ? (selectById(state, dialogKey) as DialogConfig | null) : null
-);
+export function selectDialogConfigByKey(
+  state: any,
+  dialogKey?: string | null
+): DialogConfig | null {
+  return dialogKey ? (selectById(state, dialogKey) as DialogConfig | null) : null;
+}
 
-export const selectCurrentDialogTokens = createSelector(
-  (state: any) => state,
-  selectCurrentDialogConfig,
-  (_state: any, dialogKey?: string) => dialogKey,
-  (state, currentDialog, dialogKey) => {
-    if (dialogKey) {
-      const dialogConfig = selectById(state, dialogKey) as DialogConfig | null;
-      return mergeDialogTokenStats(
-        dialogConfig,
-        getDialogRuntimeTokens(dialogKey)
-      );
-    }
-
-    return mergeDialogTokenStats(currentDialog, getDialogRuntimeTokens());
+export function selectCurrentDialogTokens(state: any, dialogKey?: string) {
+  if (dialogKey) {
+    const dialogConfig = selectById(state, dialogKey) as DialogConfig | null;
+    return mergeDialogTokenStats(
+      dialogConfig,
+      getDialogRuntimeTokens(dialogKey)
+    );
   }
-);
+  return mergeDialogTokenStats(
+    selectCurrentDialogConfig(state),
+    getDialogRuntimeTokens()
+  );
+}
 
 export const selectTotalDialogTokens = selectCurrentDialogTokens;

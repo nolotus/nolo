@@ -1,4 +1,33 @@
 
+## 0.279.0-alpha.1 (2026-12-03)
+
+### Features
+
+* **auth:** add ML-DSA PQC authToken v2 and password reset key rotation ([#457](https://github.com/nolotus/bun-nolo/issues/457)) ([1b973e8](https://github.com/nolotus/bun-nolo/commit/1b973e828a475d43d0dbe7c6952d94a7cb5c92b7))
+* **connector,mcp:** expose machine resource telemetry and live run progress ([#491](https://github.com/nolotus/bun-nolo/issues/491)) ([554c2c6](https://github.com/nolotus/bun-nolo/commit/554c2c6056c09b59bbdca0ef7dc76e9f49224bf4))
+* **migrations:** add sys:migration ledger and space cybot/null cleanup with backfill ([fcdca7b](https://github.com/nolotus/bun-nolo/commit/fcdca7b88563a91772f2221eae4c9f53ca0f668a))
+* **server:** add read-only POST /api/zoho-mail/search endpoint ([2ada518](https://github.com/nolotus/bun-nolo/commit/2ada5188616b2b18c0ca7711de1b4f8d5842c0b8))
+
+### Bug Fixes
+
+* **admin:** compact UsersPage table layout and viewport-anchored action menu ([#476](https://github.com/nolotus/bun-nolo/issues/476)) ([9a76e5d](https://github.com/nolotus/bun-nolo/commit/9a76e5de0b918ff20d67a934afde6b4e6608a8c7))
+* **ci:** align plainStore listener notifications, update web coverage RN exemptions, and drop 3 dead deps ([#464](https://github.com/nolotus/bun-nolo/issues/464)) ([077be12](https://github.com/nolotus/bun-nolo/commit/077be12b71f000213ef6c43a827b30ee2c3bf626))
+* **cli:** fail fast with config_unresolved on unknown agentKey and fix SkillExplore TS2322 ([16d3554](https://github.com/nolotus/bun-nolo/commit/16d35549e67465a031384580d5fafe4fb4fa2a24))
+* **core:** add RTK-compatible PlainMiddlewareTuple.prepend to plainStore ([24bf36f](https://github.com/nolotus/bun-nolo/commit/24bf36f1db1f85cd76bd638bc2ed22a1e9956f11)), closes [#473](https://github.com/nolotus/bun-nolo/issues/473)
+* **desktop,web,ci:** unblock cli-release-gate, remove home 6-card skeleton, and polish desktop UX ([bb384f8](https://github.com/nolotus/bun-nolo/commit/bb384f8d441c32443cb4cde1787756249d2ae86c))
+* **instabox:** 删机补 X-Confirm-Delete、readiness 走创建合同、模板解析收敛单点 ([08866ef](https://github.com/nolotus/bun-nolo/commit/08866ef84a728409c1672c070669cb7397297bb7))
+* **plugins:** replace undefined CSS theme tokens across MCP & plugin panels ([#475](https://github.com/nolotus/bun-nolo/issues/475)) ([3deb45b](https://github.com/nolotus/bun-nolo/commit/3deb45b854f4a231f14ca5ad67a85003a53a66d1))
+* **redux:** align createPlainAsyncThunk with synchronous RTK action envelope semantics ([#462](https://github.com/nolotus/bun-nolo/issues/462)) ([9a9cad1](https://github.com/nolotus/bun-nolo/commit/9a9cad1c157ee04bcd8695d608204162cd17409d))
+* **types:** restore runAgentBackground action thunk contract and fix listusers User cast ([8d402f8](https://github.com/nolotus/bun-nolo/commit/8d402f8a10fc33d66706214d4cf2985087fa7af2))
+
+### Performance Improvements
+
+* **agent-runtime:** support NOLO_SPILL_DIR tmpfs override and bounded retention env vars ([e5117db](https://github.com/nolotus/bun-nolo/commit/e5117db30112440459add553e7a5ddaec9ca7c07))
+* **cli,agent-run:** lazy-load authority broker deps and unify external sandbox target checks ([6005b2c](https://github.com/nolotus/bun-nolo/commit/6005b2ce7838296ca8128871dfa889d6792aa98a))
+* **render:** replace echarts with @tanstack/charts@1.5.0 ([#459](https://github.com/nolotus/bun-nolo/issues/459)) ([69dac9e](https://github.com/nolotus/bun-nolo/commit/69dac9ec7977b68811c6e1acbc96368a63c83106))
+* **server:** add zero-dep BoundedLruMap & KeyedAsyncLock to bound server caches and lock pools ([#467](https://github.com/nolotus/bun-nolo/issues/467)) ([a5faf0d](https://github.com/nolotus/bun-nolo/commit/a5faf0d032a4afc701f017d73015998268b19c26))
+
+
 ## 0.278.0-alpha.2 (2026-12-03)
 
 ### Bug Fixes

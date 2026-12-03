@@ -68,7 +68,7 @@ const inferTypeFromKey = (key: string): string => {
   if (key.startsWith("meta-")) return "table";
   if (key.startsWith("image-")) return "image";
   if (key.startsWith("file-")) return "file";
-  if (key.startsWith("agent-") || key.startsWith("cybot-")) return "agent";
+  if (key.startsWith("agent-")) return "agent";
   return "file";
 };
 

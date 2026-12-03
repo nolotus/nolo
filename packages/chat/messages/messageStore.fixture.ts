@@ -1,16 +1,16 @@
 // Test composition for harnesses that own a minimal Redux root rather than createAppStore.
-import { combineReducers, configureStore } from "@reduxjs/toolkit";
+import { combineReducers, configureStore } from "core/plainStore";
 import { withMessageStoreState } from "./messageReduxBridge";
 import { createMessageStore, type MessageStore } from "./messageStore";
 import { legacyMessageSession } from "./messageSessionCore";
 import { bindStoreMessage, bindMessageStoreState } from "./storeMessage";
 import { applyMessageAction } from "./messageSlice";
-import type { UnknownAction } from "@reduxjs/toolkit";
+import type { UnknownAction } from "core/plainStore";
 import type { MessageBucketLike } from "./messageBucketLru";
 
 type TestStoreOptions = Omit<Parameters<typeof configureStore<any>>[0], "middleware" | "reducer"> & {
   reducer?: Parameters<typeof configureStore<any>>[0]["reducer"];
-  middleware?: (getDefault: (options?: any) => ReturnType<NonNullable<Parameters<typeof configureStore<any>>[0]["middleware"]>>) => any;
+  middleware?: (getDefault: Parameters<NonNullable<Parameters<typeof configureStore<any>>[0]["middleware"]>>[0]) => any;
 };
 
 export function configureMessageTestStore(options: TestStoreOptions, owner = createMessageStore()) {

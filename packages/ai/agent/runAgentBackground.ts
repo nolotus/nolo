@@ -13,9 +13,8 @@ import type { SelectionCheck } from "./dispatchSelectionPolicy";
 //     onFailed: (error) => ...,   // 可选，失败回调
 //   }));
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createActionAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { resolveReadOnlyToolConstraints } from "../../agent-runtime/runtimeToolSurface";
-import type { RootState } from "app/store";
 import { selectCurrentServer } from "app/settings/serverSelectors";
 import { resolveRetryAfterMs } from "app/utils/retryAfter";
 import { selectIdentityToken } from "identity/selectors";
@@ -274,7 +273,7 @@ export async function listenToDialogEvents(
 export const runAgentBackground = createAsyncThunk<
     RunAgentBackgroundResult,
     RunAgentBackgroundArgs,
-    { state: RootState }
+    { state: any }
 >("agent/runBackground", async (args, { getState, signal: thunkSignal }) => {
     const { agentKey, userInput, serverBase, spaceId, parentDialogId, ephemeral, runKind, readOnly, runtimeKey, onStatusChange, onDone, onFailed } = args;
 

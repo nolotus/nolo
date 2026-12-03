@@ -41,7 +41,7 @@ import { useFileDropZone } from "app/hooks/useFileDropZone";
 import { shouldDeferEnterForIme } from "app/utils/ime";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { compactWorkspacePath } from "app/utils/compactWorkspacePath";
-import { read, selectOptionalEntities } from "database/dbSlice";
+import { read } from "database/dbSlice";
 import { fetchAccountProfile } from "identity/accountProfile";
 import {
   selectSpaceById,
@@ -200,7 +200,6 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const autoAgentId =
     useUserPreference((value) => value.quickChatAutoAgentId) || "";
   const { data: autoOverrideAgent } = useFetchData<Agent>(autoAgentId || null);
-  const allDbEntities = useAppSelector((state) => selectOptionalEntities(state) ?? {});
   // 发送前用默认 agent（nolo）承载 live-audio 检测与语音面板回退。
   const currentModeAgentId = defaultAgentId;
   const shouldReadCurrentAgent =

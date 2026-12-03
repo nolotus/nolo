@@ -6,7 +6,7 @@
 // thunk 必须放在 settingSlice 之外定义,避免 reducers 闭包内 thunk 自递归
 // 触发的 TS 类型推断失败。
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 
 import { selectIdentityUserId } from "identity/selectors";
 import { getSessionGenerationForState, getSessionSnapshotForState } from "identity/sessionSource";

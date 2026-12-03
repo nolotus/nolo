@@ -1,37 +1,37 @@
 .github-connect__card {
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-md);
-  padding: var(--space-lg);
-  margin-block: var(--space-lg);
+  padding: var(--space-4, 16px);
+  margin-block: var(--space-4, 16px);
 }
 
 .github-connect__card h2 {
   font-size: var(--fontSize-lg);
-  margin-block: 0 var(--space-sm);
+  margin-block: 0 var(--space-2, 8px);
 }
 
 .github-connect__scope {
-  margin-block: var(--space-md);
+  margin-block: var(--space-3, 12px);
 }
 
 .github-connect__scope-option {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-1, 4px);
   font-weight: 500;
   cursor: pointer;
 }
 
 .github-connect__scope-hint {
-  margin-block: var(--space-xs) 0;
+  margin-block: var(--space-1, 4px) 0;
   font-size: var(--fontSize-sm, 0.875rem);
-  color: var(--color-text-secondary, inherit);
+  color: var(--textSecondary);
 }
 
 .github-connect__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-sm);
+  gap: var(--space-2, 8px);
 }
 
 .github-connect__actions button {
@@ -39,13 +39,13 @@
 }
 
 .github-connect__confirm {
-  margin-block-start: var(--space-md);
+  margin-block-start: var(--space-3, 12px);
 }
 
 .github-connect__advanced {
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-md);
-  padding: var(--space-md) var(--space-lg);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
 }
 
 .github-connect__advanced-summary {
@@ -54,5 +54,5 @@
 }
 
 .github-connect__advanced-body {
-  margin-block-start: var(--space-md);
+  margin-block-start: var(--space-3, 12px);
 }

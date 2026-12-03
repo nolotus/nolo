@@ -234,6 +234,7 @@ export function pickAgentRunResolverDeps(args: {
   dialogExistsForCurrentUser?: (dialogId: string) => Promise<boolean | { primaryAgentKey?: unknown }>;
   resolveAgentImageSupport?: (agentKey: string) => Promise<boolean>;
   resolveAgentModel?: (agentKey: string) => Promise<string | undefined>;
+  resolveAgentExists?: (agentKey: string) => Promise<{ exists: boolean; name?: string }>;
   resolveAgentDisplayName?: (agentKey: string) => Promise<string | undefined>;
   resolveAgentRuntimeBindingMachineId?: (agentKey: string) => Promise<string | undefined>;
   resolveLocalMachineId?: () => Promise<string | undefined>;
@@ -249,6 +250,9 @@ export function pickAgentRunResolverDeps(args: {
     ...(args.dialogExistsForCurrentUser ? { dialogExistsForCurrentUser: args.dialogExistsForCurrentUser } : {}),
     ...(args.resolveAgentImageSupport ? { resolveAgentImageSupport: args.resolveAgentImageSupport } : {}),
     ...(args.resolveAgentModel ? { resolveAgentModel: args.resolveAgentModel } : {}),
+    ...(args.resolveAgentExists
+      ? { resolveAgentExists: args.resolveAgentExists }
+      : {}),
     ...(args.resolveAgentDisplayName
       ? { resolveAgentDisplayName: args.resolveAgentDisplayName }
       : {}),
@@ -338,6 +342,7 @@ export function buildLocalToolExecutors(args: {
   dialogExistsForCurrentUser?: (dialogId: string) => Promise<boolean | { primaryAgentKey?: unknown }>;
   resolveAgentImageSupport?: (agentKey: string) => Promise<boolean>;
   resolveAgentModel?: (agentKey: string) => Promise<string | undefined>;
+  resolveAgentExists?: (agentKey: string) => Promise<{ exists: boolean; name?: string }>;
   resolveAgentDisplayName?: (agentKey: string) => Promise<string | undefined>;
   /** 推理档自动联动的输入（真实 provider + 显式 reasoning_effort）；缺省即 fail-closed。 */
   resolveAgentReasoningProfile?: (

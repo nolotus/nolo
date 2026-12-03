@@ -66,6 +66,7 @@ export const AUDITED_WEB_FOREGROUND_HOST_BASELINE_TOOL_NAMES = new Set([
   "updateAgentAutomation",
   "deleteAgentAutomation",
   "notifyUser",
+  "submitFeedback",
   // ALWAYS_ON_PACK_IDS: long-term-memory + skills
   "queryMemory",
   "rememberMemory",

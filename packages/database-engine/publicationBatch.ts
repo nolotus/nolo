@@ -1,4 +1,4 @@
-import { Mutex } from "async-mutex";
+import { Mutex } from "core/boundedMap";
 import { dialogRunIndexOps } from "./activeDialogRunIndex";
 import { authorityBacking, MAX_AUTHORITY_BATCH_GET_KEYS, type AuthorityBatchOperation, type AuthorityStore } from "./authorityStoreTypes";
 

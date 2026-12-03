@@ -4,7 +4,7 @@ import { useParams, useSearchParams, useNavigate, useLocation } from "app/routin
 import { toast } from "app/utils/toast"
 import React from "react";
 
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { useAppDispatch, useAppSelector, type RootState } from "app/store";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { useCouldEdit, useCurrentUser, useIsLoggedIn } from "identity";

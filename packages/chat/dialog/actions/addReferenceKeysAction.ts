@@ -1,7 +1,6 @@
 // packages/chat/dialog/actions/addReferenceKeysAction.ts
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
-import type { RootState } from "app/store";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { selectById, patch } from "database/dbSlice";
 import { DialogConfig } from "app/types";
 
@@ -37,7 +36,7 @@ export const addReferenceKeysAction = createAsyncThunk(
 
         if (newKeys.length === 0) return;
 
-        const state = getState() as RootState;
+        const state = getState();
         const dialogConfig = selectById(state, dialogKey) as DialogConfig | undefined;
 
         if (!dialogConfig) return;

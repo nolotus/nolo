@@ -49,7 +49,7 @@ const resolveContentIcon = (entry: Extract<SidebarPaletteEntry, { kind: "content
   if (entry.contentKey.startsWith("dialog-")) return ITEM_ICONS.dialog;
   if (entry.contentKey.startsWith("page-")) return ITEM_ICONS.page;
   if (entry.contentKey.startsWith("meta-")) return ITEM_ICONS.table;
-  if (entry.contentKey.startsWith("agent-") || entry.contentKey.startsWith("cybot-")) {
+  if (entry.contentKey.startsWith("agent-")) {
     return ITEM_ICONS.agent;
   }
   if (entry.contentKey.startsWith("app-")) return ITEM_ICONS.app;

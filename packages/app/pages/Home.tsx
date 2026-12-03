@@ -1,5 +1,6 @@
 // 文件路径: packages/app/pages/Home.tsx
 
+import * as stylex from "@stylexjs/stylex";
 import { lazy, Suspense, useCallback, useState } from "react";
 
 import { useHasMounted } from "app/hooks/useHasMounted";
@@ -8,7 +9,6 @@ import { useCurrentUser, useIsLoggedIn, useToken } from "identity";
 
 import { ClientLocalePending, useHomeLocaleGate } from "app/i18n/clientLocaleGate";
 
-import HomePaneSkeleton from "./HomePaneSkeleton";
 
 // 登录态聊天面板（含 `useMyContentItems` 的 IndexedDB 依赖链）与桌面引导只在
 // 登录态 / 桌面 UI 分支渲染，访客首页用不到它们；静态 import 会把它们一并塞进
@@ -87,12 +87,12 @@ const Home = () => {
           )}
         >
           {showDesktopOnboarding ? (
-            <Suspense fallback={<HomePaneSkeleton />}>
+            <Suspense fallback={<div {...stylex.props(homeStyles.homePending)} aria-hidden="true" />}>
               <DesktopAgentOnboarding onDismiss={handleDismissOnboarding} />
             </Suspense>
           ) : !hasMounted || showAuthedHome ? (
-            <Suspense fallback={<HomePaneSkeleton />}>
-              {showAuthedHome ? <AuthedHomeChat /> : <HomePaneSkeleton />}
+            <Suspense fallback={<div {...stylex.props(homeStyles.homePending)} aria-hidden="true" />}>
+              {showAuthedHome ? <AuthedHomeChat /> : <div {...stylex.props(homeStyles.homePending)} aria-hidden="true" />}
             </Suspense>
           ) : (
             <div style={{ display: "grid", placeItems: "center", minHeight: "60vh", padding: "32px", textAlign: "center" }}>

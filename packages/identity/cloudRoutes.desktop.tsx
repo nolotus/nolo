@@ -14,7 +14,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { ReactReduxContext, useSelector } from "react-redux";
+import { ReactReduxContext, useSelector } from "core/plainStoreReact";
 import { AppRoutePaths } from "app/constants/routePaths";
 import {
   useLocation,

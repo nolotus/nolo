@@ -1,0 +1,74 @@
+.plugin-panel-card {
+  border: 1px solid var(--borderLight);
+  border-radius: var(--radius-md, 8px);
+  padding: var(--space-4, 16px);
+  margin: var(--space-4, 16px) 0;
+  background: var(--backgroundElevated);
+  color: var(--text);
+}
+
+.plugin-panel-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  margin-bottom: var(--space-3, 12px);
+}
+
+.plugin-panel-card__title {
+  margin: 0;
+  font-size: var(--fontSize-lg, 1.125rem);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.plugin-panel-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--fontSize-xs, 0.75rem);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.plugin-panel-badge--success {
+  background: var(--successGhost, rgba(16, 185, 129, 0.14));
+  color: var(--success);
+}
+
+.plugin-panel-badge--warning {
+  background: var(--warningGhost, rgba(245, 158, 11, 0.14));
+  color: var(--warning);
+}
+
+.plugin-panel-badge--error {
+  background: var(--errorGhost, rgba(239, 68, 68, 0.14));
+  color: var(--error);
+}
+
+.plugin-panel-badge--neutral {
+  background: var(--backgroundSecondary);
+  color: var(--textSecondary);
+}
+
+.plugin-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-3, 12px);
+}
+
+.plugin-panel-confirm {
+  margin-top: var(--space-3, 12px);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--borderLight);
+  border-radius: var(--radius-md, 8px);
+  background: var(--backgroundSecondary);
+}
+
+.plugin-panel-confirm__message {
+  margin: 0 0 var(--space-2, 8px);
+  font-size: var(--fontSize-sm, 0.875rem);
+  color: var(--text);
+}

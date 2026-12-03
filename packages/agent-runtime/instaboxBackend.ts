@@ -19,7 +19,9 @@
  * - 用量 `GET /machines/{machineId}/usage`
  *   → `{runningSeconds, vcpuSeconds, memGiBSeconds, diskGiBSeconds}`。
  *   **这是账号累计值**，单机用量只能靠「调用前后取差」得到。
- * - 删除 `DELETE /machines/{machineId}` + `Idempotency-Key`
+ * - 删除 `DELETE /machines/{machineId}` + `Idempotency-Key` + `X-Confirm-Delete`
+ *   （缺确认头 = `409 delete_confirmation_required`，机器不删；故两条删除路径共用
+ *   `buildInstaboxDeleteHeaders`）
  *   → 202 `{id:"op_...", state:"queued"}`（**异步**）。
  *
  * 三条硬约束：
@@ -384,6 +386,18 @@ export function buildInstaboxDeleteIdempotencyKey(machineId: string): string {
   return `instabox-delete-${machineId}`;
 }
 
+/**
+ * 删机请求头：官方 `DELETE /machines/{id}` 必须带 `X-Confirm-Delete`（值为
+ * machineId 或 name），否则服务端回 `409 delete_confirmation_required` 且机器不删。
+ * release 与「建机失败补偿删除」共用这一份，避免两处漂移。
+ */
+export function buildInstaboxDeleteHeaders(machineId: string): Record<string, string> {
+  return {
+    "Idempotency-Key": buildInstaboxDeleteIdempotencyKey(machineId),
+    "X-Confirm-Delete": machineId,
+  };
+}
+
 export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
   readonly #apiKey: string;
   readonly #templateId: string;
@@ -655,7 +669,7 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
             const deleted = await this.#call({
               method: "DELETE",
               path: `/machines/${encodeURIComponent(machineId)}`,
-              idempotencyKey: buildInstaboxDeleteIdempotencyKey(machineId),
+              headers: buildInstaboxDeleteHeaders(machineId),
             });
             const opId = readString(asRecord(deleted.payload)?.id);
             if (!isSuccess(deleted.status) || !opId) {
@@ -1090,7 +1104,7 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
     const deleted = await this.#call({
       method: "DELETE",
       path: `/machines/${encodeURIComponent(entry.machineId)}`,
-      idempotencyKey: buildInstaboxDeleteIdempotencyKey(entry.machineId),
+      headers: buildInstaboxDeleteHeaders(entry.machineId),
     });
     if (deleted.transportError) {
       throw new InstaboxBackendError(
@@ -1356,6 +1370,8 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
     path: string;
     body?: unknown;
     idempotencyKey?: string;
+    /** 额外请求头（如删机的 X-Confirm-Delete）；由调用点用共享构造函数生成。 */
+    headers?: Record<string, string>;
     timeoutMs?: number;
     onResult?: (response: CallResult) => Promise<void>;
     signal?: AbortSignal;
@@ -1386,6 +1402,15 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
     };
     if (args.body !== undefined) headers["Content-Type"] = "application/json";
     if (args.idempotencyKey) headers["Idempotency-Key"] = args.idempotencyKey;
+    if (args.headers) {
+      // 额外头只能补充业务头，**不得覆盖**鉴权与请求体编码：
+      // 覆盖 Content-Type 会让 JSON body 被当文本解析，覆盖 X-API-Key 会串用别的凭证。
+      for (const [name, value] of Object.entries(args.headers)) {
+        const lower = name.toLowerCase();
+        if (lower === "content-type" || lower === "x-api-key") continue;
+        headers[name] = value;
+      }
+    }
     try {
       const response = await this.#fetch(`${this.#baseUrl}${args.path}`, {
         method: args.method,

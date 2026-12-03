@@ -7,7 +7,7 @@ import { UserPreferencesContext } from "app/settings/userPreferencesStore";
 import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
 import React from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import { Provider } from "react-redux";
+import { Provider } from "core/plainStoreReact";
 import { RouterProvider } from "app/routing";
 import { syncWebAuthTokenCookie, webTokenManager, readBootstrappedAuthState } from "identity/cloudBootstrap";
 import App from "app/web/App";

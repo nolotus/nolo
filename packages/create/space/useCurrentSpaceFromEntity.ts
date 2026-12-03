@@ -7,7 +7,7 @@
 //
 // The non-React half (`getCurrentSpace`) stays in spaceCurrentSelectors.ts.
 
-import { useSelector } from "react-redux";
+import { useSelector } from "core/plainStoreReact";
 import { selectEntities } from "database/dbSlice";
 import type { SpaceData } from "app/types";
 

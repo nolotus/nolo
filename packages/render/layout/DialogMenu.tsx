@@ -7,7 +7,7 @@ import { useCopyDiagnosticsEnabled } from "app/settings/userPreferencesStore";
 // 不再使用自建 portal / 手动定位 / 独立的 MobileMenu 组件；定位、点击外部关闭、
 // Escape、滚动重定位都由标准 Popover 接管。
 
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { selectAllMsgs } from "../../chat/messages/messageSlice";
 import { extractCustomId } from "core/prefix";
 import React, { useState, useCallback } from "react";

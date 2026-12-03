@@ -4,7 +4,6 @@ import { useState, useCallback } from "react";
 import type { PendingFile } from "chat/dialog/dialogSlice";
 import { pendingAttachmentsToMessageParts } from "chat/messages/pendingAttachmentParts";
 import { asTrimmedString } from "core/trimmedString";
-import { BUILTIN_FEEDBACK_AGENT_KEY } from "core/builtinAgents";
 // 只取类型：本模块被首页占位 composer 静态引用，值导入会把 specialistSkills
 // → skillDocProtocol → js-yaml 拉进首页首屏。运行期挂载物见
 // ./quickChatSpecialistLaunch.ts（由 QuickChatRuntime 持有）。
@@ -17,11 +16,11 @@ import { QUICK_CHAT_AUTO_FALLBACK_AGENT_KEY } from "app/settings/quickChatTierDe
  */
 export type QuickChatSpecialistSkillSlug = Extract<
   SpecialistSkillSlug,
-  "nolo-app" | "agent-creator"
+  "feedback" | "nolo-app" | "agent-creator"
 >;
 
 export const QUICK_CHAT_PENDING_SPECIALIST_SLUGS: readonly QuickChatSpecialistSkillSlug[] =
-  ["nolo-app", "agent-creator"];
+  ["feedback", "nolo-app", "agent-creator"];
 
 export function isQuickChatPendingSpecialistSlug(
   value: unknown,
@@ -46,27 +45,20 @@ export function isQuickChatPendingSpecialistSlug(
  *
  * 只允许白名单里的 slug，避免 URL 参数能任意指定能力并自动发消息。
  */
-export type QuickChatLaunchSpecialist =
-  | {
-      target: "agent";
-      agentKey: string;
-      promptKey: string;
-      promptFallback: string;
-    }
-  | {
-      target: "skill";
-      skillSlug: SpecialistSkillSlug;
-      promptKey: string;
-      promptFallback: string;
-    };
+export type QuickChatLaunchSpecialist = {
+  target: "skill";
+  skillSlug: SpecialistSkillSlug;
+  promptKey: string;
+  promptFallback: string;
+};
 
 export const QUICK_CHAT_LAUNCH_SPECIALISTS: Record<
   string,
   QuickChatLaunchSpecialist
 > = {
   feedback: {
-    target: "agent",
-    agentKey: BUILTIN_FEEDBACK_AGENT_KEY,
+    target: "skill",
+    skillSlug: "feedback",
     promptKey: "quickChat.chipFeedbackAgentPrompt",
     promptFallback: "我要反馈",
   },

@@ -346,12 +346,14 @@ export async function startAgentRunFunc(
             "startAgentRun 的 runtimeKey 必须是非空的 listRuntimes key（local | server | machine:<machineId> | docker:<runtimeId> | instabox | gcp）；要沿用默认位置请省略该参数"
         );
     }
-    // The server run transport has no instabox workspace/permission contract.
-    // Do not silently discard these fields or fall back to host execution.
-    if (runtimeKey === "instabox" || [args.instaboxWorkspace, args.instaboxManifest,
+    // runtimeKey:"instabox" 本身可派发：服务端云执行路径已支持建机
+    // （cloudExecutionWorkload 用 callerUserId 的 INSTABOX_API_KEY 走创建合同）。
+    // 只有 5 个 CLI 专属 instabox* 参数没有服务端合同：它们不能被静默丢弃，
+    // 也不能回落宿主，所以在派发前显式拒绝。
+    if ([args.instaboxWorkspace, args.instaboxManifest,
         args.instaboxArtifactDir, args.instaboxAllowRemoteRelease, args.instaboxAllowPaid]
         .some(value => value !== undefined)) {
-        throw new Error("startAgentRun: instabox workspace 合同目前仅由本机 CLI 执行器兑现；本服务端派发通道不支持，已拒绝（不会回落宿主）。请使用 nolo CLI 本机派发。");
+        throw new Error("startAgentRun: instabox 参数（instaboxWorkspace / instaboxManifest / instaboxArtifactDir / instaboxAllowRemoteRelease / instaboxAllowPaid）仅由本机 CLI 执行器兑现；本服务端派发通道不支持，已拒绝（不会回落宿主）。runtimeKey:'instabox' 本身可派发，由服务端按 caller 的 INSTABOX_API_KEY 建机。");
     }
     const resultMode = args.resultMode ?? "full";
     if (args.imagePaths !== undefined) throw new Error("image_backend_unsupported: imagePaths currently requires the CLI host-local executor");

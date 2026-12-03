@@ -1,7 +1,7 @@
 // create/space/markDialogReadThunk.ts
 // Wave E: 原 spaceSlice.markDialogRead。保持 dispatch(markDialogRead(...)) 形态。
 // pending 的 clearDialogUnread 语义要求「立即清除未读」，因此在 async 体开头同步执行。
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { clearDialogUnread } from "./spaceDialogStore";
 
 export const markDialogRead = createAsyncThunk(

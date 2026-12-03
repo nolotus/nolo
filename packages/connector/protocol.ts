@@ -1,6 +1,12 @@
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 
+export type MachineResourceTelemetry = {
+  memoryCurrentBytes?: number;
+  memoryMaxBytes?: number;
+  loadAvg1m?: number;
+};
+
 export type MachineHeartbeatInput = {
   machineId?: unknown;
   name?: unknown;
@@ -8,6 +14,7 @@ export type MachineHeartbeatInput = {
   arch?: unknown;
   connectorVersion?: unknown;
   capabilities?: unknown;
+  telemetry?: unknown;
 };
 
 export type MachineHeartbeat = {
@@ -17,7 +24,31 @@ export type MachineHeartbeat = {
   arch: string;
   connectorVersion?: string;
   capabilities: string[];
+  telemetry?: MachineResourceTelemetry;
 };
+
+function normalizeNonNegInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  const floored = Math.floor(value);
+  return Number.isSafeInteger(floored) ? floored : undefined;
+}
+
+export function normalizeMachineTelemetry(input: unknown): MachineResourceTelemetry | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const raw = input as Record<string, unknown>;
+  const memoryCurrentBytes = normalizeNonNegInt(raw.memoryCurrentBytes);
+  const memoryMaxBytes = normalizeNonNegInt(raw.memoryMaxBytes);
+  const loadAvg1m =
+    typeof raw.loadAvg1m === "number" && Number.isFinite(raw.loadAvg1m) && raw.loadAvg1m >= 0
+      ? Math.round(raw.loadAvg1m * 100) / 100
+      : undefined;
+  const out: MachineResourceTelemetry = {
+    ...(memoryCurrentBytes !== undefined ? { memoryCurrentBytes } : {}),
+    ...(memoryMaxBytes !== undefined ? { memoryMaxBytes } : {}),
+    ...(loadAvg1m !== undefined ? { loadAvg1m } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 const normalizeRequiredString = (value: unknown, field: string) => {
   if (typeof value !== "string" || !value.trim()) {
@@ -40,6 +71,8 @@ export function normalizeMachineHeartbeat(input: MachineHeartbeatInput): Machine
   };
   const connectorVersion = asOptionalTrimmedString(input.connectorVersion);
   if (connectorVersion) heartbeat.connectorVersion = connectorVersion;
+  const telemetry = normalizeMachineTelemetry(input.telemetry);
+  if (telemetry) heartbeat.telemetry = telemetry;
   return heartbeat;
 }
 

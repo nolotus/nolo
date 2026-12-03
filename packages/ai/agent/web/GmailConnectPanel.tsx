@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { GMAIL_API_PATHS } from "shared/contracts/gmailApi";
 import { GMAIL_DEFAULT_RETURN_PATH, GOOGLE_CALENDAR_DEFAULT_RETURN_PATH, isAllowedGmailUrl, type GmailResult, type GmailStatusView } from "../../../agent-runtime/gmailSpecs";
+import Button from "render/web/ui/Button";
+import { PluginConfirmBox, PluginSectionCard } from "./PluginPanelPrimitives";
 import "./GmailConnectPanel.css";
 
 type Props = { server: string; token: string | null | undefined; entryPreset?: "gmail" | "google-calendar" };
@@ -119,27 +121,45 @@ function GmailConnectSession({ server, token, entryPreset = "gmail" }: Props) {
       <h1 id="gmail-heading" className="plugin-config-page__title">{calendarEntry ? "Google Calendar MCP（只读）" : "Gmail MCP"}</h1>
       {calendarEntry ? <p className="plugin-config-page__desc">复用 Gmail 的 Google OAuth 连接，查看日历列表与日程，不会创建、修改或删除日程。Gmail 与日历共享同一个帐号和连接开关。</p> : <p className="plugin-config-page__desc">通过 Google OAuth 连接 Gmail，读取标签、搜索和查看邮件。仅申请只读权限（<code>gmail.readonly</code>），不会发送、修改或删除邮件，也不会下载附件。</p>}
     </header>
-    <div className="gmail-connect__card">
-      <h2>连接状态</h2>
+    <PluginSectionCard title="连接状态" className="gmail-connect__card">
       <p role="status">{!token ? "请先登录" : status?.connected ? `${calendarEntry && !hasCalendar ? "Gmail 已连接 · 日历未授权" : status.needsReauth ? "需要重新授权" : status.enabled ? "已连接 · 已启用" : "已连接 · 已停用"}${status.emailMasked ? ` · ${status.emailMasked}` : ""}` : status ? "未连接" : busy ? "正在加载…" : "状态未知"}</p>
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       {status && !status.oauthConfigured && <p>此服务器尚未配置 Gmail OAuth。</p>}
       {token && !sameOrigin && <p>{errors.cross_origin}</p>}
-      <div className="gmail-connect__actions">
-        {!status && token && <button className="plugin-btn-check" disabled={busy} type="button" onClick={() => void act("status")}>刷新状态</button>}
-        {status && (!status.connected || status.needsReauth) && <button className="plugin-btn-save" type="button" disabled={!canStart} onClick={() => void act("start")}>{status.connected ? "重新授权" : "使用 Google 授权"}</button>}
+      <div className="plugin-panel-actions gmail-connect__actions">
+        {!status && token && <Button variant="secondary" size="small" disabled={busy} onClick={() => void act("status")}>刷新状态</Button>}
+        {status && (!status.connected || status.needsReauth) && <Button variant="primary" size="small" disabled={!canStart} onClick={() => void act("start")}>{status.connected ? "重新授权" : "使用 Google 授权"}</Button>}
         {status?.connected && <>
-          <button className="plugin-btn-check" type="button" disabled={busy || !status.enabled || status.needsReauth} onClick={() => void act("verify")}>验证连接</button>
-          <button className="plugin-btn-check" type="button" role="switch" aria-label="启用 Gmail 读取" aria-checked={status.enabled} disabled={busy} onClick={() => void act("toggle")}>{status.enabled ? "停用" : "启用"}</button>
-          <button className="plugin-btn-check" type="button" disabled={!canStart} onClick={() => setConfirmReplace(true)}>更换 Gmail 帐号</button>
-          <button className="plugin-btn-check" type="button" disabled={busy} onClick={() => setConfirmDisconnect(true)}>断开连接</button>
+          <Button variant="secondary" size="small" disabled={busy || !status.enabled || status.needsReauth} onClick={() => void act("verify")}>验证连接</Button>
+          <Button variant="secondary" size="small" role="switch" aria-label="启用 Gmail 读取" aria-checked={status.enabled} disabled={busy} onClick={() => void act("toggle")}>{status.enabled ? "停用" : "启用"}</Button>
+          <Button variant="secondary" size="small" disabled={!canStart} onClick={() => setConfirmReplace(true)}>更换 Gmail 帐号</Button>
+          <Button variant="danger" size="small" disabled={busy} onClick={() => setConfirmDisconnect(true)}>断开连接</Button>
         </>}
-        {status?.connected && !hasCalendar && <button className="plugin-btn-save" type="button" disabled={!canStart} onClick={() => void act("upgrade")}>补充授权 Google Calendar（只读）</button>}
+        {status?.connected && !hasCalendar && <Button variant="primary" size="small" disabled={!canStart} onClick={() => void act("upgrade")}>补充授权 Google Calendar（只读）</Button>}
       </div>
-      {confirmDisconnect && <div className="gmail-connect__confirm"><p>断开后将停止读取 Gmail 与已授权的 Google Calendar，并请求 Google 撤销授权。若 Gmail 与 Google 登录复用同一 OAuth 应用，撤销可能同时移除该应用的其他 Google 授权。</p><button className="plugin-btn-check" type="button" onClick={() => void act("remove")}>确认断开并撤销</button> <button className="plugin-btn-check" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div>}
-      {confirmReplace && <div className="gmail-connect__confirm"><p>完成新帐号的授权后会替换当前连接，并尝试撤销旧帐号的授权。</p><button className="plugin-btn-check" type="button" onClick={() => void act("replace")}>继续授权</button> <button className="plugin-btn-check" type="button" onClick={() => setConfirmReplace(false)}>取消</button></div>}
-    </div>
+      {confirmDisconnect && (
+        <PluginConfirmBox
+          className="gmail-connect__confirm"
+          message="断开后将停止读取 Gmail 与已授权的 Google Calendar，并请求 Google 撤销授权。若 Gmail 与 Google 登录复用同一 OAuth 应用，撤销可能同时移除该应用的其他 Google 授权。"
+          confirmLabel="确认断开并撤销"
+          confirmVariant="danger"
+          busy={busy}
+          onConfirm={() => void act("remove")}
+          onCancel={() => setConfirmDisconnect(false)}
+        />
+      )}
+      {confirmReplace && (
+        <PluginConfirmBox
+          className="gmail-connect__confirm"
+          message="完成新帐号的授权后会替换当前连接，并尝试撤销旧帐号的授权。"
+          confirmLabel="继续授权"
+          busy={busy}
+          onConfirm={() => void act("replace")}
+          onCancel={() => setConfirmReplace(false)}
+        />
+      )}
+    </PluginSectionCard>
     {(calendarEntry || status?.connected) && <p className="plugin-config-page__desc">使用日历前，请在此 OAuth 应用对应的 Google Cloud Console 项目中启用 <code>Google Calendar API</code>。</p>}
     <p className="plugin-config-page__desc">若应用处于 Google OAuth 测试阶段，请在 Google Cloud Console 中将对应 Gmail 帐号添加为测试用户。</p>
   </section>;

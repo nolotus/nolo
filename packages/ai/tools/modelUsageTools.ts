@@ -309,3 +309,39 @@ export const createAgentAutomationFunc = async () => serverOnlyResult("createAge
 export const updateAgentAutomationFunc = async () => serverOnlyResult("updateAgentAutomation");
 export const deleteAgentAutomationFunc = async () => serverOnlyResult("deleteAgentAutomation");
 export const notifyUserFunc = async () => serverOnlyResult("notifyUser");
+
+export const submitFeedbackFunctionSchema = {
+  name: "submitFeedback",
+  description:
+    "将用户提交的产品反馈、问题报告或功能建议写入 Nolo 官方用户反馈表；当优先级为「紧急」时，服务端会自动同步写入任务看板并通知产品管理员。当前提交者 userId 由服务端从登录态自动补写。",
+  parameters: {
+    type: "object",
+    properties: {
+      content: {
+        type: "string",
+        description: "用户反馈内容的简洁整理版，保留具体对象和症状（必填）。",
+      },
+      feedbackType: {
+        type: "string",
+        enum: ["功能需求", "问题反馈", "体验建议", "其他"],
+        description: "反馈类型，默认「问题反馈」。",
+      },
+      priority: {
+        type: "string",
+        enum: ["紧急", "高", "中", "低"],
+        description: "优先级，默认「中」。仅在数据丢失/无法登录/阻断核心流程时填「紧急」。",
+      },
+      contact: { type: "string", description: "用户主动提供的联系方式，可留空。" },
+      environment: { type: "string", description: "端、页面、版本、服务器、浏览器或系统信息，可留空。" },
+      reproductionSteps: { type: "string", description: "复现步骤，可留空。" },
+      expectedResult: { type: "string", description: "期望行为，可留空。" },
+      actualResult: { type: "string", description: "实际异常表现，可留空。" },
+      userImpact: { type: "string", description: "对用户流程的影响，可留空。" },
+      acceptance: { type: "string", description: "紧急反馈的可验证修复标准（仅 priority=紧急 时可选）。" },
+    },
+    required: ["content"],
+  },
+};
+
+export const submitFeedbackFunc = async () => serverOnlyResult("submitFeedback");
+

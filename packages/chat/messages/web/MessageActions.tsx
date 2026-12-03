@@ -14,7 +14,7 @@ import { BUILTIN_TITLE_LLM_CONFIG } from "chat/dialog/actions/builtinDialogLlm";
 import { Link, useNavigate } from "app/routing";
 import { useCurrentUser } from "identity";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { useTranslation } from "app/i18n/react";
 import { Tooltip } from "render/web/ui/Tooltip";
 import { toast } from "app/utils/toast";

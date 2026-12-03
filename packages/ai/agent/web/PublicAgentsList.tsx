@@ -3,7 +3,7 @@
 import type { Agent } from "app/types";
 import "./PublicAgentsList.css";
 import { memo, useEffect, useMemo } from "react";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { useTranslation } from "app/i18n/react";
 import { RefreshCw as LuRefreshCw, LayoutGrid as LuLayoutGrid } from "lucide-react";
 import {

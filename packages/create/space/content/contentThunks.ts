@@ -1,6 +1,6 @@
 // create/space/content/contentThunks.ts
 // Wave E: 从 slice 工厂改为模块顶层 createAsyncThunk 直出，typePrefix 保持不变。
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { toast } from "app/utils/toast";
 // Wave D: currentSpaceId/currentSpace 已剥至 module store。
 import {

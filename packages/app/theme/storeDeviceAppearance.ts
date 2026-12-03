@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { createDeviceAppearanceController } from "./deviceAppearanceController";
 import { resolveDeviceAppearancePreload } from "./themeModeBootstrap";
 

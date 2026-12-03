@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext, useRef } from "react";
-import { ReactReduxContext } from "react-redux";
+import { ReactReduxContext } from "core/plainStoreReact";
 import {
   FileText as LuFileText,
   Check as LuCheck,

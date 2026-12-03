@@ -64,6 +64,7 @@ const BROWSER_UNAVAILABLE_CORE_TOOLS: Record<string, true> = {
     updateAgentAutomation: true,
     deleteAgentAutomation: true,
     notifyUser: true,
+    submitFeedback: true,
 };
 
 const getRuntimeCoreTools = (): string[] => {

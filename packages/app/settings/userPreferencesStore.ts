@@ -1,4 +1,4 @@
-import { ReactReduxContext } from "react-redux";
+import { ReactReduxContext } from "core/plainStoreReact";
 import { MEDIA_ALLOWANCE_MAX } from "./mediaAllowanceClient";
 import type { SettingsWriteFailure } from "./settingTypes";
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";

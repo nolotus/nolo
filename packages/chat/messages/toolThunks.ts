@@ -1,7 +1,7 @@
 import type { RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
 // 文件路径: chat/messages/toolThunks.ts
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createActionAsyncThunk } from "core/plainAsyncThunk";
 import { toErrorMessage } from "core/errorMessage";
 import { isRecord } from "core/isRecord";
 import { clipHeadAndTail } from "core/clipHeadAndTail";
@@ -132,7 +132,7 @@ export interface HandleToolCallsPayload extends ToolRuntimeContext {
   userMessageId?: string;
 }
 
-const processToolData = createAsyncThunk(
+const processToolData = createActionAsyncThunk(
   "message/processToolData",
   async (args: ProcessToolDataPayload, thunkApi: any) => {
     const { toolCall, parentMessageId, toolRunId, agentKey } = args;
@@ -540,7 +540,7 @@ export async function finalizeConfirmedToolMessages(
   return applied;
 }
 
-export const handleToolCalls = createAsyncThunk(
+export const handleToolCalls = createActionAsyncThunk(
   "message/handleToolCalls",
   async (args: HandleToolCallsPayload, thunkApi: any) => {
     const {

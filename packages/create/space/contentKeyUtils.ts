@@ -13,7 +13,6 @@ const ROUTABLE_KEY_PREFIXES = [
   "file-",
   "image-",
   "agent-",
-  "cybot-",
   "task-",
 ] as const;
 

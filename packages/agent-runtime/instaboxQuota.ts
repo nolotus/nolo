@@ -210,6 +210,60 @@ export type InstaboxCreationContract = {
   plan: InstaboxCreationPlan;
   freeOrgObservation: InstaboxFreeOrgObservation;
 };
+
+/** readiness 只做准入探测、不建机：机器名只要非空（建机方用自己的名字）。 */
+export const INSTABOX_PROBE_MACHINE_NAME = "nolo-readiness-probe";
+
+export type InstaboxRunSettings = {
+  billingPolicy: InstaboxBillingPolicy;
+  /** 只在用户显式提供时非空；缺省 = 交回合同探针按组织层级决定模板。 */
+  templateId?: string;
+};
+
+/**
+ * 执行侧**唯一**的模板/计费策略解析：服务端建机、runtime readiness、
+ * `POST /api/instabox/readiness` 三处都必须用它，禁止各自硬编码默认模板。
+ *
+ * 为什么不能给模板默认值：`resolveInstaboxCreationContract` 对免费组织只接受
+ * `agent-browser`，一个硬编码的 `"universal"` 会让同一账号「显示可建机、建机必失败」。
+ * 不给模板时由合同探针按组织层级决定（免费 → agent-browser，付费 → universal）。
+ */
+export function resolveInstaboxRunSettings(
+  input: { userTemplateId?: string | null; allowPaidFlag?: string | null } = {},
+): InstaboxRunSettings {
+  const templateId = input.userTemplateId?.trim();
+  const allowPaid = input.allowPaidFlag?.trim().toLowerCase() === "allow-paid";
+  return {
+    billingPolicy: allowPaid ? "allow-paid" : "free-only",
+    ...(templateId ? { templateId } : {}),
+  };
+}
+
+/** 可外泄给调用方的缺证据名白名单：只放本仓自造的静态字面量，禁上游 message / 响应体 / apiKey。 */
+export const INSTABOX_ALLOWED_MISSING_EVIDENCE: ReadonlySet<string> = new Set([
+  // plan 绑定 quota 探针（evaluateFreeOnlyAdmission）
+  "explicit-creation-plan", "create-request-org-route", "workspace-key-org-match", "unique-target-org",
+  "free-tier", "consistent-org-kind", "org-enabled", "no-subscription", "fresh-observation",
+  "explicit-machine-capacity", "available-free-slot", "available-machine-slot", "supported-free-create-source",
+  "allowed-create-spec", "bounded-run-duration", "free-runtime-policy", "explicit-hour-budget",
+  "fresh-current-period-metering", "sufficient-hour-budget", "account-activated",
+  "atomic-plan-bound-free-capacity", "allow-paid-required",
+  // 官方创建合同探针（resolveInstaboxCreationContract）
+  "official-api-reachable", "official-api-shape", "free-org-evidence", "target-org-evidence",
+  "known-tier", "free-template-agent-browser", "machine-name", "api-key", "probe-failed",
+  "no-creation-contract", "creation-contract-unverified",
+]);
+
+/**
+ * 白名单过滤：只保留本仓自造的静态证据名（唯一真源）。
+ * 空输入 = 没有缺证据；调用方若要 fail-closed 的兜底码，由调用方自己补
+ * （不同入口的兜底码语义不同：plan 探针 / 合同探针 / HTTP 端点）。
+ */
+export function boundedInstaboxMissingEvidence(names: unknown): string[] {
+  return Array.isArray(names)
+    ? [...new Set(names.filter((name): name is string => typeof name === "string" && INSTABOX_ALLOWED_MISSING_EVIDENCE.has(name)))]
+    : [];
+}
 export type InstaboxContractProbeDeps = {
   fetchFn?: InstaboxHttpFetch;
   now?: () => number;
@@ -313,6 +367,13 @@ export async function resolveInstaboxCreationContract(
         return finish(sanitizeErrorMessage(null));
       }
       const orgs = data.orgs as RawInstaboxOrg[];
+      const meRecord = me as RawInstaboxMe;
+      // 邀请制账号未激活：官方不允许建机（与旧 quota 探针的 account-activated 口径一致）。
+      if (meRecord.inviteRequired === true && meRecord.activated !== true) {
+        missing.add("account-activated");
+        reasons.push("account-not-activated");
+        return finish();
+      }
       const meOrgId = typeof me.orgId === "string" ? me.orgId : undefined;
       const enabled = (org: RawInstaboxOrg): boolean => !org.disabledAt && !org.cardMissingAt;
       const freeOrg = (org: RawInstaboxOrg): boolean =>

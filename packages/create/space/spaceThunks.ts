@@ -4,7 +4,7 @@
 // 原 case reducer（pending/fulfilled/rejected）只操作 module store，从不碰 slice state，
 // 因此全部内联进 payload creator：pending 在 async 体开头同步执行，fulfilled 在成功后，
 // rejected 在 catch 中执行后 rethrow（保持 RTK 的 rejected action 语义）。
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { addSpaceAction } from "./addSpaceAction";
 import { deleteSpaceAction } from "./deleteSpaceAction";
 import { fetchSpaceAction } from "./fetchSpaceAction";

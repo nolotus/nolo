@@ -8,7 +8,7 @@ import { toast } from "app/utils/toast";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useHoverCapable } from "app/hooks/useHoverCapable";
 import type { TypedThunkDispatch } from "app/store";
-import { useSelector, useStore } from "react-redux";
+import { useSelector, useStore } from "core/plainStoreReact";
 import { selectIdentityUserId } from "identity/selectors";
 import { canManageSpaceCategories } from "chat/web/sidebar/workDialogSpaceGroups";
 import { setWorkSpacePreference } from "chat/web/sidebar/workSpaceUiStore";

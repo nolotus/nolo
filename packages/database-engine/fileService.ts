@@ -2,7 +2,7 @@
 
 import path from "path";
 import { ulid } from "ulid";
-import { Mutex } from "async-mutex";
+import { Mutex } from "core/boundedMap";
 import { asOptionalTrimmedString } from "core/optionalString";
 import serverDb from "./db";
 import type { AuthorityBatchOperation } from "./authorityStoreTypes";

@@ -24,7 +24,7 @@ const useAgentConfig = () => {
   const currentDialogKey = useCurrentDialogKey();
   const currentDialogConfig = useCurrentDialogConfig();
   const agentKey = getActiveDialogAgentId(currentDialogConfig);
-  const { currentToken, currentServer } = useRuntimeSnapshot();
+  const { currentToken } = useRuntimeSnapshot();
   const agentConfig = useAppSelector((state) =>
     agentKey ? ((selectById(state, agentKey) as Agent | null) ?? null) : null
   );
@@ -62,30 +62,9 @@ const useAgentConfig = () => {
         setLoadState("ready");
       } catch (error) {
         if (cancelled) return;
-        console.warn("[useAgentConfig] Primary server failed to load agent config, trying multi-master fallback:", error);
-        
-        // 多主节点 (Multi-Master) 静默退避拉取
-        const candidateServers = ["https://us.nolo.chat", "https://nolo.chat"].filter(
-          (s) => s !== currentServer
-        );
-        let fallbackSuccess = false;
-
-        for (const fallbackServer of candidateServers) {
-          try {
-            await dispatch(read({ dbKey: agentKey, serverOrigin: fallbackServer } as any)).unwrap();
-            if (cancelled) return;
-            setLoadState("ready");
-            fallbackSuccess = true;
-            break;
-          } catch {
-            // 继续下一个备用主节点
-          }
-        }
-
-        if (cancelled) return;
-        // 拉不到就是拉不到：不按平台伪装成 ready，否则下游只看到
-        // "配置为空"，错误被藏掉。
-        if (!fallbackSuccess) setLoadState("error");
+        console.warn("[useAgentConfig] Failed to load agent config:", error);
+        // 拉不到就是拉不到：readAction 底层已对平台 Agent 做集群 fan-out，不伪装成 ready。
+        setLoadState("error");
       }
     })();
 
@@ -97,7 +76,6 @@ const useAgentConfig = () => {
     agentKey,
     currentDialogConfig,
     currentDialogKey,
-    currentServer,
     currentToken,
     dispatch,
   ]);

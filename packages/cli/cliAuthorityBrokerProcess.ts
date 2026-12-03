@@ -5,11 +5,7 @@ import { getHostRuntimeExecutable } from "./agentRunProtocol";
 import { isCompiledBinary, resolveCliEntrypointPath } from "./cliEnvHelpers";
 import { getLogger } from "./diagnostics";
 import { loadCliAuthorityBrokerTls } from "./cliAuthorityBrokerTls";
-import {
-  getOrCreateCliAuthorityBrokerServer,
-  type CliAuthorityBrokerServerOptions,
-} from "../database-engine/cliAuthorityBrokerServer";
-import { createLevelAuthorityStore } from "../database-engine/levelAuthorityStore";
+import type { CliAuthorityBrokerServerOptions } from "../database-engine/cliAuthorityBrokerServer";
 import { createCliAuthorityBrokerSocketInvoker } from "../database-engine/cliAuthorityBrokerClient";
 
 type BrokerProcessOptions = Pick<CliAuthorityBrokerServerOptions, "endpoint" | "dbPath" | "metadataPath" | "healthPath">;
@@ -187,6 +183,10 @@ export async function runCliAuthorityBrokerProcess(args: string[]): Promise<void
     if (!/^tcp:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint!)) {
       throw new Error("Authority broker must listen on IPv4 loopback");
     }
+    const [{ getOrCreateCliAuthorityBrokerServer }, { createLevelAuthorityStore }] = await Promise.all([
+      import("../database-engine/cliAuthorityBrokerServer"),
+      import("../database-engine/levelAuthorityStore"),
+    ]);
     const broker = await getOrCreateCliAuthorityBrokerServer({
       endpoint: endpoint!, dbPath: dbPath!, metadataPath, healthPath, keepProcessAlive: true,
       tls: await loadCliAuthorityBrokerTls(metadataPath!),

@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { arch, hostname, homedir, platform } from "node:os";
+import { arch, freemem, hostname, homedir, loadavg, platform, totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
 
 import { detectRuntimeCapabilities } from "./capabilities";
-import type { MachineHeartbeat } from "./protocol";
+import type { MachineHeartbeat, MachineResourceTelemetry } from "./protocol";
 
 const CONNECTOR_VERSION = "0.1.0-experimental";
 
@@ -74,11 +74,123 @@ export function resolveMachineId(path = defaultMachineIdPath()) {
   }
 }
 
+
+function readPositiveCgroupBytes(
+  filePath: string,
+  readText: (path: string) => string,
+): number | undefined {
+  try {
+    const raw = readText(filePath).trim();
+    if (!raw || raw === "max" || !/^[0-9]+$/.test(raw)) return undefined;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export type MachineTelemetrySampleDeps = {
+  platform?: () => string;
+  readText?: (filePath: string) => string;
+  totalmem?: () => number;
+  freemem?: () => number;
+  loadavg?: () => number[];
+};
+
+/**
+ * Best-effort host/cgroup resource snapshot for connector heartbeats.
+ * Never throws; prefers Linux cgroup v2 memory limits when both current and max
+ * are explicitly bounded, and otherwise falls back consistently to host memory.
+ */
+export function sampleMachineResourceTelemetry(
+  deps?: MachineTelemetrySampleDeps,
+): MachineResourceTelemetry {
+  const getPlatform = deps?.platform ?? platform;
+  const readText = deps?.readText ?? ((filePath: string) => readFileSync(filePath, "utf8"));
+  const getTotalmem = deps?.totalmem ?? totalmem;
+  const getFreemem = deps?.freemem ?? freemem;
+  const getLoadavg = deps?.loadavg ?? loadavg;
+
+  let memoryCurrentBytes: number | undefined;
+  let memoryMaxBytes: number | undefined;
+  try {
+    if (getPlatform() === "linux") {
+      const cgroupLine = readText("/proc/self/cgroup")
+        .split(/\r?\n/)
+        .find((line) => line.startsWith("0::"));
+      const relPath = cgroupLine ? cgroupLine.slice(3).trim() : "";
+      if (relPath && relPath.startsWith("/")) {
+        const cgroupCurrent = readPositiveCgroupBytes(
+          join("/sys/fs/cgroup", relPath, "memory.current"),
+          readText,
+        );
+        // Walk up (including container root "/") to find an explicit numeric memory.max cap.
+        let cursor = relPath;
+        for (let depth = 0; depth < 6 && cursor; depth += 1) {
+          const cap = readPositiveCgroupBytes(
+            join("/sys/fs/cgroup", cursor, "memory.max"),
+            readText,
+          );
+          if (cap !== undefined) {
+            memoryMaxBytes = cap;
+            break;
+          }
+          if (cursor === "/") break;
+          const parent = dirname(cursor);
+          if (parent === cursor) break;
+          cursor = parent;
+        }
+        // Only use cgroup memory.current when paired with a numeric cgroup memory.max
+        // so numerator and denominator stay on the same accounting scope.
+        if (cgroupCurrent !== undefined && memoryMaxBytes !== undefined) {
+          memoryCurrentBytes = cgroupCurrent;
+        } else {
+          memoryMaxBytes = undefined;
+        }
+      }
+    }
+  } catch {
+    // Fall back to host memory below.
+  }
+
+  try {
+    const total = getTotalmem();
+    const free = getFreemem();
+    if (memoryCurrentBytes === undefined && Number.isFinite(total) && Number.isFinite(free) && total >= free) {
+      const used = Math.floor(total - free);
+      if (Number.isSafeInteger(used) && used >= 0) memoryCurrentBytes = used;
+    }
+    if (memoryMaxBytes === undefined && Number.isFinite(total) && total > 0) {
+      const max = Math.floor(total);
+      if (Number.isSafeInteger(max) && max > 0) memoryMaxBytes = max;
+    }
+  } catch {
+    // Ignore os memory errors.
+  }
+
+  let loadAvg1m: number | undefined;
+  try {
+    const load1m = getLoadavg()[0];
+    if (typeof load1m === "number" && Number.isFinite(load1m) && load1m >= 0) {
+      loadAvg1m = Math.round(load1m * 100) / 100;
+    }
+  } catch {
+    // Ignore os loadavg errors.
+  }
+
+  return {
+    ...(memoryCurrentBytes !== undefined ? { memoryCurrentBytes } : {}),
+    ...(memoryMaxBytes !== undefined ? { memoryMaxBytes } : {}),
+    ...(loadAvg1m !== undefined ? { loadAvg1m } : {}),
+  };
+}
+
 export function detectMachineInfo(overrides?: {
   machineId?: string;
   name?: string;
   capabilities?: string[];
   probeLaunchable?: boolean;
+  includeTelemetry?: boolean;
 }): MachineHeartbeat {
   return {
     machineId: overrides?.machineId ?? resolveMachineId(),
@@ -89,5 +201,6 @@ export function detectMachineInfo(overrides?: {
     capabilities: overrides?.capabilities ?? detectRuntimeCapabilities({
       probeLaunchable: overrides?.probeLaunchable,
     }),
+    ...(overrides?.includeTelemetry === false ? {} : { telemetry: sampleMachineResourceTelemetry() }),
   };
 }

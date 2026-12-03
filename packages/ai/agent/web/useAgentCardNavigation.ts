@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import type { Agent } from "app/types";
 import { useAppDispatch, type RootState } from "app/store";
 import { useViewTransitionNavigate } from "app/viewTransitionCoordinator";

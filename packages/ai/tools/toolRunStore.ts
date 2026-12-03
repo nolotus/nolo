@@ -12,9 +12,9 @@
 // mutators below directly and reads via getToolRunById.
 
 import {
-  createAsyncThunk,
-  type AsyncThunk,
-} from "@reduxjs/toolkit";
+  createActionAsyncThunk,
+  type ActionAsyncThunk,
+} from "core/plainAsyncThunk";
 import { useSyncExternalStore } from "react";
 import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -468,13 +468,10 @@ export function resetToolRunStoreForTests(): void {
 // findToolExecutor 的 thunkApi 第二参数、fetchUserSpaceMemberships dispatch、
 // getState().auth 仍走 Redux。
 
-export const executeToolRun: AsyncThunk<
-  // payload creator 总是返回这三个键（rawData/displayData 可能是 undefined 值，
-  // 但键本身一定在），写成可选键会与 createAsyncThunk 推导出的类型不兼容。
+export const executeToolRun: ActionAsyncThunk<
   { id: string; rawData: any; displayData: any },
-  { id: string; inputOverride?: Record<string, unknown> },
-  any
-> = createAsyncThunk(
+  { id: string; inputOverride?: Record<string, unknown> }
+> = createActionAsyncThunk(
   "toolRun/executeToolRun",
   async (
     { id, inputOverride }: { id: string; inputOverride?: Record<string, unknown> },

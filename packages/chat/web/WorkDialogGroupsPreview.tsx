@@ -1303,7 +1303,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     </p>}
     {canLoadMore && <>
       {autoLoadActive && <div ref={autoLoadSentinelRef} data-hook="work-dialog-autoload-sentinel" aria-hidden="true" />}
-      {!autoLoadActive && <button type="button" disabled={controlDisabled} onClick={() => loadMoreOwned(true)}>{controlLabel}</button>}
+      {!autoLoadActive && <button type="button" disabled={controlDisabled} onClick={() => loadMoreOwned(true)} style={{ width: "100%", padding: "6px 10px", marginTop: 4, borderRadius: 8, border: "1px solid var(--borderLight, rgba(255,255,255,0.12))", background: "transparent", color: "var(--textSecondary, inherit)", fontSize: 12, cursor: controlDisabled ? "default" : "pointer", opacity: controlDisabled ? 0.5 : 0.85 }}>{controlLabel}</button>}
     </>}
     {activeMenuKey && !activeIsReadOnly && menuAnchorEl && <MenuPopover triggerRef={{ current: menuAnchorEl }} isOpen onOpenChange={(open) => { if (!open) closeMenu(); }} placement="bottom end">
       <SidebarItemMoreMenu

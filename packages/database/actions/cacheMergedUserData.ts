@@ -1,6 +1,5 @@
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 
-import type { AppThunkApi } from "app/store";
 import { asTrimmedString } from "core/trimmedString";
 
 import { fetchFromClientDb } from "./common";
@@ -49,7 +48,7 @@ export const shouldUpdateLocalUserDataCache = (
 export const cacheMergedUserDataThunk = createAsyncThunk<
   void,
   { records: CacheableUserDataRecord[] },
-  AppThunkApi
+  any
 >("db/cacheMergedUserData", async ({ records }, { extra }) => {
   const clientDb = extra.db;
   if (!clientDb) {

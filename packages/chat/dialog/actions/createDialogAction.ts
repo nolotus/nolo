@@ -79,8 +79,7 @@ interface CreateDialogArgs {
   runtimeBinding?: import("app/types").DialogRuntimeBinding;
 }
 
-// `cybot-local-` 是更名前的设备本地 key 前缀，存量本地对话仍可能引用，仅保留识别
-const LOCAL_OWNER_DIALOG_PREFIXES = ["agent-local-", "cybot-local-"];
+const LOCAL_OWNER_DIALOG_PREFIXES = ["agent-local-"];
 
 /**
  * Returns true when the dialog references a device-local agent

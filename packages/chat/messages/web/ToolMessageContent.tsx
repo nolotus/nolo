@@ -29,7 +29,7 @@ import {
   Trash2 as LuTrash2,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { readFileContent } from "database/dbSlice";
 import ImagePreviewModal from "render/web/ui/modal/ImagePreviewModal";
 import NoloEditor from "create/editor/Editor";
