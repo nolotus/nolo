@@ -1,12 +1,18 @@
 // packages/create/space/spaceApiClient.ts
 //
-// Unified zero-dependency HTTP client for `/api/v1/spaces/*` (Wave 1B).
-// Used by Web/Desktop actions to converge onto the same atomic server-owned
-// Space CRUD & subresource endpoints already used by MCP and CLI.
+// Unified zero-dependency HTTP client for Space read & compound command endpoints
+// (`/api/v1/spaces/*`), plus shared transport (`callSpaceApi`, `canUseRemoteSpaceApi`,
+// `SpaceApiError`) reused by C1+ `POST /api/v1/db/mutate` (`dbMutateClient.ts`).
 
-import { googleSessionRequestToken, isGoogleAuthoritySession } from "core/googleSessionScope";
+import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
+import {
+  googleSessionRequestToken,
+  isGoogleAuthoritySession,
+  scopeGoogleSessionServers,
+} from "core/googleSessionScope";
 import { normalizeSpaceId } from "create/space/spaceKeys";
-import { selectSpaceRemoteAuth } from "create/space/spaceAccess";
+import { getAllServers } from "database/actions/common";
+import * as identitySelectors from "identity/selectors";
 
 export const SPACE_API_TIMEOUT_MS = 10_000;
 
@@ -40,12 +46,25 @@ function resolveSpaceApiTarget(
   state: any,
   options?: SpaceApiCallOptions,
 ): { token: string; serverOrigin: string } | null {
-  const auth = selectSpaceRemoteAuth(state);
-  const token = (options?.token ?? auth.token ?? "").trim();
+  const rawToken =
+    options?.token ??
+    (typeof identitySelectors.selectIdentityToken === "function"
+      ? identitySelectors.selectIdentityToken(state)
+      : null);
+  const token = (rawToken ?? "").trim();
   if (!token) return null;
 
-  const candidates =
-    options?.serverOrigin !== undefined ? [options.serverOrigin] : auth.servers;
+  let candidates: string[];
+  if (options?.serverOrigin !== undefined) {
+    candidates = [options.serverOrigin];
+  } else {
+    const { currentServer, syncServers } = getRuntimeServerSnapshot(state);
+    candidates = scopeGoogleSessionServers(
+      token,
+      currentServer,
+      getAllServers(currentServer, [...syncServers]),
+    );
+  }
   for (const raw of candidates) {
     if (typeof raw !== "string") continue;
     const normalized = raw.trim().replace(/\/+$/, "");
@@ -152,14 +171,6 @@ export async function callSpaceApi<T = Record<string, any>>(
   }
 }
 
-const enc = (segment: string, fieldName = "segment"): string => {
-  const trimmed = typeof segment === "string" ? segment.trim() : "";
-  if (!trimmed) {
-    throw new SpaceApiError(400, `invalid_${fieldName}`, `${fieldName} cannot be empty.`);
-  }
-  return encodeURIComponent(trimmed);
-};
-
 const sid = (rawSpaceId: string): string => {
   const normalized = normalizeSpaceId(typeof rawSpaceId === "string" ? rawSpaceId.trim() : "");
   if (!normalized) {
@@ -168,6 +179,11 @@ const sid = (rawSpaceId: string): string => {
   return encodeURIComponent(normalized);
 };
 
+/**
+ * Space read queries & strong-constraint compound commands only.
+ * Lightweight single/batch mutations (`meta`, `cat`, `item`, `mem`) go through
+ * C1+ `mutateDbOps` (`POST /api/v1/db/mutate`) in `./dbMutateClient`.
+ */
 export const spaceApiClient = {
   listSpaces: (state: any, opts?: SpaceApiCallOptions) =>
     callSpaceApi(state, "GET", "/api/v1/spaces", undefined, opts),
@@ -177,13 +193,6 @@ export const spaceApiClient = {
     input: { name: string; description?: string; visibility?: string; spaceId?: string },
     opts?: SpaceApiCallOptions,
   ) => callSpaceApi(state, "POST", "/api/v1/spaces", input, opts),
-
-  updateSpace: (
-    state: any,
-    spaceId: string,
-    input: { name?: string; description?: string; visibility?: string },
-    opts?: SpaceApiCallOptions,
-  ) => callSpaceApi(state, "PATCH", `/api/v1/spaces/${sid(spaceId)}`, input, opts),
 
   deleteSpace: (
     state: any,
@@ -201,40 +210,11 @@ export const spaceApiClient = {
   listItems: (state: any, spaceId: string, opts?: SpaceApiCallOptions) =>
     callSpaceApi(state, "GET", `/api/v1/spaces/${sid(spaceId)}/items`, undefined, opts),
 
-  attachItem: (
-    state: any,
-    spaceId: string,
-    input: { contentKey: string; type?: string; title?: string; categoryId?: string | null; pinned?: boolean },
-    opts?: SpaceApiCallOptions,
-  ) => callSpaceApi(state, "POST", `/api/v1/spaces/${sid(spaceId)}/items`, input, opts),
-
-  patchItem: (
-    state: any,
-    spaceId: string,
-    contentKey: string,
-    input: { title?: string; categoryId?: string | null; pinned?: boolean },
-    opts?: SpaceApiCallOptions,
-  ) =>
-    callSpaceApi(
-      state,
-      "PATCH",
-      `/api/v1/spaces/${sid(spaceId)}/items/${enc(contentKey, "contentKey")}`,
-      input,
-      opts,
-    ),
-
   moveItems: (
     state: any,
     input: { contentKeys: string[]; sourceSpaceId?: string; targetSpaceId: string | null; categoryId?: string },
     opts?: SpaceApiCallOptions,
   ) => callSpaceApi(state, "POST", "/api/v1/spaces/items/move", input, opts),
-
-  unlinkItems: (
-    state: any,
-    spaceId: string,
-    input: { contentKeys: string[] },
-    opts?: SpaceApiCallOptions,
-  ) => callSpaceApi(state, "POST", `/api/v1/spaces/${sid(spaceId)}/items/unlink`, input, opts),
 
   deleteItems: (
     state: any,
@@ -245,53 +225,6 @@ export const spaceApiClient = {
   listCategories: (state: any, spaceId: string, opts?: SpaceApiCallOptions) =>
     callSpaceApi(state, "GET", `/api/v1/spaces/${sid(spaceId)}/categories`, undefined, opts),
 
-  createCategory: (
-    state: any,
-    spaceId: string,
-    input: { name: string; order?: number; categoryId?: string },
-    opts?: SpaceApiCallOptions,
-  ) => callSpaceApi(state, "POST", `/api/v1/spaces/${sid(spaceId)}/categories`, input, opts),
-
-  updateCategory: (
-    state: any,
-    spaceId: string,
-    categoryId: string,
-    input: { name?: string; order?: number },
-    opts?: SpaceApiCallOptions,
-  ) =>
-    callSpaceApi(
-      state,
-      "PATCH",
-      `/api/v1/spaces/${sid(spaceId)}/categories/${enc(categoryId, "categoryId")}`,
-      input,
-      opts,
-    ),
-
-  deleteCategory: (state: any, spaceId: string, categoryId: string, opts?: SpaceApiCallOptions) =>
-    callSpaceApi(
-      state,
-      "DELETE",
-      `/api/v1/spaces/${sid(spaceId)}/categories/${enc(categoryId, "categoryId")}`,
-      undefined,
-      opts,
-    ),
-
   listMembers: (state: any, spaceId: string, opts?: SpaceApiCallOptions) =>
     callSpaceApi(state, "GET", `/api/v1/spaces/${sid(spaceId)}/members`, undefined, opts),
-
-  addMember: (
-    state: any,
-    spaceId: string,
-    input: { targetUserId: string; role?: string },
-    opts?: SpaceApiCallOptions,
-  ) => callSpaceApi(state, "POST", `/api/v1/spaces/${sid(spaceId)}/members`, input, opts),
-
-  removeMember: (state: any, spaceId: string, memberUserId: string, opts?: SpaceApiCallOptions) =>
-    callSpaceApi(
-      state,
-      "DELETE",
-      `/api/v1/spaces/${sid(spaceId)}/members/${enc(memberUserId, "memberUserId")}`,
-      undefined,
-      opts,
-    ),
 };

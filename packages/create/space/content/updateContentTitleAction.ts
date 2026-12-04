@@ -1,5 +1,7 @@
 import type { SpaceContent, SpaceData, ULID } from "app/types";
-import { patch } from "database/dbSlice";
+import * as dbSlice from "database/dbSlice";
+import { mutateDbOps, spItemKey } from "../dbMutateClient";
+import { isRemoteAccountSpace, syncLocalSpaceEntityCache } from "../spaceRemoteSync";
 import { renameTable } from "render/table/tableStore";
 import { SEPARATOR } from "database/keys";
 import {
@@ -61,17 +63,56 @@ export const updateContentTitleAction = async (
     updatedAt: now,
   };
 
+  const state = typeof thunkAPI?.getState === "function" ? thunkAPI.getState() : {};
+  const trimmedOrigin = sourceServerOrigin?.trim();
+  const apiOpts = trimmedOrigin ? { serverOrigin: trimmedOrigin } : undefined;
   let updatedSpaceData: SpaceData;
-  try {
-    updatedSpaceData = await dispatch(
-      patch({
-        dbKey: spaceKey,
-        changes,
-        preferredServerOrigin: sourceServerOrigin,
-      })
-    ).unwrap();
-  } catch (patchError: any) {
-    throw new Error(`更新内容标题失败: ${patchError.message || "未知错误"}`);
+  if (isRemoteAccountSpace(spaceData, state, apiOpts)) {
+    const nowMs = Date.now();
+    try {
+      const res = await mutateDbOps(
+        state,
+        [
+          {
+            op: "patch",
+            key: spItemKey(spaceId, contentKey),
+            value: {
+              title: trimmedTitle,
+              ...(skillSummary !== undefined ? { skillSummary } : {}),
+            },
+          },
+        ],
+        apiOpts,
+      );
+      const effectiveUpdatedAt = res?.applied?.[0]?.updatedAt ?? nowMs;
+      updatedSpaceData = await syncLocalSpaceEntityCache(thunkAPI, spaceKey, {
+        ...spaceData,
+        contents: {
+          ...(spaceData.contents ?? {}),
+          [contentKey]: {
+            ...spaceData.contents[contentKey]!,
+            title: trimmedTitle,
+            updatedAt: effectiveUpdatedAt,
+            ...(skillSummary !== undefined ? { skillSummary } : {}),
+          },
+        },
+        updatedAt: effectiveUpdatedAt,
+      });
+    } catch (apiError: any) {
+      throw new Error(`更新内容标题失败: ${apiError.message || "未知错误"}`);
+    }
+  } else {
+    try {
+      updatedSpaceData = await dispatch(
+        dbSlice.patch({
+          dbKey: spaceKey,
+          changes,
+          preferredServerOrigin: sourceServerOrigin,
+        })
+      ).unwrap();
+    } catch (patchError: any) {
+      throw new Error(`更新内容标题失败: ${patchError.message || "未知错误"}`);
+    }
   }
 
   await patchIndividualContentRecord(

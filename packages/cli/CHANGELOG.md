@@ -1,4 +1,18 @@
 
+## 0.264.0-alpha.1 (2026-12-04)
+
+### Features
+
+* **space:** route remote Space mutations through unified C1+ /api/v1/db/mutate ([#500](https://github.com/nolotus/bun-nolo/issues/500)) ([db74e71](https://github.com/nolotus/bun-nolo/commit/db74e7174764c6d6c5ef42e92e3e0ae96250e02a))
+* **space:** Wave 1C migrate categoryActions to /api/v1/spaces/* and decouple spaceApiClient ([bc45e38](https://github.com/nolotus/bun-nolo/commit/bc45e3842baac8f8d238f6e79253e26fa581d415))
+* **space:** Wave 1D migrate updateSpace, pinned, and category item actions to /api/v1/spaces/* ([09d5373](https://github.com/nolotus/bun-nolo/commit/09d5373463dca5ab80f866a97a80f334ea85e9c3))
+* **space:** Wave 1E deduplicate categoryActions and migrate title/unlink actions to /api/v1/spaces/* ([8422d17](https://github.com/nolotus/bun-nolo/commit/8422d179880e4c761edc5ab54ad2a38f272b72c8))
+
+### Bug Fixes
+
+* **space:** resolve 4 strict TS2322 errors blocking Alpha Deploy and RN type gate ([#502](https://github.com/nolotus/bun-nolo/issues/502)) ([3fed758](https://github.com/nolotus/bun-nolo/commit/3fed758bd2401182060e807fcfb3505bdc19ec1b))
+
+
 ## 0.263.0-alpha.1 (2026-12-03)
 
 ### Features
