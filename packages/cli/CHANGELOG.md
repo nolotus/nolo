@@ -1,4 +1,11 @@
 
+## 0.264.0-alpha.2 (2026-12-04)
+
+### Bug Fixes
+
+* **ai:** harden agy --print flag, per-turn yolo, and bidirectional ACP gate ([#503](https://github.com/nolotus/bun-nolo/issues/503)) ([293140e](https://github.com/nolotus/bun-nolo/commit/293140ef080ccdc51eb3fc638ebf4f0a9068b894))
+
+
 ## 0.264.0-alpha.1 (2026-12-04)
 
 ### Features

@@ -27,7 +27,7 @@ export { buildCliProcessEnv } from "connector/cliProcessEnv";
 import type { AgentRuntimeCompleteOptions } from "agent-runtime/hostAdapter";
 import { executeOpenCodeStreaming } from "./executors/opencodeExecutor";
 import {
-  assertAgyPrintAllowed,
+  acquireAgyPrintSlot,
   closeAgyAcpSession,
   getAgyAcpSession,
   isAgyAcpEnabled,
@@ -1201,15 +1201,16 @@ function executeAgy(
   } = options;
 
   // 本机 agy 只能有一个稳定委托会话：常驻 ACP 会话活跃时这里快速失败，
-  // 用 CliProviderQuotaError 让上层按既有语义重调度，而不是静默卡住。
-  assertAgyPrintAllowed("agy --print");
+  // 并登记活跃 --print 计数以阻止反向并发启动 ACP。
+  const releasePrintSlot = acquireAgyPrintSlot("agy --print");
 
-  return new Promise((resolve, reject) => {
+  let promise: Promise<CliExecuteResult>;
+  try {
+    promise = new Promise((resolve, reject) => {
     const args = [
       "--add-dir",
       cwd,
-      "--print",
-      prompt,
+      "--print=" + prompt,
       "--output-format",
       "json",
       "--print-timeout",
@@ -1293,7 +1294,12 @@ function executeAgy(
       console.error("[cliExecutor] agy process error event:", err);
       reject(proc.pid ? stoppingCliError(err, proc) : err);
     });
-  });
+    });
+  } catch (err) {
+    releasePrintSlot();
+    throw err;
+  }
+  return promise.finally(releasePrintSlot);
 }
 
 function executeAgyStreaming(
@@ -1309,10 +1315,13 @@ function executeAgyStreaming(
     onChunk,
   } = options;
 
-  // 与 executeAgy 同一扇门：常驻 ACP 会话活跃时一次性 --print 必须快速失败。
-  assertAgyPrintAllowed("agy --print");
+  // 与 executeAgy 同一扇门：常驻 ACP 会话活跃时一次性 --print 必须快速失败，
+  // 并登记活跃 --print 计数以阻止反向并发启动 ACP。
+  const releasePrintSlot = acquireAgyPrintSlot("agy --print");
 
-  return new Promise((resolve, reject) => {
+  let promise: Promise<CliExecuteResult>;
+  try {
+    promise = new Promise((resolve, reject) => {
     const args = [
       "--add-dir", cwd,
       "--print=" + prompt,
@@ -1423,7 +1432,12 @@ function executeAgyStreaming(
       }));
     });
     proc.on("error", (error) => fail(error));
-  });
+    });
+  } catch (err) {
+    releasePrintSlot();
+    throw err;
+  }
+  return promise.finally(releasePrintSlot);
 }
 
 function executeQoder(
@@ -2035,7 +2049,7 @@ async function executeAgyAcpTurn(
       // 用 resolveCliExecution 的产物：非原生 systemPrompt 的 provider 已经被内联进 prompt，
       // 这里再传一份会让 ACP 的 buildPromptText 前置第二次（首轮系统提示重复）。
       systemPrompt: resolved.options.systemPrompt,
-      yolo: session.options.yolo,
+      yolo: resolved.options.yolo,
     });
 
     const result = await acp.prompt(resolved.prompt, {

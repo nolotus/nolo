@@ -168,8 +168,8 @@ ACP 常驻会话把这条约束变成显式门（`agyAcpClient.ts`，语义仍�
 - 注册表关闭后的会话**不可复生**：`closeAgyAcpSession` 先置 `retired` 再终止，终止窗口里排队的
   turn 以及之后任何 turn 都直接抛错（`... was closed; refusing to start a new agent process`），
   不会拉起一个不在注册表里、`liveSessionCount` 数不到的 agy 进程。
-- 尚未覆盖的方向：`agy --print` 已在跑时再启动 ACP 会话没有预检（print 路径不登记计数器），
-  这条仍依赖上面「同一时刻只有一个稳定会话」的运维约束。
+- 反向门：`agy --print`（含流式 `executeAgyStreaming`）启动前登记活跃计数、收尾统一释放；
+  `--print` 在途时启动或重启 ACP 会话同样在 spawn 前抛 `CliProviderQuotaError("agy", "agy ACP blocked: an agy --print run is active ...")`。
 
 ### OpenCode CLI
 

@@ -746,6 +746,7 @@ class AgyAcpSession {
 
   private async start(): Promise<AcpRpcPeer> {
     this.assertNotRetired();
+    assertAgyAcpAllowed();
     const binPath = this.config.binPath || process.env.AGY_BIN || "agy";
     const cwd = this.config.cwd || process.cwd();
     const args = ["acp"];
@@ -1302,6 +1303,7 @@ class AgyAcpSession {
 // ── 注册表与并发门 ────────────────────────────────────────────────────────────
 
 const agyAcpSessions = new Map<string, AgyAcpSession>();
+let activeAgyPrintCount = 0;
 
 /** 主 Agent 会话默认走 ACP；`NOLO_AGY_ACP=0|false|off` 可退回 transcript 重放。 */
 export function isAgyAcpEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -1322,6 +1324,10 @@ export function hasActiveAgyAcpSession(): boolean {
   return liveSessionCount() > 0;
 }
 
+export function hasActiveAgyPrintRun(): boolean {
+  return activeAgyPrintCount > 0;
+}
+
 /**
  * 本机 agy 同时只能跑一个稳定委托会话（见 cli-providers.md「并发」）。
  * 常驻 ACP 会话活跃期间，一次性 `agy --print`（subagent 路径）必须先撞到这扇门，
@@ -1337,16 +1343,44 @@ export function assertAgyPrintAllowed(label: string): void {
   );
 }
 
+/** 反向并发门：`agy --print` 正在跑时阻止启动/重启 ACP 会话。 */
+export function assertAgyAcpAllowed(): void {
+  if (activeAgyPrintCount <= 0) return;
+  throw new CliProviderQuotaError(
+    "agy",
+    "agy ACP blocked: an agy --print run is active on this machine. " +
+      "Local agy runs only one stable delegated session at a time; wait for the print run to finish " +
+      "and retry, or dispatch to another provider.",
+  );
+}
+
+/**
+ * 为一次 `agy --print` 调用登记并发槽位并返回幂等释放函数。
+ * ACP 活跃时立即抛 CliProviderQuotaError。
+ */
+export function acquireAgyPrintSlot(label: string): () => void {
+  assertAgyPrintAllowed(label);
+  activeAgyPrintCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeAgyPrintCount = Math.max(0, activeAgyPrintCount - 1);
+  };
+}
+
 /**
  * 取（或创建）某个 cli 会话对应的 ACP 会话。
- * 同一 key 复用同一常驻进程；不同 key 同时存活视为并发 agy —— 直接快速失败。
+ * 同一 key 复用同一常驻进程；不同 key 同时存活或 `agy --print` 在途视为并发 agy —— 直接快速失败。
  */
 export function getAgyAcpSession(key: string, config: AgyAcpSessionConfig): AgyAcpSession {
   const existing = agyAcpSessions.get(key);
   if (existing) {
+    if (!existing.isOccupyingSlot()) assertAgyAcpAllowed();
     existing.updateConfig(config);
     return existing;
   }
+  assertAgyAcpAllowed();
   if (liveSessionCount() > 0) {
     throw new CliProviderQuotaError(
       "agy",
