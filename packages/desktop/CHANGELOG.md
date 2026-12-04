@@ -1,4 +1,12 @@
 
+## 0.282.0-alpha.1 (2026-12-04)
+
+### Features
+
+* **space:** Wave 2A incremental GET /api/v1/db/scan read layer with sp:*:mem:* & usr:*:sp: ([#505](https://github.com/nolotus/bun-nolo/issues/505)) ([afa4be3](https://github.com/nolotus/bun-nolo/commit/afa4be344e110123aac9ff6028b2a5e826259508))
+* **space:** Wave 2B switch user Space memberships fetch to incremental db/scan ([#506](https://github.com/nolotus/bun-nolo/issues/506)) ([ea3cfc4](https://github.com/nolotus/bun-nolo/commit/ea3cfc4328e8f82e0f05dccf2b25fbe0b994c7a5))
+
+
 ## 0.281.0-alpha.2 (2026-12-04)
 
 ### Bug Fixes
