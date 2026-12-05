@@ -9,6 +9,8 @@ import { selectIdentityToken, selectIdentityUserId } from "identity/selectors";
 import {
   clearSpaceDirectoryScanCache,
   clearUserSpaceMembershipsScanCache,
+  invalidateMembershipFetchCache,
+  registerMembershipFetchCacheInvalidator,
   scanSpaceDirectoryOnServer,
   scanUserSpaceMembershipsOnServer,
 } from "./spaceDirectoryScan";
@@ -59,6 +61,11 @@ export const clearMembershipFetchCache = (): void => {
   membershipFetchCache.clear();
   clearUserSpaceMembershipsScanCache();
 };
+
+registerMembershipFetchCacheInvalidator(() => {
+  membershipFetchCache.clear();
+});
+export { invalidateMembershipFetchCache };
 const MEMBERSHIP_FETCH_CACHE_TTL_MS = 30_000;
 
 /**
@@ -168,15 +175,26 @@ export const fetchRemoteUserSpaceMemberships = (
   if (cached) return cached;
   const promise = fetchMembershipsFromServer(server, token, userId, timeoutMs);
   membershipFetchCache.set(cacheKey, promise);
-  promise
-    .catch(() => {})
-    .finally(() => {
+  promise.then(
+    (result) => {
+      if (!result.ok) {
+        if (membershipFetchCache.get(cacheKey) === promise) {
+          membershipFetchCache.delete(cacheKey);
+        }
+        return;
+      }
       setTimeout(() => {
         if (membershipFetchCache.get(cacheKey) === promise) {
           membershipFetchCache.delete(cacheKey);
         }
       }, MEMBERSHIP_FETCH_CACHE_TTL_MS);
-    });
+    },
+    () => {
+      if (membershipFetchCache.get(cacheKey) === promise) {
+        membershipFetchCache.delete(cacheKey);
+      }
+    },
+  );
   return promise;
 };
 

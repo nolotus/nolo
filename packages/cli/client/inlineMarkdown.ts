@@ -198,52 +198,67 @@ function wrapNestedInlineStyle(
   return `${openSeq}${reapplied}${closeSeq}`;
 }
 
+// Characters that can trigger any inline markdown or math rule.
+// eslint-disable-next-line no-control-regex
+const INLINE_MD_TRIGGER_RE = /[`*~[\$\\\x00]/;
+const INLINE_MATH_TRIGGER_RE = /[$\\]/;
+const INLINE_STYLE_AFTER_CODE_RE = /[*~\[]/;
+
 export function styleInlineMarkdown(line: string, brightness: TuiBrightness) {
+  // Fast path: plain prose with no markdown/math delimiters needs zero work.
+  if (!INLINE_MD_TRIGGER_RE.test(line)) return line;
+
   // Inline code uses `info` (crisp sky/cyan across light and dark palettes) so
   // commands, paths, and identifiers stand out cleanly from prose instead of
   // receding into muted gray. Streamed replies and history repaints share
   // this single renderer, so colors stay identical across scroll/redraw.
-  const inlineCode = colorSeq("info", brightness);
   const reset = STYLE.reset;
-  const bold = STYLE.bold;
-  const dim = STYLE.dim;
-  // ZWSP 包裹的 code span：这是防御字面零宽字符（U+200B）粘贴的兜底——
-  // 若用户/上游文本里出现成对的 U+200B 包裹内容，这里还原 info 高亮。
-  // 注意：它不再是表格管线的产物（protectCodeSpans 已删除，markdownTable
-  // 现在在 renderMarkdownTable 内先消费反引号再 pad），仅对字面 ZWSP 生效。
-  const zwsCode = "\u200b";
+  const cleanLine = line.includes("\x00") ? line.replace(/\x00/g, "") : line;
 
-  // 1. 先进行数学公式 mask 保护，防止行内规则破坏数学公式内容
-  const mathMask = maskMathInLine(line.replace(/\x00/g, ""), brightness);
-  // 2. 再 mask 行内代码（支持多反引号），防止 code span 内的 `[a](b)`、`**`、`*`、`~~` 被破坏
-  const codeMask = maskCodeSpans(mathMask.maskedText, inlineCode, reset);
+  // 1. Only invoke math masking when `$` or `\` is present.
+  const mathMask = INLINE_MATH_TRIGGER_RE.test(cleanLine)
+    ? maskMathInLine(cleanLine, brightness)
+    : null;
+  const afterMath = mathMask ? mathMask.maskedText : cleanLine;
 
-  // Order matters: bold (**) runs before italic (*) so that "**a**" is
-  // consumed first; after bold replacement the remaining single-* pairs are
-  // genuine italics. Strikethrough (~~) is independent. Without this, the
-  // markers would leak into terminal output as literal asterisks/tildes.
-  const styled = codeMask.maskedText
-    .replace(MARKDOWN_LINK_RE, (match, text, url) =>
-      text === undefined ? match : renderMarkdownLink(text, url, brightness),
-    )
-    .replace(/\u200b([^\u200b\n]+)\u200b/g, (_m, inner: string) =>
-      `${zwsCode}${inlineCode}${inner}${reset}${zwsCode}`
-    )
-    .replace(/\*\*(.+?)\*\*/g, (_m, inner: string) =>
-      wrapNestedInlineStyle(inner, bold, reset, reset)
-    )
-    // Italic: only `*x*`, not `_x_`. CommonMark gives `_` an intra-word
-    // limitation (snake_case identifiers must not trigger italic), which
-    // requires a word-boundary guard. Agent output contains snake_case
-    // variables frequently; supporting `_italic_` would corrupt them.
-    // Enforce CommonMark flanking whitespace boundaries so globs (`*.ts and *.tsx`)
-    // and multiplication (`a * b * c`) are never misparsed as italic.
-    .replace(/(?<!\*)\*(?!\*|\s)([^*]*?(?<!\s))\*(?!\*)/g, (_m, inner: string) =>
-      wrapNestedInlineStyle(inner, dim, reset, reset)
-    )
-    .replace(/~~([^~]+?)~~/g, (_m, inner: string) =>
-      wrapNestedInlineStyle(inner, `${dim}\x1b[9m`, `\x1b[29m${reset}`, reset)
-    );
+  // 2. Only invoke code-span masking when backticks are present.
+  const codeMask = afterMath.includes("`")
+    ? maskCodeSpans(afterMath, colorSeq("info", brightness), reset)
+    : null;
+  const work = codeMask ? codeMask.maskedText : afterMath;
 
-  return mathMask.restore(codeMask.restore(styled));
+  // 3. Skip link/bold/italic/strikethrough regexes if none of their triggers exist.
+  let styled = work;
+  if (INLINE_STYLE_AFTER_CODE_RE.test(work)) {
+    const bold = STYLE.bold;
+    const dim = STYLE.dim;
+    if (work.includes("[")) {
+      styled = styled.replace(MARKDOWN_LINK_RE, (match, text, url) =>
+        text === undefined ? match : renderMarkdownLink(text, url, brightness),
+      );
+    }
+    if (styled.includes("*")) {
+      styled = styled
+        .replace(/\*\*(.+?)\*\*/g, (_m, inner: string) =>
+          wrapNestedInlineStyle(inner, bold, reset, reset),
+        )
+        // Italic: only `*x*`, not `_x_`. CommonMark gives `_` an intra-word
+        // limitation (snake_case identifiers must not trigger italic), which
+        // requires a word-boundary guard. Agent output contains snake_case
+        // variables frequently; supporting `_italic_` would corrupt them.
+        // Enforce CommonMark flanking whitespace boundaries so globs (`*.ts and *.tsx`)
+        // and multiplication (`a * b * c`) are never misparsed as italic.
+        .replace(/(?<!\*)\*(?!\*|\s)([^*]*?(?<!\s))\*(?!\*)/g, (_m, inner: string) =>
+          wrapNestedInlineStyle(inner, dim, reset, reset),
+        );
+    }
+    if (styled.includes("~~")) {
+      styled = styled.replace(/~~([^~]+?)~~/g, (_m, inner: string) =>
+        wrapNestedInlineStyle(inner, `${dim}\x1b[9m`, `\x1b[29m${reset}`, reset),
+      );
+    }
+  }
+
+  const afterCodeRestore = codeMask ? codeMask.restore(styled) : styled;
+  return mathMask ? mathMask.restore(afterCodeRestore) : afterCodeRestore;
 }

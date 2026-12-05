@@ -13,6 +13,7 @@ import {
   getActiveBrowserTab,
   isActiveBrowserTab,
   selectBrowserTab,
+  selectBrowserTabAt,
   updateBrowserTab,
   type BrowserTabsState,
 } from "./browserTabs";
@@ -39,6 +40,10 @@ import {
 } from "./browserWindowState";
 import { resolveDesktopBrowserOpenPlan } from "./desktopAccountActionGuard";
 import type { DesktopWindowFrame } from "./desktopWindowState";
+import {
+  createNoloBrowserRpc,
+  type NoloBrowserHostAdapter,
+} from "./noloBrowserRpc";
 
 type BrowserWindowLike = {
   close: () => void;
@@ -61,6 +66,7 @@ type BrowserShellIntent = {
   tabId?: string;
   url?: string;
   title?: string;
+  index?: number;
 };
 
 /** 壳页转发的标签页 host-message。 */
@@ -71,7 +77,10 @@ type BrowserTabMessage = {
   textSnippet?: string;
   playurl?: string | null;
   source?: string;
-  error?: string;
+  error?: string | { code?: string; message?: string; details?: unknown };
+  requestId?: string;
+  ok?: boolean;
+  result?: unknown;
 };
 
 
@@ -94,12 +103,97 @@ export function createNoloBrowserController(options: {
   // 每个标签上一次注入 video-playurl 脚本的 URL。**只用于诊断日志**：注入不做
   // "上次注入过就跳过"的去重（P2，见 maybeInjectVideoPlayurlScript 注释）。
   const lastInjectedUrlByTab = new Map<string, string>();
+  const closedTabUrls: string[] = [];
+  const MAX_CLOSED_TAB_HISTORY = 20;
   /**
    * 失败后的"重来一次"入口（P3）。由壳页窗口创建时装配，只在壳页处于失败态时
    * 有效（已就绪时是 no-op，重载已就绪的壳页会清掉用户的标签页）。错误页的
    * retry 按钮与"再次点开浏览器"都走这里。
    */
   let requestShellReload: (() => void) | undefined;
+  let shellDomReady = false;
+  const shellReadyWaiters: Array<() => void> = [];
+  const pendingRpcRequests = new Map<
+    string,
+    {
+      tabId: string;
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  const pendingLoadWaiters = new Map<
+    string,
+    Array<{ resolve: () => void; timer: ReturnType<typeof setTimeout> }>
+  >();
+
+  const resolveOpenExternal = () => {
+    const electrobunExternal = options.electrobunApi as {
+      openExternal?: (url: string) => boolean | Promise<boolean>;
+      Utils?: { openExternal?: (url: string) => boolean | Promise<boolean> };
+    };
+    return typeof electrobunExternal.openExternal === "function"
+      ? electrobunExternal.openExternal
+      : typeof electrobunExternal.Utils?.openExternal === "function"
+        ? electrobunExternal.Utils.openExternal
+        : undefined;
+  };
+
+  const rejectPendingRpcsForTab = (tabId: string, code: string, message: string) => {
+    for (const [reqId, pending] of [...pendingRpcRequests.entries()]) {
+      if (pending.tabId !== tabId) continue;
+      clearTimeout(pending.timer);
+      pendingRpcRequests.delete(reqId);
+      const err = new Error(message) as Error & { code?: string };
+      err.code = code;
+      pending.reject(err);
+    }
+  };
+
+  const resolveLoadWaitersForTab = (tabId: string) => {
+    const waiters = pendingLoadWaiters.get(tabId);
+    if (!waiters || waiters.length === 0) return;
+    pendingLoadWaiters.delete(tabId);
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+  };
+
+  const waitForTabLoad = (tabId: string, timeoutMs: number): Promise<void> =>
+    new Promise((resolve) => {
+      const list = pendingLoadWaiters.get(tabId) ?? [];
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          const current = pendingLoadWaiters.get(tabId);
+          if (current) {
+            const next = current.filter((item) => item !== entry);
+            if (next.length > 0) pendingLoadWaiters.set(tabId, next);
+            else pendingLoadWaiters.delete(tabId);
+          }
+          resolve();
+        }, timeoutMs),
+      };
+      list.push(entry);
+      pendingLoadWaiters.set(tabId, list);
+    });
+
+  const waitForShellReady = (timeoutMs = 10000): Promise<boolean> => {
+    if (shellDomReady) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const idx = shellReadyWaiters.indexOf(onReady);
+        if (idx >= 0) shellReadyWaiters.splice(idx, 1);
+        resolve(shellDomReady);
+      }, timeoutMs);
+      const onReady = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      shellReadyWaiters.push(onReady);
+    });
+  };
 
   /**
    * 壳页加载失败时的错误窗（M6）。内容来自 browserShellPage 的内联错误页常量，
@@ -184,16 +278,7 @@ export function createNoloBrowserController(options: {
     // Electrobun 2.x 的主入口只把 openExternal 放在 `Utils` 命名空间下
     // （api/sdks/main/index.ts 导出 Utils；core/Utils.ts 定义 openExternal），
     // 没有顶层同名导出。两种形态都读，避免 SDK 形态变化时静默回退。
-    const electrobunExternal = options.electrobunApi as {
-      openExternal?: (url: string) => boolean | Promise<boolean>;
-      Utils?: { openExternal?: (url: string) => boolean | Promise<boolean> };
-    };
-    const openExternal =
-      typeof electrobunExternal.openExternal === "function"
-        ? electrobunExternal.openExternal
-        : typeof electrobunExternal.Utils?.openExternal === "function"
-          ? electrobunExternal.Utils.openExternal
-          : undefined;
+    const openExternal = resolveOpenExternal();
 
     let plan = resolveDesktopBrowserOpenPlan(
       action,
@@ -221,7 +306,11 @@ export function createNoloBrowserController(options: {
       console.error(`[desktop] system browser ${plan.externalFailure}; opening Nolo Browser`);
     }
 
-    targetUrl = plan.url;
+    openInternalBrowserWindow(plan.url);
+  };
+
+  const openInternalBrowserWindow = (targetUrl?: string) => {
+    const openExternal = resolveOpenExternal();
 
     if (browserWindow) {
       browserWindow.show();
@@ -238,6 +327,7 @@ export function createNoloBrowserController(options: {
     const initialUrl = resolveInitialBrowserUrl(options.desktopChannelDir, targetUrl);
     const initialFrame = resolveInitialBrowserFrame(options.desktopChannelDir);
     tabsState = createBrowserTabsState(initialUrl);
+    shellDomReady = false;
     console.log("[desktop] opening browser shell", { url: initialUrl });
 
     const shellHtmlPath = resolveBrowserShellHtmlPath(options.packagedResourcesDir);
@@ -367,6 +457,28 @@ export function createNoloBrowserController(options: {
         origin: "tab" | "shell",
       ) => {
         const fromActiveTab = isActiveBrowserTab(tabsState, tabId);
+        if (msg.type === "nolo-browser-rpc-result" && typeof msg.requestId === "string") {
+          const pending = pendingRpcRequests.get(msg.requestId);
+          if (!pending || pending.tabId !== tabId) return;
+          clearTimeout(pending.timer);
+          pendingRpcRequests.delete(msg.requestId);
+          if (msg.ok) {
+            pending.resolve(msg.result);
+          } else {
+            const rawErr = msg.error && typeof msg.error === "object" ? msg.error : undefined;
+            const err = new Error(
+              typeof rawErr?.message === "string"
+                ? rawErr.message
+                : typeof msg.error === "string"
+                  ? msg.error
+                  : "Page RPC execution failed.",
+            ) as Error & { code?: string; details?: unknown };
+            err.code = typeof rawErr?.code === "string" ? rawErr.code : "PAGE_EXECUTION_ERROR";
+            if (rawErr?.details !== undefined) err.details = rawErr.details;
+            pending.reject(err);
+          }
+          return;
+        }
         if (msg.type === "nolo-browser-context") {
           // 只接受 http(s)：壳页/空白页（about:blank、views://）不该污染浏览上下文。
           if (!isPersistableBrowserUrl(msg.url)) return;
@@ -400,7 +512,7 @@ export function createNoloBrowserController(options: {
             playurl: msg.playurl || undefined,
             videoTitle: msg.title || undefined,
             source: msg.source,
-            playurlError: msg.error,
+            playurlError: typeof msg.error === "string" ? msg.error : undefined,
           });
           console.log("[desktop] playurl extracted", {
             url: context.url,
@@ -465,11 +577,32 @@ export function createNoloBrowserController(options: {
           return;
         }
         if (kind === "tab-new") {
-          tabsState = addBrowserTab(tabsState, { url: intent.url });
+          const safeUrl =
+            typeof intent.url === "string" && isPersistableBrowserUrl(intent.url)
+              ? intent.url
+              : undefined;
+          tabsState = addBrowserTab(tabsState, { url: safeUrl });
           pushShellState(created);
           // addBrowserTab 会把新标签设为活动标签，所以这同样是一次"激活"：
           // 新标签是空白页 → clear，上一页的 context 不会留在"当前页面"上。
           if (tabsState.activeId) syncActiveTabActivation(tabsState.activeId);
+          return;
+        }
+        if (kind === "tab-reopen") {
+          const lastClosed = closedTabUrls.pop();
+          if (!lastClosed) return;
+          tabsState = addBrowserTab(tabsState, { url: lastClosed });
+          pushShellState(created);
+          if (tabsState.activeId) syncActiveTabActivation(tabsState.activeId);
+          return;
+        }
+        if (kind === "tab-select-index" && typeof intent.index === "number") {
+          const nextState = selectBrowserTabAt(tabsState, intent.index);
+          if (nextState !== tabsState) {
+            tabsState = nextState;
+            pushShellState(created);
+            syncActiveTabActivation(tabsState.activeId);
+          }
           return;
         }
         if (kind === "tab-select" && intent.tabId) {
@@ -481,9 +614,22 @@ export function createNoloBrowserController(options: {
           return;
         }
         if (kind === "tab-close" && intent.tabId) {
+          const closingTab = tabsState.tabs.find((entry) => entry.id === intent.tabId);
+          if (closingTab && isPersistableBrowserUrl(closingTab.url)) {
+            closedTabUrls.push(closingTab.url);
+            if (closedTabUrls.length > MAX_CLOSED_TAB_HISTORY) {
+              closedTabUrls.shift();
+            }
+          }
           tabsState = closeBrowserTab(tabsState, intent.tabId);
           lastInjectedUrlByTab.delete(intent.tabId);
+          rejectPendingRpcsForTab(intent.tabId, "TAB_CLOSED", "The browser tab was closed.");
+          resolveLoadWaitersForTab(intent.tabId);
           pushShellState(created);
+          return;
+        }
+        if (kind === "tab-dom-ready" && intent.tabId) {
+          resolveLoadWaitersForTab(intent.tabId);
           return;
         }
         if (kind === "tab-navigated" && intent.tabId && intent.url) {
@@ -652,9 +798,13 @@ export function createNoloBrowserController(options: {
         // 等待当成成功（否则错误页会把"失败"洗成"就绪"）。
         if (shellReadiness.phase === "failed") return;
         shellReadiness.domReady = true;
+        shellDomReady = true;
         clearShellReadyTimer();
         console.log("[desktop] browser shell dom-ready");
         pushShellState(created);
+        while (shellReadyWaiters.length > 0) {
+          shellReadyWaiters.shift()?.();
+        }
       });
 
       created.webview.on("host-message", (event: unknown) => {
@@ -686,6 +836,20 @@ export function createNoloBrowserController(options: {
         console.log("[desktop] browser window closed");
         clearShellReadyTimer();
         requestShellReload = undefined;
+        shellDomReady = false;
+        while (shellReadyWaiters.length > 0) {
+          shellReadyWaiters.shift()?.();
+        }
+        for (const [reqId, pending] of [...pendingRpcRequests.entries()]) {
+          clearTimeout(pending.timer);
+          pendingRpcRequests.delete(reqId);
+          const err = new Error("Nolo Browser window was closed.") as Error & { code?: string };
+          err.code = "WINDOW_CLOSED";
+          pending.reject(err);
+        }
+        for (const tabId of [...pendingLoadWaiters.keys()]) {
+          resolveLoadWaitersForTab(tabId);
+        }
         try {
           const frame = created.getFrame?.();
           if (frame) saveBrowserWindowFrame(options.desktopChannelDir, frame);
@@ -703,5 +867,89 @@ export function createNoloBrowserController(options: {
     }
   };
 
-  return { openDesktopBrowser };
+  const hostAdapter: NoloBrowserHostAdapter = {
+    listTabs: () => tabsState.tabs.slice(),
+    getActiveTabId: () => tabsState.activeId,
+    isWindowOpen: () => Boolean(browserWindow),
+    async openTab({ url, active = true, waitForLoad = false, timeoutMs = 15000 }) {
+      const wasOpen = Boolean(browserWindow);
+      let tabId = "";
+      let loadPromise: Promise<void> | null = null;
+      if (!wasOpen) {
+        openInternalBrowserWindow(url);
+        if (!browserWindow) {
+          throw new Error("Failed to open Nolo Browser window.");
+        }
+        tabId = tabsState.activeId;
+        if (waitForLoad && tabId) {
+          loadPromise = waitForTabLoad(tabId, timeoutMs);
+        }
+        await waitForShellReady(Math.min(timeoutMs, 10000));
+      } else {
+        const previousActive = tabsState.activeId;
+        tabsState = addBrowserTab(tabsState, { url });
+        tabId = tabsState.activeId;
+        if (!active && previousActive) {
+          tabsState = selectBrowserTab(tabsState, previousActive);
+        }
+        if (waitForLoad && tabId) {
+          loadPromise = waitForTabLoad(tabId, timeoutMs);
+        }
+        pushShellState();
+      }
+      if (loadPromise) {
+        await loadPromise;
+      }
+      const tab = tabsState.tabs.find((entry) => entry.id === tabId) ?? tabsState.tabs[0];
+      return tab;
+    },
+    async closeTab(tabId) {
+      if (!browserWindow) return false;
+      const existed = tabsState.tabs.some((entry) => entry.id === tabId);
+      if (!existed) return false;
+      tabsState = closeBrowserTab(tabsState, tabId);
+      lastInjectedUrlByTab.delete(tabId);
+      rejectPendingRpcsForTab(tabId, "TAB_CLOSED", "The browser tab was closed.");
+      resolveLoadWaitersForTab(tabId);
+      pushShellState();
+      return true;
+    },
+    async selectTab(tabId) {
+      if (!browserWindow) return false;
+      const existed = tabsState.tabs.some((entry) => entry.id === tabId);
+      if (!existed) return false;
+      tabsState = selectBrowserTab(tabsState, tabId);
+      pushShellState();
+      return true;
+    },
+    async executeInTab(tabId, script, timeoutMs = 15000) {
+      if (!browserWindow) {
+        const err = new Error("Nolo Browser window is not open.") as Error & { code?: string };
+        err.code = "WINDOW_CLOSED";
+        throw err;
+      }
+      const match = /const __requestId = ("[^"]+")/.exec(script);
+      const requestId = match ? JSON.parse(match[1]) : "";
+      if (!requestId) {
+        throw new Error("Injected RPC script is missing __requestId.");
+      }
+      const win = browserWindow;
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingRpcRequests.delete(requestId);
+          const err = new Error(`Timed out waiting for Nolo Browser tab "${tabId}" response.`) as Error & {
+            code?: string;
+          };
+          err.code = "PAGE_RPC_TIMEOUT";
+          reject(err);
+        }, timeoutMs);
+        pendingRpcRequests.set(requestId, { tabId, resolve, reject, timer });
+        injectIntoTab(win, tabId, script);
+      });
+    },
+  };
+
+  const rpcClient = createNoloBrowserRpc({ host: hostAdapter });
+
+  return { openDesktopBrowser, rpcClient, hostAdapter };
 }

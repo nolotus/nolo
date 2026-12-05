@@ -275,8 +275,84 @@ async function fetchUserSpaceMembershipsRpc(args: {
   userId: string;
   fetchImpl?: typeof fetch;
 }): Promise<Array<Record<string, unknown>>> {
-  const url = `${args.serverUrl.replace(/\/$/, "")}/rpc/getUserSpaceMemberships`;
+  const baseUrl = args.serverUrl.replace(/\/+$/, "");
   const fetchFn = args.fetchImpl ?? fetch;
+  const scanPrefix = `usr:${args.userId}:sp:`;
+  const scanUrl = `${baseUrl}/api/v1/db/scan?prefix=${encodeURIComponent(scanPrefix)}&limit=500`;
+
+  let scanResponse: Response;
+  try {
+    scanResponse = await fetchFn(scanUrl, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${args.authToken}`,
+      },
+    });
+  } catch (error) {
+    throw new CliApiError(`Request failed: ${(error as Error).message}`, "NETWORK_ERROR", 0);
+  }
+
+  if (scanResponse.ok) {
+    let scanPayload: unknown;
+    try {
+      scanPayload = await scanResponse.json();
+    } catch {
+      throw new CliApiError(
+        `Invalid non-JSON response (HTTP ${scanResponse.status})`,
+        "INVALID_RESPONSE",
+        scanResponse.status,
+      );
+    }
+    const scanRecord =
+      scanPayload && typeof scanPayload === "object" && !Array.isArray(scanPayload)
+        ? (scanPayload as Record<string, unknown>)
+        : null;
+    if (scanRecord && Array.isArray(scanRecord.entries)) {
+      const results: Array<Record<string, unknown>> = [];
+      for (const entry of scanRecord.entries as Array<Record<string, unknown>>) {
+        if (!entry || entry.tombstone === true) continue;
+        const val = entry.value;
+        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+        const rec = val as Record<string, unknown>;
+        if (rec.isDeleted === true || typeof rec.deletedAt === "number") continue;
+        results.push(rec);
+      }
+      return results;
+    }
+    throw new CliApiError(
+      "Unexpected response format from /api/v1/db/scan",
+      "INVALID_RESPONSE",
+      scanResponse.status,
+    );
+  } else if (scanResponse.status !== 404) {
+    let errPayload: unknown = null;
+    try {
+      errPayload = await scanResponse.json();
+    } catch {
+      errPayload = null;
+    }
+    const record =
+      errPayload && typeof errPayload === "object" && !Array.isArray(errPayload)
+        ? (errPayload as Record<string, unknown>)
+        : null;
+    const errorObj =
+      record && typeof record.error === "object" && record.error !== null
+        ? (record.error as Record<string, unknown>)
+        : {};
+    const message =
+      (typeof errorObj.message === "string" ? errorObj.message : "") ||
+      (typeof record?.error === "string" ? record.error : "") ||
+      (typeof record?.message === "string" ? record.message : "") ||
+      `Request failed (HTTP ${scanResponse.status})`;
+    const code =
+      (typeof errorObj.code === "string" ? errorObj.code : "") ||
+      (typeof record?.code === "string" ? record.code : "") ||
+      `HTTP_${scanResponse.status}`;
+    throw new CliApiError(message, code, scanResponse.status);
+  }
+
+  // Explicit 404-only fallback for older servers without /api/v1/db/scan
+  const url = `${baseUrl}/rpc/getUserSpaceMemberships`;
   let response: Response;
   try {
     response = await fetchFn(url, {

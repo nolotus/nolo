@@ -90,3 +90,60 @@ export const deleteFileFromIndexedDb = async (fileId: string): Promise<void> => 
         console.warn("[fileStorage.native] Failed to delete file reference:", err);
     }
 };
+
+/**
+ * 清空 LevelDB 中所有 local-file-ref: 前缀的本地文件引用（与 Web 端对称）
+ * - 兼容 keys() / iterator() 或安全降级，非致命异常仅 warn 不抛错
+ */
+export const clearAllFilesFromIndexedDb = async (): Promise<void> => {
+    try {
+        const db = getDb() as any;
+        if (!db) return;
+
+        const range = { gte: FILE_PREFIX, lt: `${FILE_PREFIX}\uffff` };
+        const keysToDelete: string[] = [];
+
+        if (typeof db.keys === "function") {
+            const keysIter = await db.keys(range);
+            try {
+                if (keysIter && typeof keysIter[Symbol.asyncIterator] === "function") {
+                    for await (const key of keysIter) {
+                        if (typeof key === "string" && key.startsWith(FILE_PREFIX)) {
+                            keysToDelete.push(key);
+                        }
+                    }
+                } else if (keysIter && typeof keysIter[Symbol.iterator] === "function") {
+                    for (const key of keysIter) {
+                        if (typeof key === "string" && key.startsWith(FILE_PREFIX)) {
+                            keysToDelete.push(key);
+                        }
+                    }
+                }
+            } finally {
+                await keysIter?.close?.();
+            }
+        } else if (typeof db.iterator === "function") {
+            const iter = await db.iterator(range);
+            try {
+                if (iter && typeof iter[Symbol.asyncIterator] === "function") {
+                    for await (const entry of iter) {
+                        const key = Array.isArray(entry) ? entry[0] : entry;
+                        if (typeof key === "string" && key.startsWith(FILE_PREFIX)) {
+                            keysToDelete.push(key);
+                        }
+                    }
+                }
+            } finally {
+                await iter?.close?.();
+            }
+        } else {
+            return;
+        }
+
+        for (const key of keysToDelete) {
+            await db.del(key);
+        }
+    } catch (err) {
+        console.warn("[fileStorage.native] Failed to clear file references:", err);
+    }
+};

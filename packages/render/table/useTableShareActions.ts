@@ -1,5 +1,5 @@
-import { useCurrentServer, useRemoteServers } from "app/settings/storeRuntimeServer";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
 
@@ -57,8 +57,7 @@ export function useTableShareActions({
   const dispatch = useAppDispatch();
   const userId = useUserId();
   const currentToken = useToken();
-  const currentServer = useCurrentServer();
-  const remoteServers = useRemoteServers();
+  const currentServer = useRemoteServer();
 
   const [tableShareState, setTableShareState] = useState<TableShareState | null>(
     null,
@@ -67,20 +66,8 @@ export function useTableShareActions({
   const [shareStateError, setShareStateError] = useState<string | null>(null);
   const [isPublishingShare, setIsPublishingShare] = useState(false);
 
-  const shareServers = useMemo(() => {
-    const seen = new Set<string>();
-    const servers: string[] = [];
-    for (const server of [currentServer, ...remoteServers]) {
-      if (typeof server !== "string" || server.trim().length === 0) continue;
-      if (seen.has(server)) continue;
-      seen.add(server);
-      servers.push(server);
-    }
-    return servers;
-  }, [currentServer, remoteServers]);
-
   const refreshTableShareState = useCallback(async () => {
-    if (!tableMeta?.dbKey || !userId || !currentToken || shareServers.length === 0) {
+    if (!tableMeta?.dbKey || !userId || !currentToken || !currentServer) {
       setTableShareState(null);
       setShareStateError(null);
       setIsShareStateLoading(false);
@@ -91,7 +78,7 @@ export function useTableShareActions({
     setShareStateError(null);
     try {
       const nextState = await loadTableShareState({
-        servers: shareServers,
+        currentServer,
         userId,
         token: currentToken,
         tableDbKey: tableMeta.dbKey,
@@ -105,7 +92,7 @@ export function useTableShareActions({
     } finally {
       setIsShareStateLoading(false);
     }
-  }, [currentToken, shareServers, tableMeta?.dbKey, userId]);
+  }, [currentServer, currentToken, tableMeta?.dbKey, userId]);
 
   useEffect(() => {
     void refreshTableShareState();

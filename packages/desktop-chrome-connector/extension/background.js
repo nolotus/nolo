@@ -132,7 +132,8 @@ const approvalDeniedMessage =
   "The user did not allow this action, so nothing was performed. Name the control and ask the user to activate it " +
   "themselves; do not retry the same request hoping for a different answer.";
 const approvalExpiredMessage =
-  "The approval window for this action expired before the user allowed it. Nothing was performed.";
+  "The approval window for this action expired before the user allowed it. Nothing was performed. " +
+  "Re-run the action to request a fresh approval if it is still needed.";
 
 const approvalRecords = new Map();
 let approvalHydration = null;
@@ -852,7 +853,7 @@ async function executeInTab(tabId, func, args = [], frameId) {
   await assertScriptableTab(tabId);
   const options = args[0] || {};
   frameId ??= options._frameId;
-  const routedOps = new Set(["inspect", "click", "type", "press", "mark_select_token", "set_select_value", "read_select_state"]);
+  const routedOps = new Set(["inspect", "click", "type", "press", "mark_select_token", "set_select_value", "read_select_state", "list_select_options"]);
   const discover = frameId === undefined &&
     (func === captureBrowserConsentState || (func === pageOperation && routedOps.has(options.op))) &&
     (options.selector || options.active || options.subject === "active" || options.op === "press");
@@ -1257,15 +1258,39 @@ function pageOperation(payload) {
       }
     } catch (_) { /* Existing non-CSS selector semantics remain top-frame only. */ }
   }
-  const MAX_CANDIDATES = 300;
+  const MAX_CANDIDATES = 800;
   const INTERACTIVE_SELECTOR =
     'a[href],button,input:not([type="hidden"]),select,textarea,[role],[contenteditable="true"],[tabindex]';
   /**
    * Native controls a user can really operate. They are never decorative, whatever their ARIA says:
    * an unnamed `<button>` is still clickable and often the only handle a page offers.
    */
-  const NATIVE_INTERACTIVE_SELECTOR = 'a[href],button,input,select,textarea,[contenteditable="true"]';
+  const NATIVE_INTERACTIVE_SELECTOR =
+    'a[href],button,input:not([type="hidden"]),select,textarea,[contenteditable="true"]';
   const DECORATIVE_ROLES = ["img", "presentation", "none"];
+  /**
+   * Pure landmark / structural wrapper roles that frequently wrap real controls in modern SPA
+   * dashboards (e.g. Cloudflare, GitHub, AWS). When such a wrapper is neither a native control nor
+   * focusable (`tabindex >= 0`) and already contains a real interactive descendant, emitting the
+   * wrapper itself wastes candidate slots and duplicates its children's text as a giant label.
+   */
+  const STRUCTURAL_CONTAINER_ROLES = [
+    "navigation",
+    "region",
+    "main",
+    "banner",
+    "contentinfo",
+    "complementary",
+    "rowgroup",
+    "row",
+    "table",
+    "list",
+    "listitem",
+    "generic",
+    "document",
+    "presentation",
+    "none",
+  ];
   /**
    * Roles that name something a user operates. Whatever the node's ARIA hiding says, these are
    * controls and are never dropped from the candidate list.
@@ -1307,6 +1332,13 @@ function pageOperation(payload) {
     if (Number.isFinite(tabindex) && tabindex >= 0) return false;
     const role = String(element.getAttribute("role") || "").trim().toLowerCase();
     if (ACTIONABLE_ROLES.includes(role)) return false;
+    if (
+      STRUCTURAL_CONTAINER_ROLES.includes(role) &&
+      typeof element.querySelector === "function" &&
+      element.querySelector(NATIVE_INTERACTIVE_SELECTOR) !== null
+    ) {
+      return true;
+    }
     if (labelOf(element) !== "") return false;
     if (element.getAttribute("aria-hidden") === "true") return true;
     return DECORATIVE_ROLES.includes(role);
@@ -1612,6 +1644,25 @@ function pageOperation(payload) {
       const inputType = tag === "input" ? String(element.type || "text").toLowerCase() : tag;
       described.type = inputType;
       described.value = inputType === "password" ? null : String(element.value ?? "").slice(0, 120);
+    }
+    if (tag === "select") {
+      // This block runs inside the page realm (the function source is stringified into the tab), so
+      // the preview cap has to be local — a module-level constant would not exist there.
+      const OPTION_PREVIEW_MAX = 12;
+      // Without this the model cannot tell "the list has not loaded yet" (one placeholder option)
+      // from "the label is spelled differently" (a long list) — the difference between waiting on
+      // the page and handing the tab back to the user. `optionCount` always survives; the preview is
+      // bounded here and dropped first when the payload budget is tight.
+      const options = Array.prototype.slice.call(element.options || []);
+      described.optionCount = options.length;
+      const preview = options.slice(0, OPTION_PREVIEW_MAX).map((option) => ({
+        value: String(option.value == null ? "" : option.value).slice(0, 120),
+        label: String(option.textContent || option.label || "").replace(/\s+/g, " ").trim().slice(0, 120),
+        ...(option.disabled ? { disabled: true } : {}),
+        ...(option.selected ? { selected: true } : {}),
+      }));
+      described.options = preview;
+      if (options.length > preview.length) described.optionsTruncated = true;
     }
     return described;
   }
@@ -2141,6 +2192,40 @@ function pageOperation(payload) {
     return { ok: true, token, signature: signatureOf(foundForMark) };
   }
 
+  if (op === "list_select_options") {
+    // Read-only counterpart of the option preview in `read`: a country/language select can carry
+    // hundreds of entries while the preview is capped at a dozen, so the caller needs a way to see
+    // the whole list. No marker, no token, no mutation — nothing here can change the page.
+    const found = candidates(region);
+    if (!found) {
+      return { ok: false, code: "REGION_NOT_FOUND", message: `Region selector matched no element: ${region}` };
+    }
+    const resolved = resolveElement(found, payload);
+    if (resolved.code) return { ok: false, code: resolved.code, message: resolved.message };
+    const select = resolved.element;
+    if (!select || String(select.tagName || "").toLowerCase() !== "select") {
+      return { ok: false, code: "NOT_A_SELECT", message: "The target is not a native <select> element." };
+    }
+    const all = Array.prototype.slice.call(select.options || []);
+    // Page-realm code: the bound has to be local, a module-level constant does not exist here.
+    const MAX_LISTED_OPTIONS = 200;
+    const options = all.slice(0, MAX_LISTED_OPTIONS).map((option) => ({
+      value: String(option.value == null ? "" : option.value).slice(0, 120),
+      label: String(option.textContent || option.label || "").replace(/\s+/g, " ").trim().slice(0, 120),
+      ...(option.disabled ? { disabled: true } : {}),
+      ...(option.selected ? { selected: true } : {}),
+    }));
+    return {
+      ok: true,
+      optionCount: all.length,
+      options,
+      ...(all.length > options.length ? { optionsTruncated: true } : {}),
+      multiple: Boolean(select.multiple),
+      disabled: Boolean(select.disabled),
+      ...(select.name ? { selectName: String(select.name).slice(0, 120) } : {}),
+    };
+  }
+
   if (op === "read_select_state" || op === "read_select_options") {
     const stateOf = (select) => {
       const chosen = Array.prototype.slice.call(select.options || []).filter((option) => option.selected === true)[0] || null;
@@ -2275,8 +2360,10 @@ function pageOperation(payload) {
     const applySelectValue = () => {
       const normalizeOptionText = (value) => String(value == null ? "" : value).replace(/\s+/g, " ").trim();
       const describeOption = (option) => ({
-        value: String(option.value),
-        label: normalizeOptionText(option.textContent || option.label || ""),
+        // Page-realm code (stringified into the tab): keep every bound local. These entries travel
+        // out of the connector, so an unbroken option label must not be able to flood the payload.
+        value: String(option.value == null ? "" : option.value).slice(0, 120),
+        label: normalizeOptionText(option.textContent || option.label || "").slice(0, 120),
         disabled: Boolean(option.disabled),
       });
       const selectedStateOf = (select) => {
@@ -2395,6 +2482,7 @@ function pageOperation(payload) {
             wantedValue !== null ? `value ${JSON.stringify(wantedValue)}` : `label ${JSON.stringify(wantedLabel)}`
           }.`,
           options: allOptions.slice(0, 20).map(describeOption),
+          optionCount: allOptions.length,
           signature: signatureOf(found),
         };
       }
@@ -2404,6 +2492,7 @@ function pageOperation(payload) {
           code: "OPTION_AMBIGUOUS",
           message: `${matches.length} options carry that label; pass the option value instead, or disambiguate the label.`,
           options: matches.slice(0, 20).map(describeOption),
+          optionCount: allOptions.length,
           signature: signatureOf(found),
         };
       }
@@ -3408,6 +3497,18 @@ async function runTargetedAction(action, payload) {  const tabId = String(payloa
             // Report what the select holds after the page settled, not what was requested.
             value: pageResult.after && pageResult.after.value != null ? String(pageResult.after.value) : "",
             label: pageResult.after && typeof pageResult.after.label === "string" ? pageResult.after.label : "",
+            // The page already worked out the option list when matching failed (OPTION_NOT_FOUND /
+            // OPTION_AMBIGUOUS); dropping it here forces the caller to re-read the page, which has
+            // no options in it at all. Carried verbatim, bounded by the page side (20 entries).
+            ...(Array.isArray(pageResult.options)
+              ? {
+                  options: pageResult.options,
+                  optionCount:
+                    typeof pageResult.optionCount === "number"
+                      ? pageResult.optionCount
+                      : pageResult.options.length,
+                }
+              : {}),
           }
         : {}),
       ...(result?.hitElement ? { hitElement: result.hitElement } : {}),
@@ -3630,6 +3731,105 @@ async function evaluateWithDeadline(tabId, params, timeoutMs, terminateParams = 
   }
 }
 
+const OPEN_TAB_WAIT_DEFAULT_MS = 15000;
+const OPEN_TAB_WAIT_MIN_MS = 500;
+const OPEN_TAB_WAIT_MAX_MS = 30000;
+
+function normalizeOpenTabWaitTimeoutMs(raw) {
+  if (raw == null || raw === "" || typeof raw === "boolean") return OPEN_TAB_WAIT_DEFAULT_MS;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return OPEN_TAB_WAIT_DEFAULT_MS;
+  return Math.max(OPEN_TAB_WAIT_MIN_MS, Math.min(OPEN_TAB_WAIT_MAX_MS, Math.trunc(num)));
+}
+
+/**
+ * Waits for a newly created tab to finish its initial navigation (`status === "complete"`), bounded
+ * by a strict timeout. Cleans up every listener and timer on completion, removal, or timeout.
+ */
+async function waitForTabLoad(initialTab, rawTimeoutMs) {
+  if (!initialTab || typeof initialTab.id !== "number") {
+    return { tab: initialTab, loadCompleted: false, timedOut: false, removed: false };
+  }
+  if (initialTab.status === "complete") {
+    return { tab: initialTab, loadCompleted: true, timedOut: false, removed: false };
+  }
+  const tabId = initialTab.id;
+  const timeoutMs = normalizeOpenTabWaitTimeoutMs(rawTimeoutMs);
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      try {
+        if (typeof chrome?.tabs?.onUpdated?.removeListener === "function") {
+          chrome.tabs.onUpdated.removeListener(onUpdated);
+        }
+      } catch (_) {}
+      try {
+        if (typeof chrome?.tabs?.onRemoved?.removeListener === "function") {
+          chrome.tabs.onRemoved.removeListener(onRemoved);
+        }
+      } catch (_) {}
+    };
+
+    const finish = (tab, { loadCompleted, timedOut, removed = false }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ tab: tab || initialTab, loadCompleted, timedOut, removed });
+    };
+
+    const onUpdated = (updatedTabId, changeInfo, updatedTab) => {
+      if (updatedTabId !== tabId) return;
+      if (changeInfo?.status === "complete" || updatedTab?.status === "complete") {
+        finish(updatedTab || initialTab, { loadCompleted: true, timedOut: false });
+      }
+    };
+
+    const onRemoved = (removedTabId) => {
+      if (removedTabId !== tabId) return;
+      finish(initialTab, { loadCompleted: false, timedOut: false, removed: true });
+    };
+
+    if (typeof chrome?.tabs?.onUpdated?.addListener === "function") {
+      chrome.tabs.onUpdated.addListener(onUpdated);
+    }
+    if (typeof chrome?.tabs?.onRemoved?.addListener === "function") {
+      chrome.tabs.onRemoved.addListener(onRemoved);
+    }
+
+    timer = setTimeout(async () => {
+      let latest = initialTab;
+      try {
+        if (typeof chrome?.tabs?.get === "function") {
+          latest = (await chrome.tabs.get(tabId)) || initialTab;
+        }
+      } catch (_) {}
+      const completed = latest?.status === "complete";
+      finish(latest, { loadCompleted: completed, timedOut: !completed });
+    }, timeoutMs);
+
+    // Guard against the tab reaching "complete" or being removed between tabs.create and addListener.
+    Promise.resolve()
+      .then(() => (typeof chrome?.tabs?.get === "function" ? chrome.tabs.get(tabId) : null))
+      .then((current) => {
+        if (!settled && current?.status === "complete") {
+          finish(current, { loadCompleted: true, timedOut: false });
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          finish(initialTab, { loadCompleted: false, timedOut: false, removed: true });
+        }
+      });
+  });
+}
+
 async function handleAction(action, payload = {}) {
   switch (action) {
     case "connector_info": {
@@ -3676,8 +3876,35 @@ async function handleAction(action, payload = {}) {
       await loadOpenedTabs();
       openedTabs.add(tab.id);
       await persistOpenedTabs();
-      return { tab: { ...serializeTab(tab), openedByConnector: true } };
+      const waitForLoad = payload.waitForLoad === true;
+      const waited = waitForLoad
+        ? await waitForTabLoad(tab, payload.waitTimeoutMs)
+        : { tab, loadCompleted: false, timedOut: false, removed: false };
+      return {
+        tab: { ...serializeTab(waited.tab), openedByConnector: true },
+        ...(waitForLoad
+          ? {
+              loadCompleted: waited.loadCompleted,
+              timedOut: waited.timedOut,
+              ...(waited.removed ? { removed: true } : {}),
+            }
+          : {}),
+      };
     }
+    case "read_select_options_list": {
+      // Read-only: no approval gate, no marker, nothing written to the page. The option preview in
+      // `read_page` is capped, so this is the only way to see a long list without guessing.
+      const target = resolveActionTarget(payload, refRegistry, { tabId: payload.tabId, action });
+      // The ref may be stale, unknown or missing: that structured refusal is the whole answer, and
+      // letting it fall through would degrade `approvalPageArgs` into `{selector: ""}` and replace
+      // the real code with a generic page-side error.
+      if (!target.ok) return target;
+      const pageArgs = approvalPageArgs(target);
+      return await executeInTab(payload.tabId, pageOperation, [
+        { ...pageArgs, op: "list_select_options" },
+      ]);
+    }
+
     case "read_page": {
       const region = String(payload.region || payload.selector || "");
       const raw = await executeInTab(payload.tabId, pageOperation, [
@@ -3695,6 +3922,7 @@ async function handleAction(action, payload = {}) {
         maxElements: payload.maxElements,
         offset: payload.offset,
         includeText: payload.includeText,
+        filter: payload.filter,
       });
       if (!observation.ok) return observation;
       refRegistry.remember({

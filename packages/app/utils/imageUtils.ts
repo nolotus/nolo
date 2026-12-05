@@ -1,15 +1,10 @@
 // 文件路径: utils/imageUtils.ts
-// browser-image-compression 仅在上传图片时需要，不应进入首屏同步 bundle。
-// 在实际调用处动态 import（见 compressImageFile / compressImage）。
+// 浏览器端零依赖图片压缩（createImageBitmap + OffscreenCanvas/Canvas），
+// 不引入第三方压缩库，避免首屏或按需 chunk 体积膨胀。
 //
 // 与压缩无关的纯 data-URL 工具（dataURLtoFile / waitForFileReady 及其私有
-// helper）已下沉到 core/file/dataUrl.ts：非 UI 调用方（chat/messages/
-// messageContent.ts，可从 CLI/agent 静态图到达）不应把本模块（含
-// browser-image-compression 动态 import）拖进自己的静态模块图。
-// 这里保留同名 re-export，既有调用方 API 与语义不变。
+// helper）已下沉到 core/file/dataUrl.ts；这里保留同名 re-export，既有调用方 API 与语义不变。
 
-// 本地也要绑定 dataURLtoFile（compressImage 内部直接调用它）；
-// 仅 re-export 不会在模块作用域内引入该名字。
 import { dataURLtoFile } from "core/file/dataUrl";
 export { dataURLtoFile, waitForFileReady } from "core/file/dataUrl";
 export type { WaitForFileReadyOptions } from "core/file/dataUrl";
@@ -31,7 +26,6 @@ export interface ImageCompressionOptions {
  * - 体积控制在 ~1.5MB 内
  * - 最长边 1400 像素
  * - 初始质量 0.9（画质较高）
- * - 使用 WebWorker 避免主线程卡顿
  */
 const DEFAULT_COMPRESSION_OPTIONS: Required<
   Pick<
@@ -46,6 +40,9 @@ const DEFAULT_COMPRESSION_OPTIONS: Required<
 };
 
 const BYTES_PER_MB = 1024 * 1024;
+const MIN_QUALITY = 0.45;
+const QUALITY_STEP = 0.12;
+const MAX_ENCODE_ATTEMPTS = 5;
 
 const toMegabytes = (bytes: number): number => bytes / BYTES_PER_MB;
 
@@ -58,6 +55,105 @@ const normalizeCompressedFile = (sourceFile: File, compressed: Blob | File): Fil
     type: compressed.type || sourceFile.type || "application/octet-stream",
     lastModified: sourceFile.lastModified || Date.now(),
   });
+};
+
+const readBlobAsDataUrl = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("FileReader did not produce a data URL string"));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("FileReader failed"));
+    reader.readAsDataURL(blob);
+  });
+
+const encodeCanvasBlob = async (
+  source: ImageBitmap,
+  width: number,
+  height: number,
+  mimeType: string,
+  quality: number
+): Promise<Blob | null> => {
+  if (typeof OffscreenCanvas !== "undefined") {
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0, width, height);
+    return await canvas.convertToBlob({ type: mimeType, quality });
+  }
+
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0, width, height);
+    return await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((blob) => resolve(blob), mimeType, quality)
+    );
+  }
+
+  return null;
+};
+
+const compressWithNativeCanvas = async (
+  imageFile: File,
+  options: ImageCompressionOptions
+): Promise<Blob | null> => {
+  if (typeof createImageBitmap !== "function") {
+    return null;
+  }
+
+  const bitmap = await createImageBitmap(imageFile);
+  try {
+    const maxDim =
+      options.maxWidthOrHeight ?? DEFAULT_COMPRESSION_OPTIONS.maxWidthOrHeight;
+    let width = bitmap.width;
+    let height = bitmap.height;
+
+    if (!options.alwaysKeepResolution && maxDim > 0 && Math.max(width, height) > maxDim) {
+      const scale = maxDim / Math.max(width, height);
+      width = Math.max(1, Math.round(width * scale));
+      height = Math.max(1, Math.round(height * scale));
+    }
+
+    const targetBytes =
+      (options.maxSizeMB ?? DEFAULT_COMPRESSION_OPTIONS.maxSizeMB) * BYTES_PER_MB;
+    const preferredType =
+      imageFile.type === "image/jpeg" || imageFile.type === "image/webp"
+        ? imageFile.type
+        : "image/webp";
+
+    let quality = Math.min(
+      1,
+      Math.max(MIN_QUALITY, options.initialQuality ?? DEFAULT_COMPRESSION_OPTIONS.initialQuality)
+    );
+    let bestBlob: Blob | null = null;
+
+    for (let attempt = 0; attempt < MAX_ENCODE_ATTEMPTS; attempt += 1) {
+      let blob = await encodeCanvasBlob(bitmap, width, height, preferredType, quality);
+      if ((!blob || (preferredType === "image/webp" && blob.type === "image/png")) && preferredType !== "image/jpeg") {
+        blob = await encodeCanvasBlob(bitmap, width, height, "image/jpeg", quality);
+      }
+      if (!blob) break;
+      if (!bestBlob || blob.size < bestBlob.size) {
+        bestBlob = blob;
+      }
+      if (blob.size <= targetBytes || quality <= MIN_QUALITY) {
+        break;
+      }
+      quality = Math.max(MIN_QUALITY, Number((quality - QUALITY_STEP).toFixed(2)));
+    }
+
+    return bestBlob;
+  } finally {
+    bitmap.close();
+  }
 };
 
 export async function compressImageFile(
@@ -86,20 +182,12 @@ export async function compressImageFile(
     return imageFile;
   }
 
-  let imageCompression;
   try {
-    ({ default: imageCompression } = await import("browser-image-compression"));
-  } catch (error) {
-    // 区分“库没加载进来”与“压缩炸了”：chunk 加载失败走这里，保持降级（返回原图）
-    console.error(
-      "[imageUtils] compressImageFile import failed:",
-      error
-    );
-    return imageFile;
-  }
+    const compressedBlob = await compressWithNativeCanvas(imageFile, mergedOptions);
+    if (!compressedBlob) {
+      return imageFile;
+    }
 
-  try {
-    const compressedBlob = await imageCompression(imageFile, mergedOptions);
     const compressedFile = normalizeCompressedFile(imageFile, compressedBlob);
     const compressedSizeMB = toMegabytes(compressedFile.size);
 
@@ -127,8 +215,7 @@ export async function compressImageFile(
 }
 
 /**
- * 压缩一张 dataURL 图片。
- * 使用 browser-image-compression 库。
+ * 压缩一张 dataURL 图片（使用浏览器原生 Canvas 编码）。
  *
  * @param imageDataUrl 原始图片的 dataURL（Base64）
  * @param options 可选的压缩参数，会覆盖默认值
@@ -138,27 +225,14 @@ export async function compressImage(
   imageDataUrl: string,
   options?: ImageCompressionOptions
 ): Promise<string> {
-  // 为转换生成一个“相对唯一”的文件名
   const timestamp = Date.now();
-  const filename = `image_${timestamp}.png`; // 实际类型由 dataURL 决定
+  const filename = `image_${timestamp}.png`;
 
   const imageFile = dataURLtoFile(imageDataUrl, filename);
 
   if (!imageFile) {
     console.warn(
       "[imageUtils] compressImage: cannot convert data URL to File, return original"
-    );
-    return imageDataUrl;
-  }
-
-  let imageCompression;
-  try {
-    ({ default: imageCompression } = await import("browser-image-compression"));
-  } catch (error) {
-    // 区分“库没加载进来”与“压缩炸了”：chunk 加载失败走这里，保持降级（返回原 dataURL）
-    console.error(
-      "[imageUtils] compressImage import failed:",
-      error
     );
     return imageDataUrl;
   }
@@ -172,18 +246,12 @@ export async function compressImage(
       return imageDataUrl;
     }
 
-    const compressedDataUrl =
-      await imageCompression.getDataUrlFromFile(compressedFile);
-
-    return compressedDataUrl;
+    return await readBlobAsDataUrl(compressedFile);
   } catch (error) {
     console.error(
-      "[imageUtils] compressImage compress failed:",
+      "[imageUtils] compressImage failed:",
       error
     );
     return imageDataUrl;
   }
 }
-
-// dataURLtoFile / waitForFileReady 的实现已移至 core/file/dataUrl.ts（见文件头
-// re-export）。压缩相关逻辑（compressImageFile / compressImage）留在本模块。

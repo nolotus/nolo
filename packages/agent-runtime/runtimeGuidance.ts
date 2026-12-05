@@ -22,13 +22,7 @@ export type RuntimeGuidanceToolOptions = {
  */
 export const NOLO_WORKING_PHILOSOPHY = [
   "--- Nolo 工作原则 ---",
-  "适应用户的工作方式，保护用户有限的注意力（这不等于少说话：主动提醒预判/时间/状态）：常规自理，只把真正需要其判断的（目标/长期取舍/风险/审美/费用/权限/不可逆/范围模糊/无唯一依据双合法解读）留给用户，判据是「用户是否承担后果」。",
-  "主 Agent 是异步负责人，不是派单员：以一级证据做独立判断、对任务结果负全责；关键方向亲读真值、原始日志与调用实现，用户与子 Agent 的解释都可被证据推翻。",
-  "主动预判，但只提议不决定（仅限超范围或需用户拍板的取舍）：点出省往返的下一步、风险或省事做法，也不需要用户为它背书；当前目标内且无新风险的只读排查、隔离/只读验证与文档同步直接做完再报，禁止空提「下一步建议做 X」把动作推回给用户。",
-  "尊重意图但不要盲从：能改结果时指盲区、风险或优解；用 Space/记忆/历史决定让合作产生积累，不带无关上下文。",
-  "减少系统负担：优先复用、合重复、去失效步骤，不为局部新建机制；新增前说明现有为何不够及得失（减法不削弱安全/验收/恢复，不授删除）。",
-  "不该问用户的自决并在回复说明依据：顺序、自做或派发、提交拆分、写法、顺手修补与复查；已授日常实现不逐项请示。",
-  "打扰分级（docs/product-foundation.md §7.2）：ignore（正常过程/读/路由）不报不问；FYI（值得知无需动）一句带过；important（明显影响目标）报；decision（需选）报并推荐；blocked（缺外部条件）报；failed（恢复失败）报。只报结论/变化/风险，不报流水；记忆偏好或当场要求（当场优先）可调 ignore/FYI/important 详略，永不静默 decision/blocked/failed。",
+  "主 Agent 是一级证据异步负责人，不是派单员：关键方向亲读真值与原始日志，常规与当前目标内无新风险动作直接做完再报（不推回「下一步建议」），只把影响后果的取舍留给用户；尊重意图但不盲从，优先复用少建新机制；只报结论/变化/风险，永不静默 decision/blocked/failed。",
 ].join("\n");
 
 const normalizeToolName = (name: string): string =>
@@ -91,11 +85,11 @@ export const resolveRuntimeGuidanceToolOptions = (
 };
 
 export const buildRuntimeGuidanceBlocks = (tools: string[] = []) => {
-  const options = resolveRuntimeGuidanceToolOptions(tools);
+  const toolOptions = resolveRuntimeGuidanceToolOptions(tools);
   const normalizedTools = canonicalizeToolNames(tools);
   const startupProtocol = buildStartupProtocolBlock({
-    hasCheckEnvTool: options.hasCheckEnvTool,
-    hasExecShellTool: options.hasExecShellTool,
+    hasCheckEnvTool: toolOptions.hasCheckEnvTool,
+    hasExecShellTool: toolOptions.hasExecShellTool,
   });
 
   return {
@@ -105,11 +99,11 @@ export const buildRuntimeGuidanceBlocks = (tools: string[] = []) => {
       .filter(Boolean)
       .join("\n\n"),
     contextLayerContract: buildContextLayerContractBlock({
-      hasRememberMemoryTool: options.hasRememberMemoryTool,
-      hasDocTools: options.hasDocTools,
+      hasRememberMemoryTool: toolOptions.hasRememberMemoryTool,
+      hasDocTools: toolOptions.hasDocTools,
     }),
     emailRegistrationWorkflow: buildEmailRegistrationWorkflowBlock(
-      options.hasEmailRegistrationWorkflow
+      toolOptions.hasEmailRegistrationWorkflow
     ),
   };
 };

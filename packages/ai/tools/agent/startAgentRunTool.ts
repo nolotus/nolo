@@ -95,10 +95,12 @@ export function buildStartAgentRunFunctionSchema(opts?: {
     supportsWait?: boolean;
     wakeEnabled?: boolean;
     includeInstabox?: boolean;
+    includeResourcePointers?: boolean;
 }) {
     const supportsWait = opts?.supportsWait !== false;
     const wakeEnabled = opts?.wakeEnabled === true;
     const includeInstabox = opts?.includeInstabox === true;
+    const includeResourcePointers = opts?.includeResourcePointers !== false;
     return {
     name: "startAgentRun",
     description:
@@ -114,6 +116,11 @@ export function buildStartAgentRunFunctionSchema(opts?: {
         properties: {
             dimension: { type: "string", enum: ["general", "design_frontend", "writing"], default: "general", description: "任务领域（选人参考，不改准入）。" },
             difficulty: { type: "string", description: "easy/normal/complex/extreme；跨档需 selectionReason。", default: "normal" },
+            reasoningEffort: {
+                type: "string",
+                description:
+                    "推理档（low/medium/high/xhigh/max）；优先级：显式 > agent 固定档 > difficulty（仅本地 CLI，模型名自带档位后缀时禁传）。",
+            },
             selectionReason: { type: "string", description: "跨档理由（仅校验非空）。", },
             agentKey: {
                 type: "string",
@@ -125,6 +132,7 @@ export function buildStartAgentRunFunctionSchema(opts?: {
                 description:
                     "精简 brief；传路径:行号/commit/id 等引用让子任务自读，勿嵌原文。",
             },
+            ...(includeResourcePointers ? {
             resourcePointers: {
                 type: "array", maxItems: 16,
                 description: "Optional server-side minimal handoff. Each item contains ref ({kind,id,tenantId?,tableId?,spaceId?}), optional fields and revision. Do not combine with input. References do not grant access. For a synchronous child (wait:true), the parent receives a bounded terminal summary and resource revisions observed in successful agentResource calls.",
@@ -133,6 +141,7 @@ export function buildStartAgentRunFunctionSchema(opts?: {
                     revision: { type: "string" },
                 }, required: ["ref"], additionalProperties: false },
             },
+            } : {}),
             input: {
                 description:
                     "仅子任务读不到的外部数据；勿重复 task。",
@@ -148,11 +157,11 @@ export function buildStartAgentRunFunctionSchema(opts?: {
             },
             workspaceIsolation: {
                 type: "string", enum: ["none", "auto"],
-                description: "仅 CLI 本地写型（readOnly 时为 none，服务端/沙盒报错）：none=原地（默认）；auto=Git 建 worktree/目录副本。",
+                description: "仅 CLI 本地写型（readOnly=none）：none=原地（默认）；auto=Git worktree/目录副本。",
             },
             cwd: {
                 type: "string",
-                description: "子 run 绝对路径工作目录；仅 CLI 本地生效（相对路径/不存在/服务端均报错），省略用宿主 cwd。",
+                description: "仅 CLI 本地：绝对路径工作目录，省略用宿主 cwd。",
             },
             // 刻意不向模型暴露 ephemeral：AI 不需要知道这个选项，不提供即默认持久化。
             // 非持久化 run 在失败/stall/输出被截断时不会留下任何可找回的结论，而
@@ -187,7 +196,7 @@ export function buildStartAgentRunFunctionSchema(opts?: {
             readOnly: {
                 type: "boolean",
                 description:
-                    "true=移除写/改/删工具但保留 shell（仍可写，非沙箱）；不从 task 推断。",
+                    "true=去写/改/删工具但留 shell（非沙箱）；不从 task 推断。",
                 default: false,
             },
             trackTodo: {
@@ -214,7 +223,7 @@ export function buildStartAgentRunFunctionSchema(opts?: {
                 type: "string",
                 description: "父 dialogId；默认当前对话。",
             },
-            imagePaths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "本机图片绝对路径 1–4 张（PNG/JPEG/WebP/GIF，单≤2MiB/总≤8MiB，禁 URL/base64）；仅 CLI 且须 runtimeKey=local 与 allowHostWrites=true。" },
+            imagePaths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "本机图片绝对路径 1–4 张（PNG/JPEG/WebP/GIF，单≤2MiB/总≤8MiB，仅 CLI local+allowHostWrites）。" },
             runtimeKey: {
                 type: "string",
                 description: "listRuntimes 的 key（local | server | machine:<id> | docker:<id> | instabox | gcp）；云后端按 run 计费，点名即同意。",
@@ -284,6 +293,8 @@ interface StartAgentRunArgs {
     allowUnknownCredential?: boolean;
     /** 显式禁止同一 credentialGroup 的并发（默认允许）。 */
     allowCredentialConcurrency?: boolean;
+    /** 推理档（仅本地 CLI 宿主兑现；服务端收到即显式拒绝，不静默丢弃）。 */
+    reasoningEffort?: string;
     /** 只读子任务：移除写/改/删类工具，保留读与 shell；默认 false。 */
     readOnly?: boolean;
     wait?: boolean;
@@ -402,6 +413,19 @@ export async function startAgentRunFunc(
         throw new Error(
             "startAgentRun: cwd 只在本地运行主机（nolo CLI）可用；本次派发经服务端后台执行，" +
                 `无法把子 run 的工作目录指定为 ${requestedCwd}。请省略 cwd，或在本地 CLI 里派发。`,
+        );
+    }
+    // reasoningEffort 同理：档位最终是本地 CLI 子进程 argv 上的 `--reasoning-effort`，
+    // 服务端 run 没有 argv 可加。显式报错而不是静默丢弃——静默会让模型/用户以为档位
+    // 已经生效（例如以为降过档，实际仍按高档烧成本）。
+    if (args.reasoningEffort !== undefined) {
+        const requestedReasoningEffort = typeof args.reasoningEffort === "string"
+            ? args.reasoningEffort.trim()
+            : "";
+        throw new Error(
+            "startAgentRun: reasoningEffort 仅本地 CLI 宿主兑现；本次派发经服务端后台执行，" +
+                `无法把子 run 的推理档指定为 ${requestedReasoningEffort || String(args.reasoningEffort)}。` +
+                "请省略 reasoningEffort，或在本地 CLI 里派发。",
         );
     }
 

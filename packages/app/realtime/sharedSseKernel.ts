@@ -100,11 +100,13 @@ export function createSharedSseStreamParser(
 ): SharedSseStreamParser {
   let lineBuffer = "";
   let pendingEventId: string | null = null;
+  let pendingEventName: string | null = null;
   let dataLines: string[] = [];
   let droppingOverlongLine = false;
 
   const dispatchFrame = (events: SseEvent[]): string | null => {
     if (dataLines.length === 0) {
+      pendingEventName = null;
       if (pendingEventId !== null) {
         const committed = pendingEventId;
         pendingEventId = null;
@@ -116,19 +118,31 @@ export function createSharedSseStreamParser(
     const payload = dataLines.join("\n").trim();
     dataLines = [];
     const framePendingId = pendingEventId;
+    const frameEventName = pendingEventName;
     pendingEventId = null;
+    pendingEventName = null;
 
     if (!payload) {
       return framePendingId;
     }
 
     try {
-      const event = JSON.parse(payload);
-      if (event && typeof event.type === "string") {
-        events.push(event);
-        return typeof event._eventId === "string"
-          ? event._eventId
-          : framePendingId;
+      const parsed = JSON.parse(payload);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const resolvedType =
+          typeof parsed.type === "string" && parsed.type
+            ? parsed.type
+            : frameEventName;
+        if (resolvedType) {
+          const event: SseEvent =
+            typeof parsed.type === "string" && parsed.type
+              ? parsed
+              : { ...parsed, type: resolvedType };
+          events.push(event);
+          return typeof event._eventId === "string"
+            ? event._eventId
+            : framePendingId;
+        }
       }
     } catch {
       // Malformed JSON frame: drop without advancing cursor.
@@ -153,6 +167,11 @@ export function createSharedSseStreamParser(
     if (trimmed.startsWith("id:")) {
       const id = trimmed.slice(3).trim();
       if (id) pendingEventId = id;
+      return currentLastId;
+    }
+    if (trimmed.startsWith("event:")) {
+      const name = trimmed.slice(6).trim();
+      if (name) pendingEventName = name;
       return currentLastId;
     }
     if (trimmed.startsWith("data:")) {
@@ -189,6 +208,7 @@ export function createSharedSseStreamParser(
         start = nl + 1;
         if (line.length > maxLineBufferChars) {
           pendingEventId = null;
+          pendingEventName = null;
           dataLines = [];
           continue;
         }
@@ -199,6 +219,7 @@ export function createSharedSseStreamParser(
       if (lineBuffer.length > maxLineBufferChars) {
         lineBuffer = "";
         pendingEventId = null;
+        pendingEventName = null;
         dataLines = [];
         droppingOverlongLine = true;
       }
@@ -208,6 +229,7 @@ export function createSharedSseStreamParser(
     flush(): SharedSseParseResult {
       lineBuffer = "";
       pendingEventId = null;
+      pendingEventName = null;
       dataLines = [];
       droppingOverlongLine = false;
       return { events: [], lastEventId: null };

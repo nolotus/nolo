@@ -1,4 +1,4 @@
-import { useRemoteServers } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useEffect, useState } from "react";
 import { NavLink } from "app/routing";
@@ -41,7 +41,7 @@ const MySharesPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const userId = useUserId();
   const currentToken = useToken();
-  const servers = useRemoteServers();
+  const currentServer = useRemoteServer();
   const [shares, setShares] = useState<ShareSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +56,7 @@ const MySharesPage: React.FC = () => {
 
       try {
         const items = await loadOwnerSharesAcrossServers({
-          servers,
+          currentServer,
           userId,
           token: currentToken,
           pageSize: 200,
@@ -69,7 +69,7 @@ const MySharesPage: React.FC = () => {
         setLoading(false);
       }
     },
-    [currentToken, servers, t, userId]
+    [currentServer, currentToken, t, userId]
   );
 
   useEffect(() => {

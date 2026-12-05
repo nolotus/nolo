@@ -44,6 +44,7 @@ export const SUPPORTED_USER_SKILL_SLUGS = [
   "mihome-assistant",
   "stock-quotes",
   "unslop-ui",
+  "motion-polish",
   ...NEW_ACCOUNT_DEFAULT_WORKFLOW_SKILLS,
 ] as const;
 

@@ -4,19 +4,19 @@ import { isRoutableContentActive } from "create/space/contentKeyUtils";
 /**
  * Navigation V2 — primary Rail destinations and Home sub-views.
  *
- * Product contract (Navigation V2 first batch):
- *   Rail    = Home / Favorites / Explore   (global, one level)
+ * Product contract (Navigation V2):
+ *   Rail    = Home / Automations / Explore  (global, one level; Favorites remains route-resolvable)
  *   Context = the current destination's content and filters
  *   Home uses the existing Work space view; the Project view is retired.
  *
  * The Rail is route-driven on purpose: a local `useState` copy of the active
  * destination drifts from the URL as soon as the user navigates (e.g. the
- * Explore page, or /favorites), which leaves the highlighted item pointing at
- * a screen the user is no longer on.
+ * Automations page, Explore page, or /favorites), which leaves the highlighted
+ * item pointing at a screen the user is no longer on.
  */
 
 /** Primary Rail destinations. */
-export type RailView = "home" | "favorites" | "explore";
+export type RailView = "home" | "automations" | "favorites" | "explore";
 
 /**
  * Home content views (a filter of Home, never Rail destinations).
@@ -31,6 +31,7 @@ export type HomeView = "work";
 /** Route of each Rail destination. */
 export const RAIL_VIEW_PATHS: Record<RailView, string> = {
   home: "/",
+  automations: "/automations",
   favorites: "/favorites",
   explore: "/explore",
 };
@@ -43,6 +44,12 @@ export const RAIL_VIEW_PATHS: Record<RailView, string> = {
  */
 export function resolveRailView(pathname: string | undefined | null): RailView {
   if (!pathname) return "home";
+  if (
+    pathname === RAIL_VIEW_PATHS.automations ||
+    pathname.startsWith(`${RAIL_VIEW_PATHS.automations}/`)
+  ) {
+    return "automations";
+  }
   if (pathname === RAIL_VIEW_PATHS.favorites) return "favorites";
   if (
     pathname === RAIL_VIEW_PATHS.explore ||

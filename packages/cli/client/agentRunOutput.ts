@@ -416,6 +416,32 @@ export function createCliTurnOutput(params: CliTurnOutputOptions) {
             : t("waitingForModel");
       this.showWorking(label);
     },
+    emitJsonlLoopEvent(event: AgentExecutionObservationEvent) {
+      if (eventMode !== "jsonl") return;
+      if (event.kind === "llm-end") {
+        options.output.write(
+          `${JSON.stringify({
+            schemaVersion: 1,
+            type: "llm-end",
+            round: event.round,
+            ok: event.ok,
+            ...(event.model ? { model: event.model } : {}),
+            ...(event.provider ? { provider: event.provider } : {}),
+            ...(event.usage ? { usage: event.usage } : {}),
+            ...(event.cache ? { cache: event.cache } : {}),
+          })}\n`,
+        );
+      } else if (event.kind === "compaction") {
+        options.output.write(
+          `${JSON.stringify({
+            schemaVersion: 1,
+            type: "compaction",
+            summaryGenerated: event.summaryGenerated,
+            ...(event.trigger ? { trigger: event.trigger } : {}),
+          })}\n`,
+        );
+      }
+    },
     handleCompactionActivity(event: AgentExecutionObservationEvent) {
       if (event.kind === "compaction-retry") {
         this.showWorking(t("contextCompactingRetry", String(event.attempt), String(event.maxAttempts)));

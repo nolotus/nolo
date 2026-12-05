@@ -1,13 +1,10 @@
 /**
  * TUI 显示层纯函数：ANSI 处理、显示宽度、截断与换行。
  *
- * 从 readlineWorkspace.ts 抽出，全部为无副作用字符串工具，唯一外部依赖是
- * i18n 的 locale（displayWidth 对 CJK 全角引号按 locale 判宽度）。
+ * 从 readlineWorkspace.ts 抽出，全部为无副作用字符串工具，零内部业务依赖。
  */
-import { getCliLocale } from "./i18n";
 import { detectWindowsTerminalAmbiguousWidth } from "./wtAmbiguousWidth";
-import ansiRegex from "ansi-regex";
-import stringWidth from "string-width";
+
 
 export const ANSI_ESCAPE_REGEX =
   /\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g;
@@ -18,8 +15,9 @@ export const ANSI_ESCAPE_REGEX =
  */
 // eslint-disable-next-line no-control-regex
 const OSC8_HYPERLINK_REGEX = /\x1b\]8;;[^\x1b]*\x1b\\/g;
-const ALL_ANSI_ESCAPE_REGEX = ansiRegex();
-const FIRST_ANSI_ESCAPE_REGEX = ansiRegex({ onlyFirst: true });
+// Fallback matcher for exotic non-SGR/non-CSI/non-OSC8 terminal escapes inside tokenizeAnsiLine.
+// eslint-disable-next-line no-control-regex
+const FIRST_ANSI_ESCAPE_REGEX = /^\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[@-Z\\-_])/;
 
 /**
  * Drop OSC 8 hyperlink wrappers, keeping the visible label.
@@ -36,11 +34,8 @@ function stripOsc8Hyperlinks(text: string): string {
 }
 
 export function stripAnsi(text: string): string {
-  // Keep our broad ECMA-48 CSI matcher first: ansi-regex intentionally treats
-  // a few private-mode replies (for example ESC [ > 0 c) more narrowly.
-  return text
-    .replace(ANSI_ESCAPE_REGEX, "")
-    .replace(ALL_ANSI_ESCAPE_REGEX, "");
+  if (!text.includes("\x1b")) return text;
+  return Bun.stripANSI(text);
 }
 
 // eslint-disable-next-line no-control-regex
@@ -56,11 +51,17 @@ export function stripAnsiKeepingOsc8(text: string): string {
     .join("");
 }
 
-/** SGR (color/style) sequences only: ESC [ params m. */
+// Sticky matchers for zero-slice ANSI scanning shared by applyTerminalOutputToText & tokenizeAnsiLine.
 // eslint-disable-next-line no-control-regex
-const SGR_SEQUENCE_REGEX = /^\x1b\[[0-9;]*m/;
+const OSC8_STICKY_RE = /\x1b\]8;[^;\x07\x1b]*;[^\x07\x1b]*(?:\x07|\x1b\\)/y;
+// eslint-disable-next-line no-control-regex
+const SGR_STICKY_RE = /\x1b\[[0-9;]*m/y;
+// eslint-disable-next-line no-control-regex
+const CSI_STICKY_RE = /\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/y;
 // eslint-disable-next-line no-control-regex
 const TRAILING_SGR_REGEX = /(?:\x1b\[[0-9;]*m)+$/;
+// eslint-disable-next-line no-control-regex
+const TERMINAL_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/;
 
 /**
  * Apply a terminal-style output chunk onto a transcript buffer.
@@ -77,24 +78,29 @@ const TRAILING_SGR_REGEX = /(?:\x1b\[[0-9;]*m)+$/;
  */
 export function applyTerminalOutputToText(existing: string, chunk: string): string {
   if (!chunk) return existing;
+  // Fast path: plain text without ESC/CR/BS/C0 controls appends in O(1) without per-char loop.
+  if (!TERMINAL_CONTROL_RE.test(chunk)) return existing + chunk;
 
   let text = existing;
   let index = 0;
   while (index < chunk.length) {
     if (chunk[index] === "\x1b") {
-      const sgr = SGR_SEQUENCE_REGEX.exec(chunk.slice(index));
+      SGR_STICKY_RE.lastIndex = index;
+      const sgr = SGR_STICKY_RE.exec(chunk);
       if (sgr) {
         text += sgr[0];
         index += sgr[0].length;
         continue;
       }
       // OSC 8 hyperlinks: strip entirely (not a visible style for transcript).
-      const osc = chunk.slice(index).match(/^\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/);
+      OSC8_STICKY_RE.lastIndex = index;
+      const osc = OSC8_STICKY_RE.exec(chunk);
       if (osc) {
         index += osc[0].length;
         continue;
       }
-      const csi = chunk.slice(index).match(/^\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/);
+      CSI_STICKY_RE.lastIndex = index;
+      const csi = CSI_STICKY_RE.exec(chunk);
       if (csi) {
         index += csi[0].length;
         continue;
@@ -206,11 +212,6 @@ function isCjkFontWideSymbolCode(code: number): boolean {
   );
 }
 
-/** CJK 全角引号（zh locale 下强制加宽）。 */
-function isCjkQuoteCode(code: number): boolean {
-  return code === 0x201c || code === 0x201d || code === 0x2018 || code === 0x2019;
-}
-
 /**
  * 框线字符集。unicode 用制表符（好看），ascii 用 `+ - |`。
  *
@@ -226,13 +227,9 @@ export interface TuiBoxGlyphs {
   h: string;
   v: string;
   tl: string;
-  tm: string;
   tr: string;
-  ml: string;
   mm: string;
-  mr: string;
   bl: string;
-  bm: string;
   br: string;
 }
 
@@ -240,13 +237,9 @@ const UNICODE_BOX_GLYPHS: TuiBoxGlyphs = {
   h: "─",
   v: "│",
   tl: "┌",
-  tm: "┬",
   tr: "┐",
-  ml: "├",
   mm: "┼",
-  mr: "┤",
   bl: "└",
-  bm: "┴",
   br: "┘",
 };
 
@@ -254,13 +247,9 @@ const ASCII_BOX_GLYPHS: TuiBoxGlyphs = {
   h: "-",
   v: "|",
   tl: "+",
-  tm: "+",
   tr: "+",
-  ml: "+",
   mm: "+",
-  mr: "+",
   bl: "+",
-  bm: "+",
   br: "+",
 };
 
@@ -306,21 +295,22 @@ export function boxGlyphs(charset: TuiBoxCharset): TuiBoxGlyphs {
  * Unicode，且曾漏掉框线/几何符号/省略号——那正是「开了 wide 竖线仍漂移」的成因。
  * zh locale 下的 CJK 全角引号（“”‘’）加宽行为独立于 EA=A 约定保持不变。
  */
-function scanWidthNeeds(
-  plain: string,
-  locale: "zh" | "en",
-  ambiguousWidth: TuiAmbiguousWidth,
-): { hasNonAscii: boolean; hasCandidate: boolean } {
-  let hasNonAscii = false;
+// 0 = pure printable ASCII (width === length), 1 = ASCII with control chars,
+// 2 = non-ASCII without slow-path wide-symbol candidates, 3 = non-ASCII with candidates.
+function scanWidthKind(plain: string, ambiguousWidth: TuiAmbiguousWidth): 0 | 1 | 2 | 3 {
+  let kind: 0 | 1 | 2 = 0;
   const isWideMode = ambiguousWidth === "wide";
 
   for (let i = 0; i < plain.length; i++) {
     const cc = plain.charCodeAt(i);
-    if (cc < 0x2000) {
-      if (cc >= 0x80) hasNonAscii = true;
+    if (cc >= 0x20 && cc <= 0x7e) continue;
+    if (cc < 0x80) {
+      if (kind === 0) kind = 1;
       continue;
     }
-    hasNonAscii = true;
+    kind = 2;
+    if (cc < 0x2000) continue;
+    if (!isWideMode) continue;
     let code = cc;
     if (cc >= 0xd800 && cc <= 0xdbff && i + 1 < plain.length) {
       const lo = plain.charCodeAt(i + 1);
@@ -329,13 +319,9 @@ function scanWidthNeeds(
         i += 1;
       }
     }
-    const isSymbolCandidate = isWideMode && isCjkFontWideSymbolCode(code);
-    const isQuoteCandidate = locale === "zh" && isCjkQuoteCode(code);
-    if (isSymbolCandidate || isQuoteCandidate) {
-      return { hasNonAscii: true, hasCandidate: true };
-    }
+    if (isCjkFontWideSymbolCode(code)) return 3;
   }
-  return { hasNonAscii, hasCandidate: false };
+  return kind;
 }
 
 // 按行 memo：key = locale + \0 + ambiguousWidth + \0 + plain。
@@ -364,23 +350,19 @@ export function displayWidth(
   ambiguousWidth: TuiAmbiguousWidth = resolveAmbiguousWidth(),
 ): number {
   const plain = stripAnsi(str);
-  const locale = getCliLocale();
   // EA=A 的宽度约定交给 string-width 的完整 EA 表：wide 时 ambiguousIsNarrow
   // 关闭 → 框线(U+2500-257F)、几何符号(U+25A0-25FF)、×、→、…、圈数字等全部按 2 列。
   const widthOptions = { ambiguousIsNarrow: ambiguousWidth !== "wide" };
 
-  // 单次廉价扫描：判定是否需要缓存（含非 ASCII）以及是否命中慢路径区间。
-  const needs = scanWidthNeeds(plain, locale, ambiguousWidth);
-
-  // 快路径：纯 ASCII 行绝无命中区间码点，直接返回，不缓存。
-  if (!needs.hasNonAscii) {
-    return stringWidth(plain, widthOptions);
-  }
+  // 单次零分配扫描：0=纯可打印 ASCII（直接返回长度），1=含控制符 ASCII，2=非 ASCII 快路径，3=非 ASCII 慢路径。
+  const kind = scanWidthKind(plain, ambiguousWidth);
+  if (kind === 0) return plain.length;
+  if (kind === 1) return Bun.stringWidth(plain, widthOptions);
 
   // 非 ASCII 行：绝大多数调用方是重复渲染同一行内容（反复重绘同一可视窗口），
   // 命中缓存可跳过 stringWidth(plain) 与 Segmenter，是最大的收益来源。
-  // key 含 locale 与 ambiguousWidth，避免运行期 locale/约定变化导致缓存失配。
-  const key = locale + "\u0000" + ambiguousWidth + "\u0000" + plain;
+  // key 含 ambiguousWidth，避免运行期宽度约定变化导致缓存失配。
+  const key = ambiguousWidth + "\u0000" + plain;
   const cached = displayWidthCache.get(key);
   if (cached !== undefined) return cached;
 
@@ -393,23 +375,24 @@ export function displayWidth(
     return width;
   };
 
-  const base = stringWidth(plain, widthOptions);
+  const base = Bun.stringWidth(plain, widthOptions);
 
   // 含非 ASCII 但不含慢路径码点的行（中文/日文等）：与逐 cluster 扫描结果一致，直接返回并缓存。
-  if (!needs.hasCandidate) {
+  if (kind === 2) {
     return remember(base);
   }
 
-  // 慢路径：只有 CJK 字体加宽的杂项符号（wide）与 zh 全角引号需要逐 cluster +1。
+  // 慢路径：只有 CJK 字体加宽的杂项符号（wide）需要逐 cluster +1。
+  // 弯引号（“”‘’）本身是 Unicode EA=A，直接随 ambiguousWidth 走 string-width（narrow=1, wide=2），
+  // 不再在 zh locale 下绕过 narrow 强制 +1（否则 VTE/Ptyxis/Ghostty/iTerm2 等默认终端表格右框线错位）。
   // 复核宽度时用同一个 options，避免与 EA=A 的加宽重复叠加（★ 已是 2 列，不再 +1）。
   let width = base;
   const isWideMode = ambiguousWidth === "wide";
   for (const { segment } of graphemeSegmenter.segment(plain)) {
     const code = segment.codePointAt(0) ?? 0;
     const isSymbol = isWideMode && isCjkFontWideSymbolCode(code);
-    const isQuote = locale === "zh" && isCjkQuoteCode(code);
-    if (isSymbol || isQuote) {
-      if (stringWidth(segment, widthOptions) === 1) width += 1;
+    if (isSymbol) {
+      if (Bun.stringWidth(segment, widthOptions) === 1) width += 1;
     }
   }
   return remember(width);
@@ -417,7 +400,7 @@ export function displayWidth(
 
 /** Visible columns after stripping ANSI (status lines, borders, chips). */
 export function visibleWidth(str: string): number {
-  return displayWidth(stripAnsi(str));
+  return displayWidth(str);
 }
 
 /**
@@ -511,27 +494,58 @@ export type WrapToken = {
   charIndex: number;
 };
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Shared process-wide grapheme segmenter (avoid duplicating Intl.Segmenter across TUI modules). */
+export const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Unambiguous double-width BMP CJK ideographs and fullwidth punctuation (single-code-unit graphemes). */
+function isWideCjkCode(cc: number): boolean {
+  return (
+    (cc >= 0x4e00 && cc <= 0x9fff) ||
+    (cc >= 0x3000 && cc <= 0x303f) ||
+    (cc >= 0xff01 && cc <= 0xff60)
+  );
+}
+
+// eslint-disable-next-line no-control-regex
+const NON_SGR_ESC_RE = /\x1b(?!\[[0-9;]*m)/;
+
+/**
+ * True when `line` contains no ESC at all, or ends cleanly reset after SGR-only escapes
+ * (no OSC 8 hyperlinks, no non-SGR CSI), so short lines need no EOL reset or tokenization.
+ */
+function isSafeShortAnsiLine(line: string): boolean {
+  const lastEsc = line.lastIndexOf("\x1b");
+  return (
+    lastEsc === -1 ||
+    (line.startsWith("\x1b[0m", lastEsc) &&
+      !line.includes("\x1b]8;") &&
+      !NON_SGR_ESC_RE.test(line))
+  );
+}
 
 export function tokenizeAnsiLine(line: string): WrapToken[] {
   const tokens: WrapToken[] = [];
+  const ambiguousWidth = resolveAmbiguousWidth();
   let index = 0;
   while (index < line.length) {
     if (line[index] === "\x1b") {
       // OSC 8 hyperlinks (ESC ]8;params;URI ST) are zero-width style tokens.
-      const osc = line.slice(index).match(/^\x1b\]8;[^;\x07\x1b]*;[^\x07\x1b]*(?:\x07|\x1b\\)/);
+      OSC8_STICKY_RE.lastIndex = index;
+      const osc = OSC8_STICKY_RE.exec(line);
       if (osc) {
         tokens.push({ kind: "sgr", value: osc[0], width: 0, charIndex: index });
         index += osc[0].length;
         continue;
       }
-      const sgr = SGR_SEQUENCE_REGEX.exec(line.slice(index));
+      SGR_STICKY_RE.lastIndex = index;
+      const sgr = SGR_STICKY_RE.exec(line);
       if (sgr) {
         tokens.push({ kind: "sgr", value: sgr[0], width: 0, charIndex: index });
         index += sgr[0].length;
         continue;
       }
-      const csi = line.slice(index).match(/^\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/);
+      CSI_STICKY_RE.lastIndex = index;
+      const csi = CSI_STICKY_RE.exec(line);
       if (csi) {
         index += csi[0].length;
         continue;
@@ -551,14 +565,45 @@ export function tokenizeAnsiLine(line: string): WrapToken[] {
     }
     let nextEsc = line.indexOf("\x1b", index);
     if (nextEsc === -1) nextEsc = line.length;
-    const chunk = line.slice(index, nextEsc);
-    for (const item of graphemeSegmenter.segment(chunk)) {
-      tokens.push({
-        kind: "char",
-        value: item.segment,
-        width: displayWidth(item.segment),
-        charIndex: index + item.index,
-      });
+    // Fast path: chunks containing only printable ASCII (1 col) and unambiguous BMP CJK
+    // ideographs/punctuation (2 cols) cannot form multi-code-unit grapheme clusters (UAX #29),
+    // so we bypass both Intl.Segmenter and displayWidth() completely.
+    let simpleAsciiOrCjk = true;
+    for (let k = index; k < nextEsc; k++) {
+      const cc = line.charCodeAt(k);
+      if ((cc >= 0x20 && cc <= 0x7e) || isWideCjkCode(cc)) continue;
+      simpleAsciiOrCjk = false;
+      break;
+    }
+    if (simpleAsciiOrCjk) {
+      for (let k = index; k < nextEsc; k++) {
+        tokens.push({
+          kind: "char",
+          value: line[k]!,
+          width: line.charCodeAt(k) <= 0x7e ? 1 : 2,
+          charIndex: k,
+        });
+      }
+    } else {
+      const chunk = line.slice(index, nextEsc);
+      for (const item of graphemeSegmenter.segment(chunk)) {
+        const seg = item.segment;
+        let w: number;
+        if (seg.length === 1) {
+          const cc = seg.charCodeAt(0);
+          if (cc >= 0x20 && cc <= 0x7e) w = 1;
+          else if (isWideCjkCode(cc)) w = 2;
+          else w = displayWidth(seg, ambiguousWidth);
+        } else {
+          w = displayWidth(seg, ambiguousWidth);
+        }
+        tokens.push({
+          kind: "char",
+          value: seg,
+          width: w,
+          charIndex: index + item.index,
+        });
+      }
     }
     index = nextEsc;
   }
@@ -707,6 +752,61 @@ export function wrapTranscriptLineWithLayout(
         sourceStart: lineSourceStart,
         sourceEnd: lineSourceStart + rawLen,
         prefixWidth,
+      },
+    ];
+  }
+  // Fast path: when the line fits within `columns` and has no unclosed ANSI/OSC8,
+  // skip tokenizeAnsiLine + WrapToken[] allocation completely.
+  if (isSafeShortAnsiLine(line) && displayWidth(line) <= columns) {
+    const bodySlice = prefixCharCount > 0 ? line.slice(prefixCharCount) : line;
+    const plainBody = bodySlice.includes("\x1b") ? stripAnsi(bodySlice) : bodySlice;
+    const bodyLen = plainBody.length;
+    if (bodyLen === 0) {
+      return [
+        {
+          rendered: line,
+          sourceStart: lineSourceStart,
+          sourceEnd: lineSourceStart + (rawLineLength ?? 0),
+          prefixWidth,
+          softWrapped: false,
+          softWrapJoiner: "",
+        },
+      ];
+    }
+    // Identity mapping (no inline Markdown shifted offsets): omit `sourceMapping` array
+    // to save heap memory; consumers fall back to `row.sourceStart + plainOffset`.
+    if (!sourceMapping) {
+      return [
+        {
+          rendered: line,
+          sourceStart: lineSourceStart,
+          sourceEnd: lineSourceStart + (rawLineLength ?? bodyLen),
+          prefixWidth,
+          sourceMapping: undefined,
+          softWrapped: false,
+          softWrapJoiner: "",
+        },
+      ];
+    }
+    const rowMapping = new Array<number>(bodyLen);
+    for (let i = 0; i < bodyLen; i++) {
+      const mapped = sourceMapping[i];
+      rowMapping[i] = lineSourceStart + (mapped !== undefined ? mapped : i);
+    }
+    const segSourceStart = rowMapping[0]!;
+    const segSourceEnd =
+      rawLineLength !== undefined
+        ? lineSourceStart + rawLineLength
+        : rowMapping[bodyLen - 1]! + 1;
+    return [
+      {
+        rendered: line,
+        sourceStart: segSourceStart,
+        sourceEnd: segSourceEnd,
+        prefixWidth,
+        sourceMapping: rowMapping,
+        softWrapped: false,
+        softWrapJoiner: "",
       },
     ];
   }
@@ -872,7 +972,7 @@ export function wrapTranscriptLineWithLayout(
     let segSourceStart = lineSourceStart;
     let segSourceEnd = lineSourceStart;
     let foundFirst = false;
-    const rowMapping: number[] = [];
+    const rowMapping: number[] | undefined = sourceMapping ? [] : undefined;
 
     // 行内纯文本游标继承上一次迭代的累积值：原先每行重扫 tokens[0..start) 累计
     // plainCharIndex，是 O(rows·T) 二次成本（长单行的主要卡顿来源）。
@@ -888,10 +988,12 @@ export function wrapTranscriptLineWithLayout(
           segSourceStart = lineSourceStart + mappedOffset;
           foundFirst = true;
         }
-        for (let c = 0; c < tok.value.length; c++) {
-          const idx = plainCharIndex + c;
-          const mapped = sourceMapping && sourceMapping[idx] !== undefined ? sourceMapping[idx]! : idx;
-          rowMapping.push(lineSourceStart + mapped);
+        if (rowMapping) {
+          for (let c = 0; c < tok.value.length; c++) {
+            const idx = plainCharIndex + c;
+            const mapped = sourceMapping![idx] !== undefined ? sourceMapping![idx]! : idx;
+            rowMapping.push(lineSourceStart + mapped);
+          }
         }
         const lastCharIdx = plainCharIndex + tok.value.length - 1;
         const mappedEndOffset = sourceMapping && sourceMapping[lastCharIdx] !== undefined
@@ -932,7 +1034,7 @@ export function wrapTranscriptLineWithLayout(
       sourceStart: segSourceStart,
       sourceEnd: segSourceEnd,
       prefixWidth: currentPrefixWidth,
-      sourceMapping: rowMapping.length > 0 ? rowMapping : undefined,
+      sourceMapping: rowMapping && rowMapping.length > 0 ? rowMapping : undefined,
       softWrapped: start < tokens.length,
       softWrapJoiner,
     });
@@ -966,6 +1068,10 @@ export function wrapTranscriptLine(
   columns: number,
   hangingIndent = ""
 ): string[] {
+  if (line === "") return [""];
+  if (isSafeShortAnsiLine(line) && displayWidth(line) <= columns) {
+    return [line];
+  }
   return wrapTranscriptLineWithLayout(line, columns, hangingIndent).map((r) => r.rendered);
 }
 

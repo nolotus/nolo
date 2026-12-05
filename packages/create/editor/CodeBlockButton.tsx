@@ -34,9 +34,9 @@ export const toggleCodeBlock = (editor: Editor) => {
 
   if (isActive) {
     // 取消代码块：先把 code-line 变回段落，再拆 unwrap code-block
-    Transforms.setNodes(
+    Transforms.setNodes<Element>(
       editor,
-      { type: ParagraphType } as Partial<Element>,
+      { type: ParagraphType },
       {
         match: (n) => isCustomElement(n) && n.type === CodeLineType,
       }
@@ -47,9 +47,9 @@ export const toggleCodeBlock = (editor: Editor) => {
     });
   } else {
     // 应用代码块：先将段落/标题改成 code-line，再 wrap 成 code-block
-    Transforms.setNodes(
+    Transforms.setNodes<Element>(
       editor,
-      { type: CodeLineType } as Partial<Element>,
+      { type: CodeLineType },
       { match: matchCondition }
     );
     Transforms.wrapNodes(

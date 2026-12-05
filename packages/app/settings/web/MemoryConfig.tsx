@@ -22,6 +22,7 @@ import { Select, SelectItem } from "render/web/ui/Select";
 import { TextArea } from "render/web/form/TextArea";
 import SettingSection from "./chat-config/SettingSection";
 import { DataPortabilitySection } from "./DataPortabilitySection";
+import { SyncAndDevicesSection } from "./SyncAndDevicesSection";
 import "./MemoryConfig.css";
 
 type MemoryKind = "episodic" | "semantic" | "procedural";
@@ -1061,6 +1062,7 @@ export default function MemoryConfig() {
         </>
       )}
       <DataPortabilitySection onMemoriesImported={() => { void loadMemories(); }} />
+      <SyncAndDevicesSection />
     </div>
   );
 }

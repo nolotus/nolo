@@ -225,6 +225,10 @@ export type ConnectorBrowserStatus = {
   nativeHost: {
     manifestPath: string | null;
     installed: boolean;
+    /** Where this checkout *would* point the manifest (`path` field), as resolved for this platform. */
+    wrapperPath: string | null;
+    /** `path` recorded in the installed manifest, as read back; null when absent/unreadable. */
+    installedWrapperPath: string | null;
     wrapperPathMatches: boolean;
     allowedOriginMatches: boolean;
   };
@@ -553,6 +557,8 @@ async function probeBrowserStatuses(args: {
         nativeHost: {
           manifestPath: null,
           installed: false,
+          wrapperPath: null,
+          installedWrapperPath: null,
           wrapperPathMatches: false,
           allowedOriginMatches: false,
         },
@@ -615,6 +621,11 @@ function fillBrowserInstallFacts(
     status.nativeHost = {
       manifestPath: paths.nativeManifestPath,
       installed: installedManifest !== null,
+      // Doctor 的 native_host 检查读的是 per-browser facts；不在这里落两条路径，它就只能说
+      // 「指向另一个 checkout」而给不出「装的是谁 / 应该是谁」。
+      wrapperPath: paths.wrapperPath,
+      installedWrapperPath:
+        typeof installedManifest?.path === "string" ? installedManifest.path : null,
       wrapperPathMatches:
         typeof installedManifest?.path === "string" && installedManifest.path === paths.wrapperPath,
       allowedOriginMatches:
@@ -1055,7 +1066,15 @@ export function formatChromeConnectorStatus(report: ChromeConnectorStatusReport)
     }`,
   );
   if (report.nativeHost.supported && report.nativeHost.installed) {
-    lines.push(`    wrapper path   : ${yesNo(report.nativeHost.wrapperPathMatches)} (${report.nativeHost.installedWrapperPath ?? "unreadable"})`);
+    // 不匹配时必须同时给出「装的是谁」和「应该是谁」：只打一个 mismatch + 实际路径，用户没法判断
+    // 这是别的 checkout、已删除的 worktree，还是打包后的 launcher。
+    const installed = report.nativeHost.installedWrapperPath ?? "unreadable";
+    const expected = report.nativeHost.wrapperPath ?? "(not resolved)";
+    lines.push(`    wrapper path   : ${yesNo(report.nativeHost.wrapperPathMatches)} (${installed})`);
+    // 不匹配时补一行期望路径（匹配时不加，避免每次 status 都是一堆噪音）。
+    if (!report.nativeHost.wrapperPathMatches) {
+      lines.push(`    expected path  : ${expected}`);
+    }
     lines.push(`    allowed origins: ${yesNo(report.nativeHost.allowedOriginMatches)}`);
   }
   lines.push(
@@ -1409,7 +1428,14 @@ function buildNativeHostDoctorCheck(
   }
   if (!facts.wrapperPathMatches || !facts.allowedOriginMatches) {
     const problems: string[] = [];
-    if (!facts.wrapperPathMatches) problems.push("its wrapper path points at another checkout/launcher");
+    if (!facts.wrapperPathMatches) {
+      // Doctor 是「按输出自己动手修」的入口，所以这里必须打全两条路径，而不是只说「指向别处」。
+      problems.push(
+        `its wrapper path points at ${facts.installedWrapperPath ?? "an unreadable path"} instead of this checkout's ${
+          facts.wrapperPath ?? "(not resolved)"
+        }`,
+      );
+    }
     if (!facts.allowedOriginMatches) {
       problems.push(`its allowed origins do not include extension ${target.expectedExtensionId}`);
     }

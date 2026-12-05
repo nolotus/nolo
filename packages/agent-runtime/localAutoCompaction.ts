@@ -3,6 +3,7 @@ import { isTruncatedCompletion, summaryCompletionTokens } from "../ai/context/su
 import { inspectCompactionSummaryQuality, type CompactionSummaryQuality } from "../ai/context/summaryQuality";
 import { createSummaryBudget, classifySummaryError, runSummaryWithContract, type SummaryCompletion } from "../ai/context/summaryRouting";
 import { isAbortError } from "../core/abortError";
+import { appendCompactedArchivePointer, archiveCompactedHistorySlice, getCompactedArchiveBySourceHash, type CompactedArchiveResult } from "./compactedHistoryArchive";
 import { collectToolLoadingReferences, isToolDiscoveryCall, TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX } from "./toolDiscovery";
 /**
  * localLoop 自动上下文压缩。
@@ -275,6 +276,8 @@ export type LocalAutoCompactionPhase =
 export type LocalAutoCompactionResult = {
   /** Identity of the summary actually projected, not storage/coverage proof. */
   selectedSummary?: ContextProvenance["summary"];
+  /** 3A: 可按需回查的脱敏折叠切片元数据（附加在发送视图，不改写持久化 summary）。 */
+  compactedArchive?: CompactedArchiveResult;
   history: AgentRuntimeChatMessage[];
   /** True when history was projected through a (new or existing) summary. */
   compressed: boolean;
@@ -601,6 +604,7 @@ export async function maybeAutoCompactLocalHistory(args: {
     };
     // 有已持久化摘要时统一走投影；无摘要保持原样。
     if (!existingSummary.trim()) return unchanged(skippedDecision);
+    const existingArchive = getCompactedArchiveBySourceHash(stored?.sourceHash);
     return {
       history: projectHistoryWithSummary({
         history,
@@ -609,6 +613,7 @@ export async function maybeAutoCompactLocalHistory(args: {
       }),
       compressed: true,
       summaryGenerated: false,
+      ...(existingArchive ? { compactedArchive: existingArchive } : {}),
       selectedSummary: { outcome: "loaded", hash: sha256Hex(existingSummary),
         ...(summarizedBeforeId ? { anchorId: summarizedBeforeId } : {}),
         ...(stored?.sourceHash ? { sourceHash: stored.sourceHash } : {}),
@@ -1080,6 +1085,12 @@ export async function maybeAutoCompactLocalHistory(args: {
     };
     await adapter.saveDialogSummary(summarySavePayload);
     saveElapsedMs = Date.now() - saveT0;
+    // 3A: 仅在准入与摘要持久化成功后，将折叠切片脱敏落盘（不改写持久化 summary 原文与 maybeAutoCompactLocalHistory 投影契约；由发送视图层附加单行回查指针）。
+    const archive = archiveCompactedHistorySlice({
+      messages: bounded.coveredMessages,
+      sourceHash: sourceMeta?.sourceHash,
+      workspaceRoot: (args as { workspaceRoot?: string }).workspaceRoot,
+    });
 
     console.log(formatCompactionMetricsLog(metrics));
     // Opus B′ 诊断：只记数字与 model，不记内容——用于判断绝对上限是否合适、
@@ -1120,6 +1131,7 @@ export async function maybeAutoCompactLocalHistory(args: {
       history: projectedHistory,
       compressed: true,
       summaryGenerated: true,
+      ...(archive ? { compactedArchive: archive } : {}),
       selectedSummary: { outcome: "generated", hash: sha256Hex(newSummary),
         anchorId: bounded.summarizedBeforeId,
         ...(sourceMeta?.sourceHash ? { sourceHash: sourceMeta.sourceHash } : {}),
@@ -1452,7 +1464,22 @@ export function createTurnCompactionController(args: {
       }
       args.onSelectedSummary?.(compacted.selectedSummary ?? { outcome: "absent" });
       emitObservation(compacted);
-      return { history: compacted.history, usage: compacted.usage };
+      const historyWithArchive =
+        compacted.compactedArchive &&
+        compacted.history.length > 0 &&
+        typeof compacted.history[0]?.content === "string"
+          ? [
+              {
+                ...compacted.history[0],
+                content: appendCompactedArchivePointer(
+                  compacted.history[0].content,
+                  compacted.compactedArchive,
+                ),
+              },
+              ...compacted.history.slice(1),
+            ]
+          : compacted.history;
+      return { history: historyWithArchive, usage: compacted.usage };
     } catch (error) {
       console.warn("[localLoop] auto-compaction unexpected error:", error);
       return { history };
@@ -1591,9 +1618,24 @@ export function createTurnCompactionController(args: {
         // 2. 毒丸 tool_calls 降级（幂等纯函数）。
         // 图片剥离不用重跑，发送 seam 每次 provider 调用都会做
         // filterImagePartsFromMessages。
+        const historyWithArchive =
+          compacted.compactedArchive &&
+          compacted.history.length > 0 &&
+          typeof compacted.history[0]?.content === "string"
+            ? [
+                {
+                  ...compacted.history[0],
+                  content: appendCompactedArchivePointer(
+                    compacted.history[0].content,
+                    compacted.compactedArchive,
+                  ),
+                },
+                ...compacted.history.slice(1),
+              ]
+            : compacted.history;
         const rebuilt = composeProviderMessages({
           prefix: args.getWorkingPrefix(),
-          history: compacted.history,
+          history: historyWithArchive,
           contextReferenceResolver: args.contextReferenceResolver,
         });
         if (rebuilt.downgraded > 0) {

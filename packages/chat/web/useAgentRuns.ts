@@ -34,7 +34,9 @@ export const defaultAgentRunListFetcher: AgentRunListFetcher = async (body) => {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new Error(`agent run list failed: ${response.status}`);
+    const err = new Error(`agent run list failed: ${response.status}`) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
   return response.json();
 };
@@ -87,10 +89,11 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   const throttleMs = Math.max(AGENT_RUN_HYDRATE_THROTTLE_MS, options.throttleMs ?? 0);
   let lastHydrateAt = Number.NEGATIVE_INFINITY;
   let disposed = false;
+  let endpointUnavailable = false;
   let latestRequest = 0;
 
   const hydrate = (force: boolean) => {
-    if (disposed) return;
+    if (disposed || endpointUnavailable) return;
     const timestamp = now();
     if (!force && timestamp - lastHydrateAt < throttleMs) return;
     lastHydrateAt = timestamp;
@@ -105,6 +108,19 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
         options.onListResult?.(payload);
       })
       .catch((error) => {
+        const status =
+          typeof error === "object" && error !== null && "status" in error
+            ? (error as { status?: unknown }).status
+            : undefined;
+        if (status === 404) {
+          // Embedded runtimes (e.g. desktop local server) may not mount
+          // /api/agent/runs/control; stop repeating 404 polls on focus/visibility.
+          if (!disposed && requestId === latestRequest) {
+            endpointUnavailable = true;
+            options.onListError?.(error);
+          }
+          return;
+        }
         if (!disposed && requestId === latestRequest) options.onListError?.(error);
         if (!disposed && requestId === latestRequest) console.warn("[agent-runs] hydrate from server failed:", error);
       });

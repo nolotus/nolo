@@ -46,7 +46,7 @@ export const searchInputStyles = stylex.create({
     borderStyle: "solid",
     borderColor: "var(--border)",
     borderRadius: 21,
-    transition: "all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1)",
+    transition: "background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease",
     boxShadow: "inset 0 1px 2px rgba(0,0,0,0.03)",
     ":hover": {
       borderColor: "var(--borderHover)",
@@ -122,7 +122,11 @@ export const searchInputStyles = stylex.create({
     right: 8,
     display: "flex",
     alignItems: "center",
-    transition: "all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1)",
+    transition: {
+      default:
+        "opacity 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))",
+      "@media (prefers-reduced-motion: reduce)": "opacity 140ms ease",
+    },
   },
   // .clear-btn-wrapper.visible
   clearWrapperVisible: {
@@ -133,7 +137,10 @@ export const searchInputStyles = stylex.create({
   // .clear-btn-wrapper 隐藏态
   clearWrapperHidden: {
     opacity: 0,
-    transform: "scale(0.8)",
+    transform: {
+      default: "scale(0.92)",
+      "@media (prefers-reduced-motion: reduce)": "none",
+    },
     pointerEvents: "none",
   },
   // .clear-icon-button
@@ -149,10 +156,17 @@ export const searchInputStyles = stylex.create({
     justifyContent: "center",
     cursor: "pointer",
     color: "var(--textTertiary)",
-    transition: "all 0.2s ease",
+    transition:
+      "background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))",
     ":hover": {
       backgroundColor: "var(--textTertiary)",
       color: "var(--background)",
+    },
+    ":active": {
+      transform: {
+        default: "scale(0.95)",
+        "@media (prefers-reduced-motion: reduce)": "none",
+      },
     },
   },
   // .search-btn（作用于内层 Button，覆盖其高度/圆角/阴影）

@@ -59,7 +59,11 @@ export type NoloAppManifest = {
   routes?: NoloAppRouteManifestEntry[];
   initialPath?: string;
   initialSearch?: string;
+  /** Public read-only data prefetched by request-level SSR (keyed by `nolo.app.json` resource alias). */
+  initialData?: NoloAppInitialData;
 };
+
+export type NoloAppInitialData = Record<string, { items: unknown[]; nextCursor?: string }>;
 
 export type NoloAppLocation = Location;
 export type NoloAppNavigateOptions = NavigateOptions;
@@ -92,6 +96,18 @@ export function readNoloAppManifest(): NoloAppManifest {
   } catch {
     return {};
   }
+}
+
+/** Read SSR-prefetched rows for a resource alias (undefined when the alias was not prefetched). */
+export function readNoloAppInitialData<T = unknown>(
+  alias: string,
+  manifest: NoloAppManifest = readNoloAppManifest(),
+): { items: T[]; nextCursor?: string } | undefined {
+  const data = manifest.initialData;
+  if (!data || typeof data !== "object" || !Object.prototype.hasOwnProperty.call(data, alias)) return undefined;
+  const entry = data[alias];
+  if (!entry || !Array.isArray(entry.items)) return undefined;
+  return entry as { items: T[]; nextCursor?: string };
 }
 
 /** Returns true when no route matched or the leaf matched route is a catch-all 404 route. */

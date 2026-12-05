@@ -143,6 +143,9 @@ export type MachineWsRunDispatchDeps = {
     sharedStore?: HybridRecordStore;
   }) => Promise<ConnectorLocalRunResult>;
   /** Override ChatGPT web image local job (tests / alternate runners). */
+  executeAgyAcp?: typeof import("ai/agent/cliExecutor").executeAgyAcpDirectTurn;
+  executeAgyAcpOneShot?: typeof import("ai/agent/cliExecutor").executeAgyAcpOneShot;
+  executeCliStreaming?: typeof import("ai/agent/cliExecutor").executeCliStreaming;
   runChatgptWebImageLocalJob?: (
     input: {
       prompt: string;

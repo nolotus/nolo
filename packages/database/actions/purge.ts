@@ -13,7 +13,7 @@ import { emitUserDataUpdated } from "../userDataEvents";
 /**
  * purgeAction: 从回收站永久删除一条记录。
  * - 仅对 tombstone（deletedAt 已存在）生效；活记录请走 removeAction。
- * - 先删本地 IndexedDB 记录（绕过 tombstone 写回），再通知所有同步服务器物理删除。
+ * - 先删本地 IndexedDB 记录（绕过 tombstone 写回），再通知单个权威主服务器物理删除。
  * - 远端 delete 路由已经支持 ?force=true，会跳过 tombstone 短路并物理 del。
  */
 export const purgeAction = async (
@@ -44,7 +44,7 @@ export const purgeAction = async (
   await clientDb.del(dbKey);
   emitUserDataUpdated({ deletedDbKey: dbKey });
 
-  // 3. 通知所有相关服务器物理删除该记录。
+  // 3. 通知单个权威主服务器物理删除该记录。
   const servers = resolveAuthorityReplicationServers({
     currentServer,
     syncServers,
@@ -52,20 +52,18 @@ export const purgeAction = async (
     dbKey,
     state,
   });
-
-  await Promise.all(
-    servers.map(async (server) => {
-      const ok = await noloDeleteRequest(
-        server,
-        dbKey,
-        { type: "single", force: true },
-        state
-      );
-      if (!ok) {
-        console.warn("[purgeAction] server force-delete failed", { dbKey, server });
-      }
-    })
-  );
+  const targetServer = servers[0];
+  if (targetServer) {
+    const ok = await noloDeleteRequest(
+      targetServer,
+      dbKey,
+      { type: "single", force: true },
+      state
+    );
+    if (!ok) {
+      console.warn("[purgeAction] server force-delete failed", { dbKey, server: targetServer });
+    }
+  }
 
   return { dbKey, servers };
 };

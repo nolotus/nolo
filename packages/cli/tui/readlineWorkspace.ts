@@ -60,7 +60,11 @@ import {
   type TurnRequest,
 } from "core/chat/internalTurnEvent";
 import { checkStaleRun, listRunRecordsAsync, readRunRecord } from "../agentRunControl";
-import { prefetchAgentCatalog } from "./agentCatalog";
+import {
+  prefetchAgentCatalog,
+  readCachedAgentCatalogEntries,
+} from "./agentCatalog";
+import { buildAgyAcpSessionKey } from "../client/cliProviderHelpers";
 import {
   formatComposerAttachmentLine,
   readImagePaths,
@@ -1939,6 +1943,91 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     emitCommandOutput,
   };
 
+  const maybeSwitchAgyAcp = (previousAgentKey: string, nextAgentKey: string) => {
+    // 测试注入了自定义 agentRunner 时绝不拉起或触碰真实外部 agy 进程。
+    if (options.agentRunner) return;
+    const cached = readCachedAgentCatalogEntries();
+    if (!cached?.length) return;
+    const prevEntry = cached.find((item) => item.key === previousAgentKey);
+    const nextEntry = cached.find((item) => item.key === nextAgentKey);
+    const prevWasAgy = prevEntry?.cliProvider?.trim().toLowerCase() === "agy";
+    const nextIsAgy = nextEntry?.cliProvider?.trim().toLowerCase() === "agy";
+    if (!prevWasAgy && !nextIsAgy) return;
+
+    const env = options.env ?? process.env;
+    const cwd = process.cwd();
+    const prevPendingKey = buildAgyAcpSessionKey({ agentKey: previousAgentKey, cwd });
+    const prevDialogKey = state.dialogId
+      ? buildAgyAcpSessionKey({ dialogId: state.dialogId, agentKey: previousAgentKey, cwd })
+      : null;
+    const nextKey = buildAgyAcpSessionKey({
+      dialogId: state.dialogId,
+      agentKey: nextAgentKey,
+      cwd,
+    });
+
+    void import("../../ai/agent/cliExecutor")
+      .then(
+        async ({
+          closeAgyAcpSession,
+          isAgyAcpEnabled,
+          isAgyAcpProcessPerSessionEnabled,
+          isAgyAcpSharedDaemonEnabled,
+          prewarmAgyAcpSession,
+          prewarmSharedAgySession,
+        }) => {
+          if (!isAgyAcpEnabled(env)) return;
+          if (isAgyAcpSharedDaemonEnabled(env)) {
+            // 共享守护进程模式下精准预热目标 sessionKey（session/new + model + thought_level + auto），
+            // 回车发首条消息时本地 RPC 开销为 0ms。
+            if (nextIsAgy) {
+              await prewarmSharedAgySession(nextKey, {
+                cwd,
+                env,
+                model: nextEntry?.model || undefined,
+                yolo: true,
+              });
+            }
+            return;
+          }
+          // 非共享且非 --process-per-session 模式下切离旧 agy agent 时主动释放槽位。
+          if (prevWasAgy && !isAgyAcpProcessPerSessionEnabled(env)) {
+            await closeAgyAcpSession(prevPendingKey).catch(() => {});
+            if (prevDialogKey && prevDialogKey !== prevPendingKey) {
+              await closeAgyAcpSession(prevDialogKey).catch(() => {});
+            }
+          }
+          if (nextIsAgy) {
+            await prewarmAgyAcpSession(nextKey, {
+              cwd,
+              env,
+              model: nextEntry?.model || undefined,
+              yolo: true,
+            });
+          }
+        },
+      )
+      .catch(() => {});
+  };
+
+  // 启动即后台暖机共享 agy acp 进程（仅当本地目录已存在 agy agent 且非测试注入 runner）：
+  // 首次切换/发消息时 Language Server 已热身，新会话握手仅 ~14ms。
+  if (!options.agentRunner) {
+    const cachedAtBoot = readCachedAgentCatalogEntries();
+    if (cachedAtBoot?.some((item) => item.cliProvider?.trim().toLowerCase() === "agy")) {
+      const bootEnv = options.env ?? process.env;
+      const bootTimer = setTimeout(() => {
+        void import("../../ai/agent/cliExecutor")
+          .then(({ isAgyAcpSharedDaemonEnabled, prewarmSharedAgyDaemon }) => {
+            if (!isAgyAcpSharedDaemonEnabled(bootEnv)) return;
+            return prewarmSharedAgyDaemon({ cwd: process.cwd(), env: bootEnv, yolo: true });
+          })
+          .catch(() => {});
+      }, 300);
+      (bootTimer as { unref?: () => void }).unref?.();
+    }
+  }
+
   const persistExplicitAgentSwitch = (previousAgentKey: string) => {
     if (state.agentKey === previousAgentKey) return false;
     persistAgentSelection(
@@ -1946,6 +2035,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       options.env ?? process.env,
       options.saveAgentSelection,
     );
+    maybeSwitchAgyAcp(previousAgentKey, state.agentKey);
     return true;
   };
 
@@ -2516,6 +2606,13 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       // dispose 走不到，交互分支 finally 后直接 return）。dispose 本身幂等，
       // finish() 被重复调用（input end/close + finally）不会抛也不会重复副作用。
       deployWakeLifecycle.dispose?.();
+      if (!options.agentRunner) {
+        void import("../../ai/agent/cliExecutor")
+          .then(({ closeAgyAcpSession, closeSharedAgySession }) =>
+            Promise.all([closeAgyAcpSession(), closeSharedAgySession()]),
+          )
+          .catch(() => {});
+      }
       resolveDone?.();
       clearCollapsedPasteStore(pasteStore);
       resizeTarget.off?.("resize", onResize);

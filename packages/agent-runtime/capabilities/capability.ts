@@ -25,6 +25,8 @@ export interface CapabilityExecutionContext {
   /** Parent dialog/turn that asked for this capability (see processOwnership.ts). */
   owner?: ProcessOwner | null;
   commandTimeoutMs?: number;
+  /** Hard ceiling for model-requested execShell timeout_s (defaults to 30m). */
+  maxCommandTimeoutMs?: number;
   commandOutputLimit?: number;
   commandPrefix?: string[];
   restrictToWorkspace?: boolean;

@@ -69,8 +69,7 @@ export interface TableRenderOptions {
 // mask 用 \x01<idx>\x02 单字节哨兵：不与 markdown 文本冲突，unmask 按
 // idx 精确还原。流式路径在 tableComplete 之后才解析，未闭合 code span
 // 不会到达这里。
-const SENTINEL_OPEN = "\x01";
-const SENTINEL_CLOSE = "\x02";
+const PIPE_SENTINEL = "\x01";
 
 function maskCellInternals(cell: string): string {
   let out = "";
@@ -78,7 +77,7 @@ function maskCellInternals(cell: string): string {
   while (index < cell.length) {
     const ch = cell[index];
     if (ch === "\\" && cell[index + 1] === "|") {
-      out += `${SENTINEL_OPEN}0${SENTINEL_CLOSE}`;
+      out += PIPE_SENTINEL;
       index += 2;
       continue;
     }
@@ -86,7 +85,7 @@ function maskCellInternals(cell: string): string {
       const end = cell.indexOf("`", index + 1);
       if (end > index) {
         // 哨兵包住 code span 的定界反引号本身，保留内部字面 |。
-        out += cell.slice(index, end + 1).replace(/\|/g, `${SENTINEL_OPEN}1${SENTINEL_CLOSE}`);
+        out += cell.slice(index, end + 1).replace(/\|/g, PIPE_SENTINEL);
         index = end + 1;
         continue;
       }
@@ -98,9 +97,7 @@ function maskCellInternals(cell: string): string {
 }
 
 function unmaskCell(cell: string): string {
-  return cell
-    .replace(/\x010\x02/g, "|")
-    .replace(/\x011\x02/g, "|");
+  return cell.includes(PIPE_SENTINEL) ? cell.replace(/\x01/g, "|") : cell;
 }
 
 /**
@@ -355,8 +352,13 @@ const OSC8_OPENER_REGEX = /^\x1b\]8;;[^\x07\x1b]+(?:\x07|\x1b\\)$/;
 // eslint-disable-next-line no-control-regex
 const OSC8_CLOSER_REGEX = /^\x1b\]8;;\x1b\\$/;
 
-export function padCell(text: string, width: number, align: TableCellAlign): string {
-  const pad = width - displayWidth(text);
+export function padCell(
+  text: string,
+  width: number,
+  align: TableCellAlign,
+  knownDisplayWidth?: number,
+): string {
+  const pad = width - (knownDisplayWidth ?? displayWidth(text));
   if (pad <= 0) return text;
   switch (align) {
     case "right":
@@ -389,7 +391,7 @@ export function computeColumnWidths(
     }
     return max;
   });
-  const border = 3 * colCount + 1; // 最左 │ + 每列「 空格 + 内容 + 空格 + │ 」
+  const border = 3 * colCount - 1; // 无外框极简表：每列「 空格 + 内容 + 空格 」+ (colCount - 1) 个列间 │
   const total = () => border + natural.reduce((a, b) => a + b, 0);
   if (total() <= available) return natural;
   const minPerCol = Math.max(2, Math.floor((available - border) / colCount));
@@ -415,33 +417,40 @@ export function computeColumnWidths(
 interface TableStyle {
   header: (t: string) => string;
   label: (t: string) => string;
+  border?: (t: string) => string;
 }
 
-/** 表头 bold + 主题色（themeColorSequence 跟随 /theme 切换，不硬编码）。 */
+/**
+ * 表头默认 bold + 亮默认前景（不再用 chrome 压暗）；若调用方显式指定
+ * headerToken 则叠加该主题色。框线与列分隔统一用 chrome 弱化。
+ */
 function makeStyle(
   brightness: TuiBrightness,
-  headerToken: TuiThemeToken,
+  headerToken?: TuiThemeToken,
 ): TableStyle {
-  const color = themeColorSequence(headerToken, process.env, brightness);
+  const headerColor = headerToken
+    ? themeColorSequence(headerToken, process.env, brightness)
+    : "";
+  const borderColor = themeColorSequence("chrome", process.env, brightness);
   const boldOn = "\x1b[1m";
   const reset = "\x1b[0m";
-  const paint = (t: string) => `${color}${boldOn}${t}${reset}`;
-  return { header: paint, label: paint };
+  const paintHeader = (t: string) => `${headerColor}${boldOn}${t}${reset}`;
+  const paintBorder = (t: string) => `${borderColor}${t}${reset}`;
+  return { header: paintHeader, label: paintHeader, border: paintBorder };
 }
 
-/** 框线行：┌─┬─┐ / ├─┼─┤ / └─┴─┘（charset=ascii 时换成 + - |）。 */
-function boxLine(
+/** 表头下方分隔线：───┼───（无左右外框，chrome 弱化色；ascii 时为 ---+---）。 */
+function headerRuleLine(
   glyphs: TuiBoxGlyphs,
-  left: string,
-  mid: string,
-  right: string,
   widths: number[],
+  style: TableStyle,
 ): string {
   const seg = widths.map((w) => glyphs.h.repeat(w + 2));
-  return `${left}${seg.join(mid)}${right}`;
+  const paint = style.border ?? ((t: string) => t);
+  return paint(seg.join(glyphs.mm));
 }
 
-/** 数据行：单元格先 pad（displayWidth 感知 ANSI 的真实宽度）再套样式。 */
+/** 数据行：无左右外框，列间以 chrome 色的 │ 分隔；单元格先 pad 再套样式。 */
 function dataRow(
   cells: string[],
   aligns: TableCellAlign[],
@@ -449,25 +458,50 @@ function dataRow(
   style: TableStyle,
   header: boolean,
   glyphs: TuiBoxGlyphs,
+  cellWidths?: readonly (number | undefined)[],
 ): string {
+  const divider = (style.border ?? ((t: string) => t))(glyphs.v);
   const parts = cells.map((cell, i) => {
     const width = widths[i] ?? 0;
     const align = aligns[i] ?? "left";
-    // 单元格可能带 ANSI（行内高亮已处理过）：padCell 走 displayWidth，
-    // 其内部先 stripAnsi 再量宽，ANSI 原样保留在填充结果内。
-    // 反引号已在 renderMarkdownTable 内先于 pad 被消费（styleInlineMarkdown
-    // 把 code span 定界反引号转成 muted 高亮），故此处不再有 ZWSP 占位。
-    const padded = padCell(cell, width, align);
+    const padded = padCell(cell, width, align, cellWidths?.[i]);
     const styled = header ? style.header(padded) : padded;
-    return ` ${styled} ${glyphs.v}`;
+    return ` ${styled} `;
   });
-  return `${glyphs.v}${parts.join("")}`;
+  return parts.join(divider);
 }
 
 /**
- * 完整框线表。超宽列在 computeColumnWidths 压缩后，单元格 wrapCellToWidth
- * 软换行成多行，框线保持完整（续行共享同一对侧框线，行间不加框线）。
+ * 无外框极简表（类似 agy-cli）：仅表头下方通栏横线 + 列间弱化竖线，
+ * 省去左右/上下外框线，视觉轻盈且天然免疫右边界字体宽度漂移。
+ * 超宽列在 computeColumnWidths 压缩后，单元格 wrapCellToWidth 软换行成多行。
  */
+function fitColumnWidthsFromNatural(natural: number[], available: number): number[] {
+  const colCount = natural.length;
+  const border = 3 * colCount - 1;
+  const widths = natural.slice();
+  let total = border;
+  for (let i = 0; i < colCount; i += 1) total += widths[i]!;
+  if (total <= available) return widths;
+  const minPerCol = Math.max(2, Math.floor((available - border) / colCount));
+  let guard = colCount * 64;
+  while (total > available && guard-- > 0) {
+    let widest = 0;
+    for (let i = 1; i < colCount; i += 1) {
+      if (widths[i]! > widths[widest]!) widest = i;
+    }
+    if (widths[widest]! <= minPerCol) break;
+    const overflow = total - available;
+    const delta = Math.min(
+      widths[widest]! - minPerCol,
+      Math.max(1, Math.ceil(overflow / 2)),
+    );
+    widths[widest] = widths[widest]! - delta;
+    total -= delta;
+  }
+  return widths;
+}
+
 export function renderBoxTable(
   table: ParsedTable,
   width: number,
@@ -476,60 +510,51 @@ export function renderBoxTable(
 ): string {
   const glyphs = boxGlyphs(charset);
   const colCount = table.headers.length;
-  const widths = computeColumnWidths(table.headers, table.rows, width);
-
-  // 单元格已由 renderMarkdownTable 先经 styleInlineMarkdown 样式化（code
-  // span 的定界反引号已被消费成 muted 高亮），wrapCellToWidth 按 ANSI 感知
-  // 的 token 切分，宽度恒等、样式不泄漏。
-  const headerGrid = table.headers.map((h, i) =>
-    wrapCellToWidth(h, widths[i] ?? 0),
+  // Measure every cell once and reuse widths across column sizing, wrap bypass, and padding.
+  const headerWidths = table.headers.map((h) => displayWidth(h ?? ""));
+  const rowWidths = table.rows.map((row) =>
+    Array.from({ length: colCount }, (_, c) => displayWidth(row[c] ?? "")),
   );
-  const bodyGrids = table.rows.map((row) =>
-    row.map((cell, i) => wrapCellToWidth(cell, widths[i] ?? 0)),
+  const natural = headerWidths.slice();
+  for (const rw of rowWidths) {
+    for (let c = 0; c < colCount; c += 1) {
+      if (rw[c]! > natural[c]!) natural[c] = rw[c]!;
+    }
+  }
+  const widths = fitColumnWidthsFromNatural(natural, width);
+
+  const headerGrid = table.headers.map((h, i) =>
+    headerWidths[i]! <= widths[i]! ? [h] : wrapCellToWidth(h, widths[i] ?? 0),
+  );
+  const bodyGrids = table.rows.map((row, rec) =>
+    Array.from({ length: colCount }, (_, i) => {
+      const cell = row[i] ?? "";
+      return rowWidths[rec]![i]! <= widths[i]! ? [cell] : wrapCellToWidth(cell, widths[i] ?? 0);
+    }),
   );
   const headerDisplayRows = Math.max(1, ...headerGrid.map((g) => g.length));
-  // 每条 body 记录软换行后的显示行数（列间取最大，补空段对齐）。
   const bodyDisplayRows = bodyGrids.map((r) =>
     Math.max(1, ...r.map((g) => g.length)),
   );
 
   const lines: string[] = [];
-  lines.push(boxLine(glyphs, glyphs.tl, glyphs.tm, glyphs.tr, widths));
   for (let r = 0; r < headerDisplayRows; r += 1) {
-    lines.push(
-      dataRow(
-        Array.from({ length: colCount }, (_, c) => headerGrid[c]?.[r] ?? ""),
-        table.aligns,
-        widths,
-        style,
-        true,
-        glyphs,
-      ),
+    const cells = Array.from({ length: colCount }, (_, c) => headerGrid[c]?.[r] ?? "");
+    const known = Array.from({ length: colCount }, (_, c) =>
+      headerGrid[c]!.length === 1 && r === 0 ? headerWidths[c] : cells[c] === "" ? 0 : undefined,
     );
+    lines.push(dataRow(cells, table.aligns, widths, style, true, glyphs, known));
   }
-  lines.push(boxLine(glyphs, glyphs.ml, glyphs.mm, glyphs.mr, widths));
-  const hasMultiLineRecord = bodyDisplayRows.some((rows) => rows > 1);
-  bodyGrids.forEach((_, rec) => {
-    if (hasMultiLineRecord && rec > 0) {
-      lines.push(boxLine(glyphs, glyphs.ml, glyphs.mm, glyphs.mr, widths));
-    }
-    for (let r = 0; r < bodyDisplayRows[rec]; r += 1) {
-      lines.push(
-        dataRow(
-          Array.from(
-            { length: colCount },
-            (_, c) => bodyGrids[rec][c]?.[r] ?? "",
-          ),
-          table.aligns,
-          widths,
-          style,
-          false,
-          glyphs,
-        ),
+  lines.push(headerRuleLine(glyphs, widths, style));
+  bodyGrids.forEach((grid, rec) => {
+    for (let r = 0; r < bodyDisplayRows[rec]!; r += 1) {
+      const cells = Array.from({ length: colCount }, (_, c) => grid[c]?.[r] ?? "");
+      const known = Array.from({ length: colCount }, (_, c) =>
+        grid[c]!.length === 1 && r === 0 ? rowWidths[rec]![c] : cells[c] === "" ? 0 : undefined,
       );
+      lines.push(dataRow(cells, table.aligns, widths, style, false, glyphs, known));
     }
   });
-  lines.push(boxLine(glyphs, glyphs.bl, glyphs.bm, glyphs.br, widths));
   return lines.join("\n");
 }
 
@@ -581,7 +606,7 @@ export function renderMarkdownTable(
 ): string {
   const brightness = options.brightness ?? resolveTuiBrightness();
   const width = resolveTableWidth(options.width);
-  const style = makeStyle(brightness, options.headerToken ?? "chrome");
+  const style = makeStyle(brightness, options.headerToken);
   // 缺陷 A：先把单元格内的 inline markdown 转成 ANSI 样式（bold/italic/
   // strike/link/code）。软换行按 ANSI 感知的 token 切分（wrapCellToWidth），
   // 定界符已随样式消费，不再出现「** 被软换行切开 → 下游按行配对失败 →

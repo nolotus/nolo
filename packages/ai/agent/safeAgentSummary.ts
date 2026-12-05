@@ -919,7 +919,7 @@ export function promoteSharedCredentialGroupQuota<
 /**
  * 完整摘要 → 默认精简投影（选人最小字段集，且不含值为 null/undefined 的键）。
  * 注意：只做输出投影，不参与排序/过滤——排序必须在投影之前完成
- * （compareAgentSelection 依赖 favoritedAt/updatedAt，429 过滤依赖 nextAvailableAt）。
+ * （compareAgentSelection 依赖 updatedAt/createdAt，429 过滤依赖 nextAvailableAt）。
  */
 export function toCompactAgentSummary(
   summary: SafeAgentSummary

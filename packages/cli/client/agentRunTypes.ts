@@ -378,6 +378,11 @@ export type RunAgentTurnOptions = {
    */
   reasoningEffortOverride?: ReasoningEffort | null;
   /**
+   * 覆盖值的来源。`"explicit"` = 调用方/CLI 显式传参（可以覆盖记录里的固定档）；
+   * 缺省按 `"difficulty"` 处理（难度联动值不越权覆盖用户固定档）。
+   */
+  reasoningEffortOrigin?: "explicit" | "difficulty";
+  /**
    * Optional hook / override for post-turn heap release (testing and custom runtimes).
    */
   releaseHeapPages?: () => void;

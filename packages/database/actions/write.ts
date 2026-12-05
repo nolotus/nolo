@@ -45,7 +45,7 @@ const saveToClientDb = async (
  * 1. 验证数据类型。
  * 2. 规范化数据（添加时间戳、dbKey、userId）。
  * 3. 保存数据到本地数据库。
- * 4. 若在线，异步将完整数据写入所有服务器。
+ * 4. 若在线，异步将完整数据写入单个权威主服务器。
  */
 export const writeAction = async (
   writeConfig: { data: any; customKey: string; userId?: string },
@@ -107,16 +107,13 @@ export const writeAction = async (
       userId: recordUserId,
     });
 
-    // 3.5 登记本条写入的服务端 ACK 槽位。
-    // 必须在第一个 await 之前：dispatch(write(...)) 同步返回时槽位已存在，
-    // 需要 ACK 的调用方（新对话首条消息：发 run 前 await 对话记录的写入确认）
-    // 才能拿到这次真实写请求的 Promise，而不是另外轮询服务器。
+    // 3.5 登记本条写入的服务端 ACK 槽位（必须在第一个 await 之前）。
     writeAck = beginWriteAck(customKey);
 
     // 4. 本地保存
     await saveToClientDb(clientDb, customKey, willSaveData);
 
-    // 5. 计算远程服务器列表（currentServer + syncServers，带去重 + 离线判断）
+    // 5. 解析单个权威主服务器（A2-Thin 单 home 权威，无多服务器 fan-out）
     const servers = resolveAuthorityReplicationServers({
       currentServer,
       syncServers,
@@ -131,14 +128,11 @@ export const writeAction = async (
       userId: recordUserId,
     };
 
-    // 6. 后台异步同步到远程（若在线且有可用服务器）
+    // 6. 后台异步同步到权威主服务器
     if (servers.length > 0) {
       logger.debug(
-        `[writeAction] Initiating background sync for key: ${customKey} to ${servers.length} servers.`
+        `[writeAction] Initiating background sync for key: ${customKey} to ${servers[0]}.`
       );
-      // scheduleWriteReplication 返回的正是主服务器那次写请求的 Promise：
-      // 复制本身仍是即发即忘（调用方不 await 它），只是把它交给 ACK 槽位，
-      // 让需要服务端确认的路径可以 await 这一次真实请求。
       const replication = scheduleWriteReplication(
         servers,
         serverWriteConfig,
@@ -149,7 +143,7 @@ export const writeAction = async (
       writeAck.markNotReplicated();
       logger.warn(
         { customKey },
-        "[writeAction] No available servers, data only saved locally."
+        "[writeAction] No available server, data only saved locally."
       );
     }
 

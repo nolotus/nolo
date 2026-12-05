@@ -81,7 +81,12 @@ export function resolveActiveProjectScope({
     const { pathname, search } = location;
 
     // 1. 全局特定视图排除：/favorites, /explore 永远不误归项目
-    if (pathname === "/favorites" || pathname === "/explore") {
+    if (
+      pathname === "/favorites" ||
+      pathname === "/explore" ||
+      pathname === "/automations" ||
+      pathname.startsWith("/automations/")
+    ) {
       return null;
     }
 

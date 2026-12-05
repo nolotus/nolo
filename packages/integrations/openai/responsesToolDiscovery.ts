@@ -4,6 +4,7 @@ import {
   mcpDiscoveryEntry,
   type AuthorizedMcpDiscoveryTool,
   readToolLoadingReferences,
+  isHotEagerTool,
   isToolDiscoveryCall,
   resolveNativeToolDiscoveryProtocol,
   TOOL_DISCOVERY_CALL_NAME,
@@ -25,7 +26,7 @@ const searchTool = {
   },
 } as const;
 
-const eagerNames = new Set(["loadSkill", "ask_user"]);
+const isEagerTool = (name: string) => isHotEagerTool(name);
 
 export function supportsDeepSeekResponsesToolDiscovery(config: {
   enabled?: boolean;
@@ -43,7 +44,7 @@ export function hasDeferrableResponsesTools(tools?: readonly {
 }[]): boolean {
   return !!tools?.length && tools.every((tool) => tool.type === "function") &&
     tools.some((tool) => !!tool.function?.name && tool.function.name !== TOOL_DISCOVERY_CALL_NAME &&
-      !eagerNames.has(tool.function.name));
+      !isEagerTool(tool.function.name));
 }
 
 export type ResponsesDiscoveryProtocol = "deepseek-client" | "openai-client" | "openai-hosted";
@@ -179,7 +180,7 @@ export function prepareResponsesToolDiscovery(
   const mcpEntries = functions.some((tool) => tool.name === "callMcpTool") ? mcpTools?.map(mcpDiscoveryEntry) ?? [] : [];
   const state = createToolLoadingState<ResponsesDiscoveryEntry>([...functions, ...mcpEntries]);
   const catalog = state.authorized;
-  const eager = new Set([...catalog.keys()].filter((name) => eagerNames.has(name) || (name === "callMcpTool" && mcpTools !== undefined)));
+  const eager = new Set([...catalog.keys()].filter((name) => isEagerTool(name)));
   const restored = compacted ? state.restore(compacted, eager) : undefined;
   const restoredNames = new Set(state.loadedInContext);
   const staleDefinitions = new Set<string>();

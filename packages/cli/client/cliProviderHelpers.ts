@@ -251,6 +251,71 @@ export function buildPromptForCliProvider(messages: AgentRuntimeChatMessage[]) {
   return buildCliPrompt(systemPrompt, taskPrompt);
 }
 
+/**
+ * 为本地常驻 `agy acp` 会话构造稳定的 session key。
+ * - 有 dialogId：`local-acp:<dialogId>:<agentKey>:<cwd>`
+ * - 尚无 dialogId（预热或新对话第 1 轮）：`local-acp:pending:<agentKey>:<cwd>`
+ */
+export function buildAgyAcpSessionKey(params: {
+  dialogId?: string;
+  agentKey?: string;
+  cwd: string;
+}): string {
+  const scope = params.dialogId?.trim() || "pending";
+  const agent = params.agentKey?.trim() || "agy";
+  return `local-acp:${scope}:${agent}:${params.cwd}`;
+}
+
+/**
+ * 为 `agy acp` 提取本轮增量输入与干净的 agent 系统提示词：
+ * - 优先使用 `agentSystemPrompt`（用户在 Nolo 中为该 agent 写的角色设定），不把 Nolo 本地
+ *   tool-call 协议说明塞进 agy（减少首轮 prefill token，且符合 Antigravity 原生 Agent 边界）。
+ * - 若常驻 ACP 会话已有历史（`hasExistingHistory === true`），只发最新一条 user 消息；
+ * - 若常驻会话为冷启动（首轮或重启后恢复旧 dialog），若仅有一条 user 消息直接发送，
+ *   若有多轮历史则做一次性上下文引导，后续轮次自动转为纯增量。
+ */
+export function extractAgyAcpTurnInput(
+  messages: AgentRuntimeChatMessage[],
+  options: {
+    hasExistingHistory: boolean;
+    agentSystemPrompt?: string;
+  },
+): { systemPrompt?: string; input: string } {
+  const nonSystem: Array<{ role: string; content: string }> = [];
+  for (const message of messages) {
+    if (message.role === "system") continue;
+    const content = stringifyRuntimeMessageContent(message.content).trim();
+    if (content) nonSystem.push({ role: message.role, content });
+  }
+
+  const systemPrompt = options.agentSystemPrompt?.trim() || undefined;
+
+  // 找最后一条 user 消息（正常对话最后一帧就是它）
+  let lastUserIndex = -1;
+  for (let i = nonSystem.length - 1; i >= 0; i--) {
+    if (nonSystem[i].role === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+
+  if (options.hasExistingHistory && lastUserIndex >= 0) {
+    return { systemPrompt, input: nonSystem[lastUserIndex].content };
+  }
+
+  if (nonSystem.length === 1 && lastUserIndex === 0) {
+    return { systemPrompt, input: nonSystem[0].content };
+  }
+
+  if (nonSystem.length === 0) {
+    return { systemPrompt, input: "" };
+  }
+
+  // 冷启动且恢复历史对话：一次性把历史拼作前导，下一轮即走纯增量。
+  const input = nonSystem.map((entry) => `[${entry.role}]\n${entry.content}`).join("\n\n");
+  return { systemPrompt, input };
+}
+
 export function collectCliProviderImageInputs(messages: AgentRuntimeChatMessage[]) {
   const urls: string[] = [];
   for (const message of messages) {

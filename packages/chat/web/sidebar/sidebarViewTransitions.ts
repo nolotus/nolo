@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import {
   prefersReducedMotion,
   sanitizeViewTransitionKey,
+  scheduleViewTransitionCapture,
 } from "app/viewTransitions";
 
 const SIDEBAR_VT_DATA_ATTRIBUTE = "data-nolo-sidebar-list-transition";
@@ -79,16 +80,23 @@ export function runSidebarViewTransition(
     onSettled?.();
     return;
   }
-  doc.documentElement.setAttribute(SIDEBAR_VT_DATA_ATTRIBUTE, "1");
-  const taggedRows = tagSidebarRowViewTransitionNames();
-  const transition = doc.startViewTransition(() => flushSync(update));
-  Promise.resolve(transition?.finished)
-    .catch(() => undefined)
-    .finally(() => {
-      doc.documentElement.removeAttribute(SIDEBAR_VT_DATA_ATTRIBUTE);
-      clearSidebarRowViewTransitionNames(taggedRows);
+  scheduleViewTransitionCapture(doc, () => {
+    if (typeof doc.startViewTransition !== "function") {
+      update();
       onSettled?.();
-    });
+      return;
+    }
+    doc.documentElement.setAttribute(SIDEBAR_VT_DATA_ATTRIBUTE, "1");
+    const taggedRows = tagSidebarRowViewTransitionNames();
+    const transition = doc.startViewTransition(() => flushSync(update));
+    Promise.resolve(transition?.finished)
+      .catch(() => undefined)
+      .finally(() => {
+        doc.documentElement.removeAttribute(SIDEBAR_VT_DATA_ATTRIBUTE);
+        clearSidebarRowViewTransitionNames(taggedRows);
+        onSettled?.();
+      });
+  });
 }
 
 export const SIDEBAR_VIEW_TRANSITION_DATA_ATTRIBUTE = SIDEBAR_VT_DATA_ATTRIBUTE;

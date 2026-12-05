@@ -339,7 +339,7 @@ function findMarkdownUrlInTurnRow(
   screenCol: number,
 ): string | null {
   const row = rows[globalRow];
-  if (!row?.sourceMapping || row.sourceMapping.length === 0) return null;
+  if (!row) return null;
   const owner = resolveOwnerTurnAtRow(history, contentWidth, globalRow);
   if (!owner || owner.role === "local") return null;
 
@@ -357,8 +357,15 @@ function findMarkdownUrlInTurnRow(
     }
     plainOffset += token.value.length;
   }
-  if (clickedPlainOffset < 0 || clickedPlainOffset >= row.sourceMapping.length) return null;
-  const rawOffset = row.sourceMapping[clickedPlainOffset]!;
+  if (clickedPlainOffset < 0) return null;
+  let rawOffset: number;
+  if (row.sourceMapping) {
+    if (clickedPlainOffset >= row.sourceMapping.length) return null;
+    rawOffset = row.sourceMapping[clickedPlainOffset]!;
+  } else {
+    rawOffset = row.sourceStart + clickedPlainOffset;
+    if (rawOffset >= row.sourceEnd) return null;
+  }
 
   const normalized = owner.content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");

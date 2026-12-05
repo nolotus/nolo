@@ -6,6 +6,7 @@ import { DISPATCH_BACKEND_POLICY } from "./dispatchBackendPolicy";
 import { DISPATCH_CANDIDATE_POLICY } from "./dispatchCandidatePolicy";
 import { PARALLEL_DISPATCH_DEFAULT_RULE } from "./parallelDispatchDefault";
 import { VERIFY_BEFORE_CONCLUDING_RULE } from "./verifyBeforeConcluding";
+import { canonicalizeToolName } from "./toolNameAliases";
 import { WORKTREE_ISOLATION_PRELUDE } from "./worktreeIsolationPrelude";
 
 export type PlatformStaticContextLayer = {
@@ -35,8 +36,74 @@ export const PLATFORM_STATIC_LAYER_IDS = [
   "worktree-isolation-prelude",
 ] as const;
 
-export function buildPlatformStaticContextLayers(): PlatformStaticContextLayer[] {
-  return [
+export const DISPATCH_POLICY_TRIGGER_TOOLS: ReadonlySet<string> = new Set([
+  "startAgentRun",
+  "runStreamingAgent",
+  "controlAgentRun",
+]);
+
+export const DISPATCH_GATED_PLATFORM_LAYER_IDS: ReadonlySet<string> = new Set([
+  "dispatch-backend-policy",
+  "dispatch-candidate-policy",
+]);
+
+export const WORKTREE_PRELUDE_TRIGGER_TOOLS: ReadonlySet<string> = new Set([
+  "execShell",
+  "exec_command",
+  "launchProcess",
+  "manageProcess",
+  "writeFile",
+  "editFile",
+  "applyPatch",
+  "apply_patch",
+  "patchFile",
+  "deleteFile",
+  "removeFile",
+  "moveFile",
+  "renameFile",
+  "startAgentRun",
+  "runStreamingAgent",
+  "controlAgentRun",
+]);
+
+export type PlatformStaticLayersOptions = {
+  /**
+   * 有效工具名列表。传入时：
+   * - 不含任何派发工具（startAgentRun / runStreamingAgent / controlAgentRun）时，
+   *   跳过 dispatch-backend-policy 与 dispatch-candidate-policy；
+   * - 不含任何本地 shell / 写文件 / 派发工具时，跳过 worktree-isolation-prelude；
+   * 缺省时保持全量 8 层向后兼容。
+   */
+  toolNames?: readonly string[];
+};
+
+function normalizeStaticLayerToolName(raw: string): string {
+  const stripped = raw.trim().replace(/^functions\./, "").trim();
+  return canonicalizeToolName(stripped);
+}
+
+export function hasDispatchCapabilityTools(toolNames?: readonly string[]): boolean {
+  if (!toolNames) return true;
+  for (const raw of toolNames) {
+    if (DISPATCH_POLICY_TRIGGER_TOOLS.has(normalizeStaticLayerToolName(raw))) return true;
+  }
+  return false;
+}
+
+export function hasWorktreeMutationCapabilityTools(toolNames?: readonly string[]): boolean {
+  if (!toolNames) return true;
+  for (const raw of toolNames) {
+    if (WORKTREE_PRELUDE_TRIGGER_TOOLS.has(normalizeStaticLayerToolName(raw))) return true;
+  }
+  return false;
+}
+
+export function buildPlatformStaticContextLayers(
+  options?: PlatformStaticLayersOptions,
+): PlatformStaticContextLayer[] {
+  const includeDispatchPolicies = hasDispatchCapabilityTools(options?.toolNames);
+  const includeWorktreePrelude = hasWorktreeMutationCapabilityTools(options?.toolNames);
+  const allLayers: PlatformStaticContextLayer[] = [
     {
       id: "delete-safety-red-line",
       owner: "platform",
@@ -86,14 +153,25 @@ export function buildPlatformStaticContextLayers(): PlatformStaticContextLayer[]
       content: WORKTREE_ISOLATION_PRELUDE,
     },
   ];
+  return allLayers.filter((layer) => {
+    if (!includeDispatchPolicies && DISPATCH_GATED_PLATFORM_LAYER_IDS.has(layer.id)) {
+      return false;
+    }
+    if (!includeWorktreePrelude && layer.id === "worktree-isolation-prelude") {
+      return false;
+    }
+    return true;
+  });
 }
 
 /**
  * localLoop 兼容投影：localLoop 块作用域只有 `session | turn`（无 `static`），
  * 顶部固定层以 `session` 占位，由数组首位保证最顶位置。
  */
-export function buildPlatformStaticScopedBlocks(): ContextBlockScope[] {
-  return buildPlatformStaticContextLayers().map((layer) => ({
+export function buildPlatformStaticScopedBlocks(
+  options?: PlatformStaticLayersOptions,
+): ContextBlockScope[] {
+  return buildPlatformStaticContextLayers(options).map((layer) => ({
     content: layer.content,
     cacheScope: "session" as const,
   }));
@@ -102,6 +180,8 @@ export function buildPlatformStaticScopedBlocks(): ContextBlockScope[] {
 /**
  * 纯文本块列表投影：供上下文 token 估算器（estimateCliContext）使用。
  */
-export function buildPlatformStaticPromptBlocks(): string[] {
-  return buildPlatformStaticContextLayers().map((layer) => layer.content);
+export function buildPlatformStaticPromptBlocks(
+  options?: PlatformStaticLayersOptions,
+): string[] {
+  return buildPlatformStaticContextLayers(options).map((layer) => layer.content);
 }

@@ -1,3 +1,4 @@
+import { batchGetValues } from "database-engine/batchedIterator";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 import type {
   MemoryEntityVNext,
@@ -49,6 +50,25 @@ const readIndexed = async <T>(db: any, prefix: string, strict = false): Promise<
   for await (const [, value] of db.iterator({ ...rangeOf(prefix), reverse: false })) {
     if (typeof value?.key === "string") refs.push(value.key);
   }
+  if (refs.length === 0) return [];
+  if (typeof db.batchGet === "function") {
+    const items = await batchGetValues(db, refs);
+    const rows: T[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item?.ok) {
+        if (item.value) rows.push(item.value as T);
+      } else if (strict) {
+        const itemError = item && !item.ok ? item.error : undefined;
+        const err = new Error(itemError?.message || `Missing indexed memory row: ${refs[i]}`) as Error & {
+          code?: string;
+        };
+        if (itemError?.code) err.code = itemError.code;
+        throw err;
+      }
+    }
+    return rows;
+  }
   const rows = await Promise.all(refs.map((key) => db.get(key).catch((error: unknown) => {
     if (strict) throw error; // A present index must point at a readable row.
     return null;
@@ -84,19 +104,39 @@ export const listMemoryEntitiesVNext = async (
   return rows;
 };
 
+const listMemoryStatesForOwnerVNext = async (
+  db: any,
+  ownerId: string
+): Promise<MemoryStateVNext[]> => {
+  const rows: MemoryStateVNext[] = [];
+  for await (const [, state] of db.iterator({
+    ...rangeOf(`mem2-s-${enc(ownerId)}-`),
+    reverse: false,
+  })) {
+    if (state && state.ownerId === ownerId) rows.push(state);
+  }
+  return rows;
+};
+
 /**
  * One owner's full vNext catalog (all Entities and their States, current and
- * retired), loaded with one entity scan plus parallel per-entity State scans.
- * The single loader shared by recall, lazy promotion and primary read.
+ * retired), loaded via two parallel contiguous prefix scans (`mem2-e-*` and
+ * `mem2-s-*`) instead of O(entities) index scans + O(states) point lookups.
+ * Filters out orphan States whose Entity is absent to preserve index-join semantics.
  */
 export const loadMemoryVNextCatalog = async (
   db: any,
   ownerId: string
 ): Promise<{ entities: MemoryEntityVNext[]; states: MemoryStateVNext[] }> => {
-  const entities = await listMemoryEntitiesVNext(db, ownerId);
-  const states = (
-    await Promise.all(entities.map((entity) => listMemoryStatesForEntityVNext(db, ownerId, entity.id)))
-  ).flat();
+  const [entities, rawStates] = await Promise.all([
+    listMemoryEntitiesVNext(db, ownerId),
+    listMemoryStatesForOwnerVNext(db, ownerId),
+  ]);
+  if (entities.length === 0 || rawStates.length === 0) {
+    return { entities, states: [] };
+  }
+  const entityIds = new Set(entities.map((entity) => entity.id));
+  const states = rawStates.filter((state) => entityIds.has(state.entityId));
   return { entities, states };
 };
 

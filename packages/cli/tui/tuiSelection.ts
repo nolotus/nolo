@@ -233,10 +233,10 @@ function matchCodeBlockTopBorder(
     }
     return null;
   }
-  if (/^┌─{24}$/.test(plainAfterPrefix) || /^┌─ [a-z0-9+#_-]+ ─{4,}$/.test(plainAfterPrefix)) {
+  if (/^┌─{24,}$/.test(plainAfterPrefix) || /^┌─ [a-z0-9+#_-]+ ─{4,}$/.test(plainAfterPrefix)) {
     return "unicode";
   }
-  if (/^\+-{24}$/.test(plainAfterPrefix) || /^\+- [a-z0-9+#_-]+ -{4,}$/.test(plainAfterPrefix)) {
+  if (/^\+-{24,}$/.test(plainAfterPrefix) || /^\+- [a-z0-9+#_-]+ -{4,}$/.test(plainAfterPrefix)) {
     return "ascii";
   }
   return null;
@@ -248,9 +248,9 @@ function isCodeBlockBottomBorder(
   softWrapped: boolean,
 ): boolean {
   if (charset === "unicode") {
-    return softWrapped ? /^└─{6,}$/.test(plainAfterPrefix) : /^└─{24}$/.test(plainAfterPrefix);
+    return softWrapped ? /^└─{6,}$/.test(plainAfterPrefix) : /^└─{24,}$/.test(plainAfterPrefix);
   }
-  return softWrapped ? /^\+-{6,}$/.test(plainAfterPrefix) : /^\+-{24}$/.test(plainAfterPrefix);
+  return softWrapped ? /^\+-{6,}$/.test(plainAfterPrefix) : /^\+-{24,}$/.test(plainAfterPrefix);
 }
 
 function codeBlockGutterWidth(

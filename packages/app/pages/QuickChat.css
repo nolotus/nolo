@@ -359,7 +359,7 @@
           border-radius: 999px;
           font-size: var(--fontSize-sm, 14px);
           cursor: pointer;
-          transition: all 0.2s ease;
+          transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
           margin-right: 4px; /* Space between personalization and send */
           /* 透明底文本钮：盒高 ≥ control-md（桌面热区下限），视觉只剩文字 */
           min-height: var(--control-md, 36px);
@@ -409,7 +409,7 @@
           font-weight: 500;
           color: var(--textSecondary);
           cursor: pointer;
-          transition: all 0.2s ease;
+          transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
           box-shadow: 0 1px 2px var(--shadowLight);
           /* 12px 下限 + 桌面热区 ≥32px；移动端在 ≤640 媒体查询里升到 44px */
           min-height: var(--control-md, 36px);

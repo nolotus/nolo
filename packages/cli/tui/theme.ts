@@ -597,6 +597,11 @@ function shouldUseTruecolorTokens(env: Record<string, string | undefined>): bool
  * Byte-identical to what sits between `\x1b[` and `m` in
  * {@link themeColorSequence}'s output.
  */
+// Bounded memo for truecolor SGR params (cleared whenever canvas base hex changes;
+// max entries = themes * 14 <= 98, < 4 KB) so hot-path rendering avoids re-running
+// the 16-step WCAG binary search on every line/token.
+const truecolorSgrParamsCache = new Map<string, string>();
+
 export function themeSgrParams(
   token: TuiThemeToken,
   env: Record<string, string | undefined> = process.env,
@@ -607,10 +612,15 @@ export function themeSgrParams(
   if (!shouldUseTruecolorTokens(env)) {
     return entry.ansiFallback.slice(2, -1);
   }
+  const cacheKey = `${activeThemeName}|${brightness}|${token}|${activeTerminalBaseHex ?? ""}`;
+  const cached = truecolorSgrParamsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const effectiveHex = activeTerminalBaseHex
     ? adaptTokenHexToCanvas(entry.hex, token, activeTerminalBaseHex)
     : entry.hex;
-  return hexToSgrParams(effectiveHex);
+  const params = hexToSgrParams(effectiveHex);
+  truecolorSgrParamsCache.set(cacheKey, params);
+  return params;
 }
 
 export function themeColorSequence(
@@ -661,15 +671,16 @@ let trustedCanvasBrightness: TuiBrightness | null = null;
 /** Record the terminal's actual background hex, or clear it with null. */
 export function setActiveTerminalBaseHex(hex: string | null) {
   trustedCanvasBrightness = null;
-  if (hex === null) {
-    activeTerminalBaseHex = null;
-    return;
+  const next =
+    hex === null
+      ? null
+      : readHexChannels(hex.replace(/^#/, "").toUpperCase())
+        ? hex.replace(/^#/, "").toUpperCase()
+        : null;
+  if (next !== activeTerminalBaseHex) {
+    activeTerminalBaseHex = next;
+    truecolorSgrParamsCache.clear();
   }
-  // Validate before storing: a dirty value would flow into blendHex and emit
-  // NaN SGR channels. readHexChannels requires uppercase, so normalize first.
-  activeTerminalBaseHex = readHexChannels(hex.replace(/^#/, "").toUpperCase())
-    ? hex.replace(/^#/, "").toUpperCase()
-    : null;
 }
 
 export function getActiveTerminalBaseHex(): string | null {

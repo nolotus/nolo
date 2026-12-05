@@ -39,10 +39,7 @@ export const AGENT_SELECTION_PRIORITY_GROUPS: ReadonlyArray<{
   description: string;
   matches: (agent: AgentSelectionCandidate) => boolean;
 }> = [
-  { description: "收藏的 OAuth / 自定义 Agent（isFavorite=true 且 (isOAuth=true 或 (isOwned=true 且 apiSource=custom))）",
-    matches: agent => agent.isFavorite === true && isUserConfiguredAgent(agent) },
-  { description: "其他收藏 Agent（isFavorite=true）", matches: agent => agent.isFavorite === true },
-  { description: "未收藏的 OAuth / 自定义 Agent（isOAuth=true 或 (isOwned=true 且 apiSource=custom)）",
+  { description: "用户配置的 OAuth / 自定义 Agent（isOAuth=true 或 (isOwned=true 且 apiSource=custom)）",
     matches: isUserConfiguredAgent },
   { description: "其他自建 Agent（isOwned=true）", matches: agent => agent.isOwned === true },
   { description: "公开 / 平台 Agent（其余候选；不是费用判据）", matches: () => true },
@@ -59,15 +56,6 @@ export function compareAgentSelection<T extends AgentSelectionCandidate>(left: T
   const priorityDiff = resolveAgentSelectionPriority(left) - resolveAgentSelectionPriority(right);
   if (priorityDiff !== 0) return priorityDiff;
 
-  const leftFav = left.isFavorite === true;
-  const rightFav = right.isFavorite === true;
-
-  if (leftFav && rightFav) {
-    const leftFavAt = parseAgentTimestamp(left.favoritedAt);
-    const rightFavAt = parseAgentTimestamp(right.favoritedAt);
-    if (leftFavAt !== rightFavAt) return rightFavAt - leftFavAt;
-  }
-
   const leftUpdated = parseAgentTimestamp(left.updatedAt ?? left.createdAt);
   const rightUpdated = parseAgentTimestamp(right.updatedAt ?? right.createdAt);
   return rightUpdated - leftUpdated;
@@ -82,14 +70,14 @@ export function compareAgentSelection<T extends AgentSelectionCandidate>(left: T
  * 保证“先判断值不值得派”先于分档与选人被读到。
  */
 export const AGENT_SELECTION_PRIORITY_INSTRUCTIONS = `   - 优先级契约：选人契约（listAgents 默认 scope="all"）：
-     1. 候选发现：默认调用 listAgents()（默认 scope="all"），一次扫描覆盖收藏、自有、OAuth 订阅、自定义 API、本地与公开 Agent。
+     1. 候选发现：默认调用 listAgents()（默认 scope="all"），一次扫描覆盖自有、OAuth 订阅、自定义 API、本地与公开 Agent。
      2. 费用归属与授权见同注入的「平台 Agent / 平台积分扣费确认硬闸门」；不以归属标签改变下面的分组。
      3. 优先级排序（按以下谓词首次命中分组，与列表同源）：
 ${AGENT_SELECTION_PRIORITY_GROUPS.map((group, index) => `        (${index + 1}) ${group.description}`).join("\n")}
         此排序是候选优先级分组（不是模型能力 tier），不代表「排第一的就该选」；结合下述领域匹配、档位参考与当次可用性挑选（reviewer 见「reviewer 选人」）。
-   - 收藏优先硬门（覆盖高复杂度档成本门）：存在可用且适合任务、requiresPaidApproval=false 的收藏候选时，不改派需平台费用确认的候选；只有收藏 Agent 确认不可用后才允许派平台 Agent，且当次说明并获费用授权。favorite + platform_credits 只表示偏好，不代表免费或已授权；费用判据见上。每次 startAgentRun 都创建独立的 run/dialog，并行用各自 runId、同一 batchId。
+   - 每次 startAgentRun 都创建独立的 run/dialog，并行用各自 runId、同一 batchId。
    - 匹配参考：按任务所需能力筛 tools 字段；同档候选优先成本低（低 inputPrice）或走用户私有凭据的通道。tools 字段只反映额外能力，不反映 coding 能力——代码工具由 host 自动注入，tools=[] 不代表不能写代码，不要据此排除候选。
-   - reset-aware economics：优先参考 listAgents 按订阅重置窗口或按量单价计算的 tierHints，仅作同档、可用且无需扣费确认的经济偏好；不覆盖收藏硬门、领域胜任或扣费授权。
+   - reset-aware economics：优先参考 listAgents 按订阅重置窗口或按量单价计算的 tierHints，仅作同档、可用且无需扣费确认的经济偏好；不覆盖领域胜任或扣费授权。
    - isOwned=true、isOAuth=true 或 apiSource="custom" 不证明费用授权。
    - 免询问边界（指针）：排序后不为「选谁」再问用户；仅在 requiresPaidApproval=false 的候选间静默换代（不得因此静默改派 platform_credits 归属且需确认的通道）。平台费用授权、429 改派告知与未知费用先问照旧，见同注入安全门。
    - 规划即选人：跨档写具体 selectionReason（用户指定/领域优势/真实通道失败/无合适候选等），保留真实难度、不改写 difficulty 去迁就现成通道；只校验理由存在、不伪称已核实事实，不须先制造低档失败，也不作为阻断或自动取消派发的条件。

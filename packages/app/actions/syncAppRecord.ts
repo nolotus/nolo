@@ -1,17 +1,12 @@
 // 文件路径: app/actions/syncAppRecord.ts
 //
-// 将 app record 同步到客户端本地 DB + 所有 syncServers。
+// 将 app record 同步到客户端本地 DB，以及（在显式要求时）单一权威 currentServer。
 // 适用场景：
-//   - 应用部署成功后（currentServer 已写入，syncServers 还没有）
-//   - 应用可见性/元数据更新后
-//
-// 不写 currentServer（它在 deploy/update 时已由服务端直接写入）。
+//   - 应用部署成功后（currentServer 已由服务端写入，仅更新本地 DB 缓存）
+//   - 远端回读后本地收敛（includeCurrentServer: true，补齐 currentServer）
 
 import type { AppDispatch, RootState } from "app/store";
-import {
-  selectCurrentServer,
-  selectSyncServers,
-} from "app/settings/serverSelectors";
+import { selectCurrentServer } from "app/settings/serverSelectors";
 import { DataType } from "create/types";
 import { noloWriteRequest } from "database/requests";
 
@@ -30,14 +25,7 @@ export const syncAppRecord =
 
     const state = getState();
     const currentServer = selectCurrentServer(state);
-    const syncServers = selectSyncServers(state) ?? [];
     const { db: clientDb } = extra ?? {};
-
-    // This path is intentionally still keyed off deployment settings instead of
-    // the shared runtime helpers. App records are mixed local/remote state:
-    // local cache for local-first reads, plus explicit fan-out to deploy peers.
-    // Keep this separate from generic content CRUD until app local-dev/deploy
-    // ownership is redesigned in the later app phase.
 
     const normalizedRecord: Record<string, any> = {
       ...appRecord,
@@ -52,22 +40,14 @@ export const syncAppRecord =
       });
     }
 
-    // 2. 推送到目标服务器。
-    // 默认跳过 currentServer（deploy/update 主写路径已在当前 server 完成），
-    // 但在“远端回读后本地收敛”场景下可以显式要求把 currentServer 也补齐。
-    const rawServers = options.includeCurrentServer
-      ? [currentServer, ...syncServers]
-      : syncServers.filter((s) => s !== currentServer);
-    const serversToSync = [...new Set(rawServers.filter((s): s is string => !!s))];
-    if (serversToSync.length === 0) return;
+    // 2. 仅在显式要求时同步到单一权威 currentServer（不做 multi-server fan-out）。
+    if (!options.includeCurrentServer || !currentServer) return;
 
-    await Promise.allSettled(
-      serversToSync.map((server) =>
-        noloWriteRequest(
-          server,
-          { data: normalizedRecord, customKey: appKey, userId: normalizedRecord.userId },
-          state
-        )
-      )
-    );
+    await Promise.allSettled([
+      noloWriteRequest(
+        currentServer,
+        { data: normalizedRecord, customKey: appKey, userId: normalizedRecord.userId },
+        state
+      ),
+    ]);
   };

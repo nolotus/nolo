@@ -67,7 +67,7 @@ export function filterClientNoloWorkspaceToolNames(toolNames?: string[]): string
 export type NoloWorkspaceToolName = typeof NOLO_WORKSPACE_TOOL_NAMES[number];
 
 export const NOLO_WORKSPACE_TOOL_PROMPT =
-  "Nolo workspace tools: listDialogs/readDialog/queryDialogsBySubjectRef for dialogs; listAgents/readAgent for agent config and delegation with runnable agentKey; listSpaces/readSpace for spaces; readDoc/readSkillDoc for docs; loadSkill to activate skills; listTables/queryTableRows for tables; cliWhoami/cliDoctor for CLI status; list_cloud_resources/cloud_probe for cloud resources and readiness; cloud_exec for audited execution of a task on an owned cloud resource. deleteDialogs requires confirmation.";
+  "Nolo workspace tools: listDialogs/readDialog/queryDialogsBySubjectRef for dialogs; listAgents/readAgent for agent config and delegation with runnable agentKey; listSpaces/readSpace for spaces; readDoc for docs; loadSkill to activate skills; listTables/queryTableRows for tables; cliWhoami/cliDoctor for CLI status; list_cloud_resources/cloud_probe for cloud resources and readiness; cloud_exec for audited execution of a task on an owned cloud resource. deleteDialogs requires confirmation.";
 
 const NOLO_WORKSPACE_TOOL_NAME_SET = new Set<string>(NOLO_WORKSPACE_TOOL_NAMES);
 /**
@@ -169,8 +169,6 @@ export function buildNoloWorkspaceOpenAiTools(args: { toolNames?: string[] }) {
     query: stringToolParam("Case-insensitive substring: name/model/provider/handle/agentKey."),
     agentKeys: LIST_AGENTS_KEYS_SCHEMA,
     scope: { type: "string", enum: ["all", "public"], description: "all (default) or public only." },
-    publicOnly: { type: "boolean", description: "Deprecated alias for scope='public'." },
-    showUnavailable: { type: "boolean", description: "Deprecated no-op; cooldown agents remain listed." },
     verbose: { type: "boolean", description: "Full safe-summary details when supported." },
     compact: { type: "boolean", description: "Compact selection/admission fields; omit verbose text." },
     limit: { type: "number", description: "Page size." },
@@ -206,6 +204,7 @@ export function buildNoloWorkspaceOpenAiTools(args: { toolNames?: string[] }) {
     slug: stringToolParam("Builtin skill slug."),
     projectBinding: stringToolParam("Project: authorized absolute root matching executor cwd."),
     relativePath: stringToolParam("Project-relative SKILL.md under .agents/skills/."),
+    assetPath: stringToolParam("Optional bundled resource path inside the skill dir (e.g. references/guide.md, scripts/check.sh)."),
   });
   add("listTables", "List tables in the current user scope or an optional space scope.", {
     limit: { type: "integer", description: "Maximum tables to return." },
@@ -776,4 +775,50 @@ export function buildNoloWorkspaceCommandArgs(call: { name: string; arguments: s
     default:
       throw new Error(`Unsupported Nolo workspace tool: ${call.name}`);
   }
+}
+
+const LIST_AGENTS_KEEP_FALSE_KEYS = new Set([
+  "requiresPaidApproval",
+  "credentialed",
+]);
+
+/**
+ * Minify & slim model-facing `listAgents` JSON output without changing the
+ * human-readable `nolo agent list --json` CLI output.
+ *
+ * - Strips 2-space pretty-print indentation (~25% smaller immediately).
+ * - Drops retired `isFavorite` field.
+ * - Omits default `false` booleans, empty arrays (`tools: []`), and null/empty
+ *   values while ALWAYS preserving `requiresPaidApproval` and `credentialed`
+ *   explicitly (both are security/concurrency gates).
+ * - Fail-open: returns `rawContent` untouched on non-JSON or missing `agents`.
+ */
+export function compactListAgentsPayloadForModel(rawContent: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawContent);
+  } catch {
+    return rawContent;
+  }
+  if (!isRecord(parsed)) {
+    return rawContent;
+  }
+  const obj = parsed;
+  if (!Array.isArray(obj.agents)) {
+    return rawContent;
+  }
+  const agents = obj.agents.map((entry) => {
+    if (!isRecord(entry)) return entry;
+    const rec = entry;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      if (k === "isFavorite") continue;
+      if (v === undefined || v === null || v === "") continue;
+      if (v === false && !LIST_AGENTS_KEEP_FALSE_KEYS.has(k)) continue;
+      if (Array.isArray(v) && v.length === 0) continue;
+      out[k] = v;
+    }
+    return out;
+  });
+  return JSON.stringify({ ...obj, agents });
 }

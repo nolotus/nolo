@@ -117,9 +117,9 @@ export const withShortcuts = (editor: Editor) => {
           if (checked !== undefined) {
             toggleTaskList(editor);
             if (checked) {
-              Transforms.setNodes(
+              Transforms.setNodes<Element>(
                 editor,
-                { checked: true } as Partial<Element>,
+                { checked: true },
                 {
                   match: (n) =>
                     isCustomElement(n) && n.type === "list-item",

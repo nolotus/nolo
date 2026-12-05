@@ -4,7 +4,7 @@ import { useIsLoggedIn } from "identity";
 const SidebarUserSection = lazy(() => import("./sidebar/SidebarUserSection"));
 import { NavLink, useLocation } from "app/routing";
 import { useTranslation } from "app/i18n/react";
-import { House as LuHouse, Star as LuStar, Compass as LuCompass, Search as LuSearch, Bot as LuBot, FileText as LuFileText, Table2 as LuTable2, LayoutGrid as LuLayoutGrid, MessageSquare as LuMessageSquare, Link as LuLink } from "lucide-react";
+import { House as LuHouse, Clock as LuClock, Compass as LuCompass, Search as LuSearch, Bot as LuBot, FileText as LuFileText, Table2 as LuTable2, LayoutGrid as LuLayoutGrid, MessageSquare as LuMessageSquare, Link as LuLink } from "lucide-react";
 import { setViewMode } from "create/space/spaceCurrentStore";
 import { useUserId } from "identity";
 import { useQuickFavorites } from "./quickFavoriteStore";
@@ -20,19 +20,18 @@ import "./navigationRail.css";
 /**
  * Rail 导航组的渲染顺序真值（只含顺序，不含 i18n / Icon）。
  * 动作组（新建、搜索）在上、位置稳定；导航组从「主页」出发：
- * 探索（发现公共内容）排在收藏（个人库）之前，符合「发现→沉淀」的
- * 使用方向；快捷收藏紧贴收藏，两者同属「我的内容」。
+ * 自动化（全局跨 Agent 自动化管理）紧随主页，探索（发现公共内容）在后。
  */
-export const RAIL_NAV_ORDER = ["home", "explore"] as const;
+export const RAIL_NAV_ORDER = ["home", "automations", "explore"] as const;
 
 /**
  * Navigation V2 primary Rail.
  *
  * Every entry is a real route, so the highlighted item always matches the URL
- * (including /explore and /favorites, which are reachable from elsewhere in
- * the app). Home additionally resets the scope back to "all", mirroring the
- * space switcher's "全部" action, so leaving a Space never leaves the
- * sidebar rendering a stale Space scope.
+ * (including /automations, /explore, and /favorites, which are reachable from
+ * elsewhere in the app). Home additionally resets the scope back to "all",
+ * mirroring the space switcher's "全部" action, so leaving a Space never leaves
+ * the sidebar rendering a stale Space scope.
  */
 export function NavigationRail({
   headerSlot,
@@ -89,6 +88,11 @@ export function NavigationRail({
       to: RAIL_VIEW_PATHS.home,
       label: t("common:home", "主页"),
       Icon: LuHouse,
+    },
+    automations: {
+      to: RAIL_VIEW_PATHS.automations,
+      label: t("common:agentAutomations", "自动化"),
+      Icon: LuClock,
     },
     explore: {
       to: RAIL_VIEW_PATHS.explore,

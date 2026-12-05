@@ -36,7 +36,6 @@ export type { AgentBillingCandidate, BillingSource };
 
 /**
  * Preferred agents:
- * - Favorites (user explicitly expressed preference)
  * - Owned by the current user
  * - User OAuth subscription agents
  * - User custom API agents
@@ -49,7 +48,6 @@ export function isPreferredAgent(agent: {
   billingSource?: BillingSource;
 }): boolean {
   return (
-    agent.isFavorite === true ||
     agent.isOwned === true ||
     agent.isOAuth === true ||
     agent.billingSource === "user_subscription" ||
@@ -61,7 +59,7 @@ export function isPreferredAgent(agent: {
 /**
  * Public discovery agents:
  * Accessible public / shared agents, EXCLUDING those already included in preferred
- * (e.g. favorited public agents) so two-phase discovery does not repeat candidates.
+ * (e.g. owned/OAuth public agents) so two-phase discovery does not repeat candidates.
  */
 export function isPublicDiscoveryAgent(agent: SafeAgentSummary): boolean {
   return agent.isPublic === true && !isPreferredAgent(agent);
@@ -70,7 +68,7 @@ export function isPublicDiscoveryAgent(agent: SafeAgentSummary): boolean {
 /**
  * Resolve discovery scope from tool arguments.
  * Handles legacy publicOnly backwards compatibility and rejects conflicting combinations.
- * Default is 'all': the user's own/favorite agents plus the public catalog, so one
+ * Default is 'all': the user's own/configured agents plus the public catalog, so one
  * listAgents call covers both. Explicit 'preferred' stays accepted for backwards
  * compatibility even though the public schema no longer advertises it.
  */
@@ -143,7 +141,7 @@ export function filterAgentsByScope<T extends SafeAgentSummary>(
   const unique = deduplicateAgentSummaries(agents);
   if (scope === "preferred") return unique.filter((agent) => isPreferredAgent(agent));
   if (scope === "public") return unique.filter((agent) => isPublicDiscoveryAgent(agent));
-  return unique.filter((agent) => isPreferredAgent(agent) || agent.isPublic === true);
+  return unique;
 }
 
 /** Host-owned identity, never taken from listAgents tool arguments. */

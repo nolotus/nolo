@@ -101,55 +101,35 @@ const fetchAllOwnerSharesFromServer = async ({
 };
 
 export const loadOwnerSharesAcrossServers = async ({
+  currentServer,
   servers,
   userId,
   token,
   pageSize = DEFAULT_OWNER_SHARES_PAGE_SIZE,
   includeCoverImage = true,
 }: {
-  servers: string[];
+  currentServer?: string;
+  servers?: string[];
   userId: string;
   token: string;
   pageSize?: number;
   includeCoverImage?: boolean;
 }): Promise<ShareSummary[]> => {
-  if (servers.length === 0) {
+  const targetServer =
+    asTrimmedString(currentServer) ||
+    (Array.isArray(servers) ? servers.map((server) => asTrimmedString(server)).find(Boolean) ?? "" : "");
+
+  if (!targetServer) {
     return [];
   }
 
-  const settled = await Promise.allSettled(
-    servers.map((server) =>
-      fetchAllOwnerSharesFromServer({
-        server,
-        userId,
-        token,
-        pageSize,
-        includeCoverImage,
-      })
-    )
-  );
+  const shares = await fetchAllOwnerSharesFromServer({
+    server: targetServer,
+    userId,
+    token,
+    pageSize,
+    includeCoverImage,
+  });
 
-  const fulfilled = settled.filter(
-    (result): result is PromiseFulfilledResult<ShareSummary[]> =>
-      result.status === "fulfilled"
-  );
-  const failures = settled.filter(
-    (result): result is PromiseRejectedResult => result.status === "rejected"
-  );
-
-  if (fulfilled.length === 0) {
-    throw (
-      failures[0]?.reason ??
-      new Error("Failed to load owner shares from all configured servers.")
-    );
-  }
-
-  if (failures.length > 0) {
-    console.warn(
-      "[owner shares] Partial owner shares load failure:",
-      failures.map((failure) => failure.reason)
-    );
-  }
-
-  return mergeOwnerShares(fulfilled.flatMap((result) => result.value));
+  return mergeOwnerShares(shares);
 };

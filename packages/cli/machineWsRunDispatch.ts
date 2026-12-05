@@ -1,4 +1,8 @@
-import { getExecutionStoppedPromise } from "ai/agent/cliExecutor";
+import {
+  getExecutionStoppedPromise,
+  isAgyAcpEnabled,
+  isAgyAcpSharedDaemonEnabled,
+} from "ai/agent/cliExecutor";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -454,7 +458,14 @@ export async function handleConnectorRunMessage(
     let runTrace: unknown[] = [];
     let artifactCwd = cwd;
     let baseSha: string | null = null;
-    if (agentConfig.apiSource === "cli") {
+    const normalizedApiSource = asOptionalTrimmedString(agentConfig.apiSource)?.toLowerCase();
+    const isLegacyCliAgentWithoutApiSource =
+      normalizedApiSource !== "platform" &&
+      normalizedApiSource !== "custom" &&
+      !asOptionalTrimmedString(agentConfig.customProviderUrl) &&
+      !asOptionalTrimmedString(agentConfig.provider) &&
+      isCliProviderAgentConfig(agentConfig);
+    if (normalizedApiSource === "cli" || isLegacyCliAgentWithoutApiSource) {
       if (!deps.buildConnectorCliPrompt) {
         throw new Error("buildConnectorCliPrompt is required for CLI connector runs.");
       }
@@ -538,39 +549,119 @@ export async function handleConnectorRunMessage(
         (typeof reasoningEffortFallback === "string" && reasoningEffortFallback) ||
         undefined;
       const modelValue = readField(agentConfig, "model");
-      const result = await executeCli(finalProvider, materializedPrompt.prompt, {
+      const cliEnv = {
+        NOLO_SERVER:
+          effectiveRuntimeEnv.NOLO_SERVER ||
+          effectiveRuntimeEnv.NOLO_SERVER_URL ||
+          effectiveRuntimeEnv.BASE_URL,
+        NOLO_SERVER_URL:
+          effectiveRuntimeEnv.NOLO_SERVER_URL ||
+          effectiveRuntimeEnv.NOLO_SERVER ||
+          effectiveRuntimeEnv.BASE_URL,
+        BASE_URL:
+          effectiveRuntimeEnv.BASE_URL ||
+          effectiveRuntimeEnv.NOLO_SERVER ||
+          effectiveRuntimeEnv.NOLO_SERVER_URL,
+        AUTH_TOKEN:
+          effectiveRuntimeEnv.AUTH_TOKEN ||
+          effectiveRuntimeEnv.AUTH ||
+          effectiveRuntimeEnv.NOLO_MACHINE_API_KEY,
+        NOLO_MACHINE_API_KEY:
+          effectiveRuntimeEnv.NOLO_MACHINE_API_KEY ||
+          effectiveRuntimeEnv.AUTH_TOKEN ||
+          effectiveRuntimeEnv.AUTH,
+      };
+      const emitCliDelta = (event: ConnectorRunStreamEvent) => {
+        if (!runAbortController.signal.aborted) {
+          send(JSON.stringify({ type: "agent.run.delta", requestId, event }));
+        }
+      };
+      const connectorDialogId =
+        asOptionalTrimmedString(payload.continueDialogId) ??
+        asOptionalTrimmedString(payload.dialogId);
+      const baseCliOptions = {
         signal: runAbortController.signal,
         model: typeof modelValue === "string" ? modelValue : undefined,
         timeout,
         cwd,
         yolo: true,
         ...(reasoningEffort ? { reasoningEffort: reasoningEffort as "low" | "medium" | "high" | "xhigh" | "max" | "ultra" } : {}),
-        env: {
-          NOLO_SERVER:
-            effectiveRuntimeEnv.NOLO_SERVER ||
-            effectiveRuntimeEnv.NOLO_SERVER_URL ||
-            effectiveRuntimeEnv.BASE_URL,
-          NOLO_SERVER_URL:
-            effectiveRuntimeEnv.NOLO_SERVER_URL ||
-            effectiveRuntimeEnv.NOLO_SERVER ||
-            effectiveRuntimeEnv.BASE_URL,
-          BASE_URL:
-            effectiveRuntimeEnv.BASE_URL ||
-            effectiveRuntimeEnv.NOLO_SERVER ||
-            effectiveRuntimeEnv.NOLO_SERVER_URL,
-          AUTH_TOKEN:
-            effectiveRuntimeEnv.AUTH_TOKEN ||
-            effectiveRuntimeEnv.AUTH ||
-            effectiveRuntimeEnv.NOLO_MACHINE_API_KEY,
-          NOLO_MACHINE_API_KEY:
-            effectiveRuntimeEnv.NOLO_MACHINE_API_KEY ||
-            effectiveRuntimeEnv.AUTH_TOKEN ||
-            effectiveRuntimeEnv.AUTH,
-        },
+        env: cliEnv,
         ...(connectorImageUrls.length > 0
           ? { imageInputs: connectorImageUrls.map((url) => ({ source: url })) }
           : {}),
-      }).finally(() => clearInterval(heartbeat));
+      };
+
+      const useConnectorAgyAcp =
+        finalProvider === "agy" &&
+        Boolean(deps.executeAgyAcp) &&
+        Boolean(connectorDialogId) &&
+        isAgyAcpEnabled(effectiveRuntimeEnv);
+      const useConnectorAgyOneShot =
+        !useConnectorAgyAcp &&
+        finalProvider === "agy" &&
+        Boolean(deps.executeAgyAcpOneShot) &&
+        isAgyAcpSharedDaemonEnabled(effectiveRuntimeEnv);
+      const useConnectorAgyStreaming =
+        !useConnectorAgyAcp &&
+        !useConnectorAgyOneShot &&
+        finalProvider === "agy" &&
+        Boolean(deps.executeCliStreaming);
+
+      const onAgyToolEvent = (toolEvent: { type: string; toolCallId?: string; toolName?: string; summary?: string }) => {
+        if (
+          (toolEvent.type === "tool-call" ||
+            toolEvent.type === "tool-result" ||
+            toolEvent.type === "tool-error") &&
+          toolEvent.toolCallId &&
+          toolEvent.toolName
+        ) {
+          emitCliDelta({
+            type: toolEvent.type,
+            toolCallId: toolEvent.toolCallId,
+            toolName: toolEvent.toolName,
+          });
+          sendProgress({
+            ...progressBase,
+            eventType: toolEvent.type,
+            lastToolNames: [toolEvent.toolName],
+            message: toolEvent.summary,
+            updatedAt: Date.now(),
+          });
+        }
+      };
+
+      const result = await (
+        useConnectorAgyAcp && deps.executeAgyAcp && connectorDialogId
+          ? deps.executeAgyAcp(
+              `connector-acp:${connectorDialogId}:${payloadAgentKey || "agy"}:${cwd}`,
+              asOptionalTrimmedString(payload.userInput) ?? materializedPrompt.prompt,
+              {
+                ...baseCliOptions,
+                systemPrompt: asOptionalTrimmedString(readField(agentConfig, "prompt")),
+                onChunk: (content) => emitCliDelta({ type: "text", content }),
+                onThoughtChunk: (content) => emitCliDelta({ type: "reasoning", content }),
+                onToolEvent: onAgyToolEvent,
+              },
+            )
+          : useConnectorAgyOneShot && deps.executeAgyAcpOneShot
+            ? deps.executeAgyAcpOneShot(
+                asOptionalTrimmedString(payload.userInput) ?? materializedPrompt.prompt,
+                {
+                  ...baseCliOptions,
+                  systemPrompt: asOptionalTrimmedString(readField(agentConfig, "prompt")),
+                  onChunk: (content) => emitCliDelta({ type: "text", content }),
+                  onThoughtChunk: (content) => emitCliDelta({ type: "reasoning", content }),
+                  onToolEvent: onAgyToolEvent,
+                },
+              )
+          : useConnectorAgyStreaming && deps.executeCliStreaming
+            ? deps.executeCliStreaming(finalProvider, materializedPrompt.prompt, {
+                ...baseCliOptions,
+                onChunk: (content) => emitCliDelta({ type: "text", content }),
+              })
+            : executeCli(finalProvider, materializedPrompt.prompt, baseCliOptions)
+      ).finally(() => clearInterval(heartbeat));
       executionStopped = getExecutionStoppedPromise(result);
       logConnectorRun("agent.run.cli.result", {
         requestId,

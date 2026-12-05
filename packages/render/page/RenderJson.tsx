@@ -1,18 +1,6 @@
 import React from "react";
-import {
-  JsonView,
-  allExpanded,
-  darkStyles,
-  defaultStyles,
-} from "react-json-view-lite";
-import "react-json-view-lite/dist/index.css";
+import { JsonTreeView } from "../web/elements/JsonTreeView";
 
-export const RenderJson = ({ data }: { data: any }) => {
-  return (
-    <JsonView
-      data={data}
-      shouldExpandNode={allExpanded}
-      style={defaultStyles}
-    />
-  );
+export const RenderJson = ({ data }: { data: unknown }) => {
+  return <JsonTreeView data={data} defaultExpanded />;
 };

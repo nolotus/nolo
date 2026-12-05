@@ -134,6 +134,24 @@ export function toEpochMs(value: unknown): number | undefined {
   return undefined;
 }
 
+/**
+ * 审批在「用户还没做决定」时结束的三类结局，文案必须分开：
+ * 过期可以重新发起；取消是用户主动放弃；通道不可用是环境问题，重试同样无效但说法不同。
+ * 折叠成一句「审批已结束」会把用户唯一能采取的动作（重新发起）也一并吞掉。
+ */
+function approvalEndedMessage(code: string): string {
+  switch (code) {
+    case "USER_APPROVAL_EXPIRED":
+      return "审批已过期，动作未执行。如需继续，请重新发起该操作。";
+    case "USER_APPROVAL_CANCELLED":
+      return "审批已取消，动作未执行。";
+    case "USER_APPROVAL_UNAVAILABLE":
+      return "审批通道不可用，动作未执行。";
+    default:
+      return "审批已结束，动作未执行。";
+  }
+}
+
 /** Remaining window in ms (never negative). */
 export function remainingApprovalMs(expiresAt: number, now: number): number {
   return Math.max(0, expiresAt - now);
@@ -367,12 +385,16 @@ export async function runConnectorToolWithHostApproval(args: {
   if (!card) {
     return approvalFailure(
       "USER_APPROVAL_EXPIRED",
-      "审批已过期或不再待批，动作未执行。",
+      "审批已过期或不再待批，动作未执行。如需继续，请重新发起该操作。",
       args.call.name,
     );
   }
   if (card.expiresAt <= now()) {
-    return approvalFailure("USER_APPROVAL_EXPIRED", "审批已过期，动作未执行。", args.call.name);
+    return approvalFailure(
+      "USER_APPROVAL_EXPIRED",
+      "审批已过期，动作未执行。如需继续，请重新发起该操作。",
+      args.call.name,
+    );
   }
 
   const signal = args.signal ?? args.context?.signal;
@@ -388,7 +410,7 @@ export async function runConnectorToolWithHostApproval(args: {
   if (failure || decision !== "allow_once") {
     await args.connector.submitApprovalDecision(card.approvalId, "deny");
   }
-  if (failure) return approvalFailure(failure, "审批已结束，动作未执行。", args.call.name);
+  if (failure) return approvalFailure(failure, approvalEndedMessage(failure), args.call.name);
 
   if (decision !== "allow_once") {
     return approvalFailure("USER_APPROVAL_DENIED", "用户已拒绝", args.call.name, {
@@ -401,7 +423,7 @@ export async function runConnectorToolWithHostApproval(args: {
     return approvalFailure(
       submitted.failed,
       submitted.failed === "USER_APPROVAL_EXPIRED"
-        ? "审批已过期，动作未执行。"
+        ? "审批已过期，动作未执行。如需继续，请重新发起该操作。"
         : "审批决定未被连接器接受，动作未执行。",
       args.call.name,
       { approvalId: card.approvalId },
@@ -413,7 +435,7 @@ export async function runConnectorToolWithHostApproval(args: {
     });
   }
   const lateEnd = ended();
-  if (lateEnd) return approvalFailure(lateEnd, "审批已结束，动作未执行。", args.call.name);
+  if (lateEnd) return approvalFailure(lateEnd, approvalEndedMessage(lateEnd), args.call.name);
   // Exactly one retry: `execute` here is the raw executor, so a second pending verdict is returned
   // to the model instead of triggering another approval round.
   return args.execute(withApprovalId(args.call, card.approvalId));

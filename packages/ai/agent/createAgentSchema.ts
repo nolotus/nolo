@@ -85,6 +85,7 @@ export type ReasoningEffort = (typeof REASONING_EFFORT_OPTIONS)[number];
  *                   注意：kimi-code proxy 对 max 原样透传，仅把 xhigh 折到 high，见 enhanceKimiCodeBody
  * xAI Grok:         low / medium / high（默认 high，不可关闭）
  * Anthropic/Google: 不走 reasoning_effort 通道
+ * antigravity CLI:  low / medium / high / xhigh / max（`agy --effort`，无 ultra）
  */
 export const PROVIDER_REASONING_EFFORT_VALUES: Record<string, ReasoningEffort[]> = {
   openai: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
@@ -115,6 +116,20 @@ export const PROVIDER_REASONING_EFFORT_VALUES: Record<string, ReasoningEffort[]>
   // LithosAI 推理云：上游为 DeepSeek，文档 reasoning_effort 取值 low / high / max
   // （low/high 已实测被接受；medium/xhigh 未验证，不列出）。
   lithosai: ["low", "high", "max"],
+  // Antigravity CLI（agy）：`agy --effort` 只接受 low / medium / high / xhigh / max
+  // （agy 1.5.23 `--help` 实测），**没有 ultra**。这里只声明「agy 认哪些档」，不映射。
+  // 越界的 ultra 会在两条**不同传输**上各自收口，不是同一处决策的重复定义：
+  // - CLI argv 路径：cliExecutor 的 `mapAgyEffort` 把 ultra 落成 max——这条路必须
+  //   自己给出可执行的 argv 值（agy 拿不到 ultra 就报错）。
+  // - API 请求体路径：reasoningModels 的 `nearestSupportedEffort` 按**已确认能力表**
+  //   钳到最近受支持档（agy → max；未登记 provider 只透传 low/medium/high → high）。
+  //   它是通用钳制，不是 agy 专属映射。
+  // 两处都不新增档位；本表始终是「agy 认可的值」的单一真值。
+  // 另一个硬约束：`--model <带档位后缀的名字>` 与 `--effort` 同时出现时 agy 会
+  // **硬报错**（error: invalid model selection: --model "gemini-4-neon-medium"
+  // conflicts with --effort=high），所以带后缀的模型永不传 --effort
+  // （见 cliExecutor 的 pushAgyEffortArgs + defaultReasoningEffort.hasReasoningEffortSuffix）。
+  agy: ["low", "medium", "high", "xhigh", "max"],
 };
 
 /**

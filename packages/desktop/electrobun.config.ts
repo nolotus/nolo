@@ -199,9 +199,15 @@ export default {
     // because electrobun matches watchIgnore against path.relative(projectRoot,
     // fullPath) — absolute globs never match and are dead config.
     watchIgnore: [
-      // pre-build re-stages vendor deps into .generated/ on every build;
-      // watching that tree loops build → write → rebuild (dev --watch storm).
+      // pre-build 每次重建都重写 .generated/ 与 vendor/ripgrep/staged/，
+      // electrobun 2 (Hutch) 每次构建也会写入 .hutch/locks/、.cottontail-tmp/、build/、artifacts/；
+      // watch 含 "../../packages"（覆盖 packages/desktop 自身），未忽略会触发 rebuild 死循环。
       ".generated/**",
+      ".hutch/**",
+      ".cottontail-tmp/**",
+      "build/**",
+      "artifacts/**",
+      "vendor/ripgrep/staged/**",
       "**/.git/**",
       "**/node_modules/**",
       "**/*.test.ts",
@@ -235,6 +241,7 @@ export default {
       // false 值表示跳过对应默认开关（electrobun chromium_flags.h 契约）。
       // 安全边界不变：X11 下 GPU 合成照常走，no-sandbox 等其余默认不动。
       chromiumFlags: {
+        "disable-gpu": false,
         "disable-gpu-compositing": false,
         "disable-accelerated-video-decode": false,
         "disable-accelerated-video-encode": false,

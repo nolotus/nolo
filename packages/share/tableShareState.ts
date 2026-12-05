@@ -57,13 +57,15 @@ export const buildTableShareState = (
 };
 
 export const loadTableShareState = async (args: {
-  servers: string[];
+  currentServer?: string;
+  servers?: string[];
   userId: string;
   token: string;
   tableDbKey: string;
   pageSize?: number;
 }): Promise<TableShareState> => {
   const shares = await loadOwnerSharesAcrossServers({
+    currentServer: args.currentServer,
     servers: args.servers,
     userId: args.userId,
     token: args.token,

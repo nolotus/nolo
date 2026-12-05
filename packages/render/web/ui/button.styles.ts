@@ -44,8 +44,10 @@ export const buttonStyles = stylex.create({
     borderColor: "transparent",
     cursor: "pointer",
     transition: {
-      default: "all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1)",
-      "@media (prefers-reduced-motion: reduce)": "none",
+      default:
+        "transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease, filter 160ms ease",
+      "@media (prefers-reduced-motion: reduce)":
+        "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
     },
     textDecoration: "none",
     outline: "none",

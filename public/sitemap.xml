@@ -9,6 +9,8 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/?lang=zh-Hant"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/?lang=ja"/>
     <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/?lang=es"/>
   </url>
   <url>
     <loc>https://nolo.chat/pricing</loc>
@@ -18,6 +20,8 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/pricing?lang=zh-Hant"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/pricing?lang=ja"/>
     <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/pricing?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/pricing?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/pricing?lang=es"/>
   </url>
   <url>
     <loc>https://nolo.chat/explore</loc>
@@ -27,6 +31,8 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/explore?lang=zh-Hant"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/explore?lang=ja"/>
     <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/explore?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/explore?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/explore?lang=es"/>
   </url>
   <url>
     <loc>https://nolo.chat/share/community</loc>
@@ -36,24 +42,19 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/share/community?lang=zh-Hant"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/share/community?lang=ja"/>
     <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/share/community?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/share/community?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/share/community?lang=es"/>
   </url>
   <url>
-    <loc>https://nolo.chat/terms</loc>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://nolo.chat/terms"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://nolo.chat/terms"/>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://nolo.chat/terms?lang=zh-CN"/>
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/terms?lang=zh-Hant"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/terms?lang=ja"/>
-    <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/terms?lang=ko"/>
-  </url>
-  <url>
-    <loc>https://nolo.chat/privacy</loc>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://nolo.chat/privacy"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://nolo.chat/privacy"/>
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://nolo.chat/privacy?lang=zh-CN"/>
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/privacy?lang=zh-Hant"/>
-    <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/privacy?lang=ja"/>
-    <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/privacy?lang=ko"/>
+    <loc>https://nolo.chat/guide</loc>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nolo.chat/guide"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nolo.chat/guide"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://nolo.chat/guide?lang=zh-CN"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/guide?lang=zh-Hant"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/guide?lang=ja"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/guide?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/guide?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/guide?lang=es"/>
   </url>
   <url>
     <loc>https://nolo.chat/downloads</loc>
@@ -63,6 +64,30 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/downloads?lang=zh-Hant"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/downloads?lang=ja"/>
     <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/downloads?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/downloads?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/downloads?lang=es"/>
+  </url>
+  <url>
+    <loc>https://nolo.chat/terms</loc>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nolo.chat/terms"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nolo.chat/terms"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://nolo.chat/terms?lang=zh-CN"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/terms?lang=zh-Hant"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/terms?lang=ja"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/terms?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/terms?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/terms?lang=es"/>
+  </url>
+  <url>
+    <loc>https://nolo.chat/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nolo.chat/privacy"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nolo.chat/privacy"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://nolo.chat/privacy?lang=zh-CN"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/privacy?lang=zh-Hant"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/privacy?lang=ja"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/privacy?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/privacy?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/privacy?lang=es"/>
   </url>
   <url>
     <loc>https://nolo.chat/aup</loc>
@@ -72,5 +97,7 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://nolo.chat/aup?lang=zh-Hant"/>
     <xhtml:link rel="alternate" hreflang="ja" href="https://nolo.chat/aup?lang=ja"/>
     <xhtml:link rel="alternate" hreflang="ko" href="https://nolo.chat/aup?lang=ko"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://nolo.chat/aup?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://nolo.chat/aup?lang=es"/>
   </url>
 </urlset>

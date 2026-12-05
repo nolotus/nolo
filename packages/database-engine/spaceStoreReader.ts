@@ -225,6 +225,176 @@ export async function readSpaceMembershipRecord(
  * Dual-read a Space projection by merging `sp:{spaceId}:*` subkeys with legacy `space-{spaceId}`.
  * Safe for both full stores (with `iterator`) and minimal `get`-only stores.
  */
+export interface SpaceSummaryProjectionResult {
+  exists: boolean;
+  active: boolean;
+  tombstone: boolean;
+  spaceId: string;
+  listed: boolean;
+  name: string;
+  ownerId: string;
+  visibility: string;
+  updatedAt: number;
+  categories: Record<string, { name: string; order: number }>;
+}
+
+/**
+ * Lightweight Space summary reader for `GET /api/v1/db/scan?prefix=usr:{actorId}:sp:`
+ * and public-visibility checks. Reads ONLY `sp:{sid}:meta`, `sp:{sid}:cat:*`,
+ * `sp:{sid}:mem:{actorId}` (when actorId is given), and legacy `space-{sid}` —
+ * completely skipping `sp:{sid}:item:*` and unrelated `sp:{sid}:mem:*` rows.
+ * Note: `updatedAt` intentionally tracks meta/category/actor-membership changes only
+ * (excluding `sp:{sid}:item:*` edits so frequent content writes do not trigger redundant `usr:*:sp:` resyncs).
+ */
+export async function readSpaceSummaryProjection(
+  store: SpaceReadableStore | null | undefined,
+  spaceId: string | null | undefined,
+  actorId?: string | null,
+): Promise<SpaceSummaryProjectionResult> {
+  const empty: SpaceSummaryProjectionResult = {
+    exists: false,
+    active: false,
+    tombstone: false,
+    spaceId: "",
+    listed: false,
+    name: "",
+    ownerId: "",
+    visibility: "private",
+    updatedAt: 0,
+    categories: {},
+  };
+  const sid = normalizeSpaceIdSegment(spaceId);
+  if (!store || !sid) return empty;
+
+  const canScanCat = isValidKeySegment(sid) && typeof store.iterator === "function";
+  const validSid = isValidKeySegment(sid);
+  const cleanActor = typeof actorId === "string" && actorId.trim() ? actorId.trim() : null;
+  const canReadActorMem = Boolean(validSid && cleanActor && isValidKeySegment(cleanActor));
+
+  const [legacySpace, rawSpMeta, catEntries, rawActorMem] = await Promise.all([
+    optionalStoreGet(store, legacySpaceKey(sid)),
+    validSid ? optionalStoreGet(store, spMetaKey(sid)) : Promise.resolve(null),
+    canScanCat ? scanPrefixRaw(store, `sp:${sid}:cat:`) : Promise.resolve([]),
+    canReadActorMem ? optionalStoreGet(store, `sp:${sid}:mem:${cleanActor}`) : Promise.resolve(null),
+  ]);
+
+  const spMeta =
+    rawSpMeta && normalizeSpaceIdSegment(rawSpMeta.spaceId) === sid ? rawSpMeta : null;
+  const spCats = new Map<string, Record<string, any>>();
+  const catPrefix = `sp:${sid}:cat:`;
+  for (const [key, val] of catEntries) {
+    if (key.startsWith(catPrefix)) {
+      const catId = key.slice(catPrefix.length);
+      if (catId) spCats.set(catId, val);
+    }
+  }
+  const actorMem =
+    cleanActor &&
+    rawActorMem &&
+    isValidMembershipPayload(rawActorMem, cleanActor, sid, { requireExplicitIdentity: true })
+      ? rawActorMem
+      : null;
+
+  const head = mergeRecordPair(legacySpace, spMeta);
+  if (!head && spCats.size === 0 && !actorMem) {
+    return { ...empty, spaceId: sid };
+  }
+  if (head && isTombstoneRecord(head)) {
+    return {
+      ...empty,
+      exists: true,
+      active: false,
+      tombstone: true,
+      spaceId: sid,
+      updatedAt: computeEntryTimestamp(head),
+    };
+  }
+
+  const base = head ?? {};
+  const mergedCategories: Record<string, any> = {};
+  if (isPlainRecord(legacySpace?.categories)) {
+    for (const [catId, catVal] of Object.entries(legacySpace.categories)) {
+      if (isPlainRecord(catVal) && !isTombstoneRecord(catVal)) {
+        mergedCategories[catId] = catVal;
+      }
+    }
+  }
+  for (const [catId, spCat] of spCats) {
+    const mergedCat = mergeRecordPair(mergedCategories[catId] ?? null, spCat);
+    if (mergedCat && !isTombstoneRecord(mergedCat)) {
+      mergedCategories[catId] = mergedCat;
+    } else {
+      delete mergedCategories[catId];
+    }
+  }
+
+  const ownerId =
+    typeof base.ownerId === "string" && base.ownerId.trim()
+      ? base.ownerId.trim()
+      : typeof legacySpace?.ownerId === "string"
+        ? legacySpace.ownerId.trim()
+        : "";
+
+  let listed = false;
+  if (cleanActor) {
+    if (ownerId === cleanActor) {
+      listed = true;
+    } else {
+      const legacyUpdatedAt = computeEntryTimestamp(legacySpace);
+      const hasLegacyMembersList = Array.isArray(legacySpace?.members);
+      const inLegacyMembers =
+        hasLegacyMembersList &&
+        legacySpace!.members.some((m: unknown) => typeof m === "string" && m === cleanActor);
+      listed = inLegacyMembers;
+      if (actorMem) {
+        const spMemTs = computeEntryTimestamp(actorMem);
+        if (isTombstoneRecord(actorMem)) {
+          if (!hasLegacyMembersList || !inLegacyMembers || spMemTs >= legacyUpdatedAt) {
+            listed = false;
+          }
+        } else {
+          if (!hasLegacyMembersList || inLegacyMembers || spMemTs > legacyUpdatedAt) {
+            listed = true;
+          }
+        }
+      }
+    }
+  }
+
+  let maxUpdatedAt = Math.max(
+    computeEntryTimestamp(legacySpace),
+    computeEntryTimestamp(spMeta),
+    computeEntryTimestamp(actorMem),
+  );
+  for (const v of spCats.values()) {
+    maxUpdatedAt = Math.max(maxUpdatedAt, computeEntryTimestamp(v));
+  }
+
+  const name =
+    typeof base.name === "string" && base.name.trim()
+      ? base.name
+      : typeof legacySpace?.name === "string"
+        ? legacySpace.name
+        : sid;
+
+  return {
+    exists: true,
+    active: true,
+    tombstone: false,
+    spaceId: sid,
+    listed,
+    name,
+    ownerId,
+    visibility: typeof base.visibility === "string"
+      ? base.visibility
+      : typeof legacySpace?.visibility === "string"
+        ? legacySpace.visibility
+        : "private",
+    updatedAt: maxUpdatedAt || Number(base.updatedAt) || Number(legacySpace?.updatedAt) || 0,
+    categories: extractCompactSpaceCategories({ categories: mergedCategories }) ?? {},
+  };
+}
+
 export async function readSpaceProjection(
   store: SpaceReadableStore | null | undefined,
   spaceId: string | null | undefined,

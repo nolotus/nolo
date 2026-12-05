@@ -562,7 +562,9 @@ function styleAssistantTurn(
   const rawLines = highlighted.split("\n");
   let { anchored, inToolBlock } = state;
   let alignAnchoredBoxBlock = false;
-  const styledLines = rawLines.map((line) => {
+  const isBorderlessTableLine = (text: string) =>
+    /^[─-]+(?:[┼+][─-]+)+$/.test(text) || /^ .* (?:│|\|) /.test(text);
+  const styledLines = rawLines.map((line, idx) => {
     const plain = stripAnsi(line);
     if (!anchored && plain.trim().length > 0 && !plain.startsWith("[nolo]")) {
       // 工具顶层行（●/▸/✦/✗）进入工具块，卡片续行属于工具块；正文首行退出工具块并挂载 ◈ 锚点
@@ -573,7 +575,11 @@ function styleAssistantTurn(
       } else {
         inToolBlock = false;
         anchored = true;
-        if (/^(?:[┌╭]─|\+-)/.test(plain)) {
+        const nextPlain = stripAnsi(rawLines[idx + 1] ?? "");
+        if (
+          /^(?:[┌╭]─|\+-)/.test(plain) ||
+          (isBorderlessTableLine(plain) && /^[─-]+(?:[┼+][─-]+)+$/.test(nextPlain))
+        ) {
           alignAnchoredBoxBlock = true;
         }
         const anchorPrefix = colorEnabled
@@ -583,7 +589,7 @@ function styleAssistantTurn(
       }
     } else if (alignAnchoredBoxBlock) {
       // Align remaining rows of an anchored table / code fence under the 2-col ◈ prefix.
-      if (/^(?:[│├└╰]|\||\+-)/.test(plain)) {
+      if (/^(?:[│├└╰]|\||\+-)/.test(plain) || isBorderlessTableLine(plain)) {
         if (/^[└╰]─/.test(plain)) {
           alignAnchoredBoxBlock = false;
         }
@@ -814,9 +820,10 @@ function layoutTextRows(
     }
 
     const rawLine = rawIdx < rawLines.length ? rawLines[rawIdx]! : "";
+    const plainStyled = stripAnsi(styledLine);
     const isFirstLine =
       !anchored &&
-      (styledLine.startsWith("◈ ") || stripAnsi(styledLine).startsWith("◈ "));
+      (styledLine.startsWith("◈ ") || plainStyled.startsWith("◈ "));
     if (isFirstLine) anchored = true;
     const anchorPrefix = isFirstLine
       ? (colorEnabled ? `${themeColorSequence("chrome")}◈\x1b[39m ` : "◈ ")
@@ -824,9 +831,14 @@ function layoutTextRows(
     const prefixWidth = isFirstLine ? 2 : 0;
     const prefixCharCount = anchorPrefix.length;
     const rawLineLen = rawLine.length;
-    const sourceMapping = buildSourceMapping(rawLine, styledLine, prefixCharCount);
-    const listMarker = stripAnsi(styledLine).replace(/^◈ /, "").match(/^(\s*(?:\d+[.)]|[•*+-])\s+)/)?.[1];
-    const plain = stripAnsi(styledLine).replace(/^◈ /, "");
+    // `sourceMapping` is only consumed by `tuiLinkHit.findMarkdownUrlInTurnRow` for
+    // `[text](url)` Markdown links; non-link lines use identity offsets (`sourceStart + col`)
+    // and avoid allocating per-character `number[]` arrays across long histories.
+    const sourceMapping = rawLine.includes("](")
+      ? buildSourceMapping(rawLine, styledLine, prefixCharCount)
+      : undefined;
+    const plain = plainStyled.startsWith("◈ ") ? plainStyled.slice(2) : plainStyled;
+    const listMarker = plain.match(/^(\s*(?:\d+[.)]|[•*+-])\s+)/)?.[1];
     const rawPlain = stripAnsi(rawLine);
     const marker = rawPlain.match(/^\s*(`{3,}|~{3,})/)?.[1];
     const wasInFence = fenceMarker !== null;
@@ -837,7 +849,7 @@ function layoutTextRows(
     // ASCII fences have one leading corner and no further '+' junctions.
     // Table borders (+---+---+) and ordinary '+-' prose are not fences.
     const trimmedPlain = plain.trimStart();
-    const asciiFence = /^\+(?:-{24}|- [^+]+ -{4,})$/.test(trimmedPlain);
+    const asciiFence = /^\+(?:-{24,}|- [^+]+ -{4,})$/.test(trimmedPlain);
     const renderedOpen = /^[┌╭]─/.test(trimmedPlain) || (asciiFence && !inRenderedFence);
     const renderedClose = /^[└╰]─/.test(trimmedPlain) || (asciiFence && inRenderedFence);
     if (renderedOpen && !inRenderedFence) inRenderedFence = true;
@@ -845,6 +857,7 @@ function layoutTextRows(
     else if (plain.trim() && !/^\s/.test(plain)) inToolBlock = false;
     const structural = wasInFence || marker !== undefined || inRenderedFence ||
       inToolBlock || /^\s*[▎│|┃┌┐└┘├┤┬┴┼╭╮╰╯]/.test(plain) ||
+      /^[─-]+(?:[┼+][─-]+)+$/.test(plain) || /^ .* (?:│|\|) /.test(plain) ||
       /^\s*(?:[-─━═_*]\s*){3,}$/.test(plain);
     const wrapWidth = structural ? contentWidth : Math.min(contentWidth, PROSE_READABLE_MAX_WIDTH);
     if (renderedClose) inRenderedFence = false;

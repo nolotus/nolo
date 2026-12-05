@@ -39,21 +39,14 @@ const matchesFilter = (share: ShareSummary, filter: FilterType): boolean => {
   return true;
 };
 
-const buildCommunityServerCandidates = (
+const resolveCommunityServer = (
   localRuntimeOrigin?: string,
-  currentServer?: string,
-  syncServers?: string[]
-): string[] => {
-  const configured = [currentServer, ...(Array.isArray(syncServers) ? syncServers : [])]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.replace(/\/+$/, ""));
-
-  return Array.from(
-    new Set([
-      ...(localRuntimeOrigin ? [localRuntimeOrigin] : []),
-      ...configured,
-    ])
-  );
+  currentServer?: string
+): string | null => {
+  const candidate = localRuntimeOrigin || currentServer;
+  if (typeof candidate !== "string") return null;
+  const trimmed = candidate.trim().replace(/\/+$/, "");
+  return trimmed.length > 0 ? trimmed : null;
 };
 
 const mapSummaryToItem = (s: ShareSummary): ShareCardItem => ({
@@ -79,11 +72,10 @@ const ShareCommunityPage: React.FC = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | undefined>(ssrData.nextCursor);
-  const { currentServer, syncServers, localRuntimeOrigin } =
-    useRuntimeSnapshot();
-  const serverCandidates = useMemo(
-    () => buildCommunityServerCandidates(localRuntimeOrigin, currentServer, syncServers),
-    [localRuntimeOrigin, currentServer, syncServers]
+  const { currentServer, localRuntimeOrigin } = useRuntimeSnapshot();
+  const communityServer = useMemo(
+    () => resolveCommunityServer(localRuntimeOrigin, currentServer),
+    [localRuntimeOrigin, currentServer]
   );
 
   // Client-side filter applied AFTER merge — per local-first multi-source principle
@@ -99,24 +91,12 @@ const ShareCommunityPage: React.FC = () => {
     setError(null);
 
     try {
+      if (!communityServer) throw new Error("Failed to load shares");
       const params = new URLSearchParams({ limit: "30" });
       if (cursor) params.set("cursor", cursor);
 
-      let res: Response | null = null;
-      let lastError: unknown = null;
-      for (const candidate of serverCandidates) {
-        try {
-          const nextRes = await fetch(shareApi.community(candidate, params));
-          if (nextRes.ok) {
-            res = nextRes;
-            break;
-          }
-          lastError = new Error(`Server responded ${nextRes.status}`);
-        } catch (err) {
-          lastError = err;
-        }
-      }
-      if (!res) throw lastError instanceof Error ? lastError : new Error("Failed to load shares");
+      const res = await fetch(shareApi.community(communityServer, params));
+      if (!res.ok) throw new Error(`Server responded ${res.status}`);
 
       const json = await res.json();
       const items: ShareCardItem[] = (json.data || []).map(mapSummaryToItem);
@@ -129,7 +109,7 @@ const ShareCommunityPage: React.FC = () => {
       if (isInitial) setLoading(false);
       else setLoadingMore(false);
     }
-  }, [serverCandidates, t]);
+  }, [communityServer, t]);
 
   useEffect(() => {
     if (hasSSRData) return;

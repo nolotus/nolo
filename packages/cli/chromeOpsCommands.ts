@@ -29,6 +29,7 @@ import {
 } from "../desktop-chrome-connector/chromeConnector";
 import { readOption } from "./cliEnvHelpers";
 import { readCliOptionOptional } from "./cliParseArgs";
+import { CHROME_OPS_SPEC_LIST, type ChromeOpsName } from "./chromeOpsSpec";
 
 type ChromeIo = {
   stdout: (text: string) => void;
@@ -37,17 +38,19 @@ type ChromeIo = {
 
 export type ChromeOpsCommandDeps = {
   client?: ChromeConnectorClient;
-  createClient?: (browser?: "chrome" | "firefox") => ChromeConnectorClient;
+  createClient?: (browser?: "chrome" | "firefox" | "desktop") => ChromeConnectorClient;
   io?: Partial<ChromeIo>;
   env?: Record<string, string | undefined>;
   probeBrowser?: (browser: "chrome" | "firefox") => Promise<boolean>;
 };
 
-type ChromeSubcommandSpec = {
+export type ChromeSubcommandSpec = {
   /** Connector RPC action (see packages/desktop-chrome-connector). */
   action: string;
   /** One-line usage shown in help output and missing-flag errors. */
   usage: string;
+  /** Human-readable one-liner shared with the command entries (see chromeOpsSpec.ts). */
+  summary: string;
   payload: (args: string[], usage: string) => ChromeConnectorRequestPayload;
 };
 
@@ -59,8 +62,8 @@ function readTrimmedOption(args: string[], flag: string): string {
   return (readOption(args, flag) ?? "").trim();
 }
 
-/** `--browser chrome|firefox`（`--browser=firefox` 亦可）；未给返回 undefined，非法值返回 null。 */
-function readBrowserFlag(args: string[]): "chrome" | "firefox" | null | undefined {
+/** `--browser chrome|firefox|desktop`（`--browser=desktop` 亦可）；未给返回 undefined，非法值返回 null。 */
+function readBrowserFlag(args: string[]): "chrome" | "firefox" | "desktop" | null | undefined {
   const equalsForm = args.find((arg) => arg.startsWith("--browser="));
   const raw =
     equalsForm !== undefined
@@ -68,7 +71,7 @@ function readBrowserFlag(args: string[]): "chrome" | "firefox" | null | undefine
       : readOption(args, "--browser");
   if (raw === undefined) return undefined;
   const value = raw.trim();
-  if (value === "chrome" || value === "firefox") return value;
+  if (value === "chrome" || value === "firefox" || value === "desktop") return value;
   return null;
 }
 
@@ -219,275 +222,269 @@ function withApprovalId(
 const EVAL_TIMEOUT_MIN_MS = 100;
 const EVAL_TIMEOUT_MAX_MS = 60000;
 
-export const CHROME_OPS_SUBCOMMANDS: Record<string, ChromeSubcommandSpec> = {
-  "list-tabs": {
-    action: "list_tabs",
-    usage: "nolo browser list-tabs",
-    payload: () => ({}),
+const OPEN_TAB_WAIT_MIN_MS = 500;
+const OPEN_TAB_WAIT_MAX_MS = 30000;
+
+const CHROME_OPS_PAYLOADS: Record<
+  ChromeOpsName,
+  (args: string[], usage: string) => ChromeConnectorRequestPayload
+> = {
+  "list-tabs": () => ({}),
+  "open-tab": (args, usage) => {
+    const url = readTrimmedOption(args, "--url");
+    if (!url) {
+      throw new Error(t("cliBrowserMissingUrl", usage));
+    }
+    // `active` defaults to true (the extension and browser_open_tab agree), and the value is
+    // parsed rather than merely detected, so `--active false` really does keep focus where it is.
+    const active = readBooleanOption(args, "--active", "--no-active", usage);
+    const waitTimeoutMs = readNonNegativeIntOption(args, "--wait-timeout-ms", usage);
+    if (
+      waitTimeoutMs !== undefined &&
+      (waitTimeoutMs < OPEN_TAB_WAIT_MIN_MS || waitTimeoutMs > OPEN_TAB_WAIT_MAX_MS)
+    ) {
+      throw new Error(
+        `--wait-timeout-ms must be between ${OPEN_TAB_WAIT_MIN_MS} and ${OPEN_TAB_WAIT_MAX_MS}. Usage: ${usage}`,
+      );
+    }
+    const waitForLoad = args.includes("--wait") || waitTimeoutMs !== undefined;
+    return {
+      url,
+      active: active !== false,
+      ...(waitForLoad ? { waitForLoad: true } : {}),
+      ...(waitTimeoutMs !== undefined ? { waitTimeoutMs } : {}),
+    };
   },
-  "open-tab": {
-    action: "open_tab",
-    usage: "nolo browser open-tab --url <url> [--active | --active true|false | --no-active]",
-    payload: (args, usage) => {
-      const url = readTrimmedOption(args, "--url");
-      if (!url) {
-        throw new Error(t("cliBrowserMissingUrl", usage));
+  "close-tab": (args, usage) => ({ tabId: requireTabId(args, usage) }),
+  "read-page": (args, usage) => {
+    const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
+    const selector = readTrimmedOption(args, "--selector");
+    const region = readTrimmedOption(args, "--region");
+    if (selector && region) {
+      throw new Error(`Provide only one of --selector or --region. Usage: ${usage}`);
+    }
+    if (selector) payload.selector = selector;
+    if (region) payload.region = region;
+    const detail = readTrimmedOption(args, "--detail");
+    if (detail) payload.detail = detail;
+    const maxElements = readIntOption(args, "--max-elements", usage);
+    if (maxElements !== undefined) payload.maxElements = maxElements;
+    const offset = readNonNegativeIntOption(args, "--offset", usage);
+    if (offset !== undefined) payload.offset = offset;
+    const filter = readTrimmedOption(args, "--filter");
+    if (filter) payload.filter = filter;
+    if (args.includes("--viewport")) payload.viewportOnly = true;
+    // Paging through a page drops the repeated page text by default; these two flags make the
+    // choice explicit instead of implicit (`--include-text` re-sends it on every page).
+    const noText = args.includes("--no-text");
+    const includeText = args.includes("--include-text");
+    if (noText && includeText) {
+      throw new Error(`Provide only one of --no-text or --include-text. Usage: ${usage}`);
+    }
+    if (noText) payload.includeText = false;
+    if (includeText) payload.includeText = true;
+    return payload;
+  },
+  click: (args, usage) => {
+    const settleMs = readNonNegativeIntOption(args, "--settle-ms", usage);
+    return withApprovalId(args, {
+      tabId: requireTabId(args, usage),
+      ...requireTarget(args, usage),
+      // Only sent when asked for; the extension owns the default settle window.
+      ...(settleMs !== undefined ? { settleMs } : {}),
+    });
+  },
+  type: (args, usage) => {
+    const text = readOption(args, "--text");
+    // A value that starts with "--" is a swallowed flag, not text: fail instead of
+    // typing "--append" into the page (and clearing the field on the way).
+    if (text === undefined || text.startsWith("--")) {
+      throw new Error(t("cliBrowserMissingText", usage));
+    }
+    return withApprovalId(args, {
+      tabId: requireTabId(args, usage),
+      ...requireTarget(args, usage),
+      text,
+      ...(args.includes("--append") ? { clearFirst: false } : {}),
+    });
+  },
+  select: (args, usage) => {
+    const value = readOption(args, "--value");
+    const label = readOption(args, "--label");
+    if ((value === undefined) === (label === undefined)) {
+      throw new Error(`Provide exactly one of --value <v> or --label <l>. Usage: ${usage}`);
+    }
+    // A value that starts with "--" is a swallowed flag, not an option value: fail instead of
+    // selecting something the user never meant.
+    for (const optionValue of [value, label]) {
+      if (typeof optionValue === "string" && optionValue.startsWith("--")) {
+        throw new Error(`A flag was passed where an option value was expected. Usage: ${usage}`);
       }
-      // `active` defaults to true (the extension and browser_open_tab agree), and the value is
-      // parsed rather than merely detected, so `--active false` really does keep focus where it is.
-      const active = readBooleanOption(args, "--active", "--no-active", usage);
-      return { url, active: active !== false };
-    },
+    }
+    // A select behind an irreversible-looking name opens the same approval window as click/type,
+    // so the retry needs the approvalId the connector returned — without this the user could
+    // allow the window and the caller would still have no way to complete the action.
+    return withApprovalId(args, {
+      tabId: requireTabId(args, usage),
+      ...requireTarget(args, usage),
+      ...(value !== undefined ? { value } : { label }),
+    });
   },
-  "close-tab": {
-    action: "close_tab",
-    usage: "nolo browser close-tab --tab <id>",
-    payload: (args, usage) => ({ tabId: requireTabId(args, usage) }),
+    // Read-only and approval-free on purpose: the point is to look at a long <select> (countries,
+    // languages) without touching it. The option preview in read-page is capped, so this is the
+    // counterpart that lists the whole thing.
+  "list-options": (args, usage) => ({
+    tabId: requireTabId(args, usage),
+    ...requireTarget(args, usage),
+  }),
+  upload: (args, usage) => {
+    const files = readAllOptions(args, "--file");
+    if (files.length === 0) {
+      throw new Error(t("cliBrowserMissingFile", usage));
+    }
+    const target = requireTarget(args, usage);
+    const tabId = requireTabId(args, usage);
+    return {
+      tabId,
+      ...target,
+      ...(target.elementRef ? { ref: target.elementRef } : {}),
+      files,
+    };
   },
-  "read-page": {
-    action: "read_page",
-    usage:
-      "nolo browser read-page --tab <id> [--selector <css>] [--detail compact|full] [--max-elements N (<=35)] [--offset N] [--viewport] [--no-text | --include-text]",
-    payload: (args, usage) => {
-      const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
-      const selector = readTrimmedOption(args, "--selector");
-      if (selector) payload.selector = selector;
-      const detail = readTrimmedOption(args, "--detail");
-      if (detail) payload.detail = detail;
-      const maxElements = readIntOption(args, "--max-elements", usage);
-      if (maxElements !== undefined) payload.maxElements = maxElements;
-      const offset = readNonNegativeIntOption(args, "--offset", usage);
-      if (offset !== undefined) payload.offset = offset;
-      if (args.includes("--viewport")) payload.viewportOnly = true;
-      // Paging through a page drops the repeated page text by default; these two flags make the
-      // choice explicit instead of implicit (`--include-text` re-sends it on every page).
-      const noText = args.includes("--no-text");
-      const includeText = args.includes("--include-text");
-      if (noText && includeText) {
-        throw new Error(`Provide only one of --no-text or --include-text. Usage: ${usage}`);
-      }
-      if (noText) payload.includeText = false;
-      if (includeText) payload.includeText = true;
-      return payload;
-    },
+  press: (args, usage) => {
+    const key = readTrimmedOption(args, "--key");
+    if (!key) {
+      throw new Error(t("cliBrowserMissingKey", usage));
+    }
+    return withApprovalId(args, { tabId: requireTabId(args, usage), key });
   },
-  click: {
-    action: "click",
-    usage:
-      "nolo browser click --tab <id> (--ref <elementRef> | --selector <css>) [--settle-ms N (0..2000)] [--approval-id <id>]",
-    payload: (args, usage) => {
-      const settleMs = readNonNegativeIntOption(args, "--settle-ms", usage);
-      return withApprovalId(args, {
-        tabId: requireTabId(args, usage),
-        ...requireTarget(args, usage),
-        // Only sent when asked for; the extension owns the default settle window.
-        ...(settleMs !== undefined ? { settleMs } : {}),
-      });
-    },
-  },
-  type: {
-    action: "type",
-    usage:
-      "nolo browser type --tab <id> (--ref <elementRef> | --selector <css>) --text <text> [--append] [--approval-id <id>]",
-    payload: (args, usage) => {
+  "prepare-action": (args, usage) => {
+    const tabId = requireTabId(args, usage);
+    const action = readTrimmedOption(args, "--action").toLowerCase();
+    if (!action || !["click", "type", "press"].includes(action)) {
+      throw new Error(t("cliBrowserAction", usage));
+    }
+
+    if (readOption(args, "--ref") !== undefined) {
+      throw new Error(t("cliBrowserRefUnsupported", usage));
+    }
+
+    const active = args.includes("--active");
+    const selector = readTrimmedOption(args, "--selector");
+    if (!active && !selector && action !== "press") {
+      throw new Error(t("cliBrowserSelector", usage));
+    }
+
+    const payload: ChromeConnectorRequestPayload = {
+      tabId,
+      action,
+      ...(active ? { active: true } : {}),
+      ...(selector ? { selector } : {}),
+    };
+
+    if (action === "type") {
       const text = readOption(args, "--text");
-      // A value that starts with "--" is a swallowed flag, not text: fail instead of
-      // typing "--append" into the page (and clearing the field on the way).
       if (text === undefined || text.startsWith("--")) {
-        throw new Error(t("cliBrowserMissingText", usage));
+        throw new Error(t("cliBrowserTypeText", usage));
       }
-      return withApprovalId(args, {
-        tabId: requireTabId(args, usage),
-        ...requireTarget(args, usage),
-        text,
-        ...(args.includes("--append") ? { clearFirst: false } : {}),
-      });
-    },
-  },
-  select: {
-    action: "set_select_value",
-    usage:
-      "nolo browser select --tab <id> (--ref <elementRef> | --selector <css>) (--value <v> | --label <l>) [--approval-id <id>]",
-    payload: (args, usage) => {
-      const value = readOption(args, "--value");
-      const label = readOption(args, "--label");
-      if ((value === undefined) === (label === undefined)) {
-        throw new Error(`Provide exactly one of --value <v> or --label <l>. Usage: ${usage}`);
+      payload.text = text;
+      if (args.includes("--append")) {
+        payload.clearFirst = false;
       }
-      // A value that starts with "--" is a swallowed flag, not an option value: fail instead of
-      // selecting something the user never meant.
-      for (const optionValue of [value, label]) {
-        if (typeof optionValue === "string" && optionValue.startsWith("--")) {
-          throw new Error(`A flag was passed where an option value was expected. Usage: ${usage}`);
-        }
-      }
-      // A select behind an irreversible-looking name opens the same approval window as click/type,
-      // so the retry needs the approvalId the connector returned — without this the user could
-      // allow the window and the caller would still have no way to complete the action.
-      return withApprovalId(args, {
-        tabId: requireTabId(args, usage),
-        ...requireTarget(args, usage),
-        ...(value !== undefined ? { value } : { label }),
-      });
-    },
-  },
-  upload: {
-    action: "set_files",
-    usage:
-      "nolo browser upload --tab <id> (--ref <elementRef> | --selector <css>) --file <path> [--file <path>...]",
-    payload: (args, usage) => {
-      const files = readAllOptions(args, "--file");
-      if (files.length === 0) {
-        throw new Error(t("cliBrowserMissingFile", usage));
-      }
-      const target = requireTarget(args, usage);
-      const tabId = requireTabId(args, usage);
-      return {
-        tabId,
-        ...target,
-        ...(target.elementRef ? { ref: target.elementRef } : {}),
-        files,
-      };
-    },
-  },
-  press: {
-    action: "press",
-    usage: "nolo browser press --tab <id> --key <key> [--approval-id <id>]",
-    payload: (args, usage) => {
+    } else if (action === "press") {
       const key = readTrimmedOption(args, "--key");
       if (!key) {
-        throw new Error(t("cliBrowserMissingKey", usage));
+        throw new Error(t("cliBrowserPressKey", usage));
       }
-      return withApprovalId(args, { tabId: requireTabId(args, usage), key });
-    },
+      payload.key = key;
+    }
+
+    const owner = readTrimmedOption(args, "--owner");
+    if (owner) payload.owner = owner;
+    const dialog = readTrimmedOption(args, "--dialog");
+    if (dialog) payload.dialogId = dialog;
+
+    return payload;
   },
-  "prepare-action": {
-    action: "prepare_browser_action",
-    usage:
-      "nolo browser prepare-action --tab <id> --action click|type|press (--selector <css> | --active) [--text <text>] [--key <key>] [--owner <id>] [--dialog <id>]",
-    payload: (args, usage) => {
-      const tabId = requireTabId(args, usage);
-      const action = readTrimmedOption(args, "--action").toLowerCase();
-      if (!action || !["click", "type", "press"].includes(action)) {
-        throw new Error(t("cliBrowserAction", usage));
-      }
-
-      if (readOption(args, "--ref") !== undefined) {
-        throw new Error(t("cliBrowserRefUnsupported", usage));
-      }
-
-      const active = args.includes("--active");
-      const selector = readTrimmedOption(args, "--selector");
-      if (!active && !selector && action !== "press") {
-        throw new Error(t("cliBrowserSelector", usage));
-      }
-
-      const payload: ChromeConnectorRequestPayload = {
-        tabId,
-        action,
-        ...(active ? { active: true } : {}),
-        ...(selector ? { selector } : {}),
-      };
-
-      if (action === "type") {
-        const text = readOption(args, "--text");
-        if (text === undefined || text.startsWith("--")) {
-          throw new Error(t("cliBrowserTypeText", usage));
-        }
-        payload.text = text;
-        if (args.includes("--append")) {
-          payload.clearFirst = false;
-        }
-      } else if (action === "press") {
-        const key = readTrimmedOption(args, "--key");
-        if (!key) {
-          throw new Error(t("cliBrowserPressKey", usage));
-        }
-        payload.key = key;
-      }
-
-      const owner = readTrimmedOption(args, "--owner");
-      if (owner) payload.owner = owner;
-      const dialog = readTrimmedOption(args, "--dialog");
-      if (dialog) payload.dialogId = dialog;
-
-      return payload;
-    },
+  scroll: (args, usage) => {
+    const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
+    const selector = readTrimmedOption(args, "--selector");
+    const deltaX = readIntOption(args, "--delta-x", usage);
+    const deltaY = readIntOption(args, "--delta-y", usage);
+    if (selector) payload.selector = selector;
+    if (deltaX !== undefined) payload.deltaX = deltaX;
+    if (deltaY !== undefined) payload.deltaY = deltaY;
+    return payload;
   },
-  scroll: {
-    action: "scroll",
-    usage: "nolo browser scroll --tab <id> [--selector <css>] [--delta-x N] [--delta-y N]",
-    payload: (args, usage) => {
-      const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
-      const selector = readTrimmedOption(args, "--selector");
-      const deltaX = readIntOption(args, "--delta-x", usage);
-      const deltaY = readIntOption(args, "--delta-y", usage);
-      if (selector) payload.selector = selector;
-      if (deltaX !== undefined) payload.deltaX = deltaX;
-      if (deltaY !== undefined) payload.deltaY = deltaY;
-      return payload;
-    },
+  screenshot: (args, usage) => ({
+    tabId: requireTabId(args, usage),
+    ...(args.includes("--full-page") ? { fullPage: true } : {}),
+  }),
+  "read-console": (args, usage) => {
+    const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
+    const limit = readIntOption(args, "--limit", usage);
+    if (limit !== undefined) payload.limit = limit;
+    return payload;
   },
-  screenshot: {
-    action: "screenshot",
-    usage: "nolo browser screenshot --tab <id> [--out <path>] [--full-page]",
-    payload: (args, usage) => ({
+  "read-network": (args, usage) => {
+    const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
+    const limit = readIntOption(args, "--limit", usage);
+    if (limit !== undefined) payload.limit = limit;
+    if (args.includes("--include-assets")) payload.includeAssets = true;
+    return payload;
+  },
+  eval: (args, usage) => {
+    const expression = readOption(args, "--expr");
+    // Same rule as --text: a value that starts with "--" is a swallowed flag, not an expression.
+    if (
+      expression === undefined ||
+      expression.trim() === "" ||
+      expression.startsWith("--")
+    ) {
+      throw new Error(t("cliBrowserMissingExpression", usage));
+    }
+    const payload: ChromeConnectorRequestPayload = {
       tabId: requireTabId(args, usage),
-      ...(args.includes("--full-page") ? { fullPage: true } : {}),
-    }),
-  },
-  "read-console": {
-    action: "read_console",
-    usage: "nolo browser read-console --tab <id> [--limit N]",
-    payload: (args, usage) => {
-      const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
-      const limit = readIntOption(args, "--limit", usage);
-      if (limit !== undefined) payload.limit = limit;
-      return payload;
-    },
-  },
-  "read-network": {
-    action: "read_network",
-    usage: "nolo browser read-network --tab <id> [--limit N] [--include-assets]",
-    payload: (args, usage) => {
-      const payload: ChromeConnectorRequestPayload = { tabId: requireTabId(args, usage) };
-      const limit = readIntOption(args, "--limit", usage);
-      if (limit !== undefined) payload.limit = limit;
-      if (args.includes("--include-assets")) payload.includeAssets = true;
-      return payload;
-    },
-  },
-  eval: {
-    action: "eval_script",
-    usage:
-      "nolo browser eval --tab <id> --expr <js> [--await] [--timeout-ms N] [--approval-id <id>]",
-    payload: (args, usage) => {
-      const expression = readOption(args, "--expr");
-      // Same rule as --text: a value that starts with "--" is a swallowed flag, not an expression.
-      if (
-        expression === undefined ||
-        expression.trim() === "" ||
-        expression.startsWith("--")
-      ) {
-        throw new Error(t("cliBrowserMissingExpression", usage));
+      expression,
+    };
+    const timeoutMs = readNonNegativeIntOption(args, "--timeout-ms", usage);
+    if (timeoutMs !== undefined) {
+      if (timeoutMs < EVAL_TIMEOUT_MIN_MS || timeoutMs > EVAL_TIMEOUT_MAX_MS) {
+        throw new Error(t("cliBrowserEvalTimeoutRange", usage));
       }
-      const payload: ChromeConnectorRequestPayload = {
-        tabId: requireTabId(args, usage),
-        expression,
-      };
-      const timeoutMs = readNonNegativeIntOption(args, "--timeout-ms", usage);
-      if (timeoutMs !== undefined) {
-        if (timeoutMs < EVAL_TIMEOUT_MIN_MS || timeoutMs > EVAL_TIMEOUT_MAX_MS) {
-          throw new Error(t("cliBrowserEvalTimeoutRange", usage));
-        }
-        payload.timeoutMs = timeoutMs;
-      }
-      // Only `--await` sets awaitPromise: the connector/extension must never infer it.
-      if (args.includes("--await")) payload.awaitPromise = true;
-      return withApprovalId(args, payload);
-    },
+      payload.timeoutMs = timeoutMs;
+    }
+    // Only `--await` sets awaitPromise: the connector/extension must never infer it.
+    if (args.includes("--await")) payload.awaitPromise = true;
+    return withApprovalId(args, payload);
   },
 };
+
+/**
+ * The behaviour map: `{@link chromeOpsSpec.ts}` owns the name / action / usage / summary metadata,
+ * this file only adds the payload constructor for each one.
+ *
+ * The completeness check lives one declaration up, on `CHROME_OPS_PAYLOADS`:
+ * `Record<ChromeOpsName, ...>` makes "spec entry without a payload" a compile error. Deliberately no
+ * `as` cast here — the annotation alone keeps TypeScript checking each merged object, so dropping a
+ * field (e.g. `payload`) inside `Object.fromEntries` also fails to compile instead of passing silently.
+ *
+ * The exported type stays `Record<string, ChromeSubcommandSpec>` because callers index it by a
+ * runtime string (`runChromeOpsCommand`), which the narrower `ChromeOpsName` union would reject.
+ */
+export const CHROME_OPS_SUBCOMMANDS: Record<string, ChromeSubcommandSpec> =
+  Object.fromEntries(
+    CHROME_OPS_SPEC_LIST.map((entry) => [
+      entry.name,
+      {
+        action: entry.action,
+        usage: entry.usage,
+        summary: entry.summary,
+        payload: CHROME_OPS_PAYLOADS[entry.name],
+      },
+    ]),
+  );
+
 
 export function renderChromeOpsHelp(): string {
   const lines = [
@@ -572,7 +569,7 @@ export async function runChromeOpsCommand(
   let result: unknown;
   try {
     const env = deps.env ?? process.env;
-    let targetBrowser: "chrome" | "firefox" | undefined = browserFlag;
+    let targetBrowser: "chrome" | "firefox" | "desktop" | undefined = browserFlag;
     let client: ChromeConnectorClient;
 
     if (deps.client) {
@@ -666,8 +663,16 @@ export async function runChromeOpsCommand(
       payload.tabId = String(activeTab.id);
     }
 
-    result = await requestBrowserShellAction({ browser: targetBrowser ?? "chrome", action: spec.action, payload, env,
-      execute: (action, next) => client.request(action, next) });
+    result =
+      targetBrowser === "desktop"
+        ? await client.request(spec.action, payload)
+        : await requestBrowserShellAction({
+            browser: targetBrowser ?? "chrome",
+            action: spec.action,
+            payload,
+            env,
+            execute: (action, next) => client.request(action, next),
+          });
   } catch (error) {
     const code =
       typeof (error as { code?: unknown })?.code === "string"

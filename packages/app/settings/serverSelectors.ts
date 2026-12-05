@@ -2,7 +2,6 @@
 // to the runtime owner directly; Redux updates no longer signal server changes.
 import { selectIdentityToken } from "identity/selectors";
 import { scopeGoogleSessionServers } from "core/googleSessionScope";
-import { getAllServers } from "database/actions/common";
 import { getRuntimeServerSnapshot, resolveCurrentServer, resolveSyncServers } from "./storeRuntimeServer";
 
 export const selectCurrentServer = (state: object) =>
@@ -14,5 +13,5 @@ export const selectRemoteSyncServers = selectSyncServers;
 export const selectIsAutoSync = (state: object) => getRuntimeServerSnapshot(state).isAutoSync;
 export const selectRemoteServers = (state: object) => {
   const current = selectRemoteServer(state);
-  return scopeGoogleSessionServers(selectIdentityToken(state), current, getAllServers(current, selectSyncServers(state)));
+  return scopeGoogleSessionServers(selectIdentityToken(state), current, current ? [current] : []);
 };

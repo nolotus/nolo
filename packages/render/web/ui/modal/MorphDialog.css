@@ -10,7 +10,7 @@
 
 .morph-dialog__content {
   width: min(720px, 100%);
-  max-height: min(800px, calc(100vh - 48px));
+  max-height: min(800px, calc(100dvh - 48px));
   overflow: auto;
   border: 1px solid var(--borderLight, #e5e7eb);
   border-radius: var(--radius-xl, 20px);

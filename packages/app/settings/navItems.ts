@@ -77,7 +77,7 @@ export const buildSettingNavItems = (t: TranslateFn) => {
     },
     {
       path: SettingRoutePaths.SETTING_MACHINES,
-      label: String(t("settings.nav.machines", "电脑")),
+      label: String(t("settings.nav.machines", "设备与算力")),
       Icon: LuLaptop,
     },
   ];

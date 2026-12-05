@@ -1,6 +1,8 @@
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 
+export type MachineNodeKind = "desktop" | "server" | "sandbox";
+
 export type MachineResourceTelemetry = {
   memoryCurrentBytes?: number;
   memoryMaxBytes?: number;
@@ -14,6 +16,7 @@ export type MachineHeartbeatInput = {
   arch?: unknown;
   connectorVersion?: unknown;
   capabilities?: unknown;
+  nodeKind?: unknown;
   telemetry?: unknown;
 };
 
@@ -24,6 +27,7 @@ export type MachineHeartbeat = {
   arch: string;
   connectorVersion?: string;
   capabilities: string[];
+  nodeKind?: MachineNodeKind;
   telemetry?: MachineResourceTelemetry;
 };
 
@@ -57,6 +61,15 @@ const normalizeRequiredString = (value: unknown, field: string) => {
   return value.trim();
 };
 
+export function normalizeMachineNodeKind(value: unknown): MachineNodeKind | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "desktop" || normalized === "server" || normalized === "sandbox") {
+    return normalized;
+  }
+  return undefined;
+}
+
 export function normalizeCapabilityList(value: unknown): string[] {
   return [...new Set(asTrimmedNonEmptyStringArray(value))];
 }
@@ -71,6 +84,8 @@ export function normalizeMachineHeartbeat(input: MachineHeartbeatInput): Machine
   };
   const connectorVersion = asOptionalTrimmedString(input.connectorVersion);
   if (connectorVersion) heartbeat.connectorVersion = connectorVersion;
+  const nodeKind = normalizeMachineNodeKind(input.nodeKind);
+  if (nodeKind) heartbeat.nodeKind = nodeKind;
   const telemetry = normalizeMachineTelemetry(input.telemetry);
   if (telemetry) heartbeat.telemetry = telemetry;
   return heartbeat;

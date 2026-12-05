@@ -25,7 +25,7 @@ import type {
 import type { AgentExecutionContextMetrics } from "./executionObservation";
 import { sanitizeToolCallPairing } from "./toolCallPairing";
 import {
-  clipToolText,
+  clipToolOutputForTool,
   isCompleteInstructionOutput,
   resolveToolOutputProfile,
 } from "../ai/agent/toolOutputPolicy";
@@ -377,7 +377,12 @@ export function projectToolContentForProvider(args: {
     1,
     args.maxChars - metadataSuffix.length - 120,
   );
-  let clipped = clipToolText(contentForProjection, initialBudget, headRatio);
+  let clipped = clipToolOutputForTool({
+    content: contentForProjection,
+    toolName: args.toolName,
+    maxChars: initialBudget,
+    headRatio,
+  });
   const wasClipped = clipped.length < contentForProjection.trim().length;
   const needsProjection = wasClipped || Boolean(metadataSuffix) || embeddedMetadataIndex >= 0;
   if (!needsProjection) return content;
@@ -414,7 +419,12 @@ export function projectToolContentForProvider(args: {
       1,
       args.maxChars - suffix(clipped.length).length - 2,
     );
-    clipped = clipToolText(contentForProjection, boundedBudget, headRatio);
+    clipped = clipToolOutputForTool({
+      content: contentForProjection,
+      toolName: args.toolName,
+      maxChars: boundedBudget,
+      headRatio,
+    });
     projected = `${clipped}\n\n${suffix(clipped.length)}`;
   }
   return projected.length <= args.maxChars

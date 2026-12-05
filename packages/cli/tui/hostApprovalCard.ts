@@ -23,7 +23,7 @@ import {
   HOST_APPROVAL_SUMMARY_LIMIT,
 } from "../client/hostApprovalFlow";
 import type { DialogAnchor, DialogHost } from "./dialogHost";
-import { displayWidth } from "./tuiAnsi";
+import { displayWidth , graphemeSegmenter } from "./tuiAnsi";
 import { safeApprovalMultilineText, safeApprovalSingleLineText } from "./askTextSanitize";
 import { renderDialogRow, renderDialogRule } from "./dialogFrame";
 import { describeBrowserApproval } from "../client/browserApprovalCopy";
@@ -57,7 +57,6 @@ const DETAIL_HEAD_SHARE = 0.4;
  * 按**字素簇**遍历（不是按码点）：`👨‍👩‍👧`、`👍🏽`、`⚠️` 这类组合序列必须整体计量，
  * 逐码点切分会把 ZWJ 序列拆成两半、宽度算错。
  */
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** 按字素簇逐段回调，供裁剪/折行共用（宽度用共享 displayWidth 量）。 */
 function eachGrapheme(text: string, visit: (segment: string, cells: number) => boolean | void): void {

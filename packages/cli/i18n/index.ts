@@ -95,6 +95,7 @@ const TOOL_LABELS: Record<string, { en: string; zh: string }> = {
   rememberMemory: { en: "Remember", zh: "记住" },
   queryMemory: { en: "Recall", zh: "查记忆" },
   deleteMemory: { en: "Forget", zh: "删记忆" },
+  manageMemory: { en: "Memory", zh: "记忆" },
   // Workspace / diagnostics
   searchWorkspace: { en: "Search workspace", zh: "搜索工作区" },
   // 同一工具在 web/server 工具面用 snake_case 命名（packages/ai/tools/index.ts）。
@@ -222,6 +223,7 @@ const TOOL_FAMILY_OVERRIDES: Record<string, ToolFamily> = {
   execShell: TOOL_FAMILIES.run,
   exec_shell: TOOL_FAMILIES.run,
   runCommand: TOOL_FAMILIES.run,
+  run_command: TOOL_FAMILIES.run,
   checkEnv: TOOL_FAMILIES.run,
   cliDoctor: TOOL_FAMILIES.run,
   cliWhoami: TOOL_FAMILIES.run,
@@ -305,8 +307,15 @@ export const TOOL_FAMILY_RULES: readonly ToolFamilyRule[] = [
   { id: "table", family: TOOL_FAMILIES.table, test: hasWord("table", "category", "categories") },
   // 进程与本地 task：launchProcess / listProcesses / taskWait / taskStop …
   { id: "process", family: TOOL_FAMILIES.process, test: hasWord("process", "task") },
-  // 智能体：startAgentRun / controlAgentRun / listAgents / readAgent / *AgentAutomation
-  { id: "agent", family: TOOL_FAMILIES.agent, test: hasWord("agent", "run", "completion") },
+  // 智能体：startAgentRun / controlAgentRun / listAgents / readAgent / *AgentAutomation / invoke_subagent
+  // 注意：以 `run` 开头的命令工具（如 run_command / runTests）留给下方 run 族，不在此处误判成智能体。
+  {
+    id: "agent",
+    family: TOOL_FAMILIES.agent,
+    test: (name) =>
+      hasWord("agent", "subagent", "completion")(name) ||
+      (hasWord("run")(name) && !startsWithWord("run")(name)),
+  },
   // 记忆：rememberMemory / queryMemory / deleteMemory
   { id: "memory", family: TOOL_FAMILIES.memory, test: hasWord("memory") },
   // 技能：loadSkill / evalSkill / doctorSkill / importSkill / createSkillDoc
@@ -319,8 +328,8 @@ export const TOOL_FAMILY_RULES: readonly ToolFamilyRule[] = [
   { id: "media", family: TOOL_FAMILIES.media, test: hasWord("image", "transcribe", "transcription", "speech", "ocr", "chart") },
   // 删除类：deleteDialogs / deleteSpaces（表格与记忆的删除已由更具体的族先命中）
   { id: "delete", family: TOOL_FAMILIES.delete, test: startsWithWord("delete", "remove") },
-  // 写入类：write* / edit* / apply* / create* / update* / import* / export* / convert* / translate*
-  { id: "write", family: TOOL_FAMILIES.write, test: startsWithWord("write", "edit", "apply", "create", "update", "import", "export", "convert", "translate") },
+  // 写入类：write* / edit* / apply* / create* / update* / import* / export* / convert* / translate* / submit*
+  { id: "write", family: TOOL_FAMILIES.write, test: startsWithWord("write", "edit", "apply", "create", "update", "import", "export", "convert", "translate", "submit") },
   // 读取/查询类：read* / query*（含 toolquery 这类带 query/read 的名字）
   { id: "read", family: TOOL_FAMILIES.read, test: hasWord("read", "query") },
   // 列表类：list*（空间、对话、用户空间）
@@ -384,6 +393,26 @@ export function toolFamilyLabel(icon: string): string {
  * order so this table reads like `nolo --help`.
  */
 export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
+  "sync devices": {
+    en: "List signed-in devices and storage roles",
+    zh: "列出已登录设备与分层存储角色",
+  },
+  "sync revoke": {
+    en: "Remotely revoke a device and request local cache wipe",
+    zh: "远程撤销设备并下发本地缓存擦除指令",
+  },
+  "sync wal-status": {
+    en: "Inspect R2 WAL shipper & replay status",
+    zh: "查看 R2 WAL 推送与重放状态",
+  },
+  "sync wal-replay": {
+    en: "Replay R2 WAL (user, space, or dialog-messages) onto this node",
+    zh: "将 R2 WAL（user / space / dialog-messages）重放到当前节点",
+  },
+  "sync migrate": {
+    en: "Migrate account snapshot & deduplicated blobs to another Nolo node",
+    zh: "将账号快照与去重文件迁移到另一台 Nolo 节点",
+  },
   "auth cooldown": {
     en: "List / clear credential availability cooldowns",
     zh: "列出 / 清除凭证可用性冷却",
@@ -814,16 +843,16 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     zh: "列出可控制的浏览器标签页",
   },
   "browser open-tab": {
-    en: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active]; active by default)",
-    zh: "在新标签页中打开 URL（--url <url> [--active|--active true|false|--no-active]，默认 active）",
+    en: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active] [--wait] [--wait-timeout-ms N]; active by default)",
+    zh: "在新标签页中打开 URL（--url <url> [--active|--active true|false|--no-active] [--wait] [--wait-timeout-ms N]，默认 active）",
   },
   "browser close-tab": {
     en: "Close a tab (--tab <id>)",
     zh: "关闭标签页（--tab <id>）",
   },
   "browser read-page": {
-    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text])",
-    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]）",
+    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--region <css>] [--offset N] [--filter <text>] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text])",
+    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--region <css>] [--offset N] [--filter <text>] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]）",
   },
   "browser click": {
     en: "Click an element (--tab <id> --ref|--selector [--settle-ms N (0..2000)])",
@@ -836,6 +865,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "browser select": {
     en: "Set a native <select> value and verify it (--tab <id> --ref|--selector --value <v>|--label <l>)",
     zh: "设置原生 <select> 的值并校验（--tab <id> --ref|--selector --value <v>|--label <l>）",
+  },
+  "browser list-options": {
+    en: "List a native <select>'s options without changing it (--tab <id> --ref|--selector)",
+    zh: "列出原生 <select> 的选项但不改变它（--tab <id> --ref|--selector）",
   },
   "browser upload": {
     en: "Upload files to a file input element (--tab <id> --ref|--selector --file <path>)",
@@ -886,16 +919,16 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     zh: "列出可控制的浏览器标签页（`nolo browser list-tabs` 的兼容别名）",
   },
   "chrome open-tab": {
-    en: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active]; active by default) (Compatibility alias of `nolo browser open-tab`)",
-    zh: "在新标签页中打开 URL（--url <url> [--active|--active true|false|--no-active]，默认 active）（`nolo browser open-tab` 的兼容别名）",
+    en: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active] [--wait] [--wait-timeout-ms N]; active by default) (Compatibility alias of `nolo browser open-tab`)",
+    zh: "在新标签页中打开 URL（--url <url> [--active|--active true|false|--no-active] [--wait] [--wait-timeout-ms N]，默认 active）（`nolo browser open-tab` 的兼容别名）",
   },
   "chrome close-tab": {
     en: "Close a tab (--tab <id>) (Compatibility alias of `nolo browser close-tab`)",
     zh: "关闭标签页（--tab <id>）（`nolo browser close-tab` 的兼容别名）",
   },
   "chrome read-page": {
-    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]) (Compatibility alias of `nolo browser read-page`)",
-    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]）（`nolo browser read-page` 的兼容别名）",
+    en: "Read a tab's text and interactive elements as elementRefs (--tab <id> [--region <css>] [--offset N] [--filter <text>] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]) (Compatibility alias of `nolo browser read-page`)",
+    zh: "以 elementRefs 读取标签页的文本与可交互元素（--tab <id> [--region <css>] [--offset N] [--filter <text>] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text]）（`nolo browser read-page` 的兼容别名）",
   },
   "chrome click": {
     en: "Click an element (--tab <id> --ref|--selector [--settle-ms N (0..2000)]) (Compatibility alias of `nolo browser click`)",
@@ -908,6 +941,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "chrome select": {
     en: "Set a native <select> value and verify it (--tab <id> --ref|--selector --value <v>|--label <l>) (Compatibility alias of `nolo browser select`)",
     zh: "设置原生 <select> 的值并校验（--tab <id> --ref|--selector --value <v>|--label <l>）（`nolo browser select` 的兼容别名）",
+  },
+  "chrome list-options": {
+    en: "List a native <select>'s options without changing it (--tab <id> --ref|--selector) (Compatibility alias of `nolo browser list-options`)",
+    zh: "列出原生 <select> 的选项但不改变它（--tab <id> --ref|--selector）（`nolo browser list-options` 的兼容别名）",
   },
   "chrome upload": {
     en: "Upload files to a file input element (--tab <id> --ref|--selector --file <path>) (Compatibility alias of `nolo browser upload`)",
@@ -1090,16 +1127,40 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     zh: "显示帮助",
   },
   "space list": {
-    en: "List joined spaces",
+    en: "List spaces",
     zh: "列出已加入的空间",
   },
   "space read": {
     en: "Read a space",
     zh: "读取空间",
   },
+  "space update": {
+    en: "Update a space's name, description, or visibility",
+    zh: "更新空间名称、描述或可见性",
+  },
   "space delete": {
-    en: "Delete spaces by safe filters",
-    zh: "按安全条件删除空间",
+    en: "Delete a space with item disposition and optional dry-run",
+    zh: "删除空间（支持内容处置与 dry-run）",
+  },
+  "space merge": {
+    en: "Merge one or more spaces into a target space",
+    zh: "将一个或多个空间合并到目标空间",
+  },
+  "space items": {
+    en: "List items in a space",
+    zh: "列出空间中的内容项",
+  },
+  "space move": {
+    en: "Move items to a target space or unlink them",
+    zh: "将内容项移动到目标空间或解除关联",
+  },
+  "space unlink": {
+    en: "Unlink items from a space without deleting them",
+    zh: "将内容项移出空间（不删除内容）",
+  },
+  "space delete-items": {
+    en: "Delete owned items and remove them from their space",
+    zh: "删除拥有的内容项并从空间移除",
   },
   "space category": {
     en: "Create or update a space category",

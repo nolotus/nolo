@@ -320,15 +320,19 @@
           justify-content: center;
           background: var(--background); 
           border: 1.5px solid var(--borderLight);
-          transition: all var(--motionDuration, 0.32s) var(--motionEaseTide, cubic-bezier(0.22, 1, 0.36, 1));
+          transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
           position: relative;
           overflow: hidden;
         }
         .theme-item:hover { 
           border-color: var(--border); 
           background: var(--backgroundAccent);
-          transform: translateY(-2px);
           box-shadow: 0 4px 12px rgba(0,0,0,0.06); 
+        }
+        @media (hover: hover) and (pointer: fine) {
+          .theme-item:hover {
+            transform: translateY(-2px);
+          }
         }
         .theme-item:active { 
           transform: translateY(0) scale(0.96); 

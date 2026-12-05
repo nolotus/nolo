@@ -13,6 +13,7 @@ import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { asTrimmedString } from "core/trimmedString";
+import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
 import { createDialogMessageKeyAndId } from "database/keys";
 import { ulid } from "database/utils/ulid";
 import { DataType } from "create/types";
@@ -728,8 +729,9 @@ export const streamAgentChatTurnHandler = async (
         // Explicit machine targets route on every client, including desktop and
         // the current machine. Keep the desktop stale-binding exclusion for
         // legacy agent machineId defaults; never reinterpret them as user intent.
-        if (hasExplicitMachineTarget || (agentConfig.apiSource === "cli" && !explicitTarget) || (boundMachineId && !getIsDesktopApp())) {
-            console.info("[streamAgentChatTurn] Triggered CLI/machine route. apiSource:", agentConfig.apiSource, "boundMachineId:", boundMachineId, "agentKey:", agentKey);
+        const isCliAgent = resolveAgentProviderMode(agentConfig) === "cli";
+        if (hasExplicitMachineTarget || (isCliAgent && !explicitTarget) || (boundMachineId && !getIsDesktopApp())) {
+            console.info("[streamAgentChatTurn] Triggered CLI/machine route. apiSource:", agentConfig.apiSource, "cliProvider:", agentConfig.cliProvider, "boundMachineId:", boundMachineId, "agentKey:", agentKey);
             const currentState = getState() as RootState;
             const w =
                 typeof globalThis !== "undefined" && (globalThis as any).window
@@ -1103,6 +1105,7 @@ export const streamAgentChatTurnHandler = async (
             }
 
             let accumulated = "";
+            let accumulatedThought = "";
             let cliCapabilityWarnings: string[] = [];
             let cliTurnUsage: any = null;
             const decoder = new TextDecoder();
@@ -1110,8 +1113,9 @@ export const streamAgentChatTurnHandler = async (
                 dialogId,
                 id: messageId,
                 dbKey: msgKey,
-                role: "assistant" as const,
                 content: accumulated,
+                ...(accumulatedThought ? { thinkContent: accumulatedThought } : {}),
+                role: "assistant" as const,
                 ...cliMessageMetadata,
                 userId: selectIdentityUserId(getState() as RootState),
             });
@@ -1159,6 +1163,18 @@ export const streamAgentChatTurnHandler = async (
                         if (payload.error) {
                             return { reject: payload.error };
                         }
+                        if (typeof payload.thought === "string" && payload.thought.length > 0) {
+                            accumulatedThought += payload.thought;
+                            dispatch(messageStreaming({
+                                id: messageId,
+                                dialogId,
+                                dbKey: msgKey,
+                                content: accumulated,
+                                thinkContent: accumulatedThought,
+                                role: "assistant",
+                                ...cliMessageMetadata,
+                            }));
+                        }
                         if (payload.chunk) {
                             accumulated += payload.chunk;
                             dispatch(messageStreaming({
@@ -1166,6 +1182,7 @@ export const streamAgentChatTurnHandler = async (
                                 dialogId,
                                 dbKey: msgKey,
                                 content: accumulated,
+                                ...(accumulatedThought ? { thinkContent: accumulatedThought } : {}),
                                 role: "assistant",
                                 ...cliMessageMetadata,
                             }));

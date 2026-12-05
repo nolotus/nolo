@@ -4,18 +4,30 @@
 // 避免 dev watch 下路由样式需要手动重新执行 one-shot build。
 
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { getRouteStyleTransformOptions } from "./webBuildPolicy.js";
 
 const routeStyleSourceCache = new Map();
 
-let cachedEsbuild;
-const getEsbuild = () => {
-  if (!cachedEsbuild) {
-    const require = createRequire(import.meta.url);
-    cachedEsbuild = require("esbuild");
+const transformRouteStyleCss = async (sourceCss, fileName, { env } = {}) => {
+  const options = getRouteStyleTransformOptions({ env });
+  if (!options.minify) {
+    return sourceCss;
   }
-  return cachedEsbuild;
+  const virtualEntry = `/route-styles/${fileName}`;
+  const build = await Bun.build({
+    entrypoints: [virtualEntry],
+    files: { [virtualEntry]: sourceCss },
+    minify: true,
+  });
+  if (!build.success || !build.outputs[0]) {
+    const logs = (build.logs ?? [])
+      .map((entry) => entry?.message ?? String(entry))
+      .join("\n");
+    throw new Error(
+      `[routeStyles] Bun.build failed for ${fileName}: ${logs || "no output"}`
+    );
+  }
+  return await build.outputs[0].text();
 };
 
 /**
@@ -130,13 +142,10 @@ export const copyRouteStyles = async ({
       ) {
         return;
       }
-      const result = await getEsbuild().transform(
-        sourceCss,
-        getRouteStyleTransformOptions({ env })
-      );
-      // Banner after transform: legalComments:"none" (and minify) strip comments.
+      const transformedCss = await transformRouteStyleCss(sourceCss, fileName, { env });
+      // Banner after transform: minify strips comments.
       const banner = `${GENERATED_BANNER_PREFIX} from ${sourceList.join(", ")} — do not edit. */\n`;
-      await writeFile(outputPath, banner + result.code);
+      await writeFile(outputPath, banner + transformedCss);
       routeStyleSourceCache.set(outputPath, sourceCss);
     })
   );

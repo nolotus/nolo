@@ -55,6 +55,7 @@ export const DEFAULT_LOCAL_TOOLS = new Set([
   // runtime-internal.
   "taskWait",
   "taskStop",
+  "manageProcess",
   // Scheduling tools: forking/observing sub-agents is a declared capability
   // of capable agents, and the blast radius is strictly narrower than
   // execShell (already default-enabled). Requiring an env allowlist for these
@@ -94,6 +95,7 @@ export function normalizeLocalToolName(toolName: string) {
 export const COMMAND_EXECUTING_TOOL_NAMES = [
   "execShell",
   "launchProcess",
+  "manageProcess",
   "execBash",
 ] as const;
 
@@ -240,7 +242,31 @@ export async function runExecShellGates(args: {
       : {}),
   };
 
-  if (normalizeLocalToolName(args.toolName) !== "execShell") {
+  const normalizedTool = normalizeLocalToolName(args.toolName);
+  if (normalizedTool === "manageProcess") {
+    let parsedMp: unknown = args.callArguments;
+    if (typeof parsedMp === "string") {
+      try {
+        parsedMp = JSON.parse(parsedMp);
+      } catch {
+        parsedMp = {};
+      }
+    }
+    const mpRecord =
+      parsedMp && typeof parsedMp === "object" && !Array.isArray(parsedMp)
+        ? (parsedMp as Record<string, unknown>)
+        : {};
+    const mpAction = typeof mpRecord.action === "string" ? mpRecord.action.trim().toLowerCase() : "";
+    if (mpAction === "launch") {
+      const hostExecutedResult = await evaluateExecShellDestructiveGuard(mpRecord, opts as any);
+      if (hostExecutedResult) {
+        return { kind: "handled", result: hostExecutedResult };
+      }
+      opts.confirmed = true;
+    }
+    return { kind: "pass", opts };
+  }
+  if (normalizedTool !== "execShell") {
     return { kind: "pass", opts };
   }
 

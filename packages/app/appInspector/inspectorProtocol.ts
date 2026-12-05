@@ -56,7 +56,7 @@ export function buildInspectorClientScript(previewBar?: PreviewToolbarConfig): s
   function ensureOverlay() {
     if (overlay) return overlay;
     overlay = doc.createElement("div");
-    overlay.style.cssText = "position:absolute;pointer-events:none;border:2px solid #3b82f6;background:rgba(59,130,246,0.1);z-index:2147483646;box-sizing:border-box;transition:all 0.08s ease-out;";
+    overlay.style.cssText = "position:absolute;pointer-events:none;border:2px solid #3b82f6;background:rgba(59,130,246,0.1);z-index:2147483646;box-sizing:border-box;transition:top 80ms ease-out,left 80ms ease-out,width 80ms ease-out,height 80ms ease-out,opacity 80ms ease-out;";
     label = doc.createElement("div");
     label.style.cssText = "position:absolute;top:-24px;left:-2px;background:#3b82f6;color:#fff;padding:2px 6px;font:12px/1.4 ui-monospace,monospace;border-radius:4px 4px 0 0;white-space:nowrap;";
     overlay.appendChild(label);

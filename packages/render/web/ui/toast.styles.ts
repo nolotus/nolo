@@ -61,16 +61,19 @@ export const toastStyles = stylex.create({
     transition: {
       default: `transform var(--motionDuration, 320ms) ${motionEase}, opacity var(--motionDuration, 320ms) ${motionEase}, background-color var(--motionDuration, 150ms) ease, border-color var(--motionDuration, 150ms) ease, box-shadow var(--motionDuration, 150ms) ease`,
       "@media (prefers-reduced-motion: reduce)":
-        "transform 0ms, opacity 0ms, background-color 0ms, border-color 0ms, box-shadow 0ms",
+        "opacity 150ms ease, background-color 150ms ease, border-color 150ms ease",
     },
     ":focus-visible": {
       outline:
         "2px solid var(--focus, var(--primaryGhost, rgba(22, 119, 255, 0.22)))",
       outlineOffset: 2,
     },
-    // 进出场：右滑出视口
+    // 进出场：右滑出视口（减弱动态效果下仅保留淡入淡出）
     "[data-starting-style], [data-ending-style]": {
-      transform: "translateX(calc(100% + var(--space-8, 32px)))",
+      transform: {
+        default: "translateX(calc(100% + var(--space-8, 32px)))",
+        "@media (prefers-reduced-motion: reduce)": "none",
+      },
       opacity: 0,
     },
     // 锚定到源元素的 toast 收窄并贴住视口右缘
@@ -155,8 +158,9 @@ export const toastStyles = stylex.create({
     cursor: "pointer",
     WebkitTapHighlightColor: "transparent",
     transition: {
-      default: "background-color 150ms ease, color 150ms ease",
-      "@media (prefers-reduced-motion: reduce)": "background-color 0ms, color 0ms",
+      default:
+        "background-color 150ms ease, color 150ms ease, transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))",
+      "@media (prefers-reduced-motion: reduce)": "background-color 150ms ease, color 150ms ease",
     },
     ":hover": {
       backgroundColor: "var(--primaryGhostHover, rgba(59, 130, 246, 0.18))",
@@ -168,6 +172,10 @@ export const toastStyles = stylex.create({
     },
     ":active": {
       backgroundColor: "var(--primaryGhostActive, rgba(59, 130, 246, 0.26))",
+      transform: {
+        default: "scale(0.97)",
+        "@media (prefers-reduced-motion: reduce)": "none",
+      },
     },
   },
   // ── Close Button ──
@@ -191,9 +199,9 @@ export const toastStyles = stylex.create({
     WebkitTapHighlightColor: "transparent",
     transition: {
       default:
-        "background-color var(--motionDuration, 150ms) ease, color var(--motionDuration, 150ms) ease",
+        "background-color var(--motionDuration, 150ms) ease, color var(--motionDuration, 150ms) ease, transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))",
       "@media (prefers-reduced-motion: reduce)":
-        "background-color 0ms, color 0ms",
+        "background-color 150ms ease, color 150ms ease",
     },
     ":hover": {
       backgroundColor: "var(--activeBg, var(--backgroundTertiary, #e4e4e7))",
@@ -205,6 +213,10 @@ export const toastStyles = stylex.create({
     },
     "[data-pressed]": {
       backgroundColor: "var(--activeBg, var(--backgroundTertiary, #e4e4e7))",
+      transform: {
+        default: "scale(0.95)",
+        "@media (prefers-reduced-motion: reduce)": "none",
+      },
     },
   },
 });

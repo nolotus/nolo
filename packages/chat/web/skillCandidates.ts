@@ -71,15 +71,66 @@ export async function loadSpaceSkillCandidates(
       return null;
     }
   };
+  const isScanUnsupported = (status: number) => status === 404 || status === 405 || status === 501;
+  const scanPrefix = async (
+    prefix: string,
+  ): Promise<{ status: "ok"; entries: Array<{ key: string; value: unknown; tombstone?: boolean }> } | { status: "unsupported" } | { status: "error" }> => {
+    const collected: Array<{ key: string; value: unknown; tombstone?: boolean }> = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 50; page++) {
+      if (signal?.aborted) return { status: "error" };
+      const params = new URLSearchParams({ prefix, limit: "500" });
+      if (cursor) params.set("cursor", cursor);
+      let res: Response;
+      try {
+        res = await request(`${server}/api/v1/db/scan?${params.toString()}`, { headers, signal });
+      } catch {
+        return { status: "error" };
+      }
+      if (isScanUnsupported(res.status)) {
+        return page === 0 ? { status: "unsupported" } : { status: "error" };
+      }
+      if (!res.ok) return { status: "error" };
+      let payload: any;
+      try {
+        payload = await res.json();
+      } catch {
+        return { status: "error" };
+      }
+      if (!isRecord(payload) || payload.schemaVersion !== 1 || !Array.isArray(payload.entries)) {
+        return page === 0 ? { status: "unsupported" } : { status: "error" };
+      }
+      for (const entry of payload.entries) {
+        if (isRecord(entry) && typeof entry.key === "string") {
+          collected.push({ key: entry.key, value: entry.value, tombstone: Boolean(entry.tombstone) });
+        }
+      }
+      if (!payload.hasMore) return { status: "ok", entries: collected };
+      if (typeof payload.nextCursor !== "string" || !payload.nextCursor) return { status: "error" };
+      cursor = payload.nextCursor;
+    }
+    return { status: "error" };
+  };
+
   try {
-    const response = await request(`${server}/rpc/getUserSpaceMemberships`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: currentUserId }),
-      signal,
-    });
-    if (!response.ok) return [];
-    const memberships: unknown = await response.json();
+    let memberships: unknown = null;
+    const scanMem = await scanPrefix(`usr:${currentUserId}:sp:`);
+    if (scanMem.status === "ok") {
+      memberships = scanMem.entries
+        .filter((e) => !e.tombstone && isRecord(e.value))
+        .map((e) => e.value);
+    } else if (scanMem.status === "unsupported") {
+      const response = await request(`${server}/rpc/getUserSpaceMemberships`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUserId, pureRead: true }),
+        signal,
+      });
+      if (!response.ok) return [];
+      memberships = await response.json();
+    } else {
+      return [];
+    }
     if (!Array.isArray(memberships)) return [];
     const spaceIds = [...new Set(memberships.flatMap((membership) => {
       if (!isRecord(membership) || isTombstoneRecord(membership) ||
@@ -88,8 +139,24 @@ export async function loadSpaceSkillCandidates(
       return [membership.spaceId.trim()];
     }))];
     const groups = await Promise.all(spaceIds.map(async (spaceId) => {
-      const space = await read(createSpaceKey.space(spaceId));
-      return collectSkillCandidatesFromSpace(space);
+      const itemPrefix = `sp:${spaceId}:item:`;
+      const scanItems = await scanPrefix(itemPrefix);
+      if (scanItems.status === "ok") {
+        const contents: Record<string, unknown> = {};
+        for (const entry of scanItems.entries) {
+          if (entry.tombstone || !entry.key.startsWith(itemPrefix)) continue;
+          const contentKey = entry.key.slice(itemPrefix.length);
+          if (contentKey && isRecord(entry.value) && !isTombstoneRecord(entry.value)) {
+            contents[contentKey] = entry.value;
+          }
+        }
+        return collectSkillCandidatesFromSpace({ contents });
+      }
+      if (scanItems.status === "unsupported") {
+        const space = await read(createSpaceKey.space(spaceId));
+        return collectSkillCandidatesFromSpace(space);
+      }
+      return [];
     }));
     const indexed = [...new Map(groups.flat().map((entry) => [entry.dbKey, entry])).values()];
     const verified = await Promise.all(indexed.map(async (entry) => {

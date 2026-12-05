@@ -75,14 +75,19 @@ const ATTACHMENTS_PREVIEW_STYLES = `
     border-radius: var(--radius-xs);
     border: 1px solid var(--border);
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: border-color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), box-shadow 160ms ease;
     display: block;
   }
 
   .image-content:hover {
     border-color: var(--primary);
-    transform: scale(1.05);
     box-shadow: 0 4px 12px var(--shadowMedium);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .image-content:hover {
+      transform: scale(1.05);
+    }
   }
 
   .image-content:focus-visible {
@@ -101,7 +106,7 @@ const ATTACHMENTS_PREVIEW_STYLES = `
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: opacity 150ms ease, background-color 150ms ease, transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
     z-index: 2;
     box-shadow: 0 2px 4px var(--shadowMedium);
   }
@@ -230,7 +235,7 @@ const ATTACHMENTS_PREVIEW_STYLES = `
   }
 
   :root[data-nolo-attachment-transition="1"]::view-transition-old(*) {
-    animation: attachment-thumb-shrink-away 200ms cubic-bezier(0.4, 0, 1, 1) both;
+    animation: attachment-thumb-shrink-away 200ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
   }
 
   :root[data-nolo-attachment-transition="1"]::view-transition-new(*) {

@@ -19,9 +19,15 @@ export const resolveAgentReadServers = ({
   dbKey: string;
   configuredServers: string[];
 }): string[] => {
-  const normalized = configuredServers.map(normalizeServer);
+  const normalized = configuredServers
+    .filter((server): server is string => typeof server === "string" && server.trim().length > 0)
+    .map(normalizeServer);
+  const home = normalized.length > 0 ? [normalized[0]] : [];
   if (!isBuiltinPlatformAgentKey(dbKey)) {
-    return Array.from(new Set(normalized));
+    return home;
   }
-  return Array.from(new Set([...normalized, ...NOLO_CLUSTER_SERVERS]));
+  const publicCatalogFallback = NOLO_CLUSTER_SERVERS[0];
+  return publicCatalogFallback
+    ? Array.from(new Set([...home, publicCatalogFallback]))
+    : home;
 };

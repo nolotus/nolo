@@ -6,6 +6,7 @@
 // share one atomic batch endpoint instead of proliferating per-subresource REST calls.
 
 import { normalizeSpaceId } from "create/space/spaceKeys";
+import { invalidateMembershipFetchCache } from "./spaceDirectoryScan";
 import {
   callSpaceApi,
   SpaceApiError,
@@ -106,5 +107,15 @@ export async function mutateDbOps(
       `At most ${MAX_DB_MUTATE_OPS} operations are allowed per mutate batch.`,
     );
   }
-  return callSpaceApi<DbMutateResponse>(state, "POST", "/api/v1/db/mutate", { ops }, options);
+  const result = await callSpaceApi<DbMutateResponse>(
+    state,
+    "POST",
+    "/api/v1/db/mutate",
+    { ops },
+    options,
+  );
+  if (ops.some((o) => /^sp:[^:]+:(meta$|cat:|mem:)/.test(o.key))) {
+    invalidateMembershipFetchCache();
+  }
+  return result;
 }

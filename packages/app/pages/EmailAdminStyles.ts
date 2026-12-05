@@ -34,7 +34,7 @@ export const emailAdminStyles = stylex.create({
       default: "24px",
       "@media (max-width: 720px)": "14px",
     },
-    minHeight: "100vh",
+    minHeight: "100svh",
     color: "var(--text)",
   },
 

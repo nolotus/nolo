@@ -154,9 +154,9 @@ export const useOnKeyDown = (editor: Editor) => {
 
             if (isEmptyItem) {
               // Empty list item exits the list, which matches mainstream document editors.
-              Transforms.setNodes(
+              Transforms.setNodes<Element>(
                 editor,
-                { type: "paragraph" } as Partial<Element>,
+                { type: "paragraph" },
                 { at: listItemPath }
               );
               Transforms.unsetNodes(editor, "checked", { at: listItemPath });

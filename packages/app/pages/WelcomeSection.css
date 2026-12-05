@@ -377,12 +377,12 @@
         .ws-zap-icon { fill: currentColor; }
 
         .ws-bloom-beams { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 1; }
-        .ws-beam { stroke: var(--ws-primary); stroke-width: 2; stroke-dasharray: 5; opacity: 0; transition: all 0.5s ease; }
+        .ws-beam { stroke: var(--ws-primary); stroke-width: 2; stroke-dasharray: 5; opacity: 0; transition: opacity 0.4s ease, stroke-dashoffset 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
         .ws-card-create:hover .ws-beam { opacity: 0.3; stroke-dashoffset: -10; }
 
         .ws-bloom-item {
            position: absolute; display: flex; flex-direction: column; align-items: center; gap: 8px;
-           transition: all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+           transition: opacity 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), top 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), bottom 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), left 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), right 0.4s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
            opacity: 0.5; transform: scale(0.8);
         }
         .item-doc { top: 20px; left: calc(50% - 20px); }

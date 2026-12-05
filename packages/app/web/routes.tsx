@@ -41,6 +41,7 @@ const PluginConfigPage = lazy(() => import("ai/agent/web/PluginConfigPage"));
 const MyContentPage = lazy(() => import("app/pages/MyContentPage"));
 const ShareCommunityPage = lazy(() => import("app/pages/ShareCommunityPage"));
 const NotificationsPage = lazy(() => import("app/pages/NotificationsPage"));
+const AutomationsPage = lazy(() => import("app/pages/AutomationsPage"));
 const BrowserPage = lazy(() => import("app/pages/browser-workbench/BrowserPage"));
 const BrowserFixturePage = lazy(
   () => import("app/pages/browser-workbench/BrowserFixturePage"),
@@ -232,6 +233,10 @@ export const routes = () => [
         element: withSuspense(<SpaceInvite />, "空间邀请"),
       },
       spaceRoutes,
+      {
+        path: AppRoutePaths.AUTOMATIONS.slice(1),
+        element: withSuspense(<AutomationsPage />, "自动化"),
+      },
       {
         path: "explore",
         element: withSuspense(<AgentExplore />, "智能体广场"),

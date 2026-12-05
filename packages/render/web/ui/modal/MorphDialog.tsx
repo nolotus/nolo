@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import {
   cardSurfaceViewTransitionName,
   prefersReducedMotion,
+  scheduleViewTransitionCapture,
   viewTransitionStyle,
 } from "app/viewTransitions";
 import { useFocusTrap } from "./useFocusTrap";
@@ -80,20 +81,29 @@ export const runMorphDialogTransition = (
     onAfterFinished?.();
     return;
   }
-  onBeforeUpdate?.();
-  const transition = doc.startViewTransition(() => {
-    flushSync(() => {
+  scheduleViewTransitionCapture(doc, () => {
+    if (typeof doc.startViewTransition !== "function") {
+      onBeforeUpdate?.();
       update();
-    });
-    // State commit is flushed; the new snapshot has not been captured yet.
-    onAfterUpdate?.();
-  });
-  // A rejected transition must never become an unhandled rejection.
-  Promise.resolve(transition?.finished)
-    .catch(() => undefined)
-    .finally(() => {
+      onAfterUpdate?.();
       onAfterFinished?.();
+      return;
+    }
+    onBeforeUpdate?.();
+    const transition = doc.startViewTransition(() => {
+      flushSync(() => {
+        update();
+      });
+      // State commit is flushed; the new snapshot has not been captured yet.
+      onAfterUpdate?.();
     });
+    // A rejected transition must never become an unhandled rejection.
+    Promise.resolve(transition?.finished)
+      .catch(() => undefined)
+      .finally(() => {
+        onAfterFinished?.();
+      });
+  });
 };
 
 /** Portal-backed dialog whose shared name is swapped atomically with its card. */

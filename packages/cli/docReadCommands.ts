@@ -20,6 +20,33 @@ function printSkillDocReadUsage(output: { write(chunk: string): unknown }) {
   output.write(t("docCmd.skillReadUsage"));
 }
 
+const DOC_READ_VALUE_FLAGS = new Set([
+  "--id",
+  "--key",
+  "--server",
+  "--server-url",
+  "--token",
+  "--machine-key",
+  "--sync",
+  "--kind",
+]);
+
+export function readPositionalDocRef(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") {
+      return args[i + 1]?.trim() || undefined;
+    }
+    if (arg.startsWith("-")) {
+      if (DOC_READ_VALUE_FLAGS.has(arg)) i += 1;
+      continue;
+    }
+    const trimmed = arg.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
 async function runReadCommand(
   args: string[],
   deps: DocWriteDeps,
@@ -30,8 +57,18 @@ async function runReadCommand(
     return 0;
   }
 
-  const explicitId = readOption(args, "--id");
-  const explicitKey = readOption(args, "--key");
+  let explicitId = readOption(args, "--id");
+  let explicitKey = readOption(args, "--key");
+  if (!explicitId && !explicitKey) {
+    const positional = readPositionalDocRef(args);
+    if (positional) {
+      if (positional.startsWith("page-") || positional.startsWith("skill-")) {
+        explicitKey = positional;
+      } else {
+        explicitId = positional;
+      }
+    }
+  }
   if (!explicitId && !explicitKey) {
     options.usage(process.stderr);
     return 1;

@@ -85,17 +85,8 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-.memory-spin {
-  animation: memory-spin 1s linear infinite;
-}
-
-@keyframes memory-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.nolo-spin {
+  animation: nolo-spin 1s linear infinite;
 }
 
 .memory-toolbar {

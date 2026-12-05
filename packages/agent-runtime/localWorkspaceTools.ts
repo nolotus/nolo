@@ -73,6 +73,7 @@ import {
 type LocalWorkspaceToolArgs = {
   workspaceRoot: string;
   commandTimeoutMs?: number;
+  maxCommandTimeoutMs?: number;
   commandOutputLimit?: number;
   commandPrefix?: string[];
   /**
@@ -182,6 +183,7 @@ export {
 };
 
 type WorkspaceFileArgs = {
+  action?: unknown;
   raw?: unknown;
   files?: unknown;
   force?: unknown;
@@ -2229,6 +2231,7 @@ async function execShellTool(args: {
   call: AgentRuntimeToolCallInput;
   workspaceRoot: string;
   commandTimeoutMs?: number;
+  maxCommandTimeoutMs?: number;
   commandOutputLimit?: number;
   commandPrefix?: string[];
   restrictToWorkspace?: boolean;
@@ -2247,6 +2250,7 @@ async function execShellTool(args: {
     {
       workspaceRoot: args.workspaceRoot,
       commandTimeoutMs: args.commandTimeoutMs,
+      maxCommandTimeoutMs: args.maxCommandTimeoutMs,
       commandOutputLimit: args.commandOutputLimit,
       commandPrefix: args.commandPrefix,
       restrictToWorkspace: args.restrictToWorkspace,
@@ -2905,6 +2909,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
       call,
       workspaceRoot: args.workspaceRoot,
       commandTimeoutMs: args.commandTimeoutMs,
+      maxCommandTimeoutMs: args.maxCommandTimeoutMs,
       commandOutputLimit: args.commandOutputLimit,
       commandPrefix: [
         ...(args.execShellCommandPrefix ?? []),
@@ -2944,6 +2949,41 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
     }),
     taskStop: (call: AgentRuntimeToolCallInput) => taskStopTool({ call }),
     tasks: (call: AgentRuntimeToolCallInput) => tasksTool({ call }),
+    manageProcess: async (
+      call: AgentRuntimeToolCallInput,
+      opts?: { abortSignal?: AbortSignal },
+    ) => {
+      const parsed = parseWorkspaceToolArguments(call.arguments);
+      const effectiveAbortSignal = opts?.abortSignal ?? args.abortSignal;
+      const action = typeof parsed.action === "string"
+        ? parsed.action.trim().toLowerCase()
+        : "";
+      if (action === "launch") {
+        return launchProcessTool({
+          call,
+          workspaceRoot: args.workspaceRoot,
+          commandPrefix: args.commandPrefix,
+          restrictToWorkspace: args.restrictShellToWorkspace,
+          abortSignal: effectiveAbortSignal,
+        });
+      }
+      if (action === "list") return listProcessesTool({ call });
+      if (action === "read") return readProcessOutputTool({ call, abortSignal: effectiveAbortSignal });
+      if (action === "wait") return taskWaitTool({ call });
+      if (action === "stop") return taskStopTool({ call });
+      return {
+        content: JSON.stringify({
+          ok: false,
+          error: `manageProcess requires valid action (launch|list|read|wait|stop); got "${action}"`,
+        }),
+        metadata: {
+          status: "invalid-arguments",
+          error: true,
+          failed: true,
+          tool: "manageProcess",
+        },
+      };
+    },
     openDesktopPreview: (call: AgentRuntimeToolCallInput) => openDesktopPreviewTool({ call }),
   };
 }

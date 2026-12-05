@@ -33,6 +33,7 @@ export const GROUP_ORDER = [
   "run",
   "chat",
   "auth",
+  "sync",
   "doc",
   "skill-doc",
   "skill",

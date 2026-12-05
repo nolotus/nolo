@@ -123,7 +123,7 @@ const ShareImportPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const currentToken = useToken();
   const currentUserId = useUserId();
-  const { currentServer, syncServers, localRuntimeOrigin } =
+  const { currentServer, localRuntimeOrigin } =
     useRuntimeSnapshot();
 
   const dbKey = token ? shareKey.create(token) : "";
@@ -154,11 +154,9 @@ const ShareImportPage: React.FC = () => {
       buildShareReadServerCandidates({
         currentOrigin: localRuntimeOrigin,
         currentServer,
-        syncServers,
       }),
-    [localRuntimeOrigin, currentServer, syncServers]
+    [localRuntimeOrigin, currentServer]
   );
-  const serverCandidatesKey = serverCandidates.join("\n");
 
   const normalizeShareError = (message: string): string => {
     if (message.includes("Failed to fetch data for key")) {
@@ -264,11 +262,9 @@ const ShareImportPage: React.FC = () => {
     const currentOrigin =
       typeof window === "undefined" ? null : normalizeShareReadServerOrigin(window.location.origin);
 
-    // Rebuild from stable key so the effect depends on content, not array identity.
     const tableServers = buildShareReadServerCandidates({
       currentOrigin,
       currentServer,
-      syncServers: serverCandidatesKey ? serverCandidatesKey.split("\n") : [],
       originServer,
     });
 
@@ -341,7 +337,7 @@ const ShareImportPage: React.FC = () => {
       window.removeEventListener("focus", handleWindowFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [currentServer, serverCandidatesKey, shared, token]);
+  }, [currentServer, shared, token]);
 
   const dialogMessages = useMemo<any[]>(() => {
     if (shared?.type !== DataType.DIALOG) return [];

@@ -9,7 +9,6 @@ import { fileKey } from "../keys";
 import { recordWebSpaceUploadFileId as recordSpaceUploadFileId } from "../spaceUploadFileMapping";
 import {
   resolveUploadReplicationServers,
-  scheduleUploadReplication,
   uploadToCurrentServer,
 } from "./replication";
 import { DataType } from "create/types";
@@ -50,13 +49,7 @@ const saveToClientDb = async (
  * 设计要点：
  * - 以 fileId 作为文件唯一 ID；
  * - 本地 IndexedDB 完整缓存一份（离线可用）；
- * - 按 tenantId（通常为 userId）通过 hash ring 选择若干服务器写入完整副本；
- * - 服务器只需跑单机 fileService，不感知 ring/tenant。
- *
- * 将来扩容到几十台服务器：
- * - 只需要在设置里增加/调整 syncServers 列表；
- * - getAllServers + planServersForTenant 会自动把新节点纳入分布；
- * - 无需修改业务调用代码。
+ * - A2-Thin 单 home 权威：仅上传到单个权威主服务器（resolveUploadReplicationServers / uploadToCurrentServer），不再向次级 syncServers fan-out。
  */
 export const uploadFileAction = async (
   uploadConfig: UploadOwnershipClaim & {
@@ -123,11 +116,6 @@ export const uploadFileAction = async (
     await saveToClientDb(clientDb, finalDbKey, fileMetadata);
 
     // 4. 将原始文件存入 IndexedDB / Native Storage
-    // 本地以 fileId 为 key 缓存内容（离线使用）
-    // 在 RN 环境下，saveFileToIndexedDb 实际上是存储文件路径引用
-    // 音视频大文件（几十 MB）整份写 IndexedDB 要数秒，不能挡在上传前面：
-    // 与主副本上传并行，上传完成后再等它收尾（保持「action 返回时本地已缓存」
-    // 的既有契约）。其它文件维持原先「先缓存再上传」的顺序。
     const cacheLocally = async () => {
       try {
         await saveFileToIndexedDb(fileId, file);
@@ -143,9 +131,7 @@ export const uploadFileAction = async (
       await cacheLocally();
     }
 
-    // 5. 基于用户 authority 选择 primary；无 authority 时退回 tenant placement。
-    //    - 用户搬家或自建服务器时，文件元数据和内容先写入 owner authority
-    //    - 副本仍由 syncServers 提供冗余
+    // 5. 解析单个权威主服务器并直接上传（无次级 syncServers fan-out）
     const tenantId = userId || "default";
     const uploadReplicationConfig = {
       file,
@@ -178,10 +164,6 @@ export const uploadFileAction = async (
     }
     if (primaryUploadServer && !primaryUploadSucceeded) {
       if (ownerType === "space") {
-        // 归属声明失败绝不降级成 user 归属：静默退回个人归属正是本阶段要消灭的问题
-        // （成员随后读不到原件、且没有任何错误提示）。这里保持失败，但给出可操作信息：
-        // 主副本服务器由 authority 规划决定（可能是用户自建服务器），其上可能还没有
-        // 该 Space 投影，或调用者不是该 Space 的成员。
         throw new Error(
           `Upload into Space "${spaceId}" failed on ${primaryUploadServer}: ` +
             `the Space may not be synced to that server, or you are not allowed to upload into it there. ` +
@@ -197,28 +179,18 @@ export const uploadFileAction = async (
       await recordSpaceUploadFileId(clientDb, userId, finalDbKey, fileId);
     }
 
-    const serversToUse = scheduleUploadReplication({
-      currentServer,
-      syncServers,
-      tenantId,
-      uploadConfig: uploadReplicationConfig,
-      state,
-      excludeServers: primaryUploadServer ? [primaryUploadServer] : [],
-    });
-
-    if (!primaryUploadServer && !serversToUse.length) {
+    if (!primaryUploadServer) {
       logger.warn(
         { finalDbKey, fileName, tenantId },
-        "[uploadFileAction] No replication servers available, file metadata only saved locally."
+        "[uploadFileAction] No upload server available, file metadata only saved locally."
       );
       return fileMetadata;
     }
 
     logger.debug(
-      { primaryUploadServer, currentServer, serversToUse, tenantId },
-      `[uploadFileAction] Uploaded primary copy for ${fileName} and scheduled background sync to ${serversToUse.length} additional servers.`
+      { primaryUploadServer, currentServer, tenantId },
+      `[uploadFileAction] Uploaded copy for ${fileName} to authoritative home server.`
     );
-    // 8. 返回本地保存的元数据
     return fileMetadata;
   } catch (error: any) {
     const errorMessage = `Upload action failed for ${customKey}: ${error?.message || "Unknown error"

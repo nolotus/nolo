@@ -31,8 +31,44 @@ import {
   closeAgyAcpSession,
   getAgyAcpSession,
   isAgyAcpEnabled,
+  isAgyAcpProcessPerSessionEnabled,
+  prewarmAgyAcpSession,
+  type AgyAcpMcpServerConfig,
+} from "./executors/agyAcpClient";
+export {
+  adoptAgyAcpSession,
+  closeAgyAcpSession,
+  getAgyAcpSession,
+  isAgyAcpEnabled,
+  isAgyAcpProcessPerSessionEnabled,
+  prewarmAgyAcpSession,
+  type AgyAcpMcpServerConfig,
 } from "./executors/agyAcpClient";
 import { buildCliPrompt } from "./cliPrompt";
+import { resolveAgyAcpMcpServers } from "./executors/agyAcpMcpConfig";
+import {
+  adoptSharedAgySession,
+  closeSharedAgySession,
+  hasSharedAgySessionHistory,
+  isAgyAcpSharedDaemonEnabled,
+  isSharedAgyDaemonWarm,
+  prewarmSharedAgyDaemon,
+  prewarmSharedAgySession,
+  promptSharedAgySession,
+  runOneShotSharedAgyPrompt,
+} from "./executors/agyAcpSharedDaemon";
+export {
+  adoptSharedAgySession,
+  closeSharedAgySession,
+  hasSharedAgySessionHistory,
+  isAgyAcpSharedDaemonEnabled,
+  isSharedAgyDaemonWarm,
+  prewarmSharedAgyDaemon,
+  prewarmSharedAgySession,
+  runOneShotSharedAgyPrompt,
+} from "./executors/agyAcpSharedDaemon";
+export { resolveAgyAcpMcpServers } from "./executors/agyAcpMcpConfig";
+import { hasReasoningEffortSuffix } from "./defaultReasoningEffort";
 import type { CliProvider } from "./cliProviders";
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
@@ -70,8 +106,13 @@ export interface CliExecuteOptions {
   thinkingBudget?: number;
   /** 图片输入（本地路径 / data URL / file URL）。materialize 由内部处理。 */
   imageInputs?: CliImageInput[];
+  onThoughtChunk?: (chunk: string) => void;
   onToolEvent?: AgentRuntimeCompleteOptions["onToolEvent"];
   toolEventRound?: number;
+  /** ACP `session/new` & `session/load` 注入的 MCP servers（仅 ACP provider 使用）。 */
+  mcpServers?: AgyAcpMcpServerConfig[];
+  /** 开启 `agy acp --process-per-session` 隔离 worker 模式。 */
+  processPerSession?: boolean;
   /**
    * When aborted (client stop / request disconnect), kill the running CLI
    * child process. Desktop stop button depends on this for local CLI agents.
@@ -168,6 +209,10 @@ type CliSessionMessage = {
 };
 
 const DEFAULT_AGY_TIMEOUT_MS = 600_000;
+// ACP sessions already run an activity/tool-aware noOutputTimeoutMs stall watchdog;
+// do not artificially kill active long-running turns (e.g. model downloads / builds)
+// at 10 minutes unless the caller explicitly supplies options.timeout.
+const DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS = 0;
 // DEFAULT_CODEX_TIMEOUT_MS removed/disabled: timeout killing code stripped to fix
 // long-running local-codex reviews via `nolo agent run local-codex --local` etc.
 const DEFAULT_OPENCODE_TIMEOUT_MS = 600_000;
@@ -262,7 +307,7 @@ function supportsReasoningEffort(provider: CliProvider): boolean {
     provider === "qoder" ||
     provider === "opencode" ||
     provider === "grok" ||
-    // agy 1.5.9 支持 --effort low|medium|high|xhigh|max（无 ultra，见 mapAgyEffort）
+    // agy 支持 --effort low|medium|high|xhigh|max（agy 1.5.23 --help 实测；无 ultra，见 mapAgyEffort）
     provider === "agy"
   );
 }
@@ -275,6 +320,27 @@ function mapAgyEffort(
   effort: NonNullable<CliExecuteOptions["reasoningEffort"]>,
 ): string {
   return effort === "ultra" ? "max" : effort;
+}
+
+/**
+ * agy 的 `--effort` 参数装配（`executeAgy` 与 `executeAgyStreaming` 共用一处守卫，
+ * 避免两条 --print 路径各写一份、日后分叉）。
+ *
+ * 双保险：模型名自带档位后缀时**不传** `--effort`，即便上游算出了一个值。
+ * 这不是「软覆盖」而是 agy 的**硬报错**（agy 1.5.23 实测）：
+ *   error: invalid model selection (--model "gemini-4-neon-medium" --effort "high"):
+ *   --model gemini-4-neon-medium conflicts with --effort=high
+ * 后缀已经固定了档位，再叠一个 --effort 只会让整次 run 直接失败。
+ * 判据复用 defaultReasoningEffort.hasReasoningEffortSuffix（单一真值，不另造规则）。
+ */
+function pushAgyEffortArgs(
+  args: string[],
+  model: string | undefined,
+  effort: CliExecuteOptions["reasoningEffort"],
+): void {
+  if (!effort) return;
+  if (hasReasoningEffortSuffix(model)) return;
+  args.push("--effort", mapAgyEffort(effort));
 }
 
 /**
@@ -1217,7 +1283,7 @@ function executeAgy(
       formatCliTimeout(timeout),
     ];
     if (options.model) args.push("--model", options.model);
-    if (reasoningEffort) args.push("--effort", mapAgyEffort(reasoningEffort));
+    pushAgyEffortArgs(args, options.model, reasoningEffort);
     if (yolo) {
       args.push("--dangerously-skip-permissions");
     }
@@ -1329,7 +1395,7 @@ function executeAgyStreaming(
       "--print-timeout", formatCliTimeout(timeout),
     ];
     if (model) args.push("--model", model);
-    if (reasoningEffort) args.push("--effort", mapAgyEffort(reasoningEffort));
+    pushAgyEffortArgs(args, model, reasoningEffort);
     if (yolo) args.push("--dangerously-skip-permissions");
 
     const start = Date.now();
@@ -2019,6 +2085,7 @@ export function closeCliSession(sessionId: string): boolean {
   void closeAgyAcpSession(sessionId).catch((error: unknown) => {
     console.warn("[cliExecutor] closeAgyAcpSession failed:", error);
   });
+  void closeSharedAgySession(sessionId).catch(() => {});
   return cliSessions.delete(sessionId);
 }
 
@@ -2031,6 +2098,28 @@ export function closeCliSession(sessionId: string): boolean {
  * 图片输入与其它 provider 走同一条 `resolveCliExecution` 预处理（materialize + 引用注入），
  * 否则 imageInputs 会被静默丢弃——既不生效也不告警。
  */
+/**
+ * `agy` 无输出看门狗的外部旋钮。
+ *
+ * 默认值（180s）在 `agyAcpClient.ts`；这里只负责把显式配置透传下去，因为看门狗对用户是一次
+ * **收紧**（改前只有 600s 总超时）：agent 若在本进程之外跑长时间静默任务（不经 `terminal/*`、
+ * 不发任何 ACP 帧），180s 就会被判 `no_output` 杀掉。这类场景用
+ * `NOLO_AGY_NO_OUTPUT_TIMEOUT_MS=<ms>` 放宽；设成 `0` 关闭看门狗，只保留总超时。
+ *
+ * 非法值（非数字、负数）忽略并回落到客户端默认，不做「猜一个数」。
+ */
+export function resolveAgyNoOutputTimeoutMs(
+  env: Record<string, string | undefined> | undefined,
+): number | undefined {
+  const raw = env?.NOLO_AGY_NO_OUTPUT_TIMEOUT_MS ?? process.env.NOLO_AGY_NO_OUTPUT_TIMEOUT_MS;
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 async function executeAgyAcpTurn(
   session: CliSessionState,
   userInput: string,
@@ -2042,23 +2131,64 @@ async function executeAgyAcpTurn(
     ...options,
   });
   try {
-    const acp = getAgyAcpSession(session.sessionId, {
-      cwd: resolved.options.cwd ?? process.cwd(),
-      env: { ...session.options.env, ...resolved.options.env },
-      model: resolved.options.model,
-      // 用 resolveCliExecution 的产物：非原生 systemPrompt 的 provider 已经被内联进 prompt，
-      // 这里再传一份会让 ACP 的 buildPromptText 前置第二次（首轮系统提示重复）。
-      systemPrompt: resolved.options.systemPrompt,
-      yolo: resolved.options.yolo,
-    });
+    const mergedEnv = { ...session.options.env, ...resolved.options.env };
+    const mcpServers = resolveAgyAcpMcpServers(resolved.options.mcpServers, mergedEnv);
+    const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(mergedEnv);
+    // Web/Desktop `/api/cli/chat` 在真实运行环境（非 AGY_BIN mock 单测）下同样复用共享守护进程，
+    // 新建对话握手从 ~2.2s 降到 ~14ms。
+    const useSharedDaemon =
+      isAgyAcpSharedDaemonEnabled(mergedEnv) && !(mergedEnv.AGY_BIN || process.env.AGY_BIN);
 
-    const result = await acp.prompt(resolved.prompt, {
-      signal: resolved.options.signal,
-      timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_TIMEOUT_MS,
-      ...(onChunk ? { onChunk } : {}),
-      onToolEvent: resolved.options.onToolEvent,
-      toolEventRound: resolved.options.toolEventRound,
-    });
+    const result = useSharedDaemon
+      ? await promptSharedAgySession(
+          session.sessionId,
+          resolved.prompt,
+          {
+            cwd: resolved.options.cwd ?? process.cwd(),
+            env: mergedEnv,
+            model: resolved.options.model,
+            systemPrompt: resolved.options.systemPrompt,
+            yolo: resolved.options.yolo,
+            reasoningEffort: resolved.options.reasoningEffort,
+            ...(mcpServers.length > 0 ? { mcpServers } : {}),
+            ...(resolved.options.processPerSession !== undefined
+              ? { processPerSession: resolved.options.processPerSession }
+              : {}),
+          },
+          {
+            signal: resolved.options.signal,
+            timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
+            ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+            ...(onChunk ? { onChunk } : {}),
+            ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+            onToolEvent: resolved.options.onToolEvent,
+            toolEventRound: resolved.options.toolEventRound,
+          },
+        )
+      : await getAgyAcpSession(session.sessionId, {
+          cwd: resolved.options.cwd ?? process.cwd(),
+          env: mergedEnv,
+          model: resolved.options.model,
+          // 用 resolveCliExecution 的产物：非原生 systemPrompt 的 provider 已经被内联进 prompt，
+          // 这里再传一份会让 ACP 的 buildPromptText 前置第二次（首轮系统提示重复）。
+          systemPrompt: resolved.options.systemPrompt,
+          yolo: resolved.options.yolo,
+          // ACP 的档位通道是 session/set_config_option{thought_level}，不是 argv。
+          // 透传原始档位（不在这里映射：ultra→max 只属于 --print 的 mapAgyEffort）。
+          reasoningEffort: resolved.options.reasoningEffort,
+          ...(mcpServers.length > 0 ? { mcpServers } : {}),
+          ...(resolved.options.processPerSession !== undefined
+            ? { processPerSession: resolved.options.processPerSession }
+            : {}),
+        }).prompt(resolved.prompt, {
+          signal: resolved.options.signal,
+          timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
+          ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+          ...(onChunk ? { onChunk } : {}),
+          ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+          onToolEvent: resolved.options.onToolEvent,
+          toolEventRound: resolved.options.toolEventRound,
+        });
 
     // 历史里记原始用户输入，不把图片引用块写进 transcript。
     session.messages.push(
@@ -2067,6 +2197,8 @@ async function executeAgyAcpTurn(
     );
     session.updatedAt = Date.now();
 
+    // 档位告警权下沉到 ACP session（只有缺失/钳位/无匹配/RPC 失败才告警），
+    // 正常命中零 warning；这里只做拼接。
     const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
     return {
       text: result.text,
@@ -2075,6 +2207,181 @@ async function executeAgyAcpTurn(
       ...(result.usage ? { usage: result.usage } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       sessionId: session.sessionId,
+    };
+  } finally {
+    if (resolved.imageTempDir) {
+      rmSync(resolved.imageTempDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * 后台预热已创建的 CLI 会话（目前仅 `agy` ACP 常驻会话需要预热）。
+ * 不抛异常，用于 UI/TUI 切换 agent 或 `startCliSession` 后立刻热身。
+ */
+export async function prewarmCliSession(
+  sessionId: string,
+): Promise<{ ok: boolean; warm?: boolean; error?: string }> {
+  const session = cliSessions.get(sessionId);
+  if (!session) return { ok: false, error: `CLI session not found: ${sessionId}` };
+  if (session.provider !== "agy" || !isAgyAcpEnabled(session.options.env)) {
+    return { ok: true, warm: false };
+  }
+  const mcpServers = resolveAgyAcpMcpServers(session.options.mcpServers, session.options.env);
+  if (
+    isAgyAcpSharedDaemonEnabled(session.options.env) &&
+    !(session.options.env?.AGY_BIN || process.env.AGY_BIN)
+  ) {
+    return prewarmSharedAgySession(session.sessionId, {
+      cwd: session.options.cwd ?? process.cwd(),
+      env: session.options.env,
+      model: session.options.model,
+      systemPrompt: session.options.systemPrompt,
+      yolo: session.options.yolo,
+      reasoningEffort: session.options.reasoningEffort,
+      ...(mcpServers.length > 0 ? { mcpServers } : {}),
+      ...(session.options.processPerSession !== undefined
+        ? { processPerSession: session.options.processPerSession }
+        : {}),
+    });
+  }
+  return prewarmAgyAcpSession(session.sessionId, {
+    cwd: session.options.cwd ?? process.cwd(),
+    env: session.options.env,
+    model: session.options.model,
+    systemPrompt: session.options.systemPrompt,
+    yolo: session.options.yolo,
+    reasoningEffort: session.options.reasoningEffort,
+    ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    ...(session.options.processPerSession !== undefined
+      ? { processPerSession: session.options.processPerSession }
+      : {}),
+  });
+}
+
+/**
+ * 直接按 `sessionKey` 执行一轮常驻 `agy acp` 对话（供 TUI `cliProviderTransport` 与
+ * Machine Connector WS 复用，无需再包一层 `/api/cli/chat` 的内存 session 表）。
+ *
+ * 与 `executeAgyAcpTurn` 共用相同的图片 materialize、无输出看门狗、MCP 注入与配额语义。
+ */
+export async function executeAgyAcpDirectTurn(
+  sessionKey: string,
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
+): Promise<CliExecuteResult> {
+  // 留给 ACP 自己的 buildPromptText 仅在首轮注入 systemPrompt，避免每轮由 resolveCliExecution 重复前置。
+  const { systemPrompt, onChunk, ...restOptions } = options;
+  const resolved = resolveCliExecution("agy", userInput, restOptions);
+  try {
+    const mcpServers = resolveAgyAcpMcpServers(resolved.options.mcpServers, resolved.options.env);
+    const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(resolved.options.env);
+    const useSharedDaemon = isAgyAcpSharedDaemonEnabled(resolved.options.env);
+    const result = useSharedDaemon
+      ? await promptSharedAgySession(
+          sessionKey,
+          resolved.prompt,
+          {
+            cwd: resolved.options.cwd ?? process.cwd(),
+            env: resolved.options.env,
+            model: resolved.options.model,
+            systemPrompt,
+            yolo: resolved.options.yolo,
+            reasoningEffort: resolved.options.reasoningEffort,
+            ...(mcpServers.length > 0 ? { mcpServers } : {}),
+            ...(resolved.options.processPerSession !== undefined
+              ? { processPerSession: resolved.options.processPerSession }
+              : {}),
+          },
+          {
+            signal: resolved.options.signal,
+            timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
+            ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+            ...(onChunk ? { onChunk } : {}),
+            ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+            onToolEvent: resolved.options.onToolEvent,
+            toolEventRound: resolved.options.toolEventRound,
+          },
+        )
+      : await getAgyAcpSession(sessionKey, {
+          cwd: resolved.options.cwd ?? process.cwd(),
+          env: resolved.options.env,
+          model: resolved.options.model,
+          systemPrompt,
+          yolo: resolved.options.yolo,
+          reasoningEffort: resolved.options.reasoningEffort,
+          ...(mcpServers.length > 0 ? { mcpServers } : {}),
+          ...(resolved.options.processPerSession !== undefined
+            ? { processPerSession: resolved.options.processPerSession }
+            : {}),
+        }).prompt(resolved.prompt, {
+          signal: resolved.options.signal,
+          timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
+          ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+          ...(onChunk ? { onChunk } : {}),
+          ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+          onToolEvent: resolved.options.onToolEvent,
+          toolEventRound: resolved.options.toolEventRound,
+        });
+    const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
+    return {
+      text: result.text,
+      raw: result.raw,
+      elapsed: result.elapsed,
+      ...(result.usage ? { usage: result.usage } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
+  } finally {
+    if (resolved.imageTempDir) {
+      rmSync(resolved.imageTempDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * 一次性无状态 `agy` 快通道：复用共享常驻 `agy acp` 守护进程开临时 `session/new`（~14ms），
+ * 跑完即释放，将原 `agy -p` 的 ~7.0s 冷启动降到 ~2.5s~3.0s。
+ */
+export async function executeAgyAcpOneShot(
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
+): Promise<CliExecuteResult> {
+  const { systemPrompt, onChunk, ...restOptions } = options;
+  const resolved = resolveCliExecution("agy", userInput, restOptions);
+  try {
+    const mcpServers = resolveAgyAcpMcpServers(resolved.options.mcpServers, resolved.options.env);
+    const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(resolved.options.env);
+    const result = await runOneShotSharedAgyPrompt(
+      resolved.prompt,
+      {
+        cwd: resolved.options.cwd ?? process.cwd(),
+        env: resolved.options.env,
+        model: resolved.options.model,
+        systemPrompt,
+        yolo: resolved.options.yolo,
+        reasoningEffort: resolved.options.reasoningEffort,
+        ...(mcpServers.length > 0 ? { mcpServers } : {}),
+        ...(resolved.options.processPerSession !== undefined
+          ? { processPerSession: resolved.options.processPerSession }
+          : {}),
+      },
+      {
+        signal: resolved.options.signal,
+        timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
+        ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+        ...(onChunk ? { onChunk } : {}),
+        ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+        onToolEvent: resolved.options.onToolEvent,
+        toolEventRound: resolved.options.toolEventRound,
+      },
+    );
+    const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
+    return {
+      text: result.text,
+      raw: result.raw,
+      elapsed: result.elapsed,
+      ...(result.usage ? { usage: result.usage } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   } finally {
     if (resolved.imageTempDir) {

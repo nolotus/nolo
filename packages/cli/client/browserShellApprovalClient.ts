@@ -44,7 +44,10 @@ export async function requestBrowserShellAction(args: {
       ok: false,
       code,
       outcome,
-      message: "Host approval was not granted; action not executed.",
+      message:
+        outcome === "expired" || code === "USER_APPROVAL_EXPIRED"
+          ? "Host approval expired; action not executed. Re-run the command to request a fresh approval if it is still needed."
+          : "Host approval was not granted; action not executed.",
     };
   }
   return args.execute(args.action, { ...payload, approvalId: result.approvalId, hostApproval: true });

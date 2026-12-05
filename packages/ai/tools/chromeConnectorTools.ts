@@ -7,6 +7,8 @@ export const CHROME_CONNECTOR_TOOL_NAMES = [
   "browser_click_element",
   "browser_type",
   "browser_set_select_value",
+  "browser_list_select_options",
+  "browser_upload_file",
   "browser_press",
   "browser_scroll",
   "browser_screenshot",
@@ -29,6 +31,8 @@ export const CHROME_CONNECTOR_LEGACY_TOOL_ALIASES = {
   chrome_click: "browser_click_element",
   chrome_type: "browser_type",
   chrome_set_select_value: "browser_set_select_value",
+  chrome_list_select_options: "browser_list_select_options",
+  chrome_upload_file: "browser_upload_file",
   chrome_press: "browser_press",
   chrome_scroll: "browser_scroll",
   chrome_screenshot: "browser_screenshot",
@@ -68,19 +72,20 @@ export function canonicalizeChromeConnectorToolNames(toolNames?: string[]): Chro
 }
 
 /**
- * Optional per-call browser routing: `"chrome"` or `"firefox"` picks which native host serves the
- * action (each listens on its own port). Omit to use the default endpoint.
+ * Optional per-call browser routing: `"desktop"`, `"chrome"`, or `"firefox"` picks which browser
+ * host serves the action (each listens on its own port). Omit to use the default endpoint.
  */
 export const CONNECTOR_TARGET_PROPERTY = {
   type: "string",
-  enum: ["chrome", "firefox"],
+  enum: ["desktop", "chrome", "firefox"],
   description:
-    "Which browser's connector serves this call: \"chrome\" or \"firefox\". Omit for the default endpoint.",
+    "Which browser serves this call: \"desktop\" (Nolo Desktop's built-in browser), \"chrome\", or \"firefox\". Omit for the default browser.",
 };
 
 export const CHROME_CONNECTOR_READ_TOOL_NAMES = [
   "browser_list_tabs",
   "browser_read_page",
+  "browser_list_select_options",
   "browser_screenshot",
   "browser_read_console",
   "browser_read_network",
@@ -146,6 +151,18 @@ export const chromeOpenTabFunctionSchema = baseSchema(
       type: "boolean",
       description: "Whether to focus the new browser tab. Defaults to true.",
     },
+    waitForLoad: {
+      type: "boolean",
+      description:
+        "Optional. When true, waits for the new tab to reach status 'complete' before returning so an immediate browser_read_page sees the loaded page.",
+    },
+    waitTimeoutMs: {
+      type: "integer",
+      minimum: 500,
+      maximum: 30000,
+      description:
+        "Optional timeout in milliseconds when waitForLoad is true (500..30000; defaults to 15000).",
+    },
   },
   ["url"],
 );
@@ -185,6 +202,11 @@ export const chromeReadPageFunctionSchema = baseSchema(
     viewportOnly: {
       type: "boolean",
       description: "Optional. When true, only elements intersecting the current viewport are listed.",
+    },
+    filter: {
+      type: "string",
+      description:
+        "Optional case-insensitive substring filter over interactive elements (matches name, tag, type, value, or role) while preserving original elementRefs.",
     },
   },
   ["tabId"],
@@ -234,7 +256,7 @@ export const chromeTypeFunctionSchema = baseSchema(
 
 export const chromeSetSelectValueSchema = baseSchema(
   "browser_set_select_value",
-  "Choose an option in a native <select> element and verify the result. Use this for real <select> controls instead of click/press: clicking a select never changes its value (type reports value_mismatch, key presses have no observable effect, and <option> elements do not appear in browser_read_page). Provide exactly one of value (matched exactly against option values) or label (the option's visible text, which must match exactly one option). When the option is missing (OPTION_NOT_FOUND), several options share the label (OPTION_AMBIGUOUS) or the option is disabled (OPTION_DISABLED), the call fails with that code instead of guessing — call browser_read_page again and pass the exact value. The result is ok only when the select reads back the requested option after input/change were dispatched (verified is true on that same read-back); SELECT_VALUE_NOT_APPLIED means the page rejected or reverted the choice. If the select cannot be read back at all — for example a change listener removed it — the call returns ok:false with effect \"uncertain\" and code SELECT_GONE (or SELECT_VALUE_UNVERIFIED when the read never returned), which means unverified, not success: re-read the page before reporting the choice. Custom (non-native) dropdowns still need browser_click_element. Selecting an option in a control whose accessible name indicates an irreversible external action (delete, 支付, 发送…) opens a confirmation request for the user and returns USER_APPROVAL_PENDING with an approvalId: ask the user to click \"Allow once\" in the Nolo window, then retry this same call with that approvalId. Do not retry without it, and do not switch to another selector or elementRef to get around the gate. Four further codes say the select's identity could not be proven: SELECT_TOKEN_UNAVAILABLE means this page cannot hold a select identity token at all (the value was not set), SELECT_TOKEN_REQUIRED means the target select was not marked before the set so it cannot be identified (the value was not set), and SELECT_TOKEN_FAILED means marking that token failed (the value was not set) — in all three cases the connector cannot prove which control it addressed, so call browser_read_page again and retry with a fresh selector or elementRef. TYPE_ON_SELECT_REFUSED means browser_type was aimed at a native <select>, which never chooses an option — use browser_set_select_value for that control instead.",
+  "Choose an option in a native <select> element and verify the result. Use this for real <select> controls instead of click/press: clicking a select never changes its value (type reports value_mismatch, key presses have no observable effect, and <option> elements do not appear in browser_read_page). Provide exactly one of value (matched exactly against option values) or label (the option's visible text, which must match exactly one option). When the option is missing (OPTION_NOT_FOUND), several options share the label (OPTION_AMBIGUOUS) or the option is disabled (OPTION_DISABLED), the call fails with that code and returns optionCount plus the page's own bounded option preview. Read those before anything else: an optionCount of 0 or 1 means the list has not loaded yet (a prior page step is missing, so do not retry blindly), and a mismatched label means pass the exact value from the preview instead of guessing. browser_read_page reports the same optionCount and preview per <select>. The result is ok only when the select reads back the requested option after input/change were dispatched (verified is true on that same read-back); SELECT_VALUE_NOT_APPLIED means the page rejected or reverted the choice. If the select cannot be read back at all — for example a change listener removed it — the call returns ok:false with effect \"uncertain\" and code SELECT_GONE (or SELECT_VALUE_UNVERIFIED when the read never returned), which means unverified, not success: re-read the page before reporting the choice. Custom (non-native) dropdowns still need browser_click_element. Selecting an option in a control whose accessible name indicates an irreversible external action (delete, 支付, 发送…) opens a confirmation request for the user and returns USER_APPROVAL_PENDING with an approvalId: ask the user to click \"Allow once\" in the Nolo window, then retry this same call with that approvalId. Do not retry without it, and do not switch to another selector or elementRef to get around the gate. Four further codes say the select's identity could not be proven: SELECT_TOKEN_UNAVAILABLE means this page cannot hold a select identity token at all (the value was not set), SELECT_TOKEN_REQUIRED means the target select was not marked before the set so it cannot be identified (the value was not set), and SELECT_TOKEN_FAILED means marking that token failed (the value was not set) — in all three cases the connector cannot prove which control it addressed, so call browser_read_page again and retry with a fresh selector or elementRef. TYPE_ON_SELECT_REFUSED means browser_type was aimed at a native <select>, which never chooses an option — use browser_set_select_value for that control instead.",
   {
     tabId,
     elementRef,
@@ -250,6 +272,41 @@ export const chromeSetSelectValueSchema = baseSchema(
     approvalId,
   },
   ["tabId"],
+);
+
+export const chromeListSelectOptionsSchema = baseSchema(
+  "browser_list_select_options",
+  "List the full bounded <option> entries of a native <select> control identified by elementRef from browser_read_page or by CSS selector. Use this when browser_read_page truncated a <select> preview (optionsTruncated: true) and you need to inspect more options before calling browser_set_select_value.",
+  {
+    tabId,
+    elementRef,
+    selector,
+    offset: {
+      type: "number",
+      description: "Optional 0-based starting option index for pagination.",
+    },
+    limit: {
+      type: "number",
+      description: "Optional maximum number of options to return (1..200).",
+    },
+  },
+  ["tabId"],
+);
+
+export const chromeUploadFileSchema = baseSchema(
+  "browser_upload_file",
+  "Attach one or more local files to an <input type=\"file\"> element identified by elementRef from browser_read_page or by CSS selector. Paths are validated against the configured upload root allowlist before the browser touches them.",
+  {
+    tabId,
+    elementRef,
+    selector,
+    files: {
+      type: "array",
+      items: { type: "string" },
+      description: "Non-empty array of absolute local file paths to attach to the file input.",
+    },
+  },
+  ["tabId", "files"],
 );
 
 export const chromePressFunctionSchema = baseSchema(
@@ -367,6 +424,8 @@ export const chromeConnectorToolSchemas = [
   chromeClickFunctionSchema,
   chromeTypeFunctionSchema,
   chromeSetSelectValueSchema,
+  chromeListSelectOptionsSchema,
+  chromeUploadFileSchema,
   chromePressFunctionSchema,
   chromeScrollFunctionSchema,
   chromeScreenshotFunctionSchema,

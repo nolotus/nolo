@@ -5,7 +5,7 @@
   "dependencies": {
     "app": "workspace:app",
     "database": "workspace:database",
-    "react-aria-components": "^1.19.0",
+    "react-aria-components": "^1.23.0",
     "sucrase": "^3.35.0"
   }
 }

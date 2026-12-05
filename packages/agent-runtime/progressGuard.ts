@@ -31,7 +31,7 @@ export type ProgressGuardConfig = {
 };
 
 function workGoalFailureKey(toolName: string, code: unknown): string | undefined {
-  if (toolName === "rememberMemory" && (code === "WORK_MEMORY_INVALID_GOAL" || code === "WORK_MEMORY_GOAL_REQUIRED")) return code;
+  if ((toolName === "rememberMemory" || toolName === "manageMemory") && (code === "WORK_MEMORY_INVALID_GOAL" || code === "WORK_MEMORY_GOAL_REQUIRED")) return code;
 }
 
 export const DEFAULT_MAX_CONSECUTIVE_IDENTICAL_ROUNDS = 5;

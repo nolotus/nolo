@@ -1,5 +1,6 @@
 import { createArgsCommand, createEnvCommand } from "./cliCommandFactories";
 import type { CommandEntry } from "./cliCommandTypes";
+import { CHROME_OPS_SPEC_LIST, type ChromeOpsSpecEntry } from "./chromeOpsSpec";
 
 /**
  * `nolo browser ...` (legacy alias: `nolo chrome ...`) — machine-local Nolo Browser Connector commands, in two halves:
@@ -9,47 +10,16 @@ import type { CommandEntry } from "./cliCommandTypes";
  * - operations (list-tabs / read-page / click / ...): drive the user's live browser from
  *   scripts and the TUI; implementation in chromeOpsCommands.ts.
  */
-const CHROME_OPS_SUBCOMMANDS: Array<{ name: string; summary: string }> = [
-  { name: "list-tabs", summary: "List controllable browser tabs" },
-  { name: "open-tab", summary: "Open a URL in a new tab (--url <url> [--active|--active true|false|--no-active]; active by default)" },
-  { name: "close-tab", summary: "Close a tab (--tab <id>)" },
-  {
-    name: "read-page",
-    summary:
-      "Read a tab's text and interactive elements as elementRefs (--tab <id> [--offset N] [--viewport] [--max-elements N (<=35)] [--no-text|--include-text])",
-  },
-  {
-    name: "click",
-    summary: "Click an element (--tab <id> --ref|--selector [--settle-ms N (0..2000)])",
-  },
-  {
-    name: "type",
-    summary: "Type text into an element (--tab <id> --ref|--selector --text <text>)",
-  },
-  {
-    name: "select",
-    summary:
-      "Set a native <select> value and verify it (--tab <id> --ref|--selector --value <v>|--label <l>)",
-  },
-  {
-    name: "upload",
-    summary:
-      "Upload files to a file input element (--tab <id> --ref|--selector --file <path>)",
-  },
-  { name: "press", summary: "Press a keyboard key (--tab <id> --key <key>)" },
-  {
-    name: "scroll",
-    summary: "Scroll a tab or observe a container (--tab <id> [--selector <css>] [--delta-x N] [--delta-y N])",
-  },
-  { name: "screenshot", summary: "Capture a screenshot (--tab <id> [--out <path>])" },
-  { name: "read-console", summary: "Read recent console entries (--tab <id>)" },
-  { name: "read-network", summary: "Read recent network entries (--tab <id>)" },
-  {
-    name: "eval",
-    summary:
-      "Evaluate JS in a tab, user-approved per call (--tab <id> --expr <js> [--await] [--timeout-ms N])",
-  },
-];
+
+/**
+ * The user-facing `nolo browser <op>` subcommands, derived from the single metadata source in
+ * chromeOpsSpec.ts (a pure-data module — importing it does not pull in the connector / i18n / fs
+ * graph, so `nolo --help` stays cheap). `internal: true` entries are reachable through the ops
+ * entry point but deliberately not advertised as commands.
+ */
+const CHROME_OPS_COMMANDS: readonly ChromeOpsSpecEntry[] = CHROME_OPS_SPEC_LIST.filter(
+  (entry) => entry.internal !== true,
+);
 
 function getBrowserFamilyEntries(): CommandEntry[] {
   return [
@@ -87,7 +57,7 @@ function getBrowserFamilyEntries(): CommandEntry[] {
         return runChromeDoctorCommand(args, deps);
       },
     ),
-    ...CHROME_OPS_SUBCOMMANDS.map(({ name, summary }) =>
+    ...CHROME_OPS_COMMANDS.map(({ name, summary }) =>
       createArgsCommand(["browser", name], summary, async (args) => {
         const { runChromeOpsCommand } = await import("./chromeOpsCommands");
         return runChromeOpsCommand(name, args);

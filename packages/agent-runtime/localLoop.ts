@@ -85,6 +85,7 @@ export { LOCAL_TURN_ABORTED_CODE } from "./toolCallTransaction";
 import { applyPersistedTurnInput, createTurnTranscript } from "./turnTranscript";
 import { TOOL_IMAGE_NOTICES, createToolImageNotices, TOOL_HAD_IMAGES, TOOL_IMAGES, createToolImageLedger, stripToolImages, toolImages, resetToolImageDelivery, toolImageDelivery } from "./toolImages";
 import { createTurnUsageLedger } from "./turnUsageLedger";
+import { formatTurnMeterFooter, isAtOrAboveSoftWatermark } from "./turnMeter";
 export { addOutOfBandUsage } from "./turnUsageLedger";
 import { buildIdentityBlock } from "./identityBlock";
 import { buildPlatformStaticScopedBlocks } from "./platformStaticPromptLayers";
@@ -299,6 +300,8 @@ export type LocalAgentTurnInput = {
    * 设置为 <= 0 时禁用预警。
    */
   roundBudgetWarningThreshold?: number;
+  /** 每轮工具结束后在发送视图末尾追加一行客观资源仪表盘（默认 true）。 */
+  turnMeterEnabled?: boolean;
   /**
    * 关闭「高档主模型自包提醒」（Tier-Aware Offload Nudge）。
    * 默认开启，但只在 extreme/complex 主模型、非子任务、且工具面含
@@ -411,6 +414,8 @@ export const LOCAL_AGENT_CONFIG_MISSING_CODE = "LOCAL_AGENT_CONFIG_MISSING";
  */
 import {
   EMPTY_ASSISTANT_REPAIR_PROMPT,
+  HOLLOW_TOOL_INTENT_REPAIR_PROMPT,
+  isHollowToolIntentNarration,
   EMPTY_ASSISTANT_FALLBACK_MESSAGE,
   LENGTH_TRUNCATED_FALLBACK_MESSAGE,
   STREAM_TRUNCATED_FALLBACK_MESSAGE,
@@ -434,6 +439,8 @@ import {
 
 export {
   EMPTY_ASSISTANT_REPAIR_PROMPT,
+  HOLLOW_TOOL_INTENT_REPAIR_PROMPT,
+  isHollowToolIntentNarration,
   EMPTY_ASSISTANT_FALLBACK_MESSAGE,
   LENGTH_TRUNCATED_FALLBACK_MESSAGE,
   STREAM_TRUNCATED_FALLBACK_MESSAGE,
@@ -499,7 +506,7 @@ export function buildOffloadNudgePrompt(reason: "explore" | "write"): string {
   // detectDispatchIntent 判成派发意图，回归测试才能证明「排除逻辑」本身有效
   // （否则测试只是测了一条本来就判 false 的文本）。排除靠 OFFLOAD_NUDGE_PREFIX
   // 这个精确前缀，不靠正文里没有关键词。
-  return `${OFFLOAD_NUDGE_PREFIX} ${lead}契约已定时，批量摸底/统计与实现、单测、跑修可派发给低档执行者（startAgentRun，brief 只传路径、行号区间与验收命令）；主循环聚焦需求、契约、高风险判断与最终验收。`;
+  return `${OFFLOAD_NUDGE_PREFIX} ${lead}可按需用 startAgentRun 派发批量探索/实现（brief 传路径与行号），主循环聚焦关键判断与验收。`;
 }
 
 /**
@@ -538,11 +545,17 @@ export const CONCURRENT_READONLY_TOOLS: ReadonlySet<string> = new Set([
 function classifyOffloadExploration(name: string, raw: string, workspaceRoot?: string): "explore" | "neutral" | "reset" {
   if (name === "searchFiles" || name === "globFiles") return "explore";
   if (name === "readPastedText") return "neutral";
-  if (name === "readFile" || name === "read_file" || name === "readWorkspaceFile" || name === "controlAgentRun") {
+  if (name === "readFile" || name === "read_file" || name === "readWorkspaceFile" || name === "controlAgentRun" || name === "manageProcess" || name === "manageMemory") {
     let args: Record<string, unknown>;
     try { args = asRecordOrEmpty(JSON.parse(raw || "{}")); } catch { args = {}; }
     if (name === "controlAgentRun") {
       return args.action === "status" || args.action === "list" ? "neutral" : "reset";
+    }
+    if (name === "manageProcess") {
+      return args.action === "list" || args.action === "read" ? "neutral" : "reset";
+    }
+    if (name === "manageMemory") {
+      return args.action === "query" ? "neutral" : "reset";
     }
     const singlePath = PATH_FIELD_ALIASES.map(key => args[key]).find(value => typeof value === "string" && value.length > 0);
     const paths = Array.isArray(args.files) && singlePath === undefined
@@ -911,6 +924,7 @@ function combineRollbackError(primary: unknown, rollbackError: unknown): Error {
   return combined;
 }
 
+
 export async function runLocalAgentTurn(
   input: LocalAgentTurnInput
 ): Promise<LocalAgentTurnResult> {
@@ -1215,7 +1229,7 @@ export async function runLocalAgentTurn(
   ];
   const mergedContextBlockScopes: ContextBlockScope[] = [
     // 顶部固定平台层（唯一真源见 platformStaticPromptLayers.ts；localLoop 无 static 作用域，session 占位）。
-    ...buildPlatformStaticScopedBlocks(),
+    ...buildPlatformStaticScopedBlocks({ toolNames: agentTools }),
     { content: identityBlock, cacheScope: "session" as const },
     ...guidanceScopes,
     // 回复行为准则：local 线（CLI 非交互 / 桌面 / TUI）的唯一注入边界。
@@ -1430,6 +1444,8 @@ export async function runLocalAgentTurn(
   const userInputText = extractUserInputText(input.input);
   let toolCallCount = 0;
   let toolDiscoveryCallCount = 0;
+  // 3B: 每 turn 最多触发一次 65%+ 软水位提示（仅作用于 working 工具输出）。
+  let softWatermarkEmitted = false;
   // 兜底标记（emptyAssistantFallbackReason / emptyAssistantOutputUsable）已
   // 收敛到 AgentRuntimeResult 本体，这里不再需要本地类型放宽。
   // 结果容器：给一个**确定的初值**（content 为空，其余字段缺省）。
@@ -1454,11 +1470,14 @@ export async function runLocalAgentTurn(
   let loopError: unknown;
   let consumedInjectedMessages = false;
   let round = 0;
+  const turnStartedAt = Date.now();
   // 空轮修复状态（语义与 server loop 对齐）：
   //   repairPending  → 下一轮请求注入 repair system message
   //   repairUsed     → 已用过 repair，二次仍空则 fallback
   let emptyAssistantRepairPending = false;
   let emptyAssistantRepairUsed = false;
+  let hollowToolIntentRepairPending = false;
+  let hollowToolIntentRepairUsed = false;
   // reasoning-only 空轮已 repair 次数（防死循环，上限见 MAX_REASONING_ONLY_REPAIRS）
   let reasoningEmptyRepairCount = 0;
   // provider（如 Cursor）在流内执行完所有工具时，output blocks 已含全部
@@ -1741,9 +1760,13 @@ export async function runLocalAgentTurn(
         }
         const prepared = prepareMessagesForProviderCall(source);
         const base = filterImagePartsFromMessages(prepared.messages, supportsImages);
-        return emptyAssistantRepairPending
-          ? [...base, { role: "user" as const, content: EMPTY_ASSISTANT_REPAIR_PROMPT }]
-          : base;
+        if (emptyAssistantRepairPending) {
+          return [...base, { role: "user" as const, content: EMPTY_ASSISTANT_REPAIR_PROMPT }];
+        }
+        if (hollowToolIntentRepairPending) {
+          return [...base, { role: "user" as const, content: HOLLOW_TOOL_INTENT_REPAIR_PROMPT }];
+        }
+        return base;
       };
       throwIfAborted(input);
       const requestOverBudget = (messages: AgentRuntimeChatMessage[]) =>
@@ -1803,6 +1826,7 @@ export async function runLocalAgentTurn(
         dynamicContextChars: builtMessages.dynamicContextChars,
       };
       emptyAssistantRepairPending = false;
+      hollowToolIntentRepairPending = false;
       loopTiming.mark("prepareMessagesForProviderCall", round);
       const shouldStreamDeltas = Boolean(
         input.onTextDelta || input.onObservationEvent || input.observationBoundary,
@@ -2169,6 +2193,17 @@ export async function runLocalAgentTurn(
           };
           break;
         }
+        if (
+          round === 0 &&
+          agentTools.length > 0 &&
+          !hollowToolIntentRepairUsed &&
+          outcome.kind === "ok" &&
+          isHollowToolIntentNarration(result.content)
+        ) {
+          hollowToolIntentRepairPending = true;
+          hollowToolIntentRepairUsed = true;
+          continue;
+        }
         // 正常完成路径（无 tool_calls、有可见输出）：结束本回合前再 drain 一次。
         // 若此刻恰好有注入（例如后台 run 刚到终态被 TUI 直投），就不结束——
         // 先把本轮 assistant 回复落进上下文，再追加注入的 user 消息并多跑一轮，
@@ -2441,6 +2476,26 @@ export async function runLocalAgentTurn(
           emptyAssistantFallbackReason: toolExecutionGuardVerdict.reason,
         };
         break;
+      }
+      // 客观资源仪表盘：在 softBudgetAdvisor 推入 user 提示之前追加到本轮末尾 tool 消息（仅作用于 working）。
+      if (input.turnMeterEnabled !== false && !input.abortSignal?.aborted) {
+        const lastCtxUsage = usageLedger.lastContextUsage();
+        const shouldEmitWatermark =
+          !softWatermarkEmitted &&
+          isAtOrAboveSoftWatermark({ contextUsage: lastCtxUsage, contextWindow });
+        const meterFooter = formatTurnMeterFooter({
+          round: round + 1,
+          contextUsage: lastCtxUsage,
+          accountingUsage: usageLedger.accounting(),
+          contextWindow,
+          elapsedMs: Date.now() - turnStartedAt,
+          emitSoftWatermark: shouldEmitWatermark,
+        });
+        if (meterFooter) {
+          if (transcript.appendWorkingToolFooter(meterFooter) && shouldEmitWatermark) {
+            softWatermarkEmitted = true;
+          }
+        }
       }
       // 子任务软预算收敛提醒：仅在子任务/显式启用模式下于里程碑阈值（默认 40 / 80 次工具调用）
       // 通过 append-only transcript 追加一次性提醒；不强杀、不改写前序历史消息（保护 KV Prefix Cache）。

@@ -1,7 +1,7 @@
 .canvas-demo-page {
   display: grid;
   grid-template-columns: 360px minmax(0, 1fr);
-  min-height: calc(100vh - 56px);
+  min-height: calc(100svh - 56px);
   background: #eef2f7;
   color: #111827;
 }

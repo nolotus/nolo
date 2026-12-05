@@ -303,6 +303,7 @@ import {
   deleteMemoryFunctionSchema,
 } from "./deleteMemoryTool";
 import { queryMemoryFunc, queryMemoryFunctionSchema } from "./queryMemoryTool";
+import { manageMemoryFunc, manageMemoryFunctionSchema } from "./manageMemoryTool";
 import { execShellFunctionSchema, execShellFunc } from "./execShellTool";
 import {
   materializeWorkspaceFileFunctionSchema,
@@ -714,6 +715,17 @@ const baseToolDefinitions: ToolDefinition[] = [
     description: {
       name: "deleteMemory",
       description: "在用户明确/强制要求下，删除用户权限范围内的长期记忆。",
+      category: "记忆 / 长期上下文",
+    },
+    behavior: "action",
+  },
+  {
+    id: "manageMemory",
+    schema: manageMemoryFunctionSchema,
+    executor: manageMemoryFunc,
+    description: {
+      name: "manageMemory",
+      description: "统一长期记忆与工作接续工具（action: query / remember / delete）。",
       category: "记忆 / 长期上下文",
     },
     behavior: "action",
@@ -1859,7 +1871,8 @@ const baseToolDefinitions: ToolDefinition[] = [
       riskLevel:
         name === "browser_click_element" ||
         name === "browser_type" ||
-        name === "browser_set_select_value"
+        name === "browser_set_select_value" ||
+        name === "browser_upload_file"
           ? "medium"
           : "low",
       costLevel: "low",

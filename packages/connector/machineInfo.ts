@@ -4,7 +4,7 @@ import { arch, freemem, hostname, homedir, loadavg, platform, totalmem } from "n
 import { randomUUID } from "node:crypto";
 
 import { detectRuntimeCapabilities } from "./capabilities";
-import type { MachineHeartbeat, MachineResourceTelemetry } from "./protocol";
+import { normalizeMachineNodeKind, type MachineHeartbeat, type MachineNodeKind, type MachineResourceTelemetry } from "./protocol";
 
 const CONNECTOR_VERSION = "0.1.0-experimental";
 
@@ -185,10 +185,25 @@ export function sampleMachineResourceTelemetry(
   };
 }
 
+export function detectMachineNodeKind(
+  env: MachineIdEnv = process.env,
+  deps?: { platform?: () => string; exists?: (path: string) => boolean },
+): MachineNodeKind {
+  const fromEnv = normalizeMachineNodeKind(env.NOLO_NODE_KIND);
+  if (fromEnv) return fromEnv;
+  if (env.NOLO_SANDBOX === "1" || env.NOLO_SANDBOX === "true") return "sandbox";
+  const plat = (deps?.platform ?? platform)();
+  if (plat === "darwin" || plat === "win32") return "desktop";
+  const checkExists = deps?.exists ?? existsSync;
+  if (plat === "linux" && checkExists("/.dockerenv")) return "sandbox";
+  return "server";
+}
+
 export function detectMachineInfo(overrides?: {
   machineId?: string;
   name?: string;
   capabilities?: string[];
+  nodeKind?: MachineNodeKind;
   probeLaunchable?: boolean;
   includeTelemetry?: boolean;
 }): MachineHeartbeat {
@@ -198,6 +213,7 @@ export function detectMachineInfo(overrides?: {
     platform: platform(),
     arch: arch(),
     connectorVersion: CONNECTOR_VERSION,
+    nodeKind: overrides?.nodeKind ?? detectMachineNodeKind(),
     capabilities: overrides?.capabilities ?? detectRuntimeCapabilities({
       probeLaunchable: overrides?.probeLaunchable,
     }),

@@ -98,12 +98,21 @@ export function buildCliProcessEnv(extraEnv?: Record<string, string | undefined>
     baseEnv.PATH = paths.join(":");
   }
 
-  // OpenCode's standard user install location is missing from GUI runtimes.
+  // User-level CLI install locations are missing from login-launched processes: a connector started
+  // from a login session gets `PATH=/usr/local/bin:/usr/bin`, so it cannot see `~/.local/bin/agy` —
+  // its capability scan then reports no `agy-cli` and the machine looks incompatible with those
+  // agents. macOS already prepends its own set above; on other platforms append the same user dirs
+  // while preserving the caller's PATH order.
   if (baseEnv.HOME) {
     const delimiter = process.platform === "win32" ? ";" : ":";
-    const openCodeBin = `${baseEnv.HOME}/.opencode/bin`;
+    const homeBins = process.platform === "darwin"
+      ? [`${baseEnv.HOME}/.opencode/bin`]
+      : [`${baseEnv.HOME}/.local/bin`, `${baseEnv.HOME}/.bun/bin`, `${baseEnv.HOME}/.opencode/bin`];
     const paths = (baseEnv.PATH || "").split(delimiter);
-    if (!paths.includes(openCodeBin)) baseEnv.PATH = [...paths, openCodeBin].filter(Boolean).join(delimiter);
+    for (const homeBin of homeBins) {
+      if (!paths.includes(homeBin)) paths.push(homeBin);
+    }
+    baseEnv.PATH = paths.filter(Boolean).join(delimiter);
   }
 
   return Object.fromEntries(

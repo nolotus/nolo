@@ -34,7 +34,6 @@ export interface ShareMeta {
   originServer?: string;
   tableDbKey?: string;
   tableOwnerId?: string;
-  replicaServers?: string[];
   lastReplicationAt?: number;
   replicationDirtyAt?: number;
   lastReplicationError?: string;
@@ -68,7 +67,6 @@ export interface ShareSummary {
   originServer?: string;
   tableDbKey?: string;
   tableOwnerId?: string;
-  replicaServers?: string[];
   lastReplicationAt?: number;
   replicationDirtyAt?: number;
   lastReplicationError?: string;

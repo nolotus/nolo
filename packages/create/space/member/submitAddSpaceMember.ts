@@ -1,6 +1,6 @@
 // create/space/member/submitAddSpaceMember.ts
 //
-// 客户端只发一个命令：/rpc/addSpaceMember。
+// 客户端只发一个命令：POST /api/v1/spaces/:spaceId/members。
 //
 // 服务端在**同一个 batch** 里提交 membership 行与 space body 的 members，因此
 // 客户端不再需要「先 A 后 B 再补 ACK / 回滚」。这里只做三件事：
@@ -9,6 +9,7 @@
 //   3. 把服务端错误码翻成用户能懂的话。
 
 import { selectSpaceRemoteAuth } from "create/space/spaceAccess";
+import { invalidateMembershipFetchCache } from "create/space/spaceDirectoryScan";
 import type { MemberRole } from "app/types";
 
 export const ADD_SPACE_MEMBER_TIMEOUT_MS = 10_000;
@@ -28,19 +29,49 @@ const newOperationId = (): string => {
   return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
-const messageForErrorCode = (code: unknown, fallback: string): string => {
-  switch (code) {
-    case "conflict":
-      return "这次操作与之前的提交冲突，请刷新空间后重试";
-    case "forbidden":
-      return "你没有权限给这个空间添加成员";
-    case "not_found":
-      return "空间不存在或已被删除";
-    case "invalid_input":
-      return "加成员参数不完整";
+const inferErrorCodeFromStatus = (status: number): string | undefined => {
+  switch (status) {
+    case 400:
+      return "invalid_input";
+    case 401:
+      return "unauthorized";
+    case 403:
+      return "forbidden";
+    case 404:
+      return "not_found";
+    case 409:
+      return "conflict";
     default:
-      return fallback;
+      return undefined;
   }
+};
+
+const messageForErrorCode = (
+  code: unknown,
+  status: number,
+  fallback: string,
+): string => {
+  const resolveCode = (candidate: unknown): string | undefined => {
+    switch (candidate) {
+      case "conflict":
+        return "这次操作与之前的提交冲突，请刷新空间后重试";
+      case "unauthorized":
+        return "登录状态已失效，请重新登录后重试";
+      case "forbidden":
+        return "你没有权限给这个空间添加成员";
+      case "not_found":
+        return "空间不存在或已被删除";
+      case "invalid_input":
+      case "invalid_role":
+      case "invalid_target":
+      case "invalid_body":
+      case "invalid_json":
+        return "加成员参数不完整";
+      default:
+        return undefined;
+    }
+  };
+  return resolveCode(code) ?? resolveCode(inferErrorCodeFromStatus(status)) ?? fallback;
 };
 
 export const submitAddSpaceMember = async (options: {
@@ -74,26 +105,30 @@ export const submitAddSpaceMember = async (options: {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await doFetch(`${servers[0]}/rpc/addSpaceMember`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+    const baseUrl = servers[0].replace(/\/+$/, "");
+    const response = await doFetch(
+      `${baseUrl}/api/v1/spaces/${encodeURIComponent(options.spaceId)}/members`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "X-Idempotency-Key": operationId,
+        },
+        body: JSON.stringify({
+          targetUserId: options.targetUserId,
+          operationId,
+          ...(options.role ? { role: options.role } : null),
+        }),
+        signal: controller.signal,
       },
-      body: JSON.stringify({
-        spaceId: options.spaceId,
-        targetUserId: options.targetUserId,
-        operationId,
-        ...(options.role ? { role: options.role } : null),
-      }),
-      signal: controller.signal,
-    });
+    );
 
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
       const raw =
         payload && typeof payload === "object"
-          ? (payload as { message?: string; code?: string })
+          ? (payload as { error?: string; message?: string; code?: string })
           : null;
       // 明确被拒绝：这次 operationId 已定论，不必留着重试。
       pendingOperations.delete(operationKey);
@@ -102,13 +137,15 @@ export const submitAddSpaceMember = async (options: {
         code: "rejected",
         message: messageForErrorCode(
           raw?.code,
-          raw?.message || "服务端拒绝了这次加成员操作"
+          response.status,
+          raw?.error || raw?.message || "服务端拒绝了这次加成员操作"
         ),
       };
     }
 
     const result = await response.json();
     pendingOperations.delete(operationKey);
+    invalidateMembershipFetchCache();
     return { ok: true, result };
   } catch (error) {
     // 超时/网络中断：提交可能已经成功，所以不能说失败。用同一 operationId

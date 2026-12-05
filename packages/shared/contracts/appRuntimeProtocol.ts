@@ -12,7 +12,7 @@ export const APP_RUNTIME_MAX_PAYLOAD_BYTES = 64 * 1024;
 export const APP_RUNTIME_MAX_CONCURRENT_REQUESTS = 8;
 export const APP_RUNTIME_DEFAULT_TIMEOUT_MS = 15_000;
 
-export const APP_RUNTIME_RESOURCE_KINDS = ["table", "page", "attachment", "agent", "auth"] as const;
+export const APP_RUNTIME_RESOURCE_KINDS = ["table", "page", "attachment", "agent", "space", "auth"] as const;
 export type AppRuntimeResourceKind = (typeof APP_RUNTIME_RESOURCE_KINDS)[number];
 
 export const APP_TABLE_SDK_OPERATIONS = [
@@ -31,6 +31,9 @@ export type AppPageSdkOperation = (typeof APP_PAGE_SDK_OPERATIONS)[number];
 export const APP_ATTACHMENT_SDK_OPERATIONS = ["describe", "read"] as const;
 export type AppAttachmentSdkOperation = (typeof APP_ATTACHMENT_SDK_OPERATIONS)[number];
 
+export const APP_SPACE_SDK_OPERATIONS = ["query", "get"] as const;
+export type AppSpaceSdkOperation = (typeof APP_SPACE_SDK_OPERATIONS)[number];
+
 export const APP_AGENT_SDK_OPERATIONS = ["run", "get", "cancel"] as const;
 export type AppAgentSdkOperation = (typeof APP_AGENT_SDK_OPERATIONS)[number];
 
@@ -41,6 +44,7 @@ export type AppSdkOperation =
   | AppTableSdkOperation
   | AppPageSdkOperation
   | AppAttachmentSdkOperation
+  | AppSpaceSdkOperation
   | AppAgentSdkOperation
   | AppAuthSdkOperation;
 
@@ -61,6 +65,11 @@ export const APP_PAGE_SDK_TO_MANIFEST_OP: Readonly<Record<AppPageSdkOperation, s
 export const APP_ATTACHMENT_SDK_TO_MANIFEST_OP: Readonly<Record<AppAttachmentSdkOperation, string>> = {
   describe: "read",
   read: "read",
+};
+
+export const APP_SPACE_SDK_TO_MANIFEST_OP: Readonly<Record<AppSpaceSdkOperation, string>> = {
+  query: "query",
+  get: "read",
 };
 
 export const APP_AGENT_SDK_TO_MANIFEST_OP: Readonly<Record<AppAgentSdkOperation, string>> = {

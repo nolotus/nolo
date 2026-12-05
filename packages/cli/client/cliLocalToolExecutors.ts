@@ -300,6 +300,7 @@ export function buildLocalToolExecutors(args: {
   agentSkillSource?: AgentSkillConfigSource | null;
   resolveAgentSkillSource?: () => Promise<AgentSkillConfigSource | null>;
   workspaceRoot: string;
+  toolNames?: readonly string[];
   sourceParentDialogId?: string;
   shellApprovalHostForAgent?: (agentKey: string) => Promise<ShellApprovalHost | undefined>;
   mcpApprovalHostForAgent?: (agentKey: string) => Promise<McpApprovalHost | undefined>;
@@ -383,6 +384,15 @@ export function buildLocalToolExecutors(args: {
       env: args.env,
       fetchImpl: args.fetchImpl,
       agentKey: args.agentKey,
+      ...(Array.isArray(args.toolNames)
+        ? {
+            allowedMemoryActions: [
+              ...(args.toolNames.includes("queryMemory") ? (["query"] as const) : []),
+              ...(args.toolNames.includes("rememberMemory") ? (["remember"] as const) : []),
+              ...(args.toolNames.includes("deleteMemory") ? (["delete"] as const) : []),
+            ],
+          }
+        : {}),
     }),
     ...buildCliWorkspaceToolExecutors({
       planningCaller: args.planningCaller,

@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import {
   prefersReducedMotion,
   sanitizeViewTransitionKey,
+  scheduleViewTransitionCapture,
 } from "app/viewTransitions";
 
 export const ATTACHMENT_ITEM_KEY_ATTRIBUTE = "data-attachment-key";
@@ -103,31 +104,38 @@ export function runAttachmentViewTransition(
     return;
   }
 
-  doc.documentElement.setAttribute(ATTACHMENT_VT_DATA_ATTRIBUTE, "1");
-  const oldNodes = tagAttachmentViewTransitionNames();
+  scheduleViewTransitionCapture(doc, () => {
+    if (typeof doc.startViewTransition !== "function") {
+      update();
+      onSettled?.();
+      return;
+    }
+    doc.documentElement.setAttribute(ATTACHMENT_VT_DATA_ATTRIBUTE, "1");
+    const oldNodes = tagAttachmentViewTransitionNames();
 
-  try {
-    const transition = doc.startViewTransition(() => {
-      flushSync(() => {
-        update();
+    try {
+      const transition = doc.startViewTransition(() => {
+        flushSync(() => {
+          update();
+        });
+        // Capture additions in the new snapshot while removed nodes are captured from old
+        tagAttachmentViewTransitionNames();
       });
-      // Capture additions in the new snapshot while removed nodes are captured from old
-      tagAttachmentViewTransitionNames();
-    });
 
-    Promise.resolve(transition?.finished)
-      .catch(() => undefined)
-      .finally(() => {
-        try {
-          doc.documentElement.removeAttribute(ATTACHMENT_VT_DATA_ATTRIBUTE);
-          clearAttachmentViewTransitionNames(oldNodes);
-        } finally {
-          onSettled?.();
-        }
-      });
-  } catch {
-    doc.documentElement.removeAttribute(ATTACHMENT_VT_DATA_ATTRIBUTE);
-    clearAttachmentViewTransitionNames(oldNodes);
-    onSettled?.();
-  }
+      Promise.resolve(transition?.finished)
+        .catch(() => undefined)
+        .finally(() => {
+          try {
+            doc.documentElement.removeAttribute(ATTACHMENT_VT_DATA_ATTRIBUTE);
+            clearAttachmentViewTransitionNames(oldNodes);
+          } finally {
+            onSettled?.();
+          }
+        });
+    } catch {
+      doc.documentElement.removeAttribute(ATTACHMENT_VT_DATA_ATTRIBUTE);
+      clearAttachmentViewTransitionNames(oldNodes);
+      onSettled?.();
+    }
+  });
 }

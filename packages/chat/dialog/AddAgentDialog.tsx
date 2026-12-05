@@ -1114,7 +1114,7 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
           border: 1px solid ${theme.border};
           border-radius: var(--radius-xs);
           padding: ${theme.space[4]};
-          transition: all 0.2s ease;
+          transition: transform 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
           display: flex;
           flex-direction: column;
           gap: ${theme.space[3]};
@@ -1179,7 +1179,7 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
           align-items: center;
           justify-content: center;
           background: ${theme.background};
-          transition: all 0.2s ease;
+          transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
         }
 
         .checkbox.checked {
@@ -1281,7 +1281,7 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
           border: none;
           border-radius: 50%;
           cursor: pointer;
-          transition: all 0.2s ease;
+          transition: transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), box-shadow 160ms ease, opacity 160ms ease;
         }
 
         .add-btn:hover:not(:disabled) {

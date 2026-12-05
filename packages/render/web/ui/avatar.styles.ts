@@ -15,7 +15,11 @@ export const avatarStyles = stylex.create({
     position: "relative",
     flexShrink: 0,
     overflow: "hidden",
-    transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
+    transition: {
+      default:
+        "transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), box-shadow 160ms ease, border-color 160ms ease",
+      "@media (prefers-reduced-motion: reduce)": "none",
+    },
     backgroundColor: "var(--backgroundTertiary)",
     color: "var(--textSecondary)",
     boxShadow: "inset 0 0 0 1px var(--borderLight)",
@@ -81,8 +85,17 @@ export const avatarStyles = stylex.create({
   clickable: {
     cursor: "pointer",
     ":hover": {
-      transform: "translateY(-2px)",
+      transform: {
+        default: "translateY(-2px)",
+        "@media (prefers-reduced-motion: reduce)": "none",
+      },
       boxShadow: "0 4px 12px var(--shadowMedium)",
+    },
+    ":active": {
+      transform: {
+        default: "scale(0.97)",
+        "@media (prefers-reduced-motion: reduce)": "none",
+      },
     },
   },
 });

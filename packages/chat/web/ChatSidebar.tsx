@@ -58,6 +58,7 @@ import { NavigationRail } from "./NavigationRail";
 import { useSidebarToggleContext } from "render/layout/SidebarToggleContext";
 import "render/layout/sidebarContextToggle.css";
 import { ExploreCategoryNav } from "./ExploreCategoryNav";
+import { AutomationsFilterNav } from "./AutomationsFilterNav";
 import { resolveRailView } from "./navigationRailView";
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
 import { projectHomeItems, type HomeScope } from "./homeScopeProjection";
@@ -404,6 +405,7 @@ const ChatSidebar: React.FC = () => {
               )}
             </>
           )}
+          {railView === "automations" && <AutomationsFilterNav />}
           {railView === "explore" && <ExploreCategoryNav />}
           {commandPalette}
         </div>

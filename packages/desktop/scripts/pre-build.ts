@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { validateWorkspacePackageLinks } from "../../../scripts/dev/workspaceLinkGuard";
@@ -86,10 +86,76 @@ const stagedWorkspacePackages = [
 const STAGED_NODE_MODULES_PRUNE_DIRS = ["test", "tests"] as const;
 const STAGED_NODE_MODULES_PRUNE_PACKAGES = ["abstract-level"] as const;
 
+const collectTreeStamp = (rootDir: string, excludeTopLevel: readonly string[] = []): string[] => {
+  const entries: string[] = [];
+  const walk = (dir: string, relPrefix: string, isRoot: boolean) => {
+    const names = readdirSync(dir).sort();
+    for (const name of names) {
+      if (name === "node_modules" || name === ".git") continue;
+      if (isRoot && excludeTopLevel.includes(name)) continue;
+      const full = join(dir, name);
+      const rel = relPrefix ? `${relPrefix}/${name}` : name;
+      const s = statSync(full);
+      if (s.isDirectory()) {
+        walk(full, rel, false);
+      } else if (s.isFile()) {
+        entries.push(`${rel}:${s.size}:${Math.trunc(s.mtimeMs)}`);
+      }
+    }
+  };
+  walk(rootDir, "", true);
+  return entries;
+};
+
+const computeDevVendorStageStamp = (): string | null => {
+  try {
+    const entries: string[] = [];
+    const lockPath = join(repoRoot, "bun.lock");
+    if (existsSync(lockPath)) {
+      const s = statSync(lockPath);
+      entries.push(`lock:${s.size}:${Math.trunc(s.mtimeMs)}`);
+    }
+    for (const name of stagedNodeModuleNames) {
+      const pkgPath = join(repoRoot, "node_modules", name, "package.json");
+      if (!existsSync(pkgPath)) return null;
+      const s = statSync(pkgPath);
+      entries.push(`nm:${name}:${s.size}:${Math.trunc(s.mtimeMs)}`);
+    }
+    for (const wp of stagedWorkspacePackages) {
+      const srcDir = join(repoRoot, "packages", wp.name);
+      if (!existsSync(srcDir)) return null;
+      const exclude = "exclude" in wp ? wp.exclude : undefined;
+      entries.push(`wp:${wp.name}:[${collectTreeStamp(srcDir, exclude).join(",")}]`);
+    }
+    return entries.join("|");
+  } catch {
+    return null;
+  }
+};
+
 const stageRuntimeTrees = async () => {
   if (process.env.NOLO_DESKTOP_SKIP_VENDOR_STAGE === "1") {
     console.warn("[pre-build] skipping vendor staging (NOLO_DESKTOP_SKIP_VENDOR_STAGE=1)");
     return;
+  }
+  const isDevBuild = process.env.ELECTROBUN_BUILD_ENV === "dev";
+  const stampPath = join(vendorDir, ".stage-stamp");
+  const nextStamp = isDevBuild ? computeDevVendorStageStamp() : null;
+  if (
+    isDevBuild &&
+    nextStamp &&
+    existsSync(stampPath) &&
+    existsSync(join(vendorDir, "node_modules", "classic-level")) &&
+    existsSync(join(vendorDir, "packages", "desktop-chrome-connector"))
+  ) {
+    try {
+      if (readFileSync(stampPath, "utf8") === nextStamp) {
+        console.log("[pre-build] dev vendor staging up-to-date (cached)");
+        return;
+      }
+    } catch {
+      // Fall through to full stage on unreadable stamp.
+    }
   }
   await rm(vendorDir, { recursive: true, force: true });
   for (const name of stagedNodeModuleNames) {
@@ -135,6 +201,9 @@ const stageRuntimeTrees = async () => {
         console.log(`[pre-build] excluded staged payload: ${destName}/${excludedDir}`);
       }
     }
+  }
+  if (isDevBuild && nextStamp) {
+    writeFileSync(stampPath, nextStamp, "utf8");
   }
 };
 

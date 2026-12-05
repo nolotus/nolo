@@ -35,6 +35,11 @@ import { ensureLinuxDesktopEntry } from "./linuxDesktopEntry";
 import { reviewDesktopBrowserAction } from "./desktopAccountActionGuard";
 import { createNoloBrowserController } from "./noloBrowserWindow";
 import {
+  NOLO_DESKTOP_BROWSER_DEFAULT_PORT,
+  startNoloBrowserRpcServer,
+  type NoloBrowserRpcServerHandle,
+} from "./noloBrowserRpc";
+import {
   acquireDesktopInstanceLock,
   DESKTOP_SECOND_INSTANCE_EXIT_CODE,
   generateDesktopFocusToken,
@@ -1302,6 +1307,48 @@ let serverChild: ChildProcess | undefined;
 // 逼出 cast。这里两边都用 `node:stream` 的类类型，赋值与 destroy 都成立。
 let serverChildControlPipe: Readable | Writable | undefined;
 let shutdownEmbeddedServer: ((reason?: string) => Promise<void>) | undefined;
+let noloBrowserRpcServer: NoloBrowserRpcServerHandle | undefined;
+
+// Boot the built-in browser controller + local RPC server BEFORE spawning the
+// Windows serverChild or bootstrapping the in-process server so every runtime
+// process inherits NOLO_DESKTOP_BROWSER_* deterministically.
+const noloBrowserController = createNoloBrowserController({
+  BrowserWindow: BrowserWindow as any,
+  electrobunApi,
+  desktopChannelDir,
+  packagedResourcesDir: PACKAGED_RESOURCES_DIR,
+  onDiag: desktopDiag,
+});
+openDesktopBrowser = noloBrowserController.openDesktopBrowser;
+
+{
+  const desktopBrowserRpcToken =
+    process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN || generateDesktopFocusToken();
+  const configuredPort = Number(process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_PORT);
+  const preferredPort =
+    Number.isFinite(configuredPort) && configuredPort >= 0
+      ? configuredPort
+      : NOLO_DESKTOP_BROWSER_DEFAULT_PORT;
+  try {
+    noloBrowserRpcServer = await startNoloBrowserRpcServer({
+      rpc: noloBrowserController.rpcClient,
+      port: preferredPort,
+      token: desktopBrowserRpcToken,
+    }).catch(() =>
+      startNoloBrowserRpcServer({
+        rpc: noloBrowserController.rpcClient,
+        port: 0,
+        token: desktopBrowserRpcToken,
+      }),
+    );
+    process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL = noloBrowserRpcServer.url;
+    process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN = desktopBrowserRpcToken;
+    process.env.NOLO_DESKTOP_BROWSER_DEFAULT = "1";
+    console.log(`[desktop] built-in browser RPC listening on ${noloBrowserRpcServer.url}`);
+  } catch (error) {
+    console.warn("[desktop] failed to start built-in browser RPC server", error);
+  }
+}
 
 if (process.platform === "win32" && !isDev) {
   serverChild = spawn(process.execPath, [process.env.NOLO_DESKTOP_APP_ENTRY], {
@@ -1359,6 +1406,8 @@ const shutdownDesktop = (reason: string) => {
     shutdownDesktopPromise = (async () => {
       console.log(`[desktop:instance-lock] phase=instance-lock shutdown reason=${reason}`);
       desktopFocusServer?.close();
+      await noloBrowserRpcServer?.close().catch(() => {});
+      noloBrowserRpcServer = undefined;
       desktopNotificationsAndDock?.dispose();
       desktopTrayAndShortcuts?.dispose();
       desktopLocalConnector.stop?.(reason);
@@ -1527,15 +1576,6 @@ desktopNotificationsAndDock = setupDesktopNotificationsAndDock({
     void openDesktopBrowser();
   },
 });
-
-const noloBrowserController = createNoloBrowserController({
-  BrowserWindow: BrowserWindow as any,
-  electrobunApi,
-  desktopChannelDir,
-  packagedResourcesDir: PACKAGED_RESOURCES_DIR,
-  onDiag: desktopDiag,
-});
-openDesktopBrowser = noloBrowserController.openDesktopBrowser;
 
 if (isSmokeProbe) {
   // Stable-release smoke only needs to prove a real BrowserWindow can boot the

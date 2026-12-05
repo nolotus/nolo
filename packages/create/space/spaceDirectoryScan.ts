@@ -22,10 +22,61 @@ type CachedUserSpacesReplica = {
 const replicaStore = new Map<string, CachedSpaceReplica>();
 const userSpacesReplicaStore = new Map<string, CachedUserSpacesReplica>();
 const unsupportedScanOrigins = new Set<string>();
+const inFlightSpaceScans = new Map<string, Promise<SpaceScanFetchOutcome>>();
+const membershipFetchInvalidators = new Set<() => void>();
+
+export function registerMembershipFetchCacheInvalidator(fn: () => void): () => void {
+  membershipFetchInvalidators.add(fn);
+  return () => {
+    membershipFetchInvalidators.delete(fn);
+  };
+}
+
+/**
+ * 写后失效短期 membership 列表请求缓存（保留 `userSpacesReplicaStore` 增量水位，
+ * 下一次读取直接发轻量 `&since=` 增量同步而不是等 30s TTL）。
+ */
+export function invalidateMembershipFetchCache(): void {
+  for (const fn of membershipFetchInvalidators) {
+    fn();
+  }
+}
 
 const WATERMARK_OVERLAP_MS = 5_000;
 const DEFAULT_SCAN_PAGE_SIZE = 500;
 const DEFAULT_MAX_SCAN_PAGES = 200;
+export const MAX_SPACE_REPLICAS = 64;
+export const MAX_USER_SPACE_REPLICAS = 16;
+export const MAX_UNSUPPORTED_ORIGINS = 32;
+
+function getLru<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const value = map.get(key);
+  if (value !== undefined) {
+    map.delete(key);
+    map.set(key, value);
+  }
+  return value;
+}
+
+function setLru<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function addBoundedOrigin(origin: string): void {
+  if (unsupportedScanOrigins.has(origin)) {
+    unsupportedScanOrigins.delete(origin);
+  } else if (unsupportedScanOrigins.size >= MAX_UNSUPPORTED_ORIGINS) {
+    const oldest = unsupportedScanOrigins.values().next().value;
+    if (oldest !== undefined) unsupportedScanOrigins.delete(oldest);
+  }
+  unsupportedScanOrigins.add(origin);
+}
 
 const replicaCacheKey = (server: string, userId: string, spaceId: string): string =>
   `${server}|${userId}|${spaceId}`;
@@ -38,6 +89,7 @@ export function clearSpaceDirectoryScanCache(spaceId?: string): void {
     replicaStore.clear();
     userSpacesReplicaStore.clear();
     unsupportedScanOrigins.clear();
+    inFlightSpaceScans.clear();
     return;
   }
   const normalized = normalizeSpaceId(spaceId);
@@ -45,6 +97,11 @@ export function clearSpaceDirectoryScanCache(spaceId?: string): void {
   for (const key of replicaStore.keys()) {
     if (key.endsWith(`|${normalized}`)) {
       replicaStore.delete(key);
+    }
+  }
+  for (const key of inFlightSpaceScans.keys()) {
+    if (key.endsWith(`|${normalized}`)) {
+      inFlightSpaceScans.delete(key);
     }
   }
 }
@@ -231,7 +288,57 @@ export async function scanSpaceDirectoryOnServer(args: {
   googleSessionRequestToken(token, cleanOrigin);
 
   const cacheKey = replicaCacheKey(cleanOrigin, userId, normalizedSpaceId);
-  const existing = replicaStore.get(cacheKey);
+  const flightKey = `${cleanOrigin}|${userId}|${token}|${timeoutMs}|${pageSize}|${maxPages}|${normalizedSpaceId}`;
+  const canDedup = args.fetchImpl === undefined;
+  if (canDedup) {
+    const existingFlight = inFlightSpaceScans.get(flightKey);
+    if (existingFlight) return existingFlight;
+  }
+
+  const runPromise = runScanSpaceDirectoryOnServer({
+    cleanOrigin,
+    cacheKey,
+    token,
+    userId,
+    normalizedSpaceId,
+    timeoutMs,
+    fetchImpl,
+    pageSize,
+    maxPages,
+  });
+
+  if (!canDedup) return runPromise;
+
+  inFlightSpaceScans.set(flightKey, runPromise);
+  return runPromise.finally(() => {
+    if (inFlightSpaceScans.get(flightKey) === runPromise) {
+      inFlightSpaceScans.delete(flightKey);
+    }
+  });
+}
+
+async function runScanSpaceDirectoryOnServer(params: {
+  cleanOrigin: string;
+  cacheKey: string;
+  token: string;
+  userId: string;
+  normalizedSpaceId: string;
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+  pageSize: number;
+  maxPages: number;
+}): Promise<SpaceScanFetchOutcome> {
+  const {
+    cleanOrigin,
+    cacheKey,
+    token,
+    normalizedSpaceId,
+    timeoutMs,
+    fetchImpl,
+    pageSize,
+    maxPages,
+  } = params;
+  const existing = getLru(replicaStore, cacheKey);
   const since = existing && existing.watermark > 0
     ? Math.max(0, existing.watermark - WATERMARK_OVERLAP_MS)
     : 0;
@@ -275,7 +382,7 @@ export async function scanSpaceDirectoryOnServer(args: {
       );
 
       if (response.status === 404 || response.status === 405 || response.status === 501) {
-        unsupportedScanOrigins.add(cleanOrigin);
+        addBoundedOrigin(cleanOrigin);
         return { status: "unsupported" };
       }
 
@@ -298,7 +405,7 @@ export async function scanSpaceDirectoryOnServer(args: {
         payload.schemaVersion !== 1 ||
         !Array.isArray(payload.entries)
       ) {
-        unsupportedScanOrigins.add(cleanOrigin);
+        addBoundedOrigin(cleanOrigin);
         return { status: "unsupported" };
       }
 
@@ -348,7 +455,7 @@ export async function scanSpaceDirectoryOnServer(args: {
 
   applyScanEntriesToReplica(normalizedSpaceId, replica, collectedEntries, since === 0);
   replica.watermark = latestWatermark;
-  replicaStore.set(cacheKey, replica);
+  setLru(replicaStore, cacheKey, replica, MAX_SPACE_REPLICAS);
 
   return {
     status: "ok",
@@ -397,7 +504,7 @@ export async function scanUserSpaceMembershipsOnServer(args: {
   googleSessionRequestToken(token, cleanOrigin);
 
   const cacheKey = userSpacesCacheKey(cleanOrigin, userId);
-  const existing = userSpacesReplicaStore.get(cacheKey);
+  const existing = getLru(userSpacesReplicaStore, cacheKey);
   const since = existing && existing.watermark > 0
     ? Math.max(0, existing.watermark - WATERMARK_OVERLAP_MS)
     : 0;
@@ -441,7 +548,7 @@ export async function scanUserSpaceMembershipsOnServer(args: {
       );
 
       if (response.status === 404 || response.status === 405 || response.status === 501) {
-        unsupportedScanOrigins.add(cleanOrigin);
+        addBoundedOrigin(cleanOrigin);
         return { status: "unsupported" };
       }
 
@@ -475,7 +582,7 @@ export async function scanUserSpaceMembershipsOnServer(args: {
         payload.schemaVersion !== 1 ||
         !Array.isArray(payload.entries)
       ) {
-        unsupportedScanOrigins.add(cleanOrigin);
+        addBoundedOrigin(cleanOrigin);
         return { status: "unsupported" };
       }
 
@@ -550,7 +657,7 @@ export async function scanUserSpaceMembershipsOnServer(args: {
   }
 
   replica.watermark = Math.max(existing?.watermark ?? 0, firstPageWatermark ?? 0);
-  userSpacesReplicaStore.set(cacheKey, replica);
+  setLru(userSpacesReplicaStore, cacheKey, replica, MAX_USER_SPACE_REPLICAS);
 
   return {
     status: "ok",

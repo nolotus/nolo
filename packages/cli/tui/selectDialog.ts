@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "./tuiAnsi";
 import { StringDecoder } from "node:string_decoder";
 import {
   renderDialogHeaderLine,
@@ -11,7 +12,6 @@ import { t } from "./i18n";
 import { themeText } from "./theme";
 import { consumeSgrMouseSequence, parseScrollAction } from "./tuiScrollbar";
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function dropLastGrapheme(text: string): string {
   if (!text) return "";

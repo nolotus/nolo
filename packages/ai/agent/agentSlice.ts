@@ -16,6 +16,7 @@ import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { sanitizeOptionalModelString } from "core/sanitizeModelString";
 import { toTrimmedString } from "core/toTrimmedString";
 import { asTrimmedString } from "core/trimmedString";
+import { isCliProvider } from "./cliProviders";
 import { ulid } from "ulid";
 import type { FormData as AgentFormData } from "ai/agent/createAgentSchema";
 import {
@@ -208,6 +209,19 @@ const processAgentCreateForm = (formData: AgentFormData, userId: string) => {
     (result as any).cliProvider = cp || null;
   }
 
+  // 上游一致性收口：若明确指定了合法 cliProvider 且未显式声明非 CLI 来源，自动补齐 apiSource="cli"；
+  // 若显式为 platform，清掉残留的 cliProvider/customProviderUrl，避免运行时走错端点分支。
+  if (
+    isCliProvider((result as any).cliProvider) &&
+    result.apiSource !== "platform" &&
+    result.apiSource !== "custom"
+  ) {
+    result.apiSource = "cli";
+  } else if (result.apiSource === "platform") {
+    result.cliProvider = null;
+    result.customProviderUrl = "";
+  }
+
   return result;
 };
 
@@ -260,6 +274,19 @@ const processAgentUpdateChanges = (
     // 空值写 null（schema 是 nullish(picklist(...))，空串 "" 会被拒）；
     // null 在 patch deepMerge 时删除字段，等价于「此 agent 不用 CLI」。
     changes.cliProvider = (data as any).cliProvider || null;
+    if (
+      isCliProvider(changes.cliProvider) &&
+      changes.apiSource !== "platform" &&
+      changes.apiSource !== "custom"
+    ) {
+      changes.apiSource = "cli";
+    }
+  }
+  if (changes.apiSource === "platform") {
+    changes.cliProvider = null;
+    changes.customProviderUrl = "";
+  } else if (changes.apiSource === "custom") {
+    changes.cliProvider = null;
   }
   if ("machineId" in data) {
     const machineId = String((data as any).machineId ?? "").trim();

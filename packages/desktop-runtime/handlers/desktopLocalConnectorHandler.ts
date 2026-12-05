@@ -16,6 +16,39 @@ let lastStartedMachineId = "";
 let activeConnectorAbort: AbortController | null = null;
 let activeConnectorPromise: Promise<number> | null = null;
 
+function buildStartKey(serverUrl: string, authToken: string): string {
+  const normalizedOrigin = normalizeServerOrigin(serverUrl);
+  const trimmedToken = asTrimmedString(authToken);
+  if (!normalizedOrigin || !trimmedToken) return "";
+  return `${normalizedOrigin}:${trimmedToken.slice(-16)}`;
+}
+
+export function registerActiveDesktopLocalConnector(params: {
+  serverUrl: string;
+  authToken: string;
+  abortController: AbortController;
+  connectorPromise: Promise<number>;
+  machineId?: string;
+}): void {
+  const startKey = buildStartKey(params.serverUrl, params.authToken);
+  if (!startKey) return;
+  if (activeConnectorAbort && activeConnectorAbort !== params.abortController) {
+    activeConnectorAbort.abort("desktop-local-connector-replaced");
+  }
+  activeConnectorAbort = params.abortController;
+  activeConnectorPromise = params.connectorPromise;
+  lastStartedKey = startKey;
+  lastStartedMachineId = asTrimmedString(params.machineId);
+  void params.connectorPromise.finally(() => {
+    if (activeConnectorPromise === params.connectorPromise) {
+      activeConnectorPromise = null;
+      activeConnectorAbort = null;
+      lastStartedKey = "";
+      lastStartedMachineId = "";
+    }
+  });
+}
+
 function isLocalDesktopRuntime() {
   return process.env.NOLO_DESKTOP === "1";
 }
@@ -62,8 +95,19 @@ export async function handleDesktopLocalConnectorStart(
     });
   }
 
-  const startKey = `${serverUrl}:${authToken.slice(-16)}`;
+  const resolveMachineId = () => {
+    try {
+      return (deps.machineInfo ?? (() => detectMachineInfo({ probeLaunchable: false })))().machineId.trim();
+    } catch {
+      return "";
+    }
+  };
+
+  const startKey = buildStartKey(serverUrl, authToken);
   if (startKey === lastStartedKey) {
+    if (!lastStartedMachineId) {
+      lastStartedMachineId = resolveMachineId();
+    }
     return new Response(JSON.stringify({
       ok: true,
       started: false,
@@ -76,13 +120,7 @@ export async function handleDesktopLocalConnectorStart(
   }
 
   const chunks: string[] = [];
-  const machineId = (() => {
-    try {
-      return (deps.machineInfo ?? (() => detectMachineInfo({ probeLaunchable: true })))().machineId.trim();
-    } catch {
-      return "";
-    }
-  })();
+  const machineId = resolveMachineId();
   activeConnectorAbort?.abort("desktop-local-connector-replaced");
   const abortController = new AbortController();
   activeConnectorAbort = abortController;

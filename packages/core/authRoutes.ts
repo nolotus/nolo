@@ -52,6 +52,16 @@ export const authRoutes = {
       method: "POST" as const,
       createPath: () => `${API_VERSION}/users/cli-login/poll`,
     },
+    mobilePairCreate: {
+      path: `${API_VERSION}/users/mobile-pair/create`,
+      method: "POST" as const,
+      createPath: () => `${API_VERSION}/users/mobile-pair/create`,
+    },
+    mobilePairExchange: {
+      path: `${API_VERSION}/users/mobile-pair/exchange`,
+      method: "POST" as const,
+      createPath: () => `${API_VERSION}/users/mobile-pair/exchange`,
+    },
     list: {
       path: `${API_VERSION}/users`,
       method: "GET" as const,

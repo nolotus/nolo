@@ -264,7 +264,7 @@
     font-size: var(--fontSize-xs);
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
     user-select: none;
     box-shadow: none;
   }
@@ -398,7 +398,7 @@
     font: inherit;
     font-size: var(--fontSize-xs);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease, transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   }
 
   .table-page__filter-chip:hover {
@@ -1279,7 +1279,7 @@
     cursor: pointer;
     opacity: 0;
     transform: translateX(4px);
-    transition: all 0.2s ease;
+    transition: opacity 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color 150ms ease, background-color 150ms ease;
   }
 
   .table-page__row:hover .table-page__gutter-insert-btn,

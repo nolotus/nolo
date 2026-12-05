@@ -224,3 +224,32 @@ export function parseAuthTokenUserId(
   }
   return "";
 }
+
+export const AUTH_TOKEN_DEVICE_ID_RE = /^[a-zA-Z0-9._-]{4,96}$/;
+
+/**
+ * Extracts a validated `deviceId` claim from a verified auth token payload.
+ * Returns `null` when absent or malformed (preserving backward compatibility
+ * for legacy unbound tokens).
+ */
+export function extractSignedTokenDeviceId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const raw = (payload as Record<string, unknown>).deviceId;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return AUTH_TOKEN_DEVICE_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Attaches a validated `deviceId` claim to an auth token payload before signing
+ * so device revocation is cryptographically bound to the token itself.
+ */
+export function bindDeviceIdToTokenPayload<T extends Record<string, unknown>>(
+  payload: T,
+  deviceId: string | null | undefined,
+): T & { deviceId?: string } {
+  if (typeof deviceId !== "string") return payload;
+  const trimmed = deviceId.trim();
+  if (!AUTH_TOKEN_DEVICE_ID_RE.test(trimmed)) return payload;
+  return { ...payload, deviceId: trimmed };
+}

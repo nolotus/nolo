@@ -37,7 +37,7 @@ agy \
 
 `--print`（简写别名：`-p`）以非交互式打印模式运行单个 prompt；默认打印超时为 5 分钟。`--dangerously-skip-permissions` 自动批准工具权限请求，适用于无人值守运行。
 
-**模型选择（2026-11-14 采集：本机 agy 1.5.9 + 当前登录账号）：**
+**模型选择（2026-12-04 采集：本机 agy 1.5.23 + 当前登录账号）：**
 
 ```bash
 agy models   # 列出当前账号可用模型
@@ -46,17 +46,36 @@ agy models   # 列出当前账号可用模型
 采集到的输出（**只代表采集时的那个账号与版本**，换账号/升级后可能变）：
 
 ```
-gemini-3.8-flash-high    Gemini 3.8 Flash (High)
-gemini-3.8-flash-medium  Gemini 3.8 Flash (Medium)
-gemini-3.8-flash-low     Gemini 3.8 Flash (Low)
-claude-sonnet-4-6        Claude Sonnet 4.6 (Thinking)
-claude-opus-4-6-thinking Claude Opus 4.6 (Thinking)
-gpt-oss-120b-medium      GPT-OSS 120B (Medium)
+gemini-4-neon-high            Gemini 4 Neon (High)
+gemini-4-neon-xhigh           Gemini 4 Neon (XHigh)
+gemini-4-neon-medium          Gemini 4 Neon (Medium)
+gemini-4-neon-low             Gemini 4 Neon (Low)
+gemini-4-carbon-medium        Gemini 4 Carbon (Medium)
+gemini-4-carbon-high          Gemini 4 Carbon (High)
+gemini-4-carbon-low           Gemini 4 Carbon (Low)
+gemini-4-hydrogen-high        Gemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh       Gemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium      Gemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low         Gemini 4 Hydrogen (Low)
+gemini-pro-orchestrator-neon  Orchestrator (Neon)
+gemini-pro-orchestrator       Orchestrator (Carbon)
+gemini-pro-orchestrator-argon Orchestrator (Argon)
+claude-opus-5-5-low           Claude Opus 5.5 (Low)
+claude-opus-5-5-medium        Claude Opus 5.5 (Medium)
+claude-opus-5-5-high          Claude Opus 5.5 (High)
+claude-sonnet-5-5-low         Claude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium      Claude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high        Claude Sonnet 5.5 (High)
 ```
 
 Nolo **会**转发模型：agent 记录里有 `model` 时，`cliExecutor.ts` 的 agy 分支会追加
-`--model <id>`（同段还转发 `--effort`，取值 `low|medium|high|xhigh|max`）。旧版本本文曾写
-「不要通过 Nolo 传递 model 标志」，那是 agy 早期行为，已过时。
+`--model <id>`（同段还转发 `--effort`，取值 `low|medium|high|xhigh|max`）。
+
+档位：列表里的 id 大多自带推理档后缀（`-low`/`-medium`/`-high`/`-xhigh`），档位是模型身份的一部分。
+nolo 的默认档解析不会给这类模型再叠加 `reasoning_effort`（见 `defaultReasoningEffort.ts` 的
+`hasReasoningEffortSuffix`）；也只有 agent 记录里显式设了 `reasoning_effort` 时才额外转发
+`agy --effort`（两条同时出现时 agy 以哪个为准未实测）。另一层原因：agy 没有在
+`modelReasoningCapability.ts` 登记 reasoning 能力，派发侧「按难度定档」对 agy 一律返回 `undefined`。
 
 取值口径（别把推断当结论）：
 
@@ -118,6 +137,12 @@ session/prompt {sessionId, prompt:[{type:"text", text}]}
     启动 cwd 的真身在沙箱内；命令本身能读写什么，取决于 agy/子进程的操作系统权限——这条边界
     是本实现的**已知局限**，不要据此认为 terminal 被限制在 `cwd` 内。
 - **开关**：`NOLO_AGY_ACP=0|false|off` 可让会话回合退回旧的 transcript 重放路径。
+- **隔离并发与 HTTP MCP（`agy 1.5.25+`）**：设 `NOLO_AGY_ACP_PROCESS_PER_SESSION=1`（或在配置里传 `processPerSession: true` / 配置 `http`/`sse` 类型的 `mcpServers`）会自动附加 `--process-per-session`，每个会话由独立 worker 进程服务，允许并发多会话并安全挂载 HTTP MCP server。
+- **MCP 注入**：支持通过 `NOLO_AGY_ACP_MCP_SERVERS`（JSON 数组或 JSON 文件路径）或显式 `mcpServers` 参数向 `session/new` & `session/load` 注入标准 ACP MCP server（合规划一接入 Nolo 工具）。
+- **四端复用与预热**：
+  - TUI（`cliProviderTransport.ts`）对 `agy` 默认复用常驻 ACP 会话（支持切 agent 后台预热 `prewarmAgyAcpSession`、新对话第 1→2 轮 `adoptAgyAcpSession` 迁移、以及增量发消息与 `onReasoningDelta`/`onToolEvent` 透传）。
+  - Web/Desktop（`/api/cli/chat`）支持 `action: "prewarm"` 与 `thought`/`toolEvent` SSE 帧。
+  - RN/远程 Web 经 Machine Connector WS（`machineWsRunDispatch.ts`）路由到用户本机常驻 ACP 会话并实时回传 `agent.run.delta`（合规：始终由用户本机 `agy` 原生登录态执行）。
 
 **认证（实测，注意环境差异）**：`initialize` 不需要登录。未登录环境下 `session/new` 返回
 `-32000 Authentication required`；另有环境（本机已有凭据）`session/new` 直接成功——两种都实测过。

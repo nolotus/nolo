@@ -522,28 +522,37 @@ const PUBLISH_EXTERNAL = [
   "react-native/*",
 ];
 
-function cliPublishBundleConfig(sourceDir: string, distDir: string) {
+function createCliAliasPlugin(alias: Record<string, string>) {
   return {
-    entryPoints: [join(sourceDir, "index.ts")],
-    outdir: distDir,
-    bundle: true,
+    name: "cli-publish-alias",
+    setup(build: { onResolve: (opts: { filter: RegExp }, cb: (args: { path: string }) => { path: string } | undefined) => void }) {
+      build.onResolve({ filter: /^(?:level|bun:sqlite)$/ }, (args) => {
+        const target = alias[args.path];
+        return target ? { path: target } : undefined;
+      });
+    },
+  };
+}
+
+function cliPublishBundleConfig(sourceDir: string, distDir: string) {
+  const absSourceDir = resolve(sourceDir);
+  return {
+    entrypoints: [join(absSourceDir, "index.ts")],
+    outdir: resolve(distDir),
     splitting: true,
-    platform: "node",
-    format: "esm",
-    target: "node22",
+    target: "node" as const,
+    format: "esm" as const,
     external: PUBLISH_EXTERNAL,
     alias: {
-      level: join(sourceDir, "levelLazyShim.mjs"),
+      level: join(absSourceDir, "levelLazyShim.mjs"),
       // bun:sqlite 是 Bun 内置模块，Node 运行时无等价实现；CLI 可达图（经
       // database-engine/serverStoreFactory 的 sqlite driver）默认走 level，不
       // 实例化 sqlite Database。仅当用户显式设置 NOLO_SERVER_AUTHORITY_DRIVER=sqlite
       // 时才会触发 shim 抛错——这是有意的显式失败（防静默损坏），错误信息会
       // 指导移除该环境变量（见 bunSqliteLazyShim.mjs）。
-      "bun:sqlite": join(sourceDir, "bunSqliteLazyShim.mjs"),
+      "bun:sqlite": join(absSourceDir, "bunSqliteLazyShim.mjs"),
     },
-    legalComments: "none",
-    sourcemap: false,
-    logLevel: "warning",
+    sourcemap: "none" as const,
   };
 }
 
@@ -552,13 +561,27 @@ export function cliPublishBundleInputs(repoRoot: string): string[] {
   const sourceDir = join(repoRoot, "packages/cli");
   const config = cliPublishBundleConfig(sourceDir, join(sourceDir, "dist"));
   const result = spawnSync(process.execPath, ["-e", `
-    const { buildSync } = require("esbuild");
-    const config = JSON.parse(process.env.NOLO_ESBUILD_CONFIG);
-    const { metafile } = buildSync({ ...config, write: false, metafile: true });
-    console.log(JSON.stringify(Object.keys(metafile.inputs)));
+    const { alias, outdir: _outdir, ...rest } = JSON.parse(process.env.NOLO_CLI_BUILD_CONFIG);
+    const built = await Bun.build({
+      ...rest,
+      metafile: true,
+      plugins: [{
+        name: "cli-publish-alias",
+        setup(build) {
+          build.onResolve({ filter: /^(?:level|bun:sqlite)$/ }, (args) =>
+            alias[args.path] ? { path: alias[args.path] } : undefined
+          );
+        },
+      }],
+    });
+    if (!built.success) {
+      console.error((built.logs ?? []).map((l) => l?.message ?? String(l)).join("\\n"));
+      process.exit(1);
+    }
+    console.log(JSON.stringify(Object.keys(built.metafile?.inputs ?? {})));
   `], {
     cwd: repoRoot,
-    env: { ...process.env, NOLO_ESBUILD_CONFIG: JSON.stringify(config) },
+    env: { ...process.env, NOLO_CLI_BUILD_CONFIG: JSON.stringify(config) },
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -575,34 +598,19 @@ async function bundleCliEntry(args: {
   distDir: string;
 }): Promise<void> {
   const entryPath = join(args.sourceDir, "index.ts");
-  const outPath = join(args.distDir, "index.js");
   if (!existsSync(entryPath)) {
     throw new Error(`CLI entry not found: ${entryPath}`);
   }
 
-  const config = cliPublishBundleConfig(args.sourceDir, args.distDir);
-  const runner = `const {buildSync}=require("esbuild");const c=JSON.parse(process.env.NOLO_ESBUILD_CONFIG||"{}");buildSync(c);`;
-  // 用当前运行时（bun）而不是裸 "node"：本仓是 bun 项目，构建机上不一定装 node。
-  // 裸 "node" 在缺 node 的环境里 spawn 直接 ENOENT → result.status 是 undefined，
-  // 报错文案变成 "failed (status undefined): unknown error"，把「进程没起来」
-  // 伪装成「esbuild 失败」，排查时极易误判（2026-10-19 本机实测就是这样）。
-  const result = spawnSync(process.execPath, ["-e", runner], {
-    cwd: REAL_REPO_ROOT,
-    env: { ...process.env, NOLO_ESBUILD_CONFIG: JSON.stringify(config) },
-    encoding: "utf8",
+  const { alias, ...rest } = cliPublishBundleConfig(args.sourceDir, args.distDir);
+  const built = await Bun.build({
+    ...rest,
+    plugins: [createCliAliasPlugin(alias)],
   });
 
-  if (result.status !== 0) {
-    // status 为 null/undefined 表示进程从未正常退出（ENOENT、被信号杀掉、超时）。
-    // 这时必须把 result.error 与 signal 一并抛出，否则只剩 "unknown error"。
-    const spawnDetail = result.error
-      ? `spawn error: ${result.error.message}`
-      : result.signal
-        ? `terminated by signal ${result.signal}`
-        : result.stderr || result.stdout || "no output";
-    throw new Error(
-      `esbuild CLI bundle failed (status ${result.status ?? "null"}): ${spawnDetail}`
-    );
+  if (!built.success) {
+    const detail = (built.logs ?? []).map((l) => l?.message ?? String(l)).join("\n") || "no output";
+    throw new Error(`Bun.build CLI bundle failed:\n${detail}`);
   }
 
   // code splitting 的 banner 会污染 chunk；手动给入口加 shebang

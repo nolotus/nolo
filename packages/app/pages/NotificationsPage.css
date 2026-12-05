@@ -52,7 +52,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   flex-shrink: 0;
 }
 
@@ -117,7 +117,7 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   position: relative;
   border-radius: 14px;
 }
@@ -125,8 +125,13 @@
 .NotificationsPage__item:hover {
   background: var(--backgroundHover);
   border-color: var(--border);
-  transform: translateY(-1px);
   box-shadow: 0 8px 24px -8px var(--shadowLight);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .NotificationsPage__item:hover {
+    transform: translateY(-1px);
+  }
 }
 
 .NotificationsPage__item:active {

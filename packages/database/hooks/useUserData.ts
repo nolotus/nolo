@@ -1,4 +1,4 @@
-import { useRuntimeRemoteServers, useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useRuntimeSnapshot } from "app/stateViews/runtime";
 // database/hooks/useUserData.ts
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { toast } from "app/utils/toast";
@@ -11,6 +11,19 @@ import {
   mergeAndDedupUserData,
 } from "../userDataMerge";
 import { isTombstoneRecord } from "../tombstones";
+import {
+  clearChangeLogCursor,
+  fetchIncrementalUserChanges,
+  fetchStreamHeadSeq,
+  hasChangeLogCursorStorage,
+  isEligibleForUserChangeLogSync,
+  readChangeLogCursor,
+  writeChangeLogCursor,
+} from "../sync/changeLogSyncClient";
+import {
+  createDebouncedHintCatchUp,
+  subscribeSyncHintWake,
+} from "../sync/syncRealtimeBridge";
 import { getUserDataLoadDecision } from "../userDataLoadDecision";
 
 import { fetchUserDataThunk } from "../actions/fetchUserData";
@@ -361,7 +374,7 @@ const loadRemoteUserData = async ({
   since?: number;
 }): Promise<RemoteUserDataResult> => {
   try {
-    const batchResponse = await noloQueryRequest({
+    const response = await noloQueryRequest({
       server: serverOrigin,
       queryUserId,
       authToken,
@@ -371,41 +384,10 @@ const loadRemoteUserData = async ({
         ...(since ? { since } : {}),
       },
     });
-
-    if (batchResponse.ok) {
-      return { data: { data: await extractRemoteItems(batchResponse, serverOrigin) }, ok: true };
-    }
-
-    // 多服务器环境里远端可能还是旧版本，只接受单个 type。
-    // 这里回退到 legacy per-type 查询，保证正确性优先于省请求。
-    if (![400, 404].includes(batchResponse.status)) {
+    if (!response.ok) {
       return { data: { data: [] }, ok: false };
     }
-
-    const legacyResponses = await Promise.all(
-      types.map(async (type): Promise<{ items: BaseItem[]; ok: boolean }> => {
-        try {
-          const response = await noloQueryRequest({
-            server: serverOrigin,
-            queryUserId,
-            authToken,
-            options: {
-              limit,
-              condition: { type, includeDeleted: true, ...(summary ? { summary: true } : {}) },
-            },
-          });
-          if (!response.ok) return { items: [], ok: false };
-          return { items: await extractRemoteItems(response, serverOrigin), ok: true };
-        } catch {
-          return { items: [], ok: false };
-        }
-      })
-    );
-
-    return {
-      data: { data: legacyResponses.flatMap((response) => response.items) },
-      ok: legacyResponses.some((response) => response.ok),
-    };
+    return { data: { data: await extractRemoteItems(response, serverOrigin) }, ok: true };
   } catch {
     return { data: { data: [] }, ok: false };
   }
@@ -418,7 +400,7 @@ export function useUserData(
   options: UseUserDataOptions = {}
 ): UseUserDataReturn {
   const dispatch = useAppDispatch();
-  const { currentUserId, currentToken } = useRuntimeSnapshot();
+  const { currentUserId, currentToken, currentServer } = useRuntimeSnapshot();
   const partialDataStrategy = useMemo<PartialDataStrategy>(() => {
     if (options.partialDataStrategy) return options.partialDataStrategy;
     return options.allowPartialData ?? true ? "always" : "never";
@@ -461,20 +443,19 @@ export function useUserData(
       }),
     [userId, currentToken, currentUserId, localOnly]
   );
-  const allServers = useRuntimeRemoteServers();
-  const serverKey = useMemo(
-    () => [...allServers].sort().join(","),
-    [allServers]
+  const homeServer = useMemo(
+    () =>
+      typeof currentServer === "string"
+        ? currentServer.trim().replace(/\/+$/, "")
+        : "",
+    [currentServer]
   );
+  const serverKey = homeServer;
 
-  // ── Incremental sync cursor ──
-  // Tracks the newest updatedAt timestamp seen across all remote responses.
-  // On subsequent loads, passed as `since` to the remote query so only
-  // records that changed since the last sync are returned (typically a few
-  // bytes vs 60KB+ full fetch). Persisted in localStorage so it survives
-  // component unmount/remount. Keyed by userId + types + sorted servers so
-  // multiple useUserData instances with different type sets don't collide
-  // and server order changes don't invalidate the cursor.
+  // ── Incremental sync cursor (fallback for non-change-log queries) ──
+  // Tracks the newest updatedAt timestamp returned by the authoritative home
+  // server so fallback queries can pass `since` when change-log sync is
+  // unavailable or ineligible (e.g., DataType.APP or older self-hosted nodes).
   const syncCursorKey = useMemo(() => {
     if (!effectiveUserId || effectiveUserId === "undefined") return "";
     // v2 for app-inclusive queries triggers a one-time full pull so existing
@@ -692,54 +673,110 @@ export function useUserData(
       __udPerf?.start("remote_fetch");
       const remoteFetchStartedAt = Date.now();
 
-      // 渐进式合并：每个服务器返回后立即合并本地 + 已到远端并 setState，
-      // 让用户先看到部分数据，不必等最慢服务器。
-      const arrivedRemote: RemoteUserDataResult[] = [];
-      const computeAndRenderMerged = () => {
-        const mergedDataWithDeleted = mergeAndDedupData(localData, arrivedRemote, {
-          includeDeleted: true,
-        });
-        const mergedData = trashOnly
-          ? mergedDataWithDeleted.filter((item) => isTombstoneRecord(item))
-          : mergedDataWithDeleted.filter((item) => !isTombstoneRecord(item));
-        const sortedData = [...mergedData].sort(byTimestampThenKey);
-        const limitedData = applyPendingPinnedOverrides(
-          applyPerTypeLimit(sortedData, limit, typeArray),
-          getItemKey,
-        );
-        commit({
-          loading: true,
-          error: null,
-          data: limitedData,
-          identityKey: runIdentity,
-        });
-      };
+      const canUseChangeLogSync =
+        Boolean(homeServer) &&
+        !localOnly &&
+        !trashOnly &&
+        Boolean(currentToken) &&
+        hasChangeLogCursorStorage() &&
+        isEligibleForUserChangeLogSync(typeArray, effectiveUserId, currentUserId);
+      const changeLogScopeKey = `${typesKey}:${remoteSummary ? "summary" : "full"}`;
+      let pendingCursorUpdate: {
+        seq: number;
+        epoch: number;
+        fromDelta: boolean;
+        truncated: boolean;
+      } | null = null;
 
-      await Promise.all(
-        allServers.map(async (serverOrigin) => {
-          const result = await loadRemoteUserData({
-            serverOrigin,
+      const isResultTruncated = (items: BaseItem[]): boolean =>
+        items.length > 0 &&
+        (typeArray.length > 1
+          ? typeArray.some((t) => items.filter((r) => r.type === t).length >= limit)
+          : items.length >= limit);
+
+      let remoteResult: RemoteUserDataResult | null = null;
+      if (homeServer) {
+        const cursorParams = {
+          serverOrigin: homeServer,
+          stream: "user" as const,
+          streamId: effectiveUserId,
+          scopeKey: changeLogScopeKey,
+        };
+        let forceFullResync = false;
+
+        // Warm O(delta) path against the single authoritative home server.
+        if (canUseChangeLogSync && localData.length > 0) {
+          const storedCursor = readChangeLogCursor(cursorParams);
+          if (storedCursor) {
+            const delta = await fetchIncrementalUserChanges<BaseItem>({
+              serverOrigin: homeServer,
+              authToken: currentToken,
+              afterSeq: storedCursor.seq,
+              expectedEpoch: storedCursor.epoch,
+              types: typeArray,
+            });
+            if (delta.status === "ok") {
+              pendingCursorUpdate = {
+                seq: delta.latestSeq,
+                epoch: delta.epoch,
+                fromDelta: true,
+                truncated: false,
+              };
+              remoteResult = { data: { data: delta.items }, ok: true };
+            } else if (delta.status === "resync_required") {
+              clearChangeLogCursor(cursorParams);
+              lastSyncRef.current = undefined;
+              if (syncCursorKey && typeof localStorage !== "undefined") {
+                localStorage.removeItem(syncCursorKey);
+              }
+              forceFullResync = true;
+            }
+            // Fall through to single-server bootstrap query on resync_required / unsupported / transient error
+          }
+        }
+
+        // Cold bootstrap or full resync: capture headOnly=1 BEFORE full pull so headSeq <= snapshotSeq
+        // (guarantees at-least-once replay of any mutation committed concurrently with the snapshot).
+        if (!remoteResult) {
+          const headBeforeBootstrap = canUseChangeLogSync
+            ? await fetchStreamHeadSeq({
+                serverOrigin: homeServer,
+                authToken: currentToken,
+                stream: "user",
+              })
+            : null;
+
+          remoteResult = await loadRemoteUserData({
+            serverOrigin: homeServer,
             queryUserId: effectiveUserId,
             authToken: currentToken,
             types: typeArray,
             limit,
             summary: remoteSummary,
-            since: effectiveSince,
+            since: forceFullResync ? undefined : effectiveSince,
           });
-          arrivedRemote.push(result);
-          computeAndRenderMerged();
-        })
-      );
-      const remoteResults = arrivedRemote;
+          if (remoteResult.ok && headBeforeBootstrap?.ok) {
+            const items = Array.isArray(remoteResult.data?.data) ? remoteResult.data.data : [];
+            pendingCursorUpdate = {
+              seq: headBeforeBootstrap.seq,
+              epoch: headBeforeBootstrap.epoch,
+              fromDelta: false,
+              truncated: isResultTruncated(items),
+            };
+          }
+        }
+      }
+
+      const remoteResults = remoteResult ? [remoteResult] : [];
+      const remoteRecords = Array.isArray(remoteResult?.data?.data)
+        ? remoteResult.data.data
+        : [];
       debugUserData("remote-loaded", {
         userId: effectiveUserId,
-        servers: allServers,
-        remoteCounts: remoteResults.map((result, index) => ({
-          index,
-          count: Array.isArray(result?.data?.data) ? result.data.data.length : 0,
-          byType: summarizeItemsByType(Array.isArray(result?.data?.data) ? result.data.data : []),
-          appKeys: summarizeAppKeys(Array.isArray(result?.data?.data) ? result.data.data : []),
-        })),
+        server: homeServer,
+        count: remoteRecords.length,
+        byType: summarizeItemsByType(remoteRecords),
+        appKeys: summarizeAppKeys(remoteRecords),
       });
 
       __udPerf?.end("remote_fetch");
@@ -774,38 +811,26 @@ export function useUserData(
       __udPerf?.end("merge");
       __udPerf?.end("total_load");
 
-      // ── Update incremental sync cursor ──
-      // Only advance the cursor based on remote incremental data — never
-      // local data (which may contain offline drafts or clock-skewed records
-      // that would lock out future syncs). Only advance when the remote
-      // returned fewer than limit records (no truncation); if truncated,
-      // keep the old cursor so the remaining records are fetched next time.
-      const remoteRecords = remoteResults.flatMap(
-        (r) => (Array.isArray(r?.data?.data) ? r.data.data : []),
-      );
-      // Truncation check: for multi-type queries the server applies limit
-      // per type, so we check if any single type hit the limit. For single-
-      // type queries, compare total count to limit.
-      const remoteWasTruncated =
-        remoteRecords.length > 0 &&
-        (typeArray.length > 1
-          ? typeArray.some(
-              (t) =>
-                remoteRecords.filter((r) => (r as BaseItem).type === t).length >=
-                limit,
-            )
-          : remoteRecords.length >= limit);
-      const allRemotesSucceeded =
-        remoteResults.length > 0 && remoteResults.every((r) => r.ok);
-      if (allRemotesSucceeded && remoteRecords.length > 0 && !remoteWasTruncated) {
+      // ── Update incremental sync cursors ──
+      const remoteSucceeded = Boolean(remoteResult?.ok);
+      const persistChangeLogCursor = () => {
+        if (!isCurrentRun() || !remoteSucceeded || !homeServer || !pendingCursorUpdate) return;
+        if (!pendingCursorUpdate.fromDelta && pendingCursorUpdate.truncated) return;
+        writeChangeLogCursor({
+          serverOrigin: homeServer,
+          stream: "user",
+          streamId: effectiveUserId,
+          scopeKey: changeLogScopeKey,
+          seq: pendingCursorUpdate.seq,
+          epoch: pendingCursorUpdate.epoch,
+        });
+      };
+      if (remoteSucceeded && remoteRecords.length > 0 && !isResultTruncated(remoteRecords)) {
         const newest = remoteRecords.reduce(
           (max, item) => Math.max(max, getItemTimestamp(item)),
           0,
         );
         if (newest > 0) {
-          // Best-effort mitigation: clamp cursor to load start minus a 1s overlap window to
-          // reduce same-ms, short in-flight, and minor clock-skew misses (not an absolute
-          // guarantee under large clock skew; strict server-issued cursors remain a general sync follow-up).
           const safeCursor = Math.max(1, Math.min(newest, remoteFetchStartedAt) - 1000);
           lastSyncRef.current = safeCursor;
           if (syncCursorKey && typeof localStorage !== "undefined") {
@@ -818,17 +843,13 @@ export function useUserData(
       // hydration flag 等 cache 写成功后再打，避免标志提前但缓存未就绪。
       // 即使 summary 模式也要把远端墓碑写回本地，否则下次本地 partial 渲染会闪现
       // 已被远端删除的活记录。显式 restore 是同类事实，也必须写回本地覆盖旧墓碑。
-      // summary 模式同时缓存正常记录的摘要，让下次 reload 本地能先出数据（localFirst），
-      // 远端到达后通过 shouldUpdateLocalUserDataCache 覆盖旧缓存，tombstone 仍处理删除。
-      const canMarkHydratedCache =
-        !remoteSummary ||
-        (remoteResults.length === allServers.length &&
-          remoteResults.every((result) => result.ok));
+      const canMarkHydratedCache = !remoteSummary || remoteSucceeded;
       const recordsToCache = mergedDataWithDeleted;
       if (recordsToCache.length > 0) {
         const cachePromise = dispatch(cacheMergedUserDataThunk({ records: recordsToCache })).unwrap();
         cachePromise
           .then(() => {
+            persistChangeLogCursor();
             if (canMarkHydratedCache && partialDataStrategy === "hydrated-cache" && hydrationKey) {
               markHydratedUserDataCacheFlag(hydrationKey);
             }
@@ -836,8 +857,11 @@ export function useUserData(
           .catch((cacheError: unknown) => {
             console.warn("[useUserData] Failed to persist merged user data cache", cacheError);
           });
-      } else if (canMarkHydratedCache && partialDataStrategy === "hydrated-cache" && hydrationKey) {
-        markHydratedUserDataCacheFlag(hydrationKey);
+      } else {
+        persistChangeLogCursor();
+        if (canMarkHydratedCache && partialDataStrategy === "hydrated-cache" && hydrationKey) {
+          markHydratedUserDataCacheFlag(hydrationKey);
+        }
       }
     } catch (err) {
       const error =
@@ -863,12 +887,14 @@ export function useUserData(
     hydrationKey,
     limit,
     dispatch,
+    currentUserId,
     currentToken,
     userId,
     typeArray,
     partialDataStrategy,
     remoteSummary,
-    allServers,
+    homeServer,
+    syncCursorKey,
     trashOnly,
     localOnly,
     currentIdentityKey,
@@ -962,6 +988,30 @@ export function useUserData(
     loading,
     error,
   });
+
+  // A2-Thin Phase 5F: wake up immediately on ~50-byte `sync_hint` SSE frames for this user
+  // so changes written on another device sync in O(delta) without polling delay.
+  useEffect(() => {
+    if (localOnly || trashOnly || !currentToken || !effectiveUserId || effectiveUserId === "local") return;
+    if (!isEligibleForUserChangeLogSync(typeArray, effectiveUserId, currentUserId)) return;
+    if (!homeServer || !typesKey) return;
+    const scopeKey = `${typesKey}:${remoteSummary ? "summary" : "full"}`;
+    const debounced = createDebouncedHintCatchUp({
+      streamKind: "user",
+      streamId: effectiveUserId,
+      getLocalCursor: () =>
+        readChangeLogCursor({ serverOrigin: homeServer, stream: "user", streamId: effectiveUserId, scopeKey }),
+      onCatchUp: () => {
+        void loadData({ forceRefresh: true });
+      },
+      debounceMs: 150,
+    });
+    const unsub = subscribeSyncHintWake(debounced.onHint);
+    return () => {
+      unsub();
+      debounced.dispose();
+    };
+  }, [homeServer, currentToken, currentUserId, effectiveUserId, loadData, localOnly, remoteSummary, trashOnly, typeArray, typesKey]);
 
   /**
    * 显式刷新：必须带 `forceRefresh`，否则同参数空闲态会在

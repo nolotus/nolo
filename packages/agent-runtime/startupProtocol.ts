@@ -12,12 +12,12 @@ export const buildStartupProtocolBlock = (
     "规则：policy/knowledge 足够即直答、不乱调工具；recent memory 与当轮冲突以当轮为准；外部事实先验证再小步推进。",
   ];
 
-  if (options.hasCheckEnvTool || options.hasExecShellTool) {
-    lines.push("- 命令、shell 语法、路径或服务状态不明确时先确认环境。");
-  }
-
   if (options.hasCheckEnvTool) {
-    lines.push("- 环境不明优先调 checkEnv({ check: 'context' }) 再定命令路径。");
+    lines.push(
+      "- 命令、shell 语法、路径或服务状态不明确时，优先调 checkEnv({ check: 'context' }) 确认环境再定命令路径。"
+    );
+  } else if (options.hasExecShellTool) {
+    lines.push("- 命令、shell 语法、路径或服务状态不明确时先确认环境。");
   }
 
   if (options.hasExecShellTool) {

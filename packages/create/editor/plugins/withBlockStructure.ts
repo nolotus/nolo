@@ -44,7 +44,7 @@ export const withBlockStructure = (editor: Editor) => {
       // should still behave like body text instead of headings/dividers.
       for (const [child, childPath] of Node.children(editor, path)) {
         if (isCustomElement(child) && HEADING_TYPES.has(child.type as string)) {
-          Transforms.setNodes(editor, { type: "paragraph" } as Partial<Element>, { at: childPath });
+          Transforms.setNodes<Element>(editor, { type: "paragraph" }, { at: childPath });
           return;
         }
       }

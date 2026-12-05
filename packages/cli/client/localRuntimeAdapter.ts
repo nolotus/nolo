@@ -1407,8 +1407,12 @@ export function createCliLocalRuntimeAdapter(
         visit.meta?.skillConfig?.id === canonical.skillId,
     );
   };
-  const buildCurrentToolExecutors = (agentConfig?: AgentRuntimeAgentConfig | null) =>
+  const buildCurrentToolExecutors = (
+    agentConfig?: AgentRuntimeAgentConfig | null,
+    toolNames?: readonly string[],
+  ) =>
     buildLocalToolExecutors({
+      ...(toolNames !== undefined ? { toolNames } : {}),
       workspaceRoot,
       sourceParentDialogId: deps.parentDialogId,
       env: deps.env,
@@ -1863,7 +1867,7 @@ export function createCliLocalRuntimeAdapter(
         resolveLocalWorkspaceExecutorOptionsFromPolicy(
           resolveCurrentRunRuntimeToolPolicy(agentConfig),
         );
-      localToolExecutors = buildCurrentToolExecutors(agentConfig);
+      localToolExecutors = buildCurrentToolExecutors(agentConfig, effectiveToolNames);
       // Report the post-filter tool list so runtime guidance describes what the
       // model can actually call. The CLI drops declared names it has no
       // executor for (read/createDoc/...), and prompt blocks keyed off the

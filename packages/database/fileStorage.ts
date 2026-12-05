@@ -1,5 +1,7 @@
 // 文件路径: database/fileStorage.ts
 
+import type { LocalBlobBinaryStore } from "./sync/clientBlobCache";
+
 /**
  * 浏览器端文件存储（IndexedDB）
  *
@@ -31,25 +33,36 @@ export interface StoredFileRecord {
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let dbFactoryRef: IDBFactory | undefined;
 
 const openFileDb = (): Promise<IDBDatabase> => {
-    if (dbPromise) return dbPromise;
-
     if (typeof indexedDB === "undefined") {
+        dbPromise = null;
+        dbFactoryRef = undefined;
         console.warn(
             "[fileStorage] indexedDB is not available in this environment. File caching is disabled."
         );
-        dbPromise = Promise.reject(
+        return Promise.reject(
             new Error("indexedDB is not available in this environment")
         );
-        return dbPromise;
     }
 
+    if (dbPromise && dbFactoryRef === indexedDB) return dbPromise;
+
+    dbFactoryRef = indexedDB;
     dbPromise = new Promise((resolve, reject) => {
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        let request: IDBOpenDBRequest;
+        try {
+            request = indexedDB.open(DB_NAME, DB_VERSION);
+        } catch (err) {
+            dbPromise = null;
+            reject(err);
+            return;
+        }
 
         request.onerror = () => {
             console.error("[fileStorage] Failed to open IndexedDB:", request.error);
+            dbPromise = null;
             reject(request.error);
         };
 
@@ -67,9 +80,13 @@ const openFileDb = (): Promise<IDBDatabase> => {
             const db = request.result;
             db.onversionchange = () => {
                 db.close();
+                dbPromise = null;
                 console.warn(
                     "[fileStorage] IndexedDB version change detected, closing old connection."
                 );
+            };
+            db.onclose = () => {
+                dbPromise = null;
             };
             resolve(db);
         };
@@ -230,3 +247,64 @@ export const deleteFileFromIndexedDb = async (fileId: string): Promise<void> => 
         console.warn("[fileStorage] deleteFileFromIndexedDb error:", err);
     }
 };
+
+/**
+ * 清空 IndexedDB 中所有本地缓存文件（登出 / 远程设备吊销时调用）
+ * - 无 indexedDB 环境静默返回，不产生 unhandled rejection
+ * - 非致命异常仅 warn 不抛错
+ */
+export const clearAllFilesFromIndexedDb = async (): Promise<void> => {
+    if (typeof indexedDB === "undefined") {
+        return;
+    }
+    try {
+        const db = await openFileDb();
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+
+        const request = store.clear();
+
+        const reqDone = new Promise<void>((resolve, reject) => {
+            request.onsuccess = () => {
+                console.debug("[fileStorage] Cleared all files from IndexedDB");
+                resolve();
+            };
+            request.onerror = () => {
+                console.error(
+                    "[fileStorage] Failed to clear files from IndexedDB:",
+                    request.error
+                );
+                reject(request.error);
+            };
+        });
+
+        const txDone = new Promise<void>((resolve, reject) => {
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+        });
+
+        await Promise.all([reqDone, txDone]);
+    } catch (err) {
+        console.warn("[fileStorage] clearAllFilesFromIndexedDb error:", err);
+    }
+};
+
+/**
+ * 创建基于 IndexedDB fileStorage 的 LocalBlobBinaryStore 适配器，供 ClientBlobCache 使用
+ */
+export const createIndexedDbBlobBinaryStore = (): LocalBlobBinaryStore => ({
+    async get(sha256: string): Promise<Uint8Array | null> {
+        const record = await loadFileFromIndexedDb(sha256);
+        if (!record?.blob) return null;
+        const buf = await record.blob.arrayBuffer();
+        return new Uint8Array(buf);
+    },
+    async put(sha256: string, data: Uint8Array): Promise<void> {
+        const blob = new Blob([data.slice()], { type: "application/octet-stream" });
+        await saveFileToIndexedDb(sha256, blob);
+    },
+    async deleteLocal(sha256: string): Promise<void> {
+        await deleteFileFromIndexedDb(sha256);
+    },
+});

@@ -7,6 +7,17 @@ import { cacheMergedUserDataThunk } from "database/actions/cacheMergedUserData";
 import { DataType } from "create/types";
 import { mergeAndDedupUserData } from "database/userDataMerge";
 import {
+  dispatchRealtimeSyncEvent,
+  handleDeviceRevokedForCurrentDevice,
+  subscribeDeviceRevoked,
+} from "database/sync/syncRealtimeBridge";
+import {
+  clearClientDeviceId,
+  getOrCreateClientDeviceId,
+  registerCurrentClientDevice,
+} from "identity/clientDeviceId";
+import { signOut } from "identity/actions";
+import {
   NOTIFICATION_LIMIT,
   createNotificationRecord,
   type NotificationEventPayload,
@@ -98,6 +109,8 @@ const buildLegacySpaceMemberRecord = (
 // 模块级 in-flight promise：多组件同一 render cycle 并发挂载时，
 // hydrated flag 来不及翻 true，用此 promise 让第二个调用复用第一个的请求。
 let hydrateInFlight: Promise<void> | null = null;
+let lastRegisteredDeviceSessionKey: string | null = null;
+let revokeCleanupInFlight: Promise<void> | null = null;
 
 export function useUserNotifications() {
   const dispatch = useAppDispatch();
@@ -172,6 +185,65 @@ export function useUserNotifications() {
     });
   }, [hydrateNotifications]);
 
+  // A2-Thin Phase 6A: register/heartbeat stable client deviceId (deduped across mounts)
+  // and immediately sign out + rotate deviceId on `device_revoked` / `401 DEVICE_REVOKED`.
+  useEffect(() => {
+    if (!currentUserId || !currentServer || !currentToken) return;
+    let cancelled = false;
+    const currentDeviceId = getOrCreateClientDeviceId();
+    const sessionKey = `${currentServer}:${currentUserId}:${currentDeviceId}`;
+
+    const executeSingleFlightRevokeSignOut = () => {
+      if (revokeCleanupInFlight) return revokeCleanupInFlight;
+      revokeCleanupInFlight = (async () => {
+        // Rotate persisted deviceId so a future re-login does not reuse the permanently revoked ID
+        clearClientDeviceId();
+        lastRegisteredDeviceSessionKey = null;
+        try {
+          // `signOut()` runs `resetAuthScopedClientState` AND clears activeToken + AccountSessionCore
+          await dispatch(signOut() as any);
+        } catch (err) {
+          console.warn("[deviceSession] failed to sign out after device revocation", err);
+        }
+      })().finally(() => {
+        revokeCleanupInFlight = null;
+      });
+      return revokeCleanupInFlight;
+    };
+
+    const unsubRevoked = subscribeDeviceRevoked((ev) => {
+      if (cancelled) return;
+      void handleDeviceRevokedForCurrentDevice(ev, {
+        currentDeviceId,
+        onSignOut: executeSingleFlightRevokeSignOut,
+      });
+    });
+
+    if (lastRegisteredDeviceSessionKey !== sessionKey) {
+      lastRegisteredDeviceSessionKey = sessionKey;
+      void registerCurrentClientDevice({
+        serverOrigin: currentServer,
+        token: currentToken,
+        deviceId: currentDeviceId,
+      }).then((res) => {
+        if (cancelled) return;
+        if (res.revoked) {
+          void executeSingleFlightRevokeSignOut();
+        } else if (!res.ok) {
+          // Allow retry on next mount after transient failure
+          if (lastRegisteredDeviceSessionKey === sessionKey) {
+            lastRegisteredDeviceSessionKey = null;
+          }
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      unsubRevoked();
+    };
+  }, [currentServer, currentToken, currentUserId, dispatch]);
+
   useEffect(() => {
     if (!currentUserId || !currentServer) return;
     // 动态加载 subscribeSharedSse（纵深防御）：effect kernel 本就在懒加载
@@ -185,11 +257,15 @@ export function useUserNotifications() {
       const { subscribeSharedSse } = await import("app/realtime/sharedSse");
       if (disposed) return;
       const channel = `user-${currentUserId}`;
+      const deviceId = getOrCreateClientDeviceId();
       dispose = subscribeSharedSse({
         key: `${currentServer}:${channel}`,
         url: `${currentServer}/api/events/${channel}`,
-        headers: currentToken ? { Authorization: `Bearer ${currentToken}` } : undefined,
+        headers: currentToken
+          ? { Authorization: `Bearer ${currentToken}`, "X-Nolo-Device-Id": deviceId }
+          : undefined,
         onEvent: (event) => {
+          if (dispatchRealtimeSyncEvent(event)) return;
           let notificationRecord: NotificationRecord | null = null;
           if (isNotificationEventPayload(event)) {
             notificationRecord = event.notification;

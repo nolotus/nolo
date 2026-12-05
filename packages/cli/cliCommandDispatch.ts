@@ -40,8 +40,11 @@ function buildDaemonEnv(args: string[], runtimeEnv: NodeJS.ProcessEnv) {
 }
 
 export function looksLikeDaemonShortcut(args: string[]) {
-  // Automation instructions and probe argv are opaque values, not connector flags.
-  return args[0] !== "automation" && (args.includes("--server-url") || args.includes("--machine-key"));
+  // Only hijack bare flag invocations (`nolo --server-url ...` / `nolo --machine-key ...`)
+  // as the connector daemon shortcut; explicit subcommands (`sync`, `automation`, etc.)
+  // own their own flags and must route through `resolveCommand`.
+  const first = args[0] ?? "";
+  return first.startsWith("-") && (args.includes("--server-url") || args.includes("--machine-key"));
 }
 
 export function createCliRuntimeContext(args: {

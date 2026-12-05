@@ -65,7 +65,7 @@ export const setBlockType = (editor: Editor, type: string) => {
   Transforms.unsetNodes(editor, "checked", {
     match: (n) => isListItem(n),
   });
-  Transforms.setNodes(editor, { type } as Partial<Element>);
+  Transforms.setNodes(editor, { type } as Parameters<typeof Transforms.setNodes>[1]);
 };
 
 const applyListVariant = (
@@ -81,14 +81,14 @@ const applyListVariant = (
     Transforms.unsetNodes(editor, "checked", {
       match: (n) => isListItem(n),
     });
-    Transforms.setNodes(editor, { type: "paragraph" } as Partial<Element>);
+    Transforms.setNodes<Element>(editor, { type: "paragraph" });
     return;
   }
 
-  Transforms.setNodes(editor, { type: "list-item" } as Partial<Element>);
+  Transforms.setNodes<Element>(editor, { type: "list-item" });
 
   if (variant === "task") {
-    Transforms.setNodes(editor, { checked: false } as Partial<Element>, {
+    Transforms.setNodes<Element>(editor, { checked: false }, {
       match: (n) => isListItem(n),
     });
   } else {

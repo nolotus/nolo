@@ -46,6 +46,10 @@ import {
 import { fetchWithTransientRetry } from "./localRuntimeFetchRetry";
 import { createHash } from "node:crypto";
 
+
+import { compactMemoryQueryPayloadForModel } from "../../ai/memory/compactMemoryQueryPayload";
+export { compactMemoryQueryPayloadForModel };
+
 export function buildServerPlatformToolExecutors(args: {
   env: EnvLike;
   fetchImpl: CliFetchImpl;
@@ -63,6 +67,7 @@ export function buildServerPlatformToolExecutors(args: {
    * ——两者都不属于单元测试该碰的东西。
    */
   localDb?: any;
+  allowedMemoryActions?: readonly ("query" | "remember" | "delete")[];
 }) {
   const postServer = async (
     path: string,
@@ -981,11 +986,63 @@ export function buildServerPlatformToolExecutors(args: {
     };
   };
 
+  const allowedMemoryActionSet = Array.isArray(args.allowedMemoryActions)
+    ? new Set(args.allowedMemoryActions)
+    : null;
+
+  const manageMemory = async (call: any) => {
+    let parsed: Record<string, unknown> = {};
+    try {
+      const val = JSON.parse(call?.arguments || "{}");
+      if (val && typeof val === "object") parsed = val as Record<string, unknown>;
+    } catch {
+      return {
+        content: JSON.stringify({ error: "manageMemory requires a JSON object with action (query|remember|delete)." }),
+        metadata: { serverPlatformTool: true, error: true },
+      };
+    }
+    const action = typeof parsed.action === "string" ? parsed.action.trim() : "";
+    if (action !== "query" && action !== "remember" && action !== "delete") {
+      return {
+        content: JSON.stringify({ error: `manageMemory requires valid action (query|remember|delete); got "${action}"` }),
+        metadata: { serverPlatformTool: true, error: true },
+      };
+    }
+    if (allowedMemoryActionSet && !allowedMemoryActionSet.has(action)) {
+      return {
+        content: JSON.stringify({ error: `manageMemory action "${action}" is not allowed in this run.` }),
+        metadata: { serverPlatformTool: true, error: true, blocked: true },
+      };
+    }
+    const { action: _action, ...rest } = parsed;
+    const forwardedCall = { ...call, arguments: JSON.stringify(rest) };
+    const res =
+      action === "query"
+        ? await queryMemory(forwardedCall)
+        : action === "remember"
+          ? await rememberMemory(forwardedCall)
+          : await deleteMemory(forwardedCall);
+    const shouldCompact =
+      action === "query" &&
+      rest.mode !== "work" &&
+      rest.source !== "archive" &&
+      typeof res?.content === "string";
+    return {
+      ...res,
+      ...(shouldCompact ? { content: compactMemoryQueryPayloadForModel(res.content) } : {}),
+      metadata: {
+        ...(res?.metadata ?? {}),
+        memoryAction: action,
+      },
+    };
+  };
+
   return {
     ...tableExecutors,
     ...webExecutors,
     queryMemory,
     rememberMemory,
     deleteMemory,
+    manageMemory,
   };
 }

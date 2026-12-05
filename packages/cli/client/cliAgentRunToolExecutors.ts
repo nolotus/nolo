@@ -4,6 +4,7 @@ import { validateChildImagePaths, validateChildImages } from "./childRunImages";
 import { assertDispatchSelectionAdmission } from "../../ai/agent/dispatchSelectionPolicy";
 import { parseAgentRunArgs } from "../agentRunArgs";
 import {
+  didResolveFromExplicitEffort,
   resolveDispatchReasoningEffort,
 } from "../../ai/agent/defaultReasoningEffort";
 import type { ReasoningEffort } from "../../ai/agent/createAgentSchema";
@@ -728,6 +729,8 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
       agentKey,
       difficulty: args.difficulty,
       model: selectedModel,
+      // 显式档位（startAgentRun.reasoningEffort）优先级最高，但仍受带后缀模型闸门。
+      explicitReasoningEffort: args.reasoningEffort,
     });
     const rawArgs = [
       "--agent",
@@ -749,7 +752,18 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
       ...instaboxArgs,
       ...imagePaths.flatMap(path => ["--image", path]),
       ...(dispatchReasoningEffort
-        ? ["--reasoning-effort", dispatchReasoningEffort]
+        ? [
+            "--reasoning-effort",
+            dispatchReasoningEffort,
+            // 来源标记：只有**显式传参**的档位才允许在子进程侧覆盖 agent 记录里的
+            // 固定档（难度联动值不越权覆盖）。值本身看不出来源，所以把来源单独带下去。
+            ...(didResolveFromExplicitEffort({
+              resolved: dispatchReasoningEffort,
+              explicitReasoningEffort: args.reasoningEffort,
+            })
+              ? ["--reasoning-effort-explicit"]
+              : []),
+          ]
         : []),
     ];
 
@@ -951,6 +965,8 @@ async function resolveRunDispatchReasoningEffort(args: {
   agentKey: string;
   difficulty: unknown;
   model?: string | undefined;
+  /** startAgentRun 的显式档位（最高优先，但仍受「带后缀模型不传」闸门约束）。 */
+  explicitReasoningEffort?: unknown;
 }): Promise<ReasoningEffort | undefined> {
   try {
     const profile = await args.deps.resolveAgentReasoningProfile?.(args.agentKey);
@@ -970,6 +986,8 @@ async function resolveRunDispatchReasoningEffort(args: {
       provider: profile.provider,
       model,
       agentReasoningEffort: profile.reasoningEffort,
+      explicitReasoningEffort:
+        typeof args.explicitReasoningEffort === "string" ? args.explicitReasoningEffort : undefined,
     });
   } catch {
     return undefined;
