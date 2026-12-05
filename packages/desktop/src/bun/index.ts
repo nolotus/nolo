@@ -47,7 +47,10 @@ import {
   startDesktopFocusServer,
   type DesktopFocusServer,
 } from "./singleInstanceLock";
-import { primeElectrobunInstallMetadata } from "./electrobunInstallMetadata";
+import {
+  primeElectrobunInstallMetadata,
+  resolveDesktopChannel,
+} from "./electrobunInstallMetadata";
 import { resolveDesktopWindowTitle } from "./desktopWindowTitle";
 import { migrateLegacyDesktopChannelData } from "./desktopDataDirMigration";
 import { createRotatingDesktopLogWriter } from "./desktopFileLogger";
@@ -1141,7 +1144,11 @@ const waitForServer = async (url: string, retries = 500, intervalMs = 40) => {
   throw new Error(`Timed out waiting for embedded Nolo server at ${url}`);
 };
 
-const channel = await Updater.localInfo.channel();
+const channel = await resolveDesktopChannel({
+  packagedResourcesDir: PACKAGED_RESOURCES_DIR,
+  updater: Updater,
+  primedChannel: installMetadataPrime.primed ? installMetadataPrime.channel : undefined,
+});
 process.env.NOLO_DESKTOP_CHANNEL = channel;
 const isDev = channel === "dev";
 const desktopWindowTitle = resolveDesktopWindowTitle({

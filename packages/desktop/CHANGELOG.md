@@ -1,4 +1,11 @@
 
+## 0.283.0-alpha.2 (2026-12-05)
+
+### Bug Fixes
+
+* **desktop:** fall back to packaged version.json when native updater channel is unavailable on Windows ([6a977df](https://github.com/nolotus/bun-nolo/commit/6a977dfcc0ab65589c103b849701676c3f9f6257))
+
+
 ## 0.283.0-alpha.1 (2026-12-05)
 
 ### Features
