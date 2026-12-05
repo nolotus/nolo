@@ -34,12 +34,16 @@
   border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .WorkbenchSplit__switch-btn:hover {
   color: var(--text, #18181b);
   background: var(--backgroundHover, #e4e4e7);
+}
+
+.WorkbenchSplit__switch-btn:active {
+  transform: scale(0.97);
 }
 
 .WorkbenchSplit__switch-btn.is-active {

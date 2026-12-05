@@ -26,9 +26,7 @@ import {
   normalizeDefaultAgentIdSetting,
   omitKeys,
 } from "./settingNormalizers";
-import type { UiPlugins } from "app/plugins/uiPlugins";
 import { SYSTEM_DEFAULT_AGENT_ID, type SettingState } from "./settingTypes";
-import { normalizeUiPlugins } from "app/plugins/uiPlugins";
 import { normalizeEnabledPromptSkills } from "ai/skills/userPromptSkillSlugs";
 import { normalizeEnabledSkills } from "ai/skills/userSkills";
 
@@ -43,7 +41,7 @@ const LEGACY_DEVICE_SETTING_FIELDS = [
  * Run every field-level normalizer that may apply to a `setSettings` payload.
  * Returned object contains only keys that survived normalization.
  */
-export type SettingsPayload = Partial<SettingState> & { uiPlugins?: UiPlugins; autoApproveCredits?: number };
+export type SettingsPayload = Partial<SettingState> & { autoApproveCredits?: number };
 
 export const normalizeSettingChanges = (
   changes: object,
@@ -60,21 +58,12 @@ export const normalizeSettingChanges = (
     "serverAuthorityEchoSeq",
     // 写失败状态同样是纯本地 observability：绝不进入云端 settings record。
     "lastWriteFailure",
-    // uiPlugins 的归属账号同样只活在本地：不写云端、不被 record 回灌。
+    // 已退役的 uiPlugins 及其本地归属标记：静默忽略，兼容旧账号云端记录。
+    "uiPlugins",
     "uiPluginsOwnerAccountId",
     "uiPluginsGeneration",
     ...LEGACY_DEVICE_SETTING_FIELDS,
   ]) as Partial<SettingState>;
-
-  // UI 插件启用状态：写入口一律补全为完整映射，非法/缺失键归 absent。
-  // 放在这里而不是只在 hydrate 里，保证 `setSettings({ uiPlugins: { music: "enabled" } })`
-  // 落盘的也是完整映射（读回时不需要再猜缺的键代表什么）。
-  if (hasOwn(normalizedChanges, "uiPlugins")) {
-    normalizedChanges = {
-      ...normalizedChanges,
-      uiPlugins: normalizeUiPlugins(normalizedChanges.uiPlugins),
-    };
-  }
 
   return normalizedChanges;
 };
@@ -106,7 +95,8 @@ export const sanitizeStoredSettingsRecord = (
     "autoApproveCredits",
     "defaultSpaceId",
     "schemaVersion",
-    // 归属标记只活在本地；远端 record 里的同名键一律丢弃。
+    // 已退役的 uiPlugins 与归属标记：远端 record 里的同名键一律静默丢弃。
+    "uiPlugins",
     "uiPluginsOwnerAccountId",
     "uiPluginsGeneration",
     ...LEGACY_DEVICE_SETTING_FIELDS,
@@ -146,10 +136,6 @@ export const hydrateStoredSettings = ({
   const hydratedSettings: Record<string, unknown> = {
     ...baseSettings,
     enabledPromptSkills: resolvedEnabledPromptSkills,
-    // UI 插件启用状态**无条件**归一化：记录里没有该键（旧记录 / 另一个从未开启过
-    // 插件的账号）也必须显式回落到全 absent，否则 Redux 会保留上一个账号的启用
-    // 状态——这正是跨账号泄漏的入口。
-    uiPlugins: normalizeUiPlugins(record.uiPlugins),
     ...(hasRecordEnabledSkills
       ? { enabledSkills: normalizeEnabledSkills(record.enabledSkills) }
       : {}),

@@ -39,7 +39,7 @@ export type ControlAgentRunAction = (typeof CONTROL_AGENT_RUN_ACTIONS)[number] |
 
 /** 每个 action 在 `action` 参数描述里的那一句（顺序由调用方给的 actions 决定）。 */
 const ACTION_DESCRIPTIONS: Record<ControlAgentRunAction, string> = {
-    recoverPreparedWriter: "recoverPreparedWriter=仅本地按精确 attemptId 释放 prepared writer（granted/legacy/unknown 或不匹配拒；不杀进程、不提供 force）",
+    recoverPreparedWriter: "recoverPreparedWriter=仅本地按 attemptId 释放 prepared writer（不杀进程/无 force）",
     list: "list=列 run",
     status: "status=查单条 run 状态 + 可选日志；终态看 resultFile（readFile lines:\"1-60\"，按需续读），缺失=无结论",
     stop: "stop=取消",
@@ -110,7 +110,7 @@ export function buildControlAgentRunFunctionSchema(opts?: {
                 } } : {}),
                 dialogKey: {
                     type: "string",
-                    description: "append 用（有 runId 自动推导）；CLI 仅传此项=向在线 CLI dialog 投递通知（不启 run）。",
+                    description: "append 用（有 runId 自动推导）；CLI 仅传此项=投递通知不启 run。",
                 },
                 userInput: {
                     type: "string",
@@ -132,7 +132,7 @@ export function buildControlAgentRunFunctionSchema(opts?: {
                     : {}),
                 includeCheckpoint: {
                     type: "boolean",
-                    description: "status 为 true 时返回脱敏 checkpoint；默认 false。",
+                    description: "status: true=附脱敏 checkpoint（默认 false）。",
                 },
                 tailLines: {
                     type: "number",
@@ -147,7 +147,7 @@ export function buildControlAgentRunFunctionSchema(opts?: {
                 },
                 status: {
                     type: "string",
-                    description: "list 过滤（逗号分隔，如 running,orphaned），优先于 statusFilter；orphaned=死 pid。",
+                    description: "list 过滤（逗号分隔如 running,orphaned，优先于 statusFilter）。",
                 },
                 statusFilter: {
                     type: "string",
@@ -156,7 +156,7 @@ export function buildControlAgentRunFunctionSchema(opts?: {
                 },
                 limit: {
                     type: "number",
-                    description: "local list/todo 上限（默认 10，最大 50，≤8KiB 分页）。",
+                    description: "list/todo 上限（默认 10，最大 50）。",
                 },
                 offset: {
                     type: "number",

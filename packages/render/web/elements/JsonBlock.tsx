@@ -1,10 +1,8 @@
 // JsonBlock.tsx
 import React, { useMemo } from "react";
-import { JsonView, allExpanded, defaultStyles } from "react-json-view-lite";
-import "react-json-view-lite/dist/index.css";
-import { useWebTheme as useTheme } from "app/theme/webTheme"; // Assume theme hook path is correct
+import { useWebTheme as useTheme } from "app/theme/webTheme";
+import { JsonTreeView, type JsonTreeColors } from "./JsonTreeView";
 
-// --- 类型定义 ---
 interface JsonBlockProps {
   rawCode: string;
   showPreview: boolean;
@@ -12,7 +10,6 @@ interface JsonBlockProps {
   className?: string;
 }
 
-// Keep AppTheme type or use your actual theme type
 type AppTheme =
   | {
       mode?: "dark" | "light";
@@ -30,17 +27,13 @@ type AppTheme =
   | null
   | undefined;
 
-// REMOVED getThemeValue function
-
 const JsonBlock: React.FC<JsonBlockProps> = ({
   rawCode,
   showPreview,
-  codeBlockPadding,
   className = "",
 }) => {
   const theme: AppTheme = useTheme();
 
-  // 1. Memoized JSON Parsing (remains the same)
   const { jsonData, parseError } = useMemo(() => {
     if (!rawCode || rawCode.trim() === "") {
       return { jsonData: null, parseError: null };
@@ -54,64 +47,35 @@ const JsonBlock: React.FC<JsonBlockProps> = ({
     }
   }, [rawCode]);
 
-  // 2. Determine if preview should be shown (remains the same)
   const shouldRenderPreview =
     showPreview && jsonData !== null && parseError === null;
 
-  // 3. Memoized JsonView Styles - Access theme directly
-  const jsonViewStyle: any = useMemo(() => {
-    const ds = defaultStyles as any;
-    // Use optional chaining and nullish coalescing directly
-    const baseTextColor =
-      theme?.text ?? (ds.basicChildStyle?.color || "#000");
-    const secondaryTextColor = theme?.textSecondary ?? "#888";
+  const colors: JsonTreeColors = useMemo(
+    () => ({
+      text: theme?.text,
+      secondary: theme?.textSecondary,
+      key: theme?.colorProperty,
+      string: theme?.colorString,
+      number: theme?.colorNumber,
+      boolean: theme?.colorBoolean,
+      null: theme?.colorNull,
+    }),
+    [theme]
+  );
 
-    return {
-      ...ds,
-      container: { padding: "0", margin: "0", fontFamily: "inherit" },
-      basicChildStyle: {
-        ...ds.basicChildStyle,
-        color: baseTextColor,
-        marginLeft: "15px",
-      },
-      label: {
-        ...ds.label,
-        color: theme?.colorProperty ?? "#881391",
-        fontWeight: "bold",
-      },
-      valueText: {
-        ...ds.valueText,
-        color: theme?.colorString ?? "#067d17",
-      },
-      value: {
-        ...ds.value,
-        '&[data-type="number"]': { color: theme?.colorNumber ?? "#1750eb" },
-        '&[data-type="boolean"]': { color: theme?.colorBoolean ?? "#1750eb" },
-        '&[data-type="null"]': { color: theme?.colorNull ?? "#777" },
-        '&[data-type="string"]': { color: theme?.colorString ?? "#067d17" },
-        '&[data-type="undefined"]': { color: secondaryTextColor },
-      },
-    };
-  }, [theme]); // Dependency on theme object
-
-  // 4. Render Logic (remains the same)
   if (shouldRenderPreview) {
     return (
       <div className={`json-view-wrapper ${className}`}>
-        <JsonView
-          data={jsonData}
-          shouldExpandNode={allExpanded}
-          style={jsonViewStyle}
-        />
+        <JsonTreeView data={jsonData} defaultExpanded colors={colors} />
       </div>
     );
-  } else {
-    return (
-      <pre className={`code-content-fallback ${className}`}>
-        {rawCode || ""}
-      </pre>
-    );
   }
+
+  return (
+    <pre className={`code-content-fallback ${className}`}>
+      {rawCode || ""}
+    </pre>
+  );
 };
 
 export default JsonBlock;

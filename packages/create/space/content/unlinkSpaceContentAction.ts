@@ -1,7 +1,7 @@
 // create/space/content/unlinkSpaceContentAction.ts
 //
 // 纯「从空间移除引用」原语：
-// - 只 patch 指定 space 的 `contents[contentKey] = null`；
+// - 只 tombstone/patch 指定 space 的 `contents[contentKey]`；
 // - 不调用 remove / deleteDbKey / ENTITY_DELETE_STRATEGIES —— 绝不删除内容本体；
 // - 不动其它空间的引用；
 // - 权限 = checkSpaceMembership（能写该空间）+ canManageSpaceContent（空间 owner/admin
@@ -11,9 +11,10 @@
 import type { SpaceData } from "app/types";
 import type { SpaceId } from "create/space/types";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
-import { read, patch } from "database/dbSlice";
+import * as dbSlice from "database/dbSlice";
 import { selectIdentityUserId } from "identity/selectors";
-import { isDeviceLocalOwnerId } from "database/authority/deviceLocal";
+import { mutateDbOps, spItemKey } from "../dbMutateClient";
+import { isRemoteAccountSpace, syncLocalSpaceEntityCache } from "../spaceRemoteSync";
 import { createClientLogger } from "core/clientLogger";
 import {
   canManageSpaceContent,
@@ -79,7 +80,7 @@ export const unlinkSpaceContentAction = async (
 
   const spaceKey = createSpaceKey.space(spaceId);
   const spaceData = (await dispatch(
-    read({ dbKey: spaceKey, preferredServerOrigin: sourceServerOrigin })
+    dbSlice.read({ dbKey: spaceKey, preferredServerOrigin: sourceServerOrigin })
   ).unwrap()) as SpaceData | null;
   if (!spaceData) {
     throw new Error(`无法加载空间数据: ${spaceId}`);
@@ -100,22 +101,48 @@ export const unlinkSpaceContentAction = async (
 
   // 缺源只跳过引用 patch；失败后的重试仍须核实实体 owner 并收敛归属。
   if (spaceData.contents?.[contentKey]) {
+    const state = getState();
+    const trimmedOrigin = sourceServerOrigin?.trim();
+    const apiOpts = trimmedOrigin ? { serverOrigin: trimmedOrigin } : undefined;
     let updatedSpaceData: SpaceData;
-    try {
-      updatedSpaceData = (await dispatch(
-        patch({
-          dbKey: spaceKey,
-          changes: {
-            contents: { [contentKey]: null },
-            updatedAt: Date.now(),
-            ...localSpaceAuthorityPatchStamp(spaceData),
-          },
-        })
-      ).unwrap()) as SpaceData;
-    } catch (patchError: any) {
-      throw new Error(
-        `从空间移除引用失败: ${patchError?.message || "未知错误"}`
-      );
+    if (isRemoteAccountSpace(spaceData, state, apiOpts)) {
+      let effectiveUpdatedAt = Date.now();
+      try {
+        const res = await mutateDbOps(
+          state,
+          [{ op: "tombstone", key: spItemKey(spaceId, contentKey) }],
+          apiOpts,
+        );
+        effectiveUpdatedAt = res?.applied?.[0]?.updatedAt ?? effectiveUpdatedAt;
+      } catch (apiError: any) {
+        throw new Error(
+          `从空间移除引用失败: ${apiError?.message || "未知错误"}`
+        );
+      }
+      const nextContents = { ...(spaceData.contents ?? {}) };
+      delete nextContents[contentKey];
+      updatedSpaceData = await syncLocalSpaceEntityCache(thunkAPI, spaceKey, {
+        ...spaceData,
+        contents: nextContents,
+        updatedAt: effectiveUpdatedAt,
+      });
+    } else {
+      try {
+        updatedSpaceData = (await dispatch(
+          dbSlice.patch({
+            dbKey: spaceKey,
+            changes: {
+              contents: { [contentKey]: null },
+              updatedAt: Date.now(),
+              ...localSpaceAuthorityPatchStamp(spaceData),
+            },
+          })
+        ).unwrap()) as SpaceData;
+      } catch (patchError: any) {
+        throw new Error(
+          `从空间移除引用失败: ${patchError?.message || "未知错误"}`
+        );
+      }
     }
     result.removed = true;
     result.updatedSpaceData = updatedSpaceData;
@@ -168,7 +195,7 @@ export const unlinkSpaceContentAction = async (
 
   try {
     await dispatch(
-      patch({ dbKey: contentKey, changes: { spaceId: null } })
+      dbSlice.patch({ dbKey: contentKey, changes: { spaceId: null } })
     ).unwrap();
     result.entitySpaceSync = "cleared";
   } catch (entityPatchError: any) {

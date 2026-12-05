@@ -65,6 +65,12 @@ export interface AgentRuntimeChatMessage {
   /** Internal provenance: buildMessages already included the configured agent prompt. */
   [AGENT_PROMPT_IN_MESSAGES]?: true;
   /**
+   * 宿主内部提醒标记（如连续工具调用轮次预算预警、分工护栏、子任务软预算提醒）。
+   * 这类消息以 `role: "user"` 走 append-only 路径注入以保前缀缓存，读取历史、
+   * 生成对话标题或检测派发意图时必须与真实用户输入区分，发往 provider 前剥离。
+   */
+  internalNotice?: true;
+  /**
    * Provider-visible replacement for a durable message body. The complete
    * `content` remains the source of truth; local runtime history projection
    * uses this reference and removes the field before sending it to a provider.

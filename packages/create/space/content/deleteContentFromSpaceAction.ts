@@ -75,12 +75,12 @@ const ENTITY_DELETE_STRATEGIES: Record<
     await (dispatch as any)(deleteTable({ dbKey: key })).unwrap();
   },
   file: async (key, { thunkAPI }) => {
-    const { deleteFileAction } = await import("database/actions/deleteFile");
-    await deleteFileAction(key, thunkAPI);
+    const { removeAction } = await import("database/actions/remove");
+    await removeAction(key, thunkAPI);
   },
   image: async (key, { thunkAPI }) => {
-    const { deleteFileAction } = await import("database/actions/deleteFile");
-    await deleteFileAction(key, thunkAPI);
+    const { removeAction } = await import("database/actions/remove");
+    await removeAction(key, thunkAPI);
   },
   agent: async (key, { dispatch, userId, sourceServerOrigin }) => {
     const parts = splitKey(key);
@@ -113,10 +113,10 @@ const ENTITY_DELETE_STRATEGIES: Record<
  * 从指定的 Space 中删除内容的引用，并随后根据类型执行实体的物理删除。
  */
 export const deleteContentFromSpaceAction = async (
-  input: { contentKey: string; spaceId: string; sourceServerOrigin?: string | null },
+  input: { contentKey: string; spaceId: string; sourceServerOrigin?: string | null; skipEntityDelete?: boolean },
   thunkAPI: any
 ) => {
-  const { contentKey, sourceServerOrigin } = input;
+  const { contentKey, sourceServerOrigin, skipEntityDelete } = input;
   const spaceId = normalizeSpaceId(input.spaceId);
   const { dispatch, getState } = thunkAPI;
   const accountUserId = selectIdentityUserId(getState()) as string | null | undefined;
@@ -158,6 +158,15 @@ export const deleteContentFromSpaceAction = async (
       },
     })
   ).unwrap();
+
+  if (skipEntityDelete) {
+    return {
+      contentKey,
+      spaceId,
+      updatedSpaceData,
+      entityRemoveError: null,
+    };
+  }
 
   // 3. 根据内容类型执行实体的物理删除 (Functional Refactor)
   // Local Space body → entity owner checks use synthetic "local" (not the

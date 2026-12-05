@@ -646,3 +646,221 @@ export async function runSpaceUploadCommand(
 
   return 0;
 }
+
+
+async function callSpaceCrudApi(
+  args: string[],
+  deps: SpaceCommandDeps,
+  method: "GET" | "POST" | "PATCH",
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<{ ok: true; data: any } | { ok: false; exitCode: number }> {
+  const token = resolveAuthToken(args, deps.env);
+  if (!token) {
+    writeOutput(deps, "[nolo] Auth token required. Run `nolo login` or set AUTH_TOKEN.\n");
+    return { ok: false, exitCode: 1 };
+  }
+  const serverUrl = resolveServerUrl(args, deps.env);
+  const fetchFn = deps.fetchImpl ?? fetch;
+  const res = await fetchFn(`${serverUrl}${path}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const payload = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) {
+    writeOutput(deps, `[nolo] ${payload?.error || `Request failed (HTTP ${res.status})`}\n`);
+    return { ok: false, exitCode: 1 };
+  }
+  return { ok: true, data: payload };
+}
+
+function collectPositionalArgs(args: string[], valueFlags: Set<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const cur = args[i]!;
+    if (valueFlags.has(cur)) {
+      i += 1;
+      continue;
+    }
+    if (cur.startsWith("--")) continue;
+    out.push(cur);
+  }
+  return out;
+}
+
+export async function runSpaceUpdateCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const positionals = collectPositionalArgs(args, new Set(["--name", "--description", "--visibility", "--server", "--token"]));
+  const spaceId = positionals[0];
+  if (!spaceId) {
+    writeOutput(deps, "Usage: nolo space update <spaceId> [--name <name>] [--description <desc>] [--visibility private|public] [--json]\n");
+    return 1;
+  }
+  const body: Record<string, unknown> = {};
+  const name = readOption(args, "--name");
+  const description = readOption(args, "--description");
+  const visibility = readOption(args, "--visibility");
+  if (name !== undefined) body.name = name;
+  if (description !== undefined) body.description = description;
+  if (visibility !== undefined) body.visibility = visibility;
+
+  const res = await callSpaceCrudApi(args, deps, "PATCH", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}`, body);
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    writeOutput(deps, `Updated space ${res.data.space?.spaceId} (${(res.data.updatedFields ?? []).join(", ")})\n`);
+  }
+  return 0;
+}
+
+export async function runSpaceDeleteCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const positionals = collectPositionalArgs(args, new Set(["--items", "--target", "--server", "--token"]));
+  const spaceId = positionals[0];
+  if (!spaceId) {
+    writeOutput(deps, "Usage: nolo space delete <spaceId> [--items unlink|move|delete] [--target <spaceId>] [--dry-run] [--json]\n");
+    return 1;
+  }
+  const itemDisposition = readOption(args, "--items") ?? "unlink";
+  const targetSpaceId = readOption(args, "--target");
+  const dryRun = hasFlag(args, "--dry-run");
+  const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}/delete`, {
+    itemDisposition,
+    ...(targetSpaceId ? { targetSpaceId } : {}),
+    dryRun,
+  });
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    const prefix = dryRun ? "[dry-run] Would delete" : "Deleted";
+    writeOutput(deps, `${prefix} space ${res.data.spaceId} (${res.data.itemCount ?? 0} items, disposition: ${res.data.itemDisposition})\n`);
+  }
+  return 0;
+}
+
+export async function runSpaceMergeCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const fromRaw = readOption(args, "--from");
+  const targetSpaceId = readOption(args, "--to");
+  if (!fromRaw || !targetSpaceId) {
+    writeOutput(deps, "Usage: nolo space merge --from <spaceId1,spaceId2> --to <targetSpaceId> [--dry-run] [--json]\n");
+    return 1;
+  }
+  const sourceSpaceIds = fromRaw.split(",").map((s) => s.trim()).filter(Boolean);
+  const dryRun = hasFlag(args, "--dry-run");
+  const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/merge", {
+    sourceSpaceIds,
+    targetSpaceId,
+    dryRun,
+  });
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    const prefix = dryRun ? "[dry-run] Would merge" : "Merged";
+    writeOutput(
+      deps,
+      `${prefix} ${sourceSpaceIds.join(", ")} -> ${res.data.targetSpaceId} (${res.data.itemsToMoveCount ?? res.data.itemsMovedCount ?? 0} items)\n`,
+    );
+  }
+  return 0;
+}
+
+export async function runSpaceItemsListCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const positionals = collectPositionalArgs(args, new Set(["--type", "--category", "--limit", "--server", "--token"]));
+  const spaceId = positionals[0];
+  if (!spaceId) {
+    writeOutput(deps, "Usage: nolo space items <spaceId> [--type <type>] [--category <catId>] [--limit <n>] [--json]\n");
+    return 1;
+  }
+  const params = new URLSearchParams();
+  const type = readOption(args, "--type");
+  const category = readOption(args, "--category");
+  const limit = readOption(args, "--limit");
+  if (type) params.set("type", type);
+  if (category) params.set("categoryId", category);
+  if (limit) params.set("limit", limit);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await callSpaceCrudApi(args, deps, "GET", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}/items${qs}`);
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    const items = Array.isArray(res.data.items) ? res.data.items : [];
+    for (const item of items) {
+      writeOutput(deps, `${item.contentKey}\t${item.type ?? "-"}\t${item.title ?? ""}\n`);
+    }
+    writeOutput(deps, `Total: ${res.data.total ?? items.length}\n`);
+  }
+  return 0;
+}
+
+export async function runSpaceItemsMoveCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const positionals = collectPositionalArgs(args, new Set(["--to", "--from", "--category", "--server", "--token"]));
+  const toRaw = readOption(args, "--to");
+  if (positionals.length === 0 || toRaw === undefined) {
+    writeOutput(deps, "Usage: nolo space move <contentKey...> --to <targetSpaceId|none> [--from <sourceSpaceId>] [--category <catId>] [--json]\n");
+    return 1;
+  }
+  const sourceSpaceId = readOption(args, "--from");
+  const categoryId = readOption(args, "--category");
+  const targetSpaceId = toRaw === "none" || toRaw === "null" ? null : toRaw;
+  const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/items/move", {
+    contentKeys: positionals,
+    ...(sourceSpaceId ? { sourceSpaceId } : {}),
+    targetSpaceId,
+    ...(categoryId !== undefined ? { categoryId } : {}),
+  });
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    writeOutput(deps, `Moved ${res.data.movedCount ?? positionals.length} item(s) -> ${targetSpaceId ?? "(unlinked)"}\n`);
+  }
+  return 0;
+}
+
+export async function runSpaceItemsUnlinkCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const positionals = collectPositionalArgs(args, new Set(["--server", "--token"]));
+  const [spaceId, ...contentKeys] = positionals;
+  if (!spaceId || contentKeys.length === 0) {
+    writeOutput(deps, "Usage: nolo space unlink <spaceId> <contentKey...> [--json]\n");
+    return 1;
+  }
+  const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}/items/unlink`, {
+    contentKeys,
+  });
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    writeOutput(deps, `Unlinked ${res.data.unlinkedCount ?? contentKeys.length} item(s) from space ${res.data.spaceId}\n`);
+  }
+  return 0;
+}
+
+export async function runSpaceItemsDeleteCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  const positionals = collectPositionalArgs(args, new Set(["--space", "--server", "--token"]));
+  if (positionals.length === 0) {
+    writeOutput(deps, "Usage: nolo space delete-items <contentKey...> [--space <spaceId>] [--dry-run] [--json]\n");
+    return 1;
+  }
+  const spaceId = readOption(args, "--space");
+  const dryRun = hasFlag(args, "--dry-run");
+  const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/items/delete", {
+    contentKeys: positionals,
+    ...(spaceId ? { spaceId } : {}),
+    dryRun,
+  });
+  if (!res.ok) return res.exitCode;
+  if (hasFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
+  } else {
+    const prefix = dryRun ? "[dry-run] Would delete" : "Deleted";
+    writeOutput(deps, `${prefix} ${res.data.deletableCount ?? res.data.deletedCount ?? 0} item(s)\n`);
+  }
+  return 0;
+}

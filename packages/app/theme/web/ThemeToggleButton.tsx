@@ -1,5 +1,5 @@
 import { useTranslation } from "app/i18n/react";
-import { LuMoon, LuSun } from "react-icons/lu";
+import { Moon as LuMoon, Sun as LuSun } from "lucide-react";
 import { useThemeModeControl } from "./useThemeModeControl";
 
 /**

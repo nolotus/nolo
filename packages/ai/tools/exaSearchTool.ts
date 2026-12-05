@@ -4,50 +4,40 @@ import { callToolApi } from "./toolApiClient";
 
 export const exaSearchSchema = {
     name: "exa_search",
-    description: "用 Exa 智能搜索查找信息，可选按意图、类目、时间范围与域名收窄。",
+    description: "Exa 智能搜索，可选按意图、类目、时间与域名收窄。",
     parameters: {
         type: "object",
         properties: {
-            query: {
-                type: "string",
-                description: "要搜索的自然语言查询字符串。",
-            },
-            numResults: {
-                type: "number",
-                description: "返回结果数量；不填按服务端定档取值。",
-            },
+            query: { type: "string", description: "自然语言搜索词。" },
+            numResults: { type: "number", description: "结果条数（默认服务端定档）。" },
             intent: {
                 type: "string",
                 enum: ["quick", "research", "exhaustive"],
-                description:
-                    "检索意图：quick=快速扫一眼（默认档）；research=深入调研；exhaustive=穷尽检索，结果最多、开销最大。多数情况请省略——省略即由服务端自动定档，不要猜测填。",
+                description: "默认省略（自动定档）：quick=快扫；research=深入；exhaustive=穷尽。",
             },
             category: {
                 type: "string",
-                description:
-                    "内容类目：publication（论文/出版物）、company（公司）、people（人物）、news（新闻）。不确定就留空。",
+                description: "publication/company/people/news，不确定留空。",
             },
             timeRange: {
                 type: "string",
                 enum: ["day", "week", "month", "year"],
-                description:
-                    "只保留该时间范围内发布的结果（day=24h，week=一周，month=一月，year=一年）。不填不限。",
+                description: "发布时间范围（day/week/month/year），不填不限。",
             },
             includeDomains: {
                 type: "array",
                 items: { type: "string" },
-                description: "只保留这些域名下的结果（例如 [\"arxiv.org\"]）。不填则不限。",
+                description: "仅限域名（如 [\"arxiv.org\"]）。",
             },
             excludeDomains: {
                 type: "array",
                 items: { type: "string" },
-                description: "排除这些域名下的结果（例如 [\"pinterest.com\"]）。不填则不排除。",
+                description: "排除域名（如 [\"pinterest.com\"]）。",
             },
             provider: {
                 type: "string",
                 enum: ["deepseek"],
-                description:
-                    "搜索引擎提供方。默认请省略——省略即走服务端既有通道（Exa→Octen）；仅当用户明确要求用 DeepSeek 搜索时才填 \"deepseek\"。选 deepseek 时不支持 category / timeRange / includeDomains / excludeDomains，这些收窄只能写进 query（如 site:、after:）。",
+                description: "默认省略（Exa→Octen）；仅用户点名 DeepSeek 搜索时填 \"deepseek\"（不支持类目/时间/域名参数，改写进 query）。",
             },
         },
         required: ["query"],

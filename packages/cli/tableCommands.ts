@@ -1,12 +1,5 @@
 import { parseAuthTokenPayloads, parseAuthTokenUserId } from "core/authToken";
 import { hasCliFlag, readCliOption } from "./cliParseArgs";
-import { getAllServers } from "database/actions/common";
-import { NOLO_CLUSTER_SERVERS } from "database/config";
-import {
-  getCurrentProfile,
-  getDefaultProfileConfigPath,
-  loadProfileConfig,
-} from "./client/profileConfig";
 import {
   getSpaceContentKeys,
   normalizeSpaceIdInput,
@@ -40,9 +33,6 @@ type ResultLimit = {
   fromDefault: boolean;
 };
 
-// Multi-server query fetches a large page from each server and applies
-// limit/offset after client-side merge. This caps per-server fetch size.
-const MULTI_SERVER_FETCH_LIMIT = 10000;
 const DELETE_ROWS_QUERY_PAGE_SIZE = 200;
 const DEFAULT_TABLE_LIST_LIMIT = 50;
 const DEFAULT_TABLE_QUERY_LIMIT = 20;
@@ -227,29 +217,6 @@ function resolveServerUrl(args: string[], env: EnvLike): string {
   ).replace(/\/+$/, "");
 }
 
-function resolveQueryServerUrls(args: string[], env: EnvLike): string[] {
-  const baseServer = resolveServerUrl(args, env);
-  if (!hasFlag(args, "--multi-server")) return [baseServer];
-
-  let syncServers: string[] | undefined;
-  try {
-    const configPath = readOption(args, "--profile-config") || getDefaultProfileConfigPath();
-    const config = loadProfileConfig(configPath);
-    const profile = getCurrentProfile(config);
-    if (profile && "syncServers" in profile && Array.isArray(profile.syncServers)) {
-      syncServers = profile.syncServers.filter((s): s is string => typeof s === "string");
-    }
-  } catch {
-    // ignore profile read errors; fall back to cluster defaults
-  }
-
-  if (!syncServers || syncServers.length === 0) {
-    syncServers = NOLO_CLUSTER_SERVERS;
-  }
-
-  return getAllServers(baseServer, syncServers);
-}
-
 async function fetchTableRowsFromServer(
   serverUrl: string,
   requestBody: Record<string, unknown>,
@@ -388,13 +355,6 @@ function getComparableUpdatedAt(record: TableQueryRow): number {
   return 0;
 }
 
-function shouldReplaceTableRecord(next: TableQueryRow, current: TableQueryRow): boolean {
-  const nextTs = getComparableUpdatedAt(next);
-  const currentTs = getComparableUpdatedAt(current);
-  if (nextTs !== currentTs) return nextTs > currentTs;
-  return Boolean(next?.deletedAt) && !Boolean(current?.deletedAt);
-}
-
 function getTableQueryRawData(payload: any): any {
   return payload?.rawData ?? payload;
 }
@@ -405,18 +365,6 @@ function getTableQueryItems(payload: any): TableQueryRow[] {
   const liveItems = Array.isArray(rawData?.items) ? rawData.items : [];
   const deletedItems = Array.isArray(rawData?.deletedItems) ? rawData.deletedItems : [];
   return [...liveItems, ...deletedItems].filter((item) => item && typeof item === "object");
-}
-
-function isLatestTableMetaDeleted(payloads: any[]): boolean {
-  let latestMeta: TableQueryRow | null = null;
-  for (const payload of payloads) {
-    const tableMeta = getTableQueryRawData(payload)?.tableMeta;
-    if (!tableMeta || typeof tableMeta !== "object") continue;
-    if (!latestMeta || shouldReplaceTableRecord(tableMeta, latestMeta)) {
-      latestMeta = tableMeta;
-    }
-  }
-  return Boolean(latestMeta?.deletedAt);
 }
 
 export async function runTableListCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
@@ -618,8 +566,7 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
     return 1;
   }
 
-  const serverUrls = resolveQueryServerUrls(args, env);
-  const isMultiServer = serverUrls.length > 1;
+  const serverUrl = resolveServerUrl(args, env);
   const defaultQueryLimit = hasSingleRowShortcut ? 1 : DEFAULT_TABLE_QUERY_LIMIT;
   const resultLimit = resolveResultLimit(args, defaultQueryLimit);
   const requestedLimit = resultLimit.unlimited
@@ -639,76 +586,24 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
     sortOrder,
     includeDeleted: true,
     envelope: "table-sync-v1",
+    limit: requestedLimit,
+    offset: requestedOffset,
   };
 
-  if (isMultiServer) {
-    // Avoid server-side truncation before merge; apply limit/offset after merging.
-    requestBody.limit = MULTI_SERVER_FETCH_LIMIT;
-  } else {
-    requestBody.limit = requestedLimit;
-    requestBody.offset = requestedOffset;
-  }
-
-  const results = await Promise.all(
-    serverUrls.map((serverUrl) =>
-      fetchTableRowsFromServer(serverUrl, requestBody, authToken, fetchImpl)
-    )
-  );
-
-  const multiServerWarnings: string[] = [];
-  const failedServers = results.filter((r) => !r.ok);
-  if (failedServers.length === results.length) {
-    const errors = failedServers.map((r) => `${r.serverUrl}: ${r.error}`).join("; ");
-    output.write(`[nolo] table query failed: ${errors}\n`);
+  const result = await fetchTableRowsFromServer(serverUrl, requestBody, authToken, fetchImpl);
+  if (!result.ok || !result.payload) {
+    output.write(`[nolo] table query failed: ${result.serverUrl}: ${result.error ?? "unknown error"}\n`);
     return 1;
   }
-  if (failedServers.length > 0) {
-    const errors = failedServers.map((r) => `${r.serverUrl}: ${r.error}`).join("; ");
-    multiServerWarnings.push(`partial server failures: ${errors}`);
-  }
 
-  let mergedItems: TableQueryRow[] = [];
-  let fetchedBeforeSlice = 0;
-  if (isMultiServer) {
-    const itemMap = new Map<string, TableQueryRow>();
-    const tableDeleted = isLatestTableMetaDeleted(
-      results.filter((result) => result.ok && result.payload).map((result) => result.payload)
-    );
-    for (const result of results) {
-      if (!result.ok || !result.payload) continue;
-      const items = tableDeleted ? [] : getTableQueryItems(result.payload);
-      for (const item of items) {
-        if (!item || typeof item.dbKey !== "string") continue;
-        const existing = itemMap.get(item.dbKey);
-        if (!existing || shouldReplaceTableRecord(item, existing)) {
-          itemMap.set(item.dbKey, { ...item, _serverOrigin: result.serverUrl });
-        }
-      }
-    }
-    mergedItems = Array.from(itemMap.values()).filter((item) => !item.deletedAt);
-    mergedItems.sort((a, b) => {
-      const diff = getComparableUpdatedAt(b) - getComparableUpdatedAt(a);
-      return sortOrder === "asc" ? -diff : diff;
-    });
-    fetchedBeforeSlice = mergedItems.length;
-    mergedItems = resultLimit.unlimited
-      ? mergedItems.slice(requestedOffset, requestedOffset + UNBOUNDED_CLIENT_CAP)
-      : mergedItems.slice(requestedOffset, requestedOffset + requestedLimit);
-  } else {
-    const result = results[0];
-    if (!result || !result.ok || !result.payload) {
-      output.write(`[nolo] table query failed: ${result?.error ?? "unknown error"}\n`);
-      return 1;
-    }
-    // Client-side cap even if the server over-returns (defense in depth / mock safety).
-    const live = getTableQueryItems(result.payload).filter((item) => !item.deletedAt);
-    fetchedBeforeSlice = live.length;
-    mergedItems = resultLimit.unlimited
-      ? live.slice(0, UNBOUNDED_CLIENT_CAP)
-      : live.slice(0, requestedLimit);
-  }
+  // Client-side cap even if the server over-returns (defense in depth / mock safety).
+  const live = getTableQueryItems(result.payload).filter((item) => !item.deletedAt);
+  const fetchedBeforeSlice = live.length;
+  const mergedItems = resultLimit.unlimited
+    ? live.slice(0, UNBOUNDED_CLIENT_CAP)
+    : live.slice(0, requestedLimit);
 
-  // Treat as truncated when the server/merge returned more than we emit, or when we filled
+  // Treat as truncated when the server returned more than we emit, or when we filled
   // the exact limit (more may exist server-side). Metadata is only attached on hit to keep
   // small-result JSON shapes stable for existing scripts/tests.
   const hitLimit =
@@ -725,43 +620,25 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
       }
     : {};
 
-  // `deletedItems` are requested (includeDeleted: true above) only so the
-  // multi-server merge can use tombstones for dedup — they are internal
-  // machinery, not results. Leaving them in the payload put 70 deleted rows
-  // next to 3 live ones in `nolo table query --json`, and any text scan of
-  // that output reads tombstones as current data (2026-07-20: a stale row's
-  // rank was reported to the owner as a live conflict). Strip before output;
-  // `items` is already the merged, tombstone-filtered set.
-  const singleRawData = !isMultiServer
-    ? (() => {
-        const raw = getTableQueryRawData(results[0].payload);
-        if (!raw || typeof raw !== "object") return raw;
-        const { deletedItems: _deletedItems, ...rest } = raw as Record<string, unknown>;
-        return rest;
-      })()
-    : null;
-  const rawData = isMultiServer
-    ? {
-        items: mergedItems,
-        ...truncationFields,
-      }
-    : singleRawData && typeof singleRawData === "object"
+  // Strip `deletedItems` before output so tombstones never leak into query output.
+  const singleRawData = (() => {
+    const raw = getTableQueryRawData(result.payload);
+    if (!raw || typeof raw !== "object") return raw;
+    const { deletedItems: _deletedItems, ...rest } = raw as Record<string, unknown>;
+    return rest;
+  })();
+  const rawData =
+    singleRawData && typeof singleRawData === "object"
       ? {
           ...singleRawData,
           items: mergedItems,
           ...truncationFields,
         }
       : { items: mergedItems, ...truncationFields };
-  const envelope = isMultiServer
-    ? {
-        rawData: { items: mergedItems, ...truncationFields },
-        _multiServerOrigins: serverUrls,
-        _multiServerWarnings: multiServerWarnings,
-        ...truncationFields,
-      }
-    : results[0].payload && typeof results[0].payload === "object"
+  const envelope =
+    result.payload && typeof result.payload === "object"
       ? {
-          ...results[0].payload,
+          ...result.payload,
           rawData,
           ...truncationFields,
         }

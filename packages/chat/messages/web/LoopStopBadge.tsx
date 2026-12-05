@@ -1,6 +1,6 @@
 // packages/chat/messages/web/LoopStopBadge.tsx
 import React from "react";
-import { LuRefreshCw, LuClock, LuArrowRight, LuTimer, } from "react-icons/lu";
+import { RefreshCw as LuRefreshCw, Clock as LuClock, ArrowRight as LuArrowRight, Timer as LuTimer } from "lucide-react";
 import type { LoopStopReason } from "./useLoopStopReason";
 
 const CONFIG: Record<

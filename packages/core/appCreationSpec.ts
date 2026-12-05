@@ -116,6 +116,7 @@ export const APP_CREATION_SPEC_MARKDOWN: string = [
   "- 独立沙箱 App 应在集中样式表或最小 token 文件（如 `tokens.css` / `theme.ts`）定义语义化变量（颜色、排版、间距、圆角、阴影、动效），通过 `@media (prefers-color-scheme: dark)` 跟随系统，并支持 `data-theme=\"light\" | \"dark\"` 显式切换。",
   "- 需要明暗模式或与 Nolo 视觉体系对齐的 App 可直接使用内置 `@nolo/theme`（`resolveTheme` / `generateThemeCss` / `getThemeBootstrapScript`）与 `@nolo/theme/react`（`ThemeProvider` / `useTheme` / `useThemeTokens`），零第三方依赖且支持 SSR 防闪烁；不强制覆盖 App 自定义品牌视觉风格。",
   "- 移动端页面声明 `viewport-fit=cover`，关键顶栏/底栏使用 `env(safe-area-inset-*)`；所有过渡动画遵循 `@media (prefers-reduced-motion: reduce)`。",
+  "- 交互动效与移动端工程底线（零审美侵入）：只过渡明确属性（禁 `transition: all`）、禁 `ease-in`（默认用 `ease-out` 且非弹窗 `< 300ms`、退场快于进场）、禁 `scale(0)`（改 `scale(0.95) + opacity: 0`）、高频键盘操作零动画；可点控件提供 `:active` 按压反馈，动态数字用 `font-variant-numeric: tabular-nums`；移动端全屏用 `100svh`/`100dvh` 替代 `100vh`，悬停位移动画包在 `@media (hover: hover) and (pointer: fine)` 中，`prefers-reduced-motion: reduce` 下去位移保留淡入淡出。",
   "",
   "### 3. 官方数据读写与安全隔离（Runtime SDK / 资源绑定）",
   "- 读写 Nolo 表格、文档页面、附件、Agent 或读取当前应用用户身份时：",
@@ -137,5 +138,6 @@ export const APP_CREATION_SPEC_MARKDOWN: string = [
   "",
   "- **用户审美优先于默认中性视觉**：本规范提供的是可用性、响应式、主题与工程底线，不限制品牌调性、配色方案、信息密度或行业美学。用户明确表达的个人审美偏好优先采用，但不得牺牲无障碍对比度、响应式布局、状态完整性和安全隔离。",
   "- **`unslop-ui`（内置按需技能）**：专注于既有页面的文案去冗余、装饰标签清理与图表噪音精简，默认不改视觉风格，与本规范互补而不重复。",
+  "- **`motion-polish`（内置按需技能）**：专注于既有页面或 App 的交互动效物理感、触控反馈与布局稳定性审查，默认不改视觉风格与布局，与本规范互补而不重复。",
   "- **`design-taste-frontend`（本地可选参考）**：仅在需要 dashboard / settings / inbox 等界面排版与细节灵感时按需参考，不是强制门禁，也不覆盖本规范与用户约束。",
 ].join("\n");

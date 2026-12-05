@@ -10,9 +10,7 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { Link } from "app/routing";
 import { useToken } from "identity";
-import { UI_PLUGIN_SPECS, type UiPlugins } from "app/plugins/uiPlugins";
-import { useUiPlugins } from "app/hooks/index";
-import { LuPlug, LuSearch, LuTerminal, LuX } from "react-icons/lu";
+import { Plug as LuPlug, Search as LuSearch, Terminal as LuTerminal, X as LuX } from "lucide-react";
 import { CLOUD_PLUGIN_SPECS } from "../../../agent-runtime/cloudPluginSpecs";
 import { MCP_PRESET_SPECS } from "../../../agent-runtime/mcpConnectionSpecs";
 import {
@@ -169,10 +167,9 @@ const OVERVIEW_VISIBLE_STATES: readonly PluginBadgeState[] = [
 ];
 
 export function buildConnectedOverviewChips(input: {
-  uiPlugins: UiPlugins;
   overview: PluginOverviewStatus;
 }): ConnectedOverviewChip[] {
-  const { uiPlugins, overview } = input;
+  const { overview } = input;
   const chips: ConnectedOverviewChip[] = [];
 
   const pushManagedOAuth = (args: {
@@ -255,18 +252,6 @@ export function buildConnectedOverviewChips(input: {
     });
   }
 
-  for (const spec of UI_PLUGIN_SPECS) {
-    if (uiPlugins[spec.id] === "enabled") {
-      chips.push({
-        key: `ui-${spec.id}`,
-        label: spec.title,
-        statusText: PLUGIN_STATE_LABEL.ui_enabled,
-        tone: "connected",
-        to: `/plugins/${spec.id}`,
-      });
-    }
-  }
-
   for (const conn of overview.mcpConnections) {
     // 托管 OAuth 已经给出 GitHub 状态时，不再为手动 GitHub MCP 重复出一条，
     // 避免同一个插件在总览栏里出现两次且状态不一致。
@@ -308,11 +293,10 @@ export function buildConnectedOverviewChips(input: {
 }
 
 export function buildPluginCatalogItems(input: {
-  uiPlugins: UiPlugins;
   overview: PluginOverviewStatus;
   t: (key: string, fallback: string) => string;
 }): PluginCatalogItem[] {
-  const { uiPlugins, overview, t } = input;
+  const { overview, t } = input;
   const states = overview.cloudStates;
 
   const mcpItems: PluginCatalogItem[] = MCP_PRESET_SPECS.map((preset, index) => {
@@ -389,43 +373,6 @@ export function buildPluginCatalogItems(input: {
     },
   ];
 
-  const uiItems: PluginCatalogItem[] = UI_PLUGIN_SPECS.map((spec, index) => {
-    const uiState = uiPlugins[spec.id];
-    const isCalendar = spec.id === "calendar";
-    const state: PluginBadgeState = isCalendar
-      ? "developing"
-      : uiState === "enabled"
-        ? "ui_enabled"
-        : uiState === "disabled"
-          ? "disabled"
-          : "unconfigured";
-
-    return {
-      id: spec.id,
-      title: spec.title,
-      description:
-        spec.id === "music"
-          ? "播放、搜索及管理本地音乐库，在独立面板或侧栏随时控制。"
-          : "独立日历面板占位，日程、提醒与同步功能仍在开发中。",
-      group: "builtin",
-      runtimeSurface: "client",
-      state,
-      actionLabel: isCalendar
-        ? "配置"
-        : uiState === "absent"
-          ? "创建并开启"
-          : uiState === "enabled"
-            ? "管理"
-            : "配置",
-      keywords:
-        spec.id === "music"
-          ? ["music", "音乐", "播放器", "本地音乐"]
-          : ["calendar", "日历", "占位", "开发中"],
-      // 未实现的「日历」降权排序到最后，不与正式功能平级抢位
-      sortWeight: isCalendar ? 999 : 30 + index,
-    };
-  });
-
   const instaboxPositioning = PLUGIN_POSITIONING[INSTABOX_ID];
   const instaboxState = credentialBadgeState(
     states[INSTABOX_ID] ?? "unconfigured"
@@ -470,7 +417,6 @@ export function buildPluginCatalogItems(input: {
   return [
     ...mcpItems,
     ...builtinFixedItems,
-    ...uiItems,
     instaboxItem,
     ...cloudItems,
   ].sort((a, b) => a.sortWeight - b.sortWeight);
@@ -550,19 +496,18 @@ const PluginIntroCard: React.FC<{
 };
 
 export const PluginExploreView: React.FC<{
-  uiPlugins: UiPlugins;
   overview: PluginOverviewStatus;
   isAuthenticated: boolean;
   LinkComponent?: React.ComponentType<PluginCatalogLinkProps>;
-}> = ({ uiPlugins, overview, isAuthenticated, LinkComponent = Link }) => {
+}> = ({ overview, isAuthenticated, LinkComponent = Link }) => {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] =
     useState<PluginExploreCategoryId>("all");
 
   const catalogItems = useMemo(
-    () => buildPluginCatalogItems({ uiPlugins, overview, t }),
-    [uiPlugins, overview, t]
+    () => buildPluginCatalogItems({ overview, t }),
+    [overview, t]
   );
 
   const filteredItems = useMemo(
@@ -571,8 +516,8 @@ export const PluginExploreView: React.FC<{
   );
 
   const overviewChips = useMemo(
-    () => buildConnectedOverviewChips({ uiPlugins, overview }),
-    [uiPlugins, overview]
+    () => buildConnectedOverviewChips({ overview }),
+    [overview]
   );
 
   const visibleGroups = useMemo(() => {
@@ -824,7 +769,6 @@ export const PluginExploreView: React.FC<{
 };
 
 export const PluginExplore: React.FC = () => {
-  const uiPlugins = useUiPlugins();
   const currentToken = useToken();
   const configuredServer = useRemoteServer();
   const currentServer =
@@ -838,7 +782,6 @@ export const PluginExplore: React.FC = () => {
 
   return (
     <PluginExploreView
-      uiPlugins={uiPlugins}
       overview={overview}
       isAuthenticated={Boolean(currentToken)}
       LinkComponent={Link}

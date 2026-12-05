@@ -1,18 +1,18 @@
 // packages/render/table/kanbanHelpers.tsx
 import React from "react";
 import {
-  LuListTodo,
-  LuPlay,
-  LuOctagonAlert,
-  LuClock,
-  LuCheck,
-  LuFolderOpen,
-  LuUser,
-  LuFlag,
-  LuCalendar,
-  LuTag,
-  LuFileText,
-} from "react-icons/lu";
+  ListTodo as LuListTodo,
+  Play as LuPlay,
+  OctagonAlert as LuOctagonAlert,
+  Clock as LuClock,
+  Check as LuCheck,
+  FolderOpen as LuFolderOpen,
+  User as LuUser,
+  Flag as LuFlag,
+  Calendar as LuCalendar,
+  Tag as LuTag,
+  FileText as LuFileText,
+} from "lucide-react";
 
 export interface KanbanStatusHeaderInfo {
   icon: React.ReactNode;
@@ -65,8 +65,11 @@ export const getKanbanFieldIcon = (columnName: string): React.ReactNode => {
 /**
  * 格式化卡片停留/更新相对时间（如 2d, 5h, 12m）
  */
-export const formatKanbanRelativeAge = (row: any): string => {
-  const rawTs = row?.updatedAt ?? row?.createdAt ?? row?._updatedAt;
+export const formatKanbanRelativeAge = (rowOrTs: any): string => {
+  const rawTs =
+    typeof rowOrTs === "string" || typeof rowOrTs === "number"
+      ? rowOrTs
+      : rowOrTs?.updatedAt ?? rowOrTs?.createdAt ?? rowOrTs?._updatedAt;
   if (!rawTs) return "";
   const date = new Date(rawTs);
   if (isNaN(date.getTime())) return "";

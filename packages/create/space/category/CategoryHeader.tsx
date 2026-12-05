@@ -4,11 +4,11 @@ import React, { useState, useCallback, useMemo, useRef } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 import {
-  LuPencil,
-  LuTrash2,
-  LuChevronDown,
-  LuFolder,
-} from "react-icons/lu";
+  Pencil as LuPencil,
+  Trash2 as LuTrash2,
+  ChevronDown as LuChevronDown,
+  Folder as LuFolder,
+} from "lucide-react";
 import {
   updateCategoryName,
   deleteCategory,

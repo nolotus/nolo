@@ -1,31 +1,119 @@
 import * as v from "valibot";
 import { buildFunctionToolSchema } from "../toolSchema";
-// yahoo-finance2 常驻约 13MB（84 个模块），而服务端/桌面端在启动时只为拿下面的
-// tool schema 就会加载本文件。客户端改为首次调用时才动态加载，schema 保持静态。
-let yahooFinancePromise: Promise<any> | null = null;
-function getYahooFinanceClient(): Promise<any> {
-  if (!yahooFinancePromise) {
-    const pending = import("yahoo-finance2").then(
-      ({ default: YahooFinance }) =>
-        new YahooFinance({ suppressNotices: ["yahooSurvey", "ripHistorical"] }),
-    );
-    yahooFinancePromise = pending;
-    // 加载失败不缓存，下次调用可重试；按身份清除，不误清后来的重试。
-    pending.catch(() => {
-      if (yahooFinancePromise === pending) yahooFinancePromise = null;
-    });
+
+const YAHOO_CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
+const REQUEST_TIMEOUT_MS = 15_000;
+const REQUEST_HEADERS = {
+  Accept: "application/json",
+  "User-Agent": "Mozilla/5.0 (compatible; NoloBot/1.0)",
+};
+
+type YahooChartMeta = {
+  symbol?: string;
+  shortName?: string;
+  longName?: string;
+  currency?: string;
+  exchangeName?: string;
+  fullExchangeName?: string;
+  instrumentType?: string;
+  regularMarketPrice?: number;
+  regularMarketDayHigh?: number;
+  regularMarketDayLow?: number;
+  regularMarketVolume?: number;
+  regularMarketTime?: number;
+  previousClose?: number;
+  chartPreviousClose?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+  timezone?: string;
+};
+
+type YahooChartResponse = {
+  chart?: {
+    result?: Array<{
+      meta?: YahooChartMeta;
+      timestamp?: number[];
+      indicators?: {
+        quote?: Array<{
+          open?: Array<number | null>;
+          high?: Array<number | null>;
+          low?: Array<number | null>;
+          close?: Array<number | null>;
+          volume?: Array<number | null>;
+        }>;
+        adjclose?: Array<{
+          adjclose?: Array<number | null>;
+        }>;
+      };
+    }> | null;
+    error?: { code?: string; description?: string } | null;
+  };
+};
+
+function toUnixSeconds(input: string | Date, label: string): number {
+  const date = input instanceof Date ? input : new Date(input);
+  const ms = date.getTime();
+  if (!Number.isFinite(ms)) {
+    throw new Error(`Invalid ${label}: ${String(input)}`);
   }
-  return yahooFinancePromise;
+  return Math.floor(ms / 1000);
+}
+
+async function fetchYahooChart(symbol: string, params: URLSearchParams) {
+  const trimmed = symbol.trim();
+  if (!trimmed) {
+    throw new Error("Stock symbol must not be empty");
+  }
+  const url = `${YAHOO_CHART_BASE_URL}/${encodeURIComponent(trimmed)}?${params.toString()}`;
+  const response = await fetch(url, {
+    headers: REQUEST_HEADERS,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Yahoo Finance HTTP ${response.status} ${response.statusText}`.trim());
+  }
+  const payload = (await response.json()) as YahooChartResponse;
+  const chartError = payload?.chart?.error;
+  if (chartError) {
+    throw new Error(chartError.description || chartError.code || "Yahoo Finance API error");
+  }
+  const result = payload?.chart?.result?.[0];
+  if (!result) {
+    throw new Error(`No data returned for symbol ${trimmed}`);
+  }
+  return result;
 }
 
 // 1. 获取股票实时报价 (Quote)
 export async function getYahooFinanceQuote(symbol: string) {
   try {
-    const yahooFinance = await getYahooFinanceClient();
-    const quote = await yahooFinance.quote(symbol);
-    return quote;
+    const params = new URLSearchParams({ interval: "1d", range: "5d" });
+    const result = await fetchYahooChart(symbol, params);
+    const meta = result.meta ?? {};
+    return {
+      symbol: meta.symbol ?? symbol.trim().toUpperCase(),
+      shortName: meta.shortName,
+      longName: meta.longName,
+      currency: meta.currency,
+      exchangeName: meta.exchangeName,
+      fullExchangeName: meta.fullExchangeName,
+      instrumentType: meta.instrumentType,
+      regularMarketPrice: meta.regularMarketPrice,
+      previousClose: meta.previousClose ?? meta.chartPreviousClose,
+      chartPreviousClose: meta.chartPreviousClose,
+      regularMarketDayHigh: meta.regularMarketDayHigh,
+      regularMarketDayLow: meta.regularMarketDayLow,
+      regularMarketVolume: meta.regularMarketVolume,
+      fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh,
+      fiftyTwoWeekLow: meta.fiftyTwoWeekLow,
+      regularMarketTime:
+        typeof meta.regularMarketTime === "number"
+          ? new Date(meta.regularMarketTime * 1000).toISOString()
+          : undefined,
+      timezone: meta.timezone,
+    };
   } catch (error: any) {
-    throw new Error(`Failed to get quote for ${symbol}: ${error.message}`);
+    throw new Error(`Failed to get quote for ${symbol}: ${error?.message ?? String(error)}`);
   }
 }
 
@@ -36,15 +124,54 @@ export async function getYahooFinanceHistorical(
   period2?: string | Date
 ) {
   try {
-    const queryOptions: any = { period1 };
-    if (period2) {
-      queryOptions.period2 = period2;
+    const startSec = toUnixSeconds(period1, "period1");
+    const endSec = period2 ? toUnixSeconds(period2, "period2") : Math.floor(Date.now() / 1000);
+    if (startSec > endSec) {
+      throw new Error("period1 must be earlier than or equal to period2");
     }
-    const yahooFinance = await getYahooFinanceClient();
-    const result = await yahooFinance.historical(symbol, queryOptions);
-    return result;
+    const params = new URLSearchParams({
+      period1: String(startSec),
+      period2: String(endSec),
+      interval: "1d",
+    });
+    const result = await fetchYahooChart(symbol, params);
+    const timestamps = result.timestamp ?? [];
+    const quote = result.indicators?.quote?.[0] ?? {};
+    const adjclose = result.indicators?.adjclose?.[0]?.adjclose ?? [];
+
+    const rows: Array<{
+      date: string;
+      open: number | null;
+      high: number | null;
+      low: number | null;
+      close: number | null;
+      adjClose: number | null;
+      volume: number | null;
+    }> = [];
+
+    for (let i = 0; i < timestamps.length; i += 1) {
+      const ts = timestamps[i];
+      if (typeof ts !== "number") continue;
+      const open = quote.open?.[i] ?? null;
+      const high = quote.high?.[i] ?? null;
+      const low = quote.low?.[i] ?? null;
+      const close = quote.close?.[i] ?? null;
+      const volume = quote.volume?.[i] ?? null;
+      const adjClose = adjclose[i] ?? close;
+      if (open === null && high === null && low === null && close === null) continue;
+      rows.push({
+        date: new Date(ts * 1000).toISOString(),
+        open,
+        high,
+        low,
+        close,
+        adjClose,
+        volume,
+      });
+    }
+    return rows;
   } catch (error: any) {
-    throw new Error(`Failed to get historical data for ${symbol}: ${error.message}`);
+    throw new Error(`Failed to get historical data for ${symbol}: ${error?.message ?? String(error)}`);
   }
 }
 

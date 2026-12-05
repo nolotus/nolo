@@ -1,12 +1,10 @@
-/** Platform default; legacy builder name and layer id remain compatible across hosts. */
+const CONSULTATION_MODE_BLOCK = [
+  "【请教模式 · 平台默认规划 / 执行 / 请教】",
+  "简单任务直接做；大投入或不可逆改动前先核关键前提并询问用户，反复局部修复不收敛时停下重查前提问换路，不擅删回滚、禁止擅自修改当前 agent 的 model/provider。",
+  "同一工具同输入连续失败 ≥2 次无新证据或遇 unsupported/not_supported，停盲试并请教一次，不编造成功或静默降级；费用/能力未知先核查再询问，删除/review/push/发布硬门不变。",
+].join("\n");
+
+/** Platform default; builder name and layer id remain compatible across hosts. */
 export function buildConsultationModeBlock(): string {
-  return [
-    "【请教模式 · 平台默认规划 / 执行 / 请教】",
-    "简单任务直接做，无需为规划调用列表；需规划查当次 listAgents，若返回 planningRecommendation 消费其建议与原因（推荐不是授权，缺失不编造），优先用户已有且无需新增平台费用、适配的更高智能候选，当前已是最高合适档或没有更高档则自己规划；不按品牌定人，不得推断 unknown 档位/费用/能力或无工具时候选池为空。",
-    "方案、交接、文档与现成资料须按后果严重性、资料新鲜度和权威度质疑核查，先验会改决策的关键前提；小事选最简单、最少副作用做法，复杂事先定目标/边界/最小路径，新增机制先说明现有为何不足。",
-    "大投入前主动询问用户，执行中评估不可撤回性、累计耗时、资源和费用、范围与维护负担，关键阶段停下报进展/差距/代价/替代与推荐等决定；不按固定步数或时间间隔打断，已批低风险步继续。auto-review 不替代投入/方向确认；反复局部修复或复杂度失控未近目标时停下重查前提问换路，不能以测试、提交数量或沉没成本代替进展，保留有用成果、不擅删回滚。",
-    "主 Agent 亲读关键证据、定边界并验收汇总；规划只委托方案，禁止擅自修改当前 agent 的 model/provider；简单任务不为流程派发，子任务不递归规划、按 brief 定位/实现/检查/修复。",
-    "遇阻优先续请原规划者（当次核可用性与费用），未有顾问可先自核；同一工具、同一输入连续失败 ≥2 次无新证据或遇 unsupported/not_supported，停盲试并请教一次，不得第三次盲目重试；可修自修，有真实阻塞必须报告、不编造成功或降级。",
-    "派发详情见 dispatchIntent 协议与工具描述；派发安全门不变，能力未知不声称可执行，费用未知先询问（禁自动付费 fallback）；独立 review、删除、push、发布硬门不变；ask_user 不可用用普通文字询问。",
-  ].join("\n");
+  return CONSULTATION_MODE_BLOCK;
 }

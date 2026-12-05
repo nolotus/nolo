@@ -1,5 +1,5 @@
 import { useTranslation } from "app/i18n/react";
-import { LuEye, LuImage, LuTerminal, LuLaptop, LuGauge } from "react-icons/lu";
+import { Eye as LuEye, Image as LuImage, Terminal as LuTerminal, Laptop as LuLaptop, Gauge as LuGauge } from "lucide-react";
 import type { Agent } from "app/types";
 import { formatPriceAmount, formatModelCostPerMillion, resolveAgentTokenPriceBreakdown } from "ai/llm/getPricing";
 import { resolveAgentBadgeMeta } from "./agentBadges";

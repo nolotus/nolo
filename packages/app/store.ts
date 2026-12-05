@@ -9,9 +9,9 @@ import { initialState as initialRuntimeServer } from "app/settings/settingInitia
 import type { RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
 import type { SettingState } from "app/settings/settingTypes";
 import { bindUserPreferencesToSettings } from "app/settings/settingThunks";
-import { configureStore, type ThunkDispatch, type UnknownAction } from "@reduxjs/toolkit";
+import { createPlainStore, type ThunkDispatch, type UnknownAction } from "core/plainStore";
 import { useContext } from "react";
-import { ReactReduxContext, TypedUseSelectorHook, useDispatch, useSelector } from "react-redux";
+import { ReactReduxContext, TypedUseSelectorHook, useDispatch, useSelector } from "core/plainStoreReact";
 import { createReduxShell, type ReduxShellState } from "./reducer";
 import { bindStoreDeviceAppearance } from "app/theme/storeDeviceAppearance";
 import { createDeviceAppearanceController } from "app/theme/deviceAppearanceController";
@@ -185,7 +185,7 @@ const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
   const dbEntityStore = createDbEntityStore(preloadedDb);
   const dbBridge = createDbReduxBridge(dbEntityStore);
   const rootReducer = createReduxShell();
-  const store = configureStore({
+  const store = createPlainStore({
     // Per-store identity binding (Phase 5): every state this store produces
     // carries its own runtime's snapshot reader, so the non-React identity
     // selectors resolve the owning store's session even when several stores
@@ -195,11 +195,8 @@ const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
       sessionCore ? withIdentitySessionReader(rootReducer, sessionCore) : rootReducer,
       messageStore,
     )),
-    middleware: (getDefaultMiddleware) =>
-      getDefaultMiddleware({
-        serializableCheck: false,
-        thunk: { extraArgument: extra },
-      }).concat(dbBridge.middleware),
+    extra,
+    middlewares: [dbBridge.middleware],
   });
 
   bindStoreMessage(store, messageStore);

@@ -7,7 +7,6 @@
  */
 import type {
   AgentRuntimeAgentConfig,
-  AgentRuntimeChatMessage,
   AgentRuntimeSaveTurnInput,
 } from "../../agent-runtime";
 import { resolveRuntimeToolSurfaceForAgent } from "../../agent-runtime/runtimeToolSurface";
@@ -87,19 +86,6 @@ export function withResolvedRuntimeToolSurface(
     toolSurface,
     prompt: agentConfig.prompt,
   };
-}
-
-export function extractLastUserText(messages: AgentRuntimeChatMessage[]): string {
-  const lastUser = [...messages].reverse().find((m) => m.role === "user");
-  if (!lastUser) return "";
-  if (typeof lastUser.content === "string") return lastUser.content;
-  if (Array.isArray(lastUser.content)) {
-    return lastUser.content
-      .filter((part: any) => part?.type === "text")
-      .map((part: any) => part.text ?? "")
-      .join(" ");
-  }
-  return "";
 }
 
 export function localTurnHasSubjectRefs(input: AgentRuntimeSaveTurnInput) {

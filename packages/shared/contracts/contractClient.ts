@@ -10,26 +10,46 @@
  */
 import {
   callApiProcedure,
+  createInProcessFetch,
+  type ApiFetchFn,
   type ApiProcedureContract,
+  type ApiRequestDispatcher,
   type ApiResult,
   type CallApiProcedureOptions,
 } from "desktop-runtime/apiContract";
 
+const DEFAULT_IN_PROCESS_BASE_URL = "http://nolo.internal";
+
 export type ContractMap = Record<string, ApiProcedureContract<any, any>>;
 
-export interface CreateContractClientOptions {
-  baseUrl: string | (() => string);
+interface CreateContractClientBaseOptions {
   authToken?: string;
   getAuthToken?: () => string | undefined | Promise<string | undefined>;
   headers?: Record<string, string>;
-  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
   envelope?: CallApiProcedureOptions["envelope"];
 }
+
+export type CreateContractClientOptions =
+  | (CreateContractClientBaseOptions & {
+      /** Base origin for HTTP calls (pass `""` for browser same-origin relative URLs). */
+      baseUrl: string | (() => string);
+      dispatch?: never;
+      fetchImpl?: ApiFetchFn;
+    })
+  | (CreateContractClientBaseOptions & {
+      /** In-process request dispatcher (e.g. `createRouteTableDispatcher`) to avoid loopback HTTP during SSR or tests. */
+      dispatch: ApiRequestDispatcher;
+      /** Optional synthetic origin for in-process `Request` URLs (defaults to `http://nolo.internal`). */
+      baseUrl?: string | (() => string);
+      fetchImpl?: never;
+    });
 
 export interface ContractCallOverrides {
   authToken?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  timeoutMs?: number;
   envelope?: CallApiProcedureOptions["envelope"];
 }
 
@@ -54,10 +74,19 @@ export function createContractClient<TContracts extends ContractMap>(
   contracts: TContracts,
   options: CreateContractClientOptions,
 ): ContractClient<TContracts> {
+  if (options.baseUrl === undefined && !options.dispatch) {
+    throw new Error("createContractClient requires either `baseUrl` or `dispatch`");
+  }
+  const resolvedFetchImpl =
+    options.fetchImpl ??
+    (options.dispatch ? createInProcessFetch(options.dispatch) : undefined);
+
   const entries = Object.entries(contracts).map(([name, contract]) => {
     const call = async (input?: unknown, overrides?: ContractCallOverrides) => {
       const baseUrl =
-        typeof options.baseUrl === "function" ? options.baseUrl() : options.baseUrl;
+        typeof options.baseUrl === "function"
+          ? options.baseUrl()
+          : (options.baseUrl ?? DEFAULT_IN_PROCESS_BASE_URL);
       const authToken =
         overrides?.authToken ??
         (options.getAuthToken ? await options.getAuthToken() : options.authToken);
@@ -67,12 +96,15 @@ export function createContractClient<TContracts extends ContractMap>(
           ? { ...(options.headers ?? {}), ...(overrides?.headers ?? {}) }
           : undefined;
 
+      const timeoutMs = overrides?.timeoutMs ?? options.timeoutMs;
+
       return callApiProcedure(contract, input, {
         baseUrl,
         ...(authToken ? { authToken } : {}),
         ...(mergedHeaders ? { headers: mergedHeaders } : {}),
         ...(overrides?.signal ? { signal: overrides.signal } : {}),
-        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(resolvedFetchImpl ? { fetchImpl: resolvedFetchImpl } : {}),
         envelope: overrides?.envelope ?? options.envelope ?? "standard",
       });
     };

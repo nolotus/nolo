@@ -5,7 +5,7 @@ import {
   renderDialogTitle,
 } from "./dialogFrame";
 import { getCliLocale, t } from "./i18n";
-import { displayWidth } from "./tuiAnsi";
+import { displayWidth , graphemeSegmenter } from "./tuiAnsi";
 import {
   runSelectDialog,
   type KeyReader,
@@ -39,7 +39,6 @@ const FALLBACK_TERMINAL_WIDTH = 80;
  * 按**字素簇**遍历（不是码点）：`👨‍👩‍👧‍👦`、`👍🏽`、`⚠️` 必须整体计量，逐码点切会把
  * ZWJ 序列拆成两半、宽度算错且截出半个表情。
  */
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
  * Truncate a command to fit within `maxWidth` columns (accounting for the

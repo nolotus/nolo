@@ -1,19 +1,23 @@
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { Navigate, useNavigate } from "app/routing";
+import { Navigate } from "app/routing";
 import {
-  LuArrowRight,
-  LuCircleCheck,
-  LuCircleX,
-  LuClock,
-  LuCopy,
-  LuLaptop,
-  LuPlay,
-  LuRefreshCw,
-  LuTerminal,
-  LuTrash2,
-} from "react-icons/lu";
+  Box as LuBox,
+  CircleCheck as LuCircleCheck,
+  CircleX as LuCircleX,
+  Clock as LuClock,
+  Copy as LuCopy,
+  Laptop as LuLaptop,
+  Play as LuPlay,
+  Plus as LuPlus,
+  QrCode as LuQrCode,
+  RefreshCw as LuRefreshCw,
+  Server as LuServer,
+  Terminal as LuTerminal,
+  Trash2 as LuTrash2,
+  X as LuX,
+} from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useToken } from "identity";
 import { getIsDesktopApp } from "app/utils/env";
@@ -22,9 +26,14 @@ import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { asTrimmedString } from "core/trimmedString";
-import { projectMachineSummary } from "./machineStatus";
-
-const ExternalReaderStateCenter = lazy(() => import("./ExternalReaderStateCenter"));
+import {
+  formatMachineTelemetry,
+  inferMachineNodeKind,
+  projectMachineSummary,
+  type MachineNodeKind,
+  type MachineResourceTelemetrySummary,
+} from "./machineStatus";
+import { buildQrSvgPath, encodeQrMatrix } from "./qrSvg";
 
 type MachineSummary = {
   machineId: string;
@@ -35,6 +44,8 @@ type MachineSummary = {
   connectorStatus?: "connected" | "disconnected";
   status: "online" | "offline";
   lastSeenAt: number;
+  nodeKind?: MachineNodeKind;
+  telemetry?: MachineResourceTelemetrySummary;
 };
 
 type MachineListResponse = {
@@ -44,6 +55,17 @@ type MachineListResponse = {
 type MachineTokenResponse = {
   ok?: boolean;
   apiKey?: string;
+  error?: string;
+};
+
+type MobilePairCreateResponse = {
+  ok?: boolean;
+  code?: string;
+  rawCode?: string;
+  serverUrl?: string;
+  connectUri?: string;
+  expiresIn?: number;
+  expiresAt?: number;
   error?: string;
 };
 
@@ -61,6 +83,7 @@ type MachineSmokeResponse = {
 };
 
 type CommandPlatform = "posix" | "windows";
+type NodeFilter = "all" | MachineNodeKind;
 type SmokeCliProvider = "codex" | "copilot" | "claude" | "agy" | "gemini" | "qoder" | "opencode" | "grok" | "kimi";
 
 const CLI_CAPABILITIES = [
@@ -88,6 +111,12 @@ type SmokeState = {
 const SMOKE_MARKER = "NOLO_MACHINE_SMOKE_OK";
 const MACHINE_REFRESH_INTERVAL_MS = 15_000;
 const MACHINE_CLOCK_TICK_MS = 5_000;
+
+const NODE_KIND_LABEL: Record<MachineNodeKind, string> = {
+  desktop: "桌面端",
+  server: "自有服务器",
+  sandbox: "沙盒",
+};
 
 const SMOKE_PROVIDER_LABEL: Record<SmokeCliProvider, string> = {
   codex: "Codex",
@@ -138,11 +167,11 @@ function formatRelativeSeen(lastSeenAt: number) {
   if (!Number.isFinite(lastSeenAt) || lastSeenAt <= 0) return "unknown";
   const diffMs = Math.max(0, Date.now() - lastSeenAt);
   const diffSeconds = Math.round(diffMs / 1000);
-  if (diffSeconds < 60) return "just now";
+  if (diffSeconds < 60) return "刚刚";
   const diffMinutes = Math.round(diffSeconds / 60);
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  if (diffMinutes < 60) return `${diffMinutes} 分钟前`;
   const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffHours < 24) return `${diffHours} 小时前`;
   return new Date(lastSeenAt).toLocaleString();
 }
 
@@ -184,17 +213,42 @@ function installNoloCli(args: {
   return `curl -fsSL "${args.serverBase}/api/machines/install.sh" | bash -s -- --server-url "${args.serverBase}" --machine-key "${args.apiKey}"`;
 }
 
+function renderNodeIcon(kind: MachineNodeKind) {
+  if (kind === "server") return <LuServer size={20} aria-hidden="true" />;
+  if (kind === "sandbox") return <LuBox size={20} aria-hidden="true" />;
+  return <LuLaptop size={20} aria-hidden="true" />;
+}
+
 const DesktopMachines: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [machines, setMachines] = useState<MachineSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nodeFilter, setNodeFilter] = useState<NodeFilter>("all");
+
+  // Add node modal state
+  const [addNodeModalOpen, setAddNodeModalOpen] = useState(false);
+  const [addNodeKind, setAddNodeKind] = useState<MachineNodeKind>("desktop");
   const [machineApiKey, setMachineApiKey] = useState<string | null>(null);
   const [creatingToken, setCreatingToken] = useState(false);
   const [connectCommandError, setConnectCommandError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [commandPlatform, setCommandPlatform] = useState<CommandPlatform>(() => detectDefaultPlatform());
+
+  // Mobile pair QR modal state
+  const [mobilePairOpen, setMobilePairOpen] = useState(false);
+  const [mobilePairLoading, setMobilePairLoading] = useState(false);
+  const [mobilePairError, setMobilePairError] = useState<string | null>(null);
+  const [mobilePairData, setMobilePairData] = useState<{
+    code: string;
+    connectUri: string;
+    serverUrl: string;
+    expiresAt: number;
+  } | null>(null);
+  const [copiedPairField, setCopiedPairField] = useState<"code" | "uri" | null>(null);
+
+  // Per-machine collapsible CLI diagnostics state
+  const [expandedDiagMachineId, setExpandedDiagMachineId] = useState<string | null>(null);
   const [smokeState, setSmokeState] = useState<SmokeState | null>(null);
   const [disconnectingMachineId, setDisconnectingMachineId] = useState<string | null>(null);
   const [machineClock, setMachineClock] = useState(() => Date.now());
@@ -202,6 +256,7 @@ const DesktopMachines: React.FC = () => {
     "idle" | "starting" | "started" | "skipped" | "error"
   >("idle");
   const [desktopConnectorError, setDesktopConnectorError] = useState<string | null>(null);
+
   const currentToken = useToken();
   const currentServer = useCurrentServer();
   const isDesktop = getIsDesktopApp();
@@ -211,55 +266,39 @@ const DesktopMachines: React.FC = () => {
     if (configured) return configured;
     return typeof window !== "undefined" ? window.location.origin : "";
   }, [currentServer]);
-  const externalReaderServerBase = useMemo(() => {
-    if (isDesktop && typeof window !== "undefined") {
-      return window.location.origin;
-    }
-    return serverBase;
-  }, [isDesktop, serverBase]);
+
   const connectCommand = useMemo(() => {
     if (!machineApiKey) return "";
-    return installNoloCli({
+    const baseCmd = installNoloCli({
       apiKey: machineApiKey,
       platform: commandPlatform,
       serverBase,
     });
-  }, [commandPlatform, machineApiKey, serverBase]);
+    if (addNodeKind === "desktop") return baseCmd;
+    return commandPlatform === "windows"
+      ? `$env:NOLO_NODE_KIND='${addNodeKind}'; ${baseCmd}`
+      : `NOLO_NODE_KIND=${addNodeKind} ${baseCmd}`;
+  }, [addNodeKind, commandPlatform, machineApiKey, serverBase]);
+
+  const qrSvg = useMemo(() => {
+    if (!mobilePairData?.connectUri) return null;
+    try {
+      return buildQrSvgPath(encodeQrMatrix(mobilePairData.connectUri), 2);
+    } catch {
+      return null;
+    }
+  }, [mobilePairData?.connectUri]);
+
   const desktopConnectorStatus = useMemo(() => {
     if (!isDesktop) return null;
     if (desktopConnectorState === "starting") {
       return {
         tone: "info",
         icon: <LuClock aria-hidden="true" />,
-        title: t("settings.machines.desktopConnector.starting.title", "正在连接这台电脑"),
+        title: t("settings.machines.desktopConnector.starting.title", "正在连接本机"),
         message: t(
           "settings.machines.desktopConnector.starting.message",
           "Nolo Desktop 正在用当前登录账号启动本机后台连接。"
-        ),
-      };
-    }
-    if (desktopConnectorState === "started") {
-      return {
-        tone: "success",
-        icon: <LuCircleCheck aria-hidden="true" />,
-        title: t("settings.machines.desktopConnector.started.title", "本机后台连接已启动"),
-        message: t(
-          "settings.machines.desktopConnector.started.message",
-          "这台电脑会自动出现在下面的电脑列表里。"
-        ),
-      };
-    }
-    if (desktopConnectorState === "skipped") {
-      return {
-        tone: "success",
-        icon: <LuCircleCheck aria-hidden="true" />,
-        title: t(
-          "settings.machines.desktopConnector.skipped.title",
-          "本机后台连接已在运行"
-        ),
-        message: t(
-          "settings.machines.desktopConnector.skipped.message",
-          "如果列表还没刷新出来，可以手动刷新或复制下面命令兜底连接。"
         ),
       };
     }
@@ -272,12 +311,12 @@ const DesktopMachines: React.FC = () => {
           desktopConnectorError ||
           t(
             "settings.machines.desktopConnector.error.message",
-            "可以重试，或复制下面命令在终端里手动连接。"
+            "可以重试，或点击右上角「添加节点」用终端命令兜底连接。"
           ),
       };
     }
     return null;
-  }, [desktopConnectorError, desktopConnectorState, isDesktop]);
+  }, [desktopConnectorError, desktopConnectorState, isDesktop, t]);
 
   const fetchMachines = useCallback(async () => {
     setLoading(true);
@@ -294,7 +333,7 @@ const DesktopMachines: React.FC = () => {
           setError(null);
           return;
         }
-        throw new Error(errorMessageFromResponse(data, "Failed to load connected computers"));
+        throw new Error(errorMessageFromResponse(data, "Failed to load connected devices"));
       }
       setMachines(Array.isArray(data.machines) ? data.machines : []);
       setError(null);
@@ -355,9 +394,33 @@ const DesktopMachines: React.FC = () => {
   const sortedMachines = useMemo(
     () =>
       machines
-        .map((machine) => projectMachineSummary(machine, machineClock))
+        .map((machine) => ({
+          ...projectMachineSummary(machine, machineClock),
+          resolvedKind: inferMachineNodeKind(machine),
+        }))
         .sort((a, b) => b.lastSeenAt - a.lastSeenAt),
     [machineClock, machines]
+  );
+
+  const kindCounts = useMemo(() => {
+    const counts: Record<NodeFilter, number> = {
+      all: sortedMachines.length,
+      desktop: 0,
+      server: 0,
+      sandbox: 0,
+    };
+    for (const m of sortedMachines) {
+      counts[m.resolvedKind] += 1;
+    }
+    return counts;
+  }, [sortedMachines]);
+
+  const filteredMachines = useMemo(
+    () =>
+      nodeFilter === "all"
+        ? sortedMachines
+        : sortedMachines.filter((m) => m.resolvedKind === nodeFilter),
+    [nodeFilter, sortedMachines]
   );
 
   const createConnectScript = useCallback(async () => {
@@ -389,13 +452,55 @@ const DesktopMachines: React.FC = () => {
     } finally {
       setCreatingToken(false);
     }
-  }, [currentToken, serverBase]);
+  }, [currentToken, serverBase, t]);
 
   const copyConnectScript = useCallback(async () => {
     if (!connectCommand || typeof navigator === "undefined" || !navigator.clipboard) return;
     await navigator.clipboard.writeText(connectCommand);
     setCopied(true);
   }, [connectCommand]);
+
+  const createMobilePair = useCallback(async () => {
+    if (!currentToken || !serverBase) return;
+    setMobilePairLoading(true);
+    setMobilePairError(null);
+    setCopiedPairField(null);
+    try {
+      const response = await fetch(`${serverBase}/api/v1/users/mobile-pair/create`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${currentToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      const data = (await response.json().catch(() => ({}))) as MobilePairCreateResponse;
+      if (!response.ok || !data.ok || !data.code || !data.connectUri) {
+        throw new Error(errorMessageFromResponse(data, "生成手机配对码失败，请重试"));
+      }
+      setMobilePairData({
+        code: data.code,
+        connectUri: data.connectUri,
+        serverUrl: data.serverUrl || serverBase,
+        expiresAt: data.expiresAt ?? Date.now() + 180_000,
+      });
+    } catch (pairError) {
+      setMobilePairError(toErrorMessage(pairError));
+    } finally {
+      setMobilePairLoading(false);
+    }
+  }, [currentToken, serverBase]);
+
+  const openMobilePairModal = useCallback(() => {
+    setMobilePairOpen(true);
+    void createMobilePair();
+  }, [createMobilePair]);
+
+  const copyPairText = useCallback(async (field: "code" | "uri", value: string) => {
+    if (!value || typeof navigator === "undefined" || !navigator.clipboard) return;
+    await navigator.clipboard.writeText(value);
+    setCopiedPairField(field);
+  }, []);
 
   const runMachineSmoke = useCallback(async (machineId: string, cliProvider: SmokeCliProvider) => {
     const key = `${machineId}:${cliProvider}`;
@@ -439,7 +544,7 @@ const DesktopMachines: React.FC = () => {
             : t("settings.machines.smokeFailed", "测试失败"),
       });
     }
-  }, [currentToken, serverBase]);
+  }, [currentToken, serverBase, t]);
 
   const disconnectMachine = useCallback(async (machine: MachineSummary) => {
     const confirmed = typeof window === "undefined"
@@ -459,7 +564,7 @@ const DesktopMachines: React.FC = () => {
       });
       const data = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) {
-        throw new Error(errorMessageFromResponse(data, "Failed to disconnect computer"));
+        throw new Error(errorMessageFromResponse(data, "Failed to disconnect device"));
       }
       setMachines((current) => current.filter((item) => item.machineId !== machine.machineId));
       setSmokeState((current) =>
@@ -473,16 +578,6 @@ const DesktopMachines: React.FC = () => {
     }
   }, [currentToken, serverBase, t]);
 
-  const openAgentCreateForm = useCallback((machine: MachineSummary, cliProvider: SmokeCliProvider) => {
-    const params = new URLSearchParams({
-      apiSource: "cli",
-      cliProvider,
-      machineId: machine.machineId,
-      machineName: machine.name,
-    });
-    navigate(`/create/agent?${params.toString()}`);
-  }, [navigate]);
-
   if (!currentToken) {
     return <Navigate to="/login" replace />;
   }
@@ -491,15 +586,29 @@ const DesktopMachines: React.FC = () => {
     <div className="desktop-machines-page">
       <div className="desktop-machines-header">
         <div>
-          <h1 className="page-title">{t("settings.machines.title", "电脑")}</h1>
+          <h1 className="page-title">{t("settings.machines.title", "设备与算力")}</h1>
           <p className="desktop-machines-subtitle">
-              {t(
-                "settings.machines.subtitle",
-                "在要连接的电脑上运行下面命令，Nolo 会按需安装 nolo-cli，并连接这台电脑上的 CLI 能力。"
-              )}
-            </p>
+            {t(
+              "settings.machines.subtitle",
+              "统一管理你的 MacBook 桌面端、自有服务器与沙盒节点，并支持手机端扫码秒连。创建 CLI Agent 请直接前往「创建 Agent」页面。"
+            )}
+          </p>
         </div>
         <div className="desktop-machines-actions">
+          <Button
+            variant="secondary"
+            icon={<LuQrCode aria-hidden="true" />}
+            onClick={openMobilePairModal}
+          >
+            {t("settings.machines.connectMobile", "扫码连手机")}
+          </Button>
+          <Button
+            variant="primary"
+            icon={<LuPlus aria-hidden="true" />}
+            onClick={() => setAddNodeModalOpen(true)}
+          >
+            {t("settings.machines.addNode", "添加节点")}
+          </Button>
           <Button
             variant="secondary"
             icon={<LuRefreshCw aria-hidden="true" />}
@@ -536,84 +645,42 @@ const DesktopMachines: React.FC = () => {
         </div>
       ) : null}
 
-      <Suspense fallback={null}>
-        <ExternalReaderStateCenter currentToken={currentToken} serverBase={externalReaderServerBase} isDesktop={isDesktop} />
-      </Suspense>
-
-      <div className="desktop-machine-connect">
-        <div className="desktop-machine-connect__header">
-          <div>
-            <strong>{t("settings.machines.connectCommand.title", "安装 nolo 并连接新电脑")}</strong>
-            <p>
-              {t(
-                "settings.machines.connectCommand.cliDesc",
-                "选择目标电脑的系统，然后复制命令到那台电脑运行。它会按需安装 nolo-cli，然后执行 nolo connect。"
-              )}
-            </p>
-          </div>
-          <div className="desktop-machine-connect__actions">
-            <div className="desktop-machine-platform-tabs" role="tablist" aria-label={t("settings.machines.connectCommand.platformLabel", "连接命令系统")}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={commandPlatform === "posix"}
-                className={commandPlatform === "posix" ? "is-active" : ""}
-                onClick={() => {
-                  setCommandPlatform("posix");
-                  setCopied(false);
-                }}
-              >
-                Mac / Linux
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={commandPlatform === "windows"}
-                className={commandPlatform === "windows" ? "is-active" : ""}
-                onClick={() => {
-                  setCommandPlatform("windows");
-                  setCopied(false);
-                }}
-              >
-                Windows
-              </button>
-            </div>
-            <Button
-              variant="secondary"
-              icon={<LuCopy aria-hidden="true" />}
-              disabled={!connectCommand}
-              onClick={() => void copyConnectScript()}
-            >
-              {copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
-            </Button>
-            <Button
-              variant="secondary"
-              loading={creatingToken}
-              onClick={() => void createConnectScript()}
-            >
-              {machineApiKey
-                ? t("settings.machines.rotateCommand", "重新生成密钥")
-                : t("settings.machines.generateCommand", "生成密钥")}
-            </Button>
-          </div>
-        </div>
-        {connectCommandError ? (
-          <div className="desktop-machine-command-error">
-            {connectCommandError}
-          </div>
-        ) : null}
-        <pre>{connectCommand || t("settings.machines.commandEmpty", "需要连接另一台电脑时，先生成密钥再复制命令。")}</pre>
+      <div className="desktop-machine-filter-bar" role="tablist" aria-label="节点类型筛选">
+        {(
+          [
+            { key: "all", label: "全部" },
+            { key: "desktop", label: "桌面端" },
+            { key: "server", label: "自有服务器" },
+            { key: "sandbox", label: "沙盒" },
+          ] as Array<{ key: NodeFilter; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={nodeFilter === tab.key}
+            className={`desktop-machine-filter-tab ${nodeFilter === tab.key ? "is-active" : ""}`}
+            onClick={() => setNodeFilter(tab.key)}
+          >
+            <span>{tab.label}</span>
+            <span className="desktop-machine-filter-count">{kindCounts[tab.key]}</span>
+          </button>
+        ))}
       </div>
 
-      {!loading && sortedMachines.length === 0 ? (
+      {!loading && filteredMachines.length === 0 ? (
         <div className="desktop-machine-empty">
           <LuLaptop size={22} aria-hidden="true" />
           <div>
-            <strong>{t("settings.machines.empty.title", "还没有连接的电脑")}</strong>
+            <strong>
+              {nodeFilter === "all"
+                ? t("settings.machines.empty.title", "还没有接入的算力节点")
+                : `还没有接入的${NODE_KIND_LABEL[nodeFilter]}节点`}
+            </strong>
             <p>
               {t(
                 "settings.machines.empty.desc",
-                "上面的命令运行成功后，这里会显示电脑状态和可用的本机 CLI Agent。"
+                "点击右上角「添加节点」绑定 MacBook、自有服务器或沙盒；连接成功后这里会显示在线状态、资源水位和已检出的 CLI。"
               )}
             </p>
           </div>
@@ -621,30 +688,49 @@ const DesktopMachines: React.FC = () => {
       ) : null}
 
       <div className="desktop-machine-list">
-        {sortedMachines.map((machine) => {
+        {filteredMachines.map((machine) => {
           const tone = statusTone(machine);
           const online = tone === "online";
           const connected = machine.connectorStatus === "connected";
           const availableCapabilities = CLI_CAPABILITIES.filter((capability) =>
             machine.capabilities.includes(capability.key)
           );
+          const telemetryText = formatMachineTelemetry(machine.telemetry);
+          const diagOpen = expandedDiagMachineId === machine.machineId;
+
           return (
             <article key={machine.machineId} className={`desktop-machine desktop-machine--${tone}`}>
               <div className="desktop-machine__main">
                 <div className="desktop-machine__icon">
-                  <LuLaptop size={20} aria-hidden="true" />
+                  {renderNodeIcon(machine.resolvedKind)}
                 </div>
                 <div className="desktop-machine__body">
                   <div className="desktop-machine__title-row">
-                    <h2>{machine.name}</h2>
+                    <div className="desktop-machine__title-group">
+                      <h2>{machine.name}</h2>
+                      <span className={`desktop-machine__kind-pill desktop-machine__kind-pill--${machine.resolvedKind}`}>
+                        {NODE_KIND_LABEL[machine.resolvedKind]}
+                      </span>
+                    </div>
                     <div className="desktop-machine__title-actions">
                       <span className="desktop-machine__badge">
                         {online
                           ? t("settings.machines.connected", "已连接")
                           : tone === "warning"
-                            ? t("settings.machines.onlineNoWs", "电脑在线，等待任务通道")
+                            ? t("settings.machines.onlineNoWs", "在线，等待任务通道")
                             : t("settings.machines.offline", "离线")}
                       </span>
+                      {connected && availableCapabilities.length > 0 ? (
+                        <Button
+                          variant="secondary"
+                          icon={<LuPlay aria-hidden="true" />}
+                          onClick={() =>
+                            setExpandedDiagMachineId(diagOpen ? null : machine.machineId)
+                          }
+                        >
+                          {diagOpen ? "收起诊断" : "诊断"}
+                        </Button>
+                      ) : null}
                       <Button
                         variant="secondary"
                         icon={<LuTrash2 aria-hidden="true" />}
@@ -658,74 +744,55 @@ const DesktopMachines: React.FC = () => {
                   <div className="desktop-machine__meta">
                     <span>{machine.platform}/{machine.arch}</span>
                     <span>{t("settings.machines.lastSeen", "最近")} {formatRelativeSeen(machine.lastSeenAt)}</span>
+                    <span>
+                      {connected
+                        ? t("settings.machines.readyForTasks", "可接收任务")
+                        : t("settings.machines.waitingForDaemon", "等待后台连接")}
+                    </span>
+                    {telemetryText ? <span>{telemetryText}</span> : null}
                   </div>
                 </div>
               </div>
 
-              <div className="desktop-machine__connection">
-                <span>
-                  {online ? <LuCircleCheck aria-hidden="true" /> : <LuCircleX aria-hidden="true" />}
-                  {online ? t("settings.machines.computerReachable", "电脑在线") : t("settings.machines.computerOffline", "电脑离线")}
-                </span>
-                <span>
-                  {connected ? <LuCircleCheck aria-hidden="true" /> : <LuClock aria-hidden="true" />}
-                  {connected ? t("settings.machines.readyForTasks", "可接收任务") : t("settings.machines.waitingForDaemon", "等待后台连接")}
-                </span>
-              </div>
-
-              <div className="desktop-machine__agents">
-                {CLI_CAPABILITIES.map((capability) => {
-                  const available = machine.capabilities.includes(capability.key);
-                  const smokeKey = `${machine.machineId}:${capability.provider}`;
-                  const isRunning =
-                    smokeState?.key === smokeKey && smokeState.status === "running";
-                  return (
-                    <div
+              {availableCapabilities.length > 0 ? (
+                <div className="desktop-machine__agents">
+                  {availableCapabilities.map((capability) => (
+                    <span
                       key={capability.key}
-                      className={`desktop-machine-agent ${available ? "desktop-machine-agent--available" : "desktop-machine-agent--missing"}`}
+                      className="desktop-machine-agent desktop-machine-agent--available desktop-machine-cli-chip"
                     >
-                      <div className="desktop-machine-agent__main">
-                        <div className="desktop-machine-agent__label">
-                          <LuTerminal aria-hidden="true" />
-                          <span>{capability.label}</span>
-                        </div>
-                        <p>
-                          {available
-                            ? t(
-                                `settings.machines.cliHelp`,
-                                "使用这台电脑上的 {{label}} CLI 执行任务。",
-                                { label: capability.label }
-                              )
-                            : t("settings.machines.cliMissing", "这台电脑还没有检测到这个 CLI。")}
-                        </p>
-                      </div>
-                      {available && connected ? (
-                        <div className="desktop-machine-agent__actions">
-                          <Button
-                            variant="primary"
-                            icon={<LuArrowRight aria-hidden="true" />}
-                            onClick={() => openAgentCreateForm(machine, capability.provider)}
-                          >
-                            {t("settings.machines.createAgent", "创建 AI")}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            icon={<LuPlay aria-hidden="true" />}
-                            loading={isRunning}
-                            onClick={() => void runMachineSmoke(machine.machineId, capability.provider)}
-                          >
-                            {t("settings.machines.testCli", "测试")}
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {connected && availableCapabilities.length === 0 ? (
+                      <LuTerminal size={13} aria-hidden="true" />
+                      <span>{capability.label}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : connected ? (
                 <div className="desktop-machine__hint">
-                {t("settings.machines.noCliHint", "这台电脑已连接，但还没有检测到 Codex、Copilot、Claude、Qoder 或 Gemini。安装 CLI 后重启连接脚本即可自动识别。")}
+                  {t("settings.machines.noCliHint", "节点已连接，暂未检测到本地 CLI（Codex / Claude / Gemini 等）。安装后重启连接脚本即可自动识别。")}
+                </div>
+              ) : null}
+
+              {diagOpen && connected && availableCapabilities.length > 0 ? (
+                <div className="desktop-machine__diag-panel">
+                  <span className="desktop-machine__diag-label">CLI 连通性测试：</span>
+                  <div className="desktop-machine__diag-actions">
+                    {availableCapabilities.map((capability) => {
+                      const smokeKey = `${machine.machineId}:${capability.provider}`;
+                      const isRunning =
+                        smokeState?.key === smokeKey && smokeState.status === "running";
+                      return (
+                        <Button
+                          key={capability.key}
+                          variant="secondary"
+                          icon={<LuPlay aria-hidden="true" />}
+                          loading={isRunning}
+                          onClick={() => void runMachineSmoke(machine.machineId, capability.provider)}
+                        >
+                          {t("settings.machines.testCli", "测试")} {capability.label}
+                        </Button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : null}
 
@@ -735,11 +802,199 @@ const DesktopMachines: React.FC = () => {
                   <span>{smokeState.message}</span>
                 </div>
               ) : null}
-
             </article>
           );
         })}
       </div>
+
+      {/* Add Node Modal */}
+      {addNodeModalOpen ? (
+        <div className="desktop-machine-modal-backdrop" onClick={() => setAddNodeModalOpen(false)}>
+          <div className="desktop-machine-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="desktop-machine-modal__header">
+              <div>
+                <strong>{t("settings.machines.connectCommand.title", "添加设备或算力节点")}</strong>
+                <p>
+                  {t(
+                    "settings.machines.connectCommand.cliDesc",
+                    "选择节点类型与系统，复制命令到目标机器运行。它会按需安装 nolo-cli 并执行 nolo connect。"
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="desktop-machine-modal__close"
+                aria-label="关闭"
+                onClick={() => setAddNodeModalOpen(false)}
+              >
+                <LuX size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="desktop-machine-platform-tabs" role="tablist" aria-label="节点类型">
+              {(["desktop", "server", "sandbox"] as MachineNodeKind[]).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="tab"
+                  aria-selected={addNodeKind === kind}
+                  className={addNodeKind === kind ? "is-active" : ""}
+                  onClick={() => setAddNodeKind(kind)}
+                >
+                  {NODE_KIND_LABEL[kind]}
+                </button>
+              ))}
+            </div>
+
+            <p className="desktop-machine-modal__hint">
+              {addNodeKind === "desktop"
+                ? "MacBook / 桌面端：直接登录 Nolo Desktop 会自动接入；也可在任意电脑终端运行下方命令接入。"
+                : addNodeKind === "server"
+                  ? "自有服务器：在你的 Linux VPS 或内网主机运行下方命令，即可上报内存/负载并作为远程执行节点。"
+                  : "沙盒节点：支持在宿主机 Docker 环境中运行隔离工作区，接入后可在对话顶部随时切换。"}
+            </p>
+
+            <div className="desktop-machine-connect">
+              <div className="desktop-machine-connect__actions">
+                <div className="desktop-machine-platform-tabs" role="tablist" aria-label={t("settings.machines.connectCommand.platformLabel", "连接命令系统")}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={commandPlatform === "posix"}
+                    className={commandPlatform === "posix" ? "is-active" : ""}
+                    onClick={() => {
+                      setCommandPlatform("posix");
+                      setCopied(false);
+                    }}
+                  >
+                    Mac / Linux
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={commandPlatform === "windows"}
+                    className={commandPlatform === "windows" ? "is-active" : ""}
+                    onClick={() => {
+                      setCommandPlatform("windows");
+                      setCopied(false);
+                    }}
+                  >
+                    Windows
+                  </button>
+                </div>
+                <Button
+                  variant="secondary"
+                  icon={<LuCopy aria-hidden="true" />}
+                  disabled={!connectCommand}
+                  onClick={() => void copyConnectScript()}
+                >
+                  {copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
+                </Button>
+                <Button
+                  variant="primary"
+                  loading={creatingToken}
+                  onClick={() => void createConnectScript()}
+                >
+                  {machineApiKey
+                    ? t("settings.machines.rotateCommand", "重新生成密钥")
+                    : t("settings.machines.generateCommand", "生成密钥")}
+                </Button>
+              </div>
+              {connectCommandError ? (
+                <div className="desktop-machine-command-error">
+                  {connectCommandError}
+                </div>
+              ) : null}
+              <pre>{connectCommand || t("settings.machines.commandEmpty", "点击「生成密钥」后即可复制一键连接命令。")}</pre>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Mobile Pair QR Modal */}
+      {mobilePairOpen ? (
+        <div className="desktop-machine-modal-backdrop" onClick={() => setMobilePairOpen(false)}>
+          <div className="desktop-machine-modal desktop-machine-modal--qr" onClick={(e) => e.stopPropagation()}>
+            <div className="desktop-machine-modal__header">
+              <div>
+                <strong>扫码连接 Nolo 手机端</strong>
+                <p>用手机系统相机扫描二维码即可直接拉起 Nolo App 自动切服并登录（3 分钟内一次性有效）。</p>
+              </div>
+              <button
+                type="button"
+                className="desktop-machine-modal__close"
+                aria-label="关闭"
+                onClick={() => setMobilePairOpen(false)}
+              >
+                <LuX size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            {mobilePairError ? (
+              <div className="desktop-machine-alert desktop-machine-alert--error">
+                {mobilePairError}
+              </div>
+            ) : null}
+
+            <div className="desktop-machine-qr-body">
+              {mobilePairLoading ? (
+                <div className="desktop-machine-qr-loading">正在生成一次性配对二维码…</div>
+              ) : mobilePairData && qrSvg ? (
+                <>
+                  <div className="desktop-machine-qr-frame">
+                    <svg
+                      viewBox={`0 0 ${qrSvg.viewBoxSize} ${qrSvg.viewBoxSize}`}
+                      width="196"
+                      height="196"
+                      role="img"
+                      aria-label="Nolo 手机端快速连接二维码"
+                    >
+                      <rect width={qrSvg.viewBoxSize} height={qrSvg.viewBoxSize} fill="#ffffff" />
+                      <path d={qrSvg.path} fill="#0f172a" />
+                    </svg>
+                  </div>
+                  <div className="desktop-machine-qr-code-row">
+                    <span>连接码：</span>
+                    <code>{mobilePairData.code}</code>
+                    <Button
+                      variant="secondary"
+                      icon={<LuCopy aria-hidden="true" />}
+                      onClick={() => void copyPairText("code", mobilePairData.code)}
+                    >
+                      {copiedPairField === "code" ? "已复制" : "复制"}
+                    </Button>
+                  </div>
+                  <div className="desktop-machine-qr-footer">
+                    <span>目标服务器：{mobilePairData.serverUrl}</span>
+                    {/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(mobilePairData.serverUrl) ? (
+                      <span className="desktop-machine-command-error">
+                        当前为本机回环地址，手机扫码连接需使用局域网 IP 或公网域名。
+                      </span>
+                    ) : null}
+                    <div className="desktop-machine-qr-footer-actions">
+                      <Button
+                        variant="secondary"
+                        icon={<LuCopy aria-hidden="true" />}
+                        onClick={() => void copyPairText("uri", mobilePairData.connectUri)}
+                      >
+                        {copiedPairField === "uri" ? "已复制链接" : "复制连接链接"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        icon={<LuRefreshCw aria-hidden="true" />}
+                        loading={mobilePairLoading}
+                        onClick={() => void createMobilePair()}
+                      >
+                        刷新二维码
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

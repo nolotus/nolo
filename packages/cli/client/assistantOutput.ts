@@ -5,7 +5,7 @@ import {
   type TuiBrightness,
 } from "../tui/theme";
 import { toolFamilyOf, toolLabelVariants } from "../tui/i18n";
-import { boxGlyphs, resolveBoxCharset, stripAnsi } from "../tui/tuiAnsi";
+import { boxGlyphs, graphemeSegmenter, resolveBoxCharset, stripAnsi } from "../tui/tuiAnsi";
 import { renderMermaidBlock } from "./mermaid";
 import {
   isTableRow,
@@ -70,7 +70,18 @@ function isCodeFenceLine(line: string): boolean {
 // fence's language, both maintained across lines by FenceTracker.
 
 
-export type CodeLang = "js" | "py" | "sh" | "json" | "diff" | "unknown";
+export type CodeLang =
+  | "js"
+  | "py"
+  | "sh"
+  | "json"
+  | "diff"
+  | "ini"
+  | "yaml"
+  | "sql"
+  | "go"
+  | "rust"
+  | "unknown";
 
 /** Normalize a fence language hint or file extension into one of the supported highlight langs. */
 export function normalizeCodeLang(raw: string): CodeLang {
@@ -94,15 +105,42 @@ export function normalizeCodeLang(raw: string): CodeLang {
     case "console":
       return "sh";
     case "json":
+    case "jsonc":
       return "json";
     case "diff":
       return "diff";
+    case "ini":
+    case "toml":
+    case "conf":
+    case "cfg":
+    case "systemd":
+    case "service":
+    case "env":
+    case "dotenv":
+    case "properties":
+    case "dosini":
+      return "ini";
+    case "yaml":
+    case "yml":
+      return "yaml";
+    case "sql":
+    case "sqlite":
+    case "postgres":
+    case "postgresql":
+    case "mysql":
+      return "sql";
+    case "go":
+    case "golang":
+      return "go";
+    case "rs":
+    case "rust":
+      return "rust";
     default:
       return "unknown";
   }
 }
 
-const KEYWORDS: Record<Exclude<CodeLang, "unknown">, ReadonlySet<string>> = {
+const KEYWORDS: Record<Exclude<CodeLang, "unknown" | "ini" | "yaml">, ReadonlySet<string>> = {
   js: new Set([
     "const", "let", "var", "function", "return", "if", "else", "for", "while",
     "class", "new", "await", "async", "import", "export", "from", "type",
@@ -119,6 +157,23 @@ const KEYWORDS: Record<Exclude<CodeLang, "unknown">, ReadonlySet<string>> = {
   ]),
   json: new Set(["true", "false", "null"]),
   diff: new Set([]),
+  sql: new Set([
+    "select", "from", "where", "insert", "into", "values", "update", "set",
+    "delete", "create", "table", "index", "alter", "drop", "join", "left",
+    "right", "inner", "outer", "on", "group", "by", "order", "limit", "offset",
+    "as", "and", "or", "not", "in", "is", "null", "true", "false", "distinct",
+    "case", "when", "then", "else", "end", "with", "union", "having",
+  ]),
+  go: new Set([
+    "func", "package", "import", "return", "if", "else", "for", "range",
+    "switch", "case", "default", "struct", "interface", "type", "var", "const",
+    "defer", "go", "chan", "select", "map", "nil", "true", "false", "make",
+  ]),
+  rust: new Set([
+    "fn", "let", "mut", "pub", "use", "mod", "struct", "enum", "impl", "trait",
+    "for", "while", "loop", "if", "else", "match", "return", "async", "await",
+    "const", "static", "type", "where", "self", "Self", "true", "false", "Some", "None", "Ok", "Err",
+  ]),
 };
 
 // A single "segment" is a maximal run of plain (non-string, non-comment) text
@@ -135,7 +190,13 @@ export function scanStringCommentRegions(line: string, lang: CodeLang): Region[]
   // sh and py use `#` for comments; js and json use `//`. We only recognize the
   // line-comment form (line-local: no block-comment state).
   const commentMarkers: string[] =
-    lang === "py" || lang === "sh" ? ["#"] : ["//"];
+    lang === "py" || lang === "sh" || lang === "yaml"
+      ? ["#"]
+      : lang === "ini"
+        ? ["#", ";"]
+        : lang === "sql"
+          ? ["--"]
+          : ["//"];
   while (i < n) {
     const ch = line[i];
     // Strings: ', ", ` (js only for backtick). Pair on the same line; an
@@ -186,10 +247,66 @@ export function detectCodeLangFromPath(filePath?: string): CodeLang {
  * `lang === "unknown"` returns the EXACT pre-change result (whole line in info),
  * so unannotated code blocks are byte-identical to before — zero regression.
  */
+function highlightIniLine(line: string, brightness: TuiBrightness): string {
+  const chrome = colorSeq("chrome", brightness);
+  const success = colorSeq("success", brightness);
+  const warning = colorSeq("warning", brightness);
+  const reset = STYLE.reset;
+  if (/^\s*[#;]/.test(line)) {
+    return `${chrome}${line}${reset}`;
+  }
+  const section = line.match(/^(\s*)(\[[^\]]+\])(.*)$/);
+  if (section) {
+    const [, indent, header, rest] = section;
+    const tail = rest ? `${chrome}${rest}${reset}` : "";
+    return `${indent}${success}${header}${reset}${tail}`;
+  }
+  const kv = line.match(/^(\s*)([^=\s][^=]*?)(\s*=\s*)(.*)$/);
+  if (kv) {
+    const [, indent, key, eq, val] = kv;
+    const commentIdx = val.search(/\s+[#;]/);
+    if (commentIdx >= 0) {
+      const valuePart = val.slice(0, commentIdx);
+      const commentPart = val.slice(commentIdx);
+      return `${indent}${key}${eq}${warning}${valuePart}${reset}${chrome}${commentPart}${reset}`;
+    }
+    return `${indent}${key}${eq}${warning}${val}${reset}`;
+  }
+  return line;
+}
+
+function highlightYamlLine(line: string, brightness: TuiBrightness): string {
+  const chrome = colorSeq("chrome", brightness);
+  const accent = colorSeq("accent", brightness);
+  const success = colorSeq("success", brightness);
+  const warning = colorSeq("warning", brightness);
+  const reset = STYLE.reset;
+  if (/^\s*#/.test(line)) {
+    return `${chrome}${line}${reset}`;
+  }
+  const kv = line.match(/^(\s*(?:-\s+)?)([^:#\n]+?)(:)(\s*)(.*)$/);
+  if (kv) {
+    const [, lead, key, colon, space, rest] = kv;
+    let styledRest = rest;
+    if (rest) {
+      if (/^#/.test(rest)) {
+        styledRest = `${chrome}${rest}${reset}`;
+      } else if (/^["'].*["']$/.test(rest)) {
+        styledRest = `${success}${rest}${reset}`;
+      } else if (/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/.test(rest)) {
+        styledRest = `${warning}${rest}${reset}`;
+      }
+    }
+    return `${lead}${accent}${key}${reset}${colon}${space}${styledRest}`;
+  }
+  return line;
+}
+
 export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiBrightness): string {
-  const info = colorSeq("info", brightness);
   if (lang === "unknown") {
-    return `${info}${line}${STYLE.reset}`;
+    // Unannotated / text fences stay in the terminal's crisp default foreground
+    // instead of washing the whole block in dim cyan (`info`).
+    return line;
   }
   if (lang === "diff") {
     // Shared classification + renderer with renderDiffCodeBlock so streamed
@@ -198,8 +315,15 @@ export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiB
     // with \x1b[0m so the background tint never leaks to the next line.
     return renderDiffLine({ kind: classifyDiffLine(line), text: line, colorEnabled: true });
   }
+  if (lang === "ini") {
+    return highlightIniLine(line, brightness);
+  }
+  if (lang === "yaml") {
+    return highlightYamlLine(line, brightness);
+  }
   const regions = scanStringCommentRegions(line, lang);
   const keywords = KEYWORDS[lang];
+  const caseInsensitive = lang === "sql";
   const accent = colorSeq("accent", brightness);
   const success = colorSeq("success", brightness);
   const warning = colorSeq("warning", brightness);
@@ -211,7 +335,9 @@ export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiB
   for (const region of regions) {
     // Plain gap before this region: scan for keywords + numbers, default foreground.
     if (region.start > cursor) {
-      out.push(emitPlainGap(line.slice(cursor, region.start), keywords, "\x1b[39m", accent, warning, reset));
+      out.push(
+        emitPlainGap(line.slice(cursor, region.start), keywords, accent, warning, reset, caseInsensitive),
+      );
     }
     const text = line.slice(region.start, region.end);
     if (region.kind === "string") {
@@ -223,7 +349,9 @@ export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiB
   }
   // Trailing plain gap after the last region.
   if (cursor < line.length) {
-    out.push(emitPlainGap(line.slice(cursor), keywords, "\x1b[39m", accent, warning, reset));
+    out.push(
+      emitPlainGap(line.slice(cursor), keywords, accent, warning, reset, caseInsensitive),
+    );
   }
   return out.join("");
 }
@@ -232,43 +360,31 @@ export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiB
 function emitPlainGap(
   text: string,
   keywords: ReadonlySet<string>,
-  info: string,
   accent: string,
   warning: string,
-  reset: string
+  reset: string,
+  caseInsensitive = false,
 ): string {
-  // Tokenize into word/number runs and everything else. Anything not matched
-  // uses the default foreground to keep ordinary code visually quiet.
+  // Only match keywords and numbers; ordinary identifiers, spaces, and punctuation
+  // stay in the terminal's default foreground without emitting per-character SGR.
   const parts: string[] = [];
-  const re = /([A-Za-z_]\w*)|(\d+(?:\.\d+)?)|([\s\S])/g;
+  const re = /([A-Za-z_]\w*)|(\d+(?:\.\d+)?)/g;
   let last = 0;
   let m: RegExpExecArray | null;
-  let started = false;
   while ((m = re.exec(text)) !== null) {
-    if (!started) {
-      // leading text before first token, if any (re always matches at 0 due to [\s\S])
-      started = true;
-    }
-    if (m.index > last) {
-      parts.push(`${info}${text.slice(last, m.index)}`);
-    }
     if (m[1] !== undefined) {
       const word = m[1];
-      if (keywords.has(word)) {
-        parts.push(`${accent}${word}${reset}`);
-      } else {
-        parts.push(`${info}${word}`);
-      }
+      if (!keywords.has(caseInsensitive ? word.toLowerCase() : word)) continue;
+      if (m.index > last) parts.push(text.slice(last, m.index));
+      parts.push(`${accent}${word}${reset}`);
     } else if (m[2] !== undefined) {
+      if (m.index > last) parts.push(text.slice(last, m.index));
       parts.push(`${warning}${m[2]}${reset}`);
-    } else {
-      parts.push(`${info}${m[3]}`);
     }
     last = re.lastIndex;
   }
-  if (last < text.length) {
-    parts.push(`${info}${text.slice(last)}`);
-  }
+  if (last === 0) return text;
+  if (last < text.length) parts.push(text.slice(last));
   return parts.join("");
 }
 
@@ -293,6 +409,8 @@ const TASK_LIST_RE = /^(\s*)([-*+])\s+\[([ xX])\]\s+(.+)$/;
  */
 const THEMATIC_BREAK_PATTERN = "(?:(-[ \\t]*){3,}|(\\*[ \\t]*){3,}|(_[ \\t]*){3,})";
 const THEMATIC_BREAK_RE = new RegExp(`^[ ]{0,3}${THEMATIC_BREAK_PATTERN}$`);
+const THEMATIC_BREAK_BEFORE_RE = new RegExp(`([^\\n])\\n([ ]{0,3}${THEMATIC_BREAK_PATTERN})$`, "gm");
+const THEMATIC_BREAK_AFTER_RE = new RegExp(`^([ ]{0,3}${THEMATIC_BREAK_PATTERN})\\n(?!\\n)`, "gm");
 
 function normalizeListLine(line: string): string {
   // CommonMark: Thematic break has higher precedence than list item marker.
@@ -659,8 +777,8 @@ function polishAssistantStructureInternal(
     .replace(/([^\n])\n(#{1,6} )/g, "$1\n\n$2")
     .replace(/^(#{1,2} .+)\n(?!\n)/gm, "$1\n\n")
     // 分割线前后保证有干净的空行呼吸（仅匹配最多 3 空格缩进的合法分割线）
-    .replace(new RegExp(`([^\\n])\\n([ ]{0,3}${THEMATIC_BREAK_PATTERN})$`, "gm"), "$1\n\n$2")
-    .replace(new RegExp(`^([ ]{0,3}${THEMATIC_BREAK_PATTERN})\\n(?!\\n)`, "gm"), "$1\n\n")
+    .replace(THEMATIC_BREAK_BEFORE_RE, "$1\n\n$2")
+    .replace(THEMATIC_BREAK_AFTER_RE, "$1\n\n")
     // Paragraph rhythm: one blank row is a paragraph break; a second blank row
     // carries no extra meaning on a terminal and only pushes content apart.
     // Fence interiors are masked above, so their blank lines are untouched.
@@ -710,16 +828,16 @@ function styleRichMarkdownLine(line: string, brightness: TuiBrightness) {
   if (heading) {
     const level = heading[1].length;
     const title = heading[2];
-    // Calm three-tier heading hierarchy (reserves warning amber strictly for alerts):
-    //   H1 → accent + bold (primary ocean ink anchor)
-    //   H2 → info + bold (glacier/fjord cyan-blue subsection)
-    //   H3+ → muted + bold (granite/silver mist sub-labels)
+    // High-contrast three-tier heading hierarchy (keeps `info` exclusive to inline code):
+    //   H1  → bold + underline in crisp default foreground
+    //   H2  → bold in crisp default foreground (matches agy-cli section anchors)
+    //   H3+ → bold + accent (stays above prose instead of collapsing into dim muted)
     const headingPrefix =
       level === 1
-        ? `${STYLE.bold}${colorSeq("accent", brightness)}`
+        ? `${STYLE.bold}\x1b[4m`
         : level === 2
-          ? `${STYLE.bold}${colorSeq("info", brightness)}`
-          : `${STYLE.bold}${colorSeq("muted", brightness)}`;
+          ? `${STYLE.bold}`
+          : `${STYLE.bold}${colorSeq("accent", brightness)}`;
     const styledTitle = styleInlineMarkdown(title, brightness)
       .split(STYLE.reset)
       .join(`${STYLE.reset}${headingPrefix}`);
@@ -789,22 +907,36 @@ type FenceEvent =
   | { kind: "code-line"; lang: CodeLang }
   | { kind: "outside" };
 
-const CODE_FENCE_RULE_WIDTH = 24;
+const CODE_FENCE_MIN_RULE_WIDTH = 24;
+const CODE_FENCE_DEFAULT_RULE_WIDTH = 48;
+const CODE_FENCE_MAX_RULE_WIDTH = 68;
 
-function renderCodeFenceOpen(rawLang: string, brightness: TuiBrightness): string {
-  const { h, tl } = boxGlyphs(resolveBoxCharset());
-  const chrome = colorSeq("chrome", brightness);
-  if (rawLang) {
-    const tailLen = Math.max(4, CODE_FENCE_RULE_WIDTH - rawLang.length - 3);
-    return `${chrome}${tl}${h} ${rawLang} ${h.repeat(tailLen)}${STYLE.reset}`;
+function resolveCodeFenceRuleWidth(width?: number): number {
+  if (typeof width === "number" && width > 0) {
+    return Math.max(
+      CODE_FENCE_MIN_RULE_WIDTH,
+      Math.min(width - 2, CODE_FENCE_MAX_RULE_WIDTH),
+    );
   }
-  return `${chrome}${tl}${h.repeat(CODE_FENCE_RULE_WIDTH)}${STYLE.reset}`;
+  return CODE_FENCE_DEFAULT_RULE_WIDTH;
 }
 
-function renderCodeFenceClose(brightness: TuiBrightness): string {
+function renderCodeFenceOpen(rawLang: string, brightness: TuiBrightness, width?: number): string {
+  const { h, tl } = boxGlyphs(resolveBoxCharset());
+  const chrome = colorSeq("chrome", brightness);
+  const ruleWidth = resolveCodeFenceRuleWidth(width);
+  if (rawLang) {
+    const tailLen = Math.max(4, ruleWidth - rawLang.length - 3);
+    return `${chrome}${tl}${h} ${rawLang} ${h.repeat(tailLen)}${STYLE.reset}`;
+  }
+  return `${chrome}${tl}${h.repeat(ruleWidth)}${STYLE.reset}`;
+}
+
+function renderCodeFenceClose(brightness: TuiBrightness, width?: number): string {
   const { h, bl } = boxGlyphs(resolveBoxCharset());
   const chrome = colorSeq("chrome", brightness);
-  return `${chrome}${bl}${h.repeat(CODE_FENCE_RULE_WIDTH)}${STYLE.reset}`;
+  const ruleWidth = resolveCodeFenceRuleWidth(width);
+  return `${chrome}${bl}${h.repeat(ruleWidth)}${STYLE.reset}`;
 }
 
 function renderCodeFenceLine(
@@ -946,12 +1078,12 @@ export function formatAssistantDisplay(
       continue;
     }
     if (event.kind === "open-code") {
-      out.push(renderCodeFenceOpen(event.rawLang, brightness));
+      out.push(renderCodeFenceOpen(event.rawLang, brightness, options.width));
       i++;
       continue;
     }
     if (event.kind === "close-code") {
-      out.push(renderCodeFenceClose(brightness));
+      out.push(renderCodeFenceClose(brightness, options.width));
       i++;
       continue;
     }
@@ -1155,10 +1287,7 @@ export function createRenderAwareStreamWriter(args: {
     if (isTableRow(firstLine) || classifyStreamLine(firstLine) !== "prose") return;
     // Use grapheme segments rather than String#slice so emoji and combining
     // marks cannot be split in the middle of a user-visible character.
-    const Segmenter = Intl.Segmenter;
-    const graphemes = typeof Segmenter === "function"
-      ? Array.from(new Segmenter(undefined, { granularity: "grapheme" }).segment(firstLine), (part) => part.segment)
-      : Array.from(firstLine);
+    const graphemes = Array.from(graphemeSegmenter.segment(firstLine), (part) => part.segment);
     if (graphemes.length < PARTIAL_FLUSH_THRESHOLD) return;
     let cut = PARTIAL_FLUSH_THRESHOLD;
     const whitespaceIndex = graphemes
@@ -1183,10 +1312,13 @@ export function createRenderAwareStreamWriter(args: {
   };
 
   const flushCompleteBlocks = () => {
-    while (buffer.includes("\n")) {
-      const lines = buffer.split("\n");
-      if (lines.length < 2) break;
-      const firstLine = lines[0] ?? "";
+    let nl = buffer.indexOf("\n");
+    while (nl !== -1) {
+      const firstLine = buffer.slice(0, nl);
+      const consumeFirstLine = () => {
+        buffer = buffer.slice(nl + 1);
+        nl = buffer.indexOf("\n");
+      };
 
       const event = tracker.processLine(firstLine);
       if (event.kind === "close-mermaid") {
@@ -1194,14 +1326,14 @@ export function createRenderAwareStreamWriter(args: {
         args.write(diagram + "\n");
         lastKind = "fence";
         lastLine = firstLine;
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
       if (event.kind === "open-mermaid") {
         emitBreathIfNeeded("fence", firstLine);
         lastKind = "fence";
         lastLine = firstLine;
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
       if (event.kind === "open-code") {
@@ -1209,22 +1341,22 @@ export function createRenderAwareStreamWriter(args: {
         // run flush against ``` gets the same blank row polishAssistantStructure
         // inserts, while the code interior (also "fence") never breathes.
         emitBreathIfNeeded("fence", firstLine);
-        args.write(`${renderCodeFenceOpen(event.rawLang, brightness)}\n`);
+        args.write(`${renderCodeFenceOpen(event.rawLang, brightness, args.width)}\n`);
         lastKind = "fence";
         lastLine = firstLine;
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
       if (event.kind === "close-code") {
         emitBreathIfNeeded("fence", firstLine);
-        args.write(`${renderCodeFenceClose(brightness)}\n`);
+        args.write(`${renderCodeFenceClose(brightness, args.width)}\n`);
         lastKind = "fence";
         lastLine = firstLine;
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
       if (event.kind === "mermaid-body") {
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
       if (event.kind === "code-line") {
@@ -1234,7 +1366,7 @@ export function createRenderAwareStreamWriter(args: {
         // 围栏内部保持 fence：闭围栏贴紧最后一行代码，不在块内插空行。
         lastKind = "fence";
         lastLine = firstLine;
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
 
@@ -1254,11 +1386,12 @@ export function createRenderAwareStreamWriter(args: {
           args.write(renderMathBlock(inner) + "\n");
           lastKind = "other";
           lastLine = trimmedFirst;
-          buffer = lines.slice(1).join("\n");
+          consumeFirstLine();
           continue;
         }
 
-        // Multi-line math block: scan for closing marker
+        // Multi-line math block: split only when actually inside a multi-line math block
+        const lines = buffer.split("\n");
         let closeIndex = -1;
         for (let j = 1; j < lines.length; j++) {
           const curTrim = lines[j]?.trim() ?? "";
@@ -1290,6 +1423,7 @@ export function createRenderAwareStreamWriter(args: {
         lastKind = "other";
         lastLine = trimmedFirst;
         buffer = lines.slice(closeIndex + 1).join("\n");
+        nl = buffer.indexOf("\n");
         continue;
       }
 
@@ -1297,6 +1431,7 @@ export function createRenderAwareStreamWriter(args: {
         // The line after the first row decides between a real table (separator
         // next) and an orphan row. Wait until that line is complete instead of
         // leaking the header as raw `| … |` text.
+        const lines = buffer.split("\n");
         const nextLineComplete = lines.length > 2;
         if (!nextLineComplete) break;
 
@@ -1312,8 +1447,6 @@ export function createRenderAwareStreamWriter(args: {
           const tableComplete = end < lines.length - 1;
           if (!tableComplete) break;
 
-          // Tables render as bullet lists — breathe like entering a list, then
-          // leave lastKind as list so following prose also breathes.
           emitBreathIfNeeded("list");
           emitFormattedAssistantBlock(
             args.write,
@@ -1324,6 +1457,7 @@ export function createRenderAwareStreamWriter(args: {
           lastKind = "list";
           lastLine = lines[end - 1] ?? firstLine;
           buffer = lines.slice(end).join("\n");
+          nl = buffer.indexOf("\n");
           continue;
         }
       }
@@ -1335,14 +1469,14 @@ export function createRenderAwareStreamWriter(args: {
         if (lastKind !== null && lastKind !== "blank") pendingBlankRow = true;
         lastKind = "blank";
         lastLine = "";
-        buffer = lines.slice(1).join("\n");
+        consumeFirstLine();
         continue;
       }
       emitBreathIfNeeded(kind, firstLine);
       emitFormattedAssistantBlock(args.write, firstLine, true, args.width);
       lastKind = kind;
       lastLine = firstLine;
-      buffer = lines.slice(1).join("\n");
+      consumeFirstLine();
     }
   };
 
@@ -1384,12 +1518,12 @@ export function createRenderAwareStreamWriter(args: {
         lastLine = buffer;
       } else if (event.kind === "open-code") {
         emitBreathIfNeeded("fence", buffer);
-        args.write(renderCodeFenceOpen(event.rawLang, brightness));
+        args.write(renderCodeFenceOpen(event.rawLang, brightness, args.width));
         lastKind = "fence";
         lastLine = buffer;
       } else if (event.kind === "close-code") {
         emitBreathIfNeeded("fence", buffer);
-        args.write(renderCodeFenceClose(brightness));
+        args.write(renderCodeFenceClose(brightness, args.width));
         lastKind = "fence";
         lastLine = buffer;
       } else if (event.kind === "code-line") {

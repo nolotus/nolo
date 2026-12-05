@@ -2,10 +2,13 @@ import * as v from "valibot";
 import { RESOURCE_KINDS, ResourceKindSchema, type ResourceKind } from "./resourceRef";
 
 export const SSR_INITIAL_PATH_HYDRATION = "initialPath";
+export const NOLO_REACT_UI_RUNTIMES = ["react", "preact-compat"] as const;
+export type NoloReactUiRuntime = (typeof NOLO_REACT_UI_RUNTIMES)[number];
 
 export const APP_MANIFEST_FILENAME = "nolo.app.json";
 export const APP_MANIFEST_MAX_BYTES = 64 * 1024;
 export const APP_MANIFEST_MAX_RESOURCES = 32;
+export const APP_MANIFEST_MAX_SSR_PREFETCH = 8;
 export const APP_MANIFEST_DESCRIPTION_MAX_LENGTH = 512;
 export const APP_MANIFEST_ALIAS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 
@@ -27,7 +30,8 @@ export const RESOURCE_KIND_OPERATIONS = {
   agent: ["read", "invoke"],
   dialog: ["read", "append"],
   automation: ["read", "trigger"],
-  space: ["read"],
+  /** Read-only document collection: `query` lists page entries, `read` fetches one page body. */
+  space: ["read", "query"],
 } as const satisfies Record<ResourceKind, readonly string[]>;
 
 export type ResourceOperationForKind<K extends ResourceKind> =
@@ -168,10 +172,34 @@ export const ResourceManifestEntrySchema = v.pipe(
 
 export type ResourceManifestEntry = v.InferOutput<typeof ResourceManifestEntrySchema>;
 
+const NoloAppRouteLocaleSchema = v.strictObject({
+  title: v.optional(v.pipe(v.string(), v.maxLength(256))),
+  description: v.optional(v.pipe(v.string(), v.maxLength(512))),
+  image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
+});
+
 const NoloAppRouteSchema = v.strictObject({
   path: v.pipe(v.string(), v.minLength(1), v.maxLength(256), v.startsWith("/")),
   title: v.optional(v.pipe(v.string(), v.maxLength(256))),
   description: v.optional(v.pipe(v.string(), v.maxLength(512))),
+  image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
+  canonicalPath: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256), v.startsWith("/"))),
+  locales: v.optional(
+    v.pipe(
+      v.record(v.pipe(v.string(), v.minLength(2), v.maxLength(32)), NoloAppRouteLocaleSchema),
+      v.check((locs) => Object.keys(locs).length <= 16, "route locales cannot exceed 16 entries"),
+    ),
+  ),
+});
+
+export const NoloAppSeoSchema = v.strictObject({
+  lang: v.optional(v.pipe(v.string(), v.minLength(2), v.maxLength(32))),
+  siteName: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
+  image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
+  imageAlt: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256))),
+  twitterCard: v.optional(v.picklist(["summary", "summary_large_image"])),
+  twitterSite: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
+  favicon: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
 });
 
 export const APP_MANIFEST_MAX_ANALYTICS_EVENTS = 16;
@@ -227,9 +255,16 @@ export const AppResourceManifestSchema = v.strictObject({
   name: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256))),
   framework: v.optional(v.picklist(["worker", "react-spa", "nolo-react"])),
   renderMode: v.optional(v.picklist(["ssr", "csr"])),
+  uiRuntime: v.optional(v.picklist(NOLO_REACT_UI_RUNTIMES)),
   routes: v.optional(v.pipe(v.array(NoloAppRouteSchema), v.maxLength(64))),
+  seo: v.optional(NoloAppSeoSchema),
   ssrHydration: v.optional(v.literal(SSR_INITIAL_PATH_HYDRATION)),
   analytics: v.optional(AppAnalyticsManifestSchema),
+  /**
+   * Public read-only resource aliases (declared in `resources`) to prefetch during request-level SSR
+   * and inject as `initialData`. Authorization is enforced server-side at render time.
+   */
+  ssrPrefetch: v.optional(v.pipe(v.array(ManifestAliasSchema), v.maxLength(APP_MANIFEST_MAX_SSR_PREFETCH))),
   resources: v.pipe(
     v.record(ManifestAliasSchema, ResourceManifestEntrySchema),
     v.check(
@@ -287,6 +322,25 @@ export function parseAppResourceManifestJson(rawJson: string): ParseAppResourceM
   return validateAppResourceManifestObject(parsed);
 }
 
+/** `ssrPrefetch` aliases must be unique and declared in `resources`. */
+export function validateSsrPrefetchAliases(manifest: {
+  ssrPrefetch?: readonly string[];
+  resources: Record<string, unknown>;
+}): ManifestValidationIssue[] {
+  const issues: ManifestValidationIssue[] = [];
+  const seen = new Set<string>();
+  (manifest.ssrPrefetch ?? []).forEach((alias, index) => {
+    if (seen.has(alias)) {
+      issues.push({ path: `ssrPrefetch.${index}`, message: `ssrPrefetch alias "${alias}" is duplicated` });
+    }
+    seen.add(alias);
+    if (!Object.prototype.hasOwnProperty.call(manifest.resources, alias)) {
+      issues.push({ path: `ssrPrefetch.${index}`, message: `ssrPrefetch alias "${alias}" is not declared in resources` });
+    }
+  });
+  return issues;
+}
+
 export function validateAppResourceManifestObject(input: unknown): ParseAppResourceManifestResult {
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const rawResources = (input as Record<string, unknown>).resources;
@@ -305,6 +359,15 @@ export function validateAppResourceManifestObject(input: unknown): ParseAppResou
   }
   const result = v.safeParse(AppResourceManifestSchema, input);
   if (result.success) {
+    const prefetchIssues = validateSsrPrefetchAliases(result.output);
+    if (prefetchIssues.length > 0) {
+      return {
+        ok: false,
+        code: "MANIFEST_INVALID_SCHEMA",
+        message: prefetchIssues[0]!.message,
+        issues: prefetchIssues,
+      };
+    }
     return { ok: true, manifest: result.output };
   }
   const issues: ManifestValidationIssue[] = result.issues.slice(0, 20).map((issue) => ({

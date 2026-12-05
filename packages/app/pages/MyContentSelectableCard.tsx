@@ -1,5 +1,5 @@
 import React from "react";
-import { LuCheck } from "react-icons/lu";
+import { Check as LuCheck } from "lucide-react";
 import type { MyContentListItem } from "app/utils/myContentItems";
 
 export type MyContentCardDataType = "dialog" | "table" | "page";
@@ -8,7 +8,7 @@ type MyContentSelectableCardProps = {
   item: MyContentListItem;
   dataType: MyContentCardDataType;
   contentLabel: string;
-  Icon: React.ComponentType<{ size?: number }>;
+  Icon: React.ComponentType<{ size?: number | string }>;
   tSpace: (key: string, defaultValue?: string) => string;
   isSelectionMode?: boolean;
   isSelected?: boolean;

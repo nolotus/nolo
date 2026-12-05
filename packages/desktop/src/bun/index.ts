@@ -1,6 +1,7 @@
 import "../../../cli/agentRunHostBootstrap";
 import { homedir } from "node:os";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import type { Readable, Writable } from "node:stream";
 import { resolve, join, dirname } from "node:path";
 import { createServer } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -19,18 +20,6 @@ import {
   buildDesktopUpdateShutdownStatusEntry,
   writeDesktopUpdateShutdownStatus,
 } from "core/desktop/desktopUpdateShutdownStatus";
-import {
-  registerBrowseCapability,
-  getBrowseContext,
-  getCapability,
-  setBrowseContext,
-  clearBrowseContext,
-  getAlwaysOnCapabilities,
-  resolveCapabilitiesByIntent,
-  mergeBrowseContext,
-  type BrowseContext,
-} from "core/browseContextStore";
-import { BROWSER_CHROME_SCRIPT } from "./browserChromeTemplates";
 import { syncInitialCefLayout } from "./desktopInitialCefLayout";
 import {
   resolveInitialWindowFrame,
@@ -43,14 +32,42 @@ import {
   findMonorepoRoot,
 } from "./runtimePaths";
 import { ensureLinuxDesktopEntry } from "./linuxDesktopEntry";
-import { reviewDesktopBrowserAction, resolveDesktopBrowserOpenPlan } from "./desktopAccountActionGuard";
+import { reviewDesktopBrowserAction } from "./desktopAccountActionGuard";
+import { createNoloBrowserController } from "./noloBrowserWindow";
+import {
+  NOLO_DESKTOP_BROWSER_DEFAULT_PORT,
+  startNoloBrowserRpcServer,
+  type NoloBrowserRpcServerHandle,
+} from "./noloBrowserRpc";
 import {
   acquireDesktopInstanceLock,
   DESKTOP_SECOND_INSTANCE_EXIT_CODE,
+  generateDesktopFocusToken,
+  requestDesktopInstanceFocus,
+  startDesktopFocusServer,
+  type DesktopFocusServer,
 } from "./singleInstanceLock";
-import { primeElectrobunInstallMetadata } from "./electrobunInstallMetadata";
+import {
+  primeElectrobunInstallMetadata,
+  resolveDesktopChannel,
+} from "./electrobunInstallMetadata";
 import { resolveDesktopWindowTitle } from "./desktopWindowTitle";
 import { migrateLegacyDesktopChannelData } from "./desktopDataDirMigration";
+import { createRotatingDesktopLogWriter } from "./desktopFileLogger";
+import { resolveDesktopMenuMode } from "./desktopMenuMode";
+import {
+  resolveDesktopWindowCommandDecision,
+  type DesktopWindowCommandAction,
+} from "./desktopWindowCommandRouter";
+import {
+  resolveDesktopTrayIconPath,
+  setupDesktopTrayAndShortcuts,
+  type DesktopTrayAndShortcutsHandle,
+} from "./desktopTrayAndShortcuts";
+import {
+  setupDesktopNotificationsAndDock,
+  type DesktopNotificationsAndDockHandle,
+} from "./desktopNotificationsAndDock";
 
 const desktopEntrypointArgs = process.argv.slice(2);
 const EXTERNAL_READER_CHILD_REQUEST_ENV = "NOLO_EXTERNAL_READER_CHILD_REQUEST";
@@ -164,16 +181,11 @@ const installDesktopFileLogger = () => {
 
   try {
     const logPath = resolveDesktopDiagnosticLogPath();
-    mkdirSync(dirname(logPath), { recursive: true });
+    const appendLogLine = createRotatingDesktopLogWriter({ logPath });
     const writeLine = (level: string, args: unknown[]) => {
-      try {
-        appendFileSync(
-          logPath,
-          `${new Date().toISOString()} ${level} ${args.map(formatConsoleArg).join(" ")}\n`
-        );
-      } catch {
-        // Keep logging best-effort; file-system failures must not break desktop startup.
-      }
+      appendLogLine(
+        `${new Date().toISOString()} ${level} ${args.map(formatConsoleArg).join(" ")}\n`,
+      );
     };
     const originalLog = console.log.bind(console);
     const originalWarn = console.warn.bind(console);
@@ -370,20 +382,6 @@ const registerDesktopFatalDiagnostics = () => {
       error: formatPhaseError(error),
     });
     console.error("[desktop fatal] uncaughtException", formatDiagnosticError(error));
-    // Boot-time failures stay fatal (unknown startup state is unsafe to serve).
-    // After boot:ready, a stray background error (e.g. a TypeError inside Bun's
-    // internal postgres query resolution) must not kill the whole desktop
-    // client — the window and its LevelDB state are fine, and quitting on a
-    // background sync error just reads as "the client crashed" to the user.
-    const postBoot = desktopCurrentPhase === "boot:ready";
-    if (postBoot) {
-      desktopDiag("runtime:error", "uncaughtException after boot; continuing", {
-        level: "warn",
-        phaseAtFailure: desktopCurrentPhase,
-        error: formatPhaseError(error),
-      });
-      return;
-    }
     process.exit(1);
   });
 
@@ -494,7 +492,7 @@ if (process.env.NOLO_XHS_READER_CHILD_REQUEST) {
 // Future external reader providers should use EXTERNAL_READER_CHILD_REQUEST_ENV
 // once there is more than one concrete provider bridge to dispatch.
 
-import { resolveDesktopRuntimeEntrypoint, DESKTOP_ENTRYPOINT_ENV_VAR } from "../../../../packages/agent-runtime/desktopRuntimeEntrypoint";
+import { DESKTOP_ENTRYPOINT_ENV_VAR } from "../../../../packages/agent-runtime/desktopRuntimeEntrypoint";
 
 // Set the desktop entrypoint for tool executors that need to spawn CLI subcommands.
 // This must be set before any server/runtime code runs.
@@ -642,27 +640,31 @@ type DesktopMenuEvent = {
   };
 };
 
-type BrowserWindowLike = {
-  close: () => void;
-  show: () => void;
-  on: (name: string, handler: (event: unknown) => void) => void;
-  webview: {
-    executeJavascript: (js: string) => void;
-    on: (
-      name: "did-navigate" | "did-navigate-in-page" | "host-message" | "dom-ready",
-      handler: (event: unknown) => void,
-    ) => void;
-    loadURL?: (url: string) => void;
-  };
-  setTitle?: (title: string) => void;
-};
-
-let browserWindow: BrowserWindowLike | undefined;
 let openDesktopBrowser: (url?: string) => void = () => {};
 
 // Bridge used by server-side handlers (e.g. /api/desktop/preview/open) that
 // need to trigger a native desktop capability. The desktop host assigns this
 // after mainWindow exists; server handlers call it with a host-message payload.
+const dispatchDesktopBrowserAction = (
+  payload: unknown,
+): { ok: true } | { ok: false; reason: string } => {
+  // Receiver-side trust boundary: re-validate independently of the sender
+  // against the shared account URL policy (never trust the caller).
+  const review = reviewDesktopBrowserAction(payload);
+  if (review.kind === "open-url") {
+    openDesktopBrowser(review.url);
+    return { ok: true };
+  }
+  if (review.kind === "open-default-browser") {
+    openDesktopBrowser();
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    reason: review.kind === "reject" ? review.reason : "not a desktop browser action",
+  };
+};
+
 function installDesktopApiRequestBridge(mainWindow: { webview: { executeJavascript: (js: string) => unknown } }) {
   (globalThis as any).__noloDesktopApiRequest = async (payload: {
     type?: string;
@@ -681,22 +683,9 @@ function installDesktopApiRequestBridge(mainWindow: { webview: { executeJavascri
       return;
     }
     if (payload?.type === "nolo-desktop-browser-action") {
-      // Receiver-side trust boundary: re-validate independently of the sender
-      // against the shared account URL policy (never trust the caller).
-      const review = reviewDesktopBrowserAction(payload);
-      if (review.kind === "open-url") {
-        openDesktopBrowser(review.url);
-        return;
-      }
-      if (review.kind === "open-default-browser") {
-        openDesktopBrowser();
-        return;
-      }
-      throw new Error(
-        review.kind === "reject"
-          ? `nolo-desktop-browser-action rejected: ${review.reason}`
-          : `unsupported desktopApiRequest type: ${payload?.type ?? "<none>"}`
-      );
+      const dispatched = dispatchDesktopBrowserAction(payload);
+      if (dispatched.ok) return;
+      throw new Error(`nolo-desktop-browser-action rejected: ${dispatched.reason}`);
     }
     throw new Error(`unsupported desktopApiRequest type: ${payload?.type ?? "<none>"}`);
   };
@@ -706,8 +695,12 @@ const DESKTOP_NAVIGATION_ACTIONS = {
   back: "desktop:navigate-back",
   forward: "desktop:navigate-forward",
   reload: "desktop:reload",
+  zoomIn: "desktop:zoom-in",
+  zoomOut: "desktop:zoom-out",
+  zoomReset: "desktop:zoom-reset",
   toggleAlwaysOnTop: "desktop:toggle-always-on-top",
   toggleVisibleOnAllWorkspaces: "desktop:toggle-visible-on-all-workspaces",
+  openLogFolder: "desktop:open-log-folder",
 } as const;
 
 const DESKTOP_NAVIGATION_ACCELERATORS = {
@@ -729,8 +722,89 @@ const navigateDesktopHistory = (
   mainWindow.webview.executeJavascript(scriptByDirection[direction]);
 };
 
+const adjustDesktopPageZoom = (
+  mainWindow: DesktopBrowserWindow,
+  mode: "in" | "out" | "reset",
+) => {
+  const script =
+    mode === "reset"
+      ? `(() => { document.documentElement.style.zoom = "1"; })();`
+      : `(() => {
+          const cur = Number.parseFloat(document.documentElement.style.zoom || "1") || 1;
+          const next = Math.min(2, Math.max(0.6, Math.round((cur + (${mode === "in" ? "0.1" : "-0.1"})) * 10) / 10));
+          document.documentElement.style.zoom = String(next);
+        })();`;
+  mainWindow.webview.executeJavascript(script);
+};
+
+const openDesktopLogFolder = () => {
+  const logPath = resolveDesktopDiagnosticLogPath();
+  const utils = (electrobunApi as unknown as {
+    Utils?: {
+      showItemInFolder?: (path: string) => unknown;
+      openPath?: (path: string) => unknown;
+    };
+  }).Utils;
+  try {
+    if (existsSync(logPath) && typeof utils?.showItemInFolder === "function") {
+      utils.showItemInFolder(logPath);
+      return;
+    }
+    if (typeof utils?.openPath === "function") {
+      utils.openPath(dirname(logPath));
+    }
+  } catch (error) {
+    console.warn("[desktop] failed to open log folder", error);
+  }
+};
+
+// 渲染层（webview）→ 宿主的窗口命令。准入判定在
+// desktopWindowCommandRouter（纯函数 + 单测锁定），这里只把结果落到窗口上。
+const applyDesktopWindowCommand = (
+  mainWindow: DesktopBrowserWindow,
+  action: DesktopWindowCommandAction,
+) => {
+  if (action === "navigate-back") {
+    navigateDesktopHistory(mainWindow, "back");
+    return;
+  }
+  if (action === "navigate-forward") {
+    navigateDesktopHistory(mainWindow, "forward");
+    return;
+  }
+  if (action === "reload") {
+    navigateDesktopHistory(mainWindow, "reload");
+    return;
+  }
+  if (action === "zoom-in") {
+    adjustDesktopPageZoom(mainWindow, "in");
+    return;
+  }
+  if (action === "zoom-out") {
+    adjustDesktopPageZoom(mainWindow, "out");
+    return;
+  }
+  adjustDesktopPageZoom(mainWindow, "reset");
+};
+
+// Linux（CEF）没有原生应用菜单，且**我们这一层**不调用 setApplicationMenu：
+// 那个调用会让 CEF 打印一条 "Application menus are not supported on Linux"，
+// 整组菜单项也不会出现在界面上。这些命令改由托盘项 (desktopTrayAndShortcuts) +
+// 窗口内快捷键 (web/desktopWindowCommands) 承担。
+//
+// 如实口径（2026-12 实测，别写成"启动噪音已消除"）：能消掉的只有上面那 1 条。
+// 原生每创建一个窗口仍会打印 **2 条**同样的消息（在 `creating BrowserWindow`
+// 之后立刻出现），来自 Electrobun 原生 wrapper 在 Linux 上的行为，属上游限制：
+// 单窗口启动 2 条，再开一个 Nolo Browser 窗口变 4 条。合并前（不加本守卫）
+// 单窗口是 3 条。
+//
+// 平台 → 模式判定在 desktopMenuMode（纯函数 + 单测锁定守卫本身）。
 const setupDesktopNavigationMenu = (mainWindow: DesktopBrowserWindow) => {
-  if (process.platform === "win32") {
+  const menuMode = resolveDesktopMenuMode(process.platform);
+  if (menuMode === "suppressed") {
+    return;
+  }
+  if (menuMode === "clear-only") {
     ApplicationMenu.setApplicationMenu([]);
     return;
   }
@@ -776,10 +850,31 @@ const setupDesktopNavigationMenu = (mainWindow: DesktopBrowserWindow) => {
           action: DESKTOP_NAVIGATION_ACTIONS.toggleAlwaysOnTop,
           accelerator: "CommandOrControl+Shift+P",
         },
+        { type: "divider" },
+        {
+          label: "Zoom In",
+          action: DESKTOP_NAVIGATION_ACTIONS.zoomIn,
+          accelerator: "CommandOrControl+=",
+        },
+        {
+          label: "Zoom Out",
+          action: DESKTOP_NAVIGATION_ACTIONS.zoomOut,
+          accelerator: "CommandOrControl+-",
+        },
+        {
+          label: "Actual Size",
+          action: DESKTOP_NAVIGATION_ACTIONS.zoomReset,
+          accelerator: "CommandOrControl+0",
+        },
+        { type: "divider" },
         {
           label: "Toggle Show on All Workspaces",
           action: DESKTOP_NAVIGATION_ACTIONS.toggleVisibleOnAllWorkspaces,
           accelerator: "CommandOrControl+Shift+O",
+        },
+        {
+          label: "Open Log Folder",
+          action: DESKTOP_NAVIGATION_ACTIONS.openLogFolder,
         },
       ],
     },
@@ -803,8 +898,24 @@ const setupDesktopNavigationMenu = (mainWindow: DesktopBrowserWindow) => {
       mainWindow.setAlwaysOnTop(!mainWindow.isAlwaysOnTop());
       return;
     }
+    if (action === DESKTOP_NAVIGATION_ACTIONS.zoomIn) {
+      adjustDesktopPageZoom(mainWindow, "in");
+      return;
+    }
+    if (action === DESKTOP_NAVIGATION_ACTIONS.zoomOut) {
+      adjustDesktopPageZoom(mainWindow, "out");
+      return;
+    }
+    if (action === DESKTOP_NAVIGATION_ACTIONS.zoomReset) {
+      adjustDesktopPageZoom(mainWindow, "reset");
+      return;
+    }
     if (action === DESKTOP_NAVIGATION_ACTIONS.toggleVisibleOnAllWorkspaces) {
       mainWindow.setVisibleOnAllWorkspaces(!mainWindow.isVisibleOnAllWorkspaces());
+      return;
+    }
+    if (action === DESKTOP_NAVIGATION_ACTIONS.openLogFolder) {
+      openDesktopLogFolder();
     }
   });
 };
@@ -853,16 +964,22 @@ const attachDesktopHostMessageBridge = (
     (globalThis as any).__noloLastHostMessage = __stamp;
 
     if ((detail as any).type === "nolo-desktop-browser-action") {
-      // Receiver-side trust boundary (webview is untrusted): independently
-      // enforce the shared desktop account URL allowlist before any open.
-      const review = reviewDesktopBrowserAction(detail);
-      if (review.kind === "open-url") {
-        openDesktopBrowser(review.url);
-      } else if (review.kind === "open-default-browser") {
-        openDesktopBrowser();
-      } else if (review.kind === "reject") {
+      const dispatched = dispatchDesktopBrowserAction(detail);
+      if (!dispatched.ok) {
         console.warn(
-          `[host-message] nolo-desktop-browser-action rejected: ${review.reason}`,
+          `[host-message] nolo-desktop-browser-action rejected: ${dispatched.reason}`,
+        );
+      }
+      return;
+    }
+
+    if ((detail as any).type === "nolo-desktop-window-command") {
+      const decision = resolveDesktopWindowCommandDecision(detail);
+      if (decision.kind === "apply") {
+        applyDesktopWindowCommand(mainWindow, decision.action);
+      } else {
+        console.warn(
+          `[host-message] nolo-desktop-window-command dropped: ${decision.reason}`,
         );
       }
       return;
@@ -895,6 +1012,10 @@ const attachDesktopHostMessageBridge = (
     if ((detail as any).type === "nolo-desktop-diagnostic") {
       const { event, payload } = detail as any;
       console.log(`[webview diagnostic] ${event}`, payload ?? {});
+      return;
+    }
+
+    if (desktopNotificationsAndDock?.handleHostMessage(detail as Record<string, unknown>)) {
       return;
     }
 
@@ -1009,7 +1130,7 @@ const findOpenPort = async (startPort: number, attempts = 20): Promise<number> =
   throw new Error(`No available desktop server port found starting from ${startPort}`);
 };
 
-const waitForServer = async (url: string, retries = 80, intervalMs = 250) => {
+const waitForServer = async (url: string, retries = 500, intervalMs = 40) => {
   for (let attempt = 0; attempt < retries; attempt += 1) {
     try {
       const response = await fetch(url, { method: "HEAD" });
@@ -1023,7 +1144,11 @@ const waitForServer = async (url: string, retries = 80, intervalMs = 250) => {
   throw new Error(`Timed out waiting for embedded Nolo server at ${url}`);
 };
 
-const channel = await Updater.localInfo.channel();
+const channel = await resolveDesktopChannel({
+  packagedResourcesDir: PACKAGED_RESOURCES_DIR,
+  updater: Updater,
+  primedChannel: installMetadataPrime.primed ? installMetadataPrime.channel : undefined,
+});
 process.env.NOLO_DESKTOP_CHANNEL = channel;
 const isDev = channel === "dev";
 const desktopWindowTitle = resolveDesktopWindowTitle({
@@ -1081,34 +1206,52 @@ desktopDiag("cwd:resolved", "working directory and channel data dir resolved", {
   channelDir: desktopChannelDir,
 });
 const serverPort = await findOpenPort(SERVER_PORT_BASE);
+let focusMainWindow: (() => void) | undefined;
+let desktopFocusServer: DesktopFocusServer | undefined;
+const desktopFocusToken = generateDesktopFocusToken();
+try {
+  desktopFocusServer = await startDesktopFocusServer({
+    token: desktopFocusToken,
+    onFocus: () => focusMainWindow?.(),
+  });
+} catch (error) {
+  console.warn("[desktop] failed to start single-instance focus server", error);
+}
 const desktopInstanceLock = acquireDesktopInstanceLock({
   channelDir: desktopChannelDir,
   port: serverPort,
+  focusPort: desktopFocusServer?.port,
+  focusToken: desktopFocusServer ? desktopFocusToken : undefined,
 });
 if (!desktopInstanceLock.acquired) {
-  // Electrobun focus API limit: `activateWindow` / `showWindow` only target
-  // windows owned by *this* process. There is no safe cross-process "focus the
-  // already-running Nolo Desktop instance" API, so we degrade to a clear
-  // user-visible log and exit without starting a second embedded server.
+  desktopFocusServer?.close();
+  // Signal the live primary instance over its loopback focus IPC channel so a
+  // second launch restores and activates the existing window instead of silently
+  // appearing unresponsive.
   //
   // Exit code policy: DESKTOP_SECOND_INSTANCE_EXIT_CODE (0) — intentional no-op,
   // not a crash. See singleInstanceLock.ts.
+  const focusedExisting = await requestDesktopInstanceFocus({
+    port: desktopInstanceLock.existingFocusPort,
+    token: desktopInstanceLock.existingFocusToken,
+  });
   const pidLabel = desktopInstanceLock.existingPid ?? "unknown";
   const portLabel =
     desktopInstanceLock.existingPort != null
       ? String(desktopInstanceLock.existingPort)
       : "unknown";
   desktopDiag("instance-lock", "blocked by existing instance", {
-    level: "error",
+    level: focusedExisting ? "info" : "error",
     existingPid: desktopInstanceLock.existingPid,
     existingPort: desktopInstanceLock.existingPort,
+    focusedExisting,
     reason: desktopInstanceLock.reason,
     lockPath: desktopInstanceLock.lockPath,
     exitCode: DESKTOP_SECOND_INSTANCE_EXIT_CODE,
   });
   console.error(
     `[desktop:instance-lock] phase=instance-lock another Nolo Desktop instance is already running ` +
-      `pid=${pidLabel} port=${portLabel} reason=${desktopInstanceLock.reason} ` +
+      `pid=${pidLabel} port=${portLabel} focused=${focusedExisting} reason=${desktopInstanceLock.reason} ` +
       `lock=${desktopInstanceLock.lockPath}; exiting duplicate launch with code ${DESKTOP_SECOND_INSTANCE_EXIT_CODE}`
   );
   process.exit(DESKTOP_SECOND_INSTANCE_EXIT_CODE);
@@ -1166,8 +1309,53 @@ process.env.NOLO_DESKTOP_CHANNEL_DIR = desktopChannelDir;
 process.env.NOLO_SERVER_DB_PATH = join(desktopChannelDir, "data", "leveldb");
 
 let serverChild: ChildProcess | undefined;
-let serverChildControlPipe: NodeJS.WritableStream | undefined;
+// 类型按 spawn 的实际形状声明：`stdio[3]` 在类型上是 Readable | Writable，
+// 而 `NodeJS.WritableStream` 接口没有 `destroy()`，用它声明会在退出清理那行
+// 逼出 cast。这里两边都用 `node:stream` 的类类型，赋值与 destroy 都成立。
+let serverChildControlPipe: Readable | Writable | undefined;
 let shutdownEmbeddedServer: ((reason?: string) => Promise<void>) | undefined;
+let noloBrowserRpcServer: NoloBrowserRpcServerHandle | undefined;
+
+// Boot the built-in browser controller + local RPC server BEFORE spawning the
+// Windows serverChild or bootstrapping the in-process server so every runtime
+// process inherits NOLO_DESKTOP_BROWSER_* deterministically.
+const noloBrowserController = createNoloBrowserController({
+  BrowserWindow: BrowserWindow as any,
+  electrobunApi,
+  desktopChannelDir,
+  packagedResourcesDir: PACKAGED_RESOURCES_DIR,
+  onDiag: desktopDiag,
+});
+openDesktopBrowser = noloBrowserController.openDesktopBrowser;
+
+{
+  const desktopBrowserRpcToken =
+    process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN || generateDesktopFocusToken();
+  const configuredPort = Number(process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_PORT);
+  const preferredPort =
+    Number.isFinite(configuredPort) && configuredPort >= 0
+      ? configuredPort
+      : NOLO_DESKTOP_BROWSER_DEFAULT_PORT;
+  try {
+    noloBrowserRpcServer = await startNoloBrowserRpcServer({
+      rpc: noloBrowserController.rpcClient,
+      port: preferredPort,
+      token: desktopBrowserRpcToken,
+    }).catch(() =>
+      startNoloBrowserRpcServer({
+        rpc: noloBrowserController.rpcClient,
+        port: 0,
+        token: desktopBrowserRpcToken,
+      }),
+    );
+    process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL = noloBrowserRpcServer.url;
+    process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN = desktopBrowserRpcToken;
+    process.env.NOLO_DESKTOP_BROWSER_DEFAULT = "1";
+    console.log(`[desktop] built-in browser RPC listening on ${noloBrowserRpcServer.url}`);
+  } catch (error) {
+    console.warn("[desktop] failed to start built-in browser RPC server", error);
+  }
+}
 
 if (process.platform === "win32" && !isDev) {
   serverChild = spawn(process.execPath, [process.env.NOLO_DESKTOP_APP_ENTRY], {
@@ -1194,11 +1382,14 @@ if (process.platform === "win32" && !isDev) {
 } else {
   const { bootstrapServer, shutdownServer } = await import("desktop-runtime/entry");
   await bootstrapServer();
-  await installNativeHostAtStartup();
+  // Non-blocking: browser profile scanning & manifest writes must not delay BrowserWindow creation.
+  void installNativeHostAtStartup();
   shutdownEmbeddedServer = shutdownServer;
 }
 
-await waitForServer(serverUrl);
+if (serverChild) {
+  await waitForServer(serverUrl);
+}
 desktopDiag("server:listening", "embedded server ready", { serverUrl });
 
 if (isHeadlessProbe) {
@@ -1210,6 +1401,8 @@ if (isHeadlessProbe) {
 
 const { startDesktopLocalConnector } = await import("./localConnector");
 const desktopLocalConnector = await startDesktopLocalConnector({ channel });
+let desktopTrayAndShortcuts: DesktopTrayAndShortcutsHandle | undefined;
+let desktopNotificationsAndDock: DesktopNotificationsAndDockHandle | undefined;
 let shutdownDesktopPromise: Promise<void> | null = null;
 let lastServerChildStop: ServerChildStopOutcome | null = null;
 
@@ -1219,6 +1412,11 @@ const shutdownDesktop = (reason: string) => {
   if (!shutdownDesktopPromise) {
     shutdownDesktopPromise = (async () => {
       console.log(`[desktop:instance-lock] phase=instance-lock shutdown reason=${reason}`);
+      desktopFocusServer?.close();
+      await noloBrowserRpcServer?.close().catch(() => {});
+      noloBrowserRpcServer = undefined;
+      desktopNotificationsAndDock?.dispose();
+      desktopTrayAndShortcuts?.dispose();
       desktopLocalConnector.stop?.(reason);
       // Windows 上 server 是独立子进程：树杀带走它和 agent run 等孙进程，
       // 否则孤儿进程占着安装目录镜像锁，更新 helper 无法换文件。
@@ -1324,224 +1522,67 @@ const adjustFrameForSave = process.platform === "linux"
 if (isSmokeProbe) {
   console.log("[desktop] smoke probe mode enabled");
 }
+focusMainWindow = () => {
+  try {
+    if (typeof (mainWindow as any).isMinimized === "function" && (mainWindow as any).isMinimized()) {
+      (mainWindow as any).unminimize?.();
+    }
+    mainWindow.show();
+    (mainWindow as any).activate?.();
+  } catch (error) {
+    console.warn("[desktop] failed to focus existing main window", error);
+  }
+};
 setupDesktopNavigationMenu(mainWindow as any);
 attachDesktopHostMessageBridge(mainWindow as any);
 installDesktopApiRequestBridge(mainWindow as any);
-
-openDesktopBrowser = async (targetUrl?: string) => {
-  // Both receiver paths validate first; keep a final check at the opening boundary.
-  const action = { type: "nolo-desktop-browser-action", action: "open", url: targetUrl };
-  // Electrobun 2.x 的主入口只把 openExternal 放在 `Utils` 命名空间下
-  // （api/sdks/main/index.ts 导出 Utils；core/Utils.ts 定义 openExternal），
-  // 没有顶层同名导出。两种形态都读，避免 SDK 形态变化时静默回退。
-  const electrobunExternal = electrobunApi as unknown as {
-    openExternal?: (url: string) => boolean | Promise<boolean>;
-    Utils?: { openExternal?: (url: string) => boolean | Promise<boolean> };
-  };
-  const openExternal =
-    typeof electrobunExternal.openExternal === "function"
-      ? electrobunExternal.openExternal
-      : typeof electrobunExternal.Utils?.openExternal === "function"
-        ? electrobunExternal.Utils.openExternal
-        : undefined;
-  let plan = resolveDesktopBrowserOpenPlan(action, typeof openExternal === "function" ? "available" : "unavailable");
-  if (plan.kind === "reject" || plan.kind === "not-browser-action") {
-    console.error("[desktop] browser open rejected", plan);
-    return;
-  }
-  if (plan.kind === "system-browser") {
+desktopTrayAndShortcuts = setupDesktopTrayAndShortcuts({
+  electrobunApi: electrobunApi as any,
+  disabled: isSmokeProbe || isHeadlessProbe,
+  env: process.env,
+  iconPath: resolveDesktopTrayIconPath({
+    packagedResourcesDir: PACKAGED_RESOURCES_DIR,
+    executableDir: EXECUTABLE_DIR,
+    sourceDir: import.meta.dir,
+  }),
+  onShowMainWindow: () => {
     try {
-      if (await openExternal!(plan.url) !== false) return;
-      console.error("[desktop] openExternal returned false; falling back to Nolo Browser");
+      if (typeof (mainWindow as any).isMinimized === "function" && (mainWindow as any).isMinimized()) {
+        (mainWindow as any).unminimize?.();
+      }
+      mainWindow.show();
+      (mainWindow as any).activate?.();
     } catch (error) {
-      console.error("[desktop] openExternal failed; falling back to Nolo Browser", error);
+      console.warn("[desktop] failed to restore main window from tray/shortcut", error);
     }
-    plan = resolveDesktopBrowserOpenPlan(action, "failed");
-  }
-  if (plan.kind !== "internal-browser") return;
-  if (plan.externalFailure) {
-    desktopDiag("browser:external-fallback", "System browser unavailable; opening Nolo Browser", {
-      level: "error",
-      reason: plan.externalFailure,
-    });
-    console.error(`[desktop] system browser ${plan.externalFailure}; opening Nolo Browser`);
-  }
-  targetUrl = plan.url;
-  if (browserWindow) {
-    browserWindow.show();
-    if (targetUrl && browserWindow.webview.loadURL) {
-      browserWindow.webview.loadURL(targetUrl);
+  },
+  onOpenBrowser: () => {
+    void openDesktopBrowser();
+  },
+  // Linux/Windows 没有原生应用菜单，托盘是这两项的唯一可达入口。
+  onOpenLogFolder: () => {
+    openDesktopLogFolder();
+  },
+  onToggleAlwaysOnTop: () => {
+    try {
+      mainWindow.setAlwaysOnTop(!mainWindow.isAlwaysOnTop());
+    } catch (error) {
+      console.warn("[desktop] failed to toggle always-on-top from tray", error);
     }
-    return;
-  }
-  const initialUrl = targetUrl || "https://www.douyin.com/";
-  console.log("[desktop] opening browser window", { url: initialUrl });
-  try {
-    const created = new BrowserWindow({
-      title: "Nolo Browser",
-      url: initialUrl,
-      frame: { x: 120, y: 80, width: 1180, height: 820 },
-      titleBarStyle: "default",
-      sandbox: false,
-      navigationRules: JSON.stringify(["*"]),
-    }) as BrowserWindowLike;
-    console.log("[desktop] browser BrowserWindow created");
-    console.log("[desktop] browser webview check", { hasWebview: !!created.webview, hasExec: typeof created.webview?.executeJavascript });
-    browserWindow = created;
-
-    // 浏览器窗口导航时尽早注入地址栏 chrome：不等 dom-ready，
-    // 在 did-navigate 就注入一个轮询脚本，document.body 一出现就插入。
-    const injectBrowserChromeEarly = () => {
-      const js = `
-        (() => {
-          const input = document.getElementById("nolo-browser-address");
-          if (input) {
-            input.value = location.href;
-            return;
-          }
-          if (globalThis.__noloBrowserChromePending) return;
-          globalThis.__noloBrowserChromePending = true;
-          const tryInject = () => {
-            if (document.documentElement && !document.getElementById("nolo-browser-shellbar")) {
-              globalThis.__noloBrowserChromePending = false;
-              ${BROWSER_CHROME_SCRIPT}
-              return true;
-            }
-            return false;
-          };
-          if (tryInject()) return;
-          const timer = setInterval(() => { if (tryInject()) clearInterval(timer); }, 16);
-          setTimeout(() => clearInterval(timer), 10000);
-        })();
-      `;
-      try { created.webview.executeJavascript(js); } catch {}
-    };
-
-    // url-tracker 能力包：did-navigate 时更新 BrowseContextStore
-    created.webview.on("did-navigate", (event: unknown) => {
-      const url = (event as { url?: string })?.url ?? "";
-      injectTitleAndStoreContext(url);
-      maybeInjectVideoPlayurlScript(url);
-      injectBrowserChromeEarly();
-    });
-    created.webview.on("did-navigate-in-page", (event: unknown) => {
-      const url = (event as { url?: string })?.url ?? "";
-      injectTitleAndStoreContext(url);
-      maybeInjectVideoPlayurlScript(url);
-      injectBrowserChromeEarly();
-    });
-    created.webview.on("dom-ready", () => {
-      console.log("[desktop] browser dom-ready");
-      injectBrowserChromeEarly();
-      // 首页类 SPA 不会触发 did-navigate，dom-ready 时也注入一次 playurl 提取
-      maybeInjectVideoPlayurlScript(typeof location !== "undefined" ? location.href : "");
-      try {
-        created.webview.executeJavascript('document.title && globalThis.__electrobunSendToHost ? globalThis.__electrobunSendToHost({type:"nolo-browser-context",url:location.href,title:document.title}) : console.log("[browser] no host bridge")');
-        console.log("[desktop] browser context probe injected");
-      } catch (e) {
-        console.error("[desktop] browser context probe failed", e);
-      }
-      try {
-        created.webview.executeJavascript(BROWSER_CHROME_SCRIPT);
-        console.log("[desktop] browser chrome injected");
-      } catch (e) {
-        console.error("[desktop] browser chrome inject failed", e);
-      }
-    });
-
-    // 注入 JS 读取 title 并通过 host-message 回传（executeJavascript 无返回值）
-    const injectTitleAndStoreContext = (url: string) => {
-      const js = `
-        try {
-          const __noloTitle = document.title || "";
-          globalThis.__electrobunSendToHost?.({
-            type: "nolo-browser-context",
-            url: "${url.replace(/"/g, '\\"')}",
-            title: __noloTitle,
-          });
-        } catch (e) {}
-      `;
-      created.webview.executeJavascript(js);
-    };
-
-    // video-playurl 能力包：B 站 / 抖音视频页注入播放地址提取 JS（sendToHost 回传）
-    const maybeInjectVideoPlayurlScript = (url: string) => {
-      if (!/bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com/i.test(url)) return;
-      console.log("[desktop] maybe inject video-playurl for", url);
-      const pack = getCapability("video-playurl");
-      const js = pack?.onNavigate?.(url);
-      if (js) {
-        console.log("[desktop] injecting video-playurl script, length:", js.length);
-        try {
-          created.webview.executeJavascript(js);
-          console.log("[desktop] video-playurl script injected");
-        } catch (e) {
-          console.error("[desktop] video-playurl inject failed", e);
-        }
-      }
-    };
-
-    // 接收浏览器窗口回传的上下文
-    created.webview.on("host-message", (event: unknown) => {
-      const detail = (event as { data?: { detail?: unknown } })?.data?.detail;
-      if (!detail || typeof detail !== "object") return;
-      const msg = detail as {
-        type?: string;
-        url?: string;
-        title?: string;
-        textSnippet?: string;
-        playurl?: string | null;
-        source?: string;
-        error?: string;
-      };
-      if (msg.type === "nolo-browser-context") {
-        // 合并而非整表重写：保留 video-playurl 刚写入的 playurl/source 等字段
-        // （reviewer P1：两条 host-message 先后到达时互覆盖导致提取结果不可靠）
-        const context = mergeBrowseContext(getBrowseContext("browser"), {
-          url: msg.url || "",
-          title: msg.title || "",
-          textSnippet: msg.textSnippet,
-          capability: "url-tracker",
-        });
-        setBrowseContext("browser", context);
-        console.log("[desktop] browse context updated", { url: context.url, title: context.title });
-        // 收到页面 URL 后触发 playurl 提取（覆盖首页 SPA 不触发 did-navigate 的场景）
-        maybeInjectVideoPlayurlScript(msg.url || "");
-      }
-      if (msg.type === "nolo-browser-playurl") {
-        // video-playurl 能力包回传：播放地址 + 标题（cookie 不出 webview）
-        const context = mergeBrowseContext(getBrowseContext("browser"), {
-          url: msg.url || "",
-          title: msg.title || "",
-          capability: "video-playurl",
-          playurl: msg.playurl || undefined,
-          videoTitle: msg.title || undefined,
-          source: msg.source,
-          playurlError: msg.error,
-        });
-        setBrowseContext("browser", context);
-        console.log("[desktop] playurl extracted", {
-          url: context.url,
-          source: context.source,
-          hasPlayurl: Boolean(context.playurl),
-          error: context.playurlError,
-        });
-      }
-      if (msg.type === "nolo-browser-navigate" && msg.url) {
-        created.webview.loadURL?.(msg.url);
-      }
-    });
-
-    created.on("close", () => {
-      console.log("[desktop] browser window closed");
-      clearBrowseContext("browser");
-      if (browserWindow === created) browserWindow = undefined;
-    });
-  } catch (error) {
-    console.error("[desktop] failed to open browser window", error);
-    browserWindow = undefined;
-  }
-};
+  },
+  onQuit: () => {
+    saveMainWindowState();
+    shutdownDesktopAndExit("desktop-tray-quit");
+  },
+});
+desktopNotificationsAndDock = setupDesktopNotificationsAndDock({
+  electrobunApi: electrobunApi as any,
+  disabled: isSmokeProbe || isHeadlessProbe,
+  onFocusMainWindow: () => focusMainWindow?.(),
+  onOpenBrowser: () => {
+    void openDesktopBrowser();
+  },
+});
 
 if (isSmokeProbe) {
   // Stable-release smoke only needs to prove a real BrowserWindow can boot the

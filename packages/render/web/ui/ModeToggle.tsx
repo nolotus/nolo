@@ -1,7 +1,7 @@
 // render/web/ui/ModeToggle.tsx
 import * as stylex from "@stylexjs/stylex";
 import type React from "react";
-import { LuEye, LuPencil } from "react-icons/lu";
+import { Eye as LuEye, Pencil as LuPencil } from "lucide-react";
 
 import { modeToggleStyles } from "./modeToggle.styles";
 

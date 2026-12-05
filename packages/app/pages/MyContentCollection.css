@@ -373,7 +373,7 @@
           color: var(--textSecondary);
           border: 1px solid var(--borderSubtle);
           flex-shrink: 0;
-          transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+          transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
         }
 
         .MyContentCollection__card:hover .MyContentCollection__icon {
@@ -393,7 +393,7 @@
           justify-content: center;
           border: 1px solid var(--borderSubtle);
           background: var(--backgroundTertiary);
-          transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+          transition: border-color 180ms ease, background-color 180ms ease;
         }
 
         .MyContentCollection__card:hover .MyContentCollection__avatar-wrapper {

@@ -11,15 +11,15 @@ import ToggleSwitch from "render/web/ui/ToggleSwitch";
 import { Slider } from "render/web/form/Slider";
 
 import {
-  LuSearch,
-  LuUser,
-  LuLock,
-  LuMail,
-  LuPencil,
-  LuTag,
-  LuEye,
-  LuSettings,
-} from "react-icons/lu";
+  Search as LuSearch,
+  User as LuUser,
+  Lock as LuLock,
+  Mail as LuMail,
+  Pencil as LuPencil,
+  Tag as LuTag,
+  Eye as LuEye,
+  Settings as LuSettings,
+} from "lucide-react";
 import { TagsInput } from "render/web/form/TagsInput";
 
 interface FormData {

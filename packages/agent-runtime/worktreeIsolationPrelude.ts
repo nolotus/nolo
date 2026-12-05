@@ -20,7 +20,6 @@
  */
 export const WORKTREE_ISOLATION_PRELUDE = [
   "【Git 任务隔离 · 仓库改动前置】",
-  "改动 Git 仓库文件（修改/新增文件/写文件脚本，已跟踪与未跟踪同等对待）须先隔离：`git worktree add <path> -b <branch> HEAD`（默认 `<path>` 为 `.worktrees/<name>`）；改动与验证均在 worktree 内完成，不脏主检出，并行线各建独立 worktree；完成后按删除安全规则收尾并用 `git worktree list` 核对无残留。",
-  "不适用：只读（status/log/diff/读文件）、非 Git 仓库（不是 Git 仓库）、宿主/上层已给隔离目录、用户明确要求就地改（照做并在回复说明跳过隔离及原因）。",
-  "本前置属系统核心规程，不受 skill `disabled` 或可发现性影响；worktree 与就地改均不构成提交、合并、推送、发布或删除授权，相关门禁照旧。",
+  "改 Git 仓库文件须先隔离：`git worktree add .worktrees/<name> -b <branch> HEAD`，改动验证均在 worktree 内（不脏主检出，并行各建独立 worktree），收尾按删除安全规则清理并 `git worktree list` 核无残留。",
+  "不适用：只读、不是 Git 仓库、宿主已给隔离目录、用户明确要求就地改（照做并说明原因）。不受 skill `disabled` 影响，不构成提交/合并/推送/发布/删除授权。",
 ].join("\n");

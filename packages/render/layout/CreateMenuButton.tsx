@@ -2,7 +2,7 @@
 // Domain wiring + item policy live in CreateMenuButtonContainer + createMenuPolicy.
 
 import React from "react";
-import { LuPlus } from "react-icons/lu";
+import { Plus as LuPlus } from "lucide-react";
 import {
   MenuTrigger as AriaMenuTrigger,
   PreviewTrigger as AriaPreviewTrigger,

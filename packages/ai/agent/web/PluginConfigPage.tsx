@@ -1,7 +1,4 @@
 import { useRemoteServer } from "app/settings/storeRuntimeServer";
-import { useAccountSession } from "identity/useAccountSession";
-import { setUiPluginState } from "app/settings/settingThunks";
-import { useUiPlugins } from "app/hooks/index";
 // packages/ai/agent/web/PluginConfigPage.tsx
 //
 // 插件配置页 /plugins/:pluginId。
@@ -15,21 +12,19 @@ import { useUiPlugins } from "app/hooks/index";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuBox,
-  LuKey,
-  LuSave,
-  LuShieldAlert,
-  LuInfo,
-  LuCheck,
-  LuCopy,
-  LuCheckCheck,
-  LuRefreshCw,
-  LuCloud,
-} from "react-icons/lu";
+  Box as LuBox,
+  Key as LuKey,
+  Save as LuSave,
+  ShieldAlert as LuShieldAlert,
+  Info as LuInfo,
+  Check as LuCheck,
+  Copy as LuCopy,
+  CheckCheck as LuCheckCheck,
+  RefreshCw as LuRefreshCw,
+  Cloud as LuCloud,
+} from "lucide-react";
 import { toast } from "app/utils/toast";
-import { useAppDispatch } from "app/store";
 import { useToken } from "identity";
-import { UI_PLUGIN_SPECS } from "app/plugins/uiPlugins";
 import { Link, useParams } from "app/routing";
 import {
   CLOUD_PLUGIN_SPECS,
@@ -1057,37 +1052,6 @@ const ExistingPluginConfig: React.FC<{ id: "agent-capabilities" | "data-sources"
   </div>
 );
 
-const UiPluginConfig: React.FC<{ id: "music" | "calendar" }> = ({ id }) => {
-  const dispatch = useAppDispatch();
-  // 按归属账号校验后的快照（FULL-IDENTITY-001）：非归属身份一律全 absent，
-  // 配置页的读写都不能建立在别的账号的启用状态上。
-  const uiPlugins = useUiPlugins();
-  const session = useAccountSession();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const spec = UI_PLUGIN_SPECS.find(item => item.id === id)!;
-  const save = async () => {
-    setSaving(true); setError(null);
-    try {
-      await dispatch(setUiPluginState({ id, value: uiPlugins[id] === "enabled" ? "disabled" : "enabled", session })).unwrap();
-    } catch (cause) {
-      const detail = cause && typeof cause === "object" && "message" in cause ? String(cause.message) : "";
-      const message = detail ? `插件设置保存失败：${detail}` : "插件设置保存失败，请重试";
-      setError(message); toast.error(message);
-    } finally { setSaving(false); }
-  };
-  return <div className="plugin-config-page" data-testid={`ui-plugin-config-${id}`}>
-    <BackToPlazaLink /><header className="plugin-config-page__head"><h1 className="plugin-config-page__title">{spec.title}</h1></header>
-    <section className="plugin-card plugin-card--full">
-      <p>{id === "music" ? "开启后在侧栏进入独立音乐面板。关闭不会删除音乐库或连接凭据。" : "开启后在侧栏显示日历占位面板；日程、提醒与同步尚未实现。"}</p>
-      <p role="status">{uiPlugins[id] === "enabled" ? "已开启" : uiPlugins[id] === "disabled" ? "已关闭" : "尚未创建"}</p>
-      <button className="plugin-btn-save" type="button" disabled={saving} onClick={() => void save()}>{saving ? "保存中…" : uiPlugins[id] === "enabled" ? "关闭插件" : uiPlugins[id] === "absent" ? "创建并开启" : "开启插件"}</button>
-      {error && <p role="alert">{error}</p>}
-      {uiPlugins[id] === "enabled" && <Link to={spec.path}>进入{spec.title}</Link>}
-    </section>
-  </div>;
-};
-
 export type PluginConfigConnectionRoute =
   | { kind: "gmail" }
   | { kind: "google-calendar" }
@@ -1173,7 +1137,6 @@ const PluginConfigPage: React.FC = () => {
   const pluginId = params.pluginId ?? "";
   const { currentToken, currentServer } = usePluginEndpoint();
   if (pluginId === "agent-capabilities" || pluginId === "data-sources") return <ExistingPluginConfig id={pluginId} />;
-  if (pluginId === "music" || pluginId === "calendar") return <UiPluginConfig id={pluginId} />;
   const connectionRoute = resolvePluginConfigRoute(pluginId);
   if (connectionRoute.kind !== "other") {
     return (

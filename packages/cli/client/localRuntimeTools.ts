@@ -1,4 +1,5 @@
 import { MCP_TOOL_NAMES } from "../../agent-runtime/mcpConnectionSpecs";
+import { buildManageProcessTool } from "../../agent-runtime/localWorkspaceToolDefs";
 import type {
   AgentRuntimeAgentConfig,
 } from "../agentRuntimeLocal";
@@ -50,9 +51,10 @@ import {
 } from "../../agent-runtime/noloWorkspaceTools";
 import { readXhsProfileFunctionSchema } from "../../ai/tools/readXhsProfileTool";
 import { readXPostFunctionSchema } from "../../ai/tools/readXPostTool";
-import { rememberMemoryFunctionSchema } from "../../ai/tools/rememberMemoryToolSchema";
-import { queryMemoryFunctionSchema } from "../../ai/tools/queryMemoryToolSchema";
-import { deleteMemoryFunctionSchema } from "../../ai/tools/deleteMemoryToolSchema";
+import {
+  buildManageMemoryFunctionSchema,
+  type ManageMemoryAction,
+} from "../../ai/tools/manageMemoryToolSchema";
 import {
   parseJsonObject,
   buildDelegatedTaskContent,
@@ -105,11 +107,35 @@ export function buildOpenAiTools(args: {
   // capsule, so exposing taskWait only invites an expensive polling round-trip.
   // Keep the schema on non-wake/headless hosts as the explicit fallback; the
   // executor/runtime capability itself remains available in both cases.
-  const modelWorkspaceToolNames = (
+  const LEGACY_PROCESS_SCHEMA_TOOLS = new Set([
+    "launchProcess",
+    "listProcesses",
+    "readProcessOutput",
+    "taskWait",
+    "taskStop",
+  ]);
+  const rawModelWorkspaceToolNames = (
     args.effectiveToolNames ?? workspaceToolNames
   ).filter((toolName) =>
     toolName !== "taskWait" || !hasRunWakeChannel(args.env)
   );
+  // Collapse the full 4-5 legacy process schemas into single static manageProcess
+  // whenever the complete writable process suite is present (including real CLI runs
+  // where effectiveToolNames is populated). Read-only subsets (missing launchProcess/taskStop)
+  // and narrow explicit ablations (missing listProcesses/readProcessOutput) are preserved as-is.
+  const shouldCollapseProcessSchemas =
+    rawModelWorkspaceToolNames.includes("launchProcess") &&
+    rawModelWorkspaceToolNames.includes("listProcesses") &&
+    rawModelWorkspaceToolNames.includes("readProcessOutput") &&
+    rawModelWorkspaceToolNames.includes("taskStop");
+  const modelWorkspaceToolNames = shouldCollapseProcessSchemas
+    ? [
+        ...rawModelWorkspaceToolNames.filter(
+          (name) => !LEGACY_PROCESS_SCHEMA_TOOLS.has(name) && name !== "manageProcess",
+        ),
+        "manageProcess",
+      ]
+    : rawModelWorkspaceToolNames;
   const toolNameSet = new Set(args.toolNames ?? []);
   const uiAskChoiceTools = toolNameSet.has("ask_user")
     ? prepareTools(["ask_user"])
@@ -162,7 +188,15 @@ export function buildOpenAiTools(args: {
     ...buildLocalWorkspaceOpenAiTools({
       toolNames: modelWorkspaceToolNames,
       exposeShellTools: toolset.exposeShellTools,
-    }),
+    }).map((tool: any) =>
+      tool?.function?.name === "manageProcess"
+        ? buildManageProcessTool({
+            includeWait:
+              rawModelWorkspaceToolNames.includes("taskWait") &&
+              !hasRunWakeChannel(args.env),
+          })
+        : tool,
+    ),
     ...buildCliChromeConnectorOpenAiTools({ toolNames: args.toolNames }),
     ...buildServerPlatformOpenAiTools({ toolNames: args.toolNames }),
     ...buildNoloWorkspaceOpenAiTools({
@@ -213,6 +247,7 @@ function buildOrchestrationOpenAiTools(args: {
     supportsWait: false,
     wakeEnabled: wakeChannel,
     includeInstabox: hostExposesInstaboxParams(args.env),
+    includeResourcePointers: false,
   });
   // prepareTools 的返回值与其内部缓存共享对象，只能替换不能就地改写。
   return [
@@ -454,6 +489,29 @@ export function buildLocalPolicyToolNames(args: {
   const policyNames = summarizeOpenAiToolNames(
     tools as Array<Record<string, unknown>>,
   );
+  if (policyNames.includes("manageProcess")) {
+    const requestedSet = new Set(args.toolNames ?? []);
+    const legacyFallbacks = [
+      "launchProcess",
+      "listProcesses",
+      "readProcessOutput",
+      "taskStop",
+      ...(!hasRunWakeChannel(args.env) || requestedSet.has("taskWait") ? ["taskWait"] : []),
+    ];
+    for (const legacy of legacyFallbacks) {
+      if (!args.toolNames || requestedSet.has(legacy)) {
+        policyNames.push(legacy);
+      }
+    }
+  }
+  if (policyNames.includes("manageMemory")) {
+    const requestedSet = new Set(args.toolNames ?? []);
+    for (const legacy of ["queryMemory", "rememberMemory", "deleteMemory"]) {
+      if (!args.toolNames || requestedSet.has(legacy)) {
+        policyNames.push(legacy);
+      }
+    }
+  }
   return [...new Set(policyNames)];
 }
 
@@ -469,28 +527,17 @@ export function buildServerPlatformOpenAiTools(args: { toolNames?: string[] }) {
       LOCAL_SERVER_WEB_TOOL_NAME_SET.has(name),
     ),
   );
+  const memoryActions: ManageMemoryAction[] = [
+    ...(toolNameSet.has("queryMemory") ? (["query"] as const) : []),
+    ...(toolNameSet.has("rememberMemory") ? (["remember"] as const) : []),
+    ...(toolNameSet.has("deleteMemory") ? (["delete"] as const) : []),
+  ];
   return [
-    ...(toolNameSet.has("rememberMemory")
+    ...(memoryActions.length > 0
       ? [
           {
             type: "function",
-            function: rememberMemoryFunctionSchema,
-          },
-        ]
-      : []),
-    ...(toolNameSet.has("queryMemory")
-      ? [
-          {
-            type: "function",
-            function: queryMemoryFunctionSchema,
-          },
-        ]
-      : []),
-    ...(toolNameSet.has("deleteMemory")
-      ? [
-          {
-            type: "function",
-            function: deleteMemoryFunctionSchema,
+            function: buildManageMemoryFunctionSchema({ actions: memoryActions }),
           },
         ]
       : []),

@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { messageInputStyles } from "./messageInputStyles";
 import { withLiteralClass } from "./withLiteralClass";
 import "./chatStylexEscapeHatch.css";
-import { LuArrowUp, LuLoader } from "react-icons/lu";
+import { ArrowUp as LuArrowUp, Loader as LuLoader } from "lucide-react";
 import { useActiveControllers, useRecoveredForegroundTurn } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { useHasStreamingMessage } from "chat/messages/messageSlice";

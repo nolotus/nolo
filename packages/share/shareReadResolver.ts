@@ -1,4 +1,4 @@
-import { API_ENDPOINTS, NOLO_CLUSTER_SERVERS, normalizeKnownServerOrigin } from "database/config";
+import { API_ENDPOINTS, normalizeKnownServerOrigin } from "database/config";
 import { isRecord } from "core/isRecord";
 import { normalizeServerOrigin } from "core/serverOrigin";
 
@@ -7,15 +7,9 @@ export const normalizeShareReadServerOrigin = (value: unknown): string | null =>
   return normalizeKnownServerOrigin(value) ?? normalizeServerOrigin(value);
 };
 
-const isNoloClusterServer = (value: string): boolean =>
-  (NOLO_CLUSTER_SERVERS as string[]).includes(
-    normalizeShareReadServerOrigin(value) ?? value
-  );
-
 export const buildShareReadServerCandidates = ({
   currentOrigin,
   currentServer,
-  syncServers,
   originServer,
 }: {
   currentOrigin?: unknown;
@@ -23,18 +17,9 @@ export const buildShareReadServerCandidates = ({
   syncServers?: unknown;
   originServer?: unknown;
 }): string[] => {
-  const normalized = [
-    currentOrigin,
-    currentServer,
-    originServer,
-    ...(Array.isArray(syncServers) ? syncServers : []),
-  ]
+  const normalized = [currentOrigin, currentServer, originServer]
     .map(normalizeShareReadServerOrigin)
     .filter((server): server is string => !!server);
-
-  if (normalized.some(isNoloClusterServer)) {
-    normalized.push(...NOLO_CLUSTER_SERVERS);
-  }
 
   return Array.from(new Set(normalized));
 };

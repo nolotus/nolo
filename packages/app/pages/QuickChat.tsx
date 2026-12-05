@@ -5,13 +5,13 @@ import { viewTransitionStyle, QUICK_CHAT_COMPOSER_VT_NAME } from "app/viewTransi
 import { TextField, TextArea } from "react-aria-components";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuBot,
-  LuMic,
-  LuPaperclip,
-  LuArrowUp,
-  LuLayoutGrid,
-  LuDownload,
-} from "react-icons/lu";
+  Bot as LuBot,
+  Mic as LuMic,
+  Paperclip as LuPaperclip,
+  ArrowUp as LuArrowUp,
+  LayoutGrid as LuLayoutGrid,
+  Download as LuDownload,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { selectResolvedDefaultAgentId } from "app/settings/settingNormalizers";
 import { SYSTEM_DEFAULT_AGENT_ID } from "app/settings/settingTypes";
@@ -321,7 +321,16 @@ const QuickChat: React.FC<QuickChatProps> = ({
   const navigate = useNavigate();
   const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
   const defaultAgentPreference = useUserPreference((value) => value.defaultAgentId);
-  const allDbEntities = useAppSelector((state) => selectOptionalEntities(state) ?? {});
+  const preferredAgentName = useAppSelector((state) => {
+    if (
+      !defaultAgentPreference ||
+      defaultAgentPreference === SYSTEM_DEFAULT_AGENT_ID ||
+      defaultAgentPreference === noloAgentId
+    ) {
+      return "";
+    }
+    return asTrimmedString(selectOptionalEntities(state)?.[defaultAgentPreference]?.name);
+  });
   const [isRuntimeActive, setRuntimeActive] = useState(false);
   const shellInteractedRef = useRef(false);
   const isComposingRef = useRef(false);
@@ -401,13 +410,6 @@ const QuickChat: React.FC<QuickChatProps> = ({
     if (!launchSpecialist || hasLaunchedRef.current) return;
     hasLaunchedRef.current = true;
     const prompt = t(launchSpecialist.promptKey, launchSpecialist.promptFallback);
-    if (launchSpecialist.target === "agent") {
-      setDraft(prompt);
-      setSubmission({ text: prompt, agentId: launchSpecialist.agentKey });
-      prewarmPageLoader();
-      activateRuntime();
-      return;
-    }
     handleChipClick({
       action: "specialist",
       skillSlug: launchSpecialist.skillSlug,
@@ -501,28 +503,12 @@ const QuickChat: React.FC<QuickChatProps> = ({
     }
   };
 
-  const resolveAgentDisplayName = useCallback(
-    (agentId: string): string => {
-      if (agentId === SYSTEM_DEFAULT_AGENT_ID || agentId === noloAgentId) {
-        return t("quickChat.defaultAgentName", "nolo");
-      }
-      const entity = allDbEntities[agentId];
-      const candidate = asTrimmedString(entity?.name);
-      return candidate || t("quickChat.defaultAgentName", "nolo");
-    },
-    [allDbEntities, t],
-  );
-
-  const agentName = (() => {
-    if (
-      !defaultAgentPreference ||
-      defaultAgentPreference === SYSTEM_DEFAULT_AGENT_ID ||
-      defaultAgentId === noloAgentId
-    ) {
-      return t("quickChat.defaultAgentName", "nolo");
-    }
-    return resolveAgentDisplayName(defaultAgentPreference);
-  })();
+  const agentName =
+    !defaultAgentPreference ||
+    defaultAgentPreference === SYSTEM_DEFAULT_AGENT_ID ||
+    defaultAgentId === noloAgentId
+      ? t("quickChat.defaultAgentName", "nolo")
+      : preferredAgentName || t("quickChat.defaultAgentName", "nolo");
 
   const placeholderMeta = resolveQuickChatPlaceholderMeta(
     quickChatMode.mode,

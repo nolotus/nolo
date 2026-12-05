@@ -1,6 +1,6 @@
 import React, { memo, useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuBot } from "react-icons/lu";
+import { Bot as LuBot } from "lucide-react";
 import { useAppSelector } from "app/store";
 import { useCurrentUser } from "identity";
 import { selectById } from "database/dbSlice";

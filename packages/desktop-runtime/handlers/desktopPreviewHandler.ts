@@ -12,6 +12,7 @@
  */
 
 import { toErrorMessage } from "core/errorMessage";
+import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -54,6 +55,9 @@ export async function handleDesktopPreviewOpenPost(
       { error: "Desktop preview is only available inside Nolo Desktop." },
       404,
     );
+  }
+  if (!isTrustedDesktopSameOriginRequest(req, env)) {
+    return json({ error: "Forbidden: trusted desktop same-origin required" }, 403);
   }
 
   let body: any;

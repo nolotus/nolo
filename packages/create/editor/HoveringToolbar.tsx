@@ -15,7 +15,7 @@ import {
 } from "@floating-ui/react";
 
 import { Menu, Portal, Button } from "./components";
-import { LuBold, LuItalic, LuUnderline, LuLink2 } from "react-icons/lu";
+import { Bold as LuBold, Italic as LuItalic, Underline as LuUnderline, Link2 as LuLink2 } from "lucide-react";
 import { isMarkActive, toggleMark } from "./mark";
 import { isCustomElement, type LinkElement } from "./types";
 import { LinkCommands } from "./utils/linkCommands";

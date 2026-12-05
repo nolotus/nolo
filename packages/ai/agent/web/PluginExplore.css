@@ -19,10 +19,10 @@
   flex-direction: column;
   gap: var(--space-3, 12px);
   padding: var(--space-4, 16px);
-  background: var(--surfaceCard, var(--surface, #ffffff));
-  border: 1px solid var(--borderSubtle, var(--border, #e4e4e7));
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-lg, 12px);
-  box-shadow: var(--shadow1, 0 1px 2px rgba(0, 0, 0, 0.04));
+  box-shadow: 0 1px 2px var(--shadowLight);
 }
 
 .plugin-explore__overview-head {
@@ -51,8 +51,8 @@
   align-items: center;
   padding: 1px 8px;
   border-radius: 9999px;
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   font-size: var(--fontSize-xs, 0.75rem);
   color: var(--textSecondary, #71717a);
 }
@@ -74,8 +74,8 @@
   gap: 6px;
   padding: 6px 10px;
   border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--borderSubtle, #e4e4e7);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+  border: 1px solid var(--borderLight);
+  background: var(--backgroundSecondary);
   color: var(--text, #18181b);
   font-size: var(--fontSize-xs, 0.75rem);
   text-decoration: none;
@@ -84,7 +84,7 @@
 
 .plugin-explore__overview-chip:hover {
   border-color: var(--primary, #2563eb);
-  background: var(--surfaceCard, var(--surface, #ffffff));
+  background: var(--backgroundElevated);
 }
 
 .plugin-explore__overview-dot {
@@ -129,8 +129,8 @@
   margin: 0;
   padding: var(--space-2, 8px) var(--space-3, 12px);
   border-radius: var(--radius-md, 8px);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   font-size: var(--fontSize-xs, 0.75rem);
   line-height: var(--leading-normal, 1.5);
   color: var(--textSecondary, #71717a);
@@ -146,8 +146,8 @@
   font-size: 11px;
   padding: 1px 5px;
   border-radius: var(--radius-xs, 4px);
-  background: var(--surfaceCard, var(--surface, #ffffff));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   color: var(--text, #18181b);
 }
 
@@ -188,8 +188,8 @@
   box-sizing: border-box;
   padding: 8px 34px 8px 36px;
   border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--borderSubtle, var(--border, #e4e4e7));
-  background: var(--surfaceCard, var(--surface, #ffffff));
+  border: 1px solid var(--borderLight);
+  background: var(--backgroundElevated);
   color: var(--text, #18181b);
   font-size: var(--fontSize-sm, 0.875rem);
   outline: none;
@@ -227,7 +227,7 @@
   padding: 8px 14px;
   border-radius: var(--radius-md, 8px);
   background: var(--primary, #2563eb);
-  color: var(--onPrimary, #ffffff);
+  color: var(--textOnPrimary);
   font-size: var(--fontSize-sm, 0.875rem);
   font-weight: 600;
   text-decoration: none;
@@ -254,8 +254,8 @@
 .plugin-explore__category-pill {
   padding: 6px 12px;
   border-radius: 9999px;
-  border: 1px solid var(--borderSubtle, var(--border, #e4e4e7));
-  background: var(--surfaceCard, var(--surface, #ffffff));
+  border: 1px solid var(--borderLight);
+  background: var(--backgroundElevated);
   color: var(--textSecondary, #71717a);
   font-size: var(--fontSize-xs, 0.75rem);
   font-weight: 500;
@@ -265,7 +265,7 @@
 
 .plugin-explore__category-pill:hover {
   color: var(--text, #18181b);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+  background: var(--backgroundSecondary);
 }
 
 .plugin-explore__category-pill[data-active="true"] {
@@ -296,8 +296,8 @@
   gap: var(--space-3, 12px);
   padding: var(--space-6, 24px);
   border-radius: var(--radius-lg, 12px);
-  border: 1px dashed var(--borderSubtle, #e4e4e7);
-  background: var(--surfaceCard, var(--surface, #ffffff));
+  border: 1px dashed var(--borderLight);
+  background: var(--backgroundElevated);
 }
 
 .plugin-explore__empty-title {
@@ -324,8 +324,8 @@
 .plugin-explore__reset-btn {
   padding: 8px 14px;
   border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--borderSubtle, #e4e4e7);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+  border: 1px solid var(--borderLight);
+  background: var(--backgroundSecondary);
   color: var(--text, #18181b);
   font-size: var(--fontSize-sm, 0.875rem);
   font-weight: 500;
@@ -333,7 +333,7 @@
 }
 
 .plugin-explore__reset-btn:hover {
-  background: var(--fillSecondaryHover, var(--fillSecondary, #e4e4e7));
+  background: var(--backgroundHover);
 }
 
 /* ── 分区标题 ─────────────────────────────────────────────── */
@@ -391,10 +391,10 @@
   flex-direction: column;
   gap: var(--space-3, 12px);
   padding: var(--space-4, 16px);
-  background: var(--surfaceCard, var(--surface, #ffffff));
-  border: 1px solid var(--borderSubtle, var(--border, #e4e4e7));
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-lg, 12px);
-  box-shadow: var(--shadow1, 0 1px 2px rgba(0, 0, 0, 0.04));
+  box-shadow: 0 1px 2px var(--shadowLight);
   min-width: 0;
   box-sizing: border-box;
 }
@@ -413,8 +413,8 @@
   width: fit-content;
   padding: 1px 6px;
   border-radius: var(--radius-xs, 4px);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   font-size: 11px;
   line-height: 1.4;
   color: var(--textSecondary, #71717a);
@@ -448,8 +448,8 @@
   height: 40px;
   flex-shrink: 0;
   border-radius: var(--radius-md, 8px);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   color: var(--primary, #2563eb);
   font-size: 20px;
 }
@@ -497,21 +497,21 @@
 }
 
 .plugin-badge--configured {
-  background: var(--successGhost, rgba(16, 185, 129, 0.12));
+  background: var(--successGhost, rgba(16, 185, 129, 0.14));
   border: 1px solid color-mix(in srgb, var(--success, #10b981) 30%, transparent);
   color: var(--success, #059669);
 }
 
 .plugin-badge--unconfigured {
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   color: var(--textSecondary, #71717a);
 }
 
 .plugin-badge--unavailable {
-  background: var(--errorGhost, rgba(239, 68, 68, 0.12));
-  border: 1px solid color-mix(in srgb, var(--danger, var(--error, #ef4444)) 30%, transparent);
-  color: var(--danger, var(--error, #dc2626));
+  background: var(--errorGhost, rgba(239, 68, 68, 0.14));
+  border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
+  color: var(--error);
 }
 
 .plugin-badge--developing {
@@ -541,9 +541,9 @@
 }
 
 .plugin-alert--error {
-  background: var(--errorGhost, rgba(239, 68, 68, 0.12));
-  border: 1px solid color-mix(in srgb, var(--danger, var(--error, #ef4444)) 28%, transparent);
-  color: var(--danger, var(--error, #b91c1c));
+  background: var(--errorGhost, rgba(239, 68, 68, 0.14));
+  border: 1px solid color-mix(in srgb, var(--error) 28%, transparent);
+  color: var(--error);
 }
 
 .plugin-alert svg {
@@ -563,7 +563,7 @@
 
 .plugin-card__form {
   padding-top: var(--space-3, 12px);
-  border-top: 1px solid var(--borderSubtle, #e4e4e7);
+  border-top: 1px solid var(--borderLight);
 }
 
 .plugin-card__form-title {
@@ -602,7 +602,7 @@
 
 .plugin-form-required {
   margin-left: 2px;
-  color: var(--danger, var(--error, #dc2626));
+  color: var(--error);
 }
 
 .plugin-form-note {
@@ -634,8 +634,8 @@
   width: 100%;
   box-sizing: border-box;
   padding: var(--space-2, 8px) var(--space-3, 12px);
-  background: var(--surface, var(--surfaceCard, #ffffff));
-  border: 1px solid var(--borderSubtle, #d4d4d8);
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-md, 8px);
   color: var(--text, #18181b);
   font-size: var(--fontSize-sm, 0.875rem);
@@ -674,7 +674,7 @@
   gap: 6px;
   padding: var(--space-2, 8px) var(--space-4, 16px);
   background: var(--primary, #2563eb);
-  color: var(--onPrimary, #ffffff);
+  color: var(--textOnPrimary);
   border: 1px solid transparent;
   border-radius: var(--radius-md, 8px);
   font-size: var(--fontSize-sm, 0.875rem);
@@ -695,8 +695,8 @@
 .plugin-unauth-prompt {
   margin: 0;
   padding: var(--space-3, 12px);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px dashed var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px dashed var(--borderLight);
   border-radius: var(--radius-md, 8px);
   font-size: var(--fontSize-xs, 0.75rem);
   line-height: var(--leading-normal, 1.5);
@@ -708,7 +708,7 @@
 
 .plugin-card__details {
   padding-top: var(--space-2, 8px);
-  border-top: 1px solid var(--borderSubtle, #e4e4e7);
+  border-top: 1px solid var(--borderLight);
 }
 
 .plugin-card__details-summary {
@@ -772,7 +772,7 @@
   font-size: 11px;
   padding: 1px 4px;
   border-radius: var(--radius-xs, 4px);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+  background: var(--backgroundSecondary);
   color: var(--text, #18181b);
 }
 
@@ -783,8 +783,8 @@
   flex-direction: column;
   gap: var(--space-2, 8px);
   padding: var(--space-3, 12px);
-  background: var(--fillSecondary, var(--surfaceInset, #fafafa));
-  border: 1px solid var(--borderSubtle, #f0f0f0);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-md, 8px);
   font-size: var(--fontSize-xs, 0.75rem);
   line-height: var(--leading-normal, 1.5);
@@ -814,8 +814,8 @@
   flex-direction: column;
   gap: 6px;
   padding: var(--space-3, 12px);
-  background: var(--surfaceInset, var(--fillSecondary, #fafafa));
-  border: 1px solid var(--borderSubtle, #e5e7eb);
+  background: var(--backgroundTertiary);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -860,8 +860,8 @@
   flex-direction: column;
   gap: var(--space-3, 12px);
   padding: var(--space-3, 12px);
-  background: var(--surfaceInset, var(--fillSecondary, #fbfbfb));
-  border: 1px solid var(--borderSubtle, #e5e7eb);
+  background: var(--backgroundTertiary);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -885,8 +885,8 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  background: var(--surface, var(--surfaceCard, #ffffff));
-  border: 1px solid var(--borderSubtle, #d4d4d8);
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--fontSize-xs, 0.75rem);
   font-weight: 500;
@@ -896,7 +896,7 @@
 }
 
 .plugin-btn-check:hover:not(:disabled) {
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+  background: var(--backgroundSecondary);
   border-color: var(--border, #a1a1aa);
 }
 
@@ -929,9 +929,9 @@
 }
 
 .plugin-readiness-alert--error {
-  background: var(--errorGhost, rgba(239, 68, 68, 0.12));
-  border: 1px solid color-mix(in srgb, var(--danger, var(--error, #ef4444)) 28%, transparent);
-  color: var(--danger, var(--error, #b91c1c));
+  background: var(--errorGhost, rgba(239, 68, 68, 0.14));
+  border: 1px solid color-mix(in srgb, var(--error) 28%, transparent);
+  color: var(--error);
 }
 
 .plugin-readiness-details {
@@ -999,8 +999,8 @@
   display: inline-block;
   padding: 1px 6px;
   border-radius: var(--radius-xs, 4px);
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   font-size: 11px;
   color: var(--textSecondary, #71717a);
 }
@@ -1011,8 +1011,8 @@
   gap: 6px;
   margin-top: var(--space-1, 4px);
   padding: var(--space-2, 8px) 10px;
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundSecondary);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-sm, 6px);
 }
 
@@ -1034,8 +1034,8 @@
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  background: var(--surface, var(--surfaceCard, #ffffff));
-  border: 1px solid var(--borderSubtle, #d4d4d8);
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-xs, 4px);
   font-size: 11px;
   color: var(--textSecondary, #71717a);
@@ -1044,15 +1044,15 @@
 }
 
 .plugin-btn-copy:hover {
-  background: var(--fillSecondary, var(--surfaceInset, #f4f4f5));
+  background: var(--backgroundSecondary);
   color: var(--text, #18181b);
 }
 
 .plugin-readiness-command-code {
   margin: 0;
   padding: 6px 8px;
-  background: var(--surface, var(--surfaceCard, #ffffff));
-  border: 1px solid var(--borderSubtle, #e4e4e7);
+  background: var(--backgroundElevated);
+  border: 1px solid var(--borderLight);
   border-radius: var(--radius-xs, 4px);
   font-family: var(--font-mono, monospace);
   font-size: 11px;
@@ -1102,8 +1102,8 @@
   gap: 6px;
   padding: 6px 14px;
   border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--borderSubtle, #e4e4e7);
-  background: var(--surfaceInset, var(--fillSecondary, #f4f4f5));
+  border: 1px solid var(--borderLight);
+  background: var(--backgroundTertiary);
   color: var(--text, #18181b);
   font-size: var(--fontSize-xs, 0.75rem);
   font-weight: 600;
@@ -1112,12 +1112,12 @@
 }
 
 .plugin-card__configure:hover {
-  background: var(--fillSecondaryHover, var(--fillSecondary, #e4e4e7));
+  background: var(--backgroundHover);
   border-color: var(--border, #d4d4d8);
 }
 
 .plugin-card__configure:focus-visible {
-  outline: 2px solid var(--accent, #2563eb);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
@@ -1189,9 +1189,9 @@
   align-items: flex-start;
   gap: var(--space-2, 8px);
   padding: var(--space-6, 24px);
-  border: 1px dashed var(--borderSubtle, #e4e4e7);
+  border: 1px dashed var(--borderLight);
   border-radius: var(--radius-lg, 12px);
-  background: var(--surfaceCard, var(--surface, #ffffff));
+  background: var(--backgroundElevated);
 }
 
 .plugin-config-page__empty-title {
@@ -1210,7 +1210,7 @@
 
 .plugin-config-page__empty-link {
   font-size: var(--fontSize-sm, 0.875rem);
-  color: var(--accent, #2563eb);
+  color: var(--primary);
   text-decoration: none;
 }
 

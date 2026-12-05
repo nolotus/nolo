@@ -1,14 +1,14 @@
 // 用于 promotion 实测：无功能影响的注释变更（不改逻辑）
 import React from "react";
 import {
-  LuEllipsis,
-  LuExternalLink,
-  LuMessageSquare,
-  LuGlobe,
-  LuLayoutGrid,
-  LuLock,
-  LuLink,
-} from "react-icons/lu";
+  Ellipsis as LuEllipsis,
+  ExternalLink as LuExternalLink,
+  MessageSquare as LuMessageSquare,
+  Globe as LuGlobe,
+  LayoutGrid as LuLayoutGrid,
+  Lock as LuLock,
+  Link as LuLink,
+} from "lucide-react";
 import { useNavigate } from "app/routing";
 import { Button as RacButton } from "react-aria-components";
 import { useTranslation } from "app/i18n/react";

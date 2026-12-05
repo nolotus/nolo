@@ -1,3 +1,4 @@
+import { emitUserDataUpdated } from "database/userDataEvents";
 // 文件: render/table/createTableAction.ts
 
 import { formatLocalIso } from "core/dateDisplay";
@@ -304,7 +305,7 @@ export const createTableAction = async (
 
   // 5) 通知 useUserData 刷新，使新表格立即出现在侧边栏
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("nolo-user-data-updated"));
+    emitUserDataUpdated();
   }
 
   // 6) 返回 dbKey，用于路由跳转 /meta-{tenantId}-{tableId}

@@ -42,7 +42,12 @@
 // 接受的取舍：老收藏（没有摘要的）继续显示类型标签，直到用户重新收藏一次。
 
 import { selectEntities } from "database/dbSlice";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import {
+  getEmptySessionTombstones,
+  getSessionTombstones,
+  subscribeSessionTombstones,
+} from "database/userDataEvents";
 import { useTranslation } from "app/i18n/react";
 import { useAppSelector } from "app/store";
 import { getSpaceContentTypeLabel } from "create/space/contentLabels";
@@ -63,7 +68,7 @@ const inferTypeFromKey = (key: string): string => {
   if (key.startsWith("meta-")) return "table";
   if (key.startsWith("image-")) return "image";
   if (key.startsWith("file-")) return "file";
-  if (key.startsWith("agent-") || key.startsWith("cybot-")) return "agent";
+  if (key.startsWith("agent-")) return "agent";
   return "file";
 };
 
@@ -99,10 +104,18 @@ export const useFavoriteSidebarItems = (
   // 收藏关系记录里的显示摘要（服务端在收藏写入时采集）。
   const displaySummaries = useFavoriteDisplaySummaries();
 
-  const favoriteKeysSet = useMemo(
-    () => new Set([...agentIds, ...contentIds]),
-    [agentIds, contentIds],
+  const tombstones = useSyncExternalStore(
+    subscribeSessionTombstones,
+    getSessionTombstones,
+    getEmptySessionTombstones,
   );
+  const favoriteKeysSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const key of [...agentIds, ...contentIds]) {
+      if (!tombstones.has(key)) set.add(key);
+    }
+    return set;
+  }, [agentIds, contentIds, tombstones]);
 
   // recentItems 已有 contentKey 集合，用于判断哪些收藏 key 在窗口外
   const recentContentKeys = useMemo(

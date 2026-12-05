@@ -14,13 +14,13 @@ import { isToolVisibleInUi } from "ai/tools/toolVisibility";
 import { TOOL_PACKS, FORCED_TOOLS } from "ai/tools/toolPacks";
 import { Checkbox } from "render/web/form/Checkbox";
 import {
-  LuSettings,
-  LuFileText,
-  LuImage,
-  LuDatabase,
-  LuBot,
-  LuGlobe,
-} from "react-icons/lu";
+  Settings as LuSettings,
+  FileText as LuFileText,
+  Image as LuImage,
+  Database as LuDatabase,
+  Bot as LuBot,
+  Globe as LuGlobe,
+} from "lucide-react";
 
 type ToolSelectorProps = {
   value: string[];

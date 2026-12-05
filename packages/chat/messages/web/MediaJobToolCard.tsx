@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ReactReduxContext } from "react-redux";
+import { ReactReduxContext } from "core/plainStoreReact";
 import { useNavigate } from "app/routing";
 import { downloadExport } from "app/pages/mediaLectureApi";
 import {

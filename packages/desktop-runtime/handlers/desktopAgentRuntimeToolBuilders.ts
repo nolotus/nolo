@@ -463,9 +463,17 @@ export function buildDesktopChromeConnectorToolExecutors(args?: {
    */
   client?: ChromeConnectorClient;
   /** Per-target client overrides (tests); missing entries get real per-browser endpoints. */
-  clients?: Partial<Record<"chrome" | "firefox", ChromeConnectorClient>>;
+  clients?: Partial<Record<"chrome" | "firefox" | "desktop", ChromeConnectorClient>>;
+  /** Optional default browser target when no `client` override is provided. */
+  defaultBrowser?: "chrome" | "firefox" | "desktop";
 }) {
+  const defaultBrowser =
+    args?.client
+      ? undefined
+      : args?.defaultBrowser ??
+        (process.env.NOLO_DESKTOP_BROWSER_DEFAULT === "1" ? "desktop" : undefined);
   const clientForTarget = createChromeConnectorClientResolver({
+    defaultBrowser,
     clients: {
       ...(args?.clients ?? {}),
       ...(args?.client

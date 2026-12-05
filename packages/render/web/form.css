@@ -42,7 +42,7 @@
       .checkbox-box {
         position: relative;
         border-radius: var(--space-1);
-        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
         background: var(--background);
         border: 1.5px solid var(--border);
         display: flex;
@@ -89,7 +89,7 @@
         stroke-dashoffset: 66;
         stroke-linecap: round;
         stroke-linejoin: round;
-        transition: all 200ms;
+        transition: stroke-dashoffset 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity 160ms ease;
       }
 
       .checkbox-wrapper[data-selected] .checkbox-checkmark,
@@ -441,7 +441,7 @@
           background: var(--background);
           border: 1px solid var(--border);
           border-radius: var(--radius-lg);
-          transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+          transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
           min-height: var(--control-lg);
           color: var(--textTertiary);
         }
@@ -455,7 +455,7 @@
           align-items: center;
           justify-content: center;
           background: var(--backgroundSecondary);
-          transition: all 0.2s ease;
+          transition: background-color 160ms ease, border-color 160ms ease;
           flex-shrink: 0;
         }
 
@@ -464,8 +464,11 @@
           height: 8px;
           border-radius: 50%;
           background: var(--primary);
-          transform: scale(0);
-          transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+          opacity: 0;
+          transform: scale(0.85);
+          transition:
+            transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+            opacity 140ms ease;
           box-shadow: 0 1px 2px var(--shadowLight);
         }
 
@@ -490,6 +493,7 @@
         }
 
         .radio-label.selected .radio-dot {
+          opacity: 1;
           transform: scale(1);
         }
 
@@ -550,7 +554,7 @@
         border: 1px solid var(--borderAccent);
         min-width: 36px;
         text-align: center;
-        transition: all 0.2s ease;
+        transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
       }
 
       .slider-track-container {
@@ -566,7 +570,7 @@
         width: 100%;
         background: var(--backgroundTertiary);
         border-radius: var(--radius-lg);
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: background-color 180ms ease, box-shadow 180ms ease;
         box-shadow: inset 0 1px 2px var(--shadowLight);
       }
 
@@ -612,7 +616,7 @@
         /* A 16px control wants a contact shadow, not the panel elevation pool
          * (--shadow2/3 spread 24-44px, which would smear well past the thumb). */
         box-shadow: var(--shadow1);
-        transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+        transition: transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), box-shadow 160ms ease, border-color 160ms ease;
         width: 16px;
         height: 16px;
       }
@@ -642,7 +646,7 @@
         background: var(--background);
         border: 1.5px solid var(--primary);
         box-shadow: var(--shadow1);
-        transition: all 0.2s ease;
+        transition: transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), box-shadow 160ms ease, border-color 160ms ease;
       }
 
       .slider-input.dragging::-moz-range-thumb {
@@ -699,7 +703,7 @@
         border: 1px solid var(--border);
         border-radius: var(--space-3);
         background: var(--background);
-        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
         position: relative;
         box-shadow: 0 1px 3px var(--shadowLight);
         min-height: var(--control-lg);
@@ -764,7 +768,7 @@
         white-space: nowrap;
         padding: 4px var(--space-2);
         font-size: var(--fontSize-sm);
-        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
       }
 
       .ti-tag:hover {
@@ -784,7 +788,7 @@
         color: var(--primary);
         opacity: 0.7;
         border-radius: 50%;
-        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
         flex-shrink: 0;
         width: 18px;
         height: 18px;

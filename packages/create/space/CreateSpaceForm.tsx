@@ -9,7 +9,7 @@ import { useNavigate } from "app/routing";
 import { Input } from "render/web/form/Input";
 import FormTitle from "render/web/form/FormTitle";
 import Button from "render/web/ui/Button";
-import { LuPlus } from "react-icons/lu";
+import { Plus as LuPlus } from "lucide-react";
 import { Select, SelectItem } from "render/web/ui/Select";
 import { SpaceVisibility } from "app/types";
 import { addSpace, changeSpace } from "./spaceThunks";

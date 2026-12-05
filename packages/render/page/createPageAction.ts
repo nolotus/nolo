@@ -1,3 +1,4 @@
+import { emitUserDataUpdated } from "database/userDataEvents";
 // 文件路径: render/page/createPageAction.ts
 import { selectIdentityUserId } from "identity/selectors";
 import { addContentToSpace } from "create/space/content/contentThunks";
@@ -179,7 +180,7 @@ export const createPageAction = async (
   }
 
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("nolo-user-data-updated"));
+    emitUserDataUpdated();
   }
 
   return dbKey;

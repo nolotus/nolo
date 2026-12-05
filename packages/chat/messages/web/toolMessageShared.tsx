@@ -4,13 +4,13 @@ import React, { useMemo, useState } from "react";
 import { toolMessageStyles } from "./toolMessageStyles";
 import { messagesStyles } from "./messagesStyles";
 import {
-  LuCheck,
-  LuCircle,
-  LuClock,
-  LuMinus,
-  LuWrench,
-  LuX,
-} from "react-icons/lu";
+  Check as LuCheck,
+  Circle as LuCircle,
+  Clock as LuClock,
+  Minus as LuMinus,
+  Wrench as LuWrench,
+  X as LuX,
+} from "lucide-react";
 import {
   previewToolText,
   TOOL_OUTPUT_PREVIEW_CHARS,

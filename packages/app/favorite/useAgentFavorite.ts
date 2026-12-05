@@ -7,7 +7,7 @@ import { toast } from "app/utils/toast"
 
 import {
   useIsAgentFavorited,
-  toggleFavorite,
+  toggleAgentFavorite,
 } from "app/favorite/favoriteStore";
 import { useFavoriteDeps } from "app/favorite/useFavoriteDeps";
 
@@ -25,7 +25,7 @@ export function useAgentFavorite(agentKey: string) {
       }
       if (!deps) return;
       try {
-        await toggleFavorite(deps, agentKey);
+        await toggleAgentFavorite(deps, agentKey);
       } catch (err) {
         console.error(err);
         toast.error(

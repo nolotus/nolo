@@ -50,12 +50,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "os";
 import { join } from "path";
 import { resolveRuntimeAuthToken, resolveRuntimeServerUrl, type EnvLike } from "./localRuntimeHelpers";
-import {
-  extractLastUserText,
-  localTurnHasSubjectRefs,
-} from "./cliAgentConfigHelpers";
+import { resolveFallbackDialogTitle } from "../agentRuntimeLocal";
+import { localTurnHasSubjectRefs } from "./cliAgentConfigHelpers";
 import { buildLocalDialogWritePlan, buildCliBatchCompletionOp } from "./localDialogRecords";
-import { readExistingMachineId } from "connector-experimental/machineInfo";
+import { readExistingMachineId } from "connector/machineInfo";
 import {
   patchRemoteDialogMetadata,
   syncLocalDialogEvidenceToRemote,
@@ -69,7 +67,6 @@ import {
 } from "shared/contracts/dialogTurnAuthority";
 import { captureCliCompletedTurn, readCliCaptureSources, type CliMemoryCaptureResult } from "./cliCompletedTurnCapture";
 import { resolveCliOpenAiProviderConfig } from "./localProviderResolver";
-import { buildDialogFallbackTitleFromUserInput } from "../../chat/dialog/dialogTitle";
 import { toErrorMessage } from "core/errorMessage";
 import type { CliFetchImpl } from "../cliFetch";
 import { getLogger } from "../diagnostics";
@@ -563,21 +560,7 @@ export async function writeDialog(args: {
   // 回来后后台 patch dialog 记录。one-shot CLI 进程退出时 title 可能丢失，
   // 但 TUI 是长驻进程，patch 几乎总能完成；即使丢失，下一轮 title 节流逻辑
   // 会重新生成（needsTitleUpdate 仍为 true，因为 titleUpdatedAt 未刷新）。
-  let titlePromise: Promise<string | null> | undefined;
-  if (needsTitleUpdate && args.titleGenerator) {
-    const rawLastUserText = extractLastUserText(args.input.messages);
-    const fallbackTitle =
-      buildDialogFallbackTitleFromUserInput(rawLastUserText) || "Local agent run";
-    titlePromise = args
-      .titleGenerator({
-        messages: args.input.messages,
-        fallbackTitle,
-        existingTitle: existingTitle || undefined,
-      })
-      .catch(() => null as string | null);
-  }
-
-  // 不再 await title——用 fallback title 走 plan，立即持久化并返回。
+  // 不再 await title——先同步构造 write plan，直接复用 plan.title 避免同轮重复算 fallbackTitle。
   const plan = buildLocalDialogWritePlan({
     input: args.input,
     userId: args.userId,
@@ -587,6 +570,20 @@ export async function writeDialog(args: {
     cwd: args.cwd,
     originMachineId: args.originMachineId ?? readExistingMachineId(args.env),
   });
+
+  let titlePromise: Promise<string | null> | undefined;
+  if (needsTitleUpdate && args.titleGenerator) {
+    const fallbackTitle = existingTitle
+      ? resolveFallbackDialogTitle(args.input.messages)
+      : plan.title;
+    titlePromise = args
+      .titleGenerator({
+        messages: args.input.messages,
+        fallbackTitle,
+        existingTitle: existingTitle || undefined,
+      })
+      .catch(() => null as string | null);
+  }
 
   // Re-saving this host turn must keep its source immutable (including time).
   const prefetchedUserMessages = new Map<string, any>();

@@ -447,6 +447,11 @@ export function getApiEndpoint(agent: Agent): string {
     if (effectiveProvider && API_ENDPOINTS[effectiveProvider]) {
       return "";
     }
+    if ((agent as any).apiSource !== "custom" && !effectiveProvider) {
+      throw new Error(
+        `Model provider is missing for agent configuration (apiSource: '${String((agent as any).apiSource ?? "unset")}').`
+      );
+    }
     throw new Error(
       "Custom provider URL is required when apiSource is 'custom'."
     );

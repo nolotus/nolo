@@ -90,6 +90,12 @@ export type ParsedAgentRunArgs = {
    * 合法值来自 `REASONING_EFFORT_OPTIONS`，非法值在解析期直接报错。
    */
   reasoningEffort?: ReasoningEffort;
+  /**
+   * `--reasoning-effort-explicit`：随 `--reasoning-effort` 一起下发的**来源标记**，
+   * 表示该档位来自显式传参（可覆盖 agent 记录里的固定档）。缺省 = 难度联动推断，
+   * 不越权覆盖记录里的固定档。独立出现会在解析期直接报错。
+   */
+  reasoningEffortExplicit?: boolean;
   traceTools: boolean;
   eventsMode?: "jsonl";
   injectFeatureWorktreeInstruction: boolean;
@@ -178,6 +184,9 @@ const VALUELESS_FLAGS: Record<string, true> = {
   "--machine-shell": true,
   "--instabox-allow-remote-release": true,
   "--instabox-allow-paid": true,
+  // 只出现在 `--reasoning-effort <level>` 之后（由解析器消费），单独登记为无值选项，
+  // 免得其它按「`--x` 吃掉下一个 token」遍历的解析把它后面的位置参数吞掉。
+  "--reasoning-effort-explicit": true,
 };
 
 function isValuelessFlag(arg: string): boolean {
@@ -452,13 +461,21 @@ export function parseAgentRunArgs(
   // 语义：直接把 argv 里每个 `"--reasoning-effort"` 都当成选项，会把
   // `--msg --reasoning-effort --reasoning-effort low` 里作为 `--msg` 值的那个
   // token 误判成重复选项。
-  const reasoningEffortHits: Array<{ index: number; value?: string }> = [];
+  const reasoningEffortHits: Array<{ index: number; value?: string; explicit: boolean }> = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    // 来源标记 `--reasoning-effort-explicit`：派发侧在「档位来自显式传参」时紧跟值追加，
+    // 用来区分「显式覆盖」与「难度联动」（子进程只看值看不出是谁决定的）。它只能与
+    // `--reasoning-effort` 的值相邻出现；独立出现说明调用方拼错了，静默忽略会让显式覆盖
+    // 悄悄退化成「不覆盖」，所以直接报错。
+    if (arg === "--reasoning-effort-explicit") {
+      throw new Error("--reasoning-effort-explicit 只能紧跟 --reasoning-effort 的值出现");
+    }
     if (isValuelessFlag(arg)) continue;
     if (arg === "--reasoning-effort") {
-      reasoningEffortHits.push({ index, value: args[index + 1] });
-      index += 1; // 该选项的值不参与后续选项识别
+      const explicit = args[index + 2] === "--reasoning-effort-explicit";
+      reasoningEffortHits.push({ index, value: args[index + 1], explicit });
+      index += explicit ? 2 : 1; // 值与标记都不参与后续选项识别
       continue;
     }
     if (arg.startsWith("--")) index += 1; // 其它选项的值同样跳过
@@ -475,6 +492,8 @@ export function parseAgentRunArgs(
   const reasoningEffort = rawReasoningEffort
     ? (rawReasoningEffort as ReasoningEffort)
     : undefined;
+  // 标记只在与合法值相邻时才会被收集（标记+非法值在上面已抛错），所以这里无需再兜底。
+  const reasoningEffortExplicit = reasoningEffortHits[0]?.explicit === true;
   const rawEventsMode = readFlagValue(args, "--events");
   const eventsMode: ParsedAgentRunArgs["eventsMode"] =
     rawEventsMode === "jsonl" ? "jsonl" : undefined;
@@ -568,6 +587,7 @@ export function parseAgentRunArgs(
     ...(dodCommands.length ? { dodCommands } : {}),
     ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(reasoningEffortExplicit ? { reasoningEffortExplicit } : {}),
     ...(queueFile ? { queueFile } : {}),
   };
 }

@@ -5,6 +5,7 @@ import {
   createApiError,
   extractApiAuthToken,
   isApiError,
+  sanitizeValidationIssues,
   serializeApiError,
   type ApiAuthMode,
   type ApiContext,
@@ -69,16 +70,91 @@ function resolveRouteParams(
   return decoded;
 }
 
+export const DEFAULT_MAX_API_BODY_BYTES = 16 * 1024 * 1024;
+
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
+function bodyTooLargeError(maxBodyBytes: number) {
+  return createApiError({
+    code: "invalid_input",
+    message: `Request body exceeds maximum allowed size (${maxBodyBytes} bytes)`,
+    status: 413,
+  });
+}
+
+async function readBoundedTextBody(
+  req: Request,
+  maxBodyBytes: number,
+): Promise<string> {
+  if (maxBodyBytes === Infinity) {
+    return req.text();
+  }
+
+  const contentLengthHeader = req.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBodyBytes) {
+      throw bodyTooLargeError(maxBodyBytes);
+    }
+  }
+
+  if (!req.body) {
+    const text = await req.text();
+    if (TEXT_ENCODER.encode(text).byteLength > maxBodyBytes) {
+      throw bodyTooLargeError(maxBodyBytes);
+    }
+    return text;
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBodyBytes) {
+        await reader.cancel().catch(() => {});
+        throw bodyTooLargeError(maxBodyBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Already released or closed.
+    }
+  }
+
+  if (chunks.length === 0) return "";
+  if (chunks.length === 1) {
+    return TEXT_DECODER.decode(chunks[0]);
+  }
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return TEXT_DECODER.decode(merged);
+}
+
 async function parseInput(
   req: Request,
   method: ApiMethod,
   routeParams?: Record<string, string>,
+  maxBodyBytes: number = DEFAULT_MAX_API_BODY_BYTES,
 ): Promise<unknown> {
   let raw: unknown;
   if (method === "GET" || method === "HEAD") {
     raw = Object.fromEntries(new URL(req.url).searchParams);
   } else {
-    const text = await req.text();
+    const text = await readBoundedTextBody(req, maxBodyBytes);
     if (text.trim().length === 0) {
       if (routeParams) {
         raw = {};
@@ -219,6 +295,8 @@ export type ApiRouteEntry = Partial<Record<ApiMethod, ApiLegacyRouteHandler>> & 
 export interface CreateApiRouteOptions {
   enableCors?: boolean;
   authenticateToken?: ApiTokenAuthenticator;
+  /** Maximum accepted JSON request body size in bytes (defaults to 16 MiB; pass Infinity to disable). */
+  maxBodyBytes?: number;
 }
 
 export function createApiRoute<TInput, TOutput>(
@@ -227,6 +305,10 @@ export function createApiRoute<TInput, TOutput>(
 ): ApiRouteEntry {
   const enableCors = options.enableCors ?? true;
   const authMode: ApiAuthMode = procedure.auth ?? "none";
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_API_BODY_BYTES;
+  if (Number.isNaN(maxBodyBytes) || maxBodyBytes < 0) {
+    throw new RangeError("maxBodyBytes must be a non-negative number or Infinity");
+  }
 
   const handler = async (
     req: Request,
@@ -242,14 +324,14 @@ export function createApiRoute<TInput, TOutput>(
       );
 
       const routeParams = resolveRouteParams(req, params);
-      const rawInput = await parseInput(req, procedure.method, routeParams);
+      const rawInput = await parseInput(req, procedure.method, routeParams, maxBodyBytes);
       const input = safeParse(procedure.input, rawInput);
       if (!input.success) {
         const error = createApiError({
           code: "invalid_input",
           message: "Request input failed validation",
           status: 400,
-          details: { issues: input.issues },
+          details: { issues: sanitizeValidationIssues(input.issues) },
         });
         return json(
           { ok: false, error: serializeApiError(error) },
@@ -278,7 +360,7 @@ export function createApiRoute<TInput, TOutput>(
           code: "invalid_output",
           message: "Handler output failed validation",
           status: 500,
-          details: { issues: output.issues },
+          details: { issues: sanitizeValidationIssues(output.issues) },
         });
         return json(
           { ok: false, error: serializeApiError(error) },

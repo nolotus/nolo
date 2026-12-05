@@ -1,12 +1,9 @@
 import type { DbThunkApi } from "database/thunkApiTypes";
 import { selectIdentityUser, selectIdentityUserId } from "identity/selectors";
-import {
-  selectCurrentServer,
-  selectRemoteServers,
-} from "app/settings/serverSelectors";
+import { selectCurrentServer } from "app/settings/serverSelectors";
 import { normalizeTimeFields } from "database/actions/common";
 import { createUserKey } from "database/keys";
-import { noloDeleteRequest, noloWriteRequest } from "database/requests";
+import { noloWriteRequest } from "database/requests";
 
 import type { SharedObject, ShareType } from "./types";
 import { shareKey } from "./keys";
@@ -157,13 +154,7 @@ export const shareResourceAction = async (
     },
   };
 
-  const servers = [
-    currentServer,
-    ...selectRemoteServers(state).filter((server) => server !== currentServer),
-  ].filter(Boolean);
-  const replicaServers = servers.filter((server) => server !== currentServer);
-
-  if (servers.length === 0) {
+  if (!currentServer) {
     throw new Error("No available server to publish share.");
   }
 
@@ -184,7 +175,6 @@ export const shareResourceAction = async (
           ? sharedObject.data.tableOwnerId
           : undefined,
       originServer: currentServer,
-      replicaServers,
     };
   }
 
@@ -197,22 +187,13 @@ export const shareResourceAction = async (
   // Compute index keys on the frontend — server just stores them
   const indexKeys = shareKey.allIndexKeysFromShare(key, persistedSharedObject);
 
-  const results = await Promise.all(
-    servers.map((server) =>
-      noloWriteRequest(server, { data: persistedSharedObject, customKey: key, userId, indexKeys }, state)
-    )
+  const originPublished = await noloWriteRequest(
+    currentServer,
+    { data: persistedSharedObject, customKey: key, userId, indexKeys },
+    state
   );
-  const [originPublished, ...replicaPublishResults] = results;
 
   if (!originPublished) {
-    const successfulReplicaServers = replicaServers.filter(
-      (_, index) => replicaPublishResults[index]
-    );
-    await Promise.all(
-      successfulReplicaServers.map((server) =>
-        noloDeleteRequest(server, key, { type: "single" }, state)
-      )
-    );
     throw new Error("Failed to publish share to origin server.");
   }
 

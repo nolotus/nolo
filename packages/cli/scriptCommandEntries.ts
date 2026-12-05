@@ -6,9 +6,7 @@ function getDocScriptCommands(): CommandEntry[] {
 
 function getSpaceScriptCommands(): CommandEntry[] {
   return [
-    createScriptCommand(["space", "list"], "listSpaces.ts", "List joined spaces"),
     createScriptCommand(["space", "read"], "readSpace.ts", "Read a space"),
-    createScriptCommand(["space", "delete"], "deleteSpaces.ts", "Delete spaces by safe filters"),
     createScriptCommand(["space", "category"], "upsertSpaceCategory.ts", "Create or update a space category"),
     createScriptCommand(["space", "content-category"], "setSpaceContentCategory.ts", "Move content into a space category"),
   ];

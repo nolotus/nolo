@@ -7,6 +7,7 @@ import { defineApiContract } from "desktop-runtime/apiContract";
 
 export const ZOHO_MAIL_API_PATHS = Object.freeze({
   status: "/api/zoho-mail/status",
+  search: "/api/zoho-mail/search",
   oauthStart: "/api/zoho-mail/oauth/start",
   oauthCallback: "/api/zoho-mail/oauth/callback",
   oauthComplete: "/api/zoho-mail/oauth/complete",
@@ -26,6 +27,13 @@ export const ZohoMailOAuthStartInputSchema = v.object({
   returnPath: v.optional(v.string()),
 });
 
+export const ZohoMailSearchInputSchema = v.strictObject({
+  query: v.optional(v.pipe(v.string(), v.maxLength(200))),
+  folderId: v.optional(v.pipe(v.string(), v.maxLength(64))),
+  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(20))),
+  unreadOnly: v.optional(v.boolean()),
+});
+
 export const ZohoMailOAuthCompleteInputSchema = v.object({
   claimToken: NonEmptyString,
 });
@@ -39,6 +47,14 @@ export const zohoMailStatusContract = defineApiContract({
   path: ZOHO_MAIL_API_PATHS.status,
   auth: "required",
   input: OptionalRecord,
+  output: LooseRecord,
+});
+
+export const zohoMailSearchContract = defineApiContract({
+  method: "POST",
+  path: ZOHO_MAIL_API_PATHS.search,
+  auth: "required",
+  input: ZohoMailSearchInputSchema,
   output: LooseRecord,
 });
 
@@ -92,6 +108,7 @@ export const zohoMailDeleteConnectionContract = defineApiContract({
 
 export const ZOHO_MAIL_API_CONTRACTS = Object.freeze([
   zohoMailStatusContract,
+  zohoMailSearchContract,
   zohoMailOAuthStartContract,
   zohoMailOAuthCallbackContract,
   zohoMailOAuthCompleteContract,

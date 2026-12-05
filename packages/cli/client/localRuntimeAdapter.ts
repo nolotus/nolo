@@ -190,13 +190,13 @@ import {
   collectCliProviderImageInputs,
   buildDelegatedTaskContent,
 } from "./cliProviderHelpers";
+export { extractLastUserText } from "../agentRuntimeLocal";
 export {
   BUILTIN_NOLO_AGENT_KEY,
   isBuiltinNoloAgentRef,
   isBuiltinNoloAgentConfig,
   withResolvedRuntimeToolSurface,
   resolveLocalUserId,
-  extractLastUserText,
   localTurnHasSubjectRefs,
 } from "./cliAgentConfigHelpers";
 import {
@@ -205,7 +205,6 @@ import {
   isBuiltinNoloAgentConfig,
   withResolvedRuntimeToolSurface,
   resolveLocalUserId,
-  extractLastUserText,
   localTurnHasSubjectRefs,
 } from "./cliAgentConfigHelpers";
 export {
@@ -1049,7 +1048,7 @@ export function createCliLocalRuntimeAdapter(
   const resolveLocalMachineId = (): Promise<string | undefined> => {
     localMachineIdProbe ??= (async () => {
       try {
-        const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+        const { detectMachineInfo } = await import("connector/machineInfo");
         const machine = await detectMachineInfo({ probeLaunchable: false });
         return asOptionalTrimmedString(machine?.machineId);
       } catch {
@@ -1408,8 +1407,12 @@ export function createCliLocalRuntimeAdapter(
         visit.meta?.skillConfig?.id === canonical.skillId,
     );
   };
-  const buildCurrentToolExecutors = (agentConfig?: AgentRuntimeAgentConfig | null) =>
+  const buildCurrentToolExecutors = (
+    agentConfig?: AgentRuntimeAgentConfig | null,
+    toolNames?: readonly string[],
+  ) =>
     buildLocalToolExecutors({
+      ...(toolNames !== undefined ? { toolNames } : {}),
       workspaceRoot,
       sourceParentDialogId: deps.parentDialogId,
       env: deps.env,
@@ -1427,6 +1430,25 @@ export function createCliLocalRuntimeAdapter(
       resolveDialogStore: () => getOrCreateSharedStore(deps),
       resolveAgentCredentialGroup,
       resolveAgentDisplayName,
+      resolveAgentExists: async (agentRef: string) => {
+        const stored = await readAgentFromStore({
+          agentRef,
+          store: await getOrCreateSharedStore(deps),
+          userId,
+        });
+        const record = stored ?? resolveBuiltinLocalCliAgentConfig(agentRef, userId);
+        const rec = record as Record<string, unknown> | undefined;
+        const raw = (rec?.rawRecord && typeof rec.rawRecord === "object"
+          ? (rec.rawRecord as Record<string, unknown>)
+          : undefined);
+        const deleted = Boolean(
+          rec?.deletedAt || rec?.deleted || rec?.isDeleted ||
+          raw?.deletedAt || raw?.deleted || raw?.isDeleted,
+        );
+        if (!rec || deleted) return { exists: false };
+        const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : undefined;
+        return { exists: true, ...(name ? { name } : {}) };
+      },
       // α：spawn 前从 agent 配置回读真实 name（resolveAgentRunName 的读取来源）。
       // 记录已删除 / 读不到 → undefined，由 resolveAgentRunName 降级为短标识。
       resolveAgentName: async (agentRef: string) => {
@@ -1460,7 +1482,7 @@ export function createCliLocalRuntimeAdapter(
         const binding = await resolveChildApprovalBinding({
           readAgentConfig: async key => readAgentFromStore({ agentRef: key, store: await getOrCreateSharedStore(deps), userId }),
           resolveDeviceId: async () => {
-            const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+            const { detectMachineInfo } = await import("connector/machineInfo");
             return (await detectMachineInfo({ probeLaunchable: false }))?.machineId;
           },
           workspaceRoot, agentKey: childAgentKey,
@@ -1475,7 +1497,7 @@ export function createCliLocalRuntimeAdapter(
             userId,
           }),
           resolveDeviceId: async () => {
-            const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+            const { detectMachineInfo } = await import("connector/machineInfo");
             const machine = await detectMachineInfo({ probeLaunchable: false });
             return machine?.machineId;
           },
@@ -1845,7 +1867,7 @@ export function createCliLocalRuntimeAdapter(
         resolveLocalWorkspaceExecutorOptionsFromPolicy(
           resolveCurrentRunRuntimeToolPolicy(agentConfig),
         );
-      localToolExecutors = buildCurrentToolExecutors(agentConfig);
+      localToolExecutors = buildCurrentToolExecutors(agentConfig, effectiveToolNames);
       // Report the post-filter tool list so runtime guidance describes what the
       // model can actually call. The CLI drops declared names it has no
       // executor for (read/createDoc/...), and prompt blocks keyed off the
@@ -1999,7 +2021,7 @@ export function createCliLocalRuntimeAdapter(
             const machine = await (async () => {
               try {
                 const { detectMachineInfo } = await import(
-                  "connector-experimental/machineInfo"
+                  "connector/machineInfo"
                 );
                 return await detectMachineInfo({ probeLaunchable: false });
               } catch {

@@ -18,7 +18,7 @@ import { resolveWorkContextAccess } from "../ai/memory/vnext/workContextAccess";
 import { isMemoryVNextShadowReadEnabled } from "../ai/memory/vnext/shadowRead";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeDb";
 import { resolveLocalUserId } from "./client/cliAgentConfigHelpers";
-import { resolveMachineId } from "../connector-experimental/machineInfo";
+import { resolveMachineId } from "../connector/machineInfo";
 import { getLogger, normalizeError } from "./diagnostics";
 
 const logger = getLogger("cli.memoryRecall");

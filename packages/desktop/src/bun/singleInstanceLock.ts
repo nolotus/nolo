@@ -1,4 +1,6 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer, type AddressInfo, type Server } from "node:net";
 import { dirname, join } from "node:path";
 
 import { isRecord } from "core/isRecord";
@@ -8,7 +10,7 @@ import { isRecord } from "core/isRecord";
  *
  * Policy: exit **0** (success / intentional no-op), not 1.
  * Launchers and OS "open" handlers should not treat a duplicate launch as a crash.
- * The first instance keeps the port and UI; the second only logs and exits.
+ * The second instance signals the live first instance to focus its window and exits.
  */
 export const DESKTOP_SECOND_INSTANCE_EXIT_CODE = 0 as const;
 
@@ -24,6 +26,10 @@ export type DesktopInstanceLock = {
   existingPid?: number;
   /** Port recorded in an existing lock (for user-facing hints only). */
   existingPort?: number;
+  /** Loopback focus IPC port recorded by the existing instance. */
+  existingFocusPort?: number;
+  /** Per-instance focus IPC token recorded by the existing instance. */
+  existingFocusToken?: string;
   reason: DesktopInstanceLockReason;
   release: () => void;
 };
@@ -31,12 +37,16 @@ export type DesktopInstanceLock = {
 type LockRecord = {
   pid?: number;
   port?: number;
+  focusPort?: number;
+  focusToken?: string;
   startedAt?: string;
 };
 
 type LockOptions = {
   channelDir: string;
   port?: number;
+  focusPort?: number;
+  focusToken?: string;
   pid?: number;
   now?: () => Date;
   /** Injectable for tests. Default uses `process.kill(pid, 0)`. */
@@ -46,6 +56,10 @@ type LockOptions = {
 };
 
 const noop = () => {};
+
+export function generateDesktopFocusToken(): string {
+  return randomBytes(16).toString("hex");
+}
 
 function defaultPidAlive(pid: number) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -74,14 +88,25 @@ function readLockRecord(lockPath: string): LockRecord | null {
 
 function normalizePort(value: unknown): number | undefined {
   const port = Number(value);
-  if (!Number.isInteger(port) || port <= 0) return undefined;
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
   return port;
+}
+
+function normalizeToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : undefined;
 }
 
 function liveHolderFromLock(
   lockPath: string,
   pidAlive: (pid: number) => boolean,
-): { existingPid: number; existingPort?: number } | null {
+): {
+  existingPid: number;
+  existingPort?: number;
+  existingFocusPort?: number;
+  existingFocusToken?: string;
+} | null {
   const existing = readLockRecord(lockPath);
   const existingPid = Number(existing?.pid);
   if (!Number.isInteger(existingPid) || existingPid <= 0) return null;
@@ -91,13 +116,15 @@ function liveHolderFromLock(
   return {
     existingPid,
     existingPort: normalizePort(existing?.port),
+    existingFocusPort: normalizePort(existing?.focusPort),
+    existingFocusToken: normalizeToken(existing?.focusToken),
   };
 }
 
 /**
  * Per-channel desktop single-instance lock (`desktop-instance.lock.json`).
  *
- * - Creates the lock file atomically with `O_EXCL` (`wx`).
+ * - Creates the lock file atomically with `O_EXCL` (`wx`, mode 0o600).
  * - If the file exists and records a live pid → refuse (do not start a second server).
  * - If the file exists but pid is dead / corrupt / missing → remove and retry.
  * - Call `release()` on normal exit so the next launch can acquire cleanly.
@@ -105,6 +132,8 @@ function liveHolderFromLock(
 export function acquireDesktopInstanceLock({
   channelDir,
   port,
+  focusPort,
+  focusToken,
   pid = process.pid,
   now = () => new Date(),
   pidAlive = defaultPidAlive,
@@ -117,16 +146,16 @@ export function acquireDesktopInstanceLock({
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const fd = openSync(lockPath, "wx");
+      const fd = openSync(lockPath, "wx", 0o600);
       try {
-        writeFileSync(
-          fd,
-          JSON.stringify({
-            pid,
-            port,
-            startedAt: now().toISOString(),
-          }),
-        );
+        const payload: LockRecord = {
+          pid,
+          port,
+          ...(focusPort !== undefined ? { focusPort } : {}),
+          ...(focusToken ? { focusToken } : {}),
+          startedAt: now().toISOString(),
+        };
+        writeFileSync(fd, JSON.stringify(payload));
       } finally {
         closeSync(fd);
       }
@@ -156,6 +185,8 @@ export function acquireDesktopInstanceLock({
           lockPath,
           existingPid: live.existingPid,
           existingPort: live.existingPort,
+          existingFocusPort: live.existingFocusPort,
+          existingFocusToken: live.existingFocusToken,
           reason: "live-instance",
           release: noop,
         };
@@ -178,6 +209,8 @@ export function acquireDesktopInstanceLock({
       lockPath,
       existingPid: live.existingPid,
       existingPort: live.existingPort,
+      existingFocusPort: live.existingFocusPort,
+      existingFocusToken: live.existingFocusToken,
       reason: "live-instance",
       release: noop,
     };
@@ -189,4 +222,132 @@ export function acquireDesktopInstanceLock({
     reason: "acquire-race",
     release: noop,
   };
+}
+
+export type DesktopFocusServer = {
+  port: number;
+  close: () => void;
+};
+
+function tokensMatch(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * Lightweight loopback TCP listener so a second launch can wake/focus the
+ * already-running desktop window across all platforms (including Windows where
+ * the embedded HTTP server runs in a child process).
+ */
+export async function startDesktopFocusServer({
+  token,
+  onFocus,
+}: {
+  token: string;
+  onFocus: () => void;
+}): Promise<DesktopFocusServer> {
+  const server: Server = createServer((socket) => {
+    let buffer = "";
+    let handled = false;
+    socket.setTimeout(1000);
+    socket.on("timeout", () => socket.destroy());
+    socket.on("error", () => socket.destroy());
+    socket.on("data", (chunk) => {
+      if (handled) return;
+      buffer += chunk.toString("utf8");
+      if (buffer.length > 256) {
+        handled = true;
+        socket.end("ERR\n");
+        socket.destroy();
+        return;
+      }
+      const newlineIndex = buffer.indexOf("\n");
+      if (newlineIndex === -1) return;
+      handled = true;
+      const received = buffer.slice(0, newlineIndex).trim();
+      if (tokensMatch(token, received)) {
+        try {
+          onFocus();
+        } catch {
+          // Never crash the primary instance on focus callback errors.
+        }
+        socket.end("OK\n");
+      } else {
+        socket.end("ERR\n");
+      }
+    });
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", rejectListen);
+      resolveListen();
+    });
+  });
+  server.unref();
+
+  const address = server.address() as AddressInfo | null;
+  if (!address || typeof address.port !== "number") {
+    server.close();
+    throw new Error("Failed to resolve desktop focus server port");
+  }
+
+  let closed = false;
+  return {
+    port: address.port,
+    close: () => {
+      if (closed) return;
+      closed = true;
+      try {
+        server.close();
+      } catch {
+        // Best-effort cleanup.
+      }
+    },
+  };
+}
+
+/**
+ * Signal an already-running Nolo Desktop instance to restore and focus its
+ * main window. Returns true only when the live peer confirms with "OK".
+ */
+export async function requestDesktopInstanceFocus({
+  port,
+  token,
+  timeoutMs = 800,
+}: {
+  port?: number;
+  token?: string;
+  timeoutMs?: number;
+}): Promise<boolean> {
+  if (!normalizePort(port) || !normalizeToken(token)) return false;
+
+  return new Promise<boolean>((resolveResult) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolveResult(ok);
+    };
+
+    const socket = createConnection({ host: "127.0.0.1", port: port! }, () => {
+      socket.write(`${token}\n`);
+    });
+
+    const timer = setTimeout(() => finish(false), Math.max(50, timeoutMs));
+    let response = "";
+    socket.on("data", (chunk) => {
+      response += chunk.toString("utf8");
+      if (response.includes("\n")) {
+        finish(response.trim() === "OK");
+      }
+    });
+    socket.on("error", () => finish(false));
+    socket.on("close", () => finish(response.trim() === "OK"));
+  });
 }

@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useContext, useRef } from "react";
-import { ReactReduxContext } from "react-redux";
+import { ReactReduxContext } from "core/plainStoreReact";
 import {
-  LuFileText,
-  LuCheck,
-  LuDownload,
-  LuLanguages,
-  LuMic,
-  LuBookOpen,
-  LuTriangleAlert,
-  LuClock,
-  LuCoins,
-} from "react-icons/lu";
+  FileText as LuFileText,
+  Check as LuCheck,
+  Download as LuDownload,
+  Languages as LuLanguages,
+  Mic as LuMic,
+  BookOpen as LuBookOpen,
+  TriangleAlert as LuTriangleAlert,
+  Clock as LuClock,
+  Coins as LuCoins,
+} from "lucide-react";
 import LoadingSpinner from "render/web/ui/LoadingSpinner";
 import {
   executeToolRun,

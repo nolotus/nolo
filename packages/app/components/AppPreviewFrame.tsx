@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { LuTriangleAlert, LuImageOff } from "react-icons/lu";
+import { TriangleAlert as LuTriangleAlert, ImageOff as LuImageOff } from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 
 import {

@@ -11,7 +11,7 @@ import {
   membershipBelongsToUser,
   selectSpaceRemoteAuth,
   spaceListsUser,
-} from "create/space/spaceAccess";
+} from "../spaceAccess";
 // Wave E: spaceSlice 已删除，恢复结果直接写 module store。
 import {
   appendRecoveredMemberships,

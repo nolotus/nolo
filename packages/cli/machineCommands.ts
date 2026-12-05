@@ -1,13 +1,13 @@
 import { hasCliFlag as hasFlag, readCliOption as readOption } from "./cliParseArgs";
 import { t } from "./i18n";
-import type { MachineHeartbeat } from "connector-experimental/protocol";
+import type { MachineHeartbeat } from "connector/protocol";
 import { isRecord } from "core/isRecord";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { asTrimmedString } from "core/trimmedString";
 import { CORE_DRAIN_REASON } from "core/drainReason";
 import { parsePositiveFiniteNumberOrFallback } from "core/positiveFiniteNumberOrFallback";
 import type { CliFetchImpl } from "./cliFetch";
-import { detectMachineInfo } from "connector-experimental/machineInfo";
+import { detectMachineInfo } from "connector/machineInfo";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
 import {
   buildMachinePermissionPromptBlock,
@@ -329,6 +329,32 @@ async function defaultExecuteCli(
   return executeCli(provider as any, prompt, options);
 }
 
+async function defaultExecuteAgyAcp(
+  sessionKey: string,
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeAgyAcpDirectTurn>[2],
+) {
+  const { executeAgyAcpDirectTurn } = await import("ai/agent/cliExecutor");
+  return executeAgyAcpDirectTurn(sessionKey, userInput, options);
+}
+
+async function defaultExecuteAgyAcpOneShot(
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeAgyAcpOneShot>[1],
+) {
+  const { executeAgyAcpOneShot } = await import("ai/agent/cliExecutor");
+  return executeAgyAcpOneShot(userInput, options);
+}
+
+async function defaultExecuteCliStreaming(
+  provider: Parameters<typeof import("ai/agent/cliExecutor").executeCliStreaming>[0],
+  prompt: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeCliStreaming>[2],
+) {
+  const { executeCliStreaming } = await import("ai/agent/cliExecutor");
+  return executeCliStreaming(provider, prompt, options);
+}
+
 function detectLaunchableMachineInfo() {
   return detectMachineInfo({ probeLaunchable: true });
 }
@@ -469,6 +495,14 @@ export async function runMachineConnectCommand(
         env,
         ...(toolGrants ? { grants: toolGrants as MachineToolGrants } : {}),
       });
+      if (!deps.executeCli && !deps.connectWebSocket && !deps.signal?.aborted) {
+        void import("ai/agent/cliExecutor")
+          .then(({ isAgyAcpSharedDaemonEnabled, prewarmSharedAgyDaemon }) => {
+            if (!isAgyAcpSharedDaemonEnabled(env)) return;
+            return prewarmSharedAgyDaemon({ cwd: process.cwd(), env, yolo: true });
+          })
+          .catch(() => {});
+      }
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         if (deps.signal?.aborted) {
           return 0;
@@ -515,6 +549,13 @@ export async function runMachineConnectCommand(
                 fetchImpl,
                 {
                   buildConnectorCliPrompt,
+                  ...(!deps.executeCli
+                    ? {
+                        executeAgyAcp: defaultExecuteAgyAcp,
+                        executeAgyAcpOneShot: defaultExecuteAgyAcpOneShot,
+                        executeCliStreaming: defaultExecuteCliStreaming,
+                      }
+                    : {}),
                 },
                 sessionSignal
               )

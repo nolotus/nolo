@@ -5,7 +5,7 @@
           margin: 0 auto;
           padding: var(--space-12) var(--space-8);
           background: var(--backgroundSecondary);
-          min-height: 100vh;
+          min-height: 100svh;
         }
 
         .lab-header {
@@ -48,15 +48,19 @@
             0 1px 2px rgba(0, 0, 0, 0.05),
             0 8px 16px -4px rgba(0, 0, 0, 0.04),
             inset 0 0 0 1px color-mix(in srgb, var(--borderLight) 25%, transparent);
-          transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.1);
+          transition: transform 220ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)), box-shadow 220ms ease, border-color 220ms ease;
         }
 
         .lab-section:hover {
-          transform: translateY(-4px) scale(1.005);
           box-shadow: 
             0 20px 25px -5px rgba(0, 0, 0, 0.1),
             0 10px 10px -5px rgba(0, 0, 0, 0.04),
             inset 0 0 0 1px color-mix(in srgb, var(--primary) 8%, transparent);
+        }
+        @media (hover: hover) and (pointer: fine) {
+          .lab-section:hover {
+            transform: translateY(-4px) scale(1.005);
+          }
         }
 
         .section-header {

@@ -7,7 +7,7 @@ import React, {
   useState,
   memo,
 } from "react";
-import { LuChevronDown, LuChevronRight } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { useChatUiPreferences } from "app/settings/userPreferencesStore";
 import { markdownToSlate } from "create/editor/transforms/markdownToSlate";
 import { StreamingStructuredMarkdown } from "./StreamingStructuredMarkdown";

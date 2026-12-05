@@ -12,7 +12,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuDatabase, LuRefreshCw } from "react-icons/lu";
+import { Database as LuDatabase, RefreshCw as LuRefreshCw } from "lucide-react";
 import { useToken } from "identity";
 import { useAuthTargetServer } from "app/settings/useAuthTargetServer";
 import ToggleSwitch from "render/web/ui/ToggleSwitch";

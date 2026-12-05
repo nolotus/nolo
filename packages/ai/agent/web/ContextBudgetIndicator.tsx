@@ -12,7 +12,7 @@
 
 import React, { useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuTriangle, LuInfo } from "react-icons/lu";
+import { Triangle as LuTriangle, Info as LuInfo } from "lucide-react";
 import { estimateTokenCount, formatTokenCount, CONTEXT_BUDGET } from "../../context/tokenUtils";
 import { getModelContextWindow } from "../../llm/getModelContextWindow";
 

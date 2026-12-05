@@ -1,7 +1,7 @@
 import "./ImportBar.css";
 import React from "react";
 import { NavLink } from "app/routing";
-import { LuDownload, LuCheck, LuLoader } from "react-icons/lu";
+import { Download as LuDownload, Check as LuCheck, Loader as LuLoader } from "lucide-react";
 
 export type ImportStatus =
   | "idle"

@@ -1,14 +1,14 @@
 import { isRecord } from "core/isRecord";
 import {
   createToolLoadingState, readToolLoadingReferences, toolDiscoveryReference,
-  TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX, type ToolLoadingReferences,
+  isHotEagerTool, TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX, type ToolLoadingReferences,
 } from "../../agent-runtime/toolDiscovery";
 import type { AgentRuntimeToolCall } from "../../agent-runtime/types";
 
 const searchName = "tool_search_tool_bm25";
 const searchType = "tool_search_tool_bm25_20251119";
 const bridgePrefix = `${TOOL_DISCOVERY_ID_PREFIX}anthropic:`;
-const isEager = (name: string) => name === "loadSkill" || name === "ask_user" || name === "callMcpTool";
+const isEager = (name: string) => isHotEagerTool(name);
 
 type AnthropicTool = { name: string; input_schema: object; description?: string; defer_loading?: boolean };
 /** In-memory provenance from the Messages builder; never serialized as a wire field. */

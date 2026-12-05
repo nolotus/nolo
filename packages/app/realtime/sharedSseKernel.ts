@@ -28,12 +28,15 @@ export const SHARED_SSE_PREFIX = "nolo-shared-sse";
 export const RETRY_INITIAL_MS = 1000;
 export const RETRY_MAX_MS = 30000;
 export const FOLLOWER_RETRY_MS = 1000;
+/** Minimum open duration (without receiving an event) required to consider an SSE connection healthy and reset reconnect backoff. */
+export const HEALTHY_CONNECTION_MS = 5000;
 export const MAX_SSE_LINE_BUFFER_CHARS = 4 * 1024 * 1024;
 
 // ── Runtime boundaries ──────────────────────────────────────────────────────
 
 export interface SseClock {
   readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  readonly now?: () => number;
 }
 
 export interface SseTransport {
@@ -97,11 +100,13 @@ export function createSharedSseStreamParser(
 ): SharedSseStreamParser {
   let lineBuffer = "";
   let pendingEventId: string | null = null;
+  let pendingEventName: string | null = null;
   let dataLines: string[] = [];
   let droppingOverlongLine = false;
 
   const dispatchFrame = (events: SseEvent[]): string | null => {
     if (dataLines.length === 0) {
+      pendingEventName = null;
       if (pendingEventId !== null) {
         const committed = pendingEventId;
         pendingEventId = null;
@@ -113,19 +118,31 @@ export function createSharedSseStreamParser(
     const payload = dataLines.join("\n").trim();
     dataLines = [];
     const framePendingId = pendingEventId;
+    const frameEventName = pendingEventName;
     pendingEventId = null;
+    pendingEventName = null;
 
     if (!payload) {
       return framePendingId;
     }
 
     try {
-      const event = JSON.parse(payload);
-      if (event && typeof event.type === "string") {
-        events.push(event);
-        return typeof event._eventId === "string"
-          ? event._eventId
-          : framePendingId;
+      const parsed = JSON.parse(payload);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const resolvedType =
+          typeof parsed.type === "string" && parsed.type
+            ? parsed.type
+            : frameEventName;
+        if (resolvedType) {
+          const event: SseEvent =
+            typeof parsed.type === "string" && parsed.type
+              ? parsed
+              : { ...parsed, type: resolvedType };
+          events.push(event);
+          return typeof event._eventId === "string"
+            ? event._eventId
+            : framePendingId;
+        }
       }
     } catch {
       // Malformed JSON frame: drop without advancing cursor.
@@ -150,6 +167,11 @@ export function createSharedSseStreamParser(
     if (trimmed.startsWith("id:")) {
       const id = trimmed.slice(3).trim();
       if (id) pendingEventId = id;
+      return currentLastId;
+    }
+    if (trimmed.startsWith("event:")) {
+      const name = trimmed.slice(6).trim();
+      if (name) pendingEventName = name;
       return currentLastId;
     }
     if (trimmed.startsWith("data:")) {
@@ -186,6 +208,7 @@ export function createSharedSseStreamParser(
         start = nl + 1;
         if (line.length > maxLineBufferChars) {
           pendingEventId = null;
+          pendingEventName = null;
           dataLines = [];
           continue;
         }
@@ -196,6 +219,7 @@ export function createSharedSseStreamParser(
       if (lineBuffer.length > maxLineBufferChars) {
         lineBuffer = "";
         pendingEventId = null;
+        pendingEventName = null;
         dataLines = [];
         droppingOverlongLine = true;
       }
@@ -205,6 +229,7 @@ export function createSharedSseStreamParser(
     flush(): SharedSseParseResult {
       lineBuffer = "";
       pendingEventId = null;
+      pendingEventName = null;
       dataLines = [];
       droppingOverlongLine = false;
       return { events: [], lastEventId: null };
@@ -246,18 +271,19 @@ export function parseSseChunk(chunk: string): {
 // ── Core Kernel (AbortSignal-driven) ────────────────────────────────────────
 
 type ReadOnceResult =
-  | { readonly ok: true; readonly outcome: "terminal" | "stream-ended"; readonly connected: boolean }
-  | { readonly ok: false; readonly cause: { status?: number; headers?: Headers }; readonly connected: boolean };
+  | { readonly ok: true; readonly outcome: "terminal" | "stream-ended"; readonly healthy: boolean }
+  | { readonly ok: false; readonly cause: { status?: number; headers?: Headers }; readonly healthy: boolean };
 
 async function readSseOnce(
   args: SubscribeSharedSseArgs,
   publish: (message: SharedSseMessage) => void,
   cursor: { value: string | null },
   transport: SseTransport,
+  now: () => number,
   signal: AbortSignal,
 ): Promise<ReadOnceResult> {
   if (signal.aborted) {
-    return { ok: true, outcome: "stream-ended", connected: false };
+    return { ok: true, outcome: "stream-ended", healthy: false };
   }
 
   let response: Response;
@@ -272,26 +298,31 @@ async function readSseOnce(
       signal,
     );
   } catch (error) {
-    return { ok: false, cause: (error as { status?: number; headers?: Headers }) ?? {}, connected: false };
+    return { ok: false, cause: (error as { status?: number; headers?: Headers }) ?? {}, healthy: false };
   }
 
   if (signal.aborted) {
     void response.body?.cancel().catch(() => {});
-    return { ok: true, outcome: "stream-ended", connected: false };
+    return { ok: true, outcome: "stream-ended", healthy: false };
   }
 
   if (!response.ok || !response.body) {
     if (response.status === 401 || response.status === 403) {
       args.onTerminalStatus?.(response.status);
       publish({ type: "terminal-status", status: response.status });
-      return { ok: true, outcome: "terminal", connected: false };
+      return { ok: true, outcome: "terminal", healthy: false };
     }
     return {
       ok: false,
       cause: { status: response.status, headers: response.headers },
-      connected: false,
+      healthy: false,
     };
   }
+
+  const connectedAtMs = now();
+  let receivedFrame = false;
+  const isHealthy = () =>
+    receivedFrame || now() - connectedAtMs >= HEALTHY_CONNECTION_MS;
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -304,9 +335,13 @@ async function readSseOnce(
 
   const emitParsed = (parsed: SharedSseParseResult) => {
     if (signal.aborted) return;
-    if (parsed.lastEventId) cursor.value = parsed.lastEventId;
+    if (parsed.lastEventId) {
+      receivedFrame = true;
+      cursor.value = parsed.lastEventId;
+    }
     for (const event of parsed.events) {
       if (signal.aborted) return;
+      receivedFrame = true;
       args.onEvent(event);
       publish({ type: "event", event });
     }
@@ -316,23 +351,23 @@ async function readSseOnce(
     while (!signal.aborted) {
       const { done, value } = await reader.read();
       if (signal.aborted) {
-        return { ok: true, outcome: "stream-ended", connected: true };
+        return { ok: true, outcome: "stream-ended", healthy: isHealthy() };
       }
       if (done) {
         const tail = decoder.decode();
         if (tail) emitParsed(parser.push(tail));
         emitParsed(parser.flush());
-        return { ok: true, outcome: "stream-ended", connected: true };
+        return { ok: true, outcome: "stream-ended", healthy: isHealthy() };
       }
       const chunk = decoder.decode(value, { stream: true });
       if (chunk) emitParsed(parser.push(chunk));
     }
-    return { ok: true, outcome: "stream-ended", connected: true };
+    return { ok: true, outcome: "stream-ended", healthy: isHealthy() };
   } catch (error) {
     if (signal.aborted) {
-      return { ok: true, outcome: "stream-ended", connected: true };
+      return { ok: true, outcome: "stream-ended", healthy: isHealthy() };
     }
-    return { ok: false, cause: (error as { status?: number; headers?: Headers }) ?? {}, connected: true };
+    return { ok: false, cause: (error as { status?: number; headers?: Headers }) ?? {}, healthy: isHealthy() };
   } finally {
     signal.removeEventListener("abort", onAbort);
     try {
@@ -379,24 +414,35 @@ export async function runSharedSseReadLoop(
   signal: AbortSignal,
 ): Promise<"terminal" | "aborted"> {
   let retryDelay = RETRY_INITIAL_MS;
+  // Prefer monotonic clock when available so wall-clock jumps do not misclassify long connections.
+  // Note: SSE comment-only heartbeats (`: ping`) do not count as frames and rely on HEALTHY_CONNECTION_MS.
+  const now =
+    runtime.clock.now ??
+    (typeof performance !== "undefined" && typeof performance.now === "function"
+      ? () => performance.now()
+      : Date.now);
 
   while (!signal.aborted) {
-    const outcome = await readSseOnce(args, publish, cursor, runtime.transport, signal);
+    const outcome = await readSseOnce(args, publish, cursor, runtime.transport, now, signal);
     if (signal.aborted) return "aborted";
 
     if (outcome.ok) {
       if (outcome.outcome === "terminal") return "terminal";
-      if (outcome.connected) retryDelay = RETRY_INITIAL_MS;
-      const sleepOutcome = await sleepOrWake(retryDelay, runtime.clock, runtime.wakeSignal, signal);
+      if (outcome.healthy) retryDelay = RETRY_INITIAL_MS;
+      const delayMs = retryDelay;
+      const sleepOutcome = await sleepOrWake(delayMs, runtime.clock, runtime.wakeSignal, signal);
       if (sleepOutcome === "aborted") return "aborted";
-      if (sleepOutcome === "woken") retryDelay = RETRY_INITIAL_MS;
+      retryDelay =
+        sleepOutcome === "woken"
+          ? RETRY_INITIAL_MS
+          : Math.min(delayMs * 2, RETRY_MAX_MS);
       continue;
     }
 
     if (outcome.cause.status === 401 || outcome.cause.status === 403) {
       return "terminal";
     }
-    if (outcome.connected) retryDelay = RETRY_INITIAL_MS;
+    if (outcome.healthy) retryDelay = RETRY_INITIAL_MS;
     const retryAfterMs = resolveRetryAfterMs(outcome.cause.headers ?? null, retryDelay);
     const sleepOutcome = await sleepOrWake(retryAfterMs, runtime.clock, runtime.wakeSignal, signal);
     if (sleepOutcome === "aborted") return "aborted";

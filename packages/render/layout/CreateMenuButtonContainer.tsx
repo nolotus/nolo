@@ -8,7 +8,7 @@ import { toast } from "app/utils/toast";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useHoverCapable } from "app/hooks/useHoverCapable";
 import type { TypedThunkDispatch } from "app/store";
-import { useSelector, useStore } from "react-redux";
+import { useSelector, useStore } from "core/plainStoreReact";
 import { selectIdentityUserId } from "identity/selectors";
 import { canManageSpaceCategories } from "chat/web/sidebar/workDialogSpaceGroups";
 import { setWorkSpacePreference } from "chat/web/sidebar/workSpaceUiStore";
@@ -36,18 +36,18 @@ import { createDocState } from "render/page/docStore";
 import { APP_TEMPLATES } from "app/constants/appTemplates";
 import { AppRoutePaths, QUICK_CHAT_CREATE_APP_LAUNCH_SLUG } from "app/constants/routePaths";
 import {
-  LuFileText,
-  LuChevronDown,
-  LuBot,
-  LuGrid2X2,
-  LuUpload,
-  LuCalendarClock,
-  LuMessageCirclePlus,
-  LuAppWindow,
-  LuWaves,
-  LuLayoutTemplate,
-  LuLayoutGrid,
-} from "react-icons/lu";
+  FileText as LuFileText,
+  ChevronDown as LuChevronDown,
+  Bot as LuBot,
+  Grid2X2 as LuGrid2X2,
+  Upload as LuUpload,
+  CalendarClock as LuCalendarClock,
+  MessageCirclePlus as LuMessageCirclePlus,
+  AppWindow as LuAppWindow,
+  Waves as LuWaves,
+  LayoutTemplate as LuLayoutTemplate,
+  LayoutGrid as LuLayoutGrid,
+} from "lucide-react";
 import { useCreateTable } from "render/table/useCreateTable";
 import CreateTaskModal from "chat/web/CreateTaskModal";
 import { Dialog } from "render/web/ui/modal/Dialog";

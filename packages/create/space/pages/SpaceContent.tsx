@@ -50,12 +50,12 @@ import {
 } from "create/space/contentSearchQuery";
 import { Tabs, TabList, Tab } from "render/web/ui/Tabs";
 import {
-  LuChevronDown,
-  LuFolderOpen,
-  LuLayoutGrid,
-  LuList,
-  LuPaperclip,
-} from "react-icons/lu";
+  ChevronDown as LuChevronDown,
+  FolderOpen as LuFolderOpen,
+  LayoutGrid as LuLayoutGrid,
+  List as LuList,
+  Paperclip as LuPaperclip,
+} from "lucide-react";
 import SpaceContentHeader from "./SpaceContentHeader";
 import SpaceWorkspaceFolder from "./SpaceWorkspaceFolder";
 import SpaceContentOverlays from "./SpaceContentOverlays";

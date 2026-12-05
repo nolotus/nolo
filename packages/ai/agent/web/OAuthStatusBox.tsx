@@ -316,7 +316,7 @@ export const OAuthStatusBox = ({
         {errorMessage && (
           <p
             {...stylex.props(modelStyles.cliInfoBoxHint)}
-            style={{ color: "var(--color-error, #d20f39)" }}
+            style={{ color: "var(--error)" }}
           >
             {errorMessage}
           </p>
@@ -370,7 +370,7 @@ export const OAuthStatusBox = ({
             aria-label={`Sign in to ${providerId}`}
             style={{
               position: "relative",
-              background: "var(--surface-card, #fff)",
+              background: "var(--backgroundElevated)",
               padding: 24,
               borderRadius: "var(--radius-sm)",
               maxWidth: 560,
@@ -383,7 +383,7 @@ export const OAuthStatusBox = ({
             <p>Run this command in a terminal:</p>
             <pre
               style={{
-                background: "var(--surface-code, #f4f4f4)",
+                background: "var(--codeBackground)",
                 padding: 12,
                 borderRadius: "var(--radius-xs)",
                 overflowX: "auto",
@@ -392,7 +392,7 @@ export const OAuthStatusBox = ({
             >
               <code>nolo auth {providerId} --sync-to-server</code>
             </pre>
-            <p style={{ fontSize: "var(--fontSize-xs)", color: "var(--text-muted, #666)" }}>
+            <p style={{ fontSize: "var(--fontSize-xs)", color: "var(--textSecondary)" }}>
               It opens a browser, completes the OAuth flow, then uploads the
               token to this server.
             </p>

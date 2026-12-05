@@ -1,3 +1,4 @@
+import { emitUserDataUpdated } from "database/userDataEvents";
 // 文件: render/page/docStore.ts
 // Module store for the doc editor — peeled out of Redux (Wave doc migration).
 // Mirrors packages/app/notifications/notificationStore.ts +
@@ -592,7 +593,7 @@ export async function saveDocState(
     }
 
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("nolo-user-data-updated"));
+      emitUserDataUpdated();
     }
 
     // A response for an earlier document/save must not mark newer edits saved.

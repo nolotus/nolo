@@ -20,7 +20,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
-import { config, ENABLE_STYLEX, getStylexCollectInstance } from "./esbuild.config";
+import { config, ENABLE_STYLEX, getStylexCollectInstance, webEdition } from "./esbuild.config";
 import { webResolverPlugins } from "./esbuild.config";
 import {
   assertBunWebBuildContract,
@@ -243,6 +243,26 @@ export const isCssProjectionEnabled = ({ env = process.env } = {}) =>
   !["0", "false", "off"].includes((env.NOLO_BUN_CSS_PROJECTION ?? "").trim().toLowerCase());
 
 /**
+ * 仅做内存打包并返回 metafile（不落盘、不跑 StyleX CSS 注入），供 verifyWebBundleGuard
+ * 验证真实 web 入口在 target="browser" 下可成功解析且不含 node: 内建导入。
+ */
+export const buildWebBundleMetafileInMemory = async () => {
+  const options = bunBuildOptions({ baseOptions: config, outdir: undefined });
+  delete options.outdir;
+  options.minify = false;
+  options.treeShaking = true;
+  const built = await Bun.build({
+    ...options,
+    plugins: [
+      createBrowserFieldEntryPlugin(),
+      createResolverPlugin(webResolverPlugins),
+    ],
+  });
+  if (!built.success) throwBuildFailure(built, "内存 web bundle 检查");
+  return built.metafile;
+};
+
+/**
  * 用 Bun 打生产 web 包，返回与 esbuild 同形的 `{ metafile }`。
  *
  * @param {{ cwd?: string }} [options]
@@ -269,7 +289,7 @@ export const buildWebBundleWithBun = async ({ cwd = process.cwd() } = {}) => {
   }
 
   const plugins = [
-    createSettingsRouteCssPlugin(),
+    ...(webEdition === "desktop" ? [] : [createSettingsRouteCssPlugin()]),
     createBrowserFieldEntryPlugin(),
     resolverPlugin,
   ];
@@ -384,6 +404,7 @@ export const buildWebBundleWithBun = async ({ cwd = process.cwd() } = {}) => {
     targets,
     outdirAbs,
     skipKeys: projection.skipped,
+    allowOverwrite: process.env.NODE_ENV !== "production",
     expectedBytes: Object.fromEntries(
       Object.entries(normalized.outputs).map(([key, output]) => [key, Number(output?.bytes) || 0])
     ),

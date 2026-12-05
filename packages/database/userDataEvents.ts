@@ -1,48 +1,128 @@
 // database/userDataEvents.ts
-// 跨端「用户数据已变更」通知中心。
+// 跨端「用户数据已变更」通知中心 + 会话级 Tombstone 注册表。
 //
-// 背景：写入侧（createDialogAction / spaceContentPatch / docStore …）与读取侧
-// （useUserData 的刷新订阅）历史上靠浏览器 DOM 事件
-// `window.dispatchEvent(new Event("nolo-user-data-updated"))` 通信。RN/Hermes
-// 没有 DOM 事件总线（`window.addEventListener` 缺失），于是「新建对话后首页
-// 不刷新」「改标题后列表不动」这类 bug 在原生端必然复现。
-//
-// 这里用仓库已引入的 `nanostores` atom 做同进程订阅中心：
-//   - `emitUserDataUpdated(detail?)`：先通知同进程订阅者（Web / RN / Node 全部
-//     有效），再看环境是否支持 DOM 事件，兼容派发同名 CustomEvent/Event，
-//     让仍然只听 `window.addEventListener` 的既有调用方不回归。
-//   - `subscribeUserDataUpdated(listener)`：nanostores `listen`（不立即回调），
-//     收到的是本次发射携带的 detail。
-//
-// 双通道去重：同进程发射的 DOM 事件带上 `__noloUserDataLocalEmit` 标记，
-// 读取侧据此跳过自己已经通过订阅中心处理过的同一次发射。
+// 设计原则：
+// 1. 通知下沉到底层 DB 写操作（removeAction / purgeAction / patchAction），
+//    调用方无需各自手工派发 DOM 事件；Web / RN / Node 全部通过 nanostores 生效。
+// 2. 维护轻量会话级 `sessionTombstones`（atom<ReadonlySet<string>>）：
+//    删除落盘即登记，回收站恢复即移出。所有读侧（useUserData / useOwnedDialogPages /
+//    useFavoriteSidebarItems / quickFavoriteStore / 空间目录）
+//    统一过滤该集合，彻底杜绝异步分页缓存导致的「删除复活」与收藏/快捷残留。
+// 3. 浏览器同源多标签页通过 BroadcastChannel 自动同步删除/恢复信号。
 
 import { atom } from "nanostores";
 
 export const USER_DATA_UPDATED_EVENT = "nolo-user-data-updated";
+const BROADCAST_CHANNEL_NAME = "nolo-user-data-updated:v1";
 
-/** 一次用户数据变更的载荷（乐观删除 / 乐观字段更新）。 */
+/** 一次用户数据变更的载荷（乐观删除 / 恢复 / 乐观字段更新）。 */
 export interface UserDataUpdateDetail {
   deletedDbKey?: string;
+  restoredDbKey?: string;
   patchedRecord?: { dbKey?: string; changes?: Record<string, unknown> };
 }
 
 /** 发射版本号：每次发射 +1，保证 nanostores 一定通知订阅者。 */
 export const userDataUpdatedVersion = atom(0);
 
+/** 会话级已删除 key 集合：所有读侧投影的统一删除过滤真源。 */
+export const sessionTombstones = atom<ReadonlySet<string>>(new Set<string>());
+
+const EMPTY_TOMBSTONES: ReadonlySet<string> = new Set<string>();
 let lastEmittedDetail: UserDataUpdateDetail | undefined;
+
+export function getSessionTombstones(): ReadonlySet<string> {
+  return sessionTombstones.get();
+}
+
+export function getEmptySessionTombstones(): ReadonlySet<string> {
+  return EMPTY_TOMBSTONES;
+}
+
+export function isSessionTombstoned(dbKey: string | null | undefined): boolean {
+  if (!dbKey) return false;
+  return sessionTombstones.get().has(dbKey);
+}
+
+export function markSessionTombstone(dbKey: string): void {
+  const key = dbKey.trim();
+  if (!key) return;
+  const current = sessionTombstones.get();
+  if (current.has(key)) return;
+  const next = new Set(current);
+  next.add(key);
+  sessionTombstones.set(next);
+}
+
+export function unmarkSessionTombstone(dbKey: string): void {
+  const key = dbKey.trim();
+  if (!key) return;
+  const current = sessionTombstones.get();
+  if (!current.has(key)) return;
+  const next = new Set(current);
+  next.delete(key);
+  sessionTombstones.set(next);
+}
+
+export function clearSessionTombstones(): void {
+  if (sessionTombstones.get().size === 0) return;
+  sessionTombstones.set(new Set<string>());
+}
+
+export function subscribeSessionTombstones(listener: () => void): () => void {
+  return sessionTombstones.listen(() => {
+    listener();
+  });
+}
 
 const canDispatchDomEvent = (): boolean =>
   typeof window !== "undefined" &&
   typeof (window as any).dispatchEvent === "function";
 
-/**
- * 通知所有订阅者「用户数据已变更」。
- * 同进程订阅者同步收到通知；支持 DOM 事件的环境额外派发兼容事件。
- */
-export function emitUserDataUpdated(detail?: UserDataUpdateDetail): void {
+let broadcastChannel: BroadcastChannel | null = null;
+
+const getBroadcastChannel = (): BroadcastChannel | null => {
+  if (broadcastChannel) return broadcastChannel;
+  if (typeof BroadcastChannel !== "function") return null;
+  try {
+    const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+    channel.onmessage = (event: MessageEvent) => {
+      const data = event?.data;
+      if (data && typeof data === "object") {
+        emitUserDataUpdatedInternal(data as UserDataUpdateDetail, true);
+      }
+    };
+    broadcastChannel = channel;
+    return channel;
+  } catch {
+    return null;
+  }
+};
+
+function emitUserDataUpdatedInternal(
+  detail: UserDataUpdateDetail | undefined,
+  fromBroadcast: boolean,
+): void {
+  if (detail?.deletedDbKey) {
+    markSessionTombstone(detail.deletedDbKey);
+  }
+  if (detail?.restoredDbKey) {
+    unmarkSessionTombstone(detail.restoredDbKey);
+  }
+
   lastEmittedDetail = detail;
   userDataUpdatedVersion.set(userDataUpdatedVersion.get() + 1);
+
+  if (!fromBroadcast) {
+    const channel = getBroadcastChannel();
+    if (channel) {
+      try {
+        channel.postMessage(detail ?? {});
+      } catch {
+        // Cross-tab sync is best-effort.
+      }
+    }
+  }
 
   if (!canDispatchDomEvent()) return;
   try {
@@ -59,6 +139,15 @@ export function emitUserDataUpdated(detail?: UserDataUpdateDetail): void {
   } catch {
     // 兼容通道是 best-effort：DOM 派发失败不得影响同进程通知。
   }
+}
+
+/**
+ * 通知所有订阅者「用户数据已变更」。
+ * 同进程订阅者同步收到通知；自动更新 sessionTombstones；
+ * 支持 DOM/BroadcastChannel 的环境额外派发兼容事件与跨标签页同步。
+ */
+export function emitUserDataUpdated(detail?: UserDataUpdateDetail): void {
+  emitUserDataUpdatedInternal(detail, false);
 }
 
 /**

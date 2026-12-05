@@ -4,13 +4,13 @@ import { useDialogMessageById } from "chat/messages/storeMessage";
 import * as stylex from "@stylexjs/stylex";
 import React, { memo, useMemo, useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import {
-  LuChevronDown,
-  LuChevronRight,
-  LuCopy,
-  LuCode,
-  LuCircle,
-  LuArrowRight,
-} from "react-icons/lu";
+  ChevronDown as LuChevronDown,
+  ChevronRight as LuChevronRight,
+  Copy as LuCopy,
+  Code as LuCode,
+  Circle as LuCircle,
+  ArrowRight as LuArrowRight,
+} from "lucide-react";
 // 机器人身份图标复用自有品牌标记，与侧边栏类型切换（chat/web/sidebar/SidebarTypeFilter.tsx）同源
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
 import { useTranslation } from "app/i18n/react";

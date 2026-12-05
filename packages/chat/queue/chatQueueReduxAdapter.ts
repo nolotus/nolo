@@ -19,7 +19,8 @@
 // to the runtime's `pause-drain`/`resume-drain` so we don't auto-send over a
 // pending confirmation.
 
-import type { Dispatch, Store } from "@reduxjs/toolkit";
+type Dispatch<A = any> = (action: A) => any;
+type Store<S = any, A = any> = { getState: () => S; dispatch: Dispatch<A>; subscribe: (listener: () => void) => () => void };
 
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import {

@@ -1,4 +1,5 @@
 import { isTombstoneRecord } from "database/tombstones";
+import { isSessionTombstoned, subscribeUserDataUpdated } from "database/userDataEvents";
 import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId, DEVICE_LOCAL_OWNER_ID } from "database/authority/deviceLocal";
 import { parseDialogKey } from "database/dialogKey";
 import { pinnedFirst, toTimestamp } from "app/utils/myContentItems";
@@ -265,6 +266,17 @@ export function createWorkSpaceRecordCache(ttlMs = WORK_SPACE_NAME_TTL_MS): Work
 /** Shared singleton cache across sidebar preview and space groups. */
 export const readCachedSpaceRecord = createWorkSpaceRecordCache();
 
+subscribeUserDataUpdated((detail) => {
+  const deletedKey = detail?.deletedDbKey;
+  if (typeof deletedKey === "string" && deletedKey.trim().length > 0) {
+    if (deletedKey.startsWith("space-")) {
+      readCachedSpaceRecord.invalidate(deletedKey);
+    } else {
+      readCachedSpaceRecord.invalidate();
+    }
+  }
+});
+
 /**
  * 收集已被「实际可见（有名称）的空间目录」收录的 contentKey。
  *
@@ -286,7 +298,7 @@ export function collectClaimedDirectoryKeys(
     const label = record.name?.trim() || member.spaceName?.trim();
     if (!label) continue;
     for (const entry of Object.values(record.contents)) {
-      if (!entry || !entry.contentKey || isTombstoneRecord(entry)) continue;
+      if (!entry || !entry.contentKey || isTombstoneRecord(entry) || isSessionTombstoned(entry.contentKey)) continue;
       const cached = byKey?.get(entry.contentKey);
       if (cached && isTombstoneRecord(cached.item)) continue;
       const type = entry.type || cached?.item.type;
@@ -336,6 +348,35 @@ export function resolveActiveSpaceGroupId(
 
 /** Directory membership is independent of an object's owning spaceId. A directory
  * summary is a read-only link, never proof of access to the referenced object. */
+/** O(1) short-circuit check: returns true as soon as >= 2 distinct visible space groups exist. */
+export function hasMultipleWorkSpaceGroups(
+  rows: readonly WorkDialogFlatRow[],
+  memberships: readonly { spaceId: string; spaceName?: string }[],
+  records?: ReadonlyMap<string, WorkSpaceRecord>,
+): boolean {
+  const seen = new Set<string>();
+  const namedSpaces = new Set<string>();
+  for (const member of memberships) {
+    const id = normalizeSpaceId(member.spaceId);
+    if (!id) continue;
+    const record = records?.get(id);
+    const label = record?.name?.trim() || member.spaceName?.trim();
+    if (!label) continue;
+    namedSpaces.add(id);
+    if (record?.contents) {
+      seen.add(id);
+      if (seen.size > 1) return true;
+    }
+  }
+  for (const row of rows) {
+    const actualSpaceId = normalizeSpaceId(row.item.spaceId);
+    const bucket = actualSpaceId ? (namedSpaces.has(actualSpaceId) ? actualSpaceId : OTHER_SPACES_GROUP) : "__null__";
+    seen.add(bucket);
+    if (seen.size > 1) return true;
+  }
+  return seen.size > 1;
+}
+
 export function projectWorkSpaceDirectories(
   rows: readonly WorkDialogFlatRow[], currentSpaceId: string | null,
   memberships: readonly { spaceId: string; spaceName?: string }[],
@@ -368,7 +409,7 @@ export function projectWorkSpaceDirectories(
 
       continue;
     }
-    const entries = new Map(Object.values(record.contents).filter(entry => entry && entry.contentKey && !isTombstoneRecord(entry)).map(entry => [entry!.contentKey, entry!]));
+    const entries = new Map(Object.values(record.contents).filter(entry => entry && entry.contentKey && !isTombstoneRecord(entry) && !isSessionTombstoned(entry.contentKey)).map(entry => [entry!.contentKey, entry!]));
     const projected: WorkDialogFlatRow[] = [];
     let loaded = 0;
     for (const [key, entry] of entries) {

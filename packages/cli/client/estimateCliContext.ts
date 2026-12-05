@@ -209,7 +209,6 @@ export function buildCliEstimateSystemText(
     toolNames,
     resolveEstimateEnv(opts.env),
   );
-
   const guidance = buildRuntimeGuidanceBlocks(guidanceToolNames);
   // Same table the runtimes inject, so the estimate tracks the orchestration /
   // review-gate sections too.
@@ -228,7 +227,7 @@ export function buildCliEstimateSystemText(
 
   const systemParts = [
     // 顶部固定平台层（唯一真源见 agent-runtime/platformStaticPromptLayers.ts）。
-    ...buildPlatformStaticPromptBlocks(),
+    ...buildPlatformStaticPromptBlocks({ toolNames: guidanceToolNames }),
     prompt,
     opts.userLanguage?.trim()
       ? buildUserResponseLanguageContext({ language: opts.userLanguage })

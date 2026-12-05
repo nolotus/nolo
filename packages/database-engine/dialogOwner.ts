@@ -1,4 +1,4 @@
-import { Mutex } from "async-mutex";
+import { Mutex } from "core/boundedMap";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 
 export interface DialogOwnerRecord {

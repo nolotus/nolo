@@ -13,7 +13,7 @@ import { Slider } from "render/web/form/Slider";
 import RadioGroup from "render/web/form/RadioGroup";
 import Button from "render/web/ui/Button";
 import { Input } from "render/web/form/Input";
-import { LuRefreshCw, LuChevronDown } from "react-icons/lu";
+import { RefreshCw as LuRefreshCw, ChevronDown as LuChevronDown } from "lucide-react";
 import {
   DEFAULT_TEMPERATURE,
   DEFAULT_TOP_P,

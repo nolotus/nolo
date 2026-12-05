@@ -1,6 +1,6 @@
 // create/space/content/contentThunks.ts
 // Wave E: 从 slice 工厂改为模块顶层 createAsyncThunk 直出，typePrefix 保持不变。
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { toast } from "app/utils/toast";
 // Wave D: currentSpaceId/currentSpace 已剥至 module store。
 import {
@@ -14,7 +14,6 @@ import { moveContentAction } from "./moveContentAction";
 import { updateContentTitleAction } from "./updateContentTitleAction";
 import { updateContentPinnedAction } from "./updateContentPinnedAction";
 import { updateContentCategoryAction } from "./updateContentCategoryAction";
-import { deleteMultipleContentAction } from "./deleteMultipleContentAction";
 import {
   restoreSpaceFileVersionAction,
   uploadAndAddFileToSpaceAction,
@@ -132,18 +131,6 @@ export const unlinkSpaceContent = createAsyncThunk(
 export const deleteContentFromSpace = createAsyncThunk(  "space/deleteContentFromSpace",
   async (arg: any, thunkAPI: any) => {
     const payload = await deleteContentFromSpaceAction(arg, thunkAPI);
-    syncCurrentSpaceIfNormalizedMatch(
-      payload.spaceId,
-      payload.updatedSpaceData
-    );
-    return payload;
-  }
-);
-
-export const deleteMultipleContent = createAsyncThunk(
-  "space/deleteMultipleContent",
-  async (arg: any, thunkAPI: any) => {
-    const payload = await deleteMultipleContentAction(arg, thunkAPI);
     syncCurrentSpaceIfNormalizedMatch(
       payload.spaceId,
       payload.updatedSpaceData

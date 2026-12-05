@@ -3,7 +3,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { read, readFileContent } from "database/dbSlice";
 import { formatLocalDate } from "core/dateDisplay";
-import { LuDownload, LuFileText, LuInfo, LuCalendar, LuTag, LuType, LuUser, LuHardDrive, LuTrash2, LuInbox } from "react-icons/lu";
+import { Download as LuDownload, FileText as LuFileText, Info as LuInfo, Calendar as LuCalendar, Tag as LuTag, Type as LuType, User as LuUser, HardDrive as LuHardDrive, Trash2 as LuTrash2, Inbox as LuInbox } from "lucide-react";
 import PageLoading from "render/web/ui/PageLoading";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
 import { useTranslation } from "app/i18n/react";
@@ -133,28 +133,17 @@ const FileInfoPanel: React.FC<FileInfoPanelProps> = ({ pageKey }) => {
         </div>
       </div>
 
-      <div className="FileInfoPanel__actions">
-        {fileUrl &&
-        <a
-          href={fileUrl}
-          download={data.title || "download"}
-          className="FileInfoPanel__btn FileInfoPanel__btn--primary">
-
+      {fileUrl && (
+        <div className="FileInfoPanel__actions">
+          <a
+            href={fileUrl}
+            download={data.title || "download"}
+            className="FileInfoPanel__btn FileInfoPanel__btn--primary">
             <LuDownload size={16} aria-hidden="true" />
             下载源文件
           </a>
-        }
-
-        <button
-          type="button"
-          onClick={handleDelete}
-          className="FileInfoPanel__btn FileInfoPanel__btn--danger"
-          disabled={isDeleting}>
-
-          <LuTrash2 size={16} aria-hidden="true" />
-          删除文件
-        </button>
-      </div>
+        </div>
+      )}
 
 
       

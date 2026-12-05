@@ -4,11 +4,10 @@ import { useIsLoggedIn } from "identity";
 const SidebarUserSection = lazy(() => import("./sidebar/SidebarUserSection"));
 import { NavLink, useLocation } from "app/routing";
 import { useTranslation } from "app/i18n/react";
-import { LuMusic, LuCalendar, LuHouse, LuStar, LuCompass, LuSearch, LuBot, LuFileText, LuTable2, LuLayoutGrid, LuMessageSquare, LuLink } from "react-icons/lu";
+import { House as LuHouse, Clock as LuClock, Compass as LuCompass, Search as LuSearch, Bot as LuBot, FileText as LuFileText, Table2 as LuTable2, LayoutGrid as LuLayoutGrid, MessageSquare as LuMessageSquare, Link as LuLink } from "lucide-react";
 import { setViewMode } from "create/space/spaceCurrentStore";
 import { useUserId } from "identity";
-import { useFavoriteAgentIds, useFavoriteContentIds, useFavoritesInitialized, useFavoritesLoading, useFavoritesSnapshotComplete } from "app/favorite/favoriteStore";
-import { pruneQuickFavorites, useQuickFavorites } from "./quickFavoriteStore";
+import { useQuickFavorites } from "./quickFavoriteStore";
 import {
   type RailView,
   RAIL_VIEW_PATHS,
@@ -17,25 +16,22 @@ import {
   resolveRailView,
 } from "./navigationRailView";
 import "./navigationRail.css";
-import { useUiPlugins } from "app/hooks/index";
-import { UI_PLUGIN_SPECS, isUiPluginEnabled } from "app/plugins/uiPlugins";
 
 /**
  * Rail 导航组的渲染顺序真值（只含顺序，不含 i18n / Icon）。
  * 动作组（新建、搜索）在上、位置稳定；导航组从「主页」出发：
- * 探索（发现公共内容）排在收藏（个人库）之前，符合「发现→沉淀」的
- * 使用方向；快捷收藏紧贴收藏，两者同属「我的内容」。
+ * 自动化（全局跨 Agent 自动化管理）紧随主页，探索（发现公共内容）在后。
  */
-export const RAIL_NAV_ORDER = ["home", "explore", "favorites"] as const;
+export const RAIL_NAV_ORDER = ["home", "automations", "explore"] as const;
 
 /**
  * Navigation V2 primary Rail.
  *
  * Every entry is a real route, so the highlighted item always matches the URL
- * (including /explore and /favorites, which are reachable from elsewhere in
- * the app). Home additionally resets the scope back to "all", mirroring the
- * space switcher's "全部" action, so leaving a Space never leaves the
- * sidebar rendering a stale Space scope.
+ * (including /automations, /explore, and /favorites, which are reachable from
+ * elsewhere in the app). Home additionally resets the scope back to "all",
+ * mirroring the space switcher's "全部" action, so leaving a Space never leaves
+ * the sidebar rendering a stale Space scope.
  */
 export function NavigationRail({
   headerSlot,
@@ -46,27 +42,15 @@ export function NavigationRail({
 } = {}): React.JSX.Element {
   const { t } = useTranslation("space");
   const isLoggedIn = useIsLoggedIn();
-  const uiPlugins = useUiPlugins();
   const location = useLocation();
   const userId = useUserId() ?? "";
   const promoted = useQuickFavorites(userId);
-  const favoriteAgents = useFavoriteAgentIds();
-  const favoriteContent = useFavoriteContentIds();
-  const favoritesInitialized = useFavoritesInitialized();
-  // 只有完整快照才可用于回收本地快捷；部分服务器失败及重试加载期间都不安全。
-  const favoritesSnapshotComplete = useFavoritesSnapshotComplete();
-  const favoritesLoading = useFavoritesLoading();
-  const favoriteKeys = new Set([...favoriteAgents, ...favoriteContent]);
-  // promoted / favoriteKeys 每次 render 都是新实例，把它们直接放进依赖数组会让
-  // 回收 effect 每轮都执行；下面两个「内容签名」是原始值，只有集合真正变化时才变。
-  const favoriteSignature = [...favoriteKeys].sort().join("\u0001");
   const quickIcons = { agent: LuBot, page: LuFileText, table: LuTable2, app: LuLayoutGrid, dialog: LuMessageSquare } as const;
   const railDestination: RailView = resolveRailView(location.pathname);
   const { activeView: active, activeQuickKey } = resolveRailSelection({
     pathname: location.pathname,
     railView: railDestination,
     promoted,
-    favoriteKeys,
     userId,
   });
   // 从 Space 回到 Home：先让路由离开 Space，再把作用域切回 all，避免与
@@ -79,15 +63,6 @@ export function NavigationRail({
     pendingScopeReset.current = false;
     setViewMode("all");
   }, [location.pathname]);
-
-  // 回收「已取消收藏 / 对象已删除」的失效快捷项（不回收的话 storage 里的旧指针会
-  // 一直累积）。收藏列表首帧还是空的、要异步初始化，此时回收会把整份快捷列表误删，
-  // 所以等 initialized 之后才开始。依赖用收藏 key 的内容签名：prune 的唯一输入就是
-  // 「哪些 key 还有效」，promoted 的内容变化不会改变这个判断。
-  useEffect(() => {
-    if (!userId || !favoritesInitialized || favoritesLoading || !favoritesSnapshotComplete) return;
-    pruneQuickFavorites(userId, favoriteSignature ? favoriteSignature.split("\u0001") : []);
-  }, [userId, favoritesInitialized, favoritesLoading, favoritesSnapshotComplete, favoriteSignature]);
 
   const handleHomeClick = () => {
     if (needsDeferredScopeReset(location.pathname)) {
@@ -114,17 +89,15 @@ export function NavigationRail({
       label: t("common:home", "主页"),
       Icon: LuHouse,
     },
+    automations: {
+      to: RAIL_VIEW_PATHS.automations,
+      label: t("common:agentAutomations", "自动化"),
+      Icon: LuClock,
+    },
     explore: {
       to: RAIL_VIEW_PATHS.explore,
       label: t("common:explorePlaza", "探索"),
       Icon: LuCompass,
-    },
-    favorites: {
-      // Rail 文案用 common 命名空间的既有「收藏」key（不再用 allView.favorites「我的收藏」），
-      // 避免改动侧栏其它位置共享的 allView.favorites。
-      to: RAIL_VIEW_PATHS.favorites,
-      label: t("common:favorite", "收藏"),
-      Icon: LuStar,
     },
   };
   const items = RAIL_NAV_ORDER.map((view) => ({ view, ...itemMeta[view] }));
@@ -164,17 +137,7 @@ export function NavigationRail({
           </NavLink>
         );
       })}
-      {UI_PLUGIN_SPECS.filter(spec => isUiPluginEnabled(uiPlugins, spec.id)).map(spec => {
-        const Icon = spec.id === "music" ? LuMusic : LuCalendar;
-        return <NavLink key={spec.id} to={spec.path} end title={spec.title} aria-label={spec.title}
-          aria-current={location.pathname === spec.path ? "page" : undefined}
-          data-active={location.pathname === spec.path ? "true" : undefined}
-          className="navigation-v2-rail__item">
-          <span className="navigation-v2-rail__icon"><Icon size={17} aria-hidden="true" /></span>
-          <span className="navigation-v2-rail__label">{spec.title}</span>
-        </NavLink>;
-      })}
-      {promoted.filter(item => favoriteKeys.has(item.key)).map(item => {
+      {promoted.map(item => {
         const Icon = quickIcons[item.type as keyof typeof quickIcons] ?? LuLink;
         const isQuickActive = activeQuickKey === item.key;
         return <NavLink key={item.key} to={item.path} className="navigation-v2-rail__item"

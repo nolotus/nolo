@@ -2,7 +2,7 @@
 
 import "../../modal.css";
 import React, { useId, useEffect, useRef, useCallback } from "react";
-import { LuX } from "react-icons/lu";
+import { X as LuX } from "lucide-react";
 import { BaseModal } from "./BaseModal";
 
 type DialogStatus = "info" | "warning" | "error" | "success" | "neutral";

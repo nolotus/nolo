@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as v from "valibot";
 import {
+  CliApiError,
   cliApiRequest,
   formatFields,
   hasFlag,
@@ -11,8 +12,6 @@ import {
   type AppCommandDeps,
 } from "./appCommandShared";
 import { parseCliInput } from "./cliParseArgs";
-
-const enc = (s: string) => encodeURIComponent(s.trim());
 const nonEmpty = v.pipe(v.string(), v.minLength(1));
 
 // ─── Table parity: create / schema / upsert-rows ───
@@ -265,9 +264,162 @@ export async function runMemoryImportCommand(args: string[], deps: AppCommandDep
 
 // ─── Space parity: list / search ───
 
-export async function runSpaceListCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export type SpaceListCommandDeps = AppCommandDeps & {
+  fetchImpl?: typeof fetch;
+  output?: { write(chunk: string): unknown };
+};
+
+async function fetchUserSpaceMembershipsRpc(args: {
+  serverUrl: string;
+  authToken: string;
+  userId: string;
+  fetchImpl?: typeof fetch;
+}): Promise<Array<Record<string, unknown>>> {
+  const baseUrl = args.serverUrl.replace(/\/+$/, "");
+  const fetchFn = args.fetchImpl ?? fetch;
+  const scanPrefix = `usr:${args.userId}:sp:`;
+  const scanUrl = `${baseUrl}/api/v1/db/scan?prefix=${encodeURIComponent(scanPrefix)}&limit=500`;
+
+  let scanResponse: Response;
+  try {
+    scanResponse = await fetchFn(scanUrl, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${args.authToken}`,
+      },
+    });
+  } catch (error) {
+    throw new CliApiError(`Request failed: ${(error as Error).message}`, "NETWORK_ERROR", 0);
+  }
+
+  if (scanResponse.ok) {
+    let scanPayload: unknown;
+    try {
+      scanPayload = await scanResponse.json();
+    } catch {
+      throw new CliApiError(
+        `Invalid non-JSON response (HTTP ${scanResponse.status})`,
+        "INVALID_RESPONSE",
+        scanResponse.status,
+      );
+    }
+    const scanRecord =
+      scanPayload && typeof scanPayload === "object" && !Array.isArray(scanPayload)
+        ? (scanPayload as Record<string, unknown>)
+        : null;
+    if (scanRecord && Array.isArray(scanRecord.entries)) {
+      const results: Array<Record<string, unknown>> = [];
+      for (const entry of scanRecord.entries as Array<Record<string, unknown>>) {
+        if (!entry || entry.tombstone === true) continue;
+        const val = entry.value;
+        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+        const rec = val as Record<string, unknown>;
+        if (rec.isDeleted === true || typeof rec.deletedAt === "number") continue;
+        results.push(rec);
+      }
+      return results;
+    }
+    throw new CliApiError(
+      "Unexpected response format from /api/v1/db/scan",
+      "INVALID_RESPONSE",
+      scanResponse.status,
+    );
+  } else if (scanResponse.status !== 404) {
+    let errPayload: unknown = null;
+    try {
+      errPayload = await scanResponse.json();
+    } catch {
+      errPayload = null;
+    }
+    const record =
+      errPayload && typeof errPayload === "object" && !Array.isArray(errPayload)
+        ? (errPayload as Record<string, unknown>)
+        : null;
+    const errorObj =
+      record && typeof record.error === "object" && record.error !== null
+        ? (record.error as Record<string, unknown>)
+        : {};
+    const message =
+      (typeof errorObj.message === "string" ? errorObj.message : "") ||
+      (typeof record?.error === "string" ? record.error : "") ||
+      (typeof record?.message === "string" ? record.message : "") ||
+      `Request failed (HTTP ${scanResponse.status})`;
+    const code =
+      (typeof errorObj.code === "string" ? errorObj.code : "") ||
+      (typeof record?.code === "string" ? record.code : "") ||
+      `HTTP_${scanResponse.status}`;
+    throw new CliApiError(message, code, scanResponse.status);
+  }
+
+  // Explicit 404-only fallback for older servers without /api/v1/db/scan
+  const url = `${baseUrl}/rpc/getUserSpaceMemberships`;
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${args.authToken}`,
+      },
+      body: JSON.stringify({ userId: args.userId }),
+    });
+  } catch (error) {
+    throw new CliApiError(`Request failed: ${(error as Error).message}`, "NETWORK_ERROR", 0);
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new CliApiError(
+      `Invalid non-JSON response (HTTP ${response.status})`,
+      "INVALID_RESPONSE",
+      response.status,
+    );
+  }
+
+  const record =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
+
+  if (!response.ok || record?.ok === false || record?.success === false || record?.error) {
+    const errorObj =
+      record && typeof record.error === "object" && record.error !== null
+        ? (record.error as Record<string, unknown>)
+        : {};
+    const message =
+      (errorObj.message as string) ||
+      (typeof record?.error === "string" ? record.error : "") ||
+      (typeof record?.message === "string" ? record.message : "") ||
+      `Request failed (HTTP ${response.status})`;
+    const code = (errorObj.code as string) || `HTTP_${response.status}`;
+    throw new CliApiError(message, code, response.status);
+  }
+
+  if (Array.isArray(payload)) {
+    return payload as Array<Record<string, unknown>>;
+  }
+  if (record) {
+    if (Array.isArray(record.data)) return record.data as Array<Record<string, unknown>>;
+    if (Array.isArray(record.memberships)) return record.memberships as Array<Record<string, unknown>>;
+    if (Array.isArray(record.spaces)) return record.spaces as Array<Record<string, unknown>>;
+  }
+
+  throw new CliApiError(
+    "Unexpected response format from /rpc/getUserSpaceMemberships",
+    "INVALID_RESPONSE",
+    response.status,
+  );
+}
+
+export async function runSpaceListCommand(
+  args: string[],
+  deps: SpaceListCommandDeps,
+): Promise<number> {
+  const out = deps.output ?? process.stdout;
   if (hasHelpArg(args)) {
-    process.stdout.write("Usage: nolo space list [--limit <n>] [--json]\n");
+    out.write("Usage: nolo space list [--limit <n>] [--json]\n");
     return 0;
   }
   try {
@@ -275,29 +427,32 @@ export async function runSpaceListCommand(args: string[], deps: AppCommandDeps):
       limit: { flag: "--limit", type: "number" },
     });
     const { serverUrl, authToken, userId } = resolveCliContext(args, deps.env);
-    const data = await cliApiRequest({
+    const raw = await fetchUserSpaceMembershipsRpc({
       serverUrl,
       authToken,
-      path: `/api/v1/db/query/${enc(userId)}`,
-      method: "POST",
-      query: { limit: String(limit ?? 100) },
-      body: { type: "space" },
+      userId,
+      fetchImpl: deps.fetchImpl,
     });
-    const raw = Array.isArray((data.data as any)?.data)
-      ? (data.data as any).data
-      : Array.isArray(data.data)
-        ? (data.data as any[])
-        : [];
-    outputResult(data, hasFlag(args, "--json"), () => {
-      const spaces = raw.filter((s: any) => s && !s.deletedAt);
-      if (spaces.length === 0) {
-        process.stdout.write("No spaces found.\n");
-        return;
-      }
-      for (const s of spaces) {
-        process.stdout.write(`- ${s.id ?? s.spaceId ?? s.dbKey}  ${s.name ?? s.title ?? "Untitled"}\n`);
-      }
-    });
+    const activeSpaces = raw.filter((s) => s && !s.deletedAt);
+    const maxItems = Math.max(0, Math.floor(limit ?? 100));
+    const spaces = activeSpaces.slice(0, maxItems);
+    outputResult(
+      { spaces, count: spaces.length, total: activeSpaces.length },
+      hasFlag(args, "--json"),
+      () => {
+        if (spaces.length === 0) {
+          out.write("No spaces found.\n");
+          return;
+        }
+        for (const s of spaces) {
+          const id = String(s.spaceId ?? s.id ?? s.dbKey ?? "-");
+          const name = String(s.spaceName ?? s.name ?? s.title ?? "Untitled");
+          const role = typeof s.role === "string" && s.role ? ` (${s.role})` : "";
+          out.write(`- ${id}  ${name}${role}\n`);
+        }
+      },
+      out,
+    );
     return 0;
   } catch (err) {
     printCliError(err);

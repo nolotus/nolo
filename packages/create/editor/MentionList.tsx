@@ -14,7 +14,7 @@ import {
 } from "@floating-ui/react";
 import { useAppSelector } from "app/store";
 import { useWebTheme } from "app/theme/webTheme";
-import { LuFile, LuBot, LuWrench, LuLayoutGrid } from "react-icons/lu"; // Changed LuLayout to LuLayoutGrid
+import { File as LuFile, Bot as LuBot, Wrench as LuWrench, LayoutGrid as LuLayoutGrid } from "lucide-react"; // Changed LuLayout to LuLayoutGrid
 import {
     placementEnterTravel,
     placementToTransformOrigin,

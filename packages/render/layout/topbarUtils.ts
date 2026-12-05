@@ -82,8 +82,6 @@ export const getContentKeyType = (
   if (pageKey.startsWith("meta")) return "meta";
   if (pageKey.startsWith("dialog")) return "dialog";
   if (pageKey.startsWith("task")) return "task";
-  // legacy cybot- 内容键一律按 agent 处理
-  if (pageKey.startsWith("cybot")) return "agent";
   if (pageKey.startsWith("agent")) return "agent";
   return "other";
 };

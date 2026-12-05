@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { LuMonitor } from "react-icons/lu";
+import { Monitor as LuMonitor } from "lucide-react";
 
 import { getIsDesktopApp } from "app/utils/env";
 import {

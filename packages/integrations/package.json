@@ -9,7 +9,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "fast-xml-parser": "^5.9.0",
-    "yahoo-finance2": "^4.0.5"
+    "fast-xml-parser": "^5.12.1"
   }
 }

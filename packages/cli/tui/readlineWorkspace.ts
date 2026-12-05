@@ -60,7 +60,11 @@ import {
   type TurnRequest,
 } from "core/chat/internalTurnEvent";
 import { checkStaleRun, listRunRecordsAsync, readRunRecord } from "../agentRunControl";
-import { prefetchAgentCatalog } from "./agentCatalog";
+import {
+  prefetchAgentCatalog,
+  readCachedAgentCatalogEntries,
+} from "./agentCatalog";
+import { buildAgyAcpSessionKey } from "../client/cliProviderHelpers";
 import {
   formatComposerAttachmentLine,
   readImagePaths,
@@ -766,6 +770,19 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   const titleEnabled = (output as { isTTY?: boolean }).isTTY === true
     && !["0", "false"].includes((titleEnv.NOLO_TUI_TITLE ?? "").trim().toLowerCase());
   const TITLE_SPINNER_INTERVAL_MS = 200;
+  const TITLE_SUFFIX_BLOCKED = " · 需接管 — Nolo";
+  const TITLE_SUFFIX_ERROR = " · 失败需处理 — Nolo";
+  const TITLE_SUFFIX_IDLE = " — Nolo";
+  const TITLE_SUFFIX_WIDTH_BLOCKED = displayWidth(TITLE_SUFFIX_BLOCKED);
+  const TITLE_SUFFIX_WIDTH_ERROR = displayWidth(TITLE_SUFFIX_ERROR);
+  const TITLE_SUFFIX_WIDTH_IDLE = displayWidth(TITLE_SUFFIX_IDLE);
+  const TITLE_WORKING_SUFFIXES = TITLE_SPINNER_FRAMES.map((frame) => ` · ${frame} — Nolo`);
+  const TITLE_WORKING_SUFFIX_WIDTHS = TITLE_WORKING_SUFFIXES.map((suffix) => displayWidth(suffix));
+  let cachedRawTitleLabel: string | null = null;
+  let cachedCleanTitleLabel = "";
+  let cachedClippedLabelSource: string | null = null;
+  let cachedClippedLabelMaxWidth = -1;
+  let cachedClippedLabelPrefix = "";
   let titleFrameIndex = 0;
   let titleAnimTimer: ReturnType<typeof setInterval> | null = null;
   const stopTitleAnimation = () => {
@@ -817,14 +834,38 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       !rawDialogLabel || rawDialogLabel === "new"
         ? basename(state.cwd) || "Nolo"
         : rawDialogLabel;
-    const label = stripAnsi(rawLabel).replace(/[\x00-\x1f\x7f-\x9f]+/g, " ");
-    const frame = TITLE_SPINNER_FRAMES[titleFrameIndex % TITLE_SPINNER_FRAMES.length]!;
-    const suffix = phase === "blocked" ? " · 需接管 — Nolo"
-      : phase === "error" ? " · 失败需处理 — Nolo"
-      : isWorking ? ` · ${frame} — Nolo`
-      : label === "Nolo" ? "" : " — Nolo";
-    // Reserve the status suffix before clipping untrusted dialog text.
-    const currentTitle = takeDisplayWidth(label, 80 - displayWidth(suffix)).prefix + suffix;
+    if (rawLabel !== cachedRawTitleLabel) {
+      cachedRawTitleLabel = rawLabel;
+      cachedCleanTitleLabel = stripAnsi(rawLabel).replace(/[\x00-\x1f\x7f-\x9f]+/g, " ");
+    }
+    const label = cachedCleanTitleLabel;
+    let suffix: string;
+    let suffixWidth: number;
+    if (phase === "blocked") {
+      suffix = TITLE_SUFFIX_BLOCKED;
+      suffixWidth = TITLE_SUFFIX_WIDTH_BLOCKED;
+    } else if (phase === "error") {
+      suffix = TITLE_SUFFIX_ERROR;
+      suffixWidth = TITLE_SUFFIX_WIDTH_ERROR;
+    } else if (isWorking) {
+      const frameIdx = titleFrameIndex % TITLE_WORKING_SUFFIXES.length;
+      suffix = TITLE_WORKING_SUFFIXES[frameIdx]!;
+      suffixWidth = TITLE_WORKING_SUFFIX_WIDTHS[frameIdx]!;
+    } else if (label === "Nolo") {
+      suffix = "";
+      suffixWidth = 0;
+    } else {
+      suffix = TITLE_SUFFIX_IDLE;
+      suffixWidth = TITLE_SUFFIX_WIDTH_IDLE;
+    }
+    // Reserve the status suffix before clipping untrusted dialog text; cache clipped prefix across spinner ticks.
+    const maxLabelWidth = 80 - suffixWidth;
+    if (label !== cachedClippedLabelSource || maxLabelWidth !== cachedClippedLabelMaxWidth) {
+      cachedClippedLabelSource = label;
+      cachedClippedLabelMaxWidth = maxLabelWidth;
+      cachedClippedLabelPrefix = takeDisplayWidth(label, maxLabelWidth).prefix;
+    }
+    const currentTitle = cachedClippedLabelPrefix + suffix;
     if (currentTitle === lastSentTitle) return;
     lastSentTitle = currentTitle;
     try {
@@ -1902,6 +1943,91 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     emitCommandOutput,
   };
 
+  const maybeSwitchAgyAcp = (previousAgentKey: string, nextAgentKey: string) => {
+    // 测试注入了自定义 agentRunner 时绝不拉起或触碰真实外部 agy 进程。
+    if (options.agentRunner) return;
+    const cached = readCachedAgentCatalogEntries();
+    if (!cached?.length) return;
+    const prevEntry = cached.find((item) => item.key === previousAgentKey);
+    const nextEntry = cached.find((item) => item.key === nextAgentKey);
+    const prevWasAgy = prevEntry?.cliProvider?.trim().toLowerCase() === "agy";
+    const nextIsAgy = nextEntry?.cliProvider?.trim().toLowerCase() === "agy";
+    if (!prevWasAgy && !nextIsAgy) return;
+
+    const env = options.env ?? process.env;
+    const cwd = process.cwd();
+    const prevPendingKey = buildAgyAcpSessionKey({ agentKey: previousAgentKey, cwd });
+    const prevDialogKey = state.dialogId
+      ? buildAgyAcpSessionKey({ dialogId: state.dialogId, agentKey: previousAgentKey, cwd })
+      : null;
+    const nextKey = buildAgyAcpSessionKey({
+      dialogId: state.dialogId,
+      agentKey: nextAgentKey,
+      cwd,
+    });
+
+    void import("../../ai/agent/cliExecutor")
+      .then(
+        async ({
+          closeAgyAcpSession,
+          isAgyAcpEnabled,
+          isAgyAcpProcessPerSessionEnabled,
+          isAgyAcpSharedDaemonEnabled,
+          prewarmAgyAcpSession,
+          prewarmSharedAgySession,
+        }) => {
+          if (!isAgyAcpEnabled(env)) return;
+          if (isAgyAcpSharedDaemonEnabled(env)) {
+            // 共享守护进程模式下精准预热目标 sessionKey（session/new + model + thought_level + auto），
+            // 回车发首条消息时本地 RPC 开销为 0ms。
+            if (nextIsAgy) {
+              await prewarmSharedAgySession(nextKey, {
+                cwd,
+                env,
+                model: nextEntry?.model || undefined,
+                yolo: true,
+              });
+            }
+            return;
+          }
+          // 非共享且非 --process-per-session 模式下切离旧 agy agent 时主动释放槽位。
+          if (prevWasAgy && !isAgyAcpProcessPerSessionEnabled(env)) {
+            await closeAgyAcpSession(prevPendingKey).catch(() => {});
+            if (prevDialogKey && prevDialogKey !== prevPendingKey) {
+              await closeAgyAcpSession(prevDialogKey).catch(() => {});
+            }
+          }
+          if (nextIsAgy) {
+            await prewarmAgyAcpSession(nextKey, {
+              cwd,
+              env,
+              model: nextEntry?.model || undefined,
+              yolo: true,
+            });
+          }
+        },
+      )
+      .catch(() => {});
+  };
+
+  // 启动即后台暖机共享 agy acp 进程（仅当本地目录已存在 agy agent 且非测试注入 runner）：
+  // 首次切换/发消息时 Language Server 已热身，新会话握手仅 ~14ms。
+  if (!options.agentRunner) {
+    const cachedAtBoot = readCachedAgentCatalogEntries();
+    if (cachedAtBoot?.some((item) => item.cliProvider?.trim().toLowerCase() === "agy")) {
+      const bootEnv = options.env ?? process.env;
+      const bootTimer = setTimeout(() => {
+        void import("../../ai/agent/cliExecutor")
+          .then(({ isAgyAcpSharedDaemonEnabled, prewarmSharedAgyDaemon }) => {
+            if (!isAgyAcpSharedDaemonEnabled(bootEnv)) return;
+            return prewarmSharedAgyDaemon({ cwd: process.cwd(), env: bootEnv, yolo: true });
+          })
+          .catch(() => {});
+      }, 300);
+      (bootTimer as { unref?: () => void }).unref?.();
+    }
+  }
+
   const persistExplicitAgentSwitch = (previousAgentKey: string) => {
     if (state.agentKey === previousAgentKey) return false;
     persistAgentSelection(
@@ -1909,6 +2035,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       options.env ?? process.env,
       options.saveAgentSelection,
     );
+    maybeSwitchAgyAcp(previousAgentKey, state.agentKey);
     return true;
   };
 
@@ -2479,6 +2606,13 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       // dispose 走不到，交互分支 finally 后直接 return）。dispose 本身幂等，
       // finish() 被重复调用（input end/close + finally）不会抛也不会重复副作用。
       deployWakeLifecycle.dispose?.();
+      if (!options.agentRunner) {
+        void import("../../ai/agent/cliExecutor")
+          .then(({ closeAgyAcpSession, closeSharedAgySession }) =>
+            Promise.all([closeAgyAcpSession(), closeSharedAgySession()]),
+          )
+          .catch(() => {});
+      }
       resolveDone?.();
       clearCollapsedPasteStore(pasteStore);
       resizeTarget.off?.("resize", onResize);

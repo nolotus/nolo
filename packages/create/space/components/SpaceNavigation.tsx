@@ -2,11 +2,11 @@ import "./SpaceNavigation.css";
 import React from "react";
 import { useParams, useNavigate, useLocation } from "app/routing";
 import {
-  LuSettings,
-  LuUsers,
-  LuHouse,
-  LuLayoutGrid,
-} from "react-icons/lu";
+  Settings as LuSettings,
+  Users as LuUsers,
+  House as LuHouse,
+  LayoutGrid as LuLayoutGrid,
+} from "lucide-react";
 import { useAppSelector } from "app/store";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { useSpaceLoading } from "../spaceMembershipStore";

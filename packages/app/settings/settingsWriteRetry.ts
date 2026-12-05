@@ -330,7 +330,7 @@ export const describeSettingsWriteFailure = async ({
   const localSettings: Record<string, unknown> = getRuntimeServerSnapshot(getState() as object);
   const owner = getUserPreferencesStore(getState);
   const localValues = owner.getSession()?.accountId === accountId
-    ? { ...localSettings, ...owner.getSnapshot(), uiPlugins: owner.getRuntimeSnapshot().plugins?.value }
+    ? { ...localSettings, ...owner.getSnapshot() }
     : localSettings;
   const unresolvedKeys = persistedKeys
     .filter((key) => !isSameSettingValue(localValues[key], serverRecord[key]))

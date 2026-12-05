@@ -181,7 +181,7 @@ export const setColumnWidth = (
   } else {
     return;
   }
-  Transforms.setNodes(editor, { columns: newColumns } as Partial<Element>, { at: tablePath });
+  Transforms.setNodes<Element>(editor, { columns: newColumns }, { at: tablePath });
 };
 
 // --- vvvv 方向键导航逻辑 (新增) vvvv ---

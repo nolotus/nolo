@@ -1,6 +1,6 @@
 import { memo, useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuMessageSquare } from "react-icons/lu";
+import { MessageSquare as LuMessageSquare } from "lucide-react";
 import type { Agent } from "app/types";
 import Button from "render/web/ui/Button";
 import { useAgentDialog } from "ai/agent/hooks/useAgentDialog";

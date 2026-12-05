@@ -14,7 +14,7 @@ import { buildRoutableContentPath } from "create/space/contentKeyUtils";
 import { useUserData } from "database/hooks/useUserData";
 import { DataType } from "create/types";
 import type { Agent } from "app/types";
-import { LuCalendarClock, LuRefreshCw } from "react-icons/lu";
+import { CalendarClock as LuCalendarClock, RefreshCw as LuRefreshCw } from "lucide-react";
 import { Select, SelectItem } from "render/web/ui/Select";
 
 // ── 类型 ────────────────────────────────────────────────────────────────────

@@ -10,6 +10,7 @@ import { toErrorMessage } from "core/errorMessage";
 import { isLocalServerUrl } from "core/localOrigins";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { resolvePlatformAuthToken } from "../../../agent-runtime/providerResolution";
+import { registerActiveDesktopLocalConnector } from "../../../desktop-runtime/handlers/desktopLocalConnectorHandler";
 
 type EnvLike = Record<string, string | undefined>;
 type OutputLike = { write(chunk: string): unknown };
@@ -18,6 +19,7 @@ type StartDesktopConnectorDeps = {
   channel?: string;
   configPath?: string;
   defaultServerUrl?: string;
+  deferMs?: number;
   desktopAuthEnv?: EnvLike;
   output?: OutputLike;
   runConnect?: (
@@ -147,24 +149,54 @@ export async function startDesktopLocalConnector(
   }
 
   const runConnect = deps.runConnect ?? (await import("../../../cli/machineCommands")).runMachineConnectCommand;
-  void runConnect(["--ws"], {
-    env: {
-      ...process.env,
-      ...env,
-    },
-    signal: abortController.signal,
-    output: {
-      write(chunk: string) {
-        output.write(`[desktop connector] ${chunk}`);
+  // Defer connector startup past BrowserWindow creation & initial page paint so
+  // synchronous CLI capability probing inside runMachineConnectCommand does not
+  // freeze the embedded HTTP server during cold boot / FCP.
+  const deferMs = deps.deferMs ?? (deps.runConnect ? 0 : 1500);
+  const connectorPromise = (async () => {
+    if (deferMs > 0) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, deferMs);
+        abortController.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
+    if (abortController.signal.aborted) {
+      return 0;
+    }
+    return await runConnect(["--ws"], {
+      env: {
+        ...process.env,
+        NOLO_NODE_KIND: "desktop",
+        ...env,
       },
-    },
-  }).then((exitCode) => {
+      signal: abortController.signal,
+      output: {
+        write(chunk: string) {
+          output.write(`[desktop connector] ${chunk}`);
+        },
+      },
+    });
+  })().then((exitCode) => {
     if (exitCode !== 0) {
       output.write(`[desktop connector] exited with code ${exitCode}\n`);
     }
+    return exitCode;
   }).catch((error) => {
     output.write(`[desktop connector] failed: ${toErrorMessage(error)}\n`);
+    return 1;
   });
+
+  if (env.NOLO_SERVER && env.AUTH_TOKEN) {
+    registerActiveDesktopLocalConnector({
+      serverUrl: env.NOLO_SERVER,
+      authToken: env.AUTH_TOKEN,
+      abortController,
+      connectorPromise,
+    });
+  }
 
   output.write("[desktop connector] autostarted\n");
   return { started: true as const, stop };

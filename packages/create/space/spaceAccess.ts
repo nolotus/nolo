@@ -8,8 +8,14 @@ import { isTombstoneRecord } from "database/tombstones";
 import { selectIdentityToken, selectIdentityUserId } from "identity/selectors";
 import {
   clearSpaceDirectoryScanCache,
+  clearUserSpaceMembershipsScanCache,
+  invalidateMembershipFetchCache,
+  registerMembershipFetchCacheInvalidator,
   scanSpaceDirectoryOnServer,
+  scanUserSpaceMembershipsOnServer,
 } from "./spaceDirectoryScan";
+
+export { scanUserSpaceMembershipsOnServer };
 
 export interface SpaceRemoteAuth {
   token: string | null;
@@ -53,7 +59,13 @@ const membershipFetchCache = new Map<string, Promise<RemoteMembershipFetchResult
 /** 测试隔离用：清空 membership 远程拉取缓存（30s TTL 跨测试会污染断言）。 */
 export const clearMembershipFetchCache = (): void => {
   membershipFetchCache.clear();
+  clearUserSpaceMembershipsScanCache();
 };
+
+registerMembershipFetchCacheInvalidator(() => {
+  membershipFetchCache.clear();
+});
+export { invalidateMembershipFetchCache };
 const MEMBERSHIP_FETCH_CACHE_TTL_MS = 30_000;
 
 /**
@@ -98,6 +110,22 @@ async function fetchMembershipsFromServer(
   timeoutMs: number
 ): Promise<RemoteMembershipFetchResult> {
   if (!token) return { ok: false, memberships: [] };
+  // Wave 2B: primary path uses incremental `GET /api/v1/db/scan?prefix=usr:{userId}:sp:` (+ since).
+  // Falls back to legacy `POST /rpc/getUserSpaceMemberships` only when scan reports unsupported (404/405/501 or non-v1 payload).
+  const scanOutcome = await scanUserSpaceMembershipsOnServer({
+    server,
+    token,
+    userId,
+    timeoutMs,
+  });
+  if (scanOutcome.status === "ok") {
+    return { ok: true, server, memberships: scanOutcome.memberships };
+  }
+  if (scanOutcome.status === "forbidden" || scanOutcome.status === "error") {
+    console.error(`Failed to scan memberships from ${server}: ${scanOutcome.message}`);
+    return { ok: false, memberships: [] };
+  }
+
   googleSessionRequestToken(token, server);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -147,15 +175,26 @@ export const fetchRemoteUserSpaceMemberships = (
   if (cached) return cached;
   const promise = fetchMembershipsFromServer(server, token, userId, timeoutMs);
   membershipFetchCache.set(cacheKey, promise);
-  promise
-    .catch(() => {})
-    .finally(() => {
+  promise.then(
+    (result) => {
+      if (!result.ok) {
+        if (membershipFetchCache.get(cacheKey) === promise) {
+          membershipFetchCache.delete(cacheKey);
+        }
+        return;
+      }
       setTimeout(() => {
         if (membershipFetchCache.get(cacheKey) === promise) {
           membershipFetchCache.delete(cacheKey);
         }
       }, MEMBERSHIP_FETCH_CACHE_TTL_MS);
-    });
+    },
+    () => {
+      if (membershipFetchCache.get(cacheKey) === promise) {
+        membershipFetchCache.delete(cacheKey);
+      }
+    },
+  );
   return promise;
 };
 
@@ -266,20 +305,27 @@ export const fetchAuthoritativeSpaceDirectory = async ({
       spaceId: normalizedSpaceId,
     });
     if (outcome.status === "unsupported") {
-      return fetchAuthoritativeRemoteSpace({
-        servers,
+      const legacySpace = await fetchAuthoritativeRemoteSpace({
+        servers: [server],
         token,
         userId,
         spaceId: normalizedSpaceId,
       });
+      if (legacySpace) return legacySpace;
+      continue;
     }
     if (outcome.status === "forbidden") {
       sawForbidden = outcome.message;
       continue;
     }
     if (outcome.record) {
-      // A directory scan is not a membership snapshot. Keep its contents, but
-      // take the member list from the space body on the same replica.
+      // Wave 2: when `db/scan` already returned authoritative `sp:{spaceId}:mem:*`
+      // records, skip the extra legacy `db/read/space-{spaceId}` round-trip.
+      if (outcome.membersAuthoritative) {
+        return outcome.record;
+      }
+      // Public directory scan or unmigrated legacy server without `sp:*:mem:*`:
+      // hydrate the member list from the legacy space body on the same replica.
       const body = await fetchRemoteSpace(server, token, normalizedSpaceId);
       return {
         ...outcome.record,

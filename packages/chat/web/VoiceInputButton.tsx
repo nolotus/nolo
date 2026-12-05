@@ -4,7 +4,7 @@ import { messageInputStyles } from "./messageInputStyles";
 import { withLiteralClass } from "./withLiteralClass";
 import "./chatStylexEscapeHatch.css";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { LuMic } from "react-icons/lu";
+import { Mic as LuMic } from "lucide-react";
 import { toast } from "app/utils/toast";
 import { useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import { extractCustomId } from "core/prefix";

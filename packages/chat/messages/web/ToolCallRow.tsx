@@ -1,5 +1,5 @@
 import React, { memo, useId, useState } from "react";
-import { LuChevronDown, LuChevronRight } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { asOptionalTrimmedString } from "core/optionalString";
 import ToolMessageContent from "./ToolMessageContent";
 import { safeParse, StatusIcon, withLiteralClass } from "./toolMessageShared";

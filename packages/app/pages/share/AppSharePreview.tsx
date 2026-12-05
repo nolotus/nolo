@@ -2,7 +2,7 @@ import "./AppSharePreview.css";
 import React from "react";
 import { NavLink } from "app/routing";
 import { useTranslation } from "app/i18n/react";
-import { LuExternalLink, LuLayoutDashboard, LuRefreshCw } from "react-icons/lu";
+import { ExternalLink as LuExternalLink, LayoutDashboard as LuLayoutDashboard, RefreshCw as LuRefreshCw } from "lucide-react";
 import Avatar from "render/web/ui/Avatar";
 import { useUserId } from "identity";
 import { formatShareTime, normalizeAuthorName, toSafeTimestamp } from "share/helpers";

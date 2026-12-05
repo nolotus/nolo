@@ -7,7 +7,7 @@
     "billing",
     "chat",
     "cli",
-    "connector-experimental",
+    "connector",
     "core",
     "create",
     "database",

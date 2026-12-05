@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -72,4 +72,47 @@ export const primeElectrobunInstallMetadata = async (
       }
     }
   }
+};
+
+/**
+ * 解析当前桌面端 channel（canary / stable / dev）。
+ *
+ * Windows 打包版在部分 Electrobun 运行时下 `Updater.localInfo.channel()` 会抛出
+ * `"The native core updater is unavailable or could not be configured"`；
+ * 若在启动路径裸调会直接触发 uncaughtException 阻断整个桌面端启动。
+ * 这里按 预热结果 → Updater.localInfo.channel() → 打包 Resources/version.json → "dev"
+ * 的顺序降级解析，保证无原生 updater 时仍能正常启动并识别发布通道。
+ */
+export const resolveDesktopChannel = async (options: {
+  packagedResourcesDir: string;
+  updater: ElectrobunInstallMetadataReader;
+  primedChannel?: string;
+  readTextFile?: (path: string) => string;
+  warn?: (message: string, error?: unknown) => void;
+}): Promise<string> => {
+  const primed = options.primedChannel?.trim();
+  if (primed) return primed;
+
+  try {
+    const channel = await options.updater.localInfo.channel();
+    if (channel?.trim()) return channel.trim();
+  } catch (error) {
+    (options.warn ?? ((message, err) => console.warn(message, err)))(
+      "[desktop] Updater.localInfo.channel() unavailable; falling back to packaged version.json",
+      error,
+    );
+  }
+
+  const versionPath = join(options.packagedResourcesDir, "version.json");
+  try {
+    const raw = (options.readTextFile ?? ((path) => readFileSync(path, "utf8")))(versionPath);
+    const parsed = JSON.parse(raw) as { channel?: unknown };
+    if (typeof parsed?.channel === "string" && parsed.channel.trim()) {
+      return parsed.channel.trim();
+    }
+  } catch {
+    // dev / unpackaged build has no version.json
+  }
+
+  return "dev";
 };

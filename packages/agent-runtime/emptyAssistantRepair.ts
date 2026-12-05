@@ -264,3 +264,35 @@ export function resolveTruncatedReasoningTailLog(
   }
   return null;
 }
+
+export const HOLLOW_TOOL_INTENT_REPAIR_PROMPT =
+  "Do not narrate an intended tool call without actually invoking it. Call the required tool now, or provide the complete verified answer directly.";
+
+const HOLLOW_TOOL_INTENT_EN_RE =
+  /^(?:(?:sure|okay|ok|alright|got it)[!.,]?\s+)?(?:(?:i(?:'ll| will|'m going to| am going to|'m| am)|let me|going to)\s+(?:(?:first|quickly|now|go ahead and)\s+)?)?(?:read(?:ing)?|check(?:ing)?|inspect(?:ing)?|look(?:ing)?\s+(?:at|into|up)|take\s+a\s+look\s+at|open(?:ing)?|search(?:ing)?|find(?:ing)?|grep(?:ping)?|run(?:ning)?|execut(?:e|ing)|examin(?:e|ing)|view(?:ing)?|list(?:ing)?|fetch(?:ing)?|verif(?:y|ying))\b/i;
+
+const HOLLOW_TOOL_INTENT_ZH_RE =
+  /^(?:(?:好的|明白|收到)[，,。！!]?\s*)?(?:我(?:先|来|马上|现在|将|这就|去|帮你|先帮你)?(?:读取|读一下|查看|查一下|检查|看一下|搜索|搜一下|打开|运行|执行|排查)|让我(?:先|来)?(?:读取|查看|检查|看一下|搜索|打开|运行))/u;
+
+/**
+ * Detects a short, single-paragraph "narrate-and-stop" response (e.g.
+ * "I'll read the file." / "我先查看一下这个文件。") emitted with zero tool_calls
+ * when tools are available. Strictly bounded to <= 160 chars with no code
+ * blocks, lists, tables, or questions so concise real answers and clarifying
+ * questions never false-positive.
+ */
+export function isHollowToolIntentNarration(content: string | undefined): boolean {
+  if (typeof content !== "string") return false;
+  const trimmed = content.trim();
+  if (!trimmed || trimmed.length > 160) return false;
+  if (
+    trimmed.includes("\n") ||
+    trimmed.includes("```") ||
+    trimmed.includes("|") ||
+    trimmed.includes("?") ||
+    trimmed.includes("？")
+  ) {
+    return false;
+  }
+  return HOLLOW_TOOL_INTENT_EN_RE.test(trimmed) || HOLLOW_TOOL_INTENT_ZH_RE.test(trimmed);
+}

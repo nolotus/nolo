@@ -11,18 +11,18 @@ import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
 
 import {
-  LuUser,
-  LuKeyRound,
-  LuMail,
-  LuClipboard,
-  LuClipboardCheck,
-  LuGlobe,
-  LuPencil,
-  LuCheck,
-  LuX,
-  LuExternalLink,
-  LuTriangleAlert,
-} from "react-icons/lu";
+  User as LuUser,
+  KeyRound as LuKeyRound,
+  Mail as LuMail,
+  Clipboard as LuClipboard,
+  ClipboardCheck as LuClipboardCheck,
+  Globe as LuGlobe,
+  Pencil as LuPencil,
+  Check as LuCheck,
+  X as LuX,
+  ExternalLink as LuExternalLink,
+  TriangleAlert as LuTriangleAlert,
+} from "lucide-react";
 
 import { useAppDispatch, useAppSelector } from "app/store";
 import {

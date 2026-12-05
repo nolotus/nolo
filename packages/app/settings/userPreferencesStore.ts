@@ -1,6 +1,4 @@
-import { ReactReduxContext } from "react-redux";
-import { normalizeUiPlugins, type UiPlugins } from "app/plugins/uiPlugins";
-import type { AccountSessionSnapshot } from "core/accountSession";
+import { ReactReduxContext } from "core/plainStoreReact";
 import { MEDIA_ALLOWANCE_MAX } from "./mediaAllowanceClient";
 import type { SettingsWriteFailure } from "./settingTypes";
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
@@ -147,11 +145,7 @@ const sameSession = (a: UserPreferencesSession | null, b: UserPreferencesSession
 
 type PersistPreferences = (patch: UserPreferencePatch, expected: UserPreferencesSession) => Promise<unknown>;
 
-const ABSENT_PLUGINS = Object.freeze(normalizeUiPlugins(undefined));
-type PluginPublication = { value: UiPlugins; accountId: string; generation?: number };
-
 type PreferenceRuntime = {
-  plugins: PluginPublication | null;
   autoApproveCredits: number;
   serverAuthorityEchoSeq: number;
   localIntentEpoch: number;
@@ -159,7 +153,7 @@ type PreferenceRuntime = {
   lastWriteFailure: SettingsWriteFailure | null;
 };
 const DEFAULT_RUNTIME: PreferenceRuntime = Object.freeze({
-  plugins: null, autoApproveCredits: 0, serverAuthorityEchoSeq: 0,
+  autoApproveCredits: 0, serverAuthorityEchoSeq: 0,
   localIntentEpoch: 0, localIntentKeyEpochs: Object.freeze({}), lastWriteFailure: null,
 });
 
@@ -205,14 +199,6 @@ export function createUserPreferencesStore(initialPersist?: PersistPreferences) 
   return {
     getSnapshot: () => snapshot,
     getRuntimeSnapshot: () => runtime,
-    getUiPlugins: (identity: AccountSessionSnapshot | null): UiPlugins => {
-      const plugin = runtime.plugins;
-      return plugin && identity?.transition === "idle" && plugin.accountId === identity.activeAccountId &&
-        plugin.generation === identity.sessionGeneration ? plugin.value : ABSENT_PLUGINS;
-    },
-    publishUiPlugins: (plugin: PluginPublication) => publishRuntime({
-      plugins: Object.freeze({ ...plugin, value: Object.freeze(normalizeUiPlugins(plugin.value)) }),
-    }),
     bumpLocalIntentEpoch: (keys: readonly string[]) => {
       const localIntentEpoch = runtime.localIntentEpoch + 1;
       const localIntentKeyEpochs = { ...runtime.localIntentKeyEpochs };
@@ -239,7 +225,7 @@ export function createUserPreferencesStore(initialPersist?: PersistPreferences) 
     },
     setSession: (next: UserPreferencesSession | null) => {
       if (sameSession(session, next)) return;
-      runtime = Object.freeze({ ...runtime, plugins: null, ...(session ? { autoApproveCredits: 0 } : {}) });
+      runtime = Object.freeze({ ...runtime, ...(session ? { autoApproveCredits: 0 } : {}) });
       session = next;
       snapshot = DEFAULT_USER_PREFERENCES;
       notify();
@@ -305,11 +291,6 @@ export function useEnabledSkills(): string[] {
   return useMemo(() => resolveUserEnabledSkills(enabledSkills === undefined
     ? { enabledPromptSkills }
     : { enabledSkills }), [enabledPromptSkills, enabledSkills]);
-}
-
-export function useUiPluginsForSession(identity: AccountSessionSnapshot | null): UiPlugins {
-  const owner = useUserPreferencesActions();
-  return useSyncExternalStore(owner.subscribe, () => owner.getUiPlugins(identity), () => ABSENT_PLUGINS);
 }
 
 export function useAutoApproveCredits(): number {

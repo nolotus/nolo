@@ -241,7 +241,12 @@ export function hasDirectOpenAiCompatibleProvider(env: EnvLike) {
   );
 }
 
-export function resolveAgentProviderMode(agentConfig: AgentRuntimeAgentConfig): AgentProviderMode {
+export function resolveAgentProviderMode(
+  agentConfig: Pick<
+    AgentRuntimeAgentConfig,
+    "apiSource" | "cliProvider" | "provider" | "customProviderUrl"
+  > & { key?: string },
+): AgentProviderMode {
   // cliProvider 白名单防御：机器派发 payload 的 cliProvider 是服务端
   // `cliProvider ?? provider` 兜底产物。平台 agent（provider="nolo"）会带出
   // cliProvider:"nolo"，若不设防会被判成 CLI 模式，平台代理通道被跳过、

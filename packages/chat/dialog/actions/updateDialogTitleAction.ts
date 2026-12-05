@@ -1,6 +1,7 @@
 // chat/dialogs/updateDialogTitleAction.ts
 
 import { runLlm } from "ai/agent/agentSlice";
+import { isInternalNoticeMessage } from "ai/agent/dispatchIntent";
 import type { RootState } from "app/store";
 import { selectIdentityUserId } from "identity/selectors";
 import {
@@ -55,7 +56,12 @@ const getMessageContextForTitle = (
     : [];
 
   const normalized = flattened
-    .filter((msg: any) => msg?.role !== "tool" && !isAssistantToolStub(msg))
+    .filter(
+      (msg: any) =>
+        msg?.role !== "tool" &&
+        !isAssistantToolStub(msg) &&
+        !(msg?.role === "user" && isInternalNoticeMessage(msg))
+    )
     .map((msg: any) => {
       const textContent = serializeMessageContent(msg?.content, "[图片]");
       if (!textContent) return null;

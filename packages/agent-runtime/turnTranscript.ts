@@ -14,6 +14,7 @@
  * 3. persisted(...) 返回 raw 的持久化形态（首条 user 消息换成 paste 展开），
  *    不修改内部状态。
  */
+import { TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX } from "./toolDiscovery";
 import { withoutToolImages } from "./toolImages";
 import type {
   AgentRuntimeChatMessage,
@@ -60,6 +61,11 @@ export type TurnTranscript = {
   push(msg: AgentRuntimeChatMessage): void;
   /** 追加工具消息：先经 capTool（单条输出硬上限）裁剪，再两本账同步。 */
   pushTool(msg: ToolImageMessage): void;
+  /**
+   * 仅在发送视图（working）末尾的最后一条 tool 消息正文后追加客观状态尾行（如每轮 Meter）。
+   * 不修改持久化原文 raw，不触碰此前已发送轮次的历史前缀（保护 KV Prefix Cache）。
+   */
+  appendWorkingToolFooter(footer: string): boolean;
   /** 撤回最后一次追加（两本账同步各弹一条），返回发送视图弹出的消息。 */
   popLast(): AgentRuntimeChatMessage | undefined;
   /**
@@ -116,6 +122,25 @@ export function createTurnTranscript(args: {
       const capped = cap(msg);
       working.push(capped);
       raw.push(withoutToolImages(capped));
+    },
+    appendWorkingToolFooter: (footer) => {
+      if (!footer) return false;
+      for (let i = working.length - 1; i >= 0; i--) {
+        const msg = working[i];
+        if (msg?.role !== "tool") break;
+        if (
+          msg.toolName === TOOL_DISCOVERY_CALL_NAME ||
+          msg.tool_call_id?.startsWith(TOOL_DISCOVERY_ID_PREFIX)
+        ) {
+          continue;
+        }
+        if (typeof msg.content === "string") {
+          const nextContent = msg.content ? `${msg.content}\n${footer}` : footer;
+          working[i] = { ...msg, content: nextContent };
+          return true;
+        }
+      }
+      return false;
     },
     popLast: () => {
       raw.pop();

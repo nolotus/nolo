@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import type { Key } from "react-aria-components";
-import { LuBoxes, LuBot, LuLoaderCircle, LuStar } from "react-icons/lu";
+import { Boxes as LuBoxes, Bot as LuBot, LoaderCircle as LuLoaderCircle, Star as LuStar } from "lucide-react";
 import { useNavigate } from "app/routing";
 import {
   enableNextStackNavViewTransition,
@@ -49,7 +49,7 @@ const resolveContentIcon = (entry: Extract<SidebarPaletteEntry, { kind: "content
   if (entry.contentKey.startsWith("dialog-")) return ITEM_ICONS.dialog;
   if (entry.contentKey.startsWith("page-")) return ITEM_ICONS.page;
   if (entry.contentKey.startsWith("meta-")) return ITEM_ICONS.table;
-  if (entry.contentKey.startsWith("agent-") || entry.contentKey.startsWith("cybot-")) {
+  if (entry.contentKey.startsWith("agent-")) {
     return ITEM_ICONS.agent;
   }
   if (entry.contentKey.startsWith("app-")) return ITEM_ICONS.app;

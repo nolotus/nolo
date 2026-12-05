@@ -131,6 +131,34 @@ export interface NoloPageAppendResult {
   markdown?: string;
 }
 
+export interface NoloSpaceQueryParams {
+  /** 1..100 (default 20). */
+  limit?: number;
+}
+
+export interface NoloSpaceDocumentItem {
+  contentKey: string;
+  title: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  updatedAt: number;
+}
+
+export interface NoloSpaceQueryResult {
+  alias: string;
+  items: NoloSpaceDocumentItem[];
+}
+
+export interface NoloSpaceGetResult {
+  alias: string;
+  contentKey: string;
+  title: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  markdown: string;
+  updatedAt: number;
+}
+
 export interface NoloAttachmentDescribeResult {
   alias: string;
   fileName: string;
@@ -174,6 +202,12 @@ export interface NoloPageClient {
   append(params: NoloPageAppendParams, options?: NoloSdkCallOptions): Promise<NoloPageAppendResult>;
 }
 
+/** Read-only Space document collection client (`kind: "space"` binding). */
+export interface NoloSpaceClient {
+  query(params?: NoloSpaceQueryParams, options?: NoloSdkCallOptions): Promise<NoloSpaceQueryResult>;
+  get(contentKey: string, options?: NoloSdkCallOptions): Promise<NoloSpaceGetResult>;
+}
+
 export interface NoloAttachmentClient {
   describe(options?: NoloSdkCallOptions): Promise<NoloAttachmentDescribeResult>;
   read(options?: NoloSdkCallOptions): Promise<NoloAttachmentReadResult>;
@@ -211,6 +245,7 @@ export interface NoloAppSdk {
   table(alias: string): NoloTableClient;
   page(alias: string): NoloPageClient;
   attachment(alias: string): NoloAttachmentClient;
+  space(alias: string): NoloSpaceClient;
   agent(alias: string): NoloAgentClient;
   close(): void;
 }
@@ -275,6 +310,14 @@ export function createNoloAppSdk(config: { transport: NoloAppRuntimeTransport })
           transport.invoke(alias, "describe", {}, { ...options, resourceKind: "attachment" }),
         read: (options) =>
           transport.invoke(alias, "read", {}, { ...options, resourceKind: "attachment" }),
+      };
+    },
+    space(alias: string): NoloSpaceClient {
+      return {
+        query: (params = {}, options) =>
+          transport.invoke(alias, "query", params as Record<string, unknown>, { ...options, resourceKind: "space" }),
+        get: (contentKey, options) =>
+          transport.invoke(alias, "get", { contentKey }, { ...options, resourceKind: "space" }),
       };
     },
     agent(alias: string): NoloAgentClient {

@@ -22,38 +22,6 @@ const toComparableTimestamp = (data: any): number => {
   );
 };
 
-export const partitionReadServers = ({
-  allServers,
-  preferredServerOrigin,
-}: {
-  allServers: string[];
-  preferredServerOrigin?: string | null;
-}): {
-  preferredServer: string | null;
-  fallbackServers: string[];
-  orderedServersForLocalHit: string[];
-} => {
-  const preferredServer =
-    typeof preferredServerOrigin === "string" &&
-    preferredServerOrigin.trim().length > 0
-      ? normalizeServerOrigin(preferredServerOrigin)
-      : null;
-
-  const fallbackServers = preferredServer
-    ? allServers.filter(
-        (server) => normalizeServerOrigin(server) !== preferredServer
-      )
-    : allServers;
-
-  return {
-    preferredServer,
-    fallbackServers,
-    orderedServersForLocalHit: preferredServer
-      ? [preferredServer, ...fallbackServers]
-      : fallbackServers,
-  };
-};
-
 export const compareRemoteRecordsByComparableTime = (
   left: any,
   right: any
@@ -87,9 +55,6 @@ export const hasRecordBodyPayload = (record: any): boolean => {
 
 /**
  * 本地副本只有元数据投影时，它不能遮蔽带正文的权威记录。
- *
- * 症状：本地缓存里的 summary 投影与权威记录 updatedAt 完全相同 → 只比时间的
- * 替换判定保留本地投影 → 页面标题正确、正文为空。
  *
  * 边界：
  * - 只作用于页面记录；其它类型记录的既有判定不变。
@@ -143,33 +108,34 @@ export const isDialogSummaryDowngrade = (candidate: any, baseline: any): boolean
   !isTombstoneRecord(candidate) && !isTombstoneRecord(baseline) &&
   !hasFullDialogPayload(candidate) && hasFullDialogPayload(baseline);
 
+export const isTableMetaRecord = (record: any): boolean => {
+  if (!record || typeof record !== "object") return false;
+  if (typeof record.type === "string") return record.type === "table";
+  return typeof record.dbKey === "string" && (record.dbKey.startsWith("meta-") || record.dbKey.startsWith("table-"));
+};
+
+export const hasTableMetaSchemaPayload = (record: any): boolean =>
+  Boolean(record && typeof record === "object" && Array.isArray(record.columns));
+
+export const isTableMetaSummaryDowngrade = (candidate: any, baseline: any): boolean =>
+  isTableMetaRecord(candidate) && isTableMetaRecord(baseline) &&
+  !isTombstoneRecord(candidate) && !isTombstoneRecord(baseline) &&
+  !hasTableMetaSchemaPayload(candidate) && hasTableMetaSchemaPayload(baseline);
+
+export const shouldPreferRemoteTableMetaOverLocalProjection = (
+  localData: any,
+  remoteData: any,
+): boolean => {
+  if (!isTableMetaRecord(localData) || !isTableMetaRecord(remoteData)) return false;
+  if (isTombstoneRecord(localData) || isTombstoneRecord(remoteData)) return false;
+  if (!hasTableMetaSchemaPayload(remoteData) || hasTableMetaSchemaPayload(localData)) return false;
+  return compareRemoteRecordsByComparableTime(localData, remoteData) <= 0;
+};
+
 // A list write must not compare against the old summary while a detail write
 // is replacing it. Both cache paths use the same per-dialog write queue.
 export const withDialogCacheWrite = <T>(dbKey: string, task: () => Promise<T>) =>
   isDialogRecordKey(dbKey) ? runKeyed(`dialog-client-cache:${dbKey}`, task) : task();
-
-export const pickBestSettledRemoteRecord = ({
-  settledResults,
-  isBetterCandidate,
-}: {
-  settledResults: PromiseSettledResult<any>[];
-  isBetterCandidate: (current: any, latest: any) => boolean;
-}): { data: any; index: number } | null => {
-  const validResults = settledResults
-    .map((result, index) => ({
-      data: result.status === "fulfilled" ? result.value : null,
-      index,
-    }))
-    .filter((item) => item.data !== null && typeof item.data === "object");
-
-  if (validResults.length === 0) return null;
-
-  const latest = validResults.reduce((best, current) =>
-    isBetterCandidate(current.data, best.data) ? current : best
-  );
-
-  return { index: latest.index, data: latest.data };
-};
 
 export const shouldReplaceLocalWithRemoteRecord = ({
   localData,
@@ -184,39 +150,21 @@ export const shouldReplaceLocalWithRemoteRecord = ({
 }): boolean => {
   if (!remoteData || typeof remoteData !== "object") return false;
   if (!localData || typeof localData !== "object") return true;
-  // 只有元数据的本地投影（无 slateData / content）不得遮蔽带正文的权威记录。
+  // 只有元数据的本地投影（无 slateData / content 或无 table columns）不得遮蔽完整权威记录。
   if (shouldPreferRemoteBodyOverLocalProjection(localData, remoteData)) return true;
+  if (shouldPreferRemoteTableMetaOverLocalProjection(localData, remoteData)) return true;
   // Only the single-record endpoint can vouch for a legacy full record whose
   // shape is indistinguishable from a list projection, e.g. after a clear.
-  if (!fromDetailRead && isDialogSummaryDowngrade(remoteData, localData)) return false;
+  if (!fromDetailRead && (isDialogSummaryDowngrade(remoteData, localData) || isTableMetaSummaryDowngrade(remoteData, localData))) return false;
   if (isDialogSummaryDowngrade(localData, remoteData) &&
       getRecordTimestamp(remoteData) === getRecordTimestamp(localData)) return true;
   return isRemoteNewer(remoteData, localData);
 };
 
-export const shouldReplicateLocalRecord = ({
-  localData,
-  remoteData,
-  remoteTargetCount,
-}: {
-  localData: any;
-  remoteData: any;
-  remoteTargetCount: number;
-}): boolean =>
-  !!localData && !remoteData && remoteTargetCount > 0;
-
-const compactUniqueServers = (
-  servers: Array<string | null | undefined>
-): string[] => {
-  const out: string[] = [];
-  for (const server of servers) {
-    if (typeof server !== "string" || server.trim().length === 0) continue;
-    const normalized = normalizeServerOrigin(server);
-    if (!out.includes(normalized)) out.push(normalized);
-  }
-  return out;
-};
-
+/**
+ * Under A2-Thin single-home-authority, resolve at most ONE authoritative server:
+ * authorityServer > serverOrigin > first configured server.
+ */
 export const planAuthorityReadServers = ({
   allServers,
   authorityServer,
@@ -225,5 +173,11 @@ export const planAuthorityReadServers = ({
   allServers: string[];
   authorityServer?: string | null;
   serverOrigin?: string | null;
-}): string[] =>
-  compactUniqueServers([authorityServer, serverOrigin, ...allServers]);
+}): string[] => {
+  for (const candidate of [authorityServer, serverOrigin, ...allServers]) {
+    if (typeof candidate !== "string" || candidate.trim().length === 0) continue;
+    const normalized = normalizeServerOrigin(candidate);
+    if (normalized) return [normalized];
+  }
+  return [];
+};

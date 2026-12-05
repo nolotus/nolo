@@ -44,36 +44,22 @@ const requireTableIdentity = (args: { tenantId?: string; tableId?: string }, thu
 
 export const queryTableRowsFunctionSchema = {
   name: "queryTableRows",
-  description: "查询指定表中的行，支持简单字段过滤、排序、分页和返回指定列。",
+  description: "查询表行，支持精确过滤、排序、分页与选列。",
   parameters: {
     type: "object",
     properties: {
-      tenantId: { type: "string", description: "租户 ID。聊天场景中必须显式传入。" },
-      tableId: { type: "string", description: "表 ID。聊天场景中必须显式传入。" },
-      table: { type: "string", description: "表 ID 或 meta-tenantId-tableId；兼容 Nolo CLI 参数。" },
-      metaKey: { type: "string", description: "表 meta key；兼容 table。" },
-      row: { type: "string", description: "可选 rowId 或 row-* dbKey，只查一行。" },
-      filters: {
-        type: "object",
-        description: "按列名做精确匹配过滤，例如 {\"status\":\"todo\"}。",
-      },
-      columns: {
-        type: "array",
-        items: { type: "string" },
-        description: "可选：只返回这些列。",
-      },
-      limit: { type: "number", description: "最多返回多少行，默认 20，最大 200。" },
-      offset: { type: "number", description: "从第几行开始返回，默认 0。" },
-      includeBaseFields: {
-        type: "boolean",
-        description: "配合 columns 使用。设为 false 时不额外返回 dbKey/rowId/tenantId/tableId/createdAt/updatedAt，适合任务表概览。",
-      },
-      sortBy: { type: "string", description: "排序字段，默认 updatedAt。" },
-      sortOrder: {
-        type: "string",
-        enum: ["asc", "desc"],
-        description: "排序方向，默认 desc。",
-      },
+      tenantId: { type: "string", description: "租户 ID（聊天必填）。" },
+      tableId: { type: "string", description: "表 ID（聊天必填）。" },
+      table: { type: "string", description: "表 ID 或 meta-tenantId-tableId。" },
+      metaKey: { type: "string", description: "表 meta key。" },
+      row: { type: "string", description: "单行 rowId 或 row-* dbKey。" },
+      filters: { type: "object", description: "列名精确过滤（如 {\"status\":\"todo\"}）。" },
+      columns: { type: "array", items: { type: "string" }, description: "仅返回指定列。" },
+      limit: { type: "number", description: "行数上限（默认 20，最大 200）。" },
+      offset: { type: "number", description: "起始偏移（默认 0）。" },
+      includeBaseFields: { type: "boolean", description: "配合 columns：false 省略系统基础字段。" },
+      sortBy: { type: "string", description: "排序字段（默认 updatedAt）。" },
+      sortOrder: { type: "string", enum: ["asc", "desc"], description: "排序方向（默认 desc）。" },
     },
   },
 };

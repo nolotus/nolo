@@ -1,6 +1,12 @@
 import i18n from "app/i18n/runtime";
 import { toolRegistry } from ".";
 import { canonicalizeToolNames } from "./toolNameAliases";
+import {
+  buildManageMemoryFunctionSchema,
+  LEGACY_MEMORY_TOOL_NAMES,
+  resolveAllowedManageMemoryActions,
+  shouldConsolidateMemoryTools,
+} from "./manageMemoryToolSchema";
 import { sanitizeToolForProvider } from "./toolSchemaCompatibility";
 
 /** Per (language, toolName) translated function schema — avoids re-walking i18n on every turn. */
@@ -85,12 +91,14 @@ function currentI18nLanguage(): string {
   return typeof i18n.language === "string" ? i18n.language : "";
 }
 
-function translateSchemaCached(schema: any): any {
+function translateSchemaCached(schema: any, variantKey?: string): any {
   if (!schema || typeof schema !== "object") return schema;
   const toolName = typeof schema.name === "string" ? schema.name : "";
   if (!toolName) return translateSchema(schema);
 
-  const cacheKey = `${currentI18nLanguage()}\0${toolName}`;
+  const cacheKey = variantKey
+    ? `${currentI18nLanguage()}\0${toolName}\0${variantKey}`
+    : `${currentI18nLanguage()}\0${toolName}`;
   const hit = translatedFunctionCache.get(cacheKey);
   if (hit) return hit;
 
@@ -167,8 +175,35 @@ export const prepareTools = (
     return cached.slice();
   }
 
-  const prepared = canonicalNames
+  const consolidateMemory = shouldConsolidateMemoryTools(canonicalNames, disabledToolNames);
+  const allowedMemoryActions = consolidateMemory
+    ? resolveAllowedManageMemoryActions(canonicalNames, disabledToolNames)
+    : [];
+  const legacyMemorySet = new Set<string>(LEGACY_MEMORY_TOOL_NAMES);
+  let emittedManageMemory = false;
+  const effectiveNames: string[] = [];
+  for (const toolName of canonicalNames) {
+    if (consolidateMemory && (toolName === "manageMemory" || legacyMemorySet.has(toolName))) {
+      if (!emittedManageMemory && allowedMemoryActions.length > 0) {
+        effectiveNames.push("manageMemory");
+        emittedManageMemory = true;
+      }
+      continue;
+    }
+    effectiveNames.push(toolName);
+  }
+
+  const prepared = effectiveNames
     .map((toolName: string) => {
+      if (toolName === "manageMemory" && consolidateMemory && allowedMemoryActions.length > 0) {
+        const regTool = toolRegistry.manageMemory;
+        if (!regTool) return regTool;
+        const narrowedSchema = buildManageMemoryFunctionSchema({ actions: allowedMemoryActions });
+        return {
+          ...regTool,
+          function: translateSchemaCached(narrowedSchema, allowedMemoryActions.join(",")),
+        };
+      }
       const regTool = toolRegistry[toolName];
       if (!regTool) {
         // 未知/已废弃工具名（如改名后的历史遗留配置）被静默忽略。

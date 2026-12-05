@@ -165,7 +165,7 @@ export async function detectCurrentMachineId(env: EnvLike): Promise<string | und
   const fromEnv = (env.NOLO_CURRENT_MACHINE_ID || env.NOLO_MACHINE_ID || "").trim();
   if (fromEnv) return fromEnv;
   try {
-    const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+    const { detectMachineInfo } = await import("connector/machineInfo");
     const machine = await detectMachineInfo({ probeLaunchable: true });
     return asOptionalTrimmedString(machine?.machineId);
   } catch {
@@ -377,6 +377,11 @@ export type RunAgentTurnOptions = {
    * 缺省 = 沿用 agent 记录里的既有配置。
    */
   reasoningEffortOverride?: ReasoningEffort | null;
+  /**
+   * 覆盖值的来源。`"explicit"` = 调用方/CLI 显式传参（可以覆盖记录里的固定档）；
+   * 缺省按 `"difficulty"` 处理（难度联动值不越权覆盖用户固定档）。
+   */
+  reasoningEffortOrigin?: "explicit" | "difficulty";
   /**
    * Optional hook / override for post-turn heap release (testing and custom runtimes).
    */

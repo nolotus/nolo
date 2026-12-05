@@ -400,6 +400,7 @@ function wrapLoadAgentConfigWithReasoningEffortOverride(
   adapter: AgentRuntimeHostAdapter,
   targetAgentKey: string,
   override: ReasoningEffort,
+  origin: "explicit" | "difficulty",
 ): AgentRuntimeHostAdapter {
   return {
     ...adapter,
@@ -411,6 +412,7 @@ function wrapLoadAgentConfigWithReasoningEffortOverride(
         provider: config.provider,
         model: config.model,
         recordReasoningEffort: config.reasoning_effort,
+        origin,
       });
       // 覆盖逻辑（含 rawRecord 一并覆盖）的真值在 ai/agent/defaultReasoningEffort：
       // 这里只负责「读配置时套用、不写回记录」。
@@ -1942,6 +1944,12 @@ export function describeLocalRunFailure(
         `The server returned a successful response but did not acknowledge the owner route. Check server version or proxy configuration, ${SERVER_FALLBACK_HINT}\n`
       );
     }
+    if (/(?:Local CLI provider\b|\bACP\b).*(?:total timeout|timed out|stalled \(no output)/i.test(message)) {
+      return (
+        `${RUN_UNAVAILABLE_PREFIX} (${message}). ${NO_FALLBACK} ` +
+        `The local CLI turn hit its timeout or stall watchdog (not a local credential or config problem). Send again (or say "continue") to resume in the same conversation.\n`
+      );
+    }
     // Socket/network deaths mid-stream are upstream transport failures —
     // telling the user to "fix the local credential/config" points the
     // investigation in the wrong direction (this exact wording misled a real
@@ -2491,6 +2499,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
         adapter,
         options.agentKey,
         options.reasoningEffortOverride,
+        options.reasoningEffortOrigin ?? "difficulty",
       );
     }
     if (adapter) adapter = applyEphemeralIfRequested(options, adapter);
@@ -2831,7 +2840,8 @@ async function executeLocalAgentTurnForCliWithAdapter(
       runtimeContext: runtimeContextWithOwnership,
       ...(prepareDirectWorkMemorySource ? { prepareDirectWorkMemorySource } : {}),
       ...(prepareDirectWorkMemorySource && freshDialog && !options.continueDialogId &&
-          !options.spaceId && options.freshLocalWorkRecallQuery !== undefined
+          !options.spaceId && options.freshLocalWorkRecallQuery !== undefined &&
+          !isCliProviderAgentConfig(poolAgentConfig)
         ? { recallFreshWorkContext: async (message) => {
             try {
               if (!await prepareDirectWorkMemorySource(message)) return undefined;
@@ -2897,6 +2907,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
           // 记录压缩观测事件，turn 结束时由 turnOutput.finish() 渲染一行 dim 摘要。
           turnOutput.recordCompaction(event);
         }
+        turnOutput.emitJsonlLoopEvent(event);
         options.onLoopEvent?.(event);
       },
       // Even a non-interactive CLI run needs a stable lifetime for host MCP sessions.

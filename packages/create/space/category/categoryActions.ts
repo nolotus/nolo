@@ -1,12 +1,13 @@
 // store/space/actions/categoryActions.ts
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { ulid } from "ulid";
-import type { AppDispatch, RootState } from "app/store";
 import type { Category, Contents, SpaceContent, SpaceData, ULID } from "app/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys";
-import { patch, read } from "database/dbSlice";
+import * as dbSlice from "database/dbSlice";
+import { MAX_DB_MUTATE_OPS, mutateDbOps, spCatKey } from "../dbMutateClient";
+import { isRemoteAccountSpace, syncLocalSpaceEntityCache as syncLocalSpaceCache } from "../spaceRemoteSync";
 import { UNCATEGORIZED_ID } from "../constants";
 import { checkSpaceMembership } from "../utils/permissions";
 // Wave D: currentSpaceId/currentSpace 已剥至 module store。
@@ -144,6 +145,7 @@ export const toggleCategoryCollapse = createAsyncThunk(
   /**
    * 添加新分类
    */
+
 export const addCategory = createAsyncThunk(
   "space/addCategory",
     async (
@@ -171,7 +173,7 @@ export const addCategory = createAsyncThunk(
       }
 
       const spaceKey = createSpaceKey.space(spaceId);
-      const spaceData: SpaceData = await dispatch(read({
+      const spaceData: SpaceData = await dispatch(dbSlice.read({
         dbKey: spaceKey
       })).unwrap();
       checkSpaceMembership(spaceData, currentUserId);
@@ -194,15 +196,40 @@ export const addCategory = createAsyncThunk(
         updatedAt: nowISO,
       };
 
-      const updatedSpaceData = await dispatch(
-        patch({
-          dbKey: spaceKey,
-          changes: {
-            categories: { [newCategoryId]: newCategory },
-            updatedAt: nowISO,
+      let updatedSpaceData: SpaceData;
+      if (isRemoteAccountSpace(spaceData, rootState)) {
+        const res = await mutateDbOps(rootState, [
+          {
+            op: "put",
+            key: spCatKey(spaceId, newCategoryId),
+            value: { name: name.trim(), order: finalOrder },
           },
-        })
-      ).unwrap();
+        ]);
+        const effectiveUpdatedAt = res?.applied?.[0]?.updatedAt ?? Date.now();
+        const effectiveCat: Category = {
+          name: newCategory.name,
+          order: finalOrder,
+          updatedAt: effectiveUpdatedAt as unknown as string,
+        };
+        updatedSpaceData = await syncLocalSpaceCache(thunkAPI, spaceKey, {
+          ...spaceData,
+          categories: {
+            ...(spaceData.categories ?? {}),
+            [newCategoryId]: effectiveCat,
+          },
+          updatedAt: effectiveUpdatedAt,
+        });
+      } else {
+        updatedSpaceData = await dispatch(
+          dbSlice.patch({
+            dbKey: spaceKey,
+            changes: {
+              categories: { [newCategoryId]: newCategory },
+              updatedAt: nowISO,
+            },
+          })
+        ).unwrap();
+      }
 
       // New categories default expanded. Seed both module store (Wave A) and
       // localStorage so changeSpace / hard reload cannot re-apply the
@@ -249,7 +276,7 @@ export const deleteCategory = createAsyncThunk(
       if (!categoryId.trim()) throw new Error("无效的 categoryId。");
 
       const spaceKey = createSpaceKey.space(spaceId);
-      const spaceData: SpaceData = await dispatch(read({
+      const spaceData: SpaceData = await dispatch(dbSlice.read({
         dbKey: spaceKey
       })).unwrap();
       checkSpaceMembership(spaceData, currentUserId);
@@ -281,9 +308,39 @@ export const deleteCategory = createAsyncThunk(
         if (contentsChanged) changes.contents = contentsPatch as Contents;
       }
 
-      const updatedSpaceData = await dispatch(
-        patch({ dbKey: spaceKey, changes })
-      ).unwrap();
+      let updatedSpaceData: SpaceData;
+      if (isRemoteAccountSpace(spaceData, rootState)) {
+        const res = await mutateDbOps(rootState, [
+          { op: "tombstone", key: spCatKey(spaceId, categoryId) },
+        ]);
+        const effectiveUpdatedAt = res?.applied?.[0]?.updatedAt ?? Date.now();
+        const nextCategories = { ...(spaceData.categories ?? {}) };
+        delete nextCategories[categoryId];
+        let nextContents = spaceData.contents;
+        if (spaceData.contents) {
+          const updatedContents: Record<string, any> = { ...spaceData.contents };
+          let touched = false;
+          for (const key in updatedContents) {
+            if (updatedContents[key]?.categoryId === categoryId) {
+              const copy = { ...updatedContents[key], updatedAt: effectiveUpdatedAt };
+              delete copy.categoryId;
+              updatedContents[key] = copy;
+              touched = true;
+            }
+          }
+          if (touched) nextContents = updatedContents as Contents;
+        }
+        updatedSpaceData = await syncLocalSpaceCache(thunkAPI, spaceKey, {
+          ...spaceData,
+          categories: nextCategories,
+          ...(nextContents !== undefined ? { contents: nextContents } : {}),
+          updatedAt: effectiveUpdatedAt,
+        });
+      } else {
+        updatedSpaceData = await dispatch(
+          dbSlice.patch({ dbKey: spaceKey, changes })
+        ).unwrap();
+      }
 
       // Wave A: 从 module store 读，删后写回 module store + localStorage
       const collapsedCategories = { ...getCollapsedCategories() };
@@ -321,7 +378,7 @@ export const updateCategoryName = createAsyncThunk(
       if (!trimmedName) throw new Error("分类名称不能为空或仅包含空格。");
 
       const spaceKey = createSpaceKey.space(spaceId);
-      const spaceData: SpaceData = await dispatch(read({
+      const spaceData: SpaceData = await dispatch(dbSlice.read({
         dbKey: spaceKey
       })).unwrap();
       checkSpaceMembership(spaceData, currentUserId);
@@ -332,20 +389,47 @@ export const updateCategoryName = createAsyncThunk(
       }
 
       const nowISO = new Date().toISOString();
+      const nextCategory: Category = {
+        ...existingCategory,
+        name: trimmedName,
+        updatedAt: nowISO,
+      };
       const changes = {
         categories: {
-          [categoryId]: {
-            ...existingCategory,
-            name: trimmedName,
-            updatedAt: nowISO,
-          },
+          [categoryId]: nextCategory,
         },
         updatedAt: nowISO,
       };
 
-      const updatedSpaceData = await dispatch(
-        patch({ dbKey: spaceKey, changes })
-      ).unwrap();
+      let updatedSpaceData: SpaceData;
+      const rootState = getState();
+      if (isRemoteAccountSpace(spaceData, rootState)) {
+        const res = await mutateDbOps(rootState, [
+          {
+            op: "patch",
+            key: spCatKey(spaceId, categoryId),
+            value: { name: trimmedName },
+          },
+        ]);
+        const effectiveUpdatedAt = res?.applied?.[0]?.updatedAt ?? Date.now();
+        const effectiveCat: Category = {
+          ...nextCategory,
+          name: trimmedName,
+          updatedAt: effectiveUpdatedAt as unknown as string,
+        };
+        updatedSpaceData = await syncLocalSpaceCache(thunkAPI, spaceKey, {
+          ...spaceData,
+          categories: {
+            ...(spaceData.categories ?? {}),
+            [categoryId]: effectiveCat,
+          },
+          updatedAt: effectiveUpdatedAt,
+        });
+      } else {
+        updatedSpaceData = await dispatch(
+          dbSlice.patch({ dbKey: spaceKey, changes })
+        ).unwrap();
+      }
 
       syncCurrentSpace(spaceId, updatedSpaceData);
       return { spaceId, updatedSpaceData };
@@ -376,7 +460,7 @@ export const reorderCategories = createAsyncThunk(
       }
 
       const spaceKey = createSpaceKey.space(spaceId);
-      const spaceData: SpaceData = await dispatch(read({
+      const spaceData: SpaceData = await dispatch(dbSlice.read({
         dbKey: spaceKey
       })).unwrap();
       checkSpaceMembership(spaceData, currentUserId);
@@ -416,9 +500,66 @@ export const reorderCategories = createAsyncThunk(
         updatedAt: nowISO,
       };
 
-      const updatedSpaceData = await dispatch(
-        patch({ dbKey: spaceKey, changes })
-      ).unwrap();
+      let updatedSpaceData: SpaceData;
+      if (isRemoteAccountSpace(spaceData, stateRoot)) {
+        const changedCats = Object.entries(updatedCategoriesChanges).filter(
+          ([catId, cat]) => cat && currentCategories[catId]?.order !== cat.order,
+        );
+        if (changedCats.length === 0) {
+          return { spaceId, updatedSpaceData: spaceData };
+        }
+        // Single atomic C1+ batch when <= MAX_DB_MUTATE_OPS; chunked sequentially if > 100.
+        const nowMs = Date.now();
+        const mergedCategories: Record<string, Category | null> = { ...currentCategories };
+        let maxUpdatedAt = 0;
+        let committedCount = 0;
+        try {
+          for (let offset = 0; offset < changedCats.length; offset += MAX_DB_MUTATE_OPS) {
+            const chunk = changedCats.slice(offset, offset + MAX_DB_MUTATE_OPS);
+            const res = await mutateDbOps(
+              stateRoot,
+              chunk.map(([catId, cat]) => ({
+                op: "patch" as const,
+                key: spCatKey(spaceId, catId),
+                value: { order: cat!.order },
+              })),
+            );
+            const appliedByKey = new Map(
+              (res?.applied ?? []).map((item) => [item.key, item.updatedAt]),
+            );
+            for (const [catId, cat] of chunk) {
+              const serverTs = appliedByKey.get(spCatKey(spaceId, catId));
+              const ts = typeof serverTs === "number" ? serverTs : nowMs;
+              if (ts > maxUpdatedAt) maxUpdatedAt = ts;
+              mergedCategories[catId] = {
+                ...currentCategories[catId]!,
+                order: cat!.order,
+                updatedAt: ts as unknown as string,
+              };
+            }
+            committedCount += chunk.length;
+          }
+        } catch (err) {
+          if (committedCount > 0) {
+            const partialSpace = await syncLocalSpaceCache(thunkAPI, spaceKey, {
+              ...spaceData,
+              categories: mergedCategories,
+              updatedAt: maxUpdatedAt || nowMs,
+            });
+            syncCurrentSpace(spaceId, partialSpace);
+          }
+          throw err;
+        }
+        updatedSpaceData = await syncLocalSpaceCache(thunkAPI, spaceKey, {
+          ...spaceData,
+          categories: mergedCategories,
+          updatedAt: maxUpdatedAt || nowMs,
+        });
+      } else {
+        updatedSpaceData = await dispatch(
+          dbSlice.patch({ dbKey: spaceKey, changes })
+        ).unwrap();
+      }
 
       syncCurrentSpace(spaceId, updatedSpaceData);
       return { spaceId, updatedSpaceData };

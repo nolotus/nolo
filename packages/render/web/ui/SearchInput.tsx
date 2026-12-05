@@ -1,7 +1,7 @@
 // render/web/ui/SearchInput.tsx
 import * as stylex from "@stylexjs/stylex";
 import React, { useId, useRef, useState } from "react";
-import { LuX, LuSearch } from "react-icons/lu";
+import { X as LuX, Search as LuSearch } from "lucide-react";
 import Button from "./Button";
 
 import { searchInputStyles } from "./searchInput.styles";

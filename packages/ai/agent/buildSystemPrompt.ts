@@ -314,7 +314,7 @@ export const buildSystemPromptContext = (options: {
 
   return compileContextLayers([
     // 顶部固定平台层（唯一真源见 agent-runtime/platformStaticPromptLayers.ts）。
-    ...buildPlatformStaticContextLayers(),
+    ...buildPlatformStaticContextLayers({ toolNames: agentTools }),
     { id: "identity", owner: "platform", cacheScope: "session", content: identitySection },
     { id: "user-response-language", owner: "platform", cacheScope: "session", content: buildUserResponseLanguageContext({ language: safeLanguage }) },
     { id: "startup-protocol", owner: "platform", cacheScope: "static", content: startupProtocol },

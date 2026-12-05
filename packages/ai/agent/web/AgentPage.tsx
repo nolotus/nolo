@@ -27,7 +27,7 @@ import { createUserKey } from "database/keys";
 import { DataType } from "create/types";
 import { useUserData } from "database/hooks/useUserData";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
-import { deleteDialog } from "chat/dialog/dialogSlice";
+import { deleteDbKey } from "app/hooks/deleteDbKey";
 import { getPublicProviderLabel } from "ai/llm/providerDisplay";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { sanitizeOptionalModelString } from "core/sanitizeModelString";
@@ -39,7 +39,6 @@ import { asTrimmedString } from "core/trimmedString";
 
 // 新增：对话 + 收藏
 import { useAgentDialog } from "ai/agent/hooks/useAgentDialog";
-import AgentFavoriteButton from "app/favorite/AgentFavoriteButton";
 import { updateAgent } from "ai/agent/agentSlice";
 import { toast } from "app/utils/toast";
 import AgentPublishDialog, {
@@ -65,29 +64,29 @@ import { Dialog } from "render/web/ui/modal/Dialog";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 import AgentForm from "ai/agent/web/AgentForm";
 import {
-  LuMessageSquare,
-  LuPencil,
-  LuCalendarDays,
-  LuCpu,
-  LuCoins,
-  LuImage,
-  LuUser,
-  LuTerminal,
-  LuLaptop,
-  LuBookOpen,
-  LuShieldCheck,
-  LuWrench,
-  LuActivity,
-  LuMail,
-  LuInbox,
-  LuTrash2,
-  LuGlobe,
-  LuLock,
-  LuBrain,
-  LuCopy,
-  LuPlay,
-  LuPause,
-} from "react-icons/lu";
+  MessageSquare as LuMessageSquare,
+  Pencil as LuPencil,
+  CalendarDays as LuCalendarDays,
+  Cpu as LuCpu,
+  Coins as LuCoins,
+  Image as LuImage,
+  User as LuUser,
+  Terminal as LuTerminal,
+  Laptop as LuLaptop,
+  BookOpen as LuBookOpen,
+  ShieldCheck as LuShieldCheck,
+  Wrench as LuWrench,
+  Activity as LuActivity,
+  Mail as LuMail,
+  Inbox as LuInbox,
+  Trash2 as LuTrash2,
+  Globe as LuGlobe,
+  Lock as LuLock,
+  Brain as LuBrain,
+  Copy as LuCopy,
+  Play as LuPlay,
+  Pause as LuPause,
+} from "lucide-react";
 import { formatPriceAmount, formatModelCostPerMillion, resolveAgentTokenPriceBreakdown } from "ai/llm/getPricing";
 import {
   buildAgentDialogHistory,
@@ -551,7 +550,7 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
     if (!deleteDialogKey) return;
     setIsDeletingDialog(true);
     try {
-      await dispatch(deleteDialog(deleteDialogKey)).unwrap();
+      await dispatch(deleteDbKey(deleteDialogKey));
       setDeletedDialogKeys((prev) => new Set([...prev, deleteDialogKey]));
       setActivityRefreshCounter((c) => c + 1);
       setManageModalPage(0);
@@ -1363,11 +1362,7 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
               </div>
 
               <div {...stylex.props(styles.headerActionsTop)}>
-                <AgentFavoriteButton
-                  agentKey={currentKey}
-                  {...stylex.props(styles.favBtn)}
-                  iconSize={20}
-                />
+
               </div>
             </div>
 

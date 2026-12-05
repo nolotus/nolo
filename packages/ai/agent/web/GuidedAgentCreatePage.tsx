@@ -1,7 +1,7 @@
 import React from "react";
 import { useTranslation } from "app/i18n/react";
 import { useLocation } from "app/routing";
-import { LuSettings } from "react-icons/lu";
+import { Settings as LuSettings } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import AgentForm from "./AgentForm";
 import { buildAgentFormDataFromGuidedDraft } from "ai/agent/guidedCreation/draft";

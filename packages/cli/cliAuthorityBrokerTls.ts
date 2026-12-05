@@ -1,10 +1,38 @@
-import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
+import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { SecureContextOptions } from "node:tls";
 
 type Identity = { cert: string; key: string };
+
+const CERT_VALIDITY_DAYS = 365;
+const CERT_ROTATE_BEFORE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isIdentityReusable(identity: Identity, nowMs = Date.now()): boolean {
+  try {
+    const x509 = new X509Certificate(identity.cert);
+    const validToMs = Date.parse(x509.validTo);
+    if (!Number.isFinite(validToMs)) return false;
+    return validToMs - nowMs > CERT_ROTATE_BEFORE_EXPIRY_MS;
+  } catch {
+    return false;
+  }
+}
+
+async function generateLocalBrokerIdentity(): Promise<Identity> {
+  const { generate } = await import("selfsigned");
+  const notBeforeDate = new Date();
+  const notAfterDate = new Date(notBeforeDate.getTime() + CERT_VALIDITY_DAYS * 24 * 60 * 60 * 1000);
+  const certificate = await generate([{ name: "commonName", value: "localhost" }], {
+    keyType: "ec",
+    curve: "P-384",
+    algorithm: "sha384",
+    notBeforeDate,
+    notAfterDate,
+  });
+  return { cert: certificate.cert, key: certificate.private };
+}
 
 export async function loadCliAuthorityBrokerTls(metadataPath: string): Promise<SecureContextOptions> {
   const runDirectory = dirname(metadataPath);
@@ -40,24 +68,33 @@ export async function loadCliAuthorityBrokerTls(metadataPath: string): Promise<S
     }
     return JSON.parse(await readFile(identityPath, "utf8")) as Identity;
   }
-  let identity: Identity;
+  let identity: Identity | null = null;
+  let needsRotation = false;
   try {
-    identity = await readIdentity();
+    const existing = await readIdentity();
+    if (isIdentityReusable(existing)) {
+      identity = existing;
+    } else {
+      needsRotation = true;
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    const { generate } = await import("selfsigned");
-    const certificate = await generate([{ name: "commonName", value: "localhost" }], {
-      algorithm: "sha256",
-      notAfterDate: new Date("2099-01-01"),
-    });
+  }
+
+  if (!identity) {
+    const generated = await generateLocalBrokerIdentity();
     const temporary = join(directory, randomUUID());
-    await writeFile(temporary, JSON.stringify({ cert: certificate.cert, key: certificate.private }), { mode: 0o600, flag: "wx" });
+    await writeFile(temporary, JSON.stringify(generated), { mode: 0o600, flag: "wx" });
     try {
-      await link(temporary, identityPath);
+      if (needsRotation) {
+        await rename(temporary, identityPath);
+      } else {
+        await link(temporary, identityPath);
+      }
     } catch (linkError) {
       if ((linkError as NodeJS.ErrnoException).code !== "EEXIST") throw linkError;
     } finally {
-      await unlink(temporary);
+      await unlink(temporary).catch(() => {});
     }
     identity = await readIdentity();
   }

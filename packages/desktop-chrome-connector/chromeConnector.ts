@@ -44,28 +44,35 @@ export const NOLO_CHROME_CONNECTOR_EXTENSION_ID = "ahpdoopadkamnglhlacfjdfnonpjd
  */
 export const NOLO_FIREFOX_CONNECTOR_EXTENSION_ID = "nolo-browser-connector@nolo.chat";
 /**
- * Extension ids the desktop client accepts during the handshake: the Chrome store id and the Firefox
- * Gecko id. Either build is a first-class connector; matching any of them means "the Nolo connector".
+ * Identifier reported by Nolo Desktop's built-in Electrobun browser RPC bridge.
+ */
+export const NOLO_DESKTOP_BROWSER_CONNECTOR_ID = "nolo-desktop-browser@nolo.chat";
+/**
+ * Extension ids the desktop client accepts during the handshake: Chrome, Firefox, and Nolo Desktop's
+ * built-in browser.
  */
 export const NOLO_CONNECTOR_EXTENSION_IDS: readonly string[] = [
   NOLO_CHROME_CONNECTOR_EXTENSION_ID,
   NOLO_FIREFOX_CONNECTOR_EXTENSION_ID,
+  NOLO_DESKTOP_BROWSER_CONNECTOR_ID,
 ];
 export const NOLO_CHROME_CONNECTOR_PROTOCOL_VERSION = "2";
 
 /** Connector builds the RPC layer can route to independently. */
-export type ConnectorBrowserTarget = "chrome" | "firefox";
+export type ConnectorBrowserTarget = "chrome" | "firefox" | "desktop";
 
-/** Default RPC ports: Chrome keeps 38947 (the long-standing contract); Firefox gets its own. */
+/** Default RPC ports: Chrome keeps 38947, Firefox gets 38948, Desktop built-in browser gets 38949. */
 export const NOLO_CHROME_CONNECTOR_DEFAULT_PORTS: Record<ConnectorBrowserTarget, number> = {
   chrome: 38947,
   firefox: 38948,
+  desktop: 38949,
 };
 
 /** Extension id each build reports in `connector_info`; used to refuse a misrouted connection. */
 export const CONNECTOR_BROWSER_EXTENSION_IDS: Record<ConnectorBrowserTarget, string> = {
   chrome: NOLO_CHROME_CONNECTOR_EXTENSION_ID,
   firefox: NOLO_FIREFOX_CONNECTOR_EXTENSION_ID,
+  desktop: NOLO_DESKTOP_BROWSER_CONNECTOR_ID,
 };
 
 /**
@@ -85,12 +92,17 @@ function connectorEndpointForBrowser(
   browser: ConnectorBrowserTarget,
   env: Record<string, string | undefined> = process.env,
 ): string {
+  if (browser === "desktop" && env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL) {
+    return env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL;
+  }
   const explicitUrl = env.NOLO_CHROME_CONNECTOR_RPC_URL;
-  if (explicitUrl) return explicitUrl;
+  if (explicitUrl && browser !== "desktop") return explicitUrl;
   const port =
-    browser === "firefox"
-      ? env.NOLO_FIREFOX_CONNECTOR_PORT
-      : env.NOLO_CHROME_CONNECTOR_PORT;
+    browser === "desktop"
+      ? env.NOLO_DESKTOP_BROWSER_CONNECTOR_PORT
+      : browser === "firefox"
+        ? env.NOLO_FIREFOX_CONNECTOR_PORT
+        : env.NOLO_CHROME_CONNECTOR_PORT;
   return `http://127.0.0.1:${port || NOLO_CHROME_CONNECTOR_DEFAULT_PORTS[browser]}/rpc`;
 }
 
@@ -137,6 +149,7 @@ const CHROME_TOOL_ACTIONS: Record<string, string> = {
   browser_click_element: "click",
   browser_type: "type",
   browser_set_select_value: "set_select_value",
+  browser_list_select_options: "read_select_options_list",
   browser_press: "press",
   browser_scroll: "scroll",
   browser_screenshot: "screenshot",
@@ -154,6 +167,7 @@ const CHROME_TOOL_ACTIONS: Record<string, string> = {
   chrome_click: "click",
   chrome_type: "type",
   chrome_set_select_value: "set_select_value",
+  chrome_list_select_options: "read_select_options_list",
   chrome_press: "press",
   chrome_scroll: "scroll",
   chrome_screenshot: "screenshot",
@@ -410,7 +424,11 @@ export function createChromeConnectorClient(args?: {
   const endpoint =
     args?.endpoint ?? connectorEndpointForBrowser(browser);
   const fetchImpl = args?.fetchImpl ?? fetch;
-  const token = args?.token ?? readConnectorToken(args?.tokenPath);
+  const token =
+    args?.token ??
+    (browser === "desktop" && process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN
+      ? process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN
+      : readConnectorToken(args?.tokenPath));
   return {
     async request(action, payload) {
       validateChromeConnectorPayload(action, payload);
@@ -460,6 +478,7 @@ export const REQUIRED_CHROME_CONNECTOR_FEATURES: Record<string, string[]> = {
   open_tab: ["tabs"],
   close_tab: ["tabs"],
   read_page: ["compact_observation_v2"],
+  read_select_options_list: ["compact_observation_v2"],
   click: ["compact_observation_v2", "action_gate"],
   type: ["compact_observation_v2", "action_gate"],
   set_select_value: ["compact_observation_v2", "action_gate"],
@@ -522,6 +541,11 @@ export type ChromeConnectorClientResolver = (
  * their injection in `createVerifiedChromeConnectorClient` when they want the gate).
  */
 export function createChromeConnectorClientResolver(args?: {
+  /**
+   * Default browser target for target-less calls when no `clients.default` override is provided.
+   * When omitted, preserves the historical unpinned ambient endpoint behavior.
+   */
+  defaultBrowser?: ConnectorBrowserTarget;
   clients?: Partial<Record<ConnectorBrowserTarget, ChromeConnectorClient>> & {
     /**
      * Default (no `target`) client; defaults to a verified client over the ambient endpoint.
@@ -533,18 +557,27 @@ export function createChromeConnectorClientResolver(args?: {
 }): ChromeConnectorClientResolver {
   const cache = new Map<ChromeConnectorClientSelector, ChromeConnectorClient>();
   const overrides = args?.clients;
+  const defaultBrowser = args?.defaultBrowser;
   const resolve = (selector: ChromeConnectorClientSelector): ChromeConnectorClient => {
-    const existing = cache.get(selector);
+    const useExplicitDefaultOverride = selector === undefined && Boolean(overrides?.default);
+    const effectiveSelector = useExplicitDefaultOverride ? undefined : (selector ?? defaultBrowser);
+    const cacheKey = useExplicitDefaultOverride ? undefined : effectiveSelector;
+    const existing = cache.get(cacheKey);
     if (existing) return existing;
     let client: ChromeConnectorClient;
-    if (selector === "chrome" || selector === "firefox") {
+    if (
+      effectiveSelector === "chrome" ||
+      effectiveSelector === "firefox" ||
+      effectiveSelector === "desktop"
+    ) {
       // The per-target client is always identity-pinned — whether it came from the endpoint factory
       // or a test override — because the pin is what proves an explicit `target` reached its build.
       const inner =
-        overrides?.[selector] ?? createChromeConnectorClient({ browser: selector });
+        overrides?.[effectiveSelector] ??
+        createChromeConnectorClient({ browser: effectiveSelector });
       client = createVerifiedChromeConnectorClient({
         client: inner,
-        expectedBrowser: selector,
+        expectedBrowser: effectiveSelector,
       });
     } else {
       // Ambient default is verified too — unpinned (either known connector id fits) but still
@@ -554,7 +587,7 @@ export function createChromeConnectorClientResolver(args?: {
         overrides?.default ??
         createVerifiedChromeConnectorClient({ client: createChromeConnectorClient() });
     }
-    cache.set(selector, client);
+    cache.set(cacheKey, client);
     return client;
   };
   return resolve;
@@ -687,10 +720,10 @@ export async function executeChromeConnectorTool(args: {
     const target = typeof rawTarget === "string" && rawTarget.trim().length > 0
       ? rawTarget.trim().toLowerCase()
       : undefined;
-    if (target !== undefined && target !== "chrome" && target !== "firefox") {
+    if (target !== undefined && target !== "chrome" && target !== "firefox" && target !== "desktop") {
       throw createConnectorError(
         "INVALID_BROWSER_TARGET",
-        `browser target must be "chrome" or "firefox", received "${rawTarget}".`,
+        `browser target must be "desktop", "chrome", or "firefox", received "${rawTarget}".`,
         { receivedTarget: rawTarget },
       );
     }

@@ -636,12 +636,14 @@ export async function executeToolCall(args: {
       if (!toolResult) {
         let runtimeContext = input.runtimeContext;
         if (args.getDirectWorkSource && !runtimeContext?.userMessageId &&
-            (toolName === "rememberMemory" || toolName === "queryMemory")) {
+            (toolName === "rememberMemory" || toolName === "queryMemory" || toolName === "manageMemory")) {
           const memoryArgs = parseNoloWorkspaceToolArguments(unwrappedArguments);
+          const isRemember = toolName === "rememberMemory" || (toolName === "manageMemory" && memoryArgs.action === "remember");
+          const isQuery = toolName === "queryMemory" || (toolName === "manageMemory" && memoryArgs.action === "query");
           // Local reads also verify the dialog header, which a fresh direct turn
           // has not saved yet. A server read cannot use a locally saved header.
-          if (memoryArgs.mode === "work" && (toolName === "rememberMemory" ||
-              memoryArgs.storage === undefined || memoryArgs.storage === "local")) {
+          if (memoryArgs.mode === "work" && (isRemember ||
+              (isQuery && (memoryArgs.storage === undefined || memoryArgs.storage === "local")))) {
             const id = await args.getDirectWorkSource();
             throwIfAborted(input);
             if (id) runtimeContext = { ...runtimeContext, userMessageId: id };

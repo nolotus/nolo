@@ -1,6 +1,6 @@
 {
   "name": "nolo-cli",
-  "version": "0.259.0-alpha.1",
+  "version": "0.260.0",
   "type": "module",
   "description": "Agent-first terminal workspace for Nolo",
   "bin": {
@@ -67,19 +67,17 @@
     "tui/**/*.ts",
     "README.md",
     "ai/**/*.ts",
-    "connector-experimental/**/*.ts"
+    "connector/**/*.ts"
   ],
   "publishConfig": {
     "access": "public"
   },
   "dependencies": {
-    "ansi-regex": "^6.3.0",
     "clipboardy": "^5.3.1",
-    "diff": "^8.0.2",
+    "diff": "^9.0.0",
     "lovely-mermaid": "0.3.3",
     "selfsigned": "^5",
-    "string-width": "^8.2.2",
-    "ulid": "^2.3.0"
+    "ulid": "^3.0.2"
   },
   "devDependencies": {
     "bun-types": "latest"

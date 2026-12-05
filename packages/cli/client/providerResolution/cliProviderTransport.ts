@@ -6,12 +6,27 @@
  */
 import {
   CliProviderQuotaError,
-  attachExecutionStoppedPromise, getExecutionStoppedPromise,
+  adoptAgyAcpSession,
+  adoptSharedAgySession,
+  attachExecutionStoppedPromise,
+  executeAgyAcpDirectTurn,
+  getAgyAcpSession,
+  getExecutionStoppedPromise,
+  hasSharedAgySessionHistory,
+  isAgyAcpEnabled,
+  isAgyAcpSharedDaemonEnabled,
   executeCli as defaultExecuteCli,
   executeCliStreaming as defaultExecuteCliStreaming,
   type CliExecuteOptions,
 } from "../../../ai/agent/cliExecutor";
-import { buildPromptForCliProvider, collectCliProviderImageInputs, isCliProviderAgent, resolveCliProviderName } from "../cliProviderHelpers";
+import {
+  buildAgyAcpSessionKey,
+  buildPromptForCliProvider,
+  collectCliProviderImageInputs,
+  extractAgyAcpTurnInput,
+  isCliProviderAgent,
+  resolveCliProviderName,
+} from "../cliProviderHelpers";
 import { type LocalCliStreamingExecutor, logLocalRuntimeDiagnostic } from "../localRuntimeDiagnostics";
 import { toErrorMessage } from "core/errorMessage";
 import type { CliImageInput, LocalCliExecutor } from "../localRuntimeAdapter";
@@ -74,6 +89,69 @@ export const resolveCliProviderTransport: ProviderResolver = async (ctx) => {
           if (options?.onTextDelta && deps.executeCli && !deps.executeCliStreaming) {
             throw new Error("Streaming requests with an injected executeCli require executeCliStreaming");
           }
+
+          // agy 在非注入执行器且未禁用 ACP 时，直连常驻 `agy acp` 会话：
+          // - 复用预热/常驻进程，免去每轮冷启动 `agy --print`；
+          // - 首轮后只发增量 user 消息，不重放历史与 Nolo 本地工具说明；
+          // - 实时透传 thinking（onReasoningDelta）与工具状态（onToolEvent）。
+          const useAgyAcp =
+            provider === "agy" &&
+            !deps.executeCli &&
+            !deps.executeCliStreaming &&
+            isAgyAcpEnabled(deps.env);
+
+          if (useAgyAcp) {
+            const pendingKey = buildAgyAcpSessionKey({
+              agentKey: agentConfig.key,
+              cwd: workspaceRoot,
+            });
+            const sessionKey = buildAgyAcpSessionKey({
+              dialogId: options?.dialogId,
+              agentKey: agentConfig.key,
+              cwd: workspaceRoot,
+            });
+            const useSharedDaemon = isAgyAcpSharedDaemonEnabled(deps.env);
+            if (options?.dialogId) {
+              if (useSharedDaemon) {
+                adoptSharedAgySession(pendingKey, sessionKey);
+              } else {
+                adoptAgyAcpSession(pendingKey, sessionKey);
+              }
+            }
+            const hasExistingHistory = useSharedDaemon
+              ? hasSharedAgySessionHistory(sessionKey)
+              : getAgyAcpSession(sessionKey, {
+                  cwd: workspaceRoot,
+                  env: deps.env,
+                  model: agentConfig.model || undefined,
+                  reasoningEffort,
+                  yolo: true,
+                }).hasHistory();
+            const { systemPrompt, input } = extractAgyAcpTurnInput(messages, {
+              hasExistingHistory,
+              agentSystemPrompt:
+                typeof (agentConfig as { prompt?: unknown }).prompt === "string"
+                  ? (agentConfig as { prompt?: string }).prompt
+                  : undefined,
+            });
+            const result = await executeAgyAcpDirectTurn(sessionKey, input, {
+              ...cliOptions,
+              ...(systemPrompt ? { systemPrompt } : {}),
+              ...(options?.onTextDelta ? { onChunk: options.onTextDelta } : {}),
+              ...(options?.onReasoningDelta
+                ? { onThoughtChunk: options.onReasoningDelta }
+                : {}),
+            });
+            const outcome = {
+              content: result.text,
+              model: agentConfig.model || provider,
+              raw: result.raw,
+              ...(result.usage ? { usage: result.usage } : {}),
+            };
+            const stopped = getExecutionStoppedPromise(result);
+            return stopped ? attachExecutionStoppedPromise(outcome, stopped) : outcome;
+          }
+
           const executeCliStreaming =
             deps.executeCliStreaming ??
             (defaultExecuteCliStreaming as LocalCliStreamingExecutor);

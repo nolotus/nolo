@@ -4,7 +4,7 @@
 // 消息流，渲染为单行系统提示（非用户气泡、非 assistant 消息）。
 import * as stylex from "@stylexjs/stylex";
 import React, { memo } from "react";
-import { LuCheck, LuX } from "react-icons/lu";
+import { Check as LuCheck, X as LuX } from "lucide-react";
 import { decodeTime } from "ulid";
 import { messagesStyles as styles } from "./messagesStyles";
 import { withLiteralClass } from "./toolMessageShared";

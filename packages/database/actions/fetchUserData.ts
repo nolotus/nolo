@@ -1,11 +1,9 @@
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { fetchUserData } from "../client/fetchUserData";
-import { AppThunkApi } from "app/store";
 
 export const fetchUserDataThunk = createAsyncThunk<
     any,
-    { types: string | string[]; userId: string; includeDeleted?: boolean },
-    AppThunkApi
+    { types: string | string[]; userId: string; includeDeleted?: boolean }
 >("db/fetchUserData", async ({ types, userId, includeDeleted }, { extra }) => {
     const { db } = extra;
     if (!db) {

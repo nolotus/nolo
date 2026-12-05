@@ -24,7 +24,7 @@ import { readFileContent, read } from "database/dbSlice";
 import PageLoading from "render/web/ui/PageLoading";
 import GlbModelPreview from "render/web/three/GlbModelPreview";
 import { isGlbViewerCandidate } from "render/web/three/glbViewerModel";
-import { LuDownload, LuInfo, LuFile } from "react-icons/lu";
+import { Download as LuDownload, Info as LuInfo, File as LuFile } from "lucide-react";
 import PageObjectActions from "./PageObjectActions";
 import { isEpubFile } from "create/space/epub/epubFile";
 

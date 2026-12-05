@@ -19,7 +19,7 @@ import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
 import type { CliFetchImpl } from "./cliFetch";
 import { performLocalMemoryRekey } from "./client/memoryRekey";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeDb";
-import { resolveMachineId } from "../connector-experimental/machineInfo";
+import { resolveMachineId } from "../connector/machineInfo";
 
 export const LOGIN_HELP_TEXT = `Log in to Nolo and save a local profile.
 

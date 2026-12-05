@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  LuArrowDownToLine,
-  LuLoaderCircle,
-  LuRefreshCw,
-  LuRocket,
-} from "react-icons/lu";
+  ArrowDownToLine as LuArrowDownToLine,
+  LoaderCircle as LuLoaderCircle,
+  RefreshCw as LuRefreshCw,
+  Rocket as LuRocket,
+} from "lucide-react";
 import { Tooltip } from "render/web/ui/Tooltip";
 import { isDesktopApp } from "app/utils/env";
 import { describeDesktopUpdaterText } from "core/desktop/desktopUpdaterMessages";
@@ -211,6 +211,11 @@ export const SidebarUpdateButton: React.FC = () => {
       >
         {icon}
         {hasUpdate && (
+          <span className="sidebar-update-btn__label" aria-hidden="true">
+            {phase === "ready_to_install" ? "重启" : phase === "downloading" ? "下载" : "更新"}
+          </span>
+        )}
+        {hasUpdate && (
           <span className="sidebar-update-btn__dot" aria-hidden="true" />
         )}
         <style>{`
@@ -237,7 +242,23 @@ export const SidebarUpdateButton: React.FC = () => {
             opacity: 0.6;
           }
           .sidebar-update-btn--has-update {
+            flex-direction: column;
+            gap: 2px;
+            width: 38px;
+            height: auto;
+            padding: 5px 2px;
+            background: rgba(59, 156, 255, 0.14);
+            border: 1px solid rgba(59, 156, 255, 0.35);
             color: #3b9cff;
+          }
+          .sidebar-update-btn--has-update:hover {
+            background: rgba(59, 156, 255, 0.24);
+            color: #60b0ff;
+          }
+          .sidebar-update-btn__label {
+            font-size: 10px;
+            line-height: 1;
+            font-weight: 600;
           }
           .sidebar-update-btn__dot {
             position: absolute;

@@ -4,7 +4,6 @@ import { useAccountSession } from "identity/useAccountSession";
 import { getIsDesktopApp } from "app/utils/env";
 import { googleSessionServer, scopeGoogleSessionServers } from "core/googleSessionScope";
 import { isLocalServerUrl } from "core/localOrigins";
-import { getAllServers } from "database/actions/common";
 import { createRuntimeServerStore, DEFAULT_RUNTIME_SERVERS, resolveDesktopSafeServer, type RuntimeServerSnapshot, type RuntimeServerStore } from "./runtimeServerStore";
 
 export type SessionSource = {
@@ -100,6 +99,6 @@ export function useRemoteServers() {
   const token = useAccountSession().activeToken;
   return useMemo(() => {
     const currentServer = resolveCurrentServer(servers, token);
-    return scopeGoogleSessionServers(token, currentServer, getAllServers(currentServer, resolveSyncServers(servers, token)));
+    return scopeGoogleSessionServers(token, currentServer, currentServer ? [currentServer] : []);
   }, [servers, token]);
 }

@@ -9,7 +9,7 @@ import {
   isSupportedLanguage,
   writeStoredLanguage,
 } from "app/i18n/languagePreference";
-import { LuLanguages } from "react-icons/lu";
+import { Languages as LuLanguages } from "lucide-react";
 
 import { langSwitcherStyles } from "./languageSwitcher.styles";
 

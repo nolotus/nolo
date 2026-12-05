@@ -45,12 +45,10 @@ import {
 } from "ai/agent/agentAvailabilityShared";
 import {
   decorateAgentsWithPublicStatusAcrossServers,
-  listFavoriteAgentIdsAcrossServers,
   listLocalCachedAgents,
   listRemoteAgentsAcrossServers,
   listRemoteAgents,
   listRemotePublicAgents,
-  normalizeListedAgent,
   parseAgentListArgs,
   isAgentUnavailableNow,
   type ListedAgent,
@@ -210,14 +208,6 @@ export async function runAgentListCommand(
         })
       : undefined;
 
-    const favoritesPromise = wantSafe && !idsOnly
-      ? listFavoriteAgentIdsAcrossServers({
-          authToken,
-          fetchImpl,
-          serverUrls,
-        }).catch(() => ({} as Record<string, number>))
-      : undefined;
-
     const [ownResult, publicResults, spaceRead] = await Promise.all([
       ownAgentsPromise,
       publicResultsPromise ?? Promise.resolve(undefined),
@@ -265,13 +255,11 @@ export async function runAgentListCommand(
 
     agents = agents.filter((agent) => agent.privateKey.startsWith("agent-"));
     let resolvedSpaceId: string | null = null;
-    let spaceContentKeys: Set<string> | null = null;
     if (spaceLookup && spaceRead) {
       resolvedSpaceId = spaceLookup.spaceId;
       serverFailures = [...serverFailures, ...spaceRead.failures];
       const spaceRecord = spaceRead.record;
       const currentSpaceContentKeys = getSpaceContentKeys(spaceRecord);
-      spaceContentKeys = currentSpaceContentKeys;
       agents = agents.filter((agent) =>
         currentSpaceContentKeys.has(agent.privateKey) ||
         currentSpaceContentKeys.has(agent.publicKey) ||
@@ -420,82 +408,10 @@ export async function runAgentListCommand(
     }
 
     if (wantSafe) {
-      const favoritesMap = await (favoritesPromise ?? Promise.resolve({} as Record<string, number>));
-
-      const existingKeys = new Set<string>();
-      for (const agent of agents) {
-        existingKeys.add(agent.privateKey);
-        existingKeys.add(agent.publicKey);
-        existingKeys.add(agent.id);
-      }
-      const extraFavoriteRecords: any[] = [];
-      const hydratedFavoriteAgents: ListedAgent[] = [];
-      const missingFavKeys = Object.keys(favoritesMap).filter((favKey) => !existingKeys.has(favKey));
-      const favReads = await Promise.all(
-        missingFavKeys.map(async (favKey) => {
-          try {
-            const favRead = await readLiveDbRecordAfterTombstoneMerge({
-              authToken,
-              dbKey: favKey,
-              fallbackFetchImpl,
-              fetchImpl,
-              serverUrls,
-            });
-            return { favKey, record: favRead.record };
-          } catch {
-            return { favKey, record: null };
-          }
-        }),
-      );
-
-      for (const { favKey, record } of favReads) {
-        if (existingKeys.has(favKey)) continue;
-        if (!record || (record.type && record.type !== "agent")) continue;
-        const norm = normalizeListedAgent(record);
-        const candidateKeys = [record.dbKey, record.publicKey, record.id]
-          .filter((key): key is string => typeof key === "string" && key.length > 0);
-        if (
-          spaceContentKeys &&
-          !candidateKeys.some((key) => spaceContentKeys?.has(key))
-        ) {
-          continue;
-        }
-        if (norm) {
-          // 与 server 端 noloWorkspaceServerTools 收藏水化同一证明标准：读成功
-          // 即证明 favKey 可解析。public 形态由 decorateAgentsWithPublicStatus
-          // 负责，这里只钉非 public 的他人 agent（空间共享 / grant）。
-          if (!favKey.startsWith("agent-pub-")) {
-            norm.verifiedAgentKey = favKey;
-            if (typeof record.userId === "string" && record.userId) {
-              norm.ownerId = record.userId;
-            }
-          }
-          agents.push(norm);
-          hydratedFavoriteAgents.push(norm);
-          existingKeys.add(norm.privateKey);
-          existingKeys.add(norm.publicKey);
-          existingKeys.add(norm.id);
-        } else {
-          extraFavoriteRecords.push(record);
-          for (const key of candidateKeys) existingKeys.add(key);
-        }
-      }
-
-      if (source === "global-cache" && hydratedFavoriteAgents.length > 0) {
-        await decorateAgentsWithPublicStatusAcrossServers({
-          agents: hydratedFavoriteAgents,
-          authToken,
-          fallbackFetchImpl,
-          fetchImpl,
-          serverUrls,
-        });
-      }
-
       // --safe 是选人投影而非 scope 重过滤：本地 publicOnly 预过滤保留
-      // companion-proof 语义（对 favorites-hydration 补入的 extraFavoriteRecords
-      // 同样生效），discovery 侧只做 query + 429 + 投影，不再二次 scope 过滤。
-      const safeRecords = [...agents, ...extraFavoriteRecords]
-        .map((record) => toDiscoverySafeAgentSummary(record, { favoritesMap, userId }))
+      // companion-proof 语义，discovery 侧只做 query + 429 + 投影，不再二次 scope 过滤。
+      const safeRecords = agents
+        .map((record) => toDiscoverySafeAgentSummary(record, { userId }))
         .filter((agent) => (publicOnly ? agent.isPublic === true : true));
       const discovery = buildAgentDiscoveryResult({
         agents: safeRecords,

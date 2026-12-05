@@ -7,17 +7,17 @@ import Button from "render/web/ui/Button";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import { Switch } from "render/web/ui/Switch";
 import {
-  LuCircleAlert,
-  LuCircleCheck,
-  LuCoins,
-  LuEye,
-  LuGlobe,
-  LuLockKeyhole,
-  LuMessageSquare,
-  LuRocket,
-  LuShieldCheck,
-  LuUsers,
-} from "react-icons/lu";
+  CircleAlert as LuCircleAlert,
+  CircleCheck as LuCircleCheck,
+  Coins as LuCoins,
+  Eye as LuEye,
+  Globe as LuGlobe,
+  LockKeyhole as LuLockKeyhole,
+  MessageSquare as LuMessageSquare,
+  Rocket as LuRocket,
+  ShieldCheck as LuShieldCheck,
+  Users as LuUsers,
+} from "lucide-react";
 import WhitelistInput from "./WhitelistInput";
 import AgentAvatar from "./AgentAvatar";
 import * as stylex from "@stylexjs/stylex";

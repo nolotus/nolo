@@ -26,11 +26,24 @@
 
 import type { SkillDocConfig } from "./skillDocProtocol";
 import {
+  PLATFORM_OPS_SKILL_SLUGS,
+  buildPlatformOpsSkillConfig,
+  buildPlatformOpsSkillContentBySlug,
+  buildPlatformOpsSkillId,
+  buildPlatformOpsSkillPageKey,
+} from "./platformOpsSkill";
+import {
   UNSLOP_UI_SKILL_ID,
   UNSLOP_UI_SKILL_SLUG,
   buildUnslopUiSkillConfig,
   buildUnslopUiSkillContent,
 } from "./unslopUiSkill";
+import {
+  MOTION_POLISH_SKILL_ID,
+  MOTION_POLISH_SKILL_SLUG,
+  buildMotionPolishSkillConfig,
+  buildMotionPolishSkillContent,
+} from "./motionPolishSkill";
 import {
   PLUGIN_CONFIGURATION_SKILL_SLUGS,
   buildPluginConfigurationSkillId,
@@ -236,6 +249,13 @@ const SOURCES: BuiltinSkillSource[] = [
     buildContent: buildUnslopUiSkillContent,
   },
   {
+    slugs: [MOTION_POLISH_SKILL_SLUG],
+    buildSkillId: () => MOTION_POLISH_SKILL_ID,
+    buildPageKey: (userId) => `page-${userId}-${MOTION_POLISH_SKILL_ID}`,
+    buildConfig: buildMotionPolishSkillConfig,
+    buildContent: buildMotionPolishSkillContent,
+  },
+  {
     slugs: WORKFLOW_GUIDANCE_SKILL_SLUGS,
     buildSkillId: buildWorkflowGuidanceSkillId,
     buildPageKey: buildWorkflowGuidanceSkillPageKey,
@@ -375,6 +395,13 @@ const SOURCES: BuiltinSkillSource[] = [
     buildPageKey: buildStockQuotesSkillPageKey,
     buildConfig: buildStockQuotesSkillConfig,
     buildContent: buildStockQuotesSkillContentBySlug,
+  },
+  {
+    slugs: PLATFORM_OPS_SKILL_SLUGS,
+    buildSkillId: buildPlatformOpsSkillId,
+    buildPageKey: buildPlatformOpsSkillPageKey,
+    buildConfig: buildPlatformOpsSkillConfig,
+    buildContent: buildPlatformOpsSkillContentBySlug,
   },
 ];
 

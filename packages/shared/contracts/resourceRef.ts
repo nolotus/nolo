@@ -24,8 +24,10 @@ export type ResourceKind = (typeof RESOURCE_KINDS)[number];
  * Resource kinds currently supported for v1 App Resource Binding.
  * Other kinds are valid ResourceRefs and manifest declarations, but
  * explicitly marked unsupported for runtime binding in v1.
+ * `space` is a read-only (read/query) document collection binding, optionally
+ * scoped to a single category via `ResourceRef.categoryId`.
  */
-export const BINDABLE_RESOURCE_KINDS_V1 = ["table", "page", "attachment", "agent"] as const;
+export const BINDABLE_RESOURCE_KINDS_V1 = ["table", "page", "attachment", "agent", "space"] as const;
 export type BindableResourceKindV1 = (typeof BINDABLE_RESOURCE_KINDS_V1)[number];
 
 export function isBindableResourceKindV1(kind: ResourceKind): kind is BindableResourceKindV1 {
@@ -146,6 +148,8 @@ const ResourceRefBaseSchema = v.strictObject({
   tableId: v.optional(ResourceIdSchema),
   parentId: v.optional(ResourceIdSchema),
   spaceId: v.optional(ResourceIdSchema),
+  /** Only valid for `kind: "space"`: restrict the collection to a single category. */
+  categoryId: v.optional(ResourceIdSchema),
   authorityServer: v.optional(AuthorityServerSchema),
   authorityEpoch: v.optional(AuthorityEpochSchema),
 });
@@ -162,6 +166,10 @@ export const ResourceRefSchema = v.pipe(
     }
     return true;
   }, "table_row requires tableId (or parentId) and matching tableId/parentId if both are provided; tableId is only valid for table_row"),
+  v.check(
+    (ref) => ref.categoryId === undefined || ref.kind === "space",
+    "categoryId is only valid for kind \"space\"",
+  ),
 );
 
 export type ResourceRef = v.InferOutput<typeof ResourceRefSchema>;
@@ -184,6 +192,7 @@ export function normalizeResourceRef(ref: ResourceRef): ResourceRef {
   }
   if (ref.tenantId !== undefined) normalized.tenantId = ref.tenantId;
   if (ref.spaceId !== undefined) normalized.spaceId = ref.spaceId;
+  if (ref.categoryId !== undefined) normalized.categoryId = ref.categoryId;
   if (ref.authorityServer !== undefined) normalized.authorityServer = ref.authorityServer;
   if (ref.authorityEpoch !== undefined) normalized.authorityEpoch = ref.authorityEpoch;
   return normalized;

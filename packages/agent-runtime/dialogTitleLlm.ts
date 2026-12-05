@@ -9,6 +9,7 @@
  */
 
 import { BUILTIN_DIALOG_LLM_CHAT_FALLBACK_MODEL, BUILTIN_TITLE_LLM_CONFIG } from "../chat/dialog/actions/builtinDialogLlm";
+import { isInternalNoticeMessage } from "../ai/agent/dispatchIntent";
 import { normalizeDialogTitle } from "../chat/dialog/dialogTitle";
 import type { AgentRuntimeChatMessage } from "./types";
 
@@ -62,9 +63,9 @@ export async function generateLocalDialogTitle(
   const { env, messages, fallbackTitle } = input;
   const timeoutMs = input.timeoutMs ?? 15_000;
 
-  // Context selection: 1-2 early user turns + 8-10 recent turns
+  // Context selection: 1-2 early user turns + 8-10 recent turns (excluding host internal notices)
   const normalized = messages
-    .filter((m) => m.role === "user" || m.role === "assistant")
+    .filter((m) => (m.role === "user" && !isInternalNoticeMessage(m)) || m.role === "assistant")
     .map((m, index) => ({
       id: (m as any).id || `msg-${index}`,
       role: m.role,

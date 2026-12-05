@@ -73,7 +73,7 @@ export type ListItemElement = {
 // 表格元素类型
 export type TableElement = {
   type: typeof TableType;
-  columns?: { width?: number }[];
+  columns?: { width?: number | null; align?: string }[];
   children: TableRowElement[];
 };
 

@@ -31,6 +31,7 @@ const ALLOWED_RPC_ACTIONS = new Set([
   "read_page",
   "prepare_browser_action",
   "set_select_value",
+  "read_select_options_list",
   "click",
   "type",
   "press",
@@ -231,9 +232,19 @@ server = createServer(async (req, res) => {
       }
     }
     const payload = body.payload || {};
-    // The human waits outside /rpc. Only an approved eval can spend its script run budget here.
+    const clampOpenTabWaitTimeout = (raw) => {
+      if (raw == null || raw === "" || typeof raw === "boolean") return 15_000;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return 15_000;
+      return Math.max(500, Math.min(30_000, Math.trunc(num)));
+    };
+    // The human waits outside /rpc. Only an approved eval or an explicit open_tab waitForLoad can
+    // spend a bounded extra wait budget here.
     const timeoutMs = requestedAction === "eval_script" && payload.approvalId
-      ? clampEvalTimeout(payload.timeoutMs) + ordinaryTimeoutMs : ordinaryTimeoutMs;
+      ? clampEvalTimeout(payload.timeoutMs) + ordinaryTimeoutMs
+      : requestedAction === "open_tab" && payload.waitForLoad === true
+        ? clampOpenTabWaitTimeout(payload.waitTimeoutMs) + ordinaryTimeoutMs
+        : ordinaryTimeoutMs;
     // Give the application deadline time to send JSON instead of closing an idle socket first.
     res.setTimeout(timeoutMs + 5_000);
     const disconnected = new AbortController();

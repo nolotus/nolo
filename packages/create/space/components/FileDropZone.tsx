@@ -2,7 +2,7 @@
 import "./FileDropZone.css";
 import React, { useState } from "react";
 import { useTheme } from "app/theme";
-import { LuUpload } from "react-icons/lu";
+import { Upload as LuUpload } from "lucide-react";
 import { toast } from "app/utils/toast"
 
 interface FileDropZoneProps {

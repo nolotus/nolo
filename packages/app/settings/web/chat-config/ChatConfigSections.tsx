@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuChevronDown,
-  LuChevronUp,
-  LuFolderOpen,
-} from "react-icons/lu";
+  ChevronDown as LuChevronDown,
+  ChevronUp as LuChevronUp,
+  FolderOpen as LuFolderOpen,
+} from "lucide-react";
 
 import { NumberInput } from "render/web/form/Input";
 import ToggleSwitch from "render/web/ui/ToggleSwitch";

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuCopy, LuDownload, LuTrash2, LuUpload } from "react-icons/lu";
+import { Copy as LuCopy, Download as LuDownload, Trash2 as LuTrash2, Upload as LuUpload } from "lucide-react";
 import {
   buildChatGptCompatibleZip,
   buildNoloNativeZip,

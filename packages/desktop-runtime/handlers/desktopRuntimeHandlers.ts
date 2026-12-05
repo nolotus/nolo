@@ -29,21 +29,4 @@ export {
   handleDesktopOAuthStartPost,
   handleDesktopOAuthStatusGet,
 } from "./desktopOAuthHandler";
-export {
-  handleDesktopMusicStatusGet,
-  handleDesktopMusicLoginPost,
-  handleDesktopMusicLoginStatusGet,
-  handleDesktopMusicSearchPost,
-  handleDesktopMusicPlayUrlPost,
-  handleDesktopMusicAudioGet,
-  handleDesktopMusicLyricGet,
-  handleDesktopMusicLogoutPost,
-} from "./desktopMusicHandler";
-export {
-  handleDesktopLocalMusicStatusGet,
-  handleDesktopLocalMusicRootsPost,
-  handleDesktopLocalMusicScanPost,
-  handleDesktopLocalMusicSearchPost,
-  handleDesktopLocalMusicFileGet,
-} from "./desktopLocalMusicHandler";
 

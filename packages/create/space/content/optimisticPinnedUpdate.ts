@@ -20,6 +20,7 @@ import {
   notePendingPinnedOverride,
   clearPendingPinnedOverride,
 } from "database/pendingPinnedOverrides";
+import { emitUserDataUpdated } from "database/userDataEvents";
 
 export interface OptimisticPinnedInput {
   /** contentKey / dbKey，getItemKey 命中的实体键。 */
@@ -37,22 +38,14 @@ export interface OptimisticPinnedInput {
  */
 export function applyOptimisticContentPinned(input: OptimisticPinnedInput): () => void {
   const { contentKey, pinned } = input;
-  if (
-    typeof window === "undefined" ||
-    typeof window.dispatchEvent !== "function" ||
-    typeof window.CustomEvent !== "function" ||
-    !contentKey ||
-    typeof contentKey !== "string"
-  ) {
+  if (!contentKey || typeof contentKey !== "string") {
     return () => undefined;
   }
 
   const dispatchPatch = (nextPinned: boolean) => {
-    window.dispatchEvent(
-      new window.CustomEvent("nolo-user-data-updated", {
-        detail: { patchedRecord: { dbKey: contentKey, changes: { pinned: nextPinned } } },
-      })
-    );
+    emitUserDataUpdated({
+      patchedRecord: { dbKey: contentKey, changes: { pinned: nextPinned } },
+    });
   };
 
   dispatchPatch(pinned);

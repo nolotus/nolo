@@ -6,10 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { initializeDiagnostics, detectMode } from "./diagnostics";
 import { isCompiledBinary } from "./cliEnvHelpers";
-import { readPackageInfo } from "./updateCommands";
-import { getWindowsUpdateStatus } from "./windowsSelfUpdate";
-import { formatVersionChangeNotice, takeVersionChangeNotice } from "./versionChangeNotice";
-import { initCliLocale, t } from "./i18n";
 
 // —— 阶段 0 / Slice 1：诊断先行 ——
 // 在任何应用模块顶层代码可能缓存 console 引用之前，完成模式判定 + console bridge。
@@ -18,6 +14,54 @@ const cliArgs = process.argv.slice(2);
 if (isAgentRuntimeHostCommand(cliArgs, Boolean(process.stdin.isTTY))) initializeHostRuntimeIdentity();
 const diagnostics = initializeDiagnostics(detectMode(cliArgs, process.env), process.env);
 const logger = diagnostics.logger;
+
+// 内部 authority-broker 子进程早分流：跳过 i18n / updater / version notice 等 CLI UI 模块，
+// 避免常驻 supervisor 与 worker 进程白白加载整棵 CLI 顶层依赖树。
+function handleCliFatalError(error: unknown): never {
+  // fatal path：终端恢复在后续 slice 处理；此处直接写 stderr 原始流
+  // （bridge 已拦 console，诊断文件/ring 也已通过 logger.fatal 落盘）。
+  try {
+    logger.fatal("unhandled error in CLI main", error);
+  } catch { /* */ }
+  try {
+    const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    process.stderr.write(`${msg}\n`);
+  } catch {
+    try { process.stderr.write("fatal: unhandled error\n"); } catch { /* */ }
+  }
+  process.exit(70);
+}
+
+const isInternalBrokerProcess =
+  cliArgs[0] === "__authority-broker" || cliArgs[0] === "__authority-broker-supervise";
+
+if (isInternalBrokerProcess) {
+  try {
+    const mod = await import("./cliAuthorityBrokerProcess");
+    if (cliArgs[0] === "__authority-broker") {
+      await mod.runCliAuthorityBrokerProcess(cliArgs.slice(1));
+    } else {
+      await mod.superviseCliAuthorityBrokerProcess(cliArgs.slice(1));
+    }
+  } catch (error) {
+    handleCliFatalError(error);
+  }
+} else {
+  await runStandardCliEntrypoint();
+}
+
+async function runStandardCliEntrypoint(): Promise<void> {
+const [
+  { readPackageInfo },
+  { getWindowsUpdateStatus },
+  { formatVersionChangeNotice, takeVersionChangeNotice },
+  { initCliLocale, t },
+] = await Promise.all([
+  import("./updateCommands"),
+  import("./windowsSelfUpdate"),
+  import("./versionChangeNotice"),
+  import("./i18n"),
+]);
 
 if (process.platform === "win32") {
   // `nolo update status` is a lightweight diagnostic that must answer even
@@ -121,16 +165,6 @@ async function launchTuiWorkspace(args: { scriptDir: string; env: NodeJS.Process
 }
 
 async function main(): Promise<void> {
-  if (args[0] === "__authority-broker") {
-    const { runCliAuthorityBrokerProcess } = await import("./cliAuthorityBrokerProcess");
-    await runCliAuthorityBrokerProcess(args.slice(1));
-    return;
-  }
-  if (args[0] === "__authority-broker-supervise") {
-    const { superviseCliAuthorityBrokerProcess } = await import("./cliAuthorityBrokerProcess");
-    await superviseCliAuthorityBrokerProcess(args.slice(1));
-    return;
-  }
   // 应用本体动态 import：bridge 装好后才执行应用模块顶层代码。
   const {
     createCliRuntimeContext, findUnmatchedCommandArgIndex, isCommandGroup, looksLikeDaemonShortcut,
@@ -193,17 +227,5 @@ async function main(): Promise<void> {
   throw new Error("CLI exit unexpectedly returned");
 }
 
-main().catch((error) => {
-  // fatal path：终端恢复在后续 slice 处理；此处直接写 stderr 原始流
-  // （bridge 已拦 console，诊断文件/ring 也已通过 logger.fatal 落盘）。
-  try {
-    logger.fatal("unhandled error in CLI main", error);
-  } catch { /* */ }
-  try {
-    const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    process.stderr.write(`${msg}\n`);
-  } catch {
-    try { process.stderr.write("fatal: unhandled error\n"); } catch { /* */ }
-  }
-  process.exit(70);
-});
+main().catch(handleCliFatalError);
+}

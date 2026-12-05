@@ -1,10 +1,10 @@
 import React, { useCallback, useState } from "react";
 import {
-  LuCircleCheck,
-  LuCircleX,
-  LuClock,
-  LuRefreshCw,
-} from "react-icons/lu";
+  CircleCheck as LuCircleCheck,
+  CircleX as LuCircleX,
+  Clock as LuClock,
+  RefreshCw as LuRefreshCw,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import type { TFunction } from "app/i18n/fastI18n";
 import Button from "render/web/ui/Button";

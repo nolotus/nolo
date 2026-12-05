@@ -7,7 +7,7 @@ import { UserPreferencesContext } from "app/settings/userPreferencesStore";
 import { getUserPreferencesStore } from "app/settings/storeUserPreferences";
 import React from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import { Provider } from "react-redux";
+import { Provider } from "core/plainStoreReact";
 import { RouterProvider } from "app/routing";
 import { syncWebAuthTokenCookie, webTokenManager, readBootstrappedAuthState } from "identity/cloudBootstrap";
 import App from "app/web/App";
@@ -38,6 +38,14 @@ registerDatabaseActionToast({
 import { setSSRCommunityShares } from "share/shareStore";
 import { setSSRPublicAgents } from "ai/agent/publicAgentsSSRStore";
 import { installChunkLoadRecovery } from "./chunkLoadRecovery";
+import {
+  DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE,
+  resolveDesktopWindowCommand,
+  resolveDesktopWindowPlatform,
+  shouldInstallDesktopWindowCommands,
+} from "./desktopWindowCommands";
+// 与 EPUB 阅读器共用「焦点在可编辑区」判定，避免两处各写一份字符级重复实现。
+import { isEditableTarget } from "create/space/epub/epubKeyboard";
 // 样式清单单一真值（Bun 拆分壳 packages/web/bun/entry.tsx 共用同一份）。
 import "./entryStyles";
 
@@ -342,6 +350,33 @@ if (isDesktopShell) {
     });
   });
   installDesktopInputDiagnostics();
+
+  // 窗口内快捷键：缩放 / 刷新 / 前进后退。
+  // Linux 打包版没有原生应用菜单（宿主侧 setupDesktopNavigationMenu 直接返回），
+  // Windows 也只有空菜单，所以这组命令只能由页面内 keydown 触发。
+  // 刻意不注册任何系统级热键：只在页面聚焦时生效，不抢其它应用的按键。
+  // macOS 由原生菜单的 accelerator 承担，这里不安装（避免重复执行，见
+  // shouldInstallDesktopWindowCommands）。命令名由宿主侧白名单校验。
+  {
+    const platform = resolveDesktopWindowPlatform();
+    if (shouldInstallDesktopWindowCommands(platform)) {
+      window.addEventListener("keydown", (event) => {
+        const action = resolveDesktopWindowCommand(event, {
+          platform,
+          editableTarget: isEditableTarget(event.target),
+        });
+        if (!action) return;
+        if (typeof sendToHost !== "function") return;
+        // 只有真的能交给宿主才吞键，避免预览态里白吃掉原生行为。
+        event.preventDefault();
+        try {
+          sendToHost({ type: DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE, action });
+        } catch {
+          // ignore send error
+        }
+      });
+    }
+  }
 
   if (typeof sendToHost === "function") {
     const originalConsole = {

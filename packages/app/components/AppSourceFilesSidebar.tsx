@@ -1,7 +1,7 @@
 import "./components.css";
 import React from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuCode } from "react-icons/lu";
+import { Code as LuCode } from "lucide-react";
 
 interface AppSourceFile {
   name: string;

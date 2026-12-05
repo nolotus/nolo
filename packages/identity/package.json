@@ -79,6 +79,9 @@
     },
     "./revokeSessionsClient": {
       "default": "./revokeSessionsClient.ts"
+    },
+    "./clientDeviceId": {
+      "default": "./clientDeviceId.ts"
     }
   },
   "devDependencies": {

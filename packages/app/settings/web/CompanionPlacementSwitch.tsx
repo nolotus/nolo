@@ -5,7 +5,7 @@ import {
   setCompanionPlacement,
   type CompanionPlacement,
 } from "app/layout/companionPlacementPreference";
-import { LuPanelLeft, LuPanelRight } from "react-icons/lu";
+import { PanelLeft as LuPanelLeft, PanelRight as LuPanelRight } from "lucide-react";
 
 export const CompanionPlacementSwitch: React.FC = () => {
   const { t } = useTranslation();

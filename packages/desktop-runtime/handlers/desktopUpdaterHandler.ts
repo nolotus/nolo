@@ -1,4 +1,5 @@
 import { toErrorMessage } from "core/errorMessage";
+import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
 import {
   clearDesktopUpdateShutdownStatus,
   readDesktopUpdateShutdownStatus,
@@ -49,8 +50,12 @@ function isDesktopUpdaterAction(value: unknown): value is DesktopUpdaterAction {
   return value === "check" || value === "download" || value === "apply";
 }
 
-export const handleDesktopUpdaterGet = async () => {
+const forbiddenResponse = () =>
+  json({ error: "Forbidden: trusted desktop same-origin required" }, 403);
+
+export const handleDesktopUpdaterGet = async (req: Request) => {
   if (!isDesktopMode()) return notDesktopResponse();
+  if (!isTrustedDesktopSameOriginRequest(req)) return forbiddenResponse();
 
   try {
     return json(await desktopUpdaterCoordinator.getSnapshot());
@@ -64,6 +69,7 @@ export const handleDesktopUpdaterGet = async () => {
 
 export const handleDesktopUpdaterPost = async (req: Request) => {
   if (!isDesktopMode()) return notDesktopResponse();
+  if (!isTrustedDesktopSameOriginRequest(req)) return forbiddenResponse();
 
   let body: { action?: string } = {};
   try {

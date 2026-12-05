@@ -1,5 +1,5 @@
 import { attachExecutionStoppedPromise, getExecutionStoppedPromise } from "ai/agent/cliExecutor";
-import type { ConnectorRunStreamEvent } from "connector-experimental/protocol";
+import type { ConnectorRunStreamEvent } from "connector/protocol";
 import { createLocalWorkspaceToolExecutors } from "agent-runtime/localWorkspaceTools";
 import { executeLocalToolWithPolicy } from "agent-runtime/localToolPolicy";
 import { connectorWorkspaceIsWithinRoots } from "./connectorWorkspaceCwd";
@@ -143,6 +143,9 @@ export type MachineWsRunDispatchDeps = {
     sharedStore?: HybridRecordStore;
   }) => Promise<ConnectorLocalRunResult>;
   /** Override ChatGPT web image local job (tests / alternate runners). */
+  executeAgyAcp?: typeof import("ai/agent/cliExecutor").executeAgyAcpDirectTurn;
+  executeAgyAcpOneShot?: typeof import("ai/agent/cliExecutor").executeAgyAcpOneShot;
+  executeCliStreaming?: typeof import("ai/agent/cliExecutor").executeCliStreaming;
   runChatgptWebImageLocalJob?: (
     input: {
       prompt: string;

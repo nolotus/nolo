@@ -36,7 +36,7 @@ import {
   SelectGroupLabel,
 } from "render/web/ui/Select";
 import { Popover } from "render/web/ui/Popover";
-import { LuChevronDown, LuCheck } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, Check as LuCheck } from "lucide-react";
 import type { ApiSourceType } from "./PersonaSection";
 import { OAuthStatusBox } from "./OAuthStatusBox";
 import type { ModelWithProvider } from "ai/llm/models";

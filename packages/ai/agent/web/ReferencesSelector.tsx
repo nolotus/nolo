@@ -6,7 +6,7 @@ import { selectCurrentSpace, selectViewMode } from "create/space/spaceCurrentSel
 import { fetchSpace } from "create/space/spaceThunks";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { resolvePageSkillMetadata } from "ai/skills/skillDocProtocol";
-import { LuEye, LuExternalLink, LuBrain, LuLightbulb } from "react-icons/lu";
+import { Eye as LuEye, ExternalLink as LuExternalLink, Brain as LuBrain, Lightbulb as LuLightbulb } from "lucide-react";
 import { Tooltip } from "render/web/ui/Tooltip";
 import SearchInput from "render/web/ui/SearchInput";
 import Combobox from "render/web/ui/Combobox";

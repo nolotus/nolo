@@ -28,47 +28,23 @@ export interface LoadSkillToolArgs {
   slug?: string;
   projectBinding?: string;
   relativePath?: string;
+  assetPath?: string;
 }
 
 export const loadSkillFunctionSchema = {
   name: "loadSkill",
-  description: [
-    "按名称或精确引用加载一个 skill 文档，返回其完整指令正文。",
-    "name 使用 skill 保存时写入 skill-config 的 name（也接受 skillId）。",
-    "精确引用不传 name：source=space + dbKey，source=builtin + slug，或 source=project + projectBinding + relativePath；各组字段互斥，不混用。",
-    "执行器支持范围：服务端支持 space/builtin，本地 CLI/desktop 支持 builtin/project；Web 客户端支持 name 与 space/builtin 精确引用，不支持 project。",
-    "找不到对应 skill 时返回当前可用的 skill 名称列表（不报错）；精确引用不回退到同名 skill。",
-    "系统内置写代码技能：对话转向写代码时用 loadSkill(\"coding\") 载入写代码能力与代码审查纪律（含 review 角色切割）。",
-    "系统内置专职技能：feedback（反馈收集）/ agent-creator（创建 Agent）/ nolo-app（Nolo 应用）/ automation（自动化）/ memory（记忆管理），同样可直接 loadSkill 载入。",
-  ].join("\n"),
+  description:
+    "按名称或精确引用加载 skill 正文。精确引用禁传 name（space+dbKey / builtin+slug / project+projectBinding+relativePath 互斥，不回退同名）；Web/Server 支持 space/builtin，本地支持 builtin/project。未找到时列可用列表。常用内置：coding、feedback、agent-creator、nolo-app、automation、memory。",
   parameters: {
     type: "object",
     properties: {
-      name: {
-        type: "string",
-        description: "旧版 skill 名称；不与精确引用字段混用。",
-      },
-      source: {
-        type: "string",
-        enum: ["space", "builtin", "project"],
-        description: "精确来源：space 需 dbKey，builtin 需 slug，project 需 projectBinding 与 relativePath；不传 name。Web 客户端支持 space/builtin，不支持 project。",
-      },
-      dbKey: {
-        type: "string",
-        description: "精确 skill 文档 dbKey，仅用于 source=space；必须在当前用户 membership 可见的 Space Skill 索引中（服务端或 Web 客户端执行）。",
-      },
-      slug: {
-        type: "string",
-        description: "精确内置 skill slug，仅用于 source=builtin。",
-      },
-      projectBinding: {
-        type: "string",
-        description: "与执行器授权 cwd 匹配的项目根目录绝对路径，仅用于 source=project（本地执行）。",
-      },
-      relativePath: {
-        type: "string",
-        description: "项目 .agents/skills/ 内 SKILL.md 的项目相对路径，仅用于 source=project（本地执行）。",
-      },
+      name: { type: "string", description: "skill 名称或 skillId（不与精确字段混用）。" },
+      source: { type: "string", enum: ["space", "builtin", "project"], description: "精确来源（互斥，不传 name）。" },
+      dbKey: { type: "string", description: "source=space 必填：Space Skill dbKey。" },
+      slug: { type: "string", description: "source=builtin 必填：内置 skill slug。" },
+      projectBinding: { type: "string", description: "source=project 必填：授权项目根绝对路径（仅本地）。" },
+      relativePath: { type: "string", description: "source=project 必填：.agents/skills/ 内 SKILL.md 相对路径（仅本地）。" },
+      assetPath: { type: "string", description: "仅本地 bundle：skill 同目录附带文件相对路径（如 references/guide.md）。" },
     },
   },
 } as const;
@@ -179,6 +155,89 @@ export function extractSkillBody(page: Record<string, any> | null | undefined): 
   return parseSkillDocProtocol(page?.content ?? "").content;
 }
 
+export type SkillPageAttachment = {
+  name: string;
+  fileKey?: string;
+  url?: string;
+};
+
+/**
+ * Extract normalized attachment/resource entries from a Space Skill Page
+ * (inspecting both `page.attachments` and embedded `slateData` file/asset nodes).
+ */
+const MAX_PAGE_SKILL_ATTACHMENTS = 20;
+const MAX_PAGE_SKILL_ATTACHMENT_NAME_LEN = 120;
+
+export function extractPageSkillAttachments(
+  page: Record<string, any> | null | undefined,
+): SkillPageAttachment[] {
+  if (!page || typeof page !== "object") return [];
+  const results: SkillPageAttachment[] = [];
+  const seen = new Set<string>();
+  const firstTrimmed = (...values: unknown[]): string | undefined => {
+    for (const value of values) {
+      const trimmed = asOptionalTrimmedString(value);
+      if (trimmed) return trimmed;
+    }
+    return undefined;
+  };
+  const pushItem = (raw: Record<string, unknown>) => {
+    if (results.length >= MAX_PAGE_SKILL_ATTACHMENTS) return;
+    const fileKey = firstTrimmed(raw.fileKey, raw.key, raw.attachmentKey);
+    const rawUrl = firstTrimmed(raw.url, raw.src, raw.href);
+    const url = rawUrl && !/^data:/i.test(rawUrl) ? rawUrl : undefined;
+    if (!fileKey && !url) return;
+    const rawName = firstTrimmed(
+      raw.name,
+      raw.filename,
+      raw.title,
+      raw.label,
+      fileKey ? fileKey.split("/").pop() : undefined,
+      url ? url.split("/").pop()?.split("?")[0] : undefined,
+    );
+    if (!rawName) return;
+    const name = rawName.slice(0, MAX_PAGE_SKILL_ATTACHMENT_NAME_LEN);
+    const dedupeKey = `${name}|${fileKey ?? ""}|${url ?? ""}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    results.push({ name, ...(fileKey ? { fileKey } : {}), ...(url ? { url } : {}) });
+  };
+  if (Array.isArray(page.attachments)) {
+    for (const item of page.attachments) {
+      if (isRecord(item)) pushItem(item);
+    }
+  }
+  const walkSlate = (nodes: unknown, depth: number) => {
+    if (depth > 8 || !Array.isArray(nodes) || results.length >= MAX_PAGE_SKILL_ATTACHMENTS) return;
+    for (const node of nodes) {
+      if (results.length >= MAX_PAGE_SKILL_ATTACHMENTS) break;
+      if (!isRecord(node)) continue;
+      const nodeType = typeof node.type === "string" ? node.type.toLowerCase() : "";
+      if (
+        nodeType === "file" ||
+        nodeType === "attachment" ||
+        nodeType === "asset" ||
+        (nodeType === "image" && (node.fileKey || node.url || node.src))
+      ) {
+        pushItem(node);
+      }
+      if (Array.isArray(node.children)) {
+        walkSlate(node.children, depth + 1);
+      }
+    }
+  };
+  walkSlate(page.slateData, 0);
+  return results;
+}
+
+export function formatSkillAttachmentsFooter(attachments: SkillPageAttachment[]): string {
+  if (!attachments.length) return "";
+  const names = attachments.map((a) => a.name).join(", ");
+  return `
+
+[Skill attachments: ${names}]`;
+}
+
 /**
  * Format the not-found contract text for loadSkill. The web renderer keys off
  * the `Skill "<name>" not found in this workspace's skill directories` prefix
@@ -269,6 +328,11 @@ export async function loadSkillFunc(
   // must not silently fall back to the legacy name path.
   const hasArg = (key: keyof LoadSkillToolArgs) =>
     Object.prototype.hasOwnProperty.call(args ?? {}, key);
+  if (hasArg("assetPath") && args.assetPath !== undefined) {
+    throw new Error(
+      "loadSkill: assetPath is only supported for local filesystem/project skill bundles, not Web client skills.",
+    );
+  }
   const exact = (["source", "dbKey", "slug", "projectBinding", "relativePath"] as const)
     .some(hasArg);
   const source = args?.source;
@@ -394,6 +458,8 @@ export async function loadSkillFunc(
     };
   }
   const body = extractSkillBody(page);
+  const attachments = extractPageSkillAttachments(page);
+  const attachmentFooter = formatSkillAttachmentsFooter(attachments);
 
   // 载入 skill 后，把该 skill 的 reference 追加到当前 dialog 的 extraReferences，
   // 让后续 turn 的工具面自动扩展出该 skill 声明的工具（跨 turn 生效）。
@@ -409,8 +475,9 @@ export async function loadSkillFunc(
       name: requestedName,
       dbKey: matched.dbKey,
       body,
+      ...(attachments.length ? { attachments } : {}),
     },
-    displayData: `Skill "${requestedName}" loaded inline. Follow its instructions.\n\n${body}`,
+    displayData: `Skill "${requestedName}" loaded inline. Follow its instructions.\n\n${body}${attachmentFooter}`,
   };
 }
 

@@ -4,6 +4,7 @@ import { validateChildImagePaths, validateChildImages } from "./childRunImages";
 import { assertDispatchSelectionAdmission } from "../../ai/agent/dispatchSelectionPolicy";
 import { parseAgentRunArgs } from "../agentRunArgs";
 import {
+  didResolveFromExplicitEffort,
   resolveDispatchReasoningEffort,
 } from "../../ai/agent/defaultReasoningEffort";
 import type { ReasoningEffort } from "../../ai/agent/createAgentSchema";
@@ -150,6 +151,11 @@ export type CliAgentRunToolExecutorDeps = {
    * 已注入时，返回 undefined / 抛错 = 凭证归属**未知**，不得用调用方组名覆盖。
    * 未注入时才兼容调用方传入的 credentialGroup。
    */
+  /**
+   * 派发前权威配置存在性检查：未命中（或已删除）必须在起进程/计费前以 config_unresolved 失败；
+   * 命中时返回配置中的真实展示名（显示名只取配置，不从 key 片段拼凑）。
+   */
+  resolveAgentExists?: (agentKey: string) => Promise<{ exists: boolean; name?: string }>;
   resolveAgentName?: (agentKey: string) => Promise<string | undefined>;
   resolveAgentCredentialGroup?: (agentKey: string) => Promise<string | undefined>;
   /** 当前主进程运行的 agentKey（供 startAgentRun 缺省回填自身派发用）。 */
@@ -641,6 +647,17 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
     if (!agentKey) throw new Error(t("agentRunTool.missingAgentKey"));
     if (!task) throw new Error(t("agentRunTool.missingTask"));
     if (!runTitle) throw new Error(`startAgentRun 需要非空的一行标题（≤60 字）`);
+    let resolvedConfigAgentName: string | undefined;
+    if (deps.resolveAgentExists) {
+      const resolvedAgent = await deps.resolveAgentExists(agentKey);
+      if (!resolvedAgent?.exists) {
+        throw new Error(`config_unresolved: agent "${agentKey}" not found`);
+      }
+      resolvedConfigAgentName =
+        typeof resolvedAgent.name === "string" && resolvedAgent.name.trim()
+          ? resolvedAgent.name.trim()
+          : undefined;
+    }
     // 子 run 的工作目录：不传沿用 deps.cwd（宿主工作区）；传了就按它 spawn，
     // 非法值在此直接报错——不静默回落到宿主目录，那会让子 run 在错误的
     // 仓库/worktree 上动手。
@@ -712,6 +729,8 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
       agentKey,
       difficulty: args.difficulty,
       model: selectedModel,
+      // 显式档位（startAgentRun.reasoningEffort）优先级最高，但仍受带后缀模型闸门。
+      explicitReasoningEffort: args.reasoningEffort,
     });
     const rawArgs = [
       "--agent",
@@ -733,19 +752,32 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
       ...instaboxArgs,
       ...imagePaths.flatMap(path => ["--image", path]),
       ...(dispatchReasoningEffort
-        ? ["--reasoning-effort", dispatchReasoningEffort]
+        ? [
+            "--reasoning-effort",
+            dispatchReasoningEffort,
+            // 来源标记：只有**显式传参**的档位才允许在子进程侧覆盖 agent 记录里的
+            // 固定档（难度联动值不越权覆盖）。值本身看不出来源，所以把来源单独带下去。
+            ...(didResolveFromExplicitEffort({
+              resolved: dispatchReasoningEffort,
+              explicitReasoningEffort: args.reasoningEffort,
+            })
+              ? ["--reasoning-effort-explicit"]
+              : []),
+          ]
         : []),
     ];
 
     // α：生产侧解析身份——显式 agentName 严格保留；省略时从 agent 配置回读；
     // 完全解析不到时降级为 agentKey 尾部短标识，绝不退回通用「子智能体」标签。
-    const agentName = await resolveAgentRunName(
-      agentKey,
-      [args.agentName, args.name],
-      async (key) => ({
-        name: await (deps.resolveAgentName ?? deps.resolveAgentDisplayName)?.(key),
-      }),
-    );
+    const agentName = deps.resolveAgentExists
+      ? resolvedConfigAgentName
+      : await resolveAgentRunName(
+          agentKey,
+          [args.agentName, args.name],
+          async (key) => ({
+            name: await (deps.resolveAgentName ?? deps.resolveAgentDisplayName)?.(key),
+          }),
+        );
 
     const batchId =
       typeof args.batchId === "string" && args.batchId.trim()
@@ -933,6 +965,8 @@ async function resolveRunDispatchReasoningEffort(args: {
   agentKey: string;
   difficulty: unknown;
   model?: string | undefined;
+  /** startAgentRun 的显式档位（最高优先，但仍受「带后缀模型不传」闸门约束）。 */
+  explicitReasoningEffort?: unknown;
 }): Promise<ReasoningEffort | undefined> {
   try {
     const profile = await args.deps.resolveAgentReasoningProfile?.(args.agentKey);
@@ -952,6 +986,8 @@ async function resolveRunDispatchReasoningEffort(args: {
       provider: profile.provider,
       model,
       agentReasoningEffort: profile.reasoningEffort,
+      explicitReasoningEffort:
+        typeof args.explicitReasoningEffort === "string" ? args.explicitReasoningEffort : undefined,
     });
   } catch {
     return undefined;

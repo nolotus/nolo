@@ -1,7 +1,7 @@
 import { toErrorMessage } from "core/errorMessage";
 import { parsePositiveFiniteNumberOrFallback } from "core/positiveFiniteNumberOrFallback";
 import { CORE_DRAIN_REASON } from "core/drainReason";
-import type { MachineHeartbeat } from "connector-experimental/protocol";
+import type { MachineHeartbeat } from "connector/protocol";
 import {
   clampConnectorTimerDelayMs,
   isConnectorWebSocketAuthError,

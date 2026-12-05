@@ -32,7 +32,7 @@ import {
   type CredentialBroker,
 } from "agent-runtime";
 import { resolveAgentCallPlan, type AgentCallPlan, type WireFormat } from "agent-runtime/agentCallPlan";
-import { readExistingMachineId } from "connector-experimental/machineInfo";
+import { readExistingMachineId } from "connector/machineInfo";
 import { createCustomNativeProvider, type CustomNativeWire } from "agent-runtime/customNativeProvider";
 import { detectDeclaredCustomNativeWire } from "agent-runtime/customNativeWire";
 import { fetchAnthropicMessagesCompletion } from "agent-runtime/anthropicMessagesProvider";

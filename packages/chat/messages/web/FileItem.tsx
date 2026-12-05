@@ -1,8 +1,8 @@
 // chat/web/shared/FileItem.tsx
 import * as stylex from "@stylexjs/stylex";
 import React, { memo } from "react";
-import { LuFileSpreadsheet, LuFileText } from "react-icons/lu";
-import { LuMessageSquare } from "react-icons/lu";
+import { FileSpreadsheet as LuFileSpreadsheet, FileText as LuFileText } from "lucide-react";
+import { MessageSquare as LuMessageSquare } from "lucide-react";
 import { fileItemStyles as styles } from "./fileItemStyles";
 import { withLiteralClass } from "./toolMessageShared";
 import "./messagesStylexEscapeHatch.css";

@@ -3,7 +3,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import type { ThemeMode } from "app/theme/themeModeBootstrap";
 import { useThemeModeControl } from "./useThemeModeControl";
-import { LuSun, LuMoon, LuMonitor } from "react-icons/lu";
+import { Sun as LuSun, Moon as LuMoon, Monitor as LuMonitor } from "lucide-react";
 
 type DarkModeSwitchProps = {
   compact?: boolean;

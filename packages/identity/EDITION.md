@@ -73,6 +73,6 @@ Google cloud 组件委托私有原实现；desktop/default 提供浏览器管理
 公开集消费 cloud-only 组件（如 life 包）时用 `identity/cloudLazy`：
 ```ts
 import { cloudLazy } from "identity/cloudLazy";
-const LifeSidebar = cloudLazy("life/LifeSidebar", () => null);
+const LifeSidebar = cloudLazy("account/AccountSidebar", () => null);
 ```
 cloud 模式动态加载，local 模式返回 fallback 组件。用变量路径绕过 esbuild static resolution。

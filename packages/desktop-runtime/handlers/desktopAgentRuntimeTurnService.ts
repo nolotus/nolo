@@ -8,7 +8,7 @@ import {
 } from "agent-runtime/idleHeapRelease";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
-import { detectMachineInfo } from "connector-experimental/machineInfo";
+import { detectMachineInfo } from "connector/machineInfo";
 import { toErrorMessage } from "core/errorMessage";
 import type {
   AgentRuntimeAgentConfig,

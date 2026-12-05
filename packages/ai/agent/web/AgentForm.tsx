@@ -46,7 +46,7 @@ import { useToken } from "identity";
 import { read } from "database/dbSlice";
 import type { Agent } from "app/types";
 
-import { LuPlus, LuRefreshCw, LuHistory, LuTrash2 } from "react-icons/lu";
+import { Plus as LuPlus, RefreshCw as LuRefreshCw, History as LuHistory, Trash2 as LuTrash2 } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import { agentFormStyles as afs } from "./agentFormStyles";
 import "./agentCreateStylexEscapeHatch.css";

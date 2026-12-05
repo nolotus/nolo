@@ -11,15 +11,15 @@ import { addMember, removeMember } from "../member/memberThunks";
 import { MemberRole } from "app/types";
 import { useSpaceData } from "../hooks/useSpaceData";
 import {
-  LuClock,
-  LuPencil,
-  LuPlus,
-  LuShield,
-  LuTrash2,
-  LuUser,
-  LuUserPlus,
-  LuUsers,
-} from "react-icons/lu";
+  Clock as LuClock,
+  Pencil as LuPencil,
+  Plus as LuPlus,
+  Shield as LuShield,
+  Trash2 as LuTrash2,
+  User as LuUser,
+  UserPlus as LuUserPlus,
+  Users as LuUsers,
+} from "lucide-react";
 import EmptyState from "../components/EmptyState";
 
 interface Member {

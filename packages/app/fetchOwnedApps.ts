@@ -1,5 +1,4 @@
-import { createAsyncThunk } from "@reduxjs/toolkit";
-import type { AppThunkApi } from "app/store";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { DataType } from "create/types";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { normalizeServerOrigin } from "core/serverOrigin";
@@ -275,7 +274,7 @@ const fetchRemoteOwnedApps = async (
 export const fetchOwnedApps = createAsyncThunk<
   AppSummary[],
   { userId: string; server: string; servers: string[]; limit?: number; authToken?: string | null },
-  AppThunkApi
+  any
 >("app/fetchOwnedApps", async ({ userId, server, servers, limit, authToken }, { dispatch, extra }) => {
   const db = extra.db;
   const localRecordsRaw = db

@@ -15,6 +15,10 @@ type TextBlockType =
   | "quote"
   | "thematic-break";
 
+type TextBlockChild =
+  | { type?: string; children?: TextBlockChild[] }
+  | { text?: string };
+
 type TextBlockProps = {
   attributes: any;
   children: React.ReactNode;
@@ -23,7 +27,7 @@ type TextBlockProps = {
     align?: "left" | "center" | "right" | "justify";
     isNested?: boolean;
     cite?: string;
-    children?: Array<{ type?: string } | { text?: string }>;
+    children?: TextBlockChild[];
   };
 };
 
@@ -107,13 +111,21 @@ const TAG_MAP: Record<TextBlockType, React.ElementType> = {
 
 const INLINE_CHILD_TYPES = new Set(["link", "code-inline", "html-inline"]);
 
+const hasBlockDescendant = (nodes: unknown[]): boolean =>
+  nodes.some((child) => {
+    if (!child || typeof child !== "object") return false;
+    if ("type" in child && typeof child.type === "string" && !INLINE_CHILD_TYPES.has(child.type)) {
+      return true;
+    }
+    if ("children" in child && Array.isArray(child.children)) {
+      return hasBlockDescendant(child.children);
+    }
+    return false;
+  });
+
 const paragraphNeedsBlockContainer = (element: TextBlockProps["element"]) => {
   if (element.type !== "paragraph" || !Array.isArray(element.children)) return false;
-
-  return element.children.some((child) => {
-    if (!child || typeof child !== "object" || !("type" in child)) return false;
-    return typeof child.type === "string" && !INLINE_CHILD_TYPES.has(child.type);
-  });
+  return hasBlockDescendant(element.children);
 };
 
 // 基于 CSS 变量和类名的样式定义（兼顾多语言排版）

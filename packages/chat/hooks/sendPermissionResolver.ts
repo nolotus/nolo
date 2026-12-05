@@ -3,6 +3,7 @@ import {
   getPrices,
   hasExplicitAgentPricing,
 } from "ai/llm/getPricing";
+import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
 import type { Agent } from "app/types";
 
 import type { SendPermissionCheck } from "./useSendPermission";
@@ -86,7 +87,7 @@ export function resolveSendPermissionState(input: {
   const isCustomApi =
     agentConfig.apiSource === "custom" ||
     Boolean(agentConfig.customProviderUrl);
-  const isCliApi = agentConfig.apiSource === "cli";
+  const isCliApi = resolveAgentProviderMode(agentConfig) === "cli";
   // Subscription OAuth providers (Cursor/ChatGPT/xAI/Antigravity/Claude) are
   // billed by the upstream subscription, not per-token. Treat them as custom
   // (pricePerMessage: 0) so the send-permission gate doesn't block them with

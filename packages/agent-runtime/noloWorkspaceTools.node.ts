@@ -26,6 +26,7 @@ import {
 } from "./dialogReadProjection";
 import {
   buildNoloWorkspaceCommandArgs,
+  compactListAgentsPayloadForModel,
   noloPositiveIntegerString,
   noloStringArg,
   parseNoloWorkspaceToolArguments,
@@ -89,11 +90,15 @@ export async function runNoloWorkspaceCliTool(call: {
     readNoloProcessStream(proc.stderr),
     proc.exited,
   ]);
-  const content = `${stdout.text}${stderr.text}`;
+  const rawContent = `${stdout.text}${stderr.text}`;
   if (exitCode !== 0) {
-    throw new Error(content.trim() || `nolo ${cliArgs.join(" ")} exited ${exitCode}`);
+    throw new Error(rawContent.trim() || `nolo ${cliArgs.join(" ")} exited ${exitCode}`);
   }
   const bridgedOutputTruncated = stdout.truncated || stderr.truncated;
+  const content =
+    call.name === "listAgents" && !stderr.text && !bridgedOutputTruncated
+      ? compactListAgentsPayloadForModel(stdout.text)
+      : rawContent;
   return {
     content,
     metadata: {
@@ -452,6 +457,112 @@ const nodeSpawnFallback: NoloSpawn = (options) => {
  * executor map alongside `buildNoloWorkspaceCliToolExecutors` — that wiring
  * lives outside this package per the agent-runtime boundary.
  */
+const BUNDLED_SKILL_ASSET_DIRS = ["references", "scripts", "assets"] as const;
+const MAX_BUNDLED_SKILL_ASSET_LIST = 20;
+const MAX_BUNDLED_SKILL_ASSET_BYTES = 256 * 1024;
+
+async function listBundledSkillAssets(skillDir: string): Promise<string[]> {
+  const { readdirSync, lstatSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const found: string[] = [];
+  const walk = (relPrefix: string, absDir: string, depth: number) => {
+    if (depth > 2 || found.length >= MAX_BUNDLED_SKILL_ASSET_LIST) return;
+    let entries: string[];
+    try {
+      entries = readdirSync(absDir).sort();
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (found.length >= MAX_BUNDLED_SKILL_ASSET_LIST) break;
+      if (!entry || entry.startsWith(".")) continue;
+      const absPath = join(absDir, entry);
+      const relPath = `${relPrefix}/${entry}`;
+      let stat;
+      try {
+        stat = lstatSync(absPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isFile()) {
+        found.push(relPath);
+      } else if (stat.isDirectory()) {
+        walk(relPath, absPath, depth + 1);
+      }
+    }
+  };
+  for (const dirName of BUNDLED_SKILL_ASSET_DIRS) {
+    const topDir = join(skillDir, dirName);
+    let topStat;
+    try {
+      topStat = lstatSync(topDir);
+    } catch {
+      continue;
+    }
+    if (topStat.isSymbolicLink() || !topStat.isDirectory()) continue;
+    walk(dirName, topDir, 0);
+  }
+  return found;
+}
+
+async function readBundledSkillAsset(
+  skillDir: string,
+  rawAssetPath: string,
+  skillLabel: string,
+): Promise<{ content: string; metadata: Record<string, unknown> }> {
+  const { realpathSync, statSync, readFileSync } = await import("node:fs");
+  const { resolve, relative, isAbsolute, sep } = await import("node:path");
+  const trimmed = rawAssetPath.trim();
+  const rejectAsset = (reason: string) => ({
+    content: `Skill "${skillLabel}" asset "${trimmed}" rejected: ${reason}`,
+    metadata: {
+      loadSkill: true,
+      resolved: false,
+      name: skillLabel,
+      assetPath: trimmed,
+      error: reason,
+    },
+  });
+  if (!trimmed || trimmed.includes("\0") || isAbsolute(trimmed)) {
+    return rejectAsset("assetPath must be a non-empty relative path inside the skill directory.");
+  }
+  try {
+    const realSkillDir = realpathSync(skillDir);
+    const candidate = resolve(realSkillDir, trimmed);
+    const relCandidate = relative(realSkillDir, candidate);
+    if (!relCandidate || relCandidate === ".." || relCandidate.startsWith(`..${sep}`) || isAbsolute(relCandidate)) {
+      return rejectAsset("assetPath escapes the skill directory.");
+    }
+    const realAssetPath = realpathSync(candidate);
+    const relReal = relative(realSkillDir, realAssetPath);
+    if (!relReal || relReal === ".." || relReal.startsWith(`..${sep}`) || isAbsolute(relReal)) {
+      return rejectAsset("resolved asset path escapes the skill directory.");
+    }
+    const stat = statSync(realAssetPath);
+    if (!stat.isFile()) return rejectAsset("assetPath is not a regular file.");
+    if (stat.size > MAX_BUNDLED_SKILL_ASSET_BYTES) {
+      return rejectAsset(`asset exceeds ${MAX_BUNDLED_SKILL_ASSET_BYTES} bytes limit; read with readFile slice instead.`);
+    }
+    const body = readFileSync(realAssetPath, "utf8");
+    const posixRel = relReal.split(sep).join("/");
+    return {
+      content: `Skill "${skillLabel}" bundled asset "${posixRel}" loaded inline.\n\n${body}`,
+      metadata: {
+        loadSkill: true,
+        resolved: true,
+        name: skillLabel,
+        assetPath: posixRel,
+        skillDir: realSkillDir,
+        path: realAssetPath,
+      },
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return rejectAsset(`could not be read (${message}).`);
+  }
+}
+
 export function buildLoadSkillExecutor(args: {
   cwd: string;
   /** Trusted host configuration only; never read policy from tool arguments. */
@@ -492,6 +603,12 @@ export function buildLoadSkillExecutor(args: {
       if (builtin) {
         const denied = await rejectDisabledBuiltin(args.agentSkillSource, builtin.slug, name, args.resolveAgentSkillSource);
         if (denied) return denied;
+        if (Object.hasOwn(parsed, "assetPath") && parsed.assetPath !== undefined) {
+          return {
+            content: `Skill "${name}" is a builtin skill and has no bundled filesystem assets (assetPath is only supported for local project skill bundles).`,
+            metadata: { loadSkill: true, resolved: false, builtin: true, name, requestedName: name, error: "assetPath_unsupported_for_builtin" },
+          };
+        }
         return {
           content: `Skill "${name}" loaded inline. Follow its instructions.\n\n${builtin.content}`,
           // toolNames 进 metadata：回退面已扩到全注册表，其中授工具型 skill
@@ -515,10 +632,28 @@ export function buildLoadSkillExecutor(args: {
     }
     try {
       const { readFileSync } = await import("node:fs");
+      const { dirname } = await import("node:path");
+      const skillDir = dirname(resolved);
+      if (Object.hasOwn(parsed, "assetPath") && parsed.assetPath !== undefined) {
+        const rawAssetPath = typeof parsed.assetPath === "string" ? parsed.assetPath : "";
+        return await readBundledSkillAsset(skillDir, rawAssetPath, name);
+      }
       const body = readFileSync(resolved, "utf8");
+      const bundledAssets = await listBundledSkillAssets(skillDir);
+      const bundleFooter = bundledAssets.length
+        ? `\n\n[Skill bundle dir: ${skillDir} | Bundled files: ${bundledAssets.join(", ")} — pass assetPath to loadSkill or read directly.]`
+        : "";
       return {
-        content: `Skill "${name}" loaded inline. Follow its instructions.\n\n${body}`,
-        metadata: { loadSkill: true, resolved: true, name, requestedName: name, path: resolved },
+        content: `Skill "${name}" loaded inline. Follow its instructions.\n\n${body}${bundleFooter}`,
+        metadata: {
+          loadSkill: true,
+          resolved: true,
+          name,
+          requestedName: name,
+          path: resolved,
+          skillDir,
+          ...(bundledAssets.length ? { bundledAssets } : {}),
+        },
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -564,6 +699,9 @@ async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, ag
     if (!nonEmpty(parsed.slug) || has("projectBinding") || has("relativePath")) {
       return reject("builtin requires only an exact slug.");
     }
+    if (has("assetPath") && parsed.assetPath !== undefined) {
+      return reject("assetPath is only supported for local project skill bundles, not builtin skills.");
+    }
     const { listBuiltinSkills } = await import("ai/skills/builtinSkillRegistry");
     const builtin = listBuiltinSkills().find((entry) => entry.slug === parsed.slug);
     if (!builtin) return reject("builtin slug not found.");
@@ -604,12 +742,32 @@ async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, ag
       return reject("skill path escapes cwd/.agents/skills/ or is not SKILL.md.");
     }
     if (!statSync(realPath).isFile()) return reject("SKILL.md is not a file.");
+    const { dirname } = await import("node:path");
+    const skillDir = dirname(realPath);
+    if (has("assetPath") && parsed.assetPath !== undefined) {
+      const rawAssetPath = typeof parsed.assetPath === "string" ? parsed.assetPath : "";
+      const assetRes = await readBundledSkillAsset(skillDir, rawAssetPath, parsed.relativePath);
+      return {
+        ...assetRes,
+        metadata: {
+          ...assetRes.metadata,
+          source,
+          projectBinding: parsed.projectBinding,
+          relativePath: parsed.relativePath,
+        },
+      };
+    }
     const body = readFileSync(realPath, "utf8");
+    const bundledAssets = await listBundledSkillAssets(skillDir);
+    const bundleFooter = bundledAssets.length
+      ? `\n\n[Skill bundle dir: ${skillDir} | Bundled files: ${bundledAssets.join(", ")} — pass assetPath to loadSkill or read directly.]`
+      : "";
     return {
-      content: `Skill "${parsed.relativePath}" loaded inline. Follow its instructions.\n\n${body}`,
+      content: `Skill "${parsed.relativePath}" loaded inline. Follow its instructions.\n\n${body}${bundleFooter}`,
       metadata: {
         loadSkill: true, resolved: true, source, projectBinding: parsed.projectBinding,
-        relativePath: parsed.relativePath, path: realPath,
+        relativePath: parsed.relativePath, path: realPath, skillDir,
+        ...(bundledAssets.length ? { bundledAssets } : {}),
       },
     };
   } catch {

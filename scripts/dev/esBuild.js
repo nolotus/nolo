@@ -23,7 +23,6 @@ import {
 import { writeClientLocaleFiles } from "./clientLocaleFiles.js";
 
 const require = createRequire(import.meta.url);
-const esbuild = require("esbuild");
 
 const gzipAsync = promisify(gzip);
 const brotliCompressAsync = promisify(brotliCompress);
@@ -468,16 +467,13 @@ export const runMetaBuild = async () => {
   // 打包引擎在任何构建/发布动作之前确定：不支持的组合（dev/watch、desktop
   // edition、NOLO_WEB_SKIP_METAFILE=1、sourcemap）在这里当场失败，
   // 不会产出半套产物或悄悄落回别的引擎。
-  const webBuilder = resolveWebBuilderKind();
+  resolveWebBuilderKind();
 
   const runWebBundle = async () => {
-    if (webBuilder !== "bun") return esbuild.build(config);
     const { buildWebBundleWithBun } = await import("./bunWebBuild.js");
     return buildWebBundleWithBun({ cwd: process.cwd() });
   };
-  const bundle = webBuilder === "bun"
-    ? () => measureTime("bun 构建", runWebBundle)
-    : () => measureTime("esbuild 构建", runWebBundle);
+  const bundle = () => measureTime("bun 构建", runWebBundle);
 
   // 1. 打包 + independent prep (route-styles / locales) share the wall clock.
   // PDF worker is copied *after* asset cleanup so keepRecentAssetBuilds does not
@@ -531,7 +527,7 @@ export const runMetaBuild = async () => {
     // settings.css 的交付模式：bun 生产 cloud 包把它从 entry CSS 排除，改走
     // route-style（scripts/dev/bunWebBuild.js 的 nolo-settings-route-css 插件 +
     // packages/server/render.tsx 的 settingsRouteCss）。
-    settingsCssMode: webBuilder === "bun" ? "route" : "entry",
+    settingsCssMode: webEdition !== "desktop" ? "route" : "entry",
     edition: webEdition,
   };
 

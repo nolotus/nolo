@@ -191,13 +191,7 @@
   border-radius: 50%;
   border: 2px solid var(--borderLight);
   border-top-color: var(--primary);
-  animation: glb-viewer-spin 0.9s linear infinite;
-}
-
-@keyframes glb-viewer-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: nolo-spin 0.9s linear infinite;
 }
 
 @media (max-width: 768px) {

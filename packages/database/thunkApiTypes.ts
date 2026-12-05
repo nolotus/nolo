@@ -21,7 +21,7 @@
 // Runtime is unchanged: the real store still injects the same `AppThunkApi`-
 // shaped object.
 
-import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
+import type { ThunkDispatch, UnknownAction } from "core/plainStore";
 import type { AppExtra, RootState } from "app/store";
 
 export type DbThunkApi = {

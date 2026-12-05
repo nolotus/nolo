@@ -19,7 +19,7 @@ export const resolveDesktopWindowTitle = ({
 }: DesktopWindowTitleOptions): string => {
   const versionPath = join(packagedResourcesDir, "version.json");
   if (!pathExists(versionPath)) {
-    if (isDev) return `Nolo Desktop · v${developmentVersion}`;
+    if (isDev) return `Nolo Desktop - v${developmentVersion}`;
     throw new Error(`Desktop installation metadata is missing: ${versionPath}`);
   }
 
@@ -38,5 +38,5 @@ export const resolveDesktopWindowTitle = ({
       `Desktop installation metadata has no valid version: ${versionPath}`,
     );
   }
-  return `Nolo Desktop · v${version.trim()}`;
+  return `Nolo Desktop - v${version.trim()}`;
 };

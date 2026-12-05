@@ -1,7 +1,9 @@
 import { normalizeSpaceSavePatch } from "./spaceSaveNormalization";
 import { selectIdentityUserId } from "identity/selectors";
 import { toErrorMessage } from "core/errorMessage";
-import { read, patch } from "database/dbSlice";
+import * as dbSlice from "database/dbSlice";
+import { mutateDbOps, spMetaKey } from "./dbMutateClient";
+import { isRemoteAccountSpace, syncLocalSpaceEntityCache } from "./spaceRemoteSync";
 import { createSpaceKey } from "create/space/spaceKeys";
 import type {
   SpaceMember,
@@ -27,7 +29,7 @@ export const updateSpaceAction = async (
   let spaceData: SpaceData | null = null;
 
   try {
-    spaceData = await dispatch(read({
+    spaceData = await dispatch(dbSlice.read({
       dbKey: spaceKey
     })).unwrap();
   } catch (readError) {
@@ -77,10 +79,56 @@ export const updateSpaceAction = async (
   // `updatedAt` must reach the database: it is part of the submitted payload.
   const patchChanges: Record<string, unknown> = { ...normalizedChanges, updatedAt: now };
 
+  const hasRemoteFields =
+    changes.name !== undefined ||
+    changes.description !== undefined ||
+    changes.visibility !== undefined;
   let updatedSpaceData: SpaceData;
+  if (hasRemoteFields && isRemoteAccountSpace(spaceData, state)) {
+    const trimmedDescription =
+      typeof changes.description === "string"
+        ? changes.description.trim().slice(0, 1000)
+        : undefined;
+    let apiRes: Awaited<ReturnType<typeof mutateDbOps>>;
+    try {
+      apiRes = await mutateDbOps(state, [
+        {
+          op: "patch",
+          key: spMetaKey(spaceId),
+          value: {
+            ...(changes.name !== undefined ? { name: changes.name } : {}),
+            ...(trimmedDescription !== undefined ? { description: trimmedDescription } : {}),
+            ...(changes.visibility !== undefined ? { visibility: changes.visibility } : {}),
+          },
+        },
+      ]);
+    } catch (apiError) {
+      throw new Error(`更新空间设置失败: ${toErrorMessage(apiError)}`);
+    }
+    const effectiveUpdatedAt = apiRes?.applied?.[0]?.updatedAt ?? now;
+    const nextLocalSpace: Record<string, unknown> = {
+      ...spaceData,
+      ...normalizedChanges,
+      ...(trimmedDescription !== undefined ? { description: trimmedDescription } : {}),
+      updatedAt: effectiveUpdatedAt,
+    };
+    for (const [k, v] of Object.entries(normalizedChanges)) {
+      if (v === null) delete nextLocalSpace[k];
+    }
+    updatedSpaceData = await syncLocalSpaceEntityCache(
+      thunkAPI,
+      spaceKey,
+      nextLocalSpace as unknown as SpaceData,
+    );
+    return {
+      updatedSpace: updatedSpaceData,
+      spaceId,
+    };
+  }
+
   try {
     updatedSpaceData = await dispatch(
-      patch({
+      dbSlice.patch({
         dbKey: spaceKey,
         changes: patchChanges,
       })
@@ -94,7 +142,7 @@ export const updateSpaceAction = async (
     const memberKey = createSpaceKey.member(userId, spaceId);
     try {
       const memberData = (await dispatch(
-        read({
+        dbSlice.read({
           dbKey: memberKey
         })
       ).unwrap()) as SpaceMember | null;
@@ -105,7 +153,7 @@ export const updateSpaceAction = async (
           updatedAt: now, // 为 member 数据也设置 updatedAt
         };
         await dispatch(
-          patch({
+          dbSlice.patch({
             dbKey: memberKey,
             changes: memberChanges,
           })

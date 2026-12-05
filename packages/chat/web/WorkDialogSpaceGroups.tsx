@@ -2,15 +2,15 @@ import { useTranslation } from "app/i18n/react";
 import { useLocation, useNavigate } from "app/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import {
-  LuChevronRight,
-  LuMessageCircle,
-  LuEllipsis,
-  LuFolderPlus,
-  LuLayoutGrid,
-  LuPlus,
-  LuSettings,
-  LuUsers,
-} from "react-icons/lu";
+  ChevronRight as LuChevronRight,
+  MessageCircle as LuMessageCircle,
+  Ellipsis as LuEllipsis,
+  FolderPlus as LuFolderPlus,
+  LayoutGrid as LuLayoutGrid,
+  Plus as LuPlus,
+  Settings as LuSettings,
+  Users as LuUsers,
+} from "lucide-react";
 import CreateMenuButtonContainer from "render/layout/CreateMenuButtonContainer";
 import { Menu, MenuItem, Separator } from "render/web/ui/Menu";
 import { MenuPopover } from "render/web/ui/MenuPopover";

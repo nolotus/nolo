@@ -1,4 +1,4 @@
-import { Mutex } from "async-mutex";
+import { Mutex } from "core/boundedMap";
 
 /** Shared by foreground commits, batch authority, and client replication.
  * Single authority process only: not a distributed lock or store CAS. */

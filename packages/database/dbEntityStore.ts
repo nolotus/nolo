@@ -3,8 +3,11 @@ type Listener = () => void;
 
 // Preserve the adapter's immutable JSON record snapshots without introducing a
 // Redux dependency. Non-record values (e.g. Date) are kept as-is.
+const SHOULD_FREEZE_ENTITIES =
+  typeof process === "undefined" || process.env?.NODE_ENV !== "production";
+
 function freezeRecord(value: unknown): void {
-  if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+  if (!SHOULD_FREEZE_ENTITIES || !value || typeof value !== "object" || Object.isFrozen(value)) return;
   const proto = Object.getPrototypeOf(value);
   if (!Array.isArray(value) && proto !== Object.prototype && proto !== null) return;
   Object.freeze(value);

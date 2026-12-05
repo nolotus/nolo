@@ -1,7 +1,7 @@
 // Topbar table title/icon editor. Draft state belongs to one table identity.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAppDispatch } from "app/store";
-import { LuTable } from "react-icons/lu";
+import { Table as LuTable } from "lucide-react";
 import ContentIcon from "render/contentIcon/ContentIcon";
 import ContentIconPicker from "render/contentIcon/ContentIconPicker";
 import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";

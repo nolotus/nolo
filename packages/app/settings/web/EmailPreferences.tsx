@@ -12,13 +12,13 @@ import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuWallet,
-  LuClipboard,
-  LuChevronRight,
-  LuPencil,
-  LuCheck,
-  LuX,
-} from "react-icons/lu";
+  Wallet as LuWallet,
+  Clipboard as LuClipboard,
+  ChevronRight as LuChevronRight,
+  Pencil as LuPencil,
+  Check as LuCheck,
+  X as LuX,
+} from "lucide-react";
 
 import { useCurrentUser, useToken } from "identity";
 import { toast } from "app/utils/toast";

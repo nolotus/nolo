@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, Suspense } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import { useTranslation } from "app/i18n/react";
-import { LuFileText } from "react-icons/lu";
+import { FileText as LuFileText } from "lucide-react";
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 import {
   initDocState,

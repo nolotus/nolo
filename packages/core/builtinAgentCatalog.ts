@@ -141,13 +141,10 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
   },
   {
     id: "01NOLOFEEDBACKA000000000R2",
-    // 刻意保持活跃、不退场（2026-11 复核）：反馈入口是**受控官方通道**——
-    // 服务端对「跨租户写用户反馈表」与「向管理员发紧急通知」有严格安全锁，
-    // 只豁免这个 key（tableToolHandlers / modelUsageToolHandlers 的
-    // 反馈入口白名单）。改成通用 Agent + feedback 技能会让普通用户写反馈报 403，
-    // 而给任意通用 Agent 打开跨租户写权限是不可接受的安全降级。
-    // 因此 app-builder / agent-creator 转内置 skill 退场，反馈入口继续在架。
+    // 已退场：反馈入口已收归「默认 Agent + feedback 技能 + 窄权限 submitFeedback 服务端工具」，
+    // 不再依赖跨租户 addTableRow/notifyUser 白名单；保持 builtin 组做历史对话兼容。
     group: "builtin",
+    lifecycle: "retired",
     name: "反馈入口",
     provider: "nolo",
     model: "deepseek-flash",

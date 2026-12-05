@@ -15,20 +15,20 @@ export type GuestHomeTonePalette = {
   closing: readonly Stop[];
 };
 
-const DAY_PAPER = "#faf8f4";
+const DAY_PAPER = "#fafaf8";
 const NIGHT_PAPER = "#1c1b20";
 
 export const GUEST_HOME_DAY: GuestHomeTonePalette = {
   sky: [
-    [0, "#d3dfeb"],
-    [0.48, "#ece9e5"],
-    [0.82, "#f4ddc6"],
-    [1, "#f1cdae"],
+    [0, "#e4edf6"],
+    [0.52, "#f3f4f6"],
+    [0.84, "#f7f2ec"],
+    [1, "#f4ebe1"],
   ],
   paper: DAY_PAPER,
   closing: [
     [0, DAY_PAPER],
-    [1, "#f6ece0"],
+    [1, "#f4f2ee"],
   ],
 };
 

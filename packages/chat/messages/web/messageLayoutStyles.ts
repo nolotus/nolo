@@ -327,7 +327,7 @@ export const messageLayoutStyles = stylex.create({
   streamingMessageTextChar: {
     display: "inline",
     opacity: 1,
-    transition: "opacity 0.15s ease-in",
+    transition: "opacity 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))",
   },
   streamingMessageTextCursor: {
     display: "inline-block",

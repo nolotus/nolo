@@ -10,19 +10,26 @@
 // imports) so both sides can depend on it without a cycle.
 
 import React from "react";
-import type { IconType } from "react-icons";
+type IconType = import("react").ComponentType<{ size?: number | string; className?: string; style?: import("react").CSSProperties; title?: string; color?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 import {
-  PiChatCircle,
-  PiChatCircleFill,
-  PiFileText,
-  PiFileTextFill,
-  PiTable,
-  PiTableFill,
-  PiPaperclip,
-  PiPaperclipFill,
-  PiAppWindow,
-  PiAppWindowFill,
-} from "react-icons/pi";
+  MessageCircle as PiChatCircle,
+  FileText as PiFileText,
+  Table as PiTable,
+  Paperclip as PiPaperclip,
+  AppWindow as PiAppWindow,
+} from "lucide-react";
+
+const createFilledIcon = (BaseIcon: IconType): IconType => {
+  const FilledIcon: IconType = (props) =>
+    React.createElement(BaseIcon, { ...props, style: { fill: "currentColor", ...props.style } });
+  return FilledIcon;
+};
+
+const PiChatCircleFill = createFilledIcon(PiChatCircle);
+const PiFileTextFill = createFilledIcon(PiFileText);
+const PiTableFill = createFilledIcon(PiTable);
+const PiPaperclipFill = createFilledIcon(PiPaperclip);
+const PiAppWindowFill = createFilledIcon(PiAppWindow);
 import NoloHeadMark from "./NoloHeadMark";
 
 export type SidebarTypeIconId =

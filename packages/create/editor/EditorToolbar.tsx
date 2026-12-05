@@ -24,25 +24,25 @@ import { isImageFile } from "app/utils/fileUtils";
 import { insertImageFromFile } from "./imageUpload";
 
 import {
-  LuBold,
-  LuItalic,
-  LuUnderline,
-  LuCode,
-  LuQuote,
-  LuHeading1,
-  LuHeading2,
-  LuListOrdered,
-  LuList,
-  LuSquareCheck,
-  LuAlignLeft,
-  LuAlignCenter,
-  LuAlignRight,
-  LuAlignJustify,
-  LuLink,
-  LuTable2,
-  LuImagePlus,
-  LuBlocks,
-} from "react-icons/lu";
+  Bold as LuBold,
+  Italic as LuItalic,
+  Underline as LuUnderline,
+  Code as LuCode,
+  Quote as LuQuote,
+  Heading1 as LuHeading1,
+  Heading2 as LuHeading2,
+  ListOrdered as LuListOrdered,
+  List as LuList,
+  SquareCheck as LuSquareCheck,
+  AlignLeft as LuAlignLeft,
+  AlignCenter as LuAlignCenter,
+  AlignRight as LuAlignRight,
+  AlignJustify as LuAlignJustify,
+  Link as LuLink,
+  Table2 as LuTable2,
+  ImagePlus as LuImagePlus,
+  Blocks as LuBlocks,
+} from "lucide-react";
 
 const TEXT_ALIGN_TYPES = ["left", "center", "right", "justify"];
 const LIST_TYPE = "list";

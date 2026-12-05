@@ -5,7 +5,7 @@ import "./TablePreviewDialog.css"
 import React from "react";
 import { Dialog } from "./Dialog";
 import { useTranslation } from "app/i18n/react";
-import { LuTable, LuLoaderCircle } from "react-icons/lu";
+import { Table as LuTable, LoaderCircle as LuLoaderCircle } from "lucide-react";
 import { SEPARATOR } from "database/keys";
 import { useTable } from "render/table/useTable";
 import { BaseTable, BaseTableRow, BaseTableCell } from "render/web/elements/BaseTable";

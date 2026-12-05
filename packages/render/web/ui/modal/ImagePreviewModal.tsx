@@ -4,7 +4,7 @@ import { useWebMediaSrc } from "../useWebMediaSrc";
 import "./ImagePreviewModal.css"
 import React, { useState, useEffect } from "react";
 import { BaseModal } from "./BaseModal";
-import { LuShare2, LuStar } from "react-icons/lu";
+import { Share2 as LuShare2, Star as LuStar } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { shareResourceAction } from "share/action";
 import {

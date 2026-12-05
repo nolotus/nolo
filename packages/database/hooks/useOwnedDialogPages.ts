@@ -1,6 +1,11 @@
 import { useRuntimeRemoteServers, useRuntimeSnapshot } from "app/stateViews/runtime";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchOwnedDialogPage, type OwnedDialogSummary } from "database/client/ownedDialogPage";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  getEmptySessionTombstones,
+  getSessionTombstones,
+  subscribeSessionTombstones,
+} from "../userDataEvents";
+import { fetchOwnedDialogPage, isTerminalOwnedDialogError, type OwnedDialogSummary } from "database/client/ownedDialogPage";
 
 export interface OwnedDialogPagesState {
   records: OwnedDialogSummary[];
@@ -208,8 +213,19 @@ export function useOwnedDialogPages(enabled: boolean): OwnedDialogPagesState {
             recordsByServer: { ...previousState.recordsByServer, [server]: nextBucket },
           };
         });
-      } catch {
+      } catch (err) {
         if (run !== generation.current) return;
+        if (isTerminalOwnedDialogError(err)) {
+          // 终态 HTTP 错误（400/401/403/404/410）：立即结束该来源，不做退避重试也不污染错误态
+          failed.current.delete(server);
+          pendingReplace.current.delete(server);
+          attempts.current.delete(server);
+          const timer = timers.current.get(server);
+          if (timer !== undefined) clearTimeout(timer);
+          timers.current.delete(server);
+          cursors.current.set(server, null);
+          return;
+        }
         failed.current.add(server);
         const count = attempts.current.get(server) ?? 0;
         if (count < 2 && !timers.current.has(server)) {
@@ -251,13 +267,23 @@ export function useOwnedDialogPages(enabled: boolean): OwnedDialogPagesState {
   useEffect(() => {
     if (enabled && currentUserId && currentToken) void loadMore();
   }, [enabled, currentUserId, currentToken, originsKey, loadMore]);
+  const tombstones = useSyncExternalStore(
+    subscribeSessionTombstones,
+    getSessionTombstones,
+    getEmptySessionTombstones,
+  );
   const sameIdentity = pageState.identityKey === identityKey;
   const records = useMemo(
-    () =>
-      sameIdentity
-        ? projectOwnedDialogRecords(pageState.recordsByServer, servers)
-        : [],
-    [sameIdentity, pageState.recordsByServer, servers],
+    () => {
+      if (!sameIdentity) return [];
+      const projected = projectOwnedDialogRecords(pageState.recordsByServer, servers);
+      if (tombstones.size === 0) return projected;
+      return projected.filter((record) => {
+        const key = record.contentKey || record.dbKey;
+        return !key || !tombstones.has(key);
+      });
+    },
+    [sameIdentity, pageState.recordsByServer, servers, tombstones],
   );
   const cursorKey = sameIdentity
     ? JSON.stringify([...cursors.current.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))

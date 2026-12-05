@@ -20,8 +20,6 @@ import { selectIdentityUserId } from "identity/selectors";
 import { resolveDeleteOwnershipGuard } from "./deleteOwnershipGuard";
 import { probeRemoteRecordPresence } from "./deleteRemoteRecordPresence";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
-import { removeFavoriteLocally } from "app/favorite/favoriteStore";
-import { resolveDeletedFavoriteProjectionRemoval } from "app/favorite/deletedFavoriteProjection";
 import { asNonEmptyStringArray } from "core/stringArray";
 import type { AppDispatch } from "app/store";
 import type { RootState } from "app/store";
@@ -31,6 +29,7 @@ import {
     isPublicAgentProjectionKey,
 } from "../../agent-runtime/deleteAgentLocalCredential";
 import { selectRuntimeSnapshot } from "app/stateViews/runtime";
+import { emitUserDataUpdated } from "database/userDataEvents";
 import { deleteServerSyncedCredential } from "../../ai/chat/agentCredentialSyncClient";
 
 export type DeleteDbKeyInput =
@@ -344,10 +343,26 @@ export const deleteDbKey =
                         throw new Error("无法验证内容所有权，未删除（可稍后重试）");
                     }
                 }
+                let cachedRecordForSpace: { spaceId?: unknown } | undefined;
+                try {
+                    const currentState = getState() as any;
+                    if (currentState && (currentState.db || currentState.entities)) {
+                        cachedRecordForSpace = selectById(currentState, contentKey) as
+                            | { spaceId?: unknown }
+                            | undefined;
+                    }
+                } catch {
+                    cachedRecordForSpace = undefined;
+                }
+                const cachedSpaceId =
+                    typeof cachedRecordForSpace?.spaceId === "string" &&
+                    cachedRecordForSpace.spaceId.trim().length > 0
+                        ? cachedRecordForSpace.spaceId.trim()
+                        : null;
                 const effectiveSpaceId =
                     typeof spaceId === "string" && spaceId.trim().length > 0
                         ? spaceId
-                        : inputSpaceId ?? null;
+                        : inputSpaceId ?? cachedSpaceId;
                 // 1. 始终先执行实体的直接删除（写 tombstone + 尝试服务器删除）
                 // 无论 space 操作结果如何，实体都必须被标记为已删除，
                 // 否则 deleteContentFromSpace 成功但跳过实体删除时，
@@ -382,6 +397,7 @@ export const deleteDbKey =
                                 (deleteContentFromSpace as any)({
                                     contentKey,
                                     spaceId,
+                                    skipEntityDelete: true,
                                     ...(preferredServerOrigin
                                         ? { sourceServerOrigin: preferredServerOrigin }
                                         : {}),
@@ -392,19 +408,7 @@ export const deleteDbKey =
                         ),
                 );
 
-                const favoriteProjectionRemoval =
-                    resolveDeletedFavoriteProjectionRemoval(contentKey);
-                if (favoriteProjectionRemoval) {
-                    removeFavoriteLocally(favoriteProjectionRemoval);
-                }
-
-                if (typeof window !== "undefined") {
-                    window.dispatchEvent(
-                        new CustomEvent("nolo-user-data-updated", {
-                            detail: { deletedDbKey: contentKey },
-                        })
-                    );
-                }
+                emitUserDataUpdated({ deletedDbKey: contentKey });
 
                 // 3. 返回值：让上层可以 await
                 return true;

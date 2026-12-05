@@ -4,7 +4,9 @@ import type { SpaceId } from "create/space/types"; // 确认类型路径
 import type { Contents, SpaceData } from "app/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys"; // 确认导入路径
-import { read, patch } from "database/dbSlice"; // 确认导入路径
+import * as dbSlice from "database/dbSlice";
+import { mutateDbOps, spItemKey } from "../dbMutateClient";
+import { isRemoteAccountSpace, syncLocalSpaceEntityCache } from "../spaceRemoteSync";
 import type { AppDispatch, RootState } from "app/store"; // 假设 store 类型路径
 import { checkSpaceMembership } from "../utils/permissions"; // 导入权限检查函数
 // --- 导入常量 ---
@@ -48,7 +50,7 @@ export const updateContentCategoryAction = async (
   const spaceKey = createSpaceKey.space(spaceId);
   let spaceData: SpaceData | null = null;
   try {
-    spaceData = await dispatch(read({
+    spaceData = await dispatch(dbSlice.read({
       dbKey: spaceKey
     })).unwrap();
   } catch (readError: any) {
@@ -138,19 +140,54 @@ export const updateContentCategoryAction = async (
     return { spaceId, updatedSpaceData: spaceData };
   }
 
-  // --- 执行 Patch 更新 (仅在需要更新时执行) ---
+  // --- 执行更新 (远端账号空间优先走统一 C1+ db/mutate 元操作) ---
   let updatedSpaceData: SpaceData;
-  try {
-    // 只有当 changes 不为 null 时才 dispatch patch
-    updatedSpaceData = await dispatch(
-      patch({ dbKey: spaceKey, changes: changes! }) // 使用非空断言，因为已检查
-    ).unwrap();
-  } catch (patchError: any) {
-    console.error(
-      `[updateContentCategoryAction] Failed to patch space data for key ${spaceKey}:`,
-      patchError
-    );
-    throw new Error(`更新内容分类失败: ${patchError.message || "未知错误"}`);
+  if (isRemoteAccountSpace(spaceData, state)) {
+    try {
+      const res = await mutateDbOps(state, [
+        {
+          op: "patch",
+          key: spItemKey(spaceId, contentKey),
+          value: { categoryId: categoryIdValueForPatch },
+        },
+      ]);
+      const effectiveUpdatedAt = res?.applied?.[0]?.updatedAt ?? now;
+      const nextEntry = {
+        ...currentContent,
+        updatedAt: effectiveUpdatedAt,
+      };
+      if (categoryIdValueForPatch === null) {
+        delete nextEntry.categoryId;
+      } else {
+        nextEntry.categoryId = categoryIdValueForPatch;
+      }
+      updatedSpaceData = await syncLocalSpaceEntityCache(thunkAPI, spaceKey, {
+        ...spaceData,
+        contents: {
+          ...(spaceData.contents ?? {}),
+          [contentKey]: nextEntry,
+        },
+        updatedAt: effectiveUpdatedAt,
+      });
+    } catch (apiError: any) {
+      console.error(
+        `[updateContentCategoryAction] Failed to mutate item via db/mutate for ${spaceKey}:`,
+        apiError
+      );
+      throw new Error(`更新内容分类失败: ${apiError.message || "未知错误"}`);
+    }
+  } else {
+    try {
+      updatedSpaceData = await dispatch(
+        dbSlice.patch({ dbKey: spaceKey, changes: changes! })
+      ).unwrap();
+    } catch (patchError: any) {
+      console.error(
+        `[updateContentCategoryAction] Failed to patch space data for key ${spaceKey}:`,
+        patchError
+      );
+      throw new Error(`更新内容分类失败: ${patchError.message || "未知错误"}`);
+    }
   }
 
   // --- 返回结果 ---

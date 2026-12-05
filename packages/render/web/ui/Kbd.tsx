@@ -12,11 +12,11 @@
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
 import {
-  LuCommand,
-  LuCornerDownLeft,
-  LuDelete,
-  LuOption,
-} from "react-icons/lu";
+  Command as LuCommand,
+  CornerDownLeft as LuCornerDownLeft,
+  Delete as LuDelete,
+  Option as LuOption,
+} from "lucide-react";
 import { formatShortcut } from "app/settings/shortcutUtils";
 
 import { kbdStyles } from "./kbd.styles";

@@ -91,22 +91,55 @@ export function hasReasoningEffortSuffix(model: string | null | undefined): bool
 }
 
 /**
- * 按任务难度给出本次派发的推理档。
+ * 本次派发的推理档（单一真值：显式指定、agent 固定档、难度联动三者的优先级都在这）。
  *
- * 只在「用户没有显式定档」且「模型确实支持 reasoning_effort」时返回一个值；
+ * 判定顺序（命中即返回）：
+ * 1. 模型名自带档位后缀 → `undefined`（永不追加参数，优先级高于显式值）；
+ * 2. 显式 `explicitReasoningEffort` 在已确认谱系内 → 用它（覆盖 agent 固定档）；
+ * 3. agent 配置里已有有效 `reasoning_effort`（显式固定）→ `undefined`，不越权覆盖；
+ * 4. 按 `difficulty` 的偏好档在已确认谱系内取第一个命中。
  * 其余情况一律返回 `undefined`（= 不追加 `--reasoning-effort`，沿用 agent 记录里的
  * 既有生效值）：
- * - agent 配置里已有有效 `reasoning_effort`（显式固定）→ 尊重，不越权覆盖；
- * - 模型名自带档位后缀 → 尊重，不越权覆盖；
- * - 模型不走 reasoning_effort（`efforts` 为空，如 Anthropic/Google thinking 机制）→ 不传。
+ * - provider/model 未确认，或该 provider 只有 provider-fallback 的乐观默认谱系；
+ * - 模型不走 reasoning_effort（`efforts` 为空，如 Anthropic/Google thinking 机制）。
  */
+/** 本次 run 档位的来源：显式传参（startAgentRun 的 reasoningEffort）或难度联动推断。 */
+export type ReasoningEffortOverrideOrigin = "explicit" | "difficulty";
+
+/**
+ * 本次派发的档位是否来自**显式传参**。
+ *
+ * `resolveDispatchReasoningEffort` 已保证显式值优先：有效且落在已确认谱系内就直接返回
+ * 它，而非法/越界时**不回落**到难度档（直接 `undefined`）。所以「返回值 === 归一化后的
+ * 显式值」就等价于「这一档来自显式传参」，不需要第二套优先级判断。
+ *
+ * 这个来源位必须随 argv 传给子进程：子进程只看得到值，看不出它是谁决定的，
+ * 而「是否允许覆盖 agent 记录里的固定档」正取决于来源。
+ */
+export function didResolveFromExplicitEffort(input: {
+  resolved: ReasoningEffort | undefined;
+  explicitReasoningEffort?: string | null;
+}): boolean {
+  const explicit = asValidAgentEffort(input.explicitReasoningEffort);
+  return Boolean(explicit && input.resolved === explicit);
+}
+
 export function resolveDispatchReasoningEffort(input: {
   difficulty?: DispatchReasoningDifficulty | string;
   provider?: string | null;
   model?: string | null;
   agentReasoningEffort?: string | null;
+  /**
+   * 派发方显式指定的档位（startAgentRun 的 `reasoningEffort` 参数）。
+   * 优先级最高：显式意图 > agent 记录里的固定档位 > 难度自动联动。
+   * 但「模型名自带档位后缀」与「provider 未登记/谱系不含该档」两条闸门对它同样生效
+   * （见下方逐条判定），所以它不能越过 fail-closed 去给不支持该档的通道塞参数。
+   */
+  explicitReasoningEffort?: string | null;
 }): ReasoningEffort | undefined {
-  if (asValidAgentEffort(input.agentReasoningEffort)) return undefined;
+  // 模型名自带档位后缀 → 永远不传（对显式值的优先级也一样）：
+  // 这类模型已由名字固定档位，再追加一个 effort 就是两处互相矛盾的真值；
+  // agy 更会因此硬报错（invalid model selection），见 createAgentSchema 的 agy 注释。
   if (hasReasoningEffortSuffix(input.model)) return undefined;
   // 未能确认 provider 或 model 时，`resolveModelReasoningCapability` 给出的只是
   // provider-fallback 的乐观默认谱系（low/medium/high），不是**已确认能力**。
@@ -115,6 +148,16 @@ export function resolveDispatchReasoningEffort(input: {
   if (!(input.provider ?? "").trim() || !(input.model ?? "").trim()) return undefined;
   const efforts = confirmedReasoningEfforts(input.provider, input.model);
   if (!efforts) return undefined;
+  // 1) 显式档位：只在已确认谱系内兑现；谱系不含该值时不臆造「最近档」。
+  //    档位映射不发生在这一层：CLI argv 侧由 cliExecutor.mapAgyEffort 兑现
+  //    （agy 没有 ultra → 落 max），API 请求体侧由 reasoningModels.clampReasoningEffort
+  //    按已确认能力表钳到最近受支持档。两处各自兑现自己那条传输，见
+  //    createAgentSchema 的 agy 注释。
+  const explicit = asValidAgentEffort(input.explicitReasoningEffort);
+  if (explicit) return efforts.includes(explicit) ? explicit : undefined;
+  // 2) agent 记录里已有有效 `reasoning_effort`（显式固定）→ 尊重，不越权覆盖。
+  if (asValidAgentEffort(input.agentReasoningEffort)) return undefined;
+  // 3) 按难度自动联动。
   const preferences = DISPATCH_EFFORT_PREFERENCES[normalizeDifficulty(input.difficulty)];
   return preferences.find((effort) => efforts.includes(effort));
 }
@@ -124,11 +167,15 @@ export function resolveDispatchReasoningEffort(input: {
  *
  * 派发方只在「记录没有显式档位 + 模型支持该档位」时才追加该参数，但派发与子进程
  * 启动之间配置可能已变（用户改了档位、换了模型）。所以真正生效前再核对一次：
- * - 记录里已有有效 `reasoning_effort`（用户显式固定）→ 不覆盖；
- * - 模型名自带档位后缀 → 不覆盖；
+ * - 记录里已有有效 `reasoning_effort`（用户显式固定）→ **只有 `origin === "explicit"`
+ *   才覆盖**；难度联动值（`origin` 缺省 = "difficulty"）仍然不越权覆盖用户固定档；
+ * - 模型名自带档位后缀 → 不覆盖（两种来源一样）；
  * - provider / model 未知 → 不覆盖（确认不了能力就不动）；
  * - 该 provider+model 的能力未经确认（未登记 provider 的 fallback 谱系）或不含该档位
  *   → 不覆盖（不盲目硬覆盖）。
+ *
+ * `origin` 由派发侧带下来（argv 的 `--reasoning-effort-explicit` 标记 → 运行时选项），
+ * 因为「这一档来自显式传参还是难度推断」无法从值本身看出来。
  *
  * 返回 `undefined` 表示「本次不覆盖」，调用方应原样使用记录里的值。
  */
@@ -137,10 +184,12 @@ export function resolveEffectiveReasoningEffortOverride(input: {
   provider?: string | null;
   model?: string | null;
   recordReasoningEffort?: string | null;
+  /** 档位来源；缺省按 "difficulty"（旧语义）处理。 */
+  origin?: ReasoningEffortOverrideOrigin;
 }): ReasoningEffort | undefined {
   const override = asValidAgentEffort(input.override);
   if (!override) return undefined;
-  if (asValidAgentEffort(input.recordReasoningEffort)) return undefined;
+  if (input.origin !== "explicit" && asValidAgentEffort(input.recordReasoningEffort)) return undefined;
   if (hasReasoningEffortSuffix(input.model)) return undefined;
   if (!(input.provider ?? "").trim() || !(input.model ?? "").trim()) return undefined;
   const efforts = confirmedReasoningEfforts(input.provider, input.model);

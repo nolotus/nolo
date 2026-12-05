@@ -1,11 +1,11 @@
 import React, { useCallback, useState } from "react";
 import type { HtmlArtifact } from "core/htmlArtifact";
 import {
-  LuGlobe,
-  LuCircleCheck,
-  LuEye,
-  LuLoaderCircle,
-} from "react-icons/lu";
+  Globe as LuGlobe,
+  CircleCheck as LuCircleCheck,
+  Eye as LuEye,
+  LoaderCircle as LuLoaderCircle,
+} from "lucide-react";
 import {
   openPreviewTarget,
 } from "app/appInspector/appInspectorStore";

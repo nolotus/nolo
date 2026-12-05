@@ -3,7 +3,7 @@ import { sidebarStyles } from "../sidebarStyles";
 import "../chatStylexEscapeHatch.css";
 import React from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuSearch } from "react-icons/lu";
+import { Search as LuSearch } from "lucide-react";
 
 interface ChatSidebarEmptySearchProps {
   onClear: () => void;

@@ -2,7 +2,7 @@ import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import "./AgentInboxPage.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "app/routing";
-import { LuArrowLeft, LuInbox, LuMail, LuRefreshCw, LuX } from "react-icons/lu";
+import { ArrowLeft as LuArrowLeft, Inbox as LuInbox, Mail as LuMail, RefreshCw as LuRefreshCw, X as LuX } from "lucide-react";
 import { useAppSelector } from "app/store";
 import { selectById } from "database/dbSlice";
 import { useToken } from "identity";

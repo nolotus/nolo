@@ -42,6 +42,8 @@ import {
   deleteAgentAutomationFunctionSchema,
   notifyUserFunc,
   notifyUserFunctionSchema,
+  submitFeedbackFunc,
+  submitFeedbackFunctionSchema,
   queryModelUsageFunc,
   queryModelUsageFunctionSchema,
   queryUserGrowthReportFunc,
@@ -301,6 +303,7 @@ import {
   deleteMemoryFunctionSchema,
 } from "./deleteMemoryTool";
 import { queryMemoryFunc, queryMemoryFunctionSchema } from "./queryMemoryTool";
+import { manageMemoryFunc, manageMemoryFunctionSchema } from "./manageMemoryTool";
 import { execShellFunctionSchema, execShellFunc } from "./execShellTool";
 import {
   materializeWorkspaceFileFunctionSchema,
@@ -717,6 +720,17 @@ const baseToolDefinitions: ToolDefinition[] = [
     behavior: "action",
   },
   {
+    id: "manageMemory",
+    schema: manageMemoryFunctionSchema,
+    executor: manageMemoryFunc,
+    description: {
+      name: "manageMemory",
+      description: "统一长期记忆与工作接续工具（action: query / remember / delete）。",
+      category: "记忆 / 长期上下文",
+    },
+    behavior: "action",
+  },
+  {
     id: "updateUserPreferenceProfile",
     schema: updateUserPreferenceProfileFunctionSchema,
     executor: updateUserPreferenceProfileFunc,
@@ -830,6 +844,22 @@ const baseToolDefinitions: ToolDefinition[] = [
       name: "notifyUser",
       description: "发送站内通知给当前用户，用于告警和任务结果提醒。",
       category: "通知",
+    },
+    behavior: "action",
+    uiGroup: "general",
+    capability: "general",
+    riskLevel: "low",
+    costLevel: "low",
+    defaultConsent: "auto",
+  },
+  {
+    id: "submitFeedback",
+    schema: submitFeedbackFunctionSchema,
+    executor: submitFeedbackFunc,
+    description: {
+      name: "submitFeedback",
+      description: "提交用户产品反馈到官方反馈表；紧急反馈自动进入任务表并通知管理员。",
+      category: "反馈",
     },
     behavior: "action",
     uiGroup: "general",
@@ -1841,7 +1871,8 @@ const baseToolDefinitions: ToolDefinition[] = [
       riskLevel:
         name === "browser_click_element" ||
         name === "browser_type" ||
-        name === "browser_set_select_value"
+        name === "browser_set_select_value" ||
+        name === "browser_upload_file"
           ? "medium"
           : "low",
       costLevel: "low",

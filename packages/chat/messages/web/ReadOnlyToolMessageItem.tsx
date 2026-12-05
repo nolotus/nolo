@@ -2,7 +2,7 @@
 // 复用 ToolMessageItem 中已导出的 StatusIcon、safeParse、cssCore
 import * as stylex from "@stylexjs/stylex";
 import React, { memo, useMemo, useState } from "react";
-import { LuChevronDown, LuChevronRight } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { StatusIcon, safeParse, withLiteralClass } from "./toolMessageShared";
 import ToolMessageContent from "./ToolMessageContent";
 import { isToolCallFailed, readToolCallErrorMessage, resolveToolCallStatus } from "./toolCallPresentation";

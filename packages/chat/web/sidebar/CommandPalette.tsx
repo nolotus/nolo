@@ -10,7 +10,7 @@ import {
   useFilter,
   type Key,
 } from "react-aria-components";
-import { LuSearch } from "react-icons/lu";
+import { Search as LuSearch } from "lucide-react";
 import { Menu } from "render/web/ui/Menu";
 import { matchShortcut } from "app/settings/shortcutUtils";
 import * as stylex from "@stylexjs/stylex";

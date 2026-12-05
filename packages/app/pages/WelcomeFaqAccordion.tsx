@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { LuChevronDown } from "react-icons/lu";
+import { ChevronDown as LuChevronDown } from "lucide-react";
 
 type FaqItem = {
   question: string;

@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuChevronDown, LuChevronRight } from "react-icons/lu";
+import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { StatusIcon, safeParse, withLiteralClass } from "./toolMessageShared";
 import ToolMessageContent from "./ToolMessageContent";
 import { messagesStyles } from "./messagesStyles";

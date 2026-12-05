@@ -111,55 +111,8 @@ export const homeStyles = stylex.create({
     transitionDuration: "0.35s",
     transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
   },
-  homeSkeleton: {
+  homePending: {
     width: "100%",
     minHeight: "var(--home-pane-min-height)",
   },
-  homeSkeletonGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-    gap: "var(--space-4)",
-  },
-  homeSkeletonCard: {
-    borderStyle: "solid",
-    borderWidth: "1px",
-    borderColor: "var(--borderFaint, var(--borderLight))",
-    borderRadius: "var(--radius-lg, 16px)",
-    paddingTop: "var(--space-4)",
-    paddingRight: "var(--space-4)",
-    paddingBottom: "var(--space-4)",
-    paddingLeft: "var(--space-4)",
-    backgroundColor: "var(--surfaceRaised, var(--background))",
-  },
-  homeSkeletonHeader: {
-    display: "flex",
-    gap: "var(--space-3)",
-    marginBottom: "var(--space-3)",
-  },
-  homeSkeletonAvatar: {
-    width: "40px",
-    height: "40px",
-    borderRadius: "50%",
-    flexShrink: 0,
-  },
-  homeSkeletonHeaderText: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: "0%",
-    display: "flex",
-    flexDirection: "column",
-    gap: "var(--space-2)",
-  },
-  homeSkeletonBody: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "var(--space-2)",
-  },
-  homeSkeletonLine: {
-    height: "10px",
-    borderRadius: "999px",
-  },
-  homeSkeletonLineTitle: { width: "72%" },
-  homeSkeletonLineSubtitle: { width: "48%" },
-  homeSkeletonLineShort: { width: "56%" },
 });

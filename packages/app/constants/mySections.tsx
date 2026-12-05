@@ -1,8 +1,8 @@
-import type { IconType } from "react-icons";
+type IconType = import("react").ComponentType<{ size?: number | string; className?: string; style?: import("react").CSSProperties; title?: string; color?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 import {
-  LuFile,
-  LuStar,
-} from "react-icons/lu";
+  File as LuFile,
+  Star as LuStar,
+} from "lucide-react";
 
 import type { ContentTab } from "app/utils/myContentItems";
 import {

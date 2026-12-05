@@ -234,6 +234,8 @@ export async function runDialogPicker(args: {
   readKey?: KeyReader;
   interactive?: boolean;
   limit?: number;
+  /** 本机 run 子对话 id 集合；透传给 fetchRecentDialogs（测试应注入以免扫描真实 ~/.nolo/runs）。 */
+  localChildDialogIds?: ReadonlySet<string>;
   /** Dock the list above the composer; see runSelectDialog.bottomAnchored. */
   bottomAnchored?: boolean;
   bottomRow?: number | (() => number);
@@ -254,6 +256,7 @@ export async function runDialogPicker(args: {
     fetchImpl: args.fetchImpl,
     fallbackFetchImpl: args.fallbackFetchImpl,
     limit: args.limit,
+    localChildDialogIds: args.localChildDialogIds,
   });
   if ("error" in fetched) {
     return { kind: "error", message: fetched.error };

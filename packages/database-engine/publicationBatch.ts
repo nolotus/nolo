@@ -1,4 +1,4 @@
-import { Mutex } from "async-mutex";
+import { Mutex } from "core/boundedMap";
 import { dialogRunIndexOps } from "./activeDialogRunIndex";
 import { authorityBacking, MAX_AUTHORITY_BATCH_GET_KEYS, type AuthorityBatchOperation, type AuthorityStore } from "./authorityStoreTypes";
 
@@ -101,8 +101,8 @@ export function withPublicationBatch(store: AuthorityStore): AuthorityStore {
           let value: unknown = absent;
           try { value = await store.get(key); }
           catch (error) {
-            const e = error as { notFound?: boolean; code?: string } | null;
-            if (!e?.notFound && e?.code !== "LEVEL_NOT_FOUND" && e?.code !== "NOT_FOUND") throw error;
+            const e = error as { notFound?: boolean; code?: string; message?: string } | null;
+            if (!e?.notFound && e?.code !== "LEVEL_NOT_FOUND" && e?.code !== "NOT_FOUND" && e?.message !== "NotFound") throw error;
           }
           // abstract-level may return undefined for a missing key; JSON null is data.
           if (value === undefined) value = absent;

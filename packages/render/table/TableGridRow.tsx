@@ -6,7 +6,7 @@ import React, { memo, useCallback } from "react";
 import { BaseTableCell, BaseTableRow } from "render/web/elements/BaseTable";
 import TableCellEdit from "render/web/ui/TableCellEdit";
 import { Tooltip } from "render/web/ui/Tooltip";
-import { LuGripVertical, LuMaximize2, LuPlus } from "react-icons/lu";
+import { GripVertical as LuGripVertical, Maximize2 as LuMaximize2, Plus as LuPlus } from "lucide-react";
 import { createCellPreview, MAX_CELL_PREVIEW_LENGTH } from "./cellPreview";
 import type { LongTextCellInfo } from "./LongTextDialog";
 import type { SelectCellEditorAnchor } from "./SelectCellEditor";

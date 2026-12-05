@@ -26,7 +26,7 @@ const DesktopActionGateDialog = lazy(() => import("app/components/DesktopActionG
 import { useAccountSessionService, useAppDispatch } from "app/store";
 import { isCloudEdition, useIdentity } from "identity";
 import { detectSite } from "./siteConstants";
-import { getIsDesktopUiPreview } from "app/utils/env";
+import { getIsDesktopApp, getIsDesktopUiPreview } from "app/utils/env";
 import { ClientLocalePending, ClientLocaleScopeContext, clientLocaleScope, useClientLocaleGate, useClientLocaleScopeReader } from "app/i18n/clientLocaleGate";
 import { getSettings } from "app/settings/settingSlice";
 import { isNonApiSiteHostname } from "app/settings/serverBootstrap";
@@ -47,17 +47,13 @@ import GlobalBaseStyles from "app/theme/GlobalBaseStyles";
 import { legacySettingRoutes, settingRoutes } from "app/settings/routes";
 import { isDesktopApp } from "app/utils/env";
 import { useDesktopLocalConnectorAutostart } from "app/hooks/useDesktopLocalConnectorAutostart";
+import { useNewMessageNotification } from "app/hooks/useNewMessageNotification";
+import { useDesktopDockBridge } from "app/hooks/useDesktopDockBridge";
 import {
   decideSpaceInitialization,
   resolveSpaceBootActorId,
 } from "./spaceInitGuard";
 
-// ✅ 收藏相关
-import {
-  initFavorites,
-  useFavoritesInitialized,
-} from "app/favorite/favoriteStore";
-import { useFavoriteDeps } from "app/favorite/useFavoriteDeps";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 
 const RECENT_SHARE_FOREGROUND_SYNC_SKIP_MS = 4000;
@@ -72,6 +68,15 @@ interface AppProps {
 
 type BackgroundState = {
   backgroundLocation?: RouterLocation;
+};
+
+/**
+ * Dock 桥接的挂载点：只有桌面壳才挂，web 侧连 store 订阅都不建立（零副作用）。
+ * 组件本身不渲染任何内容。
+ */
+const DesktopDockBridge: React.FC = () => {
+  useDesktopDockBridge();
+  return null;
 };
 
 export default function App({ hostname, manageClientLocales = false, guestLocaleEligible = detectSite(hostname) === "default", desktopShell = false, initialRoutes }: AppProps) {
@@ -113,13 +118,13 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
   const lastForegroundSyncAt = useRef(0);
   useSystemTheme();
   useDesktopLocalConnectorAutostart();
+  // 新消息通知：App 级只挂一次（不随路由/对话切换重复注册）。hook 内部按
+  // 「页面不可见 + 未通知过」分发到桌面壳原生通知或 web Notification。
+  useNewMessageNotification();
 
   const location = useLocation();
   const state = location.state as BackgroundState | undefined;
 
-  // 收藏是否已经初始化过
-  const favoritesInitialized = useFavoritesInitialized();
-  const favoriteDeps = useFavoriteDeps();
   const currentSpaceId = useCurrentSpaceId();
   const foregroundSyncRef = useRef({ inFlight: false, lastStartedAt: 0 });
   const recentShareCreatedAtRef = useRef(0);
@@ -219,20 +224,6 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
       __initPerf?.end("space_initialization");
     })();
   }, [dispatch, hostname, userId, runtimeOrigin, hydrateSessionSettings]);
-
-  useEffect(() => {
-    if (!userId || favoritesInitialized || !favoriteDeps?.token) return;
-
-    let __favPerf: { start(l: string): void; end(l: string): void } | null = null;
-    if (typeof window !== "undefined") {
-      __favPerf = window.__appInitPerf ?? null;
-      if (__favPerf) __favPerf.start("favorites_initialization");
-    }
-
-    void initFavorites(favoriteDeps).then(() => {
-      __favPerf?.end("favorites_initialization");
-    });
-  }, [userId, favoritesInitialized, favoriteDeps]);
 
   useEffect(() => {
     if (isNonApiSiteHostname(hostname)) return;
@@ -369,6 +360,7 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
       {locale.ready ? (
         <>
           <Toaster />
+          {getIsDesktopApp() ? <DesktopDockBridge /> : null}
           {hasPendingActionGate ? (
             <Suspense fallback={null}>
               <DesktopActionGateDialog />

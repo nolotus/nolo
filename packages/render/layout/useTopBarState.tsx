@@ -4,7 +4,7 @@ import { useParams, useSearchParams, useNavigate, useLocation } from "app/routin
 import { toast } from "app/utils/toast"
 import React from "react";
 
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { useAppDispatch, useAppSelector, type RootState } from "app/store";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { useCouldEdit, useCurrentUser, useIsLoggedIn } from "identity";
@@ -197,16 +197,9 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     isLoggedIn &&
     ((contentKeyType === "page" && !!pageEntity) ||
       (contentKeyType === "dialog" && !!dialogEntity));
-  const showAgentFavoriteButton =
-    isLoggedIn &&
-    contentKeyType === "agent" &&
-    !!pageKey;
-  const showContentFavoriteButton =
-    isLoggedIn &&
-    (contentKeyType === "page" ||
-      contentKeyType === "meta" ||
-      contentKeyType === "dialog") &&
-    !!pageKey;
+  // Favorites feature retired; keep flags false for backward-compat return shape.
+  const showAgentFavoriteButton = false;
+  const showContentFavoriteButton = false;
 
   const objectAssistantLabels = useMemo(
     () =>

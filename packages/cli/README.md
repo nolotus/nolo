@@ -249,7 +249,7 @@ nolo table add-column --table meta-<userId>-<tableId> --schema-write-ok --name "
 
 ## 构建与发布
 
-CLI 在包含工作空间依赖（`ai` 和 `connector-experimental`）的单仓库中开发。要生成可在单仓库外通过 npm 安装的发布安全包：
+CLI 在包含工作空间依赖（`ai` 和 `connector`）的单仓库中开发。要生成可在单仓库外通过 npm 安装的发布安全包：
 
 ```bash
 bun run build:publish

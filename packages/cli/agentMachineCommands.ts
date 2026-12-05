@@ -1,4 +1,4 @@
-import type { MachineHeartbeat } from "connector-experimental/protocol";
+import type { MachineHeartbeat } from "connector/protocol";
 import type { CliFetchImpl } from "./cliFetch";
 import { resolveConnectorWebSocketTarget } from "./connectorWebSocketTarget";
 import { resolveCliAgentKeyInput } from "./agentAliases";
@@ -33,6 +33,32 @@ async function defaultExecuteCli(
   return executeCli(provider as any, prompt, options);
 }
 
+async function defaultExecuteAgyAcp(
+  sessionKey: string,
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeAgyAcpDirectTurn>[2],
+) {
+  const { executeAgyAcpDirectTurn } = await import("ai/agent/cliExecutor");
+  return executeAgyAcpDirectTurn(sessionKey, userInput, options);
+}
+
+async function defaultExecuteAgyAcpOneShot(
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeAgyAcpOneShot>[1],
+) {
+  const { executeAgyAcpOneShot } = await import("ai/agent/cliExecutor");
+  return executeAgyAcpOneShot(userInput, options);
+}
+
+async function defaultExecuteCliStreaming(
+  provider: Parameters<typeof import("ai/agent/cliExecutor").executeCliStreaming>[0],
+  prompt: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeCliStreaming>[2],
+) {
+  const { executeCliStreaming } = await import("ai/agent/cliExecutor");
+  return executeCliStreaming(provider, prompt, options);
+}
+
 async function forwardConnectorRunMessage(
   machine: MachineHeartbeat,
   message: string,
@@ -42,11 +68,24 @@ async function forwardConnectorRunMessage(
   fetchImpl: CliFetchImpl
 ) {
   const { handleConnectorRunMessage } = await import("./machineWsRunDispatch");
-  return handleConnectorRunMessage(message, pushMessage, executeCli, env, fetchImpl);
+  return handleConnectorRunMessage(
+    message,
+    pushMessage,
+    executeCli,
+    env,
+    fetchImpl,
+    executeCli === defaultExecuteCli
+      ? {
+          executeAgyAcp: defaultExecuteAgyAcp,
+          executeAgyAcpOneShot: defaultExecuteAgyAcpOneShot,
+          executeCliStreaming: defaultExecuteCliStreaming,
+        }
+      : {},
+  );
 }
 
 async function detectLaunchableMachineInfo() {
-  const { detectMachineInfo } = await import("connector-experimental/machineInfo");
+  const { detectMachineInfo } = await import("connector/machineInfo");
   return detectMachineInfo({ probeLaunchable: true });
 }
 

@@ -1,6 +1,6 @@
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { memo, useCallback, lazy, Suspense } from "react";
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { Link } from "app/routing";
 import { useTranslation } from "app/i18n/react";
 import type { Agent } from "app/types";

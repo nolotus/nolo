@@ -1,10 +1,33 @@
 import { isRecord } from "core/isRecord";
 import { CAPABILITY_PACKS, expandEnabledPacks } from "../ai/tools/toolPacks";
 import { stablePromptCacheKey } from "./promptCacheKey";
+import { canonicalizeToolName } from "./toolNameAliases";
 import type { AgentRuntimeChatMessage, AgentRuntimeResult, AgentRuntimeToolCall, ToolDiscoveryResult } from "./types";
 
 export const TOOL_DISCOVERY_CALL_NAME = "__nolo_tool_discovery";
 export const TOOL_DISCOVERY_ID_PREFIX = "nolo_discovery:";
+
+/**
+ * 2A: Single-source-of-truth hot/cold tool layering shared by Anthropic and
+ * OpenAI/DeepSeek Responses native tool discovery.
+ */
+export const HOT_EAGER_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "execShell",
+  "readFile",
+  "writeFile",
+  "editFile",
+  "globFiles",
+  "searchFiles",
+  "loadSkill",
+  "ask_user",
+  "callMcpTool",
+]);
+
+export function isHotEagerTool(name: string): boolean {
+  const stripped = name.trim().replace(/^functions\./, "").trim();
+  if (!stripped) return false;
+  return HOT_EAGER_TOOL_NAMES.has(stripped) || HOT_EAGER_TOOL_NAMES.has(canonicalizeToolName(stripped));
+}
 
 export type DiscoverableTool = {
   name: string;

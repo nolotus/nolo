@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSyn
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveMachineId } from "connector-experimental/machineInfo";
+import { resolveMachineId } from "connector/machineInfo";
 import { isCompiledBinary } from "./cliEnvHelpers";
 import { acquireConnectorInstanceLock } from "./connectorInstanceLock";
 
@@ -16,7 +16,7 @@ type PackageJson = {
 };
 
 const CONNECTOR_RUNTIME_WORKSPACE_PACKAGES = new Set([
-  "connector-experimental",
+  "connector",
   "ai",
 ]);
 

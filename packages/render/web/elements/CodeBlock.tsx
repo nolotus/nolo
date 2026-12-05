@@ -16,7 +16,7 @@ import { toast } from "app/utils/toast";
 import JsonBlock from "./JsonBlock";
 import MermaidContent from "./MermaidContent";
 import { BaseModal } from "render/web/ui/modal/BaseModal";
-import { LuEye, LuMaximize2 } from "react-icons/lu";
+import { Eye as LuEye, Maximize2 as LuMaximize2 } from "lucide-react";
 import { CodeBlockToolbar } from "./CodeBlockToolbar";
 import { canPreviewJson } from "./codeBlockAutoPreview";
 import { canRenderMermaid } from "./mermaidPreview";

@@ -37,6 +37,7 @@ import type { CreateTableArgs } from "./createTableAction";
 import { createTableAction } from "./createTableAction";
 import { deleteTableAction, type DeleteTableArgs } from "./deleteTableAction";
 import type { TableMeta } from "./types";
+import { inferColumnsFromRows } from "./inferTableColumns";
 import type { ContentIcon } from "render/contentIcon/types";
 
 async function safeDispatch(dispatch: any, action: any): Promise<any> {
@@ -1104,6 +1105,68 @@ export const updateCell = createTableCommand(
       return { dbKey, columnName, value, updatedAt: nowIso };
     } catch (e: any) {
       const msg = e?.message || "更新单元格失败";
+      setState((s) => ({ ...s, error: msg }));
+      throw e;
+    }
+  }
+);
+
+export interface RepairTableSchemaArgs {
+  tenantId: string;
+  tableId: string;
+  rows?: Record<string, unknown>[];
+}
+
+export const repairTableSchema = createTableCommand(
+  "table/repairTableSchema",
+  async (args: RepairTableSchemaArgs, { dispatch }: any = {}) => {
+    const { tenantId, tableId } = args;
+    const targetDbKey = metaKey(tenantId, tableId);
+    const meta = state.currentTable;
+    const sourceRows = args.rows ?? state.rows;
+    const inferredColumns = inferColumnsFromRows(sourceRows);
+    if (inferredColumns.length === 0) {
+      throw new Error("当前表中没有可用于推断列定义的业务字段。");
+    }
+    const nowIso = formatLocalIso(new Date());
+    const metaChanges = {
+      dbKey: targetDbKey,
+      tenantId,
+      tableId,
+      type: DataType.TABLE as const,
+      schemaVersion: meta?.schemaVersion ?? 1,
+      columns: inferredColumns,
+      columnCount: inferredColumns.length,
+      updatedAt: nowIso,
+    };
+
+    setState((s) => ({ ...s, error: null }));
+    try {
+      if (dispatch) {
+        await safeDispatch(
+          dispatch,
+          patch({
+            dbKey: targetDbKey,
+            changes: metaChanges,
+          })
+        );
+      }
+      const nextMeta: TableMeta = {
+        ...(meta ?? {}),
+        ...metaChanges,
+        displayName: meta?.displayName ?? tableId,
+        views: meta?.views ?? [],
+        triggers: meta?.triggers ?? [],
+        createdAt: meta?.createdAt ?? nowIso,
+      };
+      setState((s) => ({
+        ...s,
+        currentTable: nextMeta,
+        isInitialized: true,
+      }));
+      return nextMeta;
+    } catch (e: any) {
+      const msg = e?.message || "修复表结构失败";
       setState((s) => ({ ...s, error: msg }));
       throw e;
     }

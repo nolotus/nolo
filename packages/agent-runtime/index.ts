@@ -67,6 +67,8 @@ export { evaluateFileWritePolicy } from "./fileWritePolicy";
 export type { FileWritePolicyResult } from "./fileWritePolicy";
 export {
   EMPTY_ASSISTANT_REPAIR_PROMPT,
+  HOLLOW_TOOL_INTENT_REPAIR_PROMPT,
+  isHollowToolIntentNarration,
   EMPTY_ASSISTANT_FALLBACK_MESSAGE,
   LENGTH_TRUNCATED_FALLBACK_MESSAGE,
   STREAM_TRUNCATED_FALLBACK_MESSAGE,
@@ -238,7 +240,11 @@ export type {
   DesktopAgentRuntimeDialogHistorySnapshot,
 } from "./desktopRequestSnapshot";
 export { dialogMessageRecordToAgentRuntimeMessage } from "./dialogMessageRecord";
-export { buildAgentRuntimeDialogWritePlan } from "./dialogWritePlan";
+export {
+  buildAgentRuntimeDialogWritePlan,
+  extractLastUserText,
+  resolveFallbackDialogTitle,
+} from "./dialogWritePlan";
 export {
   buildDialogLocalRuntimeMetadata,
   readDialogOriginMetadata,

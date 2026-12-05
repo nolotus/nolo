@@ -24,7 +24,10 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { AgentRuntimeCompleteOptions } from "../../../agent-runtime/hostAdapter";
+import { REASONING_EFFORT_OPTIONS } from "../createAgentSchema";
+import { hasReasoningEffortSuffix } from "../defaultReasoningEffort";
 import type { RawUsage } from "../../token/types";
+import { AgyAcpToolEventTracker } from "./agyAcpToolEvents";
 import {
   attachExecutionStoppedPromise,
   buildCliProcessEnv,
@@ -41,6 +44,15 @@ const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000;
 /** `session/cancel` 之后等待 agent 自行收尾的宽限期；超时即终止进程组。 */
 const CANCEL_GRACE_MS = 800;
+/**
+ * turn 进行中「多久没有任何 ACP 有效帧 / 托管终端输出」判定为卡死。
+ *
+ * 与 `DEFAULT_IDLE_TIMEOUT_MS`（无在途 turn 时的进程回收）语义不同，别混用：
+ * 那个管的是「会话空着」，这个管的是「turn 在跑但 agent 已经不再吐任何东西」。
+ * 绝对值不能再小：`cliExecutor` 里 terminal/wait_for_exit 等子请求自带 120s 上限，
+ * 阈值低于那个量级会和它们互相竞速。
+ */
+export const AGY_ACP_NO_OUTPUT_TIMEOUT_MS = 180_000;
 /** terminal 输出缓冲上限（超出后截断并标记 truncated）。 */
 const MAX_TERMINAL_OUTPUT_CHARS = 200_000;
 /** stderr 只保留尾部用于诊断。 */
@@ -56,17 +68,57 @@ export interface AgyAcpPromptOptions {
   signal?: AbortSignal;
   /** 轮次超时（含流式输出）。默认 10 分钟，与 `agy --print` 的口径一致。 */
   timeoutMs?: number;
+  /**
+   * turn 内「无任何 ACP 有效帧 / 托管终端输出」多久判死。默认 {@link AGY_ACP_NO_OUTPUT_TIMEOUT_MS}。
+   * 与 `AgyAcpSessionConfig.idleTimeoutMs`（无在途 turn 的进程回收）不是一个东西。
+   */
+  noOutputTimeoutMs?: number;
   onChunk?: (text: string) => void;
   onThoughtChunk?: (text: string) => void;
   onToolEvent?: AgentRuntimeCompleteOptions["onToolEvent"];
   toolEventRound?: number;
 }
 
+export interface AgyAcpMcpServerEnvVar {
+  name: string;
+  value: string;
+}
+
+export interface AgyAcpMcpServerHeader {
+  name: string;
+  value: string;
+}
+
+/**
+ * ACP v1 `session/new` / `session/load` 的 `mcpServers` 条目。
+ * - stdio 模式：`{ name, command, args?, env? }`
+ * - http / sse 模式：`{ type: "http" | "sse", name, url, headers? }`（agy 要求搭配 `--process-per-session`）
+ */
+export type AgyAcpMcpServerConfig =
+  | {
+      name: string;
+      command: string;
+      args?: string[];
+      env?: AgyAcpMcpServerEnvVar[];
+    }
+  | {
+      type: "http" | "sse";
+      name: string;
+      url: string;
+      headers?: AgyAcpMcpServerHeader[];
+    };
+
 export interface AgyAcpSessionConfig {
   cwd?: string;
   env?: Record<string, string | undefined>;
   /** 目标模型。匹配 `configOptions` 里的值；匹配不到只告警、不阻塞。 */
   model?: string;
+  /**
+   * 本次 turn 的目标推理档（`low|medium|high|xhigh|max|ultra`）。
+   * ACP 侧走 `session/set_config_option {configId: "thought_level"}`：只下发服务端
+   * **广告过**的值，超出广告集时单调向下钳位并告警；缺失该选项则不阻塞 turn。
+   */
+  reasoningEffort?: string;
   /**
    * ACP 的 `session/new` 没有 systemPrompt 字段，这里在冷启动首个 prompt 前
    * 追加一次（与 `buildCliPrompt` 对无原生 systemPrompt provider 的处理一致）。
@@ -80,6 +132,13 @@ export interface AgyAcpSessionConfig {
   yolo?: boolean;
   /** 额外允许目录（`--add-dir`），同时作为 fs/terminal 沙箱边界。 */
   addDirs?: string[];
+  /** ACP `session/new` & `session/load` 注入的 MCP servers（标准 ACP 扩展）。 */
+  mcpServers?: AgyAcpMcpServerConfig[];
+  /**
+   * 启用 `agy acp --process-per-session`（agy 1.5.25+）：每个会话由独立 worker 进程服务，
+   * 支持 HTTP MCP server 隔离以及多会话并发。也可由 `NOLO_AGY_ACP_PROCESS_PER_SESSION=1` 开启。
+   */
+  processPerSession?: boolean;
   /** 测试与自定义安装用：覆盖 agy 可执行文件路径。 */
   binPath?: string;
   idleTimeoutMs?: number;
@@ -119,12 +178,136 @@ function isWithin(root: string, target: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-/** `request` 超时：单独一个类型，好让上层决定要不要补发 `session/cancel`。 */
-class AgyAcpRequestTimeoutError extends Error {
-  constructor(readonly timedOutMethod: string) {
-    super(`agy ACP request timed out: ${timedOutMethod}`);
+/**
+ * `session/prompt` 超时原因：
+ * - `no_output`：turn 在跑，但 agent 已经 `AGY_ACP_NO_OUTPUT_TIMEOUT_MS` 没吐任何帧 → 真卡死；
+ * - `total`：墙钟上限先到（agent 可能一直在慢慢干活）→ 只是「这次没跑完」。
+ *
+ * 文案是分类契约的一部分：`no_output` 必须命中 `runFailureClass` 的 STALLED_PATTERN
+ * （`stalled (no output for Ns)`），`total` 里绝不能出现 stall 字样（墙钟超时 ≠ 无进展）。
+ */
+export type AgyAcpTimeoutKind = "no_output" | "total";
+
+export interface AgyAcpTimeoutDetail {
+  kind: AgyAcpTimeoutKind;
+  /** 最后一个有效事件（`session/update:<kind>` / `rpc-response` / `terminal-output` …）。 */
+  lastEventKind: string;
+  /** 距最后一个有效事件过去了多久。 */
+  idleMs: number;
+}
+
+/** `request` 超时：单独一个类型，好让上层决定要不要回收子进程。 */
+export class AgyAcpRequestTimeoutError extends Error {
+  readonly kind: AgyAcpTimeoutKind | "unspecified";
+  readonly lastEventKind: string;
+  readonly idleMs: number;
+
+  constructor(
+    readonly timedOutMethod: string,
+    detail?: AgyAcpTimeoutDetail,
+  ) {
+    super(
+      detail === undefined
+        ? `agy ACP request timed out: ${timedOutMethod}`
+        : detail.kind === "no_output"
+          ? `agy ACP request timed out: ${timedOutMethod} stalled (no output for ${Math.round(detail.idleMs / 1000)}s, ` +
+            `lastEvent=${detail.lastEventKind}; 长静默活可用 NOLO_AGY_NO_OUTPUT_TIMEOUT_MS 放宽或设 0 关闭看门狗)`
+          : `agy ACP request timed out: ${timedOutMethod} total timeout (lastEvent=${detail.lastEventKind}, ` +
+            `idle=${detail.idleMs}ms)`,
+    );
     this.name = "AgyAcpRequestTimeoutError";
+    this.kind = detail?.kind ?? "unspecified";
+    this.lastEventKind = detail?.lastEventKind ?? "unspecified";
+    this.idleMs = detail?.idleMs ?? 0;
   }
+}
+
+/**
+ * turn 级看门狗：两路计时共用一份「最后活跃」时间。
+ *
+ * 活跃判据只认 ACP 有效帧（解析成功的通知 / 响应 / 反向请求）与托管终端输出，
+ * 不用原始 stdout/stderr 字节数——stderr 诊断、agent 的死循环日志都会造成「假活」，
+ * 那种假活正是卡死检测要杀掉的东西。
+ */
+interface TurnWatchdog {
+  readonly promise: Promise<never>;
+  /** 记一次有效活跃事件；同时刷新 idle 计时。 */
+  noteActivity(eventKind: string): void;
+  dispose(): void;
+}
+
+/**
+ * `setTimeout` 的延迟是 32 位有符号整数：超过 `2^31-1` 会被 Node/Bun 钳到 1ms，并打一条
+ * TimeoutOverflowWarning。运维想「基本等于关掉」时自然会写 `9999999999`，那会让每一轮 turn
+ * 立刻以 no_output 失败。钳制放在这里，覆盖所有调用方（不只 env 旋钮那条路径）。
+ */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const clampTimerDelay = (ms: number): number => Math.min(ms, MAX_TIMER_DELAY_MS);
+
+function createTurnWatchdog(options: { totalMs: number; noOutputMs: number }): TurnWatchdog {
+  let lastEventKind = "turn-start";
+  let lastActivityAt = Date.now();
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalTimer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
+  let rejectPromise: (error: Error) => void = () => {};
+  const promise = new Promise<never>((_resolve, reject) => {
+    rejectPromise = reject;
+  });
+  // 计时器可能先于 race 注册就触发（noOutputMs 极小时）：先挂一个空 catch，避免 unhandled rejection。
+  promise.catch(() => {});
+
+  const clearIdle = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+  const clearTotal = () => {
+    if (totalTimer) {
+      clearTimeout(totalTimer);
+      totalTimer = null;
+    }
+  };
+  const dispose = () => {
+    clearIdle();
+    clearTotal();
+  };
+  const fire = (kind: AgyAcpTimeoutKind) => {
+    if (settled) return;
+    settled = true;
+    dispose();
+    rejectPromise(
+      new AgyAcpRequestTimeoutError("session/prompt", {
+        kind,
+        lastEventKind,
+        idleMs: Date.now() - lastActivityAt,
+      }),
+    );
+  };
+  const armIdle = () => {
+    clearIdle();
+    if (options.noOutputMs <= 0) return;
+    idleTimer = setTimeout(() => fire("no_output"), clampTimerDelay(options.noOutputMs));
+    (idleTimer as { unref?: () => void }).unref?.();
+  };
+
+  armIdle();
+  if (options.totalMs > 0) {
+    totalTimer = setTimeout(() => fire("total"), clampTimerDelay(options.totalMs));
+    (totalTimer as { unref?: () => void }).unref?.();
+  }
+
+  return {
+    promise,
+    noteActivity(eventKind: string) {
+      if (settled) return;
+      lastEventKind = eventKind;
+      lastActivityAt = Date.now();
+      armIdle();
+    },
+    dispose,
+  };
 }
 
 interface JsonRpcErrorShape {
@@ -192,6 +375,8 @@ class AcpRpcPeer {
     private readonly writeLine: (line: string) => void,
     private readonly onRequest: (method: string, params: unknown) => Promise<unknown>,
     private readonly onNotification: (method: string, params: unknown) => void,
+    /** 每解析成功一条 ACP 有效帧就回调一次（卡死看门狗的活跃判据）。 */
+    private readonly onFrame?: (frame: Record<string, unknown>) => void,
   ) {}
 
   /** 喂入 stdout 字节流。 */
@@ -216,6 +401,13 @@ class AcpRpcPeer {
     }
     const message = asRecord(parsed);
     if (!message) return;
+
+    // 有效 ACP 帧 = 活跃证据（通知 / 响应 / 反向请求都算）。
+    try {
+      this.onFrame?.(message);
+    } catch {
+      // 活跃打点不能污染管道：它的失败绝不该让这一帧丢掉。
+    }
 
     const id = asNumber(message.id);
     const method = asString(message.method);
@@ -322,7 +514,41 @@ class AcpRpcPeer {
 
 // ── 会话实现 ──────────────────────────────────────────────────────────────────
 
-interface AgyAcpConfigOption {
+const ACP_MODEL_EFFORT_SUFFIX_RE = /^(.+)-(low|medium|high|xhigh|max)$/i;
+
+export interface ResolvedAcpModelAndEffort {
+  /** 解析后应下发给 ACP `model` configOption 的值；未匹配到时为 null。 */
+  model: string | null;
+  /** 从带后缀模型名（如 `gemini-4-hydrogen-low`）拆分出的推理档位；精确命中或无后缀时为 undefined。 */
+  derivedEffort?: string;
+}
+
+/**
+ * `agy models`（--print 口径）列出的是带档位后缀的模型名（如 `gemini-4-hydrogen-low`、
+ * `claude-sonnet-5-5-medium`），而 `agy acp` 的 `session/new` 广告的是不带后缀的基名
+ * （`gemini-4-hydrogen`、`claude-sonnet-5-5`）+ 独立的 `thought_level` 选项。
+ *
+ * 精确匹配优先；若未命中且末尾带 `-(low|medium|high|xhigh|max)` 后缀，尝试按基名匹配并
+ * 拆出 `derivedEffort` 交给 `thought_level`，避免所有现有 `agy` agent 静默退回默认慢模型。
+ */
+export function resolveAcpModelAndEffort(
+  modelOption: AgyAcpConfigOption | null,
+  requestedModel: string | undefined,
+): ResolvedAcpModelAndEffort {
+  const trimmed = requestedModel?.trim();
+  if (!trimmed || !modelOption) return { model: null };
+  if (modelOption.options.some((option) => option.value === trimmed)) {
+    return { model: trimmed };
+  }
+  const match = ACP_MODEL_EFFORT_SUFFIX_RE.exec(trimmed);
+  if (!match) return { model: null };
+  const [, base, suffix] = match;
+  const baseHit = modelOption.options.find((option) => option.value === base);
+  if (!baseHit) return { model: null };
+  return { model: baseHit.value, derivedEffort: suffix.toLowerCase() };
+}
+
+export interface AgyAcpConfigOption {
   id: string;
   name: string;
   category: string | null;
@@ -401,6 +627,65 @@ function pickModelOption(options: AgyAcpConfigOption[]): AgyAcpConfigOption | nu
   return options.find(isModelOption) ?? null;
 }
 
+/** agy 广告的推理档 configOption 标识（category 与 id 实测都是 `thought_level`）。 */
+const THOUGHT_LEVEL_ID = "thought_level";
+
+/**
+ * 找出承载推理档的 configOption：优先 `category === "thought_level"`，回退 `id === "thought_level"`。
+ * 缺失 = 服务端不广告档位（老版本 / 别的 agent），调用方跳过并告警，**不阻塞 turn**。
+ */
+export function pickThoughtLevelOption(options: AgyAcpConfigOption[]): AgyAcpConfigOption | null {
+  const byCategory = options.find(
+    (option) => (option.category ?? "").toLowerCase() === THOUGHT_LEVEL_ID,
+  );
+  if (byCategory) return byCategory;
+  return options.find((option) => option.id.toLowerCase() === THOUGHT_LEVEL_ID) ?? null;
+}
+
+/**
+ * 档位的单调序（复用 `REASONING_EFFORT_OPTIONS` 的顺序作为单一真值，不另造一套枚举）。
+ * 未知值（服务端自造的字面量）返回 -1：只可能被「精确命中」用上，不参与钳位比较。
+ */
+function effortRank(value: string): number {
+  return REASONING_EFFORT_OPTIONS.indexOf(
+    value.trim().toLowerCase() as (typeof REASONING_EFFORT_OPTIONS)[number],
+  );
+}
+
+export type ThoughtLevelResolution =
+  | { kind: "exact"; option: AgyAcpConfigOption; value: string }
+  | { kind: "clamped"; option: AgyAcpConfigOption; value: string; requested: string }
+  | { kind: "no-match"; option: AgyAcpConfigOption; requested: string };
+
+/**
+ * 把请求档位落到服务端**广告过**的值上：精确命中优先；否则单调向下钳到广告列表里
+ * 不高于请求档的最高档。绝不硬编码未广告的值——agy 对未广告档位是 -32602 硬拒绝
+ * （实测：`Thinking level "max" is not offered for model "Gemini 4 Neon"`）。
+ */
+export function resolveThoughtLevel(
+  configOptions: AgyAcpConfigOption[],
+  requestedEffort: string,
+): ThoughtLevelResolution | { kind: "missing" } {
+  const option = pickThoughtLevelOption(configOptions);
+  if (!option) return { kind: "missing" };
+  const requested = requestedEffort.trim();
+  const normalized = requested.toLowerCase();
+  const exact = option.options.find((candidate) => candidate.value.toLowerCase() === normalized);
+  if (exact) return { kind: "exact", option, value: exact.value };
+
+  const requestedRank = effortRank(normalized);
+  if (requestedRank >= 0) {
+    let best: { value: string; rank: number } | null = null;
+    for (const candidate of option.options) {
+      const rank = effortRank(candidate.value);
+      if (rank < 0 || rank > requestedRank) continue;
+      if (!best || rank > best.rank) best = { value: candidate.value, rank };
+    }
+    if (best) return { kind: "clamped", option, value: best.value, requested };
+  }
+  return { kind: "no-match", option, requested };
+}
+
 interface TerminalState {
   child: ChildProcess;
   output: string;
@@ -417,6 +702,12 @@ class AgyAcpSession {
   private acpSessionId: string | null = null;
   private configOptions: AgyAcpConfigOption[] = [];
   private appliedModel: string | null = null;
+  /**
+   * 已下发过的 `thought_level` 令牌（`configId=value`）。任何让 `configOptions` 可能变旧的
+   * 节点（session/new、session/load、applyModel 刷新、进程重启）都必须清掉，否则陈旧缓存
+   * 会让新模型/新会话跳过下发。
+   */
+  private appliedThoughtLevel: string | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private turnQueue: Promise<unknown> = Promise.resolve();
   private history: Array<{ role: "user" | "assistant"; content: string }> = [];
@@ -441,6 +732,10 @@ class AgyAcpSession {
   private loadSessionSupported = false;
   private readonly terminals = new Map<string, TerminalState>();
   private readonly warnings: string[] = [];
+  /** 当前 turn 的卡死看门狗（只在 `session/prompt` 期间存在）。 */
+  private turnWatchdog: TurnWatchdog | null = null;
+  /** 最后一个有效事件，用于崩溃/超时的诊断文案。 */
+  private lastEventKind = "none";
 
   constructor(
     readonly key: string,
@@ -449,6 +744,48 @@ class AgyAcpSession {
 
   isWarm(): boolean {
     return this.state === "warm" && this.proc !== null && this.acpSessionId !== null;
+  }
+
+  /** 是否已经历过至少一轮对话（调用方据此决定后续是否只发增量 user 消息）。 */
+  hasHistory(): boolean {
+    return this.history.length > 0;
+  }
+
+  /** 是否启用了 `--process-per-session` 隔离模式。 */
+  usesProcessPerSession(): boolean {
+    if (this.config.processPerSession === true) return true;
+    if (isAgyAcpProcessPerSessionEnabled(this.config.env)) return true;
+    return (this.config.mcpServers ?? []).some(
+      (server) => "type" in server && (server.type === "http" || server.type === "sse"),
+    );
+  }
+
+  /**
+   * 后台预热：提前完成 spawn + initialize + session/new + applyModel + applyThoughtLevel。
+   * 串行挂在 turnQueue 上：如果用户在预热未完时直接回车发消息，prompt 会无缝衔接而不会重复拉起进程。
+   */
+  prewarm(): Promise<void> {
+    if (this.isWarm()) return Promise.resolve();
+    const run = async () => {
+      if (this.retired || this.isWarm()) return;
+      this.clearIdleTimer();
+      try {
+        const peer = await this.ensureReady({});
+        const sessionId = this.acpSessionId;
+        if (sessionId) {
+          const derivedEffort = await this.applyModel(peer, sessionId);
+          await this.applyThoughtLevel(peer, sessionId, derivedEffort);
+        }
+      } finally {
+        if (this.proc) this.touchIdleTimer();
+      }
+    };
+    const next = this.turnQueue.then(run, run);
+    this.turnQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   /** 是否占着本机唯一的 agy 委托槽（含握手窗口与终止中的窗口）。 */
@@ -531,13 +868,15 @@ class AgyAcpSession {
       throw new Error("agy ACP session is not initialised");
     }
 
-    await this.applyModel(peer, sessionId);
+    const derivedEffort = await this.applyModel(peer, sessionId);
+    // 顺序绑定：applyModel 可能已刷新 configOptions，档位广告集以刷新后的为准。
+    await this.applyThoughtLevel(peer, sessionId, derivedEffort);
 
     const promptText = this.buildPromptText(input);
     const collected: string[] = [];
     let usage: RawUsage | undefined;
     let stopReason = "end_turn";
-    const seenToolCalls = new Set<string>();
+    const toolEvents = new AgyAcpToolEventTracker();
 
     const onUpdate = (params: unknown) => {
       const record = asRecord(params);
@@ -561,46 +900,8 @@ class AgyAcpSession {
         return;
       }
       if (kind === "tool_call" || kind === "tool_call_update") {
-        const toolCallId = asString(update.toolCallId) ?? asString(update.tool_call_id);
-        if (!toolCallId) return;
-        const status = asString(update.status) ?? "";
-        const title = asString(update.title) ?? asString(update.kind) ?? "tool";
-        const round = options.toolEventRound ?? 1;
-        if (status === "pending" || status === "in_progress" || status === "") {
-          if (seenToolCalls.has(toolCallId)) return;
-          seenToolCalls.add(toolCallId);
-          options.onToolEvent?.({
-            type: "tool-call",
-            round,
-            toolCallId,
-            toolName: title,
-            summary: `Tool call: ${title}`,
-            metadata: { source: "cli-external", cliProvider: "agy" },
-          });
-          return;
-        }
-        if (status === "completed") {
-          options.onToolEvent?.({
-            type: "tool-result",
-            round,
-            toolCallId,
-            toolName: title,
-            summary: `Tool completed: ${title}`,
-            metadata: { source: "cli-external", cliProvider: "agy" },
-          });
-          return;
-        }
-        if (status === "failed") {
-          options.onToolEvent?.({
-            type: "tool-error",
-            round,
-            toolCallId,
-            toolName: title,
-            message: `Tool failed: ${title}`,
-            summary: `Tool error: ${title}`,
-            metadata: { source: "cli-external", cliProvider: "agy" },
-          });
-        }
+        const event = toolEvents.handleUpdate(update, options.toolEventRound ?? 1);
+        if (event) options.onToolEvent?.(event);
         return;
       }
     };
@@ -608,10 +909,16 @@ class AgyAcpSession {
     this.updateHandlers = { onUpdate };
 
     const timeoutMs = options.timeoutMs ?? 0;
+    const noOutputTimeoutMs = options.noOutputTimeoutMs ?? AGY_ACP_NO_OUTPUT_TIMEOUT_MS;
+    // 超时判定不再交给 peer 自己的计时器：那个计时器只看得到墙钟，拿不到「上一次有效事件」，
+    // 也就没法区分「卡死」与「在慢慢干活」。
+    const watchdog = createTurnWatchdog({ totalMs: timeoutMs, noOutputMs: noOutputTimeoutMs });
+    this.turnWatchdog = watchdog;
+    this.lastEventKind = "turn-start";
     const turnPromise = peer.request(
       "session/prompt",
       { sessionId, prompt: [{ type: "text", text: promptText }] },
-      timeoutMs,
+      0,
     );
 
     let abortHandler: (() => void) | null = null;
@@ -623,9 +930,13 @@ class AgyAcpSession {
 
     let promptResult: unknown;
     try {
-      promptResult = await (options.signal ? Promise.race([turnPromise, abortPromise]) : turnPromise);
+      const races: Array<Promise<unknown>> = [turnPromise, watchdog.promise];
+      if (options.signal) races.push(abortPromise);
+      promptResult = await Promise.race(races);
     } catch (error) {
       this.updateHandlers = null;
+      this.turnWatchdog = null;
+      watchdog.dispose();
       if (options.signal?.aborted) {
         // 先礼貌取消；agent 确认取消就保留会话（下一轮不用付全量历史重放），
         // 只有宽限期内不结束才终止进程组（保证不残留 agent 进程）。
@@ -639,10 +950,20 @@ class AgyAcpSession {
         throw createAbortError("agy ACP execution was aborted");
       }
       const message = error instanceof Error ? error.message : String(error);
-      this.noteQuotaSignal(message);
       if (error instanceof AgyAcpRequestTimeoutError) {
-        // 超时不等于 agent 停下：不补一个 cancel，下一轮 prompt 会撞上一个还在跑的 turn。
-        this.peer?.notify("session/cancel", { sessionId });
+        // 超时不等于 agent 停下：先补一个 cancel；宽限期内不结束就终止进程组。
+        // 旧实现对超时是「发个通知就跑」，卡死的 agent 会一直占住本机唯一的 agy 槽。
+        const outcome = await this.cancelTurn(sessionId, turnPromise);
+        if (outcome === "timeout") {
+          await this.terminate("timeout");
+        }
+        throw error;
+      }
+      // 运行期命中配额/限流必须上抛：只记 warning 会让上层当成普通失败重试，
+      // 白白再烧一轮（保留原始 402/429 文本，别让上游只能看到加工后的分类）。
+      const quota = detectCliProviderQuotaLimit("agy", "", `${message}\n${this.stderrTail}`, null);
+      if (quota.limited) {
+        throw new CliProviderQuotaError("agy", `${quota.message ?? "Agy reported quota/limit"}: ${message}`);
       }
       if (/Authentication required/i.test(message)) {
         // session/prompt 阶段也可能报认证：与握手期共用同一句可操作提示，别把裸错误码丢给用户。
@@ -654,6 +975,8 @@ class AgyAcpSession {
     } finally {
       if (abortHandler && options.signal) options.signal.removeEventListener("abort", abortHandler);
       this.updateHandlers = null;
+      this.turnWatchdog = null;
+      watchdog.dispose();
     }
 
     // 竞速结束再判一次：被用户停止的 turn 不得写回历史，也不得当成正常结果返回。
@@ -705,6 +1028,28 @@ class AgyAcpSession {
     throw createAbortError("agy ACP execution was aborted during handshake");
   }
 
+  /** 一条 ACP 有效帧算一次 turn 活跃：通知、响应、反向请求都说明 agent 还活着。 */
+  private noteAcpFrame(frame: Record<string, unknown>): void {
+    const method = asString(frame.method);
+    if (method === undefined) {
+      this.noteTurnActivity("rpc-response");
+      return;
+    }
+    if (method === "session/update") {
+      const record = asRecord(frame.params);
+      const update = asRecord(record?.update) ?? record;
+      const kind = asString(update?.sessionUpdate) ?? asString(update?.type) ?? "update";
+      this.noteTurnActivity(`session/update:${kind}`);
+      return;
+    }
+    this.noteTurnActivity(`agent-request:${method}`);
+  }
+
+  private noteTurnActivity(eventKind: string): void {
+    this.lastEventKind = eventKind;
+    this.turnWatchdog?.noteActivity(eventKind);
+  }
+
   /** 冷启动时把历史拼成上下文前导；系统提示只在首个 prompt 前注入一次。 */
   private buildPromptText(input: string): string {
     const parts: string[] = [];
@@ -746,9 +1091,11 @@ class AgyAcpSession {
 
   private async start(): Promise<AcpRpcPeer> {
     this.assertNotRetired();
+    if (!this.usesProcessPerSession()) assertAgyAcpAllowed();
     const binPath = this.config.binPath || process.env.AGY_BIN || "agy";
     const cwd = this.config.cwd || process.cwd();
     const args = ["acp"];
+    if (this.usesProcessPerSession()) args.push("--process-per-session");
     // 默认不传 --dangerously-skip-permissions：权限走 ACP 的 request_permission 回调。
     if (this.config.yolo === false) args.push("--sandbox");
     for (const dir of this.config.addDirs ?? []) {
@@ -774,6 +1121,7 @@ class AgyAcpSession {
       (method, params) => {
         if (method === "session/update") this.updateHandlers?.onUpdate(params);
       },
+      (frame) => this.noteAcpFrame(frame),
     );
     this.peer = peer;
 
@@ -814,12 +1162,13 @@ class AgyAcpSession {
       throw this.describeStartupFailure(error, "initialize");
     }
 
-    const reused = await this.tryLoadSession(peer, cwd);
+    const mcpServers = this.config.mcpServers ?? [];
+    const reused = await this.tryLoadSession(peer, cwd, mcpServers);
     if (!reused) {
       try {
         const newSession = await peer.request(
           "session/new",
-          { cwd, mcpServers: [] },
+          { cwd, mcpServers },
           DEFAULT_HANDSHAKE_TIMEOUT_MS,
         );
         const record = asRecord(newSession);
@@ -830,6 +1179,8 @@ class AgyAcpSession {
         this.acpSessionId = sessionId;
         this.configOptions = parseConfigOptions(record);
         this.appliedModel = pickModelOption(this.configOptions)?.currentValue ?? null;
+        // 新会话：档位缓存一律失效（不同模型可能广告不同的 thought_level 列表）。
+        this.appliedThoughtLevel = null;
       } catch (error) {
         await this.terminate("session-new-failed");
         throw this.describeStartupFailure(error, "session/new");
@@ -842,16 +1193,22 @@ class AgyAcpSession {
   }
 
   /** 进程重启后尝试用 `session/load` 接回原会话；不支持或失败则退回 session/new。 */
-  private async tryLoadSession(peer: AcpRpcPeer, cwd: string): Promise<boolean> {
+  private async tryLoadSession(
+    peer: AcpRpcPeer,
+    cwd: string,
+    mcpServers: AgyAcpMcpServerConfig[],
+  ): Promise<boolean> {
     if (!this.loadSessionSupported || !this.needsContextReplay || !this.acpSessionId) return false;
     try {
       const loaded = await peer.request(
         "session/load",
-        { sessionId: this.acpSessionId, cwd, mcpServers: [] },
+        { sessionId: this.acpSessionId, cwd, mcpServers },
         DEFAULT_HANDSHAKE_TIMEOUT_MS,
       );
       const record = asRecord(loaded);
       if (record && record.configOptions) this.configOptions = parseConfigOptions(record);
+      // session/load 回来的 configOptions 可能与之前的会话状态不同 → 档位缓存失效。
+      this.appliedThoughtLevel = null;
       this.needsContextReplay = false;
       return true;
     } catch {
@@ -860,35 +1217,104 @@ class AgyAcpSession {
     }
   }
 
-  private async applyModel(peer: AcpRpcPeer, sessionId: string): Promise<void> {
+  private async applyModel(peer: AcpRpcPeer, sessionId: string): Promise<string | undefined> {
     const requested = this.config.model?.trim();
-    if (!requested) return;
+    if (!requested) return undefined;
     const modelOption = pickModelOption(this.configOptions);
     if (!modelOption) {
       if (!this.warnings.includes("agy ACP exposes no model configOptions; model selection skipped.")) {
         this.warnings.push("agy ACP exposes no model configOptions; model selection skipped.");
       }
-      return;
+      return undefined;
     }
-    if (this.appliedModel === requested) return;
-    const known = modelOption.options.some((option) => option.value === requested);
-    if (!known) {
+    const resolved = resolveAcpModelAndEffort(modelOption, requested);
+    if (!resolved.model) {
       const message = `agy ACP model "${requested}" is not in the session's advertised model list; keeping current model.`;
       if (!this.warnings.includes(message)) this.warnings.push(message);
-      return;
+      return undefined;
     }
+    if (this.appliedModel === resolved.model) return resolved.derivedEffort;
     try {
       const response = await peer.request(
         "session/set_config_option",
-        { sessionId, configId: modelOption.id, value: requested },
+        { sessionId, configId: modelOption.id, value: resolved.model },
         DEFAULT_HANDSHAKE_TIMEOUT_MS,
       );
       const updated = parseConfigOptions(response);
       if (updated.length > 0) this.configOptions = updated;
-      this.appliedModel = requested;
+      this.appliedModel = resolved.model;
+      // 模型切换会刷新 configOptions（不同模型可能广告不同的 thought_level 列表）：
+      // 档位缓存必须一起失效，否则会用旧模型的档位/缓存跳过下发。
+      this.appliedThoughtLevel = null;
     } catch (error) {
       const message = `agy ACP session/set_config_option failed: ${error instanceof Error ? error.message : String(error)}`;
       if (!this.warnings.includes(message)) this.warnings.push(message);
+    }
+    return resolved.derivedEffort;
+  }
+
+  private pushWarningOnce(message: string): void {
+    if (!this.warnings.includes(message)) this.warnings.push(message);
+  }
+
+  /**
+   * 下发推理档（ACP 的档位通道：`session/set_config_option { configId: "thought_level" }`）。
+   *
+   * 必须在 {@link applyModel} **之后**调用：模型切换会刷新 `configOptions`，档位广告集随之变化。
+   * 契约：
+   * - 只下发服务端广告过的值（未广告 → -32602 硬拒绝，实测）；
+   * - 无精确命中时单调向下钳到广告里最高的可用档，并告警（不静默改档）；
+   * - 广告里没有该选项 / 无可用匹配 / RPC 失败 → 各一条 warning，**都不阻塞 turn**；
+   * - 正常命中零 warning。
+   */
+  private async applyThoughtLevel(
+    peer: AcpRpcPeer,
+    sessionId: string,
+    derivedEffort?: string,
+  ): Promise<void> {
+    const explicit = this.config.reasoningEffort?.trim();
+    // 模型名本身就是带后缀且被服务端精确广告（非拆出 derivedEffort）时，档位已由模型身份固定。
+    if (!derivedEffort && hasReasoningEffortSuffix(this.config.model)) return;
+    const requested = explicit || derivedEffort;
+    if (!requested) return;
+
+    const resolution = resolveThoughtLevel(this.configOptions, requested);
+    if (resolution.kind === "missing") {
+      this.pushWarningOnce(
+        `agy ACP exposes no thought_level configOption; reasoning effort "${requested}" not applied this turn.`,
+      );
+      return;
+    }
+    if (resolution.kind === "no-match") {
+      const advertised = resolution.option.options.map((option) => option.value).join(", ");
+      this.pushWarningOnce(
+        `agy ACP thought_level "${resolution.option.id}" offers no option at or below ` +
+          `"${resolution.requested}" (advertised: ${advertised || "none"}); reasoning effort not applied this turn.`,
+      );
+      return;
+    }
+    if (resolution.kind === "clamped") {
+      this.pushWarningOnce(
+        `agy ACP thought_level clamped "${resolution.requested}" to "${resolution.value}"`,
+      );
+    }
+
+    const token = `${resolution.option.id}=${resolution.value}`;
+    if (this.appliedThoughtLevel === token) return;
+    try {
+      const response = await peer.request(
+        "session/set_config_option",
+        { sessionId, configId: resolution.option.id, value: resolution.value },
+        DEFAULT_HANDSHAKE_TIMEOUT_MS,
+      );
+      const updated = parseConfigOptions(response);
+      if (updated.length > 0) this.configOptions = updated;
+      this.appliedThoughtLevel = token;
+    } catch (error) {
+      this.pushWarningOnce(
+        `agy ACP session/set_config_option (thought_level "${resolution.value}") failed: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -912,13 +1338,16 @@ class AgyAcpSession {
 
   private handleProcessGone(code: number | null, signal: NodeJS.Signals | null): void {
     const reason =
-      `agy acp process exited (code: ${code ?? "null"}, signal: ${signal ?? "none"})` +
+      `agy acp process exited (code: ${code ?? "null"}, signal: ${signal ?? "none"}, ` +
+      `lastEvent=${this.lastEventKind})` +
       (this.stderrTail.trim() ? `\nstderr: ${this.stderrTail.trim()}` : "");
     this.peer?.dispose(new Error(reason));
     this.peer = null;
     this.proc = null;
     this.acpSessionId = null;
     this.state = "closed";
+    // 进程重启后是全新会话：档位缓存不能跨进程复用。
+    this.appliedThoughtLevel = null;
     this.needsContextReplay = this.history.length > 0;
     this.clearTerminals();
     this.clearIdleTimer();
@@ -1122,6 +1551,9 @@ class AgyAcpSession {
     this.terminals.set(terminalId, state);
     const append = (chunk: Buffer) => {
       state.output += chunk.toString("utf8");
+      // 托管终端的输出也算活跃：agent 在跑长命令（测试/构建）时不会有 ACP 帧，
+      // 只看帧会把正在干活的 agent 杀掉。
+      this.noteTurnActivity("terminal-output");
       if (state.output.length > MAX_TERMINAL_OUTPUT_CHARS) {
         state.output = state.output.slice(-MAX_TERMINAL_OUTPUT_CHARS);
         state.truncated = true;
@@ -1302,11 +1734,33 @@ class AgyAcpSession {
 // ── 注册表与并发门 ────────────────────────────────────────────────────────────
 
 const agyAcpSessions = new Map<string, AgyAcpSession>();
+let activeAgyPrintCount = 0;
 
 /** 主 Agent 会话默认走 ACP；`NOLO_AGY_ACP=0|false|off` 可退回 transcript 重放。 */
 export function isAgyAcpEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const raw = (env.NOLO_AGY_ACP ?? "").trim().toLowerCase();
   return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
+}
+
+/**
+ * 是否开启 `agy acp --process-per-session`（agy 1.5.25+ 隔离 worker 模式，支持多会话并发与 HTTP MCP）。
+ * 通过 `NOLO_AGY_ACP_PROCESS_PER_SESSION=1|true|on|yes` 开启；默认关闭以保持既有单槽并发语义。
+ */
+export function isAgyAcpProcessPerSessionEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = (env?.NOLO_AGY_ACP_PROCESS_PER_SESSION ?? process.env.NOLO_AGY_ACP_PROCESS_PER_SESSION ?? "")
+    .trim()
+    .toLowerCase();
+  return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+}
+
+function configUsesProcessPerSession(config: AgyAcpSessionConfig): boolean {
+  if (config.processPerSession === true) return true;
+  if (isAgyAcpProcessPerSessionEnabled(config.env)) return true;
+  return (config.mcpServers ?? []).some(
+    (server) => "type" in server && (server.type === "http" || server.type === "sse"),
+  );
 }
 
 function liveSessionCount(): number {
@@ -1318,8 +1772,20 @@ function liveSessionCount(): number {
   return count;
 }
 
+function liveNonIsolatedSessionCount(): number {
+  let count = 0;
+  for (const session of agyAcpSessions.values()) {
+    if (session.isOccupyingSlot() && !session.usesProcessPerSession()) count += 1;
+  }
+  return count;
+}
+
 export function hasActiveAgyAcpSession(): boolean {
   return liveSessionCount() > 0;
+}
+
+export function hasActiveAgyPrintRun(): boolean {
+  return activeAgyPrintCount > 0;
 }
 
 /**
@@ -1328,7 +1794,7 @@ export function hasActiveAgyAcpSession(): boolean {
  * 用与 CliProviderQuotaError 一致的语义快速失败——而不是静默卡死。
  */
 export function assertAgyPrintAllowed(label: string): void {
-  if (!hasActiveAgyAcpSession()) return;
+  if (liveNonIsolatedSessionCount() <= 0) return;
   throw new CliProviderQuotaError(
     "agy",
     `${label} blocked: an agy ACP session is active on this machine. ` +
@@ -1337,26 +1803,89 @@ export function assertAgyPrintAllowed(label: string): void {
   );
 }
 
+/** 反向并发门：`agy --print` 正在跑时阻止启动/重启 ACP 会话。 */
+export function assertAgyAcpAllowed(): void {
+  if (activeAgyPrintCount <= 0) return;
+  throw new CliProviderQuotaError(
+    "agy",
+    "agy ACP blocked: an agy --print run is active on this machine. " +
+      "Local agy runs only one stable delegated session at a time; wait for the print run to finish " +
+      "and retry, or dispatch to another provider.",
+  );
+}
+
+/**
+ * 为一次 `agy --print` 调用登记并发槽位并返回幂等释放函数。
+ * ACP 活跃时立即抛 CliProviderQuotaError。
+ */
+export function acquireAgyPrintSlot(label: string): () => void {
+  assertAgyPrintAllowed(label);
+  activeAgyPrintCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeAgyPrintCount = Math.max(0, activeAgyPrintCount - 1);
+  };
+}
+
 /**
  * 取（或创建）某个 cli 会话对应的 ACP 会话。
- * 同一 key 复用同一常驻进程；不同 key 同时存活视为并发 agy —— 直接快速失败。
+ * 同一 key 复用同一常驻进程；不同 key 同时存活或 `agy --print` 在途视为并发 agy —— 直接快速失败。
  */
 export function getAgyAcpSession(key: string, config: AgyAcpSessionConfig): AgyAcpSession {
+  const isolated = configUsesProcessPerSession(config);
   const existing = agyAcpSessions.get(key);
   if (existing) {
+    if (!isolated && !existing.isOccupyingSlot()) assertAgyAcpAllowed();
     existing.updateConfig(config);
     return existing;
   }
-  if (liveSessionCount() > 0) {
-    throw new CliProviderQuotaError(
-      "agy",
-      "another agy ACP session is already active on this machine. " +
-        "Local agy runs only one stable delegated session at a time; finish or close it first, or use another provider.",
-    );
+  if (!isolated) {
+    assertAgyAcpAllowed();
+    if (liveSessionCount() > 0) {
+      throw new CliProviderQuotaError(
+        "agy",
+        "another agy ACP session is already active on this machine. " +
+          "Local agy runs only one stable delegated session at a time; finish or close it first, or use another provider.",
+      );
+    }
   }
   const created = new AgyAcpSession(key, config);
   agyAcpSessions.set(key, created);
   return created;
+}
+
+/**
+ * 后台预热指定 key 的 ACP 会话（例如在 TUI / Desktop 切换选中 agy agent 时调用）。
+ * 永不抛异常：失败时安全回收未启动的占位会话，留给真正发消息时再报错。
+ */
+export async function prewarmAgyAcpSession(
+  key: string,
+  config: AgyAcpSessionConfig,
+): Promise<{ ok: true; warm: boolean } | { ok: false; error: string }> {
+  if (!isAgyAcpEnabled(config.env)) {
+    return { ok: false, error: "agy ACP is disabled" };
+  }
+  let session: AgyAcpSession;
+  try {
+    session = getAgyAcpSession(key, config);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  if (session.isWarm()) {
+    return { ok: true, warm: true };
+  }
+  try {
+    await session.prewarm();
+    return { ok: true, warm: session.isWarm() };
+  } catch (error) {
+    // 预热失败时释放占位，避免空会话占住单槽。
+    if (!session.isWarm()) {
+      await closeAgyAcpSession(key).catch(() => {});
+    }
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** 用完即释放（一次性 ACP 调用场景）；返回终止 Promise 便于测试/收尾确认。 */
@@ -1381,4 +1910,18 @@ export function closeAgyAcpSession(key?: string): Promise<void> {
 /** 当前会话声明的动态模型列表（`configOptions`）。 */
 export function getAgyAcpModelOptions(key: string): AgyAcpModelOption[] {
   return agyAcpSessions.get(key)?.getModelOptions() ?? [];
+}
+
+/**
+ * 将已预热或首轮未分配 dialogId 的占位会话无缝迁移到正式 dialog key，
+ * 避免新对话第 1 轮（无 dialogId）→ 第 2 轮（有 dialogId）之间丢失常驻进程与上下文。
+ */
+export function adoptAgyAcpSession(fromKey: string, toKey: string): boolean {
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  if (agyAcpSessions.has(toKey)) return false;
+  const existing = agyAcpSessions.get(fromKey);
+  if (!existing) return false;
+  agyAcpSessions.delete(fromKey);
+  agyAcpSessions.set(toKey, existing);
+  return true;
 }

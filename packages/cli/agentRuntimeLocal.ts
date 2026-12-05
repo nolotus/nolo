@@ -11,6 +11,8 @@ export {
   runExecShellGates,
   buildAgentRuntimeAgentLookupKeys,
   buildAgentRuntimeDialogWritePlan,
+  extractLastUserText,
+  resolveFallbackDialogTitle,
   dialogMessageRecordToAgentRuntimeMessage,
   parseSyncServersEnv,
   pickAgentRuntimeInferenceOptions,

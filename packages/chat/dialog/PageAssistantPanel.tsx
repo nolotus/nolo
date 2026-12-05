@@ -18,7 +18,7 @@ import React, {
     type ReactNode,
 } from "react";
 import { useNavigate } from "app/routing";
-import { LuBot } from "react-icons/lu";
+import { Bot as LuBot } from "lucide-react";
 import { toast } from "app/utils/toast"
 import { useTranslation } from "app/i18n/react";
 

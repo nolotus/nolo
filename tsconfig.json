@@ -16,7 +16,6 @@
     "allowJs": true,
     "types": ["bun-types"],
   },
-      "extends": "@react-native/typescript-config",
 
   "include": [
     "*.ts",

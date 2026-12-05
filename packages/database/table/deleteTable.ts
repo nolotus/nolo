@@ -9,7 +9,7 @@ import {
 } from "database/keys";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { buildTombstoneRecord } from "database/tombstones";
-import { tableIndexTableAllRanges } from "../../server/handlers/tableIndexEncoding";
+import { tableIndexTableAllRanges } from "./tableIndexEncoding";
 
 export interface KeyValueDB {
   iterator: (opts: {

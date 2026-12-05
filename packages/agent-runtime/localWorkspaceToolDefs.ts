@@ -28,7 +28,7 @@ export type { OpenAiCompatibleTool };
 const WORKSPACE_TOOL_NAMES = [
   "readFile", "read_image", "captureHostWindow", "writeFile", "editFile", "globFiles", "searchFiles", "captureVisualState",
   "execShell", "launchProcess", "listProcesses", "readProcessOutput",
-  "taskWait", "taskStop",
+  "taskWait", "taskStop", "manageProcess",
   "openDesktopPreview",
 ] as const;
 
@@ -38,7 +38,7 @@ const WORKSPACE_TOOL_NAMES = [
 // UI action (no process handle) and stays with the workspace-level tools.
 const SHELL_TOOL_NAMES = [
   "execShell", "launchProcess", "listProcesses", "readProcessOutput",
-  "taskWait", "taskStop",
+  "taskWait", "taskStop", "manageProcess",
 ] as const;
 
 const WORKSPACE_TOOL_NAME_SET = new Set<string>(WORKSPACE_TOOL_NAMES);
@@ -269,8 +269,7 @@ function buildLaunchProcessTool(): OpenAiCompatibleTool {
     type: "function",
     function: {
       name: "launchProcess",
-      description: "Track a dev server, watcher or REPL; returns pid/label/taskId/status immediately unless readyPattern waits (ready/readyOutcome/matchedLine/waitedMs/tails). Exit is notice-only on the next real turn, never wakes one. Inspect/read/wait/stop via listProcesses/readProcessOutput/taskWait/taskStop. Finite jobs needing wakeup: execShell background:true. "
-        + "Temporary preview servers: one you start for your own objective verification belongs to the turn that started it — stop it with taskStop before you return, or run the whole check as one finite job (execShell background:true / a foreground command) so it ends by itself. A preview the user is watching stays up: a new turn is NOT proof that verification finished (the next message may be \"it does not open\", \"keep going\", or a background wake). Close a user-facing preview only after you have confirmed all four yourself: it is the task/PID you started (listProcesses, then taskStop with that exact taskId), it holds no state you need (stateless — restarting loses nothing), verification is actually finished, and the user no longer needs it. The stop path only refuses a foreground grace-window command or an already-terminal task; tasks from other turns and other conversations share the same registry, so nothing else identifies your ownership — when you cannot match the task/PID, ask the user instead of guessing.",
+      description: "Start a tracked dev server/watcher/REPL ({pid,label,taskId,status}; waits if readyPattern set). Exit is notice-only on the next real turn, never wakes one. Finite jobs needing wakeup: execShell background:true. Manage via listProcesses/readProcessOutput/taskWait/taskStop. Stop your own temp verification server before returning; leave user-facing previews up (a new turn is NOT proof that verification finished) until you confirm it is the task/PID you started (via listProcesses), stateless, verified, and unneeded — tasks share one registry, ask the user instead of guessing.",
       parameters: {
         type: "object",
         properties: {
@@ -410,12 +409,7 @@ function buildTaskWaitTool(): OpenAiCompatibleTool {
     function: {
       name: "taskWait",
       description:
-        "Block until a background task (from launchProcess, or an execShell command that detached) reaches a terminal state, or until timeoutMs elapses. "
-        + "Returns {outcome, status, exitCode?, cursor, events}: outcome \"terminal\" with status exited|failed|stopped when it finished, "
-        + "outcome \"timeout\" with status \"running\" when it outlived the whole budget, "
-        + "outcome \"not-found\" for an unknown taskId, or outcome \"evicted\" when the event trail aged out (never wait again in that case). "
-        + "One call already waits the maximum budget and returns the moment the task ends, so a \"timeout\" means the task is genuinely longer — go do other work and come back rather than re-waiting in a loop (each re-wait costs a full model round-trip). "
-        + "Pass a small timeoutMs for a cheap liveness peek. `cursor` is the highest event seq covered by this response.",
+        "Wait until a background task reaches terminal state or timeoutMs elapses. Returns {outcome: terminal|timeout|not-found|evicted, status, exitCode?, cursor, events}. Never re-wait on evicted; on timeout do other work instead of looping. Small timeoutMs gives a quick liveness peek.",
       parameters: {
         type: "object",
         properties: {
@@ -427,7 +421,7 @@ function buildTaskWaitTool(): OpenAiCompatibleTool {
           timeoutMs: {
             type: "number",
             description:
-              "Wait budget in milliseconds. Defaults to the 300000 maximum (one call covers the whole budget and returns early the moment the task ends); values above 300000 are clamped. Pass a small value only when you want a quick liveness check instead of the result.",
+              "Wait budget in ms (default/max 300000; returns early on exit; small value for liveness peek).",
           },
         },
         required: ["taskId"],
@@ -441,8 +435,7 @@ function buildTaskStopTool(): OpenAiCompatibleTool {
     type: "function",
     function: {
       name: "taskStop",
-      description: "Signal background process group: SIGTERM, then SIGKILL after a short grace period if alive. Returns {outcome,status,signal,escalated}: stopped only if signalled; else not-stoppable (finished/foreground) or not-found. Never pass runId/empty IDs; stop agent runs with controlAgentRun(action: \"stop\"). "
-        + "This is the close path for cleanup you decided on (e.g. a preview server you started, once the user is done with it): only the named taskId is signalled, and a foreground grace-window command or an already-terminal task is refused. Nothing else is checked — every task in this process shares one registry, other turns' and other conversations' tasks and any running deploy included — so match the taskId/PID against the task you started before calling, and never use it as blanket cleanup.",
+      description: "Stop a background task group (SIGTERM then SIGKILL). Returns {outcome: stopped|not-stoppable|not-found, status, signal, escalated}. Never pass runId (use controlAgentRun action:stop). Every task shares one registry — match the taskId/PID against the task you started before calling, never blanket-stop.",
       parameters: {
         type: "object",
         properties: {
@@ -453,6 +446,50 @@ function buildTaskStopTool(): OpenAiCompatibleTool {
           },
         },
         required: ["taskId"],
+      },
+    },
+  };
+}
+
+
+export function buildManageProcessTool(options?: { includeWait?: boolean }): OpenAiCompatibleTool {
+  const includeWait = options?.includeWait !== false;
+  const actions = includeWait
+    ? ["launch", "list", "read", "wait", "stop"]
+    : ["launch", "list", "read", "stop"];
+  return {
+    type: "function",
+    function: {
+      name: "manageProcess",
+      description:
+        "Manage tracked background processes (servers, watchers, REPLs, detached execShell tasks; shares one registry). " +
+        "action=launch: start server/watcher (command required; returns taskId/pid; waits if readyPattern set; finite jobs needing wakeup use execShell background:true). " +
+        "action=list: list running (or includeFinished) tasks. " +
+        "action=read: read live/final stdout/stderr by taskId (supports cursor/stream/maxChars/waitForPattern). " +
+        (includeWait ? "action=wait: block until terminal or timeoutMs (avoid polling on wake hosts). " : "") +
+        "action=stop: stateless SIGTERM->SIGKILL by taskId (never pass runId; verify ownership via list first; stop own temp verification server before returning, but leave user previews up — a new turn is NOT proof that verification finished, ask instead of guessing).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: actions,
+            description: "Process action to perform.",
+          },
+          command: { type: "string", description: "launch: background shell command." },
+          label: { type: "string", description: "launch: display label." },
+          persist: { type: "boolean", description: "launch: survive session close (default false)." },
+          readyPattern: { type: "string", minLength: 1, description: "launch: wait for stdout/stderr regex." },
+          readyTimeoutMs: { type: "integer", minimum: 100, maximum: 120000, description: "launch: ready wait ms (default 30000)." },
+          taskId: { type: "string", minLength: 1, description: includeWait ? "read/wait/stop: target taskId." : "read/stop: target taskId." },
+          includeFinished: { type: "boolean", description: "list: include finished tasks (default false)." },
+          cursor: { type: "string", description: "read: <stdoutLines>:<stderrLines> cursor." },
+          stream: { type: "string", enum: ["both", "stdout", "stderr"], description: "read: stream filter (default both)." },
+          maxChars: { type: "integer", minimum: 256, maximum: 32000, description: "read: max chars/stream (default 8000)." },
+          waitForPattern: { type: "string", minLength: 1, description: "read: wait for regex match." },
+          timeoutMs: { type: "integer", minimum: 0, maximum: 300000, description: includeWait ? "read/wait: timeout ms." : "read: waitForPattern timeout ms." },
+        },
+        required: ["action"],
       },
     },
   };
@@ -533,6 +570,7 @@ export function buildWorkspaceToolDefinition(toolName: string) {
   if (toolName === "readProcessOutput") return buildReadProcessOutputTool();
   if (toolName === "taskWait") return buildTaskWaitTool();
   if (toolName === "taskStop") return buildTaskStopTool();
+  if (toolName === "manageProcess") return buildManageProcessTool();
   return null;
 }
 

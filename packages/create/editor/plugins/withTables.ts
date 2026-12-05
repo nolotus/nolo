@@ -39,7 +39,7 @@ export const withTables = (editor: Editor) => {
           align: "left",
         }));
 
-        Transforms.setNodes(editor, { columns: newColumns } as Partial<Element>, { at: path });
+        Transforms.setNodes<Element>(editor, { columns: newColumns }, { at: path });
         // console.log(`[withTables] Normalized table at path [${path}]: set columns to`, newColumns);
         return; // 返回以允许 Slate 重新运行规范化
       }

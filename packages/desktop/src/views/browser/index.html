@@ -1,0 +1,634 @@
+<!doctype html>
+<!--
+  packages/desktop/src/views/browser/index.html
+
+  Nolo Browser 的壳页（独立浏览器壳）。
+
+  与旧实现的区别：以前宿主把地址栏 HTML/CSS/JS 注入远程网页；现在壳页是自己的
+  本地页面（views://browser/index.html），每个标签是一个独立的
+  <electrobun-webview>，远程网页不再被注入任何 DOM。
+
+  本页只是**视图**：
+  - 不做任何标签状态判断（新建/切换/关闭/URL 归属全部由宿主
+    src/bun/browserTabs.ts 决定），只发意图 + 渲染宿主推来的状态。
+  - 宿主通过 window.__noloBrowserShell.applyState(state) 推送状态，
+    通过 window.__noloBrowserShell.injectInto(tabId, js) 往指定标签注入脚本
+    （video-playurl 等能力包按 per-webview 注入，而不是 per-window）。
+  - 本页通过 __electrobunSendToHost 发：
+      { type: "nolo-browser-intent", intent: {...} }       壳页 UI 意图
+      { type: "nolo-browser-relay", tabId, message }       标签页 host-message 转发
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nolo Browser</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --nolo-bg: #f8fafc;
+        --nolo-fg: #0f172a;
+        --nolo-muted: #64748b;
+        --nolo-border: rgba(15, 23, 42, 0.1);
+        --nolo-hover: rgba(15, 23, 42, 0.07);
+        --nolo-active: rgba(37, 99, 235, 0.14);
+        --nolo-field: #ffffff;
+        --nolo-accent: #2563eb;
+        --nolo-tab-active: #ffffff;
+        --nolo-strip: rgba(241, 245, 249, 0.96);
+        --nolo-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --nolo-bg: #111318;
+          --nolo-fg: #e6e8ee;
+          --nolo-muted: #9aa3b2;
+          --nolo-border: rgba(255, 255, 255, 0.1);
+          --nolo-hover: rgba(255, 255, 255, 0.08);
+          --nolo-active: rgba(96, 165, 250, 0.22);
+          --nolo-field: #1b1e25;
+          --nolo-accent: #60a5fa;
+          --nolo-tab-active: #1b1e25;
+          --nolo-strip: rgba(20, 22, 28, 0.96);
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--nolo-bg);
+        color: var(--nolo-fg);
+        font: 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      #nolo-browser-tabstrip {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        height: 36px;
+        flex: 0 0 36px;
+        padding: 4px 8px;
+        background: var(--nolo-strip);
+        border-bottom: 1px solid var(--nolo-border);
+        overflow-x: auto;
+        overflow-y: hidden;
+      }
+      #nolo-browser-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+      }
+      .nolo-tab {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 220px;
+        min-width: 92px;
+        height: 28px;
+        padding: 0 4px 0 10px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        color: var(--nolo-muted);
+        cursor: default;
+        user-select: none;
+      }
+      .nolo-tab:hover { background: var(--nolo-hover); }
+      .nolo-tab[data-active="true"] {
+        background: var(--nolo-tab-active);
+        border-color: var(--nolo-border);
+        color: var(--nolo-fg);
+      }
+      .nolo-tab-label {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .nolo-tab-close {
+        flex: 0 0 auto;
+        width: 18px;
+        height: 18px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .nolo-tab-close {
+        transition: background-color 140ms ease, transform 140ms var(--nolo-ease-out);
+      }
+      .nolo-tab-close:hover { background: var(--nolo-hover); }
+      .nolo-tab-close:active { transform: scale(0.92); }
+      #nolo-browser-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 40px;
+        flex: 0 0 40px;
+        padding: 0 8px;
+        background: var(--nolo-bg);
+        border-bottom: 1px solid var(--nolo-border);
+      }
+      #nolo-browser-toolbar button {
+        width: 28px;
+        height: 28px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--nolo-muted);
+        font: inherit;
+        cursor: pointer;
+        transition:
+          background-color 140ms ease,
+          color 140ms ease,
+          transform 140ms var(--nolo-ease-out);
+      }
+      #nolo-browser-toolbar button:hover {
+        background: var(--nolo-hover);
+        color: var(--nolo-fg);
+      }
+      #nolo-browser-toolbar button:active {
+        background: var(--nolo-active);
+        color: var(--nolo-accent);
+        transform: scale(0.95);
+      }
+      #nolo-browser-toolbar svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #nolo-browser-addressbox {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--nolo-border);
+        border-radius: 999px;
+        background: var(--nolo-field);
+      }
+      #nolo-browser-addressbox { transition: border-color 150ms ease; }
+      #nolo-browser-addressbox:focus-within { border-color: var(--nolo-accent); }
+      @media (prefers-reduced-motion: reduce) {
+        .nolo-tab-close,
+        #nolo-browser-toolbar button,
+        #nolo-browser-addressbox {
+          transition: none;
+        }
+        .nolo-tab-close:active,
+        #nolo-browser-toolbar button:active {
+          transform: none;
+        }
+      }
+      #nolo-browser-address {
+        flex: 1 1 auto;
+        min-width: 0;
+        border: 0;
+        outline: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      #nolo-browser-loading {
+        height: 2px;
+        flex: 0 0 2px;
+        background: transparent;
+        overflow: hidden;
+      }
+      #nolo-browser-loading[data-loading="true"]::after {
+        content: "";
+        display: block;
+        width: 40%;
+        height: 100%;
+        background: var(--nolo-accent);
+        animation: nolo-loading-slide 1s var(--nolo-ease-out) infinite;
+      }
+      @keyframes nolo-loading-slide {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(350%); }
+      }
+      #nolo-browser-stage {
+        position: relative;
+        flex: 1 1 auto;
+        min-height: 0;
+      }
+      .nolo-tab-view {
+        position: absolute;
+        inset: 0;
+        display: none;
+      }
+      .nolo-tab-view[data-active="true"] { display: block; }
+      electrobun-webview {
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="nolo-browser-tabstrip">
+      <div id="nolo-browser-tabs"></div>
+      <button type="button" id="nolo-browser-newtab" aria-label="New Tab" title="New Tab (Cmd/Ctrl+T)">+</button>
+    </div>
+    <div id="nolo-browser-toolbar">
+      <button type="button" data-action="back" aria-label="Back" title="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+      </button>
+      <button type="button" data-action="forward" aria-label="Forward" title="Forward">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+      </button>
+      <button type="button" data-action="reload" aria-label="Reload" title="Reload">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.4 0 4.6.9 6.3 2.5L21 8" /><path d="M21 3v5h-5" /></svg>
+      </button>
+      <div id="nolo-browser-addressbox">
+        <input
+          type="text"
+          id="nolo-browser-address"
+          placeholder="输入网址或搜索 (Cmd/Ctrl+L)"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="off"
+        />
+      </div>
+      <button type="button" data-action="open-external" aria-label="Open in System Browser" title="Open in System Browser">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          <polyline points="15 3 21 3 21 9" />
+          <line x1="10" y1="14" x2="21" y2="3" />
+        </svg>
+      </button>
+    </div>
+    <div id="nolo-browser-loading" data-loading="false" aria-hidden="true"></div>
+    <div id="nolo-browser-stage"></div>
+    <script>
+      (() => {
+        const BLANK_URL = "about:blank";
+        const sendToHost = (message) => {
+          try {
+            globalThis.__electrobunSendToHost?.(message);
+          } catch (error) {
+            console.error("[nolo-shell] sendToHost failed", error);
+          }
+        };
+        const sendIntent = (intent) => sendToHost({ type: "nolo-browser-intent", intent });
+
+        const strip = document.getElementById("nolo-browser-tabs");
+        const stage = document.getElementById("nolo-browser-stage");
+        const loadingBar = document.getElementById("nolo-browser-loading");
+        const addressInput = document.getElementById("nolo-browser-address");
+        const newTabButton = document.getElementById("nolo-browser-newtab");
+        const loadingTabs = new Set();
+
+        const syncLoadingBar = () => {
+          if (!loadingBar) return;
+          loadingBar.dataset.loading = String(Boolean(state.activeId && loadingTabs.has(state.activeId)));
+        };
+
+        /** tabId -> { root, label, webview } */
+        const tabViews = new Map();
+        let state = { tabs: [], activeId: "" };
+
+        const activeTab = () =>
+          state.tabs.find((tab) => tab.id === state.activeId) || null;
+        const viewFor = (tabId) => tabViews.get(tabId) || null;
+
+        /**
+         * 地址栏输入归一化（与旧注入式地址栏一致）：看起来像域名就补 https://，
+         * 否则当作搜索词。返回 null 表示空输入、不导航。
+         */
+        const normalizeAddressInput = (raw) => {
+          const value = String(raw || "").trim();
+          if (!value) return null;
+          if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
+          if (/^\S+\.\S+/.test(value)) return "https://" + value;
+          return "https://www.google.com/search?q=" + encodeURIComponent(value);
+        };
+
+        const reportNavigation = (tabId, url) => {
+          const next = String(url || "").trim();
+          if (!next) return;
+          sendIntent({ kind: "tab-navigated", tabId, url: next });
+        };
+
+        /** 往标签页注入"回传 url/title"探针（title 只能由标签页自己读 document.title）。 */
+        const probeTabContext = (webview) => {
+          try {
+            webview.executeJavascript(
+              'try { globalThis.__electrobunSendToHost && globalThis.__electrobunSendToHost({ type: "nolo-browser-context", url: location.href, title: document.title || "" }); } catch (e) {}',
+            );
+          } catch (error) {
+            console.error("[nolo-shell] context probe failed", error);
+          }
+        };
+
+        const createTabView = (tab) => {
+          const root = document.createElement("div");
+          root.className = "nolo-tab-view";
+          root.dataset.tabId = tab.id;
+
+          const webview = document.createElement("electrobun-webview");
+          // 所有标签默认共享 persist:nolo-browser 分区，保证同站点登录态/Cookie 跨标签可用
+          // （与 Chrome/Firefox 行为一致）。
+          webview.setAttribute("partition", "persist:nolo-browser");
+          webview.setAttribute("navigation-rules", '["*"]');
+          webview.setAttribute("src", tab.url || BLANK_URL);
+
+          webview.on("did-navigate", (event) => {
+            const detail = event && event.detail;
+            loadingTabs.add(tab.id);
+            syncLoadingBar();
+            reportNavigation(tab.id, typeof detail === "string" ? detail : detail && detail.url);
+          });
+          webview.on("did-navigate-in-page", (event) => {
+            const detail = event && event.detail;
+            reportNavigation(tab.id, typeof detail === "string" ? detail : detail && detail.url);
+          });
+          webview.on("dom-ready", () => {
+            loadingTabs.delete(tab.id);
+            syncLoadingBar();
+            probeTabContext(webview);
+            reportNavigation(tab.id, webview.src);
+            sendIntent({ kind: "tab-dom-ready", tabId: tab.id, url: webview.src });
+          });
+          webview.on("new-window", (event) => {
+            const detail = event && event.detail;
+            const targetUrl = typeof detail === "string" ? detail : detail && detail.url;
+            if (typeof targetUrl === "string" && /^https?:\/\//i.test(targetUrl.trim())) {
+              sendIntent({ kind: "tab-new", url: targetUrl.trim() });
+            }
+          });
+          webview.on("host-message", (event) => {
+            // 标签页里 __electrobunSendToHost 的消息（context / playurl）会派发到
+            // 宿主页的对应元素上；壳页只做转发，语义由宿主决定。
+            sendToHost({
+              type: "nolo-browser-relay",
+              tabId: tab.id,
+              message: event ? event.detail : null,
+            });
+          });
+
+          root.appendChild(webview);
+          stage.appendChild(root);
+
+          const tabElement = document.createElement("div");
+          tabElement.className = "nolo-tab";
+          tabElement.dataset.tabId = tab.id;
+          const label = document.createElement("span");
+          label.className = "nolo-tab-label";
+          const closeButton = document.createElement("button");
+          closeButton.type = "button";
+          closeButton.className = "nolo-tab-close";
+          closeButton.textContent = "×";
+          closeButton.setAttribute("aria-label", "Close Tab");
+          tabElement.appendChild(label);
+          tabElement.appendChild(closeButton);
+          tabElement.addEventListener("click", () => sendIntent({ kind: "tab-select", tabId: tab.id }));
+          closeButton.addEventListener("click", (event) => {
+            event.stopPropagation();
+            sendIntent({ kind: "tab-close", tabId: tab.id });
+          });
+          strip.appendChild(tabElement);
+
+          const view = { root, tabElement, label, webview };
+          tabViews.set(tab.id, view);
+          return view;
+        };
+
+        /**
+         * 渲染宿主推来的权威状态。元素按 tabId 复用：切换标签只切 hidden/active，
+         * 不重建、不 reload，因此切回来 URL 与页面状态都还在。
+         */
+        const render = () => {
+          const known = new Set(state.tabs.map((tab) => tab.id));
+          for (const tab of state.tabs) {
+            if (!tabViews.has(tab.id)) createTabView(tab);
+          }
+          for (const [tabId, view] of [...tabViews.entries()]) {
+            if (known.has(tabId)) continue;
+            try {
+              view.webview.remove();
+            } catch {}
+            view.tabElement.remove();
+            view.root.remove();
+            tabViews.delete(tabId);
+            loadingTabs.delete(tabId);
+          }
+          for (const tab of state.tabs) {
+            const view = viewFor(tab.id);
+            if (!view) continue;
+            const isActive = tab.id === state.activeId;
+            view.label.textContent = tab.title || tab.url || "New Tab";
+            view.label.title = tab.url || "";
+            view.tabElement.dataset.active = String(isActive);
+            view.root.dataset.active = String(isActive);
+            try {
+              view.webview.toggleHidden(!isActive);
+            } catch {}
+          }
+          const current = activeTab();
+          if (document.activeElement !== addressInput) {
+            addressInput.value =
+              current && current.url && current.url !== BLANK_URL ? current.url : "";
+          }
+          document.title = current && current.title ? current.title : "Nolo Browser";
+          syncLoadingBar();
+        };
+
+        const navigateActiveTab = () => {
+          const current = activeTab();
+          const url = normalizeAddressInput(addressInput.value);
+          if (!current || !url) return;
+          const view = viewFor(current.id);
+          if (!view) return;
+          sendIntent({ kind: "navigate", tabId: current.id, url });
+          try {
+            view.webview.loadURL(url);
+          } catch (error) {
+            console.error("[nolo-shell] loadURL failed", error);
+          }
+        };
+
+        const currentWebview = () => {
+          const current = activeTab();
+          const view = current ? viewFor(current.id) : null;
+          return view ? view.webview : null;
+        };
+
+        addressInput.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            navigateActiveTab();
+            return;
+          }
+          if (event.key === "Escape") {
+            const current = activeTab();
+            addressInput.value =
+              current && current.url && current.url !== BLANK_URL ? current.url : "";
+            addressInput.blur();
+          }
+        });
+        newTabButton.addEventListener("click", () => sendIntent({ kind: "tab-new" }));
+        document
+          .querySelector('#nolo-browser-toolbar [data-action="back"]')
+          .addEventListener("click", () => {
+            const webview = currentWebview();
+            try {
+              webview?.goBack();
+            } catch {}
+          });
+        document
+          .querySelector('#nolo-browser-toolbar [data-action="forward"]')
+          .addEventListener("click", () => {
+            const webview = currentWebview();
+            try {
+              webview?.goForward();
+            } catch {}
+          });
+        document
+          .querySelector('#nolo-browser-toolbar [data-action="reload"]')
+          .addEventListener("click", () => {
+            const current = activeTab();
+            const webview = currentWebview();
+            if (!webview) return;
+            try {
+              webview.reload();
+              if (current) {
+                loadingTabs.add(current.id);
+                syncLoadingBar();
+              }
+            } catch {}
+          });
+        document
+          .querySelector('#nolo-browser-toolbar [data-action="open-external"]')
+          .addEventListener("click", () => {
+            const current = activeTab();
+            if (!current || !current.url || current.url === BLANK_URL) return;
+            sendIntent({ kind: "open-external", url: current.url });
+          });
+
+        const isEditableTarget = (target) => {
+          const el = target instanceof Element ? target : document.activeElement;
+          if (!el) return false;
+          const tag = (el.tagName || "").toLowerCase();
+          return tag === "input" || tag === "textarea" || Boolean(el.isContentEditable);
+        };
+
+        // 浏览器常用快捷键（壳页直接响应）：
+        // Cmd/Ctrl+L 聚焦地址栏、Cmd/Ctrl+T 新标签、Cmd/Ctrl+Shift+T 恢复上次关闭标签、
+        // Cmd/Ctrl+W 关当前标签、Cmd/Ctrl+R 刷新、Cmd/Ctrl+1..9 切标签、
+        // Cmd/Ctrl+[ / ] 或 Alt+←/→ 前进后退。
+        document.addEventListener("keydown", (event) => {
+          if (event.isComposing) return;
+          const primary = event.metaKey || event.ctrlKey;
+          if (event.altKey && !primary && !event.shiftKey && !isEditableTarget(event.target)) {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              try { currentWebview()?.goBack(); } catch {}
+              return;
+            }
+            if (event.key === "ArrowRight") {
+              event.preventDefault();
+              try { currentWebview()?.goForward(); } catch {}
+              return;
+            }
+            return;
+          }
+          if (!primary || event.altKey) return;
+          const key = (event.key || "").toLowerCase();
+          if (key === "l") {
+            event.preventDefault();
+            addressInput.focus();
+            addressInput.select();
+            return;
+          }
+          if (key === "t" && event.shiftKey) {
+            event.preventDefault();
+            sendIntent({ kind: "tab-reopen" });
+            return;
+          }
+          if (key === "t") {
+            event.preventDefault();
+            sendIntent({ kind: "tab-new" });
+            return;
+          }
+          if (key === "w") {
+            const current = activeTab();
+            if (!current) return;
+            event.preventDefault();
+            sendIntent({ kind: "tab-close", tabId: current.id });
+            return;
+          }
+          if (key === "r") {
+            event.preventDefault();
+            const current = activeTab();
+            const webview = currentWebview();
+            if (!webview) return;
+            try {
+              webview.reload();
+              if (current) {
+                loadingTabs.add(current.id);
+                syncLoadingBar();
+              }
+            } catch {}
+            return;
+          }
+          if (key === "[") {
+            event.preventDefault();
+            try { currentWebview()?.goBack(); } catch {}
+            return;
+          }
+          if (key === "]") {
+            event.preventDefault();
+            try { currentWebview()?.goForward(); } catch {}
+            return;
+          }
+          if (/^[1-9]$/.test(key)) {
+            event.preventDefault();
+            const digit = Number(key);
+            const targetIndex = digit === 9 ? Math.max(0, state.tabs.length - 1) : digit - 1;
+            sendIntent({ kind: "tab-select-index", index: targetIndex });
+          }
+        });
+
+        globalThis.__noloBrowserShell = {
+          applyState(nextState) {
+            if (!nextState || !Array.isArray(nextState.tabs) || nextState.tabs.length === 0) {
+              return;
+            }
+            state = nextState;
+            render();
+          },
+          injectInto(tabId, js) {
+            const view = viewFor(tabId);
+            if (!view || typeof js !== "string" || js.length === 0) return false;
+            try {
+              view.webview.executeJavascript(js);
+              return true;
+            } catch (error) {
+              console.error("[nolo-shell] injectInto failed", error);
+              return false;
+            }
+          },
+        };
+
+        sendIntent({ kind: "shell-ready" });
+      })();
+    </script>
+  </body>
+</html>

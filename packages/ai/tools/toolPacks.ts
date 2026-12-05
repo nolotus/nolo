@@ -181,7 +181,7 @@ export const CAPABILITY_PACKS: CapabilityPack[] = [
     label: "技能加载",
     description:
       "按名加载工作区技能（SKILL.md）并读取技能文档——让 agent 在需要时把对应技能的方法论、命令和流程拉进上下文再执行。",
-    tools: ["loadSkill", "readSkillDoc"],
+    tools: ["loadSkill"],
     defaultEnabled: true,
     icon: "📚",
   },

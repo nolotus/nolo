@@ -10,6 +10,7 @@ import {
   hasProvenServerReadOnlySemantics,
 } from "ai/tools/toolExecutionSemantics";
 import { canonicalizeToolName } from "ai/tools/toolNameAliases";
+import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
 import type { AgentRuntimeOptions } from "./types";
 import type { TurnToolContext } from "./turnToolContext";
 
@@ -66,9 +67,11 @@ export const AUDITED_WEB_FOREGROUND_HOST_BASELINE_TOOL_NAMES = new Set([
   "updateAgentAutomation",
   "deleteAgentAutomation",
   "notifyUser",
+  "submitFeedback",
   // ALWAYS_ON_PACK_IDS: long-term-memory + skills
   "queryMemory",
   "rememberMemory",
+  "manageMemory",
   "deleteMemory",
   "loadSkill",
   "readSkillDoc",
@@ -157,7 +160,7 @@ export function shouldUseServerOwnedWebForegroundTurn(
     }
   }
 
-  if (agent.apiSource === "cli") return false;
+  if (resolveAgentProviderMode(agent) === "cli") return false;
   if (agent.runtimeBinding?.machineId) return false;
   if (!hasSupportedDurableToolSurface(agent, input.effectiveToolSurface)) return false;
 

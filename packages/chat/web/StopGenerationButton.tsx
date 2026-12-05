@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { messageInputStyles } from "./messageInputStyles";
 import "./chatStylexEscapeHatch.css";
 import React, { memo } from "react";
-import { LuSquare } from "react-icons/lu";
+import { Square as LuSquare } from "lucide-react";
 import { useActiveControllers } from "chat/dialog/dialogSlice";
 import { useStopCurrentForegroundTurn } from "./useStopCurrentForegroundTurn";
 

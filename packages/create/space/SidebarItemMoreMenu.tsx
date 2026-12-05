@@ -1,23 +1,23 @@
 import { useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuArrowDown,
-  LuArrowUp,
-  LuDownload,
-  LuFolderMinus,
-  LuPencil,
-  LuPlus,
-  LuStar,
-  LuTrash2,
-  LuZap,
-} from "react-icons/lu";
+  ArrowDown as LuArrowDown,
+  ArrowUp as LuArrowUp,
+  Download as LuDownload,
+  FolderMinus as LuFolderMinus,
+  Pencil as LuPencil,
+  Plus as LuPlus,
+  Star as LuStar,
+  Trash2 as LuTrash2,
+  Zap as LuZap,
+} from "lucide-react";
 import { ulid } from "ulid";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { addPendingFile, useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import SidebarMoveToSubmenu from "./SidebarMoveToSubmenu";
 import { Menu, MenuItem } from "render/web/ui/Menu";
-import { useContentFavorite } from "app/favorite/useContentFavorite";
+import { canDeleteSidebarItem } from "./canDeleteSidebarItem";
 import { toast } from "app/utils/toast";
 import { resolveRoutableContentKey } from "./contentKeyUtils";
 import {
@@ -65,6 +65,7 @@ export type SidebarItemMoreMenuProps = {
   onEditTitle: () => void;
   onClose: () => void;
   onDeleteApp?: () => void;
+  onDeleteContent?: () => void;
   quickAction?: { active: boolean; onToggle: () => void; canMoveUp?: boolean; canMoveDown?: boolean; onMove?: (direction: -1 | 1) => void };
 };
 
@@ -93,14 +94,16 @@ export function SidebarItemMoreMenu({
   onEditTitle,
   onClose,
   onDeleteApp,
+  onDeleteContent,
   quickAction,
 }: SidebarItemMoreMenuProps) {
   const { t } = useTranslation("space");
   const dispatch = useAppDispatch();
   const currentUserId = useUserId();
   const currentDialogKey = useCurrentDialogKey();
-  const { isFavorited, toggleFavorite } = useContentFavorite(contentKey);
   const showJoinConversation = canJoinConversation(type);
+  const showDeleteContent =
+    type !== "app" && Boolean(onDeleteContent) && canDeleteSidebarItem({ type, canDeleteContent });
 
   // Same pending-attachment contract as the inline button this replaced:
   // dialog items keep the source/target dialog semantics, files resolve by
@@ -138,8 +141,6 @@ export function SidebarItemMoreMenu({
       onAction={(key) => {
         if (key === "join-conversation" && showJoinConversation) {
           handleAddToConversation();
-        } else if (key === "favorite" && type === "dialog") {
-          toggleFavorite();
         } else if (key === "quick-toggle" && quickAction) {
           quickAction.onToggle();
         } else if (key === "quick-up" && quickAction?.canMoveUp) {
@@ -154,6 +155,8 @@ export function SidebarItemMoreMenu({
           onRemoveFromSpace?.();
         } else if (key === "delete-app" && type === "app") {
           onDeleteApp?.();
+        } else if (key === "delete-content" && showDeleteContent) {
+          onDeleteContent?.();
         }
         onClose();
       }}
@@ -162,12 +165,6 @@ export function SidebarItemMoreMenu({
         <MenuItem id="join-conversation" textValue={t("joinConversation")}>
           <LuPlus size={ICON_SIZE} aria-hidden="true" />
           <span slot="label">{t("joinConversation")}</span>
-        </MenuItem>
-      )}
-      {type === "dialog" && (
-        <MenuItem id="favorite" textValue={isFavorited ? t("unfavorite") : t("favorite")}>
-          <LuStar size={ICON_SIZE} aria-hidden="true" />
-          <span slot="label">{isFavorited ? t("unfavorite") : t("favorite")}</span>
         </MenuItem>
       )}
       {quickAction && (
@@ -216,6 +213,12 @@ export function SidebarItemMoreMenu({
         <MenuItem id="delete-app" textValue={t("interface:app_delete", "删除应用")}>
           <LuTrash2 size={ICON_SIZE} aria-hidden="true" />
           <span slot="label">{t("interface:app_delete", "删除应用")}</span>
+        </MenuItem>
+      )}
+      {showDeleteContent && (
+        <MenuItem id="delete-content" textValue={t("common:delete", "删除")}>
+          <LuTrash2 size={ICON_SIZE} aria-hidden="true" />
+          <span slot="label">{t("common:delete", "删除")}</span>
         </MenuItem>
       )}
       {showDownloadAction && (

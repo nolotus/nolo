@@ -13,6 +13,7 @@ export enum AppRoutePaths {
   CHAT = "/chat",
   CLIENT_DOWNLOADS = "/downloads",
   NOTIFICATIONS = "/notifications",
+  AUTOMATIONS = "/automations",
 }
 
 /**

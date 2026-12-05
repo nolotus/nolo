@@ -104,13 +104,31 @@ type ParsedCacheFile = {
   cursor?: string;
 };
 
+type NodeFsPromises = {
+  readFile(path: string, encoding: "utf8"): Promise<string>;
+  mkdir(path: string, options: { recursive: boolean }): Promise<unknown>;
+  writeFile(path: string, data: string, encoding: "utf8"): Promise<void>;
+  rename(oldPath: string, newPath: string): Promise<void>;
+};
+
+type NodePath = {
+  dirname(path: string): string;
+};
+
+const hasNodeFsRuntime = (): boolean =>
+  typeof process !== "undefined" && Boolean(process.versions?.node);
+
+const importNodeBuiltin = <T>(moduleName: string): Promise<T> =>
+  import(/* @vite-ignore */ `node:${moduleName}`) as Promise<T>;
+
 /** Parse one cache file body. No age policy — callers decide freshness. */
 async function parseCacheFile(
   cachePath: string,
   userId: string,
 ): Promise<ParsedCacheFile | null> {
+  if (!hasNodeFsRuntime()) return null;
   try {
-    const fs = await import("node:fs/promises");
+    const fs = await importNodeBuiltin<NodeFsPromises>("fs/promises");
     const raw = await fs.readFile(cachePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<SpeedSampleCacheFile> | null;
     if (!parsed || typeof parsed !== "object") return null;
@@ -217,9 +235,10 @@ export async function writeSpeedSamplesCache(
   cachePath: string,
   payload: SpeedSampleCacheFile,
 ): Promise<void> {
+  if (!hasNodeFsRuntime()) return;
   try {
-    const fs = await import("node:fs/promises");
-    const path = await import("node:path");
+    const fs = await importNodeBuiltin<NodeFsPromises>("fs/promises");
+    const path = await importNodeBuiltin<NodePath>("path");
     await fs.mkdir(path.dirname(cachePath), { recursive: true });
     const tmpPath = `${cachePath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
     await fs.writeFile(tmpPath, JSON.stringify(payload), "utf8");

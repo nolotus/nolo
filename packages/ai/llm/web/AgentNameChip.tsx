@@ -1,5 +1,5 @@
 import "./styles.css";
-import { LuX, LuTerminal } from "react-icons/lu";
+import { X as LuX, Terminal as LuTerminal } from "lucide-react";
 import { useFetchData } from "app/hooks";
 import { useCouldEdit } from "identity";
 import React from "react";

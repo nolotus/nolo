@@ -1,18 +1,18 @@
 import {
-  LuBrain,
-  LuBug,
-  LuCode,
-  LuCoins,
-  LuDownload,
-  LuGauge,
-  LuKey,
-  LuLaptop,
-  LuMail,
-  LuMessageSquare,
-  LuPalette,
-  LuShield,
-  LuUser,
-} from "react-icons/lu";
+  Brain as LuBrain,
+  Bug as LuBug,
+  Code as LuCode,
+  Coins as LuCoins,
+  Download as LuDownload,
+  Gauge as LuGauge,
+  Key as LuKey,
+  Laptop as LuLaptop,
+  Mail as LuMail,
+  MessageSquare as LuMessageSquare,
+  Palette as LuPalette,
+  Shield as LuShield,
+  User as LuUser,
+} from "lucide-react";
 import { isDesktopApp } from "app/utils/env";
 import { SettingRoutePaths } from "./config";
 
@@ -77,7 +77,7 @@ export const buildSettingNavItems = (t: TranslateFn) => {
     },
     {
       path: SettingRoutePaths.SETTING_MACHINES,
-      label: String(t("settings.nav.machines", "电脑")),
+      label: String(t("settings.nav.machines", "设备与算力")),
       Icon: LuLaptop,
     },
   ];

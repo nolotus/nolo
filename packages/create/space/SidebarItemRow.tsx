@@ -18,8 +18,6 @@ import React, {
 } from "react";
 import { NavLink } from "app/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { deleteDbKey } from "app/hooks/deleteDbKey";
-import type { DeleteContentCommand } from "./components/useDeleteContentEntry";
 import { useTranslation } from "app/i18n/react";
 import {
   getSnapshot as getRecentlyCreatedSnapshot,
@@ -39,17 +37,17 @@ import {
 } from "render/web/ui/attachmentTypeIcons";
 
 import {
-  LuLoaderCircle,
-  LuFile,
-  LuGripVertical,
-  LuEllipsis,
-  LuSquare,
-  LuSquareCheck,
-  LuPin,
-  LuPinOff,
-  LuChevronRight,
-  LuChevronDown,
-} from "react-icons/lu";
+  LoaderCircle as LuLoaderCircle,
+  File as LuFile,
+  GripVertical as LuGripVertical,
+  Ellipsis as LuEllipsis,
+  Square as LuSquare,
+  SquareCheck as LuSquareCheck,
+  Pin as LuPin,
+  PinOff as LuPinOff,
+  ChevronRight as LuChevronRight,
+  ChevronDown as LuChevronDown,
+} from "lucide-react";
 
 import { useUserId } from "identity";
 import {
@@ -83,8 +81,6 @@ import { selectEntities } from "database/dbSlice";
 import AgentAvatar from "ai/agent/web/AgentAvatar";
 import ContentIcon from "render/contentIcon/ContentIcon";
 
-import DeleteContentButton from "./components/DeleteContentButton";
-import { canDeleteSidebarItem } from "./canDeleteSidebarItem";
 import { IconButton } from "./SidebarItemActions";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 
@@ -218,12 +214,6 @@ function SidebarItemRow({
 }: SidebarItemRowProps) {
   const { t } = useTranslation("space");
   const dispatch = useAppDispatch();
-  // 删除命令：本文件是既有 Redux 消费端，由它把 deleteDbKey thunk 与 dispatch 绑成
-  // 领域命令下传（DeleteContentButton / useDeleteContentEntry 自身不碰 Redux）。
-  const runDelete = useCallback<DeleteContentCommand>(
-    (input, spaceId, options) => dispatch(deleteDbKey(input, spaceId, options)),
-    [dispatch]
-  );
   const currentUserId = useUserId();
   const currentSpaceId = useCurrentSpaceId();
 
@@ -398,11 +388,6 @@ function SidebarItemRow({
   const showContextMenu = type !== "app";
   const showMoreMenu = showContextMenu || type === "app";
   // 删除内容本体只对自有内容开放；他人内容即使可管理空间也不给这个入口。
-  const canDeleteOwnedContent = canDeleteSidebarItem({
-    type,
-    readOnly,
-    canDeleteContent,
-  });
   const canEditInSpace = Boolean(effectiveSpaceId);
   const canMoveToSpace = type !== "app";
   // 「加入对话」已移入「更多」菜单；行内改为置顶按钮，可见性改由 pinAction 决定。
@@ -711,18 +696,6 @@ function SidebarItemRow({
                 label={pinAction.pinned ? t("unpin") : t("pin")}
                 title={pinAction.pinned ? t("unpin") : t("pin")}
                 aria-pressed={pinAction.pinned}
-              />
-            )}
-            {canDeleteOwnedContent && (
-              <DeleteContentButton
-                runDelete={runDelete}
-                contentKey={contentKey}
-                title={displayTitle}
-                spaceIdOverride={effectiveSpaceId}
-                sourceServerOrigin={sourceServerOrigin}
-                className={stylex.props(styles.actionButton).className}
-                aria-label={t("common:delete")}
-                htmlTitle={t("common:delete")}
               />
             )}
             {showMoreMenu && (

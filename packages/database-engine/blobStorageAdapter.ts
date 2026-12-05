@@ -19,6 +19,8 @@ export interface BlobByteRange {
 
 export interface BlobPutOptions {
   contentType?: string;
+  ifMatchEtag?: string;
+  ifNoneMatch?: string;
 }
 
 export interface BlobPutResult {
@@ -81,6 +83,7 @@ export interface BlobStorageAdapter {
   isManagedKey(key: string): boolean;
   put(key: string, data: Uint8Array | Buffer, options?: BlobPutOptions): Promise<BlobPutResult>;
   read(key: string, range?: BlobByteRange): Promise<Buffer>;
+  readWithMeta?(key: string): Promise<{ data: Buffer; etag?: string }>;
   readStream?(key: string, range?: BlobByteRange): ReadableStream<Uint8Array>;
   stat(key: string): Promise<BlobStatResult | null>;
   delete(key: string): Promise<BlobDeleteResult>;
@@ -722,11 +725,71 @@ export class S3CompatibleBlobAdapter implements BlobStorageAdapter {
 
   async put(key: string, data: Uint8Array | Buffer, options?: BlobPutOptions): Promise<BlobPutResult> {
     const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    if (options?.ifMatchEtag || options?.ifNoneMatch) {
+      if (options.ifMatchEtag && options.ifNoneMatch) {
+        throw new Error("ifMatchEtag and ifNoneMatch are mutually exclusive");
+      }
+      if (options.ifMatchEtag && !isStrongBlobEtag(options.ifMatchEtag)) {
+        throw new Error("Conditional S3 PUT requires a valid strong ETag for ifMatchEtag");
+      }
+      const url = this.#client.presign(managedKey, { method: "PUT", expiresIn: 60 });
+      const headers: Record<string, string> = {};
+      if (options.contentType) headers["Content-Type"] = options.contentType;
+      if (options.ifMatchEtag) headers["If-Match"] = options.ifMatchEtag;
+      if (options.ifNoneMatch) headers["If-None-Match"] = options.ifNoneMatch;
+      const response = await fetch(url, {
+        method: "PUT",
+        redirect: "error",
+        headers,
+        body: new Uint8Array(data),
+      }).catch(() => {
+        throw new Error(`Conditional S3 PUT request failed (${this.profileId}): ${managedKey}`);
+      });
+      await response.body?.cancel();
+      if (response.status === 412) {
+        throw Object.assign(new Error(`Conditional S3 PUT precondition failed (${this.profileId}): ${managedKey}`), {
+          status: 412,
+          code: "PreconditionFailed",
+        });
+      }
+      if (!response.ok) {
+        throw new Error(`Conditional S3 PUT failed (HTTP ${response.status}) for ${managedKey}`);
+      }
+      return {
+        key: managedKey,
+        size: data.byteLength,
+      };
+    }
     const file = this.#client.file(managedKey);
     await file.write(data, options?.contentType ? { type: options.contentType } : undefined);
     return {
       key: managedKey,
       size: data.byteLength,
+    };
+  }
+
+  async readWithMeta(key: string): Promise<{ data: Buffer; etag?: string }> {
+    const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    const url = this.#client.presign(managedKey, { method: "GET", expiresIn: 60 });
+    const response = await fetch(url, {
+      method: "GET",
+      redirect: "error",
+    }).catch(() => {
+      throw new Error(`S3 GET request failed (${this.profileId}): ${managedKey}`);
+    });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      throw new BlobNotFoundError(`S3 blob missing (${this.profileId}): ${managedKey}`);
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`S3 GET failed (HTTP ${response.status}) for ${managedKey}`);
+    }
+    const etag = response.headers.get("etag") ?? undefined;
+    const ab = await response.arrayBuffer();
+    return {
+      data: Buffer.from(ab),
+      etag: isStrongBlobEtag(etag) ? etag : undefined,
     };
   }
 

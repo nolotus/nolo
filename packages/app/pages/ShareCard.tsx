@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { NavLink, useNavigate } from "app/routing";
 import { useTranslation } from "app/i18n/react";
 import { toTrimmedString } from "core/toTrimmedString";
-import { LuArrowRight, LuBot, LuClock3, LuFileText, LuLayoutDashboard, LuMessagesSquare, LuTable } from "react-icons/lu";
+import { ArrowRight as LuArrowRight, Bot as LuBot, Clock3 as LuClock3, FileText as LuFileText, LayoutDashboard as LuLayoutDashboard, MessagesSquare as LuMessagesSquare, Table as LuTable } from "lucide-react";
 import Avatar from "render/web/ui/Avatar";
 import type { ShareSummary } from "share/types";
 import { formatShareTime, normalizeAuthorName } from "share/helpers";

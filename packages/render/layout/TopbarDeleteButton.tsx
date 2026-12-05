@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from "react";
 import { useTranslation } from "app/i18n/react";
 import { toast } from "app/utils/toast"
-import { LuTrash2 } from "react-icons/lu";
+import { Trash2 as LuTrash2 } from "lucide-react";
 import { useNavigate } from "app/routing";
 
 import { useAppDispatch } from "app/store";

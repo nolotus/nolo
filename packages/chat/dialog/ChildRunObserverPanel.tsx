@@ -2,11 +2,11 @@ import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuActivity,
-  LuChevronLeft,
-  LuChevronRight,
-  LuRefreshCw,
-} from "react-icons/lu";
+  Activity as LuActivity,
+  ChevronLeft as LuChevronLeft,
+  ChevronRight as LuChevronRight,
+  RefreshCw as LuRefreshCw,
+} from "lucide-react";
 import { DialogAgentSummary } from "ai/agent/web/DialogAgentSummary";
 import type { Agent } from "app/types";
 import type { Message } from "chat/messages/types";

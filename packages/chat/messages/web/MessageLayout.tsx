@@ -2,7 +2,7 @@
 // 通过 slots（content / actions / confirmBar）支持不同场景组合
 import * as stylex from "@stylexjs/stylex";
 import React, { memo } from "react";
-import { LuTerminal } from "react-icons/lu";
+import { Terminal as LuTerminal } from "lucide-react";
 import Avatar from "render/web/ui/Avatar";
 import { StreamingPendingIndicator } from "./StreamingPendingIndicator";
 import { useActionsHoverPin } from "../../hooks/useActionsHoverPin";

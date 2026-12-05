@@ -1,7 +1,7 @@
 // 文件路径: chat/messages/web/ApplyLineEditsPreviewViewer.tsx
 
 import React, { useMemo } from "react";
-import { LuTriangle } from "react-icons/lu";
+import { Triangle as LuTriangle } from "lucide-react";
 import NoloEditor from "create/editor/Editor";
 import { ToolProps, guessLanguageFromPath } from "./ToolMessageTypes";
 import { messagesStyles as styles } from "./messagesStyles";

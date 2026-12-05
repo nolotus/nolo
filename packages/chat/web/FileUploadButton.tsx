@@ -1,7 +1,9 @@
 // chat/web/MessageInput/FileUploadButton.tsx
 import React, { useRef } from "react";
+import * as stylex from "@stylexjs/stylex";
+import { fileUploadButtonStyles } from "./fileUploadButton.styles";
 import { useTranslation } from "app/i18n/react";
-import { LuPlus, LuUpload } from "react-icons/lu";
+import { Plus as LuPlus, Upload as LuUpload } from "lucide-react";
 
 export interface FileUploadButtonProps {
   /** "round"：胶囊输入框最左的圆形 + 按钮（附件选择逻辑不变）。 */
@@ -112,71 +114,6 @@ export const DEFAULT_ACCEPT = [
   ...ACCEPT_JSON,
 ].join(",");
 
-/** 按钮样式：提升到组件外，方便维护与复用 */
-const FILE_UPLOAD_BUTTON_STYLES = `
-.upload-button--round {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  border-radius: 999px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-  .upload-button {
-    --button-size: 36px;
-    width: var(--button-size);
-    height: var(--button-size);
-    border-radius: 50%; /* 圆形按钮 */
-    border: 1px solid transparent;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    color: var(--textSecondary);
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-    flex-shrink: 0;
-    box-shadow: none;
-  }
-
-  .upload-button:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-    pointer-events: none;
-  }
-
-  .upload-button:hover:not(:disabled) {
-    background: var(--surfaceInteractiveHover, var(--backgroundHover, rgba(0, 0, 0, 0.05)));
-    color: var(--primary);
-    border-color: transparent;
-    transform: none;
-    box-shadow: none;
-  }
-
-  .upload-button:active:not(:disabled) {
-    transform: scale(0.96);
-  }
-
-  .upload-button:focus-visible {
-    outline: none;
-    box-shadow: 
-      0 0 0 2px var(--background),
-      0 0 0 4px var(--primary);
-  }
-
-  .upload-button:focus:not(:focus-visible) {
-    outline: none;
-  }
-
-  /* 移动端调整：保持 40px 合理触控热区 */
-  @media (max-width: 768px) {
-    .upload-button { --button-size: 40px; }
-  }
-`;
-
 const FileUploadButton: React.FC<FileUploadButtonProps> = ({
   onFilesSelected,
   disabled = false,
@@ -199,16 +136,23 @@ const FileUploadButton: React.FC<FileUploadButtonProps> = ({
     e.target.value = "";
   };
 
+  const stylexClass = stylex.props(
+    fileUploadButtonStyles.button,
+    variant === "round" && fileUploadButtonStyles.round,
+    disabled && fileUploadButtonStyles.disabled,
+  ).className;
+
   return (
     <>
-      {/* 样式仍然随组件一起加载，但已抽离成常量更易维护 */}
-      <style data-name="file-upload-button" precedence="medium">
-        {FILE_UPLOAD_BUTTON_STYLES}
-      </style>
-
       <button
         type="button"
-        className={variant === "round" ? "upload-button upload-button--round" : "upload-button"}
+        className={[
+          "upload-button",
+          variant === "round" ? "upload-button--round" : "",
+          stylexClass,
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onClick={handleButtonClick}
         title={t("uploadFile", "上传文件")}
         aria-label={t("uploadFile", "上传文件")}

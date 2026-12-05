@@ -1,4 +1,5 @@
 import { toErrorMessage } from "core/errorMessage";
+import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -80,6 +81,9 @@ export async function handleDesktopClipboardPost(
   const env = deps.env ?? process.env;
   if (env.NOLO_DESKTOP !== "1") {
     return json({ error: "Desktop clipboard is only available inside Nolo Desktop." }, 404);
+  }
+  if (!isTrustedDesktopSameOriginRequest(req, env)) {
+    return json({ error: "Forbidden: trusted desktop same-origin required" }, 403);
   }
 
   let body: any;

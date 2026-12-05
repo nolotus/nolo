@@ -58,7 +58,7 @@ export function formatConservativeActiveToolLabel(
 }
 
 function isRunToolName(name?: string): boolean {
-  return name === "execShell" || name === "runCommand" || name === "launchProcess";
+  return name === "execShell" || name === "runCommand" || name === "launchProcess" || name === "manageProcess";
 }
 
 function isReadToolName(name?: string): boolean {
@@ -1014,15 +1014,23 @@ function memoryToolGist(
     if (typeof value !== "string" || !value) return "";
     return clipCompactText(redactSecrets(value), MEMORY_TOOL_GIST_MAX, "…");
   };
-  if (toolName === "rememberMemory") {
+  const effectiveTool =
+    toolName === "manageMemory"
+      ? metadata.memoryAction === "delete" || metadata.memoryDelete
+        ? "deleteMemory"
+        : metadata.memoryAction === "remember" || metadata.content
+          ? "rememberMemory"
+          : "queryMemory"
+      : toolName;
+  if (effectiveTool === "rememberMemory") {
     const content = body(metadata.content);
     return content ? `+ ${content}` : "";
   }
-  if (toolName === "queryMemory") {
+  if (effectiveTool === "queryMemory") {
     const query = body(metadata.query);
     return query ? `? ${query}` : "";
   }
-  if (toolName === "deleteMemory") {
+  if (effectiveTool === "deleteMemory") {
     const reason = body(metadata.reason);
     if (reason) return `- ${reason}`;
     const keyword = body(metadata.contentKeyword);
@@ -1149,6 +1157,20 @@ function normalToolGistRaw(event: LocalAgentToolEvent): string {
   }
   const query = typeof metadata.query === "string" ? metadata.query : "";
   if (query) return clipCompactText(query, 64, "…");
+  const acpTitle = typeof metadata.acpTitle === "string" ? cleanUserText(metadata.acpTitle) : "";
+  if (acpTitle) {
+    return truncateByDisplayWidth(redactSecrets(acpTitle), normalRunGistMaxWidth());
+  }
+  if (metadata.source === "cli-external") {
+    const trimmedName = cleanUserText(toolName);
+    if (
+      trimmedName &&
+      !/^(?:tool|other|unknown)$/i.test(trimmedName) &&
+      trimmedName.toLowerCase() !== toolIcon(trimmedName).toLowerCase()
+    ) {
+      return clipCompactText(redactSecrets(trimmedName), 64, "…");
+    }
+  }
   return "";
 }
 
@@ -1399,7 +1421,7 @@ function formatLoadSkillBlock(
 export const TUI_TREE_MARKER = "\u0001TUI_TREE\n";
 export const TUI_TREE_END = "\u0002";
 export const TUI_TREE_TOOLS = {
-  Run: ["execShell", "runCommand", "launchProcess"],
+  Run: ["execShell", "runCommand", "launchProcess", "manageProcess"],
   Read: ["readFile", "read_image", "readImage"],
   Search: ["exa_search", "globFiles", "searchFiles", "codeSearch"],
   Fetch: ["fetchWebpage"],

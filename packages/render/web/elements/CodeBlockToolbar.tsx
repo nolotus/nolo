@@ -1,14 +1,14 @@
 import "../elements.css";
 import { Tooltip } from "render/web/ui/Tooltip";
 import {
-  LuCheck,
-  LuCode,
-  LuCopy,
-  LuEye,
-  LuChevronDown,
-  LuChevronUp,
-  LuMaximize2,
-} from "react-icons/lu";
+  Check as LuCheck,
+  Code as LuCode,
+  Copy as LuCopy,
+  Eye as LuEye,
+  ChevronDown as LuChevronDown,
+  ChevronUp as LuChevronUp,
+  Maximize2 as LuMaximize2,
+} from "lucide-react";
 
 interface CodeBlockToolbarProps {
   language: string;

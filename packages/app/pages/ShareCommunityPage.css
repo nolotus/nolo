@@ -46,7 +46,7 @@
           font-size: var(--type-small);
           font-weight: 500;
           cursor: pointer;
-          transition: all 0.18s;
+          transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
           white-space: nowrap;
         }
         .ShareCommunityPage__tab:hover {
@@ -131,7 +131,7 @@
           font-size: var(--type-small);
           font-weight: 600;
           cursor: pointer;
-          transition: all 0.2s;
+          transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
         }
         .ShareCommunityPage__loadMoreBtn:hover:not(:disabled) {
           background: var(--background);

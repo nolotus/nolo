@@ -121,10 +121,10 @@ const deleteOwnedDialogAttachments = async (args: {
     metadataReadFailures,
   });
   if (!plan.deleteCandidates.length) return plan;
-  const { deleteFileAction } = await import("database/actions/deleteFile");
+  const { removeAction } = await import("database/actions/remove");
   for (const candidate of plan.deleteCandidates) {
     if (candidate.fileDbKey) {
-      await deleteFileAction(candidate.fileDbKey, args.thunkApi);
+      await removeAction(candidate.fileDbKey, args.thunkApi);
     }
   }
   return plan;

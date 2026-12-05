@@ -82,8 +82,7 @@ const renderDesktopShellHtml = (language: Language): string => {
 <head>
   <meta charset="UTF-8" />
   <title>Nolo</title>
-  <!-- 桌面壳层有意锁定缩放：WebView 内按原生应用对待，禁止页面级缩放；Web 端见 template.ts 已解禁 -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <link rel="icon" href="/public/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="${assets.css}" />
   <script>window.__NOLO_DESKTOP__=true;</script>
@@ -103,6 +102,8 @@ const renderDesktopShellHtml = (language: Language): string => {
 
 let httpServer: ReturnType<typeof serve> | null = null;
 let bootPromise: Promise<void> | null = null;
+let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
+const PREWARM_DELAY_MS = 1500;
 
 /**
  * 启动单机运行时 HTTP server。
@@ -189,14 +190,23 @@ export const bootstrapServer = async (): Promise<void> => {
     // server/entry.ts 的全局注入约定保持一致。
     (globalThis as { __httpServer?: unknown }).__httpServer = httpServer;
 
-    // 预热桌面运行时路由懒加载模块
-    prewarmDesktopRuntimeRoutes();
+    // 延迟预热桌面运行时路由懒加载模块，避免首屏窗口渲染与 SPA 水合阶段争抢 CPU/内存
+    if (prewarmTimer) clearTimeout(prewarmTimer);
+    prewarmTimer = setTimeout(() => {
+      prewarmTimer = null;
+      prewarmDesktopRuntimeRoutes();
+    }, PREWARM_DELAY_MS);
+    prewarmTimer.unref?.();
   })();
 
   return bootPromise;
 };
 
 export const shutdownServer = async (): Promise<void> => {
+  if (prewarmTimer) {
+    clearTimeout(prewarmTimer);
+    prewarmTimer = null;
+  }
   if (httpServer) {
     httpServer.stop(false);
     httpServer = null;

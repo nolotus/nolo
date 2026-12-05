@@ -30,7 +30,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { LuCheck, LuSquare, LuArrowRight } from "react-icons/lu";
+import { Check as LuCheck, Square as LuSquare, ArrowRight as LuArrowRight } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import {

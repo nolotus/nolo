@@ -1,7 +1,7 @@
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuUserPlus, LuX, LuRefreshCw } from "react-icons/lu";
+import { UserPlus as LuUserPlus, X as LuX, RefreshCw as LuRefreshCw } from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useToken } from "identity";
 import { normalizeServerOrigin } from "core/serverOrigin";

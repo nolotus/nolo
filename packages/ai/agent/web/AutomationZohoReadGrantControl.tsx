@@ -164,7 +164,7 @@ export const AutomationZohoReadGrantControl: React.FC<{
 
   if (loading && !view) {
     return (
-      <div data-hook="automation-zoho-grant" style={{ fontSize: 12, color: "#64748b", marginTop: 6 }}>
+      <div data-hook="automation-zoho-grant" style={{ fontSize: 12, color: "var(--textSecondary)", marginTop: 6 }}>
         正在检查 Zoho Mail 无人值守授权…
       </div>
     );
@@ -172,7 +172,7 @@ export const AutomationZohoReadGrantControl: React.FC<{
 
   if (error && !view) {
     return (
-      <div data-hook="automation-zoho-grant" style={{ fontSize: 12, color: "#b91c1c", marginTop: 6 }}>
+      <div data-hook="automation-zoho-grant" style={{ fontSize: 12, color: "var(--error)", marginTop: 6 }}>
         Zoho 授权：{error}
       </div>
     );
@@ -193,7 +193,7 @@ export const AutomationZohoReadGrantControl: React.FC<{
         marginTop: 8,
         padding: "8px 10px",
         borderRadius: 8,
-        border: "1px solid var(--border, #e2e8f0)",
+        border: "1px solid var(--borderLight)",
         fontSize: 12,
         display: "flex",
         flexWrap: "wrap",
@@ -209,7 +209,7 @@ export const AutomationZohoReadGrantControl: React.FC<{
           : ""}
       </span>
       {view.connection.status !== "connected" ? (
-        <Link to={view.links.connection} style={{ color: "var(--primary, #2563eb)", textDecoration: "underline" }}>
+        <Link to={view.links.connection} style={{ color: "var(--primary)", textDecoration: "underline" }}>
           前往连接 Zoho Mail
         </Link>
       ) : null}
@@ -240,8 +240,8 @@ export const AutomationZohoReadGrantControl: React.FC<{
           style={{
             padding: "3px 8px",
             borderRadius: 6,
-            border: "1px solid #dc2626",
-            color: "#dc2626",
+            border: "1px solid var(--error)",
+            color: "var(--error)",
             background: "transparent",
             cursor: pending ? "not-allowed" : "pointer",
             fontSize: 12,
@@ -250,7 +250,7 @@ export const AutomationZohoReadGrantControl: React.FC<{
           撤销授权
         </button>
       ) : null}
-      {error ? <span style={{ color: "#b91c1c" }}>{error}</span> : null}
+      {error ? <span style={{ color: "var(--error)" }}>{error}</span> : null}
     </div>
   );
 };

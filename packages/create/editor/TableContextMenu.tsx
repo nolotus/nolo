@@ -32,14 +32,14 @@ import {
 import { triggerMotionStyles } from "render/web/ui/triggerMotion.styles";
 import { editorFloatingStyles } from "./floatingSurface.styles";
 import {
-  LuArrowUpFromLine,
-  LuArrowDownFromLine,
-  LuArrowLeftFromLine,
-  LuArrowRightFromLine,
-  LuTrash2,
-  LuColumns3,
-  LuRows3,
-} from "react-icons/lu";
+  ArrowUpFromLine as LuArrowUpFromLine,
+  ArrowDownFromLine as LuArrowDownFromLine,
+  ArrowLeftFromLine as LuArrowLeftFromLine,
+  ArrowRightFromLine as LuArrowRightFromLine,
+  Trash2 as LuTrash2,
+  Columns3 as LuColumns3,
+  Rows3 as LuRows3,
+} from "lucide-react";
 
 export const TableContextMenu: React.FC = () => {
   const editor = useSlate();

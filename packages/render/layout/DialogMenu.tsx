@@ -7,7 +7,7 @@ import { useCopyDiagnosticsEnabled } from "app/settings/userPreferencesStore";
 // 不再使用自建 portal / 手动定位 / 独立的 MobileMenu 组件；定位、点击外部关闭、
 // Escape、滚动重定位都由标准 Popover 接管。
 
-import { useStore } from "react-redux";
+import { useStore } from "core/plainStoreReact";
 import { selectAllMsgs } from "../../chat/messages/messageSlice";
 import { extractCustomId } from "core/prefix";
 import React, { useState, useCallback } from "react";
@@ -18,19 +18,18 @@ import {
 } from "react-aria-components";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuClipboard,
-  LuEllipsis,
-  LuLink,
-  LuShare2,
-  LuStar,
-  LuTrash2,
-  LuUsers,
-} from "react-icons/lu";
+  Clipboard as LuClipboard,
+  Ellipsis as LuEllipsis,
+  Link as LuLink,
+  Share2 as LuShare2,
+  Star as LuStar,
+  Trash2 as LuTrash2,
+  Users as LuUsers,
+} from "lucide-react";
 import { Popover } from "render/web/ui/Popover";
 import { Menu, MenuItem, Separator } from "render/web/ui/Menu";
 import { toast } from "app/utils/toast";
 import copyToClipboard from "app/utils/clipboard";
-import { useContentFavorite } from "app/favorite/useContentFavorite";
 import {
   buildCurrentRouteDiagnostics,
   latestDialogFailure,
@@ -69,9 +68,6 @@ const DialogMenu = ({
   const currentSpaceId = useCurrentSpaceId();
   const showCopyDiagnostics = useCopyDiagnosticsEnabled();
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
-  const { isFavorited, toggleFavorite } = useContentFavorite(
-    currentDialog?.dbKey || "",
-  );
 
   const rawTitle = currentDialog.title || "";
   const dateMatch = rawTitle.match(/(.*?)\s+(\d{2}-\d{2}\s\d{2}:\d{2})$/);
@@ -111,9 +107,7 @@ const DialogMenu = ({
 
   const handleMenuAction = useCallback(
     (key: Key) => {
-      if (key === "favorite") {
-        toggleFavorite();
-      } else if (key === "share") {
+      if (key === "share") {
         onShare?.();
       } else if (key === "copy-diagnostics") {
         handleCopyDiagnostics();
@@ -125,7 +119,6 @@ const DialogMenu = ({
       onShare,
       onDelete,
       handleCopyDiagnostics,
-      toggleFavorite,
     ],
   );
 
@@ -147,27 +140,6 @@ const DialogMenu = ({
       offset={8}
     >
       <Menu onAction={handleMenuAction} aria-label={t("more", "更多")}>
-        {showFavorite && (
-          <MenuItem
-            id="favorite"
-            textValue={
-              isFavorited
-                ? t("unfavoriteContent", "取消收藏")
-                : t("favoriteContent", "收藏")
-            }
-          >
-            <LuStar
-              size={ICON_SIZE}
-              style={{ fill: isFavorited ? "currentColor" : "none" }}
-              aria-hidden="true"
-            />
-            <span slot="label">
-              {isFavorited
-                ? t("unfavoriteContent", "取消收藏")
-                : t("favoriteContent", "收藏")}
-            </span>
-          </MenuItem>
-        )}
         {showShareButton && (
           <MenuItem
             id="share"

@@ -20,7 +20,7 @@ import { DataType } from "create/types";
 import { toast } from "app/utils/toast"
 import { isSystemAdmin } from "core/init";
 import { normalizeUserId } from "core/userId";
-import { LuGlobe, LuTrash2, LuShare2 } from "react-icons/lu";
+import { Globe as LuGlobe, Trash2 as LuTrash2, Share2 as LuShare2 } from "lucide-react";
 import EmptyState from "ai/agent/web/EmptyState";
 
 const formatCount = (value: number) => value.toLocaleString();

@@ -1,13 +1,37 @@
 import { useSyncExternalStore } from "react";
+import {
+  getEmptySessionTombstones,
+  getSessionTombstones,
+  subscribeSessionTombstones,
+  subscribeUserDataUpdated,
+} from "database/userDataEvents";
+import { buildRoutableContentPath, normalizeAppRouteId } from "create/space/contentKeyUtils";
+import { buildAppDetailPath } from "app/constants/appEditor";
 
 export type QuickFavorite = { key: string; type: string; title: string; path: string };
 const storageKey = (owner: string) => `nolo:navigation-quick-favorites:v1:${encodeURIComponent(owner)}`;
 const listeners = new Set<() => void>();
+const observedOwners = new Set<string>();
+
+subscribeUserDataUpdated((detail) => {
+  const deletedKey = detail?.deletedDbKey;
+  if (!deletedKey || typeof window === "undefined") return;
+  for (const owner of observedOwners) {
+    const items = readQuickFavorites(owner);
+    const kept = items.filter((entry) => entry.key !== deletedKey);
+    if (kept.length !== items.length) {
+      localStorage.setItem(storageKey(owner), JSON.stringify(kept));
+      notify();
+      window.dispatchEvent(new Event(QUICK_FAVORITE_CHANGED));
+    }
+  }
+});
 let version = 0;
 const notify = () => { version++; for (const listener of listeners) listener(); };
 export const QUICK_FAVORITE_CHANGED = "nolo:navigation-quick-favorites-changed";
 export function readQuickFavorites(owner: string): QuickFavorite[] {
   if (!owner || typeof window === "undefined") return [];
+  observedOwners.add(owner);
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey(owner)) || "[]");
     if (!Array.isArray(value)) return [];
@@ -67,5 +91,51 @@ export function useQuickFavorites(owner: string): QuickFavorite[] {
     (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     () => version, () => 0,
   );
-  return readQuickFavorites(owner);
+  const tombstones = useSyncExternalStore(
+    subscribeSessionTombstones,
+    getSessionTombstones,
+    getEmptySessionTombstones,
+  );
+  const items = readQuickFavorites(owner);
+  return tombstones.size === 0 ? items : items.filter((entry) => !tombstones.has(entry.key));
+}
+
+const QUICK_SHORTCUT_TYPES = new Set(["agent", "page", "table", "app", "dialog"]);
+
+export function buildQuickShortcutAction(args: {
+  owner: string | null | undefined;
+  quickFavorites: readonly QuickFavorite[];
+  contentKey: string;
+  type: string;
+  title: string;
+  spaceId?: string | null;
+  serverOrigin?: string;
+}) {
+  const { owner, quickFavorites, contentKey, type, title, spaceId, serverOrigin } = args;
+  const normalizedType = type.toLowerCase();
+  if (!owner || !QUICK_SHORTCUT_TYPES.has(normalizedType)) return undefined;
+  const idx = quickFavorites.findIndex((quick) => quick.key === contentKey);
+  const active = idx >= 0;
+  return {
+    active,
+    canMoveUp: idx > 0,
+    canMoveDown: idx >= 0 && idx < quickFavorites.length - 1,
+    onMove: (direction: -1 | 1) => moveQuickFavorite(owner, contentKey, direction),
+    onToggle: () => {
+      const path =
+        normalizedType === "app"
+          ? buildAppDetailPath(normalizeAppRouteId(contentKey), undefined, serverOrigin)
+          : buildRoutableContentPath({
+              contentKey,
+              type: normalizedType,
+              userId: owner,
+              spaceId,
+            });
+      setQuickFavorite(
+        owner,
+        { key: contentKey, type: normalizedType, title, path },
+        !active,
+      );
+    },
+  };
 }

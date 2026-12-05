@@ -47,28 +47,6 @@
   }
 }
 
-/* .home-pane-skeleton__shimmer：shimmer 渐变 + 动画（骨架其余静态样式在
- * HomeStyles.ts）。hook 类名由 HomePaneSkeleton.tsx 保留。 */
-.home-pane-skeleton__shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--backgroundSecondary) 0%,
-    color-mix(in srgb, var(--backgroundSecondary) 70%, var(--background)) 50%,
-    var(--backgroundSecondary) 100%
-  );
-  background-size: 200% 100%;
-  animation: home-pane-shimmer 1.4s ease-in-out infinite;
-}
-
-@keyframes home-pane-shimmer {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: -100% 0;
-  }
-}
-
 /* ── prefers-reduced-motion：统一关闭上述 CSS 动画/过渡 ──
  * 保留原因：需按选择器整体覆盖上方 animation/transition 声明，
  * StyleX 原子类与本文件的覆盖存在源码顺序竞争，同文件内最稳。 */
@@ -79,7 +57,4 @@
     opacity: 1;
   }
 
-  .home-pane-skeleton__shimmer {
-    animation: none;
-  }
 }

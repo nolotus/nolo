@@ -8,6 +8,8 @@ import {
   type GitHubMcpStatusView,
 } from "../../../agent-runtime/githubMcpSpecs";
 import McpConnectionsPanel from "./McpConnectionsPanel";
+import Button from "render/web/ui/Button";
+import { PluginConfirmBox, PluginSectionCard } from "./PluginPanelPrimitives";
 import "./GitHubConnectPanel.css";
 
 type Props = { server: string; token: string | null | undefined };
@@ -246,8 +248,7 @@ function GitHubConnectSession({ server, token }: Props) {
         </p>
       </header>
 
-      <div className="github-connect__card">
-        <h2>连接状态</h2>
+      <PluginSectionCard title="连接状态" className="github-connect__card">
         <p role="status">
           {!token
             ? "请先登录"
@@ -294,40 +295,35 @@ function GitHubConnectSession({ server, token }: Props) {
           </div>
         )}
 
-        <div className="github-connect__actions">
+        <div className="plugin-panel-actions github-connect__actions">
           {!status && token && (
-            <button
-              className="plugin-btn-check"
-              disabled={busy}
-              type="button"
-              onClick={() => void act("status")}
-            >
+            <Button variant="secondary" size="small" disabled={busy} onClick={() => void act("status")}>
               刷新状态
-            </button>
+            </Button>
           )}
           {status && (!status.connected || status.needsReauth) && (
-            <button
-              className="plugin-btn-save"
-              type="button"
+            <Button
+              variant="primary"
+              size="small"
               disabled={busy || !status.oauthConfigured || !sameOrigin}
               onClick={() => void act("start")}
             >
               {status.connected ? "重新授权" : "使用 GitHub 授权"}
-            </button>
+            </Button>
           )}
           {status?.connected && (
             <>
-              <button
-                className="plugin-btn-check"
-                type="button"
+              <Button
+                variant="secondary"
+                size="small"
                 disabled={busy || !status.enabled || status.needsReauth}
                 onClick={() => void act("verify")}
               >
                 验证连接
-              </button>
-              <button
-                className="plugin-btn-check"
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="small"
                 role="switch"
                 aria-label="启用 GitHub 只读 MCP"
                 aria-checked={status.enabled}
@@ -335,77 +331,56 @@ function GitHubConnectSession({ server, token }: Props) {
                 onClick={() => void act("toggle")}
               >
                 {status.enabled ? "停用" : "启用"}
-              </button>
-              <button
-                className="plugin-btn-check"
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="small"
                 disabled={busy || !status.oauthConfigured || !sameOrigin}
                 onClick={() => setConfirmReplace(true)}
               >
                 重新选择权限 / 更换帐号
-              </button>
-              <button
-                className="plugin-btn-check"
-                type="button"
+              </Button>
+              <Button
+                variant="danger"
+                size="small"
                 disabled={busy}
                 onClick={() => setConfirmDisconnect(true)}
               >
                 断开连接
-              </button>
+              </Button>
             </>
           )}
         </div>
 
         {confirmReplace && (
-          <div className="github-connect__confirm">
-            <p>
-              确定按当前勾选范围（
-              {accessLevel === "private_repos" ? "含私有仓库 repo" : "仅公开仓库 read:user"}
-              ）重新授权或更换 GitHub 帐号？若更换帐号，原有授权将被撤销。
-            </p>
-            <div className="github-connect__actions">
-              <button
-                className="plugin-btn-save"
-                type="button"
-                disabled={busy}
-                onClick={() => void act("replace")}
-              >
-                确认继续授权
-              </button>
-              <button
-                className="plugin-btn-check"
-                type="button"
-                onClick={() => setConfirmReplace(false)}
-              >
-                取消
-              </button>
-            </div>
-          </div>
+          <PluginConfirmBox
+            className="github-connect__confirm"
+            message={
+              <>
+                确定按当前勾选范围（
+                {accessLevel === "private_repos" ? "含私有仓库 repo" : "仅公开仓库 read:user"}
+                ）重新授权或更换 GitHub 帐号？若更换帐号，原有授权将被撤销。
+              </>
+            }
+            confirmLabel="确认继续授权"
+            busy={busy}
+            onConfirm={() => void act("replace")}
+            onCancel={() => setConfirmReplace(false)}
+          />
         )}
 
         {confirmDisconnect && (
-          <div className="github-connect__confirm">
-            <p>确定断开 GitHub MCP 并撤销 OAuth 授权？</p>
-            <div className="github-connect__actions">
-              <button
-                className="plugin-btn-save"
-                type="button"
-                disabled={busy}
-                onClick={() => void act("remove")}
-              >
-                确认断开
-              </button>
-              <button
-                className="plugin-btn-check"
-                type="button"
-                onClick={() => setConfirmDisconnect(false)}
-              >
-                取消
-              </button>
-            </div>
-          </div>
+          <PluginConfirmBox
+            className="github-connect__confirm"
+            message="确定断开 GitHub MCP 并撤销 OAuth 授权？"
+            confirmLabel="确认断开"
+            confirmVariant="danger"
+            busy={busy}
+            onConfirm={() => void act("remove")}
+            onCancel={() => setConfirmDisconnect(false)}
+          />
         )}
-      </div>
+      </PluginSectionCard>
 
       <details
         className="github-connect__advanced"

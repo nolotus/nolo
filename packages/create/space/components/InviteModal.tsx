@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import Button from "render/web/ui/Button";
 import { Dialog } from "render/web/ui/modal/Dialog";
 
-import { LuInfo } from "react-icons/lu";
+import { Info as LuInfo } from "lucide-react";
 import { Input } from "render/web/form/Input";
 import { Select, SelectItem } from "render/web/ui/Select";
 

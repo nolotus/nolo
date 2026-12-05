@@ -2,16 +2,16 @@ import React, { memo, useState, useCallback } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { useTranslation } from "app/i18n/react";
 import {
-  LuCircleAlert,
-  LuWifiOff,
-  LuClock,
-  LuShieldAlert,
-  LuServerOff,
-  LuRefreshCw,
-  LuChevronDown,
-  LuChevronUp,
-  LuExternalLink,
-} from "react-icons/lu";
+  CircleAlert as LuCircleAlert,
+  WifiOff as LuWifiOff,
+  Clock as LuClock,
+  ShieldAlert as LuShieldAlert,
+  ServerOff as LuServerOff,
+  RefreshCw as LuRefreshCw,
+  ChevronDown as LuChevronDown,
+  ChevronUp as LuChevronUp,
+  ExternalLink as LuExternalLink,
+} from "lucide-react";
 import type { MessageErrorMeta, SendErrorAction, SendErrorKind } from "../types";
 import { sendErrorCardStyles as styles } from "./sendErrorCardStyles";
 import { withLiteralClass } from "../../web/withLiteralClass";

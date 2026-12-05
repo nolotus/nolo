@@ -45,9 +45,8 @@ import { useTranslation } from "app/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
 import { useAppDispatch } from "app/store";
-import { deleteDbKey } from "app/hooks/deleteDbKey";
-import type { DeleteContentCommand } from "create/space/components/useDeleteContentEntry";
-import { LuInbox } from "react-icons/lu";
+import { useSidebarDelete } from "./useSidebarDelete";
+import { Inbox as LuInbox } from "lucide-react";
 import {
   resolveMyContentTab,
   toTimestamp,
@@ -55,7 +54,6 @@ import {
 } from "app/utils/myContentItems";
 import { useUserId } from "identity";
 import SidebarItemRow from "create/space/SidebarItemRow";
-import { useDeleteContentEntry } from "create/space/components/useDeleteContentEntry";
 import { canDeleteSidebarItem } from "create/space/canDeleteSidebarItem";
 import { buildHierarchyRows, buildHierarchyDisplayRows, isSectionHeader, type HierarchyRow } from "./sidebarHierarchyRows";
 import { aggregateRunningAgentKeys, aggregateRunningAncestors, type AggregationItem } from "./runningDialogAggregation";
@@ -228,13 +226,7 @@ const RecentVirtualList: React.FC<{
   const menuAnchorKeyRef = useRef<string | null>(null);
   const [editSignal, setEditSignal] = useState<{ key: string; nonce: number } | null>(null);
   const [appDeleteRequest, setAppDeleteRequest] = useState<SidebarAppDeleteRequest | null>(null);
-  // 删除命令：本文件是既有 Redux 消费端，由它把 deleteDbKey thunk 与 dispatch 绑成
-  // 领域命令传给 useDeleteContentEntry（该 hook 自身不依赖 Redux）。
-  const runDelete = useCallback<DeleteContentCommand>(
-    (input, spaceId, options) => dispatch(deleteDbKey(input, spaceId, options)),
-    [dispatch]
-  );
-  const { deleteContent } = useDeleteContentEntry(runDelete);
+  const { deleteContent } = useSidebarDelete();
 
   const handleMenuAnchorChange = useCallback((key: string, el: HTMLElement | null) => {
     if (el) {
@@ -416,6 +408,14 @@ const RecentVirtualList: React.FC<{
                 sourceServerOrigin: activeItem.serverOrigin,
               })
             }
+            onDeleteContent={() => {
+              void deleteContent({
+                contentKey: activeItem.contentKey,
+                title: activeItem.title || activeItem.contentKey,
+                spaceIdOverride: activeItem.spaceId ?? null,
+                sourceServerOrigin: activeItem.serverOrigin,
+              });
+            }}
             onClose={closeMenu}
           />
         </MenuPopover>

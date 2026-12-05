@@ -1,11 +1,9 @@
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 import { DEFAULT_NOLO_SERVER_URL } from "../defaultServer";
-import { NOLO_CLUSTER_SERVERS } from "../../database/config";
 import { resolvePlatformAuthToken } from "../../agent-runtime/providerResolution";
 import {
   createHybridRecordStore,
-  parseSyncServersEnv,
   shouldCacheHybridRemoteRecord,
   DEFAULT_HYBRID_READ_TIMEOUT_MS,
   type HybridRecordKvDb,
@@ -39,14 +37,10 @@ type CliHybridRecordStoreDeps = {
   fetchImpl?: CliFetchImpl;
 };
 
-function resolveFallbackServers(env: EnvLike) {
-  const values = [
-    env.NOLO_SERVER_URL,
-    env.BASE_URL,
-    ...parseSyncServersEnv(env),
-    ...NOLO_CLUSTER_SERVERS,
-  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-  return [...new Set(values.map(normalizeServerOrigin))];
+function resolveConfiguredServer(env: EnvLike): string {
+  return normalizeServerOrigin(
+    env.NOLO_SERVER || env.NOLO_SERVER_URL || env.BASE_URL || DEFAULT_NOLO_SERVER_URL
+  );
 }
 
 function resolveAuthToken(env: EnvLike) {
@@ -61,7 +55,7 @@ export function shouldCacheRemoteRecord(remoteRecord: any, localRecord: any) {
 
 /**
  * PERF(H2): read 路径远端 fallback 超时的 env 覆盖（毫秒）。
- * 默认 DEFAULT_HYBRID_READ_TIMEOUT_MS（250ms，整体预算跨 server 共享）；
+ * 默认 DEFAULT_HYBRID_READ_TIMEOUT_MS（250ms）；
  * 0=关闭超时；负数/非法值回退默认（不会关闭超时）。
  */
 export function resolveHybridReadTimeoutMs(
@@ -140,10 +134,8 @@ export function createCliHybridRecordStore(
 ): HybridRecordStore {
   const baseStore = createHybridRecordStore({
     db: deps.db,
-    defaultServer: normalizeServerOrigin(
-      deps.env.NOLO_SERVER || deps.env.BASE_URL || DEFAULT_NOLO_SERVER_URL
-    ),
-    fallbackServers: resolveFallbackServers(deps.env),
+    defaultServer: resolveConfiguredServer(deps.env),
+    fallbackServers: [],
     authToken: resolveAuthToken(deps.env),
     fetchImpl: deps.fetchImpl,
     requestTimeoutMs: resolveHybridReadTimeoutMs(deps.env),

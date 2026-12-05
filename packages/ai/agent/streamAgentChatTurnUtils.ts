@@ -15,6 +15,7 @@ import { getViewMode, getCurrentSpaceIdRaw } from "create/space/spaceCurrentStor
 import {
     type TurnContextSource,
 } from "agent-runtime/turnContext";
+import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
 import {
     getFullChatContextKeys,
     deduplicateContextKeys,
@@ -64,6 +65,7 @@ const BROWSER_UNAVAILABLE_CORE_TOOLS: Record<string, true> = {
     updateAgentAutomation: true,
     deleteAgentAutomation: true,
     notifyUser: true,
+    submitFeedback: true,
 };
 
 const getRuntimeCoreTools = (): string[] => {
@@ -394,7 +396,7 @@ export const validateAccessAndBalance = (
     const isCustomApi =
         agentConfig.apiSource === "custom" ||
         Boolean(agentConfig.customProviderUrl);
-    const isCliApi = agentConfig.apiSource === "cli";
+    const isCliApi = resolveAgentProviderMode(agentConfig) === "cli";
     // M3: device-local owner when logged out; account match when logged in.
     const isDeviceLocalOwner =
         agentConfig.userId === "local" && !currentUserId;

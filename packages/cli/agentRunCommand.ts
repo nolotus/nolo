@@ -1126,7 +1126,13 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       ...(parsed.freshDialog ? { freshDialog: true } : {}),
       ...(modelOverride ? { modelOverride } : {}),
       // `--reasoning-effort`：本次 run 的有效推理档覆盖（内存生效，不写回记录）。
-      ...(parsed.reasoningEffort ? { reasoningEffortOverride: parsed.reasoningEffort } : {}),
+      // 带 `--reasoning-effort-explicit` 标记时，子进程侧才允许覆盖记录里的固定档。
+      ...(parsed.reasoningEffort
+        ? {
+            reasoningEffortOverride: parsed.reasoningEffort,
+            reasoningEffortOrigin: parsed.reasoningEffortExplicit ? ("explicit" as const) : ("difficulty" as const),
+          }
+        : {}),
     }),
   );
   clearWatchdogs();
@@ -1228,7 +1234,13 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
             continueDialogId: result.dialogId,
             ...(modelOverride ? { modelOverride } : {}),
       // `--reasoning-effort`：本次 run 的有效推理档覆盖（内存生效，不写回记录）。
-      ...(parsed.reasoningEffort ? { reasoningEffortOverride: parsed.reasoningEffort } : {}),
+      // 带 `--reasoning-effort-explicit` 标记时，子进程侧才允许覆盖记录里的固定档。
+      ...(parsed.reasoningEffort
+        ? {
+            reasoningEffortOverride: parsed.reasoningEffort,
+            reasoningEffortOrigin: parsed.reasoningEffortExplicit ? ("explicit" as const) : ("difficulty" as const),
+          }
+        : {}),
           })
         );
         clearWatchdogs();
@@ -1305,7 +1317,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     // 真正没拿到输出的 fallback 共用 reason="stream_truncated"，若只看 reason
     // 就会把正常完成的轮次判成 failed：实测 review 子任务完整输出结论并给出
     // Verdict 后仍被结算为 failed/exitCode=1，导致「run 是否成功」对 CI 与
-    // 自动化闸门失去意义（本仓推送门在服务器端 nolo-ci G2）。
+    // 自动化闸门失去意义（本仓 push/alpha 路径已无门，nolo-ci 已退役）。
     // 正文可用时不算故障——编排者拿得到结论，无需重派。
     const isStalledOrTruncated = isRunResultStalledOrTruncated(result);
     // 正文可用的告警轮次不结算为 failed，但仍留 note 保持可观测

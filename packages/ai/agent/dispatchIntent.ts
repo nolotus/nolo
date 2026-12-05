@@ -160,7 +160,10 @@ type DispatchIntentMessage = {
  * ① 显式内部标记 `internalNotice === true`；
  * ② 正文精确命中已知宿主提醒前缀（见 INTERNAL_NOTICE_PREFIXES）。
  */
-function isInternalNoticeMessage(msg: DispatchIntentMessage): boolean {
+export function isInternalNoticeMessage(
+  msg: { internalNotice?: unknown; content?: unknown } | null | undefined,
+): boolean {
+  if (!msg) return false;
   if (msg.internalNotice === true) return true;
   return isInternalNoticeText(messageText(msg.content));
 }

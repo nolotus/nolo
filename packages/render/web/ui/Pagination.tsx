@@ -1,8 +1,9 @@
 // render/web/ui/Pagination.tsx
 import React from "react";
-import { useWebTheme as useTheme } from "app/theme/webTheme";
+import * as stylex from "@stylexjs/stylex";
 import Button from "render/web/ui/Button";
 import pino from "pino";
+import { paginationStyles } from "./pagination.styles";
 
 const logger = pino({ name: "Pagination" });
 
@@ -21,7 +22,6 @@ export default function Pagination({
   onPageChange,
   className = "",
 }: PaginationProps) {
-  const theme = useTheme();
   const totalPages = Math.ceil(totalItems / pageSize);
   const startItem = (currentPage - 1) * pageSize + 1;
   const endItem = Math.min(currentPage * pageSize, totalItems);
@@ -31,32 +31,26 @@ export default function Pagination({
     const pages: (number | string)[] = [];
 
     if (totalPages <= maxVisiblePages) {
-      // 显示所有页码
       for (let i = 1; i <= totalPages; i++) {
         pages.push(i);
       }
     } else {
-      // 智能显示页码
       let start = Math.max(1, currentPage - 2);
       let end = Math.min(totalPages, start + maxVisiblePages - 1);
 
-      // 调整start以确保显示足够的页码
       if (end - start + 1 < maxVisiblePages) {
         start = Math.max(1, end - maxVisiblePages + 1);
       }
 
-      // 添加首页
       if (start > 1) {
         pages.push(1);
         if (start > 2) pages.push("...");
       }
 
-      // 添加中间页码
       for (let i = start; i <= end; i++) {
         pages.push(i);
       }
 
-      // 添加末页
       if (end < totalPages) {
         if (end < totalPages - 1) pages.push("...");
         pages.push(totalPages);
@@ -75,128 +69,81 @@ export default function Pagination({
 
   if (totalItems === 0) return null;
 
+  const pageButtonClass = stylex.props(paginationStyles.pageButton).className;
+
   return (
-    <>
-      <div className={`pagination ${className}`}>
-        <div className="pagination-info">
-          显示 {startItem}-{endItem} 条，共 {totalItems} 条
-        </div>
-
-        <div className="pagination-buttons">
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={currentPage === 1}
-            onClick={() => handlePageChange(1)}
-            className="page-button"
-          >
-            首页
-          </Button>
-
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={currentPage === 1}
-            onClick={() => handlePageChange(currentPage - 1)}
-            className="page-button"
-          >
-            上一页
-          </Button>
-
-          {getPageNumbers().map((pageNum, index) =>
-            pageNum === "..." ? (
-              <span key={`ellipsis-${index}`} className="ellipsis">
-                ...
-              </span>
-            ) : (
-              <Button
-                key={pageNum}
-                variant={pageNum === currentPage ? "primary" : "secondary"}
-                size="small"
-                className="page-button"
-                onClick={() => handlePageChange(pageNum as number)}
-                disabled={pageNum === currentPage}
-              >
-                {pageNum}
-              </Button>
-            )
-          )}
-
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={currentPage === totalPages}
-            onClick={() => handlePageChange(currentPage + 1)}
-            className="page-button"
-          >
-            下一页
-          </Button>
-
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={currentPage === totalPages}
-            onClick={() => handlePageChange(totalPages)}
-            className="page-button"
-          >
-            末页
-          </Button>
-        </div>
+    <div
+      className={[stylex.props(paginationStyles.root).className, className]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      <div {...stylex.props(paginationStyles.info)}>
+        显示 {startItem}-{endItem} 条，共 {totalItems} 条
       </div>
 
-      <style jsx>{`
-        .pagination {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 16px 0;
-          gap: 16px;
-          flex-wrap: wrap;
-        }
+      <div {...stylex.props(paginationStyles.buttons)}>
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={currentPage === 1}
+          onClick={() => handlePageChange(1)}
+          className={pageButtonClass}
+        >
+          首页
+        </Button>
 
-        .pagination-info {
-          font-size: var(--fontSize-base);
-          color: ${theme.textSecondary};
-          white-space: nowrap;
-        }
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={currentPage === 1}
+          onClick={() => handlePageChange(currentPage - 1)}
+          className={pageButtonClass}
+        >
+          上一页
+        </Button>
 
-        .pagination-buttons {
-          display: flex;
-          gap: 8px;
-          align-items: center;
-          flex-wrap: wrap;
-        }
+        {getPageNumbers().map((pageNum, index) =>
+          pageNum === "..." ? (
+            <span
+              key={`ellipsis-${index}`}
+              {...stylex.props(paginationStyles.ellipsis)}
+            >
+              ...
+            </span>
+          ) : (
+            <Button
+              key={pageNum}
+              variant={pageNum === currentPage ? "primary" : "secondary"}
+              size="small"
+              className={pageButtonClass}
+              onClick={() => handlePageChange(pageNum as number)}
+              disabled={pageNum === currentPage}
+            >
+              {pageNum}
+            </Button>
+          ),
+        )}
 
-        .ellipsis {
-          color: ${theme.textSecondary};
-          padding: 0 4px;
-          user-select: none;
-        }
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={currentPage === totalPages}
+          onClick={() => handlePageChange(currentPage + 1)}
+          className={pageButtonClass}
+        >
+          下一页
+        </Button>
 
-        :global(.page-button) {
-          min-width: var(--control-sm);
-          height: var(--control-sm);
-          padding: 0 8px;
-        }
-
-        @media (max-width: 640px) {
-          .pagination {
-            justify-content: center;
-          }
-
-          .pagination-info {
-            width: 100%;
-            text-align: center;
-            order: 2;
-          }
-
-          .pagination-buttons {
-            width: 100%;
-            justify-content: center;
-            order: 1;
-          }
-        }
-      `}</style>
-    </>
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={currentPage === totalPages}
+          onClick={() => handlePageChange(totalPages)}
+          className={pageButtonClass}
+        >
+          末页
+        </Button>
+      </div>
+    </div>
   );
 }

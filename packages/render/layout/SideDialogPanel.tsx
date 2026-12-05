@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuMessageCircle, LuSparkles } from "react-icons/lu";
+import { MessageCircle as LuMessageCircle, Sparkles as LuSparkles } from "lucide-react";
 import "./SideDialogPanel.css";
 
 export const SideDialogPanel: React.FC = () => {

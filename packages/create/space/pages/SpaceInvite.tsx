@@ -1,6 +1,6 @@
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { LuCircleAlert, LuCircleCheck, LuLogIn, LuUserPlus } from "react-icons/lu";
+import { CircleAlert as LuCircleAlert, CircleCheck as LuCircleCheck, LogIn as LuLogIn, UserPlus as LuUserPlus } from "lucide-react";
 import { authRoutes as authApiRoutes } from "core/authRoutes";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { useCurrentUser, useToken } from "identity";

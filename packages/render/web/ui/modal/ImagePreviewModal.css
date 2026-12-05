@@ -71,12 +71,7 @@
   box-sizing: border-box;
   border-radius: 999px;
   box-shadow: 0 1px 3px var(--shadowLight);
-  animation: loadingSpin 0.9s linear infinite;
-}
-
-@keyframes loadingSpin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+  animation: nolo-spin 0.9s linear infinite;
 }
 
 .spinner-icon {

@@ -150,20 +150,23 @@ export const scanOutputTexts = async ({ targets, matcher }) => {
   }
 };
 
-/** 已存在同名产物时：同内容保留、异内容/异类型拒绝（绝不截断覆盖）。 */
-const retainOrReject = async ({ target, key, buffer }) => {
+/** 已存在同名产物时：同内容保留、异内容/异类型拒绝（dev 非哈希产物允许 allowOverwrite 覆盖）。 */
+const retainOrReject = async ({ target, key, buffer, allowOverwrite = false }) => {
   const stat = await lstat(target).catch(() => null);
-  if (!stat) return false;
+  if (!stat) return "missing";
   if (!stat.isFile()) {
     throw new Error(`[bun-web-build] 已存在的同名路径不是普通文件，拒绝覆盖：${key}`);
   }
   const current = await readFile(target);
-  if (!current.equals(buffer)) {
-    throw new Error(
-      `[bun-web-build] 已存在的同名产物内容不同，拒绝覆盖/截断（保留原文件，请人工处理）：${key}`
-    );
+  if (current.equals(buffer)) {
+    return "retained";
   }
-  return true;
+  if (allowOverwrite) {
+    return "overwrite";
+  }
+  throw new Error(
+    `[bun-web-build] 已存在的同名产物内容不同，拒绝覆盖/截断（保留原文件，请人工处理）：${key}`
+  );
 };
 
 /**
@@ -174,6 +177,7 @@ const retainOrReject = async ({ target, key, buffer }) => {
  *   outdirAbs: string,
  *   skipKeys?: Iterable<string>,
  *   expectedBytes?: Record<string, number>,
+ *   allowOverwrite?: boolean,
  * }} params
  * @returns {Promise<{
  *   written: string[], retained: string[], skipped: string[],
@@ -181,7 +185,13 @@ const retainOrReject = async ({ target, key, buffer }) => {
  *   writtenBytes: number, retainedBytes: number,
  * }>}
  */
-export const writeOutputs = async ({ targets, outdirAbs, skipKeys = [], expectedBytes = {} }) => {
+export const writeOutputs = async ({
+  targets,
+  outdirAbs,
+  skipKeys = [],
+  expectedBytes = {},
+  allowOverwrite = false,
+}) => {
   const skip = new Set(skipKeys);
   const written = [];
   const retained = [];
@@ -209,7 +219,8 @@ export const writeOutputs = async ({ targets, outdirAbs, skipKeys = [], expected
     }
 
     await assertNoSymlinkedPath({ outdirAbs, target: entry.target });
-    if (await retainOrReject({ target: entry.target, key: entry.key, buffer })) {
+    const preState = await retainOrReject({ target: entry.target, key: entry.key, buffer, allowOverwrite });
+    if (preState === "retained") {
       retained.push(entry.key);
       retainedBytes += buffer.length;
       noteAssets(entry.key, entry.target, buffer.length);
@@ -219,22 +230,26 @@ export const writeOutputs = async ({ targets, outdirAbs, skipKeys = [], expected
     await mkdir(dirname(entry.target), { recursive: true });
     // mkdir 之后再核一次：目录可能是刚建的，也可能被别人换成链接。
     await assertNoSymlinkedPath({ outdirAbs, target: entry.target });
-    if (await retainOrReject({ target: entry.target, key: entry.key, buffer })) {
+    const postState = await retainOrReject({ target: entry.target, key: entry.key, buffer, allowOverwrite });
+    if (postState === "retained") {
       retained.push(entry.key);
       retainedBytes += buffer.length;
       noteAssets(entry.key, entry.target, buffer.length);
       continue;
     }
 
+    const flags =
+      postState === "overwrite"
+        ? constants.O_WRONLY | constants.O_TRUNC | NOFOLLOW
+        : constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW;
     let handle;
     try {
-      handle = await open(
-        entry.target,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW,
-        0o644
-      );
+      handle = await open(entry.target, flags, 0o644);
     } catch (error) {
-      if (error?.code === "EEXIST" && (await retainOrReject({ target: entry.target, key: entry.key, buffer }))) {
+      if (
+        error?.code === "EEXIST" &&
+        (await retainOrReject({ target: entry.target, key: entry.key, buffer, allowOverwrite })) === "retained"
+      ) {
         retained.push(entry.key);
         retainedBytes += buffer.length;
         noteAssets(entry.key, entry.target, buffer.length);

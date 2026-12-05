@@ -10,7 +10,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { LuCheck, LuPlus } from "react-icons/lu";
+import { Check as LuCheck, Plus as LuPlus } from "lucide-react";
 import {
     computePopupPosition,
     computePopupTransformOrigin,

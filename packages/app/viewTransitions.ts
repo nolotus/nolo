@@ -184,3 +184,43 @@ export const enableNextRouteViewTransition = (): void => {
 
   doc.documentElement.dataset.noloRouteViewTransition = "1";
 };
+
+/**
+ * DOM element count threshold above which `startViewTransition` yields to the
+ * next `requestAnimationFrame` callback before capturing the old snapshot.
+ * Calling `startViewTransition` synchronously inside a click/keyboard handler
+ * forces the browser to digest full-document style/layout/compositing inside
+ * the input task (a direct INP hit on long chat pages); yielding to rAF moves
+ * that capture into the frame's rendering phase while keeping small pages
+ * instant.
+ */
+export const VT_CAPTURE_YIELD_MIN_ELEMENTS = 2500;
+
+export const shouldYieldBeforeViewTransitionCapture = (
+  doc: Pick<Document, "getElementsByTagName"> | null | undefined =
+    typeof document === "undefined" ? undefined : document
+): boolean => {
+  if (!doc || typeof doc.getElementsByTagName !== "function") return false;
+  return doc.getElementsByTagName("*").length >= VT_CAPTURE_YIELD_MIN_ELEMENTS;
+};
+
+/**
+ * Runs `capture` synchronously on small documents, or inside the next
+ * `requestAnimationFrame` callback on heavy documents (`>= 2500` elements)
+ * when `requestAnimationFrame` is available.
+ */
+export const scheduleViewTransitionCapture = (
+  doc: Pick<Document, "getElementsByTagName"> | null | undefined,
+  capture: () => void
+): void => {
+  if (
+    shouldYieldBeforeViewTransitionCapture(doc) &&
+    typeof globalThis.requestAnimationFrame === "function"
+  ) {
+    globalThis.requestAnimationFrame(() => {
+      capture();
+    });
+    return;
+  }
+  capture();
+};

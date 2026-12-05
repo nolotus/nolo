@@ -1,18 +1,18 @@
 import "./SpaceContentBlock.css";
 import React, { memo } from "react";
 import {
-  LuAudioLines,
-  LuFile,
-  LuMessageSquare,
-  LuFileText,
-  LuLayoutGrid,
-  LuTrash2,
-  LuEye,
-  LuExternalLink,
-  LuDownload,
-  LuCheck,
-  LuVideo,
-} from "react-icons/lu";
+  AudioLines as LuAudioLines,
+  File as LuFile,
+  MessageSquare as LuMessageSquare,
+  FileText as LuFileText,
+  LayoutGrid as LuLayoutGrid,
+  Trash2 as LuTrash2,
+  Eye as LuEye,
+  ExternalLink as LuExternalLink,
+  Download as LuDownload,
+  Check as LuCheck,
+  Video as LuVideo,
+} from "lucide-react";
 import { SpaceContent, ContentType } from "app/types";
 import { useTranslation } from "app/i18n/react";
 import Button from "render/web/ui/Button";

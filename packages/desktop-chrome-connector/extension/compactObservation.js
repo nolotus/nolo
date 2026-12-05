@@ -99,6 +99,7 @@ const FEATURE_BY_ACTION = Object.freeze({
   open_tab: ["tabs"],
   close_tab: ["tabs"],
   read_page: ["compact_observation_v2"],
+  read_select_options_list: ["compact_observation_v2"],
   click: ["compact_observation_v2"],
   type: ["compact_observation_v2"],
   press: ["compact_observation_v2"],
@@ -152,6 +153,15 @@ export const COMPACT_BUDGET = Object.freeze({
   console: Object.freeze({ limitDefault: 20, limitMax: 60, textMaxChars: 300, rawTextMaxChars: 2000, rawCap: 200 }),
   network: Object.freeze({ limitDefault: 20, limitMax: 60, urlMaxChars: 300, rawCap: 300 }),
 });
+
+/**
+ * `<option>` previews per `<select>` in a read observation. `optionCount` is always kept; this caps
+ * what travels beside it, and the payload budget trims the preview before dropping any element.
+ */
+const OPTION_PREVIEW_MAX = 12;
+
+/** Actions that only read the target: a disabled control is still readable, so no target block. */
+const READ_ONLY_TARGET_ACTIONS = new Set(["read_select_options_list"]);
 
 const SENSITIVE_NAME_PATTERN =
   /(submit|send|delete|remove|unsubscribe|pay|purchase|buy|checkout|confirm|authorize|allow|grant|deny|revoke|sign ?in|log ?in|提交|发送|删除|移除|支付|付款|购买|确认|授权|登录|同意)/i;
@@ -263,8 +273,30 @@ export function buildCompactObservation(raw, options = {}) {
   const region = requestedRegion || (typeof raw.region === "string" ? raw.region : "");
   const rawElements = Array.isArray(raw.elements) ? raw.elements : [];
   const elementCount = Number.isFinite(raw.elementCount) ? raw.elementCount : rawElements.length;
+  const rawFilter = typeof options.filter === "string" ? options.filter.trim() : "";
+  const filterNeedle = rawFilter.toLowerCase();
+  const indexedElements = rawElements.map((element, position) => ({
+    element,
+    index: Number.isFinite(element?.index) ? element.index : position,
+  }));
+  const activeElements = filterNeedle
+    ? indexedElements.filter(({ element }) => {
+        const fields = [
+          element?.name,
+          element?.tag,
+          element?.type,
+          element?.value,
+          element?.role,
+          element?.href,
+        ];
+        return fields.some(
+          (field) => typeof field === "string" && field.toLowerCase().includes(filterNeedle),
+        );
+      })
+    : indexedElements;
+  const poolCount = filterNeedle ? activeElements.length : elementCount;
   // Invalid or missing offsets read from the start; offsets past the end clamp to the end.
-  const offset = Math.min(clampInteger(options.offset, 0, Number.MAX_SAFE_INTEGER, 0), rawElements.length);
+  const offset = Math.min(clampInteger(options.offset, 0, Number.MAX_SAFE_INTEGER, 0), activeElements.length);
 
   // Paging through a page must not re-send the whole page text on every page: the caller already has
   // it, and repeating it burns the payload budget that the *next* slice of elements needs. Text is
@@ -278,12 +310,12 @@ export function buildCompactObservation(raw, options = {}) {
 
   const pageRevision = buildPageRevision(raw.signature);
 
-  function assemble(elementLimit, textLimit, htmlLimit) {
+  function assemble(elementLimit, textLimit, htmlLimit, maxOptionsPerElement = OPTION_PREVIEW_MAX) {
     const text = omitText
       ? { text: "", truncated: false, omittedChars: 0 }
       : truncateText(raw.text, textLimit);
-    const elements = rawElements.slice(offset, offset + elementLimit).map((element, position) => {
-      const ref = buildElementRef(pageRevision, Number.isFinite(element?.index) ? element.index : offset + position);
+    const elements = activeElements.slice(offset, offset + elementLimit).map(({ element, index }) => {
+      const ref = buildElementRef(pageRevision, index);
       const shaped = {
         ref,
         tag: String(element?.tag ?? ""),
@@ -292,6 +324,24 @@ export function buildCompactObservation(raw, options = {}) {
       if (element?.type) shaped.type = String(element.type);
       if (typeof element?.value === "string" && element.value) {
         shaped.value = truncateText(element.value, COMPACT_BUDGET.valueMaxChars).text;
+      }
+      if (Number.isFinite(element?.optionCount)) shaped.optionCount = Number(element.optionCount);
+      if (Array.isArray(element?.options) && element.options.length > 0) {
+        // The count is the fact that decides "wait for the page" vs "hand the tab back to the user";
+        // the preview only saves a second read. So the count is never trimmed and the preview is the
+        // first thing the payload budget gives up.
+        if (maxOptionsPerElement > 0) {
+          const preview = element.options.slice(0, maxOptionsPerElement).map((option) => ({
+            value: truncateText(String(option?.value ?? ""), COMPACT_BUDGET.valueMaxChars).text,
+            label: truncateText(String(option?.label ?? ""), budget.maxNameChars).text,
+            ...(option?.disabled ? { disabled: true } : {}),
+            ...(option?.selected ? { selected: true } : {}),
+          }));
+          shaped.options = preview;
+          if (element.options.length > preview.length) shaped.optionsTruncated = true;
+        } else {
+          shaped.optionsTruncated = true;
+        }
       }
       if (element?.disabled) shaped.disabled = true;
       if (element?.readonly) shaped.readonly = true;
@@ -310,10 +360,16 @@ export function buildCompactObservation(raw, options = {}) {
       truncated: text.truncated,
       omittedTextChars: text.omittedChars,
       elementCount,
+      ...(filterNeedle
+        ? {
+            filter: truncatePlain(rawFilter, COMPACT_BUDGET.regionMaxChars),
+            matchedElementCount: activeElements.length,
+          }
+        : {}),
       offset,
-      nextOffset: pageEnd < elementCount ? pageEnd : null,
+      nextOffset: pageEnd < poolCount ? pageEnd : null,
       elements,
-      omittedElements: Math.max(0, elementCount - pageEnd),
+      omittedElements: Math.max(0, poolCount - pageEnd),
       budget: {
         detail: budget.detail,
         maxChars: budget.maxChars,
@@ -342,12 +398,22 @@ export function buildCompactObservation(raw, options = {}) {
   let elementLimit = budget.maxElements;
   let textLimit = budget.maxChars;
   let htmlLimit = budget.maxHtmlChars;
-  let payload = assemble(elementLimit, textLimit, htmlLimit);
+  // Option previews are trimmed before any element is dropped: losing an interactive element costs
+  // the model more than losing a preview it can re-request, and `optionCount` still tells it whether
+  // the list exists at all. Skipped entirely when the page has no select options — those four halvings
+  // would otherwise be spent on a payload that cannot shrink, out of a loop that only has 16 attempts.
+  const hasOptionPreviews = activeElements.some(
+    ({ element }) => Array.isArray(element?.options) && element.options.length > 0,
+  );
+  let optionLimit = hasOptionPreviews ? OPTION_PREVIEW_MAX : 0;
+  let payload = assemble(elementLimit, textLimit, htmlLimit, optionLimit);
   for (let attempt = 0; attempt < 16; attempt += 1) {
     const measured = JSON.stringify(payload).length;
     if (measured <= COMPACT_BUDGET.payloadMaxChars - 16) break;
     const overflow = measured - COMPACT_BUDGET.payloadMaxChars + 32;
-    if (elementLimit > 1) {
+    if (optionLimit > 0) {
+      optionLimit = Math.floor(optionLimit / 2);
+    } else if (elementLimit > 1) {
       elementLimit = Math.floor(elementLimit / 2);
     } else if (htmlLimit > 0) {
       htmlLimit = Math.max(0, htmlLimit - Math.max(512, overflow));
@@ -358,11 +424,11 @@ export function buildCompactObservation(raw, options = {}) {
     } else {
       break;
     }
-    payload = assemble(elementLimit, textLimit, htmlLimit);
+    payload = assemble(elementLimit, textLimit, htmlLimit, optionLimit);
   }
   if (JSON.stringify(payload).length > COMPACT_BUDGET.payloadMaxChars) {
     // Last-resort guarantee: the minimum allowed shape always fits the hard payload budget.
-    payload = assemble(0, 200, 0);
+    payload = assemble(0, 200, 0, 0);
   }
   payload.budget.usedPayloadChars = JSON.stringify(payload).length;
   return payload;
@@ -452,6 +518,9 @@ export function createElementRefRegistry(options = {}) {
 /** Disabled (and read-only for typing) targets are rejected before any page-side effect. */
 export function getBlockedTargetCode(action, element) {
   if (!element) return null;
+  // Reading a select's options has no page-side effect, so a disabled control is still readable.
+  // Blocking it here would make `--ref` and `--selector` disagree about the same control.
+  if (READ_ONLY_TARGET_ACTIONS.has(action)) return null;
   if (element.disabled === true) return "ELEMENT_DISABLED";
   if (action === "type" && element.readonly === true) return "ELEMENT_READONLY";
   return null;
@@ -640,11 +709,31 @@ function compactLabel(name) {
   return stripInvisible(name).replace(FILLER_CHARS, "").replace(NON_ALPHANUMERIC, "");
 }
 
+/**
+ * Safe formatting compound nouns that contain a destructive CJK verb substring (e.g. "删除线" =
+ * strikethrough in rich-text toolbars) without naming a destructive action. Stripping them before
+ * matching keeps "删除线 （ Ctrl Shift x ）" out of the gate while "删除线并删除" stays gated.
+ */
+const SAFE_CN_FORMATTING_NOUNS = /删除线/gu;
+
+function stripSafeFormattingNouns(text) {
+  return text.replace(SAFE_CN_FORMATTING_NOUNS, " ");
+}
+
+function isCompletedStatePlaceLabel(compact) {
+  if (!COMPLETED_STATE_LABEL_PATTERN.test(compact)) return false;
+  const remainder = compact.replace(COMPLETED_STATE_LABEL_PATTERN, "");
+  return COMPLETED_STATE_TAIL_PATTERN.test(remainder);
+}
+
 export function isSensitiveActionName(name) {
   if (typeof name !== "string") return false;
+  const normalized = stripSafeFormattingNouns(stripInvisible(name));
+  const compact = compactLabel(normalized);
+  if (isCompletedStatePlaceLabel(compact)) return false;
   // The same two views as the gate: the broad pattern over the compact text, plus the Latin token
   // check, so a split or transposed verb is not reported as an ordinary click after the fact either.
-  return SENSITIVE_NAME_PATTERN.test(compactLabel(name)) || gateLatinLabel(stripInvisible(name));
+  return SENSITIVE_NAME_PATTERN.test(compact) || gateLatinLabel(normalized);
 }
 
 export const CN_IRREVERSIBLE_VERBS = Object.freeze([
@@ -942,14 +1031,13 @@ export function isIrreversibleActionName(name) {
   // boundary; the compact view
   // additionally drops spacing, punctuation and Hangul fillers, which is what makes "删 除", "S e n d"
   // and "S\u115Fend" read as the verb they are. Both views are matched.
-  const normalized = stripInvisible(name);
-  const compact = compactLabel(name);
+  const normalized = stripSafeFormattingNouns(stripInvisible(name));
+  const compact = compactLabel(normalized);
   // The completed-state prefix is exempt only when what follows it is a place-name tail; any other
   // tail keeps the gate closed (fail-closed). Judging the tail by whitelist instead of by verb list
   // is what keeps "已发送 Forward" and "已发送 转发" gated without chasing every verb in existence.
   if (COMPLETED_STATE_LABEL_PATTERN.test(compact)) {
-    const remainder = compact.replace(COMPLETED_STATE_LABEL_PATTERN, "");
-    return !COMPLETED_STATE_TAIL_PATTERN.test(remainder);
+    return !isCompletedStatePlaceLabel(compact);
   }
   return (
     IRREVERSIBLE_ACTION_PATTERN.test(normalized) ||

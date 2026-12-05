@@ -1,7 +1,7 @@
 /** Shared management contract only. No secrets, storage, transports or execution grants. */
 export const PLUGIN_MANAGEMENT_TOOL_NAMES = ["listPlugins", "setPluginEnabled", "configurePlugin", "diagnosePlugin"] as const;
 export type PluginManagementToolName = typeof PLUGIN_MANAGEMENT_TOOL_NAMES[number];
-export const PLUGIN_KINDS = ["ui", "data-source", "system-capability", "cloud", "mcp"] as const;
+export const PLUGIN_KINDS = ["data-source", "system-capability", "cloud", "mcp"] as const;
 export type PluginKind = typeof PLUGIN_KINDS[number];
 export type PluginTarget = { kind: "server" | "local" } | { kind: "machine"; machineId: string };
 export type PluginSubject = { kind: PluginKind; id?: string; connectionId?: string };
@@ -55,7 +55,7 @@ const target = {
 };
 const subject = {
   oneOf: [
-    object({ kind: { enum: ["ui", "data-source", "system-capability"] }, id: text }),
+    object({ kind: { enum: ["data-source", "system-capability"] }, id: text }),
     object({ kind: { const: "cloud" }, id: text, connectionId: text }, ["kind", "id"]),
     object({ kind: { const: "mcp" }, id: text, connectionId: text }, ["kind", "id"]),
     object({ kind: { const: "mcp" }, connectionId: text }),

@@ -8,12 +8,12 @@ import { formatLocalDate } from "core/dateDisplay";
 import { useAppDispatch } from "app/store";
 import { read } from "database/dbSlice";
 import {
-  LuInfo,
-  LuFileText,
-  LuType,
-  LuCalendar,
-  LuTag } from
-"react-icons/lu";
+  Info as LuInfo,
+  FileText as LuFileText,
+  Type as LuType,
+  Calendar as LuCalendar,
+  Tag as LuTag,
+} from "lucide-react";
 
 interface FileDetailsPanelProps {
   pageKey: string;

@@ -298,50 +298,41 @@ export const readDialogFunctionSchema = {
 
 export const queryDialogsBySubjectRefFunctionSchema = {
   name: "queryDialogsBySubjectRef",
-  description:
-    "Query persisted Nolo dialog evidence by generic dialog.subjectRefs. Read-only; use readDialog for full message traces.",
+  description: "Query persisted dialogs by subjectRefs (read-only; use readDialog for full traces).",
   parameters: {
     type: "object",
     properties: {
-      rowDbKey: { type: "string", description: "Convenience target for a table-row task subject ref." },
-      subjectKind: { type: "string", description: "Generic subject ref kind, such as table-row, page, file, commit, or artifact." },
-      subjectId: { type: "string", description: "Generic subject ref id." },
-      subjectRole: { type: "string", description: "Optional subject ref role." },
-      limit: { type: "integer", description: "Maximum matching dialog summaries to return. Default 20, max 100." },
-      status: { type: "string", description: "Optional dialog status filter." },
-      checkpointStatus: { type: "string", description: "Optional runtimeCheckpoint.status filter." },
-      hasArtifacts: { type: "boolean", description: "When true, only return dialogs with artifacts." },
-      excludeDialogId: { type: "string", description: "Optional dialog id or dbKey to exclude from evidence results, typically the current caller dialog." },
+      rowDbKey: { type: "string", description: "Table-row subject ref." },
+      subjectKind: { type: "string", description: "Subject kind (table-row/page/file/commit/artifact)." },
+      subjectId: { type: "string", description: "Subject id." },
+      subjectRole: { type: "string", description: "Subject role." },
+      limit: { type: "integer", description: "Max results (default 20, max 100)." },
+      status: { type: "string", description: "Dialog status filter." },
+      checkpointStatus: { type: "string", description: "Checkpoint status filter." },
+      hasArtifacts: { type: "boolean", description: "True=only dialogs with artifacts." },
+      excludeDialogId: { type: "string", description: "Dialog id/dbKey to exclude (e.g. caller dialog)." },
     },
   },
 } as const;
 
 export const deleteDialogsFunctionSchema = {
   name: "deleteDialogs",
-  description: [
-    "Find and delete the current user's Nolo dialogs by title, id, or dbKey.",
-    "Dangerous operation: first preview matching dialogs and wait for user confirmation, then delete.",
-    "Only dialogs owned by the current user are deletable. The current running dialog is skipped by default.",
-  ].join("\n"),
+  description:
+    "Preview then delete current user's Nolo dialogs by title/id/dbKey (dangerous: preview and get confirmation first; skips current dialog by default).",
   parameters: {
     type: "object",
     properties: {
-      query: {
-        type: "string",
-        description: "Dialog title/id/dbKey search text, for example 中医评测 or a dialog id.",
-      },
+      query: { type: "string", description: "Dialog title/id/dbKey query." },
       matchMode: {
         type: "string",
         enum: ["contains", "exact", "prefix", "dialogId"],
-        description:
-          "Matching mode. contains=title/id/dbKey contains query, exact=exact title/id/dbKey, prefix=title/id prefix, dialogId=exact dialog id/dbKey. Default contains.",
+        description: "contains (default) | exact | prefix | dialogId.",
         default: "contains",
       },
       confirmedDialogIds: {
         type: "array",
         items: { type: "string" },
-        description:
-          "Dialog IDs or dbKeys supplied by the UI confirmation step. The tool will not delete anything unless these IDs are present.",
+        description: "UI-confirmed dialog IDs/dbKeys; omits deletion when absent.",
       },
     },
     required: ["query"],
@@ -551,11 +542,11 @@ export async function deleteDialogsFunc(args: any, thunkApi: any): Promise<ToolR
   const deletedDialogIds: string[] = [];
   const deletedDialogKeys: string[] = [];
   const failures: Array<{ dbKey: string; detail: string }> = [];
-  const { deleteDialog } = await import("chat/dialog/dialogSlice");
+  const { deleteDbKey } = await import("app/hooks/deleteDbKey");
 
   for (const target of targets) {
     try {
-      await thunkApi.dispatch(deleteDialog(target.dbKey)).unwrap();
+      await thunkApi.dispatch(deleteDbKey(target.dbKey));
     } catch (error: any) {
       failures.push({
         dbKey: target.dbKey,
@@ -582,53 +573,6 @@ export async function deleteDialogsFunc(args: any, thunkApi: any): Promise<ToolR
   };
 }
 
-async function fetchUserFavoriteAgentMap(thunkApi: any): Promise<Record<string, number>> {
-  const runtime = getRuntime(thunkApi);
-  if (!runtime?.currentServer || !runtime?.currentToken) return {};
-
-  try {
-    const serverBase = normalizeServerOrigin(runtime.currentServer);
-    if (!serverBase) return {};
-    // 读操作：查询当前用户收藏映射，无副作用 → 保持共享层默认重试网络错误；
-    // 耗尽后的 503 经 !ok 分支的 throwIfDrainExhausted 显式上抛（见 catch 放行）。
-    const response = await fetchWithTransientRetry(fetch, `${serverBase}/rpc/listFavorites`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...authHeaders(runtime.currentToken),
-      },
-      body: JSON.stringify({ targetType: "agent" }),
-    } as RequestInit).catch(() => null);
-    if (!response || !response.ok) {
-      // drain 长预算耗尽：抛显式错误而不是吞成空 map——空 map 会让 listAgents
-      // 把「服务正在重启」展示成「没有任何收藏」。
-      if (response) await throwIfDrainExhausted(response);
-      return {};
-    }
-
-    const data: any = await response.json().catch(() => ({}));
-    const favoritedAtByKey: Record<string, number> = {};
-    const items = Array.isArray(data?.items) ? data.items : [];
-    for (const item of items) {
-      const id = typeof item?.id === "string" ? item.id : "";
-      if (!id) continue;
-      const at = Number(item?.favoritedAt) || 0;
-      favoritedAtByKey[id] = Math.max(favoritedAtByKey[id] ?? 0, at || Date.now());
-    }
-    const ids = Array.isArray(data?.ids) ? data.ids : [];
-    for (const id of ids) {
-      if (typeof id === "string" && id && !(id in favoritedAtByKey)) {
-        favoritedAtByKey[id] = 1;
-      }
-    }
-    return favoritedAtByKey;
-  } catch (error) {
-    // 兜底 catch 只吞普通失败；drain 耗尽必须继续向上抛。
-    if (isDrainExhaustedError(error)) throw error;
-    return {};
-  }
-}
-
 // formatAgentListCard / SafeAgentSummaryForCard 已移至
 // ./agent/agentRunDisplayHelpers.ts（纯展示 helper）。这里保留同名 re-export，
 // 既有调用方（含测试）import 路径不变；CLI 显示层改从新位置直接导入，
@@ -649,9 +593,7 @@ export const listAgentsFunctionSchema = {
         description:
           "all (default) or public only.",
       },
-      publicOnly: { type: "boolean", description: "Deprecated alias for scope='public'." },
-      showUnavailable: { type: "boolean", description: "Deprecated no-op; cooldown agents remain listed." },
-      query: {
+          query: {
         type: "string",
         description:
           "Case-insensitive substring: name/model/provider/handle/agentKey.",
@@ -699,7 +641,6 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
     DataType.AGENT,
     Number.isFinite(upstreamFetchLimit) ? upstreamFetchLimit : 500
   );
-  const favoritesMap = await fetchUserFavoriteAgentMap(thunkApi);
   const scope = resolveDiscoveryScope({ scope: args?.scope, publicOnly: args?.publicOnly });
   let publicRecords: any[] = [];
   let upstreamTruncated = userRecords.length >= (Number.isFinite(upstreamFetchLimit) ? upstreamFetchLimit : 500);
@@ -722,39 +663,6 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
     if (key) recordsMap.set(key, record);
   }
 
-  for (const favKey of Object.keys(favoritesMap)) {
-    const isAlreadyPresent = Array.from(recordsMap.values()).some((record) =>
-      record?.dbKey === favKey ||
-      record?.id === favKey ||
-      record?.publicKey === favKey ||
-      `agent-pub-${record?.id}` === favKey
-    );
-    if (!isAlreadyPresent) {
-      const favRecord = await readBestRecord(thunkApi, favKey).catch((error) => {
-        // 收藏富化读失败可容忍，但 drain 耗尽必须向上抛（同 readBestRecord）。
-        if (isDrainExhaustedError(error)) throw error;
-        return null;
-      });
-      if (favRecord) {
-        // 收藏水化读成功 = favKey 真实可解析的直接证明（与 server 端
-        // noloWorkspaceServerTools 的 readDbRecord 路径同一证明标准）。把这份
-        // 证明传导给 toSafeAgentSummary：直接钉住这个已验证的 key 本身，不依赖
-        // record.id 重新派生；绝不从 isPublic 推导未经验证的 key——那会破坏
-        // 「isPublic 标志 ≠ public record 存在证明」的既有 invariant。
-        if (favKey.startsWith("agent-pub-")) {
-          favRecord.publicRecordExists = true;
-          favRecord.publicKey = favKey;
-        } else {
-          // 与 server 端同步：空间共享 / grant 的他人 agent 同样钉回已验证 key，
-          // 否则 toSafeAgentSummary 省略 agentKey，列表里表现为「不可派发」。
-          favRecord.verifiedAgentKey = favKey;
-        }
-        const key = favRecord?.dbKey || favRecord?.id || favKey;
-        recordsMap.set(key, favRecord);
-      }
-    }
-  }
-
   const userId = runtime?.currentUserId ?? undefined;
   const now = typeof args?.now === "number" ? args.now : Date.now();
   const env = (args?.env ?? process.env) as NodeJS.ProcessEnv;
@@ -764,15 +672,12 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
   // NOTE: We intentionally do NOT pass publicRecordExists for plain records.
   // record.isPublic is a flag on the private record; it does NOT prove the
   // agent-pub-<id> record actually exists (real data has isPublic=true with no
-  // readable public record). The ONE exception is the favorite hydration read
-  // above: a successful readBestRecord(favKey) is direct existence proof, and
-  // that verified favKey is pinned as publicKey there. Per the safe-summary
-  // contract: omit publicKey rather than emit one that cannot resolve. Explicit
-  // record.publicKey (if present) is still trusted by toSafeAgentSummary.
+  // readable public record). Per the safe-summary contract: omit publicKey
+  // rather than emit one that cannot resolve. Explicit record.publicKey (if
+  // present) is still trusted by toSafeAgentSummary.
   const allRecords = [...Array.from(recordsMap.values()), ...publicRecords];
   const agents = allRecords.map((record) => {
     const summary = toDiscoverySafeAgentSummary(record, {
-      favoritesMap,
       userId,
       publicRecordExists: publicRecords.includes(record) ? true : undefined,
     });

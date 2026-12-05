@@ -1,21 +1,18 @@
 import type { UserAuthorityRegistry } from "database/authority/userAuthorityRegistry";
 import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
-import { selectIdentityToken } from "identity/selectors";
+import { selectIdentityToken, selectIdentityUserId, selectIdentityUser } from "identity/selectors";
 import { scopeGoogleSessionServers } from "core/googleSessionScope";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import { selectIdentityUserId, selectIdentityUser } from "identity/selectors";
 import { getAllServers } from "./common";
 import {
   noloDeleteRequest,
   noloPatchRequest,
   noloUploadRequest,
   noloWriteRequest,
-  syncWithServers,
   type UploadProgressHandler,
   type UploadRequestConfig,
 } from "../requests";
-import { planServersForTenant } from "../tenantPlacement";
 import {
   isDeviceLocalDbKey,
   isDeviceLocalOwnerId,
@@ -36,11 +33,15 @@ const normalizeCurrentUserId = (state: any): string | null => {
   return asOptionalTrimmedString(userId) ?? null;
 };
 
+const selectSingleServer = (servers: string[]): string[] =>
+  servers.length > 0 ? [servers[0]] : [];
+
 export const resolveReplicationServers = (
   currentServer: string | undefined,
   syncServers: string[] | undefined,
   preferredServerOrigin?: string | null
-): string[] => getAllServers(currentServer, syncServers, preferredServerOrigin);
+): string[] =>
+  selectSingleServer(getAllServers(currentServer, syncServers, preferredServerOrigin));
 
 export const resolveAuthorityReplicationServers = ({
   currentServer,
@@ -57,12 +58,7 @@ export const resolveAuthorityReplicationServers = ({
   record?: any;
   state: any;
 }): string[] => {
-  // `token-stats-*` 统计是服务端独占权威数据：服务端 write/patch/delete 三处都会
-  // 以 400 (`token_stats_write_rejected`) 拒绝客户端请求。客户端仍保留本地
-  // stats 读写（离线/local 展示契约），但绝不该把它们复制到远端——否则每次本地
-  // 统计更新都会换回一次必然失败的 HTTP 往返。此处统一返回空列表，写入、
-  // 补丁、删除与既有记录重放四条路径都跳过网络。普通 `token-*` 明细记录
-  // （isTokenStatsKey 为 false）照常复制。
+  // `token-stats-*` 统计是服务端独占权威数据，客户端保留本地读写但绝不复制到远端。
   if (isTokenStatsKey(dbKey)) {
     return [];
   }
@@ -84,12 +80,6 @@ export const resolveAuthorityReplicationServers = ({
   });
 
   // Device-local records must never leave the device.
-  // Even when remote sync servers are configured and a real account is
-  // logged in, we plan an empty replication list here so write/patch/remove
-  // and read-backfill calls skip the network round-trip entirely.
-  // Covers: owner from key (`agent-local-*` / `dialog-local-*`),
-  // authoritative `record.userId === "local"` (e.g. dialog message keys
-  // where dialogId is not the owner), and device-local dbKey prefixes.
   if (
     isDeviceLocalOwnerId(authority.ownerUserId) ||
     isDeviceLocalOwnerId(record?.userId) ||
@@ -98,124 +88,55 @@ export const resolveAuthorityReplicationServers = ({
     return [];
   }
 
-  return scopeGoogleSessionServers(selectIdentityToken(state), currentServer, planAuthorityReadServers({
-    allServers,
-    authorityServer: preferredServerOrigin ?? authority.authorityServer,
-    serverOrigin: authority.serverOrigin,
-  }));
+  return selectSingleServer(
+    scopeGoogleSessionServers(
+      selectIdentityToken(state),
+      currentServer,
+      planAuthorityReadServers({
+        allServers,
+        authorityServer: preferredServerOrigin ?? authority.authorityServer,
+        serverOrigin: authority.serverOrigin,
+      })
+    )
+  );
 };
 
 /**
- * 调度一次写入的远程复制（主服务器先写，后备服务器随后）。
- *
- * 返回值是各目标的 ACK 清单（WriteReplicationAckHandle）：primary 是主目标
- * 那次写请求的 Promise，targets 按 server 维度给出每一台的那次请求，供
- * writeAction 交给 writeAck 槽位——需要服务端 ACK 的调用方（新对话首条消息）
- * 必须等**本次 run 目标**那台服务器的写请求，而不是固定的 servers[0]。
- *
- * 返回值就是「主服务器那次写请求」的 Promise（true = 服务端已确认写入，
- * false = 服务端拒绝或网络失败），供 writeAction 交给 writeAck 槽位——
- * 需要服务端 ACK 的调用方（如新对话首条消息）await 的是这一次真实请求，
- * 不是另建一套同步协议。无可用服务器时返回 null。
+ * 调度一次写入到单个权威主服务器（A2-Thin 单 home 权威，无多服务器 fan-out）。
  */
 export const scheduleWriteReplication = (
   servers: string[],
   request: { data: any; customKey: string; userId?: string },
   state: any
 ): WriteReplicationAckHandle | null => {
-  if (servers.length === 0) return null;
-  const [primaryServer, ...backupServers] = servers;
-
-  // 每个目标各有一份 deferred：写请求发出**之前**就登记好条目，这样需要 ACK
-  // 的调用方（新对话首条消息：等本次 run 目标那台服务器）无论等主目标还是
-  // 后备目标，都能拿到对应的那一次 POST /database/write/ 的结果，而不是
-  // 只等 servers[0]。authority 写入顺序不变：仍然是主目标先写、后备随后。
-  const targets = new Map<string, Promise<boolean>>();
-  const settleTarget = new Map<string, (ok: boolean) => void>();
-  for (const server of servers) {
-    const key = replicationTargetKey(server);
-    if (!key || targets.has(key)) continue;
-    targets.set(
-      key,
-      new Promise<boolean>((resolve) => {
-        settleTarget.set(key, resolve);
-      })
-    );
-  }
-  const settleTargetFor = (server: string, ok: boolean): void => {
-    const key = replicationTargetKey(server);
-    const resolve = settleTarget.get(key);
-    if (!resolve) return;
-    settleTarget.delete(key);
-    resolve(ok);
-  };
+  const targetServer = servers[0];
+  if (!targetServer) return null;
 
   const primaryAck = Promise.resolve().then(async () => {
-    let primarySucceeded = false;
-    try {
-      primarySucceeded = await noloWriteRequest(primaryServer, request, state);
-    } finally {
-      // 主目标请求无论成功、失败还是抛错，都要结算它自己的槽位，避免等待方空等。
-      settleTargetFor(primaryServer, primarySucceeded);
+    const succeeded = await noloWriteRequest(targetServer, request, state);
+    if (!succeeded) {
+      console.warn(`Primary write sync failed for ${request.customKey} on ${targetServer}`);
     }
-
-    if (!primarySucceeded) {
-      console.warn(`Primary write sync failed for ${request.customKey} on ${primaryServer}`);
-    }
-
-    if (backupServers.length === 0) {
-      return primarySucceeded;
-    }
-
-    try {
-      syncWithServers(
-        backupServers,
-        (server, requestConfig, requestState, signal) =>
-          noloWriteRequest(server, requestConfig, requestState, signal, {
-            failureLogLevel: "info",
-          }).then(
-            (ok) => {
-              settleTargetFor(server, ok);
-              return ok;
-            },
-            (error) => {
-              settleTargetFor(server, false);
-              throw error;
-            }
-          ),
-        `Backup write sync failed for ${request.customKey} on`,
-        request,
-        state
-      );
-    } catch (error) {
-      // 后备同步连发都没发出去：把还没结算的后备目标标成失败，别让等待方空等。
-      for (const server of backupServers) settleTargetFor(server, false);
-      throw error;
-    }
-
-    // 后备同步仍是即发即忘；主目标 ACK 只等主服务器落库。
-    return primarySucceeded;
+    return succeeded;
   });
 
-  return { servers: [...servers], primary: primaryAck, targets };
+  const targets = new Map<string, Promise<boolean>>();
+  const key = replicationTargetKey(targetServer);
+  if (key) {
+    targets.set(key, primaryAck);
+  }
+
+  return { servers: [targetServer], primary: primaryAck, targets };
 };
 
 export const resolveTenantReplicationServers = ({
   currentServer,
   syncServers,
-  tenantId,
 }: {
   currentServer: string | undefined;
   syncServers: string[] | undefined;
   tenantId: string | null | undefined;
-}): string[] => {
-  const allServers = resolveReplicationServers(currentServer, syncServers);
-  if (allServers.length === 0) {
-    return [];
-  }
-
-  return planServersForTenant(allServers, currentServer, tenantId);
-};
+}): string[] => resolveReplicationServers(currentServer, syncServers);
 
 export const resolveUploadReplicationServers = ({
   currentServer,
@@ -243,18 +164,30 @@ export const resolveUploadReplicationServers = ({
   });
 
   if (authority.ownerUserId || authority.authorityServer) {
-    return scopeGoogleSessionServers(selectIdentityToken(state), currentServer, planAuthorityReadServers({
-      allServers,
-      authorityServer: authority.authorityServer,
-      serverOrigin: authority.serverOrigin,
-    }));
+    return selectSingleServer(
+      scopeGoogleSessionServers(
+        selectIdentityToken(state),
+        currentServer,
+        planAuthorityReadServers({
+          allServers,
+          authorityServer: authority.authorityServer,
+          serverOrigin: authority.serverOrigin,
+        })
+      )
+    );
   }
 
-  return scopeGoogleSessionServers(selectIdentityToken(state), currentServer, resolveTenantReplicationServers({
-    currentServer,
-    syncServers,
-    tenantId,
-  }));
+  return selectSingleServer(
+    scopeGoogleSessionServers(
+      selectIdentityToken(state),
+      currentServer,
+      resolveTenantReplicationServers({
+        currentServer,
+        syncServers,
+        tenantId,
+      })
+    )
+  );
 };
 
 export const scheduleExistingRecordReplication = ({
@@ -333,35 +266,22 @@ export const schedulePatchReplication = ({
   preferredServerOrigin?: string | null;
 }) => {
   if (servers.length === 0) return;
+  const normalizedPreferred =
+    typeof preferredServerOrigin === "string" && preferredServerOrigin.trim().length > 0
+      ? normalizeServerOrigin(preferredServerOrigin)
+      : "";
+  const targetServer =
+    normalizedPreferred && servers.some((s) => normalizeServerOrigin(s) === normalizedPreferred)
+      ? normalizedPreferred
+      : servers[0];
+  if (!targetServer) return;
 
-  Promise.resolve().then(async () => {
-    const primaryServer =
-      typeof preferredServerOrigin === "string" && preferredServerOrigin.trim().length > 0
-        ? normalizeServerOrigin(preferredServerOrigin)
-        : servers[0];
-    const backupServers = servers.filter(
-      (server) => normalizeServerOrigin(server) !== primaryServer
-    );
-
-    const primarySucceeded = await noloPatchRequest(primaryServer, dbKey, changes, state, undefined, {
+  void Promise.resolve().then(async () => {
+    const succeeded = await noloPatchRequest(targetServer, dbKey, changes, state, undefined, {
       failureLogLevel: "warn",
     });
-    if (!primarySucceeded) {
-      console.warn(`Primary patch sync failed for ${dbKey} on ${primaryServer}`);
-    }
-
-    if (backupServers.length > 0) {
-      syncWithServers(
-        backupServers,
-        (server, targetDbKey, nextChanges, requestState, signal) =>
-          noloPatchRequest(server, targetDbKey, nextChanges, requestState, signal, {
-            failureLogLevel: "info",
-          }),
-        `Backup patch sync failed for ${dbKey} on`,
-        dbKey,
-        changes,
-        state
-      );
+    if (!succeeded) {
+      console.warn(`Primary patch sync failed for ${dbKey} on ${targetServer}`);
     }
   });
 };
@@ -399,7 +319,6 @@ export const scheduleConfiguredPatchReplication = ({
     dbKey,
     changes,
     state,
-    preferredServerOrigin,
   });
 
   return servers;
@@ -432,25 +351,22 @@ export const scheduleUploadReplication = ({
       .filter((server): server is string => typeof server === "string")
       .map((server) => normalizeServerOrigin(server))
   );
-  const remainingServers = servers.filter(
+  const targetServer = servers.find(
     (server) => !excluded.has(normalizeServerOrigin(server))
   );
 
-  if (remainingServers.length === 0) {
+  if (!targetServer) {
     return [];
   }
 
-  Promise.resolve().then(() => {
-    syncWithServers(
-      remainingServers,
-      noloUploadRequest,
-      `Upload sync failed for ${uploadConfig.customKey} on`,
-      uploadConfig,
-      state
-    );
+  void Promise.resolve().then(async () => {
+    const ok = await noloUploadRequest(targetServer, uploadConfig, state);
+    if (!ok) {
+      console.warn(`Upload sync failed for ${uploadConfig.customKey} on ${targetServer}`);
+    }
   });
 
-  return remainingServers;
+  return [targetServer];
 };
 
 export const uploadToCurrentServer = async ({
@@ -493,40 +409,22 @@ export const deleteFromReplicationServers = async ({
   if (!servers.length) {
     return { succeeded: [], failed: [] };
   }
-
-  const preferredServer =
+  const normalizedPreferred =
     typeof preferredServerOrigin === "string" && preferredServerOrigin.trim().length > 0
       ? normalizeServerOrigin(preferredServerOrigin)
-      : null;
-  const remainingServers = preferredServer
-    ? servers.filter((server) => normalizeServerOrigin(server) !== preferredServer)
-    : servers;
-  const succeeded: string[] = [];
-  const failed: string[] = [];
-
-  if (preferredServer) {
-    const ok = await noloDeleteRequest(preferredServer, dbKey, deleteOptions, state);
-    if (ok) {
-      succeeded.push(preferredServer);
-    } else {
-      failed.push(preferredServer);
-    }
+      : "";
+  const targetServer =
+    normalizedPreferred && servers.some((s) => normalizeServerOrigin(s) === normalizedPreferred)
+      ? normalizedPreferred
+      : servers[0];
+  if (!targetServer) {
+    return { succeeded: [], failed: [] };
   }
 
-  if (remainingServers.length > 0) {
-    const results = await Promise.all(
-      remainingServers.map(async (server) => ({
-        server,
-        ok: await noloDeleteRequest(server, dbKey, deleteOptions, state),
-      }))
-    );
-    results.forEach(({ server, ok }) => {
-      if (ok) succeeded.push(server);
-      else failed.push(server);
-    });
-  }
-
-  return { succeeded, failed };
+  const ok = await noloDeleteRequest(targetServer, dbKey, deleteOptions, state);
+  return ok
+    ? { succeeded: [targetServer], failed: [] }
+    : { succeeded: [], failed: [targetServer] };
 };
 
 export const scheduleDeleteReplication = ({
@@ -567,7 +465,6 @@ export const scheduleDeleteReplication = ({
         dbKey,
         deleteOptions,
         state,
-        preferredServerOrigin,
       })
     )
     .then((result) => {

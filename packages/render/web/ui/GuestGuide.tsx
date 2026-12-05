@@ -2,7 +2,7 @@
 import React from "react";
 import { Link } from "app/routing";
 import { useTranslation } from "app/i18n/react";
-import { LuBot, LuLogIn, LuUserPlus } from "react-icons/lu";
+import { Bot as LuBot, LogIn as LuLogIn, UserPlus as LuUserPlus } from "lucide-react";
 import Button from "render/web/ui/Button";
 
 interface GuestGuideProps {

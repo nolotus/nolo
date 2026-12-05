@@ -58,7 +58,7 @@ import { getIsDesktopUiPreview } from "app/utils/env";
 import { getGuestNaturePage } from "./guestNaturePages";
 import { SidebarToggleContext } from "./SidebarToggleContext";
 import { useTranslation } from "app/i18n/react";
-import { LuPanelLeftClose, LuPanelLeftOpen } from "react-icons/lu";
+import { PanelLeftClose as LuPanelLeftClose, PanelLeftOpen as LuPanelLeftOpen } from "lucide-react";
 import "./layout.css";
 import "./sidebarContextToggle.css";
 
@@ -72,7 +72,7 @@ const SiteFooter = lazy(() => import("./SiteFooter"));
 const chatSidebarImport = () => import("chat/web/ChatSidebar");
 const ChatSidebar = lazy(chatSidebarImport);
 // life 包在公开集不存在；cloudLazy 用变量路径绕过 esbuild static resolution。
-const LifeSidebar = cloudLazy("life/LifeSidebar", () => null);
+const LifeSidebar = cloudLazy("account/AccountSidebar", () => null);
 // Desktop shell only: bell + avatar live in the sidebar footer instead of the topbar.
 const SidebarUserSection = lazy(
   () => import("chat/web/sidebar/SidebarUserSection")

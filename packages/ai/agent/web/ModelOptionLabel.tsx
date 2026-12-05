@@ -3,7 +3,7 @@
 // 用于平台 / 自定义 API / 订阅等所有模型选择下拉，避免各处重复实现导致漂移。
 // 与 AllModelsSelector 的视觉图标语义一致（LuImage = 支持视觉理解）。
 import React from "react";
-import { LuImage } from "react-icons/lu";
+import { Image as LuImage } from "lucide-react";
 
 const STYLE_ID = "nolo-model-option-label-style";
 const css = `
@@ -57,12 +57,9 @@ export const ModelOptionLabel: React.FC<ModelOptionLabelProps> = ({
     <span className="model-option-label">
       <span className="model-option-label__text">{label}</span>
       {hasVision ? (
-        <LuImage
-          size={14}
-          className="model-option-label__vision"
-          title="Vision Supported"
-          aria-hidden="true"
-        />
+        <span title="Vision Supported" className="model-option-label__vision" style={{ display: "inline-flex" }}>
+          <LuImage size={14} aria-hidden="true" />
+        </span>
       ) : null}
     </span>
   );

@@ -1,0 +1,832 @@
+// packages/database-engine/tenantChangeLog.ts
+//
+// A2-Thin monotonic change-log index for O(delta) incremental sync across
+// Web / RN / Desktop / CLI and future multi-center migration / R2 WAL shipping.
+//
+// Key layout (thin pointers only, ~90 bytes each — zero payload duplication in LevelDB):
+//   - User stream:  chg:usr:{userId}:{12-digit-zero-padded-seq}
+//   - Space stream: chg:sp:{spaceId}:{12-digit-zero-padded-seq}
+
+import { isLevelNotFoundError } from "database/levelNotFoundError";
+import type { AuthorityBatchGetItem, AuthorityBatchOperation, AuthorityIteratorOptions } from "./authorityStoreTypes";
+function isTombstoneValue(record: unknown): boolean {
+  if (!record || typeof record !== "object") return false;
+  const deletedAt = (record as Record<string, unknown>).deletedAt;
+  if (typeof deletedAt === "string") return deletedAt.trim().length > 0;
+  return Boolean(deletedAt);
+}
+
+export type ChangeLogStreamKind = "user" | "space";
+export type ChangeLogOp = "put" | "tombstone";
+
+export interface ChangeLogStreamRef {
+  kind: ChangeLogStreamKind;
+  id: string;
+}
+
+export interface ChangeLogPointer {
+  /** Target business dbKey */
+  k: string;
+  /** Mutation kind */
+  op: ChangeLogOp;
+  /** Tenant home epoch (>= 1) */
+  e: number;
+  /** Strictly monotonic per-stream sequence number (>= 1) */
+  s: number;
+  /** Wall-clock timestamp (ms) for observability only (never used for ordering) */
+  t: number;
+}
+
+export interface ChangeLogInferOptions {
+  /** Authoritative owner userId when known (resolves hyphenated userIds unambiguously) */
+  ownerUserId?: string | null;
+  /** Candidate owner userIds to match against key prefix (longest match wins) */
+  candidateOwnerIds?: readonly (string | null | undefined)[];
+  /** If true, user-scoped keys must match ownerUserId / candidateOwnerIds strictly */
+  strictOwnerMatch?: boolean;
+}
+
+export interface ChangeLogMutationInput {
+  key: string;
+  op: ChangeLogOp;
+  ts?: number;
+  /** Optional explicit stream override when key does not encode ownerId */
+  stream?: ChangeLogStreamRef | null;
+  /** Optional authoritative owner userId for hyphenated userId disambiguation */
+  ownerUserId?: string | null;
+  /** Optional candidate owner userIds for hyphenated userId disambiguation */
+  candidateOwnerIds?: readonly (string | null | undefined)[];
+}
+
+export interface TenantChangeEntry {
+  key: string;
+  op: ChangeLogOp;
+  seq: number;
+  epoch: number;
+  ts: number;
+  tombstone: boolean;
+  value?: unknown;
+}
+
+export interface ScanTenantChangesResult {
+  schemaVersion: 1;
+  stream: string;
+  epoch: number;
+  afterSeq: number;
+  latestSeq: number;
+  hasMore: boolean;
+  entries: TenantChangeEntry[];
+}
+
+export interface ChangeLogStore {
+  get(key: string): Promise<unknown>;
+  put?(key: string, value: unknown): Promise<void>;
+  batch?(): { put(key: string, value: unknown): void; del(key: string): void; write(): Promise<void> };
+  batchGet?(keys: readonly string[]): Promise<AuthorityBatchGetItem[]>;
+  batchWrite?(ops: readonly AuthorityBatchOperation[]): Promise<void>;
+  iterator(options?: AuthorityIteratorOptions): AsyncIterable<[string, unknown]>;
+}
+
+const SEQ_WIDTH = 12;
+export const MAX_CHANGE_SEQ = 999_999_999_999;
+const MAX_SEQ = MAX_CHANGE_SEQ;
+export const DEFAULT_CHANGE_SCAN_LIMIT = 200;
+export const MAX_CHANGE_SCAN_LIMIT = 500;
+export const MAX_TRACKED_CHANGE_STREAMS = 4096;
+
+const USER_PREFIX_TYPES = new Set([
+  "app",
+  "page",
+  "dialog",
+  "image",
+  "file",
+  "meta",
+  "table",
+  "agent",
+]);
+
+const VALID_SEGMENT_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+
+export function isValidStreamSegment(segment: string): boolean {
+  return VALID_SEGMENT_RE.test(segment);
+}
+
+export function padChangeSeq(seq: number): string {
+  if (!Number.isSafeInteger(seq) || seq < 0 || seq > MAX_SEQ) {
+    throw new RangeError(`Invalid change-log sequence number: ${seq}`);
+  }
+  return String(seq).padStart(SEQ_WIDTH, "0");
+}
+
+export function changeStreamPrefix(kind: ChangeLogStreamKind, id: string): string {
+  if (!isValidStreamSegment(id)) {
+    throw new Error(`Invalid change-log stream id: ${id}`);
+  }
+  const shortKind = kind === "user" ? "usr" : "sp";
+  return `chg:${shortKind}:${id}:`;
+}
+
+export function changeLogKey(kind: ChangeLogStreamKind, id: string, seq: number): string {
+  return `${changeStreamPrefix(kind, id)}${padChangeSeq(seq)}`;
+}
+
+export function changeStreamEpochKey(kind: ChangeLogStreamKind, id: string): string {
+  if (!isValidStreamSegment(id)) {
+    throw new Error(`Invalid change-log stream id: ${id}`);
+  }
+  const shortKind = kind === "user" ? "usr" : "sp";
+  return `sys:chg:epoch:${shortKind}:${id}`;
+}
+
+function parsePersistedEpoch(raw: unknown): number {
+  let val = raw;
+  if (typeof raw === "string") {
+    try {
+      val = JSON.parse(raw);
+    } catch {
+      const n = Number(raw);
+      return Number.isSafeInteger(n) && n >= 1 ? n : 1;
+    }
+  }
+  if (typeof val === "number" && Number.isSafeInteger(val) && val >= 1) return val;
+  if (val && typeof val === "object" && !Array.isArray(val)) {
+    const ep = (val as Record<string, unknown>).epoch;
+    if (typeof ep === "number" && Number.isSafeInteger(ep) && ep >= 1) return ep;
+  }
+  return 1;
+}
+
+export async function getPersistedStreamEpoch(
+  store: Pick<ChangeLogStore, "get">,
+  kind: ChangeLogStreamKind,
+  id: string,
+): Promise<number> {
+  try {
+    const raw = await store.get(changeStreamEpochKey(kind, id));
+    return parsePersistedEpoch(raw);
+  } catch (err: any) {
+    if (isLevelNotFoundError(err) || (err && typeof err === "object" && err.status === 404)) {
+      return 1;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Monotonically advances the persistent numeric stream epoch for `(kind, id)` to at least
+ * `minNextEpoch` (e.g. after standby WAL replay + `promoteHome: true` so the promoted node
+ * writes and ships WAL segments at `manifest.latestEpoch + 1`, fencing the old primary).
+ */
+export async function advanceStreamEpoch(
+  store: ChangeLogStore,
+  kind: ChangeLogStreamKind,
+  id: string,
+  minNextEpoch: number,
+  options: {
+    now?: number;
+    extraOps?: (ctx: { localHeadSeq: number; nextEpoch: number; now: number }) => readonly AuthorityBatchOperation[];
+  } = {},
+): Promise<number> {
+  if (!Number.isSafeInteger(minNextEpoch) || minNextEpoch < 1) {
+    throw new RangeError(`Invalid stream epoch: ${minNextEpoch}`);
+  }
+  const now = options.now ?? Date.now();
+  const tracker = getStoreTracker(store);
+  const streamKey = `${kind}:${id}`;
+  return withStreamLock(tracker, streamKey, async () => {
+    const [persisted, head] = await Promise.all([
+      getPersistedStreamEpoch(store, kind, id),
+      getLatestStreamHead(store, kind, id),
+    ]);
+    const nextEpoch = Math.max(1, persisted, head.epoch, minNextEpoch);
+    const key = changeStreamEpochKey(kind, id);
+    const record = { epoch: nextEpoch, updatedAt: now };
+    const extra = options.extraOps ? options.extraOps({ localHeadSeq: head.seq, nextEpoch, now }) : [];
+    const ops: AuthorityBatchOperation[] = [{ type: "put", key, value: record }, ...extra];
+    if (typeof store.batchWrite === "function") {
+      await store.batchWrite(ops);
+    } else if (typeof store.batch === "function") {
+      const writer = store.batch();
+      for (const op of ops) {
+        if (op.type === "del") writer.del(op.key);
+        else writer.put(op.key, op.value);
+      }
+      await writer.write();
+    } else if (typeof store.put === "function") {
+      for (const op of ops) {
+        if (op.type === "put") await store.put(op.key, op.value);
+      }
+    } else {
+      throw new Error("Store does not support put, batch, or batchWrite");
+    }
+    return nextEpoch;
+  });
+}
+
+export function parseChangeSeqFromKey(key: string): number | null {
+  const lastColon = key.lastIndexOf(":");
+  if (lastColon < 0) return null;
+  const raw = key.slice(lastColon + 1);
+  if (raw.length !== SEQ_WIDTH || !/^\d{12}$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+const EXCLUDED_AGENT_PREFIXES = [
+  "agent-pub-",
+  "agent-system-",
+  "agent-thread-",
+  "agent-threadidx-",
+] as const;
+
+function collectCandidateOwners(options?: ChangeLogInferOptions): string[] {
+  if (!options) return [];
+  const unique = new Set<string>();
+  const add = (raw: string | null | undefined) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === "local" || trimmed === "undefined") return;
+    if (isValidStreamSegment(trimmed)) unique.add(trimmed);
+  };
+  add(options.ownerUserId);
+  if (options.candidateOwnerIds) {
+    for (const c of options.candidateOwnerIds) add(c);
+  }
+  // Longest-first avoids prefix shadowing (e.g. "user-1" vs "user")
+  return Array.from(unique).sort((a, b) => b.length - a.length);
+}
+
+function extractUserOwnerFromRest(rest: string, options?: ChangeLogInferOptions): string | null {
+  const candidates = collectCandidateOwners(options);
+  for (const candidate of candidates) {
+    if (rest.startsWith(`${candidate}-`) && rest.length > candidate.length + 1) {
+      return candidate;
+    }
+  }
+  if (options?.strictOwnerMatch) return null;
+  const dash = rest.indexOf("-");
+  if (dash <= 0) return null;
+  const userId = rest.slice(0, dash);
+  if (!userId || userId === "local" || userId === "undefined" || !isValidStreamSegment(userId)) {
+    return null;
+  }
+  return userId;
+}
+
+/**
+ * Deterministically maps a business dbKey to its A2-Thin change-log stream.
+ * Returns null for internal/excluded keys (chg:*, sys:*, dialog-*-msg-*, agent-pub/system/thread*, token-stats-*).
+ */
+export function inferChangeLogStream(
+  dbKey: string,
+  options?: ChangeLogInferOptions,
+): ChangeLogStreamRef | null {
+  if (!dbKey || dbKey.startsWith("chg:") || dbKey.startsWith("sys:")) return null;
+  if (dbKey.startsWith("token-stats-")) return null;
+  if (EXCLUDED_AGENT_PREFIXES.some((p) => dbKey.startsWith(p))) return null;
+
+  // Canonical Space subtree: sp:{spaceId}:{meta|cat:*|item:*|mem:*}
+  if (dbKey.startsWith("sp:")) {
+    const parts = dbKey.split(":");
+    const spaceId = parts[1] ?? "";
+    const sub = parts[2] ?? "";
+    if (
+      parts.length >= 3 &&
+      isValidStreamSegment(spaceId) &&
+      (sub === "meta" || sub === "cat" || sub === "item" || sub === "mem")
+    ) {
+      return { kind: "space", id: spaceId };
+    }
+    return null;
+  }
+
+  // Canonical User Space membership index: usr:{userId}:sp:{spaceId}
+  if (dbKey.startsWith("usr:")) {
+    const parts = dbKey.split(":");
+    const userId = parts[1] ?? "";
+    if (parts.length === 4 && parts[2] === "sp" && isValidStreamSegment(userId) && userId !== "local") {
+      if (options?.strictOwnerMatch) {
+        const candidates = collectCandidateOwners(options);
+        if (!candidates.includes(userId)) return null;
+      }
+      return { kind: "user", id: userId };
+    }
+    return null;
+  }
+
+  // Compound user-scoped automation records: agent-automation-{userId}-{id}
+  if (dbKey.startsWith("agent-automation-")) {
+    const rest = dbKey.slice("agent-automation-".length);
+    const userId = extractUserOwnerFromRest(rest, options);
+    return userId ? { kind: "user", id: userId } : null;
+  }
+
+  // Standard hyphenated business records: {type}-{userId}-{id}
+  // Explicitly exclude append-only dialog messages (including hyphenated dialogIds): dialog-*-msg-*
+  if (dbKey.startsWith("dialog-") && dbKey.includes("-msg-")) return null;
+
+  const firstDash = dbKey.indexOf("-");
+  if (firstDash <= 0) return null;
+  const typePrefix = dbKey.slice(0, firstDash);
+  if (!USER_PREFIX_TYPES.has(typePrefix)) return null;
+
+  const rest = dbKey.slice(firstDash + 1);
+  const userId = extractUserOwnerFromRest(rest, options);
+  return userId ? { kind: "user", id: userId } : null;
+}
+
+/**
+ * Defense-in-depth check ensuring a change-log pointer's target key legitimately
+ * belongs to the requested stream before passing it to batchGet.
+ */
+export function isKeyAllowedInStream(
+  dbKey: string,
+  kind: ChangeLogStreamKind,
+  id: string,
+): boolean {
+  if (!dbKey || !isValidStreamSegment(id)) return false;
+  if (kind === "space") {
+    if (!dbKey.startsWith(`sp:${id}:`)) return false;
+    const inferred = inferChangeLogStream(dbKey);
+    return inferred?.kind === "space" && inferred.id === id;
+  }
+  const inferred = inferChangeLogStream(dbKey, {
+    ownerUserId: id,
+    strictOwnerMatch: true,
+  });
+  return inferred?.kind === "user" && inferred.id === id;
+}
+
+// Per-store bounded O(1) LRU cache of last allocated seq + per-stream serialization locks
+interface StoreTracker {
+  lastSeqByStream: Map<string, number>;
+  locksByStream: Map<string, Promise<void>>;
+}
+
+const storeTrackers = new WeakMap<object, StoreTracker>();
+
+function getStoreTracker(store: object): StoreTracker {
+  let tracker = storeTrackers.get(store);
+  if (!tracker) {
+    tracker = {
+      lastSeqByStream: new Map(),
+      locksByStream: new Map(),
+    };
+    storeTrackers.set(store, tracker);
+  }
+  return tracker;
+}
+
+function lruGet(map: Map<string, number>, key: string): number | undefined {
+  const val = map.get(key);
+  if (val !== undefined) {
+    map.delete(key);
+    map.set(key, val);
+  }
+  return val;
+}
+
+function lruSet(map: Map<string, number>, key: string, val: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_TRACKED_CHANGE_STREAMS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
+async function withStreamLock<T>(
+  tracker: StoreTracker,
+  streamId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = tracker.locksByStream.get(streamId) ?? Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(() => next);
+  tracker.locksByStream.set(streamId, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (tracker.locksByStream.get(streamId) === tail) {
+      tracker.locksByStream.delete(streamId);
+    }
+  }
+}
+
+export async function getLatestStreamHead(
+  store: Pick<ChangeLogStore, "iterator"> & Partial<Pick<ChangeLogStore, "get">>,
+  kind: ChangeLogStreamKind,
+  id: string,
+): Promise<{ seq: number; epoch: number }> {
+  const persistedEpoch =
+    typeof store.get === "function"
+      ? await getPersistedStreamEpoch(store as Pick<ChangeLogStore, "get">, kind, id)
+      : 1;
+  const prefix = changeStreamPrefix(kind, id);
+  for await (const [rawKey, rawValue] of store.iterator({
+    gte: prefix,
+    lte: `${prefix}\uffff`,
+    reverse: true,
+    limit: 1,
+  })) {
+    const parsedSeq = parseChangeSeqFromKey(String(rawKey));
+    const ptr = parsePointer(rawValue);
+    const seq = ptr?.s ?? parsedSeq ?? 0;
+    const epoch = Math.max(ptr?.e ?? 1, persistedEpoch);
+    return { seq, epoch };
+  }
+  return { seq: 0, epoch: persistedEpoch };
+}
+
+export async function getLatestStreamSeq(
+  store: Pick<ChangeLogStore, "iterator">,
+  kind: ChangeLogStreamKind,
+  id: string,
+): Promise<number> {
+  const prefix = changeStreamPrefix(kind, id);
+  for await (const [rawKey] of store.iterator({
+    gte: prefix,
+    lte: `${prefix}\uffff`,
+    reverse: true,
+    limit: 1,
+    values: false,
+  })) {
+    const parsed = parseChangeSeqFromKey(String(rawKey));
+    if (parsed !== null) return parsed;
+  }
+  return 0;
+}
+
+/**
+ * Appends thin change-log pointers for one or more business mutations.
+ * Strictly serializes sequence allocation per stream so concurrent writes
+ * never collide on seq numbers.
+ */
+export async function appendTenantChanges(
+  store: ChangeLogStore,
+  mutations: readonly ChangeLogMutationInput[],
+  options: { epoch?: number; now?: number } = {},
+): Promise<ChangeLogPointer[]> {
+  if (mutations.length === 0) return [];
+  const explicitEpoch = options.epoch;
+  const now = options.now ?? Date.now();
+  const tracker = getStoreTracker(store);
+
+  // Group mutations by stream preserving arrival order
+  const byStream = new Map<string, { ref: ChangeLogStreamRef; items: ChangeLogMutationInput[] }>();
+  for (const m of mutations) {
+    const ref =
+      m.stream !== undefined
+        ? m.stream
+        : inferChangeLogStream(m.key, {
+            ownerUserId: m.ownerUserId,
+            candidateOwnerIds: m.candidateOwnerIds,
+          });
+    if (!ref) continue;
+    const streamKey = `${ref.kind}:${ref.id}`;
+    let bucket = byStream.get(streamKey);
+    if (!bucket) {
+      bucket = { ref, items: [] };
+      byStream.set(streamKey, bucket);
+    }
+    bucket.items.push(m);
+  }
+
+  if (byStream.size === 0) return [];
+
+  const writtenPointers: ChangeLogPointer[] = [];
+  await Promise.all(
+    Array.from(byStream.entries()).map(([streamKey, { ref, items }]) =>
+      withStreamLock(tracker, streamKey, async () => {
+        let curSeq = lruGet(tracker.lastSeqByStream, streamKey);
+        if (curSeq === undefined) {
+          curSeq = await getLatestStreamSeq(store, ref.kind, ref.id);
+        }
+        const persistedEpoch = await getPersistedStreamEpoch(store, ref.kind, ref.id);
+        const epoch = Math.max(explicitEpoch ?? 1, persistedEpoch);
+        const ops: AuthorityBatchOperation[] = [];
+        const batchPointers: ChangeLogPointer[] = [];
+        for (const item of items) {
+          curSeq += 1;
+          const ptr: ChangeLogPointer = {
+            k: item.key,
+            op: item.op,
+            e: epoch,
+            s: curSeq,
+            t: item.ts ?? now,
+          };
+          ops.push({
+            type: "put",
+            key: changeLogKey(ref.kind, ref.id, curSeq),
+            value: ptr,
+          });
+          batchPointers.push(ptr);
+        }
+        if (typeof store.batch === "function") {
+          const writer = store.batch();
+          for (const op of ops) {
+            if (op.type === "put") writer.put(op.key, op.value);
+          }
+          await writer.write();
+        } else if (typeof store.batchWrite === "function") {
+          await store.batchWrite(ops);
+        } else if (typeof store.put === "function") {
+          for (const op of ops) {
+            if (op.type === "put") await store.put(op.key, op.value);
+          }
+        }
+        lruSet(tracker.lastSeqByStream, streamKey, curSeq);
+        notifyTenantChangeCommitted([{ kind: ref.kind, id: ref.id, seq: curSeq, epoch }]);
+        writtenPointers.push(...batchPointers);
+      }),
+    ),
+  );
+
+  return writtenPointers;
+}
+
+/**
+ * Best-effort wrapper for HTTP write/patch/delete/mutate choke points:
+ * never breaks primary writes if change-log indexing encounters a transient error.
+ */
+
+/**
+ * Acquires per-stream locks in deterministic sorted order, builds thin change-log ops,
+ * executes caller's single atomic commitFn(changeOps), and advances LRU seq cursors
+ * only after commitFn succeeds.
+ */
+export async function withAtomicTenantChangeOps<T>(
+  store: ChangeLogStore,
+  mutations: readonly ChangeLogMutationInput[],
+  commitFn: (changeOps: AuthorityBatchOperation[]) => Promise<T>,
+  options: { epoch?: number; now?: number } = {},
+): Promise<T> {
+  const explicitEpoch = options.epoch;
+  const now = options.now ?? Date.now();
+  const byStream = new Map<string, { ref: ChangeLogStreamRef; items: ChangeLogMutationInput[] }>();
+  for (const m of mutations) {
+    const ref =
+      m.stream !== undefined
+        ? m.stream
+        : inferChangeLogStream(m.key, {
+            ownerUserId: m.ownerUserId,
+            candidateOwnerIds: m.candidateOwnerIds,
+          });
+    if (!ref) continue;
+    const streamKey = `${ref.kind}:${ref.id}`;
+    let bucket = byStream.get(streamKey);
+    if (!bucket) {
+      bucket = { ref, items: [] };
+      byStream.set(streamKey, bucket);
+    }
+    bucket.items.push(m);
+  }
+  if (byStream.size === 0) {
+    return commitFn([]);
+  }
+
+  const tracker = getStoreTracker(store);
+  // Deterministic sorted lock order prevents deadlocks across multi-stream batches
+  const sortedStreamKeys = Array.from(byStream.keys()).sort();
+
+  const runNested = async (index: number, collectedOps: AuthorityBatchOperation[], nextSeqs: Array<[string, number, number]>): Promise<T> => {
+    if (index >= sortedStreamKeys.length) {
+      const result = await commitFn(collectedOps);
+      const committedHints: TenantChangeHint[] = [];
+      for (const [sk, seq, ep] of nextSeqs) {
+        lruSet(tracker.lastSeqByStream, sk, seq);
+        const bucket = byStream.get(sk);
+        if (bucket) {
+          committedHints.push({ kind: bucket.ref.kind, id: bucket.ref.id, seq, epoch: ep });
+        }
+      }
+      notifyTenantChangeCommitted(committedHints);
+      return result;
+    }
+    const streamKey = sortedStreamKeys[index]!;
+    const { ref, items } = byStream.get(streamKey)!;
+    return withStreamLock(tracker, streamKey, async () => {
+      let curSeq = lruGet(tracker.lastSeqByStream, streamKey);
+      if (curSeq === undefined) {
+        curSeq = await getLatestStreamSeq(store, ref.kind, ref.id);
+      }
+      const persistedEpoch = await getPersistedStreamEpoch(store, ref.kind, ref.id);
+      const streamEpoch = Math.max(explicitEpoch ?? 1, persistedEpoch);
+      for (const item of items) {
+        curSeq += 1;
+        collectedOps.push({
+          type: "put",
+          key: changeLogKey(ref.kind, ref.id, curSeq),
+          value: {
+            k: item.key,
+            op: item.op,
+            e: streamEpoch,
+            s: curSeq,
+            t: item.ts ?? now,
+          } satisfies ChangeLogPointer,
+        });
+      }
+      nextSeqs.push([streamKey, curSeq, streamEpoch]);
+      return runNested(index + 1, collectedOps, nextSeqs);
+    });
+  };
+
+  return runNested(0, [], []);
+}
+
+export async function recordTenantChangesBestEffort(
+  store: ChangeLogStore | null | undefined,
+  mutations: readonly ChangeLogMutationInput[],
+  options?: { epoch?: number; now?: number },
+): Promise<void> {
+  if (!store || mutations.length === 0) return;
+  try {
+    await appendTenantChanges(store, mutations, options);
+  } catch (err) {
+    console.warn("[tenantChangeLog] best-effort append failed:", err);
+  }
+}
+
+function parsePointer(raw: unknown): ChangeLogPointer | null {
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const rec = obj as Record<string, unknown>;
+  if (
+    typeof rec.k !== "string" ||
+    !rec.k ||
+    (rec.op !== "put" && rec.op !== "tombstone") ||
+    typeof rec.s !== "number" ||
+    !Number.isSafeInteger(rec.s) ||
+    rec.s <= 0
+  ) {
+    return null;
+  }
+  return {
+    k: rec.k,
+    op: rec.op,
+    e: typeof rec.e === "number" && Number.isSafeInteger(rec.e) && rec.e >= 1 ? rec.e : 1,
+    s: rec.s,
+    t: typeof rec.t === "number" && Number.isFinite(rec.t) ? rec.t : 0,
+  };
+}
+
+/**
+ * O(delta) incremental scan over a user or space change stream.
+ * - 0 changes => 0 keys scanned, 0 batchGet calls.
+ * - N changes => scans only pointers > afterSeq, deduplicates by key, and batchGets unique keys once.
+ */
+export async function scanTenantChanges(
+  store: Pick<ChangeLogStore, "get" | "batchGet" | "iterator">,
+  params: {
+    kind: ChangeLogStreamKind;
+    id: string;
+    afterSeq?: number;
+    limit?: number;
+    includeValues?: boolean;
+    epoch?: number;
+  },
+): Promise<ScanTenantChangesResult> {
+  const afterSeq =
+    typeof params.afterSeq === "number" && Number.isSafeInteger(params.afterSeq) && params.afterSeq >= 0
+      ? params.afterSeq
+      : 0;
+  const limit = Math.min(
+    MAX_CHANGE_SCAN_LIMIT,
+    Math.max(1, Math.floor(params.limit ?? DEFAULT_CHANGE_SCAN_LIMIT)),
+  );
+  const includeValues = params.includeValues !== false;
+  const prefix = changeStreamPrefix(params.kind, params.id);
+  const startExclusive = `${prefix}${padChangeSeq(afterSeq)}`;
+
+  const rawPointers: ChangeLogPointer[] = [];
+  let hasMore = false;
+  let scannedCount = 0;
+  let latestSeq = afterSeq;
+  const persistedEpoch = await getPersistedStreamEpoch(store, params.kind, params.id);
+  let maxEpoch = Math.max(params.epoch ?? 1, persistedEpoch);
+
+  for await (const [, rawValue] of store.iterator({
+    gt: startExclusive,
+    lte: `${prefix}\uffff`,
+    limit: limit + 1,
+  })) {
+    if (scannedCount >= limit) {
+      hasMore = true;
+      break;
+    }
+    scannedCount += 1;
+    const ptr = parsePointer(rawValue);
+    if (!ptr) continue;
+    if (ptr.s > latestSeq) latestSeq = ptr.s;
+    if (ptr.e > maxEpoch) maxEpoch = ptr.e;
+    if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
+    rawPointers.push(ptr);
+  }
+  // Deduplicate repeated mutations to the same key within this page, keeping latest seq
+  const dedupByKey = new Map<string, ChangeLogPointer>();
+  for (const ptr of rawPointers) {
+    if (ptr.s > latestSeq) latestSeq = ptr.s;
+    if (ptr.e > maxEpoch) maxEpoch = ptr.e;
+    if (dedupByKey.has(ptr.k)) {
+      dedupByKey.delete(ptr.k);
+    }
+    dedupByKey.set(ptr.k, ptr);
+  }
+
+  const orderedPointers = Array.from(dedupByKey.values());
+  const valuesByKey = new Map<string, unknown>();
+
+  if (includeValues && orderedPointers.length > 0) {
+    const keys = orderedPointers.map((p) => p.k);
+    if (typeof store.batchGet === "function") {
+      const batchRes = await store.batchGet(keys);
+      for (let i = 0; i < keys.length; i++) {
+        const item = batchRes[i];
+        if (item?.ok) {
+          valuesByKey.set(keys[i]!, item.value);
+        }
+      }
+    } else {
+      await Promise.all(
+        keys.map(async (k) => {
+          try {
+            const val = await store.get(k);
+            if (val !== undefined) valuesByKey.set(k, val);
+          } catch {
+            // missing/hard-deleted key
+          }
+        }),
+      );
+    }
+  }
+
+  const entries: TenantChangeEntry[] = orderedPointers.map((ptr) => {
+    const hasVal = valuesByKey.has(ptr.k);
+    const val = hasVal ? valuesByKey.get(ptr.k) : undefined;
+    const isTomb = ptr.op === "tombstone" || (hasVal && isTombstoneValue(val));
+    return {
+      key: ptr.k,
+      op: isTomb ? "tombstone" : "put",
+      seq: ptr.s,
+      epoch: ptr.e,
+      ts: ptr.t,
+      tombstone: isTomb,
+      ...(includeValues && hasVal ? { value: val } : {}),
+    };
+  });
+
+  return {
+    schemaVersion: 1,
+    stream: `${params.kind}:${params.id}`,
+    epoch: maxEpoch,
+    afterSeq,
+    latestSeq,
+    hasMore,
+    entries,
+  };
+}
+
+export interface TenantChangeHint {
+  kind: ChangeLogStreamKind;
+  id: string;
+  seq: number;
+  epoch: number;
+}
+
+type TenantChangeCommittedListener = (hint: TenantChangeHint) => void;
+const tenantChangeCommittedListeners = new Set<TenantChangeCommittedListener>();
+
+export function registerTenantChangeCommittedListener(
+  listener: TenantChangeCommittedListener,
+): () => void {
+  tenantChangeCommittedListeners.add(listener);
+  return () => {
+    tenantChangeCommittedListeners.delete(listener);
+  };
+}
+
+function notifyTenantChangeCommitted(hints: readonly TenantChangeHint[]): void {
+  if (tenantChangeCommittedListeners.size === 0 || hints.length === 0) return;
+  for (const hint of hints) {
+    for (const listener of tenantChangeCommittedListeners) {
+      try {
+        listener(hint);
+      } catch {
+        // Best-effort realtime wake hint; never disrupt committed storage operations.
+      }
+    }
+  }
+}

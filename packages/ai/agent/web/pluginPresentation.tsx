@@ -6,23 +6,22 @@
 
 import React from "react";
 import {
-  LuBox,
-  LuBriefcase,
-  LuCalendar,
-  LuCloud,
-  LuContainer,
-  LuDatabase,
-  LuDroplet,
-  LuGitBranch,
-  LuGlobe,
-  LuHardDrive,
-  LuHouse,
-  LuMail,
-  LuMusic,
-  LuPlug,
-  LuServer,
-  LuSparkles,
-} from "react-icons/lu";
+  Box as LuBox,
+  Briefcase as LuBriefcase,
+  Calendar as LuCalendar,
+  Cloud as LuCloud,
+  Container as LuContainer,
+  Database as LuDatabase,
+  Droplet as LuDroplet,
+  GitBranch as LuGitBranch,
+  Globe as LuGlobe,
+  HardDrive as LuHardDrive,
+  House as LuHouse,
+  Mail as LuMail,
+  Plug as LuPlug,
+  Server as LuServer,
+  Sparkles as LuSparkles,
+} from "lucide-react";
 
 /** 广场全目录图标（云厂商 + Instabox + 通讯/开发 MCP + 内置能力与面板）。 */
 export const PLUGIN_ICONS: Record<string, React.ReactNode> = {
@@ -42,8 +41,6 @@ export const PLUGIN_ICONS: Record<string, React.ReactNode> = {
   "mcp-home-assistant": <LuHouse aria-hidden="true" />,
   "agent-capabilities": <LuSparkles aria-hidden="true" />,
   "data-sources": <LuDatabase aria-hidden="true" />,
-  music: <LuMusic aria-hidden="true" />,
-  calendar: <LuCalendar aria-hidden="true" />,
   mcp: <LuPlug aria-hidden="true" />,
 };
 
@@ -106,7 +103,6 @@ export type PluginCardState = "connected" | "unconfigured" | "unavailable";
 export type PluginBadgeState =
   | PluginCardState
   | "enabled"
-  | "ui_enabled"
   | "configured"
   | "needs_reauth"
   | "disabled"
@@ -115,7 +111,6 @@ export type PluginBadgeState =
 export const PLUGIN_STATE_BADGE: Record<PluginBadgeState, string> = {
   connected: "plugin-badge--configured",
   enabled: "plugin-badge--configured",
-  ui_enabled: "plugin-badge--configured",
   configured: "plugin-badge--configured",
   unconfigured: "plugin-badge--unconfigured",
   disabled: "plugin-badge--unconfigured",
@@ -126,9 +121,7 @@ export const PLUGIN_STATE_BADGE: Record<PluginBadgeState, string> = {
 
 export const PLUGIN_STATE_LABEL: Record<PluginBadgeState, string> = {
   connected: "已连接",
-  // 普通 MCP 的开关打开 = 已启用；客户端内置面板（音乐等）保持自己的「已开启」。
   enabled: "已启用",
-  ui_enabled: "已开启",
   configured: "已配置",
   unconfigured: "未配置",
   disabled: "已关闭",
@@ -141,7 +134,6 @@ export const PLUGIN_STATE_LABEL: Record<PluginBadgeState, string> = {
 export const PLUGIN_STATE_LABEL_KEY: Record<PluginBadgeState, string> = {
   connected: "explorePage.plugin.statusConnected",
   enabled: "explorePage.plugin.statusEnabled",
-  ui_enabled: "explorePage.plugin.statusUiEnabled",
   configured: "explorePage.plugin.statusConfigured",
   unconfigured: "explorePage.plugin.statusUnconfigured",
   disabled: "explorePage.plugin.statusDisabled",

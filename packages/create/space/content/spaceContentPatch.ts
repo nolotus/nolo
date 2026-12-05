@@ -2,15 +2,10 @@ import type { SpaceContent, SpaceData, ULID } from "app/types";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import { read, patch } from "database/dbSlice";
 import { DEVICE_LOCAL_OWNER_ID } from "database/authority/deviceLocal";
+import { emitUserDataUpdated } from "database/userDataEvents";
 
 export const notifyUserDataUpdated = () => {
-  if (
-    typeof window !== "undefined" &&
-    typeof window.dispatchEvent === "function" &&
-    typeof window.Event === "function"
-  ) {
-    window.dispatchEvent(new window.Event("nolo-user-data-updated"));
-  }
+  emitUserDataUpdated();
 };
 
 export interface SpaceContentResult {

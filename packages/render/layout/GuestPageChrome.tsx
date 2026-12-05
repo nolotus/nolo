@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { NavLink, useLocation } from "app/routing";
-import { LuLogIn, LuBadgeDollarSign, LuDownload } from "react-icons/lu";
+import { LogIn as LuLogIn, BadgeDollarSign as LuBadgeDollarSign, Download as LuDownload } from "lucide-react";
 
 import { AppRoutePaths } from "app/constants/routePaths";
 import NoloHeadMark from "render/web/ui/NoloHeadMark";

@@ -476,6 +476,9 @@ export async function executeOpenCodeStreaming(
 
       pump();
     });
+    // Prevent unhandled rejection if abort/failure occurs during prompt_async
+    // before Promise.race([streamPromise, abortPromise]) attaches a handler.
+    streamPromise.catch(() => {});
 
     // 7. Dispatch prompt_async
     const promptPayload: Record<string, unknown> = {

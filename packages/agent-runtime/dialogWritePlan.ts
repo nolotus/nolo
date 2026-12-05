@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import type { AgentRuntimeSaveTurnInput } from "./hostAdapter";
 import { dialogMessageKey } from "../database/keys";
+import { isInternalNoticeMessage } from "../ai/agent/dispatchIntent";
 import { buildDialogFallbackTitleFromUserInput } from "../chat/dialog/dialogTitle";
 
 type DialogRecord = Record<string, any>;
@@ -114,27 +115,28 @@ export function readDialogOriginMetadata(dialog: unknown): DialogOriginMetadata 
   };
 }
 
-function extractLastUserText(messages: AgentRuntimeChatMessage[]) {
-  const lastUser = [...messages].reverse().find((message) => message.role === "user");
-  if (typeof lastUser?.content === "string") return lastUser.content;
-  if (Array.isArray(lastUser?.content)) {
-    return lastUser.content
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join(" ");
+export function extractLastUserText(messages: readonly AgentRuntimeChatMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.role !== "user" || isInternalNoticeMessage(message)) continue;
+    if (typeof message.content === "string") return message.content;
+    if (Array.isArray(message.content)) {
+      let text = "";
+      for (let j = 0; j < message.content.length; j += 1) {
+        const part = message.content[j];
+        if (part?.type === "text" && typeof part.text === "string" && part.text) {
+          text = text ? `${text} ${part.text}` : part.text;
+        }
+      }
+      return text;
+    }
+    return "";
   }
   return "";
 }
 
-function resolveDialogTitle(args: {
-  existingDialog?: DialogRecord | null;
-  messages: AgentRuntimeChatMessage[];
-}) {
-  const existing = args.existingDialog?.title;
-  if (typeof existing === "string" && existing.trim()) {
-    return existing.trim();
-  }
-  const lastUserText = extractLastUserText(args.messages).trim();
+export function resolveFallbackDialogTitle(messages: readonly AgentRuntimeChatMessage[]): string {
+  const lastUserText = extractLastUserText(messages).trim();
   return buildDialogFallbackTitleFromUserInput(lastUserText) || "Local agent run";
 }
 
@@ -177,10 +179,7 @@ function pickDialogTitle(args: {
     return { title: override, titleSource: "generated" };
   }
   return {
-    title: resolveDialogTitle({
-      existingDialog: args.existingDialog,
-      messages: args.messages,
-    }),
+    title: resolveFallbackDialogTitle(args.messages),
     titleSource: "generated",
   };
 }
@@ -320,6 +319,7 @@ function buildDialogMessageWriteOps(args: {
           dialogId: args.dialogId,
           role: message.role,
           content: message.content ?? "",
+          ...(message.internalNotice === true ? { internalNotice: true } : {}),
           ...(message.context_reference !== undefined
             ? { contextReference: message.context_reference }
             : {}),

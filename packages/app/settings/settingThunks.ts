@@ -6,7 +6,7 @@
 // thunk 必须放在 settingSlice 之外定义,避免 reducers 闭包内 thunk 自递归
 // 触发的 TS 类型推断失败。
 
-import { createAsyncThunk } from "@reduxjs/toolkit";
+import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 
 import { selectIdentityUserId } from "identity/selectors";
 import { getSessionGenerationForState, getSessionSnapshotForState } from "identity/sessionSource";
@@ -102,7 +102,7 @@ export const getSettings = createAsyncThunk<
     authorityHomeServer,
   });
   if (hydrated) {
-    const { currentServer: _ignored, autoApproveCredits: _credits, uiPlugins, userAuthorityRegistry: _registry,
+    const { currentServer: _ignored, autoApproveCredits: _credits, userAuthorityRegistry: _registry,
       ...settingsToApply } = normalizeSettingChanges(hydrated);
     if (selectIdentityUserId(getState()) !== userId ||
       (getSessionSnapshotForState(getState()) && getSessionSnapshotForState(getState())?.transition !== "idle") ||
@@ -114,9 +114,6 @@ export const getSettings = createAsyncThunk<
     const authoritative = pickServerAuthoritativeSettings(hydrated);
     // Clearing a prior session publication is not a newer plugin intent. The
     // session and latest-hydration guards above still reject stale reads.
-    if (runtime.plugins === null || runtime.plugins === startRuntime.plugins) {
-      preferenceOwner.publishUiPlugins({ value: uiPlugins!, accountId: userId, generation: session });
-    }
     if (authoritative.autoApproveCredits !== undefined) {
       preferenceOwner.hydrateAutoApproveCredits(authoritative.autoApproveCredits, startRuntime.serverAuthorityEchoSeq);
     }
@@ -172,7 +169,6 @@ const persistSettingsChanges = createAsyncThunk<
     previousDefaultAgentRecord: null,
   });
   const { normalizedChanges } = persistencePlan;
-  if (hasOwn(normalizedChanges, "uiPlugins") && getSessionSnapshotForState(getState())?.transition !== "idle") throw new Error("Session is transitioning.");
   if (Object.keys(normalizedChanges).length === 0) return normalizedChanges;
   const identity = getSessionSnapshotForState(getState());
   if (identity && identity.transition !== "idle") throw new Error("Account session is changing.");
@@ -194,9 +190,6 @@ const persistSettingsChanges = createAsyncThunk<
       (!getSessionSnapshotForState(getState()) || getSessionSnapshotForState(getState())?.transition === "idle")) {
     owner.setSession(preferenceSession);
     owner.applyLocalPatch(preferenceSession, normalizedChanges);
-  }
-  if (hasOwn(persistencePlan.normalizedChanges, "uiPlugins")) {
-    owner.publishUiPlugins({ value: persistencePlan.normalizedChanges.uiPlugins!, accountId: userId, generation: session });
   }
   updateSettingsState(getState, normalizedChanges);
   // 账号 / 会话代次守卫：与「某次意图是否仍然有效」是两件事，分开判。
@@ -420,12 +413,3 @@ export const setSettings = createAsyncThunk(
   },
 );
 
-export const setUiPluginState = createAsyncThunk<void, { id: "music" | "calendar"; value: "enabled" | "disabled"; session: ReturnType<typeof getSessionSnapshotForState> }, { state: any }>(
-  "settings/setUiPluginState", async ({ id, value, session }, { dispatch, getState }) => {
-    const current = getSessionSnapshotForState(getState());
-    if (!session || session.transition !== "idle" || current?.transition !== "idle" || current.activeAccountId !== session.activeAccountId || current.sessionGeneration !== session.sessionGeneration) throw new Error("Session changed; reopen plugin configuration.");
-    const plugin = getUserPreferencesStore(getState).getRuntimeSnapshot().plugins;
-    if (!plugin || plugin.accountId !== current.activeAccountId || plugin.generation !== current.sessionGeneration) throw new Error("Plugin settings are not hydrated for this session.");
-    await dispatch(setSettings({ uiPlugins: { ...plugin.value, [id]: value } })).unwrap();
-  },
-);

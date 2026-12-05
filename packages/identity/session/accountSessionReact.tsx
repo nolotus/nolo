@@ -1,6 +1,6 @@
 /** Shared read-only React bridge. Authentication and writes remain in the runtime. */
 import { createContext, createElement, useContext, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
-import { ReactReduxContext } from "react-redux";
+import { ReactReduxContext } from "core/plainStoreReact";
 import type { AccountSessionCore, AccountSessionSnapshot } from "core/accountSession";
 
 export const AccountSessionCoreContext = createContext<

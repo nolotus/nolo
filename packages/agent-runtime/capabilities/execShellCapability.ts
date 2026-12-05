@@ -27,7 +27,7 @@ export interface ExecShellInput {
   input?: unknown;
   /**
    * Immediately detach into a tracked background task (P1 reliable async
-   * entry): no 120s synchronous wait, returns {detached:true, taskId}, and
+   * entry): no 120s synchronous wait, returns {detached: true, taskId}, and
    * the terminal transition resumes the parent conversation with a bounded
    * result capsule. Default false.
    */
@@ -38,6 +38,12 @@ export interface ExecShellInput {
    * is meaningless for pipelines such as `... | tail -25` or `| sort -u`.
    */
   label?: string;
+  /**
+   * Optional model-chosen command timeout in seconds (clamped to the host
+   * ceiling). When set without `background: true`, the command waits
+   * synchronously up to this duration instead of detaching early.
+   */
+  timeout_s?: number;
   [key: string]: unknown;
 }
 
@@ -53,8 +59,8 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
     function: {
       name: toolName,
       description:
-        `Execute a shell command from the workspace root. Prefer one compound command (e.g. 'git status && git diff --stat') to finish verification in one step; do not cd into guessed paths. Commands block until exit; long-running ones (sleep over ${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s, dev servers, watchers) auto-detach returning {detached: true, pid, label}; for persistent services prefer launchProcess.${WINDOWS_SHELL_NOTE} ` +
-        `LIFECYCLE: (1) A normal command waits synchronously up to 120s; a result carrying exitCode already finished — parse it now, never read it as "still running". (2) Only metadata.detached === true AND a taskId yields an automatic completion turn; that taskId is NOT a path or result file — never rerun the command just for its output; that turn delivers the result inline (if truncated it carries a full-output path in its overflow marker, read it with readFile only when present). (3) Text the command prints (STARTED, ...) has zero lifecycle meaning. (4) Shell-level backgrounding (&, nohup, disown, setsid, Start-Process) is NOT tracked: no completion notice. Use background: true to track a finite job; no standalone sleeps. When a sync result's core output went to a file, read it in the same turn.`,
+        `Execute a shell command from the workspace root. Prefer one compound command (e.g. 'git status && git diff --stat'); never cd guessed paths.${WINDOWS_SHELL_NOTE} ` +
+        `Sync commands wait up to 120s (result with exitCode is finished). Long commands (sleep over ${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s, servers) auto-detach; use launchProcess for servers, background:true for tracked finite jobs (no standalone sleeps). Only detached: true + taskId yields an auto-completion turn (taskId is not a file path; never rerun the command just for its output; use readFile only on overflow paths; stdout text like STARTED has no lifecycle meaning; &/nohup/disown are untracked).`,
       parameters: {
         type: "object",
         properties: {
@@ -69,12 +75,17 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
           background: {
             type: "boolean",
             description:
-              "Detach this command into a tracked background task (no 120s wait): returns {detached: true, taskId}; on completion the platform resumes this conversation with a bounded result capsule (exitCode, duration, tails). Default false. Use for finite jobs (tests, builds, batch) whose result you need later; NOT for dev servers/watchers — use launchProcess.",
+              "Detach finite job into tracked background task ({detached: true, taskId}); resumes turn on exit. Default false. Not for servers (use launchProcess).",
           },
           label: {
             type: "string",
             description:
-              "Optional label for the background task, shown in task lists and completion notices. Defaults to the last token.",
+              "Optional background task label.",
+          },
+          timeout_s: {
+            type: "number",
+            description:
+              "Optional sync timeout in seconds (host-capped); waits synchronously instead of detaching early (ignored for background:true or immediate-detach heuristics).",
           },
         },
       },
@@ -126,6 +137,14 @@ export function normalizeExecShellInput(input: unknown): ExecShellInput {
       : typeof record.login === "string"
         ? record.login.trim().toLowerCase() === "true"
         : undefined;
+    const rawTimeoutS = typeof record.timeout_s === "number"
+      ? record.timeout_s
+      : typeof record.timeout_s === "string" && record.timeout_s.trim() !== ""
+        ? Number(record.timeout_s)
+        : undefined;
+    const timeout_s = typeof rawTimeoutS === "number" && Number.isFinite(rawTimeoutS) && rawTimeoutS > 0
+      ? rawTimeoutS
+      : undefined;
     return {
       command,
       ...(record.shell !== undefined ? { shell: record.shell } : {}),
@@ -136,6 +155,7 @@ export function normalizeExecShellInput(input: unknown): ExecShellInput {
       ...(typeof record.label === "string" && record.label.trim()
         ? { label: record.label.trim() }
         : {}),
+      ...(timeout_s !== undefined ? { timeout_s } : {}),
     };
   }
 
@@ -143,11 +163,57 @@ export function normalizeExecShellInput(input: unknown): ExecShellInput {
 }
 
 /** Exact normalized execution binding. Environment values stay host-local (digest only). */
+
+export const DEFAULT_MAX_EXEC_SHELL_TIMEOUT_MS = 30 * 60 * 1000;
+export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Resolves the effective command timeout when the model optionally passes
+ * `timeout_s`, enforcing the host ceiling so untrusted requests cannot exceed
+ * host or ephemeral-sandbox bounds.
+ */
+export function resolveModelRequestedExecShellTimeoutMs(args: {
+  requestedTimeoutS?: number;
+  baseTimeoutMs?: number;
+  maxCommandTimeoutMs?: number;
+  disableBackgroundDetach?: boolean;
+}): number | undefined {
+  if (
+    typeof args.requestedTimeoutS !== "number" ||
+    !Number.isFinite(args.requestedTimeoutS) ||
+    args.requestedTimeoutS <= 0
+  ) {
+    return args.baseTimeoutMs;
+  }
+  const requestedMs = Math.min(
+    MAX_SAFE_TIMEOUT_MS,
+    Math.max(1, Math.round(args.requestedTimeoutS * 1000)),
+  );
+  const explicitCeiling =
+    typeof args.maxCommandTimeoutMs === "number" &&
+    Number.isFinite(args.maxCommandTimeoutMs) &&
+    args.maxCommandTimeoutMs > 0
+      ? Math.min(MAX_SAFE_TIMEOUT_MS, Math.round(args.maxCommandTimeoutMs))
+      : undefined;
+  const safeBaseMs =
+    typeof args.baseTimeoutMs === "number" &&
+    Number.isFinite(args.baseTimeoutMs) &&
+    args.baseTimeoutMs > 0
+      ? Math.min(MAX_SAFE_TIMEOUT_MS, Math.round(args.baseTimeoutMs))
+      : undefined;
+  const ceilingMs = explicitCeiling !== undefined
+    ? explicitCeiling
+    : args.disableBackgroundDetach && safeBaseMs !== undefined
+      ? safeBaseMs
+      : Math.min(MAX_SAFE_TIMEOUT_MS, Math.max(DEFAULT_MAX_EXEC_SHELL_TIMEOUT_MS, safeBaseMs ?? 0));
+  return Math.min(requestedMs, ceilingMs);
+}
+
 export function execShellExecutionBinding(input: unknown, ctx: CapabilityExecutionContext): string {
   return JSON.stringify({ input, workspaceRoot: ctx.workspaceRoot || process.cwd(),
-    commandTimeoutMs: ctx.commandTimeoutMs, commandOutputLimit: ctx.commandOutputLimit,
+    commandTimeoutMs: ctx.commandTimeoutMs, maxCommandTimeoutMs: ctx.maxCommandTimeoutMs, commandOutputLimit: ctx.commandOutputLimit,
     commandPrefix: ctx.commandPrefix, restrictToWorkspace: ctx.restrictToWorkspace,
-    detachMs: ctx.detachMs, owner: ctx.owner, confirmed: ctx.confirmed,
+    detachMs: ctx.detachMs, disableBackgroundDetach: ctx.disableBackgroundDetach, owner: ctx.owner, confirmed: ctx.confirmed,
     enableDestructiveShellGuard: ctx.enableDestructiveShellGuard,
     blockDestructiveWithoutConfirmation: ctx.blockDestructiveWithoutConfirmation,
     envDigest: createHash("sha256").update(JSON.stringify(process.env)).digest("hex") });
@@ -204,7 +270,14 @@ export const execShellCapability: ExecutableCapability<ExecShellInput, AgentRunt
     // Ephemeral web-hosted sandboxes opt out (`disableBackgroundDetach: true`)
     // so long-running commands cannot escape timeout/abort into orphaned background jobs.
     const background = ctx.disableBackgroundDetach === true ? false : normalized.background === true;
-    const effectiveTimeoutMs = resolveExecShellTimeoutMs(ctx.commandTimeoutMs);
+    const baseTimeoutMs = resolveExecShellTimeoutMs(ctx.commandTimeoutMs);
+    const effectiveTimeoutMs = resolveModelRequestedExecShellTimeoutMs({
+      requestedTimeoutS: normalized.timeout_s,
+      baseTimeoutMs,
+      maxCommandTimeoutMs: ctx.maxCommandTimeoutMs,
+      disableBackgroundDetach: ctx.disableBackgroundDetach === true,
+    });
+    const hasModelTimeout = normalized.timeout_s !== undefined && effectiveTimeoutMs !== undefined;
 
     const executionArgs = {
       workspaceRoot,
@@ -214,12 +287,14 @@ export const execShellCapability: ExecutableCapability<ExecShellInput, AgentRunt
       commandPrefix: ctx.commandPrefix,
       abortSignal: ctx.abortSignal,
       detachMs: ctx.disableBackgroundDetach === true
-        ? Math.max((effectiveTimeoutMs ?? 30_000) + 60_000, 120_000)
+        ? Math.min(MAX_SAFE_TIMEOUT_MS, Math.max((effectiveTimeoutMs ?? 30_000) + 60_000, 120_000))
         : background
           ? 0
           : isImmediateDetachShellCommand({ command })
             ? 0
-            : ctx.detachMs,
+            : hasModelTimeout
+              ? Math.min(MAX_SAFE_TIMEOUT_MS, effectiveTimeoutMs + 60_000)
+              : ctx.detachMs,
       stdin: typeof normalized.input === "string" ? normalized.input : undefined,
       label: typeof normalized.label === "string" ? normalized.label : undefined,
       // Ownership of the turn that invoked this command: an auto-detached

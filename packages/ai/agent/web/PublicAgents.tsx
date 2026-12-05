@@ -1,5 +1,5 @@
 import { memo, useState, useEffect } from "react";
-import { LuArrowUp, LuArrowDown, LuSparkles, LuStar, LuImage } from "react-icons/lu";
+import { ArrowUp as LuArrowUp, ArrowDown as LuArrowDown, Sparkles as LuSparkles, Star as LuStar, Image as LuImage } from "lucide-react";
 import {
   usePublicAgents,
   UsePublicAgentsOptions,

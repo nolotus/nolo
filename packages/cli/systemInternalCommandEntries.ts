@@ -39,6 +39,18 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
         const { runMcpLocalManageCommand } = await import("./mcp/mcpLocalManageCommands");
         return runMcpLocalManageCommand(action, args, ctx.env);
       })),
+    ...Object.entries({
+      devices: "List signed-in devices and storage roles",
+      revoke: "Remotely revoke a device and request local cache wipe",
+      "wal-status": "Inspect R2 WAL shipper & replay status",
+      "wal-replay": "Replay R2 WAL (user, space, or dialog-messages) onto this node",
+      migrate: "Migrate account snapshot & deduplicated blobs to another Nolo node",
+    }).map(([action, description]) =>
+      createContextCommand(["sync", action], description, async (args, ctx) => {
+        const { runSyncCommand } = await import("./syncCommands");
+        return runSyncCommand(action as any, args, ctx.env);
+      }),
+    ),
     createContextCommand(["mcp", "local", "authorize"], "Authorize a local HTTP MCP connection (explicit registration only)", async (args, ctx) => {
       const { runMcpLocalAuthorizeCommand } = await import("./mcp/mcpLocalAuthorizeCommand");
       return runMcpLocalAuthorizeCommand(args, ctx.env);

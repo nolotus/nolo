@@ -12,7 +12,7 @@ import {
 import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
 import { toast } from "app/utils/toast";
-import { LuDownload, LuFileText, LuTable, LuTable2 } from "react-icons/lu";
+import { Download as LuDownload, FileText as LuFileText, Table as LuTable, Table2 as LuTable2 } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { SEPARATOR } from "database/keys";
 import { createTable, addRow } from "render/table/tableStore";

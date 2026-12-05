@@ -15,7 +15,7 @@ import {
   type SubmenuTriggerProps,
 } from "react-aria-components";
 import { Popover } from "./Popover";
-import { LuCheck, LuChevronRight, LuDot } from "react-icons/lu";
+import { Check as LuCheck, ChevronRight as LuChevronRight, Dot as LuDot } from "lucide-react";
 import "./Menu.css";
 
 export function MenuTrigger(props: MenuTriggerProps) {

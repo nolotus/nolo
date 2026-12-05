@@ -1,16 +1,16 @@
-import { useRemoteServers } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useEffect, useState } from "react";
 import { NavLink } from "app/routing";
 import {
-  LuBot,
-  LuFileText,
-  LuImage,
-  LuLayoutDashboard,
-  LuMessageSquare,
-  LuTable,
-  LuTrash2,
-} from "react-icons/lu";
+  Bot as LuBot,
+  FileText as LuFileText,
+  Image as LuImage,
+  LayoutDashboard as LuLayoutDashboard,
+  MessageSquare as LuMessageSquare,
+  Table as LuTable,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import { useTranslation } from "app/i18n/react";
 import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
@@ -41,7 +41,7 @@ const MySharesPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const userId = useUserId();
   const currentToken = useToken();
-  const servers = useRemoteServers();
+  const currentServer = useRemoteServer();
   const [shares, setShares] = useState<ShareSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +56,7 @@ const MySharesPage: React.FC = () => {
 
       try {
         const items = await loadOwnerSharesAcrossServers({
-          servers,
+          currentServer,
           userId,
           token: currentToken,
           pageSize: 200,
@@ -69,7 +69,7 @@ const MySharesPage: React.FC = () => {
         setLoading(false);
       }
     },
-    [currentToken, servers, t, userId]
+    [currentServer, currentToken, t, userId]
   );
 
   useEffect(() => {

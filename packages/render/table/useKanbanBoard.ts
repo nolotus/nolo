@@ -9,12 +9,24 @@ import {
     GRID_DISPLAY_MODE,
     getKanbanTitleColumn,
     isKanbanSequenceColumn,
+    isPreferredKanbanGroupColumn,
     getKanbanGroupColumnCandidates,
     type TableDisplayMode,
 } from "./tableView";
 import type { TableColumn } from "./types";
 
 export type TableViewChoice = "grid" | "kanban" | "map" | "chart" | "form";
+
+export const DEFAULT_KANBAN_VISIBLE_FIELD_LIMIT = 4;
+
+export interface KanbanLane {
+    groupValue: string;
+    groupLabel: string;
+    value: any;
+    rows: any[];
+}
+
+const EMPTY_KANBAN_LANES: KanbanLane[] = [];
 
 export interface UseKanbanBoardOptions {
     tableDisplayMode: TableDisplayMode;
@@ -57,7 +69,7 @@ export function useKanbanBoard({
 }: UseKanbanBoardOptions) {
     const [kanbanDropTargetGroup, setKanbanDropTargetGroup] = useState<string | null>(null);
 
-    // 切换分组列时把 visibleCardColumnNames 重置为 null（恢复默认全部展示），避免旧分组列残留隐藏
+    // 切换分组列时把 visibleCardColumnNames 重置为 null（恢复默认精简展示），避免旧分组列残留隐藏
     const handleSelectGroupColumn = useCallback(
         (colName: string) => {
             setSelectedGroupColumnName?.(colName);
@@ -72,7 +84,18 @@ export function useKanbanBoard({
         [columns]
     );
 
-    // 当前生效的分组列
+    const preferredGroupColumn = useMemo(
+        () => kanbanGroupCandidates.find(isPreferredKanbanGroupColumn) ?? null,
+        [kanbanGroupCandidates]
+    );
+
+    // 仅当表显式配置了看板视图或存在状态/单选/多选等分类列时，才把「看板」常驻在一级视图栏
+    const showKanbanInPrimaryBar =
+        tableDisplayMode.type === "kanban" ||
+        Boolean(statusFilterColumn) ||
+        Boolean(preferredGroupColumn);
+
+    // 当前生效的分组列：优先用户显式选择 > 预设看板视图 > 状态列 > 分类/单选列 > 首个候选列
     const activeGroupColumn = useMemo(() => {
         if (selectedGroupColumnName) {
             const found = columns.find((c) => c.name === selectedGroupColumnName);
@@ -83,17 +106,20 @@ export function useKanbanBoard({
             if (preset) return preset;
         }
         if (statusFilterColumn) return statusFilterColumn;
+        if (preferredGroupColumn) return preferredGroupColumn;
         return kanbanGroupCandidates[0] ?? null;
-    }, [columns, kanbanGroupCandidates, selectedGroupColumnName, statusFilterColumn, tableDisplayMode]);
+    }, [columns, kanbanGroupCandidates, preferredGroupColumn, selectedGroupColumnName, statusFilterColumn, tableDisplayMode]);
 
     const kanbanDisplayMode = useMemo<TableDisplayMode>(() => {
-
         if (!activeGroupColumn) return GRID_DISPLAY_MODE;
         return {
             type: "kanban",
             viewName: tableDisplayMode.type === "kanban" ? tableDisplayMode.viewName : "看板",
             groupColumnName: activeGroupColumn.name,
-            visibleColumnNames: columns.map((column: any) => column.name),
+            visibleColumnNames:
+                tableDisplayMode.type === "kanban" && tableDisplayMode.visibleColumnNames.length > 0
+                    ? tableDisplayMode.visibleColumnNames
+                    : columns.map((column: any) => column.name),
             preferredGroupValues: [],
         };
     }, [activeGroupColumn, columns, tableDisplayMode]);
@@ -132,22 +158,42 @@ export function useKanbanBoard({
         );
     }, [activeGroupColumn, columns, kanbanTitleColumn]);
 
+    // 默认卡片展示字段：优先预设视图声明的列；否则默认最多展示前 4 个关键字段，避免宽表卡片被撑爆
+    const defaultDetailColumns = useMemo(() => {
+        if (allDetailColumns.length === 0) return EMPTY_TABLE_COLUMNS;
+        if (tableDisplayMode.type === "kanban" && tableDisplayMode.visibleColumnNames.length > 0) {
+            const presetVisible = new Set(tableDisplayMode.visibleColumnNames);
+            const matched = allDetailColumns.filter((col) => presetVisible.has(col.name));
+            if (matched.length > 0) return matched;
+        }
+        return allDetailColumns.length > DEFAULT_KANBAN_VISIBLE_FIELD_LIMIT
+            ? allDetailColumns.slice(0, DEFAULT_KANBAN_VISIBLE_FIELD_LIMIT)
+            : allDetailColumns;
+    }, [allDetailColumns, tableDisplayMode]);
+
+    const defaultVisibleCardColumnNames = useMemo(
+        () => defaultDetailColumns.map((col) => col.name),
+        [defaultDetailColumns]
+    );
+
     // 实际渲染在卡片上的列（支持用户通过勾选面板自定义显示/隐藏）
     const kanbanDetailColumns = useMemo(() => {
         if (activeDisplayMode.type !== "kanban") return EMPTY_TABLE_COLUMNS;
         if (Array.isArray(visibleCardColumnNames)) {
-            return allDetailColumns.filter((col) => visibleCardColumnNames.includes(col.name));
+            const visibleSet = new Set(visibleCardColumnNames);
+            return allDetailColumns.filter((col) => visibleSet.has(col.name));
         }
-        return allDetailColumns;
-    }, [activeDisplayMode, allDetailColumns, visibleCardColumnNames]);
+        return defaultDetailColumns;
+    }, [activeDisplayMode, allDetailColumns, defaultDetailColumns, visibleCardColumnNames]);
 
     // Lanes identify exact typed values, not display labels. Multi-select lanes
     // represent complete selections: moving replaces the selection with an exact
     // copy of the target combination (never a comma-joined, lossy string).
-    const lanes = useMemo(() => {
-        if (!activeGroupColumn) return [];
+    // 性能优化：仅在看板视图激活时计算泳道，避免表格视图下每次渲染/编辑重复遍历行和 JSON.stringify。
+    const lanes = useMemo<KanbanLane[]>(() => {
+        if (activeDisplayMode.type !== "kanban" || !activeGroupColumn) return EMPTY_KANBAN_LANES;
         const column = activeGroupColumn;
-        const map = new Map<string, { groupValue: string; groupLabel: string; value: any; rows: any[] }>();
+        const map = new Map<string, KanbanLane>();
         const add = (raw: any, row?: any) => {
             const value = raw == null || raw === "" || (Array.isArray(raw) && raw.length === 0)
                 ? (column.type === "multi_select" ? [] : null) : raw;
@@ -172,9 +218,9 @@ export function useKanbanBoard({
         for (const row of rows) add(row[column.name]);
         for (const row of filteredRows) add(row[column.name], row);
         return [...map.values()];
-    }, [activeGroupColumn, statusFilterColumn, statusFilterOptions, rows, filteredRows]);
+    }, [activeDisplayMode.type, activeGroupColumn, statusFilterColumn, statusFilterOptions, rows, filteredRows]);
 
-    const kanbanGroups = activeDisplayMode.type === "kanban" ? lanes : [];
+    const kanbanGroups = lanes;
     const moveToLane = useCallback((dbKey: string, laneKey: string) => {
         if (!activeGroupColumn || activeDisplayMode.type !== "kanban") return;
         const row = rows.find((r) => r.dbKey === dbKey);
@@ -319,12 +365,14 @@ export function useKanbanBoard({
         kanbanDisplayMode,
         kanbanTitleColumn,
         canUseKanbanView,
+        showKanbanInPrimaryBar,
         kanbanGroupCandidates,
         activeGroupColumn,
         effectiveGroupColumnName: activeGroupColumn?.name ?? "",
         activeViewChoice,
         activeDisplayMode,
         allDetailColumns,
+        defaultVisibleCardColumnNames,
         kanbanDetailColumns,
         kanbanGroups,
         kanbanDropTargetGroup,

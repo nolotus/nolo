@@ -1,5 +1,5 @@
 import React from "react";
-import { LuTrash2 } from "react-icons/lu";
+import { Trash2 as LuTrash2 } from "lucide-react";
 import Button from "render/web/ui/Button";
 
 type MyContentCollectionBatchBarProps = {

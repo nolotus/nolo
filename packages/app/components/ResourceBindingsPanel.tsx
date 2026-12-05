@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  LuDatabase,
-  LuLink2,
-  LuLoader,
-  LuRefreshCw,
-  LuShieldAlert,
-  LuTrash2,
-} from "react-icons/lu";
+  Database as LuDatabase,
+  Link2 as LuLink2,
+  Loader as LuLoader,
+  RefreshCw as LuRefreshCw,
+  ShieldAlert as LuShieldAlert,
+  Trash2 as LuTrash2,
+} from "lucide-react";
 import type {
   AppBindingReceipt,
   AppBindingsListResult,

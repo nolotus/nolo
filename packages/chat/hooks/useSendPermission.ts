@@ -7,6 +7,7 @@ import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { getActiveDialogAgentId } from "chat/dialog/dialogAgents";
 import { resolveDialogAutoAgentConfig } from "chat/dialog/dialogAgentPolicy";
 import { getModelPricing } from "ai/llm/getPricing";
+import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
 
 import { extractCustomId } from "core/prefix";
 import { useMemo } from "react";
@@ -45,7 +46,9 @@ export const useSendPermission = (userBalance: number = 0) => {
   const isCustomApi =
     agentConfig?.apiSource === "custom" ||
     Boolean(agentConfig?.customProviderUrl);
-  const isCliApi = agentConfig?.apiSource === "cli";
+  const isCliApi = agentConfig
+    ? resolveAgentProviderMode(agentConfig) === "cli"
+    : false;
   // Subscription OAuth providers are billed by upstream subscription, not per-token.
   const SUBSCRIPTION_OAUTH_REFS = new Set([
     "cursor", "chatgpt", "xai", "antigravity", "claude",

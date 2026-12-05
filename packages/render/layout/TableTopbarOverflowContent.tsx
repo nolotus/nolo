@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "app/i18n/react";
-import { LuCircleAlert, LuShare2 } from "react-icons/lu";
+import { CircleAlert as LuCircleAlert, Share2 as LuShare2 } from "lucide-react";
 
 type TableTopbarOverflowContentProps = {
   shareStatusText: string;

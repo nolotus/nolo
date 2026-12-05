@@ -8,7 +8,7 @@ import {
   type Location as RouterLocation,
 } from "app/routing";
 import { useTranslation } from "app/i18n/react";
-import { LuX } from "react-icons/lu";
+import { X as LuX } from "lucide-react";
 import { BaseModal } from "render/web/ui/modal/BaseModal";
 import { Tabs, TabList, Tab } from "render/web/ui/Tabs";
 import { useIsMobile } from "app/hooks/useIsMobile";
