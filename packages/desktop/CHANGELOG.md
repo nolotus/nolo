@@ -1,4 +1,11 @@
 
+## 0.277.1 (2026-12-05)
+
+### Bug Fixes
+
+* **desktop:** extract bundled ripgrep zip via ZipFile on Windows ([4474cdc](https://github.com/nolotus/bun-nolo/commit/4474cdc54219fe5e041696ea8e1b2efa62dc93f4))
+
+
 ## 0.277.0 (2026-12-05)
 
 ### Features

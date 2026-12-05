@@ -99,17 +99,30 @@ async function extractTarGz(archivePath: string, destDir: string) {
 async function extractZip(archivePath: string, destDir: string) {
   await mkdir(destDir, { recursive: true });
   if (process.platform === "win32") {
+    // Avoid PowerShell 5.1 loading pwsh 7's Microsoft.PowerShell.Archive module
+    // via inherited PSModulePath (which fails with MethodCountCouldNotFindBest on
+    // the 3-arg .NET Core ExtractToDirectory overload).
     const proc = Bun.spawn(
       [
         "powershell",
         "-NoProfile",
         "-Command",
-        `Expand-Archive -Path "${archivePath}" -DestinationPath "${destDir}" -Force`,
+        "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:NOLO_ZIP_SRC, $env:NOLO_ZIP_DST)",
       ],
-      { stdout: Bun.stderr, stderr: "inherit" },
+      {
+        stdout: Bun.stderr,
+        stderr: "inherit",
+        env: {
+          ...process.env,
+          NOLO_ZIP_SRC: archivePath,
+          NOLO_ZIP_DST: destDir,
+        },
+      },
     );
     const code = await proc.exited;
-    if (code !== 0) throw new Error(`Expand-Archive failed for ${archivePath}`);
+    if (code !== 0) {
+      throw new Error(`ZipFile::ExtractToDirectory failed for ${archivePath} (exit ${code})`);
+    }
     return;
   }
   const proc = Bun.spawn(["unzip", "-o", archivePath, "-d", destDir], {
