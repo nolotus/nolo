@@ -52,6 +52,16 @@ function createSwappableTransport(initialPort: MessagePort): SwappableTransportH
         }
         return current.invoke<T>(alias, operation, payload, options);
       },
+      invokeStream(alias, operation, payload, options) {
+        if (closedByUser || !current.invokeStream) {
+          return {
+            async *[Symbol.asyncIterator]() {
+              throw new NoloSdkError("CHANNEL_CLOSED", "App runtime channel is closed");
+            },
+          };
+        }
+        return current.invokeStream(alias, operation, payload, options);
+      },
       close() {
         closedByUser = true;
         current.close?.();
@@ -185,3 +195,36 @@ window.NoloAppSdk = {
     return pendingClientPromise;
   },
 };
+
+// Optional runtime diagnostics forwarder (active ONLY during screenshot verification with __diag_id)
+(function installIframeDiagnosticsForwarder() {
+  try {
+    if (typeof window === "undefined" || !window.parent || window.parent === window) return;
+    if (!new URLSearchParams(window.location.search).has("__diag_id")) return;
+    const send = (kind: "console_error" | "page_error" | "failed_request", message: string) => {
+      try {
+        window.parent.postMessage({ version: 1, type: "nolo:runtime:diagnostic", kind, message: String(message).slice(0, 300) }, "*");
+      } catch {
+        // Ignore postMessage errors if parent is unreachable.
+      }
+    };
+    window.addEventListener("error", (ev) => {
+      send("page_error", ev.message || (ev.error instanceof Error ? ev.error.message : "App script error"));
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      const r = ev.reason;
+      send("page_error", r instanceof Error ? r.message : String(r ?? "Unhandled promise rejection"));
+    });
+    const origErr = console.error.bind(console);
+    console.error = (...args: unknown[]) => {
+      try {
+        send("console_error", args.map((a) => (a instanceof Error ? a.message : typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+      } catch {
+        send("console_error", String(args[0] ?? "console.error"));
+      }
+      origErr(...args);
+    };
+  } catch {
+    // Ignore in non-browser environments.
+  }
+})();

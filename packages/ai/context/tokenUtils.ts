@@ -2,23 +2,32 @@
 
 /**
  * 简单的 Token 估算工具。
- * 
+ *
  * 规则：
- * - 中文字符：约 1.5 tokens/字
+ * - 中文字符（U+4E00..U+9FA5, U+3400..U+4DBF）：约 1.5 tokens/字
  * - 英文及其他字符：约 0.25 tokens/字符（即 4 字符 ≈ 1 token）
- * 
+ *
  * 这是一个粗略估算，精确值需要使用 tiktoken 等库。
  */
 
 /**
- * 估算文本的 Token 数量
+ * 估算文本的 Token 数量（零分配单遍 charCodeAt 扫描，避免大上下文下正则 .match 分配数万字符串数组）。
  */
 export const estimateTokenCount = (text: string): number => {
-    if (!text) return 0;
+    const len = text ? text.length : 0;
+    if (len === 0) return 0;
 
-    // 匹配中文字符（包括常用汉字范围）
-    const chineseChars = (text.match(/[\u4e00-\u9fa5\u3400-\u4dbf]/g) || []).length;
-    const otherChars = text.length - chineseChars;
+    let chineseChars = 0;
+    for (let i = 0; i < len; i++) {
+        const code = text.charCodeAt(i);
+        if (
+            (code >= 0x4e00 && code <= 0x9fa5) ||
+            (code >= 0x3400 && code <= 0x4dbf)
+        ) {
+            chineseChars++;
+        }
+    }
+    const otherChars = len - chineseChars;
 
     // 中文 1.5 token/字，其他 0.25 token/字符
     return Math.ceil(chineseChars * 1.5 + otherChars * 0.25);
@@ -28,7 +37,12 @@ export const estimateTokenCount = (text: string): number => {
  * 估算多个文本的 Token 总数
  */
 export const estimateTotalTokens = (texts: (string | undefined | null)[]): number => {
-    return texts.reduce((sum, text) => sum + estimateTokenCount(text || ""), 0);
+    let sum = 0;
+    for (let i = 0; i < texts.length; i++) {
+        const text = texts[i];
+        if (text) sum += estimateTokenCount(text);
+    }
+    return sum;
 };
 
 /**

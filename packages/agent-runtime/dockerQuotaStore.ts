@@ -10,7 +10,7 @@
 import { join, resolve, dirname } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from "node:fs";
-import { loadProfileConfig, getProfileTokens } from "../cli/client/profileConfig";
+import { loadProfileConfig, getProfileTokens } from "./profileConfig";
 
 export interface DockerQuotaRecord {
   key: string;

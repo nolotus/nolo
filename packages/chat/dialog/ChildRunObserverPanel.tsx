@@ -1,23 +1,23 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   Activity as LuActivity,
   ChevronLeft as LuChevronLeft,
   ChevronRight as LuChevronRight,
   RefreshCw as LuRefreshCw,
 } from "lucide-react";
-import { DialogAgentSummary } from "ai/agent/web/DialogAgentSummary";
-import type { Agent } from "app/types";
+import { DialogAgentSummary } from "ai-web/agent/DialogAgentSummary";
+import type { Agent } from "app-contracts/types";
 import type { Message } from "chat/messages/types";
 import { childRunObserverFallback } from "./childRunObserverLabels";
 import { projectPersistedChildRuns } from "./persistedChildRuns";
-import { useLocation, useNavigate } from "app/routing";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { resolveAgentRunStatusKind } from "core/agentRunStatusKind";
 import { resolveAgentRunStatusLabel } from "chat/messages/toolPresentation";
 import { buildDialogUrl } from "./dialogUrl";
 import { useMediaQuery } from "app/hooks/useMediaQuery";
-import type { ClientAgentThread } from "ai/agent/web/agentDisplayUtils";
+import type { ClientAgentThread } from "ai-web/agent/agentDisplayUtils";
 import { useToken } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { ChildRunDetailModal, type ChildRunDetailTarget } from "./ChildRunDetailModal";

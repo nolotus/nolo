@@ -1,7 +1,7 @@
 // render/web/ui/GuestGuide.tsx
 import React from "react";
-import { Link } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { Link } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Bot as LuBot, LogIn as LuLogIn, UserPlus as LuUserPlus } from "lucide-react";
 import Button from "render/web/ui/Button";
 

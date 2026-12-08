@@ -40,8 +40,8 @@ export const createDialogFunc = async (
     const dialogConfig = await createDialogAction(
         {
             // TODO: 后续改为 [agentKey, ...subAgents] 组合，支持多 Agent 协作
-            // 目前仅使用主 agentKey 作为 cybots[0]
-            cybots: [agentKey],
+            // 目前仅使用主 agentKey 作为 agentKeys[0]
+            agentKeys: [agentKey],
             title: title ?? `Dialog with ${agentKey}`,
         },
         { getState, dispatch }

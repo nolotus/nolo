@@ -33,7 +33,7 @@ export function useAgentDialog(
       ]);
       const result = await dispatch(
         createDialog({
-          cybots: [agentKey],
+          agentKeys: [agentKey],
           ...(spaceId ? { spaceId } : {}),
           ...(preferredServerOrigin ? { preferredServerOrigin } : {}),
         }) as any

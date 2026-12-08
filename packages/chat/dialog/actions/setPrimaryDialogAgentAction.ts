@@ -1,7 +1,7 @@
 import { patch, selectById } from "database/dbSlice";
 import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import {
   getPrimaryDialogAgentId,
   replacePrimaryDialogAgentId,
@@ -42,8 +42,8 @@ export const setPrimaryDialogAgentAction = async (
     ? {
         agentMode: "fixed" as const,
         primaryAgentKey: agentId,
-        cybots: replacePrimaryDialogAgentId(
-          dialogConfig.cybots || [],
+        agentKeys: replacePrimaryDialogAgentId(
+          dialogConfig.agentKeys || [],
           agentId,
         ),
         updatedAt: formatLocalIso(new Date()),
@@ -51,7 +51,7 @@ export const setPrimaryDialogAgentAction = async (
     : {
         agentMode: "auto" as const,
         primaryAgentKey: undefined,
-        cybots: [],
+        agentKeys: [],
         updatedAt: formatLocalIso(new Date()),
       };
 

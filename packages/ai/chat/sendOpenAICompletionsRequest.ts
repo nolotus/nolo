@@ -386,7 +386,6 @@ async function finalizeStream(
         thinkContent: state.reasoningBuffer,
         role: "assistant",
         agentKey: ctx.agentConfig.dbKey,
-        cybotKey: ctx.agentConfig.dbKey,
         ...(asOptionalTrimmedString(ctx.agentConfig?.name)
           ? { agentName: asOptionalTrimmedString(ctx.agentConfig?.name) }
           : {}),
@@ -614,7 +613,6 @@ function emitStreamingUpdate(
       thinkContent: state.reasoningBuffer,
       role: "assistant",
       agentKey: ctx.agentConfig.dbKey,
-      cybotKey: ctx.agentConfig.dbKey,
       ...(asOptionalTrimmedString(ctx.agentConfig?.name)
         ? { agentName: asOptionalTrimmedString(ctx.agentConfig?.name) }
         : {}),
@@ -825,7 +823,7 @@ async function persistInvalidToolCallResults(
       content: selfHealContent,
       toolCallId: callId,
       thinkContent: "",
-      cybotKey: ctx.agentConfig.dbKey,
+      agentKey: ctx.agentConfig.dbKey,
       isStreaming: false,
       toolName,
       parentMessageId: ctx.messageId,
@@ -1194,7 +1192,6 @@ export const sendOpenAICompletionsRequest = async ({
           content: "",
           role: "assistant",
           agentKey: agentConfig.dbKey,
-          cybotKey: agentConfig.dbKey,
           ...(asOptionalTrimmedString(agentConfig?.name)
             ? { agentName: asOptionalTrimmedString(agentConfig?.name) }
             : {}),
@@ -1243,7 +1240,6 @@ export const sendOpenAICompletionsRequest = async ({
             content: "",
             role: "assistant",
             agentKey: agentConfig.dbKey,
-            cybotKey: agentConfig.dbKey,
             ...(activeMessageMetadata ?? {}),
             isStreaming: true,
             retryProgress: info,
@@ -1270,7 +1266,6 @@ export const sendOpenAICompletionsRequest = async ({
           content: "",
           role: "assistant",
           agentKey: agentConfig.dbKey,
-          cybotKey: agentConfig.dbKey,
           ...(asOptionalTrimmedString(agentConfig?.name)
             ? { agentName: asOptionalTrimmedString(agentConfig?.name) }
             : {}),

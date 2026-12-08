@@ -552,8 +552,8 @@ export const deleteRow = createTableCommand(
       }
 
       const stateObj = getState ? getState() : {};
-      const { currentServer, syncServers } = getRuntimeServerContext(stateObj);
-      const servers = resolveReplicationServers(currentServer, syncServers);
+      const { currentServer } = getRuntimeServerContext(stateObj);
+      const servers = resolveReplicationServers(currentServer);
       scheduleWriteReplication(
         servers,
         {

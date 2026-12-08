@@ -4,7 +4,7 @@ import path from "node:path";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { createServer as createTlsServer, type SecureContextOptions } from "node:tls";
 import { toErrorMessage } from "core/errorMessage";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 
 import { createCliAuthorityBrokerClient } from "./cliAuthorityBrokerClient";
 import {

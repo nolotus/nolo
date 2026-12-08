@@ -25,8 +25,6 @@ const _runtimeBootstrapServer =
     : undefined;
 
 export const initialState: SettingState = {
-  isAutoSync: false,
   currentServer:
     _runtimeBootstrapServer ?? (isProduction ? SERVERS.MAIN : SERVERS.US),
-  syncServers: [],
 };

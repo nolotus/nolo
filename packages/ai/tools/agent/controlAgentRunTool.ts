@@ -39,9 +39,9 @@ export type ControlAgentRunAction = (typeof CONTROL_AGENT_RUN_ACTIONS)[number] |
 
 /** 每个 action 在 `action` 参数描述里的那一句（顺序由调用方给的 actions 决定）。 */
 const ACTION_DESCRIPTIONS: Record<ControlAgentRunAction, string> = {
-    recoverPreparedWriter: "recoverPreparedWriter=仅本地按 attemptId 释放 prepared writer（不杀进程/无 force）",
+    recoverPreparedWriter: "recoverPreparedWriter=本地按 attemptId 释 prepared writer",
     list: "list=列 run",
-    status: "status=查单条 run 状态 + 可选日志；终态看 resultFile（readFile lines:\"1-60\"，按需续读），缺失=无结论",
+    status: "status=查单条 run 状态 + 可选日志（终态读 resultFile lines:\"1-60\" 按需续读）",
     stop: "stop=取消",
     append: "append=追加指令（运行中入队/终态续跑）",
     wait: "wait=阻塞等终态（SSE）",
@@ -54,7 +54,7 @@ const ACTION_DESCRIPTIONS: Record<ControlAgentRunAction, string> = {
  * 失败详情是什么」，不承担等待完成或常规进度跟踪。
  */
 const WAKE_STATUS_ACTION_DESCRIPTION =
-    "status=诊断（怀疑卡死/失败后看详情/日志）：终态看 resultFile（lines:\"1-60\"，按需续读），缺失=无结论；禁止连续 status 查询等待完成";
+    "status=仅诊断（怀疑卡死或失败后看详情/日志，终态读 resultFile lines:\"1-60\" 按需续读，禁止连续 status 查询等待完成）";
 
 /**
  * 按环境裁剪后的 controlAgentRun schema。
@@ -80,12 +80,12 @@ export function buildControlAgentRunFunctionSchema(opts?: {
     return {
         name: "controlAgentRun",
         description:
-            "控制后台 run。" +
+            "控管后台 run。" +
             (wake
-                ? "有终态唤醒（terminal wake），派发后直接收尾，不用于等待完成或持续跟踪进度，不要用连续查状态代替等待；仅控管与诊断。"
+                ? "终态唤醒（terminal wake），派发后直接收尾，仅控管与诊断，不用于等待完成或持续跟踪进度，不要用连续查状态代替等待。"
                 : hasWait
-                    ? "跟进度、等结果、追加指令或叫停；阻塞等待（wait action）冻结对话，仅限 <100s 且急用/用户要求同步/无并行。"
-                    : "追进度、追加指令或叫停。"),
+                    ? "查进度/等结果/追加/叫停；阻塞等待（wait action）仅限 <100s 急用/同步/无并行。"
+                    : "查进度、追加指令或叫停。"),
         parameters: {
             type: "object",
             properties: {

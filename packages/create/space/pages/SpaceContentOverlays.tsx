@@ -1,7 +1,7 @@
 import React from "react";
 import { ChevronUp as LuChevronUp } from "lucide-react";
-import { TFunction } from "app/i18n/fastI18n";
-import { SpaceContent as SpaceContentType } from "app/types";
+import { TFunction } from "app-contracts/i18n/fastI18n";
+import { SpaceContent as SpaceContentType } from "app-contracts/types";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import FilePage from "render/page/FilePage";
 import TablePreviewDialog from "render/web/ui/modal/TablePreviewDialog";

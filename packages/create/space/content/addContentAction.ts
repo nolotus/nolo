@@ -1,7 +1,7 @@
 // 文件路径: create/space/actions/addContentAction.ts
 
 import type { SpaceId } from "create/space/types";
-import type { SpaceData, SpaceContent, ContentType, FileCategory } from "app/types";
+import type { SpaceData, SpaceContent, ContentType, FileCategory } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { read, patch } from "database/dbSlice";

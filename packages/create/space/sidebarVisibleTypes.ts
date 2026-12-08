@@ -1,4 +1,4 @@
-import type { SpaceContent } from "app/types";
+import type { SpaceContent } from "app-contracts/types";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 

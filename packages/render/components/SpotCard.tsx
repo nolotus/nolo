@@ -1,6 +1,6 @@
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
-import { NavLink } from "app/routing";
+import { NavLink } from "app-contracts/routing";
 import Avatar from "render/web/ui/Avatar";
 import { spotCardStyles } from "./spotCard.styles";
 

@@ -21,6 +21,7 @@ import {
   type ProcessTaskEventLogOptions,
   type ProcessTaskStatus,
 } from "./processTask";
+import type { ProcessTerminalNotice } from "core/chat/processTerminalNoticeTypes";
 import type { ProcessTaskResultCapsule } from "./processTaskResult";
 import type { ProcessOwner } from "./processOwnership";
 import type { ProcessLiveOutput } from "./processOutput";
@@ -157,26 +158,7 @@ function mintTaskId(pid: number): string {
 }
 
 /** A terminal-state notification pushed to TUI consumers (see onProcessTerminal). */
-export type ProcessTerminalNotice = {
-  taskId: string;
-  pid: number;
-  label: string;
-  command: string;
-  /** Registry status axis value at the terminal transition. */
-  status: "stopped" | "exited" | "failed";
-  exitCode?: number;
-  /**
-   * True once the envelope has been promoted to a background task (execShell detach).
-   * Ambient processes (launchProcess) have promoted === false and are notice-only.
-   */
-  promoted?: boolean;
-  /**
-   * Bounded stdout/stderr result captured at the terminal transition. Present
-   * only for promoted execShell detach exits (the close path builds it before
-   * markExited fires); absent for ambient launchProcess tasks and user kills.
-   */
-  resultCapsule?: ProcessTaskResultCapsule;
-};
+export type { ProcessTerminalNotice };
 
 export type ProcessTerminalListener = (notice: ProcessTerminalNotice) => void;
 

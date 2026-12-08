@@ -39,6 +39,7 @@ export const CEF_DUPLICATE_NAMES = [
   "icudtl.dat",
   "chrome_100_percent.pak",
   "chrome_200_percent.pak",
+  "v8_context_snapshot.bin",
 ] as const;
 
 /** 应用 i18n 支持语言（packages/app/i18n/types.ts）。 */
@@ -155,7 +156,12 @@ const extractTarZst = async (archivePath: string, destDir: string): Promise<void
   }
 };
 
-export const repackTarZst = async (appRootDirName: string, srcDir: string, archivePath: string): Promise<void> => {
+export const repackTarZst = async (
+  appRootDirName: string,
+  srcDir: string,
+  archivePath: string,
+  options: { zstdLevel?: string } = {},
+): Promise<void> => {
   // --format=ustar：与上游 electrobun 2.0.4 的发布归档格式保持一致（hutch
   // appendBundleTarArgs 在 linux 平台同样追加 --format=ustar）。
   // GNU tar 默认格式对 >100 字符的路径写 longname 'L'/'K' 记录，自解压器不支持，
@@ -172,7 +178,17 @@ export const repackTarZst = async (appRootDirName: string, srcDir: string, archi
       "--format=ustar", "--sort=name", "--numeric-owner", "--owner=0", "--group=0",
       "-cf", archivePath, "-C", srcDir, appRootDirName,
     ],
-    { stdout: "inherit", stderr: "inherit" },
+    {
+      stdout: "inherit",
+      stderr: "inherit",
+      env: {
+        ...process.env,
+        // Avoid regressing Electrobun's high zstd compression down to default level 3;
+        // level 15 + multithreaded (-T0) keeps repack fast while cutting ~30-50 MB.
+        ZSTD_CLEVEL: options.zstdLevel?.trim() || process.env.NOLO_ZSTD_LEVEL?.trim() || "15",
+        ZSTD_NBTHREADS: "0",
+      },
+    },
   );
   if ((await proc.exited) !== 0) {
     throw new Error(`tar repack failed for ${archivePath}`);
@@ -185,6 +201,7 @@ export const repackTarZst = async (appRootDirName: string, srcDir: string, archi
  */
 export const trimLinuxPayloadArtifacts = async (
   artifactDir: string,
+  options: { zstdLevel?: string } = {},
 ): Promise<LinuxTrimReport[]> => {
   const tarballs = (await readdir(artifactDir))
     .filter((name) => name.includes("linux") && name.endsWith(".tar.zst"));
@@ -225,7 +242,7 @@ export const trimLinuxPayloadArtifacts = async (
         bytesAfter: 0,
       };
       await trimLinuxAppRoot(appRoot, report);
-      await repackTarZst(appRootName, tempDir, archivePath);
+      await repackTarZst(appRootName, tempDir, archivePath, { zstdLevel: options.zstdLevel });
       report.bytesAfter = statSync(archivePath).size;
       reports.push(report);
     });

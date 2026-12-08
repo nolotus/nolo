@@ -68,7 +68,8 @@ export const formatShareTime = (timestamp: number): string => {
 const findAgentKeyInMessages = (messages: unknown[]): string => {
   for (const raw of messages) {
     if (!raw || typeof raw !== "object") continue;
-    const key = toSafeAgentKey((raw as Record<string, unknown>).cybotKey);
+    const msg = raw as Record<string, unknown>;
+    const key = toSafeAgentKey(msg.agentKey) || toSafeAgentKey(msg.sourceAgentKey);
     if (key) return key;
   }
   return "";
@@ -92,7 +93,6 @@ const findAgentNameInMessages = (messages: unknown[]): string => {
     const msg = raw as Record<string, unknown>;
     const name =
       toSafeString(msg.agentName) ||
-      toSafeString(msg.cybotName) ||
       toSafeString(msg.sourceAgentName);
     if (name) return name;
   }
@@ -106,7 +106,6 @@ const findAgentNameInArray = (items: unknown[]): string => {
     const name =
       toSafeString(item.name) ||
       toSafeString(item.agentName) ||
-      toSafeString(item.cybotName) ||
       toSafeString(item.sourceAgentName);
     if (name) return name;
   }
@@ -114,7 +113,7 @@ const findAgentNameInArray = (items: unknown[]): string => {
 };
 
 export const extractAgentInfo = (
-  type: ShareType,
+  _type: ShareType,
   data: Record<string, unknown>
 ): { sourceAgentKey?: string; sourceAgentName?: string } => {
   const meta = data.meta as Record<string, unknown> | undefined;
@@ -125,8 +124,6 @@ export const extractAgentInfo = (
     meta?.agentKey,
     data.sourceAgentKey,
     data.agentKey,
-    data.cybotKey,
-    type === "cybot" ? (data.dbKey ?? data.id) : undefined,
   ];
 
   let agentKey = "";
@@ -136,8 +133,8 @@ export const extractAgentInfo = (
   }
 
   // Fallback: search in arrays
-  if (!agentKey && Array.isArray(data.cybots)) {
-    agentKey = findAgentKeyInArray(data.cybots);
+  if (!agentKey && Array.isArray(data.agents)) {
+    agentKey = findAgentKeyInArray(data.agents);
   }
   if (!agentKey && Array.isArray(data.messages)) {
     agentKey = findAgentKeyInMessages(data.messages as unknown[]);
@@ -150,11 +147,8 @@ export const extractAgentInfo = (
   const nameCandidates: unknown[] = [
     meta?.sourceAgentName,
     meta?.agentName,
-    meta?.cybotName,
     data.sourceAgentName,
     data.agentName,
-    data.cybotName,
-    type === "cybot" ? data.name : undefined,
   ];
 
   let agentName = "";
@@ -162,8 +156,8 @@ export const extractAgentInfo = (
     agentName = toSafeString(candidate);
     if (agentName) break;
   }
-  if (!agentName && Array.isArray(data.cybots)) {
-    agentName = findAgentNameInArray(data.cybots);
+  if (!agentName && Array.isArray(data.agents)) {
+    agentName = findAgentNameInArray(data.agents);
   }
   if (!agentName && Array.isArray(data.messages)) {
     agentName = findAgentNameInMessages(data.messages as unknown[]);
@@ -198,9 +192,6 @@ export const extractCoverImage = (
   type: ShareType,
   data: Record<string, unknown>
 ): string | undefined => {
-  if (type === DataType.IMAGE) {
-    return toNonEmptyString(data.url);
-  }
   if (type === DataType.APP) {
     return toNonEmptyString(data.coverImage);
   }

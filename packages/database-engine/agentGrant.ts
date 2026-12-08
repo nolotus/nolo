@@ -1,4 +1,4 @@
-import { createAgentGrantKey } from "database/keys";
+import { createAgentGrantKey } from "core/db/keys";
 import { asOptionalTrimmedString } from "core/optionalString";
 
 export type AgentGrantRecord = {

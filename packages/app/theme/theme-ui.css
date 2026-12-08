@@ -1,7 +1,7 @@
-/* Theme UI — ThemePicker, DarkModeSwitch, GlobalBaseStyles */
+/* Theme UI — ThemePicker, DarkModeSwitch, global base tokens */
 
 
-/* ── GlobalBaseStyles ────────────────────────────────── */
+/* ── Global Base Styles ──────────────────────────────── */
 
 /* Limited first-paint safety net: only background/text match the default nature palette.
    If the external bootstrap is missing (404), --primary, --textSecondary,

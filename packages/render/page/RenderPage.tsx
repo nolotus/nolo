@@ -9,10 +9,10 @@ import React, {
   useState,
   useRef,
 } from "react";
-import { useSearchParams } from "app/routing";
+import { useSearchParams } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
-import { useTranslation } from "app/i18n/react";
-import { toast } from "app/utils/toast"
+import { useTranslation } from "app-contracts/i18n/react";
+import { toast } from "app-contracts/toast"
 import { useCouldEdit } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";
 

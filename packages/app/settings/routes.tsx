@@ -62,7 +62,8 @@ const SettingsRouteEntry: React.FC = () => {
   const location = useLocation();
   const pathname = location.pathname.replace(/\/$/, "");
   const target = pathname === "/settings/system-skills" ? "/plugins/agent-capabilities"
-    : pathname === "/settings/data-sources" ? "/plugins/data-sources" : null;
+    : pathname === "/settings/data-sources" ? "/plugins/data-sources"
+    : (pathname === "/setting/memory" || pathname === "/settings/memory") ? "/memory" : null;
   if (!target) return withSuspense(<SettingLayout />);
   // backgroundLocation belongs to the settings overlay, not an independent
   // plugin page. Carry other navigation context without keeping that overlay alive.

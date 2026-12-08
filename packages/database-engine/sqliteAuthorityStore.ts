@@ -1,5 +1,7 @@
 import { Database, type Statement } from "bun:sqlite";
+import { MAX_AUTHORITY_BATCH_GET_KEYS } from "./authorityStoreTypes";
 import type {
+  AuthorityBatchGetItem,
   AuthorityBatchOperation,
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
@@ -89,6 +91,40 @@ export function createSqliteAuthorityStore(dbPath: string): AuthorityStore {
         throw err;
       }
       return decodeValue(row.value);
+    },
+    async batchGet(keys: string[]): Promise<AuthorityBatchGetItem[]> {
+      if (!Array.isArray(keys)) {
+        throw new Error("batchGet keys must be an array");
+      }
+      if (keys.length === 0) return [];
+      if (keys.length > MAX_AUTHORITY_BATCH_GET_KEYS) {
+        throw new Error(`batchGet exceeds maximum batch size (${MAX_AUTHORITY_BATCH_GET_KEYS})`);
+      }
+
+      const uniqueKeys: string[] = [];
+      const keyToIdx = new Map<string, number>();
+      for (const key of keys) {
+        if (typeof key !== "string") {
+          throw new Error("batchGet keys must be strings");
+        }
+        if (!keyToIdx.has(key)) {
+          keyToIdx.set(key, uniqueKeys.length);
+          uniqueKeys.push(key);
+        }
+      }
+
+      const select = selectValueStmt!;
+      const uniqueItems = db!.transaction(() =>
+        uniqueKeys.map((key): AuthorityBatchGetItem => {
+          const row = select.get(key);
+          if (!row) {
+            return { ok: false, error: { code: "NOT_FOUND", message: "Key not found" } };
+          }
+          return { ok: true, value: decodeValue(row.value) };
+        }),
+      )();
+
+      return keys.map((k) => uniqueItems[keyToIdx.get(k)!]!);
     },
     async put(key: string, value: unknown) {
       insertStmt!.run(key, encodeValue(value));

@@ -4,7 +4,7 @@ import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId, DEVICE_LOCAL_OWNER_ID } f
 import { parseDialogKey } from "database/dialogKey";
 import { pinnedFirst, toTimestamp } from "app/utils/myContentItems";
 import spaceLocale from "create/space/space.locale";
-import { Language } from "app/i18n/types";
+import { Language } from "app-contracts/i18n/types";
 import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
 export const OTHER_SPACES_GROUP = "__other_spaces__";
 import type { WorkDialogFlatRow } from "./workDialogHierarchyView";

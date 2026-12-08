@@ -244,7 +244,7 @@ export async function runAgentDeleteCommand(
       });
     } catch (error) {
       const msg = toErrorMessage(error);
-      output.write(`[nolo] agent delete fan-out failed: ${msg}\n`);
+      output.write(`[nolo] agent delete failed: ${msg}\n`);
       return 1;
     }
   }

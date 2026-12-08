@@ -9,6 +9,7 @@
  */
 
 import { BUILTIN_DIALOG_LLM_CHAT_FALLBACK_MODEL, BUILTIN_TITLE_LLM_CONFIG } from "../chat/dialog/actions/builtinDialogLlm";
+import { redactTextForAuxLlm } from "../chat/dialog/actions/redactForAuxLlm";
 import { isInternalNoticeMessage } from "../ai/agent/dispatchIntent";
 import { normalizeDialogTitle } from "../chat/dialog/dialogTitle";
 import type { AgentRuntimeChatMessage } from "./types";
@@ -87,7 +88,7 @@ export async function generateLocalDialogTitle(
       return true;
     })
     .map((m) => {
-      const content = m.content.length > 500 ? `${m.content.slice(0, 500)}...` : m.content;
+      const content = redactTextForAuxLlm(m.content, 500);
       return { role: m.role, content };
     });
 

@@ -1,4 +1,4 @@
-import type { RuntimeServerSnapshot } from "app/settings/runtimeServerStore";
+import type { RuntimeServerSnapshot } from "app-contracts/runtimeServerStore";
 // 文件路径: chat/messages/toolThunks.ts
 
 import { createActionAsyncThunk } from "core/plainAsyncThunk";
@@ -582,7 +582,7 @@ export const handleToolCalls = createActionAsyncThunk(
         content: JSON.stringify({ pending: true }),
         toolCallId,
         thinkContent: "",
-        cybotKey: agentConfig.dbKey,
+        agentKey: agentConfig.dbKey,
         isStreaming: true,
         toolName: canonicalToolName,
         parentMessageId: messageId,

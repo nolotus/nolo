@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { StatusIcon, safeParse, withLiteralClass } from "./toolMessageShared";
 import ToolMessageContent from "./ToolMessageContent";

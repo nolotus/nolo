@@ -2,6 +2,13 @@ import {
   createAppRuntimeHostBridge,
   type AppRuntimeHostErrorEvent,
 } from "./appRuntimeHostBridge";
+import {
+  getAppHostCopy,
+  NOLO_BRAND_MARK_MONO_SVG,
+  NOLO_BRAND_MARK_SVG,
+  resolveAppHostLocale,
+  type AppHostCopy,
+} from "./appHostI18n";
 
 /**
  * Single-truth Browser entry for the Trusted App Host shell.
@@ -17,9 +24,12 @@ import {
 interface NoloHostBootstrapConfig {
   appId: string;
   appName?: string;
+  appIconHref?: string;
   publisherId?: string;
   deploymentId: string;
   apiBasePath?: string;
+  locale?: string;
+  branding?: { accentColor?: string; loginTagline?: string };
   maxConcurrent?: number;
   timeoutMs?: number;
 }
@@ -70,12 +80,30 @@ function isSafeHostReturnPath(path: string): boolean {
   return /^\/apps\/[A-Za-z0-9._~/%-]+(?:\?[A-Za-z0-9._~=&%-]*)?$/.test(path);
 }
 
-function describeOperations(ops: string[]): string {
+function describeOperations(ops: string[], copy: AppHostCopy): string {
   const canWrite = ops.some((op) => op === "write" || op === "append" || op === "invoke");
   const canRead = ops.some((op) => op === "read" || op === "query" || op === "schema_read");
-  if (canRead && canWrite) return "Read & Modify";
-  if (canWrite) return "Modify";
-  return "Read-only";
+  if (canRead && canWrite) return copy.scopeReadWrite;
+  if (canWrite) return copy.scopeWrite;
+  return copy.scopeReadOnly;
+}
+
+function readStoredBrowserLocale(): string | null {
+  try {
+    return window.localStorage?.getItem("i18nextLng") ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isSafeIconHref(href: string | undefined): href is string {
+  if (!href || typeof href !== "string") return false;
+  return (
+    href.startsWith("data:image/svg+xml,") ||
+    href.startsWith("https://") ||
+    href.startsWith("http://") ||
+    (href.startsWith("/") && !href.startsWith("//"))
+  );
 }
 
 function ensureOverlayRoot(): HTMLDivElement {
@@ -94,8 +122,102 @@ function ensureOverlayRoot(): HTMLDivElement {
   if (!cfg || !frame) return;
 
   const baseUrl = (cfg.apiBasePath ?? "").replace(/\/+$/, "");
+  const diagId = (() => {
+    try {
+      const id = new URLSearchParams(window.location.search).get("__diag_id");
+      return id && id.length <= 64 ? id : null;
+    } catch {
+      return null;
+    }
+  })();
+  const diagQueue: Array<{ kind: "console_error" | "page_error" | "failed_request"; message: string }> = [];
+  let diagFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushDiagnostics = () => {
+    if (!diagId || diagQueue.length === 0) return;
+    const batch = diagQueue.splice(0, 20);
+    try {
+      void fetch(`${baseUrl}/api/apps/${encodeURIComponent(cfg.appId)}/runtime/diagnostics`, {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ diagId, events: batch }),
+      });
+    } catch {
+      // Best-effort diagnostics beacon.
+    }
+  };
+  const pushDiagnostic = (kind: "console_error" | "page_error" | "failed_request", message: string) => {
+    if (!diagId || !message) return;
+    diagQueue.push({ kind, message: String(message).slice(0, 300) });
+    if (diagQueue.length >= 10) {
+      if (diagFlushTimer) { clearTimeout(diagFlushTimer); diagFlushTimer = null; }
+      flushDiagnostics();
+    } else if (!diagFlushTimer) {
+      diagFlushTimer = setTimeout(() => {
+        diagFlushTimer = null;
+        flushDiagnostics();
+      }, 200);
+    }
+  };
+  if (diagId) {
+    window.addEventListener("error", (ev) => {
+      pushDiagnostic("page_error", ev.message || (ev.error instanceof Error ? ev.error.message : "Host script error"));
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      const r = ev.reason;
+      pushDiagnostic("page_error", r instanceof Error ? r.message : String(r ?? "Unhandled rejection"));
+    });
+    const origErr = console.error.bind(console);
+    console.error = (...args: unknown[]) => {
+      try {
+        pushDiagnostic("console_error", args.map((a) => (a instanceof Error ? a.message : typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+      } catch {
+        pushDiagnostic("console_error", String(args[0] ?? "console.error"));
+      }
+      origErr(...args);
+    };
+    window.addEventListener("pagehide", flushDiagnostics);
+  }
   let activePromptPromise: Promise<"retry" | "handled" | "pass"> | null = null;
   let initialSubject: string | null | undefined = undefined;
+
+  const getCopy = (): AppHostCopy => {
+    const locale = resolveAppHostLocale({
+      stored: readStoredBrowserLocale(),
+      serverLocale: cfg.locale,
+      navigatorLanguages: typeof navigator !== "undefined" ? navigator.languages : undefined,
+      navigatorLanguage: typeof navigator !== "undefined" ? navigator.language : undefined,
+    });
+    return getAppHostCopy(locale);
+  };
+
+  const renderAppIconHtml = (): string => {
+    if (isSafeIconHref(cfg.appIconHref)) {
+      return `<img class="nolo-host-app-icon" src="${escapeHtml(cfg.appIconHref)}" alt="" />`;
+    }
+    return `<span class="nolo-host-app-icon nolo-host-brand-icon">${NOLO_BRAND_MARK_SVG}</span>`;
+  };
+
+  const renderBrandHeader = (title: string, subtitle?: string): string => `
+    <div class="nolo-host-brand-head">
+      ${renderAppIconHtml()}
+      <div class="nolo-host-brand-meta">
+        <div class="nolo-host-brand-row">
+          <h2 class="nolo-host-title">${escapeHtml(title)}</h2>
+          <span class="nolo-host-brand-pill">${escapeHtml(getCopy().brandBadge)}</span>
+        </div>
+        ${subtitle ? `<p class="nolo-host-subtitle">${escapeHtml(subtitle)}</p>` : ""}
+      </div>
+    </div>
+  `;
+
+  const renderTrustFooter = (copy: AppHostCopy): string => `
+    <div class="nolo-host-trust-footer">
+      <span class="nolo-host-trust-mark">${NOLO_BRAND_MARK_SVG}</span>
+      <span>${escapeHtml(copy.trustFooter)}</span>
+    </div>
+  `;
 
   const clearOverlay = () => {
     const root = document.getElementById("nolo-host-overlay");
@@ -105,7 +227,12 @@ function ensureOverlayRoot(): HTMLDivElement {
     }
   };
 
-  const fetchCurrentSubject = async (): Promise<string | null> => {
+  type SubjectCheckResult =
+    | { kind: "ok"; subject: string | null }
+    | { kind: "deployment-changed" }
+    | { kind: "transient-error" };
+
+  const fetchCurrentSubject = async (): Promise<SubjectCheckResult> => {
     try {
       const res = await fetch(
         `${baseUrl}/api/apps/${encodeURIComponent(cfg.appId)}/runtime/auth/self/getUser`,
@@ -120,20 +247,33 @@ function ensureOverlayRoot(): HTMLDivElement {
           body: "{}",
         },
       );
-      if (!res.ok) return null;
+      if (res.status === 409) {
+        const errBody = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+        if (errBody?.code === "DEPLOYMENT_CHANGED" || errBody?.error === "DEPLOYMENT_CHANGED") {
+          return { kind: "deployment-changed" };
+        }
+        return { kind: "transient-error" };
+      }
+      if (res.status === 401) {
+        return { kind: "ok", subject: null };
+      }
+      if (!res.ok) {
+        return { kind: "transient-error" };
+      }
       const body = (await res.json().catch(() => null)) as { data?: { subject?: string } | null } | null;
-      return typeof body?.data?.subject === "string" ? body.data.subject : null;
+      return { kind: "ok", subject: typeof body?.data?.subject === "string" ? body.data.subject : null };
     } catch {
-      return null;
+      return { kind: "transient-error" };
     }
   };
 
   const showBanner = (bannerType: string, message: string, buttonLabel: string, onClick: () => void) => {
+    const copy = getCopy();
     const root = ensureOverlayRoot();
     root.style.display = "flex";
     root.innerHTML = `
       <div class="nolo-host-card" role="alertdialog" aria-modal="true" data-nolo-host-banner="${escapeHtml(bannerType)}">
-        <h2 class="nolo-host-title">${escapeHtml(cfg.appName || "App Update")}</h2>
+        ${renderBrandHeader(cfg.appName || copy.appUpdateTitle)}
         <p class="nolo-host-desc">${escapeHtml(message)}</p>
         <div class="nolo-host-actions">
           <button type="button" class="nolo-host-btn-primary" data-nolo-host-action="primary">${escapeHtml(buttonLabel)}</button>
@@ -146,6 +286,7 @@ function ensureOverlayRoot(): HTMLDivElement {
 
   const showLoginCard = (): Promise<"handled"> =>
     new Promise((resolve) => {
+      const copy = getCopy();
       const root = ensureOverlayRoot();
       root.style.display = "flex";
       const currentPath = `${window.location.pathname}${window.location.search}`;
@@ -153,16 +294,26 @@ function ensureOverlayRoot(): HTMLDivElement {
         ? currentPath
         : `/apps/${encodeURIComponent(cfg.appId)}/host`;
       const loginHref = `/login?returnTo=${encodeURIComponent(safeReturn)}`;
-      const title = cfg.appName || "this app";
+      const title = cfg.appName || copy.loginFallbackAppName;
+      const customTagline = typeof cfg.branding?.loginTagline === "string" && cfg.branding.loginTagline.trim()
+        ? cfg.branding.loginTagline.trim().slice(0, 120)
+        : null;
+      const descHtml = customTagline
+        ? escapeHtml(customTagline)
+        : `${escapeHtml(copy.loginDescBefore)}<strong>${escapeHtml(title)}</strong>${escapeHtml(copy.loginDescAfter)}`;
 
       root.innerHTML = `
         <div class="nolo-host-card" role="dialog" aria-modal="true" data-nolo-host-dialog="login">
-          <h2 class="nolo-host-title">Sign in to continue</h2>
-          <p class="nolo-host-desc">Sign in to your Nolo account to save your own data in <strong>${escapeHtml(title)}</strong>. You'll return right back here.</p>
+          ${renderBrandHeader(copy.loginTitle, cfg.appName || undefined)}
+          <p class="nolo-host-desc">${descHtml}</p>
           <div class="nolo-host-actions">
-            <button type="button" class="nolo-host-btn-secondary" data-nolo-login-dismiss>Continue browsing</button>
-            <a class="nolo-host-btn-primary" data-nolo-login-link href="${escapeHtml(loginHref)}">Sign in with Nolo</a>
+            <button type="button" class="nolo-host-btn-secondary" data-nolo-login-dismiss>${escapeHtml(copy.continueBrowsing)}</button>
+            <a class="nolo-host-btn-primary nolo-host-btn-brand" data-nolo-login-link href="${escapeHtml(loginHref)}">
+              <span class="nolo-host-btn-mark">${NOLO_BRAND_MARK_MONO_SVG}</span>
+              <span>${escapeHtml(copy.signInWithNolo)}</span>
+            </a>
           </div>
+          ${renderTrustFooter(copy)}
         </div>
       `;
       root.querySelector("[data-nolo-login-dismiss]")?.addEventListener("click", () => {
@@ -198,16 +349,18 @@ function ensureOverlayRoot(): HTMLDivElement {
       Boolean(candidate.deploymentId && candidate.deploymentId !== cfg.deploymentId);
 
     if (isDeploymentMismatch(preview)) {
+      const copy = getCopy();
       showBanner(
         "deployment-changed",
-        "A newer version of this app was published. Reload to switch safely.",
-        "Reload App",
+        copy.deploymentChangedMsg,
+        copy.reloadApp,
         () => window.location.reload(),
       );
       return "handled";
     }
 
     return new Promise((resolve) => {
+      const copy = getCopy();
       const root = ensureOverlayRoot();
       root.style.display = "flex";
 
@@ -216,28 +369,28 @@ function ensureOverlayRoot(): HTMLDivElement {
         const hasExternal = (current.externalDataNotices ?? []).length > 0;
         const itemsHtml = capabilities
           .map((cap) => {
-            const ownerLabel = cap.bindingMode === "user" ? "Belongs to you" : "Shared by app author";
-            const scopeLabel = describeOperations(cap.operations);
+            const ownerLabel = cap.bindingMode === "user" ? copy.ownerUser : copy.ownerShared;
+            const scopeLabel = describeOperations(cap.operations, copy);
             const autoLabel =
               cap.bindingMode === "user"
                 ? cap.alreadyBoundResourceId
-                  ? `Using your existing ${cap.kind}`
+                  ? copy.existingResource(cap.kind)
                   : cap.willAutoCreate
-                    ? `Will create your personal table "${cap.templateTitle || cap.alias}" (owned by you)`
-                    : `Choose an existing ${cap.kind} to connect`
-                : "Read-only shared data";
+                    ? copy.autoCreateTable(cap.templateTitle || cap.alias)
+                    : copy.chooseExistingResource(cap.kind)
+                : copy.readOnlySharedData;
             const optionalCheckbox = !cap.required
-              ? `<label class="nolo-host-opt"><input type="checkbox" data-nolo-opt-alias="${escapeHtml(cap.alias)}" /> Include optional permission</label>`
-              : `<span class="nolo-host-badge">Required</span>`;
+              ? `<label class="nolo-host-opt"><input type="checkbox" data-nolo-opt-alias="${escapeHtml(cap.alias)}" /> ${escapeHtml(copy.optionalPermission)}</label>`
+              : `<span class="nolo-host-badge">${escapeHtml(copy.requiredBadge)}</span>`;
             const existingPicker =
               cap.bindingMode === "user" && !cap.alreadyBoundResourceId
                 ? `<div class="nolo-host-picker">
-                     <label class="nolo-host-picker-label">Or enter an existing ${escapeHtml(cap.kind)} ID (optional):</label>
-                     <input type="text" class="nolo-host-input" data-nolo-select-alias="${escapeHtml(cap.alias)}" data-nolo-select-kind="${escapeHtml(cap.kind)}" placeholder="Leave blank to auto-create" />
+                     <label class="nolo-host-picker-label">${escapeHtml(copy.existingPickerLabel(cap.kind))}</label>
+                     <input type="text" class="nolo-host-input" data-nolo-select-alias="${escapeHtml(cap.alias)}" data-nolo-select-kind="${escapeHtml(cap.kind)}" placeholder="${escapeHtml(copy.existingPickerPlaceholder)}" />
                    </div>`
                 : "";
             const externalNote = cap.externalDataNotice
-              ? `<p class="nolo-host-notice">External data handling: ${escapeHtml(cap.externalDataNotice)}</p>`
+              ? `<p class="nolo-host-notice">${escapeHtml(copy.externalDataPrefix)}${escapeHtml(cap.externalDataNotice)}</p>`
               : "";
             return `
               <li class="nolo-host-cap-item" data-nolo-cap-alias="${escapeHtml(cap.alias)}">
@@ -257,22 +410,25 @@ function ensureOverlayRoot(): HTMLDivElement {
         const externalAckHtml = hasExternal
           ? `<label class="nolo-host-ack" data-nolo-external-ack-wrap>
                <input type="checkbox" data-nolo-external-ack />
-               <span>I understand that data delivered to this app may be processed as described above.</span>
+               <span>${escapeHtml(copy.externalDataAck)}</span>
              </label>`
           : "";
 
         root.innerHTML = `
           <div class="nolo-host-card" role="dialog" aria-modal="true" data-nolo-host-dialog="consent">
-            <h2 class="nolo-host-title">${escapeHtml(current.appName || cfg.appName || "Allow Data Access")}</h2>
-            <p class="nolo-host-subtitle">Author: ${escapeHtml(current.publisherId || cfg.publisherId || "Nolo Creator")}</p>
-            <p class="nolo-host-desc">${escapeHtml(initialReasonMessage || "Review what this app wants to access. Your personal data always stays in your own Nolo account.")}</p>
+            ${renderBrandHeader(
+              current.appName || cfg.appName || copy.consentFallbackTitle,
+              copy.authorLabel(current.publisherId || cfg.publisherId || copy.creatorFallback),
+            )}
+            <p class="nolo-host-desc">${escapeHtml(initialReasonMessage || copy.consentDefaultDesc)}</p>
             <div class="nolo-host-error" role="alert" data-nolo-consent-error style="${errorText ? "" : "display:none;"}">${errorText ? escapeHtml(errorText) : ""}</div>
             <ul class="nolo-host-cap-list">${itemsHtml}</ul>
             ${externalAckHtml}
             <div class="nolo-host-actions">
-              <button type="button" class="nolo-host-btn-secondary" data-nolo-consent-cancel>Cancel</button>
-              <button type="button" class="nolo-host-btn-primary" data-nolo-consent-approve>Allow &amp; Continue</button>
+              <button type="button" class="nolo-host-btn-secondary" data-nolo-consent-cancel>${escapeHtml(copy.cancel)}</button>
+              <button type="button" class="nolo-host-btn-primary nolo-host-btn-brand" data-nolo-consent-approve>${escapeHtml(copy.allowAndContinue)}</button>
             </div>
+            ${renderTrustFooter(copy)}
           </div>
         `;
 
@@ -336,13 +492,13 @@ function ensureOverlayRoot(): HTMLDivElement {
           // and show inline validation errors without wiping form inputs.
           const { approvedAliases, selectedResources, approvedHasExternal } = computeSelection();
           if (approvedHasExternal && !ackCheckbox?.checked) {
-            showInlineError("Please confirm the external data handling notice to continue.");
+            showInlineError(copy.externalDataRequiredError);
             return;
           }
 
           if (approveBtn) {
             approveBtn.disabled = true;
-            approveBtn.textContent = "Setting up...";
+            approveBtn.textContent = copy.settingUp;
           }
 
           try {
@@ -382,33 +538,28 @@ function ensureOverlayRoot(): HTMLDivElement {
                 clearOverlay();
                 showBanner(
                   "deployment-changed",
-                  "A newer version of this app was published. Reload to switch safely.",
-                  "Reload App",
+                  copy.deploymentChangedMsg,
+                  copy.reloadApp,
                   () => window.location.reload(),
                 );
                 resolve("handled");
                 return;
               }
-              renderForm(
-                refreshed,
-                "App permissions were updated while you were reviewing. Please check the latest details and confirm again.",
-              );
+              renderForm(refreshed, copy.permissionsUpdatedError);
               return;
             }
 
             if (approveBtn) {
               approveBtn.disabled = false;
-              approveBtn.textContent = "Allow & Continue";
+              approveBtn.textContent = copy.allowAndContinue;
             }
-            showInlineError(
-              errBody?.message || errBody?.error || "Could not save your authorization. Please try again.",
-            );
+            showInlineError(errBody?.message || errBody?.error || copy.saveAuthError);
           } catch {
             if (approveBtn) {
               approveBtn.disabled = false;
-              approveBtn.textContent = "Allow & Continue";
+              approveBtn.textContent = copy.allowAndContinue;
             }
-            showInlineError("Network error while saving authorization. Please try again.");
+            showInlineError(copy.networkAuthError);
           }
         });
       };
@@ -420,13 +571,17 @@ function ensureOverlayRoot(): HTMLDivElement {
   const handleRecoverableError = (
     event: AppRuntimeHostErrorEvent,
   ): Promise<"retry" | "handled" | "pass"> => {
+    if (diagId) {
+      pushDiagnostic("failed_request", `${event.code}: ${event.message || "runtime error"}`);
+    }
     if (event.code === "DEPLOYMENT_CHANGED") {
+      const copy = getCopy();
       // Server enforces X-Nolo-Deployment-Id on every runtime request; show the reload
       // banner while returning "handled" so the iframe receives the 409 error cleanly.
       showBanner(
         "deployment-changed",
-        "A newer version of this app was published. Reload to switch safely.",
-        "Reload App",
+        copy.deploymentChangedMsg,
+        copy.reloadApp,
         () => window.location.reload(),
       );
       return Promise.resolve("handled");
@@ -466,19 +621,36 @@ function ensureOverlayRoot(): HTMLDivElement {
   });
 
   // Track initial authenticated subject so account switches / sign-out NEVER leak data across channels (F3)
-  void fetchCurrentSubject().then((sub) => {
-    initialSubject = sub;
+  void fetchCurrentSubject().then((res) => {
+    if (res.kind === "ok") {
+      initialSubject = res.subject;
+    }
   });
 
   const verifySessionUnchanged = async () => {
-    if (initialSubject === undefined) return;
-    const latest = await fetchCurrentSubject();
-    if (latest !== initialSubject) {
+    const res = await fetchCurrentSubject();
+    if (res.kind === "transient-error") return;
+    if (res.kind === "deployment-changed") {
+      const copy = getCopy();
+      showBanner(
+        "deployment-changed",
+        copy.deploymentChangedMsg,
+        copy.reloadApp,
+        () => window.location.reload(),
+      );
+      return;
+    }
+    if (initialSubject === undefined) {
+      initialSubject = res.subject;
+      return;
+    }
+    if (res.subject !== initialSubject) {
+      const copy = getCopy();
       bridge.destroy();
       showBanner(
         "session-changed",
-        "Your Nolo sign-in status changed. Reload to continue safely with the current account.",
-        "Reload App",
+        copy.sessionChangedMsg,
+        copy.reloadApp,
         () => window.location.reload(),
       );
     }
@@ -540,6 +712,15 @@ function ensureOverlayRoot(): HTMLDivElement {
     }
     if (msg.type === "nolo:runtime:sdk-ready") {
       bridge.connect();
+      return;
+    }
+    if (msg.type === "nolo:runtime:diagnostic" && diagId) {
+      const kind = msg.kind === "console_error" || msg.kind === "page_error" || msg.kind === "failed_request"
+        ? msg.kind
+        : "page_error";
+      if (typeof msg.message === "string") {
+        pushDiagnostic(kind, msg.message);
+      }
       return;
     }
     if (msg.type === "nolo:router:navigate") {

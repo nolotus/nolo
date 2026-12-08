@@ -19,10 +19,11 @@ import {
   toSafeTimestamp,
 } from "share/helpers";
 import {
-  buildShareReadServerCandidates,
-  fetchSharedRecordFromServers,
+  fetchSharedRecordFromServer,
   normalizeShareReadServerOrigin,
+  resolveShareReadServer,
 } from "share/shareReadResolver";
+import { fetchLiveSharePass } from "share/liveSharePassClient";
 import { getShareTypeLabel } from "share/types";
 import type { SharedObject } from "share/types";
 import PageLoading from "render/web/ui/PageLoading";
@@ -69,14 +70,14 @@ const isLocalOnlyOrigin = (value: unknown): boolean => {
   }
 };
 
-const tryReadFromFallbackServers = async (
+const tryReadFromShareServer = async (
   dbKey: string,
-  candidates: string[],
+  server: string | null,
   token?: string | null
 ): Promise<SharedObject | null> => {
-  const result = await fetchSharedRecordFromServers({
+  const result = await fetchSharedRecordFromServer({
     dbKey,
-    servers: candidates,
+    server,
     token,
   });
   return result && isValidSharedObject(result.record) ? (result.record as SharedObject) : null;
@@ -98,21 +99,20 @@ const getTablePreviewFromShared = (shared: SharedObject | null): SharedTablePrev
   return isSharedTablePreview(preview) ? preview : null;
 };
 
-const readSharedTablePreviewFromServers = async (
+const readSharedTablePreviewFromServer = async (
   token: string,
-  candidates: string[]
+  server: string | null
 ): Promise<SharedTablePreview | null> => {
-  for (const server of candidates) {
-    try {
-      const response = await fetch(`${server}/api/v1/share/${encodeURIComponent(token)}/table`, {
-        cache: "no-store",
-      });
-      if (response.status !== 200) continue;
-      const payload = await response.json();
-      if (isSharedTablePreview(payload)) return payload;
-    } catch {
-      // try next server
-    }
+  if (!server) return null;
+  try {
+    const response = await fetch(`${server}/api/v1/share/${encodeURIComponent(token)}/table`, {
+      cache: "no-store",
+    });
+    if (response.status !== 200) return null;
+    const payload = await response.json();
+    if (isSharedTablePreview(payload)) return payload;
+  } catch {
+    return null;
   }
   return null;
 };
@@ -135,6 +135,9 @@ const ShareImportPage: React.FC = () => {
   const [loading, setLoading] = useState(!ssrShared);
   const [error, setError] = useState<string | null>(null);
   const [retrySeed, setRetrySeed] = useState(0);
+  const [passcodeState, setPasscodeState] = useState<"none" | "required" | "invalid" | "rate_limited">("none");
+  const [passcodeInput, setPasscodeInput] = useState("");
+  const [submittedPasscode, setSubmittedPasscode] = useState<string | undefined>(undefined);
   const [canUseRichDialog, setCanUseRichDialog] = useState(false);
   const [isDeletingShare, setIsDeletingShare] = useState(false);
   // Preview + error share one bag so success/clear paths are a single update.
@@ -149,9 +152,9 @@ const ShareImportPage: React.FC = () => {
   const tablePreviewError = tableView.error;
   const [tablePreviewLoading, setTablePreviewLoading] = useState(false);
 
-  const serverCandidates = useMemo(
+  const shareReadServer = useMemo(
     () =>
-      buildShareReadServerCandidates({
+      resolveShareReadServer({
         currentOrigin: localRuntimeOrigin,
         currentServer,
       }),
@@ -179,7 +182,7 @@ const ShareImportPage: React.FC = () => {
       if (!ssrShared && !shouldHydrateFullShare && retrySeed === 0) {
         console.info("[share-page] SSR share miss, loading client-side", {
           dbKey,
-          serverCandidates,
+          shareReadServer,
         });
       }
       if (!shouldHydrateFullShare) {
@@ -188,13 +191,38 @@ const ShareImportPage: React.FC = () => {
       setError(null);
 
       try {
-        const remoteFirst = await tryReadFromFallbackServers(dbKey, serverCandidates, currentToken);
+        // Phase 3 A2: try unified live SharePass first (tokens >= 16 chars); fall back to legacy share-* snapshots on 404.
+        const livePassResult = await fetchLiveSharePass(token, shareReadServer, submittedPasscode);
+        if (cancelled) return;
+        if (livePassResult.status === "ok") {
+          setPasscodeState("none");
+          setShared(livePassResult.shared);
+          return;
+        }
+        if (
+          livePassResult.status === "passcode_required" ||
+          livePassResult.status === "passcode_invalid" ||
+          livePassResult.status === "rate_limited"
+        ) {
+          setPasscodeState(
+            livePassResult.status === "passcode_required"
+              ? "required"
+              : livePassResult.status === "passcode_invalid"
+                ? "invalid"
+                : "rate_limited",
+          );
+          setShared(null);
+          return;
+        }
+        setPasscodeState("none");
+
+        const remoteFirst = await tryReadFromShareServer(dbKey, shareReadServer, currentToken);
         if (cancelled) return;
         if (remoteFirst) {
           if (!ssrShared && !shouldHydrateFullShare && retrySeed === 0) {
             console.info("[share-page] resolved share from remote fallback", {
               dbKey,
-              serverCandidates,
+              shareReadServer,
             });
           }
           setShared(remoteFirst);
@@ -218,7 +246,7 @@ const ShareImportPage: React.FC = () => {
         try {
           const localFallback = await (dispatch as any)(readLocalShareByKey(dbKey));
           if (!cancelled && localFallback) { setShared(localFallback); return; }
-          const remoteFallback = await tryReadFromFallbackServers(dbKey, serverCandidates, currentToken);
+          const remoteFallback = await tryReadFromShareServer(dbKey, shareReadServer, currentToken);
           if (!cancelled && remoteFallback) { setShared(remoteFallback); return; }
         } catch (fallbackError: any) {
           if (!cancelled) setError(normalizeShareError(String(fallbackError?.message || "")));
@@ -232,7 +260,7 @@ const ShareImportPage: React.FC = () => {
 
     void loadSharedData();
     return () => { cancelled = true; };
-  }, [currentServer, currentToken, dbKey, dispatch, localRuntimeOrigin, retrySeed, serverCandidates, ssrShared, token]);
+  }, [currentServer, currentToken, dbKey, dispatch, localRuntimeOrigin, retrySeed, shareReadServer, ssrShared, submittedPasscode, token]);
 
   useEffect(() => {
     setCanUseRichDialog(
@@ -262,7 +290,7 @@ const ShareImportPage: React.FC = () => {
     const currentOrigin =
       typeof window === "undefined" ? null : normalizeShareReadServerOrigin(window.location.origin);
 
-    const tableServers = buildShareReadServerCandidates({
+    const tableServer = resolveShareReadServer({
       currentOrigin,
       currentServer,
       originServer,
@@ -282,7 +310,7 @@ const ShareImportPage: React.FC = () => {
     const loadTablePreview = async () => {
       const requestId = ++latestRequestId;
       setTablePreviewLoading(true);
-      const preview = await readSharedTablePreviewFromServers(token, tableServers);
+      const preview = await readSharedTablePreviewFromServer(token, tableServer);
       if (cancelled || requestId !== latestRequestId) return;
       if (preview) {
         setTableView({ preview, error: null });
@@ -421,6 +449,44 @@ const ShareImportPage: React.FC = () => {
     return <PageLoading message="正在加载分享内容..." />;
   }
 
+  if (passcodeState !== "none") {
+    return (
+      <div className="ShareImportPage-root">
+        <div className="ShareImportPage-errorCard">
+          <h1>需要访问口令</h1>
+          <p>
+            {passcodeState === "invalid"
+              ? "口令不正确，请重新输入。"
+              : passcodeState === "rate_limited"
+                ? "尝试次数过多，请稍后再试。"
+                : "该分享链接已启用口令保护，请输入访问口令查看内容。"}
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!passcodeInput.trim()) return;
+              setSubmittedPasscode(passcodeInput.trim());
+              setRetrySeed((seed) => seed + 1);
+            }}
+            className="ShareImportPage-errorActions"
+          >
+            <input
+              type="password"
+              value={passcodeInput}
+              onChange={(e) => setPasscodeInput(e.target.value)}
+              placeholder="输入访问口令"
+              aria-label="访问口令"
+              style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid var(--border, #d1d5db)" }}
+            />
+            <button type="submit" className="ShareImportPage-retryBtn">
+              打开分享
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   if (error || !shared) {
     return (
       <div className="ShareImportPage-root">
@@ -441,25 +507,6 @@ const ShareImportPage: React.FC = () => {
           </div>
         </div>
 
-      </div>
-    );
-  }
-
-  if (shared.type === DataType.IMAGE) {
-    const imageUrl = shared.data?.url || shared.meta?.coverImage;
-    return (
-      <div className="ShareImportPage-root">
-        <header className="ShareImportPage-header">
-          <h1>{title}</h1>
-          {description && <p>{description}</p>}
-        </header>
-        <div className="ShareImportPage-imageContainer">
-          {imageUrl ? (
-            <img src={String(imageUrl)} alt={title} className="ShareImportPage-image" />
-          ) : (
-            <div className="ShareImportPage-error">图片链接无效</div>
-          )}
-        </div>
       </div>
     );
   }

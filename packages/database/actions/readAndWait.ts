@@ -143,7 +143,7 @@ export const readAndWaitAction = async (
           break;
         }
       } catch {
-        // Fall through to local fallback (or public catalog fallback for builtin agents).
+        // Fall through to local fallback.
       }
     }
 

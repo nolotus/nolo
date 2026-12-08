@@ -125,6 +125,29 @@ const SPECS: readonly ParityToolSpec[] = [
     },
   },
   {
+    name: "appShareLinks",
+    category: "应用部署",
+    description: "管理私有/空间应用的可撤销分享链接（支持列表查询、创建并设可选口令/有效期、立即作废）。",
+    schema: v.object({
+      appId: str("应用 ID"),
+      action: v.picklist(["list", "create", "revoke"]),
+      label: v.optional(v.string()),
+      passcode: v.optional(v.string()),
+      expiresInHours: v.optional(v.number()),
+      passId: v.optional(v.string()),
+    }),
+    format: (a, d) => {
+      if (a.action === "create") {
+        return { rawData: d, displayData: `🔗 已生成应用 \`${a.appId}\` 分享链接：${d.shareUrl ?? ""}` };
+      }
+      if (a.action === "revoke") {
+        return { rawData: d, displayData: `🗑️ 已作废应用 \`${a.appId}\` 分享链接 \`${a.passId ?? ""}\`` };
+      }
+      const count = Array.isArray(d.shareLinks) ? d.shareLinks.length : 0;
+      return { rawData: d, displayData: `🔗 应用 \`${a.appId}\` 共有 ${count} 条分享链接` };
+    },
+  },
+  {
     name: "appBindingsList",
     category: "应用部署",
     description: "查看应用的 nolo.app.json 资源声明、当前绑定状态与生效权限。",

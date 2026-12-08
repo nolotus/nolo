@@ -3,10 +3,11 @@ import {
   getAgentRuns,
   getAgentRunsVersion,
   getRemoteTasks,
+  hasActiveBackgroundRunForDialog,
   hydrateFromServer,
-  tickAgentRuns,
   subscribeAgentRuns,
   getAgentRunElapsedMs,
+  getAgentRunFreshness,
   type AgentRunScope,
   type AgentRunEvent,
   type RemoteTaskCard,
@@ -162,10 +163,7 @@ export function useAgentRuns(
   const getSnapshot = useCallback(() => getAgentRunsVersion(), []);
   useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
   const snapshot = getAgentRuns(scope);
-  useEffect(() => {
-    const timer = setInterval(tickAgentRuns, 1000);
-    return () => clearInterval(timer);
-  }, []);
+
   // §7.2：挂载 + 回前台/可见性恢复的正拉接线（scope 变化即重装）。
   useEffect(() => {
     const subscribedScope = scope ?? { userId: "" };
@@ -181,18 +179,38 @@ export function useAgentRuns(
   }, [scope?.userId, scope?.dialogId, scope?.workspaceId, options?.refreshIntervalMs]);
   // Scope filtering is also applied at render time so an event received before
   // the current dialog changed can never leak into another dialog.
-  return snapshot.map((run) => ({ ...run, elapsedMs: getAgentRunElapsedMs(run) }));
+  return snapshot.map((run) => {
+    const freshness = getAgentRunFreshness(run.runId);
+    const elapsedMs = freshness.stale && freshness.frozenElapsedMs !== undefined
+      ? freshness.frozenElapsedMs
+      : getAgentRunElapsedMs(run);
+    return {
+      ...run,
+      elapsedMs,
+      stale: freshness.stale,
+      lastEvidenceAt: freshness.lastEvidenceAt,
+    };
+  });
 }
 
 /** 远程任务卡片（§7.3 终态后仍可见、§7.2 刷新后仍可见）。 */
 export function useRemoteTaskCards(scope?: AgentRunScope): RemoteTaskCard[] {
   const getSnapshot = useCallback(() => getAgentRunsVersion(), []);
   useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
-  useEffect(() => {
-    const timer = setInterval(tickAgentRuns, 1000);
-    return () => clearInterval(timer);
-  }, []);
+
   return getRemoteTasks(scope);
+}
+
+/**
+ * Lightweight read-only subscription to whether a dialog currently has a live
+ * background run in the shared agentRunStore (zero network requests / timers).
+ */
+export function useHasActiveBackgroundRun(dialogId?: string | null): boolean {
+  const getSnapshot = useCallback(
+    () => hasActiveBackgroundRunForDialog(dialogId),
+    [dialogId],
+  );
+  return useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
 }
 
 /** SSE integration seam; the transport only needs to pass parsed events here. */

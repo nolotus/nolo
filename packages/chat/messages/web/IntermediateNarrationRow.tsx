@@ -1,5 +1,6 @@
 import React, { memo } from "react";
 import type { ImageGenerationState } from "../types";
+import { inferMessageDialogIdFromDbKey } from "../messageDialogIdentity";
 import { MessageContent } from "./MessageContent";
 import { MessageToolConfirmBar } from "./MessageToolConfirmBar";
 
@@ -10,6 +11,10 @@ export type IntermediateNarrationRowProps = {
     thinkContent?: string;
     isStreaming?: boolean;
     imageGenerationState?: ImageGenerationState;
+    agentKey?: string;
+    dialogId?: string;
+    dialogKey?: string;
+    dbKey?: string;
   };
 };
 
@@ -40,7 +45,13 @@ export const IntermediateNarrationRow = memo(function IntermediateNarrationRow({
   // never be confirmed. The bar itself returns null unless a pending confirm
   // run exists for this message id, so mounting it unconditionally is safe.
   const confirmBar = id ? (
-    <MessageToolConfirmBar messageId={id} isRobot />
+    <MessageToolConfirmBar
+      messageId={id}
+      isRobot
+      agentKey={message?.agentKey}
+      dialogId={message?.dialogId ?? inferMessageDialogIdFromDbKey(message?.dbKey) ?? undefined}
+      dialogKey={message?.dialogKey}
+    />
   ) : null;
 
   // Non-streaming empty narration would otherwise render the

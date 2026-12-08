@@ -13,10 +13,10 @@ import {
 } from "lucide-react";
 // 机器人身份图标复用自有品牌标记，与侧边栏类型切换（chat/web/sidebar/SidebarTypeFilter.tsx）同源
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
-import { useTranslation } from "app/i18n/react";
-import { useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useNavigate } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 
 import DocxPreviewDialog from "render/web/ui/modal/DocxPreviewDialog";
 import ToolMessageContent from "./ToolMessageContent";
@@ -322,7 +322,7 @@ export const ToolMessageItem = memo(
 
     // 找到触发该 tool 的上游 assistant 消息，用于自动续跑时确定 Agent
     const parentAssistant = useDialogMessageById(message.dialogId ?? inferMessageDialogIdFromDbKey(message.dbKey) ?? undefined, message.parentMessageId);
-    const parentAgentKey: string | undefined = parentAssistant?.cybotKey;
+    const parentAgentKey: string | undefined = parentAssistant?.agentKey;
 
     const showConfirmBanner = shouldShowToolMessageConfirmBanner(
       toolName,

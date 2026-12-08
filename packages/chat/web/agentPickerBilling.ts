@@ -7,7 +7,7 @@
 // 是否平台积分扣费有唯一真值，这里不另造规则：
 // - 是否平台积分扣费 = ai/agent/agentBilling 的 resolveBillingSource。
 //   归属不能用来推计费：自建 agent 也可能是 platform_credits（内置文件/图片助手）。
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { resolveBillingSource, type BillingSource } from "ai/agent/agentBilling";
 import {
   formatModelCostPerMillion,

@@ -2,7 +2,7 @@
 
 import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { selectById, patch } from "database/dbSlice";
-import { DialogConfig } from "app/types";
+import { DialogConfig } from "app-contracts/types";
 
 /**
  * 从消息内容中提取引用的 keys (pageKey / dialogKey)

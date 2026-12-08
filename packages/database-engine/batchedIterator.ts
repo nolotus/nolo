@@ -150,3 +150,31 @@ export function createBatchedStoreIterator(
 ): NextvCapableIterator {
   return store.iterator(options) as NextvCapableIterator;
 }
+
+/**
+ * Fetches multiple keys into a Map via native `batchGet` (LevelDB `getMany`),
+ * chunked by `MAX_AUTHORITY_BATCH_GET_KEYS` with `get()` fallback.
+ * Missing keys (`NOT_FOUND`) are omitted; non-NotFound I/O errors fail closed.
+ */
+export async function batchGetOptionalMap(
+  store: Pick<AuthorityStore, "get" | "batchGet">,
+  keys: readonly string[],
+): Promise<Map<string, unknown>> {
+  const out = new Map<string, unknown>();
+  if (keys.length === 0) return out;
+  const items = await batchGetValues(store, keys);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    const item = items[i];
+    if (item?.ok) {
+      out.set(key, item.value);
+    } else if (item && item.error?.code !== "NOT_FOUND") {
+      const err = new Error(item.error?.message || `Failed to read key ${key}`) as Error & {
+        code?: string;
+      };
+      if (item.error?.code) err.code = item.error.code;
+      throw err;
+    }
+  }
+  return out;
+}

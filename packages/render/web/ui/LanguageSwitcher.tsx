@@ -1,8 +1,8 @@
 // render/web/ui/LanguageSwitcher.tsx
 import * as stylex from "@stylexjs/stylex";
 import React, { memo, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { useTranslation } from "app/i18n/react";
-import { Language } from "app/i18n/types";
+import { useTranslation } from "app-contracts/i18n/react";
+import { Language } from "app-contracts/i18n/types";
 import { switchClientLanguage } from "app/i18n/clientResources";
 import { ClientLocaleScopeContext } from "app/i18n/clientLocaleGate";
 import {

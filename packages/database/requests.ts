@@ -500,54 +500,6 @@ export const noloReadFileRequest = async (
 };
 
 /**
- * 通用的服务器同步函数，带有超时和错误处理
- * @param servers 服务器地址列表
- * @param requestFn 实际执行请求的函数 (应返回 Promise<boolean>)
- * @param errorMessage 失败时的错误消息前缀
- * @param requestArgs 传递给 requestFn 的额外参数 (除了 server 和 signal)
- */
-export const syncWithServers = <TArgs extends any[]>(
-  servers: string[],
-  requestFn: (
-    server: string,
-    ...args: [...TArgs, AbortSignal?]
-  ) => Promise<boolean>,
-  errorMessage: string,
-  ...requestArgs: TArgs
-): void => {
-  servers.forEach((server) => {
-    const abortController = new AbortController();
-    const timeoutId = setTimeout(() => {
-      // console.warn(`Request to ${server} timed out after ${TIMEOUT}ms`); // 可选：超时警告
-      abortController.abort(); // 超时时中止请求
-    }, TIMEOUT);
-
-    // 执行请求函数
-    requestFn(server, ...requestArgs, abortController.signal)
-      .then((success) => {
-        clearTimeout(timeoutId); // 清除超时定时器
-        if (!success) {
-          // 只在请求明确失败时提示（非超时）
-          // 注意：noloPatchRequest/noloWriteRequest 内部已打印详细错误
-          // 此处 toast 可考虑移除或改为更通用的后台同步失败提示
-          // toast.error(`${errorMessage} ${server}`);
-          console.warn(`${errorMessage} ${server}`); // 使用 console.warn 代替 toast
-        }
-      })
-      .catch((error) => {
-        clearTimeout(timeoutId); // 清除超时定时器
-        // AbortError 通常由超时引起，已在 requestFn 中处理或此处忽略
-        if (!isAbortError(error)) {
-          console.error(
-            `Unexpected error during sync with ${server}: ${error.message || "Unknown error"}`
-          );
-          // toast.error(`Sync failed with ${server}`); // 可选的通用失败提示
-        }
-      });
-  });
-};
-
-/**
  * 向单个服务器发送 DELETE 请求
  * @param server 服务器地址
  * @param dbKey 数据键

@@ -24,16 +24,13 @@ import {
   RenderElementProps,
 } from "slate-react";
 import { createNoloEditor, type CustomEditor } from "./utils/editorFactory";
-import { SpaceContent, Category, type Agent } from "app/types";
+import { SpaceContent, Category } from "app-contracts/types";
 import { type Element } from "./types";
 
 import { useAppDispatch } from "app/store";
 import { useEditorWordCountEnabled } from "app/settings/userPreferencesStore";
 import { useWebEditorCodeTheme } from "app/theme/webEditorCodeTheme";
-import { useFavoriteAgentIds } from "app/favorite/favoriteStore";
-import { read } from "database/dbSlice";
 import { setDocFocusContext } from "render/page/docStore";
-import { asTrimmedString } from "core/trimmedString";
 
 import { useDecorate, SetNodeToDecorations } from "./syntaxHighlighting";
 import { toggleMark } from "./mark";
@@ -73,12 +70,6 @@ interface NoloEditorProps {
   onCompositionChange?: (isComposing: boolean) => void;
   onWordCountChange?: (count: number) => void;
 }
-
-type FavoriteAgentSummary = {
-  agentKey: string;
-  name: string;
-  description?: string;
-};
 
 /**
  * 统计字数：
@@ -201,52 +192,6 @@ const NoloEditor: React.FC<NoloEditorProps> = ({
   const memberSpaces = useAllMemberSpaces();
   const currentSpace = useCurrentSpaceFromEntity();
   const currentSpaceId = useCurrentSpaceId();
-  const favoriteAgentIds = useFavoriteAgentIds();
-  const [favoriteAgents, setFavoriteAgents] = useState<FavoriteAgentSummary[]>([]);
-
-  useEffect(() => {
-    if (!favoriteAgentIds || favoriteAgentIds.length === 0) {
-      setFavoriteAgents([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadFavoriteAgents = async () => {
-      const results = await Promise.all(
-        favoriteAgentIds.map(async (agentKey: string) => {
-          try {
-            const agent = (await dispatch(read({ dbKey: agentKey })).unwrap()) as Agent;
-            if (!agent || cancelled) return null;
-
-            const rawName = asTrimmedString(agent.name);
-            const name = rawName || agentKey;
-
-            return {
-              agentKey,
-              name,
-              description: agent.description || agent.introduction || undefined,
-            } as FavoriteAgentSummary;
-          } catch {
-            return { agentKey, name: agentKey } as FavoriteAgentSummary;
-          }
-        })
-      );
-
-      if (!cancelled) {
-        setFavoriteAgents(
-          results.filter((item): item is FavoriteAgentSummary => item !== null)
-        );
-      }
-    };
-
-    void loadFavoriteAgents();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [favoriteAgentIds, dispatch]);
-
   const allOptions = useMemo<MentionOption[]>(() => {
     const options: MentionOption[] = [];
 
@@ -282,18 +227,8 @@ const NoloEditor: React.FC<NoloEditorProps> = ({
       });
     }
 
-    // 4. Agents (Favorite Agents)
-    favoriteAgents.forEach((agent) => {
-      options.push({
-        id: agent.agentKey,
-        label: agent.name,
-        type: "agent",
-        description: agent.description,
-      });
-    });
-
     return options;
-  }, [memberSpaces, currentSpace, favoriteAgents]);
+  }, [memberSpaces, currentSpace]);
 
   useEffect(() => {
     if (!mentionTarget) return;

@@ -42,9 +42,15 @@ export function matchesCronSchedule(
   const normalizedSchedule = asTrimmedString(schedule);
   if (!normalizedSchedule) return false;
 
+  const targetMs = date instanceof Date ? date.getTime() : date;
+  if (!Number.isFinite(targetMs)) return false;
+
   try {
     const cron = new Cron(normalizedSchedule, { paused: true, timezone });
-    return cron.match(date instanceof Date ? date : new Date(date));
+    // croner v8 evaluates at 1-second resolution and nextRun(t) is strictly > t;
+    // checking nextRun(secMs - 1) === secMs determines exact match at that second.
+    const secMs = Math.floor(targetMs / 1000) * 1000;
+    return cron.nextRun(new Date(secMs - 1))?.getTime() === secMs;
   } catch {
     return false;
   }

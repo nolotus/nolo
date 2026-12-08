@@ -1,4 +1,4 @@
-import { resolveCandidateOwnerFromKeyRemainder } from "database/authority/ownerKey";
+import { resolveCandidateOwnerFromKeyRemainder } from "core/db/ownerKey";
 
 const SPACE_MEMBER_PREFIX = "space-member-";
 

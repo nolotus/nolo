@@ -24,12 +24,11 @@ jobs:
         with:
           # 绑定本次事件的确切 commit（push 触发 = 被推送的投影 commit）：
           # metadata 校验与 dispatch 传出的 projection_sha 必须同源。
+          # 公开仓是快照投影，无需 fetch-depth: 0，且下列脚本均零 npm 依赖，无需 bun install。
           ref: ${{ github.sha }}
-          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      - run: bun install
 
       - name: Verify release compatibility
         run: bun scripts/public-audit/verifyReleaseUpdateCompatibility.ts

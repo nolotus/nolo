@@ -60,7 +60,7 @@ export type QueriedContentItem = {
   spaceId: string | null;
   spaceName: string;
   serverOrigin?: string;
-  cybots?: string[];
+  agentKeys?: string[];
   primaryAgentKey?: string;
   /** Validated dialog identity; key encoding alone is ambiguous with hyphens. */
   userId?: string;
@@ -105,8 +105,7 @@ export type UserContentRecord = Partial<AppSummaryRecord> & {
   spaceId?: string | null;
   serverOrigin?: string;
   primaryAgentKey?: string;
-  primaryCybotKey?: string;
-  cybots?: string[];
+  agentKeys?: string[];
   runtimeBinding?: { agentKey?: string } | null;
   parentDialogId?: string | null;
   rootDialogId?: string | null;
@@ -116,9 +115,8 @@ const normalizeText = (value: unknown): string => asTrimmedString(value);
 
 /**
  * 记录 → 标题的唯一优先链：title → displayName → name。
- * 最近列表（buildMyContentItemsFromUserData）与侧边栏收藏分区
- * （useFavoriteSidebarItems 的窗口外条目）必须共用这一条链，否则同一份
- * 数据在两处会解析出不同的名字（或空名）。
+ * 最近列表（buildMyContentItemsFromUserData）等读侧统一共用这一条链，
+ * 避免同一份数据在不同处解析出不同的名字（或空名）。
  * 返回空串表示该记录本身没有任何标题来源（如部分附件）。
  */
 export const resolveUserContentTitle = (record: UserContentRecord): string =>
@@ -404,15 +402,14 @@ export function buildMyContentItemsFromUserData(
           typeof record.serverOrigin === "string" && record.serverOrigin.trim().length > 0
             ? record.serverOrigin
             : undefined,
-        cybots: Array.isArray(record.cybots)
-          ? record.cybots.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+        agentKeys: Array.isArray(record.agentKeys)
+          ? record.agentKeys.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
           : undefined,
         primaryAgentKey:
           record.primaryAgentKey ||
-          record.primaryCybotKey ||
           record.runtimeBinding?.agentKey ||
-          (Array.isArray(record.cybots) && record.cybots.length > 0
-            ? record.cybots[0]
+          (Array.isArray(record.agentKeys) && record.agentKeys.length > 0
+            ? record.agentKeys[0]
             : undefined),
         parentDialogId: normalizeTrimmedOrUndefined(record.parentDialogId),
         rootDialogId: normalizeTrimmedOrUndefined(record.rootDialogId),

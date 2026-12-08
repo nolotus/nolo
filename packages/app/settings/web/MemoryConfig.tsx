@@ -13,6 +13,7 @@ import {
   Search as LuSearch,
   Brain as LuBrain,
   Briefcase as LuBriefcase,
+  ArrowLeftRight as LuArrowLeftRight,
 } from "lucide-react";
 import { toast } from "app/utils/toast";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
@@ -28,7 +29,7 @@ import "./MemoryConfig.css";
 type MemoryKind = "episodic" | "semantic" | "procedural";
 type MemorySubjectType = "user" | "agent" | "space" | "project" | "system";
 export type WorkContextStatus = "active" | "paused" | "completed" | "cancelled";
-export type MemoryConfigView = "memories" | "work";
+export type MemoryConfigView = "memories" | "work" | "portability";
 
 export interface MemoryItem {
   id: string;
@@ -559,6 +560,18 @@ export default function MemoryConfig() {
               <LuBriefcase size={15} aria-hidden="true" />
               <span>{t("settings.memory.viewWork", "工作接续")}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "portability"}
+              className={`memory-view-tab ${
+                activeView === "portability" ? "memory-view-tab--active" : ""
+              }`}
+              onClick={() => setActiveView("portability")}
+            >
+              <LuArrowLeftRight size={15} aria-hidden="true" />
+              <span>{t("settings.memory.viewPortability", "导入导出与同步")}</span>
+            </button>
           </div>
 
           {activeView === "memories" ? (
@@ -873,7 +886,7 @@ export default function MemoryConfig() {
                 </Button>
               )}
             </>
-          ) : (
+          ) : activeView === "work" ? (
             <>
               <SettingSection
                 title={
@@ -1058,11 +1071,14 @@ export default function MemoryConfig() {
                 </Button>
               )}
             </>
+          ) : (
+            <div className="memory-portability-grid">
+              <DataPortabilitySection onMemoriesImported={() => { void loadMemories(); }} />
+              <SyncAndDevicesSection />
+            </div>
           )}
         </>
       )}
-      <DataPortabilitySection onMemoriesImported={() => { void loadMemories(); }} />
-      <SyncAndDevicesSection />
     </div>
   );
 }

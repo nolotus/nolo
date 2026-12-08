@@ -5,7 +5,7 @@ import {
   getCurrentProfile,
   getProfileTokens,
   type NoloProfileConfig,
-} from "../../../cli/client/profileConfig";
+} from "agent-runtime/profileConfig";
 import { toErrorMessage } from "core/errorMessage";
 import { isLocalServerUrl } from "core/localOrigins";
 import { normalizeServerOrigin } from "core/serverOrigin";
@@ -79,7 +79,13 @@ export function resolveDesktopProfileEnv(
   // 删除，见 cli/client/profileConfig）。只读 `authToken` 会让连接器在 CLI 已登录
   // 时仍报 "no CLI profile found"（2026-09-16 实测）。使用 CLI 的规范化读取，
   // 同时兼容旧配置文件。
-  const parsed = JSON.parse(readFileSync(configPath, "utf8")) as NoloProfileConfig;
+  let parsed: NoloProfileConfig;
+  try {
+    parsed = JSON.parse(readFileSync(configPath, "utf8")) as NoloProfileConfig;
+  } catch (error) {
+    console.warn(`[desktop] ignoring unreadable CLI profile config at ${configPath}`, error);
+    return null;
+  }
   const profile = getCurrentProfile(parsed);
   const tokens = getProfileTokens(parsed);
   if (!profile || tokens.length === 0) return null;

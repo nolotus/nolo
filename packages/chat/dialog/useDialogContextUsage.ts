@@ -2,7 +2,7 @@ import { useDialogMessages } from "chat/messages/storeMessage";
 import { resolveAgentContextWindow } from "ai/context/agentContextWindow";
 import { extractCustomId } from "core/prefix";
 import { useMemo, useRef } from "react";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 
 import { useCurrentDialogKey, useDialogProviderInput } from "./dialogRuntimeStore";
 import { advanceContextOccupancy, estimateCachedHistory, type HistoryCache, type OccupancyBaseline } from "./dialogContextUsage";

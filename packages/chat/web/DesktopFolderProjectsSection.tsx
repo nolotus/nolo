@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { NavLink } from "app/routing";
+import { NavLink } from "app-contracts/routing";
 import { MenuPopover } from "render/web/ui/MenuPopover";
 import { Menu, MenuItem } from "render/web/ui/Menu";
 import type { MyContentListItem } from "app/utils/myContentItems";
 import { buildRoutableContentPath } from "create/space/contentKeyUtils";
 import { dialogsForLocalProject, parseLocalDialogProjectBindings } from "./homeLocalProjectDialogs";
-import { getIsDesktopApp } from "app/utils/env";
+import { getIsDesktopApp } from "app-contracts/env";
 import { DESKTOP_FOLDER_PROJECTS_KEY, DESKTOP_SELECTED_FOLDER_PROJECT_KEY, DESKTOP_FOLDER_SELECTION_EVENT, DESKTOP_DIALOG_PROJECTS_KEY, addDesktopFolderProject, readDesktopFolderProjects, updateDesktopProject, createDesktopProjectGroup, assignDesktopProjectContentGroup, type DesktopFolderProject } from "./desktopFolderProjects";
 import { requestPickFolderPath } from "./desktopFolderProjectsPicker";
 export { requestPickFolderPath };

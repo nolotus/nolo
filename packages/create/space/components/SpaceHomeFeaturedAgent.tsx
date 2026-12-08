@@ -1,10 +1,10 @@
 import "./SpaceHomeFeaturedAgent.css";
 import React, { useMemo } from "react";
-import { useNavigate } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { useNavigate } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Bot as LuBot, ArrowRight as LuArrowRight, Sparkles as LuSparkles, Plus as LuPlus } from "lucide-react";
-import { Agent, SpaceContent, ContentType } from "app/types";
-import AgentCard from "ai/agent/web/AgentCard";
+import { Agent, SpaceContent, ContentType } from "app-contracts/types";
+import AgentCard from "ai-web/agent/AgentCard";
 
 const FEATURED_AGENT_LIMIT = 3;
 

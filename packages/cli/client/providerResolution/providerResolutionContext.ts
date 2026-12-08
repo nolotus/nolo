@@ -42,6 +42,8 @@ export interface ProviderResolutionContext {
   additionalToolNames: string[];
   /** 本轮 agent 实际启用的工具名，由 loadAgentConfig 阶段算好。 */
   activeAgentToolNames: string[];
+  loadedColdTools?: Set<string>;
+  onExposedToolsResolved?: (tools: readonly unknown[]) => void;
   localToolExecutors: LocalToolExecutors;
   buildProviderOpenAiTools: typeof buildOpenAiTools;
   recordLocalAvailability: RecordLocalAvailability;

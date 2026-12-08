@@ -2,7 +2,14 @@ import { sha256Hex } from "core/sha256";
 import { normalizeTopicKey } from "../topicKey";
 import type { MemoryItem } from "../types";
 import type { MemoryRelationVNext } from "./types";
-import { explicitIdentityDigest } from "./explicitIdentity";
+/** Native explicit topics are scoped by owner, subject, and kind. */
+export function explicitIdentityDigest(
+  ownerId: string,
+  item: Pick<MemoryItem, "subjectType" | "subjectId" | "kind">,
+  key: string
+): string {
+  return sha256Hex(JSON.stringify([ownerId, item.subjectType, item.subjectId, item.kind, key]));
+}
 import { applyMemoryInterpreterMutation } from "./applyMutation";
 import {
   getMemoryEntityVNext,

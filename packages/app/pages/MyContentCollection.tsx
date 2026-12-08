@@ -58,8 +58,8 @@ import {
   buildRoutableContentPath,
   normalizeAppRouteId,
 } from "create/space/contentKeyUtils";
-import AgentBlock from "ai/agent/web/AgentBlock";
-import AgentAvatar from "ai/agent/web/AgentAvatar";
+import AgentBlock from "ai-web/agent/AgentBlock";
+import AgentAvatar from "ai-web/agent/AgentAvatar";
 import {
   buildOwnedAppContentItems,
   buildMyContentPreviewItems,
@@ -214,7 +214,7 @@ const MyContentDialogCard = ({
   const { t } = useTranslation();
   const agentKey =
     ("primaryAgentKey" in item ? item.primaryAgentKey : undefined) ||
-    ("cybots" in item ? item.cybots?.[0] : undefined);
+    ("agentKeys" in item ? item.agentKeys?.[0] : undefined);
   const { data: agent } = useFetchData<Agent>(agentKey || "");
 
   // If title looks like an ID or is exactly the contentKey, we can fallback

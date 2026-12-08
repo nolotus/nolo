@@ -77,7 +77,6 @@ export function assembleFinalAssistantMessage(
     thinkContent,
     role: "assistant",
     agentKey: agentConfig.dbKey,
-    cybotKey: agentConfig.dbKey,
     usage: finalUsageData,
     isStreaming: false,
     ...otherPersistedMessageMetadata,

@@ -17,6 +17,9 @@ export type DesktopActionGateDecision = "approve" | "cancel";
 /** 默认 TTL：5 分钟。超时自动决议为 cancelled，防止 turn 无限等待。 */
 export const DESKTOP_ACTION_GATE_DEFAULT_TTL_MS = 5 * 60 * 1000;
 
+/** 默认已见 gateId 上限：FIFO 淘汰最旧记录，防止长生命周期桌面会话内存无限增长。 */
+export const DESKTOP_ACTION_GATE_DEFAULT_MAX_SEEN_IDS = 2_000;
+
 type PendingEntry = {
   gate: LocalAgentActionGate;
   turnScope: DesktopActionGateTurnScope;
@@ -39,6 +42,7 @@ export type DesktopActionGateResolveOutcome =
 
 export type DesktopActionGateRegistryDeps = {
   ttlMs?: number;
+  maxSeenIds?: number;
   setTimeoutImpl?: typeof setTimeout;
   clearTimeoutImpl?: typeof clearTimeout;
 };
@@ -76,12 +80,28 @@ export function createDesktopActionGateRegistry(
   deps: DesktopActionGateRegistryDeps = {},
 ): DesktopActionGateRegistry {
   const ttlMs = deps.ttlMs ?? DESKTOP_ACTION_GATE_DEFAULT_TTL_MS;
+  const rawMaxSeenIds =
+    deps.maxSeenIds ?? DESKTOP_ACTION_GATE_DEFAULT_MAX_SEEN_IDS;
+  const maxSeenIds =
+    Number.isFinite(rawMaxSeenIds) && rawMaxSeenIds >= 1
+      ? Math.floor(rawMaxSeenIds)
+      : DESKTOP_ACTION_GATE_DEFAULT_MAX_SEEN_IDS;
   const setTimeoutImpl = deps.setTimeoutImpl ?? setTimeout;
   const clearTimeoutImpl = deps.clearTimeoutImpl ?? clearTimeout;
   const pending = new Map<string, PendingEntry>();
-  // 生命周期内见过的 gateId：同一 id 重复登记一律拒绝，防止后到的登记覆盖
-  // 前一个还在等待的决定。id 数量与 gate 数量同阶，进程内集合可接受。
+  // 近期见过的 gateId（按插入顺序 FIFO 有界保留）：同一 id 重复登记一律拒绝，
+  // 防止后到的登记覆盖前一个还在等待的决定；超过 maxSeenIds 后淘汰最旧记录，
+  // 避免长生命周期桌面会话内存无限增长（仍在 pending 中的 id 由 pending.has 兜底）。
   const seenGateIds = new Set<string>();
+
+  function recordSeenGateId(gateId: string): void {
+    seenGateIds.add(gateId);
+    while (seenGateIds.size > maxSeenIds) {
+      const oldest = seenGateIds.values().next().value;
+      if (oldest === undefined) break;
+      seenGateIds.delete(oldest);
+    }
+  }
 
   function dropEntry(entry: PendingEntry): void {
     clearTimeoutImpl(entry.timer);
@@ -97,7 +117,7 @@ export function createDesktopActionGateRegistry(
         new Error(`duplicate action gate id: ${gate.id}`),
       );
     }
-    seenGateIds.add(gate.id);
+    recordSeenGateId(gate.id);
     return new Promise<AgentRuntimeToolResult>((resolvePromise) => {
       const entry: PendingEntry = {
         gate,

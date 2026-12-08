@@ -4,7 +4,7 @@
  * `/api/admin/provider-*`, `/api/admin/revenue-share/*`, `/api/admin/creator-*`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const BILLING_LEDGER_API_PATHS = Object.freeze({
   audit: "/api/admin/billing-ledger/audit",

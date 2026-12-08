@@ -6,7 +6,7 @@
 //    调用方无需各自手工派发 DOM 事件；Web / RN / Node 全部通过 nanostores 生效。
 // 2. 维护轻量会话级 `sessionTombstones`（atom<ReadonlySet<string>>）：
 //    删除落盘即登记，回收站恢复即移出。所有读侧（useUserData / useOwnedDialogPages /
-//    useFavoriteSidebarItems / quickFavoriteStore / 空间目录）
+//    quickFavoriteStore / 空间目录）
 //    统一过滤该集合，彻底杜绝异步分页缓存导致的「删除复活」与收藏/快捷残留。
 // 3. 浏览器同源多标签页通过 BroadcastChannel 自动同步删除/恢复信号。
 

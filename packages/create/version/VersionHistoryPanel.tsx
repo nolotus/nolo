@@ -12,7 +12,7 @@ import {
   X as LuX,
   Clock as LuClock,
 } from "lucide-react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   buildVersionDeleteRequest,
   buildVersionLabelRequest,

@@ -43,6 +43,7 @@ import {
   Code as LuCode,
   EllipsisVertical as LuEllipsisVertical,
   ExternalLink as LuExternalLink,
+  Monitor as LuMonitor,
   FileCode2 as LuFileCode2,
   GitBranch as LuGitBranch,
   Globe as LuGlobe,
@@ -74,6 +75,7 @@ import {
 } from "app/pages/share/appShareTarget";
 import { probeAppRuntime } from "app/pages/share/appRuntimeProbe";
 import { buildAppSharePayload } from "app/utils/appSharePayload";
+import { openStandaloneAppWindow } from "app/components/appStandaloneWindow";
 import PageObjectActions from "render/page/PageObjectActions";
 import { useSidebarToggleContext } from "render/layout/SidebarToggleContext";
 import { toast } from "app/utils/toast";
@@ -130,8 +132,7 @@ type PendingConfirm = "leave" | "discardCode";
  * ⚠️ 文案**不能**复用 `sharePermissionTitle*`：那组文案描述的是服务端 reachability
  * （谁能打开），而这个控件编辑的是原始 `visibility` 字段。两者在空间应用上不同：
  * `private` + 有 spaceId ⇒ reachability = `space`（空间成员能打开），不是「只有你能打开」。
- * 用错会在同一条 app 上让管理弹窗说「只有你能打开」、分享弹窗说「空间成员能打开」
- * （docs/app-share-surfaces.md 记录的 HIGH-3 同型错位）。
+ * 用错会在同一条 app 上让管理弹窗说「只有你能打开」、分享弹窗说「空间成员能打开」。
  * 所以这里用中性措辞描述**这个开关本身**，并在有 spaceId 时额外说明空间成员始终可访问。
  */
 const VISIBILITY_OPTIONS: Array<{
@@ -1236,6 +1237,20 @@ const AppDetailPage: React.FC = () => {
                       <span>{t("appEditor_openApp", "打开应用")}</span>
                     </a>
                   )}
+                  {primaryUrl && (
+                    <button
+                      type="button"
+                      className="AppEditorPage__menuItem"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsEditorMenuOpen(false);
+                        openStandaloneAppWindow(primaryUrl, app?.appId || "app");
+                      }}
+                    >
+                      <LuMonitor size={16} aria-hidden="true" />
+                      <span>{t("appEditor_openStandaloneWindow", "独立窗口打开")}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="AppEditorPage__menuItem"
@@ -1466,7 +1481,38 @@ const AppDetailPage: React.FC = () => {
       {showPageObjectActions && !managedGit && <PageObjectActions />}
 
       <header className="AppDetailPage__header">
-        <div className="AppDetailPage__headerText">
+        <div className="AppDetailPage__headerText" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {app?.appId && (
+            <div style={{ position: "relative", flexShrink: 0 }}>
+              {isManagedOwner || couldEdit ? (
+                <button
+                  type="button"
+                  className="AppEditorPage__iconMark"
+                  onClick={() => setIsIconPickerOpen((open) => !open)}
+                  aria-label={t("contentIcon.change", "更换图标")}
+                  title={t("contentIcon.change", "更换图标")}
+                >
+                  <ContentIcon icon={app.icon} fallback={LuLayoutGrid} size={20} />
+                </button>
+              ) : (
+                <span className="AppEditorPage__iconMark" aria-hidden="true">
+                  <ContentIcon icon={app.icon} fallback={LuLayoutGrid} size={20} />
+                </span>
+              )}
+              {isIconPickerOpen && (
+                <Suspense fallback={null}>
+                  <ContentIconPicker
+                    open={isIconPickerOpen}
+                    onClose={() => setIsIconPickerOpen(false)}
+                    onSelect={(next) => {
+                      void handleAppIconSelect(next);
+                    }}
+                  />
+                </Suspense>
+              )}
+            </div>
+          )}
+          <div style={{ minWidth: 0 }}>
           <h1 className="AppDetailPage__title">
             {titleText ? titleText : <span className="AppDetailPage__skeleton AppDetailPage__skeleton--title" />}
           </h1>
@@ -1477,6 +1523,7 @@ const AppDetailPage: React.FC = () => {
               <span className="AppDetailPage__skeleton AppDetailPage__skeleton--meta" />
             ) : null}
           </span>
+          </div>
         </div>
         <div className="AppDetailPage__actions">
           {canShare && (
@@ -1635,19 +1682,8 @@ const AppDetailPage: React.FC = () => {
           )}
         </div>
       </header>
-      {isManagedSource && (
-        <p role="note">
-          {app?.deploymentState === "undeployed" && t("appCatalog_undeployed", "尚未部署。")}{" "}
-          {externalGit
-            ? t(
-                "appCatalog_externalNotice",
-                "此应用关联自外部代码仓库。请在外部仓库更新代码并通过工具部署；你可以在此管理自定义域名或删除应用。"
-              )
-            : t(
-                "appCatalog_managedNotice",
-                "此应用由独立代码仓库管理。请在工具中修改代码或部署；你可以在此管理自定义域名或删除应用。"
-              )}
-        </p>
+      {isManagedSource && app?.deploymentState === "undeployed" && (
+        <p role="note">{t("appCatalog_undeployed", "尚未部署。")}</p>
       )}
 
       <section className="AppDetailPage__preview" aria-busy={awaitingApp || undefined}>
@@ -1715,6 +1751,29 @@ const AppDetailPage: React.FC = () => {
               sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
               onLoad={() => setFrameLoaded(true)}
             />
+          </div>
+        ) : !awaitingApp && app ? (
+          <div
+            className="AppDetailPage__previewPanel AppDetailPage__previewPanel--notice"
+            data-testid="app-detail-undeployed-empty"
+          >
+            <div className="AppDetailPage__failure">
+              <p className="AppDetailPage__previewNotice">
+                {t("appDetail_undeployedEmpty", "该应用尚未部署，暂时没有可预览的页面。")}
+              </p>
+              {couldEdit && (
+                <div className="AppDetailPage__failureActions">
+                  <button
+                    type="button"
+                    className="AppDetailPage__primaryBtn"
+                    onClick={openAppAssistant}
+                  >
+                    <LuMessagesSquare size={16} aria-hidden="true" />
+                    <span>{t("appDetail_continueBuild", "继续编辑并部署")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div className="AppDetailPage__previewPanel">

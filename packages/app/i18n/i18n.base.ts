@@ -1,17 +1,1 @@
-import { Language } from "app/i18n/types";
-
-export const i18nBaseConfig = {
-  defaultNS: "common",
-  fallbackNS: "common",
-  ns: ["common", "space", "ai", "chat"],
-  interpolation: { escapeValue: false },
-  fallbackLng: {
-    zh: [Language.ZH_CN, Language.EN],
-    "zh-TW": [Language.ZH_HANT],
-    "zh-HK": [Language.ZH_HANT],
-    "zh-MO": [Language.ZH_HANT],
-    de: [Language.DE, Language.EN],
-    es: [Language.ES, Language.EN],
-    default: [Language.EN],
-  },
-};
+export * from "app-contracts/i18n/base";

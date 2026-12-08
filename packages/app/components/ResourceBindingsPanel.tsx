@@ -63,6 +63,23 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
     issues: Array<{ code: string; severity: "blocker" | "warning"; message: string }>;
   } | null>(null);
   const [savingVisibility, setSavingVisibility] = useState(false);
+  const [shareLinks, setShareLinks] = useState<Array<{
+    passId: string;
+    tokenPrefix: string;
+    label?: string;
+    hasPasscode: boolean;
+    expiresAt?: string;
+    createdAt: string;
+    revokedAt?: string;
+    active: boolean;
+  }>>([]);
+  const [shareLabel, setShareLabel] = useState("");
+  const [sharePasscode, setSharePasscode] = useState("");
+  const [shareExpiresHours, setShareExpiresHours] = useState<string>("168");
+  const [creatingShareLink, setCreatingShareLink] = useState(false);
+  const [revokingPassId, setRevokingPassId] = useState<string | null>(null);
+  const [freshShareUrl, setFreshShareUrl] = useState<string | null>(null);
+  const [copiedFreshUrl, setCopiedFreshUrl] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyAlias, setBusyAlias] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,13 +139,18 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
   const fetchSharingAndReadiness = useCallback(async () => {
     if (!appId) return;
     try {
-      const [visRes, checkRes] = await Promise.all([
+      const [visRes, checkRes, linksRes] = await Promise.all([
         fetch(`${base}/api/apps/${encodeURIComponent(appId)}/visibility`, {
           method: "GET",
           credentials: "same-origin",
           headers: authHeaders(),
         }),
         fetch(`${base}/api/apps/${encodeURIComponent(appId)}/publish-check`, {
+          method: "GET",
+          credentials: "same-origin",
+          headers: authHeaders(),
+        }),
+        fetch(`${base}/api/apps/${encodeURIComponent(appId)}/share-links`, {
           method: "GET",
           credentials: "same-origin",
           headers: authHeaders(),
@@ -148,6 +170,10 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
           ready: Boolean(checkJson.ready),
           issues: Array.isArray(checkJson.issues) ? checkJson.issues : [],
         });
+      }
+      const linksJson = await linksRes.json().catch(() => null);
+      if (linksRes.ok && linksJson?.ok && Array.isArray(linksJson.shareLinks)) {
+        setShareLinks(linksJson.shareLinks);
       }
     } catch {
       // Non-fatal in panels whose mock backend only implements /bindings
@@ -215,6 +241,73 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
       setError("Failed to update app sharing");
     } finally {
       setSavingVisibility(false);
+    }
+  };
+
+  const handleCreateShareLink = async () => {
+    setCreatingShareLink(true);
+    setError(null);
+    setCopiedFreshUrl(false);
+    try {
+      const payload: Record<string, unknown> = {};
+      if (shareLabel.trim()) payload.label = shareLabel.trim();
+      if (sharePasscode.trim()) payload.passcode = sharePasscode.trim();
+      const hours = Number(shareExpiresHours);
+      if (Number.isFinite(hours) && hours > 0) payload.expiresInHours = hours;
+      const res = await fetch(`${base}/api/apps/${encodeURIComponent(appId)}/share-links`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        setError(json?.message ?? "Failed to create share link");
+        return;
+      }
+      setFreshShareUrl(typeof json.shareUrl === "string" ? json.shareUrl : null);
+      setShareLabel("");
+      setSharePasscode("");
+      await fetchSharingAndReadiness();
+    } catch {
+      setError("Failed to create share link");
+    } finally {
+      setCreatingShareLink(false);
+    }
+  };
+
+  const handleRevokeShareLink = async (passId: string) => {
+    setRevokingPassId(passId);
+    setError(null);
+    try {
+      const res = await fetch(
+        `${base}/api/apps/${encodeURIComponent(appId)}/share-links/${encodeURIComponent(passId)}`,
+        {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: authHeaders(),
+        },
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        setError(json?.message ?? "Failed to revoke share link");
+        return;
+      }
+      await fetchSharingAndReadiness();
+    } catch {
+      setError("Failed to revoke share link");
+    } finally {
+      setRevokingPassId(null);
+    }
+  };
+
+  const handleCopyFreshUrl = async () => {
+    if (!freshShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(freshShareUrl);
+      setCopiedFreshUrl(true);
+    } catch {
+      // Clipboard may be unavailable in non-HTTPS contexts
     }
   };
 
@@ -350,10 +443,17 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
             >
               <option value="private">只有我</option>
               <option value="space">我的空间</option>
-              <option value="link">有链接的人</option>
+              {visibility.access === "link" && (
+                <option value="link">有链接的人（旧版）</option>
+              )}
               <option value="public">所有人</option>
             </select>
           </div>
+          {visibility.access === "link" && (
+            <div style={{ fontSize: "12px", color: "var(--text-secondary, #6b7280)" }}>
+              当前为旧版链接公开模式，建议改回「只有我」并使用下方可随时作废的分享链接。
+            </div>
+          )}
           {visibility.access === "public" && (
             <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
               <input
@@ -366,6 +466,118 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
               <span>在探索里展示</span>
             </label>
           )}
+          <div
+            data-app-share-links-section="true"
+            style={{
+              marginTop: "6px",
+              paddingTop: "8px",
+              borderTop: "1px dashed var(--border, #e5e7eb)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+            }}
+          >
+            <div style={{ fontSize: "12.5px", fontWeight: 600 }}>可撤销分享链接（发给朋友/客户）</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+              <input
+                type="text"
+                data-share-link-label="true"
+                value={shareLabel}
+                onChange={(e) => setShareLabel(e.target.value)}
+                placeholder="备注（可选）"
+                style={{ flex: "1 1 110px", padding: "4px 8px", borderRadius: "6px", fontSize: "12px", border: "1px solid var(--border, #d1d5db)" }}
+              />
+              <input
+                type="password"
+                data-share-link-passcode="true"
+                value={sharePasscode}
+                onChange={(e) => setSharePasscode(e.target.value)}
+                placeholder="口令 4-32 位（可选）"
+                style={{ flex: "1 1 120px", padding: "4px 8px", borderRadius: "6px", fontSize: "12px", border: "1px solid var(--border, #d1d5db)" }}
+              />
+              <select
+                data-share-link-expiry="true"
+                value={shareExpiresHours}
+                onChange={(e) => setShareExpiresHours(e.target.value)}
+                style={{ padding: "4px 6px", borderRadius: "6px", fontSize: "12px" }}
+              >
+                <option value="24">24 小时</option>
+                <option value="168">7 天</option>
+                <option value="720">30 天</option>
+                <option value="0">永久</option>
+              </select>
+              <button
+                type="button"
+                data-create-share-link-btn="true"
+                disabled={creatingShareLink}
+                onClick={() => void handleCreateShareLink()}
+                style={{ padding: "4px 10px", borderRadius: "6px", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+              >
+                {creatingShareLink ? "生成中..." : "生成链接"}
+              </button>
+            </div>
+            {freshShareUrl && (
+              <div
+                data-fresh-share-url="true"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "6px 8px",
+                  borderRadius: "6px",
+                  background: "rgba(16, 185, 129, 0.08)",
+                  fontSize: "12px",
+                }}
+              >
+                <code style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {freshShareUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFreshUrl()}
+                  style={{ padding: "3px 8px", borderRadius: "5px", fontSize: "12px", cursor: "pointer" }}
+                >
+                  {copiedFreshUrl ? "已复制" : "复制"}
+                </button>
+              </div>
+            )}
+            {shareLinks.filter((l) => l.active).length > 0 && (
+              <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+                {shareLinks
+                  .filter((l) => l.active)
+                  .map((link) => (
+                    <li
+                      key={link.passId}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        fontSize: "12px",
+                        padding: "4px 6px",
+                        borderRadius: "6px",
+                        background: "var(--surface-subtle, rgba(0,0,0,0.03))",
+                      }}
+                    >
+                      <span>
+                        <code>{link.tokenPrefix}…</code>
+                        {link.label ? ` · ${link.label}` : ""}
+                        {link.hasPasscode ? " · 口令保护" : ""}
+                        {link.expiresAt ? ` · 有效期至 ${link.expiresAt.slice(0, 10)}` : " · 永久"}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={revokingPassId === link.passId}
+                        onClick={() => void handleRevokeShareLink(link.passId)}
+                        style={{ padding: "2px 8px", borderRadius: "5px", fontSize: "11.5px", cursor: "pointer" }}
+                      >
+                        {revokingPassId === link.passId ? "作废中..." : "作废"}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
           {publishReport && (
             <div data-publish-readiness-ready={String(publishReport.ready)} style={{ fontSize: "12px" }}>
               <strong>{publishReport.ready ? "发布检查通过" : "发布前需先处理以下事项"}</strong>

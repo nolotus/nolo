@@ -80,7 +80,7 @@ const indexValueReferencesRows = (
  *   6) 给表本身的 meta 写 tombstone：meta-{tenantId}-{tableId}
  *
  * 远端：
- *   - 使用 syncWithServers + noloDeleteRequest，
+ *   - 使用 scheduleDeleteReplication + noloDeleteRequest，
  *     调用后端统一 DELETE 接口：
  *       DELETE /db/{metaDbKey}?type=table
  *
@@ -104,7 +104,7 @@ export const deleteTableAction = async (
 ): Promise<string> => {
   const { db } = extra;
   const state = getState();
-  const { currentServer, syncServers } = getRuntimeServerContext(state);
+  const { currentServer } = getRuntimeServerContext(state);
 
   const { tenantId, tableId } = parseMetaKey(dbKey);
 
@@ -182,7 +182,6 @@ export const deleteTableAction = async (
   // 6) local-first：本地先删除，远端整表删除在后台收敛。
   scheduleDeleteReplication({
     currentServer,
-    syncServers,
     dbKey,
     deleteOptions: { type: "table" as const },
     state,

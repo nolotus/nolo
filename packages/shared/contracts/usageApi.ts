@@ -3,7 +3,7 @@
  * (`/api/v1/usage/*`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const USAGE_API_PATHS = Object.freeze({
   stats: "/api/v1/usage/stats",

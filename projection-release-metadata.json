@@ -7,13 +7,13 @@
       "releaseIntent": "none"
     },
     "desktop": {
-      "version": "0.277.1",
+      "version": "0.278.0",
       "channel": "stable",
       "releaseIntent": "release"
     }
   },
   "provenance": {
-    "sourceSha": "794e141f9cda93422177752a278141a4684db867",
+    "sourceSha": "0da9ca7ca634f3c6829d905c7f7e3d613716b4a9",
     "sourceBranch": null
   }
 }

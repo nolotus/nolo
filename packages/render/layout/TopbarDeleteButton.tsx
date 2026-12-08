@@ -1,10 +1,10 @@
 // 文件: render/layout/blocks/TopbarDeleteButton.tsx
 
 import React, { useState, useCallback } from "react";
-import { useTranslation } from "app/i18n/react";
-import { toast } from "app/utils/toast"
+import { useTranslation } from "app-contracts/i18n/react";
+import { toast } from "app-contracts/toast"
 import { Trash2 as LuTrash2 } from "lucide-react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 
 import { useAppDispatch } from "app/store";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";

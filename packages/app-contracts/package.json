@@ -1,0 +1,11 @@
+{
+  "name": "app-contracts",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "bun-types": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

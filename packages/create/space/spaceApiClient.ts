@@ -4,7 +4,7 @@
 // (`/api/v1/spaces/*`), plus shared transport (`callSpaceApi`, `canUseRemoteSpaceApi`,
 // `SpaceApiError`) reused by C1+ `POST /api/v1/db/mutate` (`dbMutateClient.ts`).
 
-import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
+import { getRuntimeServerSnapshot } from "app-contracts/storeRuntimeServer";
 import {
   googleSessionRequestToken,
   isGoogleAuthoritySession,
@@ -58,11 +58,11 @@ function resolveSpaceApiTarget(
   if (options?.serverOrigin !== undefined) {
     candidates = [options.serverOrigin];
   } else {
-    const { currentServer, syncServers } = getRuntimeServerSnapshot(state);
+    const { currentServer } = getRuntimeServerSnapshot(state);
     candidates = scopeGoogleSessionServers(
       token,
       currentServer,
-      getAllServers(currentServer, [...syncServers]),
+      getAllServers(currentServer),
     );
   }
   for (const raw of candidates) {

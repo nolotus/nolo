@@ -7,7 +7,7 @@ import {
   SpaceContent,
   ContentType,
   type SpaceMemberWithSpaceInfo,
-} from "app/types";
+} from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { DataType } from "create/types";
 import { fetchUserData } from "database/client/fetchUserData";

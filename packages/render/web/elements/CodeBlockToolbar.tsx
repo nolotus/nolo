@@ -69,9 +69,9 @@ export function CodeBlockToolbar({
             }
           >
             {showPreview ? (
-              <LuCode size={18} aria-hidden="true" />
+              <LuCode size={14} aria-hidden="true" />
             ) : (
-              <LuEye size={18} aria-hidden="true" />
+              <LuEye size={14} aria-hidden="true" />
             )}
           </button>
         </Tooltip>
@@ -83,9 +83,9 @@ export function CodeBlockToolbar({
             aria-label={isCopied ? "已复制!" : "复制代码"}
           >
             {isCopied ? (
-              <LuCheck size={18} aria-hidden="true" />
+              <LuCheck size={14} aria-hidden="true" />
             ) : (
-              <LuCopy size={18} aria-hidden="true" />
+              <LuCopy size={14} aria-hidden="true" />
             )}
           </button>
         </Tooltip>
@@ -97,9 +97,9 @@ export function CodeBlockToolbar({
             aria-label={isCollapsed ? "展开代码" : "折叠代码"}
           >
             {isCollapsed ? (
-              <LuChevronUp size={18} aria-hidden="true" />
+              <LuChevronUp size={14} aria-hidden="true" />
             ) : (
-              <LuChevronDown size={18} aria-hidden="true" />
+              <LuChevronDown size={14} aria-hidden="true" />
             )}
           </button>
         </Tooltip>
@@ -111,7 +111,7 @@ export function CodeBlockToolbar({
             disabled={isStreaming}
             aria-label="全屏预览"
           >
-            <LuMaximize2 size={18} aria-hidden="true" />
+            <LuMaximize2 size={14} aria-hidden="true" />
           </button>
         </Tooltip>
       </div>

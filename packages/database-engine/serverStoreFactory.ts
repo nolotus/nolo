@@ -9,9 +9,26 @@ import {
   safeJsonEncoding,
   type LevelAuthorityStoreOptions,
 } from "./levelAuthorityStore";
+import {
+  formatAdaptiveLevelDbSummary,
+  resolveAdaptiveLevelDbOptions,
+  splitAdaptiveLevelDbOptionsForOverlay,
+  type AdaptiveLevelDbTuningEnv,
+} from "./levelDbAdaptiveTuning";
 import { createMemoryAuthorityStore } from "./memoryAuthorityStore";
 import { createSqliteAuthorityStore } from "./sqliteAuthorityStore";
 import { shouldOpenDatabase } from "core/runtimeRole";
+import { isShadowModeEnabled } from "core/shadowModeGuard";
+import { createOverlayAuthorityStore } from "./overlayAuthorityStore";
+import {
+  createRoutedAuthorityStore,
+  resolveSysDbMode,
+  resolveSysDbPath,
+} from "./routedAuthorityStore";
+import {
+  resolveDiskSpaceFuseThresholds,
+  withDiskSpaceWriteFuse,
+} from "./diskSpaceFuse";
 import {
     ServerDbRoleViolationError,
     SERVER_DB_ROLE_VIOLATION_MESSAGE,
@@ -19,8 +36,12 @@ import {
 
 export type ServerStoreDriver = "level" | "memory" | "sqlite";
 
-export type ServerStoreFactoryEnv = {
+export type ServerStoreFactoryEnv = AdaptiveLevelDbTuningEnv & {
   NOLO_SERVER_AUTHORITY_DRIVER?: string | undefined;
+  NOLO_SERVER_OVERLAY_BASE_PATH?: string | undefined;
+  NOLO_SHADOW_MODE?: string | undefined;
+  NOLO_SYS_DB_MODE?: string | undefined;
+  NOLO_SYS_DB_PATH?: string | undefined;
 };
 
 export { safeJsonEncoding };
@@ -47,7 +68,14 @@ export function createLevelBackedAuthorityStore(
   dbPath: string,
   options?: LevelAuthorityStoreOptions,
 ): AuthorityStore {
-  return createLevelAuthorityStore(dbPath, options);
+  const store = createLevelAuthorityStore(dbPath, options);
+  const fuse = resolveDiskSpaceFuseThresholds();
+  return withDiskSpaceWriteFuse(store, {
+    targetPath: dbPath,
+    minFreeBytes: fuse.minFreeBytes,
+    minFreeRatio: fuse.minFreeRatio,
+    disabled: fuse.disabled,
+  });
 }
 
 export function resolveServerStoreDriver(
@@ -61,13 +89,77 @@ export function resolveServerStoreDriver(
   throw new Error(`Unsupported server authority store driver: ${rawDriver}`);
 }
 
+function createReadOnlyBaseWrapper(store: AuthorityStore): AuthorityStore {
+  const rejectWrite = (): never => {
+    const err = new Error("Overlay base store is strictly read-only") as Error & { code: string };
+    err.code = "OVERLAY_BASE_READ_ONLY";
+    throw err;
+  };
+  return {
+    get location() { return store.location; },
+    get status() { return store.status; },
+    open: () => store.open(),
+    close: () => store.close(),
+    get: <T>(key: string) => store.get<T>(key),
+    iterator: (opts) => store.iterator(opts),
+    async put() { rejectWrite(); },
+    async del() { rejectWrite(); },
+    async batchWrite() { rejectWrite(); },
+    createBatch() { return rejectWrite(); },
+  };
+}
+
 export function createAuthorityStoreForDriver(
   driver: ServerStoreDriver,
-  dbPath: string
+  dbPath: string,
+  env: ServerStoreFactoryEnv | NodeJS.ProcessEnv = process.env,
 ): AuthorityStore {
   switch (driver) {
-    case "level":
-      return createLevelBackedAuthorityStore(dbPath);
+    case "level": {
+      const levelOptions = resolveAdaptiveLevelDbOptions({ env });
+      const overlayBasePath = env.NOLO_SERVER_OVERLAY_BASE_PATH?.trim();
+      if (overlayBasePath) {
+        if (!isShadowModeEnabled(env)) {
+          throw new Error(
+            "NOLO_SERVER_OVERLAY_BASE_PATH requires NOLO_SHADOW_MODE=1 to prevent external side effects against production user data",
+          );
+        }
+        if (path.resolve(overlayBasePath) === path.resolve(dbPath)) {
+          throw new Error(
+            `NOLO_SERVER_OVERLAY_BASE_PATH (${overlayBasePath}) must not equal the writable overlay dbPath (${dbPath})`,
+          );
+        }
+        const { base: baseOptions, delta: deltaOptions } =
+          splitAdaptiveLevelDbOptionsForOverlay(levelOptions);
+        process.stderr.write(
+          `- LevelDB 自适应调优 (overlay): ${formatAdaptiveLevelDbSummary(levelOptions)}\n`,
+        );
+        const readOnlyBase = createReadOnlyBaseWrapper(
+          createLevelAuthorityStore(overlayBasePath, baseOptions),
+        );
+        const deltaStore = createLevelBackedAuthorityStore(dbPath, deltaOptions);
+        return createOverlayAuthorityStore(readOnlyBase, deltaStore);
+      }
+      process.stderr.write(
+        `- LevelDB 自适应调优: ${formatAdaptiveLevelDbSummary(levelOptions)}\n`,
+      );
+      const stateStore = createLevelBackedAuthorityStore(dbPath, levelOptions);
+      const sysDbMode = resolveSysDbMode(env);
+      if (sysDbMode !== "off") {
+        const sysDbPath = resolveSysDbPath(dbPath, env);
+        ensureServerDbDirectory(sysDbPath);
+        const sysStore = createLevelBackedAuthorityStore(sysDbPath, levelOptions);
+        process.stderr.write(
+          `- Type 1 sys.db 物理路由已启用 (mode=${sysDbMode}, path=${sysDbPath})\n`,
+        );
+        return createRoutedAuthorityStore({
+          stateStore,
+          sysStore,
+          mode: sysDbMode,
+        });
+      }
+      return stateStore;
+    }
     case "memory":
       return createMemoryAuthorityStore(dbPath);
     case "sqlite":
@@ -154,7 +246,8 @@ export function getOrCreateServerStoreRuntime(
   if (!globalScope.__serverAuthorityStore) {
     globalScope.__serverAuthorityStore = withPublicationBatch(createAuthorityStoreForDriver(
       driver,
-      dbPath
+      dbPath,
+      options.env ?? process.env
     ));
     globalScope.__serverAuthorityStoreDriver = driver;
   } else if (!cachedDriver) {

@@ -5,10 +5,11 @@ import { isAbortError } from "core/abortError";
 import type { RootState } from "app/store";
 import { runLlm } from "ai/agent/agentSlice";
 import { BUILTIN_SUMMARY_LLM_CONFIG } from "./builtinDialogLlm";
+import { redactTextForAuxLlm } from "./redactForAuxLlm";
 import { selectSummaryRoute, createSummaryBudget, runSummaryWithContract, classifySummaryError, type SummaryAttemptContext, type SummaryCompletion } from "ai/context/summaryRouting";
 import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "ai/llm/platformHostedRoutingTable";
 import { patch, selectById } from "database/dbSlice";
-import { DialogConfig, Agent } from "app/types";
+import { DialogConfig, Agent } from "app-contracts/types";
 import { DEFAULT_CONTEXT_WINDOW } from "ai/llm/getModelContextWindow";
 import { resolveAgentContextWindow } from "ai/context/agentContextWindow";
 import { applyBuiltinAgentRuntimeOverride } from "agent-runtime/builtinPlatformAgentConfigs";
@@ -119,8 +120,8 @@ export const updateDialogSummaryAction = async (
         const currentAvailable = !!currentAgent?.model && !!currentAgent?.provider && currentAgent.apiSource !== "cli";
         let contextWindow = DEFAULT_CONTEXT_WINDOW;
         {
-            // 选人必须与展示侧同一入口：activeAgentKey → primaryAgentKey → cybots[0]
-            //（历史数据里 primaryAgentKey 可能不等于 cybots[0]，硬编码 cybots[0] 会让
+            // 选人必须与展示侧同一入口：activeAgentKey → primaryAgentKey → agentKeys[0]
+            //（历史数据里 primaryAgentKey 可能不等于 agentKeys[0]，硬编码 agentKeys[0] 会让
             //   chip 算出的 ≥70% 与真正的压缩阈值用了两个 agent 的窗口）。
             const agentId = getActiveDialogAgentId(dialogConfig);
             const agent = agentId
@@ -215,7 +216,7 @@ export const updateDialogSummaryAction = async (
                     },
                     toolsOverride: [], isStreaming: false, summaryCompletion: true,
                     systemPromptOverride: COMPACTION_SUMMARY_SYSTEM_PROMPT,
-                    content: promptContent, billingDialogKey: dialogKey,
+                    content: redactTextForAuxLlm(promptContent), billingDialogKey: dialogKey,
                 }));
                 const onAbort = () => pending.abort?.();
                 context.signal.addEventListener("abort", onAbort, { once: true });

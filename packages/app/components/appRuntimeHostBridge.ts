@@ -211,6 +211,7 @@ export function createAppRuntimeHostBridge(
         ...(options.credentials ? { credentials: options.credentials } : {}),
         headers: {
           "Content-Type": "application/json",
+          ...(kind === "ai" && req.operation === "stream" ? { Accept: "text/event-stream" } : {}),
           "X-Nolo-App-Runtime": "1",
           ...(options.deploymentId ? { "X-Nolo-Deployment-Id": options.deploymentId } : {}),
           ...authHeaders,
@@ -264,6 +265,62 @@ export function createAppRuntimeHostBridge(
           });
           return;
         }
+      }
+      if (kind === "ai" && req.operation === "stream" && (res.headers.get("Content-Type") ?? "").toLowerCase().includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let fullText = "";
+        let usage: Record<string, unknown> | undefined;
+        let finishReason: string | undefined;
+        const streamTimeoutMs = Math.max(timeoutMs, 60_000);
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), streamTimeoutMs);
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done || destroyed || port1 !== targetPort) break;
+          clearTimeout(timer);
+          timer = setTimeout(() => controller.abort(), streamTimeoutMs);
+          buffer += decoder.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buffer.indexOf("\n")) !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const rawData = line.slice(5).trim();
+            if (!rawData || rawData === "[DONE]") continue;
+            try {
+              const parsedChunk = JSON.parse(rawData) as Record<string, any>;
+              const delta = typeof parsedChunk.delta === "string" ? parsedChunk.delta : "";
+              const reasoningDelta = typeof parsedChunk.reasoningDelta === "string" ? parsedChunk.reasoningDelta : undefined;
+              if (delta) fullText += delta;
+              if (parsedChunk.usage && typeof parsedChunk.usage === "object") usage = parsedChunk.usage;
+              if (typeof parsedChunk.finishReason === "string") finishReason = parsedChunk.finishReason;
+              if ((delta || reasoningDelta || parsedChunk.usage || parsedChunk.finishReason) && !destroyed && port1 === targetPort) {
+                targetPort.postMessage({
+                  version: APP_RUNTIME_PROTOCOL_VERSION,
+                  type: "nolo:runtime:stream-chunk",
+                  requestId: req.requestId,
+                  ...(delta ? { delta } : {}),
+                  ...(reasoningDelta ? { reasoningDelta } : {}),
+                  ...(parsedChunk.usage ? { usage: parsedChunk.usage } : {}),
+                  ...(parsedChunk.finishReason ? { finishReason: parsedChunk.finishReason } : {}),
+                });
+              }
+            } catch {
+              // Ignore malformed SSE keepalive/comment frame
+            }
+          }
+        }
+        sendResponse(targetPort, req.requestId, {
+          ok: true,
+          data: {
+            text: fullText,
+            ...(usage ? { usage } : {}),
+            ...(finishReason ? { finishReason } : {}),
+          },
+        });
+        return;
       }
       if (kind === "attachment" && req.operation === "read") {
         const bytes = await res.arrayBuffer();

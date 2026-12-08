@@ -6,7 +6,7 @@
  * `defineApiContract` + `callApiProcedure` without any external RPC library.
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 import {
   EXECUTION_ATTACHMENT_LIMITS,
   isContractId,

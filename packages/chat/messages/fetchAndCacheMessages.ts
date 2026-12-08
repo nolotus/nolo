@@ -46,16 +46,6 @@ interface FetchAndCacheMessagesLocalFirstResult {
   remotePromise: Promise<MessageRecord[]>;
   resultPromise: Promise<FetchAndCacheMessagesResult>;
   /**
-   * Earliest display view: resolves as soon as the first configured source in
-   * `remoteServers` — getAllServers order, NOT an authority (it can be a
-   * sync/runtime node when currentServer is unset) — settles, merged over the
-   * initial local read with the shared tombstone/restore precedence. Resolves
-   * `[]` when there is no extra source to wait for, the source yielded
-   * nothing, or the call was aborted. `remotePromise` remains the only full
-   * reconcile.
-   */
-  partialPromise: Promise<MessageRecord[]>;
-  /**
    * Winning tombstone records from the full reconcile merge, keyed by id.
    * Populated by the time `remotePromise` settles. The init flow uses it as the
    * only deletion evidence for late removal — absence from one page is not proof.
@@ -70,31 +60,6 @@ const sortByCreatedAtDesc = (a: MessageRecord, b: MessageRecord): number => {
   const tA = new Date((aCreated as string | number | Date | undefined) || 0).getTime();
   const tB = new Date((bCreated as string | number | Date | undefined) || 0).getTime();
   return tB - tA;
-};
-
-/**
- * Visible-view merge for the early per-source snapshot: newest record per id
- * wins under the shared tombstone/restore precedence (database/tombstones),
- * tombstones are hidden. The full reconcile below keeps its own cache-tracking
- * loop but shares the same precedence helper and comparator, so this stays a
- * strict subset view — never a second merge truth.
- */
-const mergeVisibleRecords = (
-  seed: MessageRecord[],
-  incoming: MessageRecord[],
-): MessageRecord[] => {
-  const byId = new Map<string, MessageRecord>();
-  const put = (m: MessageRecord | null | undefined) => {
-    if (!m || !m.id) return;
-    const existing = byId.get(m.id);
-    if (existing && !shouldReplaceWithNextRecord(m, existing)) return;
-    byId.set(m.id, m);
-  };
-  seed.forEach(put);
-  incoming.forEach(put);
-  return Array.from(byId.values())
-    .filter((message) => !isTombstoneRecord(message))
-    .sort(sortByCreatedAtDesc);
 };
 
 export const fetchAndCacheMessagesLocalFirst = async ({
@@ -121,16 +86,24 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     includeDeleted: true,
   }).catch(() => [] as MessageRecord[]);
 
-  // Start every read concurrently. Source order is for the early view only.
+  // Start remote reads concurrently with local cache read.
   const authorityOrigin = deviceLocal ? null : normalizeKnownServerOrigin(authorityServer);
-  const serverPromises: Promise<{ server: string; result: FetchConvMsgsResult }>[] = token && !deviceLocal ? remoteServers.map(async (server) => ({
-    server,
-    result: await fetchConvMsgsResult(server, token, { dialogId, dialogKey, limit, beforeKey }, { signal }),
-  })) : [];
-  const remotePromise = Promise.all(serverPromises);
+  const serverPromises: Promise<{ server: string; result: FetchConvMsgsResult }>[] =
+    token && !deviceLocal
+      ? remoteServers.map(async (server) => ({
+          server,
+          result: await fetchConvMsgsResult(
+            server,
+            token,
+            { dialogId, dialogKey, limit, beforeKey },
+            { signal },
+          ),
+        }))
+      : [];
+  const remoteFetchPromise = Promise.all(serverPromises);
   // Observe early rejection while the local read is pending. Keep the original
   // promise so the full merge below still propagates failures to its caller.
-  void remotePromise.catch(() => {});
+  void remoteFetchPromise.catch(() => {});
 
   let localSettledAt: number | null = null;
   const localTimingPromise = localPromise.then((value) => {
@@ -144,56 +117,30 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     localSettledAt !== null ? Math.round(localSettledAt - startedAt) : null;
   const earlyReturned = localMsgs.length > 0;
 
-  // 2b. earliest visible view of the first configured source only. Fires only
-  // when a slower peer actually exists (>= 2 sources); a single source is
-  // already the full reconcile, so the existing mode is kept unchanged there.
-  const partialPromise: Promise<MessageRecord[]> = (async () => {
-    if (!token || remoteServers.length < 2) return [] as MessageRecord[];
-    const primaryServerPromise = serverPromises[0];
-    if (!primaryServerPromise) return [] as MessageRecord[];
-    try {
-      const { result } = await primaryServerPromise;
-      if (signal?.aborted || !result.ok || result.messages.length === 0) return [];
-      const primaryMsgs = result.messages;
-      // Re-read local after the primary source settles: tombstone/restore/
-      // stream-end writes that landed while it was in flight must not be
-      // overwritten by the stale seed snapshot. On read failure, fall back to
-      // the primary-only view instead of the stale seed.
-      const freshLocal = await fetchLocalMessages(db, dialogId, {
-        limit,
-        beforeKey,
-        throwOnError: false,
-        includeDeleted: true,
-      }).catch(() => [] as MessageRecord[]);
-      if (signal?.aborted) return [] as MessageRecord[];
-      return mergeVisibleRecords(freshLocal, primaryMsgs);
-    } catch {
-      // Best-effort early view; the full reconcile below reports errors.
-      return [] as MessageRecord[];
-    }
-  })();
-
-  // 3. background remote merge + persist
+  // 2. background remote merge + persist
   // Tombstones that win the full merge, exposed as deletion evidence for the
   // init flow (absence from a page alone must never drive a removal).
   const finalTombstonesById = new Map<string, MessageRecord>();
   const remotePromiseWithMerge = (async () => {
     let remoteSettledAt: number | null = null;
-    const sources = await remotePromise.then((value) => {
+    const sources = await remoteFetchPromise.then((value) => {
       remoteSettledAt =
         typeof performance !== "undefined" ? performance.now() : Date.now();
       return value;
     });
 
     throwIfHistoryReadAborted(signal);
-    const authoritative = sources.find(({ server }) =>
-      authorityOrigin !== null && normalizeKnownServerOrigin(server) === authorityOrigin);
+    const authoritative = sources.find(
+      ({ server }) =>
+        authorityOrigin !== null && normalizeKnownServerOrigin(server) === authorityOrigin,
+    );
     const remoteFailures = sources.flatMap(({ server, result }) =>
-      result.ok ? [] : [{ server, ...result }]);
+      result.ok ? [] : [{ server, ...result }],
+    );
     const succeededServers = sources
       .filter(({ result }) => result.ok)
       .map(({ server }) => server);
-    const remoteMsgs = sources.flatMap(({ result }) => result.ok ? result.messages : []);
+    const remoteMsgs = sources.flatMap(({ result }) => (result.ok ? result.messages : []));
 
     // Re-read local after remote settles so concurrent messageStreamEnd writes
     // (quick-chat first turn) are not lost when remote is empty/stale.
@@ -224,7 +171,7 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     freshLocalMsgs.forEach((m) => put(m));
     throwIfHistoryReadAborted(signal);
     if (authorityOrigin !== null && !authority.authoritativeOk) {
-      // A replica can supply display-only additions, not replace cached rows or
+      // A non-authoritative response can supply display-only additions, not replace cached rows or
       // write speculative history that could change a later retry's cursor.
       remoteMsgs.forEach((m) => { if (m?.id && !uniqueMap.has(m.id)) put(m); });
     } else {
@@ -302,7 +249,6 @@ export const fetchAndCacheMessagesLocalFirst = async ({
     localMessages: earlyReturned ? localMsgs : await mergedMessagesPromise,
     remotePromise: mergedMessagesPromise,
     resultPromise,
-    partialPromise,
     finalTombstonesById,
     earlyReturned,
   };

@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useWebTheme as useTheme } from "app/theme/webTheme";
 import copyToClipboard from "app/utils/clipboard";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import JsonBlock from "./JsonBlock";
 import MermaidContent from "./MermaidContent";
 import { BaseModal } from "render/web/ui/modal/BaseModal";

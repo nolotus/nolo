@@ -3,6 +3,8 @@
 // Structured turn events and turn request models for chat queue and sub-agent
 // completion wake events.
 
+import type { ProcessTerminalNotice } from "./processTerminalNoticeTypes";
+
 export type AgentRunCompletionShape = {
   runId: string;
   agentKey: string;
@@ -82,7 +84,7 @@ export type BackgroundTaskCompletedTurnEvent = {
   /** 屏幕上要显示的紧凑单行（系统事件不套用户气泡）。 */
   displayText?: string;
   /** 原始终态通知载荷（promoted execShell 含 resultCapsule、spill 路径、真实 pid/label 等）。 */
-  notice?: import("../../agent-runtime/processRegistry").ProcessTerminalNotice;
+  notice?: ProcessTerminalNotice;
 };
 
 export type InternalTurnEvent =

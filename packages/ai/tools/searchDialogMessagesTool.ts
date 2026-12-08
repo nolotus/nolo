@@ -110,7 +110,6 @@ async function collectBestAvailableDialogMessages(
   const serverBases = Array.from(new Set([
     runtime?.localRuntimeOrigin,
     runtime?.currentServer,
-    ...(Array.isArray(runtime?.syncServers) ? runtime.syncServers : []),
   ].filter((base): base is string => typeof base === "string" && base.trim().length > 0)));
 
   let bestMessages = localMessages;

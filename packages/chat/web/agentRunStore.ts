@@ -42,7 +42,7 @@ export const REMOTE_TASK_UNKNOWN_AFTER_MS = 90_000;
 export const REMOTE_TASK_REQUIRES_ACTION_MS = 15 * 60_000;
 
 type Listener = () => void;
-type RunRecord = { run: AgentRunLifecycleRun; phase: AgentRunLifecyclePhase };
+type RunRecord = { run: AgentRunLifecycleRun; phase: AgentRunLifecyclePhase; lastEvidenceAt: number };
 type TerminalRecord = { startedAt: number; finishedAt: number; scope: AgentRunScope };
 type LingerRecord = { run: AgentRunLifecycleRun; scope: AgentRunScope };
 
@@ -80,9 +80,22 @@ type RemoteTaskRecord = {
   scope: AgentRunScope;
 };
 
+const MAX_TERMINAL_TOMBSTONES = 512;
+const MAX_STOP_REQUESTS = 256;
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 const runs = new Map<string, RunRecord>();
-// Tombstones are deliberately retained: replayed events must not revive a run
-// after its finished snapshot has been observed.
+// Tombstones are deliberately retained (bounded FIFO): replayed events must not
+// revive a run after its finished snapshot has been observed.
 const terminals = new Map<string, TerminalRecord>();
 // Linger is presentation-only and intentionally separate from tombstones.
 const linger = new Map<string, LingerRecord>();
@@ -142,6 +155,7 @@ function isTerminal(run: AgentRunLifecycleRun) {
 function notify() {
   version += 1;
   listeners.forEach((listener) => listener());
+  syncAgentRunTicker();
 }
 
 function removeExpiredLinger(now: number): boolean {
@@ -312,7 +326,7 @@ export function applyAgentRunEvent(event: AgentRunEvent, scope?: AgentRunScope):
     const current = existing?.run;
     const finishedAt = Math.max(run.finishedAt ?? run.startedAt, current?.finishedAt ?? 0);
     const finishedRun = { ...current, ...run, finishedAt };
-    terminals.set(run.runId, { startedAt: run.startedAt, finishedAt, scope: event.scope });
+    setBoundedMapEntry(terminals, run.runId, { startedAt: run.startedAt, finishedAt, scope: event.scope }, MAX_TERMINAL_TOMBSTONES);
     linger.set(run.runId, { run: finishedRun, scope: event.scope });
     runs.delete(run.runId);
     runScopes.delete(run.runId);
@@ -326,7 +340,8 @@ export function applyAgentRunEvent(event: AgentRunEvent, scope?: AgentRunScope):
   const toolCallCount = Math.max(previous?.toolCallCount ?? 0, run.toolCallCount ?? 0);
   if (toolCallCount > 0) folded.toolCallCount = toolCallCount;
   else delete folded.toolCallCount;
-  runs.set(run.runId, { run: folded, phase });
+  const observedAt = clock();
+  runs.set(run.runId, { run: folded, phase, lastEvidenceAt: observedAt });
   runScopes.set(run.runId, event.scope);
   const remote = remoteTasks.get(run.runId);
   // Live 快照的 startedAt 是任务耗时的唯一可用基准（服务端 payload 不带它）。
@@ -336,8 +351,54 @@ export function applyAgentRunEvent(event: AgentRunEvent, scope?: AgentRunScope):
 }
 
 export function getAgentRunsVersion(): number { return version; }
+
+/**
+ * Returns true when the dialog has an active running background agent run
+ * already observed in the shared run store (either hydrated from server or
+ * pushed via SSE). Used to prevent foreground recovery / incomplete-turn
+ * fallbacks from fighting a live background run on the same dialog.
+ */
+export function hasActiveBackgroundRunForDialog(dialogId?: string | null): boolean {
+  const id = typeof dialogId === "string" ? dialogId.trim() : "";
+  if (!id) return false;
+  for (const [runId, record] of runs.entries()) {
+    if (record.run.status !== "running") continue;
+    const runScope = runScopes.get(runId);
+    if (runId === id || runScope?.dialogId === id) return true;
+  }
+  return false;
+}
+let sharedTickTimer: ReturnType<typeof setInterval> | null = null;
+
+function hasActiveTickWork(): boolean {
+  return runs.size > 0 || remoteTasks.size > 0 || linger.size > 0;
+}
+
+function stopSharedTickTimer(): void {
+  if (sharedTickTimer !== null) {
+    clearInterval(sharedTickTimer);
+    sharedTickTimer = null;
+  }
+}
+
+/**
+ * Demand-driven singleton 1s clock: ticks ONLY while at least one subscriber
+ * and one active run/remoteTask/linger record exist; stops automatically when idle.
+ */
+export function syncAgentRunTicker(): void {
+  if (listeners.size > 0 && hasActiveTickWork()) {
+    if (sharedTickTimer === null) {
+      sharedTickTimer = setInterval(() => tickAgentRuns(), 1_000);
+    }
+  } else {
+    stopSharedTickTimer();
+  }
+}
+
 export function tickAgentRuns(now = clock()): void {
-  if (runs.size > 0 || remoteTasks.size > 0 || removeExpiredLinger(now)) notify();
+  const expired = removeExpiredLinger(now);
+  if (runs.size > 0 || remoteTasks.size > 0 || expired) notify();
+  syncAgentRunTicker();
 }
 
 /** Returns active runs plus terminal snapshots still inside the presentation linger window. */
@@ -660,7 +721,7 @@ export function requestRemoteTaskStop(
     ...(existing?.intentStoredAt !== undefined ? { intentStoredAt: existing.intentStoredAt } : {}),
     ...(existing?.deliveryFailedAt !== undefined ? { deliveryFailedAt: existing.deliveryFailedAt } : {}),
   };
-  stopRequests.set(runId, next);
+  setBoundedMapEntry(stopRequests, runId, next, MAX_STOP_REQUESTS);
   notify();
   return next;
 }
@@ -685,7 +746,7 @@ export function applyRemoteTaskStopReceipt(
     delete next.deliveryFailedAt;
     if (receipt.intentStored || receipt.accepted) next.intentStoredAt = now;
   }
-  stopRequests.set(runId, next);
+  setBoundedMapEntry(stopRequests, runId, next, MAX_STOP_REQUESTS);
   notify();
   return next;
 }
@@ -694,7 +755,7 @@ export function applyRemoteTaskStopReceipt(
 export function acknowledgeRemoteTaskStop(runId: string, now = clock()): RemoteTaskStopRequest {
   const current = stopRequests.get(runId) ?? requestRemoteTaskStop(runId, { now });
   const next: RemoteTaskStopRequest = { ...current, acknowledgedAt: now };
-  stopRequests.set(runId, next);
+  setBoundedMapEntry(stopRequests, runId, next, MAX_STOP_REQUESTS);
   notify();
   return next;
 }
@@ -778,7 +839,11 @@ export function getRemoteTaskStopView(card: RemoteTaskCard, now = clock()): Remo
 
 export function subscribeAgentRuns(listener: Listener): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  syncAgentRunTicker();
+  return () => {
+    listeners.delete(listener);
+    syncAgentRunTicker();
+  };
 }
 
 export function clearAgentRunsForTests(): void {
@@ -788,6 +853,7 @@ export function clearAgentRunsForTests(): void {
   runScopes.clear();
   remoteTasks.clear();
   stopRequests.clear();
+  stopSharedTickTimer();
   clock = () => Date.now();
   notify();
 }
@@ -795,6 +861,28 @@ export function clearAgentRunsForTests(): void {
 /** Test seam for deterministic expiry; production uses Date.now. */
 export function setAgentRunsClockForTests(nextClock: (() => number) | undefined): void {
   clock = nextClock ?? (() => Date.now());
+}
+
+export type AgentRunFreshness = {
+  stale: boolean;
+  lastEvidenceAt?: number;
+  frozenElapsedMs?: number;
+};
+
+/**
+ * Anti-lying liveness check for ordinary agent runs (mirrors RemoteTaskCard's
+ * 90s REMOTE_TASK_UNKNOWN_AFTER_MS threshold): if no lifecycle/progress frame
+ * has been observed for >= 90s, freeze elapsed time instead of ticking forever.
+ */
+export function getAgentRunFreshness(runId: string, now = clock()): AgentRunFreshness {
+  const record = runs.get(runId);
+  if (!record || record.run.status !== "running") return { stale: false };
+  const stale = now - record.lastEvidenceAt >= REMOTE_TASK_UNKNOWN_AFTER_MS;
+  return {
+    stale,
+    lastEvidenceAt: record.lastEvidenceAt,
+    ...(stale ? { frozenElapsedMs: Math.max(0, record.lastEvidenceAt - record.run.startedAt) } : {}),
+  };
 }
 
 export function getAgentRunElapsedMs(run: AgentRunLifecycleRun, now = clock()): number {

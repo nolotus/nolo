@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
-import { withTranslation, type WithTranslation } from "app/i18n/react";
+import { withTranslation, type WithTranslation } from "app-contracts/i18n/react";
 
 interface ErrorBoundaryProps extends WithTranslation {
   children: ReactNode;

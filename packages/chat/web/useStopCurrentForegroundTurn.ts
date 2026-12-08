@@ -1,4 +1,4 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import { useCallback } from "react";
 
 import { getForegroundExecutionClientState } from "ai/agent/foregroundExecutionClientState";

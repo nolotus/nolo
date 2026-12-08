@@ -7,6 +7,8 @@ export const RETIRED_SETTINGS_FIELDS = [
   "globalPrompt",
   "preferredAnimationSet",
   "createMenuOpenCount",
+  "syncServers",
+  "isAutoSync",
 ] as const;
 
 const retired = new Set<string>(RETIRED_SETTINGS_FIELDS);

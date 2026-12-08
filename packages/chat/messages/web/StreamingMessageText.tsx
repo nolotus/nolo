@@ -46,6 +46,8 @@ const StreamingTextSpan = memo(({ content }: { content: string }) => {
   );
 });
 
+const renderStreamingTextSpan = (text: string) => <StreamingTextSpan content={text} />;
+
 export const StreamingMessageText = memo(
   ({ content, isStreaming = true }: { content: string; isStreaming?: boolean }) => {
     // `active: isStreaming` keeps settled segments from replaying the
@@ -85,7 +87,7 @@ export const StreamingMessageText = memo(
   return (
     <StreamingStructuredMarkdown
       nodes={model.nodes}
-      renderText={(text) => <StreamingTextSpan content={text} />}
+      renderText={renderStreamingTextSpan}
       cursor={cursorElement}
       isStreaming={isStreaming}
     />

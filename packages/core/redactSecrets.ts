@@ -14,7 +14,23 @@
  * 4. 大写 shell 环境变量赋值（OPENAI_API_KEY=, GITHUB_TOKEN=, MY_SECRET=, TOKEN=, SECRET=, PASSWORD= 等）
  * 5. 通用键值对（HEAD 契约：token=, api_key:, X-Api-Key:, Access_Token: 等，不带跨下划线词缀避免误伤 prompt_tokens/secretary/tokenizer）
  */
+import { findPotentialSecrets } from "./secretScan";
+
 export const REDACTED = "⟨redacted⟩";
+
+const NORMAL_GIST_SECRET_PATTERNS: RegExp[] = [
+  /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
+  /\bsk-(?:ant-)?(?:api)?[0-9a-zA-Z-]{10,}/,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}/,
+];
+
+export function withholdIfSecretLike(gist: string): string {
+  if (!gist) return "";
+  if (findPotentialSecrets(gist).length > 0) return "";
+  if (NORMAL_GIST_SECRET_PATTERNS.some((pattern) => pattern.test(gist))) return "";
+  return gist;
+}
 
 export function redactSecrets(text: string): string {
   return (

@@ -13,7 +13,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { queueBadgeStyles } from "./queueBadgeStyles";
 import "./chatStylexEscapeHatch.css";
 import {

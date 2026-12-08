@@ -1,5 +1,5 @@
-import type { ULID } from "app/types";
-import type { SpaceData } from "app/types";
+import type { ULID } from "app-contracts/types";
+import type { SpaceData } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { isDeviceLocalOwnerId, isDeviceLocalSpaceBody } from "database/authority/deviceLocal";

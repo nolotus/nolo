@@ -1,4 +1,4 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import { useCopyDiagnosticsEnabled } from "app/settings/userPreferencesStore";
 // 文件: packages/render/layout/DialogMenu.tsx
 //
@@ -16,7 +16,7 @@ import {
   Button as RacButton,
   type Key,
 } from "react-aria-components";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   Clipboard as LuClipboard,
   Ellipsis as LuEllipsis,
@@ -28,10 +28,11 @@ import {
 } from "lucide-react";
 import { Popover } from "render/web/ui/Popover";
 import { Menu, MenuItem, Separator } from "render/web/ui/Menu";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import copyToClipboard from "app/utils/clipboard";
 import {
   buildCurrentRouteDiagnostics,
+  collectDialogToolRuns,
   latestDialogFailure,
   buildDialogDiagnosticsText,
 } from "../../chat/dialog/dialogDiagnostics";
@@ -79,8 +80,8 @@ const DialogMenu = ({
   ) : (
     rawTitle
   );
-  const participantCount = Array.isArray(currentDialog?.cybots)
-    ? currentDialog.cybots.length
+  const participantCount = Array.isArray(currentDialog?.agentKeys)
+    ? currentDialog.agentKeys.length
     : 0;
   const subtitle = participantCount > 1
     ? t("chat:collaborativeConversation", "协作会话")
@@ -88,11 +89,15 @@ const DialogMenu = ({
 
   const handleCopyDiagnostics = useCallback(() => {
     const dialogId = currentDialog?.id || (currentDialog?.dbKey ? extractCustomId(currentDialog.dbKey) : undefined);
+    const messages = dialogId ? selectAllMsgs(store.getState(), dialogId) : [];
     const latestError = dialogId
-      ? latestDialogFailure(selectAllMsgs(store.getState(), dialogId), dialogId)
+      ? latestDialogFailure(messages, dialogId)
       : undefined;
+    const toolRuns = dialogId ? collectDialogToolRuns(messages, dialogId) : [];
     const diagnostics = buildDialogDiagnosticsText({
       latestError,
+      messages,
+      toolRuns,
       dialog: currentDialog,
       currentServer,
       currentSpaceId,

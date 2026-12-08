@@ -1,6 +1,6 @@
 import "./layout.css";
 import React, { useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { useStaleBuildPrompt, waitUntilServerReadyThenReload } from "./useStaleBuildPrompt";
 
 export const DevReloadBadge: React.FC = () => {

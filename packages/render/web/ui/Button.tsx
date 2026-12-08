@@ -4,7 +4,7 @@ import React from "react";
 import { withLiteralClass } from "../../../chat/web/withLiteralClass";
 import "./Button.css";
 import * as stylex from "@stylexjs/stylex";
-import { Link } from "app/routing";
+import { Link } from "app-contracts/routing";
 
 import {
   buttonStyles,

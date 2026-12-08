@@ -3,7 +3,7 @@ import { useRuntimeSnapshot } from "app/stateViews/runtime";
 
 import "../page.css";
 import React, { useEffect, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { formatLocalDate } from "core/dateDisplay";
 import { useAppDispatch } from "app/store";
 import { read } from "database/dbSlice";

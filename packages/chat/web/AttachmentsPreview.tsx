@@ -1,7 +1,7 @@
 // AttachmentsPreview.tsx
 import React, { useState, useCallback, useMemo, memo, MouseEvent } from "react";
 import { MediaJobAttachment } from "./MediaJobAttachment";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { formatFileSize } from "app/utils/fileUtils";
 import type { PendingMediaUploadState } from "./useMessageInputFiles";
 import { X as LuX, Trash2 as LuTrash2 } from "lucide-react";

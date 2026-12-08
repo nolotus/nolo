@@ -1,5 +1,5 @@
 // packages/ai/agent/utils/agentRecordIdentity.ts
-// 通用 agent 记录身份/时间工具：跨"自建 + 公开 + 收藏"三源复用。
+// 通用 agent 记录身份/时间工具：跨"自建 + 公开"多源复用。
 // 解决 AddAgentDialog / useAgentPickerCandidates / PageAssistantPanel 各自重复
 // 实现 agent id 提取、多候选标识匹配、时间戳解析的问题。
 import { asOptionalFiniteNumber } from "core/optionalNumber";
@@ -22,8 +22,8 @@ export function getAgentRecordKey(item: unknown): string | null {
 }
 
 /**
- * 收集 agent 记录的所有可能标识（dbKey/id/agentKey/cybotKey/publicKey/privateKey）。
- * 用于与 favoriteStore / activeAgentId 多候选匹配，避免 id 格式不一致漏匹配。
+ * 收集 agent 记录的所有可能标识（dbKey/id/agentKey/agentKey/publicKey/privateKey）。
+ * 用于与 activeAgentId / excludeAgentIds 多候选匹配，避免 id 格式不一致漏匹配。
  * 与 AddAgentDialog.getAgentIdentifiers 同源逻辑，现统一在此。
  */
 export function getAgentRecordIdentifiers(item: unknown): string[] {
@@ -33,7 +33,6 @@ export function getAgentRecordIdentifiers(item: unknown): string[] {
     record.dbKey,
     record.id,
     record.agentKey,
-    record.cybotKey,
     record.publicKey,
     record.privateKey,
   ];

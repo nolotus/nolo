@@ -1,5 +1,5 @@
 import type { AppCatalogFields } from "core/appCatalog";
-import { useRemoteServer, useRemoteServers } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { useState, useCallback, useEffect, type Dispatch, type SetStateAction } from "react";
 import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
@@ -44,7 +44,6 @@ export function useMyAppListData(
   const userId = useUserId();
   const currentToken = useToken();
   const server = useRemoteServer();
-  const servers = useRemoteServers();
 
   const [apps, setApps] = useState<AppSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -61,7 +60,6 @@ export function useMyAppListData(
           fetchOwnedApps({
             userId,
             server,
-            servers,
             limit: 200,
             authToken: currentToken,
           })
@@ -101,7 +99,7 @@ export function useMyAppListData(
     } finally {
       setLoading(false);
     }
-  }, [dispatch, enabled, userId, currentToken, server, servers, spaceId]);
+  }, [dispatch, enabled, userId, currentToken, server, spaceId]);
 
   useEffect(() => {
     if (!enabled) {
@@ -127,25 +125,10 @@ interface UseMyAppActionsOptions {
 export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
   const currentToken = useToken();
   const server = useRemoteServer();
-  const servers = useRemoteServers();
   const resolveAppServer = useCallback(
     (app: Pick<AppSummary, "serverOrigin"> | null | undefined) =>
       app?.serverOrigin?.trim() || server,
     [server]
-  );
-  const resolveAppServers = useCallback(
-    (app: Pick<AppSummary, "serverOrigin"> | null | undefined) => {
-      const ordered = [resolveAppServer(app), ...servers];
-      return [
-        ...new Set(
-          ordered.filter(
-            (value): value is string =>
-              typeof value === "string" && value.trim().length > 0
-          )
-        ),
-      ];
-    },
-    [resolveAppServer, servers]
   );
 
   const postAppMutation = useCallback(
@@ -154,53 +137,39 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       path: string,
       body: Record<string, unknown>,
       options?: { treat404AsOk?: boolean }
-    ) => {
-      if (!currentToken) {
-        return [];
+    ): Promise<{
+      ok: boolean;
+      status: number | null;
+      data: TResponse;
+    }> => {
+      const targetServer = resolveAppServer(app);
+      if (!currentToken || !targetServer) {
+        return { ok: false, status: null, data: {} as TResponse };
       }
-      const targetServers = resolveAppServers(app);
-      return Promise.all(
-        targetServers.map(async (targetServer, index) => {
-          try {
-            const res = await fetch(`${targetServer}${path}`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${currentToken}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(body),
-            });
-            const data = (await res.json().catch(() => ({}))) as TResponse;
-            return {
-              server: targetServer,
-              required: index === 0,
-              ok: res.ok || (options?.treat404AsOk === true && res.status === 404),
-              status: res.status,
-              data,
-            };
-          } catch {
-            return {
-              server: targetServer,
-              required: index === 0,
-              ok: false,
-              status: null,
-              data: {} as TResponse,
-            };
-          }
-        })
-      );
-    },
-    [currentToken, resolveAppServers]
-  );
-
-  const hasReplicaFailure = useCallback(
-    (results: Array<{ ok: boolean; required: boolean; server: string; status: number | null }>) => {
-      const replicaFailures = results.filter((result) => !result.required && !result.ok);
-      if (replicaFailures.length > 0) {
-        console.warn("[useMyApps] skipped failed replica servers", replicaFailures);
+      try {
+        const res = await fetch(`${targetServer}${path}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${currentToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
+        const data = (await res.json().catch(() => ({}))) as TResponse;
+        return {
+          ok: res.ok || (options?.treat404AsOk === true && res.status === 404),
+          status: res.status,
+          data,
+        };
+      } catch {
+        return {
+          ok: false,
+          status: null,
+          data: {} as TResponse,
+        };
       }
     },
-    []
+    [currentToken, resolveAppServer]
   );
 
   const deleteApp = useCallback(
@@ -209,14 +178,13 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       const appId = app.appId;
       if (!currentToken || (!appId && !name)) return false;
       try {
-        const results = await postAppMutation<Record<string, unknown>>(
+        const result = await postAppMutation<Record<string, unknown>>(
           app,
           "/api/app/delete",
           appId ? { appId, name } : { name },
           { treat404AsOk: true }
         );
-        if (!results.some((result) => result.required && result.ok)) return false;
-        hasReplicaFailure(results);
+        if (!result.ok) return false;
         setApps((prev) =>
           prev.filter((app) =>
             appId ? app.appId !== appId : app.name !== name
@@ -227,7 +195,7 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
         return false;
       }
     },
-    [currentToken, hasReplicaFailure, postAppMutation, setApps]
+    [currentToken, postAppMutation, setApps]
   );
 
   const shareApp = useCallback(
@@ -238,13 +206,12 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       const appId = app.appId;
       if (!currentToken || !appId) return false;
       try {
-        const results = await postAppMutation<Record<string, unknown>>(
+        const result = await postAppMutation<Record<string, unknown>>(
           app,
           "/api/app/share",
           { appId, visibility }
         );
-        if (!results.some((result) => result.required && result.ok)) return false;
-        hasReplicaFailure(results);
+        if (!result.ok) return false;
         setApps((prev) =>
           prev.map((a) => (a.appId === appId ? { ...a, visibility } : a))
         );
@@ -253,7 +220,7 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
         return false;
       }
     },
-    [currentToken, hasReplicaFailure, postAppMutation, setApps]
+    [currentToken, postAppMutation, setApps]
   );
 
   const bindDomain = useCallback(
@@ -272,21 +239,19 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       const appId = app.appId;
       if (!currentToken || !appId) return { ok: false, error: "未登录" };
       try {
-        const results = await postAppMutation<DomainMutationResponse>(
+        const result = await postAppMutation<DomainMutationResponse>(
           app,
           "/api/app/domain/bind",
           { appId, hostname }
         );
-        const primary = results.find((result) => result.required);
-        const data = primary?.data as DomainMutationResponse | undefined;
-        if (!primary?.ok) {
+        const data = result.data;
+        if (!result.ok) {
           return {
             ok: false,
-            error: data?.error?.message || `绑定失败 (${primary?.status ?? "network"})`,
+            error: data?.error?.message || `绑定失败 (${result.status ?? "network"})`,
             code: data?.error?.code,
           };
         }
-        hasReplicaFailure(results);
         const domainData = data ?? {};
         setApps((prev) =>
           prev.map((app) =>
@@ -306,7 +271,7 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
         return { ok: false, error: error?.message || "绑定失败" };
       }
     },
-    [currentToken, hasReplicaFailure, postAppMutation, setApps]
+    [currentToken, postAppMutation, setApps]
   );
 
   const unbindDomain = useCallback(
@@ -317,20 +282,18 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       const appId = app.appId;
       if (!currentToken || !appId) return { ok: false, error: "未登录" };
       try {
-        const results = await postAppMutation<DomainMutationResponse>(
+        const result = await postAppMutation<DomainMutationResponse>(
           app,
           "/api/app/domain/unbind",
           { appId, hostname }
         );
-        const primary = results.find((result) => result.required);
-        const data = primary?.data as DomainMutationResponse | undefined;
-        if (!primary?.ok) {
+        const data = result.data;
+        if (!result.ok) {
           return {
             ok: false,
-            error: data?.error?.message || `解绑失败 (${primary?.status ?? "network"})`,
+            error: data?.error?.message || `解绑失败 (${result.status ?? "network"})`,
           };
         }
-        hasReplicaFailure(results);
         setApps((prev) =>
           prev.map((app) =>
             app.appId === appId && app.customUrl === `https://${hostname}`
@@ -343,7 +306,7 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
         return { ok: false, error: error?.message || "解绑失败" };
       }
     },
-    [currentToken, hasReplicaFailure, postAppMutation, setApps]
+    [currentToken, postAppMutation, setApps]
   );
 
   const listDomains = useCallback(
@@ -351,7 +314,9 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       const appId = app.appId;
       if (!currentToken || !appId) return [];
       try {
-        const res = await fetch(`${resolveAppServer(app)}/api/app/domain/list`, {
+        const targetServer = resolveAppServer(app);
+    if (!targetServer) return [];
+    const res = await fetch(`${targetServer}/api/app/domain/list`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${currentToken}`,

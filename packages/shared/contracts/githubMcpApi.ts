@@ -3,8 +3,8 @@
  * (`/api/github-mcp/*`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
-import { GITHUB_MCP_ACCESS_LEVELS } from "../../agent-runtime/githubMcpSpecs";
+import { defineApiContract } from "./apiContract";
+import { GITHUB_MCP_ACCESS_LEVELS } from "../specs/githubMcpSpecs";
 
 export const GITHUB_MCP_API_PATHS = Object.freeze({
   status: "/api/github-mcp/status",

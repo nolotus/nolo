@@ -43,7 +43,7 @@ import {
 import { isSpaceMembershipRemoteUnavailableError } from "create/space/member/isSpaceMembershipRemoteUnavailableError";
 import { useSystemTheme } from "app/theme/useSystemTheme";
 import GlobalThemeController from "app/theme/GlobalThemeController";
-import GlobalBaseStyles from "app/theme/GlobalBaseStyles";
+import "app/theme/theme-ui.css";
 import { legacySettingRoutes, settingRoutes } from "app/settings/routes";
 import { isDesktopApp } from "app/utils/env";
 import { useDesktopLocalConnectorAutostart } from "app/hooks/useDesktopLocalConnectorAutostart";
@@ -356,7 +356,6 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
   return (
     <ClientLocaleScopeContext.Provider value={manageClientLocales ? readScope : null}>
       <GlobalThemeController />
-      <GlobalBaseStyles />
       {locale.ready ? (
         <>
           <Toaster />

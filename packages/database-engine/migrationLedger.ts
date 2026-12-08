@@ -1,4 +1,4 @@
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 
 export const MIGRATION_LEDGER_PREFIX = "sys:migration:";
 

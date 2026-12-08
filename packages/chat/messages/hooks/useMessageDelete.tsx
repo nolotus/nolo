@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { useAppDispatch } from "app/store";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 import { deleteMessage } from "../messageSlice";
 

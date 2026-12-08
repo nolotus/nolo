@@ -2,7 +2,7 @@
 // 行插入逻辑 Hook（包含无序置顶/追加、有序插入与筛选/排序提示）。
 
 import { useCallback } from "react";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { addRow } from "./tableStore";
 import {
     anchorForInsertAbove,

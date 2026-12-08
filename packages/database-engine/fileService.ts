@@ -2,13 +2,13 @@
 
 import path from "path";
 import { ulid } from "ulid";
-import { Mutex } from "core/boundedMap";
+import { KeyedAsyncLock } from "core/boundedMap";
 import { asOptionalTrimmedString } from "core/optionalString";
 import serverDb from "./db";
 import type { AuthorityBatchOperation } from "./authorityStoreTypes";
-import { blobKey, fileKey, fileIdIndexKey, fileStatKey } from "database/keys";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
-import { buildTombstoneRecord, isTombstoneRecord } from "database/tombstones";
+import { blobKey, fileKey, fileIdIndexKey, fileStatKey } from "core/db/keys";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
+import { buildTombstoneRecord, isTombstoneRecord } from "core/db/tombstones";
 import { DataType } from "create/types";
 import {
     BlobNotFoundError,
@@ -16,6 +16,8 @@ import {
     DEFAULT_LOCAL_PROFILE_ID,
     DEFAULT_LOCAL_STORAGE_DOMAIN,
     LocalFsBlobAdapter,
+    canonicalizeLocalDir,
+    computeLegacyLexicalLocalFsPhysicalLocationId,
     createBlobStorageRegistryFromEnv,
     encodeStorageDomainSegment,
     isBlobNotFoundError,
@@ -26,7 +28,7 @@ import {
     type BlobStorageDriver,
 } from "./blobStorageAdapter";
 
-const UPLOAD_DIR = path.join(process.cwd(), "data", "uploads");
+const UPLOAD_DIR = process.env.NOLO_UPLOAD_DIR?.trim() || path.join(process.cwd(), "data", "uploads");
 
 const defaultLocalAdapter = new LocalFsBlobAdapter({
     profileId: DEFAULT_LOCAL_PROFILE_ID,
@@ -280,16 +282,68 @@ const resolveAdapterForBlobRecord = (
     return registry.getAdapter(record.storageProfileId);
 };
 
+const LEGACY_RELEASE_UPLOADS_DIR_RE = /(?:^|\/)(?:nolo-releases\/[^/]+|nolo-current)\/data\/uploads$/;
+const UPLOADS_SUFFIX_RE = /(?:^|\/)data\/uploads$/;
+
 function isUnboundLegacyLocalBlob(record: BlobRecord): boolean {
     return record.physicalLocationId === undefined
         && (record.storageProfileId === undefined || record.storageProfileId === DEFAULT_LOCAL_PROFILE_ID)
         && (record.storageDriver === undefined || record.storageDriver === "local-fs");
 }
 
+/**
+ * Compatibility for `local-default` records created before `LocalFsBlobAdapter.physicalLocationId()`
+ * resolved symlinks via `realpathSync`: those records hashed the lexical release symlink path
+ * (e.g. `.../nolo-releases/<sha>/data/uploads`) instead of the shared physical `data/uploads` dir.
+ */
+function isLegacySymlinkBoundLocalDefaultBlob(
+    record: BlobRecord,
+    adapter: BlobStorageAdapter
+): boolean {
+    if (
+        !(adapter instanceof LocalFsBlobAdapter)
+        || adapter.driver !== "local-fs"
+        || adapter.profileId !== DEFAULT_LOCAL_PROFILE_ID
+        || (record.storageProfileId !== undefined && record.storageProfileId !== DEFAULT_LOCAL_PROFILE_ID)
+        || (record.storageDriver !== undefined && record.storageDriver !== "local-fs")
+        || typeof record.physicalLocationId !== "string"
+        || typeof record.path !== "string"
+        || !record.path
+    ) {
+        return false;
+    }
+
+    const objectKey = record.objectKey ?? adapter.buildObjectKey(record.sha256, record.storageDomain);
+    const suffix = path.sep + objectKey.split("/").join(path.sep);
+    if (!record.path.endsWith(suffix)) {
+        return false;
+    }
+    const recordedBaseDir = record.path.slice(0, record.path.length - suffix.length);
+    if (!recordedBaseDir || !path.isAbsolute(recordedBaseDir)) {
+        return false;
+    }
+
+    if (record.physicalLocationId !== computeLegacyLexicalLocalFsPhysicalLocationId(recordedBaseDir)) {
+        return false;
+    }
+
+    const currentCanonicalDir = canonicalizeLocalDir(adapter.getBaseDir());
+    if (canonicalizeLocalDir(recordedBaseDir) === currentCanonicalDir) {
+        return true;
+    }
+
+    const normalizedRecorded = recordedBaseDir.replace(/\\/g, "/");
+    const normalizedCurrent = currentCanonicalDir.replace(/\\/g, "/");
+    const normalizedRawCurrent = path.resolve(adapter.getBaseDir()).replace(/\\/g, "/");
+    return LEGACY_RELEASE_UPLOADS_DIR_RE.test(normalizedRecorded)
+        && (UPLOADS_SUFFIX_RE.test(normalizedCurrent) || UPLOADS_SUFFIX_RE.test(normalizedRawCurrent));
+}
+
 function assertBlobPhysicalLocation(record: BlobRecord, adapter: BlobStorageAdapter): void {
     const matches = record.physicalLocationId === adapter.physicalLocationId();
-    const legacyLocal = isUnboundLegacyLocalBlob(record) && adapter.driver === "local-fs"
-        && adapter.profileId === DEFAULT_LOCAL_PROFILE_ID;
+    const legacyLocal = (isUnboundLegacyLocalBlob(record) && adapter.driver === "local-fs"
+        && adapter.profileId === DEFAULT_LOCAL_PROFILE_ID)
+        || isLegacySymlinkBoundLocalDefaultBlob(record, adapter);
     if ((!matches && !legacyLocal) || (record.storageDriver && record.storageDriver !== adapter.driver)) {
         throw new Error("Blob physical storage location is missing or no longer matches the registered profile");
     }
@@ -401,7 +455,7 @@ const ensureBlobRecord = async (
     const storageDomain = resolveWriteStorageDomain(adapter, tenantId, options?.storageDomain);
     const key = scopedBlobKey(storageDomain, sha256);
 
-    return blobLock(key).runExclusive(async () => {
+    return blobLocks.runExclusive(key, async () => {
         const existing = await dbGetOrNull<BlobRecord>(key);
         if (existing) {
             const existingAdapter = resolveAdapterForBlobRecord(existing);
@@ -446,7 +500,7 @@ const ensureBlobRecord = async (
                 refCount: nextRefCount,
                 storageProfileId: existing.storageProfileId ?? existingAdapter.profileId,
                 storageDriver: existing.storageDriver ?? existingAdapter.driver,
-                physicalLocationId: existing.physicalLocationId ?? existingAdapter.physicalLocationId(),
+                physicalLocationId: existingAdapter.physicalLocationId(),
                 ...identity,
                 objectKey,
                 storageDomain: existing.storageDomain ?? storageDomain,
@@ -554,7 +608,7 @@ async function releaseBlobReference(
     relatedOps: AuthorityBatchOperation[] = [],
 ): Promise<DecrementBlobResult> {
     const key = scopedBlobKey(storageDomain, sha256);
-    return blobLock(key).runExclusive(async () => {
+    return blobLocks.runExclusive(key, async () => {
         const existing = await dbGetOrNull<BlobRecord>(key);
         if (!existing || existing.pendingRemoteDelete) {
             if (relatedOps.length) await serverDb.batch(relatedOps);
@@ -584,7 +638,7 @@ export const retryPendingRemoteBlobDelete = async (
     options?: { storageDomain?: string },
 ): Promise<DecrementBlobResult> => {
     const key = scopedBlobKey(options?.storageDomain, sha256);
-    return blobLock(key).runExclusive(async () => {
+    return blobLocks.runExclusive(key, async () => {
         const existing = await dbGetOrNull<BlobRecord>(key);
         if (!existing) return { status: "not-found", refCount: 0, blobKey: key };
         if (!existing.pendingRemoteDelete || existing.refCount !== 0) {
@@ -780,27 +834,21 @@ export const hasFileTombstoneById = async (fileId: string): Promise<boolean> =>
  * 各自写 tombstone 并各减一次 blob refCount，导致共享 blob 被提前删除。
  * 与写入共用的锁仅在单实例内有效；多写入进程需要跨进程协调。
  */
-const tombstoneLocks = new Map<string, Mutex>();
+const tombstoneLocks = new KeyedAsyncLock();
 // 锁顺序固定为 fileId → blobKey：tombstone 先持有 fileId 锁再进入 blob 锁；
 // 不允许任何路径持有 blob 锁后再获取 fileId 锁，避免锁顺序反转死锁。
 // 与 tombstone 锁相同，进程内互斥依赖单实例部署。
-const blobLocks = new Map<string, Mutex>();
-const blobLock = (key: string): Mutex => {
-    let lock = blobLocks.get(key);
-    if (!lock) {
-        lock = new Mutex();
-        blobLocks.set(key, lock);
-    }
-    return lock;
-};
-const tombstoneLock = (key: string): Mutex => {
-    let lock = tombstoneLocks.get(key);
-    if (!lock) {
-        lock = new Mutex();
-        tombstoneLocks.set(key, lock);
-    }
-    return lock;
-};
+const blobLocks = new KeyedAsyncLock();
+
+export function getFileServiceLockCountsForTests(): {
+    tombstoneLocks: number;
+    blobLocks: number;
+} {
+    return {
+        tombstoneLocks: tombstoneLocks.activeKeyCount,
+        blobLocks: blobLocks.activeKeyCount,
+    };
+}
 
 /**
  * 按 fileId 将文件标记为已删除（tombstone）。
@@ -821,7 +869,7 @@ export const tombstoneFileById = async (
     const lookup = await lookupLocalFileById(fileId);
     if (lookup.kind !== "found") return false;
     const { fileKey: mainKey } = lookup;
-    return tombstoneLock(mainKey).runExclusive(async () => {
+    return tombstoneLocks.runExclusive(mainKey, async () => {
         const metadata = await dbGetOrNull<FileMetadata>(mainKey);
         if (!metadata || isTombstoneRecord(metadata)) return false;
 
@@ -1074,7 +1122,8 @@ export async function migrateManagedBlobs(
 
     for (const item of options.items) {
         const sourceBlobKey = scopedBlobKey(item.storageDomain, item.sha256);
-        const result = await blobLock(sourceBlobKey).runExclusive(
+        const result = await blobLocks.runExclusive(
+            sourceBlobKey,
             async (): Promise<MigrateBlobItemResult> => {
                 const source = await dbGetOrNull<BlobRecord>(sourceBlobKey);
                 if (!source) {

@@ -135,7 +135,6 @@ export function createCliHybridRecordStore(
   const baseStore = createHybridRecordStore({
     db: deps.db,
     defaultServer: resolveConfiguredServer(deps.env),
-    fallbackServers: [],
     authToken: resolveAuthToken(deps.env),
     fetchImpl: deps.fetchImpl,
     requestTimeoutMs: resolveHybridReadTimeoutMs(deps.env),

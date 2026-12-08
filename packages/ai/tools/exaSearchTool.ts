@@ -4,40 +4,40 @@ import { callToolApi } from "./toolApiClient";
 
 export const exaSearchSchema = {
     name: "exa_search",
-    description: "Exa 智能搜索，可选按意图、类目、时间与域名收窄。",
+    description: "Exa 搜索（可选意图/类目/时间/域名）。",
     parameters: {
         type: "object",
         properties: {
-            query: { type: "string", description: "自然语言搜索词。" },
-            numResults: { type: "number", description: "结果条数（默认服务端定档）。" },
+            query: { type: "string", description: "搜索词。" },
+            numResults: { type: "number", description: "条数（默认自动）。" },
             intent: {
                 type: "string",
                 enum: ["quick", "research", "exhaustive"],
-                description: "默认省略（自动定档）：quick=快扫；research=深入；exhaustive=穷尽。",
+                description: "默认省略：quick|research|exhaustive。",
             },
             category: {
                 type: "string",
-                description: "publication/company/people/news，不确定留空。",
+                description: "publication|company|people|news。",
             },
             timeRange: {
                 type: "string",
                 enum: ["day", "week", "month", "year"],
-                description: "发布时间范围（day/week/month/year），不填不限。",
+                description: "时间范围（不填不限）。",
             },
             includeDomains: {
                 type: "array",
                 items: { type: "string" },
-                description: "仅限域名（如 [\"arxiv.org\"]）。",
+                description: "仅限域名。",
             },
             excludeDomains: {
                 type: "array",
                 items: { type: "string" },
-                description: "排除域名（如 [\"pinterest.com\"]）。",
+                description: "排除域名。",
             },
             provider: {
                 type: "string",
                 enum: ["deepseek"],
-                description: "默认省略（Exa→Octen）；仅用户点名 DeepSeek 搜索时填 \"deepseek\"（不支持类目/时间/域名参数，改写进 query）。",
+                description: "默认省略（Exa→Octen）；仅用户点名 DeepSeek 搜索时填 \"deepseek\"（过滤词改写进 query）。",
             },
         },
         required: ["query"],

@@ -1,9 +1,9 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
-import type { ClientAgentThread } from "ai/agent/web/agentDisplayUtils";
+import { useTranslation } from "app-contracts/i18n/react";
+import type { ClientAgentThread } from "ai-web/agent/agentDisplayUtils";
 import { useToken } from "identity";
-import { useLocation, useNavigate } from "app/routing";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { buildDialogUrl } from "./dialogUrl";
 import { useAuthorizedDialogSummary } from "./DialogRelation";
 import { isAbortError } from "core/abortError";

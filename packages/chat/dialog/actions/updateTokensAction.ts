@@ -4,7 +4,7 @@ import { createTokenKey, createTokenStatsKey } from "database/keys";
 import { ulid } from "ulid";
 import { formatLocalDate as format } from "core/dateDisplay";
 import { patch, read, selectById, write } from "database/dbSlice";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import {
   createTokenRecord,
   saveTokenRecord,
@@ -61,7 +61,7 @@ const updateStats = async (
       cost: data.cost,
       cache_read_input_tokens: data.cache_read_input_tokens,
       cache_creation_input_tokens: data.cache_creation_input_tokens,
-      agentId: data.agentId ?? data.cybotId,
+      agentId: data.agentId,
       entry_path: data.entry_path,
       billingCategory: data.billable ? "platform" : "subscription",
     });

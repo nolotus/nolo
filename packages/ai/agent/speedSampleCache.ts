@@ -118,8 +118,12 @@ type NodePath = {
 const hasNodeFsRuntime = (): boolean =>
   typeof process !== "undefined" && Boolean(process.versions?.node);
 
-const importNodeBuiltin = <T>(moduleName: string): Promise<T> =>
-  import(/* @vite-ignore */ `node:${moduleName}`) as Promise<T>;
+// Use indirect dynamic import so Metro/RN and browser bundlers never choke on
+// non-literal `import(...)` syntax for Node-only builtins (guarded by hasNodeFsRuntime).
+const importNodeBuiltin = <T>(moduleName: string): Promise<T> => {
+  const loader = new Function("s", "return import(s)") as (specifier: string) => Promise<T>;
+  return loader(`node:${moduleName}`);
+};
 
 /** Parse one cache file body. No age policy — callers decide freshness. */
 async function parseCacheFile(

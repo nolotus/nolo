@@ -120,7 +120,9 @@ await createBrandedMacosDmgArtifacts();
 // 放在 DEB/RPM 派生之前，让两个下游产物自动继承瘦身结果。
 // fail closed：裁剪失败中止发布（去重错误的包不能发出去）。
 if (process.platform === "linux") {
-  const trimReports = await trimLinuxPayloadArtifacts(artifactDir);
+  // applyLinuxLauncherPreflight immediately re-extracts & repacks with final ZSTD_CLEVEL=15;
+  // use fast level-1 zstd here to avoid paying high-compression cost twice on ~700MB payloads.
+  const trimReports = await trimLinuxPayloadArtifacts(artifactDir, { zstdLevel: "1" });
   for (const r of trimReports) {
     console.log(
       `[desktop] trimmed ${r.artifact}: cefDedup=${r.cefDedup.length} localesRemoved=${r.localesRemoved} toolsRemoved=${r.toolsRemoved.length} artRemoved=${r.publicArtRemoved.length} (${(r.bytesBefore / 1024 / 1024).toFixed(0)}MB → ${(r.bytesAfter / 1024 / 1024).toFixed(0)}MB)`,
@@ -161,11 +163,14 @@ for (const report of checksumReports) {
   );
 }
 
+const requireLinuxPackages = process.env.NOLO_DESKTOP_REQUIRE_LINUX_PACKAGES === "1";
+
 await Promise.all([
   (async () => {
     try {
       await createLinuxRpmArtifact({ artifactDir, buildEnv });
     } catch (error) {
+      if (requireLinuxPackages) throw error;
       // RPM is an optional convenience artifact. A broken rpmbuild toolchain must not
       // turn an otherwise valid Linux tar/update release into a failed release.
       console.warn(
@@ -178,6 +183,7 @@ await Promise.all([
     try {
       await createLinuxDebArtifact({ artifactDir, buildEnv });
     } catch (error) {
+      if (requireLinuxPackages) throw error;
       console.warn(
         "[desktop] Optional DEB generation failed; continuing with Linux tar artifacts:",
         error,

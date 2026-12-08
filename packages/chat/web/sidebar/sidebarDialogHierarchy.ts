@@ -4,7 +4,7 @@
 // 数据契约（由数据投影侧提供，本模块不修改投影）：
 //   MyContentListItem(source="user-data") 上可能有
 //     primaryAgentKey?: string   主 agent（归属真源）
-//     cybots?: string[]          该条目涉及的执行 agent（仅参考，不决定归属）
+//     agentKeys?: string[]          该条目涉及的执行 agent（仅参考，不决定归属）
 //     parentDialogId?: string    父对话 bare id（不含 owner 前缀）
 //     rootDialogId?: string      根对话 bare id
 //   parentDialogId / rootDialogId 是 bare id，必须结合子项自身的 owner 与
@@ -357,7 +357,7 @@ export const sortAgentsForSidebar = (
     return a.contentKey.localeCompare(b.contentKey);
   });
 
-/** 主对话归属：以主对话的 primaryAgentKey 为准，执行 agent（cybots）不构成归属。 */
+/** 主对话归属：以主对话的 primaryAgentKey 为准，执行 agent（agentKeys）不构成归属。 */
 export const resolveDialogsByAgentKey = (
   items: readonly HierarchySidebarItem[],
 ): Map<string, HierarchySidebarItem[]> => {

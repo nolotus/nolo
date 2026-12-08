@@ -66,7 +66,7 @@ export const agentUpdateFieldSchemaProperties = {
   prompt: { type: "string", description: "系统提示词，描述 Agent 的角色和行为。" },
   introduction: { type: "string", description: "面向终端用户的简介文案。" },
   greeting: {
-    description: "欢迎配置：纯文本字符串，或包含欢迎语 + 菜单的对象。",
+    description: "欢迎语文本或 {text, menu} 对象。",
     anyOf: [
       { type: "string", description: "纯文本欢迎语。" },
       {
@@ -106,12 +106,12 @@ export const agentUpdateFieldSchemaProperties = {
   disabledTools: {
     type: "array",
     items: { type: "string" },
-    description: "明确禁用的默认工具名称数组（如 exa_search、fetchWebpage）。这些工具即使被平台默认注入也不会发给模型，从根上节省 token。",
+    description: "显式禁用的默认工具名数组（如 exa_search）。",
   },
   enabledPacks: {
     type: "array",
     items: { type: "string", enum: CAPABILITY_PACKS.map((p) => p.id) },
-    description: "启用的能力包 ID 数组。能力包是面向用户的工具分组，一个包包含一组协同工具。如 [\"web-search\"] 开启联网搜索。",
+    description: "启用的能力包 ID 数组（如 [\"web-search\"]）。",
   },
   references: {
     type: "array",

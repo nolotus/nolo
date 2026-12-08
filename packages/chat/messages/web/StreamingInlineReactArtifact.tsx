@@ -8,6 +8,8 @@ import type { StreamingReactArtifact } from "./inlineReactArtifactParser";
 
 const IframeArtifactBlock = lazy(() => import("render/web/elements/IframeArtifactBlock"));
 
+const identityRenderText = (text: string) => text;
+
 function InlineArtifactFallback() {
   return (
     <div className="streaming-inline-artifact__placeholder">
@@ -39,7 +41,7 @@ export const InlineArtifactVisibleText = memo(
       return (
         <StreamingStructuredMarkdown
           nodes={staticModel.nodes}
-          renderText={(text) => text}
+          renderText={identityRenderText}
           cursor={null}
           isStreaming={false}
         />

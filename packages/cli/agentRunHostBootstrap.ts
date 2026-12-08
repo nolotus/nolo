@@ -1,4 +1,4 @@
-// Side-effect dependency: ESM evaluates this before the host's other application
-// imports. Keep protocol imports themselves cheap for non-agent CLI commands.
-import { initializeHostRuntimeIdentity } from "./agentRunProtocol";
-initializeHostRuntimeIdentity();
+// Side-effect dependency: delegates to `agent-runtime/agentRunHostBootstrap`
+// so `packages/cli` remains a leaf app and CLI / desktop-runtime / desktop share
+// the exact same startup identity bootstrap.
+import "agent-runtime/agentRunHostBootstrap";

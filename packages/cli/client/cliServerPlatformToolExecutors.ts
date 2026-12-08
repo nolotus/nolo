@@ -661,7 +661,7 @@ export function buildServerPlatformToolExecutors(args: {
       const result = await updateWorkContext(ctx.db, scope, { ...(payload.activityId !== undefined ? { activityId: payload.activityId, expectedRevision: payload.expectedRevision } : { itemKey: payload.itemKey, originRef: sourceRef }), changeId: payload.changeId, sourceRefs: [sourceRef], patch: payload.patch } as any);
       return { content: JSON.stringify({ ...writeResult(result, storageNotice, "local"), storage: "local" }), metadata: workMetadata };
     }
-    const { projectWorkContextQuery } = await import("../../ai/memory/vnext/workContextQueryProjection");
+    const { projectWorkContextQuery } = await import("../../ai/memory/vnext/workContext");
     const page = projectWorkContextQuery(await readWorkContexts(ctx.db, scope, payload));
     return { content: JSON.stringify({ ...page, storage: "local", notice: storageNotice }), metadata: workMetadata };
   };

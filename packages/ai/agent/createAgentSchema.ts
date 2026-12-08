@@ -1,7 +1,7 @@
 // 路径: ai/agent/createAgentSchema.ts
 //
 // valibot 版（原 zod 版迁移）：函数式 pipe 写法，Standard Schema 兼容。
-// 与自研 useForm（packages/form/useForm.ts）配套：schema["~standard"].validate(values)。
+// 与自研 useForm（packages/render/form/useForm.ts）配套：schema["~standard"].validate(values)。
 
 import {
   object,

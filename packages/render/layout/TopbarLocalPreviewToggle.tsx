@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Monitor as LuMonitor } from "lucide-react";
 
-import { getIsDesktopApp } from "app/utils/env";
+import { getIsDesktopApp } from "app-contracts/env";
 import {
   setPreviewOpen,
   useLocalPreviewOpen,

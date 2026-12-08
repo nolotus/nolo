@@ -1,7 +1,7 @@
 import { selectAllMsgs } from "chat/messages/storeMessage";
 import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { extractCustomId } from "core/prefix";
-import { DialogConfig } from "app/types";
+import { DialogConfig } from "app-contracts/types";
 import { selectById } from "database/dbSlice";
 import { createDialog } from "../dialogSlice";
 import { updateDialogSummaryAction } from "./updateDialogSummaryAction";
@@ -18,7 +18,7 @@ export const runCompactDialogAndForkAction = async (
   const dialogConfig = selectById(state, dialogKey) as DialogConfig | null;
   const preFetchedMessages = selectAllMsgs(state, dialogId);
 
-  const nextAgentKey = dialogConfig?.cybots?.[0];
+  const nextAgentKey = dialogConfig?.agentKeys?.[0];
   if (!nextAgentKey) {
     throw new Error("Cannot compact a dialog without a primary agent.");
   }
@@ -32,7 +32,7 @@ export const runCompactDialogAndForkAction = async (
 
   return dispatch(
     createDialog({
-      cybots: [nextAgentKey],
+      agentKeys: [nextAgentKey],
       category: dialogConfig?.category,
       spaceId: dialogConfig?.spaceId,
       inheritFromDialogKey: dialogKey,

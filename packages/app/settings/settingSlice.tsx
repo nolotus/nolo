@@ -8,10 +8,7 @@ export { updateSettingsState } from "./settingActions";
 // server selectors
 export {
   selectCurrentServer,
-  selectSyncServers,
   selectRemoteServer,
-  selectRemoteSyncServers,
-  selectRemoteServers,
 } from "./serverSelectors";
 
 // 持久化 / hydrate 工具

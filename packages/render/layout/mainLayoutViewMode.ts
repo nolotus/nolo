@@ -177,7 +177,7 @@ export function shouldForceCategoriesViewMode(
 /**
  * Whether the ChatSidebar should keep the multi-space workspace for a route.
  *
- * Object detail routes (top-level single-segment content keys: agent/cybot/
+ * Object detail routes (top-level single-segment content keys: agent/
  * dialog/page/meta/app/image/file/task) and Space routes (root or nested
  * subpages) must not fall back to the single-space category sidebar just
  * because the entity resolves to a space or the persisted viewMode is

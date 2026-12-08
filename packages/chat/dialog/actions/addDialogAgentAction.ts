@@ -1,7 +1,7 @@
 import { patch, selectById } from "database/dbSlice";
 import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { addDialogAgentIds } from "../dialogAgents";
 import { getActiveDialogKey } from "../dialogRuntimeStore";
 
@@ -38,10 +38,10 @@ export const addDialogAgentAction = async (
   }
 
   // 合并新的 ID 并去重
-  const updatedAgents = addDialogAgentIds(dialogConfig.cybots || [], validIds);
+  const updatedAgents = addDialogAgentIds(dialogConfig.agentKeys || [], validIds);
 
   const changes = {
-    cybots: updatedAgents,
+    agentKeys: updatedAgents,
     updatedAt: formatLocalIso(new Date()),
   };
 

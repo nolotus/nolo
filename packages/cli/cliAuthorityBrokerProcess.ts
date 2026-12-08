@@ -173,7 +173,10 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
 }
 
 /** Foreground worker. It can also run under an OS service supervisor. */
-export async function runCliAuthorityBrokerProcess(args: string[]): Promise<void> {
+export async function runCliAuthorityBrokerProcess(
+  args: string[],
+  options?: { waitForClose?: boolean },
+): Promise<void> {
   const [endpoint, dbPath, metadataPath, healthPath, supervisor] = args;
   process.stdout.on("error", () => {}); // The initiating client may have exited.
   try {
@@ -193,17 +196,33 @@ export async function runCliAuthorityBrokerProcess(args: string[]): Promise<void
       ...(supervisor === String(process.ppid) ? { supervisorPid: process.ppid } : {}),
       createStore: () => createLevelAuthorityStore(dbPath!),
     });
+    let resolveClosed: (() => void) | undefined;
+    const closed = options?.waitForClose
+      ? new Promise<void>((resolve) => {
+          resolveClosed = resolve;
+        })
+      : null;
+    let closing = false;
     const close = () => {
+      if (closing) return;
+      closing = true;
       if (testOwnedBroker()) process.stdin.destroy();
-      void broker.close().catch((error) => {
-        getLogger("cli.authorityBroker").error("Authority broker worker shutdown failed", error);
-        process.exit(1);
-      });
+      void broker.close()
+        .then(() => {
+          resolveClosed?.();
+        })
+        .catch((error) => {
+          getLogger("cli.authorityBroker").error("Authority broker worker shutdown failed", error);
+          process.exit(1);
+        });
     };
     process.once("SIGTERM", close);
     process.once("SIGINT", close);
     if (testOwnedBroker()) stopOnParentExit(close);
     process.stdout.write('{"ok":true}\n');
+    if (closed) {
+      await closed;
+    }
   } catch (error) {
     process.exitCode = 1;
     process.stdout.write(`${JSON.stringify({ ok: false, error: describeFailure(error) })}\n`);

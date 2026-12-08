@@ -1,4 +1,4 @@
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { getPublicImageAgentMode } from "ai/agent/utils/publicImageAgentMode";
 import { resolveAgentImageInputSupport } from "ai/llm/agentCapabilities";
 import { getApproxPricePerImage } from "ai/llm/imagePricing";

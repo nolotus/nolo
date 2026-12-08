@@ -7,7 +7,7 @@
  * mode-dispatched contract (`POST /api/cf-browser/render`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const CLOUDFLARE_API_PATHS = Object.freeze({
   browserRender: "/api/cf-browser/render",

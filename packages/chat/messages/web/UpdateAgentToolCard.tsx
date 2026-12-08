@@ -3,11 +3,11 @@
 import * as stylex from "@stylexjs/stylex";
 import React from "react";
 import { useAppSelector } from "app/store";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Bot as LuBot, Sparkles as LuSparkles, Cpu as LuCpu, ShieldCheck as LuShieldCheck, History as LuHistory, ArrowRight as LuArrowRight, ChevronDown as LuChevronDown, ChevronUp as LuChevronUp, Wrench as LuWrench } from "lucide-react";
 import { useAgentDialog } from "ai/agent/hooks/useAgentDialog";
 import { resolveDialogLaunchSpaceId } from "chat/dialog/dialogLaunchScope";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { selectCurrentDialogConfig } from "chat/dialog/dialogSlice";
 import { toTrimmedString } from "core/toTrimmedString";
 import { resolveAgentCardDialogKey } from "./resolveAgentCardDialogKey";

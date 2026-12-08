@@ -15,10 +15,9 @@
  * - Every emitted string goes through `redactSecrets` + `withholdIfSecretLike`,
  *   so a token pasted into a tool argument can never reach the row.
  */
-import { redactSecrets } from "core/redactSecrets";
+import { redactSecrets, withholdIfSecretLike } from "core/redactSecrets";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { withholdIfSecretLike } from "../../../cli/tui/redactSecrets";
 
 /** The three MCP bridge tools (single source of truth lives in agent-runtime). */
 export const MCP_PRESENTATION_TOOL_NAMES = [

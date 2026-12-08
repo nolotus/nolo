@@ -9,9 +9,9 @@ import {
   SlateTable,
   SlateTableCell as SlateTableCellType,
 } from "create/editor/transforms/fromMarkdown/table";
-import { useTranslation } from "app/i18n/react";
-import { useNavigate } from "app/routing";
-import { toast } from "app/utils/toast";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useNavigate } from "app-contracts/routing";
+import { toast } from "app-contracts/toast";
 import { Download as LuDownload, FileText as LuFileText, Table as LuTable, Table2 as LuTable2 } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { SEPARATOR } from "database/keys";

@@ -1,3 +1,5 @@
+import { selectIdentityUserId } from "identity/selectors";
+import { assertPaidPlatformAgentApproval } from "../../agent/platformPaidCall";
 import { assertDispatchSelectionAdmission } from "../../agent/dispatchSelectionPolicy";
 import { normalizeContinueDialogId } from "./continueDialogId";
 // packages/ai/tools/agent/startAgentRunTool.ts
@@ -104,38 +106,34 @@ export function buildStartAgentRunFunctionSchema(opts?: {
     return {
     name: "startAgentRun",
     description:
-        "异步派发子任务并返回 runId（勿轮询，控管/诊断用 controlAgentRun）。同一轮应并发派发无真实依赖的多个 run；等待不得阻塞其它独立工作的推进。" +
-        "派发前重查可用性；config_unresolved 重试一次。同一凭证默认允许并发；仅确认独立时传 allowUnknownCredential。" +
+        "异步派发子任务返 runId（勿轮询，控管用 controlAgentRun；同一轮应并发派发无真实依赖的多个 run；派发前查可用性，config_unresolved 重试一次；同一凭证默认允许并发，未知凭证同批 1 个或 allowUnknownCredential）。" +
         (supportsWait
-            ? "符合下述同步等待条件时仍可使用 wait:true（见参数）；先推进其它独立工作。"
+            ? "先推进其它独立工作，不得阻塞其它独立工作的推进；符合下述同步等待条件时仍可使用 wait:true（急需且<100s）。"
             : wakeEnabled
-                ? "仅异步派发；终态自动通过 terminal wake 接回，派发后先推进其它独立工作再等唤醒。"
-                : "仅异步派发；需等终态可用 controlAgentRun(wait)（若该 action 可用），不假设会唤醒；先推进其它独立工作。"),
+                ? "终态自动通过 terminal wake 接回，先推进其它独立工作，不得阻塞其它独立工作的推进。"
+                : "等终态用 controlAgentRun(wait)（若该 action 可用），先推进其它独立工作，不得阻塞其它独立工作的推进。"),
     parameters: {
         type: "object",
         properties: {
-            dimension: { type: "string", enum: ["general", "design_frontend", "writing"], default: "general", description: "任务领域（选人参考，不改准入）。" },
-            difficulty: { type: "string", description: "easy/normal/complex/extreme；跨档需 selectionReason。", default: "normal" },
+            dimension: { type: "string", enum: ["general", "design_frontend", "writing"], default: "general", description: "领域参考" },
+            difficulty: { type: "string", description: "easy/normal/complex/extreme（跨档需 selectionReason）", default: "normal" },
             reasoningEffort: {
                 type: "string",
-                description:
-                    "推理档（low/medium/high/xhigh/max）；优先级：显式 > agent 固定档 > difficulty（仅本地 CLI，模型名自带档位后缀时禁传）。",
+                description: "推理档 low/medium/high/xhigh/max（仅本地 CLI；模型名带后缀禁传）",
             },
-            selectionReason: { type: "string", description: "跨档理由（仅校验非空）。", },
+            selectionReason: { type: "string", description: "跨档理由" },
             agentKey: {
                 type: "string",
-                description:
-                    "照抄 listAgents/readAgent 的 agentKey（禁 name/id）；省略或 'self'=自身。",
+                description: "原样照抄 listAgents/readAgent 的 agentKey（禁 name/id）；省或 'self'=自身",
             },
             task: {
                 type: "string",
-                description:
-                    "精简 brief；传路径:行号/commit/id 等引用让子任务自读，勿嵌原文。",
+                description: "精简 brief（传路径:行号/commit/id，勿嵌原文）",
             },
             ...(includeResourcePointers ? {
             resourcePointers: {
                 type: "array", maxItems: 16,
-                description: "Optional server-side minimal handoff. Each item contains ref ({kind,id,tenantId?,tableId?,spaceId?}), optional fields and revision. Do not combine with input. References do not grant access. For a synchronous child (wait:true), the parent receives a bounded terminal summary and resource revisions observed in successful agentResource calls.",
+                description: "Server-side handoff refs ({kind,id,tenantId?,tableId?,spaceId?}, optional fields/revision; do not combine with input; does not grant access).",
                 items: { type: "object", properties: {
                     ref: { type: "object" }, fields: { type: "array", items: { type: "string" } },
                     revision: { type: "string" },
@@ -143,25 +141,23 @@ export function buildStartAgentRunFunctionSchema(opts?: {
             },
             } : {}),
             input: {
-                description:
-                    "仅子任务读不到的外部数据；勿重复 task。",
+                description: "仅子任务读不到的外部数据",
             },
             agentName: {
                 type: "string",
-                description: "卡片展示名；省略取配置 name。",
+                description: "展示名（省取配置 name）",
             },
             title: {
                 type: "string",
-                description:
-                    `必填，≤${RUN_TITLE_MAX} 字单行短标题，区分并发 run。`,
+                description: `必填，≤${RUN_TITLE_MAX} 字单行短标题`,
             },
             workspaceIsolation: {
                 type: "string", enum: ["none", "auto"],
-                description: "仅 CLI 本地写型（readOnly=none）：none=原地（默认）；auto=Git worktree/目录副本。",
+                description: "仅 CLI 写型：none=原地（默认）；auto=worktree/副本",
             },
             cwd: {
                 type: "string",
-                description: "仅 CLI 本地：绝对路径工作目录，省略用宿主 cwd。",
+                description: "仅 CLI 本地绝对路径（省用宿主 cwd）",
             },
             // 刻意不向模型暴露 ephemeral：AI 不需要知道这个选项，不提供即默认持久化。
             // 非持久化 run 在失败/stall/输出被截断时不会留下任何可找回的结论，而
@@ -172,36 +168,35 @@ export function buildStartAgentRunFunctionSchema(opts?: {
             // Evidence never inherits a tier or bypasses selection_reason_required.
             continueDialogId: {
                 type: "string",
-                description: "续跑本人已有 dialog（禁用于评审独立判断）；须传原 agentKey，省略会作废缓存。只有续跑才带此前对话历史，同一 agentKey 也不等于同一上下文。",
+                description: "续跑已有 dialog（禁用于独立评审；须传原 agentKey，只有续跑才带此前对话历史，同一 agentKey 也不等于同一上下文）",
             },
             batchId: {
                 type: "string",
-                description: "并行归组 id，供 controlAgentRun(list) 按批查；省略自动生成。",
+                description: "并行归组 id（省自动生成）",
             },
             credentialGroup: {
                 type: "string",
-                description: "listAgents 的 credentialGroup（提示，非权威）。",
+                description: "listAgents 的 credentialGroup 提示",
             },
+            userApprovedPlatformCredits: { type: "boolean", description: "仅当 requiresPaidApproval=true 且用户已明确批准扣费时传 true；禁擅自自批（“继续/可以/立刻执行”不算授权）" },
             allowUnknownCredential: {
                 type: "boolean",
-                description: "仅确认凭证独立时放行未知凭证并发；默认 false 拒绝。",
+                description: "确认凭证独立时放行未知凭证并发（默认 false）",
                 default: false,
             },
             allowCredentialConcurrency: {
                 type: "boolean",
-                description:
-                    "false=禁止同凭证并发；默认 true。",
+                description: "false=禁同凭证并发（默认 true）",
                 default: true,
             },
             readOnly: {
                 type: "boolean",
-                description:
-                    "true=去写/改/删工具但留 shell（非沙箱）；不从 task 推断。",
+                description: "true=去写/改/删留 shell（非沙箱）",
                 default: false,
             },
             trackTodo: {
                 type: "boolean",
-                description: "记入 runtime todo（传 batchId 默认开启），controlAgentRun(todo) 查。",
+                description: "记入 runtime todo（传 batchId 默认开）",
             },
             ...(supportsWait
                 ? {
@@ -290,6 +285,7 @@ interface StartAgentRunArgs {
     /** 非权威提示；Web 仅信任应用配置中的凭据 reference。 */
     credentialGroup?: string;
     /** 显式确认未知凭证并发风险后强制放行；默认 false。 */
+    userApprovedPlatformCredits?: boolean;
     allowUnknownCredential?: boolean;
     /** 显式禁止同一 credentialGroup 的并发（默认允许）。 */
     allowCredentialConcurrency?: boolean;
@@ -474,6 +470,12 @@ export async function startAgentRunFunc(
     // 准入闸门：已知跨档且没有 selectionReason → 在任何副作用（预约并发、起子 run、
     // 消耗 review 上下文）之前拒绝。档位按最终真实模型解析（本地 agent 记录的 model）；
     // 解析不到即未知档位，不拦（同档/未知都不拦）。
+    assertPaidPlatformAgentApproval({
+        agentKey: effectiveAgentKey,
+        agentConfig: config,
+        callerUserId: selectIdentityUserId(state),
+        userApprovedPlatformCredits: args.userApprovedPlatformCredits,
+    });
     let selectionCheck = assertDispatchSelectionAdmission({
         dimension: args.dimension,
         difficulty: args.difficulty,

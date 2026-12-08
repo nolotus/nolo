@@ -18,16 +18,19 @@ import {
   BUILTIN_DIALOG_LLM_FALLBACK_MODEL,
   BUILTIN_TITLE_LLM_CONFIG,
 } from "./builtinDialogLlm";
+import { redactTextForAuxLlm } from "./redactForAuxLlm";
 import {
   shouldUpdateTitle,
 } from "./updateDialogTitlePolicy";
 import {
   buildDialogFallbackTitleFromMessages,
+  normalizeDialogTitle,
   resolveDialogTitle,
 } from "../dialogTitle";
 
 // --- 常量 ---
-const MAX_MESSAGES_FOR_CONTEXT = 20;
+const MAX_MESSAGES_FOR_CONTEXT = 8;
+const MAX_MESSAGE_CHARS_FOR_TITLE = 300;
 
 const dedupeById = <T extends { id?: string }>(messages: T[]) => {
   const seen = new Set<string>();
@@ -73,8 +76,8 @@ const getMessageContextForTitle = (
     })
     .filter(Boolean) as Array<{ id?: string; role: any; content: string }>;
 
-  const earlyUserTurns = normalized.filter((msg) => msg.role === "user").slice(0, 3);
-  const recentTurns = normalized.slice(-12);
+  const earlyUserTurns = normalized.filter((msg) => msg.role === "user").slice(0, 2);
+  const recentTurns = normalized.slice(-6);
 
   return dedupeById([...earlyUserTurns, ...recentTurns]).slice(
     0,
@@ -151,7 +154,10 @@ export const updateDialogTitleActionWithDeps = async (
   const dialogConfig = selectDialogById(state, dialogKey);
   if (
     !dialogConfig ||
-    !shouldUpdateTitle(dialogConfig.createdAt, dialogConfig.updatedAt)
+    !shouldUpdateTitle(dialogConfig.createdAt, dialogConfig.updatedAt, new Date(), {
+      titleSource: dialogConfig.titleSource,
+      titleUpdatedAt: dialogConfig.titleUpdatedAt,
+    })
   ) {
     return dialogConfig;
   }
@@ -166,6 +172,7 @@ export const updateDialogTitleActionWithDeps = async (
     `Conversation on ${new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date())}`;
 
   let generatedTitle: unknown = "";
+  let generatedByLlm = false;
   const currentUserId = selectCurrentUserId(state as any) as string | null | undefined;
   if (
     !shouldSkipPlatformTitleLlm({
@@ -176,7 +183,10 @@ export const updateDialogTitleActionWithDeps = async (
     })
   ) {
     const content = JSON.stringify(
-      messageContext.map((msg) => ({ role: msg.role, content: msg.content }))
+      messageContext.map((msg) => ({
+        role: msg.role,
+        content: redactTextForAuxLlm(msg.content, MAX_MESSAGE_CHARS_FOR_TITLE),
+      }))
     );
     const runTitleLlm = (llmConfig: Parameters<typeof runLlm>[0]["llmConfig"]) =>
       (dispatch as any)(
@@ -189,7 +199,7 @@ export const updateDialogTitleActionWithDeps = async (
       ).unwrap();
 
     const hasUsableTitle = (value: unknown): value is string =>
-      typeof value === "string" && value.trim().length > 0;
+      normalizeDialogTitle(value).length > 0;
 
     // 主模型 mimo-v2.6-flash；请求失败（网络异常 / 非 2xx / 空结果）时用同一份
     // content/prompt 换 deepseek-flash 重试一次。web 路径的请求构造经
@@ -210,6 +220,20 @@ export const updateDialogTitleActionWithDeps = async (
         generatedTitle = "";
       }
     }
+    if (hasUsableTitle(generatedTitle)) {
+      generatedByLlm = true;
+    }
+  }
+
+  // Re-read latest dialog state after async LLM round-trip to avoid TOCTOU
+  // race overwriting a manual rename or a newer turn's title update.
+  const latestDialog = selectDialogById(getState() as RootState, dialogKey);
+  if (
+    latestDialog?.titleSource === "manual" ||
+    (latestDialog &&
+      latestDialog.titleUpdatedAt !== dialogConfig.titleUpdatedAt)
+  ) {
+    return latestDialog;
   }
 
   const title = resolveDialogTitle(generatedTitle, fallbackTitle);
@@ -220,8 +244,16 @@ export const updateDialogTitleActionWithDeps = async (
     (dispatch as any)((updateSpaceContentTitle as any)({ spaceId, contentKey: dialogKey, title }));
   }
 
+  const changes: Record<string, unknown> = generatedByLlm
+    ? {
+        title,
+        titleSource: "auto",
+        titleUpdatedAt: new Date().toISOString(),
+      }
+    : { title };
+
   return await (dispatch as any)(
-    patchAction({ dbKey: dialogKey, changes: { title } })
+    patchAction({ dbKey: dialogKey, changes })
   ).unwrap();
 };
 

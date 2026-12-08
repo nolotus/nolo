@@ -10,9 +10,13 @@ export interface OpenAIFunctionToolSchema {
   };
 }
 
+const parametersCache = new WeakMap<object, Record<string, unknown>>();
+
 /**
  * Build an OpenAI-compatible function tool schema from a Valibot object schema
  * so TypeScript types, runtime validation, and LLM JSON Schema share one source of truth.
+ *
+ * Serialized parameters are memoized per Valibot schema reference via WeakMap.
  */
 export function buildFunctionToolSchema<
   TSchema extends v.ObjectSchema<v.ObjectEntries, v.ErrorMessage<v.ObjectIssue> | undefined>,
@@ -21,14 +25,19 @@ export function buildFunctionToolSchema<
   description: string;
   parameters: TSchema;
 }): OpenAIFunctionToolSchema {
-  const { $schema: _ignored, ...parameters } = toJsonSchema(spec.parameters) as Record<
-    string,
-    unknown
-  >;
-  if (parameters.type !== "object") {
-    throw new Error(
-      `Tool "${spec.name}" parameters schema must serialize to JSON Schema type "object".`,
-    );
+  let parameters = parametersCache.get(spec.parameters);
+  if (!parameters) {
+    const { $schema: _ignored, ...rest } = toJsonSchema(spec.parameters) as Record<
+      string,
+      unknown
+    >;
+    if (rest.type !== "object") {
+      throw new Error(
+        `Tool "${spec.name}" parameters schema must serialize to JSON Schema type "object".`,
+      );
+    }
+    parameters = rest;
+    parametersCache.set(spec.parameters, parameters);
   }
   return {
     type: "function",

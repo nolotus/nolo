@@ -2,7 +2,6 @@ import type { UserAuthorityRegistry } from "database/authority/userAuthorityRegi
 import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
 import { selectIdentityToken, selectIdentityUserId, selectIdentityUser } from "identity/selectors";
 import { scopeGoogleSessionServers } from "core/googleSessionScope";
-import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { getAllServers } from "./common";
 import {
@@ -25,34 +24,23 @@ import {
 } from "./writeAck";
 import { planAuthorityReadServers } from "./readResolution";
 
-const isReadonlyPublicRecordKey = (dbKey: string): boolean =>
-  dbKey.startsWith("agent-pub-");
-
-const normalizeCurrentUserId = (state: any): string | null => {
-  const userId = selectIdentityUserId(state);
-  return asOptionalTrimmedString(userId) ?? null;
-};
-
 const selectSingleServer = (servers: string[]): string[] =>
   servers.length > 0 ? [servers[0]] : [];
 
 export const resolveReplicationServers = (
   currentServer: string | undefined,
-  syncServers: string[] | undefined,
   preferredServerOrigin?: string | null
 ): string[] =>
-  selectSingleServer(getAllServers(currentServer, syncServers, preferredServerOrigin));
+  selectSingleServer(getAllServers(currentServer, preferredServerOrigin));
 
 export const resolveAuthorityReplicationServers = ({
   currentServer,
-  syncServers,
   preferredServerOrigin,
   dbKey,
   record,
   state,
 }: {
   currentServer: string | undefined;
-  syncServers: string[] | undefined;
   preferredServerOrigin?: string | null;
   dbKey: string;
   record?: any;
@@ -65,7 +53,6 @@ export const resolveAuthorityReplicationServers = ({
 
   const allServers = resolveReplicationServers(
     currentServer,
-    syncServers,
     preferredServerOrigin
   );
   const authority = resolveRecordAuthority({
@@ -129,29 +116,16 @@ export const scheduleWriteReplication = (
   return { servers: [targetServer], primary: primaryAck, targets };
 };
 
-export const resolveTenantReplicationServers = ({
-  currentServer,
-  syncServers,
-}: {
-  currentServer: string | undefined;
-  syncServers: string[] | undefined;
-  tenantId: string | null | undefined;
-}): string[] => resolveReplicationServers(currentServer, syncServers);
-
 export const resolveUploadReplicationServers = ({
   currentServer,
-  syncServers,
-  tenantId,
   uploadConfig,
   state,
 }: {
   currentServer: string | undefined;
-  syncServers: string[] | undefined;
-  tenantId: string | null | undefined;
   uploadConfig: Omit<UploadRequestConfig, "file">;
   state: any;
 }): string[] => {
-  const allServers = resolveReplicationServers(currentServer, syncServers);
+  const allServers = resolveReplicationServers(currentServer);
   const authority = resolveRecordAuthority({
     dbKey: uploadConfig.customKey,
     record: uploadConfig.metadata,
@@ -181,75 +155,9 @@ export const resolveUploadReplicationServers = ({
     scopeGoogleSessionServers(
       selectIdentityToken(state),
       currentServer,
-      resolveTenantReplicationServers({
-        currentServer,
-        syncServers,
-        tenantId,
-      })
+      allServers
     )
   );
-};
-
-export const scheduleExistingRecordReplication = ({
-  currentServer,
-  syncServers,
-  preferredServerOrigin,
-  dbKey,
-  localData,
-  state,
-}: {
-  currentServer: string | undefined;
-  syncServers: string[] | undefined;
-  preferredServerOrigin?: string | null;
-  dbKey: string;
-  localData: any;
-  state: any;
-}): string[] => {
-  if (isReadonlyPublicRecordKey(dbKey)) {
-    return [];
-  }
-
-  const currentUserId = normalizeCurrentUserId(state);
-  const authority = resolveRecordAuthority({
-    dbKey,
-    record: localData,
-    currentUserId,
-    currentServer,
-    userAuthorityRegistry:
-      getRuntimeServerSnapshot(state).userAuthorityRegistry ??
-      (selectIdentityUser(state) as { authorityRegistry?: UserAuthorityRegistry } | null)
-        ?.authorityRegistry,
-  });
-  if (authority.ownerUserId && currentUserId && authority.ownerUserId !== currentUserId) {
-    return [];
-  }
-
-  const servers = resolveAuthorityReplicationServers({
-    currentServer,
-    syncServers,
-    preferredServerOrigin,
-    dbKey,
-    record: localData,
-    state,
-  });
-  if (servers.length === 0) {
-    return [];
-  }
-
-  scheduleWriteReplication(
-    servers,
-    {
-      data: localData,
-      customKey: dbKey,
-      userId:
-        typeof localData?.userId === "string"
-          ? localData.userId
-          : selectIdentityUserId(state),
-    },
-    state
-  );
-
-  return servers;
 };
 
 export const schedulePatchReplication = ({
@@ -288,14 +196,12 @@ export const schedulePatchReplication = ({
 
 export const scheduleConfiguredPatchReplication = ({
   currentServer,
-  syncServers,
   preferredServerOrigin,
   dbKey,
   changes,
   state,
 }: {
   currentServer: string | undefined;
-  syncServers: string[] | undefined;
   preferredServerOrigin?: string | null;
   dbKey: string;
   changes: any;
@@ -303,7 +209,6 @@ export const scheduleConfiguredPatchReplication = ({
 }): string[] => {
   const servers = resolveAuthorityReplicationServers({
     currentServer,
-    syncServers,
     preferredServerOrigin,
     dbKey,
     record: changes,
@@ -322,51 +227,6 @@ export const scheduleConfiguredPatchReplication = ({
   });
 
   return servers;
-};
-
-export const scheduleUploadReplication = ({
-  currentServer,
-  syncServers,
-  tenantId,
-  uploadConfig,
-  state,
-  excludeServers = [],
-}: {
-  currentServer: string | undefined;
-  syncServers: string[] | undefined;
-  tenantId: string | null | undefined;
-  uploadConfig: UploadRequestConfig;
-  state: any;
-  excludeServers?: string[];
-}): string[] => {
-  const servers = resolveUploadReplicationServers({
-    currentServer,
-    syncServers,
-    tenantId,
-    uploadConfig,
-    state,
-  });
-  const excluded = new Set(
-    excludeServers
-      .filter((server): server is string => typeof server === "string")
-      .map((server) => normalizeServerOrigin(server))
-  );
-  const targetServer = servers.find(
-    (server) => !excluded.has(normalizeServerOrigin(server))
-  );
-
-  if (!targetServer) {
-    return [];
-  }
-
-  void Promise.resolve().then(async () => {
-    const ok = await noloUploadRequest(targetServer, uploadConfig, state);
-    if (!ok) {
-      console.warn(`Upload sync failed for ${uploadConfig.customKey} on ${targetServer}`);
-    }
-  });
-
-  return [targetServer];
 };
 
 export const uploadToCurrentServer = async ({
@@ -429,7 +289,6 @@ export const deleteFromReplicationServers = async ({
 
 export const scheduleDeleteReplication = ({
   currentServer,
-  syncServers,
   preferredServerOrigin,
   dbKey,
   deleteOptions,
@@ -438,7 +297,6 @@ export const scheduleDeleteReplication = ({
   onError,
 }: {
   currentServer: string | undefined;
-  syncServers: string[] | undefined;
   preferredServerOrigin?: string | null;
   dbKey: string;
   deleteOptions?: { type: "single" | "table" | "messages" };
@@ -448,7 +306,6 @@ export const scheduleDeleteReplication = ({
 }): string[] => {
   const servers = resolveAuthorityReplicationServers({
     currentServer,
-    syncServers,
     preferredServerOrigin,
     dbKey,
     state,

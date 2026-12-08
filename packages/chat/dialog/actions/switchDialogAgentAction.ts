@@ -1,7 +1,7 @@
 import { patch, selectById } from "database/dbSlice";
 import { formatLocalIso } from "core/dateDisplay";
 import type { RootState } from "app/store";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { getActiveDialogKey } from "../dialogRuntimeStore";
 
 export const switchDialogAgentAction = async (

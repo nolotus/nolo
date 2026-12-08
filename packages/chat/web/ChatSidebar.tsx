@@ -1,5 +1,5 @@
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
-import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app-contracts/storeRuntimeServer";
 import React, {
   lazy,
   Suspense,
@@ -15,16 +15,11 @@ const CreateSpaceForm = lazy(() =>
     default: module.CreateSpaceForm,
   })),
 );
-import { NavLink, useLocation, useSearchParams } from "app/routing";
+import { NavLink, useLocation, useNavigate, useSearchParams } from "app-contracts/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { selectCurrentSpace } from "create/space/spaceCurrentSelectors";
-// Wave A: favoritesCollapsed 已剥至 module store。
-import {
-  useFavoritesCollapsed,
-  toggleFavoritesCollapse as toggleFavoritesCollapseUi,
-} from "create/space/spaceUiStore";
 import { useSpaceEvents } from "create/space/hooks/useSpaceEvents";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { sidebarStyles } from "./sidebarStyles";
 import { withLiteralClass } from "./withLiteralClass";
@@ -33,15 +28,12 @@ import "./chatStylexEscapeHatch.css";
 import { SidebarCoachmark } from "./sidebar/SidebarCoachmark";
 import {
   Plus as LuPlus,
-  Star as LuStar,
-  ChevronDown as LuChevronDown,
   Search as LuSearch,
   PanelLeftClose as LuPanelLeftClose,
   PanelLeftOpen as LuPanelLeftOpen,
 } from "lucide-react";
 import {
   SidebarTypeFilter,
-  matchesTypeFilter,
   DEFAULT_SIDEBAR_TYPE_FILTER,
   type SidebarTypeFilterId,
 } from "./sidebar/SidebarTypeFilter";
@@ -53,6 +45,7 @@ import {
 } from "./sidebar/sidebarTypeQuery";
 import { selectIdentityUserId } from "identity/selectors";
 import { RemoteTasksGlobalEntry } from "./RemoteTasksGlobalEntry";
+import { RunGraphAttentionEntry } from "./RunGraphAttentionEntry";
 import { WorkDialogHistory } from "./WorkDialogHistory";
 import { NavigationRail } from "./NavigationRail";
 import { useSidebarToggleContext } from "render/layout/SidebarToggleContext";
@@ -63,9 +56,7 @@ import { resolveRailView } from "./navigationRailView";
 import NoloHeadMark from "render/web/ui/NoloHeadMark";
 import { projectHomeItems, type HomeScope } from "./homeScopeProjection";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
-import { SidebarPinnedBlock } from "./sidebar/SidebarPinnedBlock";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
-import { useFavoriteSidebarItems } from "app/favorite/useFavoriteSidebarItems";
 import { SidebarCommandPalette } from "./sidebar/SidebarCommandPalette";
 import { useCurrentSpaceFromEntity } from "create/space/useCurrentSpaceFromEntity";
 import { useAgentUnreadSummaryLifecycle } from "./sidebar/useAgentUnreadSummary";
@@ -150,7 +141,6 @@ const ShellWithRail: React.FC<{ children: React.ReactNode }> = ({
 const ChatSidebar: React.FC = () => {
   const { t } = useTranslation("space");
   const [isCreateSpaceOpen, setCreateSpaceOpen] = useState(false);
-  const [activeMenuKey, setActiveMenuKey] = useState<string | null>(null);
   const [homeScope, setHomeScope] = useState<HomeScope>({ kind: "all" });
   // 类型筛选真源优先级：有效 URL query > 本地偏好 > 首次默认（agent）。
   // URL 是可分享、可前进后退/刷新恢复的真源，所以 typeFilter 直接从 URL 派生，
@@ -192,6 +182,7 @@ const ChatSidebar: React.FC = () => {
   const dispatch = useAppDispatch();
   const space = useCurrentSpaceFromEntity();
   const location = useLocation();
+  const navigate = useNavigate();
   // Rail 目的地由路由推导：Context 只渲染当前目的地的内容，
   // 避免在 /favorites、/explore 下继续渲染上一个 Space 作用域的内容。
   const railView = resolveRailView(location.pathname);
@@ -213,22 +204,6 @@ const ChatSidebar: React.FC = () => {
       serverOrigin: currentServer,
       items: allContentItems,
     });
-
-  const favoritesCollapsed = useFavoritesCollapsed();
-
-  const favoriteItems = useFavoriteSidebarItems(allContentItems);
-
-  const filteredFavoriteItems = useMemo(
-    () => favoriteItems.filter((item) => matchesTypeFilter(item, typeFilter)),
-    [favoriteItems, typeFilter],
-  );
-
-  // 选中态画在整行上（而不是 NavLink 上），星标槽位才会被一起框进去。
-  const isFavoritesRouteActive = location.pathname === "/favorites";
-
-  const handleToggleMenu = useCallback((key: string | null) => {
-    setActiveMenuKey(key);
-  }, []);
 
   const typeFilterShell = (
     <div {...stylex.props(sidebarStyles.sidebarTypeFilterShell)}>
@@ -259,82 +234,18 @@ const ChatSidebar: React.FC = () => {
   const remoteTasksGlobalEntry = useMemo(
     () =>
       identityUserId ? (
-        <RemoteTasksGlobalEntry
-          scope={{ userId: identityUserId }}
-          dialogHref={(dialogId) => buildDialogUrl(dialogId, space?.id)}
-        />
+        <>
+          <RunGraphAttentionEntry
+            userId={identityUserId}
+            onSelectDialog={(dialogId) => navigate(buildDialogUrl(dialogId, space?.id))}
+          />
+          <RemoteTasksGlobalEntry
+            scope={{ userId: identityUserId }}
+            dialogHref={(dialogId) => buildDialogUrl(dialogId, space?.id)}
+          />
+        </>
       ) : null,
-    [identityUserId, space?.id],
-  );
-
-  // 全局收藏专区（受 typeFilter 控制；可折叠）
-  const favoritesSection = (
-    <div {...stylex.props(sidebarStyles.navGroupFavorites)}>
-      <div
-        data-hook="chat-esc-fav-header"
-        {...withLiteralClass(
-          `AllViewSidebar__nav-row--favorites-header${isFavoritesRouteActive ? " is-active" : ""}`,
-          sidebarStyles.navRowFavoritesHeader,
-        )}
-      >
-        {/* 星标与折叠箭头共用一个前导槽位：标题因此和分类标题、列表条目同轨。 */}
-        <button
-          type="button"
-          data-hook="chat-esc-fav-toggle"
-          onClick={() => toggleFavoritesCollapseUi()}
-          title={
-            favoritesCollapsed ? t("expand", "展开") : t("collapse", "折叠")
-          }
-          aria-label={
-            favoritesCollapsed ? t("expand", "展开") : t("collapse", "折叠")
-          }
-          aria-expanded={!favoritesCollapsed}
-          disabled={filteredFavoriteItems.length === 0}
-          {...withLiteralClass(
-            `AllViewSidebar__favorites-toggle${favoritesCollapsed ? " is-collapsed" : ""}`,
-            sidebarStyles.favoritesToggle,
-          )}
-        >
-          <LuStar
-            size={15}
-            aria-hidden="true"
-            {...stylex.props(sidebarStyles.favoritesToggleStar)}
-          />
-          <LuChevronDown
-            size={15}
-            aria-hidden="true"
-            {...stylex.props(
-              sidebarStyles.favoritesToggleChevron,
-              favoritesCollapsed &&
-                sidebarStyles.favoritesToggleChevronCollapsed,
-            )}
-          />
-        </button>
-        <NavLink
-          to="/favorites"
-          end
-          {...stylex.props(sidebarStyles.favoritesLink)}
-        >
-          <span {...stylex.props(sidebarStyles.allViewMenuLabel)}>
-            {t("allView.favorites", "我的收藏")}
-          </span>
-        </NavLink>
-        {favoritesCollapsed && filteredFavoriteItems.length > 0 && (
-          <span {...stylex.props(sidebarStyles.favoritesCount)}>
-            {filteredFavoriteItems.length}
-          </span>
-        )}
-      </div>
-      {!favoritesCollapsed && filteredFavoriteItems.length > 0 && (
-        <SidebarPinnedBlock
-          items={filteredFavoriteItems.slice(0, 5)}
-          activeMenuKey={activeMenuKey}
-          onToggleMenu={handleToggleMenu}
-          blockId="favorites"
-          className="AllViewSidebar__favorites-block"
-        />
-      )}
-    </div>
+    [identityUserId, navigate, space?.id],
   );
 
   // Stable identity: the Work preview memoizes on `items`; a fresh array on every
@@ -390,20 +301,7 @@ const ChatSidebar: React.FC = () => {
           {...withLiteralClass("ChatSidebar navigation-v2-context", sidebarStyles.chatSidebar)}
         >
           {railView === "favorites" && (
-            <>
-              {favoriteItems.length > 0 ? (
-                <SidebarPinnedBlock
-                  items={favoriteItems}
-                  activeMenuKey={activeMenuKey}
-                  onToggleMenu={handleToggleMenu}
-                  blockId="favorites"
-                  className="AllViewSidebar__favorites-block"
-                  unreadAgentKeys={unreadAgentKeys}
-                />
-              ) : (
-                <p>{t("allView.noFavorites", "暂无收藏")}</p>
-              )}
-            </>
+            <p>{t("allView.noFavorites", "暂无收藏")}</p>
           )}
           {railView === "automations" && <AutomationsFilterNav />}
           {railView === "explore" && <ExploreCategoryNav />}

@@ -23,6 +23,7 @@ import {
   getPreviewTarget,
   openPreviewTarget,
   setInspecting,
+  setPreviewOpen,
   setSelectedNode,
   useAppInspecting,
   useAppSelectedNode,
@@ -128,9 +129,9 @@ export default function LocalPreviewPanel() {
     activeDialogKeyRef.current = dialogKey;
   }, [dialogKey]);
 
-  // 对话切换时：竞态拉取当前对话的成品列表（纯更新 picker 列表，不在此处重复恢复 target，恢复交给顶层 hook）
+  // 对话切换时：竞态拉取当前对话的成品列表（仅 HTML 制品模式需要，避免外部网页/本地开发预览出现无关 404 横幅）
   useEffect(() => {
-    if (!dialogKey) {
+    if (!dialogKey || !isArtifact) {
       setArtifactsList([]);
       setListError(null);
       return;
@@ -152,7 +153,7 @@ export default function LocalPreviewPanel() {
     return () => {
       cancelled = true;
     };
-  }, [dialogKey]);
+  }, [dialogKey, isArtifact]);
 
   // 判别联合收窄 target 字段，保证依赖类型安全且不被绕过 (LOW7)
   const targetArtifactId = previewTarget?.kind === "artifact" ? previewTarget.artifactId : undefined;
@@ -290,7 +291,7 @@ export default function LocalPreviewPanel() {
     canvas.width = Math.max(1, Math.round(rect.width * ratio));
     canvas.height = Math.max(1, Math.round(rect.height * ratio));
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    if (image) {
+    if (image && typeof Image !== "undefined") {
       const restored = new Image();
       restored.onload = () => context.drawImage(restored, 0, 0, rect.width, rect.height);
       restored.src = image;
@@ -409,15 +410,29 @@ export default function LocalPreviewPanel() {
   // 契约：无 root 且是 artifact 时，不得被本地目录空态挡住
   if (!root && !storePreviewUrl && !isArtifact) {
     return (
-      <div style={{ padding: 24 }}>
-        {getIsDesktopApp() ? (
-          <>
-            当前对话没有可预览的本地目录。先在侧栏「本地项目」里添加并选择一个文件夹，
-            或把这个对话绑定到一个本地项目，预览就会自动打开。
-          </>
-        ) : (
-          <>本地目录来自桌面端绑定的本地项目，网页端没有可预览的本地目录。</>
-        )}
+      <div className="LocalPreview">
+        <div className="LocalPreview__toolbar">
+          <span className="LocalPreview__path">预览</span>
+          <Button
+            size="small"
+            variant="ghost"
+            icon={<LuX size={14} />}
+            onClick={() => setPreviewOpen(false)}
+            className="LocalPreview__closeBtn"
+            title="关闭预览"
+            aria-label="关闭预览"
+          />
+        </div>
+        <div style={{ padding: 24 }}>
+          {getIsDesktopApp() ? (
+            <>
+              当前对话没有可预览的本地目录。先在侧栏「本地项目」里添加并选择一个文件夹，
+              或把这个对话绑定到一个本地项目，预览就会自动打开。
+            </>
+          ) : (
+            <>本地目录来自桌面端绑定的本地项目，网页端没有可预览的本地目录。</>
+          )}
+        </div>
       </div>
     );
   }
@@ -658,21 +673,24 @@ export default function LocalPreviewPanel() {
             )}
           </>
         ) : (
-          /* 非 HTML 本地开发预览原能力保留 */
+          /* 非 HTML 本地开发预览原能力保留；外部网页预览默认隐藏画笔以保持工具栏极简 */
           <>
-            <Button
-              size="small"
-              variant={drawing ? "primary" : "secondary"}
-              icon={<LuPen size={14} />}
-              onClick={() => {
-                setDrawing((value) => !value);
-                setInspecting(false);
-              }}
-              disabled={!previewUrl}
-              title="在预览上自由绘制"
-            >
-              {drawing ? "退出画笔" : "画笔"}
-            </Button>
+            {!isExternalUrl || drawing ? (
+              <Button
+                size="small"
+                variant="secondary"
+                className={drawing ? "LocalPreview__drawingActiveBtn" : undefined}
+                icon={<LuPen size={14} />}
+                onClick={() => {
+                  setDrawing((value) => !value);
+                  setInspecting(false);
+                }}
+                disabled={!previewUrl}
+                title={drawing ? "退出画笔" : "在预览上自由绘制"}
+              >
+                {drawing ? "退出画笔" : "画笔"}
+              </Button>
+            ) : null}
             {drawing ? (
               <Button
                 size="small"
@@ -684,25 +702,21 @@ export default function LocalPreviewPanel() {
                 清空
               </Button>
             ) : null}
-            <Button
-              size="small"
-              variant={inspecting ? "primary" : "secondary"}
-              icon={<LuMousePointerClick size={14} />}
-              onClick={() => {
-                setInspecting(!inspecting);
-                setDrawing(false);
-              }}
-              disabled={!previewUrl || isExternalUrl}
-              title={
-                isExternalUrl
-                  ? "外部网页不支持标注"
-                  : inspecting
-                    ? "退出标注"
-                    : "标注"
-              }
-            >
-              {inspecting ? "退出标注" : "标注"}
-            </Button>
+            {!isExternalUrl ? (
+              <Button
+                size="small"
+                variant={inspecting ? "primary" : "secondary"}
+                icon={<LuMousePointerClick size={14} />}
+                onClick={() => {
+                  setInspecting(!inspecting);
+                  setDrawing(false);
+                }}
+                disabled={!previewUrl}
+                title={inspecting ? "退出标注" : "标注"}
+              >
+                {inspecting ? "退出标注" : "标注"}
+              </Button>
+            ) : null}
             <Button
               size="small"
               variant="ghost"
@@ -710,9 +724,8 @@ export default function LocalPreviewPanel() {
               onClick={() => setNonce((prev) => prev + 1)}
               disabled={!previewUrl}
               title="刷新预览"
-            >
-              刷新
-            </Button>
+              aria-label="刷新预览"
+            />
 
             <span
               className="LocalPreview__badge"
@@ -770,6 +783,16 @@ export default function LocalPreviewPanel() {
             />
           </span>
         ) : null}
+
+        <Button
+          size="small"
+          variant="ghost"
+          icon={<LuX size={14} />}
+          onClick={() => setPreviewOpen(false)}
+          className="LocalPreview__closeBtn"
+          title="关闭预览"
+          aria-label="关闭预览"
+        />
       </div>
 
       {saveError ? (
@@ -778,7 +801,7 @@ export default function LocalPreviewPanel() {
         </div>
       ) : null}
 
-      {listError ? (
+      {isArtifact && listError ? (
         <div className="LocalPreview__saveErrorBanner LocalPreview__listErrorBanner">
           获取历史成品失败：{listError}
         </div>
@@ -1124,12 +1147,26 @@ export default function LocalPreviewPanel() {
 
         .LocalPreview__path {
           flex: 1;
-          min-width: 0;
+          min-width: 96px;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
           font-size: var(--fontSize-xs, 12px);
           color: var(--textSecondary);
+          padding: 3px 8px;
+          border-radius: 6px;
+          background: var(--backgroundSecondary, #f8fafc);
+        }
+
+        .LocalPreview__drawingActiveBtn {
+          color: var(--error, #dc2626) !important;
+          border-color: rgba(220, 38, 38, 0.3) !important;
+          background: rgba(220, 38, 38, 0.08) !important;
+        }
+
+        .LocalPreview__closeBtn {
+          margin-left: auto;
+          flex-shrink: 0;
         }
 
         .LocalPreview__selected {

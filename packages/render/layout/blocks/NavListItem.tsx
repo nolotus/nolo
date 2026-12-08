@@ -2,7 +2,7 @@
 import type React from "react";
 import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { NavLink, useLocation } from "app/routing";
+import { NavLink, useLocation } from "app-contracts/routing";
 
 /**
  * NavListItem —— StyleX 迁移（原内联 <style> 块 1:1 迁出）。

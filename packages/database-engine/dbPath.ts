@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import path from "node:path";
+import { resolveShardDbPath, resolveShardTopologyConfig } from "core/tenantSharding";
 
 type EnvLike = Record<string, string | undefined>;
 
@@ -11,7 +12,10 @@ export type ResolveServerDbPathOptions = {
 
 export function resolveServerDbPath(options: ResolveServerDbPathOptions = {}) {
   const env = options.env ?? process.env;
-  return env.NOLO_SERVER_DB_PATH?.trim() || path.join(options.cwd ?? process.cwd(), "data", "leveldb");
+  const basePath =
+    env.NOLO_SERVER_DB_PATH?.trim() || path.join(options.cwd ?? process.cwd(), "data", "leveldb");
+  const topology = resolveShardTopologyConfig(env);
+  return resolveShardDbPath(basePath, topology);
 }
 
 export function resolveNoloHome(options: ResolveServerDbPathOptions = {}) {

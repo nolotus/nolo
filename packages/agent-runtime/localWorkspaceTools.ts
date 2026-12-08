@@ -319,6 +319,35 @@ export function buildLocalWorkspacePolicyToolNames(args: {
   ])];
 }
 
+export const LEGACY_PROCESS_SCHEMA_TOOL_NAMES = new Set([
+  "launchProcess",
+  "listProcesses",
+  "readProcessOutput",
+  "taskWait",
+  "taskStop",
+]);
+
+/**
+ * Shared SSOT process-tool surface consolidation (Wave G parity across CLI & Desktop):
+ * Collapse the 4-5 legacy process schemas into the single static `manageProcess` tool
+ * whenever the full writable process suite is present. Read-only subsets (missing
+ * launchProcess/taskStop) and narrow explicit ablations are preserved as-is.
+ */
+export function collapseLegacyProcessToolNames(toolNames: readonly string[]): string[] {
+  const hasFullWritableProcessSuite =
+    toolNames.includes("launchProcess") &&
+    toolNames.includes("listProcesses") &&
+    toolNames.includes("readProcessOutput") &&
+    toolNames.includes("taskStop");
+  if (!hasFullWritableProcessSuite) return [...toolNames];
+  return [
+    ...toolNames.filter(
+      (name) => !LEGACY_PROCESS_SCHEMA_TOOL_NAMES.has(name) && name !== "manageProcess",
+    ),
+    "manageProcess",
+  ];
+}
+
 export function buildLocalWorkspaceOpenAiTools(args: {
   toolNames?: string[];
   exposeShellTools?: boolean;

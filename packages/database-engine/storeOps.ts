@@ -2,13 +2,20 @@
 // Lives in the public engine surface (moved to engine/ in stage C step 1).
 
 import { asOptionalPositiveFiniteNumber } from "core/optionalPositiveNumber";
+import {
+  MAX_AUTHORITY_BATCH_GET_KEYS,
+  type AuthorityBatchGetItem,
+} from "./authorityStoreTypes";
 
 export type StoreGetLike = {
   get(key: string): Promise<unknown>;
+  batchGet?(keys: string[]): Promise<AuthorityBatchGetItem[]>;
 };
 
 /**
- * Batch-read many keys with in-flight concurrency (default unbounded Promise.all).
+ * Batch-read many keys, preferring native `store.batchGet` (chunked by
+ * `MAX_AUTHORITY_BATCH_GET_KEYS`) when available and falling back to
+ * in-flight concurrent `store.get` (default unbounded Promise.all).
  * Missing keys are omitted from the map (same as swallow-NotFound per key).
  * Prefer this over N× serial `store.get` in handlers / query subject-ref paths.
  *
@@ -30,6 +37,20 @@ export async function storeGetMany(
   const out = new Map<string, unknown>();
   if (unique.length === 0) return out;
 
+  if (typeof store.batchGet === "function") {
+    for (let offset = 0; offset < unique.length; offset += MAX_AUTHORITY_BATCH_GET_KEYS) {
+      const chunk = unique.slice(offset, offset + MAX_AUTHORITY_BATCH_GET_KEYS);
+      const items = await store.batchGet(chunk);
+      for (let i = 0; i < chunk.length; i++) {
+        const item = items[i];
+        if (item?.ok) {
+          out.set(chunk[i]!, item.value);
+        }
+      }
+    }
+    return out;
+  }
+
   const positiveConcurrency = asOptionalPositiveFiniteNumber(
     options?.concurrency,
   );
@@ -45,7 +66,10 @@ export async function storeGetMany(
       next += 1;
       const key = unique[index];
       try {
-        out.set(key, await store.get(key));
+        const value = await store.get(key);
+        if (value !== undefined) {
+          out.set(key, value);
+        }
       } catch {
         // miss / not found — omit
       }

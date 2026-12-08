@@ -8,7 +8,7 @@
 //   或设备本地）；普通成员/guest 拒绝，普通成员也不能借「管理」名义动别人的条目；
 // - 实体 spaceId 只在「操作者是实体 owner 且实体当前 spaceId 恰是该空间」时清空，
 //   他人实体一个字节都不改；实体读失败照实上报（引用移除仍成立，可重试对齐）。
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 import type { SpaceId } from "create/space/types";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import * as dbSlice from "database/dbSlice";

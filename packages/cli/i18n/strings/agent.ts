@@ -220,8 +220,8 @@ export const agentStrings = {
     zh: "  --id <agent>     与位置参数等价，传入 alias / dbKey / URL / 26-char id。\n",
   },
   "agentDelete.flagServer": {
-    en: "  --server / --server-url  Delete only on the given server (replicas outside the fan-out are kept).\n",
-    zh: "  --server / --server-url  仅删除指定服务器（仍保留集群 fan-out 之外的副本）。\n",
+    en: "  --server / --server-url  Delete on the specified server.\n",
+    zh: "  --server / --server-url  在指定服务器上执行删除。\n",
   },
   "agentDelete.flagUser": {
     en: "  --user <userId>  Explicitly override userId (errors when it differs from AUTH_TOKEN).\n",

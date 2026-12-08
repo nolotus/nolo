@@ -36,13 +36,26 @@ async function writeProcessInput(proc: any, input: string) {
   }
 }
 
-const runClipboardCommand = async (command: string[], text: string) => {
+const runClipboardCommand = async (
+  command: string[],
+  text: string,
+  options: { ignoreOutput?: boolean } = {},
+) => {
   const proc = Bun.spawn(command, {
     stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
+    // xclip / wl-copy fork a background daemon that inherits open stdout/stderr pipes
+    // until another app claims the clipboard; piping stderr would hang waiting for EOF.
+    stdout: options.ignoreOutput ? "ignore" : "pipe",
+    stderr: options.ignoreOutput ? "ignore" : "pipe",
   });
   await writeProcessInput(proc, text);
+  if (options.ignoreOutput) {
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) {
+      throw new Error(`Clipboard command failed: ${command[0]} (exit ${exitCode})`);
+    }
+    return;
+  }
   const [stderr, exitCode] = await Promise.all([
     new Response(proc.stderr).text(),
     proc.exited,
@@ -58,17 +71,39 @@ export const writeNativeClipboard = async (text: string) => {
     return;
   }
   if (process.platform === "win32") {
-    await runClipboardCommand(["clip.exe"], text);
+    // clip.exe interprets stdin using the OEM ANSI codepage and corrupts UTF-8 CJK/emoji;
+    // PowerShell Set-Clipboard with explicit UTF-8 InputEncoding preserves full Unicode.
+    await runClipboardCommand(
+      [
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+      ],
+      text,
+    );
     return;
   }
-  const wlCopy = Bun.which("wl-copy");
-  if (wlCopy) {
-    await runClipboardCommand([wlCopy], text);
+  if (process.env.WAYLAND_DISPLAY) {
+    const wlCopy = Bun.which("wl-copy");
+    if (wlCopy) {
+      await runClipboardCommand([wlCopy], text, { ignoreOutput: true });
+      return;
+    }
+  }
+  const xsel = Bun.which("xsel");
+  if (xsel) {
+    await runClipboardCommand([xsel, "--clipboard", "--input"], text);
     return;
   }
   const xclip = Bun.which("xclip");
   if (xclip) {
-    await runClipboardCommand([xclip, "-selection", "clipboard"], text);
+    await runClipboardCommand([xclip, "-selection", "clipboard"], text, { ignoreOutput: true });
+    return;
+  }
+  const wlCopyFallback = Bun.which("wl-copy");
+  if (wlCopyFallback) {
+    await runClipboardCommand([wlCopyFallback], text, { ignoreOutput: true });
     return;
   }
   throw new Error("No native clipboard command is available.");

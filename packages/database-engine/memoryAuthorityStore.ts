@@ -1,5 +1,7 @@
 import { compareUtf8Keys } from "./compareUtf8Keys";
+import { MAX_AUTHORITY_BATCH_GET_KEYS } from "./authorityStoreTypes";
 import type {
+  AuthorityBatchGetItem,
   AuthorityBatchOperation,
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
@@ -40,6 +42,29 @@ class MemoryAuthorityBacking {
       throw createNotFoundError();
     }
     return this.data.get(key);
+  }
+
+  async batchGet(keys: string[]): Promise<AuthorityBatchGetItem[]> {
+    if (!Array.isArray(keys)) {
+      throw new Error("batchGet keys must be an array");
+    }
+    if (keys.length === 0) return [];
+    if (keys.length > MAX_AUTHORITY_BATCH_GET_KEYS) {
+      throw new Error(`batchGet exceeds maximum batch size (${MAX_AUTHORITY_BATCH_GET_KEYS})`);
+    }
+    const out = new Array<AuthorityBatchGetItem>(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (typeof key !== "string") {
+        throw new Error("batchGet keys must be strings");
+      }
+      if (!this.data.has(key)) {
+        out[i] = { ok: false, error: { code: "NOT_FOUND", message: "Key not found" } };
+      } else {
+        out[i] = { ok: true, value: this.data.get(key) };
+      }
+    }
+    return out;
   }
 
   async put(key: string, value: unknown) {
@@ -130,6 +155,9 @@ export function createMemoryAuthorityStore(
     },
     async get(key: string): Promise<any> {
       return backing.get(key);
+    },
+    async batchGet(keys: string[]) {
+      return backing.batchGet(keys);
     },
     async put(key: string, value: unknown) {
       await backing.put(key, value);

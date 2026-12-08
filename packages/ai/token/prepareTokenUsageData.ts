@@ -220,8 +220,6 @@ interface PrepareTokenUsageDataParams {
   username?: string;
   /** Canonical agent identity (preferred). */
   agentId?: string;
-  /** Deprecated legacy identity; used only when agentId is absent/blank. */
-  cybotId?: string;
   dialogId: string;
   timestamp?: number;
   /** 本次请求所发送的稳定前缀指纹，来自 CompiledContext.cacheProfile.stablePrefixHash。 */
@@ -318,7 +316,6 @@ export const prepareTokenUsageData = ({
   userId,
   username,
   agentId,
-  cybotId,
   dialogId,
   timestamp = Date.now(),
   stable_prefix_hash,
@@ -330,7 +327,6 @@ export const prepareTokenUsageData = ({
   // 记录保存（desktop/cli-local）整批失败，属于静默漏记。
   const resolvedAgentId =
     (typeof agentId === "string" && agentId.trim()) ||
-    (typeof cybotId === "string" && cybotId.trim()) ||
     "";
   const { usage, billedProvider, billedModel, billedServiceTier, cost, pay, hasExternalPrice } =
     resolveTokenUsagePricing({
@@ -361,7 +357,6 @@ export const prepareTokenUsageData = ({
       userId,
       username,
       agentId: resolvedAgentId,
-      cybotId: resolvedAgentId,
       model: billedModel,
       provider: recordProvider,
       billing_service_tier: billedServiceTier,

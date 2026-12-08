@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
-import { useTranslation } from "app/i18n/react";
-import { NavLink, useLocation } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { NavLink, useLocation } from "app-contracts/routing";
 import { House as LuHouse } from "lucide-react";
 
 import NoloHeadMark from "render/web/ui/NoloHeadMark";

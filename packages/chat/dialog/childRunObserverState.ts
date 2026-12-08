@@ -6,7 +6,7 @@ import type {
   ClientAgentThreadStatus,
   ClientAgentThreadsResponse,
   AgentThreadRuntimeEvidence,
-} from "ai/agent/web/agentDisplayUtils";
+} from "ai-web/agent/agentDisplayUtils";
 import type {
   AppendInstructionControlRequest,
   AppendInstructionMode,

@@ -1,4 +1,4 @@
-import { Language } from "app/i18n/types";
+import { Language } from "app-contracts/i18n/types";
 
 export default {
   [Language.EN]: {
@@ -1516,7 +1516,6 @@ export default {
       tables: "テーブル",
       apps: "アプリ",
       agents: "エージェント",
-      cybots: "エージェント",
       scheduled: "スケジュール済み",
       no_content_in_tab: "このスペースにはまだ{{type}}がありません。",
       no_attachments_in_space:

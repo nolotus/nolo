@@ -1,10 +1,10 @@
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 import {
   getRecordTimestamp,
   getTombstoneTimestamp,
   isTombstoneRecord,
   shouldReplaceWithNextRecord,
-} from "database/tombstones";
+} from "core/db/tombstones";
 
 export const LEGACY_SPACE_PREFIX = "space-";
 export const LEGACY_SPACE_MEMBER_PREFIX = "space-member-";
@@ -18,6 +18,7 @@ export type SpaceReadableStore = {
   iterator?: (options: {
     gte: string;
     lte: string;
+    fillCache?: boolean;
   }) => AsyncIterable<[string, unknown]> | Iterable<[string, unknown]>;
 };
 
@@ -135,6 +136,7 @@ async function scanPrefixRaw(
   for await (const [rawKey, rawValue] of store.iterator({
     gte: prefix,
     lte: `${prefix}\uffff`,
+    fillCache: false,
   })) {
     const key = String(rawKey);
     if (!key.startsWith(prefix)) continue;

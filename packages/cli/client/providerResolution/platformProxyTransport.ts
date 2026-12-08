@@ -1,3 +1,4 @@
+import { resolveDynamicToolsForMessages } from "../../../agent-runtime/dynamicToolDiscovery";
 import { describePlatformRequestBudget } from "../../../agent-runtime/platformChatProvider";
 /**
  * transport 分支：平台代理（nolo server 中转）
@@ -62,9 +63,13 @@ export const resolvePlatformProxyTransport: ProviderResolver = async (ctx) => {
       buildProviderOpenAiTools,
       additionalToolNames,
     );
+    ctx.onExposedToolsResolved?.(tools);
     return {
       model: providerConfig.model,
-      requestBudget: describePlatformRequestBudget({ providerConfig, tools }),
+      requestBudget: describePlatformRequestBudget({
+        providerConfig,
+        tools: ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, undefined, new Set()) as typeof tools : tools,
+      }),
       complete: async (messages, options) => {
         // 调用方可提供 requestId 做日志/服务端归因关联（compaction attempt
         // 走这条）；缺省仍是每次调用一个随机 id，行为不变。
@@ -76,10 +81,11 @@ export const resolvePlatformProxyTransport: ProviderResolver = async (ctx) => {
         // behind an older TUI during a rollout; request SSE in either case and
         // route each frame by its actual payload shape in the shared parser.
         const stream = Boolean(options?.onTextDelta);
+        const requestTools = ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, messages, ctx.loadedColdTools) as typeof tools : tools;
         const request = buildPlatformChatCompletionRequest({
           providerConfig,
           messages,
-          tools,
+          tools: requestTools,
           stream,
           requestId,
           ...(options?.dialogId ? { dialogId: options.dialogId } : {}),
@@ -91,9 +97,9 @@ export const resolvePlatformProxyTransport: ProviderResolver = async (ctx) => {
           endpoint: summarizeEndpoint(providerConfig.endpoint) ?? null,
           model: providerConfig.model,
           messageCount: messages.length,
-          toolCount: tools.length,
+          toolCount: requestTools.length,
           requestedToolNames,
-          openAiToolNames: summarizeOpenAiToolNames(tools),
+          openAiToolNames: summarizeOpenAiToolNames(requestTools),
           stream,
           requestId,
         });

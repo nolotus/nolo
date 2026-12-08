@@ -52,7 +52,8 @@ clear_stale_cross_host_lock() {
   case $identifier in ''|*[!A-Za-z0-9._-]*) return 0 ;; esac
   case $channel in ''|*[!A-Za-z0-9._-]*) return 0 ;; esac
 
-  profile_dir=$HOME/.cache/$identifier/$channel/CEF
+  cache_root=${XDG_CACHE_HOME:-$HOME/.cache}
+  profile_dir=$cache_root/$identifier/$channel/CEF
   lock_file=$profile_dir/SingletonLock
   [ -L "$lock_file" ] || return 0
 
@@ -63,7 +64,7 @@ clear_stale_cross_host_lock() {
   [ -n "$this_host" ] || return 0
   [ "$lock_host" != "$this_host" ] || return 0
 
-  backup_dir=$HOME/.cache/$identifier/$channel/preflight-lock-backup/$(date +%Y%m%d-%H%M%S)-$$
+  backup_dir=$cache_root/$identifier/$channel/preflight-lock-backup/$(date +%Y%m%d-%H%M%S)-$$
   mkdir -p -- "$backup_dir" 2>/dev/null || return 0
 
   moved=0

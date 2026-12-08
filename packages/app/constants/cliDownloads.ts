@@ -40,4 +40,13 @@ export const getCurlCliInstallCommand = (origin?: string | null) => {
     : `curl -fsSL ${base}/install-nolo.sh | sh`;
 };
 
+export const getPowerShellCliInstallCommand = (origin?: string | null) => {
+  const channel = getClientDownloadChannel(origin);
+  const base =
+    channel === "alpha" ? "https://us.nolo.chat" : "https://nolo.chat";
+  return channel === "alpha"
+    ? `$env:NOLO_INSTALL_CHANNEL='alpha'; irm ${base}/install-nolo.ps1 | iex`
+    : `irm ${base}/install-nolo.ps1 | iex`;
+};
+
 export const getCliDownloadMeta = (): string => `v${NOLO_CLI_VERSION}`;

@@ -14,7 +14,7 @@ import { StreamingStructuredMarkdown } from "./StreamingStructuredMarkdown";
 import { useThinkingVisibility } from "../../hooks/useThinkingVisibility";
 import { hasVisibleAssistantContentValue } from "../assistantMessageFacts";
 import { OrbActivityIndicator } from "./OrbActivityIndicator";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { thinkingSectionStyles as styles } from "./thinkingSectionStyles";
 import { withLiteralClass } from "./toolMessageShared";
 import "./messagesStylexEscapeHatch.css";

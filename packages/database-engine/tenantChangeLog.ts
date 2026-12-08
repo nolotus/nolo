@@ -7,7 +7,7 @@
 //   - User stream:  chg:usr:{userId}:{12-digit-zero-padded-seq}
 //   - Space stream: chg:sp:{spaceId}:{12-digit-zero-padded-seq}
 
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 import type { AuthorityBatchGetItem, AuthorityBatchOperation, AuthorityIteratorOptions } from "./authorityStoreTypes";
 function isTombstoneValue(record: unknown): boolean {
   if (!record || typeof record !== "object") return false;
@@ -194,11 +194,10 @@ export async function advanceStreamEpoch(
   const tracker = getStoreTracker(store);
   const streamKey = `${kind}:${id}`;
   return withStreamLock(tracker, streamKey, async () => {
-    const [persisted, head] = await Promise.all([
-      getPersistedStreamEpoch(store, kind, id),
-      getLatestStreamHead(store, kind, id),
-    ]);
-    const nextEpoch = Math.max(1, persisted, head.epoch, minNextEpoch);
+    const head =
+      lruGet(tracker.streamHeads, streamKey) ??
+      (await readStreamHeadFromStore(store, kind, id));
+    const nextEpoch = Math.max(1, head.persistedEpoch, head.epoch, minNextEpoch);
     const key = changeStreamEpochKey(kind, id);
     const record = { epoch: nextEpoch, updatedAt: now };
     const extra = options.extraOps ? options.extraOps({ localHeadSeq: head.seq, nextEpoch, now }) : [];
@@ -219,6 +218,11 @@ export async function advanceStreamEpoch(
     } else {
       throw new Error("Store does not support put, batch, or batchWrite");
     }
+    lruSet(tracker.streamHeads, streamKey, {
+      seq: head.seq,
+      epoch: nextEpoch,
+      persistedEpoch: nextEpoch,
+    });
     return nextEpoch;
   });
 }
@@ -357,9 +361,19 @@ export function isKeyAllowedInStream(
   return inferred?.kind === "user" && inferred.id === id;
 }
 
-// Per-store bounded O(1) LRU cache of last allocated seq + per-stream serialization locks
+// Per-store bounded O(1) LRU cache of authoritative stream heads (seq + epoch + persistedEpoch)
+// + per-stream serialization locks. Eliminates redundant LevelDB get/iterator round-trips on
+// every write and every 0-delta / headOnly sync request.
+interface StreamHeadState {
+  seq: number;
+  /** Effective head epoch: Math.max(latestPointerEpoch, persistedEpoch) */
+  epoch: number;
+  /** Exact persisted value of sys:chg:epoch:{kind}:{id} (defaults to 1 when absent) */
+  persistedEpoch: number;
+}
+
 interface StoreTracker {
-  lastSeqByStream: Map<string, number>;
+  streamHeads: Map<string, StreamHeadState>;
   locksByStream: Map<string, Promise<void>>;
 }
 
@@ -369,7 +383,7 @@ function getStoreTracker(store: object): StoreTracker {
   let tracker = storeTrackers.get(store);
   if (!tracker) {
     tracker = {
-      lastSeqByStream: new Map(),
+      streamHeads: new Map(),
       locksByStream: new Map(),
     };
     storeTrackers.set(store, tracker);
@@ -377,7 +391,7 @@ function getStoreTracker(store: object): StoreTracker {
   return tracker;
 }
 
-function lruGet(map: Map<string, number>, key: string): number | undefined {
+function lruGet<V>(map: Map<string, V>, key: string): V | undefined {
   const val = map.get(key);
   if (val !== undefined) {
     map.delete(key);
@@ -386,7 +400,7 @@ function lruGet(map: Map<string, number>, key: string): number | undefined {
   return val;
 }
 
-function lruSet(map: Map<string, number>, key: string, val: number): void {
+function lruSet<V>(map: Map<string, V>, key: string, val: V): void {
   if (map.has(key)) {
     map.delete(key);
   } else if (map.size >= MAX_TRACKED_CHANGE_STREAMS) {
@@ -394,6 +408,40 @@ function lruSet(map: Map<string, number>, key: string, val: number): void {
     if (oldest !== undefined) map.delete(oldest);
   }
   map.set(key, val);
+}
+
+/**
+ * Monotonically populates the cold stream-head cache without ever regressing a newer
+ * concurrent writer's head or racing an in-flight stream lock.
+ */
+function mergeColdStreamHead(
+  tracker: StoreTracker,
+  streamKey: string,
+  discovered: StreamHeadState,
+): void {
+  if (tracker.locksByStream.has(streamKey)) return;
+  const existing = tracker.streamHeads.get(streamKey);
+  if (existing && (existing.seq > discovered.seq || existing.persistedEpoch > discovered.persistedEpoch)) {
+    return;
+  }
+  lruSet(tracker.streamHeads, streamKey, discovered);
+}
+
+/**
+ * Invalidates cached stream head(s) for a store (e.g. if an external tool or test
+ * mutates `chg:*` or `sys:chg:epoch:*` out-of-band without using tenantChangeLog APIs).
+ */
+export function invalidateTenantChangeStreamCache(
+  store: object,
+  ref?: ChangeLogStreamRef,
+): void {
+  const tracker = storeTrackers.get(store);
+  if (!tracker) return;
+  if (ref) {
+    tracker.streamHeads.delete(`${ref.kind}:${ref.id}`);
+  } else {
+    tracker.streamHeads.clear();
+  }
 }
 
 async function withStreamLock<T>(
@@ -419,11 +467,11 @@ async function withStreamLock<T>(
   }
 }
 
-export async function getLatestStreamHead(
+async function readStreamHeadFromStore(
   store: Pick<ChangeLogStore, "iterator"> & Partial<Pick<ChangeLogStore, "get">>,
   kind: ChangeLogStreamKind,
   id: string,
-): Promise<{ seq: number; epoch: number }> {
+): Promise<StreamHeadState> {
   const persistedEpoch =
     typeof store.get === "function"
       ? await getPersistedStreamEpoch(store as Pick<ChangeLogStore, "get">, kind, id)
@@ -439,9 +487,25 @@ export async function getLatestStreamHead(
     const ptr = parsePointer(rawValue);
     const seq = ptr?.s ?? parsedSeq ?? 0;
     const epoch = Math.max(ptr?.e ?? 1, persistedEpoch);
-    return { seq, epoch };
+    return { seq, epoch, persistedEpoch };
   }
-  return { seq: 0, epoch: persistedEpoch };
+  return { seq: 0, epoch: persistedEpoch, persistedEpoch };
+}
+
+export async function getLatestStreamHead(
+  store: Pick<ChangeLogStore, "iterator"> & Partial<Pick<ChangeLogStore, "get">>,
+  kind: ChangeLogStreamKind,
+  id: string,
+): Promise<{ seq: number; epoch: number }> {
+  const streamKey = `${kind}:${id}`;
+  const tracker = getStoreTracker(store);
+  const cached = lruGet(tracker.streamHeads, streamKey);
+  if (cached) {
+    return { seq: cached.seq, epoch: cached.epoch };
+  }
+  const discovered = await readStreamHeadFromStore(store, kind, id);
+  mergeColdStreamHead(tracker, streamKey, discovered);
+  return { seq: discovered.seq, epoch: discovered.epoch };
 }
 
 export async function getLatestStreamSeq(
@@ -449,6 +513,9 @@ export async function getLatestStreamSeq(
   kind: ChangeLogStreamKind,
   id: string,
 ): Promise<number> {
+  const tracker = getStoreTracker(store);
+  const cached = lruGet(tracker.streamHeads, `${kind}:${id}`);
+  if (cached) return cached.seq;
   const prefix = changeStreamPrefix(kind, id);
   for await (const [rawKey] of store.iterator({
     gte: prefix,
@@ -504,11 +571,11 @@ export async function appendTenantChanges(
   await Promise.all(
     Array.from(byStream.entries()).map(([streamKey, { ref, items }]) =>
       withStreamLock(tracker, streamKey, async () => {
-        let curSeq = lruGet(tracker.lastSeqByStream, streamKey);
-        if (curSeq === undefined) {
-          curSeq = await getLatestStreamSeq(store, ref.kind, ref.id);
-        }
-        const persistedEpoch = await getPersistedStreamEpoch(store, ref.kind, ref.id);
+        const head =
+          lruGet(tracker.streamHeads, streamKey) ??
+          (await readStreamHeadFromStore(store, ref.kind, ref.id));
+        let curSeq = head.seq;
+        const persistedEpoch = head.persistedEpoch;
         const epoch = Math.max(explicitEpoch ?? 1, persistedEpoch);
         const ops: AuthorityBatchOperation[] = [];
         const batchPointers: ChangeLogPointer[] = [];
@@ -541,7 +608,7 @@ export async function appendTenantChanges(
             if (op.type === "put") await store.put(op.key, op.value);
           }
         }
-        lruSet(tracker.lastSeqByStream, streamKey, curSeq);
+        lruSet(tracker.streamHeads, streamKey, { seq: curSeq, epoch, persistedEpoch });
         notifyTenantChangeCommitted([{ kind: ref.kind, id: ref.id, seq: curSeq, epoch }]);
         writtenPointers.push(...batchPointers);
       }),
@@ -595,15 +662,24 @@ export async function withAtomicTenantChangeOps<T>(
   // Deterministic sorted lock order prevents deadlocks across multi-stream batches
   const sortedStreamKeys = Array.from(byStream.keys()).sort();
 
-  const runNested = async (index: number, collectedOps: AuthorityBatchOperation[], nextSeqs: Array<[string, number, number]>): Promise<T> => {
+  const runNested = async (
+    index: number,
+    collectedOps: AuthorityBatchOperation[],
+    nextHeads: Array<[string, StreamHeadState]>,
+  ): Promise<T> => {
     if (index >= sortedStreamKeys.length) {
       const result = await commitFn(collectedOps);
       const committedHints: TenantChangeHint[] = [];
-      for (const [sk, seq, ep] of nextSeqs) {
-        lruSet(tracker.lastSeqByStream, sk, seq);
+      for (const [sk, nextHead] of nextHeads) {
+        lruSet(tracker.streamHeads, sk, nextHead);
         const bucket = byStream.get(sk);
         if (bucket) {
-          committedHints.push({ kind: bucket.ref.kind, id: bucket.ref.id, seq, epoch: ep });
+          committedHints.push({
+            kind: bucket.ref.kind,
+            id: bucket.ref.id,
+            seq: nextHead.seq,
+            epoch: nextHead.epoch,
+          });
         }
       }
       notifyTenantChangeCommitted(committedHints);
@@ -612,11 +688,11 @@ export async function withAtomicTenantChangeOps<T>(
     const streamKey = sortedStreamKeys[index]!;
     const { ref, items } = byStream.get(streamKey)!;
     return withStreamLock(tracker, streamKey, async () => {
-      let curSeq = lruGet(tracker.lastSeqByStream, streamKey);
-      if (curSeq === undefined) {
-        curSeq = await getLatestStreamSeq(store, ref.kind, ref.id);
-      }
-      const persistedEpoch = await getPersistedStreamEpoch(store, ref.kind, ref.id);
+      const head =
+        lruGet(tracker.streamHeads, streamKey) ??
+        (await readStreamHeadFromStore(store, ref.kind, ref.id));
+      let curSeq = head.seq;
+      const persistedEpoch = head.persistedEpoch;
       const streamEpoch = Math.max(explicitEpoch ?? 1, persistedEpoch);
       for (const item of items) {
         curSeq += 1;
@@ -632,8 +708,8 @@ export async function withAtomicTenantChangeOps<T>(
           } satisfies ChangeLogPointer,
         });
       }
-      nextSeqs.push([streamKey, curSeq, streamEpoch]);
-      return runNested(index + 1, collectedOps, nextSeqs);
+      nextHeads.push([streamKey, { seq: curSeq, epoch: streamEpoch, persistedEpoch }]);
+      return runNested(index + 1, collectedOps, nextHeads);
     });
   };
 
@@ -709,19 +785,40 @@ export async function scanTenantChanges(
   );
   const includeValues = params.includeValues !== false;
   const prefix = changeStreamPrefix(params.kind, params.id);
+  const streamKey = `${params.kind}:${params.id}`;
+  const tracker = getStoreTracker(store);
+  const cachedHead = lruGet(tracker.streamHeads, streamKey);
+
+  // O(1) zero-I/O fast path: stream head is known in RAM and client is already caught up.
+  if (cachedHead && afterSeq >= cachedHead.seq) {
+    return {
+      schemaVersion: 1,
+      stream: streamKey,
+      epoch: Math.max(params.epoch ?? 1, cachedHead.persistedEpoch),
+      afterSeq,
+      latestSeq: afterSeq,
+      hasMore: false,
+      entries: [],
+    };
+  }
+
   const startExclusive = `${prefix}${padChangeSeq(afterSeq)}`;
 
   const rawPointers: ChangeLogPointer[] = [];
   let hasMore = false;
   let scannedCount = 0;
   let latestSeq = afterSeq;
-  const persistedEpoch = await getPersistedStreamEpoch(store, params.kind, params.id);
+  let lastPtrEpoch = 1;
+  const persistedEpoch = cachedHead
+    ? cachedHead.persistedEpoch
+    : await getPersistedStreamEpoch(store, params.kind, params.id);
   let maxEpoch = Math.max(params.epoch ?? 1, persistedEpoch);
 
   for await (const [, rawValue] of store.iterator({
     gt: startExclusive,
     lte: `${prefix}\uffff`,
     limit: limit + 1,
+    fillCache: false,
   })) {
     if (scannedCount >= limit) {
       hasMore = true;
@@ -730,10 +827,20 @@ export async function scanTenantChanges(
     scannedCount += 1;
     const ptr = parsePointer(rawValue);
     if (!ptr) continue;
-    if (ptr.s > latestSeq) latestSeq = ptr.s;
+    if (ptr.s > latestSeq) {
+      latestSeq = ptr.s;
+      lastPtrEpoch = ptr.e;
+    }
     if (ptr.e > maxEpoch) maxEpoch = ptr.e;
     if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
     rawPointers.push(ptr);
+  }
+  if (!cachedHead && !hasMore && (scannedCount > 0 || afterSeq === 0)) {
+    mergeColdStreamHead(tracker, streamKey, {
+      seq: scannedCount > 0 ? latestSeq : 0,
+      epoch: Math.max(lastPtrEpoch, persistedEpoch),
+      persistedEpoch,
+    });
   }
   // Deduplicate repeated mutations to the same key within this page, keeping latest seq
   const dedupByKey = new Map<string, ChangeLogPointer>();

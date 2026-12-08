@@ -336,7 +336,6 @@ function buildDialogMessageWriteOps(args: {
           ...(message.role === "user" ? { userId: args.userId } : {}),
           ...(message.role === "assistant" ? {
             agentKey: args.input.agentKey,
-            cybotKey: args.input.agentKey,
           } : {}),
           ...(message.tool_call_id ? { toolCallId: message.tool_call_id } : {}),
           ...(toolName ? { toolName } : {}),
@@ -450,12 +449,12 @@ export function buildAgentRuntimeDialogWritePlan(args: {
     agentMode === "auto"
       ? {
           agentMode: "auto" as const,
-          cybots: [] as string[],
+          agentKeys: [] as string[],
           primaryAgentKey: undefined,
         }
       : {
           agentMode: "fixed" as const,
-          cybots: [args.input.agentKey],
+          agentKeys: [args.input.agentKey],
           primaryAgentKey: args.input.agentKey,
         };
   const pickedTitle = pickDialogTitle({

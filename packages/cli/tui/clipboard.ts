@@ -7,13 +7,40 @@
  * OSC 52 会把用户随后在浏览器中复制的新内容覆盖成旧内容。
  */
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 const execClipboard = promisify(execFile);
 
+function resolveWindowsPowerShell(env: NodeJS.ProcessEnv = process.env): string {
+  const sysRoot = env.SystemRoot || env.WINDIR || "C:\\Windows";
+  return join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
 /** Read system text without preferring a potentially lossy XWayland text/plain offer. */
 export async function readClipboardText(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  if (process.platform === "win32") {
+    // Avoid clipboardy's bundled clipboard_x86_64.exe which cannot be executed
+    // directly from Bun's virtual bunfs in compiled Windows binaries.
+    const { stdout } = await execClipboard(
+      resolveWindowsPowerShell(env),
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $v = Get-Clipboard -Raw; if ($null -ne $v) { [Console]::Out.Write($v) }",
+      ],
+      {
+        env,
+        encoding: "utf8",
+        timeout: 3000,
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    return stdout;
+  }
   if (process.platform === "linux" && (env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === "wayland")) {
     for (const mime of ["text/plain;charset=utf-8", "UTF8_STRING"]) {
       try {
@@ -33,6 +60,52 @@ export async function readClipboardText(env: NodeJS.ProcessEnv = process.env): P
   }
   const { default: clipboard } = await import("clipboardy");
   return clipboard.read();
+}
+
+/** Write text to the local OS clipboard without relying on external .exe fallbacks on Windows. */
+export async function writeSystemClipboardText(
+  text: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  if (process.platform === "win32") {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        resolveWindowsPowerShell(env),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $v = [Console]::In.ReadToEnd(); Set-Clipboard -Value $v",
+        ],
+        {
+          env,
+          windowsHide: true,
+          stdio: ["pipe", "ignore", "pipe"],
+        },
+      );
+      let stderr = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("PowerShell Set-Clipboard timed out"));
+      }, 3000);
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        stderr += String(chunk);
+      });
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim() || `PowerShell Set-Clipboard exited with code ${code}`));
+      });
+      child.stdin?.end(text, "utf8");
+    });
+    return;
+  }
+  const { default: clipboard } = await import("clipboardy");
+  await clipboard.write(text);
 }
 
 export type ClipboardWriteTransport = "system" | "osc52" | "unavailable";

@@ -7,7 +7,7 @@
  *   1. `oauthProviders.ts` 的 `OAUTH_PROVIDER_KEYS`（`parseOAuthProviderKey`）——
  *      它所在的模块拖着整条 OAuth 刷新栈（openaiCodexOAuth / devinOAuth /
  *      oauthRefreshError …）；
- *   2. 写入路由（`database/server/routes/write.ts` 的 `handleWrite` 与 CLI 的
+ *   2. 写入路由（`server/database/routes/write.ts` 的 `handleWrite` 与 CLI 的
  *      `writeAgentRecord`）——它们只需要「合法取值有哪些」这一个事实；
  *   3. 用户面错误文案（`server/oauth/oauthUserFacingErrors.ts`）与审计 detail
  *      （`server/chatCallPlan.ts` / `chatHandler.ts`）。

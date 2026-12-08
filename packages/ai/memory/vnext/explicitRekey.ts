@@ -1,7 +1,7 @@
 import { sha256Hex } from "core/sha256";
 import type { MemoryItem } from "../types";
 import { applyMemoryInterpreterMutation } from "./applyMutation";
-import { explicitIdentityDigest } from "./explicitIdentity";
+import { explicitIdentityDigest } from "./rememberExplicit";
 import { getMemoryEntityVNext, getMemoryStateVNext, listMemoryStatesForEntityVNext } from "./store";
 
 export const EXPLICIT_REKEY_BATCH_SIZE = 100;

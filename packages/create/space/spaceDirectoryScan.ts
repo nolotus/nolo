@@ -1,5 +1,5 @@
 import { googleSessionRequestToken, isGoogleAuthoritySession } from "core/googleSessionScope";
-import type { SpaceData, SpaceMemberWithSpaceInfo } from "app/types";
+import type { SpaceData, SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { normalizeSpaceId } from "create/space/spaceKeys";
 import { API_ENDPOINTS } from "database/config";
 import { isTombstoneRecord } from "database/tombstones";

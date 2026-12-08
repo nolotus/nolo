@@ -284,10 +284,35 @@ function renderNode(
   }
 }
 
+const StreamingMarkdownBlock = memo(
+  ({
+    node,
+    blockKey,
+    renderText,
+    isStreaming,
+    plainCodeBlocks,
+  }: {
+    node: any;
+    blockKey: string;
+    renderText: (content: string) => React.ReactNode;
+    isStreaming: boolean;
+    plainCodeBlocks: boolean;
+  }) => <>{renderNode(node, blockKey, renderText, isStreaming, plainCodeBlocks)}</>
+);
+
 export const StreamingStructuredMarkdown = memo(
   ({ nodes, renderText, cursor, isStreaming = false, plainCodeBlocks = false }: StreamingStructuredMarkdownProps) => (
     <div className="streaming-markdown-body ReadOnlyMarkdownContent__body">
-      {renderNodes(nodes, "root", renderText, isStreaming, plainCodeBlocks)}
+      {nodes.map((node, index) => (
+        <StreamingMarkdownBlock
+          key={`root-${index}`}
+          blockKey={`root-${index}`}
+          node={node}
+          renderText={renderText}
+          isStreaming={isStreaming}
+          plainCodeBlocks={plainCodeBlocks}
+        />
+      ))}
       {cursor}
     </div>
   )

@@ -4,10 +4,6 @@
 // 与 AddAgentDialog 同源数据，但只产出有序 agentKey 列表（轻量、无 UI），供小下拉消费。
 import { useMemo } from "react";
 import { useUserId } from "identity";
-import {
-  useFavoriteAgentIds,
-  useFavoriteFavoritedAtById,
-} from "app/favorite/favoriteStore";
 import { usePublicAgents } from "ai/agent/hooks/usePublicAgents";
 import { useUserData } from "database/hooks/useUserData";
 import { DataType } from "create/types";
@@ -30,7 +26,7 @@ export interface UseAgentPickerCandidatesOptions {
 
 export interface AgentPickerCandidate {
   key: string;
-  /** 是否收藏（来自 favoriteStore 命中）。 */
+  /** 是否收藏（历史兼容字段，现恒为 false）。 */
   isFavorite: boolean;
   /** 是否当前用户创建。 */
   isOwned: boolean;
@@ -76,7 +72,7 @@ export function buildAgentPickerCandidates(input: {
   let order = 0;
   const add = (key: string | null, source: "owned" | "public", raw: unknown) => {
     if (!key || seen.has(key)) return;
-    // 多候选标识匹配收藏，避免 dbKey 与 favoriteStore id 格式不一致漏匹配
+    // 多候选标识去重，避免短 id / dbKey 各推一条
     const identifiers = getAgentRecordIdentifiers(raw);
     // 任一备选 id 已见过则去重，避免 favorite 短 id / dbKey 各推一条
     if (identifiers.some((id) => seen.has(id))) return;
@@ -163,8 +159,6 @@ export function useAgentPickerCandidates({
   loading: boolean;
 } {
   const currentUserId = useUserId();
-  const favoriteAgentIds = useFavoriteAgentIds();
-  const favoritedAtById = useFavoriteFavoritedAtById();
 
   // 拉取上限给足，让排序后再截断（小下拉本身只展示 limit 个）。
   const fetchLimit = Math.max(limit * 4, 120);
@@ -188,8 +182,8 @@ export function useAgentPickerCandidates({
       buildAgentPickerCandidates({
         ownedAgents,
         publicAgents,
-        favoriteAgentIds,
-        favoritedAtById,
+        favoriteAgentIds: [],
+        favoritedAtById: {},
         activeAgentId,
         currentUserId,
         limit,
@@ -197,8 +191,6 @@ export function useAgentPickerCandidates({
     [
       activeAgentId,
       currentUserId,
-      favoriteAgentIds,
-      favoritedAtById,
       limit,
       ownedAgents,
       publicAgents,

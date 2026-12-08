@@ -1,7 +1,7 @@
 import { useDialogMessages } from "chat/messages/storeMessage";
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useEffect, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 
 import {
   clearForegroundExecutionClientState,
@@ -23,6 +23,7 @@ import {
   type RecoveryDisplayPhase,
 } from "./foregroundTurnRecoveryDisplay";
 import { observeForegroundTurnRecoveryWithRetry, shouldStartForegroundTurnRecovery } from "./foregroundTurnRecoveryObserver";
+import { useHasActiveBackgroundRun } from "./useAgentRuns";
 
 const RECOVERY_DISPLAY_DEFAULTS: Record<RecoveryDisplayPhase, string> = {
   attaching: "正在接回回复…",
@@ -62,7 +63,8 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
   const runtimeDialogKey = dialogConfig?.dbKey ?? null;
   const activeControllers = useActiveControllers(runtimeDialogKey);
   const recoveredForegroundTurn = useRecoveredForegroundTurn(runtimeDialogKey);
-  const hasLocalForegroundOwner = Object.keys(activeControllers).length > 0;
+  const hasActiveBackgroundRun = useHasActiveBackgroundRun(dialogId);
+  const hasLocalForegroundOwner = Object.keys(activeControllers).length > 0 || hasActiveBackgroundRun;
   const messages = useDialogMessages(dialogId);
 
   // Display-only local state for the reply-area hint. The durable store keeps

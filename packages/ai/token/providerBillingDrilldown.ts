@@ -153,8 +153,8 @@ const normalizeTokenRecord = (
     agentId:
       typeof value.agentId === "string"
         ? value.agentId
-        : typeof value.cybotId === "string"
-          ? value.cybotId
+        : typeof value.agentId === "string"
+          ? value.agentId
           : undefined,
     provider: typeof value.provider === "string" ? value.provider : undefined,
     model: typeof value.model === "string" ? value.model : undefined,

@@ -26,7 +26,7 @@ const EmptyState: React.FC<EmptyStateProps> = ({
 }) => {
   const showActions = Boolean((actionText && onAction) || secondaryAction);
 
-  // Prefixed class root avoids collision with packages/ai/agent/web/EmptyState.css
+  // Prefixed class root avoids collision with packages/ai-web/agent/EmptyState.css
   // which also uses a bare empty-state class and paints a bordered card + box-shadow.
   return (
     <div className={`space-empty-state space-empty-state--${size}`}>

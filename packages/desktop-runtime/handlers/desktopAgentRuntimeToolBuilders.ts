@@ -16,7 +16,7 @@ import {
   type ChromeConnectorLegacyToolName,
 } from "ai/tools/chromeConnectorTools";
 import { buildCodeWorkSkillPrompt, CODE_PLANNER_COMPILED_EFFECTIVE_TOOLS } from "ai/skills/codePlannerSkills";
-import { buildLocalWorkspaceToolset, buildLocalWorkspacePolicyToolNames, buildLocalWorkspaceOpenAiTools } from "agent-runtime/localWorkspaceTools";
+import { buildLocalWorkspaceToolset, buildLocalWorkspacePolicyToolNames, buildLocalWorkspaceOpenAiTools, collapseLegacyProcessToolNames } from "agent-runtime/localWorkspaceTools";
 import { SHELL_TOOL_NAMES } from "agent-runtime/localWorkspaceToolDefs";
 import {
   buildExternalOpenAiTools,
@@ -34,7 +34,6 @@ import { asTrimmedString } from "core/trimmedString";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import { NOLO_CLUSTER_SERVERS, API_ENDPOINTS } from "database/config";
 import { resolveDesktopRuntimeEntrypoint } from "agent-runtime/desktopRuntimeEntrypoint";
 import { createChromeConnectorClientResolver, createVerifiedChromeConnectorClient, executeChromeConnectorTool, type ChromeConnectorClient } from "../../desktop-chrome-connector/chromeConnector";
 import { PUBLIC_DEEPSEEK_V4_FLASH_AGENT_KEY } from "core/builtinAgents";
@@ -330,7 +329,7 @@ export function buildDesktopOpenAiTools(args: {
   const tools: any[] = [
     ...forcedTools,
     ...buildLocalWorkspaceOpenAiTools({
-      toolNames: toolset.toolNames,
+      toolNames: collapseLegacyProcessToolNames(toolset.toolNames),
       exposeShellTools: toolset.exposeShellTools,
     }),
     ...buildDesktopChromeConnectorOpenAiTools({
@@ -394,12 +393,19 @@ export function buildDesktopLocalPolicyToolNames(args: {
   useDeclaredToolNamesOnly?: boolean;
 }) {
   void args.env;
+  const workspacePolicyNames = buildLocalWorkspacePolicyToolNames({
+    declaredToolNames: args.toolNames,
+    exposeShellTools: true,
+    useDeclaredToolNamesOnly: args.useDeclaredToolNamesOnly === true,
+  });
+  const collapsedWorkspaceNames = collapseLegacyProcessToolNames(workspacePolicyNames);
+  const withManageProcess =
+    collapsedWorkspaceNames.includes("manageProcess") &&
+    !workspacePolicyNames.includes("manageProcess")
+      ? [...workspacePolicyNames, "manageProcess"]
+      : workspacePolicyNames;
   return [
-    ...buildLocalWorkspacePolicyToolNames({
-      declaredToolNames: args.toolNames,
-      exposeShellTools: true,
-      useDeclaredToolNamesOnly: args.useDeclaredToolNamesOnly === true,
-    }),
+    ...withManageProcess,
     ...buildDesktopChromeConnectorPolicyToolNames({
       toolNames: args.toolNames,
     }),

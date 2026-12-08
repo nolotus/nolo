@@ -69,27 +69,12 @@ export function compareAgentSelection<T extends AgentSelectionCandidate>(left: T
  * AGENT_COLLABORATION_INSTRUCTIONS 顶部的「派发价值」小节单独承载并前置，
  * 保证“先判断值不值得派”先于分档与选人被读到。
  */
-export const AGENT_SELECTION_PRIORITY_INSTRUCTIONS = `   - 优先级契约：选人契约（listAgents 默认 scope="all"）：
-     1. 候选发现：默认调用 listAgents()（默认 scope="all"），一次扫描覆盖自有、OAuth 订阅、自定义 API、本地与公开 Agent。
-     2. 费用归属与授权见同注入的「平台 Agent / 平台积分扣费确认硬闸门」；不以归属标签改变下面的分组。
-     3. 优先级排序（按以下谓词首次命中分组，与列表同源）：
-${AGENT_SELECTION_PRIORITY_GROUPS.map((group, index) => `        (${index + 1}) ${group.description}`).join("\n")}
-        此排序是候选优先级分组（不是模型能力 tier），不代表「排第一的就该选」；结合下述领域匹配、档位参考与当次可用性挑选（reviewer 见「reviewer 选人」）。
-   - 每次 startAgentRun 都创建独立的 run/dialog，并行用各自 runId、同一 batchId。
-   - 匹配参考：按任务所需能力筛 tools 字段；同档候选优先成本低（低 inputPrice）或走用户私有凭据的通道。tools 字段只反映额外能力，不反映 coding 能力——代码工具由 host 自动注入，tools=[] 不代表不能写代码，不要据此排除候选。
-   - reset-aware economics：优先参考 listAgents 按订阅重置窗口或按量单价计算的 tierHints，仅作同档、可用且无需扣费确认的经济偏好；不覆盖领域胜任或扣费授权。
-   - isOwned=true、isOAuth=true 或 apiSource="custom" 不证明费用授权。
-   - 免询问边界（指针）：排序后不为「选谁」再问用户；仅在 requiresPaidApproval=false 的候选间静默换代（不得因此静默改派 platform_credits 归属且需确认的通道）。平台费用授权、429 改派告知与未知费用先问照旧，见同注入安全门。
-   - 规划即选人：跨档写具体 selectionReason（用户指定/领域优势/真实通道失败/无合适候选等），保留真实难度、不改写 difficulty 去迁就现成通道；只校验理由存在、不伪称已核实事实，不须先制造低档失败，也不作为阻断或自动取消派发的条件。
-   - 选人（领域匹配优先于档位，用户可覆盖）：dimension 为 general（通用）/ design_frontend（设计前端）/ writing（写作），不同 LLM 在不同领域各有强弱，不是单纯大小排序。当次用户点名 > 用户记忆中的分工/禁忌 > 近期同类任务失败证据；明确不适配才排除，缺证据不等于弱。
-     难度档定义、判档顺序与升档边界见同注入的「先判档再选模型」；difficulty 是任务难度，不是候选资格硬门。
-     能力档映射（共享人工映射，唯一真源 dispatchSelectionPolicy.ts）：
+export const AGENT_SELECTION_PRIORITY_INSTRUCTIONS = `   - 优先级契约（listAgents 默认 scope="all" 扫全池；授权见「平台积分扣费硬闸门」），分组排序（仅候选优先级，非能力 tier，与列表同源）：
+${AGENT_SELECTION_PRIORITY_GROUPS.map((group, index) => `     (${index + 1}) ${group.description}`).join("\n")}
+   - 每次 startAgentRun 建独立 run/dialog（同 batchId）；tools 仅反映额外能力，代码工具由 host 自动注入，tools=[] 也可写代码。
+   - 经济：同档可用且 requiresPaidApproval=false 优先 tierHints（reset-aware economics）或低价/私有凭据并可静默换代（禁静默改需扣费平台通道）；isOwned/isOAuth/custom 不证明费用授权。
+   - 领域与档位（领域优先于档位，用户点名 > 记忆禁忌 > 近期失败证据）：dimension=general / design_frontend / writing；跨档保留真实 difficulty 并写具体 selectionReason（仅升 ≥2 档硬校验，不须先制造低档失败）。能力档映射（共享人工映射，唯一真源 dispatchSelectionPolicy.ts）：
 ${MODEL_TIER_GUIDANCE}
-     图像模型只用于图像任务，不用于代码 / 文本任务。
-     模型档位只取共享人工映射；未知模型保持 unknown 且仍可用，不由 LLM 自封档位，不默认顶档、不向用户索要定档。
-     领域具体偏好仅适用于对应 dimension：design_frontend（设计 / 前端）领域内默认模型家族偏好为 Claude → Gemini → GPT；按任务 difficulty 与共享人工模型档位映射，在偏好家族中选胜任的合适档位，家族顺序不代表智能档位排名。general（通用）不适用此家族顺序；writing（写作）仍为 Gemini 优先于其他模型。未知档位保持 unknown，不推定家族内能力排名。其余模型在对应维度未知，不推定完整排名。
-     同档可用且无需平台扣费时：深度计算机系统/存储/并发/协议架构请教与方案辨析、独立审查/安全契约挑刺偏严苛 GPT；前端设计/精细重构偏 Claude；全局统筹/长上下文串联偏 Gemini。
-     领域偏好可作为跨档选择理由，不表示不能换档；偏好不覆盖真实能力限制、费用授权、作者回避与当次可用性（遇阻请教仍优先续原规划者），不得因为「设计任务偏好 Opus」就自动消耗平台积分。
-     工具仅升 ≥2 档须先有 selectionReason，其余不符只提醒、照常启动，不强制选人、不自动取消重派；派发 Agent 自行结合领域优势、真实额度/网络与候选可用性、用户指定作判断。速度规则统一见常驻「派发选人 · 可用性与速度」，不得据速度推导模型档位。
-   - 可用性证据：区分当次真实失败、适用且仍有效的 quota、过期参考和未知。规划列表与推荐不按冷却硬过滤；通用执行可用上面的有效 quota 规则；review 自身兜底仍须其他合规候选的当次错误证据，不用 quota 标注替代。
-   - 429 限流与知情权契约：任何用户私有凭据与自建 Agent（billingSource 为 user_subscription / owner_subscription / user_api / local，或 isOwned=true）在 listAgents 的 agents[].availabilityStatus 为 rate_limited 或 quota_exhausted 时，禁止静默跳过；改派平台 Agent（消耗平台积分）前必须在回复中告知用户：哪个订阅/自建 agent 限流、预计何时恢复（nextAvailableAt）、本次将扣平台积分；availabilityStatus 与 nextAvailableAt 仅是参考信息，不拦派发，不得仅凭冷却标注排除候选；用户仍可照常派发并获得上游真实结果。`;
+     图像模型只用于图像任务；未知模型保持 unknown 且仍可用（不由 LLM 自封档位、不默认顶档）。
+     领域偏好（同档且无需平台扣费时）：design_frontend 偏 Claude → Gemini → GPT；writing 偏 Gemini；系统架构/严苛独立审查偏 GPT、前端设计/重构偏 Claude、长上下文统筹偏 Gemini；偏好不覆盖费用授权、作者回避与当次可用性。
+   - 429 限流与知情权契约：任何私有/自建 Agent（user_subscription/owner_subscription/user_api/local/isOwned=true）availabilityStatus 为 rate_limited/quota_exhausted 时禁静默跳过；改派平台 Agent 前必须告知用户限流对象、nextAvailableAt 与本次将扣平台积分；availabilityStatus/nextAvailableAt 仅作参考不拦派发。`;

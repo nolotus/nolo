@@ -6,7 +6,7 @@ import {
   Rocket as LuRocket,
 } from "lucide-react";
 import { Tooltip } from "render/web/ui/Tooltip";
-import { isDesktopApp } from "app/utils/env";
+import { isDesktopApp } from "app-contracts/env";
 import { describeDesktopUpdaterText } from "core/desktop/desktopUpdaterMessages";
 import type {
   DesktopUpdaterSnapshot,

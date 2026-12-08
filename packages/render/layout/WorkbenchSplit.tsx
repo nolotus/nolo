@@ -440,7 +440,7 @@ export default function WorkbenchSplit({
       )}
       <div
         className={`WorkbenchSplit__surface${isNarrow && visibleActive !== "primary" ? " is-hidden" : ""}`}
-        style={{ gridColumn: primaryColumn }}
+        style={{ gridColumn: primaryColumn, gridRow: isNarrow ? undefined : "1" }}
         aria-hidden={isNarrow && visibleActive !== "primary" ? true : undefined}
       >
         {primary}
@@ -448,7 +448,7 @@ export default function WorkbenchSplit({
       {!isNarrow && (
         <div
           className="WorkbenchSplit__separator"
-          style={{ gridColumn: "2" }}
+          style={{ gridColumn: "2", gridRow: "1" }}
           role="separator"
           aria-orientation="vertical"
           aria-disabled={!secondaryOpen}
@@ -464,7 +464,7 @@ export default function WorkbenchSplit({
       )}
       <div
         className={`WorkbenchSplit__surface${isNarrow && visibleActive !== "secondary" ? " is-hidden" : ""}`}
-        style={{ gridColumn: secondaryColumn }}
+        style={{ gridColumn: secondaryColumn, gridRow: isNarrow ? undefined : "1" }}
         aria-hidden={!secondaryOpen || (isNarrow && visibleActive !== "secondary") ? true : undefined}
       >
         {secondary}

@@ -49,44 +49,87 @@ function bounded(value: unknown, maxBytes = 262144): string {
   if (Buffer.byteLength(json) > maxBytes) throw new Error("limit_exceeded");
   return json;
 }
+const AJV_STRICT_OPTIONS = {
+  strict: true, allErrors: false, validateFormats: true, ownProperties: true,
+  coerceTypes: false, useDefaults: false, removeAdditional: false, inlineRefs: false,
+  loopEnum: 32, loopRequired: 32, code: { optimize: false },
+} as const;
+const MAX_COMPILED_MCP_SCHEMA_CACHE_ENTRIES = 512;
+type CompiledSchemaValidator = (input: unknown) =>
+  | { valid: true; data: unknown; errorMessage: undefined }
+  | { valid: false; data: undefined; errorMessage: string };
+const mcpAjvInstances = new Map<string, Ajv | Ajv2020>();
+const compiledMcpSchemaCache = new Map<string, CompiledSchemaValidator>();
+
+function getMcpAjvInstance(isDraft2020: boolean, fastMcpResultAnnotation: boolean): Ajv | Ajv2020 {
+  const key = `${isDraft2020 ? "2020" : "07"}:${fastMcpResultAnnotation ? "1" : "0"}`;
+  let ajv = mcpAjvInstances.get(key);
+  if (!ajv) {
+    const Constructor = isDraft2020 ? Ajv2020 : Ajv;
+    ajv = new Constructor(AJV_STRICT_OPTIONS);
+    // FastMCP uses this boolean annotation to describe its JSON-RPC result wrapper.
+    // It does not change which JSON instances validate; other extensions stay strict.
+    if (fastMcpResultAnnotation) ajv.addKeyword({ keyword: "x-fastmcp-wrap-result", schemaType: "boolean", valid: true });
+    mcpAjvInstances.set(key, ajv);
+  }
+  return ajv;
+}
+
+function inspectMcpSchema(value: unknown): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  for (const [key, entry] of Object.entries(value)) {
+    if (["$ref", "$dynamicRef", "$recursiveRef", "pattern", "patternProperties", "format", "$data", "$async"].includes(key)) throw 0;
+    // Only schema-valued positions are traversed. Map keys and annotation/instance
+    // values are data, not keywords; AJV still rejects unknown schema semantics.
+    if (["properties", "$defs", "definitions", "dependentSchemas"].includes(key)) {
+      if (entry && typeof entry === "object") Object.values(entry).forEach(inspectMcpSchema);
+    } else if (["allOf", "anyOf", "oneOf", "prefixItems"].includes(key)) {
+      if (Array.isArray(entry)) entry.forEach(inspectMcpSchema);
+    } else if (key === "items") {
+      if (Array.isArray(entry)) entry.forEach(inspectMcpSchema); else inspectMcpSchema(entry);
+    } else if (key === "dependencies") {
+      if (entry && typeof entry === "object") Object.values(entry).forEach(v => { if (!Array.isArray(v)) inspectMcpSchema(v); });
+    } else if (["additionalProperties", "additionalItems", "contains", "propertyNames", "not", "if", "then", "else", "unevaluatedProperties", "unevaluatedItems", "contentSchema"].includes(key)) inspectMcpSchema(entry);
+  }
+}
+
 /** Strict AJV draft-07/2020-12, no remote references or code supplied by providers.
  * Conservative safety profile: references, regex, formats and recursive/dynamic
  * schemas fail closed (not silently ignored). Limits are checked before compile.
  * C may reuse this provider; it never authorizes a tool based on annotations. */
 export function createMcpRemoteSchemaValidator(options: { fastMcpResultAnnotation?: boolean } = {}): jsonSchemaValidator {
+  const fastMcp = Boolean(options.fastMcpResultAnnotation);
   return { getValidator<T>(schema: JsonSchemaType) {
     try {
-      bounded(schema, 32768);
-      const inspect = (value: unknown): void => {
-        if (!value || typeof value !== "object" || Array.isArray(value)) return;
-        for (const [key, entry] of Object.entries(value)) {
-          if (["$ref", "$dynamicRef", "$recursiveRef", "pattern", "patternProperties", "format", "$data", "$async"].includes(key)) throw 0;
-          // Only schema-valued positions are traversed. Map keys and annotation/instance
-          // values are data, not keywords; AJV still rejects unknown schema semantics.
-          if (["properties", "$defs", "definitions", "dependentSchemas"].includes(key)) {
-            if (entry && typeof entry === "object") Object.values(entry).forEach(inspect);
-          } else if (["allOf", "anyOf", "oneOf", "prefixItems"].includes(key)) {
-            if (Array.isArray(entry)) entry.forEach(inspect);
-          } else if (key === "items") {
-            if (Array.isArray(entry)) entry.forEach(inspect); else inspect(entry);
-          } else if (key === "dependencies") {
-            if (entry && typeof entry === "object") Object.values(entry).forEach(v => { if (!Array.isArray(v)) inspect(v); });
-          } else if (["additionalProperties", "additionalItems", "contains", "propertyNames", "not", "if", "then", "else", "unevaluatedProperties", "unevaluatedItems", "contentSchema"].includes(key)) inspect(entry);
-        }
-      };
-      inspect(schema);
+      const schemaJson = bounded(schema, 32768);
+      const cacheKey = `${fastMcp ? "1:" : "0:"}${schemaJson}`;
+      const cached = compiledMcpSchemaCache.get(cacheKey);
+      if (cached) {
+        compiledMcpSchemaCache.delete(cacheKey);
+        compiledMcpSchemaCache.set(cacheKey, cached);
+        return cached as (input: unknown) => { valid: true; data: T; errorMessage: undefined } | { valid: false; data: undefined; errorMessage: string };
+      }
+      inspectMcpSchema(schema);
       const dialect = schema.$schema;
       if (dialect && !["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft-07/schema#"].includes(dialect)) throw 0;
-      const Constructor = dialect?.includes("2020-12") ? Ajv2020 : Ajv;
-      const ajv = new Constructor({ strict: true, allErrors: false, validateFormats: true, ownProperties: true, coerceTypes: false, useDefaults: false, removeAdditional: false, inlineRefs: false, loopEnum: 32, loopRequired: 32, code: { optimize: false } });
-      // FastMCP uses this boolean annotation to describe its JSON-RPC result wrapper.
-      // It does not change which JSON instances validate; other extensions stay strict.
-      if (options.fastMcpResultAnnotation) ajv.addKeyword({ keyword: "x-fastmcp-wrap-result", schemaType: "boolean", valid: true });
-      const validate = ajv.compile(schema);
-      return (input: unknown) => {
-        try { bounded(input); return validate(input) ? { valid: true as const, data: input as T, errorMessage: undefined } : { valid: false as const, data: undefined, errorMessage: "invalid_tool_arguments" }; }
+      const ajv = getMcpAjvInstance(Boolean(dialect?.includes("2020-12")), fastMcp);
+      let validate: ReturnType<Ajv["compile"]>;
+      try {
+        validate = ajv.compile(schema);
+      } finally {
+        // Clear all non-meta schemas so colliding $id values cannot pollute or leak across calls.
+        ajv.removeSchema();
+      }
+      const wrapped: CompiledSchemaValidator = (input: unknown) => {
+        try { bounded(input); return validate(input) ? { valid: true as const, data: input, errorMessage: undefined } : { valid: false as const, data: undefined, errorMessage: "invalid_tool_arguments" }; }
         catch { return { valid: false as const, data: undefined, errorMessage: "invalid_tool_arguments" }; }
       };
+      if (compiledMcpSchemaCache.size >= MAX_COMPILED_MCP_SCHEMA_CACHE_ENTRIES) {
+        const oldestKey = compiledMcpSchemaCache.keys().next().value;
+        if (oldestKey !== undefined) compiledMcpSchemaCache.delete(oldestKey);
+      }
+      compiledMcpSchemaCache.set(cacheKey, wrapped);
+      return wrapped as (input: unknown) => { valid: true; data: T; errorMessage: undefined } | { valid: false; data: undefined; errorMessage: string };
     } catch { throw new Error("untrusted_schema"); }
   } };
 }

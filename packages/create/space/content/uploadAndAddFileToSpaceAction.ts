@@ -1,6 +1,6 @@
 import { emitUserDataUpdated } from "database/userDataEvents";
 
-import { ContentType, SpaceData } from "app/types";
+import { ContentType, SpaceData } from "app-contracts/types";
 import { uploadFileAction } from "database/actions/upload";
 import { addContentAction } from "./addContentAction";
 import { resolveFileCategory } from "app/utils/fileUtils";

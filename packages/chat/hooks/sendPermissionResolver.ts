@@ -4,7 +4,7 @@ import {
   hasExplicitAgentPricing,
 } from "ai/llm/getPricing";
 import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 
 import type { SendPermissionCheck } from "./useSendPermission";
 

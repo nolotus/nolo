@@ -1,4 +1,4 @@
-import type { SpaceContent, SpaceData, ULID } from "app/types";
+import type { SpaceContent, SpaceData, ULID } from "app-contracts/types";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import { read, patch } from "database/dbSlice";
 import { DEVICE_LOCAL_OWNER_ID } from "database/authority/deviceLocal";

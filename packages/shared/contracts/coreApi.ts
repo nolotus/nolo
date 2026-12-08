@@ -3,7 +3,7 @@
  * (`packages/server/coreRoutes.ts`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const CORE_API_PATHS = Object.freeze({
   pluginsManage: "/api/plugins/manage",

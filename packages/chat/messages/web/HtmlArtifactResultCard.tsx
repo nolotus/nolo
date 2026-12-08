@@ -11,7 +11,7 @@ import {
 } from "app/appInspector/appInspectorStore";
 import { getActiveDialogKey } from "chat/dialog/dialogRuntimeStore";
 import { readHtmlArtifact } from "app/appInspector/htmlArtifactClient";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { withLiteralClass } from "./toolMessageShared";
 
 export interface HtmlArtifactResultCardProps {

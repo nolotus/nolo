@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from "react";
-import { useParams } from "app/routing";
+import { useParams } from "app-contracts/routing";
 import PageLoading from "render/web/ui/PageLoading";
 import NoMatch from "../NoMatch";
 import PageObjectHeader from "./PageObjectHeader";
@@ -11,7 +11,7 @@ import LocalPreviewSplit from "app/pages/LocalPreviewSplit";
 
 // 懒加载其他页面类型
 const RenderPage = lazy(() => import("./RenderPage"));
-const AgentPage = lazy(() => import("ai/agent/web/AgentPage"));
+const AgentPage = lazy(() => import("ai-web/agent/AgentPage"));
 const TablePage = lazy(() => import("render/table/TablePage"));
 const FilePage = lazy(() => import("./FilePage"));
 const AppDetailPage = lazy(() => import("app/pages/AppDetailPage"));

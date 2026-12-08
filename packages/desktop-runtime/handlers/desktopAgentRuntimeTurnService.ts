@@ -1,3 +1,6 @@
+import { assertPaidPlatformAgentApproval } from "../../ai/agent/platformPaidCall";
+import { DYNAMIC_DISCOVER_TOOLS_NAME, executeDynamicDiscoverTools, extractColdCatalogDescriptions, getOpenAiToolName } from "../../agent-runtime/dynamicToolDiscovery";
+import { isHotEagerTool } from "../../agent-runtime/toolDiscovery";
 import type { PlanningCaller } from "../../ai/agent/agentDiscovery";
 import { registerDialogOwner } from "database-engine/dialogOwner";
 import type { LocalAgentTurnInput } from "agent-runtime/localLoop";
@@ -42,7 +45,6 @@ import {
   getAgentRuntimeToolParametersIndex,
   filterNoloWorkspaceToolNames,
   NOLO_WORKSPACE_TOOL_NAMES,
-  parseSyncServersEnv,
   resolveCurrentRunRuntimeToolPolicy,
   resolveLocalRuntimeEnvFromPolicy,
   resolveLocalWorkspaceExecutorOptionsFromPolicy,
@@ -56,8 +58,6 @@ import {
 } from "ai/skills/codePlannerSkills";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
-import { normalizeServerOrigin } from "core/serverOrigin";
-import { NOLO_CLUSTER_SERVERS } from "database/config";
 import { createUserKey } from "database/keys";
 import {
   buildLocalWorkspaceOpenAiTools,
@@ -364,7 +364,7 @@ async function persistDesktopPendingChildDialog(args: {
     dbKey: dialogKey,
     type: "dialog",
     userId: args.userId,
-    cybots: [args.agentKey],
+    agentKeys: [args.agentKey],
     primaryAgentKey: args.agentKey,
     title: args.title.slice(0, 80),
     status: "pending",
@@ -465,6 +465,22 @@ function buildDesktopStartAgentRunToolExecutor(args: {
     if (!runTitle) {
       return {
         content: JSON.stringify({ error: `startAgentRun: a non-empty one-line title (≤${RUN_TITLE_MAX} characters) is required` }),
+        metadata: { serverPlatformTool: true, startAgentRun: true },
+      };
+    }
+    try {
+      const targetRecord = await args.store.read(agentKey).catch(() => null);
+      if (targetRecord && typeof targetRecord === "object") {
+        assertPaidPlatformAgentApproval({
+          agentKey,
+          agentConfig: targetRecord as Record<string, any>,
+          callerUserId: userId,
+          userApprovedPlatformCredits: parsed.userApprovedPlatformCredits,
+        });
+      }
+    } catch (error) {
+      return {
+        content: JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
         metadata: { serverPlatformTool: true, startAgentRun: true },
       };
     }
@@ -914,15 +930,6 @@ export function createDesktopAgentRuntimeHybridRecordStoreFromDb(
       iterator: args.db.iterator.bind(args.db),
     },
     defaultServer,
-    fallbackServers: [
-      ...parseSyncServersEnv(args.env),
-      ...NOLO_CLUSTER_SERVERS,
-    ].filter(
-      (server): server is string =>
-        typeof server === "string" &&
-        server.trim().length > 0 &&
-        normalizeServerOrigin(server) !== defaultServer
-    ),
     authToken: resolveDesktopAgentRuntimeAuthToken(args.env),
     fetchImpl: args.fetchImpl,
     requestTimeoutMs: DESKTOP_REMOTE_REQUEST_TIMEOUT_MS,
@@ -1039,6 +1046,8 @@ export function createDesktopAgentRuntimeActions(args: {
   oauthTokenStore?: OAuthTokenStore;
 }): DesktopAgentRuntimeActions {
   let activeAgentToolNames: string[] = [];
+  const desktopLoadedColdTools = new Set<string>();
+  let activeDesktopExposedTools: readonly unknown[] = [];
   let activeEnv = args.env;
   const workspaceRoot = args.cwd ? resolvePath(args.cwd) : process.cwd();
   const fetchImpl = args.fetchImpl ?? fetch;
@@ -1247,6 +1256,23 @@ export function createDesktopAgentRuntimeActions(args: {
       const resolvedAgentConfig = options?.prompt !== undefined
         ? { ...agentConfig, prompt: options.prompt }
         : agentConfig;
+      const desktopTools = buildDesktopOpenAiTools({
+        toolNames: requestedToolNames,
+        env: activeEnv,
+        useDeclaredToolNamesOnly,
+      });
+      if (!options?.textOnly) {
+        if (options?.toolNames !== undefined) {
+          const prevNames = new Set(activeDesktopExposedTools.map(getOpenAiToolName).filter(Boolean));
+          for (const t of desktopTools) {
+            const n = getOpenAiToolName(t);
+            if (n && !prevNames.has(n) && !isHotEagerTool(n) && n !== "readPastedText") {
+              desktopLoadedColdTools.add(n);
+            }
+          }
+        }
+        activeDesktopExposedTools = desktopTools;
+      }
       const resolvedProvider = await resolveDesktopConfiguredProvider({
         env: args.env,
         legacyRecordSession: args.legacyRecordSession,
@@ -1255,11 +1281,8 @@ export function createDesktopAgentRuntimeActions(args: {
         requestTimeoutMs: DESKTOP_REMOTE_REQUEST_TIMEOUT_MS,
         ...(args.apiKeyRefResolver ? { apiKeyRefResolver: args.apiKeyRefResolver } : {}),
         ...(args.oauthTokenStore ? { oauthTokenStore: args.oauthTokenStore } : {}),
-        tools: buildDesktopOpenAiTools({
-          toolNames: requestedToolNames,
-          env: activeEnv,
-          useDeclaredToolNamesOnly,
-        }),
+        tools: desktopTools,
+        ...(!options?.textOnly ? { loadedColdTools: desktopLoadedColdTools } : {}),
         // Cursor drives its own inline exec loop, so hand it the same tool
         // executor the host adapter uses. Other providers ignore this field.
         ...(options?.textOnly ? {} : { executeTool: (call: AgentRuntimeToolCallInput) => executeLocalToolWithPolicy({
@@ -1280,7 +1303,20 @@ export function createDesktopAgentRuntimeActions(args: {
     onWorkingHistoryReplaced: () => {
       (executors.readFile as typeof executors.readFile & { resetReadLedger?: () => void } | undefined)?.resetReadLedger?.();
     },
-    executeTool: (call) => executeLocalToolWithPolicy({
+    executeTool: async (call) => {
+      if (call.name === DYNAMIC_DISCOVER_TOOLS_NAME) {
+        const coldNames = activeDesktopExposedTools
+          .map(getOpenAiToolName)
+          .filter((n) => n && !isHotEagerTool(n) && n !== "readPastedText");
+        const res = executeDynamicDiscoverTools(
+          call.arguments,
+          coldNames,
+          desktopLoadedColdTools,
+          extractColdCatalogDescriptions(activeDesktopExposedTools),
+        );
+        return { content: JSON.stringify(res) };
+      }
+      return executeLocalToolWithPolicy({
       // 用户面前的运行时：确认通道没接上不等于用户默许破坏性命令。
       blockDestructiveWithoutConfirmation: true,
       env: activeEnv,
@@ -1290,7 +1326,8 @@ export function createDesktopAgentRuntimeActions(args: {
       executors,
       // 分发前参数闸门：只覆盖 agent-runtime 工具族（见上处注释）。
       toolParametersIndex: getAgentRuntimeToolParametersIndex(),
-    }),
+    });
+    },
   });
 }
 

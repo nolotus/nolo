@@ -453,7 +453,7 @@ function emitStreamingUpdate(
             content: state.contentBuffer,
             thinkContent: state.reasoningBuffer,
             role: "assistant",
-            cybotKey: ctx.agentConfig.dbKey,
+            agentKey: ctx.agentConfig.dbKey,
         })
     );
 }
@@ -551,7 +551,7 @@ async function persistInvalidToolCallResults(
             content: selfHealContent,
             toolCallId: callId,
             thinkContent: "",
-            cybotKey: ctx.agentConfig.dbKey,
+            agentKey: ctx.agentConfig.dbKey,
             isStreaming: false,
             toolName,
             parentMessageId: ctx.messageId,
@@ -847,7 +847,7 @@ export const sendOpenAICompletionsRequest = async ({
                     dbKey: msgKey,
                     content: "",
                     role: "assistant",
-                    cybotKey: agentConfig.dbKey,
+                    agentKey: agentConfig.dbKey,
                     isStreaming: true,
                 })
             );
@@ -900,7 +900,7 @@ export const sendOpenAICompletionsRequest = async ({
                         dbKey: msgKey,
                         content: "",
                         role: "assistant",
-                        cybotKey: agentConfig.dbKey,
+                        agentKey: agentConfig.dbKey,
                         isStreaming: true,
                         retryProgress: {
                             attempt: attempt + 1,

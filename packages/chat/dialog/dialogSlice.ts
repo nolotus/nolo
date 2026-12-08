@@ -5,7 +5,7 @@
 //   side effects run inside thunk bodies; clearDialogState is a store mutator.
 
 import { createActionAsyncThunk } from "core/plainAsyncThunk";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { isAbortError } from "core/abortError";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { clearAllStreaming } from "chat/messages/messageSlice";

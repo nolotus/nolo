@@ -5,7 +5,7 @@ import "./DocxPreviewDialog.css"
 import React, { useEffect, useMemo, Suspense } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { Dialog } from "render/web/ui/modal/Dialog";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { FileText as LuFileText } from "lucide-react";
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 import {

@@ -1139,15 +1139,16 @@ export async function runLocalAgentTurn(
   // resolveToolGuidedSections。本地运行时此前只拼 runtime guidance 块，review
   // 硬门因此只在服务端路径生效——“本地会话不走第三方 review”事故的根因。
   // menuUsage 已并入该表，不再单独注入。
+  // 单调锁定：历史里任一 user 消息命中派发关键词、或已出现过
+  // startAgentRun/controlAgentRun 的 tool_calls，后续每轮都保持 true，
+  // 防止 session-scope 的派发段逐轮翻转击穿前缀缓存。
+  const dispatchIntent =
+    detectDispatchIntentFromMessages(history) ||
+    detectDispatchIntent(
+      typeof input.input === "string" ? input.input : undefined
+    );
   const toolGuidedSections = resolveToolGuidedSections(agentTools, {
-    // 单调锁定：历史里任一 user 消息命中派发关键词、或已出现过
-    // startAgentRun/controlAgentRun 的 tool_calls，后续每轮都保持 true，
-    // 防止 session-scope 的 agentCollaboration 段逐轮翻转击穿前缀缓存。
-    dispatchIntent:
-      detectDispatchIntentFromMessages(history) ||
-      detectDispatchIntent(
-        typeof input.input === "string" ? input.input : undefined
-      ),
+    dispatchIntent,
     runKind: input.runKind,
     // 主 Agent 强弱姿态：本地宿主能直读当前会话模型（agentConfig.model，会话内
     // 恒定），显式透传后由 resolveToolGuidedSections 按档位追加一句短指引；
@@ -1229,7 +1230,7 @@ export async function runLocalAgentTurn(
   ];
   const mergedContextBlockScopes: ContextBlockScope[] = [
     // 顶部固定平台层（唯一真源见 platformStaticPromptLayers.ts；localLoop 无 static 作用域，session 占位）。
-    ...buildPlatformStaticScopedBlocks({ toolNames: agentTools }),
+    ...buildPlatformStaticScopedBlocks({ toolNames: agentTools, dispatchIntent }),
     { content: identityBlock, cacheScope: "session" as const },
     ...guidanceScopes,
     // 回复行为准则：local 线（CLI 非交互 / 桌面 / TUI）的唯一注入边界。

@@ -12,6 +12,7 @@ import {
 } from "./cliWorkspaceToolVariants";
 import {
   buildLocalWorkspaceOpenAiTools,
+  collapseLegacyProcessToolNames,
   buildLocalWorkspaceToolset,
 } from "../agentRuntimeLocal";
 import {
@@ -107,35 +108,16 @@ export function buildOpenAiTools(args: {
   // capsule, so exposing taskWait only invites an expensive polling round-trip.
   // Keep the schema on non-wake/headless hosts as the explicit fallback; the
   // executor/runtime capability itself remains available in both cases.
-  const LEGACY_PROCESS_SCHEMA_TOOLS = new Set([
-    "launchProcess",
-    "listProcesses",
-    "readProcessOutput",
-    "taskWait",
-    "taskStop",
-  ]);
   const rawModelWorkspaceToolNames = (
     args.effectiveToolNames ?? workspaceToolNames
   ).filter((toolName) =>
     toolName !== "taskWait" || !hasRunWakeChannel(args.env)
   );
-  // Collapse the full 4-5 legacy process schemas into single static manageProcess
-  // whenever the complete writable process suite is present (including real CLI runs
-  // where effectiveToolNames is populated). Read-only subsets (missing launchProcess/taskStop)
-  // and narrow explicit ablations (missing listProcesses/readProcessOutput) are preserved as-is.
-  const shouldCollapseProcessSchemas =
-    rawModelWorkspaceToolNames.includes("launchProcess") &&
-    rawModelWorkspaceToolNames.includes("listProcesses") &&
-    rawModelWorkspaceToolNames.includes("readProcessOutput") &&
-    rawModelWorkspaceToolNames.includes("taskStop");
-  const modelWorkspaceToolNames = shouldCollapseProcessSchemas
-    ? [
-        ...rawModelWorkspaceToolNames.filter(
-          (name) => !LEGACY_PROCESS_SCHEMA_TOOLS.has(name) && name !== "manageProcess",
-        ),
-        "manageProcess",
-      ]
-    : rawModelWorkspaceToolNames;
+  // Shared SSOT consolidation with Desktop (Wave G): collapse the full writable
+  // legacy process suite into single static manageProcess.
+  const modelWorkspaceToolNames = collapseLegacyProcessToolNames(
+    rawModelWorkspaceToolNames,
+  );
   const toolNameSet = new Set(args.toolNames ?? []);
   const uiAskChoiceTools = toolNameSet.has("ask_user")
     ? prepareTools(["ask_user"])

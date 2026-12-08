@@ -3,7 +3,7 @@
  * (import batches from ChatGPT/Claude/Nolo archives + paginated export).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const CHAT_PORTABILITY_API_PATHS = Object.freeze({
   import: "/api/portability/import",

@@ -1,6 +1,6 @@
 /* =============================================================================
    Layout CSS — extracted from inline <style> tags
-   Covers: MainLayout, page header chrome, SideDialogPanel,
+   Covers: MainLayout, page header chrome,
            DialogMenu, CreateMenuButton
    ============================================================================= */
 
@@ -1586,84 +1586,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   .topbar-user-menu__balance-copy { gap: 8px; }
   .topbar-user-menu__balance-value { font-size: 20px; }
   .topbar-user-menu__btn-add { width: 80px; height: 32px; padding: 0 9px; }
-}
-
-/* =============================================================================
-   SideDialogPanel
-   ============================================================================= */
-
-.SideDialogPanel-header {
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border);
-}
-
-.SideDialogPanel-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fontSize-base);
-  font-weight: 600;
-  color: var(--text);
-}
-
-.SideDialogPanel-subtitle {
-  margin-top: 4px;
-  font-size: var(--fontSize-sm);
-  color: var(--textSecondary);
-  line-height: var(--leading-relaxed);
-}
-
-.SideDialogPanel-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.SideDialogPanel-empty {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  color: var(--textTertiary);
-}
-
-.SideDialogPanel-empty-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
-  background: var(--backgroundSecondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--primary);
-  margin-bottom: 4px;
-}
-
-.SideDialogPanel-empty-text {
-  font-size: var(--fontSize-base);
-  color: var(--text);
-}
-
-.SideDialogPanel-empty-hint {
-  font-size: var(--fontSize-sm);
-  color: var(--textSecondary);
-  line-height: var(--leading-normal);
-}
-
-.SideDialogPanel-footer {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border);
-}
-
-.SideDialogPanel-input-placeholder {
-  border-radius: 999px;
-  padding: 8px 12px;
-  font-size: var(--fontSize-sm);
-  color: var(--textSecondary);
 }
 
 /* =============================================================================

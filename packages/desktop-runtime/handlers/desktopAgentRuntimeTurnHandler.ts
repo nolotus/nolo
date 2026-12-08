@@ -12,7 +12,7 @@ import type { LocalAgentActionGate, LocalAgentLoopEvent } from "agent-runtime/lo
 import type { AgentRuntimeToolResult } from "agent-runtime/hostAdapter";
 import { randomUUID } from "node:crypto";
 import { parseToken } from "core/authToken";
-import { getCurrentProfile, getProfileTokens, loadProfileConfig } from "../../cli/client/profileConfig";
+import { getCurrentProfile, getProfileTokens, loadProfileConfig } from "agent-runtime/profileConfig";
 import type { DesktopLegacyRecordSession } from "./desktopAgentRuntimeAdapter";
 const WEB_AUTH_TOKEN_COOKIE = "nolo_auth_token";
 import { isRecord } from "core/isRecord";

@@ -69,10 +69,9 @@ export const readFileContentAction = async (
         );
     }
 
-    // 3. 从服务器拉取文件内容（使用原始 fileId，完整 dbKey 可直接查询）
+    // 3. 从单一权威服务器拉取文件内容（A2-Thin 单 home 权威，无多服务器回退循环）
     const state = thunkApi.getState() as import("app/store").RootState;
-    const { currentServer, remoteServers: serversToTry } =
-        getRuntimeServerContext(state);
+    const { currentServer, remoteServers } = getRuntimeServerContext(state);
 
     if (!currentServer) {
         throw new Error(
@@ -80,20 +79,23 @@ export const readFileContentAction = async (
         );
     }
 
+    const targetServer = remoteServers[0];
+    if (!targetServer) {
+        throw new Error(
+            `Failed to fetch remote file content for id "${fileId}". No remote server available.`
+        );
+    }
+
+    const url = `${targetServer}${API_ENDPOINTS.DATABASE}/file/content/${fileId}`;
+    console.debug("[readFileContentAction] fetching from server:", url);
+
     let lastError = "";
-
-    for (const server of serversToTry) {
-        const url = `${server}${API_ENDPOINTS.DATABASE}/file/content/${fileId}`;
-        console.debug("[readFileContentAction] trying server:", url);
-
-        try {
-            const res = await fetch(url);
-            if (!res.ok) {
-                lastError = `HTTP ${res.status} from ${server}`;
-                console.debug("[readFileContentAction] server returned:", lastError);
-                continue;
-            }
-
+    try {
+        const res = await fetch(url);
+        if (!res.ok) {
+            lastError = `HTTP ${res.status} from ${targetServer}`;
+            console.debug("[readFileContentAction] server returned:", lastError);
+        } else {
             const blob = await res.blob();
 
             // 将从服务器获取的文件写入 IndexedDB，以裸 ULID 为 key 缓存
@@ -111,17 +113,17 @@ export const readFileContentAction = async (
                 blob,
                 source: "remote" as const,
             };
-        } catch (err: any) {
-            lastError = err?.message || "Network error";
-            console.debug(
-                "[readFileContentAction] fetch error from",
-                server,
-                lastError
-            );
         }
+    } catch (err: any) {
+        lastError = err?.message || "Network error";
+        console.debug(
+            "[readFileContentAction] fetch error from",
+            targetServer,
+            lastError
+        );
     }
 
     throw new Error(
-        `Failed to fetch remote file content from all servers for id "${fileId}". Last error: ${lastError}`
+        `Failed to fetch remote file content for id "${fileId}". Last error: ${lastError}`
     );
 };

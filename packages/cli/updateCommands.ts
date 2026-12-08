@@ -135,6 +135,9 @@ export function resolveStandaloneBundlePlatform(
   if (platform === "darwin" && arch === "arm64") {
     return { tarballName: "nolo-darwin-arm64.tar.gz", extractSubdir: "nolo-darwin-arm64" };
   }
+  if (platform === "win32" && arch === "x64") {
+    return { tarballName: "nolo-win32-x64.tar.gz", extractSubdir: "nolo-win32-x64" };
+  }
   return null;
 }
 
@@ -151,8 +154,17 @@ export function resolveStandaloneBundleRepoBase(channel: CliReleaseChannel): str
  * Build the manual-update hint shown by `nolo doctor`. For standalone-bundle
  * installs this points at the install.sh curl pipe instead of npm.
  */
-export function buildStandaloneManualUpdateHint(channel: CliReleaseChannel): string {
+export function buildStandaloneManualUpdateHint(
+  channel: CliReleaseChannel,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const repoBase = resolveStandaloneBundleRepoBase(channel);
+  if (platform === "win32") {
+    if (channel === "alpha") {
+      return `$env:NOLO_INSTALL_CHANNEL='alpha'; irm ${repoBase}/install-nolo.ps1 | iex`;
+    }
+    return `irm ${repoBase}/install-nolo.ps1 | iex`;
+  }
   if (channel === "alpha") {
     // 主站只把 install-nolo.sh 这个别名对外提供，脚本本身与渠道无关：
     // alpha 必须靠 env 显式选择，否则拿到的是 stable 固定对象。
@@ -419,6 +431,160 @@ function shellQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
+function psQuote(value: string): string {
+  return "'" + value.replace(/'/g, "''") + "'";
+}
+
+type WindowsStandaloneUpdateScriptArgs = {
+  tarballUrl: string;
+  fallbackUrl: string;
+  extractDir: string;
+  binDir: string;
+  currentVersion: string;
+};
+
+/**
+ * PowerShell updater for Windows standalone-bundle installs (Bun `--compile`).
+ * Zero Node/npm dependency: downloads the platform tarball, extracts into a
+ * fresh immutable directory under `~/.nolo/nolo-win32-x64.versions/`, validates
+ * `nolo.exe -v`, checks no downgrade, and atomically swaps the shims in binDir.
+ */
+export function buildWindowsStandaloneUpdateScript(
+  args: WindowsStandaloneUpdateScriptArgs,
+): string {
+  const primary = psQuote(args.tarballUrl);
+  const fallback = psQuote(args.fallbackUrl);
+  const extractDir = psQuote(args.extractDir);
+  const binDir = psQuote(args.binDir);
+  const currentVersion = psQuote(args.currentVersion);
+  return `$ErrorActionPreference = 'Stop'
+$ExtractDir = ${extractDir}
+$BinDir = ${binDir}
+$CurrentVersion = ${currentVersion}
+$PrimaryUrl = ${primary}
+$FallbackUrl = ${fallback}
+
+$VersionsDir = "$ExtractDir.versions"
+New-Item -ItemType Directory -Force -Path $VersionsDir | Out-Null
+$BuildId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$Staging = Join-Path $VersionsDir "build.$BuildId"
+New-Item -ItemType Directory -Force -Path $Staging | Out-Null
+$Tarball = Join-Path $Staging 'bundle.tar.gz'
+
+$CurlExe = Join-Path $env:SystemRoot 'System32\\curl.exe'
+if (-not (Test-Path $CurlExe)) { $CurlExe = 'curl.exe' }
+$TarExe = Join-Path $env:SystemRoot 'System32\\tar.exe'
+if (-not (Test-Path $TarExe)) { $TarExe = 'tar.exe' }
+
+Write-Host "Downloading nolo from $PrimaryUrl..."
+& $CurlExe -fL --progress-bar --connect-timeout 20 --max-time 600 --speed-limit 1 --speed-time 60 $PrimaryUrl -o $Tarball
+if ($LASTEXITCODE -ne 0) {
+  if ($PrimaryUrl -ne $FallbackUrl) {
+    Write-Host "Primary source unavailable, trying $FallbackUrl..."
+    & $CurlExe -fL --progress-bar --connect-timeout 20 --max-time 600 --speed-limit 1 --speed-time 60 $FallbackUrl -o $Tarball
+  }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "Error: download failed"
+    exit 1
+  }
+}
+
+& $TarExe -xzf $Tarball -C $Staging
+if ($LASTEXITCODE -ne 0) {
+  Write-Error "Error: failed to extract bundle"
+  exit 1
+}
+Remove-Item -Force -ErrorAction SilentlyContinue $Tarball
+
+$Binary = Join-Path $Staging 'nolo.exe'
+if (-not (Test-Path $Binary)) {
+  Write-Error "Error: extracted nolo.exe not found"
+  exit 1
+}
+
+$VersionText = (& $Binary -v 2>&1 | Select-Object -First 1).ToString().Trim()
+if ($LASTEXITCODE -ne 0) {
+  Write-Error "Error: staged nolo.exe failed version check"
+  exit 1
+}
+$Version = $VersionText -replace '^nolo-cli(?:-[^\\s]+)?\\s+', ''
+if ($Version -notmatch '^(\\d+)\\.(\\d+)\\.(\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$') {
+  Write-Error "Error: invalid bundle version: $VersionText"
+  exit 1
+}
+$NewMajor = [int]$Matches[1]; $NewMinor = [int]$Matches[2]; $NewPatch = [int]$Matches[3]
+
+$CurVer = $CurrentVersion -replace '^nolo-cli(?:-[^\\s]+)?\\s+', ''
+if ($CurVer -match '^(\\d+)\\.(\\d+)\\.(\\d+)') {
+  $CurMajor = [int]$Matches[1]; $CurMinor = [int]$Matches[2]; $CurPatch = [int]$Matches[3]
+  $IsDowngrade = ($NewMajor -lt $CurMajor) -or
+    ($NewMajor -eq $CurMajor -and $NewMinor -lt $CurMinor) -or
+    ($NewMajor -eq $CurMajor -and $NewMinor -eq $CurMinor -and $NewPatch -lt $CurPatch)
+  if ($IsDowngrade) {
+    Write-Error "Error: refusing downgrade from $CurrentVersion to $Version"
+    exit 11
+  }
+}
+
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+$PidTag = "$PID.$BuildId"
+$CmdTmp = Join-Path $BinDir "nolo.cmd.new.$PidTag"
+$ShTmp  = Join-Path $BinDir "nolo.new.$PidTag"
+
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($CmdTmp, "@ECHO off\`r\`n\`"$Binary\`" %*\`r\`n", $Utf8NoBom)
+$PosixBinary = $Binary.Replace('\\', '/').Replace("'", "'\\''")
+[System.IO.File]::WriteAllText($ShTmp, "#!/bin/sh\`nexec '$PosixBinary' \`"\$@\`"\`n", $Utf8NoBom)
+
+Move-Item -Force -Path $CmdTmp -Destination (Join-Path $BinDir 'nolo.cmd')
+Move-Item -Force -Path $ShTmp  -Destination (Join-Path $BinDir 'nolo')
+# Remove legacy nolo.ps1 shim if present: it shadows nolo.cmd in PowerShell and
+# fails under the default Windows Restricted execution policy.
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $BinDir 'nolo.ps1')
+Write-Host "nolo updated to $(Join-Path $BinDir 'nolo.cmd')"
+`;
+}
+
+async function runPowerShellScript(
+  script: string,
+  {
+    output,
+    spawn,
+    env,
+    cwd,
+    useCustomSink,
+  }: {
+    output: NodeJS.WritableStream;
+    spawn: SpawnFn;
+    env: NodeJS.ProcessEnv;
+    cwd?: string;
+    useCustomSink: boolean;
+  },
+): Promise<number> {
+  const sysRoot = env.SystemRoot || env.WINDIR || "C:\\Windows";
+  const psExe = join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const proc: SpawnedProcess = spawn({
+    cmd: [psExe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+    cwd,
+    stdin: useCustomSink ? "ignore" : "inherit",
+    stdout: useCustomSink ? "pipe" : "inherit",
+    stderr: useCustomSink ? "pipe" : "inherit",
+    env,
+  });
+
+  if (!useCustomSink) {
+    return proc.exited;
+  }
+
+  const [exitCode] = await Promise.all([
+    proc.exited,
+    forwardSpawnOutput(proc.stdout, output),
+    forwardSpawnOutput(proc.stderr, output),
+  ]);
+  return exitCode;
+}
+
 /** POSIX sh only: no pipefail, pipelines, or GNU-only mv flags. */
 export function buildStandaloneUpdateScript(args: StandaloneUpdateScriptArgs): string {
   const curl = "curl -fL --progress-bar --connect-timeout 20 --max-time 600 --speed-limit 1 --speed-time 60";
@@ -539,10 +705,11 @@ export async function runStandaloneBundleUpdate(
   const serverUrl = resolveSelfUpdateServerUrl(env, options.serverUrl);
   const channel = getCliInstallChannel(serverUrl);
 
-  const platform = resolveStandaloneBundlePlatform();
+  const hostPlatform = options.platform ?? process.platform;
+  const platform = resolveStandaloneBundlePlatform(hostPlatform);
   if (!platform) {
     output.write(
-      t("updateUnsupported", process.platform, process.arch, buildStandaloneManualUpdateHint(channel)),
+      t("updateUnsupported", hostPlatform, process.arch, buildStandaloneManualUpdateHint(channel, hostPlatform)),
     );
     return 1;
   }
@@ -556,29 +723,46 @@ export async function runStandaloneBundleUpdate(
   const fallbackUrl = `https://nolo.chat/public/downloads/${bundleName}`;
 
   const extractDir = join(homedir(), ".nolo", extractSubdir);
-  const installDir = env.NOLO_INSTALL_DIR || resolveStandaloneInstallDir();
-  const symlinkPath = join(installDir, "nolo");
-
-  const script = buildStandaloneUpdateScript({
-    tarballUrl,
-    fallbackUrl,
-    extractDir,
-    symlinkPath,
-    currentVersion: readPackageInfo().version,
-  });
+  const useCustomSink = options.output !== undefined;
 
   output.write(`\n${t("updateInstallerTitle")}\n`);
   output.write(`-----------------------------------------\n`);
   output.write(`${t("updateBundleTarget", channel)}\n`);
   output.write(`${t("updateBundleDownloading")}\n`);
 
-  const useCustomSink = options.output !== undefined;
-  const exitCode = await runShellScript(script, {
-    output,
-    spawn,
-    env,
-    useCustomSink,
-  });
+  let exitCode: number;
+  if (hostPlatform === "win32") {
+    const binDir = env.NOLO_INSTALL_DIR || join(homedir(), ".nolo", "bin");
+    const psScript = buildWindowsStandaloneUpdateScript({
+      tarballUrl,
+      fallbackUrl,
+      extractDir,
+      binDir,
+      currentVersion: readPackageInfo().version,
+    });
+    exitCode = await runPowerShellScript(psScript, {
+      output,
+      spawn,
+      env,
+      useCustomSink,
+    });
+  } else {
+    const installDir = env.NOLO_INSTALL_DIR || resolveStandaloneInstallDir();
+    const symlinkPath = join(installDir, "nolo");
+    const script = buildStandaloneUpdateScript({
+      tarballUrl,
+      fallbackUrl,
+      extractDir,
+      symlinkPath,
+      currentVersion: readPackageInfo().version,
+    });
+    exitCode = await runShellScript(script, {
+      output,
+      spawn,
+      env,
+      useCustomSink,
+    });
+  }
 
   if (exitCode === 10) {
     output.write(`  ${renderProgressBar(100.0)}\n`);

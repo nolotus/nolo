@@ -11,7 +11,7 @@ import {
 } from "database/keys";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { computeNextScheduledAt } from "../schedule";
-import type { AgentAutomationConfig } from "app/types";
+import type { AgentAutomationConfig } from "app-contracts/types";
 
 interface CreateAgentAutomationArgs {
   agentKey?: string | null;

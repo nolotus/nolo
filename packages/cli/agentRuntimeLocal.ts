@@ -14,7 +14,6 @@ export {
   extractLastUserText,
   resolveFallbackDialogTitle,
   dialogMessageRecordToAgentRuntimeMessage,
-  parseSyncServersEnv,
   pickAgentRuntimeInferenceOptions,
   parseOpenAiCompatibleChatCompletionResponse,
   parsePlatformChatCompletionData,
@@ -41,6 +40,8 @@ export { runLocalAgentTurn } from "../agent-runtime/localLoop";
 export {
   buildLocalWorkspaceOpenAiTools,
   buildLocalWorkspacePolicyToolNames,
+  collapseLegacyProcessToolNames,
+  LEGACY_PROCESS_SCHEMA_TOOL_NAMES,
   buildLocalWorkspaceToolset,
   createLocalWorkspaceToolExecutors,
 } from "../agent-runtime/localWorkspaceTools";

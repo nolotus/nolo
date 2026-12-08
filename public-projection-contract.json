@@ -3,7 +3,9 @@
   "packages": [
     "agent-runtime",
     "ai",
+    "ai-web",
     "app",
+    "app-contracts",
     "billing",
     "chat",
     "cli",
@@ -15,7 +17,6 @@
     "desktop",
     "desktop-chrome-connector",
     "desktop-runtime",
-    "form",
     "i18n",
     "identity",
     "integrations",
@@ -56,6 +57,10 @@
     },
     {
       "path": "public/downloads/install-nolo.sh",
+      "role": "release"
+    },
+    {
+      "path": "public/downloads/install-nolo.ps1",
       "role": "release"
     },
     {

@@ -3,7 +3,7 @@
  * and Provider Health routes.
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const ADMIN_OPS_API_PATHS = Object.freeze({
   payments: "/api/admin/payments",

@@ -2,7 +2,7 @@
 // Pending delete tool-run confirmation above the message composer.
 
 import { useCallback, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { useAppDispatch } from "app/store";
 import { write } from "database/dbSlice";
 import { DataType } from "create/types";
@@ -168,7 +168,7 @@ export function useMessageInputDeleteConfirm(input: {
         const parentAssistant = currentMessages.find(
           (message: any) => message?.id === pendingDeleteRun.messageId
         );
-        const parentAgentKey = parentAssistant?.cybotKey;
+        const parentAgentKey = parentAssistant?.agentKey;
         if (parentAgentKey) {
           dispatch(
             streamAgentChatTurn({

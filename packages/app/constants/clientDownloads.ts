@@ -11,33 +11,29 @@ import {
  * 而主站磁盘副本没有任何写入者维护（发布器只写 R2），实测已腐烂成 2026-10-31 的
  * 53MB 旧包（R2 同名文件是 43MB 的 0.236.0），用户会静默拿到旧版本且无从察觉。
  *
- * 但**不能一律改到 R2**：R2 是海外 CDN，国内直连实测约 11 KB/s（见
- * scripts/release/syncOriginDownloads.sh 与 CLI tarball 反向代理的取舍说明）。
- * 所以只有「内容会腐烂、且 manifest 无法覆盖」的项才指向 R2；
- * deb/rpm 在 manifest 里没有对应平台（DesktopReleasePlatform 只有
- * windows/linux/macos），它们**每次请求都走 fallback**，改到 R2 会让所有
- * Linux 用户必然吃到 11 KB/s，因此保持主站地址。
+ * 但**不能一律直连海外 R2（`downloads.nolo.chat`）**：国内直连实测约 1~11 KB/s，
+ * 因此统一走零出口费高带宽反代 `https://dl.nolo.chat`（实测 ~3.85 MB/s），
+ * 涵盖所有安装包与 deb/rpm/apk 兜底地址。
  */
 const STABLE_CLIENT_DOWNLOAD_URLS = {
-  android: "/public/downloads/nolo-latest.apk",
-  windows: "https://downloads.nolo.chat/stable-win-x64-NoloDesktop-Setup.exe",
-  linux: "https://downloads.nolo.chat/stable-linux-x64-NoloDesktop.tar.zst",
-  // installer 在 R2 上没有对象（实测 404），只能留在主站；主站对它是 302。
+  android: "https://dl.nolo.chat/nolo-latest.apk",
+  windows: "https://dl.nolo.chat/stable-win-x64-NoloDesktop-Setup.exe",
+  linux: "https://dl.nolo.chat/stable-linux-x64-NoloDesktop.tar.zst",
+  // installer 在 R2 上没有对象（实测 404），保留主站 302 兜底。
   linuxInstaller: "/public/downloads/nolo-desktop-linux-installer.tar.gz",
-  // deb/rpm 不在 manifest 覆盖范围内（每次都走本常量），必须走主站以保证国内速度。
-  linuxDeb: "/public/downloads/nolo-desktop_amd64.deb",
-  linuxRpm: "/public/downloads/nolo-desktop_x86_64.rpm",
-  macos: "https://downloads.nolo.chat/stable-macos-arm64-NoloDesktop.dmg",
+  linuxDeb: "https://dl.nolo.chat/nolo-desktop_amd64.deb",
+  linuxRpm: "https://dl.nolo.chat/nolo-desktop_x86_64.rpm",
+  macos: "https://dl.nolo.chat/stable-macos-arm64-NoloDesktop.dmg",
 } as const;
 
 const ALPHA_CLIENT_DOWNLOAD_URLS = {
-  android: "/public/downloads/nolo-latest.apk",
-  windows: "https://downloads.nolo.chat/canary-win-x64-NoloDesktop-Setup-canary.exe",
-  linux: "https://downloads.nolo.chat/canary-linux-x64-NoloDesktop-canary.tar.zst",
+  android: "https://dl.nolo.chat/nolo-latest-alpha.apk",
+  windows: "https://dl.nolo.chat/canary-win-x64-NoloDesktop-Setup-canary.exe",
+  linux: "https://dl.nolo.chat/canary-linux-x64-NoloDesktop-canary.tar.zst",
   linuxInstaller: "/public/downloads/nolo-desktop-canary-linux-installer.tar.gz",
-  linuxDeb: "/public/downloads/nolo-desktop-canary_amd64.deb",
-  linuxRpm: "/public/downloads/nolo-desktop-canary_x86_64.rpm",
-  macos: "https://downloads.nolo.chat/canary-macos-arm64-NoloDesktop-canary.dmg",
+  linuxDeb: "https://dl.nolo.chat/nolo-desktop-canary_amd64.deb",
+  linuxRpm: "https://dl.nolo.chat/nolo-desktop-canary_x86_64.rpm",
+  macos: "https://dl.nolo.chat/canary-macos-arm64-NoloDesktop-canary.dmg",
 } as const;
 
 const hasHttpOrigin = (value?: string | null): boolean => {

@@ -1,6 +1,6 @@
 import { patch } from "database/dbSlice";
 import type { RootState } from "app/store";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { closeCliChatSession } from "ai/agent/cliChatClient";
 
 export async function cleanupCliSessionForDialog(

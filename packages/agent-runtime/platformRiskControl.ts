@@ -37,8 +37,5 @@ export const PLATFORM_RISK_CONTROL_RULE = [
  */
 export const SHELL_BROWSER_RISK_CONTROL_RULE = [
   "【平台风控纪律 · shell 浏览器】",
-  "shell 跑 nolo browser/Playwright 同属风控：",
-  "①等状态落定不叠命令，长文分批写并回读、上传逐个确认；",
-  "②发布/删除/发送/下单/付款等公开与不可逆动作交用户本人；",
-  "③遇扫码/滑块/验证码立刻停手交用户，禁重试/绕过/换通道，失败先读证据。",
+  "shell 跑 nolo browser/Playwright 同属风控：①等状态落定不叠命令，长文分批回读、上传逐个确认；②发布/删除/发送/下单/付款等公开不可逆动作交用户；③遇扫码/滑块/验证码立刻停手交用户，禁重试/绕过/换通道，失败先读证据。",
 ].join("\n");

@@ -1,12 +1,12 @@
 // create/space/pages/SpaceContent.tsx
 import "./SpaceContent.css";
 import React, { useState, useRef, useCallback, useMemo, useEffect } from "react";
-import { useParams, useNavigate, useSearchParams, useLocation } from "app/routing";
+import { useParams, useNavigate, useSearchParams, useLocation } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { ulid } from "ulid";
-import { toast } from "app/utils/toast"
-import { useTranslation } from "app/i18n/react";
+import { toast } from "app-contracts/toast"
+import { useTranslation } from "app-contracts/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { addPendingFile } from "chat/dialog/dialogSlice";
 import { useRightSidebar } from "render/layout/RightSidebarContext";
@@ -34,7 +34,7 @@ import {
 } from "../content/spaceContentMutations";
 import Button from "render/web/ui/Button";
 import SearchInput from "render/web/ui/SearchInput";
-import { ContentType, SpaceContent as SpaceContentType } from "app/types";
+import { ContentType, SpaceContent as SpaceContentType } from "app-contracts/types";
 import { DataType } from "create/types";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
 import { buildAppDetailPath } from "app/constants/appEditor";

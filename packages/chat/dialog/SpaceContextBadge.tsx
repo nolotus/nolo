@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Folder as LuFolder, FolderOpen as LuFolderOpen } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import { useUserId } from "identity";

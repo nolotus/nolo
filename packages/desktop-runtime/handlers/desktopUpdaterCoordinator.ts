@@ -74,6 +74,12 @@ type DesktopUpdaterCoordinatorOptions = {
    */
   readShutdownStatusEntry?: () => DesktopUpdaterStatusEntry | null;
   clearShutdownStatusEntry?: () => void;
+  /**
+   * Called before `Updater.applyUpdate()` starts (`true`) and if it throws (`false`),
+   * so the Windows desktop parent process knows a clean exit code 0 from `serverChild`
+   * is an intentional update handoff rather than an unexpected crash.
+   */
+  onApplyStateChange?: (applying: boolean) => Promise<void> | void;
 };
 
 const DEFAULT_MANIFEST_CACHE_TTL_MS = 30_000;
@@ -162,6 +168,9 @@ export function createDesktopUpdaterCoordinator(
       headers: {
         accept: "application/json",
       },
+      ...(typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? { signal: AbortSignal.timeout(8_000) }
+        : {}),
     });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
@@ -338,7 +347,13 @@ export function createDesktopUpdaterCoordinator(
         if (action === "download") {
           await runtime.Updater.downloadUpdate();
         } else {
-          await runtime.Updater.applyUpdate();
+          await options.onApplyStateChange?.(true);
+          try {
+            await runtime.Updater.applyUpdate();
+          } catch (error) {
+            await options.onApplyStateChange?.(false);
+            throw error;
+          }
         }
         // 下载/安装被 runtime 接受（操作成功完成）才算对上次交接失败的重试
         // 成功，此时才清除持久化失败记录。预检 409 拒绝或操作抛错都不会走到

@@ -1,5 +1,5 @@
 import { buildAgentSubjectTarget, resolveScopedMemoryTargets, type MemoryScope } from "./scope";
-import { createMemoryItem } from "./store";
+import { createMemoryItem } from "./storeShared";
 import { normalizeTopicKey, rememberExplicitVNext } from "./vnext/rememberExplicit";
 import { loadExplicitMemoryItems } from "./vnext/explicitItems";
 import { tokenize } from "./rank";

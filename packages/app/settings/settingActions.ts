@@ -7,8 +7,6 @@ export function updateSettingsState(getState: () => object, changes: Partial<Set
   if (!owner) throw new Error("Settings writes require a bound runtime server store");
   owner.update({
     ...(changes.currentServer !== undefined ? { currentServer: changes.currentServer } : {}),
-    ...(changes.syncServers !== undefined ? { syncServers: changes.syncServers } : {}),
-    ...(changes.isAutoSync !== undefined ? { isAutoSync: changes.isAutoSync } : {}),
     ...(Object.hasOwn(changes, "userAuthorityRegistry") ? { userAuthorityRegistry: changes.userAuthorityRegistry } : {}),
   });
 }

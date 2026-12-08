@@ -34,7 +34,7 @@ function assistantThinking(message: Message): string {
 }
 
 function assistantAgentKey(message: Message): string {
-  const value = (message as any).agentKey ?? (message as any).cybotKey;
+  const value = (message as any).agentKey;
   return typeof value === "string" ? value : "";
 }
 

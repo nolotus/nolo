@@ -2,9 +2,9 @@
 // Presentation shell lives in CreateMenuButton.tsx; item policy in createMenuPolicy.ts.
 
 import React, { lazy, Suspense, useState, useCallback } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useNavigate, useLocation } from "app/routing";
-import { toast } from "app/utils/toast";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useNavigate, useLocation } from "app-contracts/routing";
+import { toast } from "app-contracts/toast";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useHoverCapable } from "app/hooks/useHoverCapable";
 import type { TypedThunkDispatch } from "app/store";

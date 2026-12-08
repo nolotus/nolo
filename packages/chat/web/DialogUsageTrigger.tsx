@@ -1,7 +1,7 @@
 import { applyBuiltinAgentRuntimeOverride } from "agent-runtime/builtinPlatformAgentConfigs";
 import React from "react";
 import { DialogTrigger, Button as RACButton } from "react-aria-components";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Popover } from "render/web/ui/Popover";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useFetchData } from "app/hooks";
@@ -11,7 +11,7 @@ import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { getActiveDialogAgentId } from "chat/dialog/dialogAgents";
 import { useCurrentDialogKey } from "chat/dialog/dialogRuntimeStore";
 import { updateDialogSummaryAction } from "chat/dialog/actions/updateDialogSummaryAction";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { DialogUsagePanel } from "./DialogUsagePanel";
 import {
   formatCompactTokenCount,

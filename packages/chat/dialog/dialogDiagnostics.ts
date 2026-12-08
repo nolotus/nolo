@@ -1,8 +1,10 @@
 import { httpOrigin, sanitizeErrorDiagnostics } from "../../ai/chat/errorDiagnostics";
+import { getAllToolRuns, type ToolRun } from "ai/tools/toolRunStore";
 import { inferMessageDialogIdFromDbKey } from "../messages/messageDialogIdentity";
 import type { Message } from "../messages/types";
-import { getIsDesktopApp } from "app/utils/env";
+import { getIsDesktopApp } from "app-contracts/env";
 import { asOptionalTrimmedString } from "core/optionalString";
+import { extractCustomId } from "core/prefix";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 
 export type DialogDiagnosticsRuntime = "desktop" | "web";
@@ -11,6 +13,39 @@ export type DialogDiagnosticsRoute = {
   origin?: string;
   pathname?: string;
   search?: string;
+};
+
+export type DialogDiagnosticsToolRun = Pick<
+  ToolRun,
+  "messageId" | "toolName" | "status" | "interaction" | "error"
+>;
+
+export type DialogDiagnosticsMessageSummary = {
+  total: number;
+  byRole: {
+    user: number;
+    assistant: number;
+    tool: number;
+    other: number;
+  };
+  streamingCount: number;
+  lastRole?: string;
+  lastMessageAt?: string | number;
+};
+
+export type DialogDiagnosticsRecentTool = {
+  toolName: string;
+  status?: string;
+  interaction?: string;
+  errorCode?: string;
+  isStreaming?: boolean;
+};
+
+export type DialogDiagnosticsPendingToolRun = {
+  toolName: string;
+  status: string;
+  interaction?: string;
+  hasError?: boolean;
 };
 
 export type DialogDiagnosticsSource = {
@@ -23,6 +58,8 @@ export type DialogDiagnosticsSource = {
   generatedAt?: string;
   runtime?: DialogDiagnosticsRuntime;
   latestError?: unknown;
+  messages?: readonly Message[] | null;
+  toolRuns?: readonly DialogDiagnosticsToolRun[] | null;
 };
 
 type DialogDiagnosticsPayload = {
@@ -34,13 +71,20 @@ type DialogDiagnosticsPayload = {
   pageKey?: string;
   dialogId?: string;
   spaceId?: string;
+  primaryAgentKey?: string;
   agentKeys?: string[];
   status?: string;
   createdAt?: string | number;
   updatedAt?: string | number;
   compressionCount?: number;
+  messageSummary?: DialogDiagnosticsMessageSummary;
+  recentTools?: DialogDiagnosticsRecentTool[];
+  pendingToolRuns?: DialogDiagnosticsPendingToolRun[];
   latestError?: Record<string, string | number>;
 };
+
+const SAFE_ERROR_CODE_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/i;
+const MAX_RECENT_TOOLS = 10;
 
 const SENSITIVE_QUERY_KEY =
   /(?:token|auth|key|secret|password|passwd|pwd|cookie|session|code|credential)/i;
@@ -91,6 +135,118 @@ export const buildCurrentRouteDiagnostics = ():
   };
 };
 
+const extractSafeToolErrorCode = (message: Message): string | undefined => {
+  const fromMeta = asOptionalTrimmedString((message.metadata as any)?.errorCode);
+  if (fromMeta && SAFE_ERROR_CODE_RE.test(fromMeta)) return fromMeta;
+  if (typeof message.content === "string" && message.content.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(message.content);
+      const rawCode =
+        asOptionalTrimmedString(parsed?.code) ||
+        asOptionalTrimmedString(parsed?.error);
+      if (rawCode && SAFE_ERROR_CODE_RE.test(rawCode)) return rawCode;
+    } catch {
+      // Ignore non-JSON tool payloads; never expose free-form content.
+    }
+  }
+  return undefined;
+};
+
+const filterMessagesForDialog = (
+  messages: readonly Message[] | null | undefined,
+  dialogId: string | undefined,
+): Message[] => {
+  if (!messages?.length) return [];
+  if (!dialogId) return [...messages];
+  return messages.filter((message) => {
+    const inferred = inferMessageDialogIdFromDbKey(message.dbKey);
+    return inferred ? inferred === dialogId : true;
+  });
+};
+
+const buildMessageDiagnostics = (messages: readonly Message[]): {
+  messageSummary?: DialogDiagnosticsMessageSummary;
+  recentTools?: DialogDiagnosticsRecentTool[];
+  inferredAgentKeys: string[];
+} => {
+  if (!messages.length) return { inferredAgentKeys: [] };
+  const byRole = { user: 0, assistant: 0, tool: 0, other: 0 };
+  let streamingCount = 0;
+  const recentTools: DialogDiagnosticsRecentTool[] = [];
+  const agentKeySet = new Set<string>();
+
+  for (const message of messages) {
+    if (message.role === "user") byRole.user += 1;
+    else if (message.role === "assistant") byRole.assistant += 1;
+    else if (message.role === "tool") byRole.tool += 1;
+    else byRole.other += 1;
+
+    if (message.isStreaming) streamingCount += 1;
+
+    const msgAgentKey = asOptionalTrimmedString(message.agentKey);
+    if (msgAgentKey) agentKeySet.add(msgAgentKey);
+
+    if (message.role === "tool") {
+      const toolName =
+        asOptionalTrimmedString(message.toolName) ||
+        asOptionalTrimmedString(message.toolPayload?.toolName);
+      if (toolName) {
+        const entry: DialogDiagnosticsRecentTool = {
+          toolName,
+          status: asOptionalTrimmedString(message.toolPayload?.status),
+          interaction: asOptionalTrimmedString((message.toolPayload as any)?.interaction),
+          errorCode: extractSafeToolErrorCode(message),
+          ...(message.isStreaming ? { isStreaming: true } : {}),
+        };
+        recentTools.push(entry);
+      }
+    }
+  }
+
+  const lastMessage = messages[messages.length - 1];
+  const lastMsgRecord = lastMessage as unknown as Record<string, unknown> | undefined;
+  const messageSummary: DialogDiagnosticsMessageSummary = {
+    total: messages.length,
+    byRole,
+    streamingCount,
+    lastRole: asOptionalTrimmedString(lastMessage?.role),
+    lastMessageAt: asStringOrNumber(
+      lastMsgRecord?.updatedAt ?? lastMsgRecord?.createdAt ?? lastMsgRecord?.timestamp,
+    ),
+  };
+
+  return {
+    messageSummary,
+    recentTools: recentTools.length
+      ? recentTools.slice(-MAX_RECENT_TOOLS)
+      : undefined,
+    inferredAgentKeys: Array.from(agentKeySet),
+  };
+};
+
+export const collectDialogToolRuns = (
+  messages: readonly Message[],
+  dialogId?: string,
+): DialogDiagnosticsToolRun[] => {
+  const scoped = filterMessagesForDialog(messages, dialogId);
+  if (!scoped.length) return [];
+  const messageIds = new Set<string>();
+  for (const message of scoped) {
+    const id = asOptionalTrimmedString(message.id);
+    if (id) messageIds.add(id);
+  }
+  if (!messageIds.size) return [];
+  return getAllToolRuns()
+    .filter((run) => messageIds.has(run.messageId))
+    .map((run) => ({
+      messageId: run.messageId,
+      toolName: run.toolName,
+      status: run.status,
+      interaction: run.interaction,
+      error: run.error,
+    }));
+};
+
 export const buildDialogDiagnosticsPayload = (
   source: DialogDiagnosticsSource,
 ): DialogDiagnosticsPayload => {
@@ -103,13 +259,43 @@ export const buildDialogDiagnosticsPayload = (
     asOptionalTrimmedString(
       getDialogField(dialog, "pageKey", "dbKey", "key", "dialogKey"),
     );
+  const explicitDialogId = asOptionalTrimmedString(
+    getDialogField(dialog, "id", "dialogId"),
+  );
+  const dialogIdForScope =
+    explicitDialogId ||
+    (dialogKey ? asOptionalTrimmedString(extractCustomId(dialogKey)) : undefined);
   const spaceId =
     asOptionalTrimmedString(source.currentSpaceId) ||
     asOptionalTrimmedString(getDialogField(dialog, "spaceId", "space"));
-  const rawAgents = getDialogField(dialog, "cybots", "agentKeys", "agents");
-  const agentKeys = Array.isArray(rawAgents)
+  const scopedMessages = filterMessagesForDialog(source.messages, dialogIdForScope);
+  const { messageSummary, recentTools, inferredAgentKeys } =
+    buildMessageDiagnostics(scopedMessages);
+
+  const primaryAgentKey =
+    asOptionalTrimmedString(getDialogField(dialog, "primaryAgentKey")) ||
+    undefined;
+  const rawAgents = getDialogField(dialog, "agentKeys", "agents", "cybots");
+  const fromDialogAgents = Array.isArray(rawAgents)
     ? asTrimmedNonEmptyStringArray(rawAgents)
-    : undefined;
+    : [];
+  const mergedAgentKeys = Array.from(
+    new Set([
+      ...fromDialogAgents,
+      ...(primaryAgentKey ? [primaryAgentKey] : []),
+      ...inferredAgentKeys,
+    ]),
+  );
+
+  const pendingToolRuns = (source.toolRuns ?? [])
+    .filter((run) => run.status !== "succeeded")
+    .slice(-MAX_RECENT_TOOLS)
+    .map((run) => ({
+      toolName: run.toolName,
+      status: run.status,
+      interaction: asOptionalTrimmedString(run.interaction),
+      ...(run.error ? { hasError: true } : {}),
+    }));
 
   return {
     generatedAt: source.generatedAt || new Date().toISOString(),
@@ -122,12 +308,16 @@ export const buildDialogDiagnosticsPayload = (
     },
     dialogKey,
     pageKey,
-    dialogId: asOptionalTrimmedString(getDialogField(dialog, "id", "dialogId")),
+    dialogId: explicitDialogId,
     spaceId,
-    agentKeys: agentKeys?.length ? agentKeys : undefined,
+    primaryAgentKey,
+    agentKeys: mergedAgentKeys.length ? mergedAgentKeys : undefined,
     status: asOptionalTrimmedString(getDialogField(dialog, "status")),
     createdAt: asStringOrNumber(getDialogField(dialog, "createdAt")),
     updatedAt: asStringOrNumber(getDialogField(dialog, "updatedAt")),
+    messageSummary,
+    recentTools,
+    pendingToolRuns: pendingToolRuns.length ? pendingToolRuns : undefined,
     latestError: sanitizeErrorDiagnostics(source.latestError),
     compressionCount:
       typeof dialog?.compressionCount === "number"

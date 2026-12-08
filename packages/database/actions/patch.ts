@@ -90,7 +90,7 @@ export const patchAction = async (
   }
 
   const state = thunkApi.getState() as import("app/store").RootState;
-  const { currentServer, syncServers: configuredSyncServers, currentToken, currentUserId } =
+  const { currentServer, currentToken, currentUserId } =
     getRuntimeServerContext(state);
 
   try {
@@ -145,7 +145,6 @@ export const patchAction = async (
     // 异步同步到单个权威主服务器（即发即忘）
     scheduleConfiguredPatchReplication({
       currentServer,
-      syncServers: configuredSyncServers,
       preferredServerOrigin,
       dbKey,
       changes: patchChanges,

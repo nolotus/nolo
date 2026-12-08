@@ -2,9 +2,9 @@ import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 import "./SpaceContentList.css";
 import React, { memo, useCallback, useState } from "react";
-import { SpaceContent, Agent } from "app/types";
+import { SpaceContent, Agent } from "app-contracts/types";
 import SpaceContentBlock from "./SpaceContentBlock";
-import AgentCard from "ai/agent/web/AgentCard";
+import AgentCard from "ai-web/agent/AgentCard";
 import EmptyState from "./EmptyState";
 import {
   AudioLines as LuAudioLines,
@@ -22,7 +22,7 @@ import {
   Grid2X2 as LuGrid2X2,
 } from "lucide-react";
 import Button from "render/web/ui/Button";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import type { SidebarVisibleType } from "create/space/sidebarVisibleTypes";
 import { stageFilesForDialog } from "chat/web/stagedDialogFiles";
 import {

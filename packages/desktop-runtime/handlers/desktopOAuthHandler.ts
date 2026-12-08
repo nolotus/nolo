@@ -4,7 +4,7 @@ import {
   type OAuthProvider,
   type OAuthTokenStore,
 } from "agent-runtime/oauthTokenStore";
-import type { OAuthFlowDeps } from "../../cli/oauth/types";
+import type { OAuthFlowDeps } from "agent-runtime/oauth/types";
 import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
@@ -64,24 +64,24 @@ async function defaultRunLogin(
   provider: OAuthProvider,
   deps: OAuthFlowDeps,
 ): Promise<OAuthCredential> {
-  const { defaultOpenBrowser } = await import("../../cli/authCommands");
+  const { defaultOpenBrowser } = await import("agent-runtime/openBrowser");
   const flowDeps = { ...deps, openBrowser: defaultOpenBrowser };
   if (provider === "chatgpt") {
     const { runOpenAiCodexBrowserPkce } = await import(
-      "../../cli/oauth/flows/openai-codex"
+      "agent-runtime/oauth/flows/openai-codex"
     );
     return runOpenAiCodexBrowserPkce(flowDeps);
   }
   if (provider === "xai") {
-    const { runXaiOAuthLogin } = await import("../../cli/oauth/flows/xai");
+    const { runXaiOAuthLogin } = await import("agent-runtime/oauth/flows/xai");
     return runXaiOAuthLogin(flowDeps);
   }
   if (provider === "cursor") {
-    const { runCursorOAuthLogin } = await import("../../cli/oauth/flows/cursor");
+    const { runCursorOAuthLogin } = await import("agent-runtime/oauth/flows/cursor");
     return runCursorOAuthLogin(flowDeps);
   }
   if (provider === "devin") {
-    const { runDevinOAuthLogin } = await import("../../cli/oauth/flows/devin");
+    const { runDevinOAuthLogin } = await import("agent-runtime/oauth/flows/devin");
     return runDevinOAuthLogin(flowDeps);
   }
   throw new Error("unsupported_desktop_oauth_provider");

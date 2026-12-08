@@ -79,7 +79,7 @@ export type ListedDialog = {
   triggerType: string | null;
   parentDialogId: string | null;
   primaryAgentKey: string | null;
-  cybots: string[];
+  agentKeys: string[];
 };
 
 const DEFAULT_DIALOG_LIST_LIMIT = 50;
@@ -370,8 +370,8 @@ export function normalizeDialogRecord(record: any, fallbackDbKey?: string): List
       typeof record?.primaryAgentKey === "string" && record.primaryAgentKey.trim()
         ? record.primaryAgentKey
         : null,
-    cybots: Array.isArray(record?.cybots)
-      ? record.cybots.filter((agent: unknown): agent is string => typeof agent === "string")
+    agentKeys: Array.isArray(record?.agentKeys)
+      ? record.agentKeys.filter((agent: unknown): agent is string => typeof agent === "string")
       : [],
   };
 }
@@ -705,7 +705,14 @@ function deriveToolErrors(toolMessages: any[]) {
     const toolName = toToolName(message?.toolName ?? message?.name);
     const payload = message?.toolPayload ?? {};
     const content = parseJsonObject(message?.content);
-    if (payload?.status === "failed" || content?.ok === false || content?.applied === false || content?.success === false) {
+    if (
+      payload?.status === "failed" ||
+      (typeof payload?.exitCode === "number" && payload.exitCode !== 0) ||
+      (typeof content?.exitCode === "number" && content.exitCode !== 0) ||
+      content?.ok === false ||
+      content?.applied === false ||
+      content?.success === false
+    ) {
       errors.push(toolName || "unknown-tool");
     }
   }
@@ -2079,7 +2086,7 @@ export async function runDialogReadCommand(
       dialogKey: target.dialogKey,
       userId: target.userId,
       title: outputMeta?.title ?? null,
-      cybots: Array.isArray(outputMeta?.cybots) ? outputMeta.cybots : [],
+      agentKeys: Array.isArray(outputMeta?.agentKeys) ? outputMeta.agentKeys : [],
       category: outputMeta?.category ?? null,
       inheritedFromDialogKey: outputMeta?.inheritedFromDialogKey ?? null,
       inheritedFromDialogTitle: outputMeta?.inheritedFromDialogTitle ?? null,

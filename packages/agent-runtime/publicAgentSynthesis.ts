@@ -136,7 +136,7 @@ export function synthesizePublicAgentFromCatalogEntry(
 
 /**
  * 按 agentKey 直接合成：`agent-pub-<可合成 catalogId>` → 记录，其余 null。
- * 单条读端点（`database/server/routes/read.ts`）用它做 DB 缺记录时的兜底。
+ * 单条读端点（`server/database/routes/read.ts`）用它做 DB 缺记录时的兜底。
  */
 export function synthesizePublicAgentFromKey(
   agentKey: string | null | undefined,

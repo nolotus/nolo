@@ -36,6 +36,7 @@ export type DialogTraceUsage = {
 export type DialogTraceModelBucket = {
   model: string;
   modelTier: string;
+  purpose?: string;
   llmCalls: number;
   inputTokens: number;
   cachedTokens: number;
@@ -779,13 +780,20 @@ export function buildDialogTraceReport(
     bucket.outputUnknownRecords += single.outputUnknownRecords;
     usageByModel.set(model, bucket);
   }
+  const resolveBuiltinModelPurpose = (model: string): string | undefined =>
+    usageByModel.size > 1 && /^mimo-v2\.[56]-flash$/i.test(model) ? "title" : undefined;
+
   const byModel: DialogTraceModelBucket[] = [...usageByModel.entries()]
-    .map(([model, aggregate]) => ({
-      model,
-      modelTier: resolveModelTier(model),
-      llmCalls: aggregate.llmCalls,
-      ...toTraceUsage(aggregate),
-    }))
+    .map(([model, aggregate]) => {
+      const purpose = resolveBuiltinModelPurpose(model);
+      return {
+        model,
+        modelTier: resolveModelTier(model),
+        ...(purpose ? { purpose } : {}),
+        llmCalls: aggregate.llmCalls,
+        ...toTraceUsage(aggregate),
+      };
+    })
     .sort((a, b) => b.inputTokens - a.inputTokens || b.llmCalls - a.llmCalls);
 
   // ---- 子 Agent runs ----
@@ -1160,8 +1168,9 @@ export function formatDialogTraceReport(report: DialogTraceReport): string {
     `主对话 tokens: input=${report.root.usage.inputTokens}, cached=${report.root.usage.cachedTokens}, uncached=${report.root.usage.uncachedInputTokens}, output=${report.root.usage.outputTokens}, 命中率=${formatRatio(report.root.usage.cacheHitRatio)}`,
   );
   for (const bucket of report.root.byModel) {
+    const purposeLabel = bucket.purpose === "title" ? " (标题生成)" : bucket.purpose ? ` (${bucket.purpose})` : "";
     lines.push(
-      `  model ${bucket.model} [${bucket.modelTier}]: calls=${bucket.llmCalls}, input=${bucket.inputTokens}, output=${bucket.outputTokens}, 命中率=${formatRatio(bucket.cacheHitRatio)}`,
+      `  model ${bucket.model} [${bucket.modelTier}]${purposeLabel}: calls=${bucket.llmCalls}, input=${bucket.inputTokens}, output=${bucket.outputTokens}, 命中率=${formatRatio(bucket.cacheHitRatio)}`,
     );
   }
   lines.push(

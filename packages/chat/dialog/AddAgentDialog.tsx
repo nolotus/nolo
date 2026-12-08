@@ -5,7 +5,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useTheme } from "app/theme";
 import { Dialog } from "render/web/ui/modal/Dialog";
@@ -18,13 +18,6 @@ import {
 } from "lucide-react";
 import Button from "render/web/ui/Button";
 import { useUserId } from "identity";
-import {
-  initFavorites,
-  useFavoriteAgentIds,
-  useFavoriteFavoritedAtById,
-  useFavoritesInitialized,
-} from "app/favorite/favoriteStore";
-import { useFavoriteDeps } from "app/favorite/useFavoriteDeps";
 import { usePublicAgents } from "ai/agent/hooks/usePublicAgents";
 import { useUserData } from "database/hooks/useUserData";
 import { DataType } from "create/types";
@@ -48,7 +41,6 @@ interface ResolvedModelInfo {
 }
 
 type AddAgentListItem = Record<string, any> & {
-  __isFavorite?: boolean;
   __isOwned?: boolean;
 };
 
@@ -105,10 +97,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
   const { t } = useTranslation(["chat", "translation"]);
   const theme = useTheme();
   const currentUserId = useUserId();
-  const favoriteAgentIds = useFavoriteAgentIds();
-  const favoritedAtById = useFavoriteFavoritedAtById();
-  const favoritesInitialized = useFavoritesInitialized();
-  const favoriteDeps = useFavoriteDeps();
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set());
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -119,12 +107,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
   const cardRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const isSingleSelect = selectionMode === "single";
   const publicAgentFetchLimit = Math.max(limit, 200);
-
-  useEffect(() => {
-    if (isOpen && !favoritesInitialized && favoriteDeps?.token) {
-      void initFavorites(favoriteDeps);
-    }
-  }, [favoriteDeps, favoritesInitialized, isOpen]);
 
   // 关闭时清空选中、搜索与高亮
   useEffect(() => {
@@ -283,7 +265,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
   // 基础列表：exclude → preferredCapabilities/provider 排序 → slice
   // 搜索在其后单独 filter，避免改坏能力优先链路
   const baseAgents = useMemo<AddAgentListItem[]>(() => {
-    const favoriteSet = new Set(favoriteAgentIds.map(String));
     const mergedById = new Map<string, AddAgentListItem>();
     const originalOrder = new Map<string, number>();
 
@@ -296,10 +277,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
       const mergeId = getAgentMergeId(item);
       if (!agentId || !mergeId) return;
 
-      const identifiers = getAgentIdentifiers(item);
-      const isFavorite = identifiers.some((identifier) =>
-        favoriteSet.has(identifier)
-      );
       const isOwned =
         source === "owned" ||
         (!!currentUserId && item?.userId === currentUserId);
@@ -308,7 +285,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
       if (!existing) {
         mergedById.set(mergeId, {
           ...item,
-          __isFavorite: isFavorite,
           __isOwned: isOwned,
         });
         originalOrder.set(mergeId, index);
@@ -323,7 +299,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
       mergedById.set(mergeId, {
         ...(shouldPreferNext ? existing : item),
         ...(shouldPreferNext ? item : existing),
-        __isFavorite: Boolean(existing.__isFavorite || isFavorite),
         __isOwned: Boolean(existing.__isOwned || isOwned),
       });
 
@@ -366,21 +341,13 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
     const result: AddAgentListItem[] = [];
     for (const pKey of sortedProviderKeys) {
       const group = providerGroups.get(pKey)!;
-      const sortable: SortableAgentItem[] = group.map((item) => {
-        const identifiers = getAgentIdentifiers(item);
-        const favAt = identifiers.reduce(
-          (latest, identifier) => Math.max(latest, Number(favoritedAtById[identifier]) || 0),
-          0
-        );
-        return {
-          key: getAgentMergeId(item) || getAgentId(item),
-          favoritedAt: favAt || undefined,
-          isOwned: Boolean(item.__isOwned),
-          isPublic: !item.__isOwned,
-          updatedAt: getAgentTimestamp(item),
-          order: originalOrder.get(getAgentMergeId(item) || getAgentId(item)) ?? undefined,
-        };
-      });
+      const sortable: SortableAgentItem[] = group.map((item) => ({
+        key: getAgentMergeId(item) || getAgentId(item),
+        isOwned: Boolean(item.__isOwned),
+        isPublic: !item.__isOwned,
+        updatedAt: getAgentTimestamp(item),
+        order: originalOrder.get(getAgentMergeId(item) || getAgentId(item)) ?? undefined,
+      }));
       const sortedItems = sortAgentsFavoriteOwnedPublic(sortable);
       const orderMap = new Map(sortedItems.map((s, i) => [s.key, i]));
       const sortedGroup = [...group].sort(
@@ -394,8 +361,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
   }, [
     currentUserId,
     excludeAgentIdSet,
-    favoriteAgentIds,
-    favoritedAtById,
     getAgentId,
     getAgentIdentifiers,
     getAgentMergeId,
@@ -655,11 +620,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
     <div className="state-container empty" role="status">
       <LuSearch size={24} aria-hidden="true" />
       <span>{emptyLabel ?? t("NoAgents")}</span>
-      {!favoritesInitialized && (
-        <span className="state-hint">
-          {t("loadingFavoritesHint", "正在同步收藏…")}
-        </span>
-      )}
     </div>
   );
 
@@ -822,11 +782,6 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
                       {item.model && (
                         <span className="tag">{item.model}</span>
                       )}
-                      {item.__isFavorite && (
-                        <span className="tag tag-highlight">
-                          {t("favoriteAgent", "Favorite")}
-                        </span>
-                      )}
                       {item.__isOwned && (
                         <span className="tag tag-highlight">
                           {t("myAgent", "Mine")}
@@ -837,8 +792,7 @@ const AddAgentDialog: React.FC<AddAgentDialogProps> = ({
                           {t("capabilityMatch", "能力匹配")}
                         </span>
                       )}
-                      {!item.__isFavorite &&
-                        !item.__isOwned &&
+                      {!item.__isOwned &&
                         !isRecommended && (
                           <span className="tag">
                             {t("recommended", "推荐")}

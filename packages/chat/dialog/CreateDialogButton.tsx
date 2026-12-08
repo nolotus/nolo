@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { MessageCirclePlus as LuMessageCirclePlus } from "lucide-react";
 import { useCreateDialog } from "./useCreateDialog";
 import { Tooltip } from "render/web/ui/Tooltip";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { createDialogButtonStyles } from "./createDialogButton.styles";
 
 const Spinner = () => (
@@ -15,7 +15,7 @@ const CreateDialogButton = ({ dialogConfig }: { dialogConfig: any }) => {
   const handleCreateClick = () => {
     createNewDialog({
       agentMode: dialogConfig.agentMode,
-      agents: dialogConfig.cybots,
+      agents: dialogConfig.agentKeys,
     });
   };
 

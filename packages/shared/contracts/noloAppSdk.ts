@@ -3,6 +3,7 @@ import {
   APP_RUNTIME_MAX_PAYLOAD_BYTES,
   APP_RUNTIME_PROTOCOL_VERSION,
   safeParseAppRuntimeResponse,
+  safeParseAppRuntimeStreamChunk,
   utf8ByteLength,
   type AppRuntimeResourceKind,
   type AppSdkOperation,
@@ -174,6 +175,65 @@ export interface NoloAttachmentReadResult {
   bytes: ArrayBuffer;
 }
 
+
+export type NoloAiTier = "fast" | "balanced" | "reasoning";
+export type NoloAiBillingMode = "visitor_pays" | "publisher_sponsored" | "public_metered";
+
+export type NoloAiContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
+
+export interface NoloAiMessage {
+  role: "system" | "user" | "assistant";
+  content: string | ReadonlyArray<NoloAiContentPart>;
+}
+
+export interface NoloAiPromptParams {
+  prompt?: string;
+  system?: string;
+  messages?: ReadonlyArray<NoloAiMessage>;
+  tier?: NoloAiTier;
+  responseFormat?: "text" | "json";
+  maxTokens?: number;
+  temperature?: number;
+  alias?: string;
+}
+
+export interface NoloAiUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+export interface NoloAiStreamChunk {
+  delta: string;
+  reasoningDelta?: string;
+  usage?: NoloAiUsage;
+  finishReason?: string;
+  done?: boolean;
+}
+
+export interface NoloAiCompleteResult {
+  text: string;
+  usage?: NoloAiUsage;
+  finishReason?: string;
+  model?: string;
+  billingMode?: NoloAiBillingMode;
+}
+
+export interface NoloAiJsonResult<T = Record<string, unknown>> extends NoloAiCompleteResult {
+  data: T;
+}
+
+export interface NoloAiStreamOptions extends NoloSdkCallOptions {
+  onDelta?: (delta: string, chunk: NoloAiStreamChunk) => void;
+}
+
+export interface NoloAiClient {
+  complete(params: NoloAiPromptParams, options?: NoloSdkCallOptions): Promise<NoloAiCompleteResult>;
+  json<T = Record<string, unknown>>(params: NoloAiPromptParams, options?: NoloSdkCallOptions): Promise<NoloAiJsonResult<T>>;
+  stream(params: NoloAiPromptParams, options?: NoloAiStreamOptions): AsyncIterable<NoloAiStreamChunk>;
+}
+
 export interface NoloAppRuntimeTransport {
   invoke<T = unknown>(
     alias: string,
@@ -181,6 +241,12 @@ export interface NoloAppRuntimeTransport {
     payload: Record<string, unknown>,
     options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
   ): Promise<T>;
+  invokeStream?(
+    alias: string,
+    operation: AppSdkOperation,
+    payload: Record<string, unknown>,
+    options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
+  ): AsyncIterable<NoloAiStreamChunk>;
   close?(): void;
 }
 
@@ -242,6 +308,7 @@ export interface NoloAuthClient {
 
 export interface NoloAppSdk {
   auth: NoloAuthClient;
+  ai: NoloAiClient;
   table(alias: string): NoloTableClient;
   page(alias: string): NoloPageClient;
   attachment(alias: string): NoloAttachmentClient;
@@ -250,12 +317,87 @@ export interface NoloAppSdk {
   close(): void;
 }
 
+function parseAiJsonResponse<T>(text: string): T {
+  const cleaned = text.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  const arrStart = cleaned.indexOf("[");
+  const arrEnd = cleaned.lastIndexOf("]");
+  const slice =
+    start !== -1 && end > start && (arrStart === -1 || start < arrStart)
+      ? cleaned.slice(start, end + 1)
+      : arrStart !== -1 && arrEnd > arrStart
+        ? cleaned.slice(arrStart, arrEnd + 1)
+        : cleaned;
+  try {
+    return JSON.parse(slice) as T;
+  } catch {
+    throw new NoloSdkError("INVALID_JSON_RESPONSE", "AI response did not contain valid JSON");
+  }
+}
+
 export function createNoloAppSdk(config: { transport: NoloAppRuntimeTransport }): NoloAppSdk {
   const { transport } = config;
   return {
     auth: {
       getUser: (options) =>
         transport.invoke<NoloAppUser | null>("self", "getUser", {}, { ...options, resourceKind: "auth" }),
+    },
+    ai: {
+      complete: (params, options) => {
+        const { alias = "default", ...rest } = params;
+        return transport.invoke<NoloAiCompleteResult>(
+          alias,
+          "complete",
+          rest as Record<string, unknown>,
+          { ...options, resourceKind: "ai" },
+        );
+      },
+      async json<T = Record<string, unknown>>(params: NoloAiPromptParams, options?: NoloSdkCallOptions): Promise<NoloAiJsonResult<T>> {
+        const { alias = "default", ...rest } = params;
+        const result = await transport.invoke<NoloAiCompleteResult>(
+          alias,
+          "complete",
+          { ...rest, responseFormat: "json" } as Record<string, unknown>,
+          { ...options, resourceKind: "ai" },
+        );
+        return { ...result, data: parseAiJsonResponse<T>(result.text ?? "") };
+      },
+      stream(params: NoloAiPromptParams, options?: NoloAiStreamOptions): AsyncIterable<NoloAiStreamChunk> {
+        const { alias = "default", ...rest } = params;
+        const onDelta = options?.onDelta;
+        return {
+          async *[Symbol.asyncIterator]() {
+            if (transport.invokeStream) {
+              for await (const chunk of transport.invokeStream(
+                alias,
+                "stream",
+                rest as Record<string, unknown>,
+                { ...options, resourceKind: "ai" },
+              )) {
+                if (chunk.delta && onDelta) onDelta(chunk.delta, chunk);
+                yield chunk;
+              }
+              return;
+            }
+            // Graceful fallback when transport only supports unary invoke
+            const result = await transport.invoke<NoloAiCompleteResult>(
+              alias,
+              "complete",
+              rest as Record<string, unknown>,
+              { ...options, resourceKind: "ai" },
+            );
+            const finalChunk: NoloAiStreamChunk = {
+              delta: result.text ?? "",
+              usage: result.usage,
+              finishReason: result.finishReason,
+              done: true,
+            };
+            if (finalChunk.delta && onDelta) onDelta(finalChunk.delta, finalChunk);
+            yield finalChunk;
+          },
+        };
+      },
     },
     table(alias: string): NoloTableClient {
       return {
@@ -425,6 +567,105 @@ export function createHttpAppRuntimeTransport(config: {
         options?.signal?.removeEventListener("abort", onExternalAbort);
       }
     },
+    invokeStream(
+      alias: string,
+      operation: AppSdkOperation,
+      payload: Record<string, unknown>,
+      options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
+    ): AsyncIterable<NoloAiStreamChunk> {
+      return {
+        async *[Symbol.asyncIterator]() {
+          if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+            throw new NoloSdkError("PAYLOAD_TOO_LARGE", "Runtime request payload exceeds 64KB limit", 413);
+          }
+          const kind = options?.resourceKind ?? "ai";
+          const authHeaders = config.getAuthHeaders ? await config.getAuthHeaders() : {};
+          const url = `${baseUrl}/api/apps/${encodeURIComponent(config.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(alias)}/${encodeURIComponent(operation)}`;
+          const controller = new AbortController();
+          const timeoutMs = options?.timeoutMs ?? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000);
+          let timer = setTimeout(() => controller.abort(), timeoutMs);
+          const resetTimer = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => controller.abort(), timeoutMs);
+          };
+          const onExternalAbort = () => controller.abort();
+          options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+          try {
+            const res = await fetchImpl(url, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "text/event-stream",
+                ...(config.deploymentId ? { "X-Nolo-Deployment-Id": config.deploymentId } : {}),
+                ...authHeaders,
+              },
+              body: JSON.stringify(payload ?? {}),
+              signal: controller.signal,
+            });
+            if (!res.ok) {
+              const body = (await res.json().catch(() => null)) as Record<string, any> | null;
+              throw new NoloSdkError(
+                typeof body?.code === "string" ? body.code : `HTTP_${res.status}`,
+                typeof body?.error === "string"
+                  ? body.error
+                  : typeof body?.message === "string"
+                    ? body.message
+                    : `Runtime stream failed (${res.status})`,
+                res.status,
+              );
+            }
+            if (!res.body) {
+              const body = (await res.json().catch(() => null)) as Record<string, any> | null;
+              const data = (body?.data ?? body ?? {}) as NoloAiCompleteResult;
+              yield { delta: data.text ?? "", usage: data.usage, finishReason: data.finishReason, done: true };
+              return;
+            }
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              resetTimer();
+              buffer += decoder.decode(value, { stream: true });
+              let nl: number;
+              while ((nl = buffer.indexOf("\n")) !== -1) {
+                const line = buffer.slice(0, nl).trim();
+                buffer = buffer.slice(nl + 1);
+                if (!line.startsWith("data:")) continue;
+                const raw = line.slice(5).trim();
+                if (!raw || raw === "[DONE]") continue;
+                try {
+                  const parsed = JSON.parse(raw) as Record<string, any>;
+                  const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+                  const reasoningDelta = typeof parsed.reasoningDelta === "string" ? parsed.reasoningDelta : undefined;
+                  if (delta || reasoningDelta || parsed.usage || parsed.finishReason) {
+                    yield {
+                      delta,
+                      ...(reasoningDelta ? { reasoningDelta } : {}),
+                      ...(parsed.usage ? { usage: parsed.usage } : {}),
+                      ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
+                    };
+                  }
+                } catch {
+                  // Ignore malformed SSE comment/keepalive frame
+                }
+              }
+            }
+          } catch (err) {
+            if (err instanceof NoloSdkError) throw err;
+            if ((err as Error)?.name === "AbortError") {
+              throw new NoloSdkError("ABORTED", "Runtime stream aborted or timed out");
+            }
+            throw new NoloSdkError("NETWORK_ERROR", (err as Error)?.message ?? "Runtime stream failed");
+          } finally {
+            clearTimeout(timer);
+            options?.signal?.removeEventListener("abort", onExternalAbort);
+          }
+        },
+      };
+    },
   };
 }
 
@@ -437,10 +678,31 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
   let seq = 0;
   const pending = new Map<
     string,
-    { resolve: (val: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+    {
+      resolve: (val: any) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+      onChunk?: (chunk: NoloAiStreamChunk) => void;
+      resetTimer?: () => void;
+    }
   >();
 
   port.onmessage = (event: MessageEvent) => {
+    const chunkParsed = safeParseAppRuntimeStreamChunk(event.data);
+    if (chunkParsed.success) {
+      const cmsg = chunkParsed.output;
+      const entry = pending.get(cmsg.requestId);
+      if (entry?.onChunk) {
+        entry.resetTimer?.();
+        entry.onChunk({
+          delta: cmsg.delta ?? "",
+          ...(cmsg.reasoningDelta ? { reasoningDelta: cmsg.reasoningDelta } : {}),
+          ...(cmsg.usage ? { usage: cmsg.usage } : {}),
+          ...(cmsg.finishReason ? { finishReason: cmsg.finishReason } : {}),
+        });
+      }
+      return;
+    }
     const parsed = safeParseAppRuntimeResponse(event.data);
     if (!parsed.success) return;
     const msg = parsed.output;
@@ -521,6 +783,117 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
           payload,
         });
       });
+    },
+    invokeStream(
+      alias: string,
+      operation: AppSdkOperation,
+      payload: Record<string, unknown>,
+      options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
+    ): AsyncIterable<NoloAiStreamChunk> {
+      return {
+        async *[Symbol.asyncIterator]() {
+          if (closed) {
+            throw new NoloSdkError("CHANNEL_CLOSED", "App runtime channel is closed");
+          }
+          if (options?.signal?.aborted) {
+            throw new NoloSdkError("ABORTED", "Request aborted");
+          }
+          if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+            throw new NoloSdkError("PAYLOAD_TOO_LARGE", "Runtime request payload exceeds 64KB limit", 413);
+          }
+
+          const requestId = `req_${++seq}_${Date.now()}`;
+          const timeoutMs = options?.timeoutMs ?? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000);
+          const queue: NoloAiStreamChunk[] = [];
+          let finished = false;
+          let streamErr: Error | null = null;
+          let wake: (() => void) | null = null;
+          const notify = () => {
+            const fn = wake;
+            wake = null;
+            fn?.();
+          };
+
+          const entry: {
+            resolve: (val: any) => void;
+            reject: (err: Error) => void;
+            timer: ReturnType<typeof setTimeout>;
+            onChunk: (chunk: NoloAiStreamChunk) => void;
+            resetTimer: () => void;
+          } = {
+            resolve: () => {
+              options?.signal?.removeEventListener("abort", onAbort);
+              finished = true;
+              notify();
+            },
+            reject: (err) => {
+              options?.signal?.removeEventListener("abort", onAbort);
+              streamErr = err;
+              finished = true;
+              notify();
+            },
+            timer: setTimeout(() => {
+              pending.delete(requestId);
+              streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
+              finished = true;
+              notify();
+            }, timeoutMs),
+            onChunk: (chunk) => {
+              queue.push(chunk);
+              notify();
+            },
+            resetTimer: () => {
+              clearTimeout(entry.timer);
+              entry.timer = setTimeout(() => {
+                pending.delete(requestId);
+                streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
+                finished = true;
+                notify();
+              }, timeoutMs);
+            },
+          };
+
+          const onAbort = () => {
+            if (!pending.has(requestId)) return;
+            pending.delete(requestId);
+            clearTimeout(entry.timer);
+            streamErr = new NoloSdkError("ABORTED", "Runtime stream aborted");
+            finished = true;
+            notify();
+          };
+          options?.signal?.addEventListener("abort", onAbort, { once: true });
+          pending.set(requestId, entry);
+
+          port.postMessage({
+            version: APP_RUNTIME_PROTOCOL_VERSION,
+            type: "nolo:runtime:request",
+            requestId,
+            resourceKind: options?.resourceKind ?? "ai",
+            alias,
+            operation,
+            payload,
+          });
+
+          try {
+            while (true) {
+              while (queue.length > 0) {
+                yield queue.shift()!;
+              }
+              if (streamErr) throw streamErr;
+              if (finished) return;
+              await new Promise<void>((r) => {
+                wake = r;
+              });
+            }
+          } finally {
+            options?.signal?.removeEventListener("abort", onAbort);
+            if (pending.has(requestId)) {
+              clearTimeout(entry.timer);
+              pending.delete(requestId);
+            }
+          }
+        },
+      };
     },
     close() {
       if (closed) return;

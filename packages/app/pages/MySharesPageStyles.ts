@@ -16,8 +16,6 @@ export const mySharesPageStyles = stylex.create({
   coverPage: { color: "#0f766e", backgroundImage: "linear-gradient(135deg, rgba(13, 148, 136, 0.10), rgba(34, 197, 94, 0.12))" },
   coverApp: { color: "#7c3aed", backgroundImage: "linear-gradient(135deg, rgba(124, 58, 237, 0.10), rgba(236, 72, 153, 0.10))" },
   coverTable: { color: "#0f766e", backgroundImage: "linear-gradient(135deg, rgba(20, 184, 166, 0.11), rgba(14, 165, 233, 0.12))" },
-  coverImageType: { color: "#c2410c", backgroundImage: "linear-gradient(135deg, rgba(249, 115, 22, 0.13), rgba(234, 179, 8, 0.14))" },
-  coverCybot: { color: "#4338ca", backgroundImage: "linear-gradient(135deg, rgba(67, 56, 202, 0.11), rgba(6, 182, 212, 0.12))" },
   itemMain: { width: "100%", flexGrow: 1, flexShrink: 1, flexBasis: "auto", minWidth: 0, paddingTop: "14px", paddingRight: "14px", paddingBottom: "16px", paddingLeft: "14px", display: "flex", flexDirection: "column" },
   itemTitle: { display: "-webkit-box", fontSize: "var(--fontSize-base)", fontWeight: 700, color: "var(--text)", textDecoration: "none", overflow: "hidden", lineHeight: 1.35, minHeight: "2.7em", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, ":hover": { color: "var(--primary)" } },
   itemMeta: { display: "flex", alignItems: "center", flexWrap: "wrap", rowGap: "7px", columnGap: "7px", marginTop: "10px", fontSize: "var(--fontSize-sm)", color: "var(--textSecondary)" },
@@ -33,4 +31,4 @@ export const mySharesPageStyles = stylex.create({
   mobileList: { gridTemplateColumns: "1fr" },
 });
 
-export const coverStyles = { dialog: mySharesPageStyles.coverDialog, page: mySharesPageStyles.coverPage, app: mySharesPageStyles.coverApp, table: mySharesPageStyles.coverTable, image: mySharesPageStyles.coverImageType, cybot: mySharesPageStyles.coverCybot } as const;
+export const coverStyles = { dialog: mySharesPageStyles.coverDialog, page: mySharesPageStyles.coverPage, app: mySharesPageStyles.coverApp, table: mySharesPageStyles.coverTable } as const;

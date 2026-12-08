@@ -1,10 +1,7 @@
 /** Explore destination categories. Stable URLs support deep links/back navigation. */
 export const EXPLORE_CATEGORIES = [
   "agent",
-  "dialog",
-  "article",
   "app",
-  "user",
   "plugin",
   "skill",
   "my-shares",

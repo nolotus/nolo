@@ -4,7 +4,7 @@
 // Entity fallback lives in spaceCurrentSelectors.ts to avoid circular deps.
 
 import { useSyncExternalStore } from "react";
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 import { normalizeSpaceId } from "./spaceKeys";
 import type { SpaceViewMode } from "./types";
 

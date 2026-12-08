@@ -6,7 +6,7 @@
  * share exact route paths, auth modes, and runtime Valibot validation schemas.
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const MCP_CONNECTION_API_PATHS = Object.freeze({
   connections: "/api/mcp/connections",

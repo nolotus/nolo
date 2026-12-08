@@ -28,7 +28,6 @@ export const buildMessageMetadata = (
     const rawName = asTrimmedString(agentConfig?.name);
     return {
         agentKey: agentConfig.dbKey,
-        cybotKey: agentConfig.dbKey,
         ...(rawName ? { agentName: rawName } : {}),
     };
 };

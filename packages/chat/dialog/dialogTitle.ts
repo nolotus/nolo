@@ -184,14 +184,22 @@ const pickLeadingClause = (value: string): string => {
   return firstLine;
 };
 
+const RAW_TOOL_CALL_BLOCK_RE = /<tool_call\b[\s\S]*?(?:<\/tool_call>|$)/gi;
+
+const stripRawToolMarkup = (value: string): string =>
+  value.replace(RAW_TOOL_CALL_BLOCK_RE, " ").trim();
+
 export const normalizeDialogTitle = (
   rawTitle: unknown,
   maxChars = GENERATED_DIALOG_TITLE_MAX_CHARS
 ): string => {
   if (typeof rawTitle !== "string") return "";
 
+  const withoutToolMarkup = stripRawToolMarkup(rawTitle);
+  if (!withoutToolMarkup) return "";
+
   const normalized = stripTitleFormatting(
-    compactWhitespace(toSingleLine(rawTitle))
+    compactWhitespace(toSingleLine(withoutToolMarkup))
   );
   if (!normalized) return "";
 

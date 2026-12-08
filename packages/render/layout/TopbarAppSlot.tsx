@@ -1,7 +1,7 @@
 import "./layout.css";
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import ReactDOM from "react-dom";
-import { Link } from "app/routing";
+import { Link } from "app-contracts/routing";
 import {
   History as LuHistory,
   RefreshCw as LuRefreshCw,
@@ -15,7 +15,7 @@ import {
   EllipsisVertical as LuEllipsisVertical,
   Share2 as LuShare2,
 } from "lucide-react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { useClickOutside } from "app/hooks/useClickOutside";
 import type { AppDetail } from "app/hooks/useAppDetail";
 

@@ -1,4 +1,4 @@
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import type { GuidedAgentDraft } from "ai/agent/guidedCreation/types";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalJsonRecord } from "../messages/parseJsonRecord";

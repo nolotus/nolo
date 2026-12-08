@@ -119,3 +119,16 @@ export async function readWorkContexts(db: any, scope: WorkContextScope, query: 
   items.sort((a, b) => Number(b.value.dialogIds.includes(scope.dialogId)) - Number(a.value.dialogIds.includes(scope.dialogId)) || b.updatedAt.localeCompare(a.updatedAt) || a.activityId.localeCompare(b.activityId));
   return { items: items.slice(0, limit), hasMore: items.length > limit };
 }
+
+/** Keep recorded steps searchable and intact in storage, but not current in tool replies. */
+export function projectWorkContextQuery(page: WorkContextPage) {
+  return {
+    ...page,
+    items: page.items.map((item) => {
+      const { status } = item.value;
+      if (!isClosedWorkStatus(status)) return item;
+      const { nextStep, openItems, ...value } = item.value;
+      return { ...item, value: { ...value, historicalSteps: { nextStep, openItems } } };
+    }),
+  };
+}

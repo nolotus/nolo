@@ -9,7 +9,7 @@
 
 import { useSelector } from "core/plainStoreReact";
 import { selectEntities } from "database/dbSlice";
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 
 import { getCurrentSpace } from "./spaceCurrentSelectors";
 import { useStoreSnapshot } from "./spaceCurrentStore";

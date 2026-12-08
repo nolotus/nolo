@@ -94,8 +94,6 @@ import {
 } from "./category/queryContentsByCategoryTool";
 
 // 数据操作
-import { importDataFunctionSchema, importDataFunc } from "./importDataTool";
-import { executeSqlFunctionSchema, executeSqlFunc } from "./executeSqlTool";
 import { readFunctionSchema, readFunc } from "./readTool";
 import {
   listUserSpacesFunctionSchema,
@@ -1188,33 +1186,6 @@ const baseToolDefinitions: ToolDefinition[] = [
     riskLevel: "medium",
     costLevel: "low",
     defaultConsent: "ask",
-  },
-  {
-    id: "importData",
-    schema: importDataFunctionSchema,
-    executor: importDataFunc,
-    description: {
-      name: "importData",
-      description: "将用户上传的文件数据导入数据库表",
-      category: "数据操作",
-    },
-    behavior: "data",
-    uiGroup: "data",
-    capability: "space_context",
-    riskLevel: "low",
-    costLevel: "medium",
-  },
-  {
-    id: "executeSql",
-    schema: executeSqlFunctionSchema,
-    executor: executeSqlFunc,
-    description: {
-      name: "executeSql",
-      description: "直接执行 SQL 语句",
-      category: "数据操作",
-    },
-    behavior: "data",
-    uiGroup: "data",
   },
   {
     id: "read",

@@ -128,8 +128,6 @@ export default {
           permissions: {
             title: "Permissions - {{username}}",
             titleFallback: "Permissions",
-            partialFailure:
-              "Failed to update permissions on some remote servers",
             toggledOn: "Enabled {{label}} permission",
             toggledOff: "Disabled {{label}} permission",
             updateFailed:
@@ -406,12 +404,9 @@ export default {
             composeHint: "Send a one-time message to selected users or everyone eligible to receive it.",
             loading: "Loading delivery report…",
             unavailable: "Delivery data is unavailable. Refresh to try again.",
-            coverageSummary: "Observed {{responded}}/{{total}} servers",
-            partialCoverage: "{{failed}} server(s) did not respond ({{servers}}). Totals and samples below reflect only the {{responded}} responding server(s).",
-            noFailuresObserved: "No failure samples returned for the responding servers; failed servers were not observed.",
             sampleCapNotice: "Showing the latest {{shown}} of {{total}} failure samples returned by the report; alerts above count all {{total}}.",
-            actionScopeHint: "Write actions apply across all {{count}} configured servers ({{servers}}), not only the 7-day samples below.",
-            replayScopeHint: "Resend reengagement scans the last 30 days across all configured servers.",
+            actionScopeHint: "Write actions apply to the current server ({{server}}), not only the 7-day samples below.",
+            replayScopeHint: "Resend reengagement scans the last 30 days on the current server.",
             dayBreakdownHint: "Click a date to inspect per-type sent / failed / retried counts.",
           },
           title: "Email dispatch center",
@@ -471,59 +466,31 @@ export default {
             authFailed: "Authentication failed. Please sign in again.",
             noServers: "No server is configured",
             reportFetchFailed: "Failed to fetch report: {{server}}",
-            allReportsFailed: "Failed to fetch reports from all servers",
-            partialReports:
-              "{{count}} server reports failed; showing aggregated data from available nodes",
             reportFailed: "Failed to fetch the report",
             retryTriggerFailed: "Failed to trigger retry: {{server}}",
-            allRetryFailed: "Failed to trigger retry on all servers",
-            retryResult:
-              "Triggered retry queues on {{success}} servers, {{failed}} failed",
-            retryResultAll: "Triggered retry queues on {{success}} servers",
+            retryResultAll: "Triggered retry queue on the current server",
             retryFailed: "Failed to trigger retry",
             preReportFailed:
               "Failed to fetch report before resend: {{server}}",
-            allPreReportFailed:
-              "All server reports failed; cannot safely resend",
-            noResendTargets:
-              "No reengagement users need resending ({{count}} server reports failed)",
             noResendTargetsAll: "No reengagement users need resending",
             replayFailed: "Resend failed: {{server}}",
-            replayAllFailed:
-              "Resend failed: all planned nodes failed to respond",
-            replayResult:
-              "reengagement resend done: planned {{planned}}, succeeded {{replayed}}, queued {{queued}}, failed {{failed}}, cooldown-skipped {{skipped}} ({{degraded}} servers degraded)",
             replayResultNoDegraded:
               "reengagement resend done: planned {{planned}}, succeeded {{replayed}}, queued {{queued}}, failed {{failed}}, cooldown-skipped {{skipped}}",
             replayError: "Resend failed",
             pauseFailed: "Failed to pause low-balance-reminder: {{server}}",
-            allPauseFailed:
-              "Failed to pause low-balance-reminder on all servers",
-            pauseResult:
-              "Paused low-balance-reminder on {{success}} servers, {{failed}} failed",
-            pauseResultAll:
-              "Paused low-balance-reminder ({{success}} servers)",
+            pauseResultAll: "Paused low-balance-reminder on the current server",
             pauseError: "Failed to pause low-balance-reminder",
             unfreezeFailed: "Failed to unfreeze email: {{server}}",
-            allUnfreezeFailed: "Failed to unfreeze email on all servers",
-            unfreezeResult:
-              "Unfroze email on {{success}} servers, {{failed}} failed",
-            unfreezeResultAll: "Unfroze email ({{success}} servers)",
+            unfreezeResultAll: "Unfroze email delivery on the current server",
             unfreezeError: "Failed to unfreeze email delivery",
             segmentRequired:
               "Please fill in the reengagement Marketing Segment ID first",
             modeUpdateFailed:
               "Failed to update reengagement delivery mode: {{server}}",
-            allModeUpdateFailed:
-              "Failed to update reengagement delivery mode on all servers",
-            modeMarketingResult:
-              "Enabled reengagement Marketing on {{success}} servers (segment: {{segment}}), {{failed}} failed",
             modeMarketingResultAll:
-              "Enabled reengagement Marketing (segment: {{segment}}, {{success}} servers)",
-            modeTransactionalResult:
-              "Switched reengagement back to Transactional on {{success}} servers, {{failed}} failed",
+              "Enabled reengagement Marketing (segment: {{segment}})",
             modeTransactionalResultAll:
-              "Switched reengagement back to Transactional ({{success}} servers)",
+              "Switched reengagement back to Transactional",
             modeUpdateError:
               "Failed to update reengagement delivery mode",
           },
@@ -675,7 +642,6 @@ export default {
           permissions: {
             title: "权限设置 - {{username}}",
             titleFallback: "权限设置",
-            partialFailure: "部分远端服务器更新权限失败",
             toggledOn: "已开启{{label}}权限",
             toggledOff: "已关闭{{label}}权限",
             updateFailed: "更新权限失败，请检查网络后重试",
@@ -943,12 +909,9 @@ export default {
             composeHint: "向指定用户或所有符合接收条件的用户发送一次性邮件。",
             loading: "正在加载发送报表…",
             unavailable: "暂时无法获取投递数据，请刷新重试。",
-            coverageSummary: "已覆盖 {{responded}}/{{total}} 台服务器",
-            partialCoverage: "{{failed}} 台服务器未响应（{{servers}}），下方统计与样本仅包含已响应的 {{responded}} 台。",
-            noFailuresObserved: "已响应节点未返回失败样本，未响应节点的投递状态未知。",
             sampleCapNotice: "下表仅展示报表返回的 {{total}} 条失败样本中最新的 {{shown}} 条；上方告警已统计全部 {{total}} 条。",
-            actionScopeHint: "以下操作会作用于全部 {{count}} 台已配置服务器（{{servers}}），而非仅限于下方展示的 7 天样本。",
-            replayScopeHint: "一键补发 reengagement 会单独拉取全部服务器近 30 天记录来筛查待补发用户。",
+            actionScopeHint: "以下操作会作用于当前服务器（{{server}}），而非仅限于下方展示的 7 天样本。",
+            replayScopeHint: "一键补发 reengagement 会单独拉取当前服务器近 30 天记录来筛查待补发用户。",
             dayBreakdownHint: "点击日期可展开当天各邮件用途的成功 / 失败 / 重试明细。",
           },
           title: "邮件调度中心",
@@ -1006,52 +969,27 @@ export default {
             authFailed: "鉴权失败，请重新登录后重试",
             noServers: "未配置可用服务器",
             reportFetchFailed: "报表拉取失败: {{server}}",
-            allReportsFailed: "所有服务器报表拉取失败",
-            partialReports:
-              "已有 {{count}} 台服务器报表拉取失败，当前展示可用节点汇总",
             reportFailed: "拉取报表失败",
             retryTriggerFailed: "重试触发失败: {{server}}",
-            allRetryFailed: "所有服务器重试触发失败",
-            retryResult:
-              "已触发 {{success}} 台服务器重试队列，{{failed}} 台失败",
-            retryResultAll: "已触发 {{success}} 台服务器重试队列",
+            retryResultAll: "已触发当前服务器重试队列",
             retryFailed: "触发重试失败",
             preReportFailed: "补发前报表拉取失败: {{server}}",
-            allPreReportFailed: "所有服务器报表拉取失败，无法安全补发",
-            noResendTargets:
-              "未发现需要补发的 reengagement 用户（{{count}} 台服务器报表拉取失败）",
             noResendTargetsAll: "未发现需要补发的 reengagement 用户",
             replayFailed: "一键补发失败: {{server}}",
-            replayAllFailed: "补发执行失败：所有计划节点都请求失败",
-            replayResult:
-              "reengagement 补发完成：计划 {{planned}}，成功 {{replayed}}，入队 {{queued}}，失败 {{failed}}，冷却跳过 {{skipped}}（{{degraded}} 台服务器异常）",
             replayResultNoDegraded:
               "reengagement 补发完成：计划 {{planned}}，成功 {{replayed}}，入队 {{queued}}，失败 {{failed}}，冷却跳过 {{skipped}}",
             replayError: "一键补发失败",
             pauseFailed: "关闭低余额提醒失败: {{server}}",
-            allPauseFailed: "所有服务器都未成功关闭低余额提醒",
-            pauseResult:
-              "已在 {{success}} 台服务器关闭 low-balance-reminder，{{failed}} 台失败",
-            pauseResultAll:
-              "已临时关闭 low-balance-reminder（共 {{success}} 台服务器）",
+            pauseResultAll: "已临时关闭 low-balance-reminder",
             pauseError: "关闭低余额提醒失败",
             unfreezeFailed: "解除邮件冻结失败: {{server}}",
-            allUnfreezeFailed: "所有服务器都未成功解除邮件冻结",
-            unfreezeResult:
-              "已在 {{success}} 台服务器解除邮件冻结，{{failed}} 台失败",
-            unfreezeResultAll: "已解除邮件冻结（共 {{success}} 台服务器）",
+            unfreezeResultAll: "已解除邮件冻结",
             unfreezeError: "解除邮件冻结失败",
             segmentRequired: "请先填写 reengagement Marketing Segment ID",
             modeUpdateFailed: "更新 reengagement 投递模式失败: {{server}}",
-            allModeUpdateFailed: "所有服务器都未成功更新 reengagement 投递模式",
-            modeMarketingResult:
-              "已在 {{success}} 台服务器启用 reengagement Marketing（segment: {{segment}}），{{failed}} 台失败",
             modeMarketingResultAll:
-              "已启用 reengagement Marketing（segment: {{segment}}，共 {{success}} 台服务器）",
-            modeTransactionalResult:
-              "已在 {{success}} 台服务器切回 reengagement Transactional，{{failed}} 台失败",
-            modeTransactionalResultAll:
-              "已切回 reengagement Transactional（共 {{success}} 台服务器）",
+              "已启用 reengagement Marketing（segment: {{segment}}）",
+            modeTransactionalResultAll: "已切回 reengagement Transactional",
             modeUpdateError: "更新 reengagement 投递模式失败",
           },
         },
@@ -1201,7 +1139,6 @@ export default {
           permissions: {
             title: "權限設定 - {{username}}",
             titleFallback: "權限設定",
-            partialFailure: "部分遠端伺服器更新權限失敗",
             toggledOn: "已開啟{{label}}權限",
             toggledOff: "已關閉{{label}}權限",
             updateFailed: "更新權限失敗，請檢查網路後重試",
@@ -1469,12 +1406,9 @@ export default {
             composeHint: "向指定使用者或所有符合接收條件的使用者寄送一次性郵件。",
             loading: "正在載入寄送報表…",
             unavailable: "暫時無法取得投遞資料，請重新整理後再試。",
-            coverageSummary: "已涵蓋 {{responded}}/{{total}} 台伺服器",
-            partialCoverage: "{{failed}} 台伺服器未回應（{{servers}}），下方統計與樣本僅包含已回應的 {{responded}} 台。",
-            noFailuresObserved: "已回應節點未回傳失敗樣本，未回應節點的投遞狀態未知。",
             sampleCapNotice: "下表僅顯示報表回傳的 {{total}} 筆失敗樣本中最新的 {{shown}} 筆；上方警示已統計全部 {{total}} 筆。",
-            actionScopeHint: "以下操作會套用至全部 {{count}} 台已設定伺服器（{{servers}}），而非僅限於下方顯示的 7 天樣本。",
-            replayScopeHint: "一鍵補發 reengagement 會單獨擷取全部伺服器近 30 天紀錄以篩選待補發使用者。",
+            actionScopeHint: "以下操作會套用至目前伺服器（{{server}}），而非僅限於下方顯示的 7 天樣本。",
+            replayScopeHint: "一鍵補發 reengagement 會單獨擷取目前伺服器近 30 天紀錄以篩選待補發使用者。",
             dayBreakdownHint: "點擊日期可展開當天各郵件用途的成功 / 失敗 / 重試明細。",
           },
           title: "郵件調度中心",
@@ -1532,52 +1466,27 @@ export default {
             authFailed: "驗證失敗，請重新登入後重試",
             noServers: "未設定可用伺服器",
             reportFetchFailed: "報表拉取失敗: {{server}}",
-            allReportsFailed: "所有伺服器報表拉取失敗",
-            partialReports:
-              "已有 {{count}} 台伺服器報表拉取失敗，目前展示可用節點彙總",
             reportFailed: "拉取報表失敗",
             retryTriggerFailed: "重試觸發失敗: {{server}}",
-            allRetryFailed: "所有伺服器重試觸發失敗",
-            retryResult:
-              "已觸發 {{success}} 台伺服器重試佇列，{{failed}} 台失敗",
-            retryResultAll: "已觸發 {{success}} 台伺服器重試佇列",
+            retryResultAll: "已觸發目前伺服器重試佇列",
             retryFailed: "觸發重試失敗",
             preReportFailed: "補發前報表拉取失敗: {{server}}",
-            allPreReportFailed: "所有伺服器報表拉取失敗，無法安全補發",
-            noResendTargets:
-              "未發現需要補發的 reengagement 用戶（{{count}} 台伺服器報表拉取失敗）",
             noResendTargetsAll: "未發現需要補發的 reengagement 用戶",
             replayFailed: "一鍵補發失敗: {{server}}",
-            replayAllFailed: "補發執行失敗：所有計畫節點都請求失敗",
-            replayResult:
-              "reengagement 補發完成：計畫 {{planned}}，成功 {{replayed}}，入隊 {{queued}}，失敗 {{failed}}，冷卻跳過 {{skipped}}（{{degraded}} 台伺服器異常）",
             replayResultNoDegraded:
               "reengagement 補發完成：計畫 {{planned}}，成功 {{replayed}}，入隊 {{queued}}，失敗 {{failed}}，冷卻跳過 {{skipped}}",
             replayError: "一鍵補發失敗",
             pauseFailed: "關閉低餘額提醒失敗: {{server}}",
-            allPauseFailed: "所有伺服器都未成功關閉低餘額提醒",
-            pauseResult:
-              "已在 {{success}} 台伺服器關閉 low-balance-reminder，{{failed}} 台失敗",
-            pauseResultAll:
-              "已暫時關閉 low-balance-reminder（共 {{success}} 台伺服器）",
+            pauseResultAll: "已暫時關閉 low-balance-reminder",
             pauseError: "關閉低餘額提醒失敗",
             unfreezeFailed: "解除郵件凍結失敗: {{server}}",
-            allUnfreezeFailed: "所有伺服器都未成功解除郵件凍結",
-            unfreezeResult:
-              "已在 {{success}} 台伺服器解除郵件凍結，{{failed}} 台失敗",
-            unfreezeResultAll: "已解除郵件凍結（共 {{success}} 台伺服器）",
+            unfreezeResultAll: "已解除郵件凍結",
             unfreezeError: "解除郵件凍結失敗",
             segmentRequired: "請先填寫 reengagement Marketing Segment ID",
             modeUpdateFailed: "更新 reengagement 投遞模式失敗: {{server}}",
-            allModeUpdateFailed: "所有伺服器都未成功更新 reengagement 投遞模式",
-            modeMarketingResult:
-              "已在 {{success}} 台伺服器啟用 reengagement Marketing（segment: {{segment}}），{{failed}} 台失敗",
             modeMarketingResultAll:
-              "已啟用 reengagement Marketing（segment: {{segment}}，共 {{success}} 台伺服器）",
-            modeTransactionalResult:
-              "已在 {{success}} 台伺服器切回 reengagement Transactional，{{failed}} 台失敗",
-            modeTransactionalResultAll:
-              "已切回 reengagement Transactional（共 {{success}} 台伺服器）",
+              "已啟用 reengagement Marketing（segment: {{segment}}）",
+            modeTransactionalResultAll: "已切回 reengagement Transactional",
             modeUpdateError: "更新 reengagement 投遞模式失敗",
           },
         },
@@ -1729,7 +1638,6 @@ export default {
           permissions: {
             title: "権限設定 - {{username}}",
             titleFallback: "権限設定",
-            partialFailure: "一部のリモートサーバーで権限の更新に失敗しました",
             toggledOn: "{{label}}権限を有効にしました",
             toggledOff: "{{label}}権限を無効にしました",
             updateFailed: "権限の更新に失敗しました。ネットワークを確認してください。",
@@ -2001,12 +1909,9 @@ export default {
             composeHint: "指定ユーザー、または受信条件を満たす全ユーザーにメールを一度送信します。",
             loading: "配信レポートの読み込み中…",
             unavailable: "配信データを取得できません。更新して再試行してください。",
-            coverageSummary: "対象サーバー {{responded}}/{{total}} 台",
-            partialCoverage: "{{failed}} 台のサーバーから応答がありません（{{servers}}）。以下の集計とサンプルは応答した {{responded}} 台分のみです。",
-            noFailuresObserved: "応答したサーバーからは失敗サンプルが返されませんでした。未応答サーバーの状態は不明です。",
             sampleCapNotice: "以下にはレポートの失敗サンプル {{total}} 件のうち最新 {{shown}} 件を表示しています。上の警告は全 {{total}} 件を集計しています。",
-            actionScopeHint: "以下の操作は下の 7 日間サンプルだけでなく、設定済みの全 {{count}} 台のサーバー（{{servers}}）に適用されます。",
-            replayScopeHint: "reengagement の一括再送は全サーバーの直近 30 日間の記録から対象者を抽出します。",
+            actionScopeHint: "以下の操作は下の 7 日間サンプルだけでなく、現在のサーバー（{{server}}）に適用されます。",
+            replayScopeHint: "reengagement の一括再送は現在のサーバーの直近 30 日間の記録から対象者を抽出します。",
             dayBreakdownHint: "日付をクリックすると、種別ごとの送信成功 / 失敗 / 再試行の内訳を表示します。",
           },
           title: "メール配信センター",
@@ -2064,56 +1969,28 @@ export default {
             authFailed: "認証に失敗しました。再度ログインしてください。",
             noServers: "利用可能なサーバーが設定されていません",
             reportFetchFailed: "レポート取得失敗: {{server}}",
-            allReportsFailed: "全サーバーのレポート取得に失敗しました",
-            partialReports:
-              "{{count}} 台のサーバーでレポート取得に失敗。利用可能なノードの集計を表示中",
             reportFailed: "レポートの取得に失敗しました",
             retryTriggerFailed: "再試行のトリガー失敗: {{server}}",
-            allRetryFailed: "全サーバーで再試行のトリガーに失敗しました",
-            retryResult:
-              "{{success}} 台のサーバーで再試行キューを起動、{{failed}} 台失敗",
-            retryResultAll: "{{success}} 台のサーバーで再試行キューを起動",
+            retryResultAll: "現在のサーバーで再試行キューを起動しました",
             retryFailed: "再試行のトリガーに失敗しました",
             preReportFailed: "再送前のレポート取得失敗: {{server}}",
-            allPreReportFailed:
-              "全サーバーのレポート取得に失敗したため、安全に再送できません",
-            noResendTargets:
-              "再送が必要な reengagement ユーザーはいません（{{count}} 台のサーバーでレポート取得失敗）",
             noResendTargetsAll: "再送が必要な reengagement ユーザーはいません",
             replayFailed: "一括再送失敗: {{server}}",
-            replayAllFailed: "再送に失敗：全計画ノードでリクエスト失敗",
-            replayResult:
-              "reengagement 再送完了：計画 {{planned}}、成功 {{replayed}}、キュー {{queued}}、失敗 {{failed}}、クールダウンでスキップ {{skipped}}（{{degraded}} 台のサーバー異常）",
             replayResultNoDegraded:
               "reengagement 再送完了：計画 {{planned}}、成功 {{replayed}}、キュー {{queued}}、失敗 {{failed}}、クールダウンでスキップ {{skipped}}",
             replayError: "一括再送に失敗しました",
             pauseFailed: "低残高リマインダーの停止失敗: {{server}}",
-            allPauseFailed:
-              "全サーバーで低残高リマインダーを停止できませんでした",
-            pauseResult:
-              "{{success}} 台のサーバーで low-balance-reminder を停止、{{failed}} 台失敗",
-            pauseResultAll:
-              "low-balance-reminder を一時停止しました（{{success}} 台のサーバー）",
+            pauseResultAll: "low-balance-reminder を一時停止しました",
             pauseError: "低残高リマインダーの停止に失敗しました",
             unfreezeFailed: "メール凍結の解除失敗: {{server}}",
-            allUnfreezeFailed: "全サーバーでメール凍結を解除できませんでした",
-            unfreezeResult:
-              "{{success}} 台のサーバーでメール凍結を解除、{{failed}} 台失敗",
-            unfreezeResultAll: "メール凍結を解除しました（{{success}} 台のサーバー）",
+            unfreezeResultAll: "メール凍結を解除しました",
             unfreezeError: "メール凍結の解除に失敗しました",
             segmentRequired:
               "先に reengagement Marketing Segment ID を入力してください",
             modeUpdateFailed: "reengagement 配信モードの更新失敗: {{server}}",
-            allModeUpdateFailed:
-              "全サーバーで reengagement 配信モードを更新できませんでした",
-            modeMarketingResult:
-              "{{success}} 台のサーバーで reengagement Marketing を有効化（segment: {{segment}}）、{{failed}} 台失敗",
             modeMarketingResultAll:
-              "reengagement Marketing を有効化しました（segment: {{segment}}、{{success}} 台のサーバー）",
-            modeTransactionalResult:
-              "{{success}} 台のサーバーで reengagement を Transactional に戻しました、{{failed}} 台失敗",
-            modeTransactionalResultAll:
-              "reengagement を Transactional に戻しました（{{success}} 台のサーバー）",
+              "reengagement Marketing を有効化しました（segment: {{segment}}）",
+            modeTransactionalResultAll: "reengagement を Transactional に戻しました",
             modeUpdateError: "reengagement 配信モードの更新に失敗しました",
           },
         },

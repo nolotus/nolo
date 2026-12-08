@@ -3,7 +3,7 @@
  * (`/api/zoho-mail/*`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const ZOHO_MAIL_API_PATHS = Object.freeze({
   status: "/api/zoho-mail/status",

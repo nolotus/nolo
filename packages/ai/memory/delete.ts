@@ -13,7 +13,7 @@ import type {
   MemoryOwnerRef,
   MemorySubjectType,
 } from "./types";
-import { _appendRetiredStateBatch, loadMemoryVNextCatalog } from "./vnext/store";
+import { _appendRetiredStateBatch, invalidateMemoryVNextCatalogCache, loadMemoryVNextCatalog } from "./vnext/store";
 import type { MemoryStateVNext } from "./vnext/types";
 import { deriveStateResident } from "./vnext/pureVNextRuntime";
 
@@ -340,6 +340,9 @@ export const deleteMemoriesForOwnerFromDb = async (
       }
     }
     await batch.write();
+    if (shouldRetireVNext && vnextPrincipalId) {
+      invalidateMemoryVNextCatalogCache(db, vnextPrincipalId);
+    }
   }
 
   return {

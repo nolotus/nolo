@@ -1,6 +1,6 @@
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { dialogMessageKey } from "database/keys";
+import { dialogMessageKey } from "../dialogKeyIdentity";
 
 const FILE_CONTENT_RE = /(?:https?:\/\/[^/"'\s]+)?\/api\/v1\/db\/file\/content\/([^?#"'\s)]+)/g;
 

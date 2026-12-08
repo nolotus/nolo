@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useLocation, useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import { deleteDbKey } from "app/hooks/deleteDbKey";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { deriveAppIdFromRouteKey } from "app/utils/appKeys";
 
 export interface SidebarAppDeleteRequest {

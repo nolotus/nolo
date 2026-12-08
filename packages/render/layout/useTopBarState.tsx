@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useParams, useSearchParams, useNavigate, useLocation } from "app/routing";
-import { toast } from "app/utils/toast"
+import { useTranslation } from "app-contracts/i18n/react";
+import { useParams, useSearchParams, useNavigate, useLocation } from "app-contracts/routing";
+import { toast } from "app-contracts/toast"
 import React from "react";
 
 import { useStore } from "core/plainStoreReact";
@@ -33,7 +33,14 @@ import {
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
 import { useRightSidebar } from "./RightSidebarContext";
 import { useShareWorkflow, type CreateShareLink, type SharePayload } from "./useShareWorkflow";
-import { currentWindowOrigin, runShare, type ShareDispatcher } from "./shareWorkflowCore";
+import {
+  announceShareCreated,
+  currentWindowOrigin,
+  resolveWebShareLink,
+  runShare,
+  type ShareDispatcher,
+} from "./shareWorkflowCore";
+import { createLiveSharePass } from "share/liveSharePassClient";
 import { resolvePreferredAppRuntimeUrl } from "app/utils/appRuntimeUrl";
 import { buildAppSharePayload } from "app/utils/appSharePayload";
 import { useAppDetail } from "app/hooks/useAppDetail";
@@ -46,8 +53,6 @@ import { getRouteDescriptor } from "./mainLayoutViewMode";
 import { openObjectAssistantSidebar } from "chat/dialog/objectAssistantSidebar";
 import { openAppEditorPanel } from "app/actions/openAppEditorPanel";
 import FileDetailsPanel from "render/page/FileDetailsPanel";
-import { useAgentFavorite } from "app/favorite/useAgentFavorite";
-import { useContentFavorite } from "app/favorite/useContentFavorite";
 import { readAppServerOrigin } from "app/constants/appEditor";
 import {
   buildObjectAssistantSidebarId,
@@ -207,23 +212,11 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     [contentKeyType, t],
   );
 
-  const {
-    isFavorited: isAgentFavorited,
-    toggleFavorite: toggleAgentFavorite,
-  } = useAgentFavorite(showAgentFavoriteButton ? pageKey! : "");
-
-  const {
-    isFavorited: isContentFavorited,
-    toggleFavorite: toggleContentFavorite,
-  } = useContentFavorite(showContentFavoriteButton ? pageKey! : "");
-
-  // Unified favorite values across agent (agent favorite) and page/meta/dialog
-  // (content favorite). Old agent-specific fields kept for source-contract compat.
-  const showFavoriteButton = showAgentFavoriteButton || showContentFavoriteButton;
-  const isFavorited = isAgentFavorited || isContentFavorited;
-  const toggleFavoriteOnPage = showAgentFavoriteButton
-    ? toggleAgentFavorite
-    : toggleContentFavorite;
+  const isAgentFavorited = false;
+  const toggleAgentFavorite = async (_event?: React.MouseEvent) => {};
+  const showFavoriteButton = false;
+  const isFavorited = false;
+  const toggleFavoriteOnPage = toggleAgentFavorite;
 
   const { open, close, isOpen, currentId } = useRightSidebar();
   const appAssistantId = routeAppKey
@@ -436,6 +429,12 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
               : dialogEntity,
           title: currentDialog?.title || "Shared Dialog",
         };
+      } else if (contentKeyType === "meta" && pageKey) {
+        shareConfig = {
+          type: DataType.TABLE,
+          data: { tableDbKey: pageKey },
+          title: page?.title || "Shared Table",
+        };
       } else if (contentKeyType === "app") {
         // 顶栏分享与详情页共用同一份载荷构造（app/utils/appSharePayload），
         // 不再在这里拼第二份形状；没有运行地址就没有可分享内容。
@@ -464,18 +463,44 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     ]
   );
 
-  // 分享命令：本文件是既有 Redux 消费端（遗留适配层），由它把 dispatch 与当前
-  // server 绑成领域命令传给 `useShareWorkflow`（该 hook 自身不依赖 Redux）。
+  // 分享命令：private 的 page / dialog 优先签发 Phase 3 A2 实时 SharePass
+  //（不复制 snapshot，Page 实时同步，Dialog 自动按当前时刻 cutoffCreatedAt 截断）；
+  // community 发布或无 server/token 时回落到既有 runShare。
   const createShareLink = useCallback<CreateShareLink>(
-    (payload, visibility) =>
-      runShare({
+    async (payload, visibility) => {
+      const origin = currentWindowOrigin();
+      if (
+        visibility === "private" &&
+        (contentKeyType === "page" || contentKeyType === "dialog" || contentKeyType === "meta") &&
+        pageKey &&
+        token &&
+        (server || origin)
+      ) {
+        const apiBase = server || origin!;
+        const targetKind = contentKeyType === "meta" ? "table" : contentKeyType;
+        const created = await createLiveSharePass({
+          server: apiBase,
+          authToken: token,
+          targetKind,
+          targetId: pageKey,
+          label: payload.title,
+        });
+        const webLink = resolveWebShareLink(created.token, {
+          server,
+          windowOrigin: origin,
+        });
+        announceShareCreated(created.token);
+        return { token: created.token, webLink, visibility };
+      }
+      return runShare({
         dispatch: dispatch as unknown as ShareDispatcher,
         payload,
         visibility,
         server,
-        windowOrigin: currentWindowOrigin(),
-      }),
-    [dispatch, server]
+        windowOrigin: origin,
+      });
+    },
+    [contentKeyType, dispatch, pageKey, server, token]
   );
 
   const {

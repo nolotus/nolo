@@ -7,7 +7,6 @@ import { getIsDesktopApp } from "app/utils/env";
 import { fetchWithTransientReadRetry } from "app/utils/retryFetch";
 import {
   API_ENDPOINTS,
-  isNoloClusterServerOrigin,
   normalizeKnownServerOrigin,
 } from "../config";
 import { isAbortError } from "core/abortError";
@@ -18,29 +17,6 @@ export const logger = createClientLogger("database");
 const normalizeServer = (server: string): string =>
   normalizeKnownServerOrigin(server) ?? normalizeServerOrigin(server);
 
-export const mergeConfiguredServers = (
-  currentServer: string | undefined,
-  syncServers: string[] | undefined
-): string[] => {
-  const runtimeOrigin =
-    !getIsDesktopApp() &&
-      typeof window !== "undefined" &&
-      typeof window.location?.origin === "string" &&
-      /^https?:\/\//.test(window.location.origin)
-      ? window.location.origin
-      : undefined;
-
-  const raw = [
-    currentServer,
-    ...(Array.isArray(syncServers) ? syncServers : []),
-    runtimeOrigin,
-  ].filter(
-    (s): s is string => typeof s === "string" && s.trim().length > 0
-  );
-
-  const normalized = raw.map(normalizeServer);
-  return Array.from(new Set(normalized));
-};
 // 全局缓存网络状态（仅 React Native 使用）
 let cachedNetworkState: boolean | null = null;
 
@@ -84,27 +60,26 @@ export const isOnline = (): boolean => {
 
 export const getAllServers = (
   currentServer: string | undefined,
-  syncServers: string[] | undefined,
   preferredServer?: string | null
 ): string[] => {
+  const runtimeOrigin =
+    !getIsDesktopApp() &&
+    typeof window !== "undefined" &&
+    typeof window.location?.origin === "string" &&
+    /^https?:\/\//.test(window.location.origin)
+      ? window.location.origin
+      : undefined;
+
   const preferredNormalized =
     typeof preferredServer === "string" && preferredServer.trim().length > 0
       ? normalizeServer(preferredServer)
       : null;
-  const servers = mergeConfiguredServers(
-    currentServer,
-    preferredNormalized && isNoloClusterServerOrigin(preferredNormalized)
-      ? [...(Array.isArray(syncServers) ? syncServers : []), preferredNormalized]
-      : syncServers
-  );
-  if (!preferredServer || typeof preferredServer !== "string") {
-    return servers;
-  }
 
-  const remaining = servers.filter(
-    (server) => normalizeServer(server) !== preferredNormalized
+  const raw = [preferredNormalized, currentServer, runtimeOrigin].filter(
+    (s): s is string => typeof s === "string" && s.trim().length > 0
   );
-  return preferredNormalized ? [preferredNormalized, ...remaining] : remaining;
+
+  return Array.from(new Set(raw.map(normalizeServer)));
 };
 
 // 从客户端数据库获取数据 (无需改动)

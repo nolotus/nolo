@@ -1,5 +1,6 @@
 import { toErrorMessage } from "core/errorMessage";
 import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
+import { createLoopbackDesktopHostIpcClient } from "../desktopHostIpcClient";
 import {
   clearDesktopUpdateShutdownStatus,
   readDesktopUpdateShutdownStatus,
@@ -36,6 +37,18 @@ const shutdownStatusChannelDir = resolveShutdownStatusChannelDir();
 
 const desktopUpdaterCoordinator = createDesktopUpdaterCoordinator({
   loadDesktopRuntime,
+  onApplyStateChange: async (applying) => {
+    const ipcClient = createLoopbackDesktopHostIpcClient(process.env);
+    if (!ipcClient) return;
+    try {
+      await ipcClient({
+        type: "nolo-desktop-updater-apply-state",
+        applying,
+      });
+    } catch (error) {
+      console.warn("[desktop-updater] failed to notify parent of apply state", error);
+    }
+  },
   ...(shutdownStatusChannelDir
     ? {
         readShutdownStatusEntry: () =>

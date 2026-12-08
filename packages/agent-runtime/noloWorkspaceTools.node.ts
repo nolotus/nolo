@@ -13,10 +13,10 @@ import type { PlanningCaller } from "../ai/agent/agentDiscovery";
  * this module. The pure argument-parsing helpers stay in `noloWorkspaceTools.ts`.
  */
 import { isAgentSkillDisabled, type AgentSkillConfigSource } from "../ai/tools/agentSkillConfig";
-import { resolveLocalUserId } from "../cli/client/cliAgentConfigHelpers";
+import { resolveLocalUserId } from "./localUserId";
 import { dialogMessageRange } from "../database/keys";
 import { isTombstoneRecord } from "../database/tombstones";
-import { localDialogMessageRecordToRuntimeMessage } from "../cli/client/localDialogRecords";
+import { dialogMessageRecordToAgentRuntimeMessage as localDialogMessageRecordToRuntimeMessage } from "./dialogMessageRecord";
 import {
   BRIDGE_STREAM_MAX_CHARS,
   buildDialogReadEnvelope,

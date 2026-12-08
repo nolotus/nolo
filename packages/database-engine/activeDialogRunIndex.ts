@@ -1,6 +1,6 @@
-import { isDialogRecordKey } from "database/dialogKey";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
-import type { AuthorityBatchOperation, AuthorityStore } from "./authorityStoreTypes";
+import { isDialogRecordKey } from "core/db/dialogKey";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
+import type { AuthorityBatchOperation, AuthorityStore, PublicationBatchOptions } from "./authorityStoreTypes";
 
 export const ACTIVE_DIALOG_RUN_PREFIX = "active-dialog-run-";
 // A deployment cancellation is terminal, but explicitly requests a restart handoff.
@@ -35,7 +35,10 @@ export function dialogRunIndexOps(op: AuthorityBatchOperation): AuthorityBatchOp
 
 type GuardedIndexStore = Pick<AuthorityStore, "get" | "batchWrite">;
 export type DialogRunIndexReader = Pick<AuthorityStore, "get" | "iterator"> & {
-  runPublicationBatch<T>(task: (store: GuardedIndexStore) => Promise<T>): Promise<T>;
+  runPublicationBatch<T>(
+    task: (store: GuardedIndexStore) => Promise<T>,
+    options?: PublicationBatchOptions,
+  ): Promise<T>;
 };
 
 export async function getIndexedDialogRun(

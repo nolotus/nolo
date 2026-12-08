@@ -31,7 +31,7 @@ export const removeAction = async (
   }
 
   const state = thunkApi.getState() as import("app/store").RootState;
-  const { currentServer, syncServers } = getRuntimeServerContext(state);
+  const { currentServer } = getRuntimeServerContext(state);
 
   console.log("[removeAction] START", {
     dbKey,
@@ -57,7 +57,6 @@ export const removeAction = async (
 
   scheduleDeleteReplication({
     currentServer,
-    syncServers,
     preferredServerOrigin,
     dbKey,
     state,

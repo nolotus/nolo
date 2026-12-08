@@ -134,43 +134,6 @@ export const writeMemoryItemWithIndexesToDb = async (
 export const MIN_MEMORY_CONFIDENCE = 0.05;
 export const MAX_MEMORY_CONFIDENCE = 0.95;
 
-const clampConfidence = (value: number): number =>
-  Math.min(MAX_MEMORY_CONFIDENCE, Math.max(MIN_MEMORY_CONFIDENCE, value));
-
-/**
- * Shift confidence on stored items (positive = reinforce, negative = penalize).
- * Reads the freshest copy of each item first so a concurrent touch is not
- * clobbered, then writes back the adjusted confidence.
- */
-export const adjustMemoryConfidenceInDb = async (
-  db: any,
-  items: MemoryItem[],
-  delta: number
-): Promise<MemoryItem[]> => {
-  if (items.length === 0 || delta === 0) return [];
-  const fresh = await Promise.all(
-    items.map((item) =>
-      db
-        .get(createMemoryKey(item.ownerType, item.ownerId, item.id))
-        .catch(() => null)
-    )
-  );
-  const updated: MemoryItem[] = [];
-  const batch = db.batch();
-  for (const item of fresh) {
-    if (!item) continue;
-    const next: MemoryItem = {
-      ...item,
-      confidence: clampConfidence((item.confidence ?? 0) + delta),
-    };
-    batch.put(createMemoryKey(next.ownerType, next.ownerId, next.id), next);
-    updated.push(next);
-  }
-  if (updated.length === 0) return [];
-  await batch.write();
-  return updated;
-};
-
 /**
  * Mark memory items as RETRIEVED: they were selected into the prompt overlay
  * and exposed to the model. Called from a single site (memory runtime after

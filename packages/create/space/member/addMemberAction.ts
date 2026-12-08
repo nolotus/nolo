@@ -1,11 +1,11 @@
-import type { ULID } from "app/types";
-import { MemberRole } from "app/types";
-import type { SpaceData } from "app/types";
+import type { ULID } from "app-contracts/types";
+import { MemberRole } from "app-contracts/types";
+import type { SpaceData } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { DB_PREFIX } from "database/keys";
 import { read, write } from "database/dbSlice";
-import { SpaceMemberWithSpaceInfo } from "app/types";
+import { SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { DataType } from "create/types";
 import type { DbThunkApi } from "database/thunkApiTypes";
 import { dbThunkExtra, dbThunkState } from "database/thunkApiTypes";

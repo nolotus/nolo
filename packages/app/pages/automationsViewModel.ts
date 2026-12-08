@@ -1,4 +1,4 @@
-import { describeAutomationTrigger } from "ai/agent/web/agentDisplayUtils";
+import { describeAutomationTrigger } from "ai-web/agent/agentDisplayUtils";
 
 export const AUTOMATION_FILTER_TABS = [
   "all",

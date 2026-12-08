@@ -54,6 +54,9 @@ export interface MemoryStateVNext {
   retiredAt?: string;
   /** Preserved external import metadata; never elevates Nolo authority or resident status. */
   externalImport?: ExternalMemoryImportMetadata;
+  /** Number of explicit user pushbacks attributed to this State; >=2 suppresses auto-recall. */
+  correctionCount?: number;
+  lastCorrectedAt?: string;
 }
 
 export interface MemoryEvidenceVNext {

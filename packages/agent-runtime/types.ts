@@ -98,7 +98,6 @@ export interface AgentRuntimeChatMessage {
    * 避免混入下一轮 provider 请求。
    */
   thinkContent?: string;
-  cybotKey?: string;
   agentKey?: string;
   agentName?: string;
 }

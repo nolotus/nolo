@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect } from "react";
-import { Outlet, useParams } from "app/routing";
+import { Outlet, useParams } from "app-contracts/routing";
 import SpaceNavigation from "./SpaceNavigation";
 import { useTheme } from "app/theme";
 import { useAppDispatch } from "app/store";

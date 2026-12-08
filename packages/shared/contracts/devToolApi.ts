@@ -3,7 +3,7 @@
  * (`packages/server/devToolRoutes.ts`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const DEV_TOOL_API_PATHS = Object.freeze({
   writeFile: "/api/write-file",

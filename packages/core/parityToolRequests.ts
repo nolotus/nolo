@@ -13,6 +13,7 @@ export const PARITY_TOOL_NAMES = [
   "appDeployPromote",
   "appMetadataUpdate",
   "appVisibilityConfigure",
+  "appShareLinks",
   "appBindingsList",
   "appResourceBind",
   "appResourceUnbind",
@@ -108,6 +109,28 @@ export function buildParityToolSteps(
       }
       steps.push({ method: "GET", path: `/api/apps/${enc(appId)}/publish-check` });
       return steps;
+    }
+
+    case "appShareLinks": {
+      const { appId, action, label, passcode, expiresInHours, passId } = args;
+      if (action === "list") {
+        return [{ method: "GET", path: `/api/apps/${enc(appId)}/share-links` }];
+      }
+      if (action === "create") {
+        return [{
+          method: "POST",
+          path: `/api/apps/${enc(appId)}/share-links`,
+          body: {
+            ...(label !== undefined ? { label } : {}),
+            ...(passcode !== undefined ? { passcode } : {}),
+            ...(expiresInHours !== undefined ? { expiresInHours } : {}),
+          },
+        }];
+      }
+      if (!passId || typeof passId !== "string" || !passId.trim()) {
+        throw new Error("passId is required when action is 'revoke'");
+      }
+      return [{ method: "DELETE", path: `/api/apps/${enc(appId)}/share-links/${enc(passId.trim())}` }];
     }
 
     case "appBindingsList":

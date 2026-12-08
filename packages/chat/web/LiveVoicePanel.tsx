@@ -1,8 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Mic as LuMic, MicOff as LuMicOff, Phone as LuPhone, PhoneOff as LuPhoneOff } from "lucide-react";
-import { getIsDesktopApp } from "app/utils/env";
+import { getIsDesktopApp } from "app-contracts/env";
 import type { LiveVoicePaidProvider, LiveVoiceStatus } from "core/liveVoiceProtocol";
 import { LiveVoiceAudioClient, resolveVoiceTarget, voiceSocketUrl, type VoiceClient, type VoiceEvents, type VoiceResult } from "./liveVoiceAudioClient";
 import { LiveVoiceWebRtcClient, liveVoiceTransport } from "./liveVoiceWebRtcClient";

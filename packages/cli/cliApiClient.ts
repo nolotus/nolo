@@ -2,6 +2,7 @@ import {
   callApiProcedure,
   type ApiProcedureContract,
 } from "desktop-runtime/apiContract";
+import packageInfo from "./package.json";
 import { resolveServerUrl } from "./cliEnvHelpers";
 import { requireTokenUser } from "./docCommandShared";
 import type { EnvLike } from "./cliEnvHelpers";
@@ -37,6 +38,17 @@ export interface CliApiRequestArgs {
  * 发起一个带鉴权的 JSON API 请求，兼容 `{ success: true }` 与 `{ ok: true, data }`。
  * 失败或网络错误时抛 CliApiError。
  */
+export const NOLO_CLI_API_VERSION = "1";
+
+export function buildCliClientVersionHeaders(
+  version: string = process.env.NOLO_CLI_VERSION?.trim() || packageInfo.version || "0.0.0",
+): Record<string, string> {
+  return {
+    "X-Nolo-Client": `cli/${version}`,
+    "X-Nolo-Api-Version": NOLO_CLI_API_VERSION,
+  };
+}
+
 export async function cliApiRequest(args: CliApiRequestArgs): Promise<Record<string, unknown>> {
   const method = args.method ?? "POST";
   let url = `${args.serverUrl.replace(/\/$/, "")}${args.path}`;
@@ -48,6 +60,7 @@ export async function cliApiRequest(args: CliApiRequestArgs): Promise<Record<str
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${args.authToken}`,
+    ...buildCliClientVersionHeaders(),
   };
 
   const init: RequestInit = { method, headers };
@@ -108,6 +121,7 @@ export async function cliCallProcedure<TInput, TOutput>(
 ): Promise<TOutput> {
   const result = await callApiProcedure(contract, input, {
     baseUrl: args.serverUrl,
+    headers: buildCliClientVersionHeaders(),
     ...(args.authToken ? { authToken: args.authToken } : {}),
     ...(args.signal ? { signal: args.signal } : {}),
     ...(args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}),

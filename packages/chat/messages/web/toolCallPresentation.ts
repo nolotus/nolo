@@ -24,12 +24,11 @@
  */
 import { isRecord } from "core/isRecord";
 import { summarizeShellCommand } from "core/shellCommandGist";
-import { redactSecrets } from "core/redactSecrets";
+import { redactSecrets, withholdIfSecretLike } from "core/redactSecrets";
 import { projectToolActivity, toolShellActionTranslationKey, type AttentionEvidence } from "core/toolActivityPresentation";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
-import { withholdIfSecretLike } from "../../../cli/tui/redactSecrets";
 import {
   projectToolExecutionLocation,
   type ToolExecutionLocation,

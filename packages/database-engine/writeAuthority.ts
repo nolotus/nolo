@@ -2,8 +2,9 @@ import {
   isMalformedAgentAutomationKey,
   parseOwnerUserIdFromDbKey,
   resolveCandidateOwnerFromKeyRemainder,
-} from "database/authority/ownerKey";
+} from "core/db/ownerKey";
 import { isSystemAdmin } from "core/init";
+import { hasForbiddenKeyChars } from "./prefixCapabilityGuard";
 
 const TWO_PART_USER_KEYS = new Set(["settings", "profile"]);
 const OWNER_IN_SECOND_SEGMENT_PREFIXES = new Set([
@@ -166,7 +167,7 @@ export const resolveWriteAuthority = ({
   // 生产里 sp: 只由服务端 Space 业务流程直写（如沙箱产物发布），没有任何合法的通用
   // HTTP 写调用方，所以这里一律拒绝，不给成员写资格开口子。
   // chg: 是服务端权威变更日志命名空间，同样禁止通用 HTTP 写/改/删。
-  if (dbKey.startsWith("sp:") || dbKey.startsWith("chg:")) {
+  if (dbKey.startsWith("sp:") || dbKey.startsWith("chg:") || dbKey.startsWith("sys:") || (dbKey.length > 0 && hasForbiddenKeyChars(dbKey))) {
     return {
       keyOwnerId: null,
       recordOwnerId,
@@ -230,7 +231,7 @@ export const canWriteRecord = ({
 
   // 同 resolveWriteAuthority：sp: 只能由服务端 Space 业务流程直写。
   // 这里必须单独挡一次——本函数末尾还有「有登录用户且 key/record 都无 owner 即放行」的兜底。
-  if (dbKey.startsWith("sp:") || dbKey.startsWith("chg:")) {
+  if (dbKey.startsWith("sp:") || dbKey.startsWith("chg:") || dbKey.startsWith("sys:") || (dbKey.length > 0 && hasForbiddenKeyChars(dbKey))) {
     return { keyOwnerId: null, recordOwnerId, isAllowed: false };
   }
 

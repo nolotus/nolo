@@ -124,3 +124,60 @@ export async function evaluateGptProTierGate(input: {
   if (allowed) return { gated: false };
   return { gated: true, tierCheckUnavailable };
 }
+
+/**
+ * Runtime hard gate for `startAgentRun` when targeting a platform-credit agent
+ * (`requiresPaidApproval === true`). Prompt-only rules are frequently bypassed
+ * by fast models; blocking at execution with a crisp JIT error guarantees zero
+ * unapproved platform-credit spend and lets the model self-correct in 1 round.
+ */
+export function assertPaidPlatformAgentApproval(input: {
+  agentKey: string;
+  agentConfig?: Record<string, any> | null;
+  callerUserId?: string | null;
+  requiresPaidApproval?: boolean;
+  userApprovedPlatformCredits?: unknown;
+}): void {
+  let needsApproval = false;
+  if (typeof input.requiresPaidApproval === "boolean") {
+    needsApproval = input.requiresPaidApproval;
+  } else if (input.agentConfig) {
+    const normalizedConfig = input.agentConfig.dbKey
+      ? input.agentConfig
+      : { ...input.agentConfig, dbKey: input.agentKey };
+    const hasCaller = Boolean(asTrimmed(input.callerUserId));
+    if (hasCaller || asTrimmed(input.agentKey).startsWith("agent-pub-")) {
+      needsApproval = isPlatformPaidAgentCall({
+        agentConfig: normalizedConfig,
+        callerUserId: input.callerUserId,
+      });
+    } else {
+      // Without callerUserId, only skip when the record carries explicit user-credential
+      // signals (apiKeyRef / credentialRef / customProviderUrl / apiSource:"custom");
+      // records that would still resolve to platform_credits even if owned remain gated.
+      const hasUserCredSignal = Boolean(
+        asTrimmed(normalizedConfig.apiKeyRef) ||
+        asTrimmed(normalizedConfig.credentialRef) ||
+        asTrimmed(normalizedConfig.customProviderUrl) ||
+        asTrimmed(normalizedConfig.apiSource) === "custom" ||
+        asTrimmed(normalizedConfig.billingSource) === "user_api",
+      );
+      const hasBillingOrProviderSignal = Boolean(
+        asTrimmed(normalizedConfig.provider) ||
+        asTrimmed(normalizedConfig.billingSource) ||
+        asTrimmed(normalizedConfig.apiSource),
+      );
+      if (!hasUserCredSignal && hasBillingOrProviderSignal) {
+        needsApproval = isPlatformPaidAgentCall({
+          agentConfig: normalizedConfig,
+          callerUserId: undefined,
+        });
+      }
+    }
+  }
+  if (!needsApproval) return;
+  if (input.userApprovedPlatformCredits === true) return;
+  throw new Error(
+    `paid_approval_required: Agent "${input.agentKey}" 消耗平台积分（requiresPaidApproval=true），尚未获得用户明确扣费授权。禁止绕过或重试，请立即停止派发并向用户说明原因、候选与预计扣费，待用户明确批准扣费后再传 userApprovedPlatformCredits: true 调用 startAgentRun。`,
+  );
+}

@@ -306,7 +306,6 @@ export async function runServerOwnedWebForegroundTurn(
     dialogId,
     dispatch: thunk.dispatch,
     messageMetadata: {
-      cybotKey: args.agentKey,
       agentKey: args.agentKey,
       userId,
     },
@@ -323,7 +322,6 @@ export async function runServerOwnedWebForegroundTurn(
         role: "assistant",
         content: assistantStream.text,
         thinkContent: assistantStream.thinking,
-        cybotKey: args.agentKey,
         agentKey: args.agentKey,
         userId,
       }),

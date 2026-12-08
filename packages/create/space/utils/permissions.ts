@@ -1,6 +1,6 @@
 // create/space/utils/permissions.ts
 
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 import {
   DEVICE_LOCAL_OWNER_ID,
   isDeviceLocalSpaceBody,

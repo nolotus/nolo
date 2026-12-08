@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { X as LuX } from "lucide-react";
 import type { MediaJob } from "ai/lecture/types";
 import { ATTACHMENT_ITEM_KEY_ATTRIBUTE } from "./attachmentViewTransitions";

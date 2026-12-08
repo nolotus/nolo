@@ -6,7 +6,8 @@ const HEAD_LINES = 30;
 const TAIL_LINES = 50;
 // Bound pathological single lines as well as ordinary line-oriented logs.
 const PREVIEW_CHARS = 12 * 1024;
-const MARKER = /\[Omitted \d+ lines \([\d.]+ KB\)\. Full output saved to [^\n]+\]/;
+const MARKER = /\[Omitted \d+ (?:lines|bytes) \([\d.]+ KB\)\. Full output saved to [^\n]+\]/;
+const TRUNCATED_SPILL_MARKER = /\[\.\.\. truncated \d+ chars; spillFile=[^\s\];]+(?:; totalLines=\d+; hint=[^\]]+)? \.\.\.\]/;
 
 export function isSpilledToolOutput(text: string): boolean {
   return MARKER.test(text) && text.length <= PREVIEW_CHARS * 2 + 2048;
@@ -15,17 +16,37 @@ export function isSpilledToolOutput(text: string): boolean {
 export function formatSpilledToolOutput(args: {
   head: string; tail: string; totalLines: number; byteLength: number; displayPath: string;
 }): string {
+  const sizeKb = (args.byteLength / 1024).toFixed(1);
+  // Byte-limited single-line or few-line payloads (e.g. JSON-stringified tool results)
+  // have totalLines <= HEAD_LINES + TAIL_LINES; line-slicing would duplicate the same line
+  // and print "Omitted 0 lines". Slice by char bounds and report omitted bytes instead.
+  if (args.totalLines <= HEAD_LINES + TAIL_LINES) {
+    const halfChars = Math.min(
+      PREVIEW_CHARS,
+      Math.max(1, Math.floor(Math.min(args.head.length, args.tail.length) / 3)),
+    );
+    const head = args.head.slice(0, halfChars);
+    const tail = args.tail.slice(-halfChars);
+    const omittedBytes = Math.max(
+      0,
+      args.byteLength - Buffer.byteLength(head) - Buffer.byteLength(tail),
+    );
+    return `${head}\n\n[Omitted ${omittedBytes} bytes (${sizeKb} KB). Full output saved to ${args.displayPath}]\n\n${tail}`;
+  }
   const headLines = args.head.split("\n").slice(0, HEAD_LINES);
   const tailLines = args.tail.split("\n").slice(-TAIL_LINES);
   const head = headLines.join("\n").slice(0, PREVIEW_CHARS);
   const tail = tailLines.join("\n").slice(-PREVIEW_CHARS);
   const omitted = Math.max(0, args.totalLines - headLines.length - tailLines.length);
-  return `${head}\n\n[Omitted ${omitted} lines (${(args.byteLength / 1024).toFixed(1)} KB). Full output saved to ${args.displayPath}]\n\n${tail}`;
+  return `${head}\n\n[Omitted ${omitted} lines (${sizeKb} KB). Full output saved to ${args.displayPath}]\n\n${tail}`;
 }
 
 /** Called once before durable history insertion; subsequent projections are no-ops. */
 export function spillLargeToolOutput(content: string, toolName?: string, workspaceRoot?: string): string {
   if (isSpilledToolOutput(content)) return content;
+  if (TRUNCATED_SPILL_MARKER.test(content) && content.length <= PREVIEW_CHARS * 2 + 2048) {
+    return content;
+  }
   const byteLength = Buffer.byteLength(content);
   const totalLines = countLines(content);
   if (byteLength <= TOOL_OUTPUT_SPILL_BYTES && totalLines <= TOOL_OUTPUT_SPILL_LINES) return content;

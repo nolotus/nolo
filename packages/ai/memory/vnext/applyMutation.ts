@@ -16,6 +16,7 @@ import {
   _appendEvidenceBatch,
   _appendStateBatch,
   _appendRetiredStateBatch,
+  invalidateMemoryVNextCatalogCache,
   _appendRelationBatch,
 } from "./store";
 
@@ -391,6 +392,7 @@ const applyMutationWithoutCoordination = async (
 
   // Single atomic commit
   await batch.write();
+  invalidateMemoryVNextCatalogCache(db, ownerId);
 };
 
 

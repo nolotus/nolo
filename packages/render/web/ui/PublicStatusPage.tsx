@@ -1,6 +1,6 @@
 import React from "react";
-import { Link, useNavigate } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { Link, useNavigate } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import "render/layout/naturePalette.css";
 import "./publicStatusPage.css";
 

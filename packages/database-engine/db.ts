@@ -1,6 +1,6 @@
 // 文件路径: packages/database/server/db.ts
 
-import { isLevelLockError } from "database/levelLockError";
+import { isLevelLockError } from "core/db/levelLockError";
 import { ensureDbOpen } from "./ensureDbOpen";
 import { resolveServerDbPath } from "./dbPath";
 import type { LegacyServerDb } from "./legacyServerDb";

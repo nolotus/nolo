@@ -4,8 +4,6 @@ import { createAgentKey } from "database/keys";
 export const resolveAgentCardDialogKey = (agent: any): string => {
   const rawDbKey = toTrimmedString(agent?.dbKey);
   if (rawDbKey) {
-    // Legacy cybot-* keys are unsupported
-    if (rawDbKey.startsWith("cybot-")) return "";
     return rawDbKey;
   }
 
@@ -14,7 +12,6 @@ export const resolveAgentCardDialogKey = (agent: any): string => {
   const isPublic = !!agent?.isPublic;
 
   if (!agentId) return "";
-  if (toTrimmedString(agent?.type) === "cybot") return "";
 
   if (isPublic) {
     return createAgentKey.public(agentId);

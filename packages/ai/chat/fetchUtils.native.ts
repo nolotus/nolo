@@ -4,6 +4,7 @@ import { buildProxyPayload } from "./buildProxyPayload";
 
 import { Agent } from "app/types";
 import { toErrorMessage } from "core/errorMessage";
+import { buildRnClientHeaders, notifyUpgradeRequired } from "core/rnClientHeaders";
 import { API_ENDPOINTS } from "database/config";
 import EventSource from 'react-native-sse';
 import { buildProviderAuthHeaders } from "../../agent-runtime/providerResolution";
@@ -63,15 +64,35 @@ export const performSSEFetchRequest = (params: SSEFetchParams): (() => void) => 
     let es: EventSource | null = null;
     let isCompleted = false;
     let cancelled = false;
+    let receivedDone = false;
+
+    const onAbort = () => {
+        if (!isCompleted) {
+            cleanup();
+            onComplete();
+        }
+    };
 
     const cleanup = () => {
         cancelled = true;
+        signal?.removeEventListener('abort', onAbort);
         if (!isCompleted) {
             isCompleted = true;
             es?.close();
             es = null;
         }
     };
+
+    if (signal?.aborted) {
+        cancelled = true;
+        isCompleted = true;
+        onComplete();
+        return cleanup;
+    }
+
+    if (signal) {
+        signal.addEventListener('abort', onAbort);
+    }
 
     void (async () => {
         try {
@@ -99,6 +120,7 @@ export const performSSEFetchRequest = (params: SSEFetchParams): (() => void) => 
 
             if (useProxy) {
                 headers['Authorization'] = `Bearer ${token}`;
+                Object.assign(headers, buildRnClientHeaders());
                 requestBody = buildProxyPayload(bodyData, api, agentConfig, dialogId);
             } else {
                 const directApiKey = await resolveDirectRequestApiKey(agentConfig);
@@ -130,7 +152,9 @@ export const performSSEFetchRequest = (params: SSEFetchParams): (() => void) => 
             es.addEventListener('message', (event: any) => {
                 // console.log('[SSE Native] Message event received:', event);
                 if (event.data) {
-                    // console.log('[SSE Native] Chunk data:', event.data.substring(0, 100));
+                    if (String(event.data).trim() === '[DONE]') {
+                        receivedDone = true;
+                    }
                     // 包装成 SSE 格式
                     onChunk(`data: ${event.data}\n\n`);
                 }
@@ -145,54 +169,43 @@ export const performSSEFetchRequest = (params: SSEFetchParams): (() => void) => 
             es.addEventListener('error', (event: any) => {
                 console.error('SSE Error event:', event);
 
-                // react-native-sse 有时会把结束信号当做 error 发送 (xhrStatus 200, but type error)
-                // 或者简单的网络错误
+                if (isCompleted) return;
 
-                // 如果是正常结束（有些实现会把 close 当 error 发）
-                if (event.type === 'error' && !event.message && !event.xhrStatus) {
-                    // 可能是连接关闭
-                    console.log('[SSE Native] Empty error event, treating as close/complete');
-                    if (!isCompleted) {
-                        onComplete();
-                        cleanup();
-                    }
+                if (useProxy && event?.xhrStatus === 426) {
+                    notifyUpgradeRequired({ url });
+                }
+
+                // 仅当收到过 [DONE]（或错误消息显式包含 [DONE]）时才视为正常完成；
+                // xhrStatus === 0 / 空错误在未收到 [DONE] 时说明网络中断，必须报错而非静默成功。
+                if (receivedDone || event?.message?.includes('[DONE]')) {
+                    cleanup();
+                    onComplete();
                     return;
                 }
 
-                if (!isCompleted) {
-                    // 检查是否包含 [DONE] 或者 status 200 但解析失败
-                    if (event.message?.includes('[DONE]')) {
-                        onComplete();
-                    } else {
-                        onError(new Error(event.message || 'SSE connection error'));
-                    }
-                    cleanup();
-                }
+                const message =
+                    event?.message ||
+                    (event?.xhrStatus === 0
+                        ? 'SSE connection dropped unexpectedly'
+                        : 'SSE connection error');
+                cleanup();
+                onError(new Error(message));
             });
 
             // 处理关闭
             es.addEventListener('close', () => {
                 console.log('[SSE Native] Connection closed');
                 if (!isCompleted) {
-                    onComplete();
                     cleanup();
+                    onComplete();
                 }
             });
         } catch (error: any) {
             if (cancelled || isCompleted) return;
-            onError(error instanceof Error ? error : new Error(String(error)));
             cleanup();
+            onError(error instanceof Error ? error : new Error(String(error)));
         }
     })();
-
-    // 处理 abort signal
-    if (signal) {
-        signal.addEventListener('abort', () => {
-            // console.log('[SSE Native] Aborted by signal');
-            cleanup();
-            onComplete();
-        });
-    }
 
     // 返回 cleanup 函数
     return cleanup;
@@ -260,6 +273,7 @@ const fetchWithServerProxy = async ({
                     headers: {
                         "Content-Type": "application/json",
                         Authorization: `Bearer ${token}`,
+                        ...buildRnClientHeaders(),
                     },
                     body: JSON.stringify(payload),
                     signal,

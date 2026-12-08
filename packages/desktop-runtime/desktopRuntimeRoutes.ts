@@ -27,6 +27,8 @@ export const desktopRuntimeRoutes: Record<string, any> = createApiRouteFamily([
   { path: "/api/desktop-updater", enableCors: false, handlers: { GET: d("handleDesktopUpdaterGet"), POST: d("handleDesktopUpdaterPost") } },
   { path: "/api/desktop/clipboard", enableCors: false, handlers: { POST: d("handleDesktopClipboardPost") } },
   { path: "/api/desktop/preview/open", enableCors: false, handlers: { POST: d("handleDesktopPreviewOpenPost") } },
+  { path: "/api/desktop/processes/query", enableCors: false, handlers: { POST: d("handleDesktopProcessesQueryPost") } },
+  { path: "/api/desktop/processes/control", enableCors: false, handlers: { POST: d("handleDesktopProcessesControlPost") } },
   { path: "/api/desktop/credentials", enableCors: false, handlers: { POST: d("handleDesktopCredentialsPost") } },
   { path: "/api/desktop/pick-folder", enableCors: false, handlers: { POST: d("handleDesktopPickFolder") } },
   { path: "/api/desktop/chrome-connector/status", enableCors: false, handlers: { GET: d("handleDesktopChromeConnectorStatusGet") } },

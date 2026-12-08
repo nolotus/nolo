@@ -1,8 +1,9 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readCliOptionOptional } from "./cliParseArgs";
-import { createDeviceAuthorizationProtocol } from 'core/deviceAuthorization';
+import { createDeviceAuthorizationProtocol, deviceAuthorizationOrigin } from 'core/deviceAuthorization';
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { spawn } from "node:child_process";
+import { defaultOpenBrowser } from "agent-runtime/openBrowser";
 
 import {
   buildCliRuntimeEnv,
@@ -83,6 +84,157 @@ function getArg(args: string[], flag: string) {
   return readCliOptionOptional(args, flag);
 }
 
+export type LoopbackAuthCallbackHandle = {
+  port: number;
+  state: string;
+  codeChallenge: string;
+  handshake: Promise<void>;
+  close: () => void;
+};
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+export async function handleLoopbackAuthRequest(
+  req: Request,
+  options: {
+    expectedOrigin: string;
+    state: string;
+    codeVerifier: string;
+    onHandshake: () => void;
+  },
+): Promise<Response> {
+  const { expectedOrigin, state, codeVerifier, onHandshake } = options;
+  const corsHeaders = (origin: string, allowPrivateNetwork: boolean) => ({
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    ...(allowPrivateNetwork
+      ? { "Access-Control-Allow-Private-Network": "true" }
+      : {}),
+    Vary: "Origin",
+  });
+
+  const url = new URL(req.url);
+  const origin = req.headers.get("origin");
+  if (origin !== expectedOrigin) {
+    return new Response("Forbidden", { status: 403 });
+  }
+  const allowPrivateNetwork =
+    req.headers.get("access-control-request-private-network") === "true";
+  if (req.method === "OPTIONS" && url.pathname === "/callback") {
+    return new Response(null, {
+      status: 204,
+      headers: corsHeaders(origin, allowPrivateNetwork),
+    });
+  }
+  if (req.method !== "POST" || url.pathname !== "/callback") {
+    return new Response("Not Found", {
+      status: 404,
+      headers: corsHeaders(origin, false),
+    });
+  }
+  try {
+    const raw = await req.text();
+    if (raw.length > 4096) {
+      return new Response("Payload Too Large", {
+        status: 413,
+        headers: corsHeaders(origin, false),
+      });
+    }
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    const receivedState = typeof body?.state === "string" ? body.state : "";
+    if (!receivedState || !safeEqualStrings(receivedState, state)) {
+      return Response.json(
+        { ok: false, error: "invalid_state" },
+        { status: 400, headers: corsHeaders(origin, false) },
+      );
+    }
+    onHandshake();
+    return Response.json(
+      { ok: true, codeVerifier },
+      { status: 200, headers: corsHeaders(origin, false) },
+    );
+  } catch {
+    return Response.json(
+      { ok: false, error: "invalid_json" },
+      { status: 400, headers: corsHeaders(origin, false) },
+    );
+  }
+}
+
+/**
+ * Starts an ephemeral 127.0.0.1 HTTP server for PKCE-bound zero-click browser
+ * authorization. Never receives the user's raw JWT: only validates Origin +
+ * per-login state and returns the PKCE `codeVerifier` so the browser can prove
+ * local possession to `/api/v1/users/cli-login/authorize`.
+ * Returns null if loopback binding is unavailable (e.g. restricted sandbox).
+ */
+export function startLoopbackAuthCallback(options: {
+  expectedOrigin: string;
+}): LoopbackAuthCallbackHandle | null {
+  let expectedOrigin: string;
+  try {
+    expectedOrigin = deviceAuthorizationOrigin(options.expectedOrigin);
+  } catch {
+    return null;
+  }
+  const state = randomBytes(32).toString("base64url");
+  const codeVerifier = randomBytes(32).toString("base64url");
+  const codeChallenge = createHash("sha256")
+    .update(codeVerifier)
+    .digest("base64url");
+  let resolveHandshake!: () => void;
+  let handshaked = false;
+  const handshake = new Promise<void>((resolve) => {
+    resolveHandshake = resolve;
+  });
+
+  try {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        return handleLoopbackAuthRequest(req, {
+          expectedOrigin,
+          state,
+          codeVerifier,
+          onHandshake: () => {
+            if (!handshaked) {
+              handshaked = true;
+              resolveHandshake();
+            }
+          },
+        });
+      },
+    });
+    const port = server.port;
+    if (typeof port !== "number" || port < 1024 || port > 65535) {
+      server.stop(true);
+      return null;
+    }
+    return {
+      port,
+      state,
+      codeChallenge,
+      handshake,
+      close: () => {
+        try {
+          server.stop(true);
+        } catch {
+          // ignore
+        }
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 type LoginCommandDeps = {
   configPath?: string;
   fetchImpl?: CliFetchImpl;
@@ -92,34 +244,14 @@ type LoginCommandDeps = {
   question?: (prompt: string) => Promise<string>;
   output?: Pick<Console, "log">;
   error?: Pick<Console, "error">;
+  startLoopbackCallback?: (options: {
+    expectedOrigin: string;
+  }) => LoopbackAuthCallbackHandle | null;
 };
 
 const defaultSleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const defaultOpenBrowser = async (url: string) => {
-  const command =
-    process.platform === "darwin"
-      ? "open"
-      : process.platform === "win32"
-        ? "cmd"
-        : "xdg-open";
-  const args =
-    process.platform === "win32"
-      ? ["/c", "start", "", url.replace(/&/g, "^&")]
-      : [url];
-
-  try {
-    const child = spawn(command, args, {
-      detached: true,
-      stdio: "ignore",
-    });
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
-};
 export { defaultOpenBrowser, saveTokenLogin };
 
 
@@ -182,17 +314,67 @@ async function runWebLogin(args: {
   output: Pick<Console, "log">;
   error: Pick<Console, "error">;
   noBrowser: boolean;
+  startLoopbackCallback?: (options: {
+    expectedOrigin: string;
+  }) => LoopbackAuthCallbackHandle | null;
 }) {
+  let loopback: LoopbackAuthCallbackHandle | null = null;
   try {
-    const protocol = createDeviceAuthorizationProtocol({ origin: args.serverUrl, fetch: args.fetchImpl, now: args.now, sleep: args.sleep });
-    const start = await protocol.start('nolo-cli');
+    if (!args.noBrowser) {
+      const startLoopback = args.startLoopbackCallback ?? startLoopbackAuthCallback;
+      loopback = startLoopback({ expectedOrigin: args.serverUrl });
+    }
+
+    let wakeWait: (() => void) | null = null;
+    let handshakeWoken = false;
+    if (loopback) {
+      void loopback.handshake.then(() => {
+        if (!handshakeWoken) {
+          handshakeWoken = true;
+          wakeWait?.();
+        }
+      });
+    }
+
+    const cancellableSleep = (ms: number): Promise<void> => {
+      if (args.sleep !== defaultSleep) {
+        return args.sleep(ms);
+      }
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          if (wakeWait === onWake) wakeWait = null;
+          resolve();
+        }, ms);
+        const onWake = () => {
+          clearTimeout(timer);
+          if (wakeWait === onWake) wakeWait = null;
+          resolve();
+        };
+        wakeWait = onWake;
+      });
+    };
+
+    const protocol = createDeviceAuthorizationProtocol({
+      origin: args.serverUrl,
+      fetch: args.fetchImpl,
+      now: args.now,
+      sleep: cancellableSleep,
+    });
+    const start = await protocol.start(
+      "nolo-cli",
+      loopback ? { codeChallenge: loopback.codeChallenge } : undefined,
+    );
+
+    const browserUrl = loopback
+      ? `${start.verificationUriComplete}&port=${loopback.port}&state=${encodeURIComponent(loopback.state)}`
+      : start.verificationUriComplete;
 
     args.output.log("Open this URL to authorize nolo-cli:");
     args.output.log(start.verificationUriComplete);
     args.output.log(`Code: ${start.userCode}`);
 
     if (!args.noBrowser) {
-      const opened = await protocol.run(() => Promise.resolve(args.openBrowser(start.verificationUriComplete)), 15000);
+      const opened = await protocol.run(() => Promise.resolve(args.openBrowser(browserUrl)), 15000);
       if (!opened) {
         args.output.log("Could not open a browser automatically. Paste the URL above.");
       }
@@ -248,6 +430,8 @@ async function runWebLogin(args: {
       ? 'Web login timed out. Run `nolo login` again or use --token.'
       : `Web login failed: ${error instanceof Error ? error.message : 'authorization_failed'}. Use --token to paste a token manually.`);
     return 1;
+  } finally {
+    loopback?.close();
   }
 }
 
@@ -302,6 +486,7 @@ export async function runLoginCommand(args: string[], deps: LoginCommandDeps = {
     output: outputTarget,
     error: errorTarget,
     noBrowser,
+    startLoopbackCallback: deps.startLoopbackCallback,
   });
 }
 

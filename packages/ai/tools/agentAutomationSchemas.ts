@@ -19,12 +19,12 @@ export const agentAutomationTriggerSchema = {
     },
     {
       type: "object",
-      description: "One-time scheduled trigger. Completes after a successful run.",
+      description: "One-time trigger (completes after run).",
       properties: {
         type: { type: "string", enum: ["once"] },
         runAt: {
           oneOf: [{ type: "string", format: "date-time" }, { type: "integer", minimum: 1 }],
-          description: "ISO 8601 date-time with offset or Unix epoch milliseconds.",
+          description: "ISO 8601 date-time or Unix ms.",
         },
         timezone: { type: "string", description: "Optional display timezone." },
       },
@@ -33,37 +33,30 @@ export const agentAutomationTriggerSchema = {
     },
     {
       type: "object",
-      description:
-        "Inbound email trigger. Cheap code-side filters are evaluated before starting an Agent run. " +
-        "Set acceptAll=true to fire on every inbound email. Otherwise provide at least one of " +
-        "fromContains, subjectContains, fromContainsAny, or subjectContainsAny — within a single " +
-        "field, *Any arrays are OR'd; across fields they are AND'd.",
+      description: "Inbound email trigger: acceptAll=true or ≥1 filter (*Any=OR, cross-field=AND).",
       properties: {
         type: { type: "string", enum: ["email"] },
         acceptAll: {
           type: "boolean",
-          description:
-            "When true the automation fires on every inbound email for the bound agent mailbox — no content filtering.",
+          description: "Fire on all inbound emails (no filter).",
         },
         fromContains: {
           type: "string",
-          description: "Case-insensitive substring match against sender email address.",
+          description: "Case-insensitive sender substring.",
         },
         subjectContains: {
           type: "string",
-          description: "Case-insensitive substring match against email subject.",
+          description: "Case-insensitive subject substring.",
         },
         fromContainsAny: {
           type: "array",
-          description:
-            "OR'd substring match against sender email — matches if ANY listed needle appears in the From header.",
+          description: "OR sender substrings.",
           items: { type: "string" },
           minItems: 1,
         },
         subjectContainsAny: {
           type: "array",
-          description:
-            "OR'd substring match against email subject — matches if ANY listed needle appears in the Subject.",
+          description: "OR subject substrings.",
           items: { type: "string" },
           minItems: 1,
         },
@@ -101,7 +94,7 @@ export const agentAutomationExecutionTargetSchema = {
       additionalProperties: false,
     },
   ],
-  description: "Execution location. Defaults to server. A named machine never falls back to server.",
+  description: "Execution target (default server; named machine never falls back).",
 };
 
 export const agentAutomationStopPolicySchema = {

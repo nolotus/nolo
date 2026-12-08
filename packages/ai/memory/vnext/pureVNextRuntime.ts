@@ -1,6 +1,25 @@
+import { resolveRuntimeFlagValue } from "core/runtimeFlags";
+
+export const MEMORY_VNEXT_PURE_READ_ENV = "NOLO_MEMORY_VNEXT_PURE_READ";
+
+/**
+ * Pure Memory vNext Read is now ON by default.
+ * Set `NOLO_MEMORY_VNEXT_PURE_READ=0` or `false` (via env or runtime flag)
+ * to activate the emergency legacy read kill-switch.
+ */
+export function isMemoryVNextPureReadEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const raw = resolveRuntimeFlagValue(MEMORY_VNEXT_PURE_READ_ENV, env);
+  if (raw === undefined) return true;
+  const normalized = raw.trim().toLowerCase();
+  return normalized !== "0" && normalized !== "false";
+}
+
 import type { MemoryItem, MemoryOwnerRef } from "../types";
-import { loadMemoryVNextCatalog } from "./store";
-import { recallMemoryVNextLocal } from "./localRecall";
+import { loadMemoryVNextCatalogCached } from "./store";
+import { recallMemoryVNextLocal, VNEXT_CORRECTION_SUPPRESS_THRESHOLD } from "./localRecall";
+import { recordVNextRecalledStates } from "./correction";
 import { buildMemoryOverlay, DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET } from "../overlay";
 import { RESIDENT_MAX_CONTENT_CHARS } from "../remember";
 import type { MemoryStateVNext } from "./types";
@@ -82,7 +101,7 @@ export async function resolvePureVNextRuntime(
 
   const ownerIds = owners.map((o) => `${o.ownerType}:${encodeURIComponent(o.ownerId)}`);
   const catalogs = await Promise.all(
-    ownerIds.map((ownerId) => loadMemoryVNextCatalog(db, ownerId))
+    ownerIds.map((ownerId) => loadMemoryVNextCatalogCached(db, ownerId))
   );
 
   const selectedItems: MemoryItem[] = [];
@@ -94,22 +113,44 @@ export async function resolvePureVNextRuntime(
     const catalog = catalogs[i];
     // 工作接续（facet = work-context）不在语义召回里出现：它由
     // `workContextRecall` 走独立的有界块注入，混进语义候选会既绕过它自己的
-    // 预算、又被当成普通长期记忆。
-    const currentStates = catalog.states.filter(
-      (s) => !s.retiredAt && s.text.trim() && !isWorkContextState(s),
-    );
+    // 预算、又被当成普通长期记忆。直接传 catalog.states + excludeWorkContext 以复用倒排索引。
     const hits = recallMemoryVNextLocal({
       query: userInput,
       entities: catalog.entities,
-      states: currentStates,
+      states: catalog.states,
+      excludeWorkContext: true,
     });
     // Keep lexical scoring exactly as before; add only source-backed residents
     // to the existing overlay budget, not to the lexical recall candidate limit.
-    const residents = owner.ownerType === "user" ? currentStates.filter(state => {
+    const residents = owner.ownerType === "user" ? catalog.states.filter(state => {
+      if (
+        state.retiredAt ||
+        (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
+        !state.text.trim() ||
+        isWorkContextState(state) ||
+        state.ownerId !== ownerIds[i]
+      ) {
+        return false;
+      }
       const preference = state.globalResponsePreference;
-      return state.ownerId === ownerIds[i] && state.facet === "response_style_preference" &&
-        preference?.quote && preference.quote.length <= RESIDENT_MAX_CONTENT_CHARS &&
-        state.evidenceIds.includes(preference.evidenceId);
+      if (
+        state.facet === "response_style_preference" &&
+        preference?.quote &&
+        preference.quote.length <= RESIDENT_MAX_CONTENT_CHARS &&
+        state.evidenceIds.includes(preference.evidenceId)
+      ) {
+        return true;
+      }
+      const valueObj =
+        state.value && typeof state.value === "object" && !Array.isArray(state.value)
+          ? (state.value as Record<string, unknown>)
+          : null;
+      return (
+        valueObj?.resident === true &&
+        valueObj?.sourceKind === "explicit-user-directive" &&
+        state.text.trim().length <= RESIDENT_MAX_CONTENT_CHARS &&
+        state.evidenceIds.length > 0
+      );
     }) : [];
     const residentIds = new Set(residents.map(state => state.id));
     for (const state of [...residents, ...hits.map(hit => hit.state)]) {
@@ -117,8 +158,10 @@ export async function resolvePureVNextRuntime(
       if (seenStateKeys.has(stateKey)) continue;
       seenStateKeys.add(stateKey);
       const item = buildSynthesizedStateItem(state, owner.ownerType, owner.ownerId);
-      if (residentIds.has(state.id) && state.globalResponsePreference) {
-        item.content = state.globalResponsePreference.quote;
+      if (residentIds.has(state.id)) {
+        if (state.globalResponsePreference) {
+          item.content = state.globalResponsePreference.quote;
+        }
         item.resident = true;
         item.sourceKind = "explicit-user-directive";
         item.provenance = "stated";
@@ -132,6 +175,20 @@ export async function resolvePureVNextRuntime(
     injectionEmit: input.injectionEmit,
     maxTokens: input.maxTokens ?? DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET,
   });
+
+  if (selectedItems.length > 0) {
+    const byOwner = new Map<string, string[]>();
+    for (const item of selectedItems) {
+      if (!item.id.startsWith("vnext-state-")) continue;
+      const principal = `${item.ownerType}:${encodeURIComponent(item.ownerId)}`;
+      const list = byOwner.get(principal) ?? [];
+      list.push(item.id.slice("vnext-state-".length));
+      byOwner.set(principal, list);
+    }
+    for (const [principal, ids] of byOwner) {
+      recordVNextRecalledStates(db, principal, ids);
+    }
+  }
 
   return {
     selectedItems,

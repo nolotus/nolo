@@ -2,7 +2,7 @@ import { googleSessionRequestToken, isGoogleAuthoritySession } from "core/google
 // 文件路径: app/spaces/fetchUserSpaceMembershipsAction.ts
 
 import type { AppThunkApi } from "app/store";
-import { MemberRole, type SpaceMemberWithSpaceInfo } from "app/types";
+import { MemberRole, type SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { asTrimmedString } from "core/trimmedString";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import {
@@ -185,52 +185,46 @@ const fetchRemoteContentSpaceIds = async (
 };
 
 const recoverMembershipsFromContentSpaces = async ({
-  servers,
+  server,
   token,
   userId,
   knownSpaceIds,
 }: {
-  servers: string[];
+  server: string;
   token: string | null;
   userId: string;
   knownSpaceIds: Set<string>;
 }): Promise<MembershipWithSource[]> => {
   const candidateSpaceIds = new Set<string>();
-  await Promise.all(
-    servers.map(async (server) => {
-      const spaceIds = await fetchRemoteContentSpaceIds(server, userId, token);
-      spaceIds.forEach((spaceId) => {
-        if (!knownSpaceIds.has(spaceId)) {
-          candidateSpaceIds.add(spaceId);
-        }
-      });
-    })
-  );
+  const spaceIds = await fetchRemoteContentSpaceIds(server, userId, token);
+  spaceIds.forEach((spaceId) => {
+    if (!knownSpaceIds.has(spaceId)) {
+      candidateSpaceIds.add(spaceId);
+    }
+  });
 
   const results = await Promise.all(
     [...candidateSpaceIds].map(async (spaceId) => {
       try {
-        for (const server of servers) {
-          const remoteSpace = await fetchRemoteSpace(server, token, spaceId);
-          if (!spaceListsUser(remoteSpace, userId)) continue;
-          return {
-            userId,
-            spaceId,
-            spaceName:
-              typeof remoteSpace?.name === "string" && remoteSpace.name.trim()
-                ? remoteSpace.name
-                : spaceId,
-            role:
-              remoteSpace?.ownerId === userId
-                ? MemberRole.OWNER
-                : MemberRole.MEMBER,
-            joinedAt:
-              remoteSpace?.updatedAt ??
-              remoteSpace?.createdAt ??
-              Date.now(),
-            sourceServer: server,
-          } as unknown as MembershipWithSource;
-        }
+        const remoteSpace = await fetchRemoteSpace(server, token, spaceId);
+        if (!spaceListsUser(remoteSpace, userId)) return null;
+        return {
+          userId,
+          spaceId,
+          spaceName:
+            typeof remoteSpace?.name === "string" && remoteSpace.name.trim()
+              ? remoteSpace.name
+              : spaceId,
+          role:
+            remoteSpace?.ownerId === userId
+              ? MemberRole.OWNER
+              : MemberRole.MEMBER,
+          joinedAt:
+            remoteSpace?.updatedAt ??
+            remoteSpace?.createdAt ??
+            Date.now(),
+          sourceServer: server,
+        } as unknown as MembershipWithSource;
       } catch {
         // Single space error should not block other spaces
       }
@@ -260,9 +254,10 @@ export const fetchUserSpaceMembershipsAction = async (
   const state = thunkAPI.getState();
   const db = thunkAPI.extra.db;
   const { token, servers } = selectSpaceRemoteAuth(state);
+  const targetServer = servers[0];
   const isLocalActor = isDeviceLocalOwnerId(userId);
 
-  // Account actors read the membership index from the server only.
+  // Account actors read the membership index from the single authoritative server only.
   //
   // The local prefix scan is not a source of truth (the server validates every
   // row in getUserSpaceMemberships) and it used to be the *first* await on this
@@ -271,37 +266,30 @@ export const fetchUserSpaceMembershipsAction = async (
   // error and no retry. Device-local actors (`local`) keep the local index;
   // account actors never read it.
   // Guest / local actor: never hit remote membership RPC (no token required).
-  const remoteResultsPromise = isLocalActor
-    ? Promise.resolve([] as Awaited<
-        ReturnType<typeof fetchRemoteUserSpaceMemberships>
-      >[])
-    : Promise.all(
-        servers.map((server) =>
-          fetchRemoteUserSpaceMemberships(server, token, userId)
-        )
-      );
+  const remoteResultPromise =
+    isLocalActor || !targetServer
+      ? Promise.resolve(null)
+      : fetchRemoteUserSpaceMemberships(targetServer, token, userId);
 
   const localMemberships: MembershipWithSource[] = isLocalActor
     ? await fetchLocalUnion(userId, db)
     : [];
 
-  const remoteResults = await remoteResultsPromise;
+  const remoteResult = await remoteResultPromise;
 
-  const successfulRemoteResults = remoteResults.filter((result) => result.ok);
-  const successfulRemoteMemberships = successfulRemoteResults.flatMap(
-    (result) =>
-      result.memberships.map((membership) => ({
+  const hasSuccessfulRemoteFetch = Boolean(remoteResult?.ok);
+  const successfulRemoteMemberships: MembershipWithSource[] = remoteResult?.ok
+    ? remoteResult.memberships.map((membership) => ({
         ...membership,
-        sourceServer: result.server,
+        sourceServer: remoteResult.server,
       }))
-  );
-  const hasSuccessfulRemoteFetch = successfulRemoteResults.length > 0;
-  // Guest never has remote authority requirements even if servers are listed.
-  const hasRemoteAuthority = !isLocalActor && !!token && servers.length > 0;
+    : [];
+  // Guest never has remote authority requirements even if a server is configured.
+  const hasRemoteAuthority = !isLocalActor && !!token && Boolean(targetServer);
 
   if (hasRemoteAuthority && !hasSuccessfulRemoteFetch) {
     throw new Error(
-      `${SPACE_MEMBERSHIP_REMOTE_UNAVAILABLE}: unable to refresh memberships from ${servers.join(", ")}`
+      `${SPACE_MEMBERSHIP_REMOTE_UNAVAILABLE}: unable to refresh memberships from ${targetServer}`
     );
   }
 
@@ -428,23 +416,10 @@ export const fetchUserSpaceMembershipsAction = async (
       // index present but remote index mismatch — legacy data) still pay the
       // remote verification cost.
       try {
-        const remoteSpaceServers = Array.from(
-          new Set(
-            [membership.sourceServer, ...servers].filter(
-              (server): server is string =>
-                typeof server === "string" && server.length > 0
-            )
-          )
-        );
-        let remoteSpace: any | null = null;
-        for (const server of remoteSpaceServers) {
-          remoteSpace = await fetchRemoteSpace(
-            server,
-            token,
-            normalizedSpaceId
-          );
-          if (remoteSpace) break;
-        }
+        const verifyServer = membership.sourceServer || targetServer;
+        const remoteSpace = verifyServer
+          ? await fetchRemoteSpace(verifyServer, token, normalizedSpaceId)
+          : null;
         if (!spaceListsUser(remoteSpace, userId)) return null;
         const {
           requiresRemoteSpaceVerification,
@@ -469,7 +444,7 @@ export const fetchUserSpaceMembershipsAction = async (
             spaceId: normalizedSpaceId,
           };
     }
-    if (!membership.sourceServer && servers.length === 0) {
+    if (!membership.sourceServer && !targetServer) {
       return {
         ...membership,
         spaceId: normalizedSpaceId,
@@ -515,10 +490,10 @@ export const fetchUserSpaceMembershipsAction = async (
   // multiple seconds while fetching each candidate's space record. It now
   // fires after the thunk resolves, dispatching appendRecoveredMemberships
   // to merge results into the already-visible list without blocking boot.
-  if (hasRemoteAuthority && hasSuccessfulRemoteFetch && !isLocalActor) {
+  if (hasRemoteAuthority && hasSuccessfulRemoteFetch && !isLocalActor && targetServer) {
     // Fire-and-forget; errors are swallowed inside recoverMembershipsFromContentSpaces.
     void recoverMembershipsFromContentSpaces({
-      servers,
+      server: targetServer,
       token,
       userId,
       knownSpaceIds,

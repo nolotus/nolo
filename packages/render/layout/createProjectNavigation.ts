@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "app/routing";
+import { useLocation, useNavigate } from "app-contracts/routing";
 
 /** A route request survives navigation while the default sidebar is unmounted. */
 export function useCreateProjectNavigation(isDesktop: boolean, showProjects: () => void) {

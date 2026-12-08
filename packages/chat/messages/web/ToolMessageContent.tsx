@@ -48,7 +48,7 @@ import { DiffViewer } from "./DiffViewer";
 import { ToolProps, guessLanguageFromPath } from "./ToolMessageTypes";
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import { useCurrentUser } from "identity";
-import { toast } from "app/utils/toast"
+import { toast } from "app-contracts/toast"
 import { asOptionalTrimmedString } from "core/optionalString";
 import { foldHomePath } from "core/foldHomePath";
 import { createDocState } from "render/page/docStore";

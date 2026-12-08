@@ -3,7 +3,7 @@
 
 import * as stylex from "@stylexjs/stylex";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   Bot as LuBot,
   ChevronDown as LuChevronDown,
@@ -12,7 +12,7 @@ import {
   LoaderCircle as LuLoaderCircle,
   Monitor as LuMonitor,
 } from "lucide-react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import {
   buildAppEditorPath,
 } from "app/constants/appEditor";

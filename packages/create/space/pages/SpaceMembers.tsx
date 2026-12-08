@@ -1,14 +1,14 @@
 import "./SpaceMembers.css";
 import React, { useEffect, useState } from "react";
-import { useParams } from "app/routing";
+import { useParams } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import Button from "render/web/ui/Button";
 import { Select, SelectItem } from "render/web/ui/Select";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { toErrorMessage } from "core/errorMessage";
 import { InviteModal } from "../components/InviteModal";
 import { addMember, removeMember } from "../member/memberThunks";
-import { MemberRole } from "app/types";
+import { MemberRole } from "app-contracts/types";
 import { useSpaceData } from "../hooks/useSpaceData";
 import {
   Clock as LuClock,

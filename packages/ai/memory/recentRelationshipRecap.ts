@@ -6,7 +6,7 @@ import { resolveAgentMemoryPolicy } from "./policy";
 
 interface RecentDialogLike {
   dbKey?: string;
-  cybots?: string[];
+  agentKeys?: string[];
   summary?: string;
   title?: string;
   updatedAt?: string;
@@ -186,7 +186,7 @@ export const resolveRecentRelationshipRecap = async (input: {
   for await (const [, value] of iterator) {
     scanned += 1;
     const record = (value ?? {}) as RecentDialogLike;
-    if (!Array.isArray(record.cybots) || !record.cybots.includes(agentKey)) {
+    if (!Array.isArray(record.agentKeys) || !record.agentKeys.includes(agentKey)) {
       if (scanned >= limit && matches.length > 0) break;
       continue;
     }

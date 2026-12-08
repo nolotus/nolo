@@ -1,7 +1,7 @@
 // 文件路径: create/space/actions/updateContentCategoryAction.ts (或你的实际路径)
 
 import type { SpaceId } from "create/space/types"; // 确认类型路径
-import type { Contents, SpaceData } from "app/types";
+import type { Contents, SpaceData } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys"; // 确认导入路径
 import * as dbSlice from "database/dbSlice";

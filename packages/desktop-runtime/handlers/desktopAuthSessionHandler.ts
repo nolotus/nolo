@@ -1,4 +1,4 @@
-import { getCurrentProfile, getProfileTokens, loadProfileConfig } from "../../cli/client/profileConfig";
+import { getCurrentProfile, getProfileTokens, loadProfileConfig } from "agent-runtime/profileConfig";
 // token 校验走注入缝：私有侧（packages/server/routes.ts）注入 server/authenticateToken 的真实实现，
 // 公开/本地构建不注册 → no-op 允许。这样公开集不再静态/动态依赖硬拒绝包 server。
 import { validateDesktopProfileToken } from "../authTokenValidation";

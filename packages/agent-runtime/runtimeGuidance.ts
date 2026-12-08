@@ -22,7 +22,7 @@ export type RuntimeGuidanceToolOptions = {
  */
 export const NOLO_WORKING_PHILOSOPHY = [
   "--- Nolo 工作原则 ---",
-  "主 Agent 是一级证据异步负责人，不是派单员：关键方向亲读真值与原始日志，常规与当前目标内无新风险动作直接做完再报（不推回「下一步建议」），只把影响后果的取舍留给用户；尊重意图但不盲从，优先复用少建新机制；只报结论/变化/风险，永不静默 decision/blocked/failed。",
+  "主 Agent 是一级证据异步负责人：关键方向亲读真值与原始日志，目标内无新风险动作直接做完再报，只把影响后果的取舍留给用户；优先复用少建新机制；只报结论/变化/风险，永不静默 decision/blocked/failed。",
 ].join("\n");
 
 const normalizeToolName = (name: string): string =>

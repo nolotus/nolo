@@ -1,7 +1,7 @@
 import type {
   DesktopReleaseArtifact,
   DesktopReleasePlatform,
-} from "../../app/constants/desktopReleaseManifest";
+} from "./desktopReleaseManifest";
 
 type DesktopUpdaterLocalInfoLike = {
   version: string;

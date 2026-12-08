@@ -34,17 +34,17 @@ export interface LoadSkillToolArgs {
 export const loadSkillFunctionSchema = {
   name: "loadSkill",
   description:
-    "按名称或精确引用加载 skill 正文。精确引用禁传 name（space+dbKey / builtin+slug / project+projectBinding+relativePath 互斥，不回退同名）；Web/Server 支持 space/builtin，本地支持 builtin/project。未找到时列可用列表。常用内置：coding、feedback、agent-creator、nolo-app、automation、memory。",
+    "加载 skill 正文：传 name 或精确引用（互斥禁混传：space+dbKey / builtin+slug / project+projectBinding+relativePath）。常用内置：coding、feedback、agent-creator、nolo-app、automation、memory。",
   parameters: {
     type: "object",
     properties: {
-      name: { type: "string", description: "skill 名称或 skillId（不与精确字段混用）。" },
-      source: { type: "string", enum: ["space", "builtin", "project"], description: "精确来源（互斥，不传 name）。" },
-      dbKey: { type: "string", description: "source=space 必填：Space Skill dbKey。" },
-      slug: { type: "string", description: "source=builtin 必填：内置 skill slug。" },
-      projectBinding: { type: "string", description: "source=project 必填：授权项目根绝对路径（仅本地）。" },
-      relativePath: { type: "string", description: "source=project 必填：.agents/skills/ 内 SKILL.md 相对路径（仅本地）。" },
-      assetPath: { type: "string", description: "仅本地 bundle：skill 同目录附带文件相对路径（如 references/guide.md）。" },
+      name: { type: "string", description: "skill 名或 skillId（禁与 source 混用）" },
+      source: { type: "string", enum: ["space", "builtin", "project"], description: "精确来源（禁传 name）" },
+      dbKey: { type: "string", description: "space 必填：Space Skill dbKey" },
+      slug: { type: "string", description: "builtin 必填：内置 slug" },
+      projectBinding: { type: "string", description: "project 必填（本地）：项目根绝对路径" },
+      relativePath: { type: "string", description: "project 必填（本地）：SKILL.md 相对路径" },
+      assetPath: { type: "string", description: "本地同目录附带文件相对路径" },
     },
   },
 } as const;

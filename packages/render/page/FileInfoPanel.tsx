@@ -6,9 +6,9 @@ import { formatLocalDate } from "core/dateDisplay";
 import { Download as LuDownload, FileText as LuFileText, Info as LuInfo, Calendar as LuCalendar, Tag as LuTag, Type as LuType, User as LuUser, HardDrive as LuHardDrive, Trash2 as LuTrash2, Inbox as LuInbox } from "lucide-react";
 import PageLoading from "render/web/ui/PageLoading";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
-import { useTranslation } from "app/i18n/react";
-import { toast } from "app/utils/toast"
-import { useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { toast } from "app-contracts/toast"
+import { useNavigate } from "app-contracts/routing";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 
 interface FileInfoPanelProps {

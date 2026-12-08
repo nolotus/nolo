@@ -857,9 +857,14 @@ export async function startNoloBrowserRpcServer(options: {
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {
-    server.once("error", rejectListen);
-    server.listen(port, "127.0.0.1", () => resolveListen());
+    const onError = (err: Error) => rejectListen(err);
+    server.once("error", onError);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", onError);
+      resolveListen();
+    });
   });
+  server.unref();
 
   const address = server.address();
   const actualPort = typeof address === "object" && address ? address.port : port;
@@ -869,7 +874,18 @@ export async function startNoloBrowserRpcServer(options: {
     port: actualPort,
     close: () =>
       new Promise<void>((resolveClose) => {
-        server.close(() => resolveClose());
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolveClose();
+        };
+        const timer = setTimeout(finish, 500);
+        timer.unref?.();
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
+        server.close(finish);
       }),
   };
 }

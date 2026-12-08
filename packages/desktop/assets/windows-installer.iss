@@ -120,7 +120,7 @@ begin
   params :=
     '-NoProfile -ExecutionPolicy Bypass -Command "' +
     '$noloInstallPattern = ''*__APP_NAME__*''; ' +
-    '$noloDataPattern = ''*__APP_IDENTIFIER__*''; ' +
+    '$noloDataPattern = ''*__APP_IDENTIFIER__\__APP_CHANNEL__*''; ' +
     'Get-Process -Name bun,launcher -ErrorAction SilentlyContinue | ' +
     'Where-Object { $_.Path -and ($_.Path -like $noloInstallPattern -or $_.Path -like $noloDataPattern) } | ' +
     'Stop-Process -Force; ' +
@@ -146,8 +146,8 @@ var
   stableDataDir: String;
 begin
   localAppData := ExpandConstant('{localappdata}');
-  stableAppDir := AddBackslash(localAppData) + '__APP_IDENTIFIER__' + '\stable\app';
-  stableDataDir := AddBackslash(localAppData) + '__APP_IDENTIFIER__' + '\stable\data';
+  stableAppDir := AddBackslash(localAppData) + '__APP_IDENTIFIER__' + '\__APP_CHANNEL__\app';
+  stableDataDir := AddBackslash(localAppData) + '__APP_IDENTIFIER__' + '\__APP_CHANNEL__\data';
 
   if DirExists(stableAppDir) then begin
     Log(Format('[repair] Removing stale runtime app cache: %s', [stableAppDir]));

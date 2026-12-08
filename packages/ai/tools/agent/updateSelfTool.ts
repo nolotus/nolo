@@ -45,7 +45,7 @@ const resolveCurrentAgentKey = (
   }
 
   const currentDialog = selectCurrentDialogConfig(state);
-  return asTrimmedNonEmptyStringArray(currentDialog?.cybots)[0];
+  return asTrimmedNonEmptyStringArray(currentDialog?.agentKeys)[0];
 };
 
 export async function updateSelfToolFunc(

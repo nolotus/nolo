@@ -22,6 +22,10 @@ export {
 } from "./desktopUpdaterHandler";
 export { handleDesktopClipboardPost } from "./desktopClipboardHandler";
 export { handleDesktopPreviewOpenPost } from "./desktopPreviewHandler";
+export {
+  handleDesktopProcessesControlPost,
+  handleDesktopProcessesQueryPost,
+} from "./desktopProcessHandler";
 export { handleDesktopCredentialsPost } from "./desktopCredentialBrokerHandler";
 export { handleDesktopAuthSessionGet } from "./desktopAuthSessionHandler";
 export {

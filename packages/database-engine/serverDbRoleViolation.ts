@@ -18,7 +18,7 @@ export class ServerDbRoleViolationError extends Error {
     }
 }
 
-/** chat-proxy 触碰共享 LevelDB 时的统一文案（构造期与调用期共用，避免两处措辞漂移）。 */
+/** 非 core 角色（chat-proxy / app-runtime / agent-runtime）触碰共享 LevelDB 时的统一文案。 */
 export const SERVER_DB_ROLE_VIOLATION_MESSAGE =
     "当前进程角色不拥有共享 LevelDB（只有 core 拥有）：拒绝打开/访问数据库。" +
-    "chat-proxy 应通过 internal API 向 core 请求所需数据，而不是直接开库。";
+    "非 core 角色（chat-proxy / app-runtime / agent-runtime）应通过 internal API 向 core 请求所需数据，而不是直接开库。";

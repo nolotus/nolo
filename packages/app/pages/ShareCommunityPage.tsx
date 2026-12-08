@@ -35,7 +35,7 @@ const matchesFilter = (share: ShareSummary, filter: FilterType): boolean => {
   if (filter === "app") return share.type === DataType.APP;
   if (filter === "doc") return share.type === DataType.DOC;
   if (filter === "table") return share.type === DataType.TABLE;
-  if (filter === "chat") return share.type === DataType.DIALOG || share.type === "cybot";
+  if (filter === "chat") return share.type === DataType.DIALOG;
   return true;
 };
 
@@ -138,7 +138,7 @@ const ShareCommunityPage: React.FC = () => {
       if (s.type === DataType.APP) counts.app++;
       else if (s.type === DataType.DOC) counts.doc++;
       else if (s.type === DataType.TABLE) counts.table++;
-      else if (s.type === DataType.DIALOG || s.type === "cybot") counts.chat++;
+      else if (s.type === DataType.DIALOG) counts.chat++;
     }
     return counts;
   }, [allShares]);

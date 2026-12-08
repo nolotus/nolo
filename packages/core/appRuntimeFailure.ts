@@ -107,7 +107,11 @@ export const describeAppRuntimeFailure = (raw: unknown): AppRuntimeFailureCopy =
       fixable: false,
     };
   }
-  if (text.includes("入口暂时不可用") || (!text && status === 503)) {
+  if (
+    text.includes("入口暂时不可用") ||
+    text.includes("app_sandbox_overloaded") ||
+    (!text && status === 503)
+  ) {
     return {
       message: "应用入口暂时不可用（服务端正在限流或维护），稍后再试。",
       retryable: true,

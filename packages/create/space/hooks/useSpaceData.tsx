@@ -5,7 +5,7 @@ import { read, selectEntities } from "database/dbSlice";
 import { addCategory } from "create/space/category/categoryActions";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { createUserKey } from "database/keys";
-import { MemberRole, SpaceData, ULID } from "app/types";
+import { MemberRole, SpaceData, ULID } from "app-contracts/types";
 import { normalizeUserId } from "core/userId";
 import { fetchSpace } from "../spaceThunks";
 import { useCurrentSpaceFromEntity } from "create/space/useCurrentSpaceFromEntity";

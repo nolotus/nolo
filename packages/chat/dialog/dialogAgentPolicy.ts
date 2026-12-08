@@ -1,4 +1,4 @@
-import type { Agent, DialogConfig } from "app/types";
+import type { Agent, DialogConfig } from "app-contracts/types";
 import { asOptionalTrimmedString } from "core/optionalString";
 import {
   DEFAULT_AUTO_EXECUTION_PROFILE,
@@ -12,7 +12,7 @@ export type DialogAgentMode = "auto" | "fixed";
 
 export type DialogAgentPolicyShape = Pick<
   DialogConfig,
-  "agentMode" | "autoRoute" | "primaryAgentKey" | "activeAgentKey" | "cybots"
+  "agentMode" | "autoRoute" | "primaryAgentKey" | "activeAgentKey" | "agentKeys"
 > & {
   llmId?: string;
 };

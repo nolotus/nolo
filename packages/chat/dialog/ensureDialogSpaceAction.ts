@@ -1,5 +1,5 @@
 import type { RootState } from "app/store";
-import type { DialogConfig, SpaceData } from "app/types";
+import type { DialogConfig, SpaceData } from "app-contracts/types";
 import {
   changeSpace,
 } from "create/space/spaceThunks";

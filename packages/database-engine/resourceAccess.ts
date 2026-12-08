@@ -1,6 +1,5 @@
 import { isSystemAdmin } from "core/init";
 import { parseOwnedAgentId } from "core/prefix";
-import { shareKey } from "database/keys";
 import * as dbModule from "./db";
 import { getAuthorityStoreCompat } from "./dbCompat";
 import { resolveKeyOwnerId } from "./writeAuthority";
@@ -32,7 +31,7 @@ export type AccessResult = {
 
 const isShareRecordKey = (dbKey: unknown): boolean => {
   const value = String(dbKey || "");
-  return value.startsWith("share-") || shareKey.isShareKey(value);
+  return value.startsWith("share-");
 };
 
 const getRecordOwnerId = (record: any): string | null =>
@@ -64,7 +63,7 @@ const isPublicAgentRecord = (dbKey: string, record: any): boolean =>
   record?.isPublic === true;
 
 const isCommunityShareRecord = (dbKey: string, record: any): boolean =>
-  (dbKey.startsWith("share-") || shareKey.isShareKey(dbKey)) &&
+  isShareRecordKey(dbKey) &&
   record?.meta?.visibility === "community";
 
 const authoritySpaceStore = () => getAuthorityStoreCompat(dbModule);

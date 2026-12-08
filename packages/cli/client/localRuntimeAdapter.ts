@@ -1,3 +1,6 @@
+import { isPlatformPaidAgentCall } from "../../ai/agent/platformPaidCall";
+import { DYNAMIC_DISCOVER_TOOLS_NAME, executeDynamicDiscoverTools, extractColdCatalogDescriptions, getOpenAiToolName } from "../../agent-runtime/dynamicToolDiscovery";
+import { isHotEagerTool } from "../../agent-runtime/toolDiscovery";
 import { confirmMcpOnHost } from "../mcp/mcpHostConfirmation";
 import { getHostApprovalRenderer } from "./hostApprovalFlow";
 import { openMcpLocalRuntimeManagement, createMcpLocalRuntimeAdapter } from "../mcp/mcpLocalRuntimeAdapter";
@@ -975,6 +978,19 @@ export function createCliLocalRuntimeAdapter(
       return typeof model === "string" ? model : undefined;
     } catch { return undefined; }
   };
+  const resolveAgentRequiresPaidApproval = async (agentRef: string): Promise<boolean | undefined> => {
+    try {
+      const record = await readAgentFromStore({ agentRef, store: await getOrCreateSharedStore(deps), userId });
+      if (!record || typeof record !== "object") return undefined;
+      const raw = record.rawRecord && typeof record.rawRecord === "object"
+        ? (record.rawRecord as Record<string, unknown>)
+        : {};
+      return isPlatformPaidAgentCall({
+        agentConfig: { ...raw, ...record, dbKey: raw.dbKey ?? record.key ?? agentRef },
+        callerUserId: userId,
+      });
+    } catch { return undefined; }
+  };
   // 推理档自动联动的输入：真实 `provider` 与**已显式设置**的 `reasoning_effort`
   // 从同一份生产 agent 记录一起读（与 resolveAgentModel 同源同 store），避免
   // provider 与档位分头解析出互相矛盾的真值。读不到 / 抛错 = 未能确认 → undefined，
@@ -1058,6 +1074,8 @@ export function createCliLocalRuntimeAdapter(
     return localMachineIdProbe;
   };
   let activeAgentToolNames: string[] = [];
+  const loadedColdTools = new Set<string>();
+  let activeExposedTools: readonly unknown[] = [];
   /**
    * owner-required 会话上下文（块 D）：resolveProviderBase 判定本机用户 ≠
    * credential owner 时写入（agentName/ownerUserId/deviceId/deviceName）。
@@ -1466,6 +1484,7 @@ export function createCliLocalRuntimeAdapter(
         return !!record && resolveAgentImageInputSupport({ ...(record as any), hasVision: (record as any).hasVision ?? false });
       },
       resolveAgentModel,
+      resolveAgentRequiresPaidApproval,
       resolveAgentReasoningProfile,
       dialogExistsForCurrentUser: async (dialogId: string) => {
         const store = await getOrCreateSharedStore(deps);
@@ -2208,6 +2227,24 @@ export function createCliLocalRuntimeAdapter(
         additionalToolNames:
           options?.textOnly || options?.toolNames !== undefined ? [] : additionalToolNames,
         activeAgentToolNames,
+        ...(!options?.textOnly ? {
+          loadedColdTools: (() => {
+            if (options?.toolNames === undefined) {
+              loadedColdTools.clear();
+            } else {
+              const prevSet = new Set(activeAgentToolNames);
+              for (const n of options.toolNames) {
+                if (n && !prevSet.has(n) && !isHotEagerTool(n) && n !== "readPastedText") {
+                  loadedColdTools.add(n);
+                }
+              }
+            }
+            return loadedColdTools;
+          })(),
+          onExposedToolsResolved: (resolvedTools: readonly unknown[]) => {
+            activeExposedTools = resolvedTools;
+          },
+        } : {}),
         localToolExecutors,
         buildProviderOpenAiTools,
         ...(userId && !options?.textOnly ? {
@@ -2231,6 +2268,19 @@ export function createCliLocalRuntimeAdapter(
       (localToolExecutors.readFile as typeof localToolExecutors.readFile & { resetReadLedger?: () => void } | undefined)?.resetReadLedger?.();
     },
     executeTool: async (call, opts) => {
+      if (call.name === DYNAMIC_DISCOVER_TOOLS_NAME) {
+        const exposedNames = activeExposedTools.length > 0
+          ? activeExposedTools.map(getOpenAiToolName).filter(Boolean)
+          : activeAgentToolNames;
+        const coldNames = exposedNames.filter((n) => !isHotEagerTool(n) && n !== "readPastedText");
+        const res = executeDynamicDiscoverTools(
+          call.arguments,
+          coldNames,
+          loadedColdTools,
+          activeExposedTools.length > 0 ? extractColdCatalogDescriptions(activeExposedTools) : undefined,
+        );
+        return { content: JSON.stringify(res) };
+      }
       const contextualCall = opts?.runtimeContext
         ? { ...call, runtimeContext: opts.runtimeContext }
         : call;

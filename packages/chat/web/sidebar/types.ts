@@ -1,4 +1,4 @@
-import type { SpaceContent } from "app/types";
+import type { SpaceContent } from "app-contracts/types";
 
 export interface ChatSidebarCategoryItem {
   id: string;

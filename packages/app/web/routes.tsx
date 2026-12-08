@@ -33,15 +33,16 @@ import { getIsDesktopApp } from "app/utils/env";
 const Lab = lazy(() => import("app/pages/Lab"));
 // Cloud-only pages: 用 cloudLazy 包装，local 模式返回 null 组件。
 const RechargePage = cloudLazy("app/pages/Recharge", () => null);
-const AgentExplore = lazy(() => import("ai/agent/web/AgentExplore"));
-const GuidedAgentCreatePage = lazy(() => import("ai/agent/web/GuidedAgentCreatePage"));
+const AgentExplore = lazy(() => import("ai-web/agent/AgentExplore"));
+const GuidedAgentCreatePage = lazy(() => import("ai-web/agent/GuidedAgentCreatePage"));
 const LocalQuickCreateAgent = lazy(() => import("app/pages/LocalQuickCreateAgent"));
-const CreatorPage = lazy(() => import("ai/agent/web/CreatorPage"));
-const PluginConfigPage = lazy(() => import("ai/agent/web/PluginConfigPage"));
+const CreatorPage = lazy(() => import("ai-web/agent/CreatorPage"));
+const PluginConfigPage = lazy(() => import("ai-web/agent/PluginConfigPage"));
 const MyContentPage = lazy(() => import("app/pages/MyContentPage"));
 const ShareCommunityPage = lazy(() => import("app/pages/ShareCommunityPage"));
 const NotificationsPage = lazy(() => import("app/pages/NotificationsPage"));
 const AutomationsPage = lazy(() => import("app/pages/AutomationsPage"));
+const MemoryPage = lazy(() => import("app/pages/MemoryPage"));
 const BrowserPage = lazy(() => import("app/pages/browser-workbench/BrowserPage"));
 const BrowserFixturePage = lazy(
   () => import("app/pages/browser-workbench/BrowserFixturePage"),
@@ -50,7 +51,7 @@ const LectureOverviewFixturePage = lazy(
   () => import("app/pages/lecture-overview-fixture/LectureOverviewFixturePage"),
 );
 const AgentEmailE2EPage = cloudLazy("app/email/AgentEmailE2EPage", () => null);
-const AgentInboxPage = lazy(() => import("ai/agent/web/AgentInboxPage"));
+const AgentInboxPage = lazy(() => import("ai-web/agent/AgentInboxPage"));
 const SpaceInvite = cloudLazy("create/space/pages/SpaceInvite", () => null);
 
 // ADMIN_PAGE_PATHS 在 app/admin/ 里（被排除）。local 模式不需要 admin 路由，
@@ -236,6 +237,10 @@ export const routes = () => [
       {
         path: AppRoutePaths.AUTOMATIONS.slice(1),
         element: withSuspense(<AutomationsPage />, "自动化"),
+      },
+      {
+        path: AppRoutePaths.MEMORY.slice(1),
+        element: withSuspense(<MemoryPage />, "长期记忆"),
       },
       {
         path: "explore",

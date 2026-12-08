@@ -89,7 +89,7 @@ import {
   type ClipboardPasteOutcome,
   type ClipboardPasteSource,
 } from "./pasteFlow";
-import { readClipboardText, writeClipboard as writeClipboardEnhanced } from "./clipboard";
+import { readClipboardText, writeClipboard as writeClipboardEnhanced, writeSystemClipboardText } from "./clipboard";
 import { detectGitStatusAsync } from "./gitStatus";
 import { getProcessRegistry } from "../../agent-runtime/processRegistry";
 import {
@@ -610,10 +610,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       }
     : (text: string) =>
         writeClipboardEnhanced(text, {
-          systemWrite: async (t) => {
-            const { default: clipboard } = await import("clipboardy");
-            await clipboard.write(t);
-          },
+          systemWrite: (t) => writeSystemClipboardText(t),
           output,
           // Local sessions have direct access to the user's OS clipboard and
           // must not enqueue a redundant OSC 52 write behind it: that late
@@ -1061,7 +1058,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         const turns = await (options.dialogHistoryLoader ?? loadDialogHistoryForDisplay)({
           dialog: { id: state.dialogId, dbKey: state.dialogKey, title: state.dialogLabel,
             status: null, updatedAt: null, createdAt: null, spaceId: null, triggerType: null,
-            parentDialogId: null, primaryAgentKey: state.agentKey, cybots: [] },
+            parentDialogId: null, primaryAgentKey: state.agentKey, agentKeys: [] },
           env: runtimeEnv,
           fetchImpl,
           cwd: state.cwd,

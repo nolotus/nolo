@@ -1,6 +1,6 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { useToken } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";

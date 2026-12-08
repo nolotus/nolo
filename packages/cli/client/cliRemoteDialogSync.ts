@@ -208,12 +208,9 @@ export function prepareRemoteDialogEvidenceRecord(
     }
     const hasAgentId =
       typeof record.agentId === "string" && record.agentId.trim().length > 0;
-    const hasCybotId =
-      typeof record.cybotId === "string" && record.cybotId.trim().length > 0;
     const fallbackAgent = asOptionalTrimmedString(options?.fallbackAgentKey);
-    if (!hasAgentId && !hasCybotId && fallbackAgent) {
+    if (!hasAgentId && fallbackAgent) {
       record.agentId = fallbackAgent;
-      record.cybotId = fallbackAgent;
     }
   }
   // CLI admission is local, not a server-minted user-batch claim. Keep the
@@ -317,8 +314,8 @@ function resolveParentAgentKeyFromDialog(parentDialog: Record<string, any>) {
   if (primaryKey) return primaryKey;
   const agentKey = asOptionalTrimmedString(parentDialog.agentKey);
   if (agentKey) return agentKey;
-  if (Array.isArray(parentDialog.cybots)) {
-    for (const item of parentDialog.cybots) {
+  if (Array.isArray(parentDialog.agentKeys)) {
+    for (const item of parentDialog.agentKeys) {
       const normalized = asOptionalTrimmedString(item);
       if (normalized) return normalized;
     }

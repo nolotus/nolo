@@ -1,4 +1,4 @@
-import type { DesktopReleasePlatform } from "../../app/constants/desktopReleaseManifest";
+import type { DesktopReleasePlatform } from "./desktopReleaseManifest";
 import {
   assessDesktopUpdateCandidate,
   type DesktopUpdateAssessment,

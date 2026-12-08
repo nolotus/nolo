@@ -1,7 +1,7 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import { useUserPreference, useUserPreferencesActions } from "app/settings/userPreferencesStore";
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { DialogTrigger, Button as RACButton } from "react-aria-components";
 import {
   Box as LuBox,
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import { useToken } from "identity";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { isRecord } from "core/isRecord";
 import { Popover } from "render/web/ui/Popover";

@@ -17,12 +17,12 @@ import {
   User as LuUser,
   Zap as LuZap,
 } from "lucide-react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Popover } from "render/web/ui/Popover";
 import { useAppSelector } from "app/store";
 import { useFetchData } from "app/hooks";
 import { selectById } from "database/dbSlice";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import type { AgentPickerCandidate } from "../hooks/useAgentPickerCandidates";
 import { applyBuiltinAgentRuntimeOverride } from "agent-runtime/builtinPlatformAgentConfigs";
 import * as stylex from "@stylexjs/stylex";

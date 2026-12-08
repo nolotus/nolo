@@ -15,7 +15,6 @@
 import { resolveMemoryRuntime } from "../ai/memory/runtime";
 import { recallWorkContextBlock } from "../ai/memory/vnext/workContextRecall";
 import { resolveWorkContextAccess } from "../ai/memory/vnext/workContextAccess";
-import { isMemoryVNextShadowReadEnabled } from "../ai/memory/vnext/shadowRead";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeDb";
 import { resolveLocalUserId } from "./client/cliAgentConfigHelpers";
 import { resolveMachineId } from "../connector/machineInfo";
@@ -171,9 +170,6 @@ const queryLocalMemory = async (
     agentKey,
     userInput,
     ...(spaceId ? { spaceId } : {}),
-    ...(isMemoryVNextShadowReadEnabled(env)
-      ? { vNextShadowProvider: undefined }
-      : {}),
   });
   return resolution.promptBlock;
 };

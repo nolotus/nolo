@@ -2,7 +2,7 @@ import { useDialogMessages, useLastAssistantMessageId } from "chat/messages/stor
 // 文件路径: packages/chat/messages/web/MessageList.tsx
 
 import * as stylex from "@stylexjs/stylex";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import React, {
   useRef,
   useLayoutEffect,
@@ -48,7 +48,7 @@ import {
   type QuickChatRouteState,
 } from "chat/dialog/dialogPageRenderMode";
 import { useUserId } from "identity";
-import { useLocation, useNavigate } from "app/routing";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { useLoopStopReason } from "./useLoopStopReason";
 import { LoopStopBadge } from "./LoopStopBadge";
@@ -95,6 +95,41 @@ export function updateSentMessageSpace(scroller: HTMLElement, row: HTMLElement, 
   const contentHeight = scroller.scrollHeight - spacer.offsetHeight;
   spacer.style.height = `${Math.max(0, target + scroller.clientHeight - contentHeight)}px`;
   return target;
+}
+
+/**
+ * Syncs `data-top-scroll` / `data-bottom-scroll` on the chat scroll container only
+ * when the threshold crossing actually changes, avoiding redundant DOM attribute writes
+ * on every streaming token or scroll frame.
+ */
+export function syncScrollShadowAttrs(scroller: HTMLElement): boolean {
+  const distanceFromBottom =
+    scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+  const wantTop = scroller.scrollTop > 1;
+  const wantBottom = distanceFromBottom > 1;
+  let mutated = false;
+
+  if (wantTop) {
+    if (!scroller.hasAttribute("data-top-scroll")) {
+      scroller.setAttribute("data-top-scroll", "");
+      mutated = true;
+    }
+  } else if (scroller.hasAttribute("data-top-scroll")) {
+    scroller.removeAttribute("data-top-scroll");
+    mutated = true;
+  }
+
+  if (wantBottom) {
+    if (!scroller.hasAttribute("data-bottom-scroll")) {
+      scroller.setAttribute("data-bottom-scroll", "");
+      mutated = true;
+    }
+  } else if (scroller.hasAttribute("data-bottom-scroll")) {
+    scroller.removeAttribute("data-bottom-scroll");
+    mutated = true;
+  }
+
+  return mutated;
 }
 
 type ScrollMessage = { id: string; role: string };
@@ -336,12 +371,12 @@ const MessagesList: React.FC<MessagesListProps> = ({
 
   // NEW: handleCreateNewDialog
   const handleCreateNewDialog = useCallback(async () => {
-    if (!currentDialogConfig || !currentDialogConfig.cybots) return;
+    if (!currentDialogConfig || !currentDialogConfig.agentKeys) return;
 
     try {
       const result = await dispatch(
         createDialog({
-          cybots: currentDialogConfig.cybots,
+          agentKeys: currentDialogConfig.agentKeys,
           category: currentDialogConfig.category,
           inheritFromDialogKey: currentDialogConfig.dbKey,
         })
@@ -372,18 +407,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
   const updateScrollShadowAttrs = useCallback(() => {
     const scroller = stateRef.current.scrollContainer;
     if (!scroller) return;
-    const distanceFromBottom =
-      scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    if (scroller.scrollTop > 1) {
-      scroller.setAttribute("data-top-scroll", "");
-    } else {
-      scroller.removeAttribute("data-top-scroll");
-    }
-    if (distanceFromBottom > 1) {
-      scroller.setAttribute("data-bottom-scroll", "");
-    } else {
-      scroller.removeAttribute("data-bottom-scroll");
-    }
+    syncScrollShadowAttrs(scroller);
   }, []);
 
 
@@ -406,7 +430,9 @@ const MessagesList: React.FC<MessagesListProps> = ({
     const scroller = getScroller();
     if (!scroller) return;
     stateRef.current.scrollContainer = scroller;
-    scroller.setAttribute("data-nolo-chat-scroll-shadow", "");
+    if (!scroller.hasAttribute("data-nolo-chat-scroll-shadow")) {
+      scroller.setAttribute("data-nolo-chat-scroll-shadow", "");
+    }
     updateScrollShadowAttrs();
 
     const previousDialogId = scrollStateRef.current.dialogId;
@@ -458,13 +484,20 @@ const MessagesList: React.FC<MessagesListProps> = ({
     };
   }, []);
 
+  // Keep oldest message cursor in a ref so streaming token updates never churn
+  // handleLoadOlder / handleScroll or tear down the scroll listener & shadow mask.
+  const oldestBeforeKeyRef = useRef<string | null>(null);
+  oldestBeforeKeyRef.current =
+    messages.length > 0 ? ((messages[0] as any).dbKey ?? messages[0].id ?? null) : null;
+
   // 加载旧消息
   const handleLoadOlder = useCallback((retry = false) => {
+    const beforeKey = oldestBeforeKeyRef.current;
     if (
       stateRef.current.isLoadingOlder ||
       (!retry && stateRef.current.hasOlderLoadError) ||
       !stateRef.current.hasMoreOlder ||
-      messages.length === 0
+      !beforeKey
     )
       return;
 
@@ -474,11 +507,6 @@ const MessagesList: React.FC<MessagesListProps> = ({
 
     const prevScrollHeight = scroller.scrollHeight;
     const prevScrollTop = scroller.scrollTop;
-
-    const oldestMessage = messages[0];
-    const beforeKey = (oldestMessage as any).dbKey ?? oldestMessage.id;
-
-    if (!beforeKey) return;
 
     dispatch(
       loadOlderMessages({
@@ -497,7 +525,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
       // 这里需要主动刷新一次，否则 mask 不会及时出现。
       requestAnimationFrame(updateScrollShadowAttrs);
     });
-  }, [dispatch, messages, dialogId, currentDialogConfig?.dbKey, getScroller]);
+  }, [dispatch, dialogId, currentDialogConfig?.dbKey, getScroller, updateScrollShadowAttrs]);
 
   // 滚动监听（自适应阈值）
   const handleScroll = useCallback(() => {
@@ -519,16 +547,20 @@ const MessagesList: React.FC<MessagesListProps> = ({
     updateScrollShadowAttrs();
   }, [handleLoadOlder, updateScrollShadowAttrs]);
 
-  // 绑定滚动事件
+  const handleScrollRef = useRef(handleScroll);
+  handleScrollRef.current = handleScroll;
+
+  // 绑定滚动事件（仅随容器挂载/卸载，避免流式 token 更新反复拆装监听并闪烁遮罩）
   useEffect(() => {
     const scroller = getScroller();
     if (!scroller) return;
 
     stateRef.current.scrollContainer = scroller;
-    scroller.addEventListener("scroll", handleScroll, { passive: true });
+    const onScroll = () => handleScrollRef.current();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
-      scroller.removeEventListener("scroll", handleScroll);
+      scroller.removeEventListener("scroll", onScroll);
       scroller.removeAttribute("data-nolo-chat-scroll-shadow");
       scroller.removeAttribute("data-top-scroll");
       scroller.removeAttribute("data-bottom-scroll");
@@ -536,7 +568,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
         stateRef.current.scrollContainer = null;
       }
     };
-  }, [handleScroll, getScroller]);
+  }, [getScroller]);
 
   // 回到底部按钮
   const scrollToBottom = useCallback(() => {

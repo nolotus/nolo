@@ -250,6 +250,52 @@ export function resolveManifestAnalyticsConfig(manifest?: Pick<AppResourceManife
  * compatible with existing `nolo-react` app manifest fields (`name`, `framework`,
  * `renderMode`, `routes`).
  */
+export const APP_BRAND_HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
+
+/**
+ * Controlled branding whitelist for Trusted App Host login & gate cards.
+ * Only strict `#RRGGBB` accent color and a bounded plain-text tagline are permitted;
+ * Nolo identity badges and login redirect origins remain platform-locked.
+ */
+export const AppBrandingManifestSchema = v.strictObject({
+  accentColor: v.optional(
+    v.pipe(
+      v.string(),
+      v.regex(APP_BRAND_HEX_COLOR_PATTERN, "accentColor must be a 6-digit hex color like #2879CD"),
+    ),
+  ),
+  loginTagline: v.optional(
+    v.pipe(
+      v.string(),
+      v.trim(),
+      v.minLength(1),
+      v.maxLength(120),
+    ),
+  ),
+});
+
+export type AppBrandingManifest = v.InferOutput<typeof AppBrandingManifestSchema>;
+
+export function sanitizeAppBranding(input?: {
+  accentColor?: string;
+  loginTagline?: string;
+} | null): AppBrandingManifest | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const accentColor =
+    typeof input.accentColor === "string" && APP_BRAND_HEX_COLOR_PATTERN.test(input.accentColor.trim())
+      ? input.accentColor.trim()
+      : undefined;
+  const rawTagline = typeof input.loginTagline === "string"
+    ? input.loginTagline.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120)
+    : "";
+  const loginTagline = rawTagline || undefined;
+  if (!accentColor && !loginTagline) return undefined;
+  return {
+    ...(accentColor ? { accentColor } : {}),
+    ...(loginTagline ? { loginTagline } : {}),
+  };
+}
+
 export const AppResourceManifestSchema = v.strictObject({
   version: v.literal(1),
   name: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256))),
@@ -260,6 +306,7 @@ export const AppResourceManifestSchema = v.strictObject({
   seo: v.optional(NoloAppSeoSchema),
   ssrHydration: v.optional(v.literal(SSR_INITIAL_PATH_HYDRATION)),
   analytics: v.optional(AppAnalyticsManifestSchema),
+  branding: v.optional(AppBrandingManifestSchema),
   /**
    * Public read-only resource aliases (declared in `resources`) to prefetch during request-level SSR
    * and inject as `initialData`. Authorization is enforced server-side at render time.

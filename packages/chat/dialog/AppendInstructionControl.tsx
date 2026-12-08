@@ -1,6 +1,6 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Check as LuCheck, CornerDownLeft as LuCornerDownLeft, ListOrdered as LuListOrdered, Loader as LuLoader, Play as LuPlay } from "lucide-react";
 import { useToken } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";

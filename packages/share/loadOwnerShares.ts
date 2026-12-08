@@ -100,25 +100,20 @@ const fetchAllOwnerSharesFromServer = async ({
   }
 };
 
-export const loadOwnerSharesAcrossServers = async ({
-  currentServer,
-  servers,
+export const loadOwnerShares = async ({
+  server,
   userId,
   token,
   pageSize = DEFAULT_OWNER_SHARES_PAGE_SIZE,
   includeCoverImage = true,
 }: {
-  currentServer?: string;
-  servers?: string[];
+  server?: string;
   userId: string;
   token: string;
   pageSize?: number;
   includeCoverImage?: boolean;
 }): Promise<ShareSummary[]> => {
-  const targetServer =
-    asTrimmedString(currentServer) ||
-    (Array.isArray(servers) ? servers.map((server) => asTrimmedString(server)).find(Boolean) ?? "" : "");
-
+  const targetServer = asTrimmedString(server);
   if (!targetServer) {
     return [];
   }

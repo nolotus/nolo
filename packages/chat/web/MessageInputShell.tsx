@@ -2,7 +2,7 @@
 // Loading / error shells for MessageInputContainer gate states.
 
 import React from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 import {
   AgentPickerControl,

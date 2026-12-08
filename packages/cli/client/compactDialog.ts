@@ -120,7 +120,7 @@ async function patchDialog(
  * Summary and pending history are explicitly assigned after compression.
  */
 const FORKED_CARRY_FIELDS = [
-  "cybots",
+  "agentKeys",
   "type",
   "title",
   "spaceId",
@@ -258,7 +258,7 @@ const SUMMARY_CONTEXT_WINDOW = Math.min(
 );
 
 /**
- * Resolve the agent's context window from the dialog's cybots[0] agent record.
+ * Resolve the agent's context window from the dialog's agentKeys[0] agent record.
  * Falls back to DEFAULT_CONTEXT_WINDOW if the agent or model is unknown.
  */
 async function resolveContextWindow(
@@ -516,8 +516,8 @@ export async function compactDialog(
     pendingHistory = allMsgs.slice(allMsgs.length - active.pending.length);
     if (allMsgs.length > 0) {
       const agentKey =
-        Array.isArray(current.cybots) && current.cybots.length > 0
-          ? (current.cybots[0] as string)
+        Array.isArray(current.agentKeys) && current.agentKeys.length > 0
+          ? (current.agentKeys[0] as string)
           : undefined;
       const contextWindow = await resolveContextWindow(
         fetchImpl,

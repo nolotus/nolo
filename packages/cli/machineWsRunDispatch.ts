@@ -572,7 +572,8 @@ export async function handleConnectorRunMessage(
           effectiveRuntimeEnv.AUTH,
       };
       const emitCliDelta = (event: ConnectorRunStreamEvent) => {
-        if (!runAbortController.signal.aborted) {
+        // Only send high-frequency token deltas when the server actually attached a foreground stream.
+        if (payload.stream === true && !runAbortController.signal.aborted) {
           send(JSON.stringify({ type: "agent.run.delta", requestId, event }));
         }
       };
@@ -608,6 +609,7 @@ export async function handleConnectorRunMessage(
         finalProvider === "agy" &&
         Boolean(deps.executeCliStreaming);
 
+      let cliToolCallCount = 0;
       const onAgyToolEvent = (toolEvent: { type: string; toolCallId?: string; toolName?: string; summary?: string }) => {
         if (
           (toolEvent.type === "tool-call" ||
@@ -616,6 +618,7 @@ export async function handleConnectorRunMessage(
           toolEvent.toolCallId &&
           toolEvent.toolName
         ) {
+          if (toolEvent.type === "tool-call") cliToolCallCount += 1;
           emitCliDelta({
             type: toolEvent.type,
             toolCallId: toolEvent.toolCallId,
@@ -624,6 +627,7 @@ export async function handleConnectorRunMessage(
           sendProgress({
             ...progressBase,
             eventType: toolEvent.type,
+            toolCallCount: cliToolCallCount,
             lastToolNames: [toolEvent.toolName],
             message: toolEvent.summary,
             updatedAt: Date.now(),

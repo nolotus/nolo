@@ -3,7 +3,7 @@
  * Browse Context routes (`NOLO_DESKTOP=1` loopback-only endpoints).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const DESKTOP_LOCAL_API_PATHS = Object.freeze({
   browseContext: "/api/desktop/browse-context",

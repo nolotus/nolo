@@ -54,6 +54,16 @@ export type AuthorityConditionalPutResult = { status: "updated" } | { status: "c
 
 export const authorityBacking = Symbol("authorityBacking");
 
+/** Optional locking scope hint for `runPublicationBatch`. */
+export interface PublicationBatchOptions {
+  /**
+   * Explicit set of keys read/written inside `runPublicationBatch`.
+   * When provided and non-empty, only the corresponding lock stripes are acquired
+   * (in ascending order) instead of taking the full-store exclusive barrier.
+   */
+  lockKeys?: readonly string[];
+}
+
 export interface AuthorityStore {
   /** Stable in-process identity for adapters over the same local backing. */
   readonly [authorityBacking]?: object;
@@ -87,7 +97,10 @@ export interface AuthorityStore {
   /** Atomically compare KV values (null = absent) and apply the batch. Expected values are JSON records read from this store. */
   compareAndBatch?(checks: ReadonlyArray<readonly [key: string, expected: object | null]>, ops: AuthorityBatchOperation[]): Promise<boolean>;
   /** Local store only: guard a publication read + single batch against intervening writes. */
-  runPublicationBatch?<T>(task: (store: Pick<AuthorityStore, "get" | "batchGet" | "batchWrite">) => Promise<T>): Promise<T>;
+  runPublicationBatch?<T>(
+    task: (store: Pick<AuthorityStore, "get" | "batchGet" | "batchWrite">) => Promise<T>,
+    options?: PublicationBatchOptions,
+  ): Promise<T>;
   put(key: string, value: unknown): Promise<void>;
   del(key: string): Promise<void>;
   batchWrite(ops: AuthorityBatchOperation[]): Promise<void>;
@@ -95,4 +108,6 @@ export interface AuthorityStore {
   iterator(
     options?: AuthorityIteratorOptions
   ): AsyncIterableIterator<[string, unknown]>;
+  /** Optional LevelDB range compaction hook to reclaim SSTable space online. */
+  compactRange?(start: string, end: string): Promise<void>;
 }

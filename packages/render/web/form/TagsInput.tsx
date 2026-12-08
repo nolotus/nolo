@@ -2,7 +2,7 @@
 
 import "../form.css";
 import React, { useState, useId } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { X as LuX } from "lucide-react";
 
 interface TagsInputProps {
