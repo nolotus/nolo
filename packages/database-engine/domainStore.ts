@@ -29,6 +29,7 @@ import {
   type AuthorityStore,
 } from "./authorityStoreTypes";
 import { isRoutedAuthorityStore, isSysDbKey } from "./routedAuthorityStore";
+import { iterateIteratorBatched, type NextvCapableIterator } from "./batchedIterator";
 import { hasForbiddenKeyChars, isValidCanonicalSegment } from "./prefixCapabilityGuard";
 
 export type StoragePlane = "sys" | "state";
@@ -235,7 +236,14 @@ export function openDomainStore<T = unknown>(
         ...(scanOptions?.values !== undefined ? { values: scanOptions.values } : {}),
         ...(scanOptions?.fillCache !== undefined ? { fillCache: scanOptions.fillCache } : {}),
       };
-      for await (const [fullKey, value] of backing.iterator(iterOpts)) {
+      const batchSize =
+        scanOptions?.limit != null && scanOptions.limit > 0
+          ? Math.min(256, scanOptions.limit)
+          : 256;
+      for await (const [fullKey, value] of iterateIteratorBatched(
+        backing.iterator(iterOpts) as NextvCapableIterator,
+        batchSize,
+      )) {
         if (!fullKey.startsWith(prefix)) continue;
         yield [fullKey.slice(prefix.length), value as V];
       }
@@ -338,16 +346,26 @@ export async function* openPlaneReadOnlyIterator(
       ? backing
       : null;
 
+  const batchSize =
+    options?.limit != null && options.limit > 0
+      ? Math.min(256, options.limit)
+      : 256;
   if (routed) {
     const target = plane === "sys" ? routed.sysStore : routed.stateStore;
-    for await (const entry of target.iterator(iterOpts)) {
+    for await (const entry of iterateIteratorBatched(
+      target.iterator(iterOpts) as NextvCapableIterator,
+      batchSize,
+    )) {
       yield entry;
     }
     return;
   }
 
   const wantSys = plane === "sys";
-  for await (const entry of store.iterator(iterOpts)) {
+  for await (const entry of iterateIteratorBatched(
+    store.iterator(iterOpts) as NextvCapableIterator,
+    batchSize,
+  )) {
     if (isSysDbKey(entry[0]) === wantSys) {
       yield entry;
     }

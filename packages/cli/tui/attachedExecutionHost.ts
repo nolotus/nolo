@@ -9,6 +9,7 @@ import {
   type ExecutionIdentity,
   type ExecutionStatus,
 } from "../../shared/contracts/executionAttachment";
+import { clonePlainValue } from "core/clonePlainValue";
 
 export interface AttachedHostRecord {
   command: ExecutionCommand;
@@ -65,7 +66,7 @@ export interface AttachedExecutionHost {
   receipt(commandId: string): Promise<ExecutionCommandReceipt | undefined>;
 }
 
-const copy = <T>(value: T): T => structuredClone(value);
+const copy = <T>(value: T): T => clonePlainValue(value);
 const fingerprint = (command: ExecutionCommand): string => JSON.stringify([
   command.dialogKey, command.runId, command.executionId, command.hostSessionId,
   command.machineId, command.leaseEpoch, command.expectedExecutionId,

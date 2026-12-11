@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import { clampInteger } from "core/clampedInteger";
 import { isRecord } from "core/isRecord";
 
@@ -17,7 +18,7 @@ import type {
 } from "./providerReconciliation";
 
 export type ProviderBillingHealthStore = {
-  iterator(options: { gte?: string; lte?: string }): AsyncIterable<[string, unknown]>;
+  iterator(options: { gte?: string; lte?: string; fillCache?: boolean }): AsyncIterable<[string, unknown]>;
 };
 
 export type ProviderBillingHealthTotals = {
@@ -233,21 +234,40 @@ export async function buildProviderBillingHealthReport({
   const openAnomalies: BillingAnomaly[] = [];
   const anomalyLifecycleById = new Map<string, BillingAnomalyLifecycleEvent>();
 
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: ANOMALY_LIFECYCLE_PREFIX,
     lte: ANOMALY_LIFECYCLE_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isBillingAnomalyLifecycleEvent(value)) continue;
     const existing = anomalyLifecycleById.get(value.anomalyId);
     if (!existing || Date.parse(value.createdAt) >= Date.parse(existing.createdAt)) {
       anomalyLifecycleById.set(value.anomalyId, value);
     }
-  }
+          }
+      },
+    },
+  );
 
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: PROVIDER_CALL_PREFIX,
     lte: PROVIDER_CALL_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isCompletedProviderCall(value)) continue;
     if (
       !insideWindow({
@@ -277,12 +297,23 @@ export async function buildProviderBillingHealthReport({
       } satisfies ProviderBillingAccountTotals);
     addProviderCallToAccountTotals(totals, value);
     byProviderAccount[key] = totals;
-  }
+          }
+      },
+    },
+  );
 
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: RECONCILIATION_PREFIX,
     lte: RECONCILIATION_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isProviderReconciliationBucket(value)) continue;
     if (
       !overlapsWindow({
@@ -308,12 +339,23 @@ export async function buildProviderBillingHealthReport({
     addBucketToTotals(providerTotals, value);
     increment(providerTotals.statusCounts, value.status);
     byProvider[value.provider] = providerTotals;
-  }
+          }
+      },
+    },
+  );
 
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: ANOMALY_PREFIX,
     lte: ANOMALY_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isBillingAnomaly(value)) continue;
     if (!insideWindow({ createdAt: value.createdAt, sinceMs, untilMs })) continue;
     const lifecycle = anomalyLifecycleById.get(value.id);
@@ -332,7 +374,10 @@ export async function buildProviderBillingHealthReport({
       } satisfies ProviderBillingHealthReport["byProvider"][string]);
     addAnomalyToTotals(providerTotals, value);
     byProvider[value.provider] = providerTotals;
-  }
+          }
+      },
+    },
+  );
 
   const topBuckets = buckets
     .sort(

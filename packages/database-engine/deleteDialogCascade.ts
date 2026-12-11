@@ -1,6 +1,7 @@
 import { asOptionalTrimmedString } from "core/optionalString";
 import { buildDialogAgentListIndexDeleteOps } from "core/db/keys";
 import { dialogMessagePrefix, parseDialogKey } from "core/db/dialogKey";
+import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 
 export type DeleteDialogCascadeDb = {
   batch: {
@@ -10,6 +11,7 @@ export type DeleteDialogCascadeDb = {
   iterator: (options: {
     gte: string;
     lte: string;
+    values?: boolean;
     fillCache?: boolean;
   }) => AsyncIterable<[string, unknown]> | Promise<AsyncIterable<[string, unknown]>>;
 };
@@ -36,13 +38,18 @@ async function deleteDialogMessagesDirectly(
   const prefix = dialogMessagePrefix(dialogId);
   const batch = db.batch();
   const deletedKeys: string[] = [];
-  let iterator = db.iterator({ gte: prefix, lte: prefix + "\uffff", fillCache: false }) as any;
+  let iterator = db.iterator({ gte: prefix, lte: prefix + "\uffff", values: false, fillCache: false }) as any;
   if (iterator && typeof iterator.then === "function") iterator = await iterator;
-  for await (const [key] of iterator) {
-    const keyStr = String(key);
-    batch.del(keyStr);
-    deletedKeys.push(keyStr);
-  }
+  await readIteratorWindow(iterator as NextvCapableIterator, {
+    batchSize: 256,
+    onBatch: (chunk) => {
+      for (let i = 0; i < chunk.length; i++) {
+        const keyStr = String(chunk[i]![0]);
+        batch.del(keyStr);
+        deletedKeys.push(keyStr);
+      }
+    },
+  });
   await batch.write();
   return deletedKeys;
 }
@@ -76,12 +83,18 @@ export async function deleteDialogCascade(
     // Auth batch path: collect message keys + index + optional primary into batch
     const prefix = dialogMessagePrefix(dialogId);
     const messageKeys: string[] = [];
-    let iterator = db.iterator({ gte: prefix, lte: prefix + "\uffff", fillCache: false }) as any;
+    let iterator = db.iterator({ gte: prefix, lte: prefix + "\uffff", values: false, fillCache: false }) as any;
     if (iterator && typeof iterator.then === "function") iterator = await iterator;
-    for await (const [key] of iterator) {
-      messageKeys.push(String(key));
-      options.accumulate.del(String(key));
-    }
+    await readIteratorWindow(iterator as NextvCapableIterator, {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const keyStr = String(chunk[i]![0]);
+          messageKeys.push(keyStr);
+          options.accumulate!.del(keyStr);
+        }
+      },
+    });
     for (const k of agentListIndexKeys) options.accumulate.del(k);
     if (options.deletePrimary) options.accumulate.del(dialogKey);
     return { parsed, messageKeys, agentListIndexKeys };

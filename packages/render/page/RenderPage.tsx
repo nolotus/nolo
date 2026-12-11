@@ -57,18 +57,30 @@ const Editor = lazy(() => import("create/editor/Editor"));
 const STATUS_RESET_DELAY_MS = 2000;
 const AUTOSAVE_DELAY_MS = 2000;
 
+let pageMetaDateTimeFormatter: Intl.DateTimeFormat | null | undefined;
+const getPageMetaDateTimeFormatter = (): Intl.DateTimeFormat | null => {
+  if (pageMetaDateTimeFormatter === undefined) {
+    try {
+      pageMetaDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      pageMetaDateTimeFormatter = null;
+    }
+  }
+  return pageMetaDateTimeFormatter;
+};
+
 const formatPageMetaTime = (iso: string | null | undefined): string | null => {
   if (!iso) return null;
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return null;
   try {
-    return new Intl.DateTimeFormat(undefined, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(ts));
+    return getPageMetaDateTimeFormatter()?.format(new Date(ts)) ?? null;
   } catch {
     return null;
   }
@@ -167,12 +179,20 @@ function useDocData(pageKey: string, editMode: boolean) {
     );
   }, [doc, pageKey, editMode, dispatch]);
 
-  // 离开时重置
+  // 切换 pageKey 或组件卸载前先兜底保存未落盘草稿，再重置状态（避免先 resetDocState 清空 pageKey 导致保存被跳过）
   useEffect(() => {
+    const activePageKey = pageKey;
+    const editable = editMode;
     return () => {
+      if (editable && activePageKey) {
+        void saveDocState(
+          { pageKey: activePageKey, triggerSource: "unmount" } as any,
+          { dispatch, getState: () => ({ doc: getDocState() }) },
+        );
+      }
       resetDocState();
     };
-  }, [dispatch]);
+  }, [dispatch, pageKey, editMode]);
 
   // 统一错误提示
   useEffect(() => {
@@ -302,13 +322,14 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
     [doc?.slateData, doc?.title]
   );
   const readOnlyMarkdown = useMemo(() => {
+    if (!isReadOnly) return null;
     if (Array.isArray(initialValue) && initialValue.length > 0) {
       const nextMarkdown = slateToRenderMarkdown(initialValue).trim();
       if (nextMarkdown) return nextMarkdown;
     }
 
     return asOptionalTrimmedString(doc?.content) ?? null;
-  }, [doc?.content, initialValue]);
+  }, [doc?.content, initialValue, isReadOnly]);
 
   useEffect(() => {
     if (!isInitialized || isReadOnly) return;
@@ -363,7 +384,7 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
     return () => {
       (window as any).clearTimeout(timer);
     };
-  }, [isReadOnly, isComposing, hasPendingChanges, saveNow, slateData]);
+  }, [isReadOnly, isComposing, hasPendingChanges, saveNow, slateData, title]);
 
   const handleEditorChange = useCallback(
     (value: any) => {

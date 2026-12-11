@@ -328,6 +328,9 @@ function buildDialogMessageWriteOps(args: {
           ...(typeof message.reasoning_content === "string"
             ? { reasoning_content: message.reasoning_content }
             : {}),
+          ...(Array.isArray(message.reasoning_items) && message.reasoning_items.length > 0
+            ? { reasoning_items: message.reasoning_items }
+            : {}),
           // web 思考折叠可读的截断 reasoning 尾部（带 marker）。仅在截断
           // 兜底/告警轮由 localLoop 附加，正常轮无此字段。
           ...(typeof message.thinkContent === "string"

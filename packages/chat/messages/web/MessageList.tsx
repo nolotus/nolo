@@ -338,10 +338,21 @@ const MessagesList: React.FC<MessagesListProps> = ({
   // 从不回写消息行，落盘会一直是 pending —— 于是「点确认 → 执行成功 → 刷新」
   // 会把已执行的确认复活，再点一次即重复执行（email_send 不可逆）。所以装载时
   // 也把「run 已 succeeded、消息行仍 pending」的行写回 succeeded。
+  const toolHydrationSignature = useMemo(() => {
+    const toolStates: string[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i] as { id?: string; role?: string; toolPayload?: { status?: string } } | undefined;
+      if (m && (m.role === "tool" || m.toolPayload)) {
+        toolStates.push(`${m.id ?? i}:${m.toolPayload?.status ?? ""}`);
+      }
+    }
+    return `${dialogId}|${messages.length}|${toolStates.join(",")}`;
+  }, [dialogId, messages]);
+
   useEffect(() => {
     hydrateToolRunsFromMessages(messages);
     void finalizeConfirmedToolMessages(dispatch, messages);
-  }, [messages, dispatch]);
+  }, [toolHydrationSignature, dispatch]);
 
   const navigate = useNavigate();
 

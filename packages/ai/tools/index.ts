@@ -2272,7 +2272,7 @@ const baseToolDefinitions: ToolDefinition[] = [
     description: {
       name: "geminiFlashImage",
       description:
-        "使用 Gemini 2.5 Flash 模型，根据文字说明和可选输入图片生成图像，适合文生图和轻量编辑。",
+        "使用 Google Nano Banana 3（gemini-nano-banana-3）进行文生图、有状态连续改图、透明底 PNG、分层 SVG 与最高 8K 输出。",
       category: "多媒体生成",
     },
     behavior: "action",

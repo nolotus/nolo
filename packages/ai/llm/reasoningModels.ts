@@ -43,6 +43,10 @@ const REASONING_MODEL_NAMES = new Set([
   "glm-5.2",
   "kimi-k3",
   "kimi-k3.1-pro",
+  // Meta Muse Ember 1.1：官方支持 minimal-max reasoning_effort（dev.meta.ai/docs/muse-ember，2026-12-09 核对）。
+  "muse-ember-1.1",
+  // MiniMax M4：官方支持 5 档 reasoning_effort（low/medium/high/xhigh/max，developers.cloudflare.com/ai/models/minimax/m4/）。
+  "minimax-m4",
   // Legacy OpenAI catalog ids — still support reasoning UI for agents that
   // were never re-seeded after GPT-5.4 / GPT-5 were retired from the picker.
   "gpt-5.4",

@@ -1,4 +1,9 @@
 import {
+  batchGetValues,
+  readIteratorWindow,
+  type NextvCapableIterator,
+} from "database-engine/batchedIterator";
+import {
   createMemoryKey,
   memoryOwnerRange,
   memorySubjectKindRange,
@@ -24,32 +29,59 @@ export const chooseMemoryOwners = (input: {
   return owners;
 };
 
+const fetchMemoryItemsByKeys = async (
+  db: any,
+  keys: string[]
+): Promise<MemoryItem[]> => {
+  if (keys.length === 0) return [];
+  if (typeof db.batchGet === "function") {
+    const results = await batchGetValues(db, keys);
+    const items: MemoryItem[] = [];
+    for (let i = 0; i < results.length; i++) {
+      const entry = results[i];
+      if (entry?.ok && entry.value) {
+        items.push(entry.value as MemoryItem);
+      }
+    }
+    return items;
+  }
+  const items = await Promise.all(
+    keys.map((key) => db.get(key).catch(() => null))
+  );
+  return items.filter((item): item is MemoryItem => !!item);
+};
+
 export const loadOwnerItemsFromDb = async (
   db: any,
   owner: MemoryOwnerRef,
   limit: number
 ): Promise<MemoryItem[]> => {
+  if (limit <= 0) return [];
   const range = memoryOwnerRange(owner.ownerType, owner.ownerId);
-  const refs: Array<{ memoryId?: string }> = [];
-  for await (const [, value] of db.iterator({
-    gte: range.start,
-    lte: range.end,
-    reverse: true,
-  })) {
-    refs.push(value ?? {});
-    if (refs.length >= limit) break;
-  }
-
-  const items = await Promise.all(
-    refs.map((ref) =>
-      typeof ref?.memoryId === "string"
-        ? db
-            .get(createMemoryKey(owner.ownerType, owner.ownerId, ref.memoryId))
-            .catch(() => null)
-        : Promise.resolve(null)
-    )
+  const keys: string[] = [];
+  let collected = 0;
+  await readIteratorWindow(
+    db.iterator({
+      gte: range.start,
+      lte: range.end,
+      reverse: true,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: Math.min(Math.max(limit, 1), 256),
+      maxEntries: limit,
+      onBatch(entries) {
+        for (let i = 0; i < entries.length; i++) {
+          const ref = (entries[i][1] ?? {}) as { memoryId?: unknown };
+          if (typeof ref.memoryId === "string") {
+            keys.push(createMemoryKey(owner.ownerType, owner.ownerId, ref.memoryId));
+          }
+          if (++collected >= limit) return false;
+        }
+      },
+    }
   );
-  return items.filter((item): item is MemoryItem => !!item);
+  return fetchMemoryItemsByKeys(db, keys);
 };
 
 export const loadSubjectKindItemsFromDb = async (
@@ -58,25 +90,32 @@ export const loadSubjectKindItemsFromDb = async (
   kind: MemoryKind,
   limit: number
 ): Promise<MemoryItem[]> => {
+  if (limit <= 0) return [];
   const range = memorySubjectKindRange(subject.subjectType, subject.subjectId, kind);
-  const refs: Array<{ memoryKey?: string }> = [];
-  for await (const [, value] of db.iterator({
-    gte: range.start,
-    lte: range.end,
-    reverse: true,
-  })) {
-    refs.push(value ?? {});
-    if (refs.length >= limit) break;
-  }
-
-  const items = await Promise.all(
-    refs.map((ref) =>
-      typeof ref?.memoryKey === "string"
-        ? db.get(ref.memoryKey).catch(() => null)
-        : Promise.resolve(null)
-    )
+  const keys: string[] = [];
+  let collected = 0;
+  await readIteratorWindow(
+    db.iterator({
+      gte: range.start,
+      lte: range.end,
+      reverse: true,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: Math.min(Math.max(limit, 1), 256),
+      maxEntries: limit,
+      onBatch(entries) {
+        for (let i = 0; i < entries.length; i++) {
+          const ref = (entries[i][1] ?? {}) as { memoryKey?: unknown };
+          if (typeof ref.memoryKey === "string") {
+            keys.push(ref.memoryKey);
+          }
+          if (++collected >= limit) return false;
+        }
+      },
+    }
   );
-  return items.filter((item): item is MemoryItem => !!item);
+  return fetchMemoryItemsByKeys(db, keys);
 };
 
 export const loadMemoryCandidatesFromDb = async (

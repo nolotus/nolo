@@ -46,21 +46,9 @@ export function CodeBlockToolbar({
         )}
       </div>
       <div className="action-buttons">
-        <Tooltip
-          content={
-            isStreaming
-              ? "生成中，预览稍后可用"
-              : showPreview
-                ? "显示代码"
-                : "显示预览"
-          }
-        >
-          <button
-            type="button"
-            onClick={() => !isStreaming && setShowPreview(!showPreview)}
-            className={`action-button ${showPreview ? "active" : ""}`}
-            disabled={isStreaming}
-            aria-label={
+        {language && !["text", "plaintext", "txt"].includes(language.toLowerCase()) && (
+          <Tooltip
+            content={
               isStreaming
                 ? "生成中，预览稍后可用"
                 : showPreview
@@ -68,13 +56,27 @@ export function CodeBlockToolbar({
                   : "显示预览"
             }
           >
-            {showPreview ? (
-              <LuCode size={14} aria-hidden="true" />
-            ) : (
-              <LuEye size={14} aria-hidden="true" />
-            )}
-          </button>
-        </Tooltip>
+            <button
+              type="button"
+              onClick={() => !isStreaming && setShowPreview(!showPreview)}
+              className={`action-button ${showPreview ? "active" : ""}`}
+              disabled={isStreaming}
+              aria-label={
+                isStreaming
+                  ? "生成中，预览稍后可用"
+                  : showPreview
+                    ? "显示代码"
+                    : "显示预览"
+              }
+            >
+              {showPreview ? (
+                <LuCode size={14} aria-hidden="true" />
+              ) : (
+                <LuEye size={14} aria-hidden="true" />
+              )}
+            </button>
+          </Tooltip>
+        )}
         <Tooltip content={isCopied ? "已复制!" : "复制代码"}>
           <button
             type="button"

@@ -302,15 +302,18 @@ const UserProfile: React.FC = () => {
     try {
       await dispatch(patch({ dbKey: profileKey, changes: { [field]: newValue } }) as any).unwrap();
       toast.success(t("userProfile.saveSuccess", "保存成功"));
-    } catch {
+    } catch (err) {
       toast.error(t("userProfile.saveFailed", "保存失败"));
+      throw err;
     }
   };
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file || !user?.userId || !profileKey) return;
 
+    const previousPreview = avatarPreview;
     const localUrl = URL.createObjectURL(file);
     cleanupObjectUrl();
     avatarObjectUrlRef.current = localUrl;
@@ -324,7 +327,11 @@ const UserProfile: React.FC = () => {
         toast.success(t("userProfile.uploadSuccess", "头像已更新"));
       }
     } catch {
+      cleanupObjectUrl();
+      setAvatarPreview(previousPreview);
       toast.error(t("userProfile.uploadFailed", "上传失败"));
+    } finally {
+      inputEl.value = "";
     }
   };
 

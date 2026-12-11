@@ -64,11 +64,20 @@ export interface PublicationBatchOptions {
   lockKeys?: readonly string[];
 }
 
+export interface AuthorityStoreCapabilities {
+  /** Backed by durable persistent storage (false for in-memory test stores). */
+  readonly durable: boolean;
+  /** Supports single-transaction atomic multi-key batchWrite on one backing store. */
+  readonly atomicBatch: boolean;
+}
+
 export interface AuthorityStore {
   /** Stable in-process identity for adapters over the same local backing. */
   readonly [authorityBacking]?: object;
   readonly location?: string;
   readonly status?: string;
+  /** Declarative storage capabilities so upper layers never branch on driver names. */
+  readonly capabilities?: AuthorityStoreCapabilities;
   /** In-process invalidation token for read-side Legacy App identity indexes. */
   readonly legacyAppRevision?: number;
   open(): Promise<void>;
@@ -110,4 +119,23 @@ export interface AuthorityStore {
   ): AsyncIterableIterator<[string, unknown]>;
   /** Optional LevelDB range compaction hook to reclaim SSTable space online. */
   compactRange?(start: string, end: string): Promise<void>;
+}
+
+/**
+ * Returns true when a store supports durable atomic multi-key batch writes.
+ *
+ * - Real stores declare `capabilities` explicitly: `level` and `sqlite` declare
+ *   `{ durable: true, atomicBatch: true }`; `memory` and role-blocked stores
+ *   declare `durable: false` and fail closed.
+ * - Minimal in-test stub stores that omit `capabilities` remain compatible as
+ *   long as they implement `batchWrite`.
+ */
+export function supportsDurableAtomicBatch(
+  store: Pick<AuthorityStore, "capabilities" | "batchWrite"> | null | undefined,
+): boolean {
+  if (!store || typeof store.batchWrite !== "function") return false;
+  if (store.capabilities) {
+    return store.capabilities.durable && store.capabilities.atomicBatch;
+  }
+  return true;
 }

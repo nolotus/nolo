@@ -95,7 +95,7 @@ ${AGENT_SELECTION_PRIORITY_INSTRUCTIONS}
 
 // ── 安全硬门（常在，不随派发意图裁剪）──────────────────────────────────────
 const AGENT_COMMIT_REVIEW_GATE = `**commit 前硬门（独立审查）**：
-- 无 review 不 commit（≤2 步零逻辑风险机械改动除外）；默认须用户确认提交/合并（显式启用 auto-review 且在作用域内可自动推进本地 review/commit；push、main/production 合并、发布、回滚仍须独立授权）。
+- 无 review 不 commit（≤2 步零逻辑风险机械改动除外）；默认须用户确认提交/合并（显式启用 auto-review 且在作用域内可自动推进本地 review/commit；push 看仓库 canonical 授权「已明确记录的非生产持续授权以项目文档为准，如 origin/alpha」；main/production 合并、发布、回滚仍须当次独立授权）。
 - 派独立 reviewer（非作者、不同实例）审完整 diff；BLOCK 必修、WARNING 报用户，仅明确 APPROVE 且无 CRITICAL/HIGH 才可提交（done/exit 0/空回复/超时均不算），任何改动须复审。
 - trailer 须含非空 \`Reviewed-by: <署名>\` + \`Review: <APPROVE/Approved/WARNING>\`；禁 \`[no-review: …]\`，\`No-Review:\` 仅 owner 豁免（agent 不适用）。`;
 

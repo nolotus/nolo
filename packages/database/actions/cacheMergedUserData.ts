@@ -46,7 +46,7 @@ export const shouldUpdateLocalUserDataCache = (
 };
 
 export const cacheMergedUserDataThunk = createAsyncThunk<
-  void,
+  { failedCount: number },
   { records: CacheableUserDataRecord[] },
   any
 >("db/cacheMergedUserData", async ({ records }, { extra }) => {
@@ -63,6 +63,7 @@ export const cacheMergedUserDataThunk = createAsyncThunk<
     uniqueByDbKey.set(dbKey, record);
   }
 
+  let failedCount = 0;
   await Promise.all(
     Array.from(uniqueByDbKey.entries()).map(async ([dbKey, record]) => withDialogCacheWrite(dbKey, async () => {
       try {
@@ -73,6 +74,7 @@ export const cacheMergedUserDataThunk = createAsyncThunk<
         }
         await clientDb.put(dbKey, recordForCache);
       } catch (error) {
+        failedCount += 1;
         console.warn("[useUserData] Failed to cache merged user data record", {
           dbKey,
           error,
@@ -80,4 +82,5 @@ export const cacheMergedUserDataThunk = createAsyncThunk<
       }
     })),
   );
+  return { failedCount };
 });

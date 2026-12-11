@@ -341,7 +341,39 @@ export const MessageItem = memo(
           messageId={message?.id}
           content={
             <>
-            {queued && <span role="status" aria-label="Pending user message">待下一轮接纳 · 未读</span>}
+            {queued && (
+              <div style={{ marginBottom: 6 }}>
+                <span
+                  role="status"
+                  aria-label="Pending user message"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    fontSize: 11,
+                    lineHeight: "16px",
+                    fontWeight: 500,
+                    color: "var(--text-secondary, #64748b)",
+                    background: "var(--bg-secondary, rgba(148, 163, 184, 0.14))",
+                    border: "1px solid var(--border, rgba(148, 163, 184, 0.25))",
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      background: "var(--warning, #d97706)",
+                      flexShrink: 0,
+                    }}
+                  />
+                  排队中 · 本轮完成后处理
+                </span>
+              </div>
+            )}
             <MessageContent
               content={displayedContent}
               thinkContent={thinkContent || ""}

@@ -1,4 +1,5 @@
 import { isLevelNotFoundError } from "core/db/levelNotFoundError";
+import { readIteratorWindow } from "./batchedIterator";
 import {
   getRecordTimestamp,
   getTombstoneTimestamp,
@@ -133,17 +134,26 @@ async function scanPrefixRaw(
 ): Promise<Array<[string, Record<string, any>]>> {
   if (!store?.iterator) return [];
   const entries: Array<[string, Record<string, any>]> = [];
-  for await (const [rawKey, rawValue] of store.iterator({
-    gte: prefix,
-    lte: `${prefix}\uffff`,
-    fillCache: false,
-  })) {
-    const key = String(rawKey);
-    if (!key.startsWith(prefix)) continue;
-    if (isPlainRecord(rawValue)) {
-      entries.push([key, rawValue]);
-    }
-  }
+  await readIteratorWindow(
+    store.iterator({
+      gte: prefix,
+      lte: `${prefix}\uffff`,
+      fillCache: false,
+    }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [rawKey, rawValue] = chunk[i]!;
+          const key = String(rawKey);
+          if (!key.startsWith(prefix)) continue;
+          if (isPlainRecord(rawValue)) {
+            entries.push([key, rawValue]);
+          }
+        }
+      },
+    },
+  );
   return entries;
 }
 
@@ -582,19 +592,17 @@ export async function resolveSpaceMemberRole(
   const sid = normalizeSpaceIdSegment(spaceId);
   if (!store || !uid || !sid) return null;
 
-  const [projection, membershipRes] = await Promise.all([
-    readSpaceProjection(store, sid),
+  const [summary, membershipRes] = await Promise.all([
+    readSpaceSummaryProjection(store, sid, uid),
     readSpaceMembershipRecord(store, uid, sid),
   ]);
 
-  if (!projection.exists || !projection.active || !projection.record) {
+  if (!summary.exists || !summary.active) {
     return null;
   }
 
-  const space = projection.record;
-  const isOwner = space.ownerId === uid;
-  const listedInSpace =
-    isOwner || (Array.isArray(space.members) && space.members.includes(uid));
+  const isOwner = summary.ownerId === uid;
+  const listedInSpace = isOwner || summary.listed;
 
   if (!listedInSpace) {
     return null;

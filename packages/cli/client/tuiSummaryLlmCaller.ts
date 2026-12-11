@@ -2,7 +2,7 @@ import { isTruncatedCompletion, summaryCompletionTokens } from "../../ai/context
 import { isAbortError } from "../../core/abortError";
 /** Fail-open platform summary caller. Both existing models share one deadline. */
 import { createSummaryBudget, classifySummaryError, selectSummaryRoute, type SummaryCompletion } from "../../ai/context/summaryRouting";
-import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "../../ai/llm/platformHostedRoutingTable";
+import { PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } from "../../ai/llm/platformHostedRoutingTable";
 import { fetchAccountProfile } from "../../core/accountSession/fetchAccountProfile";
 import { resolvePlatformAuthToken, resolvePlatformServerUrl } from "../../agent-runtime/providerResolution";
 import { parseUserIdFromAuthToken } from "../cliEnvHelpers";
@@ -15,10 +15,7 @@ import {
 } from "../../agent-runtime/platformChatProvider";
 import type { LocalCompactionSummaryFallbackOptions } from "../../agent-runtime/localAutoCompaction";
 import { COMPACTION_SUMMARY_SYSTEM_PROMPT } from "../../ai/context/compactionShared";
-import {
-  BUILTIN_DIALOG_LLM_FALLBACK_MODEL,
-  BUILTIN_SUMMARY_LLM_CONFIG,
-} from "../../chat/dialog/actions/builtinDialogLlm";
+import { BUILTIN_SUMMARY_LLM_CONFIG } from "../../chat/dialog/actions/builtinDialogLlm";
 import type { EnvLike } from "./localRuntimeHelpers";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -53,7 +50,7 @@ export function createTuiSummaryLlmCaller(
   // proxy accepts keyless non-streaming platform calls and routes by model.
   const summaryAgentConfig = { ...BUILTIN_SUMMARY_LLM_CONFIG, key: "" };
 
-  async function complete(content: string, callOptions?: LocalCompactionSummaryFallbackOptions, model: string = PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL): Promise<SummaryCompletion> {
+  async function complete(content: string, callOptions?: LocalCompactionSummaryFallbackOptions, model: string = PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL): Promise<SummaryCompletion> {
     const configured = typeof configuredTimeout === "number" && Number.isFinite(configuredTimeout) && configuredTimeout > 0
       ? Date.now() + configuredTimeout : Infinity;
     const budget = createSummaryBudget({ mode: "manual", signal: callOptions?.signal,
@@ -74,7 +71,7 @@ export function createTuiSummaryLlmCaller(
         if (!providerConfig?.authToken) throw { code: "PLATFORM_AUTH_UNAVAILABLE", stage: "auth" };
         stage = "build";
         const request = buildPlatformChatCompletionRequest({ providerConfig: { ...providerConfig,
-            requestOptions: { ...providerConfig.requestOptions, max_tokens: Math.min(TUI_SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(requested ?? TUI_SUMMARY_MAX_OUTPUT_TOKENS)), reasoning_effort: "low" } },
+            requestOptions: { ...providerConfig.requestOptions, max_tokens: Math.min(TUI_SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(requested ?? TUI_SUMMARY_MAX_OUTPUT_TOKENS)), reasoning_effort: model === PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL ? "minimal" : "low" } },
           messages: [{ role: "system", content: COMPACTION_SUMMARY_SYSTEM_PROMPT }, { role: "user", content }],
           stream: false, requestId: attemptId,
         });
@@ -111,8 +108,11 @@ export function createTuiSummaryLlmCaller(
   // Legacy callable uses the same transport and one absolute deadline for both models.
   const caller = async (content: string, opts?: LocalCompactionSummaryFallbackOptions) => {
     const deadlineMs = Math.min(Date.now() + timeoutMs, opts?.deadlineMs ?? Infinity);
-    const models = options?.platformPrimary ? [PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL]
-      : [BUILTIN_SUMMARY_LLM_CONFIG.model, BUILTIN_DIALOG_LLM_FALLBACK_MODEL];
+    const models = [
+      options?.platformPrimary
+        ? PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL
+        : BUILTIN_SUMMARY_LLM_CONFIG.model,
+    ];
     for (const model of models) {
       if (opts?.signal?.aborted) throw new DOMException("Summary cancelled", "AbortError");
       if (Date.now() >= deadlineMs) break;
@@ -127,6 +127,7 @@ export function createTuiSummaryLlmCaller(
         console.warn("[tuiSummary] summary attempt failed", { model, attemptId: opts?.attemptId, elapsedMs: Date.now() - started, stage: safe.category === "timeout" ? "deadline" : safe.stage, operationStage: safe.stage, httpStatus: safe.status });
       }
     }
+    if (opts?.signal?.aborted) throw new DOMException("Summary cancelled", "AbortError");
     return null;
   };
   return Object.assign(caller, { complete,

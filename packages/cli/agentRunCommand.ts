@@ -398,6 +398,22 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   // Background child runs (NOLO_AGENT_RUN_ID present) keep the existing
   // always-on stall watchdog — that default is unchanged.
   const nowMs = () => (deps.now ? deps.now().getTime() : Date.now());
+  const runStartMs = nowMs();
+  const isJsonOutput = parsed.outputFormat === "json";
+  const runnerOutput: OutputLike = isJsonOutput
+    ? {
+        write: () => true,
+        ...(output.writeErr ? { writeErr: output.writeErr } : {}),
+      }
+    : output;
+  const writeDiag = (chunk: string) => {
+    if (isJsonOutput) {
+      output.writeErr?.(chunk);
+    } else {
+      output.write(chunk);
+    }
+  };
+  let observedToolCalls = 0;
   let childRunId = env.NOLO_AGENT_RUN_ID;
   let hasRegistry = typeof childRunId === "string" && childRunId.length > 0;
   // Explicit local children must prove the parent's record BEFORE reporting identity.
@@ -466,7 +482,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   // 管道 / 日志 / JSON / 后台下 isTTY !== true，一条状态都不写，所以 transcript
   // 与 result file 不会被控制序列污染。
   const terminalStatus = createOneShotTerminalStatus(
-    parsed.eventsMode || parsed.background || hasRegistry
+    parsed.eventsMode || isJsonOutput || parsed.background || hasRegistry
       ? null
       : deps.output
         ? deps.output
@@ -554,7 +570,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         stalled = true;
         clearWatchdogs();
         const note = `stalled: no progress for ${stallTimeoutMs}ms`;
-        output.write(`[nolo] local run ${note}\n`);
+        writeDiag(`[nolo] local run ${note}\n`);
         terminalStatus.fail();
         const outcome = resolveRunOutcome({ kind: "stall" });
         // The bounded retry must finish before the process exits — after
@@ -575,7 +591,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       timedOut = true;
       clearWatchdogs();
       const note = `timed out after ${parsed.timeoutMs}ms`;
-      output.write(`[nolo] local run ${note}\n`);
+      writeDiag(`[nolo] local run ${note}\n`);
       terminalStatus.fail();
       const outcome = resolveRunOutcome({ kind: "timeout" });
       await finalizeWatchdogOutcome(outcome, note);
@@ -612,7 +628,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   // 上层派发工具有 allowHostWrites 守卫，但 `nolo agent run --runtime-key local`
   // 绕过了那层；这里不校验就等于"任意 shell 都能在宿主改文件"。
   if (hostRuntimeLocal && !args.includes("--read-only") && !args.includes("--allow-host-writes")) {
-    output.write(t("agentRun.hostWriteGuard"));
+    writeDiag(t("agentRun.hostWriteGuard"));
     return 1;
   }
   const isLocalRun =
@@ -622,7 +638,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       (!parsed.runtimeMode && (fullstackLocal || explicitLocalCli || args.includes("--dangerously-allow-shell"))));
 
   if (wantsFallbackSuggestions && !isLocalRun) {
-    output.write("[nolo] --fallback-agent (suggestions) is only supported for local CLI runs (use --local)\n");
+    writeDiag("[nolo] --fallback-agent (suggestions) is only supported for local CLI runs (use --local)\n");
     return 1;
   }
 
@@ -642,7 +658,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
           agentInput: resolveRawAgentInput(args, deps.commandPath) ?? parsed.agentKey,
           cliArgs: args,
           env,
-          output,
+          output: runnerOutput,
         }).catch(() => undefined)
       : undefined;
   const agentKey = resolvedAgentKey ?? parsed.agentKey;
@@ -672,7 +688,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         ? envRuntimeMode
         : undefined;
     if (requestedRuntimeMode === "local") {
-      output.write(MACHINE_SHELL_LOCAL_REFUSAL_MESSAGE);
+      writeDiag(MACHINE_SHELL_LOCAL_REFUSAL_MESSAGE);
       return 1;
     }
     const machineId = await (
@@ -681,10 +697,10 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       agentKey,
       cliArgs: args,
       env,
-      output,
+      output: runnerOutput,
     }).catch(() => undefined);
     if (!machineId) {
-      output.write(
+      writeDiag(
         `[nolo] --machine-shell requires ${agentKey} to be bound to a machine (runtimeBinding.machineId); none found.\n` +
           `[nolo] bind it with \`nolo agent bind-current ${agentKey}\` on the target computer, then retry.\n`,
       );
@@ -700,7 +716,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       agentConfig: { runtimeToolPolicy: machineShellOverride },
       host: "web",
     });
-    output.write(
+    writeDiag(
       `[nolo] machine-shell: dispatch=server(required) machine=${machineId}` +
         ` runtimeTools=${(machineShellOverride?.runtimeTools ?? []).join(",") || "-"}` +
         ` sandbox=${baselinePolicy?.isolation?.mode ?? "-"}` +
@@ -735,7 +751,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       );
     }
     if (hasExplicitAgent && !modelOverride) {
-      output.write(
+      writeDiag(
         t("agentRun.autoRouteOverrideFailed"),
       );
     } else {
@@ -743,7 +759,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       // 自动路由只剩默认档一个目标，不再打印档位提示；显式 --agent 的 model
       // 层覆盖仍值得提示（否则用户会疑惑跑的模型为何不是所选 agent 的）。
       if (modelOverride) {
-        output.write(t("agentRun.autoRouteModelOverride", agentKey));
+        writeDiag(t("agentRun.autoRouteModelOverride", agentKey));
       }
     }
   }
@@ -754,7 +770,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         parsed.workflowRef
       );
     } catch (error) {
-      output.write(`[nolo] ${toErrorMessage(error)}\n`);
+      writeDiag(`[nolo] ${toErrorMessage(error)}\n`);
       return 1;
     }
   }
@@ -780,7 +796,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         });
         skills.push(resolved);
       } catch (error) {
-        output.write(`[nolo] ${toErrorMessage(error)}\n`);
+        writeDiag(`[nolo] ${toErrorMessage(error)}\n`);
         return 1;
       }
     }
@@ -794,7 +810,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         acc.filter((t) => tools.includes(t))
       );
       if (skillAllowed.length === 0) {
-        output.write(`[nolo] warning: attached skills declare incompatible allowed-tools; this run has no tools\n`);
+        writeDiag(`[nolo] warning: attached skills declare incompatible allowed-tools; this run has no tools\n`);
       }
       // Intersect with user-provided --allowed-tool (if any), else use skill set
       skillAllowedToolOverride = parsed.allowedToolNames?.length
@@ -822,7 +838,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         env,
       });
     } catch (err) {
-      output.write(t("agentRun.instaboxConfigFailed", toErrorMessage(err)));
+      writeDiag(t("agentRun.instaboxConfigFailed", toErrorMessage(err)));
       return 1;
     }
   }
@@ -1057,7 +1073,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     imageUrls,
     scriptDir: deps.scriptDir,
     env: runEnv,
-    output,
+    output: runnerOutput,
     ...(deps.localRuntimeAdapterFactory
       ? { localRuntimeAdapterFactory: deps.localRuntimeAdapterFactory }
       : {}),
@@ -1096,8 +1112,13 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         : {}),
     ...(parsed.blockedToolNames?.length ? { blockedToolNames: parsed.blockedToolNames } : {}),
     ...(machineShellOverride ? { runtimeToolPolicyOverride: machineShellOverride } : {}),
+    onLoopEvent: (event: Parameters<NonNullable<RunAgentTurnOptions["onLoopEvent"]>>[0]) => {
+      if (event.kind === "tool-start") {
+        observedToolCalls += 1;
+      }
+      activityTracker?.onLoopEvent(event);
+    },
     ...(activityTracker ? {
-      onLoopEvent: activityTracker.onLoopEvent,
       onPartialText: activityTracker.onPartialText,
     } : {}),
     background: parsed.background,
@@ -1135,7 +1156,6 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         : {}),
     }),
   );
-  clearWatchdogs();
   const runCommandObservations = [...(getRunResultHeaderMeta(result).commandObservations ?? [])];
   // run 级积分累计：quota fallback 与队列 drain 都会整体替换 result，只看
   // 最终 result.turnCredits 会少记前面各轮。turnCredits undefined = 该轮无
@@ -1147,70 +1167,88 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
 
   // Quota auto-fallback: when a run fails because the provider reports a
   // quota/limit (HTTP 429 or CliProviderQuotaError, or an error message that
-  // mentions quota/额度/上限), and the command line supplied --fallback-agent,
-  // retry the SAME request exactly once with the first fallback agent. This
-  // is a run-level switch only; it does not touch server-side scheduling.
-  if (result.exitCode !== 0 && isQuotaExhaustedError(result.localError) && isLocalRun && parsed.fallbackAgentKeys && parsed.fallbackAgentKeys.length > 0) {
-    const fallbackAgentKey = parsed.fallbackAgentKeys[0];
-    output.write(
-      `[nolo] quota exhausted on ${agentKey}, falling back to ${fallbackAgentKey}\n`
-    );
-    // First failure may already have saveTurn()'d a dialog — continue THAT
-    // dialog so the fallback retry stays in one conversation instead of
-    // forking a second dialog and looking like amnesia.
-    const fallbackWorkBlock = result.dialogId && freshWorkRecall.freshLocalWorkRecallQuery !== undefined
-      ? await recallVerifiedLocalWork(result.dialogId)
-      : null;
-    const fallbackScopes = fallbackWorkBlock
-      ? [...contextBlockScopes, { content: fallbackWorkBlock, cacheScope: "turn" as const }]
-      : contextBlockScopes;
-    const fallbackResult: RunAgentTurnResult = await raceWithWatchdog(
-      runner({
-        ...buildRunOptions(fallbackAgentKey, effectiveMessage, fallbackScopes),
-        ...(result.dialogId ? { continueDialogId: result.dialogId } : freshWorkRecall),
-      }),
-    );
-    clearWatchdogs();
-    runCommandObservations.push(...(getRunResultHeaderMeta(fallbackResult).commandObservations ?? []));
-    if (fallbackResult.exitCode === 0) {
-      result = fallbackResult;
-    }
-    // fallback 轮的平台积分同样进 run 级累计（成功/失败都可能已扣费）。
-    if (fallbackResult.turnCredits !== undefined) {
-      runCreditsTotal = (runCreditsTotal ?? 0) + fallbackResult.turnCredits;
-    }
-    // 缓存汇总同样跨轮累计（result 被整体替换，不累计就丢）。
-    runCacheUsage = mergeCacheUsageSummaries(
-      runCacheUsage,
-      summarizeCacheUsageRecords(fallbackResult.usageRecords),
-    );
-    if (fallbackResult.exitCode !== 0) {
-      // Fallback also failed: report the fallback failure normally and keep
-      // the fallback's error for downstream surfacing. Prefer whichever
-      // dialogId we have so the caller can still --continue.
+  // mentions quota/额度/上限), and the command line supplied one or more
+  // --fallback-agent flags, retry in order until one succeeds, hits a
+  // non-quota error, or the fallback list is exhausted.
+  const attemptedAgents: string[] = [effectiveAgentKey];
+  let activeAgentKey = effectiveAgentKey;
+  let fallbackUsed = false;
+  let quotaExhausted =
+    result.exitCode !== 0 && isQuotaExhaustedError(result.localError);
+
+  if (
+    quotaExhausted &&
+    isLocalRun &&
+    parsed.fallbackAgentKeys &&
+    parsed.fallbackAgentKeys.length > 0
+  ) {
+    for (const fallbackAgentKey of parsed.fallbackAgentKeys) {
+      if (attemptedAgents.includes(fallbackAgentKey)) continue;
+      attemptedAgents.push(fallbackAgentKey);
+      fallbackUsed = true;
+      writeDiag(
+        `[nolo] quota exhausted on ${activeAgentKey}, falling back to ${fallbackAgentKey}\n`
+      );
+      // First failure may already have saveTurn()'d a dialog — continue THAT
+      // dialog so the fallback retry stays in one conversation instead of
+      // forking a second dialog and looking like amnesia.
+      const fallbackWorkBlock = result.dialogId && freshWorkRecall.freshLocalWorkRecallQuery !== undefined
+        ? await recallVerifiedLocalWork(result.dialogId)
+        : null;
+      const fallbackScopes = fallbackWorkBlock
+        ? [...contextBlockScopes, { content: fallbackWorkBlock, cacheScope: "turn" as const }]
+        : contextBlockScopes;
+      const fallbackResult: RunAgentTurnResult = await raceWithWatchdog(
+        runner({
+          ...buildRunOptions(fallbackAgentKey, effectiveMessage, fallbackScopes),
+          ...(result.dialogId ? { continueDialogId: result.dialogId } : freshWorkRecall),
+        }),
+      );
+      runCommandObservations.push(...(getRunResultHeaderMeta(fallbackResult).commandObservations ?? []));
+      // fallback 轮的平台积分同样进 run 级累计（成功/失败都可能已扣费）。
+      if (fallbackResult.turnCredits !== undefined) {
+        runCreditsTotal = (runCreditsTotal ?? 0) + fallbackResult.turnCredits;
+      }
+      // 缓存汇总同样跨轮累计（result 被整体替换，不累计就丢）。
+      runCacheUsage = mergeCacheUsageSummaries(
+        runCacheUsage,
+        summarizeCacheUsageRecords(fallbackResult.usageRecords),
+      );
+      activeAgentKey = fallbackAgentKey;
+      if (fallbackResult.exitCode === 0) {
+        result = fallbackResult;
+        quotaExhausted = false;
+        break;
+      }
+      // Fallback also failed: keep the fallback's error and whichever dialogId
+      // we have so the caller can still --continue.
       result = {
         ...fallbackResult,
         ...(fallbackResult.dialogId || result.dialogId
           ? { dialogId: fallbackResult.dialogId ?? result.dialogId }
           : {}),
       };
-      output.write(
+      writeDiag(
         `[nolo] fallback to ${fallbackAgentKey} also failed: ${
           fallbackResult.localError instanceof Error
             ? fallbackResult.localError.message
             : String(fallbackResult.localError ?? "unknown error")
         }\n`
       );
+      quotaExhausted = isQuotaExhaustedError(fallbackResult.localError);
+      if (!quotaExhausted) {
+        break;
+      }
     }
   } else if (result.localError instanceof CliProviderQuotaError) {
     // Surface quota error clearly when no automatic fallback is available
     // (no --fallback-agent given, or run was not local). The agent still gets
     // the prompt-level suggestions for self-dispatch.
-    output.write(`\n[nolo] Quota limit hit for ${parsed.agentKey} (CliProviderQuotaError).\n`);
+    writeDiag(`\n[nolo] Quota limit hit for ${parsed.agentKey} (CliProviderQuotaError).\n`);
     if (parsed.fallbackAgentKeys && parsed.fallbackAgentKeys.length > 0) {
-      output.write(`Suggested alternatives for your decision: ${parsed.fallbackAgentKeys.join(', ')}\n`);
+      writeDiag(`Suggested alternatives for your decision: ${parsed.fallbackAgentKeys.join(', ')}\n`);
     }
-    output.write(`As the orchestrating agent, decide next based on task and re-dispatch (update task state with this attempt).\n`);
+    writeDiag(`As the orchestrating agent, decide next based on task and re-dispatch (update task state with this attempt).\n`);
   }
 
   // ── Queue drain loop (运行中入队消费：通过 --queue-file 接收队列文件) ─────
@@ -1230,7 +1268,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       try {
         const turnResult: RunAgentTurnResult = await raceWithWatchdog(
           runner({
-            ...buildRunOptions(effectiveAgentKey, nextEntry.text),
+            ...buildRunOptions(activeAgentKey, nextEntry.text),
             continueDialogId: result.dialogId,
             ...(modelOverride ? { modelOverride } : {}),
       // `--reasoning-effort`：本次 run 的有效推理档覆盖（内存生效，不写回记录）。
@@ -1243,7 +1281,6 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         : {}),
           })
         );
-        clearWatchdogs();
         runCommandObservations.push(...(getRunResultHeaderMeta(turnResult).commandObservations ?? []));
         result = turnResult;
         // drain 轮积分进 run 级累计（result 被整体替换，不累计就丢）。
@@ -1258,7 +1295,6 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
           break;
         }
       } catch (drainError) {
-        clearWatchdogs();
         console.error(`[nolo] queue turn failed with exception: ${toErrorMessage(drainError)}`);
         result = {
           ...result,
@@ -1274,8 +1310,9 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       );
     }
   }
+  clearWatchdogs();
 
-  if (result.dialogId) {
+  if (!isJsonOutput && result.dialogId) {
     if (parsed.background) {
       output.write(`\n[nolo] background dialog ${result.dialogId}\n`);
       output.write(`[nolo] read: nolo dialog read ${result.dialogId}\n`);
@@ -1288,15 +1325,28 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       const inspect = deps.inspectLocalRunWorkspace ?? inspectLocalRunWorkspace;
       const inspection = await inspect(localRuntimeCwd!, {}, acceptanceCwd ? acceptanceBase : undefined);
       finalWorkspaceInspection = inspection;
-      if (shouldPrintLocalRunSummary({ parsed, localRuntimeCwd })) output.write(formatLocalRunSummary({
+      if (!isJsonOutput && shouldPrintLocalRunSummary({ parsed, localRuntimeCwd })) output.write(formatLocalRunSummary({
         dialogId: result.dialogId,
         inspection,
       }));
     } catch (error) {
-      output.write(
+      writeDiag(
         `\n[nolo] local run summary unavailable: ${toErrorMessage(error)}\n`
       );
     }
+  }
+
+  const totalToolCalls = Math.max(
+    observedToolCalls,
+    activityTracker?.getActivity().counters.toolCalls ?? 0,
+  );
+  let hollowTurnFailure = false;
+  if (parsed.requireToolCall && result.exitCode === 0 && totalToolCalls === 0) {
+    hollowTurnFailure = true;
+    result = { ...result, exitCode: 2 };
+    writeDiag(
+      `[nolo] --require-tool-call: agent completed without making any tool call (exitCode=2)\n`,
+    );
   }
 
   // If this process was spawned as a local background child, finalize the
@@ -1350,6 +1400,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     let toolCallCount: number | undefined;
     if (outcome.status === "failed") {
       if (
+        hollowTurnFailure ||
         result.emptyAssistantFallbackReason === "repetition_loop" ||
         result.emptyAssistantFallbackReason === "stagnant_tool_calls"
       ) {
@@ -1428,7 +1479,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       // Settlement may have partially persisted. Do not retry or overwrite an
       // authoritative cancellation/terminal record; fail this command instead.
       terminalStatus.fail();
-      output.write(`[nolo] terminal settlement failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      writeDiag(`[nolo] terminal settlement failed: ${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
     }
     // The durable settlement can fail even when generation succeeded (e.g. a
@@ -1446,11 +1497,32 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     streamInterrupted: result.streamInterrupted,
     stalledOrTruncated: isRunResultStalledOrTruncated(result),
   });
+  if (isJsonOutput) {
+    const jsonPayload = {
+      ok: result.exitCode === 0,
+      status: result.exitCode === 0 ? "done" : "failed",
+      exitCode: result.exitCode,
+      agentKey: activeAgentKey,
+      attemptedAgents,
+      fallbackUsed,
+      quotaExhausted,
+      ephemeral: parsed.ephemeral,
+      ...(result.dialogId && !parsed.ephemeral ? { dialogId: result.dialogId } : {}),
+      text: result.finalText ?? "",
+      toolCalls: totalToolCalls,
+      ...(hollowTurnFailure ? { reason: "no_tool_call" } : {}),
+      ...(result.localError ? { error: toErrorMessage(result.localError) } : {}),
+      ...(runCreditsTotal !== undefined ? { credits: runCreditsTotal } : {}),
+      durationMs: Math.max(0, nowMs() - runStartMs),
+    };
+    output.write(`${JSON.stringify(jsonPayload)}\n`);
+  }
   return result.exitCode;
   } catch (error) {
     terminalStatus.fail();
     throw error;
   } finally {
+    clearWatchdogs();
     mcpApprovalChild?.close();
     shellApprovalChild?.close();
     if ((shellApprovalChild || mcpApprovalChild) && process.connected) process.disconnect();

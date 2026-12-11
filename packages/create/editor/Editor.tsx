@@ -52,6 +52,7 @@ import { HoveringToolbar } from "./HoveringToolbar";
 import { TableContextMenu } from "./TableContextMenu";
 import { filterImageFiles } from "app/utils/fileUtils";
 import { hasPlainCodeBlock } from "./utils/hasPlainCodeBlock";
+import { countSlateWords } from "./wordCount";
 import { insertImageFromFile } from "./imageUpload";
 import { buildToolMentionOptions } from "./toolMentionOptions";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
@@ -71,16 +72,7 @@ interface NoloEditorProps {
   onWordCountChange?: (count: number) => void;
 }
 
-/**
- * 统计字数：
- * - 英文/数字按单词分
- * - 中文按单个汉字计数
- */
-const countWords = (nodes: Descendant[]): number => {
-  const text = nodes.map((node) => Node.string(node)).join("\n");
-  const matches = text.match(/[a-zA-Z0-9]+|[\u4e00-\u9fa5]/g);
-  return matches ? matches.length : 0;
-};
+// Word counting is delegated to `./wordCount` (zero-alloc charCodeAt + per-block WeakMap cache).
 
 const buildDocFocusContext = (editor: CustomEditor, isFocused: boolean) => {
   const { selection } = editor;
@@ -156,8 +148,18 @@ const NoloEditor: React.FC<NoloEditorProps> = ({
   const wordCountEnabled = useEditorWordCountEnabled();
   const editorCodeTheme = useWebEditorCodeTheme();
 
+  const shouldTrackWordCount = Boolean((!readOnly && wordCountEnabled) || onWordCountChange);
+
   // 本地状态
-  const [wordCount, setWordCount] = useState(() => countWords(initialValue));
+  const [wordCount, setWordCount] = useState(() =>
+    shouldTrackWordCount ? countSlateWords(initialValue) : 0
+  );
+
+  useEffect(() => {
+    if (shouldTrackWordCount) {
+      setWordCount(countSlateWords(editor.children));
+    }
+  }, [shouldTrackWordCount, editor]);
 
   useEffect(() => {
     onWordCountChange?.(wordCount);
@@ -327,18 +329,16 @@ const NoloEditor: React.FC<NoloEditorProps> = ({
       syncDocFocusContext(true);
 
       if (!isAstChange) {
-        console.log("[NoloEditor] handleChange -> not AST change, return");
         return;
       }
 
       setDocVersion((v) => v + 1);
       setHasPlainCode(hasPlainCodeBlock(value));
-      setWordCount(countWords(value));
+      if (shouldTrackWordCount) {
+        setWordCount(countSlateWords(value));
+      }
 
       if (isComposingRef.current) {
-        console.log(
-          "[NoloEditor] handleChange -> in composition, skip external onChange"
-        );
         return;
       }
 
@@ -404,7 +404,7 @@ const NoloEditor: React.FC<NoloEditorProps> = ({
 
       onChange?.(value);
     },
-    [editor, onChange, syncDocFocusContext]
+    [editor, onChange, shouldTrackWordCount, syncDocFocusContext]
   );
 
   // 键盘输入事件（粗体/斜体/下划线）

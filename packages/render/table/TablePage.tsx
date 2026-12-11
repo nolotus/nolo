@@ -223,7 +223,9 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
             const nextWidth = Math.max(80, baseWidth + delta);
             setColumnWidths((prev) => {
                 if (prev[r.columnId] === nextWidth) return prev;
-                return { ...prev, [r.columnId]: nextWidth };
+                const next = { ...prev, [r.columnId]: nextWidth };
+                columnWidthsRef.current = next;
+                return next;
             });
         },
         onStop: () => {

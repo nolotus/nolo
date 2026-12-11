@@ -42,16 +42,28 @@ export interface DockerQuotaKvStore {
   put(key: string, record: DockerQuotaRecord): Promise<void>;
 }
 
+function cloneDockerQuotaRecord(record: DockerQuotaRecord): DockerQuotaRecord {
+  const before = record.beforeAfter?.before;
+  const after = record.beforeAfter?.after;
+  return {
+    ...record,
+    beforeAfter: {
+      ...(before ? { before: { ...before } } : {}),
+      ...(after ? { after: { ...after } } : {}),
+    },
+  };
+}
+
 export class InMemoryDockerQuotaKvStore implements DockerQuotaKvStore {
   private readonly store = new Map<string, DockerQuotaRecord>();
 
   async get(key: string): Promise<DockerQuotaRecord | null> {
     const val = this.store.get(key);
-    return val ? JSON.parse(JSON.stringify(val)) : null;
+    return val ? cloneDockerQuotaRecord(val) : null;
   }
 
   async put(key: string, record: DockerQuotaRecord): Promise<void> {
-    this.store.set(key, JSON.parse(JSON.stringify(record)));
+    this.store.set(key, cloneDockerQuotaRecord(record));
   }
 }
 

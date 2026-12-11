@@ -139,6 +139,15 @@ export interface SlashDispatchHost {
   readonly selfUpdater: SelfUpdater;
   readonly spawnRunner: typeof spawnProcess;
   readonly installAltScreenRestoreHandlers: (output: NodeJS.WritableStream) => void;
+  /**
+   * Run a long-running slash operation (e.g. `/compact`) with a live spinner
+   * in the activity bar and Esc/Ctrl+C cancellation wired to `AbortSignal`.
+   * Optional so lightweight tests without a full workspace can omit it.
+   */
+  readonly runCancellableActivity?: <T>(
+    initialLabel: string,
+    run: (ctx: { signal: AbortSignal; setLabel: (label: string) => void }) => Promise<T>,
+  ) => Promise<T>;
 }
 
 export async function executeShellPassthroughCommand(params: {
@@ -459,11 +468,54 @@ export async function runSubmittedSlashLine(
     const runner = options.compactRunner ?? compactDialog;
     const authToken = resolvePlatformAuthToken(options.env ?? {});
     const compactStart = Date.now();
-    try {
-      const compactResult = await runner({
+    const beforeContextTokens =
+      host.state.turnTokens?.input ??
+      host.state.estimatedContextTokens ??
+      undefined;
+    const formatCompactTokenCount = (n: number): string =>
+      n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
+    const formatSummaryPreview = (summaryText: string): string[] => {
+      const MAX_PREVIEW_LINES = 14;
+      const rawLines = summaryText
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trimEnd())
+        .filter((line, idx, arr) => line.length > 0 || (idx > 0 && arr[idx - 1]?.length > 0));
+      if (rawLines.length === 0) return [];
+      const shown = rawLines.slice(0, MAX_PREVIEW_LINES);
+      const hiddenCount = rawLines.length - shown.length;
+      const out = [t("compactSummaryHeader")];
+      for (const l of shown) {
+        out.push(`│ ${l}`);
+      }
+      if (hiddenCount > 0) {
+        out.push(`│ ${t("compactSummaryMore", String(hiddenCount))}`);
+      }
+      return out;
+    };
+    const formatCompactFailure = (error: unknown): string => {
+      const msg = toErrorMessage(error);
+      if (/timeout/i.test(msg)) return t("compactFailedTimeout");
+      const blockedMatch = /summary blocked:\s*([^\s)]+)/i.exec(msg);
+      if (blockedMatch?.[1]) return t("compactFailedBlocked", blockedMatch[1]);
+      if (/HTTP\s*401\b|invalid or missing auth token/i.test(msg)) return t("compactFailedAuth");
+      if (/HTTP\s*402\b|insufficient/i.test(msg)) return t("compactFailedQuota");
+      return t("compactFailed", msg);
+    };
+    const isCompactAbortError = (error: unknown): boolean =>
+      (error instanceof Error && error.name === "AbortError") ||
+      (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") ||
+      /summary aborted|aborted/i.test(toErrorMessage(error));
+
+    const compactAction = result.action;
+    const executeCompact = async (ctx: { signal?: AbortSignal; setLabel?: (label: string) => void }) =>
+      runner({
         serverUrl: host.state.serverUrl,
         authToken,
-        dialogId: result.action.dialogId,
+        dialogId: compactAction.dialogId,
+        focus: compactAction.focus,
+        skipForkIfNotNeeded: true,
+        signal: ctx.signal,
         summaryLlmCaller: options.summaryLlmCaller,
         env: options.env ?? {},
         onProgress: (phase: string) => {
@@ -476,11 +528,47 @@ export async function runSubmittedSlashLine(
                   ? t("compactPhaseForking")
                   : undefined;
           if (phaseText) {
-            emitCommandOutput(phaseText);
+            if (ctx.setLabel) {
+              ctx.setLabel(phaseText);
+            } else {
+              emitCommandOutput(phaseText);
+            }
           }
         },
       } as any);
+
+    try {
+      const compactResult = host.runCancellableActivity
+        ? await host.runCancellableActivity(t("compactingDialog"), ({ signal, setLabel }) =>
+            executeCompact({ signal, setLabel }),
+          )
+        : await executeCompact({});
       const elapsedSec = ((Date.now() - compactStart) / 1000).toFixed(1);
+      if (compactResult.skipped) {
+        emitCommandOutput(
+          t("compactSkippedShort", String(compactResult.pendingMessageCount ?? 0)),
+        );
+        return true;
+      }
+
+      const nextEstimatedContextTokens = estimateDefaultCliContextTokens({
+        cwd: host.state.cwd,
+        agentKey: host.state.agentKey,
+        userLanguage: host.state.userLanguage,
+        responseViewport: TUI_RESPONSE_VIEWPORT,
+        env: host.options.env ?? process.env,
+        messages: [
+          ...(compactResult.summary ? [{ role: "system", content: compactResult.summary }] : []),
+          ...(compactResult.compactedMessageCount > 0
+            ? host.history.turns.slice(compactResult.compactedMessageCount)
+            : (compactResult.summaryGenerated ? [] : host.history.turns)),
+        ],
+        ...resolveAgentModelIdentity({
+          agentKey: host.state.agentKey,
+          agentName: host.state.agentName,
+        }),
+      });
+
       host.state = {
         ...host.state,
         dialogId: compactResult.dialogId,
@@ -500,26 +588,10 @@ export async function runSubmittedSlashLine(
         dialogCreditsBase: undefined,
         liveTurnCredits: undefined,
         cachedMemoryOverlay: undefined, // compact 创建新 dialog，重新加载记忆
-        estimatedContextTokens: estimateDefaultCliContextTokens({
-          cwd: host.state.cwd,
-          agentKey: host.state.agentKey,
-          userLanguage: host.state.userLanguage,
-          responseViewport: TUI_RESPONSE_VIEWPORT,
-          env: host.options.env ?? process.env,
-          messages: [
-            ...(compactResult.summary ? [{ role: "system", content: compactResult.summary }] : []),
-            ...(compactResult.compactedMessageCount > 0
-              ? host.history.turns.slice(compactResult.compactedMessageCount)
-              : (compactResult.summaryGenerated ? [] : host.history.turns)),
-          ],
-          ...resolveAgentModelIdentity({
-            agentKey: host.state.agentKey,
-            agentName: host.state.agentName,
-          }),
-        }),
+        estimatedContextTokens: nextEstimatedContextTokens,
       };
       const elapsed = `${elapsedSec}s`;
-      const message = compactResult.summaryGenerated
+      const baseLine = compactResult.summaryGenerated
         ? compactResult.compactedMessageCount > 0
           ? t(
               "compactSuccessWithCount",
@@ -540,9 +612,55 @@ export async function runSubmittedSlashLine(
             compactResult.dialogId,
             elapsed,
           );
-      emitCommandOutput(message);
+
+      const detailParts: string[] = [];
+      const metrics = compactResult.metrics;
+      if (metrics && metrics.compressedTokens > 0) {
+        const afterTok = Math.max(0, metrics.newSummaryTokens);
+        const savedPct = Math.max(
+          0,
+          Math.min(99, Math.round(((metrics.compressedTokens - afterTok) / metrics.compressedTokens) * 100)),
+        );
+        detailParts.push(
+          `${formatCompactTokenCount(metrics.compressedTokens)} → ${formatCompactTokenCount(afterTok)} tokens (-${savedPct}%)`,
+        );
+        if (metrics.retainedCount > 0) {
+          detailParts.push(`retained ${metrics.retainedCount}`);
+        }
+      } else if (
+        compactResult.summaryGenerated &&
+        typeof beforeContextTokens === "number" &&
+        beforeContextTokens > 0 &&
+        nextEstimatedContextTokens < beforeContextTokens
+      ) {
+        const savedPct = Math.max(
+          0,
+          Math.min(99, Math.round(((beforeContextTokens - nextEstimatedContextTokens) / beforeContextTokens) * 100)),
+        );
+        detailParts.push(
+          `${formatCompactTokenCount(beforeContextTokens)} → ${formatCompactTokenCount(nextEstimatedContextTokens)} tokens (-${savedPct}%)`,
+        );
+      }
+
+      const outputLines: string[] = [
+        detailParts.length > 0 ? `${baseLine} · ${detailParts.join(" · ")}` : baseLine,
+      ];
+      if (result.action.focus) {
+        outputLines.push(`  ${t("compactFocusLabel", result.action.focus)}`);
+      }
+      if (compactResult.summaryGenerated && compactResult.summary) {
+        const previewLines = formatSummaryPreview(compactResult.summary);
+        if (previewLines.length > 0) {
+          outputLines.push("", ...previewLines);
+        }
+      }
+      emitCommandOutput(outputLines.join("\n"));
     } catch (error: any) {
-      emitCommandOutput(t("compactFailed", toErrorMessage(error)));
+      if (isCompactAbortError(error)) {
+        emitCommandOutput(t("compactCancelled"));
+      } else {
+        emitCommandOutput(formatCompactFailure(error));
+      }
     }
   }
 

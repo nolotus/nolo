@@ -22,7 +22,7 @@ export interface ImageUiConfig {
   showControls: boolean;
   supportsImageConfig: boolean;
   supportedAspectRatios: string[];
-  supportedImageSizes: ("1K" | "2K" | "4K")[];
+  supportedImageSizes: ("1K" | "2K" | "4K" | "8K")[];
   pricePerImage?: number;
   waitHint?: string;
   defaultImageProfileKey?: ImageProfileOption["key"];
@@ -254,8 +254,8 @@ export function resolveMessageInputAgentUi(input: {
       : ["1:1", "4:3", "16:9", "9:16", "21:9"]);
 
   const supportedImageSizes =
-    (modelConfig.supportedImageSizes as ("1K" | "2K" | "4K")[]) ??
-    (imageMode === "continuous" ? ["1K", "2K"] : ["1K", "2K", "4K"]);
+    (modelConfig.supportedImageSizes as ("1K" | "2K" | "4K" | "8K")[]) ??
+    (imageMode === "continuous" ? ["1K", "2K", "4K", "8K"] : ["1K", "2K", "4K"]);
 
   const pricingModel = toPricingModel(modelConfig);
   const { imageProfiles, defaultImageProfileKey } = resolveImageProfiles({

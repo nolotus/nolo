@@ -71,8 +71,10 @@ const ASSIGNMENT_PATTERNS: AssignmentPattern[] = ASSIGNMENT_KEYS.map(
     label,
     // 反向引用 \1 让引号成对成为必要条件：半截引号不算。值里允许空格与逗号——
     // 写成带空格的口令是常见形态，旧的字符类会把这种值截成半截从而整条漏掉。
+    // 值内只禁止**成对的那一种**引号（`(?!\1)`），所以双引号值里可以出现撇号
+    // （`password: "it's …"`）——旧字符类 `[^"']` 在撇号处截断并整条漏报（B3）。
     quoted: new RegExp(
-      `\\b(?:${keys})\\s*[:=]\\s*(["'])([^"']{${min},})\\1`,
+      `\\b(?:${keys})\\s*[:=]\\s*(["'])((?:(?!\\1).){${min},})\\1`,
       "i",
     ),
     // 不带引号时只取到分隔符为止，是否算密钥交给 looksLikeBareSecret 判。
@@ -140,8 +142,8 @@ function stripTrailingMarkdownFence(value: string): string {
  * 逐条判据都有具体反例支撑，宁可放过一个可疑的**名字**，也不要把
  * 「引用了某变量」当成泄漏：误报会拦住与密钥无关的正常提交与文档。
  *
- * 已知边界（存量，非本轮引入）：带引号且值里含撇号的口令（`password: "it's …"`）
- * 会止于撇号，quoted 分支因此判不出来。
+ * 已知边界：值里出现**同一个**引号必须转义，quoted 分支会止于转义前的位置；
+ * 未转义的 `\"`/`\'` 不做解码。B3（双引号值里的撇号导致整条漏报）已修。
  */
 function looksLikeBareSecret(rawValue: string): boolean {
   const value = stripTrailingMarkdownFence(rawValue);

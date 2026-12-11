@@ -7,9 +7,9 @@
  * - A synced custom API key keeps only its validated `credentialRef`; the raw
  *   key remains encrypted in the owner-scoped server credential store.
  * - Preserve only provider OAuth `apiKeyRef` ids already used by runtime
- *   proxy routing (chatgpt / xai / antigravity). Uses pure
- *   `agent-runtime/serverProxyPolicy` — not a second provider registry;
- *   database must not import ai/app (cycle).
+ *   proxy routing (chatgpt / xai / cursor). Uses pure
+ *   `core/serverProxyPolicy` — not a second provider registry;
+ *   database must not import ai/app/agent-runtime (cycle).
  * - Harmless `apiKeyHeader` names may be kept; secret-looking values strip.
  * - Local broker paths and machine-local binding details are dropped.
  */
@@ -20,7 +20,7 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { asTrimmedString } from "core/trimmedString";
 import { createAgentKey } from "database/keys";
 import { DataType } from "create/types";
-import { isOAuthApiKeyRef } from "agent-runtime/serverProxyPolicy";
+import { isOAuthApiKeyRef } from "core/serverProxyPolicy";
 
 /** Field names that must never leave the device as raw secrets. */
 const SECRET_FIELD_NAMES = new Set([

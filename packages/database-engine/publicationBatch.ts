@@ -172,6 +172,7 @@ export function withPublicationBatch(store: AuthorityStore): AuthorityStore {
   const forwardedBatchGet = store.batchGet ? (keys: string[]) => store.batchGet!(keys) : undefined;
   const wrapped: AuthorityStore = {
     [authorityBacking]: backing,
+    get capabilities() { return store.capabilities; },
     get location() { return store.location; },
     get status() { return store.status; },
     get legacyAppRevision() { return revision(); },

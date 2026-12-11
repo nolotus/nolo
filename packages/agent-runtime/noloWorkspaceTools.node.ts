@@ -257,12 +257,31 @@ async function readDialogInProcess(
   let hasMessages = false;
   if (store.iterator) {
     const { start, end } = dialogMessageRange(dialogId);
-    for await (const [, value] of store.iterator({ gte: start, lte: end })) {
+    const iterator = store.iterator({ gte: start, lte: end, fillCache: false } as any) as AsyncIterableIterator<[string, unknown]> & {
+      nextv?: (size: number) => Promise<Array<[string, unknown]>>;
+      close?: () => Promise<void> | void;
+    };
+    const pushValue = (value: unknown) => {
       const message = localDialogMessageRecordToRuntimeMessage(value as any) ?? value;
       if (message) {
         hasMessages = true;
         projector.addMessage(message);
       }
+    };
+    try {
+      if (typeof iterator.nextv === "function") {
+        while (true) {
+          const chunk = await iterator.nextv(256);
+          if (!chunk || chunk.length === 0) break;
+          for (const [, value] of chunk) pushValue(value);
+        }
+      } else {
+        for await (const [, value] of iterator) {
+          pushValue(value);
+        }
+      }
+    } finally {
+      await iterator.close?.();
     }
   }
 

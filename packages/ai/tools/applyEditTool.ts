@@ -35,125 +35,58 @@ export type ApplyEditArgs = {
 
 export const applyEditFunctionSchema = {
     name: "applyEdit",
-    description: [
-        "推荐默认的代码编辑工具：按“精确文本片段”（不是行号）做局部修改——替换唯一片段、在唯一锚点前后插入、删除可精确定位的片段。",
-        "工作流：codeSearch 找文件 → readFile 读最新内容（改动依赖用户给的 URL/文档页时先抓真值）→ 把读到的精确片段作为 oldText / anchor；网页取到的价格、上下文窗口等字段按原值写，不凭记忆改写。",
-        "准确率：默认要求片段在文件中唯一匹配；匹配多次直接报错，需补上下文、传 occurrence，或显式 replaceAll=true；可用 expectedMatches 断言匹配次数。",
-        "返回 rawData.response：newContent（编辑后完整内容，统一 \\n）、diff（行级 diff）、appliedEdits（每项匹配次数与实际应用次数）。",
-        "filePath 必须是相对项目根（bun-nolo）的路径；优先用 applyEdit 做最小修改，无法用精确片段表达时才用 applyLineEdits 或整文件覆盖。",
-    ].join("\n"),
+    description:
+        "Preferred partial file edit by exact text match (readFile first). Fails on multiple matches unless occurrence (1-based) or replaceAll=true; expectedMatches asserts count.",
     parameters: {
         type: "object",
         properties: {
-            filePath: {
-                type: "string",
-                description:
-                    "要修改的文件路径（相对项目根 bun-nolo），如 packages/server/routes.ts",
-            },
+            filePath: { type: "string", description: "Relative file path inside workspace root." },
             edits: {
                 type: "array",
-                description:
-                    "按顺序应用的精确片段编辑；后一个基于前一个的结果。",
+                description: "Sequential exact-text edits.",
                 items: {
                     type: "object",
                     oneOf: [
                         {
                             properties: {
                                 type: { const: "replace" },
-                                oldText: {
-                                    type: "string",
-                                    description: "要被替换的精确原始片段。",
-                                },
-                                newText: {
-                                    type: "string",
-                                    description: "替换后的新片段。",
-                                },
-                                occurrence: {
-                                    type: "number",
-                                    description: "可选：匹配多次时用第几次（1-based）。",
-                                },
-                                expectedMatches: {
-                                    type: "number",
-                                    description: "可选：断言匹配次数。",
-                                },
-                                replaceAll: {
-                                    type: "boolean",
-                                    description: "可选：true 时替换全部匹配项。",
-                                },
+                                oldText: { type: "string" },
+                                newText: { type: "string" },
+                                occurrence: { type: "number" },
+                                expectedMatches: { type: "number" },
+                                replaceAll: { type: "boolean" },
                             },
                             required: ["type", "oldText", "newText"],
                         },
                         {
                             properties: {
                                 type: { const: "insertBefore" },
-                                anchor: {
-                                    type: "string",
-                                    description: "插入锚点的精确原始片段。",
-                                },
-                                content: {
-                                    type: "string",
-                                    description: "插入到锚点之前的文本。",
-                                },
-                                occurrence: {
-                                    type: "number",
-                                    description: "可选：匹配多次时用第几次（1-based）。",
-                                },
-                                expectedMatches: {
-                                    type: "number",
-                                    description: "可选：断言匹配次数。",
-                                },
-                                replaceAll: {
-                                    type: "boolean",
-                                    description: "可选：true 时对所有匹配锚点插入。",
-                                },
+                                anchor: { type: "string" },
+                                content: { type: "string" },
+                                occurrence: { type: "number" },
+                                expectedMatches: { type: "number" },
+                                replaceAll: { type: "boolean" },
                             },
                             required: ["type", "anchor", "content"],
                         },
                         {
                             properties: {
                                 type: { const: "insertAfter" },
-                                anchor: {
-                                    type: "string",
-                                    description: "插入锚点的精确原始片段。",
-                                },
-                                content: {
-                                    type: "string",
-                                    description: "要插入到锚点之后的文本。",
-                                },
-                                occurrence: {
-                                    type: "number",
-                                    description: "可选：匹配多次时用第几次（1-based）。",
-                                },
-                                expectedMatches: {
-                                    type: "number",
-                                    description: "可选：断言匹配次数。",
-                                },
-                                replaceAll: {
-                                    type: "boolean",
-                                    description: "可选：true 时对所有匹配锚点插入。",
-                                },
+                                anchor: { type: "string" },
+                                content: { type: "string" },
+                                occurrence: { type: "number" },
+                                expectedMatches: { type: "number" },
+                                replaceAll: { type: "boolean" },
                             },
                             required: ["type", "anchor", "content"],
                         },
                         {
                             properties: {
                                 type: { const: "delete" },
-                                oldText: {
-                                    type: "string",
-                                    description: "要删除的精确原始片段。",
-                                },
-                                occurrence: {
-                                    type: "number",
-                                    description: "可选：匹配多次时删第几次（1-based）。",
-                                },
-                                expectedMatches: {
-                                    type: "number",
-                                    description: "可选：断言匹配次数。",
-                                },
-                                replaceAll: {
-                                    type: "boolean",
-                                    description: "可选：true 时删除全部匹配项。",
-                                },
+                                oldText: { type: "string" },
+                                occurrence: { type: "number" },
+                                expectedMatches: { type: "number" },
+                                replaceAll: { type: "boolean" },
                             },
                             required: ["type", "oldText"],
                         },

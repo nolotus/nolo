@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { createDerivedIndexStore, type DerivedIndexStore } from "./derivedIndexStore";
+import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 
 export interface LevelDbPrefixBucket {
   prefix: string;
@@ -137,48 +138,55 @@ export async function auditLevelDbPrefixes(
     ? { gte: prefixFilter, lt: `${prefixFilter}\uffff`, fillCache: false }
     : { fillCache: false };
 
-  for await (const [rawKey, rawValue] of store.iterator(iterOptions)) {
-    const key = String(rawKey);
-    if (prefixFilter && !key.startsWith(prefixFilter)) {
-      break;
-    }
-    if (totalKeys >= maxKeys) {
-      truncated = true;
-      break;
-    }
-    const keyBytes = Buffer.byteLength(key, "utf8");
-    const valueBytes = estimateValueBytes(rawValue);
-    const entryBytes = keyBytes + valueBytes;
-    const prefix = classifyLevelDbKeyPrefix(key);
+  await readIteratorWindow(store.iterator(iterOptions) as NextvCapableIterator, {
+    batchSize: 256,
+    maxEntries: maxKeys + 1,
+    onBatch: (chunk) => {
+      for (let i = 0; i < chunk.length; i++) {
+        const [rawKey, rawValue] = chunk[i]!;
+        const key = String(rawKey);
+        if (prefixFilter && !key.startsWith(prefixFilter)) {
+          return false;
+        }
+        if (totalKeys >= maxKeys) {
+          truncated = true;
+          return false;
+        }
+        const keyBytes = Buffer.byteLength(key, "utf8");
+        const valueBytes = estimateValueBytes(rawValue);
+        const entryBytes = keyBytes + valueBytes;
+        const prefix = classifyLevelDbKeyPrefix(key);
 
-    totalKeys += 1;
-    totalBytes += entryBytes;
+        totalKeys += 1;
+        totalBytes += entryBytes;
 
-    const existing = acc.get(prefix);
-    if (!existing) {
-      acc.set(prefix, {
-        keyCount: 1,
-        totalBytes: entryBytes,
-        maxValueBytes: valueBytes,
-        sampleKey: key.slice(0, 96),
-      });
-    } else {
-      existing.keyCount += 1;
-      existing.totalBytes += entryBytes;
-      if (valueBytes > existing.maxValueBytes) {
-        existing.maxValueBytes = valueBytes;
+        const existing = acc.get(prefix);
+        if (!existing) {
+          acc.set(prefix, {
+            keyCount: 1,
+            totalBytes: entryBytes,
+            maxValueBytes: valueBytes,
+            sampleKey: key.slice(0, 96),
+          });
+        } else {
+          existing.keyCount += 1;
+          existing.totalBytes += entryBytes;
+          if (valueBytes > existing.maxValueBytes) {
+            existing.maxValueBytes = valueBytes;
+          }
+        }
+
+        if (topN > 0 && (topCandidates.length < topN || valueBytes > minTopBytes)) {
+          topCandidates.push({ key: key.slice(0, 128), prefix, valueBytes, rawValue });
+          topCandidates.sort((a, b) => b.valueBytes - a.valueBytes);
+          if (topCandidates.length > topN) {
+            topCandidates.length = topN;
+          }
+          minTopBytes = topCandidates[topCandidates.length - 1]?.valueBytes ?? 0;
+        }
       }
-    }
-
-    if (topN > 0 && (topCandidates.length < topN || valueBytes > minTopBytes)) {
-      topCandidates.push({ key: key.slice(0, 128), prefix, valueBytes, rawValue });
-      topCandidates.sort((a, b) => b.valueBytes - a.valueBytes);
-      if (topCandidates.length > topN) {
-        topCandidates.length = topN;
-      }
-      minTopBytes = topCandidates[topCandidates.length - 1]?.valueBytes ?? 0;
-    }
-  }
+    },
+  });
 
   const buckets: LevelDbPrefixBucket[] = Array.from(acc.entries())
     .map(([prefix, stats]) => ({

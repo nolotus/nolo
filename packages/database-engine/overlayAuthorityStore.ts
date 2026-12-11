@@ -12,13 +12,16 @@
  *   `gt`, `gte`, `lt`, `lte`, `limit`, and `values: false`.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 import type {
+  AuthorityBatchGetItem,
   AuthorityBatchOperation,
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
   AuthorityStore,
 } from "./authorityStoreTypes";
+import { batchGetViaSingleGet } from "./batchedIterator";
 import { compareUtf8Keys } from "./compareUtf8Keys";
 
 const OVERLAY_TOMBSTONE_KEY = "__noloOverlayDeleted";
@@ -54,10 +57,32 @@ export function createOverlayAuthorityStore(
   baseStore: AuthorityStore,
   deltaStore: AuthorityStore,
 ): OverlayAuthorityStore {
+  let casQueue: Promise<unknown> = Promise.resolve();
+  const readOptional = async (key: string): Promise<unknown> => {
+    try {
+      const val = await deltaStore.get<unknown>(key);
+      if (val !== undefined) {
+        return isOverlayTombstone(val) ? undefined : val;
+      }
+    } catch (err) {
+      if (!isLevelNotFoundError(err)) throw err;
+    }
+    try {
+      return await baseStore.get<unknown>(key);
+    } catch (err) {
+      if (isLevelNotFoundError(err)) return undefined;
+      throw err;
+    }
+  };
+
   return {
     isOverlay: true,
     baseStore,
     deltaStore,
+
+    get capabilities() {
+      return deltaStore.capabilities;
+    },
 
     get location() {
       return `overlay(${baseStore.location ?? "base"} -> ${deltaStore.location ?? "delta"})`;
@@ -71,12 +96,28 @@ export function createOverlayAuthorityStore(
 
     async open() {
       await baseStore.open();
-      await deltaStore.open();
+      try {
+        await deltaStore.open();
+      } catch (err) {
+        try {
+          await baseStore.close();
+        } catch {
+          // Best-effort rollback of baseStore on deltaStore open failure
+        }
+        throw err;
+      }
     },
 
     async close() {
-      await deltaStore.close();
-      await baseStore.close();
+      let deltaErr: unknown;
+      try {
+        await deltaStore.close();
+      } catch (err) {
+        deltaErr = err;
+      } finally {
+        await baseStore.close();
+      }
+      if (deltaErr !== undefined) throw deltaErr;
     },
 
     async get<T>(key: string): Promise<T> {
@@ -97,6 +138,72 @@ export function createOverlayAuthorityStore(
         return deltaVal as T;
       }
       return baseStore.get<T>(key);
+    },
+
+    async batchGet(keys: string[]): Promise<AuthorityBatchGetItem[]> {
+      if (keys.length === 0) return [];
+      const deltaItems =
+        typeof deltaStore.batchGet === "function"
+          ? await deltaStore.batchGet(keys)
+          : await batchGetViaSingleGet((k) => deltaStore.get(k), keys);
+      const missingIndices: number[] = [];
+      const missingKeys: string[] = [];
+      const out: AuthorityBatchGetItem[] = new Array(keys.length);
+      for (let i = 0; i < keys.length; i++) {
+        const item = deltaItems[i];
+        if (item && item.ok && item.value !== undefined) {
+          if (isOverlayTombstone(item.value)) {
+            out[i] = { ok: false, error: { code: "NOT_FOUND", message: `Key not found in overlay store: ${keys[i]}` } };
+          } else {
+            out[i] = item;
+          }
+        } else if (item && !item.ok && item.error.code !== "NOT_FOUND" && item.error.code !== "LEVEL_NOT_FOUND") {
+          out[i] = item;
+        } else {
+          missingIndices.push(i);
+          missingKeys.push(keys[i]!);
+        }
+      }
+      if (missingKeys.length > 0) {
+        const baseItems =
+          typeof baseStore.batchGet === "function"
+            ? await baseStore.batchGet(missingKeys)
+            : await batchGetViaSingleGet((k) => baseStore.get(k), missingKeys);
+        for (let j = 0; j < missingIndices.length; j++) {
+          out[missingIndices[j]!] = baseItems[j] ?? {
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Key not found: ${missingKeys[j]}` },
+          };
+        }
+      }
+      return out;
+    },
+
+    async compareAndBatch(
+      checks: ReadonlyArray<readonly [key: string, expected: object | null]>,
+      operations: AuthorityBatchOperation[],
+    ): Promise<boolean> {
+      const run = casQueue.then(async () => {
+        for (const [key, expected] of checks) {
+          const actual = await readOptional(key);
+          if (expected === null) {
+            if (actual !== undefined) return false;
+          } else {
+            if (actual === undefined || !isDeepStrictEqual(actual, expected)) return false;
+          }
+        }
+        const mapped: AuthorityBatchOperation[] = operations.map((op) =>
+          op.type === "del"
+            ? { type: "put", key: op.key, value: OVERLAY_TOMBSTONE_SENTINEL }
+            : op,
+        );
+        if (mapped.length > 0) {
+          await deltaStore.batchWrite(mapped);
+        }
+        return true;
+      });
+      casQueue = run.catch(() => undefined);
+      return run;
     },
 
     async put(key: string, value: unknown): Promise<void> {

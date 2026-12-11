@@ -46,18 +46,24 @@ const STACK_TERMS = [
 const stackAliases: Record<string, string> = { golang: "go" };
 const normalizeStackTerm = (term: string): string => stackAliases[term] ?? term;
 
+const STACK_TERM_MATCHERS: ReadonlyArray<{ normalized: string; pattern: RegExp }> =
+  STACK_TERMS.map((term) => ({
+    normalized: normalizeStackTerm(term),
+    pattern: term.length <= 2 ? new RegExp(`\\b${term}\\b`, "i") : new RegExp(term, "i"),
+  }));
+
 const stackTermsIn = (text: string): Set<string> => {
-  const lower = text.toLowerCase();
   const terms = new Set<string>();
-  for (const term of STACK_TERMS) {
-    const pattern = term.length <= 2 ? new RegExp(`\\b${term}\\b`, "i") : new RegExp(term, "i");
-    if (pattern.test(lower)) terms.add(normalizeStackTerm(term));
+  for (const { normalized, pattern } of STACK_TERM_MATCHERS) {
+    if (pattern.test(text)) terms.add(normalized);
   }
   return terms;
 };
 
-const conflictsWithCurrentStack = (item: MemoryItem, userInput: string): boolean => {
-  const currentStacks = stackTermsIn(userInput);
+const conflictsWithCurrentStacks = (
+  item: MemoryItem,
+  currentStacks: ReadonlySet<string>,
+): boolean => {
   if (currentStacks.size === 0) return false;
   const memoryStacks = stackTermsIn(item.content);
   if (memoryStacks.size === 0) return false;
@@ -121,11 +127,12 @@ const selectRuntimeMemoryItems = (
   context?: MemoryRankContext,
   userInput = ""
 ) => {
+  const currentStacks = stackTermsIn(userInput);
   const seen = new Set<string>();
   const unique = items.filter((item) => {
     if ((item.confidence ?? 0) < COLD_STORAGE_CONFIDENCE) return false;
     if (isOffCurrentPath(item, context)) return false;
-    if (conflictsWithCurrentStack(item, userInput)) return false;
+    if (conflictsWithCurrentStacks(item, currentStacks)) return false;
     const key = `${item.kind}:${normalizeSelectedContent(item.content).toLowerCase()}`;
     if (seen.has(key)) return false;
     seen.add(key);

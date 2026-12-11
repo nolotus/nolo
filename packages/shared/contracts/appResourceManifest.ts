@@ -159,6 +159,8 @@ export const ResourceManifestEntrySchema = v.pipe(
     template: v.optional(ResourceTemplateSchema),
     /** Optional plain-language disclosure if data may be sent to an external service. */
     externalDataNotice: v.optional(v.pipe(v.string(), v.maxLength(256))),
+    /** Allow unauthenticated read-only (`read`/`query`/`schema_read`) access on public/link-visible Apps. */
+    publicRead: v.optional(v.boolean()),
   }),
   v.check(
     (entry) => entry.operations.every((op) => isValidOperationForKind(entry.kind, op)),
@@ -167,6 +169,10 @@ export const ResourceManifestEntrySchema = v.pipe(
   v.check(
     (entry) => !entry.template || entry.bindingMode === "user",
     "template is only valid when bindingMode is 'user'",
+  ),
+  v.check(
+    (entry) => !entry.publicRead || (entry.bindingMode !== "user" && (entry.kind === "table" || entry.kind === "space")),
+    "publicRead is only valid for fixed table or space bindings",
   ),
 );
 
@@ -307,6 +313,16 @@ export const AppResourceManifestSchema = v.strictObject({
   ssrHydration: v.optional(v.literal(SSR_INITIAL_PATH_HYDRATION)),
   analytics: v.optional(AppAnalyticsManifestSchema),
   branding: v.optional(AppBrandingManifestSchema),
+  assetProxy: v.optional(
+    v.strictObject({
+      allowedHosts: v.pipe(
+        v.array(v.pipe(v.string(), v.trim(), v.minLength(3), v.maxLength(253))),
+        v.minLength(1),
+        v.maxLength(8),
+      ),
+      maxBytes: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1024), v.maxValue(15 * 1024 * 1024))),
+    }),
+  ),
   /**
    * Public read-only resource aliases (declared in `resources`) to prefetch during request-level SSR
    * and inject as `initialData`. Authorization is enforced server-side at render time.

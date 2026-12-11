@@ -143,6 +143,9 @@ export function withDiskSpaceWriteFuse(
 
   return {
     [authorityBacking]: store[authorityBacking] ?? store,
+    get capabilities() {
+      return store.capabilities;
+    },
     get location() {
       return store.location;
     },
@@ -174,6 +177,17 @@ export function withDiskSpaceWriteFuse(
       assertDiskWritable();
       return store.batchWrite(operations);
     },
+    ...(store.compareAndBatch
+      ? {
+          async compareAndBatch(
+            checks: readonly (readonly [key: string, expected: object | null])[],
+            operations: AuthorityBatchOperation[],
+          ): Promise<boolean> {
+            assertDiskWritable();
+            return store.compareAndBatch!(checks, operations);
+          },
+        }
+      : {}),
 
     createBatch(): AuthorityBatchWriter {
       const inner = store.createBatch();

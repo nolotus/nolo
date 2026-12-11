@@ -5,6 +5,7 @@ import path from "node:path";
 import type { SecureContextOptions } from "node:tls";
 
 import { toErrorMessage } from "core/errorMessage";
+import { resolveServerStoreDriver, resolveSqliteFilePath } from "../database-engine/serverStoreFactory";
 import {
   createCliAuthorityBrokerClient,
   createCliAuthorityBrokerSocketInvoker,
@@ -151,11 +152,15 @@ const defaultCliAuthorityBrokerConnectDeps: CliAuthorityBrokerConnectDeps = {
 };
 
 function verifyBrokerDatabase(args: { endpoint: string; metadataPath: string; dbPath: string }, liveLocation?: string) {
-  const expected = fs.existsSync(args.dbPath)
-    ? fs.realpathSync(args.dbPath)
-    : path.join(fs.realpathSync(path.dirname(args.dbPath)), path.basename(args.dbPath));
+  const expectedRaw =
+    resolveServerStoreDriver() === "sqlite"
+      ? resolveSqliteFilePath(args.dbPath)
+      : args.dbPath;
+  const expected = fs.existsSync(expectedRaw)
+    ? fs.realpathSync(expectedRaw)
+    : path.join(fs.realpathSync(path.dirname(expectedRaw)), path.basename(expectedRaw));
   if (typeof liveLocation !== "string" || fs.realpathSync(liveLocation) !== expected) {
-    throw new Error(`Authority broker at ${args.endpoint} does not match the requested database ${args.dbPath}`);
+    throw new Error(`Authority broker at ${args.endpoint} does not match the requested database ${expectedRaw}`);
   }
 }
 

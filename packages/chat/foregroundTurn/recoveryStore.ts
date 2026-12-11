@@ -24,15 +24,49 @@ const hints: Record<Phase, string> = {
 };
 const idle: RecoveryState = { phase: "idle", hint: "" };
 const empty = atom(idle);
+export const MAX_RECOVERY_DIALOGS = 256;
 const dialogs = new Map<string, { state: WritableAtom<RecoveryState>; owner?: AbortController }>();
+
+const evictRecoveryDialogIfNeeded = () => {
+  while (dialogs.size >= MAX_RECOVERY_DIALOGS) {
+    let evicted = false;
+    // Tier 1: evict the oldest idle, unowned, unsubscribed entry first.
+    for (const [candidateKey, candidate] of dialogs) {
+      if (!candidate.owner && candidate.state.lc === 0 && candidate.state.get().phase === "idle") {
+        dialogs.delete(candidateKey);
+        evicted = true;
+        break;
+      }
+    }
+    if (evicted) continue;
+    // Tier 2: evict the oldest unowned, unsubscribed entry (even if in a non-idle terminal phase).
+    // Never evict an entry with an active owner AbortController or active atom subscribers (lc > 0).
+    for (const [candidateKey, candidate] of dialogs) {
+      if (!candidate.owner && candidate.state.lc === 0) {
+        dialogs.delete(candidateKey);
+        evicted = true;
+        break;
+      }
+    }
+    if (!evicted) break;
+  }
+};
+
 const entry = (key: string) => {
   let dialog = dialogs.get(key);
-  if (!dialog) {
-    dialog = { state: atom(idle) };
+  if (dialog) {
+    dialogs.delete(key);
     dialogs.set(key, dialog);
+    return dialog;
   }
+  evictRecoveryDialogIfNeeded();
+  dialog = { state: atom(idle) };
+  dialogs.set(key, dialog);
   return dialog;
 };
+
+export const __getRecoveryDialogCountForTest = (): number => dialogs.size;
+
 export const foregroundRecoveryStore = (key?: string | null): ReadableAtom<RecoveryState> =>
   key ? entry(key).state : empty;
 
@@ -182,6 +216,9 @@ export function startForegroundRecovery(args: {
       owner.abort();
       dialog.owner = undefined;
       dialog.state.set(idle);
+      if (dialogs.size > MAX_RECOVERY_DIALOGS && dialog.state.lc === 0) {
+        dialogs.delete(dialogKey);
+      }
     },
   };
 }

@@ -110,20 +110,31 @@ export const SidebarUpdateButton: React.FC = () => {
   const [snapshot, setSnapshot] = useState<DesktopUpdaterSnapshot | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     const s = await fetchSnapshot();
-    setSnapshot(s);
+    if (mountedRef.current) setSnapshot(s);
     return s;
   }, []);
 
-  // Poll: fast while busy, slow when idle
+  // Poll: fast while busy, slow when idle (skip when tab hidden)
   useEffect(() => {
     if (!isDesktopApp) return;
     void refresh();
     const isBusy = Boolean(snapshot?.activeOperation);
     const interval = isBusy ? BUSY_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
-    timerRef.current = setInterval(() => void refresh(), interval);
+    timerRef.current = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refresh();
+    }, interval);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [refresh, snapshot?.activeOperation]);
 
@@ -134,16 +145,18 @@ export const SidebarUpdateButton: React.FC = () => {
     setSubmitting(true);
     try {
       await postAction(action);
-      // Fast-poll until operation settles
+      // Fast-poll until operation settles or component unmounts
       const deadline = Date.now() + 180_000;
-      while (Date.now() < deadline) {
+      while (mountedRef.current && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1000));
+        if (!mountedRef.current) break;
         const s = await fetchSnapshot();
+        if (!mountedRef.current) break;
         setSnapshot(s);
         if (s?.updateInfo?.updateReady || !s?.activeOperation) break;
       }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }, [snapshot, refresh]);
 

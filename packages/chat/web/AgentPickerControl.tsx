@@ -24,7 +24,7 @@ import { useFetchData } from "app/hooks";
 import { selectById } from "database/dbSlice";
 import type { Agent } from "app-contracts/types";
 import type { AgentPickerCandidate } from "../hooks/useAgentPickerCandidates";
-import { applyBuiltinAgentRuntimeOverride } from "agent-runtime/builtinPlatformAgentConfigs";
+import { applyPlatformAgentOverrides } from "agent-runtime/platformAgentCatalogOverrides";
 import * as stylex from "@stylexjs/stylex";
 import { agentPickerControlStyles as apStyles } from "./agentPickerControlStyles";
 import { resolvePickerBillingChip } from "./agentPickerBilling";
@@ -80,7 +80,7 @@ const useAgentEntity = (agentKey: string | null): Agent | undefined => {
   // useMemo 只为引用稳定：DB 值过期期间 override 每次都会造新对象，将来若有人
   // 把返回值放进 memo 子组件的 props 或 useEffect deps，会平白多出失效。
   return useMemo(
-    () => (agent && agentKey ? applyBuiltinAgentRuntimeOverride(agentKey, agent) : agent),
+    () => (agent && agentKey ? applyPlatformAgentOverrides(agent, agentKey) : agent),
     [agentKey, agent],
   );
 };

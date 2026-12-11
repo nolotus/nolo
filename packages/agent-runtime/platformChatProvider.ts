@@ -3,7 +3,10 @@ import {
   isPlatformKimiProviderModel,
   PLATFORM_HOSTED_KIMI_PROVIDER,
 } from "ai/llm/kimi";
-import { resolvePlatformEffectiveModel } from "ai/llm/platformHostedRoutingTable";
+import {
+  PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL,
+  resolvePlatformEffectiveModel,
+} from "ai/llm/platformHostedRoutingTable";
 import { clampReasoningEffort } from "ai/llm/reasoningModels";
 import { isAgentCredentialShared, resolveOutboundProxyApiKey } from "../shared/providerSecrets";
 import { estimateTokenCount } from "../ai/context/tokenUtils";
@@ -36,6 +39,7 @@ import {
 } from "./promptCacheKey";
 import {
   convertMessagesToResponsesInput,
+  extractEncryptedReasoningItemsFromResponseOutput,
   extractTextFromResponseOutput,
   extractToolCallsFromResponseOutput,
   toResponsesTools,
@@ -353,9 +357,27 @@ export function buildPlatformChatCompletionRequest(args: {
               // 所以「整体降级成纯文本的工具轮」到了 Responses 转换器那里已经认不出来。
               // 在这里注入后，转换器只需读非空 reasoning_content 这条既有真值路径。
               ...reasoningReplayOptions,
-            }) as any,
+              preserveReasoningItems:
+                resolvePlatformEffectiveModel(args.providerConfig.model) ===
+                PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL,
+            }).map((msg) =>
+              resolvePlatformEffectiveModel(args.providerConfig.model) ===
+                PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL &&
+              msg.role === "assistant" &&
+              Array.isArray(msg.tool_calls) &&
+              msg.tool_calls.length > 0
+                ? { ...msg, content: "" }
+                : msg,
+            ) as any,
             reasoningReplayOptions,
           ),
+          ...(resolvePlatformEffectiveModel(args.providerConfig.model) ===
+          PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL
+            ? {
+                store: false,
+                include: ["reasoning.encrypted_content"],
+              }
+            : {}),
         }
       : {
           messages: toOpenAiCompatibleMessages(sanitizedMessages, {
@@ -533,6 +555,7 @@ export function parsePlatformChatCompletionResponse(args: {
     const rawContent = extractTextFromResponseOutput(args.data);
     const dsml = parseDsml(rawContent);
     const tool_calls = extractToolCallsFromResponseOutput(args.data);
+    const reasoning_items = extractEncryptedReasoningItemsFromResponseOutput(args.data);
     const normalizedToolCalls = tool_calls.length > 0
       ? tool_calls
       : dsml.toolCalls.map((call, index) => ({
@@ -545,6 +568,7 @@ export function parsePlatformChatCompletionResponse(args: {
       model: args.providerConfig.model,
       provider: args.providerConfig.provider,
       ...(normalizedToolCalls.length > 0 ? { tool_calls: normalizedToolCalls } : {}),
+      ...(reasoning_items.length > 0 ? { reasoning_items } : {}),
       stream_complete: true,
       usage: args.data?.usage,
       trace: args.trace,
@@ -837,10 +861,14 @@ export async function readPlatformChatSseCompletion(args: {
           : completionsToolCalls.length > 0
             ? completionsToolCalls
             : finalizeResponsesToolCalls(state.responsesToolCalls);
+    const reasoning_items = response
+      ? extractEncryptedReasoningItemsFromResponseOutput(response)
+      : [];
     const finalUsage = mergeBillingIntoUsage(state.usage, state.billing);
     return {
       content: normalizedFinal.content || state.content,
       ...(state.reasoning ? { reasoning_content: state.reasoning } : {}),
+      ...(reasoning_items.length > 0 ? { reasoning_items } : {}),
       ...(tool_calls.length > 0 ? { tool_calls } : {}),
       ...(finalUsage ? { usage: finalUsage } : {}),
       ...(streamComplete ? { stream_complete: true } : {}),
@@ -1000,6 +1028,7 @@ export async function executePlatformChatCompletion(args: {
       provider: args.providerConfig.provider,
       ...(streamed.tool_calls ? { tool_calls: streamed.tool_calls } : {}),
       ...(streamed.reasoning_content ? { reasoning_content: streamed.reasoning_content } : {}),
+      ...(streamed.reasoning_items?.length ? { reasoning_items: streamed.reasoning_items } : {}),
       ...(streamed.usage ? { usage: streamed.usage } : {}),
       ...(streamed.stream_complete ? { stream_complete: true } : {}),
       ...(streamed.streamTruncated ? { stream_truncated: true } : {}),

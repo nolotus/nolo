@@ -39,7 +39,7 @@ import {
   normalizeManagedPrefix,
   type BlobStorageAdapter,
 } from "./blobStorageAdapter";
-import { batchGetOptionalMap } from "./batchedIterator";
+import { batchGetOptionalMap, readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 import {
   changeStreamPrefix,
   isKeyAllowedInStream,
@@ -687,11 +687,18 @@ export async function discoverChangeStreams(
     let cursor = prefix;
     const end = `${prefix}\uffff`;
     while (streams.length < maxStreams) {
-      let foundKey: string | null = null;
-      for await (const [rawKey] of store.iterator({ gt: cursor, lte: end, limit: 1, values: false, fillCache: false })) {
-        foundKey = String(rawKey);
-        break;
-      }
+      let foundKey = null as string | null;
+      await readIteratorWindow(
+        store.iterator({ gt: cursor, lte: end, limit: 1, values: false, fillCache: false }) as NextvCapableIterator,
+        {
+          batchSize: 1,
+          maxEntries: 1,
+          onBatch: (chunk) => {
+            if (chunk[0]) foundKey = String(chunk[0][0]);
+            return false;
+          },
+        },
+      );
       if (!foundKey) break;
       const rest = foundKey.slice(prefix.length);
       const colonIdx = rest.indexOf(":");

@@ -196,11 +196,18 @@ export function createRoutedAuthorityStore(options: {
     routingMode: mode,
     stateStore,
     sysStore,
+    get capabilities() {
+      return stateStore.capabilities;
+    },
     get location() {
       return stateStore.location;
     },
     get status() {
-      return stateStore.status;
+      return stateStore.status === "open" && sysStore.status === "open"
+        ? "open"
+        : stateStore.status === "closed" || sysStore.status === "closed"
+          ? "closed"
+          : stateStore.status ?? sysStore.status;
     },
     get legacyAppRevision() {
       return stateStore.legacyAppRevision;
@@ -208,11 +215,26 @@ export function createRoutedAuthorityStore(options: {
 
     async open() {
       await stateStore.open();
-      await sysStore.open();
+      try {
+        await sysStore.open();
+      } catch (err) {
+        try {
+          await stateStore.close();
+        } catch {
+          // Best-effort rollback of stateStore lock on partial open failure
+        }
+        throw err;
+      }
     },
 
     async close() {
-      await Promise.allSettled([sysStore.close(), stateStore.close()]);
+      const results = await Promise.allSettled([sysStore.close(), stateStore.close()]);
+      const firstRejected = results.find(
+        (r): r is PromiseRejectedResult => r.status === "rejected",
+      );
+      if (firstRejected) {
+        throw firstRejected.reason;
+      }
     },
 
     async get<T = any>(key: string): Promise<T> {

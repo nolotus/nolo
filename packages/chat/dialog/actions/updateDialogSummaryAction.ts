@@ -7,7 +7,7 @@ import { runLlm } from "ai/agent/agentSlice";
 import { BUILTIN_SUMMARY_LLM_CONFIG } from "./builtinDialogLlm";
 import { redactTextForAuxLlm } from "./redactForAuxLlm";
 import { selectSummaryRoute, createSummaryBudget, runSummaryWithContract, classifySummaryError, type SummaryAttemptContext, type SummaryCompletion } from "ai/context/summaryRouting";
-import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "ai/llm/platformHostedRoutingTable";
+import { PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } from "ai/llm/platformHostedRoutingTable";
 import { patch, selectById } from "database/dbSlice";
 import { DialogConfig, Agent } from "app-contracts/types";
 import { DEFAULT_CONTEXT_WINDOW } from "ai/llm/getModelContextWindow";
@@ -210,7 +210,7 @@ export const updateDialogSummaryAction = async (
                 if (!platform && !currentAvailable) throw new Error("Current model textOnly summary channel unavailable");
                 const pending = dispatch(runLlm({
                     llmConfig: {
-                        ...(platform ? { ...BUILTIN_SUMMARY_LLM_CONFIG, model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } : currentAgent!),
+                        ...(platform ? { ...BUILTIN_SUMMARY_LLM_CONFIG, model: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } : currentAgent!),
                         prompt: COMPACTION_SUMMARY_SYSTEM_PROMPT,
                         max_tokens: outputTokenBudget, tools: [],
                     },
@@ -226,7 +226,7 @@ export const updateDialogSummaryAction = async (
             };
             const result = await runSummaryWithContract({
                 eligibility, budget,
-                platform: { model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL, provider: "nolo", run: context => runSummaryLlm(true, context) },
+                platform: { model: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL, provider: "nolo", run: context => runSummaryLlm(true, context) },
                 current: { model: currentAgent?.model, provider: currentAgent?.provider, run: context => runSummaryLlm(false, context) },
             });
             if (result.kind !== "success") {

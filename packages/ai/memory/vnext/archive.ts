@@ -1,3 +1,4 @@
+import { batchGetOptionalMap, readIteratorWindow } from "database-engine/batchedIterator";
 import { createMemoryKey, memoryOwnerRange } from "database/keys";
 import type { MemoryItem, MemoryOwnerRef } from "../types";
 import { loadOwnerItemsFromDb } from "../queryShared";
@@ -105,34 +106,76 @@ export async function queryMemoryArchivePage(input: {
     }
   }
   const scanLimit = 100;
-  const tokens = new Set(tokenize(query).filter((token) => token.length >= 2));
+  const queryTokens = Array.from(new Set(tokenize(query).filter((token) => token.length >= 2)));
   const hits: ArchiveSearchHit[] = [];
   let scannedCount = 0;
   let lastKey: string | undefined;
   let truncated = false;
-  for await (const [key, ref] of input.db.iterator({
-    gte: range.start, lte: range.end, reverse: true, ...(after ? { lt: after } : {}),
-  })) {
-    // One index-only lookahead distinguishes exhaustion from a bounded page.
+
+  // Pull up to scanLimit + 1 index entries via native nextv (1 lookahead entry
+  // distinguishes exhaustion from a bounded page without touching LevelDB block cache).
+  const indexEntries: Array<[string, any]> = [];
+  await readIteratorWindow(
+    input.db.iterator({
+      gte: range.start,
+      lte: range.end,
+      reverse: true,
+      fillCache: false,
+      ...(after ? { lt: after } : {}),
+    }) as any,
+    {
+      batchSize: scanLimit + 1,
+      maxEntries: scanLimit + 1,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          indexEntries.push(chunk[i] as [string, any]);
+        }
+      },
+    },
+  );
+
+  // Fetch item payloads in bounded native batchGet chunks instead of N+1 serial db.get().
+  const chunkSize = Math.max(limit, 32);
+  let idx = 0;
+  while (idx < indexEntries.length) {
     if (scannedCount >= scanLimit || hits.length >= limit) {
       truncated = true;
       break;
     }
-    lastKey = key;
-    scannedCount++;
-    if (typeof ref?.memoryId !== "string") continue;
-    let item: MemoryItem;
-    try {
-      item = await input.db.get(createMemoryKey(owner.ownerType, owner.ownerId, ref.memoryId));
-    } catch (error) {
-      if ((error as any)?.notFound || (error as Error)?.message === "NotFound" || (error as any)?.code === "LEVEL_NOT_FOUND") continue;
-      throw error;
+    const remainingBudget = scanLimit - scannedCount;
+    const end = Math.min(indexEntries.length, idx + Math.min(chunkSize, remainingBudget));
+    const batchKeys: string[] = [];
+    for (let j = idx; j < end; j++) {
+      const ref = indexEntries[j]![1];
+      if (typeof ref?.memoryId === "string") {
+        batchKeys.push(createMemoryKey(owner.ownerType, owner.ownerId, ref.memoryId));
+      }
     }
-    if (!item || item.ownerType !== owner.ownerType || item.ownerId !== owner.ownerId ||
-        item.id !== ref.memoryId || typeof item.content !== "string") continue;
-    const itemTokens = new Set(tokenize(item.content));
-    const sharedTokens = [...tokens].filter((token) => itemTokens.has(token)).length;
-    if (sharedTokens > 0) hits.push({ item, sharedTokens });
+    const itemsByKey = batchKeys.length > 0
+      ? await batchGetOptionalMap(input.db, batchKeys)
+      : new Map<string, unknown>();
+
+    for (let j = idx; j < end; j++) {
+      if (scannedCount >= scanLimit || hits.length >= limit) {
+        truncated = true;
+        break;
+      }
+      const [key, ref] = indexEntries[j]!;
+      lastKey = key;
+      scannedCount++;
+      if (typeof ref?.memoryId !== "string") continue;
+      const memKey = createMemoryKey(owner.ownerType, owner.ownerId, ref.memoryId);
+      const item = itemsByKey.get(memKey) as MemoryItem | undefined;
+      if (!item || item.ownerType !== owner.ownerType || item.ownerId !== owner.ownerId ||
+          item.id !== ref.memoryId || typeof item.content !== "string") continue;
+      const itemTokens = new Set(tokenize(item.content));
+      let sharedTokens = 0;
+      for (let t = 0; t < queryTokens.length; t++) {
+        if (itemTokens.has(queryTokens[t]!)) sharedTokens += 1;
+      }
+      if (sharedTokens > 0) hits.push({ item, sharedTokens });
+    }
+    idx = end;
   }
   const cursor = truncated && lastKey ? JSON.stringify({
     v: 1, ownerType: owner.ownerType, ownerId: owner.ownerId, query, key: lastKey,

@@ -8,7 +8,7 @@
  * Degrades gracefully to fallback title on any error or missing auth/config.
  */
 
-import { BUILTIN_DIALOG_LLM_CHAT_FALLBACK_MODEL, BUILTIN_TITLE_LLM_CONFIG } from "../chat/dialog/actions/builtinDialogLlm";
+import { BUILTIN_TITLE_LLM_CONFIG } from "../chat/dialog/actions/builtinDialogLlm";
 import { redactTextForAuxLlm } from "../chat/dialog/actions/redactForAuxLlm";
 import { isInternalNoticeMessage } from "../ai/agent/dispatchIntent";
 import { normalizeDialogTitle } from "../chat/dialog/dialogTitle";
@@ -110,22 +110,17 @@ export async function generateLocalDialogTitle(
   }
 
   // 1. Try platform chat proxy if available.
-  // 主模型为 mimo-v2.6-flash；请求失败（网络异常 / 非 2xx / 解析不出标题）时用同一份
-  // messages 换回退模型重试一次，之后才落到 direct provider / fallback title。
+  // 主模型为 muse-ember-1.1（带 reasoning_effort=minimal；服务端已内置 GCP Vertex 主 + Cloudflare AI 热备）。
+  // 失败后直接落到 direct provider / fallback title，不再做跨模型二次回退。
   if (input.resolveProviderConfig && input.buildRequest && input.parseResponse) {
     const resolveProviderConfig = input.resolveProviderConfig;
     const buildRequest = input.buildRequest;
     const parseResponse = input.parseResponse;
 
-    // 单次平台请求；任何失败点（解析 provider / 网络 / 非 2xx / 空标题）都返回 null，
-    // 由外层决定是否换回退模型重试。
-    const attemptPlatformTitle = async (model?: string): Promise<string | null> => {
+    const attemptPlatformTitle = async (): Promise<string | null> => {
       try {
-        const agentConfig = model
-          ? { ...BUILTIN_TITLE_LLM_CONFIG, model }
-          : BUILTIN_TITLE_LLM_CONFIG;
         const providerConfig = await resolveProviderConfig({
-          agentConfig: { ...agentConfig, key: agentConfig.id },
+          agentConfig: { ...BUILTIN_TITLE_LLM_CONFIG, key: BUILTIN_TITLE_LLM_CONFIG.id },
           env,
         });
 
@@ -152,12 +147,13 @@ export async function generateLocalDialogTitle(
         } else if (typeof request.init?.body === "object" && request.init?.body !== null) {
           parsedBody = request.init.body;
         }
-        const patchedBody = {
+        const patchedBody: Record<string, unknown> = {
           ...parsedBody,
-          // response_format 与 reasoning_effort 同发会被 RunInfra 400 拒绝，
-          // 标题路径统一走 json mode（跳过 thinking，实测 completion 个位数 tokens）。
           response_format: { type: "json_object" },
           max_tokens: 512,
+          ...(BUILTIN_TITLE_LLM_CONFIG.reasoning_effort
+            ? { reasoning_effort: BUILTIN_TITLE_LLM_CONFIG.reasoning_effort }
+            : {}),
         };
 
         const res = await input.fetchImpl(request.url, {
@@ -184,16 +180,6 @@ export async function generateLocalDialogTitle(
 
     const primaryTitle = await attemptPlatformTitle();
     if (primaryTitle) return { title: primaryTitle, source: "llm" };
-
-    // 回退固定走 chat.completions 的 glm-5-3-flash：标题请求带 response_format
-    // json mode（chat.completions 专属）且靠它跳过 thinking，deepseek-flash 的
-    // Responses wire 无法原样复用这一请求结构（详见 builtinDialogLlm.ts 注释）。
-    const fallbackModelTitle = await attemptPlatformTitle(
-      BUILTIN_DIALOG_LLM_CHAT_FALLBACK_MODEL,
-    );
-    if (fallbackModelTitle) {
-      return { title: fallbackModelTitle, source: "llm" };
-    }
   }
 
   // 2. Try direct local OpenAI-compatible provider if available

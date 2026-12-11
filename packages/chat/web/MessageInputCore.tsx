@@ -281,7 +281,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
   const [imageAspectRatio, setImageAspectRatio] = useState<string | undefined>(
     undefined
   );
-  const [imageSize, setImageSize] = useState<"1K" | "2K" | "4K" | undefined>(
+  const [imageSize, setImageSize] = useState<ImageSizeKey | undefined>(
     undefined
   );
   const [imageProfileKey, setImageProfileKey] = useState<
@@ -934,14 +934,23 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
 
   const imageConfigSummary = useMemo(() => {
     if (!showImageConfigRow) return undefined;
-    const parts = [imageAspectRatio, imageSize].filter(Boolean);
-    return parts.length > 0 ? parts.join(" · ") : "Image";
-  }, [showImageConfigRow, imageAspectRatio, imageSize]);
+    const parts: string[] = [];
+    if (imageAspectRatio) parts.push(imageAspectRatio);
+    if (imageSize) parts.push(imageSize);
+    if (typeof resolvedImageUiConfig?.pricePerImage === "number") {
+      parts.push(`~${resolvedImageUiConfig.pricePerImage.toFixed(2)} ${t("imagePriceShortUnit", "积分/张")}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : t("imageConfigDefaultShort", "默认参数");
+  }, [showImageConfigRow, imageAspectRatio, imageSize, resolvedImageUiConfig?.pricePerImage, t]);
 
   const totalAttachmentCount =
     (imgPreviews?.length ?? 0) + (pendingFilesWithStatus?.length ?? 0);
 
-  const [drawerExpanded, setDrawerExpanded] = useState(true);
+  // 无附件/网页上下文时默认收起为单行紧凑摘要栏，减少输入框纵向占位；
+  // 添加附件时自动展开，点击摘要栏可随时展开调整比例/清晰度/模式。
+  const [drawerExpanded, setDrawerExpanded] = useState(
+    () => totalAttachmentCount > 0 || Boolean(browseContext?.url)
+  );
   const prevAttachmentCountRef = useRef(totalAttachmentCount);
 
   useEffect(() => {

@@ -47,14 +47,16 @@ export type GeminiModelQuirks = {
 /** 解析 Gemini 家族模型及跨模型代理的特征矩阵 */
 export function resolveGeminiModelQuirks(modelId: string): GeminiModelQuirks {
   const lower = modelId.toLowerCase();
-  const isGemini3 = lower.includes("gemini-3");
+  // Gemini 3 和 Gemini 4 家族在多轮 tool call 时均强制要求 thought_signature；
+  // 缺签名打到 OpenAI 兼容或 native 端点均会 400 INVALID_ARGUMENT。
+  const isGemini3Or4 = lower.includes("gemini-3") || lower.includes("gemini-4");
   const isStrictSignatureModel =
     lower.includes("gemini-3.5") || lower.includes("flash-preview");
   const isClaude = lower.includes("claude");
 
   return {
-    requiresThoughtSignature: isGemini3,
-    allowsThoughtSignatureSentinel: isGemini3 && !isStrictSignatureModel,
+    requiresThoughtSignature: isGemini3Or4,
+    allowsThoughtSignatureSentinel: isGemini3Or4 && !isStrictSignatureModel,
     isClaudeCrossModel: isClaude,
   };
 }
@@ -588,6 +590,11 @@ function sanitizeGeminiSchemaNodeInner(
       typeof src.description === "string" ? src.description : undefined;
     enumMetaByNode.set(out, { values: enumValues, baseDescription });
     applyGeminiEnum(out, geminiEnumFields(enumValues, baseDescription));
+    // Gemini 要求带 enum 的 schema 节点 type 必须为 string；Valibot v.picklist /
+    // 裸 const/enum 节点省略 type，若不在此补齐，末尾兜底会错误标成 type: "object"。
+    if (out.enum && typeof out.type !== "string") {
+      out.type = "string";
+    }
   }
 
   if (src.type === "null") {
@@ -1216,8 +1223,11 @@ export function shouldUseGeminiNativeToolRoute(
   tools: unknown[] | undefined,
   isImageModel: (model: string) => boolean,
 ): boolean {
+  // 平台托管的 Gemini 3/4 模型在 d1946eba4 起收敛到 provider="nolo"，
+  // 必须与 provider="google" 同样走 native generateContent 以支持 thought_signature 与 schema 清洗。
+  const isGoogleOrHostedProvider = provider === "google" || provider === "nolo";
   return (
-    provider === "google" &&
+    isGoogleOrHostedProvider &&
     !isImageModel(model) &&
     isGemini3Model(model) &&
     Array.isArray(tools) &&

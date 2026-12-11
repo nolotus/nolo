@@ -234,14 +234,27 @@ export interface WorkSpaceRecordCache {
 
 /** Same session-scoped request serves names and categories; failed records expire together. */
 export function createWorkSpaceRecordCache(ttlMs = WORK_SPACE_NAME_TTL_MS): WorkSpaceRecordCache {
-  const entries = new Map<string, { at: number; value: Promise<WorkSpaceRecord | null> }>();
+  const FAILED_TTL_MS = Math.min(ttlMs, 3_000);
+  const entries = new Map<string, { at: number; ttl: number; value: Promise<WorkSpaceRecord | null> }>();
   const cache = (scope: string, spaceId: string, read: () => Promise<WorkSpaceRecord | null>): Promise<WorkSpaceRecord | null> => {
     const key = JSON.stringify([scope, normalizeSpaceId(spaceId)]);
     const cached = entries.get(key);
-    if (cached && Date.now() - cached.at < ttlMs) return cached.value;
-    const value = Promise.resolve().then(read).catch(() => null);
-    entries.set(key, { at: Date.now(), value });
-    return value;
+    if (cached && Date.now() - cached.at < cached.ttl) return cached.value;
+    const entry = {
+      at: Date.now(),
+      ttl: ttlMs,
+      value: Promise.resolve()
+        .then(read)
+        .catch(() => null)
+        .then((res) => {
+          if (!res) {
+            entry.ttl = FAILED_TTL_MS;
+          }
+          return res;
+        }),
+    };
+    entries.set(key, entry);
+    return entry.value;
   };
   cache.invalidate = (spaceId?: string) => {
     if (!spaceId) {

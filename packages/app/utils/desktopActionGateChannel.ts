@@ -88,6 +88,9 @@ export const NEEDS_LOGIN_MESSAGE = "需要登录后才能处理该授权请求";
 /** Terminal failure message when no server address is available for the web target. */
 export const MISSING_SERVER_MESSAGE = "未配置服务器地址，无法处理该授权请求";
 
+/** Maximum diagnostic entries retained in `errors` and `failures` maps (FIFO eviction). */
+export const MAX_GATE_DIAGNOSTICS = 256;
+
 /** Serializable snapshot handed to the UI: gates without any resolved value. */
 export type DesktopActionGateSnapshot = {
   gates: DesktopActionGate[];
@@ -107,6 +110,17 @@ const listeners = new Set<DesktopActionGateListener>();
 // 缓存快照：useSyncExternalStore 要求 getSnapshot 在无变化时返回同一引用，
 // 否则每次渲染都判定「store 变了」→ 无限重渲染。
 let cachedSnapshot: DesktopActionGateSnapshot | null = null;
+
+function setBoundedDiagnostic<V>(map: Map<string, V>, key: string, value: V): void {
+  if (!map.has(key)) {
+    while (map.size >= MAX_GATE_DIAGNOSTICS) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
 
 function invalidateSnapshot() {
   cachedSnapshot = null;
@@ -131,13 +145,19 @@ export function pushGate(
   failures.delete(gate.id);
   if (target.kind === "web" && (!target.token || !target.server.trim())) {
     const message = !target.token ? NEEDS_LOGIN_MESSAGE : MISSING_SERVER_MESSAGE;
-    if (meta) failures.set(gate.id, { gateId: gate.id, meta: { ...meta, storage: "web" }, message });
+    if (meta) {
+      setBoundedDiagnostic(failures, gate.id, {
+        gateId: gate.id,
+        meta: { ...meta, storage: "web" },
+        message,
+      });
+    }
     // 登录或服务器地址缺失：该 gate 直接按终态失败处理——不进入待决表（面板不会卡住），
     // 错误信息留给面板短暂显示。
     gates.delete(gate.id);
     targets.delete(gate.id);
     metadata.delete(gate.id);
-    errors.set(gate.id, message);
+    setBoundedDiagnostic(errors, gate.id, message);
     invalidateSnapshot();
     notify();
     return;
@@ -189,6 +209,11 @@ export function getSnapshot(): DesktopActionGateSnapshot {
   return cachedSnapshot;
 }
 
+/** Read-only diagnostic counts for tests. */
+export function __getGateDiagnosticCountsForTest(): { errors: number; failures: number } {
+  return { errors: errors.size, failures: failures.size };
+}
+
 /** Test / teardown helper: drops all in-memory state. */
 export function resetDesktopActionGateChannel(): void {
   gates.clear();
@@ -225,7 +250,8 @@ export async function resolveGate(
       notify();
       return true;
     } catch (error) {
-      errors.set(
+      setBoundedDiagnostic(
+        errors,
         gateId,
         "授权请求提交失败，请重试",
       );
@@ -248,7 +274,7 @@ export async function resolveGate(
     gates.delete(gateId);
     targets.delete(gateId);
     metadata.delete(gateId);
-    errors.set(gateId, message);
+    setBoundedDiagnostic(errors, gateId, message);
     invalidateSnapshot();
     notify();
     return false;
@@ -284,7 +310,7 @@ export async function resolveGate(
         gates.delete(gateId);
         targets.delete(gateId);
         metadata.delete(gateId);
-        errors.set(gateId, message);
+        setBoundedDiagnostic(errors, gateId, message);
         invalidateSnapshot();
         notify();
         return false;
@@ -302,7 +328,8 @@ export async function resolveGate(
     return true;
   } catch (error) {
     // 失败：gate 保留在内存态，错误暴露给面板重试。
-    errors.set(
+    setBoundedDiagnostic(
+      errors,
       gateId,
       "授权请求提交失败，请重试",
     );

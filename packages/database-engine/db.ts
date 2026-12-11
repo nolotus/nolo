@@ -236,10 +236,14 @@ export async function ensureServerDbOpen(options?: ServerDbOpenRetryOptions) {
         if (!options?.quiet) {
           // 抢锁超时几乎总是「上一个进程没退干净」，而不是磁盘/权限问题。
           // 打印可直接执行的排查线索，避免只留一行无从下手的报错。
+          const loc = authorityStore.location ?? "<dbPath>";
+          const lockHint = /\.(sqlite|sqlite3|db)$/i.test(loc)
+            ? `${loc}.lock`
+            : `${loc}/LOCK`;
           console.error(
-            `❌ 打开 LevelDB 失败: 锁被其他进程持有，已重试 ${attempt} 次 / ${timeoutMs}ms。` +
+            `❌ 打开数据库失败: 锁被其他进程持有，已重试 ${attempt} 次 / ${timeoutMs}ms。` +
               ` 通常是上一个 server 进程未完全退出（注意父子进程树），` +
-              ` 排查：fuser -v ${authorityStore.location ?? "<dbPath>"}/LOCK`
+              ` 排查：fuser -v ${lockHint}`
           );
         }
         throw err;

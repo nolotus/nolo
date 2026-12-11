@@ -10,6 +10,7 @@ type ExecShellKind = "auto" | "bash" | "powershell";
 type ExecShellRequestArgs = {
   command?: string;
   cwd?: string;
+  timeout_s?: number;
   interactive?: boolean;
   pty?: boolean;
   shell?: ExecShellKind;
@@ -21,56 +22,20 @@ type ExecShellRequestArgs = {
 export const execShellFunctionSchema = {
   name: "execShell",
   description:
-    "跨平台 shell 执行工具。会在 Windows 上优先使用 PowerShell，在 Linux/macOS 上使用 bash。环境不明确时，先调用 checkEnv({check:'context'}) 判断当前平台与可用 shell。支持交互式 session：先用 interactive=true 启动，再通过 sessionId + input 继续写入 stdin，或用 sessionId 单独轮询输出。仅用于本地开发环境。对 rm 等危险命令默认拦截，需显式传 unsafe: true 才会执行。不要用它执行 rg/grep 代码搜索；代码搜索请改用 codeSearch。",
+    "Run a shell command in the workspace/sandbox (bash on Linux/macOS, PowerShell on Windows). Blocks dangerous rm unless unsafe=true. Supports interactive sessions via interactive/sessionId/input/close.",
   parameters: {
     type: "object",
     properties: {
-      command: {
-        type: "string",
-        description:
-          "要执行的 shell 命令，例如: 'git status --short', 'Get-Location', 'bun test --watch=false'。",
-      },
-      cwd: {
-        type: "string",
-        description:
-          "可选：命令执行的工作目录（相对于 diff-server 所在机器），默认使用后端的 process.cwd()。",
-      },
-      shell: {
-        type: "string",
-        enum: ["auto", "bash", "powershell"],
-        description:
-          "可选：显式指定 shell。默认 auto：Windows 优先 PowerShell，其他系统使用 bash。",
-      },
-      unsafe: {
-        type: "boolean",
-        description:
-          "可选：是否允许执行被判定为危险的命令（例如 rm -rf）。默认 false；当为 false 且命令被识别为危险时，会直接拦截而不真正执行。",
-      },
-      interactive: {
-        type: "boolean",
-        description:
-          "可选：是否以交互式 session 启动命令。为 true 时接口会立即返回 sessionId，后续可继续写 stdin 或轮询输出。",
-      },
-      pty: {
-        type: "boolean",
-        description:
-          "可选：是否为交互式 session 分配伪终端（PTY）。当前仅 bash 路径支持；Windows PowerShell 会自动降级为非 PTY 交互。",
-      },
-      sessionId: {
-        type: "string",
-        description:
-          "可选：已存在的交互式 sessionId。传入后可继续写入 input、查询最新输出或关闭该 session。",
-      },
-      input: {
-        type: "string",
-        description:
-          "可选：要写入 session stdin 的文本。通常需要自己补换行，例如 'y\\n' 或 'exit\\n'。",
-      },
-      close: {
-        type: "boolean",
-        description:
-          "可选：是否关闭指定 session。通常与 sessionId 搭配使用。",
-      },
+      command: { type: "string", description: "Shell command to run." },
+      cwd: { type: "string", description: "Working directory (relative to workspace root)." },
+      timeout_s: { type: "number", description: "Optional timeout in seconds (clamped to host limit)." },
+      shell: { type: "string", enum: ["auto", "bash", "powershell"], description: "Shell override (default auto)." },
+      unsafe: { type: "boolean", description: "Allow dangerous rm commands (default false)." },
+      interactive: { type: "boolean", description: "Start an interactive session and return sessionId." },
+      pty: { type: "boolean", description: "Allocate PTY for interactive bash session." },
+      sessionId: { type: "string", description: "Existing interactive sessionId to write/poll/close." },
+      input: { type: "string", description: "Stdin text for sessionId (include newline)." },
+      close: { type: "boolean", description: "Close sessionId." },
     },
   },
 };

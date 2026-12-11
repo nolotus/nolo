@@ -96,7 +96,7 @@ export const writeMemoryItemWithIndexesToDb = async (
   db: any,
   item: MemoryItem
 ): Promise<void> => {
-  const batch = db.batch();
+  const batch = typeof db.createBatch === "function" ? db.createBatch() : db.batch();
   batch.put(createMemoryKey(item.ownerType, item.ownerId, item.id), item);
   batch.put(
     createMemoryOwnerIndexKey(
@@ -151,7 +151,7 @@ export const touchMemoryItemsInDb = async (
   now = new Date().toISOString()
 ): Promise<void> => {
   if (items.length === 0) return;
-  const batch = db.batch();
+  const batch = typeof db.createBatch === "function" ? db.createBatch() : db.batch();
   for (const item of items) {
     batch.put(createMemoryKey(item.ownerType, item.ownerId, item.id), {
       ...item,

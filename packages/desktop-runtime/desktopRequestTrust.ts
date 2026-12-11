@@ -51,12 +51,43 @@ export const isProxiedRequest = (req: Request): boolean =>
  * `Sec-Fetch-Site: same-origin` / `x-nolo-desktop-tool: 1` / Origin，也会因携带
  * 代理标记而被拒绝——同源头可由外部客户端伪造，不能单独作为宿主控制证据。
  */
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * 校验请求的 Host 头（以及 URL hostname）必须为本机 loopback 主机名，
+ * 阻止攻击者通过 DNS Rebinding（evil.com -> 127.0.0.1）伪造同源请求访问桌面本地接口。
+ */
+export const isLoopbackHostRequest = (req: Request): boolean => {
+  const hostHeader = req.headers.get("host")?.trim();
+  if (hostHeader) {
+    // 形如 [::1]:3000 / localhost:3000 / 127.0.0.1:3000
+    let hostname = hostHeader.toLowerCase();
+    if (hostname.startsWith("[")) {
+      const closing = hostname.indexOf("]");
+      if (closing < 0) return false;
+      hostname = hostname.slice(0, closing + 1);
+    } else {
+      const colon = hostname.indexOf(":");
+      if (colon >= 0) hostname = hostname.slice(0, colon);
+    }
+    if (!LOOPBACK_HOSTNAMES.has(hostname)) return false;
+  }
+
+  try {
+    const urlHost = new URL(req.url).hostname.toLowerCase();
+    return LOOPBACK_HOSTNAMES.has(urlHost);
+  } catch {
+    return false;
+  }
+};
+
 export const isTrustedDesktopSameOriginRequest = (
   req: Request,
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
 ): boolean => {
   if (env.NOLO_DESKTOP !== "1" || !isLoopbackRequest(req)) return false;
   if (isProxiedRequest(req)) return false;
+  if (!isLoopbackHostRequest(req)) return false;
 
   const secFetchSite = (req.headers.get("sec-fetch-site") ?? "").toLowerCase();
   if (secFetchSite === "same-origin") return true;

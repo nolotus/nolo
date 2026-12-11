@@ -671,6 +671,46 @@ export const commonStrings = {
     en: "✓ Forked dialog {0} → {1} in {2} (no summary needed).",
     zh: "✓ 已分叉对话 {0} → {1}，耗时 {2}（无需压缩）。",
   },
+  compactSkippedShort: {
+    en: "· Context is still short ({0} pending message(s)) — no compaction needed, continuing current dialog.",
+    zh: "· 当前对话较短（待压缩 {0} 条消息），尚无需压缩，继续当前对话。",
+  },
+  compactCancelled: {
+    en: "· Compaction cancelled — keeping current dialog.",
+    zh: "· 已取消压缩，保留当前对话。",
+  },
+  compactBusyBlocked: {
+    en: "Reply in progress — wait for it to finish or press Esc to stop before running /compact.",
+    zh: "当前正在生成回复，请等待完成或按 Esc 停止后再运行 /compact。",
+  },
+  compactSummaryHeader: {
+    en: "Summary carried into new dialog:",
+    zh: "已带入新对话的上下文摘要：",
+  },
+  compactSummaryMore: {
+    en: "… ({0} more lines carried in full context)",
+    zh: "…（其余 {0} 行已完整注入新对话上下文）",
+  },
+  compactFocusLabel: {
+    en: "Focus: {0}",
+    zh: "保留重点：{0}",
+  },
+  compactFailedTimeout: {
+    en: "Compaction timed out. Check network connectivity or retry /compact.",
+    zh: "压缩超时，请检查网络或稍后重试 /compact。",
+  },
+  compactFailedBlocked: {
+    en: "Compaction could not fit within the summary budget ({0}). Try /new to start fresh.",
+    zh: "上下文超出单次摘要预算（{0}），可尝试使用 /new 开启新对话。",
+  },
+  compactFailedAuth: {
+    en: "Compaction failed due to authentication. Run /auth to sign in again.",
+    zh: "压缩鉴权失败，请先运行 /auth 重新登录。",
+  },
+  compactFailedQuota: {
+    en: "Compaction failed due to insufficient credits. Run /credits to check balance.",
+    zh: "压缩因余额不足失败，请运行 /credits 查看余额。",
+  },
   skillAttachUsage: { en: "Usage: /skill attach <skill-ref>", zh: "用法：/skill attach <skill-ref>" },
   skillAttached: { en: "Attached skill: {0}", zh: "已挂载技能：{0}" },
   skillDetachUsage: { en: "Usage: /skill detach <skill-ref>", zh: "用法：/skill detach <skill-ref>" },

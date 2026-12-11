@@ -194,3 +194,94 @@ export const resolveEmailBody = (email?: EmailBodySource | null): ResolvedEmailB
     content: label,
   };
 };
+
+export interface EmailThemePalette {
+  isDark: boolean;
+  bg: string;
+  text: string;
+  muted: string;
+  border: string;
+  link: string;
+  adaptDarkColors?: boolean;
+}
+
+const SAFE_CSS_COLOR = /^[#a-zA-Z0-9(),.%\s/-]+$/;
+const safeCssColor = (value: string | undefined, fallback: string): string => {
+  const trimmed = value?.trim() ?? "";
+  return trimmed && SAFE_CSS_COLOR.test(trimmed) ? trimmed : fallback;
+};
+
+/**
+ * Wraps an HTML email body with base typography and light/dark theme alignment
+ * for sandboxed iframe (`sandbox=""`) rendering without enabling scripts.
+ */
+export const buildThemedEmailSrcDoc = (
+  html: string,
+  palette: EmailThemePalette,
+): string => {
+  const isDark = palette.isDark;
+  const bg = safeCssColor(palette.bg, isDark ? "#14161a" : "#ffffff");
+  const text = safeCssColor(palette.text, isDark ? "#e5e7eb" : "#1f2937");
+  const muted = safeCssColor(palette.muted, isDark ? "#9ca3af" : "#6b7280");
+  const border = safeCssColor(palette.border, isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)");
+  const link = safeCssColor(palette.link, isDark ? "#60a5fa" : "#2563eb");
+
+  const darkOverrideCss =
+    isDark && palette.adaptDarkColors !== false
+      ? `
+    body, body *:not(img):not(svg):not(picture):not(video):not(canvas):not(a):not(button) {
+      background-color: transparent !important;
+      color: ${text} !important;
+      border-color: ${border} !important;
+    }
+    a, a * {
+      color: ${link} !important;
+    }
+    blockquote, pre, code {
+      background-color: rgba(255, 255, 255, 0.04) !important;
+    }`
+      : "";
+
+  const styleBlock = `<style data-nolo-email-theme>
+    :root { color-scheme: ${isDark ? "dark" : "light"}; }
+    html, body {
+      margin: 0 !important;
+      padding: 16px 20px !important;
+      background-color: ${isDark && palette.adaptDarkColors === false ? "#ffffff" : bg} !important;
+      color: ${isDark && palette.adaptDarkColors === false ? "#1f2937" : text} !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif !important;
+      font-size: 14px !important;
+      line-height: 1.65 !important;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      box-sizing: border-box;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    img, video, svg { max-width: 100% !important; height: auto !important; border-radius: 4px; }
+    table { max-width: 100% !important; border-collapse: collapse; }
+    pre, code {
+      font-family: "SF Mono", Menlo, Consolas, monospace;
+      font-size: 13px;
+      white-space: pre-wrap;
+      border-radius: 6px;
+    }
+    pre { padding: 10px 12px; overflow-x: auto; }
+    blockquote {
+      margin: 10px 0;
+      padding: 4px 12px;
+      border-left: 3px solid ${border};
+      color: ${muted};
+    }
+    hr { border: 0; border-top: 1px solid ${border}; margin: 16px 0; }
+    a { color: ${link}; text-decoration: underline; text-underline-offset: 2px; }
+    ${darkOverrideCss}
+  </style>`;
+
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (match) => `${match}${styleBlock}`);
+  }
+  if (/<html\b[^>]*>/i.test(html)) {
+    return html.replace(/<html\b[^>]*>/i, (match) => `${match}<head>${styleBlock}</head>`);
+  }
+  return `<!doctype html><html><head><meta charset="utf-8" />${styleBlock}</head><body>${html}</body></html>`;
+};

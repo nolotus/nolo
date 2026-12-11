@@ -7,6 +7,7 @@ import {
   createMessagePortAppRuntimeTransport,
   createNoloAppSdk,
   NoloSdkError,
+  type NoloAppRuntimeMeta,
   type NoloAppRuntimeTransport,
   type NoloAppSdk,
   type NoloSdkCallOptions,
@@ -27,17 +28,44 @@ declare global {
 
 type SwappableTransportHandle = {
   transport: NoloAppRuntimeTransport;
-  replacePort(nextPort: MessagePort): boolean;
+  getRuntimeMeta(): NoloAppRuntimeMeta | null;
+  replacePort(nextPort: MessagePort, nextMeta?: NoloAppRuntimeMeta | null): boolean;
 };
 
 let bufferedPort: MessagePort | null = null;
+let bufferedMeta: NoloAppRuntimeMeta | null = null;
 let activeClient: NoloAppSdk | null = null;
 let activeTransport: SwappableTransportHandle | null = null;
+
+function parseHandshakeRuntimeMeta(msg: Record<string, unknown>): NoloAppRuntimeMeta | null {
+  const raw = msg.runtimeMeta;
+  if (raw && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    const rawAppId = typeof rec.appId === "string" ? rec.appId.trim() : "";
+    if (rawAppId) {
+      return {
+        appId: rawAppId,
+        ...(typeof rec.deploymentId === "string" ? { deploymentId: rec.deploymentId } : {}),
+        isPreview: Boolean(rec.isPreview),
+        ...(typeof rec.previewToken === "string" ? { previewToken: rec.previewToken } : {}),
+        ...(typeof rec.apiBasePath === "string" ? { apiBasePath: rec.apiBasePath } : {}),
+      };
+    }
+  }
+  if (typeof msg.appId === "string" && msg.appId.trim()) {
+    return { appId: msg.appId.trim(), isPreview: false };
+  }
+  return null;
+}
 let pendingClientPromise: Promise<NoloAppSdk> | null = null;
 let waiters: Array<{ resolve: (client: NoloAppSdk) => void; reject: (err: unknown) => void }> = [];
 
-function createSwappableTransport(initialPort: MessagePort): SwappableTransportHandle {
+function createSwappableTransport(
+  initialPort: MessagePort,
+  initialMeta: NoloAppRuntimeMeta | null,
+): SwappableTransportHandle {
   let current = createMessagePortAppRuntimeTransport(initialPort);
+  let currentMeta: NoloAppRuntimeMeta | null = initialMeta;
   let closedByUser = false;
   return {
     transport: {
@@ -67,27 +95,47 @@ function createSwappableTransport(initialPort: MessagePort): SwappableTransportH
         current.close?.();
       },
     },
-    replacePort(nextPort: MessagePort) {
+    getRuntimeMeta() {
+      return currentMeta;
+    },
+    replacePort(nextPort: MessagePort, nextMeta?: NoloAppRuntimeMeta | null) {
       if (closedByUser) return false;
       const previous = current;
       current = createMessagePortAppRuntimeTransport(nextPort);
+      if (nextMeta !== undefined) {
+        currentMeta = nextMeta;
+      }
       previous.close?.();
       return true;
     },
   };
 }
 
-function activatePort(port: MessagePort): NoloAppSdk {
-  const swappable = createSwappableTransport(port);
-  const inner = createNoloAppSdk({ transport: swappable.transport });
+function activatePort(port: MessagePort, runtimeMeta: NoloAppRuntimeMeta | null): NoloAppSdk {
+  const swappable = createSwappableTransport(port, runtimeMeta);
+  const inner = createNoloAppSdk({
+    transport: swappable.transport,
+    getRuntimeMeta: () => swappable.getRuntimeMeta(),
+  });
   const managed: NoloAppSdk = {
-    ...inner,
+    get runtime() {
+      return inner.runtime;
+    },
+    auth: inner.auth,
+    ai: inner.ai,
+    assets: inner.assets,
+    table: inner.table,
+    page: inner.page,
+    attachment: inner.attachment,
+    space: inner.space,
+    agent: inner.agent,
     close() {
       if (activeClient === managed) {
         activeClient = null;
         activeTransport = null;
       }
       bufferedPort = null;
+      bufferedMeta = null;
       inner.close();
     },
   };
@@ -127,11 +175,12 @@ window.addEventListener("message", (event: MessageEvent) => {
   }
   const port = event.ports?.[0];
   if (!port) return;
-  if (activeTransport && activeTransport.replacePort(port)) {
+  const meta = parseHandshakeRuntimeMeta(msg as Record<string, unknown>);
+  if (activeTransport && activeTransport.replacePort(port, meta)) {
     return;
   }
   if (waiters.length > 0) {
-    const client = activatePort(port);
+    const client = activatePort(port, meta);
     const currentWaiters = waiters;
     waiters = [];
     for (const w of currentWaiters) {
@@ -139,6 +188,7 @@ window.addEventListener("message", (event: MessageEvent) => {
     }
   } else {
     bufferedPort = port;
+    bufferedMeta = meta;
   }
 });
 
@@ -149,8 +199,10 @@ window.NoloAppSdk = {
     }
     if (bufferedPort) {
       const port = bufferedPort;
+      const meta = bufferedMeta;
       bufferedPort = null;
-      return Promise.resolve(activatePort(port));
+      bufferedMeta = null;
+      return Promise.resolve(activatePort(port, meta));
     }
     if (pendingClientPromise) {
       return pendingClientPromise;

@@ -1,5 +1,5 @@
 import { isTruncatedCompletion } from "./summaryContract";
-import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "../llm/platformHostedRoutingTable";
+import { PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } from "../llm/platformHostedRoutingTable";
 
 /** Surface adapters supply authenticated account truth, never token-derived balance. */
 export function selectSummaryRoute(input: {
@@ -7,11 +7,11 @@ export function selectSummaryRoute(input: {
   authenticated: boolean;
   platformAvailable: boolean;
   credits?: unknown;
-}): { kind: "platform"; model: typeof PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } | { kind: "current" } {
+}): { kind: "platform"; model: typeof PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } | { kind: "current" } {
   return input.authenticated && input.platformAvailable && !!input.userId
     && input.userId !== "local" && input.userId !== "guest"
     && typeof input.credits === "number" && Number.isFinite(input.credits) && input.credits > 0
-    ? { kind: "platform", model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL }
+    ? { kind: "platform", model: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL }
     : { kind: "current" };
 }
 export {

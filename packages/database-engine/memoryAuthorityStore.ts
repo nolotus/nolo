@@ -141,6 +141,7 @@ export function createMemoryAuthorityStore(
   const backing = new MemoryAuthorityBacking(location);
 
   return {
+    capabilities: { durable: false, atomicBatch: true },
     get location() {
       return backing.location;
     },

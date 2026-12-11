@@ -253,6 +253,7 @@ export interface NoloAppRuntimeTransport {
 export interface NoloTableClient {
   describe(options?: NoloSdkCallOptions): Promise<NoloTableDescribeResult>;
   query(params?: NoloTableQueryParams, options?: NoloSdkCallOptions): Promise<NoloTableQueryResult>;
+  queryAll(params?: Omit<NoloTableQueryParams, 'cursor' | 'offset'>, options?: NoloSdkCallOptions & { maxPages?: number }): Promise<NoloTableQueryResult>;
   get(rowId: string, options?: NoloSdkCallOptions): Promise<NoloTableRowItem>;
   insert(values: Record<string, unknown>, options?: NoloTableWriteOptions): Promise<NoloTableMutationResult>;
   update(
@@ -288,6 +289,7 @@ export interface NoloAgentRunParams {
 
 export interface NoloAgentClient {
   run<T = Record<string, unknown>>(params: NoloAgentRunParams, options?: NoloSdkCallOptions): Promise<T>;
+  stream(params: NoloAgentRunParams, options?: NoloSdkCallOptions): AsyncIterable<NoloAiStreamChunk>;
   get<T = Record<string, unknown>>(runId: string, options?: NoloSdkCallOptions): Promise<T>;
   cancel<T = Record<string, unknown>>(runId: string, options?: NoloSdkCallOptions): Promise<T>;
 }
@@ -306,15 +308,113 @@ export interface NoloAuthClient {
   getUser(options?: NoloSdkCallOptions): Promise<NoloAppUser | null>;
 }
 
+export interface NoloAppRuntimeMeta {
+  readonly appId: string;
+  readonly deploymentId?: string;
+  readonly isPreview: boolean;
+  readonly previewToken?: string;
+  readonly apiBasePath?: string;
+}
+
+export interface NoloAssetsClient {
+  /**
+   * Builds the platform `/api/apps/:appId/asset-proxy` URL for an external asset
+   * declared in `nolo.app.json` (`externalAssets`), automatically attaching
+   * preview deployment context without parsing `window.location.pathname`.
+   */
+  proxyUrl(rawUrl: string): string;
+}
+
 export interface NoloAppSdk {
+  readonly runtime: NoloAppRuntimeMeta | null;
   auth: NoloAuthClient;
   ai: NoloAiClient;
+  assets: NoloAssetsClient;
   table(alias: string): NoloTableClient;
   page(alias: string): NoloPageClient;
   attachment(alias: string): NoloAttachmentClient;
   space(alias: string): NoloSpaceClient;
   agent(alias: string): NoloAgentClient;
   close(): void;
+}
+
+export function sanitizeAppApiBasePath(raw?: string | null): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed) || trimmed.includes("\\") || trimmed.includes("?") || trimmed.includes("#")) {
+    return "";
+  }
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//")) return "";
+    const parts = trimmed.split("/").filter(Boolean);
+    if (parts.some((seg) => seg === "." || seg === "..")) return "";
+    return parts.length > 0 ? `/${parts.join("/")}` : "";
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return "";
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    if (cleanPath.split("/").some((seg) => seg === "." || seg === "..")) return "";
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return "";
+  }
+}
+
+export function normalizeRuntimeMeta(meta?: NoloAppRuntimeMeta | null): NoloAppRuntimeMeta | null {
+  if (!meta || typeof meta.appId !== "string" || !meta.appId.trim()) return null;
+  const appId = meta.appId.trim();
+  const deploymentId = meta.deploymentId?.trim() || undefined;
+  const isPreview = Boolean(meta.isPreview && deploymentId);
+  const previewToken = isPreview ? meta.previewToken?.trim() || undefined : undefined;
+  const apiBasePath = sanitizeAppApiBasePath(meta.apiBasePath);
+  return Object.freeze({
+    appId,
+    ...(deploymentId ? { deploymentId } : {}),
+    isPreview,
+    ...(previewToken ? { previewToken } : {}),
+    ...(apiBasePath ? { apiBasePath } : {}),
+  });
+}
+
+export function buildAppAssetProxyUrl(
+  runtimeMeta: NoloAppRuntimeMeta | null | undefined,
+  rawUrl: string,
+): string {
+  const meta = normalizeRuntimeMeta(runtimeMeta);
+  if (!meta) {
+    throw new NoloSdkError(
+      "RUNTIME_META_UNAVAILABLE",
+      "App runtime metadata (appId) is unavailable for asset-proxy URL construction",
+    );
+  }
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new NoloSdkError("INVALID_INPUT", "Asset proxy URL must be a valid absolute http(s) URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new NoloSdkError("INVALID_INPUT", "Asset proxy URL must use http or https protocol");
+  }
+  const qs = new URLSearchParams({ url: parsed.href });
+  if (meta.isPreview && meta.deploymentId) {
+    qs.set("__preview", meta.deploymentId);
+    if (meta.previewToken) {
+      qs.set("__preview_token", meta.previewToken);
+    }
+  }
+  const base = meta.apiBasePath ?? "";
+  return `${base}/api/apps/${encodeURIComponent(meta.appId)}/asset-proxy?${qs.toString()}`;
 }
 
 function parseAiJsonResponse<T>(text: string): T {
@@ -336,9 +436,22 @@ function parseAiJsonResponse<T>(text: string): T {
   }
 }
 
-export function createNoloAppSdk(config: { transport: NoloAppRuntimeTransport }): NoloAppSdk {
+export function createNoloAppSdk(config: {
+  transport: NoloAppRuntimeTransport;
+  runtimeMeta?: NoloAppRuntimeMeta | null;
+  getRuntimeMeta?: () => NoloAppRuntimeMeta | null | undefined;
+}): NoloAppSdk {
   const { transport } = config;
+  const staticRuntime = normalizeRuntimeMeta(config.runtimeMeta);
+  const readRuntime = (): NoloAppRuntimeMeta | null =>
+    config.getRuntimeMeta ? normalizeRuntimeMeta(config.getRuntimeMeta()) : staticRuntime;
   return {
+    get runtime() {
+      return readRuntime();
+    },
+    assets: {
+      proxyUrl: (rawUrl: string) => buildAppAssetProxyUrl(readRuntime(), rawUrl),
+    },
     auth: {
       getUser: (options) =>
         transport.invoke<NoloAppUser | null>("self", "getUser", {}, { ...options, resourceKind: "auth" }),
@@ -402,8 +515,53 @@ export function createNoloAppSdk(config: { transport: NoloAppRuntimeTransport })
     table(alias: string): NoloTableClient {
       return {
         describe: (options) => transport.invoke(alias, "describe", {}, { ...options, resourceKind: "table" }),
-        query: (params = {}, options) =>
-          transport.invoke(alias, "query", params as Record<string, unknown>, { ...options, resourceKind: "table" }),
+        query: async (params = {}, options) => {
+          const res = (await transport.invoke(alias, "query", params as Record<string, unknown>, {
+            ...options,
+            resourceKind: "table",
+          })) as NoloTableQueryResult;
+          const hasMore = Boolean(res && (!res.complete || res.nextCursor));
+          if (res && (hasMore || res.scanTruncated === true) && typeof console !== "undefined" && typeof console.warn === "function") {
+            console.warn(
+              `[NoloAppSdk] table("${alias}").query() returned ${Array.isArray(res.items) ? res.items.length : 0} rows with more data remaining (complete=${Boolean(res.complete)}, scanTruncated=${Boolean(res.scanTruncated)}). Increase \`limit\` or use table("${alias}").queryAll().`,
+            );
+          }
+          return res;
+        },
+        queryAll: async (params = {}, options) => {
+          const maxPages = Math.max(1, Math.min(20, options?.maxPages ?? 10));
+          const pageSize = Math.max(1, Math.min(200, params.limit ?? 200));
+          const allItems: NoloTableRowItem[] = [];
+          let cursor: string | undefined = undefined;
+          let last: NoloTableQueryResult | null = null;
+          for (let page = 0; page < maxPages; page++) {
+            const res = (await transport.invoke(
+              alias,
+              "query",
+              { ...params, limit: pageSize, ...(cursor ? { cursor } : {}) } as Record<string, unknown>,
+              { ...options, resourceKind: "table" },
+            )) as NoloTableQueryResult;
+            last = res;
+            if (Array.isArray(res?.items)) allItems.push(...res.items);
+            if (res?.complete !== false || !res?.nextCursor) break;
+            cursor = res.nextCursor;
+          }
+          const base: NoloTableQueryResult = last ?? {
+            items: [],
+            returned: 0,
+            scanned: 0,
+            scanTruncated: false,
+            complete: true,
+            totalIsExact: true,
+            queryStrategy: "scan",
+          };
+          return {
+            ...base,
+            items: allItems,
+            returned: allItems.length,
+            complete: Boolean(base.complete && !(base.nextCursor && allItems.length >= maxPages * pageSize)),
+          };
+        },
         get: (rowId, options) => transport.invoke(alias, "get", { rowId }, { ...options, resourceKind: "table" }),
         insert: (values, options) =>
           transport.invoke(
@@ -469,6 +627,18 @@ export function createNoloAppSdk(config: { transport: NoloAppRuntimeTransport })
             ...options,
             resourceKind: "agent",
           }),
+        stream: (params, options) => {
+          if (!transport.invokeStream) {
+            throw new NoloSdkError(
+              "UNSUPPORTED_OPERATION",
+              "Current transport does not support agent.stream()",
+            );
+          }
+          return transport.invokeStream(alias, "stream", params as unknown as Record<string, unknown>, {
+            ...options,
+            resourceKind: "agent",
+          });
+        },
         get: (runId, options) =>
           transport.invoke(alias, "get", { runId }, { ...options, resourceKind: "agent" }),
         cancel: (runId, options) =>

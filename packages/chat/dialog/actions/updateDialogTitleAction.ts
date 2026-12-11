@@ -14,10 +14,7 @@ import { asTrimmedString } from "core/trimmedString";
 import { selectAllMsgs } from "../../messages/messageSlice";
 import { serializeMessageContent } from "../../messages/messageContent";
 import { isAssistantToolStub } from "../../messages/web/assistantReplyPendingState";
-import {
-  BUILTIN_DIALOG_LLM_FALLBACK_MODEL,
-  BUILTIN_TITLE_LLM_CONFIG,
-} from "./builtinDialogLlm";
+import { BUILTIN_TITLE_LLM_CONFIG } from "./builtinDialogLlm";
 import { redactTextForAuxLlm } from "./redactForAuxLlm";
 import {
   shouldUpdateTitle,
@@ -30,6 +27,17 @@ import {
 
 // --- 常量 ---
 const MAX_MESSAGES_FOR_CONTEXT = 8;
+let fallbackTitleDateFormatter: Intl.DateTimeFormat | undefined;
+const getFallbackTitleDateFormatter = (): Intl.DateTimeFormat => {
+  if (!fallbackTitleDateFormatter) {
+    fallbackTitleDateFormatter = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+  }
+  return fallbackTitleDateFormatter;
+};
+
 const MAX_MESSAGE_CHARS_FOR_TITLE = 300;
 
 const dedupeById = <T extends { id?: string }>(messages: T[]) => {
@@ -169,7 +177,7 @@ export const updateDialogTitleActionWithDeps = async (
 
   const fallbackTitle =
     buildDialogFallbackTitleFromMessages(messageContext) ||
-    `Conversation on ${new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date())}`;
+    `Conversation on ${getFallbackTitleDateFormatter().format(new Date())}`;
 
   let generatedTitle: unknown = "";
   let generatedByLlm = false;
@@ -201,24 +209,12 @@ export const updateDialogTitleActionWithDeps = async (
     const hasUsableTitle = (value: unknown): value is string =>
       normalizeDialogTitle(value).length > 0;
 
-    // 主模型 mimo-v2.6-flash；请求失败（网络异常 / 非 2xx / 空结果）时用同一份
-    // content/prompt 换 deepseek-flash 重试一次。web 路径的请求构造经
-    // resolveClientWire 按模型选 wire，deepseek-flash 的 Responses 线可原样复用。
-    // 两次都失败保持 generatedTitle 为空 → resolveDialogTitle 落到 fallbackTitle。
+    // 主模型 muse-ember-1.1（带 reasoning_effort=minimal；服务端已内置 GCP Vertex 主 + Cloudflare AI 热备）。
+    // 请求失败保持 generatedTitle 为空 → resolveDialogTitle 落到本地 fallbackTitle，不再做跨模型二次回退。
     try {
       generatedTitle = await runTitleLlm(BUILTIN_TITLE_LLM_CONFIG);
     } catch {
       generatedTitle = "";
-    }
-    if (!hasUsableTitle(generatedTitle)) {
-      try {
-        generatedTitle = await runTitleLlm({
-          ...BUILTIN_TITLE_LLM_CONFIG,
-          model: BUILTIN_DIALOG_LLM_FALLBACK_MODEL,
-        });
-      } catch {
-        generatedTitle = "";
-      }
     }
     if (hasUsableTitle(generatedTitle)) {
       generatedByLlm = true;

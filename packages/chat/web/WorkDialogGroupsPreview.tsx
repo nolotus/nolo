@@ -408,22 +408,35 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       }
       if (remoteSpaceIds.length === 0) return;
 
-      void Promise.all(
-        remoteSpaceIds.map(async (spaceId) => {
-          const readRemoteDirectory =
-            spaceAccessModule.fetchAuthoritativeSpaceDirectory ??
-            spaceAccessModule.fetchAuthoritativeRemoteSpace;
-          const record = await readCachedSpaceRecord(nameScope, spaceId, async () =>
-            readRemoteDirectory({
-              servers,
-              token: authToken,
-              userId: runtime.currentUserId!,
-              spaceId,
-            }),
-          );
-          return [spaceId, record] as const;
-        }),
-      ).then((fetchedEntries) => {
+      const fetchWithConcurrency = async (): Promise<Array<readonly [string, WorkSpaceRecord | null]>> => {
+        const CONCURRENCY = 4;
+        const results: Array<readonly [string, WorkSpaceRecord | null]> = new Array(remoteSpaceIds.length);
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < remoteSpaceIds.length) {
+            const idx = cursor++;
+            const spaceId = remoteSpaceIds[idx]!;
+            const readRemoteDirectory =
+              spaceAccessModule.fetchAuthoritativeSpaceDirectory ??
+              spaceAccessModule.fetchAuthoritativeRemoteSpace;
+            const record = await readCachedSpaceRecord(nameScope, spaceId, async () =>
+              readRemoteDirectory({
+                servers,
+                token: authToken,
+                userId: runtime.currentUserId!,
+                spaceId,
+              }),
+            );
+            results[idx] = [spaceId, record] as const;
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(CONCURRENCY, remoteSpaceIds.length) }, () => worker()),
+        );
+        return results;
+      };
+
+      void fetchWithConcurrency().then((fetchedEntries) => {
         if (!active) return;
         setResolvedRecords((previous) => {
           const prevSameScope = previous?.scope === nameScope;
@@ -432,12 +445,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           if (!changed && prevMap) {
             for (const [spaceId, record] of fetchedEntries) {
               const prevRec = prevMap.get(spaceId);
-              if (record) {
-                if (!prevRec || !areWorkSpaceRecordsEquivalent(prevRec, record)) {
-                  changed = true;
-                  break;
-                }
-              } else if (prevMap.has(spaceId)) {
+              if (record && (!prevRec || !areWorkSpaceRecordsEquivalent(prevRec, record))) {
                 changed = true;
                 break;
               }
@@ -446,8 +454,8 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           if (!changed && previous) return previous;
           const records = new Map(prevMap ?? []);
           for (const [spaceId, record] of fetchedEntries) {
+            // 拉取失败时保留此前已成功加载的目录，绝不抹除旧内容
             if (record) records.set(spaceId, record);
-            else records.delete(spaceId);
           }
           return { scope: nameScope, records };
         });
@@ -1357,7 +1365,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         )
     )}
     {(homeScope.kind === "all" ? spaceGroups.every(group => group.rows.length === 0) : total === 0) ? <p>{emptyMessage}</p> : homeScope.kind === "project" ? renderHierarchy(hierarchyView, `project:${homeScope.projectId}`) : null}
-    {remoteDirectoryEnabled && records && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id) return false; return !records.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
+    {remoteDirectoryEnabled && remoteRecords && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id || deviceLocalRecords.has(id)) return false; return !remoteRecords.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
     {ownershipFailedKeys.size > 0 && <p role="status" data-hook="work-dialog-ownership-unverified">
       {`有 ${ownershipFailedKeys.size} 条内容的归属未能核实（暂时按不可删除处理，内容不受影响）。`}
       <button type="button" onClick={retryOwnershipEvidence}>重新核实</button>

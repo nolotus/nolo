@@ -12,7 +12,7 @@ import type { CliFetchImpl } from "../cliFetch";
 import type { Message } from "../../chat/messages/types";
 import { prepareCompactHistory, resolveCompactHistory } from "../../ai/context/compactHistoryCore";
 import { getModelContextWindow, findModelContextWindow, DEFAULT_CONTEXT_WINDOW } from "../../ai/llm/getModelContextWindow";
-import { BUILTIN_DIALOG_LLM_FALLBACK_MODEL, BUILTIN_SUMMARY_LLM_CONFIG } from "../../chat/dialog/actions/builtinDialogLlm";
+import { BUILTIN_SUMMARY_LLM_CONFIG } from "../../chat/dialog/actions/builtinDialogLlm";
 import { extractReferenceKeysFromMessage } from "../../chat/dialog/actions/extractReferenceKeys";
 import {
   extractFileOperationsFromCalls,
@@ -231,6 +231,15 @@ async function addDialogToSpaceIfNeeded(
   }
 }
 
+export type CompactDialogMetrics = {
+  compressedCount: number;
+  retainedCount: number;
+  compressedTokens: number;
+  newSummaryTokens: number;
+  residentReductionTokens: number;
+  previousSummaryTokens: number;
+};
+
 export type CompactDialogResult = {
   dialogId: string;
   dialogKey: string;
@@ -241,6 +250,14 @@ export type CompactDialogResult = {
   compactedMessageCount: number;
   /** The generated summary content when compression succeeded. */
   summary?: string;
+  /** True when compaction was skipped (e.g. too few messages) without forking. */
+  skipped?: boolean;
+  /** Diagnostic reason when compaction did not run. */
+  skippedReason?: string;
+  /** Pending message count evaluated by the planner. */
+  pendingMessageCount?: number;
+  /** Token/message metrics computed when a summary was generated. */
+  metrics?: CompactDialogMetrics;
 };
 
 /**
@@ -254,7 +271,6 @@ export type SummaryLlmCaller = (content: string, options?: LocalCompactionSummar
 const SUMMARY_CONTEXT_WINDOW = Math.min(
   32_768,
   findModelContextWindow(BUILTIN_SUMMARY_LLM_CONFIG.model) ?? 32_768,
-  findModelContextWindow(BUILTIN_DIALOG_LLM_FALLBACK_MODEL) ?? 32_768,
 );
 
 /**
@@ -366,6 +382,14 @@ export interface CompactDialogOptions {
   onProgress?: (phase: CompactPhase) => void;
   /** Optional override for compaction.jsonl path (used in tests). */
   telemetryLogFile?: string;
+  /** Optional user focus instruction from `/compact <focus>`. */
+  focus?: string;
+  /**
+   * When true, skip forking into a brand-new dialog if the planner decides
+   * compaction is unnecessary (e.g. too few pending messages). Defaults to
+   * false to preserve legacy fork-always callers.
+   */
+  skipForkIfNotNeeded?: boolean;
 }
 
 /**
@@ -431,6 +455,9 @@ export async function compactDialog(
   let summaryGenerated = false;
   let compactedMessageCount = 0;
   let generatedSummary: string | undefined = undefined;
+  let compactMetrics: CompactDialogMetrics | undefined = undefined;
+  let skippedReason: string | undefined = undefined;
+  let pendingMessageCount = 0;
 
   const summaryLlmCaller = options.summaryLlmCaller ?? (options.env ? createManualCompactionSummaryCaller({
     env: { ...(options.env ?? {}), AUTH_TOKEN: options.authToken, NOLO_SERVER: options.serverUrl },
@@ -514,6 +541,7 @@ export async function compactDialog(
     const activeSummary = active.summary.trim();
     generatedSummary = activeSummary || undefined;
     pendingHistory = allMsgs.slice(allMsgs.length - active.pending.length);
+    pendingMessageCount = pendingHistory.length;
     if (allMsgs.length > 0) {
       const agentKey =
         Array.isArray(current.agentKeys) && current.agentKeys.length > 0
@@ -534,8 +562,12 @@ export async function compactDialog(
         contextWindow,
         force: true,
         reason: "manual",
-      }, source, message => ({ ...dialogMessageRecordToAgentRuntimeMessage(message)!, id: message.id }), SUMMARY_CONTEXT_WINDOW);
+      }, source, message => ({ ...dialogMessageRecordToAgentRuntimeMessage(message)!, id: message.id }), SUMMARY_CONTEXT_WINDOW, undefined, options.focus);
       const { request, plan } = core;
+      if (!request) {
+        skippedReason = plan.diagnostics?.emptyReason ?? "not-needed";
+        pendingMessageCount = plan.diagnostics?.pendingMsgCount ?? pendingHistory.length;
+      }
       if (request) {
         const previousSummary = activeSummary;
         const telemetryOpts = options.telemetryLogFile ? { logFile: options.telemetryLogFile } : undefined;
@@ -652,6 +684,14 @@ export async function compactDialog(
               compactedMessageCount = request.coveredMessages.length;
               // P1-8 压缩埋点
               const metrics = core.metrics("manual", newSummary.trim());
+              compactMetrics = {
+                compressedCount: metrics.compressedCount,
+                retainedCount: metrics.retainedCount,
+                compressedTokens: metrics.compressedTokens,
+                newSummaryTokens: metrics.newSummaryTokens,
+                residentReductionTokens: metrics.residentReductionTokens,
+                previousSummaryTokens: metrics.previousSummaryTokens,
+              };
               console.log(formatCompactionMetricsLog(metrics));
               const coveredFileOps: FileOperation[] = [];
               for (const msg of request.coveredMessages) {
@@ -766,6 +806,21 @@ export async function compactDialog(
     }
   }
 
+  // --- Skip fork when compaction was not needed and caller opted in ---
+  if (!summaryGenerated && options.skipForkIfNotNeeded) {
+    return {
+      dialogId: options.dialogId,
+      dialogKey,
+      spaceId: typeof current.spaceId === "string" ? current.spaceId : undefined,
+      summaryGenerated: false,
+      compactedMessageCount: 0,
+      summary: generatedSummary,
+      skipped: true,
+      skippedReason: skippedReason ?? "empty-history",
+      pendingMessageCount,
+    };
+  }
+
   // --- Fork phase ---
   if (options.signal?.aborted) throw new DOMException("summary aborted", "AbortError");
   options.onProgress?.("forking");
@@ -803,5 +858,7 @@ export async function compactDialog(
     summaryGenerated,
     compactedMessageCount,
     summary: generatedSummary,
+    pendingMessageCount,
+    ...(compactMetrics ? { metrics: compactMetrics } : {}),
   };
 }

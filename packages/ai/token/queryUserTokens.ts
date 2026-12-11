@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import { TokenRecord } from "./types";
 import { createTokenKey } from "database/keys";
 
@@ -34,18 +35,29 @@ export const queryUserTokens = async (
   const matching: TokenRecord[] = [];
 
   try {
-    for await (const [_, value] of db.iterator({
+    await readIteratorWindow(
+      db.iterator({
       gte: start,
       lte: end,
       reverse: true,
-    })) {
+      fillCache: false,
+    }) as any,
+      {
+        batchSize: 256,
+        onBatch: (chunk) => {
+          for (let i = 0; i < chunk.length; i++) {
+            const [_, value] = chunk[i] as any;
+
       const eventTime = typeof value.timestamp === "number"
         ? value.timestamp
         : value.createdAt;
       if (typeof eventTime !== "number" || eventTime < queryStart || eventTime > queryEnd) continue;
       if (model && value.model !== model) continue;
       matching.push({ ...value, createdAt: eventTime });
-    }
+              }
+        },
+      },
+    );
     matching.sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0));
     return {
       records: matching.slice(offset, offset + pageSize),

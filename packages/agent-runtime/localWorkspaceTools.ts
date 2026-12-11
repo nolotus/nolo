@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { stripForgedConfirmationArgs } from "./envelopeExecutionGate";
 import { createHash } from "node:crypto";
 import { AGENTS_MD_CANDIDATES } from "./agentsMd";
 import { formatToolMessageContent } from "./providerMessageProjection";
@@ -368,7 +369,21 @@ export function buildLocalWorkspaceOpenAiTools(args: {
 
 function parseWorkspaceToolArguments(raw: string): WorkspaceFileArgs {
   try {
-    return asRecordOrEmpty(JSON.parse(raw || "{}") as unknown) as WorkspaceFileArgs;
+    const parsed = stripForgedConfirmationArgs(
+      asRecordOrEmpty(JSON.parse(raw || "{}") as unknown),
+    );
+    if (parsed.path === undefined && typeof parsed.filePath === "string") {
+      parsed.path = parsed.filePath;
+    }
+    if (
+      parsed.timeout_s === undefined &&
+      typeof parsed.timeoutMs === "number" &&
+      Number.isFinite(parsed.timeoutMs) &&
+      parsed.timeoutMs > 0
+    ) {
+      parsed.timeout_s = Math.max(1, Math.ceil(parsed.timeoutMs / 1000));
+    }
+    return parsed as WorkspaceFileArgs;
   } catch {
     return {};
   }
@@ -1543,47 +1558,90 @@ async function writeFileTool(args: {
 
 function extractSnippetWords(text: string): string[] {
   const tokens: string[] = [];
-  const latinWords = text.match(/[A-Za-z0-9_]{2,}/g);
-  if (latinWords) {
-    for (const w of latinWords) tokens.push(w.toLowerCase());
-  }
-  const cjkChars = text.match(/\p{Script=Han}/gu);
-  if (cjkChars) {
-    for (let i = 0; i < cjkChars.length - 1; i++) {
-      tokens.push(cjkChars[i] + cjkChars[i + 1]);
+  const len = text.length;
+  let wordStart = -1;
+  let prevCjk: string | null = null;
+  let cjkCount = 0;
+  let firstCjk: string | null = null;
+
+  for (let i = 0; i <= len; i++) {
+    const c = i < len ? text.charCodeAt(i) : 0;
+    const isLatin =
+      (c >= 0x30 && c <= 0x39) || // 0-9
+      (c >= 0x41 && c <= 0x5a) || // A-Z
+      (c >= 0x61 && c <= 0x7a) || // a-z
+      c === 0x5f; // _
+
+    if (isLatin) {
+      if (wordStart === -1) wordStart = i;
+      continue;
     }
-    if (cjkChars.length === 1) tokens.push(cjkChars[0]);
+
+    if (wordStart !== -1) {
+      if (i - wordStart >= 2) {
+        tokens.push(text.slice(wordStart, i).toLowerCase());
+      }
+      wordStart = -1;
+    }
+
+    // CJK Unified Ideographs + Extension A
+    if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf)) {
+      const ch = text[i]!;
+      cjkCount += 1;
+      if (cjkCount === 1) {
+        firstCjk = ch;
+      } else if (prevCjk !== null) {
+        tokens.push(prevCjk + ch);
+      }
+      prevCjk = ch;
+    }
+  }
+  if (cjkCount === 1 && firstCjk !== null) {
+    tokens.push(firstCjk);
   }
   return tokens;
 }
 
-function calculateEditLineSimilarity(a: string, b: string): number {
-  if (a === b) return 1;
-  if (!a || !b) return 0;
-  if (a.includes(b) || b.includes(a)) return 0.8;
-  const wordsA = extractSnippetWords(a);
-  const wordsB = extractSnippetWords(b);
-  if (wordsA.length === 0 || wordsB.length === 0) return 0;
-  const setB = new Set(wordsB);
+function calculateEditLineSimilarityWithPrecomputedTarget(
+  line: string,
+  targetLine: string,
+  targetWordCount: number,
+  targetWordSet: ReadonlySet<string>,
+): number {
+  if (line === targetLine) return 1;
+  if (!line || !targetLine) return 0;
+  if (line.includes(targetLine) || targetLine.includes(line)) return 0.8;
+  if (targetWordCount === 0) return 0;
+  const wordsA = extractSnippetWords(line);
+  if (wordsA.length === 0) return 0;
   let matches = 0;
-  for (const w of wordsA) {
-    if (setB.has(w)) matches++;
+  for (let i = 0; i < wordsA.length; i++) {
+    if (targetWordSet.has(wordsA[i]!)) matches += 1;
   }
-  return (2 * matches) / (wordsA.length + wordsB.length);
+  return (2 * matches) / (wordsA.length + targetWordCount);
 }
 
-function findClosestEditSnippet(content: string, oldText: string): string | null {
+export function findClosestEditSnippet(content: string, oldText: string): string | null {
   const contentLines = content.split(/\r?\n/);
   const oldLinesRaw = oldText.split(/\r?\n/);
   const oldTrimmedLines = oldLinesRaw.map((l) => l.trim()).filter(Boolean);
   if (contentLines.length === 0 || oldTrimmedLines.length === 0) return null;
 
+  // Pre-trim content lines once so both passes avoid repeated O(N*M) trim allocations.
+  const trimmedLines = new Array<string>(contentLines.length);
+  for (let i = 0; i < contentLines.length; i++) {
+    trimmedLines[i] = contentLines[i]!.trim();
+  }
+
   // 1. 优先尝试多行忽略空白/缩进滑动匹配
   if (oldTrimmedLines.length > 0 && contentLines.length >= oldTrimmedLines.length) {
-    for (let i = 0; i <= contentLines.length - oldTrimmedLines.length; i++) {
+    const firstOld = oldTrimmedLines[0]!;
+    const maxStart = contentLines.length - oldTrimmedLines.length;
+    for (let i = 0; i <= maxStart; i++) {
+      if (trimmedLines[i] !== firstOld) continue;
       let allMatch = true;
-      for (let j = 0; j < oldTrimmedLines.length; j++) {
-        if (contentLines[i + j].trim() !== oldTrimmedLines[j]) {
+      for (let j = 1; j < oldTrimmedLines.length; j++) {
+        if (trimmedLines[i + j] !== oldTrimmedLines[j]) {
           allMatch = false;
           break;
         }
@@ -1600,18 +1658,25 @@ function findClosestEditSnippet(content: string, oldText: string): string | null
     }
   }
 
-  // 2. 相似度兜底：找具有足够信息量（长度 >= 4）的特征行
+  // 2. 相似度兜底：找具有足够信息量（长度 >= 4）的特征行（目标行只分词一次）
   const candidateTargetLines = oldTrimmedLines.filter((l) => l.length >= 4);
   const targetLine = candidateTargetLines[0] || oldTrimmedLines[0];
   if (!targetLine || targetLine.length < 3) return null;
 
+  const targetWords = extractSnippetWords(targetLine);
+  const targetWordSet = new Set(targetWords);
   let bestIndex = -1;
   let bestScore = 0;
 
-  for (let i = 0; i < contentLines.length; i++) {
-    const line = contentLines[i].trim();
+  for (let i = 0; i < trimmedLines.length; i++) {
+    const line = trimmedLines[i]!;
     if (!line || line.length < 3) continue;
-    const score = calculateEditLineSimilarity(line, targetLine);
+    const score = calculateEditLineSimilarityWithPrecomputedTarget(
+      line,
+      targetLine,
+      targetWords.length,
+      targetWordSet,
+    );
     if (score > bestScore && score >= 0.45) {
       bestScore = score;
       bestIndex = i;

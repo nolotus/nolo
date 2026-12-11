@@ -139,7 +139,9 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   // 可选周期刷新：只有显式开启才建定时器（默认不新增后台开销）。
   // 作用是让「仍在运行」的时间锚点保持新鲜，否则快照过期后只能报状态不确定。
   const refreshTimer = options.refreshIntervalMs && options.refreshIntervalMs > 0
-    ? setInterval(() => hydrate(true), options.refreshIntervalMs)
+    ? setInterval(() => {
+        if (readVisibilityState() === "visible") hydrate(true);
+      }, options.refreshIntervalMs)
     : undefined;
 
   return () => {

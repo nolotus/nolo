@@ -1,4 +1,4 @@
-import { batchGetValues, readIteratorWindow } from "database-engine/batchedIterator";
+import { batchGetValues, readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 import { BoundedLruMap } from "core/boundedMap";
 import type {
@@ -50,7 +50,7 @@ const MEMORY_SCAN_BATCH_SIZE = 256;
 
 const readIndexed = async <T>(db: any, prefix: string, strict = false): Promise<T[]> => {
   const refs: string[] = [];
-  await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false }), {
+  await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false, fillCache: false }), {
     batchSize: MEMORY_SCAN_BATCH_SIZE,
     onBatch: (entries) => {
       for (let i = 0; i < entries.length; i++) {
@@ -109,7 +109,7 @@ export const listMemoryEntitiesVNext = async (
 ): Promise<MemoryEntityVNext[]> => {
   const rows: MemoryEntityVNext[] = [];
   await readIteratorWindow(
-    db.iterator({ ...rangeOf(entityOwnerPrefix(ownerId)), reverse: false }),
+    db.iterator({ ...rangeOf(entityOwnerPrefix(ownerId)), reverse: false, fillCache: false }),
     {
       batchSize: MEMORY_SCAN_BATCH_SIZE,
       onBatch: (entries) => {
@@ -129,7 +129,7 @@ const listMemoryStatesForOwnerVNext = async (
 ): Promise<MemoryStateVNext[]> => {
   const rows: MemoryStateVNext[] = [];
   await readIteratorWindow(
-    db.iterator({ ...rangeOf(`mem2-s-${enc(ownerId)}-`), reverse: false }),
+    db.iterator({ ...rangeOf(`mem2-s-${enc(ownerId)}-`), reverse: false, fillCache: false }),
     {
       batchSize: MEMORY_SCAN_BATCH_SIZE,
       onBatch: (entries) => {
@@ -160,9 +160,22 @@ const catalogCacheByDb = new WeakMap<
   { cache: BoundedLruMap<string, CachedVNextCatalog>; seq: Map<string, number> }
 >();
 
-function getCatalogCacheState(db: any) {
+const AUTHORITY_STORE_BACKING_SYMBOL = Symbol.for("nolo.authorityStore.backing");
+
+export function resolveCanonicalMemoryDbKey(db: any): object | null {
   if (!db || typeof db !== "object") return null;
-  let state = catalogCacheByDb.get(db);
+  const backing = db[AUTHORITY_STORE_BACKING_SYMBOL];
+  return backing && typeof backing === "object" ? backing : db;
+}
+
+export function createMemoryDbBatch(db: any) {
+  return typeof db?.createBatch === "function" ? db.createBatch() : db.batch();
+}
+
+function getCatalogCacheState(db: any) {
+  const key = resolveCanonicalMemoryDbKey(db);
+  if (!key) return null;
+  let state = catalogCacheByDb.get(key);
   if (!state) {
     state = {
       cache: new BoundedLruMap<string, CachedVNextCatalog>({
@@ -170,7 +183,7 @@ function getCatalogCacheState(db: any) {
       }),
       seq: new Map<string, number>(),
     };
-    catalogCacheByDb.set(db, state);
+    catalogCacheByDb.set(key, state);
   }
   return state;
 }
@@ -258,7 +271,7 @@ export const putMemoryStateVNext = async (db: any, state: MemoryStateVNext): Pro
       }
     }
   }
-  const batch = db.batch();
+  const batch = createMemoryDbBatch(db);
   _appendStateBatch(batch, state);
   await batch.write();
   invalidateMemoryVNextCatalogCache(db, state.ownerId);
@@ -289,8 +302,28 @@ export const listMemoryStatesForEntityVNext = (
 export async function* iterateMemoryStatesForOwnerVNext(
   db: any, ownerId: string,
 ): AsyncGenerator<MemoryStateVNext> {
-  for await (const [, state] of db.iterator(rangeOf(`mem2-s-${enc(ownerId)}-`))) {
-    if (state?.ownerId === ownerId) yield state;
+  const iter = db.iterator({
+    ...rangeOf(`mem2-s-${enc(ownerId)}-`),
+    fillCache: false,
+  }) as NextvCapableIterator;
+  try {
+    if (typeof iter.nextv === "function") {
+      while (true) {
+        const chunk = await iter.nextv(MEMORY_SCAN_BATCH_SIZE);
+        if (!chunk || chunk.length === 0) break;
+        for (let i = 0; i < chunk.length; i++) {
+          const state = chunk[i][1] as MemoryStateVNext | undefined;
+          if (state?.ownerId === ownerId) yield state;
+        }
+      }
+      return;
+    }
+    for await (const [, raw] of iter) {
+      const state = raw as MemoryStateVNext | undefined;
+      if (state?.ownerId === ownerId) yield state;
+    }
+  } finally {
+    await iter.close?.();
   }
 }
 
@@ -372,7 +405,7 @@ export const putMemoryRelationVNext = async (
       );
     }
   }
-  const batch = db.batch();
+  const batch = createMemoryDbBatch(db);
   _appendRelationBatch(batch, relation);
   await batch.write();
 };
@@ -458,7 +491,7 @@ export const loadNativeCaptureEvidenceContext = async (
   const prefix = `mem2-v-${enc(ownerId)}-`;
   let scanned = 0;
   let truncated = false;
-  await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false }), {
+  await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false, fillCache: false }), {
     batchSize: Math.min(limit + 1, MEMORY_SCAN_BATCH_SIZE),
     maxEntries: limit + 1,
     onBatch: (entries) => {

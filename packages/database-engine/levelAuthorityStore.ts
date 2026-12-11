@@ -147,6 +147,7 @@ export function createLevelAuthorityStore(
 
   return {
     [authorityBacking]: levelDb,
+    capabilities: { durable: true, atomicBatch: true },
     get location() {
       return levelDb.location;
     },

@@ -1,4 +1,5 @@
 /** Shared management contract only. No secrets, storage, transports or execution grants. */
+import { clonePlainValue } from "./clonePlainValue";
 export const PLUGIN_MANAGEMENT_TOOL_NAMES = ["listPlugins", "setPluginEnabled", "configurePlugin", "diagnosePlugin"] as const;
 export type PluginManagementToolName = typeof PLUGIN_MANAGEMENT_TOOL_NAMES[number];
 export const PLUGIN_KINDS = ["data-source", "system-capability", "cloud", "mcp"] as const;
@@ -148,7 +149,7 @@ export function parsePluginManagementInput(
       }
       if (tool === "diagnosePlugin" && !["configuration", "connectivity"].includes(String(value.mode))) return bad();
     }
-    return { ok: true, value: structuredClone(value) as PluginManagementInput };
+    return { ok: true, value: clonePlainValue(value) as PluginManagementInput };
   } catch {
     return bad();
   }

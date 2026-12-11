@@ -8,11 +8,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hasVisibleAssistantContentValue } from "../messages/assistantMessageFacts";
 
+export const MAX_THINKING_START_ENTRIES = 512;
+
 /**
  * 思考开始时间戳按 messageId 记录：流式过程中组件可能因虚拟化 remount，
- * ref 会丢起点，模块级 Map 跨 remount 存活；思考结束即删除，量级极小。
+ * ref 会丢起点，模块级 Map 跨 remount 存活；思考结束即删除，并按上限做 FIFO 淘汰。
  */
 const thinkingStartAt = new Map<string, number>();
+
+function recordThinkingStart(messageId: string, start: number): void {
+  if (!thinkingStartAt.has(messageId) && thinkingStartAt.size >= MAX_THINKING_START_ENTRIES) {
+    const oldestKey = thinkingStartAt.keys().next().value;
+    if (oldestKey !== undefined) {
+      thinkingStartAt.delete(oldestKey);
+    }
+  }
+  thinkingStartAt.set(messageId, start);
+}
+
+export const __getThinkingStartCountForTest = (): number => thinkingStartAt.size;
 
 export const useThinkingVisibility = (
   isStreaming: boolean,
@@ -53,7 +67,7 @@ export const useThinkingVisibility = (
     if (thinkingLive) {
       const persisted = messageId ? thinkingStartAt.get(messageId) : undefined;
       const start = persisted ?? Date.now();
-      if (persisted == null && messageId) thinkingStartAt.set(messageId, start);
+      if (persisted == null && messageId) recordThinkingStart(messageId, start);
       localStartRef.current = start;
       return;
     }

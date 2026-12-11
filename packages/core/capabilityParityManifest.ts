@@ -70,6 +70,7 @@ export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
   { mcpTool: "start_agent_run", domain: "agent", cli: ["agent", "run"], webTools: ["startAgentRun"] },
   { mcpTool: "get_agent_run", domain: "agent", cli: ["agent", "run-status"], webTools: ["controlAgentRun"] },
   { mcpTool: "control_agent_run", domain: "agent", cli: ["agent", "run-append"], webTools: ["controlAgentRun"] },
+  { mcpTool: "create_agent", domain: "agent", cli: ["agent", "create"], exemptReason: "Web creates owned private agents via the Agent Create UI" },
   { mcpTool: "update_agent", domain: "agent", cli: ["agent", "update"], exemptReason: "Web manages owned agent configuration and runtimeTools via the Agent Edit UI (AdvancedRuntimeSection)" },
 
   // ─── Space / Doc (3) ───

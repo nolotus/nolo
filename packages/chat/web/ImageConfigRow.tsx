@@ -7,7 +7,7 @@ import React from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import { Select, SelectItem } from "render/web/ui/Select";
 
-type ImageSizeKey = "1K" | "2K" | "4K";
+type ImageSizeKey = "1K" | "2K" | "4K" | "8K";
 
 interface ImageUiConfigForRow {
   supportedAspectRatios: string[];
@@ -80,8 +80,6 @@ const ImageConfigRow: React.FC<ImageConfigRowProps> = ({
         data-testid="image-config-row"
         {...stylex.props(messageInputStyles.imageConfigRow)}
       >
-        <span>{t("imageOptionsLabel", "生成图片设置")}</span>
-
         {imageProfiles.length > 0 && (
           <Select
             selectedKey={imageProfileKey || ""}
@@ -94,17 +92,17 @@ const ImageConfigRow: React.FC<ImageConfigRowProps> = ({
               id=""
               textValue={
                 defaultImageProfileKey === "speed"
-                  ? t("imageProfileDefaultSpeed", "模式: 默认（速度优先）")
+                  ? t("imageProfileDefaultSpeedShort", "速度优先")
                   : defaultImageProfileKey === "quality"
-                    ? t("imageProfileDefaultQuality", "模式: 默认（质量优先）")
-                    : t("imageProfileDefault", "模式: 默认")
+                    ? t("imageProfileDefaultQualityShort", "质量优先")
+                    : t("imageProfileDefaultShort", "默认模式")
               }
             >
               {defaultImageProfileKey === "speed"
-                ? t("imageProfileDefaultSpeed", "模式: 默认（速度优先）")
+                ? t("imageProfileDefaultSpeedShort", "速度优先")
                 : defaultImageProfileKey === "quality"
-                  ? t("imageProfileDefaultQuality", "模式: 默认（质量优先）")
-                  : t("imageProfileDefault", "模式: 默认")}
+                  ? t("imageProfileDefaultQualityShort", "质量优先")
+                  : t("imageProfileDefaultShort", "默认模式")}
             </SelectItem>
             {imageProfiles.map((profile) => (
               <SelectItem
@@ -126,8 +124,8 @@ const ImageConfigRow: React.FC<ImageConfigRowProps> = ({
             }
             {...stylex.props(messageInputStyles.imageConfigRowSelect)}
           >
-            <SelectItem id="" textValue={t("imageAspectDefault", "比例: 默认")}>
-              {t("imageAspectDefault", "比例: 默认")}
+            <SelectItem id="" textValue={t("imageAspectDefaultShort", "比例: 自动")}>
+              {t("imageAspectDefaultShort", "比例: 自动")}
             </SelectItem>
             {supportedAspectRatios.map((ratio) => (
               <SelectItem key={ratio} id={ratio} textValue={ratio}>
@@ -145,8 +143,8 @@ const ImageConfigRow: React.FC<ImageConfigRowProps> = ({
             }
             {...stylex.props(messageInputStyles.imageConfigRowSelect)}
           >
-            <SelectItem id="" textValue={t("imageSizeDefault", "清晰度: 默认")}>
-              {t("imageSizeDefault", "清晰度: 默认")}
+            <SelectItem id="" textValue={t("imageSizeDefaultShort", "清晰度: 自动")}>
+              {t("imageSizeDefaultShort", "清晰度: 自动")}
             </SelectItem>
             {supportedImageSizes.map((sz) => (
               <SelectItem key={sz} id={sz} textValue={sz}>
@@ -156,15 +154,16 @@ const ImageConfigRow: React.FC<ImageConfigRowProps> = ({
           </Select>
         )}
 
-        {typeof pricePerImage === "number" && (
-          <span className="image-config-row__price">
-            {t("imagePriceHint", "图像价格约")} {pricePerImage.toFixed(4)}
-            {t("imagePriceUnitSuffix", " / 张（加上 token 费用）")}
-          </span>
-        )}
-        {waitHint && (
-          <span className="image-config-row__price">
-            {waitHint}
+        {(typeof pricePerImage === "number" || waitHint) && (
+          <span
+            className="image-config-row__price"
+            style={{ marginLeft: "auto", fontSize: 12, opacity: 0.72, whiteSpace: "nowrap" }}
+          >
+            {typeof pricePerImage === "number"
+              ? `~${pricePerImage.toFixed(2)} ${t("imagePriceShortUnit", "积分/张")}`
+              : ""}
+            {typeof pricePerImage === "number" && waitHint ? " · " : ""}
+            {waitHint ? waitHint.replace(/^通常需要\s*/, "") : ""}
           </span>
         )}
       </div>

@@ -26,7 +26,7 @@ import {
 } from "./compactionTelemetryLog";
 import { randomUUID } from "node:crypto";
 import type { ContextProvenance } from "./providerCallTelemetry";
-import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "../ai/llm/platformHostedRoutingTable";
+import { PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } from "../ai/llm/platformHostedRoutingTable";
 import { sha256Hex } from "../core/sha256";
 import { resolveCompactHistory, prepareCompactHistory, findSummaryAnchorIndex } from "../ai/context/compactHistoryCore";
 export { findSummaryAnchorIndex } from "../ai/context/compactHistoryCore";
@@ -237,7 +237,7 @@ export async function completeRoutedCompactionSummary(args: {
     let currentResult: Awaited<ReturnType<AgentRuntimeProvider["complete"]>> | undefined;
     const result = await runSummaryWithContract({ budget,
       eligibility: { userId: "authenticated-account", authenticated: eligible, platformAvailable: eligible, credits: eligible ? 1 : undefined },
-      platform: { model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL, provider: "nolo", attemptId: options.attemptId,
+      platform: { model: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL, provider: "nolo", attemptId: options.attemptId,
         run: async context => args.fallback.complete
           ? args.fallback.complete(args.content, { ...options, ...context })
           : { text: await args.fallback(args.content, { ...options, ...context }) ?? "" } },
@@ -257,10 +257,10 @@ export async function completeRoutedCompactionSummary(args: {
       maxOutputTokens: result.completion?.maxOutputTokens ?? options.maxOutputTokens,
       completionTokens: result.completion?.completionTokens, outputChars: result.completion?.text.length,
       responseStatus: result.completion?.responseStatus, incompleteReason: result.completion?.incompleteReason,
-      model: result.route === "platform" ? PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL : currentResult?.model,
+      model: result.route === "platform" ? PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL : currentResult?.model,
       provider: result.route === "platform" ? "nolo" : currentResult?.provider };
     return result.route === "current" && currentResult ? { ...currentResult, summaryCompletion: result.completion } : {
-      content: result.kind === "success" ? result.text : "", model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL, provider: "nolo",
+      content: result.kind === "success" ? result.text : "", model: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL, provider: "nolo",
       summaryCompletion: result.completion,
     };
   } finally { budget.dispose(); }
@@ -937,13 +937,13 @@ export async function maybeAutoCompactLocalHistory(args: {
     const fallback = args.summaryFallback?.preferPlatform ? args.summaryFallback : undefined;
     const routedFallback = fallback ? Object.assign(
       async (content: string, options?: LocalCompactionSummaryFallbackOptions) => {
-        summaryModel = PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL; summaryProvider = "nolo";
+        summaryModel = PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL; summaryProvider = "nolo";
         return physicalRequest("platform", () => fallback(content, { ...options, attemptId: compactionAttemptId }));
       }, {
         preferPlatform: (options?: LocalCompactionSummaryFallbackOptions) =>
           fallback.preferPlatform!(options),
         ...(fallback.complete ? { complete: async (content: string, options?: LocalCompactionSummaryFallbackOptions) => {
-          summaryModel = PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL; summaryProvider = "nolo";
+          summaryModel = PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL; summaryProvider = "nolo";
           return physicalRequest("platform", () => fallback.complete!(content, { ...options, attemptId: compactionAttemptId }));
         } } : {}),
       }) : undefined;

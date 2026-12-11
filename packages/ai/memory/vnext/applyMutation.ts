@@ -16,7 +16,9 @@ import {
   _appendEvidenceBatch,
   _appendStateBatch,
   _appendRetiredStateBatch,
+  createMemoryDbBatch,
   invalidateMemoryVNextCatalogCache,
+  resolveCanonicalMemoryDbKey,
   _appendRelationBatch,
 } from "./store";
 
@@ -345,7 +347,7 @@ const applyMutationWithoutCoordination = async (
   }
 
   // Phase B — build one batch, write once
-  const batch = db.batch();
+  const batch = createMemoryDbBatch(db);
 
   if (completion) _appendEvidenceBatch(batch, completion);
 
@@ -406,10 +408,11 @@ export const applyMemoryInterpreterMutation = async (
   ownerId: string,
   mutation: MemoryInterpreterMutation | (() => Promise<MemoryInterpreterMutation>)
 ): Promise<void> => {
-  let owners = pendingByDb.get(db);
+  const dbKey = resolveCanonicalMemoryDbKey(db) ?? db;
+  let owners = pendingByDb.get(dbKey);
   if (!owners) {
     owners = new Map();
-    pendingByDb.set(db, owners);
+    pendingByDb.set(dbKey, owners);
   }
   const previous = owners.get(ownerId) ?? Promise.resolve();
   const operation = previous.then(async () => {

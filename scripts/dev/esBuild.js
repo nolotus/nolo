@@ -8,6 +8,7 @@ import { writeThemeBootstrapAsset } from "./themeBootstrapAsset.js";
 import { brotliCompress, constants, gzip } from "node:zlib";
 import { copyFile, mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { availableParallelism, cpus } from "node:os";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { config, timestamp, publicPath, webEdition, outdir } from "./esbuild.config";
@@ -28,21 +29,32 @@ const gzipAsync = promisify(gzip);
 const brotliCompressAsync = promisify(brotliCompress);
 
 /**
- * brotli 压缩档位。默认 10。
- *
- * 部署机实测（2026-10-19，`build-web` 里这一段占 30.3s / 21%），用仓库里最大的
- * 5 个 js/css 做的对比：
- *   q11 2843ms  基准
- *   q10 1036ms  +2.32% 体积   ← 2.7x，性价比点
- *   q9     92ms  +9.35% 体积  （30x，但每个访客多下 9%，过度）
- * 选 10：省约 19s/次部署，代价是静态资源大 2.3%。
+ * brotli 压缩档位。默认 9。
  *
  * 想回到最高压缩比：NOLO_WEB_BROTLI_QUALITY=11。
  */
-function resolveBrotliQuality() {
-  const raw = process.env.NOLO_WEB_BROTLI_QUALITY?.trim();
+export function resolveBrotliQuality(env = process.env) {
+  const raw = env.NOLO_WEB_BROTLI_QUALITY?.trim();
   const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 11 ? parsed : 9;
+}
+
+/**
+ * 预压缩并发上限：避免把数百个 brotli/gzip 任务一次性塞进 libuv 线程池，
+ * 与并行的 SSR 构建 / typecheck:ci 争抢 CPU。
+ * 默认 2..4（按可用核数封顶 4），可用 NOLO_WEB_PRECOMPRESS_CONCURRENCY 覆盖（1..16）。
+ */
+export function resolvePrecompressConcurrency(env = process.env) {
+  const raw = env.NOLO_WEB_PRECOMPRESS_CONCURRENCY?.trim();
+  const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 16) {
+    return parsed;
+  }
+  const detected =
+    typeof availableParallelism === "function"
+      ? availableParallelism()
+      : cpus().length || 2;
+  return Math.max(2, Math.min(4, detected));
 }
 const ASSET_BUILD_MANIFEST_DIR = "public/.asset-builds";
 const ASSET_OUTPUT_DIR = outdir;
@@ -396,33 +408,41 @@ const precompressAssets = async (outputs) => {
     .filter(([path, output]) => Number(output.bytes) >= COMPRESS_MIN_BYTES)
     .map(([path]) => path);
 
+  const quality = resolveBrotliQuality();
+  const concurrency = resolvePrecompressConcurrency();
+  let nextIndex = 0;
+
+  const compressOne = async (path) => {
+    const bytes = await readFile(path);
+    const [brBytes, gzBytes] = await Promise.all([
+      brotliCompressAsync(bytes, {
+        params: {
+          [constants.BROTLI_PARAM_QUALITY]: quality,
+        },
+      }),
+      gzipAsync(bytes),
+    ]);
+    await mkdir(dirname(path), { recursive: true });
+    await Promise.all([
+      writeFile(`${path}.br`, brBytes),
+      writeFile(`${path}.gz`, gzBytes),
+    ]);
+  };
+
+  const workerCount = Math.min(concurrency, files.length);
   await Promise.all(
-    files.map(async (path) => {
-      const bytes = await readFile(path);
-      const [brBytes, gzBytes] = await Promise.all([
-        // BROTLI_PARAM_QUALITY 默认是 11（最慢档）。部署机上这一段实测 30.3s，
-        // 占 build-web 的 21%；9 档通常在 1/3~1/4 的时间内产出体积大 1~3% 的结果，
-        // 对 CDN 传输（已有 gzip 兜底）影响可忽略，是性价比最高的档位。
-        // 想回到最高压缩比可设 NOLO_WEB_BROTLI_QUALITY=11。
-        brotliCompressAsync(bytes, {
-          params: {
-            [constants.BROTLI_PARAM_QUALITY]: resolveBrotliQuality(),
-          },
-        }),
-        gzipAsync(bytes),
-      ]);
-      await mkdir(dirname(path), { recursive: true });
-      await Promise.all([
-        writeFile(`${path}.br`, brBytes),
-        writeFile(`${path}.gz`, gzBytes),
-      ]);
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < files.length) {
+        const current = files[nextIndex++];
+        await compressOne(current);
+      }
     })
   );
 
   if (files.length > 0) {
     const originalBytes = files.reduce((sum, path) => sum + (outputs[path]?.bytes ?? 0), 0);
     console.log(
-      `已预压缩静态资源: files=${files.length}, original=${originalBytes} bytes`
+      `已预压缩静态资源: files=${files.length}, original=${originalBytes} bytes, brotliQ=${quality}, concurrency=${workerCount}`
     );
   }
 };

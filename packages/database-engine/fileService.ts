@@ -28,7 +28,11 @@ import {
     type BlobStorageDriver,
 } from "./blobStorageAdapter";
 
-const UPLOAD_DIR = process.env.NOLO_UPLOAD_DIR?.trim() || path.join(process.cwd(), "data", "uploads");
+const UPLOAD_DIR =
+    process.env.NOLO_UPLOAD_DIR?.trim() ||
+    (process.env.NOLO_DATA_DIR?.trim()
+        ? path.join(process.env.NOLO_DATA_DIR.trim(), "uploads")
+        : path.join(process.cwd(), "data", "uploads"));
 
 const defaultLocalAdapter = new LocalFsBlobAdapter({
     profileId: DEFAULT_LOCAL_PROFILE_ID,

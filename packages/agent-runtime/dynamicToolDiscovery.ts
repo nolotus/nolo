@@ -35,6 +35,10 @@ const COLD_TOOL_HINTS: Record<string, string> = {
   createAgentAutomation: "创建定时/事件自动化",
   updateAgentAutomation: "更新自动化规则",
   show_interaction: "展示交互式卡片/选择",
+  applyEdit: "按精确片段局部编辑文件",
+  materializeWorkspaceFile: "物化Space/Artifact文件到沙箱input/",
+  materializeSkillAssets: "物化内置/Space技能到沙箱work/skills/",
+  commitSandboxArtifact: "校验并持久化沙箱output/产物",
 };
 
 export function getOpenAiToolName(tool: unknown): string {

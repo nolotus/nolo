@@ -298,8 +298,9 @@ export const buildEditingContextSummary = (
         // 3. 检查 UI TableStore 优化缓存（仅当 target 严格匹配当前 active 表时才能作为 optimization）
         const uiTableState = getTableState();
         const metaFromUiCache =
-            uiTableState.currentTable?.tenantId === tenantId &&
-            uiTableState.currentTable?.tableId === tableId
+            (uiTableState.currentTable?.tenantId === tenantId &&
+                uiTableState.currentTable?.tableId === tableId) ||
+            uiTableState.currentTable?.dbKey === targetDbKey
                 ? uiTableState.currentTable
                 : null;
 

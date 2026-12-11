@@ -14,6 +14,7 @@
 
 import { isRecord } from "core/isRecord";
 import { dialogMessageRange } from "core/db/dialogKey";
+import { iterateIteratorBatched, type NextvCapableIterator } from "./batchedIterator";
 import { isTombstoneRecord } from "core/db/tombstones";
 import {
   listDialogColdArchiveSegments,
@@ -133,7 +134,7 @@ export async function* iterateDialogMessagesNewestFirstWithColdFallback(
   const seenKeys = new Set<string>();
   const enabled = options.enabled ?? isColdDialogReadThroughEnabled();
 
-  for await (const [rawKey, value] of iterator) {
+  for await (const [rawKey, value] of iterateIteratorBatched(iterator as NextvCapableIterator, 64)) {
     const key = String(rawKey);
     if (enabled) seenKeys.add(key);
     yield [key, value];

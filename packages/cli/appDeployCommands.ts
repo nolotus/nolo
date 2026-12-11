@@ -25,11 +25,16 @@ Options:
   --files <json>          JSON array of {name, code} for multi-file apps
   --framework <type>      worker | react-spa | nolo-react
   --space-id <id>         Attach app to a space
-  --target <mode>         production | preview (default: production)
+  --target <mode>         preview | production (default: preview for managed --app-id redeploys without --code/--code-file/--files; production otherwise)
   --deploy-target <t>     Deploy target hint
   --json                  Print machine-readable JSON
   --server <url>          Server to deploy to
   --token <jwt>           Auth token. Required for writes.
+
+Recommended workflow for existing apps:
+  1. nolo app deploy --app-id <id> --target preview
+  2. Verify the preview URL, then cut over in 0ms:
+     nolo app deploy promote --app <id> --deployment <deploymentId>
 `);
 }
 
@@ -94,7 +99,8 @@ export function parseDeployArgs(args: string[]): {
     return { body: {}, error: t("app.deploy.error.codeRequired") };
   }
 
-  const body = pickDefined({ name, appId, code, files, framework, spaceId, target, deployTarget });
+  const resolvedTarget = target ?? (appId && !code && !files ? "preview" : undefined);
+  const body = pickDefined({ name, appId, code, files, framework, spaceId, target: resolvedTarget, deployTarget });
   return { body };
 }
 

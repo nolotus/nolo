@@ -1,6 +1,7 @@
 // 文件路径: packages/chat/dialog/actions/createDialogAction.ts
 
 import { selectIdentityUserId } from "identity/selectors";
+import { applyPlatformAgentOverrides } from "agent-runtime/platformAgentCatalogOverrides";
 import { isRecord } from "core/isRecord";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { extractCustomId } from "core/prefix";
@@ -166,7 +167,7 @@ export const createDialogAction = async (
     ).unwrap().catch(() => null)) as
       | (Agent & { greeting?: string | AgentGreetingConfig })
       | null;
-    return existing;
+    return existing ? applyPlatformAgentOverrides(existing, agentKey) : null;
   };
 
   const canSkipAgentConfigRead =

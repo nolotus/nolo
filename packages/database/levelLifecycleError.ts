@@ -12,6 +12,9 @@ export function isLevelLifecycleError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = (error as { code?: unknown }).code;
   return (
-    code === "LEVEL_DATABASE_NOT_OPEN" || code === "LEVEL_ITERATOR_NOT_OPEN"
+    code === "LEVEL_DATABASE_NOT_OPEN" ||
+    code === "LEVEL_ITERATOR_NOT_OPEN" ||
+    code === "SERVER_DB_CLOSED" ||
+    code === "SERVER_DB_SHUTTING_DOWN"
   );
 }

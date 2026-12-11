@@ -217,7 +217,7 @@ export type UseMessageInputSendArgs = {
   runtimeOptions?: AgentRuntimeOptions;
   imageUiConfig?: ImageUiConfig | null;
   imageAspectRatio: string | undefined;
-  imageSize: "1K" | "2K" | "4K" | undefined;
+  imageSize: "1K" | "2K" | "4K" | "8K" | undefined;
   selectedImageProfile: ImageProfileOption | undefined;
   canvasEditSelection: any;
   editingSession: EditingSession | null;
@@ -431,7 +431,12 @@ export function useMessageInputSend(args: UseMessageInputSendArgs) {
     // `if (sendingGuardRef.current) return;` silently swallowed repeats when a
     // turn never settled. The turn lease (turnId/dialogKey/startedAt/phase) is
     // the single observable record shared by the resolver and the composer.
-    const lease = turnLeaseRef.current;
+    const rawLease = turnLeaseRef.current;
+    const lease =
+      rawLease &&
+      (!rawLease.dialogKey || rawLease.dialogKey === snap.currentDialogKey)
+        ? rawLease
+        : null;
     const leaseActive = lease !== null;
     const decisionIsSendPending =
       leaseActive && !snap.hasStreamingMessage && !snap.isLoopRunning;

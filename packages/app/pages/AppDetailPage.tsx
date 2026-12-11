@@ -327,6 +327,8 @@ const AppDetailPage: React.FC = () => {
     bindDomain,
     unbindDomain,
     listDomains,
+    cloudflareConnections,
+    configureCloudflareDns,
   } = useMyAppActions({ setApps: noopSetApps });
 
   const searchParamsString = searchParams.toString();
@@ -466,6 +468,13 @@ const AppDetailPage: React.FC = () => {
         ? unbindDomain(manageAppRef, hostname)
         : Promise.resolve({ ok: false, error: "缺少 appId" }),
     [unbindDomain, manageAppRef]
+  );
+  const handleConfigureCloudflareDns = useCallback(
+    (_appId: string, hostname: string, resourceId?: string) =>
+      manageAppRef && configureCloudflareDns
+        ? configureCloudflareDns(manageAppRef, hostname, resourceId)
+        : Promise.resolve({ ok: false, error: "缺少 appId" }),
+    [configureCloudflareDns, manageAppRef]
   );
 
   const currentVisibility: AppVisibility = visibilityDraft ?? app?.visibility ?? "private";
@@ -1881,6 +1890,8 @@ const AppDetailPage: React.FC = () => {
                     onBind={handleBindDomain}
                     onUnbind={handleUnbindDomain}
                     onList={handleListDomains}
+                    cloudflareConnections={cloudflareConnections}
+                    onConfigureCloudflareDns={handleConfigureCloudflareDns}
                   />
                 </Suspense>
               ) : null}

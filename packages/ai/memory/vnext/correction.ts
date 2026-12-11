@@ -24,7 +24,7 @@ export const detectMemoryCorrection = (userInput: string): boolean => {
   return CORRECTION_PATTERNS.some((pattern) => pattern.test(text));
 };
 import { tokenize } from "../rank";
-import { loadMemoryVNextCatalog, putMemoryStateVNext } from "./store";
+import { loadMemoryVNextCatalog, putMemoryStateVNext, resolveCanonicalMemoryDbKey } from "./store";
 import type { MemoryStateVNext } from "./types";
 
 /**
@@ -48,13 +48,14 @@ const MAX_TRACKED_STATES_PER_OWNER = 64;
 const recentRecallByDb = new WeakMap<object, BoundedLruMap<string, Map<string, number>>>();
 
 function getOwnerRecallMap(db: any, create: boolean): BoundedLruMap<string, Map<string, number>> | null {
-  if (!db || typeof db !== "object") return null;
-  let byOwner = recentRecallByDb.get(db);
+  const key = resolveCanonicalMemoryDbKey(db);
+  if (!key) return null;
+  let byOwner = recentRecallByDb.get(key);
   if (!byOwner && create) {
     byOwner = new BoundedLruMap<string, Map<string, number>>({
       maxEntries: MAX_TRACKED_OWNERS_PER_DB,
     });
-    recentRecallByDb.set(db, byOwner);
+    recentRecallByDb.set(key, byOwner);
   }
   return byOwner ?? null;
 }

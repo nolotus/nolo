@@ -14,6 +14,8 @@
 
 import { applyBuiltinAgentRuntimeOverride } from "./builtinPlatformAgentConfigs";
 import { applyPublicAgentCatalogOverride } from "./publicAgentCatalogOverride";
+import { isTombstoneRecord } from "core/db/tombstones";
+import { synthesizePublicAgentFromKey, type SynthesizedPublicAgent } from "./publicAgentSynthesis";
 
 export function applyPlatformAgentOverrides<T extends object>(
   record: T,
@@ -35,4 +37,28 @@ export function applyPlatformAgentOverrides<T extends object>(
 
   // 2. 广场公开 Agent 覆盖（catalog 运行时字段 + seed 内容字段）
   return applyPublicAgentCatalogOverride(builtinApplied, effectiveKey);
+}
+
+
+/**
+ * 统一解析平台 Agent 记录（单一入口：有记录覆写、缺记录合成）：
+ * - 数据库有非空对象记录 → 走 applyPlatformAgentOverrides（保留 tombstone/用户自建/retired）
+ * - 数据库缺记录（null/undefined）→ 仅对活跃 group=public 的 agent-pub-* 合成，其余返回 null
+ *
+ * 所有服务端读/聊/计划入口（chatHandler、chatCallPlan 等）统一走此函数，
+ * 避免某一处只接覆写、漏接合成导致新上架广场 Agent 404。
+ */
+export function resolvePlatformAgentRecord<T extends Record<string, unknown>>(
+  storedRecord: T | null | undefined,
+  agentKey?: string,
+): T | SynthesizedPublicAgent | null {
+  if (storedRecord != null) {
+    if (typeof storedRecord !== "object" || Array.isArray(storedRecord)) return null;
+    // 正向删除证据（tombstone）绝不覆写、绝不合成复活；空对象同样拒绝。
+    if (isTombstoneRecord(storedRecord) || Object.keys(storedRecord).length === 0) {
+      return null;
+    }
+    return applyPlatformAgentOverrides(storedRecord, agentKey);
+  }
+  return synthesizePublicAgentFromKey(agentKey);
 }

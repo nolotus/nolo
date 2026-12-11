@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import {
   type ProviderCallEvent,
   type ProviderCallPendingEvent,
@@ -13,7 +14,7 @@ import { isDuplicateBillingAnomalyError } from "./isDuplicateBillingAnomalyError
 export const STALE_PROVIDER_CALL_DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
 type ProviderCallSweeperStore = BillingAnomalyStore & {
-  iterator(options: { gte?: string; lte?: string }): AsyncIterable<[string, unknown]>;
+  iterator(options: { gte?: string; lte?: string; fillCache?: boolean }): AsyncIterable<[string, unknown]>;
 };
 
 export type SweepStaleProviderCallsResult = {
@@ -69,29 +70,49 @@ export async function sweepStaleProviderCalls({
 }): Promise<SweepStaleProviderCallsResult> {
   const states = new Map<string, ProviderCallState>();
 
-  for await (const [, value] of store.iterator({
-    gte: PROVIDER_CALL_PREFIX,
-    lte: PROVIDER_CALL_RANGE_END,
-  })) {
-    if (!isProviderCallEvent(value)) continue;
-    const existing = states.get(value.providerCallId) ?? { hasTerminal: false };
-    if (value.status === "pending") {
-      existing.pending = value;
+  await readIteratorWindow(
+    store.iterator({
+      gte: PROVIDER_CALL_PREFIX,
+      lte: PROVIDER_CALL_RANGE_END,
+      fillCache: false,
+    }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i];
+          if (!isProviderCallEvent(value)) continue;
+          const existing = states.get(value.providerCallId) ?? { hasTerminal: false };
+          if (value.status === "pending") {
+            existing.pending = value;
+          }
+          if (value.status === "completed" || value.status === "failed") {
+            existing.hasTerminal = true;
+          }
+          states.set(value.providerCallId, existing);
+        }
+      },
     }
-    if (value.status === "completed" || value.status === "failed") {
-      existing.hasTerminal = true;
+  );
+  await readIteratorWindow(
+    store.iterator({
+      gte: PROVIDER_DISPATCH_INTENT_PREFIX,
+      lte: PROVIDER_DISPATCH_INTENT_RANGE_END,
+      fillCache: false,
+    }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i];
+          if (!isProviderDispatchIntent(value)) continue;
+          const existing = states.get(value.providerCallId) ?? { hasTerminal: false };
+          existing.dispatchIntent = value;
+          states.set(value.providerCallId, existing);
+        }
+      },
     }
-    states.set(value.providerCallId, existing);
-  }
-  for await (const [, value] of store.iterator({
-    gte: PROVIDER_DISPATCH_INTENT_PREFIX,
-    lte: PROVIDER_DISPATCH_INTENT_RANGE_END,
-  })) {
-    if (!isProviderDispatchIntent(value)) continue;
-    const existing = states.get(value.providerCallId) ?? { hasTerminal: false };
-    existing.dispatchIntent = value;
-    states.set(value.providerCallId, existing);
-  }
+  );
 
   const result: SweepStaleProviderCallsResult = {
     scannedProviderCalls: states.size,

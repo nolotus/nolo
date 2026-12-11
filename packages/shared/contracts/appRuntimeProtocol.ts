@@ -34,7 +34,7 @@ export type AppAttachmentSdkOperation = (typeof APP_ATTACHMENT_SDK_OPERATIONS)[n
 export const APP_SPACE_SDK_OPERATIONS = ["query", "get"] as const;
 export type AppSpaceSdkOperation = (typeof APP_SPACE_SDK_OPERATIONS)[number];
 
-export const APP_AGENT_SDK_OPERATIONS = ["run", "get", "cancel"] as const;
+export const APP_AGENT_SDK_OPERATIONS = ["run", "get", "cancel", "stream"] as const;
 export type AppAgentSdkOperation = (typeof APP_AGENT_SDK_OPERATIONS)[number];
 
 export const APP_AUTH_SDK_OPERATIONS = ["getUser"] as const;
@@ -80,6 +80,7 @@ export const APP_AGENT_SDK_TO_MANIFEST_OP: Readonly<Record<AppAgentSdkOperation,
   run: "invoke",
   get: "read",
   cancel: "cancel",
+  stream: "invoke",
 };
 
 const ALL_SDK_OPERATIONS = [

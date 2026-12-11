@@ -4,6 +4,8 @@ import { isHotEagerTool } from "../../agent-runtime/toolDiscovery";
 import type { PlanningCaller } from "../../ai/agent/agentDiscovery";
 import { registerDialogOwner } from "database-engine/dialogOwner";
 import type { LocalAgentTurnInput } from "agent-runtime/localLoop";
+import { resolveAuthenticatedLocalActorId } from "agent-runtime/localUserId";
+import { SHELL_TOOL_NAMES } from "agent-runtime/localWorkspaceToolDefs";
 import {
   IDLE_HEAP_RELEASE_DELAY_MS,
   createIdleHeapReleaser,
@@ -177,6 +179,7 @@ import {
   DESKTOP_DEFAULT_LOCAL_TOOL_NAMES,
   buildDesktopLocalWorkspaceToolset,
   buildDesktopLocalPolicyToolNames,
+  buildDesktopLocalTurnSurface,
   filterDesktopChromeConnectorToolNames,
   buildDesktopChromeConnectorOpenAiTools,
   stripActivityMetadataFromTool,
@@ -1082,118 +1085,19 @@ export function createDesktopAgentRuntimeActions(args: {
     getWorkspaceRoot: () => workspaceRoot,
     getWorkspaceAuthorized: () => workspaceAuthority.kind === "authorized",
     resolveProvider: async (agentConfig, options) => {
-      const currentRunPolicy = resolveCurrentRunRuntimeToolPolicy(agentConfig);
-      activeEnv = resolveLocalRuntimeEnvFromPolicy(args.env, currentRunPolicy);
-
-      // quick-chat 默认内置 agent：默认不注入工作区工具；仅当
-      // workspaceToolsHint=true 时挂载完整 code-planning skill 工具面。其他 agent 走原逻辑。
-      const isDefaultAgent = isQuickChatDefaultAgent(agentConfig);
-      // 桌面端空间绑定文件夹并已授权时，自动开 code + agent-orchestration 能力包
-      // ——让绑文件夹的 agent 显式拿到代码工具与多 agent 编排（含 listAgents 发现）。
-      // 兜底仍保留，不改变存量 agent 行为；这里只是让 enabledPacks 声明更准确。
-      const effectiveEnabledPacks = resolveDesktopEffectiveEnabledPacks({
-        enabledPacks: (agentConfig as any)?.enabledPacks,
-        skills: (agentConfig as any)?.skills,
-        workspaceAuthorized: workspaceAuthority.kind === "authorized",
-      });
-      const resolvedDeclaredToolNames = narrowDesktopNoloToolsForTurn({
+      const resolvedSurface = await resolveDesktopTurnEffectiveToolNames({
         agentConfig,
-        // Host 默认联网工具（对齐 CLI 的 CLI_DEFAULT_TOOLS 兜底，桌面端无
-        // ask_user 通道故只补 exa_search/fetchWebpage）：默认 agent 的
-        // declared-only 工具面不动，其余交互 agent 无条件补齐。放在
-        // narrow 之前，纯浏览器操作意图的轮次仍收窄到 chrome-only；
-        // 用户的全局「联网搜索」开关与 disabledTools 在下游仍会生效。
-        toolNames: addDesktopDefaultLocalTools(
-          addDesktopDefaultWebTools(
-            expandEnabledPacks(
-              effectiveEnabledPacks,
-              resolveRequestedRuntimeToolNames({ agentConfig }),
-            ),
-            { skip: isDefaultAgent },
-          ),
-          { skip: isDefaultAgent },
-        ),
+        env: args.env,
+        store: args.store,
         input: args.input,
+        workspaceAuthorized: workspaceAuthority.kind === "authorized",
+        workspaceToolsHint: args.workspaceToolsHint === true,
+        runtimeContext: args.runtimeContext,
       });
-      let requestedToolNames: string[];
-      let useDeclaredToolNamesOnly = false;
-      if (isDefaultAgent) {
-        if (args.workspaceToolsHint === true) {
-          // 挂载 code-planning skill 自有工具面（工作区读写/shell + startAgentRun），
-          // 联网部分不由 skill 私藏，改从系统能力包展开——这样下面的
-          // applySystemBuiltinSkillFilter 才能真正按用户的全局开关摘掉它们。
-          requestedToolNames = [
-            ...CODE_PLANNER_COMPILED_EFFECTIVE_TOOLS,
-            ...expandEnabledPacks(CODE_PLANNER_WEB_CAPABILITY_PACK_IDS),
-          ];
-          useDeclaredToolNamesOnly = true;
-        } else {
-          // 无 hint：挂载宿主机默认本地工具（shell 族）。桌面端即用户本机，
-          // 「打开就能执行」是默认预期；空工具面只会让模型凭先验调用后撞上
-          // executor 缺失空转。读写等工作区工具仍需 workspaceToolsHint 或
-          // 绑定文件夹授权。
-          requestedToolNames = [...DESKTOP_DEFAULT_LOCAL_TOOL_NAMES];
-          useDeclaredToolNamesOnly = true;
-        }
-      } else {
-        // 普通非 specialist：维持旧行为，web-capable 时补 LIGHT_WEB。
-        requestedToolNames = addDefaultLightWebToolsForConfiguredAgents(
-          resolvedDeclaredToolNames,
-          agentConfig,
-        );
-      }
-
-      // 强制工具层（当前为空）跨所有环境、所有模式注入。
-      // declared-only / 默认 agent 空工具的分支也能拿到 FORCED 层。
-      requestedToolNames = [...new Set([...requestedToolNames, ...FORCED_TOOLS])];
-      // 桌面本地剥离集合（Block 3b）：桌面现在有 action gate 通道
-      // （SSE `action_gate` 帧 + /api/desktop/agent-runtime/action-gate/:gateId），
-      // `secret-request` 可以走面板，只有 `ask_user` 仍无宿主渲染（AskChoice
-      // 面板仅 Web/TUI 有）。此处用桌面本地常量，不改共享的
-      // INTERACTION_REQUIRED_TOOL_NAMES 本身（subtask 剥离见
-      // agent-runtime/agentRunIsolation.ts，保持两者都剥，不动）。
-      const desktopStrippedInteractionTools = new Set(["ask_user"]);
-      requestedToolNames = requestedToolNames.filter(
-        (name) => !desktopStrippedInteractionTools.has(name),
-      );
-      // 系统内置 Skill 全局开关：用户在设置页关闭「联网搜索」等内置 skill 后，
-      // 从工具面过滤掉对应 pack 的工具。桌面端从账号 settings record 读
-      // systemBuiltinSkills，与 Web/CLI 端行为统一。best-effort，读失败默认全开。
-      // 读取走 desktopAccountSettings：按 TTL 与服务器对齐（本地副本不再永久陈旧）。
-      try {
-        const userId = resolveDesktopAgentRuntimeUserId(args.env);
-        const settingsRecord = await readDesktopAccountSettings({
-          store: args.store,
-          userId,
-        });
-        const systemBuiltinSkills = settingsRecord
-          ? (settingsRecord as any).systemBuiltinSkills ?? null
-          : null;
-        requestedToolNames = applySystemBuiltinSkillFilter(
-          requestedToolNames,
-          systemBuiltinSkills,
-        );
-      } catch {
-        // 本地 settings record 读取失败 → 默认全开，不过滤。
-      }
-      // Apply creator's disabledTools (FORCED_TOOLS survive even if disabled).
-      requestedToolNames = applyDisabledTools(
-        requestedToolNames,
-        (agentConfig as any)?.disabledTools,
-      );
-      requestedToolNames = applyToolSurfaceConstraints(
-        {
-          explicitToolNames: requestedToolNames,
-          injectedToolNames: [],
-          finalToolNames: requestedToolNames,
-        },
-        {
-          allowedToolNames: Array.isArray(args.runtimeContext?.allowedToolNames)
-            ? args.runtimeContext.allowedToolNames
-            : undefined,
-          blockedToolNames: args.runtimeContext?.blockedToolNames,
-        },
-      ).finalToolNames;
+      const currentRunPolicy = resolvedSurface.currentRunPolicy;
+      activeEnv = resolvedSurface.activeEnv;
+      let requestedToolNames = resolvedSurface.requestedToolNames;
+      let useDeclaredToolNamesOnly = resolvedSurface.useDeclaredToolNamesOnly;
 
       // Provider 解析覆盖（AgentRuntimeProviderResolveOptions）：摘要这类纯文本
       // 补全请求空工具面时，在这里收口——上面的默认工具面扩展（默认本机/联网
@@ -1214,14 +1118,14 @@ export function createDesktopAgentRuntimeActions(args: {
       // 否则轮内压缩后主循环的工具调用会被 localToolPolicy 以「outside the
       // final run tool surface」拒绝（实测：普通解析后 execShell 成功，摘要
       // 解析后再调用同一工具即失败）。
-      const requestActiveToolNames = buildDesktopLocalPolicyToolNames({
-        toolNames: requestedToolNames,
-        env: activeEnv,
-        useDeclaredToolNamesOnly:
-          useDeclaredToolNamesOnly ||
-          args.runtimeContext?.allowedToolNames !== undefined ||
-          args.runtimeContext?.blockedToolNames !== undefined,
-      });
+      const requestActiveToolNames =
+        options?.textOnly || options?.toolNames !== undefined
+          ? buildDesktopLocalPolicyToolNames({
+              toolNames: requestedToolNames,
+              env: activeEnv,
+              useDeclaredToolNamesOnly: true,
+            })
+          : resolvedSurface.policyToolNames;
       const planningCaller: PlanningCaller = {
         agentKey: agentConfig.key ?? args.parentAgentRef,
         effectiveModel: agentConfig.model,
@@ -1392,6 +1296,138 @@ function exitDesktopTurn(env?: DesktopAgentRuntimeEnv): void {
   }
 }
 
+
+const DESKTOP_WORKSPACE_FILE_TOOL_SET = new Set([
+  "readFile",
+  "writeFile",
+  "editFile",
+  "globFiles",
+  "searchFiles",
+]);
+
+function resolveDesktopAuthenticatedActorId(env: DesktopAgentRuntimeEnv): string | null {
+  return resolveAuthenticatedLocalActorId(env);
+}
+
+function isDesktopBackgroundTurn(runtimeContext?: DesktopAgentRuntimeTurnInput["runtimeContext"]): boolean {
+  const ctx = runtimeContext as { threadKind?: unknown; presentationIntent?: unknown } | undefined;
+  return ctx?.threadKind === "background" || ctx?.presentationIntent === "background_handoff";
+}
+
+async function resolveDesktopTurnEffectiveToolNames(args: {
+  agentConfig: AgentRuntimeAgentConfig;
+  env: DesktopAgentRuntimeEnv;
+  store: DesktopAgentRuntimeRecordStore;
+  input?: AgentRuntimeMessageContent;
+  workspaceAuthorized: boolean;
+  workspaceToolsHint: boolean;
+  runtimeContext?: DesktopAgentRuntimeTurnInput["runtimeContext"];
+}): Promise<{
+  requestedToolNames: string[];
+  useDeclaredToolNamesOnly: boolean;
+  policyToolNames: string[];
+  activeEnv: DesktopAgentRuntimeEnv;
+  currentRunPolicy: ReturnType<typeof resolveCurrentRunRuntimeToolPolicy>;
+  shellEnabled: boolean;
+}> {
+  const currentRunPolicy = resolveCurrentRunRuntimeToolPolicy(args.agentConfig);
+  const activeEnv = resolveLocalRuntimeEnvFromPolicy(args.env, currentRunPolicy);
+  const isDefaultAgent = isQuickChatDefaultAgent(args.agentConfig);
+  const effectiveEnabledPacks = resolveDesktopEffectiveEnabledPacks({
+    enabledPacks: (args.agentConfig as any)?.enabledPacks,
+    skills: (args.agentConfig as any)?.skills,
+    workspaceAuthorized: args.workspaceAuthorized,
+  });
+  const resolvedDeclaredToolNames = narrowDesktopNoloToolsForTurn({
+    agentConfig: args.agentConfig,
+    toolNames: addDesktopDefaultLocalTools(
+      addDesktopDefaultWebTools(
+        expandEnabledPacks(
+          effectiveEnabledPacks,
+          resolveRequestedRuntimeToolNames({ agentConfig: args.agentConfig }),
+        ),
+        { skip: isDefaultAgent },
+      ),
+      { skip: isDefaultAgent },
+    ),
+    input: args.input,
+  });
+  let requestedToolNames: string[];
+  let useDeclaredToolNamesOnly = false;
+  if (isDefaultAgent) {
+    if (args.workspaceToolsHint) {
+      requestedToolNames = [
+        ...CODE_PLANNER_COMPILED_EFFECTIVE_TOOLS,
+        ...expandEnabledPacks(CODE_PLANNER_WEB_CAPABILITY_PACK_IDS),
+      ];
+      useDeclaredToolNamesOnly = true;
+    } else {
+      requestedToolNames = [...DESKTOP_DEFAULT_LOCAL_TOOL_NAMES];
+      useDeclaredToolNamesOnly = true;
+    }
+  } else {
+    requestedToolNames = addDefaultLightWebToolsForConfiguredAgents(
+      resolvedDeclaredToolNames,
+      args.agentConfig,
+    );
+  }
+  requestedToolNames = [...new Set([...requestedToolNames, ...FORCED_TOOLS])];
+  const desktopStrippedInteractionTools = new Set(["ask_user"]);
+  requestedToolNames = requestedToolNames.filter(
+    (name) => !desktopStrippedInteractionTools.has(name),
+  );
+  try {
+    const userId = resolveDesktopAgentRuntimeUserId(args.env);
+    const settingsRecord = await readDesktopAccountSettings({
+      store: args.store,
+      userId,
+    });
+    const systemBuiltinSkills = settingsRecord
+      ? (settingsRecord as any).systemBuiltinSkills ?? null
+      : null;
+    requestedToolNames = applySystemBuiltinSkillFilter(
+      requestedToolNames,
+      systemBuiltinSkills,
+    );
+  } catch {
+    // Best-effort settings read; default all enabled on failure.
+  }
+  requestedToolNames = applyDisabledTools(
+    requestedToolNames,
+    (args.agentConfig as any)?.disabledTools ?? (args.agentConfig.rawRecord as any)?.disabledTools,
+  );
+  requestedToolNames = applyToolSurfaceConstraints(
+    {
+      explicitToolNames: requestedToolNames,
+      injectedToolNames: [],
+      finalToolNames: requestedToolNames,
+    },
+    {
+      allowedToolNames: Array.isArray(args.runtimeContext?.allowedToolNames)
+        ? args.runtimeContext.allowedToolNames
+        : undefined,
+      blockedToolNames: args.runtimeContext?.blockedToolNames,
+    },
+  ).finalToolNames;
+  const policyToolNames = buildDesktopLocalPolicyToolNames({
+    toolNames: requestedToolNames,
+    env: activeEnv,
+    useDeclaredToolNamesOnly:
+      useDeclaredToolNamesOnly ||
+      args.runtimeContext?.allowedToolNames !== undefined ||
+      args.runtimeContext?.blockedToolNames !== undefined,
+  });
+  const shellEnabled = currentRunPolicy?.shell?.enabled !== false;
+  return {
+    requestedToolNames,
+    useDeclaredToolNamesOnly,
+    policyToolNames,
+    activeEnv,
+    currentRunPolicy,
+    shellEnabled,
+  };
+}
+
 export async function runDesktopTextOnlyAgentRuntimeTurn(
   input: DesktopTextOnlyAgentRuntimeTurnInput
 ): Promise<LocalAgentTurnResult> {
@@ -1418,6 +1454,21 @@ export async function runDesktopTextOnlyAgentRuntimeTurn(
       userMessages: input.userMessages,
       runtimeContext: input.runtimeContext,
       continueDialogId: input.continueDialogId,
+      resolveLocalTurnSurface: ({ agentConfig, allowedToolNames, blockedToolNames, disabledToolNames }) =>
+        buildDesktopLocalTurnSurface({
+          grantId: asOptionalTrimmedString(input.continueDialogId) || agentConfig.key,
+          agentKey: agentConfig.key,
+          actorId: resolveDesktopAuthenticatedActorId(input.env),
+          isSubtask: input.env.NOLO_AGENT_RUN_CHILD === "1" || Boolean(input.runtimeContext?.parentThreadId),
+          readOnly: (input.runtimeContext as { readOnly?: unknown } | undefined)?.readOnly === true,
+          background: isDesktopBackgroundTurn(input.runtimeContext),
+          exposeShellTools: false,
+          processControl: false,
+          effectiveToolNames: [],
+          allowedToolNames,
+          blockedToolNames,
+          disabledToolNames,
+        }),
       onTextDelta: input.onTextDelta,
       onToolEvent: input.onToolEvent,
       onReasoningDelta: input.onReasoningDelta,
@@ -1879,6 +1930,41 @@ async function runDesktopAgentRuntimeTurnImpl(
     spaceId: turnSpaceId,
     contextBlockScopes,
     parentDialogId: input.parentDialogId,
+    resolveLocalTurnSurface: async ({ agentConfig, allowedToolNames, blockedToolNames, disabledToolNames }) => {
+      const resolved = await resolveDesktopTurnEffectiveToolNames({
+        agentConfig,
+        env: input.env,
+        store: input.store,
+        input: input.input,
+        workspaceAuthorized: authorizedWorkspace,
+        workspaceToolsHint: input.workspaceToolsHint === true,
+        runtimeContext: input.runtimeContext,
+      });
+      const mergedBlockedToolNames = Array.from(new Set([
+        ...(blockedToolNames ?? []),
+        ...(resolved.shellEnabled ? [] : SHELL_TOOL_NAMES),
+      ]));
+      const hasWorkspaceFileTools = resolved.policyToolNames.some((name) =>
+        DESKTOP_WORKSPACE_FILE_TOOL_SET.has(name),
+      );
+      return buildDesktopLocalTurnSurface({
+        grantId: asOptionalTrimmedString(input.continueDialogId) || agentConfig.key,
+        agentKey: agentConfig.key,
+        actorId: resolveDesktopAuthenticatedActorId(input.env),
+        isSubtask:
+          input.env.NOLO_AGENT_RUN_CHILD === "1" ||
+          Boolean(input.parentDialogId) ||
+          Boolean(input.runtimeContext?.parentThreadId),
+        readOnly: (input.runtimeContext as { readOnly?: unknown } | undefined)?.readOnly === true,
+        background: isDesktopBackgroundTurn(input.runtimeContext),
+        exposeShellTools: resolved.shellEnabled || hasWorkspaceFileTools,
+        processControl: resolved.shellEnabled,
+        effectiveToolNames: resolved.policyToolNames,
+        allowedToolNames,
+        blockedToolNames: mergedBlockedToolNames.length > 0 ? mergedBlockedToolNames : undefined,
+        disabledToolNames,
+      });
+    },
     onTextDelta: input.onTextDelta,
     onToolEvent: input.onToolEvent,
     onReasoningDelta,

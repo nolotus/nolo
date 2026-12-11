@@ -46,23 +46,31 @@ interface ZonedWallClock {
   minutesOfDay: number;
 }
 
+const MAX_WALL_CLOCK_FORMATTER_CACHE = 64;
 const wallClockFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getWallClockFormatter(timezone: string): Intl.DateTimeFormat {
   let formatter = wallClockFormatterCache.get(timezone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
+  if (formatter) {
+    wallClockFormatterCache.delete(timezone);
     wallClockFormatterCache.set(timezone, formatter);
+    return formatter;
   }
+  formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  if (wallClockFormatterCache.size >= MAX_WALL_CLOCK_FORMATTER_CACHE) {
+    const oldest = wallClockFormatterCache.keys().next().value;
+    if (oldest !== undefined) wallClockFormatterCache.delete(oldest);
+  }
+  wallClockFormatterCache.set(timezone, formatter);
   return formatter;
 }
 

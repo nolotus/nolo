@@ -15,6 +15,7 @@ type AgentStateMessageLike = {
   role?: unknown;
   content?: unknown;
   reasoning_content?: unknown;
+  reasoning_items?: unknown;
   tool_calls?: unknown;
   tool_call_id?: unknown;
   toolCallId?: unknown;
@@ -26,6 +27,7 @@ export type OpenAiCompatibleRequestMessage = {
   tool_call_id?: string;
   tool_calls?: AgentRuntimeChatMessage["tool_calls"];
   reasoning_content?: string;
+  reasoning_items?: AgentRuntimeChatMessage["reasoning_items"];
 };
 
 /**
@@ -40,6 +42,11 @@ export type PreserveAgentStateOptions = {
   supportsToolImages?: boolean;
   maxImagesPerRequest?: number;
   stripReasoningContent?: boolean;
+  /**
+   * 仅原生 Responses wire 显式开启：保留 `reasoning_items` 供 Responses 转换器回放。
+   * 默认 false，避免非标准字段污染 Chat Completions 负载或跨厂商密文透传。
+   */
+  preserveReasoningItems?: boolean;
   /**
    * When set to a non-empty string, assistant messages that carry a non-empty
    * `tool_calls` array — or that came from a tool turn whose calls were fully
@@ -100,6 +107,14 @@ export function preserveAgentStateFields<T extends Record<string, any>>(
       typeof source.reasoning_content === "string"
     ) {
       mutableTarget.reasoning_content = source.reasoning_content;
+    }
+    if (
+      options?.preserveReasoningItems === true &&
+      !options?.stripReasoningContent &&
+      Array.isArray(source.reasoning_items) &&
+      source.reasoning_items.length > 0
+    ) {
+      mutableTarget.reasoning_items = source.reasoning_items;
     }
     if (Array.isArray(source.tool_calls)) {
       if (shapingCounts && source.tool_calls.length > 0) {

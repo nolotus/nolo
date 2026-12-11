@@ -342,6 +342,19 @@ export const toolMessageStyles = stylex.create({
   // timeline (`groupBody`) so the group header and its calls read as one
   // unit. The 2026-09 flatten pass dropped the indent entirely, which made
   // the header and its rows look like flat siblings.
+  groupBodyUnbounded: {
+    maxHeight: "none",
+    overflowY: "visible",
+  },
+  groupBodyImageStandalone: {
+    marginTop: 0,
+    marginLeft: 0,
+    paddingTop: 0,
+    paddingLeft: 0,
+    paddingBottom: 0,
+    borderLeftWidth: 0,
+    borderLeftStyle: "none",
+  },
   groupBodyFlat: {
     maxHeight: "min(32vh, 280px)",
     overflowY: "auto",

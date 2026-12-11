@@ -1,5 +1,6 @@
 import { toTrimmedString } from "core/toTrimmedString";
 import { getUserDataPrefixes } from "../queryPrefixes";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 interface FetchUserDataOptions {
     includeDeleted?: boolean;
@@ -69,22 +70,28 @@ export async function fetchUserData(
                 let iterator = db.iterator({
                     gte: prefix,
                     lte: `${prefix}\uffff`,
+                    fillCache: false,
                 });
 
                 if (iterator && typeof iterator.then === "function") {
                     iterator = await iterator;
                 }
 
-                // @ts-ignore - iterator compatibility
-                for await (const [key, value] of iterator) {
-                    const keyStr = String(key);
-                    if (byKey.has(keyStr)) continue;
+                await readIteratorWindow(iterator as NextvCapableIterator, {
+                    batchSize: 256,
+                    onBatch: (chunk) => {
+                        for (let i = 0; i < chunk.length; i++) {
+                            const [key, value] = chunk[i]!;
+                            const keyStr = String(key);
+                            if (byKey.has(keyStr)) continue;
 
-                    const hydrated = attachQueriedKey(keyStr, value);
-                    if (!hydrated) continue;
-                    if (!includeDeleted && hydrated.deletedAt) continue;
-                    byKey.set(keyStr, hydrated);
-                }
+                            const hydrated = attachQueriedKey(keyStr, value);
+                            if (!hydrated) continue;
+                            if (!includeDeleted && hydrated.deletedAt) continue;
+                            byKey.set(keyStr, hydrated);
+                        }
+                    },
+                });
             }
 
             results[type] = [...byKey.values()];

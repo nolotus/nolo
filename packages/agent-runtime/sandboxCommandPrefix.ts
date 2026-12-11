@@ -467,6 +467,9 @@ export function resetBwrapProbeCacheForTests(): void {
   invalidateBwrapProbeCache();
 }
 
+/** Maximum distinct warning reasons retained for process-wide deduplication. */
+export const MAX_WARNED_REASONS = 512;
+
 /** Reasons already warned about in this process (bwrap missing is not per-command news). */
 const warnedReasons = new Set<string>();
 
@@ -879,6 +882,10 @@ function emitSandboxWarning(
     return;
   }
   if (warnedReasons.has(dedupeKey)) return;
+  if (warnedReasons.size >= MAX_WARNED_REASONS) {
+    const oldest = warnedReasons.values().next().value;
+    if (oldest !== undefined) warnedReasons.delete(oldest);
+  }
   warnedReasons.add(dedupeKey);
   console.warn(message);
 }

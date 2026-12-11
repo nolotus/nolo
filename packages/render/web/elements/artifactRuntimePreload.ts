@@ -1,6 +1,26 @@
 const ARTIFACT_RUNTIME_SCRIPT_URL = "/artifact-runtime-script";
 
+export const MAX_PRELOADED_RUNTIME_URLS = 128;
+
 const preloadedRuntimeUrls = new Set<string>();
+
+function rememberPreloadedRuntimeUrl(key: string): void {
+  if (preloadedRuntimeUrls.has(key)) return;
+  while (preloadedRuntimeUrls.size >= MAX_PRELOADED_RUNTIME_URLS) {
+    const oldest = preloadedRuntimeUrls.values().next().value;
+    if (oldest === undefined) break;
+    preloadedRuntimeUrls.delete(oldest);
+  }
+  preloadedRuntimeUrls.add(key);
+}
+
+export function __resetPreloadedRuntimeUrlsForTest(): void {
+  preloadedRuntimeUrls.clear();
+}
+
+export function __getPreloadedRuntimeUrlsSizeForTest(): number {
+  return preloadedRuntimeUrls.size;
+}
 
 declare global {
   interface Window {
@@ -17,9 +37,10 @@ export function resolveArtifactRuntimeScriptUrl() {
 }
 
 function appendPreloadLink(href: string, rel: "preload" | "modulepreload", as?: string) {
-  if (!href || preloadedRuntimeUrls.has(`${rel}:${href}`)) return;
+  const cacheKey = `${rel}:${href}`;
+  if (!href || preloadedRuntimeUrls.has(cacheKey)) return;
   if (document.head.querySelector(`link[rel="${rel}"][href="${href}"]`)) {
-    preloadedRuntimeUrls.add(`${rel}:${href}`);
+    rememberPreloadedRuntimeUrl(cacheKey);
     return;
   }
 
@@ -30,7 +51,7 @@ function appendPreloadLink(href: string, rel: "preload" | "modulepreload", as?: 
   link.crossOrigin = "anonymous";
   (link as HTMLLinkElement & { fetchPriority?: string }).fetchPriority = "high";
   document.head.appendChild(link);
-  preloadedRuntimeUrls.add(`${rel}:${href}`);
+  rememberPreloadedRuntimeUrl(cacheKey);
 }
 
 export function preloadArtifactRuntimeResources() {

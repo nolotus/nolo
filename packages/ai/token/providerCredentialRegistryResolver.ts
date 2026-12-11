@@ -1,5 +1,6 @@
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 import type { ProviderCredentialIdentity } from "./providerCredential";
 import type { ProviderCredentialLifecycleEvent } from "./providerCredentialLifecycle";
@@ -14,6 +15,7 @@ export type ProviderCredentialRegistryReadStore = {
   iterator?(options?: {
     gte?: string;
     lte?: string;
+    fillCache?: boolean;
   }): AsyncIterable<[string, unknown]>;
 };
 
@@ -61,26 +63,37 @@ async function readLatestLifecycleEvent(args: {
   credentialId: string;
   at: string;
 }) {
-  const iterator = args.store?.iterator;
-  if (!iterator) return undefined;
+  if (typeof args.store?.iterator !== "function") return undefined;
   const prefix = `provider-credential-lifecycle-${args.credentialId}-event-`;
   const atMs = Date.parse(args.at);
   let latest: ProviderCredentialLifecycleEvent | undefined;
-  for await (const [, value] of iterator({
-    gte: prefix,
-    lte: `${prefix}\uffff`,
-  })) {
-    if (!isLifecycleEvent(value)) continue;
-    const effectiveMs = Date.parse(value.effectiveAt);
-    if (!Number.isFinite(effectiveMs) || effectiveMs > atMs) continue;
-    if (
-      !latest ||
-      Date.parse(latest.effectiveAt) < effectiveMs ||
-      (latest.effectiveAt === value.effectiveAt && latest.createdAt < value.createdAt)
-    ) {
-      latest = value;
-    }
-  }
+  let latestEffectiveMs = Number.NEGATIVE_INFINITY;
+  await readIteratorWindow(
+    args.store.iterator({
+      gte: prefix,
+      lte: `${prefix}\uffff`,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const value = chunk[i][1];
+          if (!isLifecycleEvent(value)) continue;
+          const effectiveMs = Date.parse(value.effectiveAt);
+          if (!Number.isFinite(effectiveMs) || effectiveMs > atMs) continue;
+          if (
+            !latest ||
+            latestEffectiveMs < effectiveMs ||
+            (latest.effectiveAt === value.effectiveAt && latest.createdAt < value.createdAt)
+          ) {
+            latest = value;
+            latestEffectiveMs = effectiveMs;
+          }
+        }
+      },
+    },
+  );
   return latest;
 }
 

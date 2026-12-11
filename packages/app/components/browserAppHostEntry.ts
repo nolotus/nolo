@@ -27,6 +27,8 @@ interface NoloHostBootstrapConfig {
   appIconHref?: string;
   publisherId?: string;
   deploymentId: string;
+  isPreview?: boolean;
+  previewToken?: string;
   apiBasePath?: string;
   locale?: string;
   branding?: { accentColor?: string; loginTagline?: string };
@@ -232,6 +234,12 @@ function ensureOverlayRoot(): HTMLDivElement {
     | { kind: "deployment-changed" }
     | { kind: "transient-error" };
 
+  const resolvedPreviewToken = cfg.isPreview
+    ? cfg.previewToken?.trim() || undefined
+    : undefined;
+  const previewAuthHeaders = (): Record<string, string> =>
+    resolvedPreviewToken ? { "X-Nolo-Preview-Token": resolvedPreviewToken } : {};
+
   const fetchCurrentSubject = async (): Promise<SubjectCheckResult> => {
     try {
       const res = await fetch(
@@ -243,6 +251,7 @@ function ensureOverlayRoot(): HTMLDivElement {
             "Content-Type": "application/json",
             "X-Nolo-App-Runtime": "1",
             "X-Nolo-Deployment-Id": cfg.deploymentId,
+            ...previewAuthHeaders(),
           },
           body: "{}",
         },
@@ -511,6 +520,7 @@ function ensureOverlayRoot(): HTMLDivElement {
                   "Content-Type": "application/json",
                   "X-Nolo-App-Runtime": "1",
                   ...(current.deploymentId ? { "X-Nolo-Deployment-Id": current.deploymentId } : {}),
+                  ...previewAuthHeaders(),
                 },
                 body: JSON.stringify({
                   approvedAliases,
@@ -612,6 +622,9 @@ function ensureOverlayRoot(): HTMLDivElement {
     getTargetWindow: () => frame.contentWindow,
     appId: cfg.appId,
     deploymentId: cfg.deploymentId,
+    ...(cfg.isPreview ? { isPreview: true } : {}),
+    ...(resolvedPreviewToken ? { previewToken: resolvedPreviewToken } : {}),
+    ...(cfg.apiBasePath ? { apiBasePath: cfg.apiBasePath } : {}),
     baseUrl,
     getAuthHeaders: () => ({}),
     credentials: "same-origin",
@@ -665,8 +678,12 @@ function ensureOverlayRoot(): HTMLDivElement {
     }
   });
 
-  const appHostPrefix = `/apps/${encodeURIComponent(cfg.appId)}`;
-  const rawAppHostPrefix = `/apps/${cfg.appId}`;
+  const baseAppHostPrefix = `/apps/${encodeURIComponent(cfg.appId)}`;
+  const rawBaseAppHostPrefix = `/apps/${cfg.appId}`;
+  const previewPathMatch = window.location.pathname.match(new RegExp(`^/apps/${cfg.appId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(@[^/]+)`));
+  const previewSeg = previewPathMatch ? `/${previewPathMatch[1]}` : "";
+  const appHostPrefix = `${baseAppHostPrefix}${previewSeg}`;
+  const rawAppHostPrefix = `${rawBaseAppHostPrefix}${previewSeg}`;
 
   const sanitizeRouterPath = (raw: unknown): string | null => {
     if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return null;
@@ -728,7 +745,13 @@ function ensureOverlayRoot(): HTMLDivElement {
       if (!safePath) return;
       const safeSearch = sanitizeRouterQuery(msg.search);
       const safeHash = sanitizeRouterHash(msg.hash);
-      const nextUrl = `${appHostPrefix}${safePath === "/" ? "/" : safePath}${safeSearch}${safeHash}`;
+      let mergedSearch = safeSearch;
+      if (resolvedPreviewToken) {
+        const sp = new URLSearchParams(mergedSearch.startsWith("?") ? mergedSearch.slice(1) : mergedSearch);
+        if (!sp.get("__preview_token")) sp.set("__preview_token", resolvedPreviewToken);
+        mergedSearch = `?${sp.toString()}`;
+      }
+      const nextUrl = `${appHostPrefix}${safePath === "/" ? "/" : safePath}${mergedSearch}${safeHash}`;
       const historyState = { __noloHostRoute: true, path: safePath, search: safeSearch, hash: safeHash };
       try {
         if (msg.replace === true) {

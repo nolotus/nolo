@@ -4,25 +4,45 @@ import { normalizeAttachmentPart } from "ai/attachments/attachmentPart";
 import type { PendingAttachmentMessagePart } from "./pendingAttachmentParts";
 
 // Message payloads are JSON-shaped, with optional values that may be undefined.
-function cloneJsonSafe<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+// Avoids structuredClone (slow in Bun/JSC) while preserving isolation, Dates, cycles, and __proto__ safety.
+function cloneBatchInput<T>(value: T, seen?: WeakMap<object, unknown>): T {
   if (value === null || typeof value !== "object") return value;
-  if (seen.has(value)) return seen.get(value) as T;
-  const copy = value instanceof Date ? new Date(value.getTime())
-    : Array.isArray(value) ? new Array(value.length) : {};
-  seen.set(value, copy);
-  if (!(value instanceof Date)) {
-    for (const [key, item] of Object.entries(value)) {
-      // Define own properties even for keys such as __proto__.
+  const map = seen ?? new WeakMap<object, unknown>();
+  if (map.has(value)) return map.get(value) as T;
+  if (value instanceof Date) {
+    const copy = new Date(value.getTime());
+    map.set(value, copy);
+    return copy as T;
+  }
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const copy = new Array(len);
+    map.set(value, copy);
+    for (let i = 0; i < len; i++) {
+      if (i in value) {
+        copy[i] = cloneBatchInput(value[i], map);
+      }
+    }
+    return copy as T;
+  }
+  const copy: Record<string, unknown> = {};
+  map.set(value, copy);
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const cloned = cloneBatchInput(record[key], map);
+    if (key === "__proto__") {
       Object.defineProperty(copy, key, {
-        value: cloneJsonSafe(item, seen), enumerable: true, configurable: true, writable: true,
+        value: cloned,
+        enumerable: true,
+        configurable: true,
+        writable: true,
       });
+    } else {
+      copy[key] = cloned;
     }
   }
   return copy as T;
-}
-
-function cloneBatchInput<T>(value: T): T {
-  return typeof structuredClone === "function" ? structuredClone(value) : cloneJsonSafe(value);
 }
 
 // Capture payload at request construction; defer canonicalization until exact

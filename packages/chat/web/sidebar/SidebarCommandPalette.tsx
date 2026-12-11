@@ -132,7 +132,13 @@ export type SidebarCommandPaletteProps = {
   onOpenChange: (isOpen: boolean) => void;
 };
 
-export function SidebarCommandPalette({
+export function SidebarCommandPalette(props: SidebarCommandPaletteProps) {
+  // 关闭态不挂载内部数据订阅（useMyContentItems / useAllMemberSpaces），避免首屏多发一整路 HTTP + IndexedDB 扫描
+  if (!props.isOpen) return null;
+  return <SidebarCommandPaletteOpen {...props} />;
+}
+
+function SidebarCommandPaletteOpen({
   isOpen,
   onOpenChange,
 }: SidebarCommandPaletteProps) {

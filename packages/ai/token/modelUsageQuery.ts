@@ -2,6 +2,7 @@ import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { createKey, createTokenKey } from "database/keys";
 import { DataType } from "create/types";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 type UsageScope = "user" | "all" | "space";
 
@@ -221,15 +222,24 @@ export async function queryModelUsage(
   const serviceTiers: Record<string, UsageBucket> = {};
   const range = tokenRecordRange(scope, targetUserId);
 
-  for await (const [key, value] of db.iterator(range)) {
-    if (typeof key !== "string" || !isTokenRecordKey(key)) continue;
-    const record = value as TokenRecordLike;
-    if (!matchesFilter(record, params, startDate, endDate)) continue;
-    addToBucket(total, record, creditsPerUsd);
-    addNamedBucket(providers, record.provider, record, creditsPerUsd);
-    addNamedBucket(models, record.model, record, creditsPerUsd);
-    addNamedBucket(serviceTiers, record.billing_service_tier, record, creditsPerUsd);
-  }
+  await readIteratorWindow(
+    db.iterator({ ...range, fillCache: false }) as NextvCapableIterator,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [key, value] = chunk[i];
+          if (typeof key !== "string" || !isTokenRecordKey(key)) continue;
+          const record = value as TokenRecordLike;
+          if (!matchesFilter(record, params, startDate, endDate)) continue;
+          addToBucket(total, record, creditsPerUsd);
+          addNamedBucket(providers, record.provider, record, creditsPerUsd);
+          addNamedBucket(models, record.model, record, creditsPerUsd);
+          addNamedBucket(serviceTiers, record.billing_service_tier, record, creditsPerUsd);
+        }
+      },
+    },
+  );
 
   const thresholdCreditsInput = asOptionalFiniteNumber(params.thresholdCredits);
   const thresholdUsdInput = asOptionalFiniteNumber(params.thresholdUsd);

@@ -15,6 +15,8 @@ import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
  */
 
 import { compactWhitespace } from "core/compactWhitespace";
+import { isCoreDrainingBody } from "core/drainReason";
+import { fetchWithTransientRetry } from "core/fetchWithTransientRetry";
 import { splitDialogKeyIdentity } from "core/dialogKeyIdentity";
 import { isRecord } from "core/isRecord";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
@@ -365,14 +367,34 @@ export async function callToolApi<T = any>(
   const headers = buildToolRequestHeaders(thunkApi, options);
 
   const method = options.method ?? "POST";
-  const response = await fetch(url, {
+  const requestInit: RequestInit = {
     method,
     headers,
     ...(options.signal ? { signal: options.signal } : {}),
     ...(method === "GET" || (method === "DELETE" && Object.keys(body ?? {}).length === 0)
       ? {}
       : { body: JSON.stringify(buildToolRequestBody(thunkApi, body, options)) }),
-  });
+  };
+
+  // 仅对服务端明确拒收的 `503 core_draining`（部署/滚动重启排水窗口）透明等待重试：
+  // 请求未进入 handler、无副作用也无重复计费，避免把瞬时 503 抛给 LLM 引发多轮误重试雪崩。
+  const response = await fetchWithTransientRetry(
+    (input, init) => fetch(input, init),
+    url,
+    requestInit,
+    {
+      retryableStatuses: new Set([503]),
+      retryNetworkErrors: false,
+      shouldRetryResponse: async (res) => {
+        if (res.status !== 503 || typeof res.clone !== "function") return false;
+        try {
+          return isCoreDrainingBody(await res.clone().json());
+        } catch {
+          return false;
+        }
+      },
+    },
+  );
 
   const contentType = response.headers.get("content-type");
   const responseText = await response.text();

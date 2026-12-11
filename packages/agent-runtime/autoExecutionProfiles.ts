@@ -1,4 +1,4 @@
-import { BUILTIN_NOLO_AGENT_KEY } from "core/builtinAgents";
+import { BUILTIN_NOLO_AGENT_KEY, BUILTIN_NOLO_AGENT_MODEL } from "core/builtinAgents";
 import type { AgentRuntimeAgentConfig } from "./hostAdapter";
 
 /**
@@ -47,7 +47,7 @@ const FLASH_PROFILE = createProfile({
   tier: "flash",
   legacyAgentKey: BUILTIN_NOLO_AGENT_KEY,
   name: "nolo",
-  model: "deepseek-flash",
+  model: BUILTIN_NOLO_AGENT_MODEL,
 });
 
 /**

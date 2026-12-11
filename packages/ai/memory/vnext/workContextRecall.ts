@@ -151,6 +151,7 @@ const clamp = (value: number, min: number, max: number): number =>
 const toRecallItem = (
   item: WorkContextItem,
   dialogId: string,
+  inThisDialog = item.value.dialogIds.includes(dialogId),
 ): WorkContextRecallItem => ({
   activityId: item.activityId,
   status: item.value.status,
@@ -160,7 +161,7 @@ const toRecallItem = (
   revision: item.value.revision,
   updatedAt: item.updatedAt,
   sourceRef: item.value.latestSourceRefs[0] ?? null,
-  inThisDialog: item.value.dialogIds.includes(dialogId),
+  inThisDialog,
 });
 
 const clip = (text: string, max: number): string =>
@@ -210,6 +211,11 @@ const itemLines = (item: WorkContextRecallItem): string[] => {
   return lines;
 };
 
+const byRecency = (a: WorkContextRecallItem, b: WorkContextRecallItem) =>
+  Number(b.inThisDialog) - Number(a.inThisDialog) ||
+  b.updatedAt.localeCompare(a.updatedAt) ||
+  a.activityId.localeCompare(b.activityId);
+
 /**
  * 召回工作接续并渲染注入块。
  *
@@ -235,6 +241,8 @@ export const recallWorkContextBlock = async (
   };
   const now = input.now ?? Date.now();
   const relatedQuery = input.relatedQuery?.trim();
+  const relatedQueryLower = relatedQuery ? relatedQuery.toLowerCase() : "";
+  const relatedQueryHasNewline = relatedQueryLower.includes("\n");
 
   let page: { items: WorkContextItem[]; hasMore: boolean };
   let activeScope = baseScope;
@@ -262,11 +270,6 @@ export const recallWorkContextBlock = async (
     );
   }
 
-  const byRecency = (a: WorkContextRecallItem, b: WorkContextRecallItem) =>
-    Number(b.inThisDialog) - Number(a.inThisDialog) ||
-    b.updatedAt.localeCompare(a.updatedAt) ||
-    a.activityId.localeCompare(b.activityId);
-
   const activeItems = page.items
     .map((item) => toRecallItem(item, dialogId))
     .sort(byRecency);
@@ -278,15 +281,31 @@ export const recallWorkContextBlock = async (
   // `relatedQuery` 才纳入。所以**不能**把 query 放进 core 读取里预过滤——那样
   // 同 dialog 但不匹配的条目会被一起滤掉。这里读一页后在本地做同一套子串匹配。
   const closedCutoff = now - WORK_CONTEXT_CLOSED_WINDOW_MS;
-  const matchesRelatedQuery = (item: WorkContextRecallItem): boolean => {
-    if (!relatedQuery) return false;
-    const needle = relatedQuery.toLowerCase();
-    const hay = [item.goal, item.nextStep ?? "", ...item.openItems]
-      .join("\n")
-      .toLowerCase();
-    // 双向包含：条目文本包含本轮输入，或本轮输入包含条目目标。读取只有一页且条数
-    // 上限很小，这里不做分词/意图解析，也不引入新匹配器。
-    return hay.includes(needle) || (item.goal.length > 0 && needle.includes(item.goal.toLowerCase()));
+  const matchesRelatedQueryRaw = (item: WorkContextItem): boolean => {
+    if (!relatedQueryLower) return false;
+    const { goal, nextStep, openItems } = item.value;
+    if (relatedQueryHasNewline) {
+      const hay = [goal, nextStep ?? "", ...openItems].join("\n").toLowerCase();
+      return (
+        hay.includes(relatedQueryLower) ||
+        (goal.length > 0 && relatedQueryLower.includes(goal.toLowerCase()))
+      );
+    }
+    const goalLower = goal.toLowerCase();
+    // 双向包含：条目文本包含本轮输入，或本轮输入包含条目目标。
+    if (
+      goalLower.includes(relatedQueryLower) ||
+      (goalLower.length > 0 && relatedQueryLower.includes(goalLower))
+    ) {
+      return true;
+    }
+    if (nextStep && nextStep.toLowerCase().includes(relatedQueryLower)) {
+      return true;
+    }
+    for (let i = 0; i < openItems.length; i += 1) {
+      if (openItems[i]!.toLowerCase().includes(relatedQueryLower)) return true;
+    }
+    return false;
   };
   const loadClosed = async (
     readScope: WorkContextScope,
@@ -296,15 +315,17 @@ export const recallWorkContextBlock = async (
       discovery: "scope",
       limit: WORK_CONTEXT_CLOSED_SCAN_LIMIT,
     });
-    const candidates = closedPage.items
-      .map((item) => toRecallItem(item, dialogId))
-      .filter((item) => isClosedWorkStatus(item.status))
-      .filter((item) => {
-        const updatedAt = Date.parse(item.updatedAt);
-        return Number.isFinite(updatedAt) && updatedAt >= closedCutoff;
-      })
-      .filter((item) => item.inThisDialog || matchesRelatedQuery(item))
-      .sort(byRecency);
+    const candidates: WorkContextRecallItem[] = [];
+    for (let i = 0; i < closedPage.items.length; i += 1) {
+      const raw = closedPage.items[i]!;
+      if (!isClosedWorkStatus(raw.value.status)) continue;
+      const updatedAt = Date.parse(raw.updatedAt);
+      if (!Number.isFinite(updatedAt) || updatedAt < closedCutoff) continue;
+      const inThisDialog = raw.value.dialogIds.includes(dialogId);
+      if (!inThisDialog && !matchesRelatedQueryRaw(raw)) continue;
+      candidates.push(toRecallItem(raw, dialogId, inThisDialog));
+    }
+    candidates.sort(byRecency);
     const items = candidates.slice(0, WORK_CONTEXT_CLOSED_RECALL_LIMIT);
     // WCR-1：条数上限裁掉的候选也要算「还有未展开的记录」，否则消费者会把有界
     // 子集当成完整结果。剩余数量未知时只报事实（hasMore），不伪造精确计数。

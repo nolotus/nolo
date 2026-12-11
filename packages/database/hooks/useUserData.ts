@@ -848,7 +848,14 @@ export function useUserData(
       if (recordsToCache.length > 0) {
         const cachePromise = dispatch(cacheMergedUserDataThunk({ records: recordsToCache })).unwrap();
         cachePromise
-          .then(() => {
+          .then((cacheRes) => {
+            // 若本地 IndexedDB 写入失败（如 QuotaExceededError），绝不推进增量游标，防止未落盘记录永久丢失
+            if (cacheRes && cacheRes.failedCount > 0) {
+              console.warn("[useUserData] Skipping sync cursor advance due to local cache write failures", {
+                failedCount: cacheRes.failedCount,
+              });
+              return;
+            }
             persistChangeLogCursor();
             if (canMarkHydratedCache && partialDataStrategy === "hydrated-cache" && hydrationKey) {
               markHydratedUserDataCacheFlag(hydrationKey);

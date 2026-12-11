@@ -60,7 +60,7 @@ export const captureCompletedMemoryTurn = async (input: {
     return invalid();
   }
 
-  const getDefaultDb = async () => (await import("database-engine/db")).default;
+  const getDefaultDb = async () => (await import("database-engine/db")).getServerAuthorityStore();
   const db = input.db ?? (await getDefaultDb());
 
   try {

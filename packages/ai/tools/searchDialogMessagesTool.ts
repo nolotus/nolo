@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import { extractCustomId } from "core/prefix";
 import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { dialogMessageRange } from "database/keys";
@@ -42,19 +43,25 @@ async function collectDialogMessages(db: any, dialogId: string): Promise<DialogM
   let iterator = db.iterator({
     gte: start,
     lte: end,
+    fillCache: false,
   });
   if (iterator && typeof iterator.then === "function") {
     iterator = await iterator;
   }
 
   const messages: DialogMessageSearchRecord[] = [];
-  for await (const [key, value] of iterator) {
-    if (!value || typeof value !== "object") continue;
-    messages.push({
-      ...(value as DialogMessageSearchRecord),
-      dbKey: (value as DialogMessageSearchRecord).dbKey || String(key),
-    });
-  }
+  await readIteratorWindow(iterator, {
+    batchSize: 256,
+    onBatch: (entries) => {
+      for (const [key, value] of entries) {
+        if (!value || typeof value !== "object") continue;
+        messages.push({
+          ...(value as DialogMessageSearchRecord),
+          dbKey: (value as DialogMessageSearchRecord).dbKey || String(key),
+        });
+      }
+    },
+  });
 
   return messages.sort((a, b) => {
     const left = getMessageSortValue(a);

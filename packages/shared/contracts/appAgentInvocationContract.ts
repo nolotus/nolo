@@ -164,7 +164,8 @@ export type AppAgentInvocationErrorCode =
   | "RUNTIME_TARGET_INCOMPATIBLE"
   | "LOCAL_WORKSPACE_FORBIDDEN_ON_REMOTE"
   | "RUN_NOT_FOUND"
-  | "CANCEL_FAILED";
+  | "CANCEL_FAILED"
+  | "UPSTREAM_ERROR";
 
 export class AppAgentInvocationError extends Error {
   constructor(

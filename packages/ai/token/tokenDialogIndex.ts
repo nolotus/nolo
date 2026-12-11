@@ -18,6 +18,7 @@ import {
   TOKEN_DIALOG_INDEX_FORMAT,
   type TokenDialogIndexValue,
 } from "database/keys";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 export type TokenDialogIndexOp = {
   type: "put";
@@ -87,7 +88,7 @@ export const legacyTokenDialogIndexKey = (userId: string, dialogId: string, call
 /** 回填/读取所需的最小存储能力（真实 broker 客户端与测试假实现都满足）。 */
 export type TokenDialogIndexStore = {
   get(key: string): Promise<unknown>;
-  iterator(options: { gte: string; lte?: string; lt?: string }): AsyncIterable<[string, any]>;
+  iterator(options: { gte: string; lte?: string; lt?: string; fillCache?: boolean }): AsyncIterable<[string, any]>;
   batchWrite(ops: Array<{ type: "put" | "del"; key: string; value?: unknown }>): Promise<void>;
 };
 
@@ -150,47 +151,58 @@ export async function backfillTokenDialogIndex(args: {
     await args.store.batchWrite(ops);
   };
 
-  for await (const [recordKey, value] of args.store.iterator({ gte: start, lte: range.end })) {
-    if (scanned >= limit) break;
-    scanned += 1;
-    const raw = value as Record<string, unknown> | undefined;
-    if (!raw || typeof raw !== "object") {
-      skipped += 1;
-      continue;
-    }
-    // 只处理本用户的明细记录（统计键 / 幂等标记 / 别的用户的记录都跳过）。
-    if (!recordKey.startsWith(userPrefix)) {
-      skipped += 1;
-      continue;
-    }
-    if (raw.type !== undefined && raw.type !== "token") {
-      skipped += 1;
-      continue;
-    }
-    if (typeof raw.userId === "string" && raw.userId !== userId) {
-      skipped += 1;
-      continue;
-    }
-    const dialogId = typeof raw.dialogId === "string" ? raw.dialogId.trim() : "";
-    if (!dialogId) {
-      skipped += 1;
-      continue;
-    }
-    const callId = deriveCallIdFromTokenRecordKey(userId, recordKey);
-    const indexOps = buildTokenDialogIndexOps({ userId, dialogId, callId, recordKey });
-    batch.push(...indexOps);
-    if (args.rebuild) {
-      // 同一条记录的旧格式键：v1 的段里可能带 '-'，会落进别人的扫描范围。
-      const legacyKey = legacyTokenDialogIndexKey(userId, dialogId, callId);
-      const currentKey = indexOps[0]?.key;
-      if (legacyKey !== currentKey) batch.push({ type: "del", key: legacyKey });
-    }
-    indexed += 1;
-    if (batch.length >= batchSize) {
-      await flush();
-      args.onProgress?.({ scanned, indexed, skipped });
-    }
-  }
+  await readIteratorWindow(
+    args.store.iterator({ gte: start, lte: range.end, fillCache: false }) as NextvCapableIterator,
+    {
+      batchSize: Number.isFinite(limit) ? Math.min(256, limit) : 256,
+      maxEntries: limit,
+      onBatch: async (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          if (scanned >= limit) return false;
+          const [recordKey, value] = chunk[i];
+          scanned += 1;
+          const raw = value as Record<string, unknown> | undefined;
+          if (!raw || typeof raw !== "object") {
+            skipped += 1;
+            continue;
+          }
+          // 只处理本用户的明细记录（统计键 / 幂等标记 / 别的用户的记录都跳过）。
+          if (!recordKey.startsWith(userPrefix)) {
+            skipped += 1;
+            continue;
+          }
+          if (raw.type !== undefined && raw.type !== "token") {
+            skipped += 1;
+            continue;
+          }
+          if (typeof raw.userId === "string" && raw.userId !== userId) {
+            skipped += 1;
+            continue;
+          }
+          const dialogId = typeof raw.dialogId === "string" ? raw.dialogId.trim() : "";
+          if (!dialogId) {
+            skipped += 1;
+            continue;
+          }
+          const callId = deriveCallIdFromTokenRecordKey(userId, recordKey);
+          const indexOps = buildTokenDialogIndexOps({ userId, dialogId, callId, recordKey });
+          batch.push(...indexOps);
+          if (args.rebuild) {
+            // 同一条记录的旧格式键：v1 的段里可能带 '-'，会落进别人的扫描范围。
+            const legacyKey = legacyTokenDialogIndexKey(userId, dialogId, callId);
+            const currentKey = indexOps[0]?.key;
+            if (legacyKey !== currentKey) batch.push({ type: "del", key: legacyKey });
+          }
+          indexed += 1;
+          if (batch.length >= batchSize) {
+            await flush();
+            args.onProgress?.({ scanned, indexed, skipped });
+          }
+        }
+        return scanned < limit;
+      },
+    },
+  );
   await flush();
   args.onProgress?.({ scanned, indexed, skipped });
 

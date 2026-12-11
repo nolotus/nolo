@@ -1,4 +1,4 @@
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "./db/levelNotFoundError";
 
 /**
  * Zero-I/O hot-reloadable Runtime Feature Flags persisted in LevelDB (`sys:runtime-flags`).

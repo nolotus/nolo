@@ -43,7 +43,24 @@ export type RunGraphClientSummary = {
 const MAX_NODES_PER_USER = 256;
 type Listener = () => void;
 
+const EMPTY_RUN_GRAPH_NODES = Object.freeze([]) as unknown as RunGraphClientSummary["nodes"];
+const EMPTY_RUN_GRAPH_SUMMARY: RunGraphClientSummary = Object.freeze({
+  nodes: EMPTY_RUN_GRAPH_NODES,
+  runningNodes: EMPTY_RUN_GRAPH_NODES,
+  attentionNodes: EMPTY_RUN_GRAPH_NODES,
+  runningCount: 0,
+  attentionCount: 0,
+});
+
+type CachedSummaryEntry = {
+  version: number;
+  computedAt: number;
+  nextExpiresAt: number;
+  summary: RunGraphClientSummary;
+};
+
 const nodesByUser = new Map<string, Map<string, ClientRunGraphNode>>();
+const summaryCacheByUser = new Map<string, CachedSummaryEntry>();
 const listeners = new Set<Listener>();
 let version = 0;
 
@@ -164,20 +181,40 @@ export function getRunGraphSummary(userId: string | null | undefined, now = Date
   const uid = typeof userId === "string" ? userId.trim() : "";
   const userMap = uid ? nodesByUser.get(uid) : undefined;
   if (!userMap || userMap.size === 0) {
-    return { nodes: [], runningNodes: [], attentionNodes: [], runningCount: 0, attentionCount: 0 };
+    return EMPTY_RUN_GRAPH_SUMMARY;
   }
-  const nodes = [...userMap.values()]
-    .filter((n) => n.expiresAt > now)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  const runningNodes = nodes.filter((n) => n.status === "running");
-  const attentionNodes = nodes.filter((n) => n.needsAttention);
-  return {
-    nodes,
-    runningNodes,
-    attentionNodes,
-    runningCount: runningNodes.length,
-    attentionCount: attentionNodes.length,
-  };
+  const cached = summaryCacheByUser.get(uid);
+  if (cached && cached.version === version && now >= cached.computedAt && now < cached.nextExpiresAt) {
+    return cached.summary;
+  }
+  const nodes: ClientRunGraphNode[] = [];
+  let nextExpiresAt = Number.POSITIVE_INFINITY;
+  for (const node of userMap.values()) {
+    if (node.expiresAt > now) {
+      nodes.push(node);
+      if (node.expiresAt < nextExpiresAt) nextExpiresAt = node.expiresAt;
+    }
+  }
+  nodes.sort((a, b) => b.updatedAt - a.updatedAt);
+  const runningNodes: ClientRunGraphNode[] = [];
+  const attentionNodes: ClientRunGraphNode[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]!;
+    if (n.status === "running") runningNodes.push(n);
+    if (n.needsAttention) attentionNodes.push(n);
+  }
+  const summary: RunGraphClientSummary =
+    nodes.length === 0
+      ? EMPTY_RUN_GRAPH_SUMMARY
+      : {
+          nodes,
+          runningNodes,
+          attentionNodes,
+          runningCount: runningNodes.length,
+          attentionCount: attentionNodes.length,
+        };
+  summaryCacheByUser.set(uid, { version, computedAt: now, nextExpiresAt, summary });
+  return summary;
 }
 
 export function getRunGraphVersion(): number {
@@ -193,5 +230,6 @@ export function subscribeRunGraph(listener: Listener): () => void {
 
 export function clearRunGraphClientStoreForTests(): void {
   nodesByUser.clear();
+  summaryCacheByUser.clear();
   notify();
 }

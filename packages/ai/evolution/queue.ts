@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
 import {
   buildEvolutionCandidateKey,
@@ -37,6 +38,7 @@ export type EvolutionQueueStore = {
       lte?: string;
       lt?: string;
       reverse?: boolean;
+      fillCache?: boolean;
     },
   ): AsyncIterableIterator<[string, unknown]>;
   /**
@@ -233,26 +235,33 @@ export const listEvolutionCandidates = async ({
   // silently under-report whenever the newest rows don't match (and iterator
   // `limit` is not part of the AuthorityIteratorOptions contract — some
   // drivers ignore it). The single bound is the post-filter break below.
-  const iteratorOptions: { gte: string; lte: string; reverse: boolean } = {
+  const iteratorOptions: { gte: string; lte: string; reverse: boolean; fillCache: boolean } = {
     gte: range.start,
     lte: range.end,
     reverse: true,
+    fillCache: false,
   };
 
+  // `newest` needs only limit+1 matches to decide a page + hasMore on the
+  // first page, but a cursor resume must scan the full bounded window to
+  // locate the cursor position reliably. `priority` always needs the full
+  // window before sorting. Bound everything by the hard cap.
+  const bound =
+    order === "newest" && !cursor ? effectiveLimit + 1 : EVOLUTION_QUEUE_HARD_MAX_LIMIT;
   const collected: EvolutionCandidate[] = [];
-  for await (const [key, value] of store.iterator(iteratorOptions)) {
-    if (typeof key !== "string") continue;
-    if (!isCandidateRecord(value)) continue;
-    if (!matchesFilters(value, filters)) continue;
-    collected.push(value);
-    // `newest` needs only limit+1 matches to decide a page + hasMore on the
-    // first page, but a cursor resume must scan the full bounded window to
-    // locate the cursor position reliably. `priority` always needs the full
-    // window before sorting. Bound everything by the hard cap.
-    const bound =
-      order === "newest" && !cursor ? effectiveLimit + 1 : EVOLUTION_QUEUE_HARD_MAX_LIMIT;
-    if (collected.length >= bound) break;
-  }
+  await readIteratorWindow(store.iterator(iteratorOptions) as any, {
+    batchSize: () => Math.min(256, Math.max(32, (bound - collected.length) * 2)),
+    onBatch: (entries) => {
+      for (const [key, value] of entries) {
+        if (typeof key !== "string") continue;
+        if (!isCandidateRecord(value)) continue;
+        if (!matchesFilters(value, filters)) continue;
+        collected.push(value);
+        if (collected.length >= bound) return false;
+      }
+      return true;
+    },
+  });
 
   const comparator = order === "priority" ? comparePriority : compareNewest;
   collected.sort(comparator);

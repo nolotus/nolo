@@ -13,6 +13,7 @@ export type InstaboxBalance = {
   allowanceUSD?: number; overageUSD?: number; remainingUSD?: number;
   freeSandboxHours?: number; usedFreeSandboxHours?: number;
 };
+import { clonePlainValue } from "./clonePlainValue";
 import type { InstaboxCreationPlan, InstaboxFreeOrgObservation, InstaboxBillingPolicy } from "./instaboxBackend";
 export type { InstaboxCreationPlan, InstaboxBillingPolicy } from "./instaboxBackend";
 export type InstaboxAdmissionEvaluation = {
@@ -189,9 +190,9 @@ export async function probeInstaboxOfficialQuota(apiKey: string, deps: InstaboxQ
         capacity = { maxMachines: max, currentMachines: org.usage.machines, remainingMachines: Math.max(0, max - org.usage.machines) };
       }
       const creationContract = evaluation.admitted && org && deps.creationPlan ? {
-        plan: structuredClone(deps.creationPlan),
+        plan: clonePlainValue(deps.creationPlan),
         freeOrgObservation: { orgId: org.id, tier: "free" as const, observedAt,
-          allowedSpecs: structuredClone(org.allowedSpecs!) },
+          allowedSpecs: clonePlainValue(org.allowedSpecs!) },
       } : undefined;
       return { ok: evaluation.admitted, source: SOURCE, observedAt, creationContract, capacity, remaining: capacity?.remainingMachines, unit: "sandboxes", evaluation,
         balance: { freeSandboxHours: org?.limits?.freeSandboxHours, usedFreeSandboxHours: org?.usage?.freeSandboxHours } };
@@ -452,15 +453,15 @@ export async function resolveInstaboxCreationContract(
         orgId: org.id,
         tier: tier as InstaboxFreeOrgObservation["tier"],
         observedAt,
-        allowedSpecs: structuredClone(org.allowedSpecs!),
+        allowedSpecs: clonePlainValue(org.allowedSpecs!),
       };
       reasons.push(isFree ? "free-org-evidence" : "paid-org-with-allow-paid");
       return {
         ok: true,
         capacityUnverified,
         contract: {
-          plan: structuredClone(plan),
-          freeOrgObservation: structuredClone(freeOrgObservation),
+          plan: clonePlainValue(plan),
+          freeOrgObservation: clonePlainValue(freeOrgObservation),
         },
         billingPolicy,
         tier: tier as InstaboxAdmissionEvaluation["tier"],

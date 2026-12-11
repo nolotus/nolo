@@ -296,16 +296,22 @@ export function protectedSyncJsonEqual(left: unknown, right: unknown): boolean {
   if (left === null || right === null) return false;
   if (Array.isArray(left) || Array.isArray(right)) {
     if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    return left.every((item, index) => protectedSyncJsonEqual(item, right[index]));
+    for (let i = 0; i < left.length; i++) {
+      if (!protectedSyncJsonEqual(left[i], right[i])) return false;
+    }
+    return true;
   }
   if (typeof left === "object") {
-    const leftKeys = Object.keys(left as object).sort();
-    const rightKeys = Object.keys(right as object).sort();
-    if (leftKeys.length !== rightKeys.length) return false;
-    if (leftKeys.some((key, index) => key !== rightKeys[index])) return false;
-    return leftKeys.every((key) =>
-      protectedSyncJsonEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]),
-    );
+    const lObj = left as Record<string, unknown>;
+    const rObj = right as Record<string, unknown>;
+    const leftKeys = Object.keys(lObj);
+    if (leftKeys.length !== Object.keys(rObj).length) return false;
+    for (let i = 0; i < leftKeys.length; i++) {
+      const key = leftKeys[i]!;
+      if (!Object.prototype.hasOwnProperty.call(rObj, key)) return false;
+      if (!protectedSyncJsonEqual(lObj[key], rObj[key])) return false;
+    }
+    return true;
   }
   return false;
 }

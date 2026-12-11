@@ -114,6 +114,7 @@ const AgentBlockComponent = ({
         }
       );
     } catch {
+      cardRef.current?.classList.remove("agent-exit");
       toast.error(t("deleteError"));
     }
   }, [deleteSpaceId, agentKey, dispatch, item.id, reload, server, t]);

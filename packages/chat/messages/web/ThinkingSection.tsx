@@ -9,7 +9,7 @@ import React, {
 } from "react";
 import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { useChatUiPreferences } from "app/settings/userPreferencesStore";
-import { markdownToSlate } from "create/editor/transforms/markdownToSlate";
+import { buildStreamingMarkdownModel } from "./streamingMarkdownModel";
 import { StreamingStructuredMarkdown } from "./StreamingStructuredMarkdown";
 import { useThinkingVisibility } from "../../hooks/useThinkingVisibility";
 import { hasVisibleAssistantContentValue } from "../assistantMessageFacts";
@@ -28,6 +28,7 @@ interface ThinkingSectionProps {
 }
 
 const MASK_EDGE = 18;
+const EMPTY_SLATE_NODES: any[] = [];
 
 export const ThinkingSection = memo(
   ({
@@ -111,10 +112,18 @@ export const ThinkingSection = memo(
         ? t("thinkingDone", { seconds: thinkingSeconds })
         : t("thinkingProcess");
 
-    const slate = useMemo(
-      () => (thinkContent ? markdownToSlate(thinkContent) : []),
-      [thinkContent]
-    );
+    // 折叠态或不可见时跳过 Markdown 解析，避免历史长对话首屏无谓解析全部思考块；
+    // 展开/流式思考时复用 buildStreamingMarkdownModel 增量冻结已完成块，将 O(N^2) 降为 O(N)。
+    const slate = useMemo(() => {
+      if (!shouldRender || !isExpanded || !thinkContent) {
+        return EMPTY_SLATE_NODES;
+      }
+      const model = buildStreamingMarkdownModel(thinkContent);
+      if (model.kind === "structured") {
+        return model.nodes;
+      }
+      return [{ type: "paragraph", children: [{ text: model.content }] }];
+    }, [shouldRender, isExpanded, thinkContent]);
 
     // 稳定引用：内联箭头每次渲染都是新函数，会让 memo 化的
     // StreamingStructuredMarkdown 在父组件重渲染时整块重渲染 Markdown。

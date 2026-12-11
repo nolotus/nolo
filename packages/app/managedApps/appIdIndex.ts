@@ -1,5 +1,5 @@
 import { asTrimmedString } from "core/trimmedString";
-import serverDb from "database-engine/db";
+import { getServerAuthorityStore } from "database-engine/db";
 
 /** Maps appId → owner scoped appKey (B3 single-store resolution). */
 export const APP_ID_INDEX_PREFIX = "app-id-index-";
@@ -16,7 +16,7 @@ export function appIdIndexKey(appId: string): string {
 }
 
 export async function getAppIdIndexEntry(appId: string): Promise<AppIdIndexEntry | null> {
-  const raw = (await serverDb.get(appIdIndexKey(appId)).catch(() => null)) as AppIdIndexEntry | null;
+  const raw = (await getServerAuthorityStore().get(appIdIndexKey(appId)).catch(() => null)) as AppIdIndexEntry | null;
   if (!raw || typeof raw.appKey !== "string" || !raw.appKey.trim()) return null;
   return raw;
 }
@@ -35,19 +35,19 @@ export async function upsertAppIdIndex(input: {
     userId,
     updatedAt: Date.now(),
   };
-  await serverDb.put(appIdIndexKey(appId), entry);
+  await getServerAuthorityStore().put(appIdIndexKey(appId), entry);
   return entry;
 }
 
 export async function deleteAppIdIndex(appId: string): Promise<void> {
-  await serverDb.del(appIdIndexKey(appId)).catch(() => {});
+  await getServerAuthorityStore().del(appIdIndexKey(appId)).catch(() => {});
 }
 
 type DbIterator = {
   iterator: (options: { gte: string; lte: string }) => AsyncIterable<[string, unknown]>;
 };
 
-export async function listAppIdsFromIndex(db: DbIterator = serverDb): Promise<string[]> {
+export async function listAppIdsFromIndex(db: DbIterator = getServerAuthorityStore()): Promise<string[]> {
   const appIds: string[] = [];
   for await (const [key] of db.iterator({
     gte: APP_ID_INDEX_PREFIX,
@@ -60,7 +60,7 @@ export async function listAppIdsFromIndex(db: DbIterator = serverDb): Promise<st
 }
 
 export async function listAppIdIndexEntries(
-  db: DbIterator = serverDb
+  db: DbIterator = getServerAuthorityStore()
 ): Promise<AppIdIndexEntry[]> {
   const entries: AppIdIndexEntry[] = [];
   for await (const [key, value] of db.iterator({

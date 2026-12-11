@@ -8,6 +8,7 @@ import {
   type AppRuntimeResourceKind,
   type AppSdkOperation,
 } from "shared/contracts/appRuntimeProtocol";
+import { sanitizeAppApiBasePath } from "shared/contracts/noloAppSdk";
 
 /**
  * Trusted Host ↔ Sandboxed Opaque-Origin App MessageChannel Bridge (Section 11).
@@ -34,6 +35,9 @@ export interface AppRuntimeHostBridgeOptions {
   getTargetWindow: () => Window | null;
   appId: string;
   deploymentId?: string;
+  isPreview?: boolean;
+  previewToken?: string;
+  apiBasePath?: string;
   baseUrl: string;
   getAuthHeaders: () => Record<string, string> | Promise<Record<string, string>>;
   fetchImpl?: typeof fetch;
@@ -64,6 +68,14 @@ export function createAppRuntimeHostBridge(
   options: AppRuntimeHostBridgeOptions,
 ): AppRuntimeHostBridgeHandle {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  const trimmedDeploymentId = options.deploymentId?.trim() || undefined;
+  const effectiveIsPreview = Boolean(
+    trimmedDeploymentId && (options.isPreview ?? Boolean(options.previewToken?.trim())),
+  );
+  const trimmedPreviewToken = effectiveIsPreview
+    ? options.previewToken?.trim() || undefined
+    : undefined;
+  const sanitizedApiBasePath = sanitizeAppApiBasePath(options.apiBasePath) || undefined;
   const fetchImpl = options.fetchImpl ?? fetch;
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? APP_RUNTIME_MAX_CONCURRENT_REQUESTS);
   const timeoutMs = Math.max(1000, options.timeoutMs ?? APP_RUNTIME_DEFAULT_TIMEOUT_MS);
@@ -211,9 +223,10 @@ export function createAppRuntimeHostBridge(
         ...(options.credentials ? { credentials: options.credentials } : {}),
         headers: {
           "Content-Type": "application/json",
-          ...(kind === "ai" && req.operation === "stream" ? { Accept: "text/event-stream" } : {}),
+          ...((kind === "ai" || kind === "agent") && req.operation === "stream" ? { Accept: "text/event-stream" } : {}),
           "X-Nolo-App-Runtime": "1",
-          ...(options.deploymentId ? { "X-Nolo-Deployment-Id": options.deploymentId } : {}),
+          ...(trimmedDeploymentId ? { "X-Nolo-Deployment-Id": trimmedDeploymentId } : {}),
+          ...(trimmedPreviewToken ? { "X-Nolo-Preview-Token": trimmedPreviewToken } : {}),
           ...authHeaders,
         },
         body: JSON.stringify(req.payload ?? {}),
@@ -266,7 +279,7 @@ export function createAppRuntimeHostBridge(
           return;
         }
       }
-      if (kind === "ai" && req.operation === "stream" && (res.headers.get("Content-Type") ?? "").toLowerCase().includes("text/event-stream") && res.body) {
+      if ((kind === "ai" || kind === "agent") && req.operation === "stream" && (res.headers.get("Content-Type") ?? "").toLowerCase().includes("text/event-stream") && res.body) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -385,7 +398,18 @@ export function createAppRuntimeHostBridge(
     // for opaque-origin sandboxed iframes, and security comes from transferring the unforgeable
     // MessagePort directly to `iframe.contentWindow`.
     targetWindow.postMessage(
-      { version: APP_RUNTIME_PROTOCOL_VERSION, type: "nolo:runtime:handshake", appId: options.appId },
+      {
+        version: APP_RUNTIME_PROTOCOL_VERSION,
+        type: "nolo:runtime:handshake",
+        appId: options.appId,
+        runtimeMeta: {
+          appId: options.appId,
+          ...(trimmedDeploymentId ? { deploymentId: trimmedDeploymentId } : {}),
+          isPreview: effectiveIsPreview,
+          ...(trimmedPreviewToken ? { previewToken: trimmedPreviewToken } : {}),
+          ...(sanitizedApiBasePath ? { apiBasePath: sanitizedApiBasePath } : {}),
+        },
+      },
       "*",
       [channel.port2],
     );

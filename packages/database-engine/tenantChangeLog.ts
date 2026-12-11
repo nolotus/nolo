@@ -9,6 +9,7 @@
 
 import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 import type { AuthorityBatchGetItem, AuthorityBatchOperation, AuthorityIteratorOptions } from "./authorityStoreTypes";
+import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 function isTombstoneValue(record: unknown): boolean {
   if (!record || typeof record !== "object") return false;
   const deletedAt = (record as Record<string, unknown>).deletedAt;
@@ -477,19 +478,30 @@ async function readStreamHeadFromStore(
       ? await getPersistedStreamEpoch(store as Pick<ChangeLogStore, "get">, kind, id)
       : 1;
   const prefix = changeStreamPrefix(kind, id);
-  for await (const [rawKey, rawValue] of store.iterator({
-    gte: prefix,
-    lte: `${prefix}\uffff`,
-    reverse: true,
-    limit: 1,
-  })) {
-    const parsedSeq = parseChangeSeqFromKey(String(rawKey));
-    const ptr = parsePointer(rawValue);
-    const seq = ptr?.s ?? parsedSeq ?? 0;
-    const epoch = Math.max(ptr?.e ?? 1, persistedEpoch);
-    return { seq, epoch, persistedEpoch };
-  }
-  return { seq: 0, epoch: persistedEpoch, persistedEpoch };
+  let head: StreamHeadState | null = null;
+  await readIteratorWindow(
+    store.iterator({
+      gte: prefix,
+      lte: `${prefix}\uffff`,
+      reverse: true,
+      limit: 1,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 1,
+      maxEntries: 1,
+      onBatch: (chunk) => {
+        const entry = chunk[0];
+        if (!entry) return false;
+        const parsedSeq = parseChangeSeqFromKey(String(entry[0]));
+        const ptr = parsePointer(entry[1]);
+        const seq = ptr?.s ?? parsedSeq ?? 0;
+        const epoch = Math.max(ptr?.e ?? 1, persistedEpoch);
+        head = { seq, epoch, persistedEpoch };
+        return false;
+      },
+    },
+  );
+  return head ?? { seq: 0, epoch: persistedEpoch, persistedEpoch };
 }
 
 export async function getLatestStreamHead(
@@ -517,17 +529,28 @@ export async function getLatestStreamSeq(
   const cached = lruGet(tracker.streamHeads, `${kind}:${id}`);
   if (cached) return cached.seq;
   const prefix = changeStreamPrefix(kind, id);
-  for await (const [rawKey] of store.iterator({
-    gte: prefix,
-    lte: `${prefix}\uffff`,
-    reverse: true,
-    limit: 1,
-    values: false,
-  })) {
-    const parsed = parseChangeSeqFromKey(String(rawKey));
-    if (parsed !== null) return parsed;
-  }
-  return 0;
+  let latestSeq = 0;
+  await readIteratorWindow(
+    store.iterator({
+      gte: prefix,
+      lte: `${prefix}\uffff`,
+      reverse: true,
+      limit: 1,
+      values: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 1,
+      maxEntries: 1,
+      onBatch: (chunk) => {
+        const entry = chunk[0];
+        if (!entry) return false;
+        const parsed = parseChangeSeqFromKey(String(entry[0]));
+        if (parsed !== null) latestSeq = parsed;
+        return false;
+      },
+    },
+  );
+  return latestSeq;
 }
 
 /**
@@ -814,27 +837,35 @@ export async function scanTenantChanges(
     : await getPersistedStreamEpoch(store, params.kind, params.id);
   let maxEpoch = Math.max(params.epoch ?? 1, persistedEpoch);
 
-  for await (const [, rawValue] of store.iterator({
-    gt: startExclusive,
-    lte: `${prefix}\uffff`,
-    limit: limit + 1,
-    fillCache: false,
-  })) {
-    if (scannedCount >= limit) {
-      hasMore = true;
-      break;
-    }
-    scannedCount += 1;
-    const ptr = parsePointer(rawValue);
-    if (!ptr) continue;
-    if (ptr.s > latestSeq) {
-      latestSeq = ptr.s;
-      lastPtrEpoch = ptr.e;
-    }
-    if (ptr.e > maxEpoch) maxEpoch = ptr.e;
-    if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
-    rawPointers.push(ptr);
-  }
+  await readIteratorWindow(
+    store.iterator({
+      gt: startExclusive,
+      lte: `${prefix}\uffff`,
+      limit: limit + 1,
+      fillCache: false,
+    }) as any,
+    {
+      batchSize: Math.min(256, limit + 1),
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          if (scannedCount >= limit) {
+            hasMore = true;
+            return false;
+          }
+          scannedCount += 1;
+          const ptr = parsePointer(chunk[i]![1]);
+          if (!ptr) continue;
+          if (ptr.s > latestSeq) {
+            latestSeq = ptr.s;
+            lastPtrEpoch = ptr.e;
+          }
+          if (ptr.e > maxEpoch) maxEpoch = ptr.e;
+          if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
+          rawPointers.push(ptr);
+        }
+      },
+    },
+  );
   if (!cachedHead && !hasMore && (scannedCount > 0 || afterSeq === 0)) {
     mergeColdStreamHead(tracker, streamKey, {
       seq: scannedCount > 0 ? latestSeq : 0,

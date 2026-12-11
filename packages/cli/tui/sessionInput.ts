@@ -1083,7 +1083,7 @@ export const SLASH_COMMAND_DESCRIPTIONS: Record<
   "/help": { zh: "显示命令帮助", en: "Show command help" },
   "/new": { zh: "开启新对话（原对话保留在 /history）", en: "Start new dialog (keeps history)" },
   "/clear": { zh: "清空并删除当前对话的消息记录", en: "Clear & delete current dialog messages" },
-  "/compact": { zh: "压缩当前上下文并续接新对话", en: "Compact context into a new dialog" },
+  "/compact": { zh: "压缩上下文并续接（支持 /compact <重点>）", en: "Compact context (supports /compact <focus>)" },
   "/theme": { zh: "查看或切换界面主题", en: "Switch color theme" },
   "/context": { zh: "查看工作区上下文与预算", en: "Show workspace context" },
   "/credits": { zh: "查看会话计费方式与积分用量", en: "Show billing mode & credit usage" },

@@ -138,7 +138,7 @@ export const APP_CREATION_SPEC_MARKDOWN: string = [
   "- **多语言 / 面向海外用户的 App 统一使用内置 `@nolo/i18n`**（零依赖、与 Nolo 主站和官网同构，禁止另行安装 `i18next` / `react-i18next` / `next-intl`）：通过 `createI18n({ defaultLocale, locales, messages })`（`@nolo/i18n`）与 `I18nProvider` / `useT`（`@nolo/i18n/react`）接入；句中链接与富文本使用 `t.rich(key, { link: (c) => <a ...>{c}</a> })`，日期/货币格式化直接使用原生 `Intl`。",
   "",
   "### 6. 发布前预检与预览后验收（Pre-check & Post-check 纪律）",
-  "- **结构/框架级改动严禁直推 production**：必须先 `deploy_app(target: \"preview\")` → 调用 `capture_app_screenshot({ appId, deploymentId })` 检查首屏样式、明暗主题与核心交互 → 确认无白屏/报错后再 `promote_app_deployment` 0ms 切流。",
+  "- **修改已有 App 统一先走 preview（严禁未经预览直推 production）**：无论文案、样式还是结构改动，修改已有 App 必须先走 preview（MCP 调用 `deploy_app(target: \"preview\")`；CLI 执行 `nolo app deploy --app-id <id> --target preview`）→ 获取 `previewShareUrl` 并结合 `capture_app_screenshot({ appId, deploymentId })` 检查首屏样式、明暗主题与核心交互，必要时交付给用户预览确认 → 验收无误后再调用 `promote_app_deployment` / `nolo app deploy promote` 0ms 切上线。",
   "- **`nolo-react` SSR 首屏必须自带样式**：核心 `<style>` / CSS 变量必须在 SSR 首屏直接输出，禁止延迟到客户端 `useEffect` 才注入导致首屏无样式闪烁。",
   "- **3D 渲染优先使用平台内置托管 `three`**：直接 `import * as THREE from \"three\"` 及 `three/addons/controls/OrbitControls.js`、`three/addons/environments/RoomEnvironment.js`（过渡或纯静态 HTML 可用 `esm.sh`），禁止在无 importmap 时直接引用 `cdn.jsdelivr.net/npm/three.../examples/jsm/` 导致浏览器裸导入崩溃。",
   "- **3D 参数化 / 图生建模最佳实践（Assembly DSL）**：面对家具、结构件、工业品或实景图转 3D 场景，优先用结构化参数/装配 DSL（尺寸、材质、部件坐标、BOM 规则）驱动平台托管 `three` 实时生成可编辑几何体，并支持「节能 / PBR 棚拍 / 精渲」多档画质切换，避免依赖不可调参的黑盒网格。",

@@ -1,4 +1,4 @@
-import { tokenize } from "../rank";
+import { tokenizeIntoSet } from "../rank";
 import type { MemoryEntityVNext, MemoryStateVNext } from "./types";
 import { isWorkContextState } from "./workContext";
 
@@ -80,26 +80,36 @@ const SAFE_TECHNICAL_SYNONYMS: Record<string, string[]> = {
   desktop: ["桌面", "桌面端"],
 };
 
-const addDistinctTokens = (text: string, target: Set<string>): void => {
-  const tokens = tokenize(text);
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token.length >= 2) target.add(token);
-  }
-};
+// Pre-tokenize static synonym expansions once at module load instead of per query.
+const SAFE_TECHNICAL_SYNONYM_TOKENS = new Map<string, readonly string[]>(
+  Object.entries(SAFE_TECHNICAL_SYNONYMS).map(([key, syns]) => {
+    const expanded = new Set<string>();
+    for (let i = 0; i < syns.length; i += 1) {
+      tokenizeIntoSet(syns[i]!, expanded);
+    }
+    return [key, Array.from(expanded)];
+  })
+);
 
 const buildQueryTokens = (query: string): Set<string> => {
-  const rawTokens = new Set<string>();
-  addDistinctTokens(query, rawTokens);
-  if (rawTokens.size === 0) return rawTokens;
+  const queryTokens = new Set<string>();
+  tokenizeIntoSet(query, queryTokens);
+  if (queryTokens.size === 0) return queryTokens;
 
-  const queryTokens = new Set<string>(rawTokens);
-  for (const token of rawTokens) {
-    const syns = SAFE_TECHNICAL_SYNONYMS[token.toLowerCase()];
+  // Collect expansions from raw tokens only (non-transitive, matching prior rawTokens pass).
+  let extra: string[] | null = null;
+  for (const token of queryTokens) {
+    const syns = SAFE_TECHNICAL_SYNONYM_TOKENS.get(token);
     if (syns) {
-      for (let i = 0; i < syns.length; i++) {
-        addDistinctTokens(syns[i], queryTokens);
+      if (!extra) extra = [];
+      for (let i = 0; i < syns.length; i += 1) {
+        extra.push(syns[i]!);
       }
+    }
+  }
+  if (extra) {
+    for (let i = 0; i < extra.length; i += 1) {
+      queryTokens.add(extra[i]!);
     }
   }
   return queryTokens;
@@ -117,27 +127,37 @@ export const compileMemoryVNextRecallIndex = (
 ): CompiledMemoryVNextRecallIndex => {
   const excludeWorkContext = options?.excludeWorkContext === true;
   const entityById = new Map<string, MemoryEntityVNext>();
-  for (let i = 0; i < entities.length; i++) {
-    const entity = entities[i];
+  for (let i = 0; i < entities.length; i += 1) {
+    const entity = entities[i]!;
     entityById.set(entity.id, entity);
   }
 
-  // Collect Evidence IDs already covered by an active non-legacy semantic State so
-  // deterministic `st-legacy-*` migration states do not duplicate promoted semantic hits.
-  const semanticCoveredEvidenceIds = new Set<string>();
-  for (let i = 0; i < states.length; i++) {
-    const state = states[i];
-    if (
-      state.id.startsWith("st-legacy-") ||
-      state.retiredAt ||
-      (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
-      !state.text.trim()
-    ) {
-      continue;
+  // Only scan for semantic-covered evidence IDs when at least one `st-legacy-*` state exists.
+  let hasLegacyState = false;
+  for (let i = 0; i < states.length; i += 1) {
+    if (states[i]!.id.startsWith("st-legacy-")) {
+      hasLegacyState = true;
+      break;
     }
-    if (excludeWorkContext && isWorkContextState(state)) continue;
-    for (let j = 0; j < state.evidenceIds.length; j++) {
-      semanticCoveredEvidenceIds.add(state.evidenceIds[j]);
+  }
+
+  let semanticCoveredEvidenceIds: Set<string> | null = null;
+  if (hasLegacyState) {
+    semanticCoveredEvidenceIds = new Set<string>();
+    for (let i = 0; i < states.length; i += 1) {
+      const state = states[i]!;
+      if (
+        state.id.startsWith("st-legacy-") ||
+        state.retiredAt ||
+        (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
+        !state.text.trim()
+      ) {
+        continue;
+      }
+      if (excludeWorkContext && isWorkContextState(state)) continue;
+      for (let j = 0; j < state.evidenceIds.length; j += 1) {
+        semanticCoveredEvidenceIds.add(state.evidenceIds[j]!);
+      }
     }
   }
 
@@ -145,11 +165,18 @@ export const compileMemoryVNextRecallIndex = (
   const postings = new Map<string, number[]>();
   const stateTokens = new Set<string>();
 
-  for (let i = 0; i < states.length; i++) {
-    const state = states[i];
-    if (state.retiredAt || (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD || !state.text.trim()) continue;
+  for (let i = 0; i < states.length; i += 1) {
+    const state = states[i]!;
+    if (
+      state.retiredAt ||
+      (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
+      !state.text.trim()
+    ) {
+      continue;
+    }
     if (excludeWorkContext && isWorkContextState(state)) continue;
     if (
+      semanticCoveredEvidenceIds &&
       state.id.startsWith("st-legacy-") &&
       state.evidenceIds.length > 0 &&
       state.evidenceIds.every((evId) => semanticCoveredEvidenceIds.has(evId))
@@ -161,13 +188,18 @@ export const compileMemoryVNextRecallIndex = (
     activeStates.push(state);
 
     stateTokens.clear();
+    tokenizeIntoSet(state.facet, stateTokens);
+    tokenizeIntoSet(state.text, stateTokens);
     const entity = entityById.get(state.entityId);
-    const haystack = entity
-      ? entity.aliases && entity.aliases.length > 0
-        ? `${state.facet} ${state.text} ${entity.name} ${entity.aliases.join(" ")}`
-        : `${state.facet} ${state.text} ${entity.name}`
-      : `${state.facet} ${state.text}`;
-    addDistinctTokens(haystack, stateTokens);
+    if (entity) {
+      tokenizeIntoSet(entity.name, stateTokens);
+      const aliases = entity.aliases;
+      if (aliases && aliases.length > 0) {
+        for (let j = 0; j < aliases.length; j += 1) {
+          tokenizeIntoSet(aliases[j]!, stateTokens);
+        }
+      }
+    }
 
     for (const token of stateTokens) {
       let list = postings.get(token);
@@ -224,6 +256,32 @@ const getOrCompileIndex = (
   return pair.all;
 };
 
+// Reusable generation-stamped scratch buffers for synchronous O(1) posting accumulation
+// (avoids per-query Map<number, number> allocations and hash lookups).
+let scratchCapacity = 0;
+let scratchStamp = 0;
+let stampBuf = new Uint32Array(0);
+let sharedBuf = new Uint32Array(0);
+let rareBuf = new Uint32Array(0);
+
+const ensureScratch = (needed: number): number => {
+  if (needed > scratchCapacity) {
+    let next = Math.max(256, scratchCapacity);
+    while (next < needed) next *= 2;
+    scratchCapacity = next;
+    stampBuf = new Uint32Array(next);
+    sharedBuf = new Uint32Array(next);
+    rareBuf = new Uint32Array(next);
+    scratchStamp = 0;
+  }
+  scratchStamp += 1;
+  if (scratchStamp === 0xffffffff) {
+    stampBuf.fill(0);
+    scratchStamp = 1;
+  }
+  return scratchStamp;
+};
+
 /**
  * Execute foreground lexical + IDF-gated recall against a pre-compiled index.
  * Visits only states present in the posting lists of `query` tokens.
@@ -234,7 +292,7 @@ export const recallMemoryVNextFromIndex = (
   limit = MAX_LOCAL_RECALL_STATES
 ): MemoryVNextLocalRecallHit[] => {
   const activeCount = index.states.length;
-  if (activeCount === 0) return [];
+  if (activeCount === 0 || limit <= 0) return [];
 
   const queryTokens = buildQueryTokens(query);
   if (queryTokens.size === 0) return [];
@@ -244,8 +302,8 @@ export const recallMemoryVNextFromIndex = (
   const useIdf = activeCount >= IDF_MIN_CORPUS;
   const rareCutoff = Math.min(activeCount * RARE_DF_RATIO, RARE_DF_MAX_DOCS);
 
-  const sharedCounts = new Map<number, number>();
-  let rareCounts: Map<number, number> | null = null;
+  const stamp = ensureScratch(activeCount);
+  const touched: number[] = [];
   let rareTokenCount = 0;
 
   for (const token of queryTokens) {
@@ -255,25 +313,29 @@ export const recallMemoryVNextFromIndex = (
     // 只有「库里存在但少见」的词才算稀有词（df > 0 && df <= rareCutoff）。
     // df === 0 表示整个语料里没有这个词——它无法区分相关与不相关。
     const isRare = useIdf && posting.length <= rareCutoff;
-    if (isRare) {
-      rareTokenCount++;
-      if (!rareCounts) rareCounts = new Map<number, number>();
-    }
+    if (isRare) rareTokenCount += 1;
 
-    for (let i = 0; i < posting.length; i++) {
-      const stateIdx = posting[i];
-      sharedCounts.set(stateIdx, (sharedCounts.get(stateIdx) ?? 0) + 1);
-      if (isRare) {
-        rareCounts!.set(stateIdx, (rareCounts!.get(stateIdx) ?? 0) + 1);
+    for (let i = 0; i < posting.length; i += 1) {
+      const stateIdx = posting[i]!;
+      if (stampBuf[stateIdx] !== stamp) {
+        stampBuf[stateIdx] = stamp;
+        sharedBuf[stateIdx] = 1;
+        rareBuf[stateIdx] = isRare ? 1 : 0;
+        touched.push(stateIdx);
+      } else {
+        sharedBuf[stateIdx] += 1;
+        if (isRare) rareBuf[stateIdx] += 1;
       }
     }
   }
 
-  if (sharedCounts.size === 0) return [];
+  if (touched.length === 0) return [];
 
   const scored: Array<MemoryVNextLocalRecallHit & { score: number }> = [];
-  for (const [stateIdx, sharedTokens] of sharedCounts) {
-    const rareShared = rareCounts ? (rareCounts.get(stateIdx) ?? 0) : 0;
+  for (let i = 0; i < touched.length; i += 1) {
+    const stateIdx = touched[i]!;
+    const sharedTokens = sharedBuf[stateIdx]!;
+    const rareShared = rareBuf[stateIdx]!;
     if (sharedTokens < MIN_SHARED_TOKENS) {
       // 例外：命中一个**稀有词**就够（"clash"/"worktree"/"grok" 这类专有词）。
       if (!(useIdf && rareShared >= 1)) continue;
@@ -282,7 +344,7 @@ export const recallMemoryVNextFromIndex = (
     // 「本机/系统」这类泛词蹭上的，丢弃。
     if (useIdf && rareTokenCount > 0 && rareShared === 0) continue;
 
-    const state = index.states[stateIdx];
+    const state = index.states[stateIdx]!;
     const baseScore = useIdf ? rareShared * 10 + sharedTokens : sharedTokens;
     const correctionPenalty = (state.correctionCount ?? 0) > 0 ? 0.5 : 0;
     scored.push({
@@ -292,10 +354,16 @@ export const recallMemoryVNextFromIndex = (
     });
   }
 
-  return scored
-    .sort((a, b) => b.score - a.score || a.state.id.localeCompare(b.state.id))
-    .slice(0, limit)
-    .map(({ state, sharedTokens }) => ({ state, sharedTokens }));
+  if (scored.length === 0) return [];
+  scored.sort((a, b) => b.score - a.score || a.state.id.localeCompare(b.state.id));
+
+  const outLen = Math.min(limit, scored.length);
+  const result = new Array<MemoryVNextLocalRecallHit>(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const hit = scored[i]!;
+    result[i] = { state: hit.state, sharedTokens: hit.sharedTokens };
+  }
+  return result;
 };
 
 export const recallMemoryVNextLocal = (input: {

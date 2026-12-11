@@ -33,6 +33,7 @@ export function createLegacyServerDb(store: AuthorityStore): LegacyServerDb {
   };
 
   return {
+    [Symbol.for("nolo.authorityStore.backing")]: store,
     get location() {
       return store.location;
     },

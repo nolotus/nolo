@@ -98,6 +98,8 @@ export type ParsedAgentRunArgs = {
   reasoningEffortExplicit?: boolean;
   traceTools: boolean;
   eventsMode?: "jsonl";
+  outputFormat?: "text" | "json";
+  requireToolCall?: boolean;
   injectFeatureWorktreeInstruction: boolean;
   taskEvidence?: TaskEvidenceInput;
   workflowRef?: string;
@@ -181,6 +183,7 @@ const VALUELESS_FLAGS: Record<string, true> = {
   "--ephemeral": true,
   "--memory-only": true,
   "--read-only": true,
+  "--require-tool-call": true,
   "--machine-shell": true,
   "--instabox-allow-remote-release": true,
   "--instabox-allow-paid": true,
@@ -300,7 +303,7 @@ export function writeUsage(
   }
   output.write(
     "Usage: nolo agent run <agent> <message> [--local|--server|--auto] [--runtime-key <key>] [--docker-workspace-mode git|empty] [--instabox-workspace empty|snapshot] [--instabox-manifest <path>] [--instabox-artifact-dir <path>] [--instabox-allow-remote-release] [--instabox-allow-paid] [--ephemeral|--memory-only] [--continue <dialogId>] [--cwd <path>]\n" +
-      "       nolo agent run --agent <agent> (--msg <message>|--msg-file <path>) [--image <url-or-path>] [--space <spaceId>] [--category <name>] [--inherit-from-dialog <dialog>] [--parent-dialog <dialog>] [--subject-dialog <dialog>] [--subject-ref <kind:id[:role]>] [--task-row-dbkey <key>] [--fallback-agent <agent>] (suggestions for agent to decide on quota) [--allowed-tool <tool>] [--blocked-tool <tool>] [--read-only] [--runtime-key <key>] [--docker-workspace-mode git|empty] [--instabox-workspace empty|snapshot] [--instabox-manifest <path>] [--instabox-artifact-dir <path>] [--instabox-allow-remote-release] [--instabox-allow-paid] [--machine-shell] [--dod <cmd>] [--bg] [--timeout-ms <n>] [--events jsonl] [--no-stream] [--skill <dbKey-or-md-path>]\n"
+      "       nolo agent run --agent <agent> (--msg <message>|--msg-file <path>) [--image <url-or-path>] [--space <spaceId>] [--category <name>] [--inherit-from-dialog <dialog>] [--parent-dialog <dialog>] [--subject-dialog <dialog>] [--subject-ref <kind:id[:role]>] [--task-row-dbkey <key>] [--fallback-agent <agent>] (suggestions for agent to decide on quota) [--allowed-tool <tool>] [--blocked-tool <tool>] [--read-only] [--require-tool-call] [--runtime-key <key>] [--docker-workspace-mode git|empty] [--instabox-workspace empty|snapshot] [--instabox-manifest <path>] [--instabox-artifact-dir <path>] [--instabox-allow-remote-release] [--instabox-allow-paid] [--machine-shell] [--dod <cmd>] [--bg] [--timeout-ms <n>] [--events jsonl] [--output-format text|json] [--no-stream] [--skill <dbKey-or-md-path>]\n"
   );
 }
 
@@ -497,6 +500,25 @@ export function parseAgentRunArgs(
   const rawEventsMode = readFlagValue(args, "--events");
   const eventsMode: ParsedAgentRunArgs["eventsMode"] =
     rawEventsMode === "jsonl" ? "jsonl" : undefined;
+  const rawOutputFormat = readFlagValue(args, "--output-format")?.trim().toLowerCase();
+  if (
+    args.includes("--output-format") &&
+    rawOutputFormat !== "text" &&
+    rawOutputFormat !== "json"
+  ) {
+    throw new Error("--output-format 必须是 text 或 json");
+  }
+  const outputFormat: ParsedAgentRunArgs["outputFormat"] =
+    rawOutputFormat === "text" || rawOutputFormat === "json"
+      ? rawOutputFormat
+      : undefined;
+  if (outputFormat === "json" && eventsMode) {
+    throw new Error("不能同时指定 --output-format json 与 --events jsonl");
+  }
+  if (outputFormat === "json" && args.includes("--bg")) {
+    throw new Error("不能同时指定 --output-format json 与 --bg");
+  }
+  const requireToolCall = args.includes("--require-tool-call");
   const inheritedRef = inheritedFromDialog
     ? parseDialogReference(inheritedFromDialog)
     : undefined;
@@ -541,7 +563,9 @@ export function parseAgentRunArgs(
     allowShell: args.includes("--dangerously-allow-shell") || fullstackLocalWorkspaceDefault || explicitLocalCliAgentDefault,
     traceTools: args.includes("--trace-tools"),
     ephemeral,
+    ...(requireToolCall ? { requireToolCall: true } : {}),
     ...(eventsMode ? { eventsMode } : {}),
+    ...(outputFormat ? { outputFormat } : {}),
     injectFeatureWorktreeInstruction: fullstackLocalWorkspaceDefault,
     ...(workflowRef ? { workflowRef } : {}),
     ...(skillRefs.length ? { skillRefs } : {}),
@@ -566,7 +590,7 @@ export function parseAgentRunArgs(
     ...(instaboxAllowRemoteRelease ? { instaboxAllowRemoteRelease: true } : {}),
     ...(instaboxAllowPaid ? { instaboxAllowPaid: true } : {}),
     background: args.includes("--bg"),
-    noStream: args.includes("--no-stream"),
+    noStream: args.includes("--no-stream") || outputFormat === "json",
     machineShell: args.includes("--machine-shell"),
     ...(continueDialogId ? { continueDialogId } : {}),
     ...(strictContinueHistory ? { strictContinueHistory: true } : {}),

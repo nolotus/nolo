@@ -1,6 +1,10 @@
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 import { asTrimmedString } from "core/trimmedString";
 import {
+  readIteratorWindow,
+  type NextvCapableIterator,
+} from "database-engine/batchedIterator";
+import {
   createMemoryKey,
   createMemoryOwnerIndexKey,
   createMemorySubjectKindIndexKey,
@@ -222,21 +226,31 @@ export const deleteMemoriesForOwnerFromDb = async (
     ? filters.limit
     : Number.POSITIVE_INFINITY;
 
-  for await (const [, value] of db.iterator({
-    gte: range.start,
-    lte: range.end,
-    reverse: true,
-  })) {
-    const memoryId = typeof value?.memoryId === "string" ? value.memoryId : "";
-    if (!memoryId) continue;
-    const item = (await db
-      .get(createMemoryKey(owner.ownerType, owner.ownerId, memoryId))
-      .catch(() => null)) as MemoryItem | null;
-    if (!item) continue;
-    if (!matchesFilters(item, filters)) continue;
-    matchedItems.push(item);
-    if (matchedItems.length >= limit) break;
-  }
+  await readIteratorWindow(
+    db.iterator({
+      gte: range.start,
+      lte: range.end,
+      reverse: true,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 64,
+      async onBatch(entries) {
+        for (let i = 0; i < entries.length; i++) {
+          const value = entries[i][1] as { memoryId?: unknown } | undefined;
+          const memoryId = typeof value?.memoryId === "string" ? value.memoryId : "";
+          if (!memoryId) continue;
+          const item = (await db
+            .get(createMemoryKey(owner.ownerType, owner.ownerId, memoryId))
+            .catch(() => null)) as MemoryItem | null;
+          if (!item) continue;
+          if (!matchesFilters(item, filters)) continue;
+          matchedItems.push(item);
+          if (matchedItems.length >= limit) return false;
+        }
+      },
+    }
+  );
 
   // vNext current states live in a separate key space (`mem2-s-…`) and are not
   // covered by the legacy owner scan above. Match them here so deleting a
@@ -329,7 +343,7 @@ export const deleteMemoriesForOwnerFromDb = async (
   // could never be false when the list is non-empty.)
   const shouldRetireVNext = vnextStatesToRetire.length > 0;
   if (legacyItems.length > 0 || shouldRetireVNext) {
-    const batch = db.batch();
+    const batch = typeof db.createBatch === "function" ? db.createBatch() : db.batch();
     for (const item of legacyItems) {
       deleteMemoryItemWithIndexesInBatch(batch, item);
     }
@@ -358,6 +372,6 @@ export const deleteMemoriesForOwner = async (
   owner: MemoryOwnerRef,
   filters: DeleteMemoryFilters = {}
 ): Promise<DeleteMemoryResult> => {
-  const getDefaultDb = async () => (await import("database-engine/db")).default;
+  const getDefaultDb = async () => (await import("database-engine/db")).getServerAuthorityStore();
   return deleteMemoriesForOwnerFromDb(await getDefaultDb(), owner, filters);
 };

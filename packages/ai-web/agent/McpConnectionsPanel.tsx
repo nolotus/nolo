@@ -170,6 +170,31 @@ function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
   );
 }
 
+export function cloneJsonValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const length = value.length;
+    const copy = new Array(length);
+    for (let i = 0; i < length; i++) {
+      copy[i] = cloneJsonValue(value[i]);
+    }
+    return copy as unknown as T;
+  }
+  const source = value as Record<string, unknown>;
+  const keys = Object.keys(source);
+  const copy: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue;
+    }
+    copy[key] = cloneJsonValue(source[key]);
+  }
+  return copy as T;
+}
+
 /**
  * Parse audited `readPolicies` from either a JSON array of `{ toolName, arguments }`
  * or concise line rules (`toolName: argA, argB=false`; parameterless tools use `toolName:`).
@@ -180,7 +205,7 @@ export function parseReadPoliciesInput(
 ): McpReadPolicy[] {
   if (!raw) return [];
   if (Array.isArray(raw)) {
-    return structuredClone(raw) as McpReadPolicy[];
+    return cloneJsonValue(raw) as McpReadPolicy[];
   }
   const trimmed = String(raw).trim();
   if (!trimmed) return [];
@@ -213,10 +238,13 @@ export function parseReadPoliciesInput(
       seenTools.add(toolName);
       const argsMap: Record<string, JsonValue[]> = {};
       for (const [argKey, argVals] of Object.entries(entry.arguments)) {
+        if (argKey === "__proto__" || argKey === "constructor" || argKey === "prototype") {
+          continue;
+        }
         if (!argKey || !Array.isArray(argVals)) {
           throw new Error(`工具 ${toolName} 的参数 ${argKey} 约束必须是 JSON 数组。`);
         }
-        argsMap[argKey] = structuredClone(argVals) as JsonValue[];
+        argsMap[argKey] = cloneJsonValue(argVals) as JsonValue[];
       }
       policies.push({ toolName, arguments: argsMap });
     }

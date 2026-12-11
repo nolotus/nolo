@@ -391,6 +391,9 @@ export interface Agent {
   // Cross-Space Context: 关联的其他 Space ID 列表
   // Agent 可以访问这些 Space 的内容作为粗略上下文
   linkedSpaces?: string[];
+  // Knowledge Base Spaces: 显式挂载的只读知识库 Space ID 列表
+  // 运行时自动注入目录索引并允许调用只读 readSpace 工具检索原文（含 Managed App 调用场景）
+  knowledgeSpaceIds?: string[];
   basePolicy?: AgentBasePolicy;
   runtimeBinding?: AgentRuntimeBinding | null;
   runtimeToolPolicy?: Record<string, unknown> | null;

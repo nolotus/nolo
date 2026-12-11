@@ -93,7 +93,7 @@ export interface Model {
   imageTokenPricePerMillion?: number;
   imageOutputTokenEstimateBySize?: Partial<
     Record<
-      "1K" | "2K" | "4K",
+      "1K" | "2K" | "4K" | "8K",
       | number
       | Partial<Record<"low" | "medium" | "high" | "auto", number>>
     >

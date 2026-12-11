@@ -24,6 +24,7 @@ export const useBrowseContext = (): BrowseContextInfo => {
 
     const check = async () => {
       try {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
         if (typeof fetch !== "function") return;
         const response = await fetch("/api/desktop/browse-context", {
           method: "POST",
@@ -36,7 +37,10 @@ export const useBrowseContext = (): BrowseContextInfo => {
           context: { url: string; title: string } | null;
         };
         if (cancelled) return;
-        setInfo(payload.context);
+        const next = payload.context;
+        setInfo((prev) =>
+          prev?.url === next?.url && prev?.title === next?.title ? prev : next
+        );
       } catch {
         // 静默失败：非桌面或浏览器窗口未开
       }

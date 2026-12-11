@@ -21,11 +21,38 @@ type AccessibleAppListResponse = {
   }>;
 };
 
+export type CloudflareDomainConnection = {
+  resourceId: string;
+  displayName: string;
+};
+
+export type CloudflareDnsConfigResult = {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  url?: string;
+  pendingDns?: boolean;
+  zoneName?: string;
+  created?: number;
+  updated?: number;
+  unchanged?: number;
+};
+
 type DomainMutationResponse = {
   url?: string;
   mode?: string;
   pendingDns?: boolean;
   aRecords?: string[];
+  cnameTargets?: string[];
+  cloudflare?: {
+    resourceId?: string;
+    zoneId?: string;
+    zoneName?: string;
+    created?: number;
+    updated?: number;
+    unchanged?: number;
+    deleted?: number;
+  };
   error?: {
     message?: string;
     code?: string;
@@ -34,6 +61,7 @@ type DomainMutationResponse = {
 
 type DomainListResponse = {
   domains?: CustomDomain[];
+  cloudflareConnections?: CloudflareDomainConnection[];
 };
 
 export function useMyAppListData(
@@ -125,6 +153,7 @@ interface UseMyAppActionsOptions {
 export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
   const currentToken = useToken();
   const server = useRemoteServer();
+  const [cloudflareConnections, setCloudflareConnections] = useState<CloudflareDomainConnection[]>([]);
   const resolveAppServer = useCallback(
     (app: Pick<AppSummary, "serverOrigin"> | null | undefined) =>
       app?.serverOrigin?.trim() || server,
@@ -235,6 +264,7 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
       mode?: string;
       pendingDns?: boolean;
       aRecords?: string[];
+      cnameTargets?: string[];
     }> => {
       const appId = app.appId;
       if (!currentToken || !appId) return { ok: false, error: "未登录" };
@@ -266,6 +296,7 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
           mode: domainData.mode,
           pendingDns: domainData.pendingDns,
           aRecords: Array.isArray(domainData.aRecords) ? domainData.aRecords : [],
+          cnameTargets: Array.isArray(domainData.cnameTargets) ? domainData.cnameTargets : [],
         };
       } catch (error: any) {
         return { ok: false, error: error?.message || "绑定失败" };
@@ -327,6 +358,20 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
         const data = (await res.json().catch(() => ({}))) as DomainListResponse;
         if (!res.ok) return [];
         const domains = Array.isArray(data?.domains) ? data.domains : [];
+        const nextCf = Array.isArray(data?.cloudflareConnections) ? data.cloudflareConnections : [];
+        setCloudflareConnections((prev) => {
+          if (
+            prev.length === nextCf.length &&
+            prev.every(
+              (item, idx) =>
+                item.resourceId === nextCf[idx]?.resourceId &&
+                item.displayName === nextCf[idx]?.displayName
+            )
+          ) {
+            return prev;
+          }
+          return nextCf;
+        });
         const activeDomain = domains.find((domain: CustomDomain) => !domain.pendingDns);
         if (activeDomain?.url) {
           setApps((prev) =>
@@ -343,11 +388,58 @@ export function useMyAppActions({ setApps }: UseMyAppActionsOptions) {
     [currentToken, resolveAppServer, setApps]
   );
 
+  const configureCloudflareDns = useCallback(
+    async (
+      app: Pick<AppSummary, "appId" | "serverOrigin">,
+      hostname: string,
+      resourceId?: string
+    ): Promise<CloudflareDnsConfigResult> => {
+      const appId = app.appId;
+      if (!currentToken || !appId) return { ok: false, error: "未登录" };
+      try {
+        const result = await postAppMutation<DomainMutationResponse>(
+          app,
+          "/api/app/domain/cloudflare-dns",
+          { appId, hostname, ...(resourceId ? { resourceId } : {}) }
+        );
+        const data = result.data;
+        if (!result.ok) {
+          return {
+            ok: false,
+            error: data?.error?.message || `配置 Cloudflare DNS 失败 (${result.status ?? "network"})`,
+            code: data?.error?.code,
+          };
+        }
+        if (data && !data.pendingDns && data.url) {
+          setApps((prev) =>
+            prev.map((item) =>
+              item.appId === appId ? { ...item, customUrl: data.url ?? item.customUrl } : item
+            )
+          );
+        }
+        return {
+          ok: true,
+          url: data?.url,
+          pendingDns: data?.pendingDns,
+          zoneName: data?.cloudflare?.zoneName,
+          created: data?.cloudflare?.created,
+          updated: data?.cloudflare?.updated,
+          unchanged: data?.cloudflare?.unchanged,
+        };
+      } catch (error: any) {
+        return { ok: false, error: error?.message || "配置 Cloudflare DNS 失败" };
+      }
+    },
+    [currentToken, postAppMutation, setApps]
+  );
+
   return {
     deleteApp,
     shareApp,
     bindDomain,
     unbindDomain,
     listDomains,
+    cloudflareConnections,
+    configureCloudflareDns,
   };
 }
