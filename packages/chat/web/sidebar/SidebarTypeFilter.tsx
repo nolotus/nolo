@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { sidebarStyles } from "../sidebarStyles";
 import { withLiteralClass } from "../withLiteralClass";
 import "../chatStylexEscapeHatch.css";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Tooltip } from "render/web/ui/Tooltip";
 import { LayoutGrid as PiSquaresFour, LayoutGrid as PiSquaresFourFill } from "lucide-react";
 import { SIDEBAR_TYPE_ICONS } from "render/web/ui/sidebarTypeIcons";
@@ -99,12 +99,12 @@ export const SidebarTypeFilter: React.FC<{
     ActiveIcon: IconType | null;
   }> = [
     { id: "all", label: t("all", "全部"), Icon: PiSquaresFour, ActiveIcon: PiSquaresFourFill },
+    { id: "app", label: t("sidebarTypes.app", "应用"), ...SIDEBAR_TYPE_ICONS.app },
+    { id: "table", label: t("sidebarTypes.table", "表格"), ...SIDEBAR_TYPE_ICONS.table },
+    { id: "page", label: t("sidebarTypes.page", "页面"), ...SIDEBAR_TYPE_ICONS.page },
     { id: "agent", label: t("sidebarTypes.agent", "Agent"), ...SIDEBAR_TYPE_ICONS.agent },
     { id: "dialog", label: t("sidebarTypes.dialog", "对话"), ...SIDEBAR_TYPE_ICONS.dialog },
-    { id: "page", label: t("sidebarTypes.page", "页面"), ...SIDEBAR_TYPE_ICONS.page },
-    { id: "table", label: t("sidebarTypes.table", "表格"), ...SIDEBAR_TYPE_ICONS.table },
     { id: "attachment", label: t("attachments_toggle", "附件"), ...SIDEBAR_TYPE_ICONS.attachment },
-    { id: "app", label: t("sidebarTypes.app", "应用"), ...SIDEBAR_TYPE_ICONS.app },
   ];
 
   return (

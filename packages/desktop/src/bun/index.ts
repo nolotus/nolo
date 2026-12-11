@@ -1,4 +1,4 @@
-import "../../../cli/agentRunHostBootstrap";
+import "agent-runtime/agentRunHostBootstrap";
 import { homedir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -12,6 +12,16 @@ import {
   stopServerChildTree,
   type ServerChildStopOutcome,
 } from "./serverChildLifecycle";
+import {
+  classifyServerChildExit,
+  controlServerChildProcess,
+  DESKTOP_HOST_IPC_TOKEN_ENV,
+  DESKTOP_HOST_IPC_URL_ENV,
+  probeServerChildUpdateReady,
+  queryServerChildProcesses,
+  startDesktopHostIpcServer,
+  type DesktopHostIpcServerHandle,
+} from "./desktopHostIpc";
 import { fileURLToPath } from "node:url";
 import { dlopen } from "bun:ffi";
 import { isRecord } from "core/isRecord";
@@ -90,7 +100,7 @@ if (DESKTOP_CLI_COMMAND_ROOTS.has(desktopEntrypointArgs[0] ?? "")) {
     { buildCliRuntimeEnv, loadProfileConfig },
   ] = await Promise.all([
     import("../../../../packages/cli/commandRegistry"),
-    import("../../../../packages/cli/client/profileConfig"),
+    import("agent-runtime/profileConfig"),
   ]);
   const command = resolveCommand(desktopEntrypointArgs);
   if (!command) {
@@ -127,6 +137,31 @@ if (desktopEntrypointArgs[0] === "connect") {
   const { runMachineConnectCommand } = await import("../../../../packages/cli/machineCommands");
   const exitCode = await runMachineConnectCommand(desktopEntrypointArgs.slice(1));
   process.exit(exitCode);
+}
+
+if (
+  desktopEntrypointArgs[0] === "__authority-broker" ||
+  desktopEntrypointArgs[0] === "__authority-broker-supervise"
+) {
+  try {
+    const brokerModule = await import("../../../../packages/cli/cliAuthorityBrokerProcess");
+    if (desktopEntrypointArgs[0] === "__authority-broker") {
+      await brokerModule.runCliAuthorityBrokerProcess(desktopEntrypointArgs.slice(1), {
+        waitForClose: true,
+      });
+    } else {
+      await brokerModule.superviseCliAuthorityBrokerProcess(desktopEntrypointArgs.slice(1));
+    }
+    process.exit(typeof process.exitCode === "number" ? process.exitCode : 0);
+  } catch (error) {
+    console.error(`[desktop] internal ${desktopEntrypointArgs[0]} failed`, error);
+    process.exit(70);
+  }
+}
+
+if (desktopEntrypointArgs[0]?.startsWith("__")) {
+  console.error(`[desktop] unknown internal command: ${desktopEntrypointArgs[0]}`);
+  process.exit(1);
 }
 
 // Phase 3 note:
@@ -443,7 +478,12 @@ const registerDesktopFatalDiagnostics = () => {
   });
 };
 
-installDesktopFileLogger();
+// Only the parent process owns desktop.log rotation; serverChild's stdout/stderr
+// is already captured and written by the parent, avoiding duplicate lines and
+// Windows EPERM/EBUSY rotation collisions.
+if (process.env.NOLO_DESKTOP_SERVER_CHILD !== "1") {
+  installDesktopFileLogger();
+}
 registerDesktopFatalDiagnostics();
 
 if (process.env.NOLO_X_READER_CHILD_REQUEST) {
@@ -559,15 +599,48 @@ async function installNativeHostAtStartup(): Promise<void> {
 }
 
 if (process.env.NOLO_DESKTOP_SERVER_CHILD === "1") {
+  let childLocalConnector: { stop?: (reason?: string) => void } | undefined;
   // 父进程死亡（含被 TerminateProcess）时控制管道 EOF——立即自我了断，
   // 否则孤儿化的 server 子进程会一直占着安装目录镜像锁，更新 helper 干等。
   armParentDeathWatch(() => {
     console.log("[desktop server] parent process gone; exiting");
+    childLocalConnector?.stop?.("parent-gone");
     process.exit(0);
   });
+  // Windows 打包版 server 运行在子进程中，cwd 同样已切到 $HOME；必须在
+  // bootstrapServer() 前预热 electrobun 安装元数据，否则 /api/desktop-updater
+  // 读 Updater.localInfo.channel() 会因 ENOENT 永久返回 "Unsupported update channel"。
+  try {
+    const { Updater: childUpdater } = await import("electrobun/bun");
+    const childPrime = await primeElectrobunInstallMetadata({
+      executableDir: EXECUTABLE_DIR,
+      packagedResourcesDir: PACKAGED_RESOURCES_DIR,
+      updater: childUpdater,
+    });
+    if (childPrime.primed) {
+      console.log(
+        `[desktop server] primed electrobun install metadata channel=${childPrime.channel}`,
+      );
+    }
+  } catch (error) {
+    console.warn("[desktop server] failed to prime electrobun install metadata", error);
+  }
   const { bootstrapServer } = await import("desktop-runtime/entry");
+  const { registerDesktopLocalConnectorRunner } = await import(
+    "../../../desktop-runtime/handlers/desktopLocalConnectorHandler"
+  );
+  registerDesktopLocalConnectorRunner(async (args, deps) => {
+    const { runMachineConnectCommand } = await import("../../../cli/machineCommands");
+    return runMachineConnectCommand(args, deps);
+  });
   await bootstrapServer();
   await installNativeHostAtStartup();
+  if (process.env.NOLO_DESKTOP_HEADLESS !== "1") {
+    const { startDesktopLocalConnector } = await import("./localConnector");
+    childLocalConnector = await startDesktopLocalConnector({
+      channel: process.env.NOLO_DESKTOP_CHANNEL,
+    });
+  }
   await new Promise(() => {});
 }
 
@@ -950,18 +1023,21 @@ const attachDesktopHostMessageBridge = (
     }
 
     const __msgType = (detail as any).type ?? "<unknown>";
-    const __msgAction = (detail as any).action ?? "";
-    const __msgSize = (() => {
-      try {
-        return JSON.stringify(detail).length;
-      } catch {
-        return -1;
-      }
-    })();
-    const __stamp = `[host-message] type=${__msgType} action=${__msgAction} size=${__msgSize} ts=${Date.now()}`;
-    console.log(__stamp);
-    // Keep last message in a global so a post-crash inspector can recover it.
-    (globalThis as any).__noloLastHostMessage = __stamp;
+    const __isRoutineHeartbeat = __msgType === "nolo-desktop-process-query";
+    if (!__isRoutineHeartbeat) {
+      const __msgAction = (detail as any).action ?? "";
+      const __msgSize = (() => {
+        try {
+          return JSON.stringify(detail).length;
+        } catch {
+          return -1;
+        }
+      })();
+      const __stamp = `[host-message] type=${__msgType} action=${__msgAction} size=${__msgSize} ts=${Date.now()}`;
+      console.log(__stamp);
+      // Keep last non-heartbeat message in a global so a post-crash inspector can recover it.
+      (globalThis as any).__noloLastHostMessage = __stamp;
+    }
 
     if ((detail as any).type === "nolo-desktop-browser-action") {
       const dispatched = dispatchDesktopBrowserAction(detail);
@@ -1062,18 +1138,27 @@ const attachDesktopHostMessageBridge = (
         }
       };
       try {
-        const { getProcessRegistry } = await import(
-          "../../../../packages/agent-runtime/processRegistry"
-        );
-        const alive = getProcessRegistry()
-          .listBackground()
-          .filter(
-            (proc) =>
-              proc.status === "running" &&
-              wanted.has(proc.taskId) &&
-              isPidAlive(proc.pid)
-          )
-          .map((proc) => proc.taskId);
+        let alive: string[];
+        if (serverChild && desktopHostIpcToken) {
+          alive = await queryServerChildProcesses({
+            serverUrl,
+            token: desktopHostIpcToken,
+            taskIds,
+          });
+        } else {
+          const { getProcessRegistry } = await import(
+            "../../../../packages/agent-runtime/processRegistry"
+          );
+          alive = getProcessRegistry()
+            .listBackground()
+            .filter(
+              (proc) =>
+                proc.status === "running" &&
+                wanted.has(proc.taskId) &&
+                isPidAlive(proc.pid)
+            )
+            .map((proc) => proc.taskId);
+        }
         mainWindow.webview.executeJavascript(
           `globalThis.__noloSetDesktopProcesses?.(${
             requestId === null ? "null" : requestId
@@ -1088,21 +1173,32 @@ const attachDesktopHostMessageBridge = (
     if ((detail as any).type === "nolo-desktop-process-control") {
       const { action, pid } = detail as any;
       try {
-        const { getProcessRegistry } = await import(
-          "../../../../packages/agent-runtime/processRegistry"
-        );
-        const registry = getProcessRegistry();
-        if (action === "stop-process" && typeof pid === "number") {
-          registry.kill(pid);
-        } else if (action === "stop-all") {
-          // Mirrors /stop all: user-initiated bulk stop targets background
-          // tasks only. Transient foreground envelopes stay owned by their
-          // foreground runner; the process-exit fallback (plain stopAll())
-          // still kills everything.
-          registry.stopAll(undefined, {
-            includePersist: true,
-            backgroundOnly: true,
-          });
+        if (serverChild && desktopHostIpcToken) {
+          if (action === "stop-process" || action === "stop-all") {
+            await controlServerChildProcess({
+              serverUrl,
+              token: desktopHostIpcToken,
+              action,
+              pid,
+            });
+          }
+        } else {
+          const { getProcessRegistry } = await import(
+            "../../../../packages/agent-runtime/processRegistry"
+          );
+          const registry = getProcessRegistry();
+          if (action === "stop-process" && typeof pid === "number") {
+            registry.kill(pid);
+          } else if (action === "stop-all") {
+            // Mirrors /stop all: user-initiated bulk stop targets background
+            // tasks only. Transient foreground envelopes stay owned by their
+            // foreground runner; the process-exit fallback (plain stopAll())
+            // still kills everything.
+            registry.stopAll(undefined, {
+              includePersist: true,
+              backgroundOnly: true,
+            });
+          }
         }
       } catch (err) {
         console.error("[nolo-desktop-process-control] failed:", err);
@@ -1130,13 +1226,28 @@ const findOpenPort = async (startPort: number, attempts = 20): Promise<number> =
   throw new Error(`No available desktop server port found starting from ${startPort}`);
 };
 
-const waitForServer = async (url: string, retries = 500, intervalMs = 40) => {
+const waitForServer = async (
+  url: string,
+  retries = 500,
+  intervalMs = 40,
+  signal?: AbortSignal,
+) => {
   for (let attempt = 0; attempt < retries; attempt += 1) {
+    if (signal?.aborted) {
+      throw new Error(
+        `Embedded Nolo server exited before becoming ready at ${url}: ${String(signal.reason ?? "exited")}`,
+      );
+    }
     try {
       const response = await fetch(url, { method: "HEAD" });
       if (response.ok) return;
     } catch {
       // wait for next attempt
+    }
+    if (signal?.aborted) {
+      throw new Error(
+        `Embedded Nolo server exited before becoming ready at ${url}: ${String(signal.reason ?? "exited")}`,
+      );
     }
     await Bun.sleep(intervalMs);
   }
@@ -1313,6 +1424,9 @@ let serverChild: ChildProcess | undefined;
 // 而 `NodeJS.WritableStream` 接口没有 `destroy()`，用它声明会在退出清理那行
 // 逼出 cast。这里两边都用 `node:stream` 的类类型，赋值与 destroy 都成立。
 let serverChildControlPipe: Readable | Writable | undefined;
+let desktopHostIpcServer: DesktopHostIpcServerHandle | undefined;
+let desktopHostIpcToken: string | undefined;
+let serverChildApplyingUpdate = false;
 let shutdownEmbeddedServer: ((reason?: string) => Promise<void>) | undefined;
 let noloBrowserRpcServer: NoloBrowserRpcServerHandle | undefined;
 
@@ -1357,11 +1471,40 @@ openDesktopBrowser = noloBrowserController.openDesktopBrowser;
   }
 }
 
+let shutdownDesktopPromise: Promise<void> | null = null;
+let shutdownDesktopAndExitRef:
+  | ((reason: string, options?: { exitCode?: number }) => void)
+  | null = null;
+
 if (process.platform === "win32" && !isDev) {
+  desktopHostIpcToken = generateDesktopFocusToken();
+  desktopHostIpcServer = await startDesktopHostIpcServer({
+    token: desktopHostIpcToken,
+    onRequest: async (payload) => {
+      if (payload.type === "nolo-desktop-updater-apply-state") {
+        serverChildApplyingUpdate = Boolean(payload.applying);
+        return { ok: true };
+      }
+      const desktopApiRequest = (globalThis as any).__noloDesktopApiRequest as
+        | ((reqPayload: unknown) => Promise<unknown>)
+        | undefined;
+      if (typeof desktopApiRequest !== "function") {
+        return {
+          ok: false,
+          status: 503,
+          error: "Desktop host API bridge is not connected.",
+        };
+      }
+      await desktopApiRequest(payload);
+      return { ok: true };
+    },
+  });
   serverChild = spawn(process.execPath, [process.env.NOLO_DESKTOP_APP_ENTRY], {
     env: {
       ...process.env,
       NOLO_DESKTOP_SERVER_CHILD: "1",
+      [DESKTOP_HOST_IPC_URL_ENV]: desktopHostIpcServer.url,
+      [DESKTOP_HOST_IPC_TOKEN_ENV]: desktopHostIpcToken,
     },
     // fd 3 是控制管道：父进程只要活着就持有写端，一旦死亡（含被
     // TerminateProcess）OS 关闭写端，子进程读到 EOF 自我了断。
@@ -1376,19 +1519,69 @@ if (process.platform === "win32" && !isDev) {
   serverChild.stderr?.on("data", (chunk) => {
     console.error(`[desktop server] ${chunk.toString("utf8").trimEnd()}`);
   });
+  const serverChildAbort = new AbortController();
   serverChild.once("exit", (code, signal) => {
-    console.error(`[desktop] embedded server child exited code=${code} signal=${signal}`);
+    serverChildAbort.abort(`code=${code} signal=${signal}`);
+    const exitDecision = classifyServerChildExit({
+      code,
+      signal,
+      applyingUpdate: serverChildApplyingUpdate,
+    });
+    if (exitDecision.kind === "update-apply") {
+      console.log(
+        `[desktop] embedded server child exited cleanly for update apply code=${code} signal=${signal}`,
+      );
+    } else {
+      console.error(`[desktop] embedded server child exited code=${code} signal=${signal}`);
+    }
+    // If the embedded server exits post-boot (outside an intentional shutdown),
+    // treat clean exit code 0 during an active update apply as intentional
+    // handoff; otherwise exit non-zero instead of leaving the BrowserWindow
+    // or headless probe stuck on a dead port.
+    if (isDesktopBootReady && !shutdownDesktopPromise) {
+      if (exitDecision.kind === "update-apply") {
+        desktopDiag("server:update-apply-exit", "embedded server child exited to apply update", {
+          level: "info",
+          code,
+          signal,
+        });
+      } else {
+        desktopDiag("server:crashed", "embedded server child exited unexpectedly", {
+          level: "error",
+          code,
+          signal,
+        });
+      }
+      if (shutdownDesktopAndExitRef) {
+        shutdownDesktopAndExitRef(exitDecision.reason, { exitCode: exitDecision.exitCode });
+      } else {
+        void desktopHostIpcServer?.close().catch(() => {});
+        desktopFocusServer?.close();
+        desktopInstanceLock.release();
+        process.exit(exitDecision.exitCode);
+      }
+    }
   });
+  try {
+    await waitForServer(serverUrl, 500, 40, serverChildAbort.signal);
+  } catch (bootErr) {
+    desktopFocusServer?.close();
+    desktopInstanceLock.release();
+    throw bootErr;
+  }
 } else {
   const { bootstrapServer, shutdownServer } = await import("desktop-runtime/entry");
+  const { registerDesktopLocalConnectorRunner } = await import(
+    "../../../desktop-runtime/handlers/desktopLocalConnectorHandler"
+  );
+  registerDesktopLocalConnectorRunner(async (args, deps) => {
+    const { runMachineConnectCommand } = await import("../../../cli/machineCommands");
+    return runMachineConnectCommand(args, deps);
+  });
   await bootstrapServer();
   // Non-blocking: browser profile scanning & manifest writes must not delay BrowserWindow creation.
   void installNativeHostAtStartup();
   shutdownEmbeddedServer = shutdownServer;
-}
-
-if (serverChild) {
-  await waitForServer(serverUrl);
 }
 desktopDiag("server:listening", "embedded server ready", { serverUrl });
 
@@ -1399,11 +1592,13 @@ if (isHeadlessProbe) {
   await new Promise(() => {});
 }
 
-const { startDesktopLocalConnector } = await import("./localConnector");
-const desktopLocalConnector = await startDesktopLocalConnector({ channel });
+let desktopLocalConnector: { stop?: (reason?: string) => void } = {};
+if (!serverChild) {
+  const { startDesktopLocalConnector } = await import("./localConnector");
+  desktopLocalConnector = await startDesktopLocalConnector({ channel });
+}
 let desktopTrayAndShortcuts: DesktopTrayAndShortcutsHandle | undefined;
 let desktopNotificationsAndDock: DesktopNotificationsAndDockHandle | undefined;
-let shutdownDesktopPromise: Promise<void> | null = null;
 let lastServerChildStop: ServerChildStopOutcome | null = null;
 
 // Keep shutdown idempotent so normal window close, app quit, and smoke probes
@@ -1413,6 +1608,8 @@ const shutdownDesktop = (reason: string) => {
     shutdownDesktopPromise = (async () => {
       console.log(`[desktop:instance-lock] phase=instance-lock shutdown reason=${reason}`);
       desktopFocusServer?.close();
+      await desktopHostIpcServer?.close().catch(() => {});
+      desktopHostIpcServer = undefined;
       await noloBrowserRpcServer?.close().catch(() => {});
       noloBrowserRpcServer = undefined;
       desktopNotificationsAndDock?.dispose();
@@ -1435,8 +1632,14 @@ const shutdownDesktop = (reason: string) => {
 // Electrobun before-quit / window close). Handlers run once; release is idempotent.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
+    const exitCode = signal === "SIGINT" ? 130 : 143;
+    const cancelWatchdog = armHardExitWatchdog(() => {
+      console.error(`[desktop] signal ${signal} shutdown watchdog fired; forcing exit`);
+      process.exit(exitCode);
+    });
     void shutdownDesktop(`signal-${signal}`).finally(() => {
-      process.exit(signal === "SIGINT" ? 130 : 143);
+      cancelWatchdog();
+      process.exit(exitCode);
     });
   });
 }
@@ -1533,6 +1736,34 @@ focusMainWindow = () => {
     console.warn("[desktop] failed to focus existing main window", error);
   }
 };
+if (process.platform === "darwin" && !isSmokeProbe && !isHeadlessProbe) {
+  Electrobun.events.on("reopen", () => {
+    focusMainWindow?.();
+  });
+}
+if (!isSmokeProbe && !isHeadlessProbe) {
+  let initialDomReady = false;
+  let initialReloadAttempted = false;
+  mainWindow.webview.on("dom-ready", () => {
+    initialDomReady = true;
+    clearTimeout(readinessWatchdog);
+  });
+  const readinessWatchdog = setTimeout(() => {
+    if (initialDomReady || initialReloadAttempted || shutdownDesktopPromise) return;
+    initialReloadAttempted = true;
+    console.warn("[desktop] mainWindow dom-ready timed out after 15s; retrying initial URL");
+    desktopDiag("window:watchdog", "retrying initialWindowUrl after dom-ready timeout", {
+      level: "warn",
+      origin: serverUrl,
+    });
+    try {
+      mainWindow.webview.loadURL(initialWindowUrl);
+    } catch (error) {
+      console.warn("[desktop] mainWindow watchdog reload failed", error);
+    }
+  }, 15_000);
+  readinessWatchdog.unref?.();
+}
 setupDesktopNavigationMenu(mainWindow as any);
 attachDesktopHostMessageBridge(mainWindow as any);
 installDesktopApiRequestBridge(mainWindow as any);
@@ -1666,12 +1897,25 @@ if (desktopE2eScriptPath) {
 }
 
 const scheduleInitialUpdateCheck = () => {
+  if (isDev || isSmokeProbe || isHeadlessProbe) return;
   // 检查可以自动进行；下载与安装始终由用户在设置页或工具栏显式触发。
+  // 统一经由 /api/desktop-updater 走 desktopUpdaterCoordinator 串行锁：
+  // 1) 不会与用户手动点击检查/下载竞态或清空 statusHistory；
+  // 2) Windows 上 serverChild 内的 coordinator 也能直接拿到最新检查状态。
   const delayMs = Number(process.env.NOLO_DESKTOP_UPDATE_CHECK_DELAY_MS ?? 12000);
   setTimeout(async () => {
     try {
-      Updater.clearStatusHistory();
-      await Updater.checkForUpdate();
+      const response = await fetch(`${serverUrl}/api/desktop-updater`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: serverUrl,
+        },
+        body: JSON.stringify({ action: "check" }),
+      });
+      if (!response.ok) {
+        console.warn(`[desktop] initial update check returned HTTP ${response.status}`);
+      }
     } catch (error) {
       console.error("[desktop] initial update check failed", error);
     }
@@ -1698,6 +1942,12 @@ const resolvePendingUpdateReady = async (): Promise<boolean | null> => {
   // 三态：true=有待应用更新；false=确认没有；null=探测出错/不可用（unknown）。
   // unknown 绝不能折叠成 false——否则失败交接会被当成「无 pending update」
   // 静默 exit(0)，更新无声丢弃。
+  if (serverChild) {
+    return probeServerChildUpdateReady({
+      serverUrl,
+      applyingUpdate: serverChildApplyingUpdate,
+    });
+  }
   try {
     const info = await Updater.updateInfo?.();
     if (info == null) return null;
@@ -1722,7 +1972,11 @@ const recordUpdateHandoffFailure = (stop: ServerChildStopOutcome) => {
   }
 };
 
-const shutdownDesktopAndExit = (reason: string) => {
+let shutdownExitStarted = false;
+const shutdownDesktopAndExit = (reason: string, options?: { exitCode?: number }) => {
+  if (shutdownExitStarted) return;
+  shutdownExitStarted = true;
+  const fallbackExitCode = options?.exitCode ?? 0;
   // 看门狗兜底与正常退出路径执行同一套交接证据规则：pending update 的旧子树
   // 终止证据未确认时绝不 exit(0)（更新会被无声丢弃），而是持久化用户可见的
   // 失败状态并带非零退出码。确认窗口内的 updateInfo 探测有界，不会二次挂死。
@@ -1797,9 +2051,10 @@ const shutdownDesktopAndExit = (reason: string) => {
           `(${stop.reason}${"detail" in stop && stop.detail ? `: ${stop.detail}` : ""})`,
       );
     }
-    process.exit(0);
+    process.exit(fallbackExitCode);
   })();
 };
+shutdownDesktopAndExitRef = shutdownDesktopAndExit;
 
 const saveMainWindowState = () => {
   try {

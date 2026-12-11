@@ -147,6 +147,7 @@ export function createLevelAuthorityStore(
 
   return {
     [authorityBacking]: levelDb,
+    capabilities: { durable: true, atomicBatch: true },
     get location() {
       return levelDb.location;
     },
@@ -189,5 +190,14 @@ export function createLevelAuthorityStore(
     iterator(options: AuthorityIteratorOptions = {}) {
       return levelDb.iterator(options) as AsyncIterableIterator<[string, unknown]>;
     },
+    ...(typeof (levelDb as { compactRange?: unknown }).compactRange === "function"
+      ? {
+          compactRange(start: string, end: string): Promise<void> {
+            return (
+              levelDb as unknown as { compactRange(s: string, e: string): Promise<void> }
+            ).compactRange(start, end);
+          },
+        }
+      : {}),
   };
 }

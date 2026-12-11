@@ -11,6 +11,7 @@
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asTrimmedString } from "core/trimmedString";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 import {
   buildSyncMappingRecordKey,
   isSyncMappingRecordKey,
@@ -31,6 +32,7 @@ export type SyncMappingClientDb = {
     lte?: string;
     lt?: string;
     reverse?: boolean;
+    fillCache?: boolean;
   }): any;
 };
 
@@ -139,21 +141,26 @@ export async function loadSyncMappingsFromDb(
   }
 
   const range = syncMappingRecordKeyRange();
-  let iterator: any = db.iterator(range);
+  let iterator: any = db.iterator({ ...range, fillCache: false });
   if (iterator && typeof iterator.then === "function") {
     iterator = await iterator;
   }
   if (!iterator) return [];
 
   const out: DurableMappingFields[] = [];
-  for await (const entry of iterator as AsyncIterable<unknown>) {
-    const pair = entry as [string, unknown];
-    const key = Array.isArray(pair) ? pair[0] : "";
-    const value = Array.isArray(pair) ? pair[1] : null;
-    if (!isSyncMappingRecordKey(key)) continue;
-    if (value == null) continue;
-    const mapping = parseDurableSyncMappingRecord(value);
-    if (mapping) out.push(mapping);
-  }
+  await readIteratorWindow(iterator as NextvCapableIterator, {
+    batchSize: 256,
+    onBatch: (chunk) => {
+      for (let i = 0; i < chunk.length; i++) {
+        const pair = chunk[i] as [string, unknown];
+        const key = Array.isArray(pair) ? pair[0] : "";
+        const value = Array.isArray(pair) ? pair[1] : null;
+        if (!isSyncMappingRecordKey(key)) continue;
+        if (value == null) continue;
+        const mapping = parseDurableSyncMappingRecord(value);
+        if (mapping) out.push(mapping);
+      }
+    },
+  });
   return out;
 }

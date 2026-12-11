@@ -250,7 +250,7 @@ export const buildSystemPromptContext = (options: {
   // dispatchIntent 由调用方按当前用户输入检测（detectDispatchIntent）：
   // 有派发意图才注入完整编排协议，否则只注入最小协议（安全硬门常在）。
   const toolSections = resolveToolGuidedSections(agentTools, {
-    dispatchIntent: options.dispatchIntent === true,
+    dispatchIntent: options.dispatchIntent,
     // 安全透传：两者缺省均为 undefined，resolveToolGuidedSections 不追加任何文本，
     // 因此未接线调用方拿到的 prompt 与既往逐字相同。
     callerModel: options.callerModel,
@@ -314,7 +314,7 @@ export const buildSystemPromptContext = (options: {
 
   return compileContextLayers([
     // 顶部固定平台层（唯一真源见 agent-runtime/platformStaticPromptLayers.ts）。
-    ...buildPlatformStaticContextLayers({ toolNames: agentTools }),
+    ...buildPlatformStaticContextLayers({ toolNames: agentTools, dispatchIntent: options.dispatchIntent }),
     { id: "identity", owner: "platform", cacheScope: "session", content: identitySection },
     { id: "user-response-language", owner: "platform", cacheScope: "session", content: buildUserResponseLanguageContext({ language: safeLanguage }) },
     { id: "startup-protocol", owner: "platform", cacheScope: "static", content: startupProtocol },

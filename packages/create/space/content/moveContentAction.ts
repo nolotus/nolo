@@ -2,8 +2,8 @@
 
 import type { AppDispatch, RootState } from "app/store"; // 确认 store 类型路径
 import type { SpaceId } from "create/space/types"; // 确认类型路径
-import type { SpaceData } from "app/types";
-import type { SpaceContent } from "app/types";
+import type { SpaceData } from "app-contracts/types";
+import type { SpaceContent } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys"; // 确认导入路径
 // 假设 dbSlice 提供 read, patch

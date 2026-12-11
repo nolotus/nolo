@@ -16,6 +16,7 @@ export type CliNativePlatform = {
 export const SUPPORTED_NATIVE_PLATFORMS: CliNativePlatform[] = [
   { os: "darwin", cpu: "arm64", binaryName: "nolo" },
   { os: "linux", cpu: "x64", binaryName: "nolo" },
+  { os: "win32", cpu: "x64", binaryName: "nolo.exe" },
 ];
 
 export function resolveCurrentNativePlatform(): CliNativePlatform | null {
@@ -54,18 +55,53 @@ function prebuildDirMatchesTarget(dirName: string, os: string, cpu: string): boo
  * 校验编译产物 magic bytes，确保平台标签与实际二进制一致。
  * darwin-arm64: Mach-O 64-bit little-endian (`cf fa ed fe`) 或 fat binary (`ca fe ba be`)
  * linux-x64:    ELF (`7f 45 4c 46`), e_machine offset 18 低字节 `0x3e` = EM_X86_64
+ * win32-x64:    PE (`4d 5a` MZ header + `50 45 00 00` PE\0\0 at e_lfanew), Machine `0x8664` = AMD64
  */
 export function assertBinaryMagicBytes(
   binaryPath: string,
   platform: CliNativePlatform,
 ): void {
-  // 只读文件头 24 字节（二进制可达 ~100MB，全量 readFileSync 浪费内存）
+  // 只读文件头（二进制可达 ~120MB，全量 readFileSync 浪费内存）
   const fd = openSync(binaryPath, "r");
   let header: Buffer;
   try {
-    header = Buffer.alloc(24);
-    const bytesRead = readSync(fd, header, 0, 24, 0);
+    header = Buffer.alloc(64);
+    const bytesRead = readSync(fd, header, 0, 64, 0);
     header = header.subarray(0, bytesRead);
+    if (platform.os === "win32") {
+      if (header.length < 64) {
+        throw new Error(
+          `win32 binary too small (${header.length} bytes) for PE header validation: ${binaryPath}`,
+        );
+      }
+      if (header[0] !== 0x4d || header[1] !== 0x5a) {
+        const magic = `${header[0].toString(16).padStart(2, "0")} ${header[1].toString(16).padStart(2, "0")}`;
+        throw new Error(
+          `win32 binary magic-byte mismatch: expected MZ (4d 5a), got ${magic} at ${binaryPath}`,
+        );
+      }
+      const peOffset = header.readUInt32LE(0x3c);
+      const peHeader = Buffer.alloc(6);
+      const peRead = readSync(fd, peHeader, 0, 6, peOffset);
+      if (
+        peRead < 6 ||
+        peHeader[0] !== 0x50 ||
+        peHeader[1] !== 0x45 ||
+        peHeader[2] !== 0x00 ||
+        peHeader[3] !== 0x00
+      ) {
+        throw new Error(
+          `win32 binary missing PE signature at offset 0x${peOffset.toString(16)} in ${binaryPath}`,
+        );
+      }
+      const machine = peHeader.readUInt16LE(4);
+      if (machine !== 0x8664) {
+        throw new Error(
+          `win32 binary is PE but not x86-64 (machine=0x${machine.toString(16)}) at ${binaryPath}`,
+        );
+      }
+      return;
+    }
   } finally {
     closeSync(fd);
   }
@@ -179,8 +215,9 @@ export async function prepareCliNativePackage(input: {
   const needsCrossCompile =
     resolvedPlatform.os !== process.platform ||
     resolvedPlatform.cpu !== process.arch;
+  const bunOs = resolvedPlatform.os === "win32" ? "windows" : resolvedPlatform.os;
   const target = needsCrossCompile
-    ? `bun-${resolvedPlatform.os}-${resolvedPlatform.cpu}`
+    ? `bun-${bunOs}-${resolvedPlatform.cpu}`
     : undefined;
   await buildPublishArtifactCompiled(sourceDir, distDir, target);
 
@@ -188,7 +225,7 @@ export async function prepareCliNativePackage(input: {
   const packageDir = join(outDir, packageName);
   mkdirSync(packageDir, { recursive: true });
 
-  const binarySource = join(distDir, "nolo");
+  const binarySource = join(distDir, resolvedPlatform.binaryName);
   const binaryDest = join(packageDir, resolvedPlatform.binaryName);
   if (!existsSync(binarySource)) {
     throw new Error(`Compiled binary not found at ${binarySource}`);

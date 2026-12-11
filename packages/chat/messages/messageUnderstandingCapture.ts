@@ -1,10 +1,10 @@
-import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
+import { getRuntimeServerSnapshot } from "app-contracts/storeRuntimeServer";
 // Wave17 — UI-turn understanding memory capture (Redux-free helpers).
 // Callers pass `messages` so this module does not import messageSlice (cycle).
 
 import { fetchWithTransientRetry } from "core/fetchWithTransientRetry";
 import { waitForWriteAck } from "database/actions/writeAck";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { selectById as selectDbRecordById } from "database/dbSlice";
 import { dialogMessageKey } from "database/dialogKey";
 import { selectIdentityToken } from "identity/selectors";

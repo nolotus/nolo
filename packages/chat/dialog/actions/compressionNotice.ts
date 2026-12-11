@@ -8,7 +8,7 @@
  * 「提示用户」这件事反过来弄坏压缩主流程，所以这里统一 try/catch 收口。
  */
 
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import i18n from "app/i18n/runtime";
 
 export function notifyCompressionSuccess(): void {

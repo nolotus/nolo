@@ -16,8 +16,25 @@ import {
   type DesktopActionGateResolveOptions,
 } from "./desktopActionGateChannel";
 
+export const MAX_PROMPTED_CREDENTIAL_REFS = 256;
+
 /** 内存 Set：记录当前会话已弹过重填面板的 credentialRef，防止重复弹窗循环。 */
 const promptedCredentialRefs = new Set<string>();
+
+function recordPromptedCredentialRef(credentialRef: string): void {
+  if (promptedCredentialRefs.has(credentialRef)) return;
+  while (promptedCredentialRefs.size >= MAX_PROMPTED_CREDENTIAL_REFS) {
+    const oldest = promptedCredentialRefs.values().next().value;
+    if (oldest === undefined) break;
+    promptedCredentialRefs.delete(oldest);
+  }
+  promptedCredentialRefs.add(credentialRef);
+}
+
+/** 测试辅助：读取当前已弹过 ref 的集合大小。 */
+export function getPromptedCredentialRefsSizeForTest(): number {
+  return promptedCredentialRefs.size;
+}
 
 /** 测试辅助：清空已弹过的 ref 记录。 */
 export function resetPromptedCredentialRefsForTest(): void {
@@ -98,7 +115,7 @@ export async function promptDesktopCredentialRefill(
   if (promptedCredentialRefs.has(credentialRef)) {
     return false;
   }
-  promptedCredentialRefs.add(credentialRef);
+  recordPromptedCredentialRef(credentialRef);
 
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const gateId = `credential-refill-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

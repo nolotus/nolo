@@ -4,7 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { messageInputStyles } from "./messageInputStyles";
 import "./chatStylexEscapeHatch.css";
 import React, { useState, useCallback, useEffect, useId, useMemo } from "react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { Dialog } from "render/web/ui/modal/Dialog";
@@ -13,7 +13,7 @@ import { createAgentAutomation } from "chat/dialog/dialogSlice";
 import { buildRoutableContentPath } from "create/space/contentKeyUtils";
 import { useUserData } from "database/hooks/useUserData";
 import { DataType } from "create/types";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { CalendarClock as LuCalendarClock, RefreshCw as LuRefreshCw } from "lucide-react";
 import { Select, SelectItem } from "render/web/ui/Select";
 

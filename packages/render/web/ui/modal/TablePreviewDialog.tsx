@@ -4,7 +4,7 @@ import "./previewShared.css"
 import "./TablePreviewDialog.css"
 import React from "react";
 import { Dialog } from "./Dialog";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Table as LuTable, LoaderCircle as LuLoaderCircle } from "lucide-react";
 import { SEPARATOR } from "database/keys";
 import { useTable } from "render/table/useTable";

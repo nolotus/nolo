@@ -1,7 +1,7 @@
 // create/space/content/contentThunks.ts
 // Wave E: 从 slice 工厂改为模块顶层 createAsyncThunk 直出，typePrefix 保持不变。
 import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 // Wave D: currentSpaceId/currentSpace 已剥至 module store。
 import {
   getCurrentSpaceIdRaw,

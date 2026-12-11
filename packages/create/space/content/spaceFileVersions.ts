@@ -8,7 +8,7 @@
  * - 新版本 / 恢复旧版 = 在同一个 patch 里把旧 map key 置 null、写入新 key（原子 re-key）。
  * - 旧版本的 file 记录与 blob 从不删除，因此恢复无需重新上传。
  */
-import type { SpaceContent } from "app/types";
+import type { SpaceContent } from "app-contracts/types";
 
 export interface SpaceFileVersion {
   fileKey: string;

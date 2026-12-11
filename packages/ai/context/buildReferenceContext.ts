@@ -69,8 +69,8 @@ const buildMentionMetaMap = async (
         return [`page:${pageId}`, { displayType: "page", metaParts: [] }] as const;
       }
       if (pageData.type === DataType.DIALOG) {
-        const agentCount = Array.isArray(pageData.cybots)
-          ? pageData.cybots.length
+        const agentCount = Array.isArray(pageData.agentKeys)
+          ? pageData.agentKeys.length
           : 0;
         return [
           `page:${pageId}`,
@@ -226,7 +226,7 @@ const fetchDialogReference = async (
   const transcript = sortedMessages
     .map((msg: any, index) => {
       const toolLine = msg.toolName ? ` tool=${msg.toolName}` : "";
-      const agentLine = msg.cybotKey ? ` agent=${msg.cybotKey}` : "";
+      const agentLine = msg.agentKey ? ` agent=${msg.agentKey}` : "";
       const createdLine = msg.createdAt ? ` at=${msg.createdAt}` : "";
       return [
         `### Message ${index + 1}: ${msg.role || "unknown"} id=${msg.id || "unknown"}${toolLine}${agentLine}${createdLine}`,

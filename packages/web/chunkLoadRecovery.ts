@@ -3,6 +3,7 @@ import { compactWhitespace } from "core/compactWhitespace";
 export const CHUNK_LOAD_RELOAD_STORAGE_PREFIX = "nolo:chunk-load-reload:";
 /** Query param used once to bypass intermediate caches after a deploy asset mismatch. */
 export const CHUNK_LOAD_CACHE_BUST_PARAM = "noloAssetCb";
+export const MAX_RECOVERED_CHUNK_SIGNATURES = 128;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
@@ -12,6 +13,24 @@ type RecoveryEnv = {
 };
 
 const recoveredChunkSignatures = new Set<string>();
+
+function rememberRecoveredChunkSignature(signature: string): void {
+  if (recoveredChunkSignatures.has(signature)) return;
+  while (recoveredChunkSignatures.size >= MAX_RECOVERED_CHUNK_SIGNATURES) {
+    const oldest = recoveredChunkSignatures.values().next().value;
+    if (oldest === undefined) break;
+    recoveredChunkSignatures.delete(oldest);
+  }
+  recoveredChunkSignatures.add(signature);
+}
+
+export function __resetRecoveredChunkSignaturesForTest(): void {
+  recoveredChunkSignatures.clear();
+}
+
+export function __getRecoveredChunkSignaturesSizeForTest(): number {
+  return recoveredChunkSignatures.size;
+}
 
 const CHUNK_LOAD_ERROR_PATTERNS = [
   /failed to fetch dynamically imported module/i,
@@ -76,7 +95,7 @@ export const maybeRecoverFromChunkLoadError = (
     env.sessionStorage?.setItem(storageKey, String(Date.now()));
   } catch {
     if (recoveredChunkSignatures.has(signature)) return false;
-    recoveredChunkSignatures.add(signature);
+    rememberRecoveredChunkSignature(signature);
   }
 
   // Prefer hard navigation with cache-bust over soft reload: after deploy the

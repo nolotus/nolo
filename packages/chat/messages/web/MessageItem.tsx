@@ -19,7 +19,7 @@ import { MessageLayout } from "./MessageLayout";
 import { MessageContent } from "./MessageContent";
 import { useBase64Migration } from "../hooks/useBase64Migration";
 import { Dialog } from "render/web/ui/modal/Dialog";
-import AgentForm from "ai/agent/web/AgentForm";
+import AgentForm from "ai-web/agent/AgentForm";
 import { resolveAvatarUrl } from "ai/agent/avatarUtils";
 import { resolveMessageAgentKey } from "../messageAgent";
 import { matchContextualFragment } from "../contextualFragment";
@@ -172,6 +172,7 @@ export const MessageItem = memo(
 
     const { data: robotData } = useFetchData(isRobot ? messageAgentKey : null);
     const [agentDialogOpen, setAgentDialogOpen] = useState(false);
+    const [promptExpanded, setPromptExpanded] = useState(false);
     const canEditAgent = useCouldEdit(messageAgentKey || "");
 
     const isCliAgent = (robotData as any)?.apiSource === "cli";
@@ -278,6 +279,15 @@ export const MessageItem = memo(
     // 匹配放在 isSelf/isRobot 分支前，且所有 hook 已先执行，无条件调用。
     const contentText = extractTextFromContent(content);
     const fragmentKind = matchContextualFragment(contentText);
+    const rawUserLines = isSelf && typeof content === "string" ? content.split(/\r?\n/) : null;
+    const isLongUserPrompt = Boolean(
+      rawUserLines && (content as string).length > 600 && rawUserLines.length > 6 ||
+      (rawUserLines && rawUserLines.length > 10),
+    );
+    const displayedContent =
+      isLongUserPrompt && !promptExpanded && typeof content === "string" && rawUserLines
+        ? `${rawUserLines.slice(0, 4).join("\n").slice(0, 260).trimEnd()}…`
+        : (content || "");
 
     const actionsNode =
       !readOnly && enableActions ? (
@@ -294,7 +304,13 @@ export const MessageItem = memo(
       ) : undefined;
 
     const confirmBarNode = isRobot && !readOnly ? (
-      <MessageToolConfirmBar messageId={message?.id} isRobot={isRobot} />
+      <MessageToolConfirmBar
+        messageId={message?.id}
+        isRobot={isRobot}
+        agentKey={message?.agentKey}
+        dialogId={message?.dialogId ?? inferMessageDialogIdFromDbKey(message?.dbKey) ?? undefined}
+        dialogKey={message?.dialogKey}
+      />
     ) : undefined;
 
     // 命中片段 → 折叠状态行，不走 MessageLayout（无头像/气泡/操作栏）。
@@ -325,9 +341,41 @@ export const MessageItem = memo(
           messageId={message?.id}
           content={
             <>
-            {queued && <span role="status" aria-label="Pending user message">待下一轮接纳 · 未读</span>}
+            {queued && (
+              <div style={{ marginBottom: 6 }}>
+                <span
+                  role="status"
+                  aria-label="Pending user message"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    fontSize: 11,
+                    lineHeight: "16px",
+                    fontWeight: 500,
+                    color: "var(--text-secondary, #64748b)",
+                    background: "var(--bg-secondary, rgba(148, 163, 184, 0.14))",
+                    border: "1px solid var(--border, rgba(148, 163, 184, 0.25))",
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      background: "var(--warning, #d97706)",
+                      flexShrink: 0,
+                    }}
+                  />
+                  排队中 · 本轮完成后处理
+                </span>
+              </div>
+            )}
             <MessageContent
-              content={content || ""}
+              content={displayedContent}
               thinkContent={thinkContent || ""}
               imageGenerationState={imageGenerationState}
               role={isSelf ? "self" : "other"}
@@ -339,6 +387,29 @@ export const MessageItem = memo(
               onRetry={errorMeta?.retryable ? handleRetry : undefined}
               onAction={errorMeta?.actions?.length ? handleErrorAction : undefined}
             />
+            {isLongUserPrompt && rawUserLines && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPromptExpanded((v) => !v);
+                }}
+                style={{
+                  marginTop: 6,
+                  padding: 0,
+                  border: "none",
+                  background: "none",
+                  fontSize: 12,
+                  opacity: 0.72,
+                  textDecoration: "underline",
+                  textUnderlineOffset: 2,
+                  cursor: "pointer",
+                  color: "inherit",
+                }}
+              >
+                {promptExpanded ? "收起指令" : `展开完整指令（共 ${rawUserLines.length} 行）`}
+              </button>
+            )}
             </>
           }
           actions={actionsNode}

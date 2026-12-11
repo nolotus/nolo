@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
-import { withTranslation, type WithTranslation } from "app/i18n/react";
+import { withTranslation, type WithTranslation } from "app-contracts/i18n/react";
 
 interface ErrorBoundaryProps extends WithTranslation {
   children: ReactNode;
@@ -12,6 +12,36 @@ interface ErrorBoundaryProps extends WithTranslation {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+}
+
+const CHUNK_RELOAD_STORAGE_KEY = "nolo_chunk_reload_at";
+const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
+
+function isDynamicChunkLoadError(error: Error | null | undefined): boolean {
+  const msg = String(error?.message || error?.name || "");
+  return (
+    msg.includes("Failed to fetch dynamically imported module") ||
+    msg.includes("Importing a module script failed") ||
+    msg.includes("error loading dynamically imported module") ||
+    msg.includes("ChunkLoadError") ||
+    msg.includes("Loading chunk")
+  );
+}
+
+function tryReloadOnceForStaleChunk(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY) || "0");
+    const now = Date.now();
+    if (Number.isFinite(last) && now - last < CHUNK_RELOAD_COOLDOWN_MS) {
+      return false;
+    }
+    window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 class PageContentErrorBoundary extends Component<
@@ -35,6 +65,9 @@ class PageContentErrorBoundary extends Component<
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("Page content render error:", error, errorInfo);
+    if (isDynamicChunkLoadError(error)) {
+      tryReloadOnceForStaleChunk();
+    }
   }
 
   handleRefresh = () => {

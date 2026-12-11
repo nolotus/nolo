@@ -1,18 +1,17 @@
 // packages/core/runtimeRole.ts
 //
-// 服务器进程只有两种身份，且**必须显式声明**：
+// 服务器进程只有显式声明的身份（fail-closed）：
 //
 //   core        —— 拥有共享 LevelDB / 跑后台 worker（部署脚本的 core 槽位）
 //   chat-proxy  —— 不碰 LevelDB，只转发 chat（部署脚本的 chat-proxy 槽位）
+//   app-runtime —— 不碰 LevelDB，只承接不可信用户应用沙箱与 SSR（/apps/*、/__nolo/assets/*、自定义域名校验）
 //
-// 缺省不再兜底成 core（2026-09-17 事故，docs/incidents/2026-09-17-table-page-focus-
-// context-dispatch-crash.md 之外的部署侧记录见 planning 文档）：一个没带
-// NOLO_SERVER_RUNTIME_ROLE 的 PM2 进程按旧默认成为 core，抢占了共享 LevelDB 锁 ——
-// 蓝绿核心永远起不来、部署全部失败、11 小时无人能自愈。
+// 缺省不再兜底成 core（2026-09-17 事故）：一个没带 NOLO_SERVER_RUNTIME_ROLE 的 PM2 进程
+// 按旧默认成为 core，抢占了共享 LevelDB 锁 —— 蓝绿核心永远起不来、部署全部失败。
 // 现在 PM2 托管的进程缺省直接拒绝启动：fail-closed、报错可见、绝不碰库。
 // 本地 dev / desktop / CLI 不经 PM2（没有 pm_id），缺省仍是 core，开发体验不变。
 
-export type NoloRuntimeRole = "core" | "chat-proxy";
+export type NoloRuntimeRole = "core" | "chat-proxy" | "app-runtime" | "agent-runtime";
 
 const ROLE_ENV = "NOLO_SERVER_RUNTIME_ROLE";
 
@@ -31,15 +30,17 @@ export function resolveRuntimeRole(
   const raw = String(env[ROLE_ENV] || "")
     .trim()
     .toLowerCase();
-  if (raw === "core" || raw === "chat-proxy") return raw;
+  if (raw === "core" || raw === "chat-proxy" || raw === "app-runtime" || raw === "agent-runtime") return raw;
   if (raw !== "") {
-    throw new Error(`未知的 ${ROLE_ENV}="${raw}"：只支持 "core" / "chat-proxy"。`);
+    throw new Error(
+      `未知的 ${ROLE_ENV}="${raw}"：只支持 "core" / "chat-proxy" / "app-runtime" / "agent-runtime"。`
+    );
   }
   if (isPm2Managed(env)) {
     throw new Error(
       `PM2 托管进程缺少 ${ROLE_ENV}：拒绝以默认身份启动 —— 历史事故（2026-09-17）中，` +
         `一个缺省成 core 的进程抢占了共享 LevelDB 锁，核心与部署全部失败。` +
-        `请通过部署脚本启动槽位（core / chat-proxy 都会显式声明角色）。`
+        `请通过部署脚本启动槽位（core / chat-proxy / app-runtime 都会显式声明角色）。`
     );
   }
   return "core";
@@ -84,7 +85,7 @@ export function resetRuntimeRoleForTesting(role?: NoloRuntimeRole | null) {
 
 /**
  * 唯一需要回答的问题：本进程是否拥有共享 DB。
- * core 拥有；chat-proxy 不碰。后台 worker 只随 core 启动，因此不再单列谓词。
+ * 只有 core 拥有；chat-proxy 与 app-runtime 均不碰。后台 worker 只随 core 启动。
  */
 export function shouldOpenDatabase(
   role: NoloRuntimeRole = getRuntimeRole()

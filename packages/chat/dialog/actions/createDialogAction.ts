@@ -1,6 +1,7 @@
 // 文件路径: packages/chat/dialog/actions/createDialogAction.ts
 
 import { selectIdentityUserId } from "identity/selectors";
+import { applyPlatformAgentOverrides } from "agent-runtime/platformAgentCatalogOverrides";
 import { isRecord } from "core/isRecord";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { extractCustomId } from "core/prefix";
@@ -20,8 +21,8 @@ import { emitUserDataUpdated } from "database/userDataEvents";
 import { formatLocalDate, formatLocalIso } from "core/dateDisplay";
 import { prepareAndPersistMessage } from "chat/messages/messageSlice";
 
-import type { Agent, DialogConfig } from "app/types";
-import { isDevelopment } from "app/utils/env";
+import type { Agent, DialogConfig } from "app-contracts/types";
+import { isDevelopment } from "app-contracts/env";
 import type { UiOption } from "chat/messages/types";
 import {
   uiAskChoiceFunc,
@@ -48,7 +49,7 @@ interface AgentGreetingConfig {
 }
 
 interface CreateDialogArgs {
-  cybots?: string[];
+  agentKeys?: string[];
   /** Ordinary entry points use auto; explicit Agent entry points use fixed. */
   agentMode?: "auto" | "fixed";
   autoRoute?: {
@@ -75,8 +76,8 @@ interface CreateDialogArgs {
   skipAgentConfigRead?: boolean;
   optimisticReturnBeforeWrite?: boolean;
   preferredServerOrigin?: string | null;
-  extraReferences?: import("app/types").ReferenceItem[];
-  runtimeBinding?: import("app/types").DialogRuntimeBinding;
+  extraReferences?: import("app-contracts/types").ReferenceItem[];
+  runtimeBinding?: import("app-contracts/types").DialogRuntimeBinding;
 }
 
 const LOCAL_OWNER_DIALOG_PREFIXES = ["agent-local-"];
@@ -86,9 +87,9 @@ const LOCAL_OWNER_DIALOG_PREFIXES = ["agent-local-"];
  * (e.g. `agent-local-*`). Such dialogs must always be
  * owned by `"local"`, even when an account is currently logged in.
  */
-export const isLocalOwnerDialogAgents = (cybots: readonly string[]): boolean => {
-  if (!Array.isArray(cybots)) return false;
-  for (const agentKey of cybots) {
+export const isLocalOwnerDialogAgents = (agentKeys: readonly string[]): boolean => {
+  if (!Array.isArray(agentKeys)) return false;
+  for (const agentKey of agentKeys) {
     if (typeof agentKey !== "string") continue;
     for (const prefix of LOCAL_OWNER_DIALOG_PREFIXES) {
       if (agentKey.startsWith(prefix)) return true;
@@ -108,7 +109,7 @@ export const createDialogAction = async (
   thunkApi: any
 ) => {
   const {
-    cybots: requestedCybots = [],
+    agentKeys: requestedAgentKeys = [],
     agentMode: requestedAgentMode,
     autoRoute,
     category,
@@ -125,12 +126,12 @@ export const createDialogAction = async (
   const { dispatch: dispatchRaw, getState, extra } = thunkApi as any;
   const dispatch = dispatchRaw as any;
   const agentMode =
-    requestedAgentMode ?? (requestedCybots.length > 0 ? "fixed" : "auto");
-  const cybots = agentMode === "auto" ? [] : requestedCybots;
-  const agentKey = cybots[0];
+    requestedAgentMode ?? (requestedAgentKeys.length > 0 ? "fixed" : "auto");
+  const agentKeys = agentMode === "auto" ? [] : requestedAgentKeys;
+  const agentKey = agentKeys[0];
   const currentUserId =
     (selectIdentityUserId(getState()) as string | null | undefined) ?? null;
-  const isDeviceLocalDialog = isLocalOwnerDialogAgents(cybots);
+  const isDeviceLocalDialog = isLocalOwnerDialogAgents(agentKeys);
   // Per M1-C owner rules:
   //   1. dialogs referencing agent-local- are always "local",
   //      even when an account is logged in.
@@ -166,7 +167,7 @@ export const createDialogAction = async (
     ).unwrap().catch(() => null)) as
       | (Agent & { greeting?: string | AgentGreetingConfig })
       | null;
-    return existing;
+    return existing ? applyPlatformAgentOverrides(existing, agentKey) : null;
   };
 
   const canSkipAgentConfigRead =
@@ -183,7 +184,7 @@ export const createDialogAction = async (
   const shouldUseRelationshipGreeting = shouldUseRecentRelationshipRecap({
     userId,
     agentKey,
-    agentsCount: cybots.length,
+    agentsCount: agentKeys.length,
     inheritFromDialogKey,
     skipGreeting: args.skipGreeting,
     triggerType,
@@ -291,7 +292,7 @@ export const createDialogAction = async (
     dbKey: dialogPath,
     userId,
     agentMode,
-    cybots,
+    agentKeys,
     ...(agentMode === "fixed" && agentKey ? { primaryAgentKey: agentKey } : {}),
     ...(agentMode === "auto" && autoRoute ? { autoRoute } : {}),
     title,
@@ -435,7 +436,7 @@ export const createDialogAction = async (
           message: {
             role: "tool",
             toolName: uiAskChoiceFunctionSchema.name,
-            cybotKey: agentKey,
+            agentKey: agentKey,
             content: toolResult.rawData as any,
             displayData: toolResult.displayData,
           },
@@ -453,7 +454,7 @@ export const createDialogAction = async (
           message: {
             content: effectiveCfg.text,
             role: "assistant",
-            cybotKey: agentKey,
+            agentKey: agentKey,
           },
           dialogConfig: {
             id: dialogId,

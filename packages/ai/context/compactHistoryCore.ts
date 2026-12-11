@@ -28,10 +28,10 @@ export function resolveCompactHistory<T extends SummarySourceMessageInput>(rows:
 }
 
 export function prepareCompactHistory<T extends CompactionRequestMessage>(input: CompressionInput, source: SummarySourceMessageInput[],
-  project: (row: CompressionInput["allMsgs"][number]) => T, window = input.contextWindow, canonicalizeToolName?: (name: string) => string) {
+  project: (row: CompressionInput["allMsgs"][number]) => T, window = input.contextWindow, canonicalizeToolName?: (name: string) => string, focusInstruction?: string) {
   const plan = planCompression(input);
   const request = plan.shouldCompress && plan.msgsToCompress.length ? buildHistoricalCompactionRequest({
-    msgsToCompress: plan.msgsToCompress.map(project), previousSummary: input.summary, contextWindow: window, canonicalizeToolName,
+    msgsToCompress: plan.msgsToCompress.map(project), previousSummary: input.summary, contextWindow: window, canonicalizeToolName, focusInstruction,
   }) : undefined;
   function ready() {
     if (request?.status !== "ready") throw new Error("Compaction request not ready");

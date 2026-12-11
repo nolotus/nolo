@@ -77,12 +77,12 @@ const buildOpenAIImageLlmContext = ({
 export const openAIGptImageFunctionSchema = {
   name: "openAIGptImage",
   description: [
-    "使用 OpenAI GPT Image 1.5 生成或编辑图片。",
+    "使用 OpenAI GPT Image 2.6 生成或编辑图片（生图走 flare，改图走 sunburst）。",
     "",
     "使用建议（面向模型）：",
-    "1. 当用户要为当前项目生成插画、封面、配图、海报、Logo 草图、背景素材时，优先使用本工具。",
-    "2. 如果用户提供了现有图片并要求改图、延展、换背景、加元素，也使用本工具，并在 images 中显式传入相关图片。",
-    "3. 这是单轮图片生成/编辑工具；如果只是分析图片内容，不要调用它。",
+    "1. 当用户要为当前项目生成插画、封面、配图、海报、Logo 草图、背景素材时，可使用本工具。",
+    "2. 如果用户提供了现有图片并要求改图、延展、换背景、加元素或 mask 蒙版重绘，也在 images 中显式传入相关图片。",
+    "3. 如果只是分析图片内容，不要调用它。",
     "",
     "关于 images：",
     "- 不传 images：文生图。",
@@ -154,14 +154,14 @@ export const openAIGptImageGenerateFunctionSchema = {
   ...openAIGptImageFunctionSchema,
   name: "openAIGptImageGenerate",
   description:
-    "使用 OpenAI GPT Image 2 生成新图片。适合文生图，以及把参考图作为灵感来源生成新画面。参考图请使用已上传的站内附件或 Base64 图片（每张最多 5 MiB，合计最多 20 MiB）；外部图片请先上传。GPT Image 2 当前不支持 transparent background，默认传 background: \"opaque\"。如果 outputFormat 是 png（或未显式改成 jpeg/webp），不要传 outputCompression。",
+    "使用 OpenAI GPT Image 2.6（flare）生成新图片。适合低成本快速多图草图（quality: \"low\", n > 1）、插画/摄影风格探索，以及参考图生新图。支持 background: \"transparent\"（需搭配 outputFormat: \"png\" 或 \"webp\"）。参考图请使用已上传的站内附件或 Base64（单张 ≤ 5 MiB，合计 ≤ 20 MiB）。如果 outputFormat 是 png（或未显式改成 jpeg/webp），不要传 outputCompression。",
 };
 
 export const openAIGptImageEditFunctionSchema = {
   ...openAIGptImageFunctionSchema,
   name: "openAIGptImageEdit",
   description:
-    "使用 OpenAI GPT Image 2 编辑现有图片。适合单图编辑、多图参考合成，以及带 mask 的精确修改。优先复用用户已上传的原始 http(s) 图片 URL，不要自己手写 data URL 或重编码缩略图。GPT Image 2 当前不支持 transparent background，默认传 background: \"opaque\"。如果 outputFormat 是 png（或未显式改成 jpeg/webp），不要传 outputCompression。",
+    "使用 OpenAI GPT Image 2.6（sunburst）编辑现有图片。适合带 mask 蒙版的像素级局部重绘、多图参考合成与风格迁移。支持 background: \"transparent\"（需搭配 outputFormat: \"png\" 或 \"webp\"）。优先复用用户已上传或上一轮生成的原始 http(s) 图片 URL，不要手写 data URL 或重编码缩略图。如果 outputFormat 是 png（或未显式改成 jpeg/webp），不要传 outputCompression。",
 };
 
 const runOpenAIImageTool = async (

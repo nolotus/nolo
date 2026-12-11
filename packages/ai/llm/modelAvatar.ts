@@ -165,7 +165,7 @@ export async function getModelAvatarComponent(
   if (m.includes("qwen")) return get("qwen");
   if (m.includes("grok")) return get("grok");
   if (m.includes("mistral") || m.includes("mixtral")) return get("mistral");
-  if (m.includes("llama") || m.includes("meta/")) return get("llama");
+  if (m.includes("llama") || m.includes("meta/") || m.includes("muse-")) return get("llama");
   if (m.includes("kimi")) return get("kimi");
   if (m.includes("moonshot")) return get("moonshot");
   if (m.includes("minimax") || m.includes("abab")) return get("minimax");

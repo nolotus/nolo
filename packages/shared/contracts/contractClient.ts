@@ -16,7 +16,7 @@ import {
   type ApiRequestDispatcher,
   type ApiResult,
   type CallApiProcedureOptions,
-} from "desktop-runtime/apiContract";
+} from "./apiContract";
 
 const DEFAULT_IN_PROCESS_BASE_URL = "http://nolo.internal";
 

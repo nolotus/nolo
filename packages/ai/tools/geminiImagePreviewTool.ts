@@ -11,9 +11,10 @@ import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedString } from "core/trimmedString";
 import { selectIdentityUserId } from "identity/selectors";
 
-const DEFAULT_GEMINI_IMAGE_MODEL = "gemini-nano-banana-2.1" as const;
+const DEFAULT_GEMINI_IMAGE_MODEL = "gemini-nano-banana-3" as const;
 
 type GeminiImageModel =
+    | "gemini-nano-banana-3"
     | "gemini-3.1-flash-lite-image"
     | "gemini-nano-banana-2.1"
     | "gemini-3-pro-image";
@@ -35,7 +36,10 @@ type GeminiImageCommonArgs = {
     prompt: string;
     images?: GeminiImageArg[];
     aspectRatio?: string;
-    imageSize?: "1K" | "2K" | "4K";
+    imageSize?: "1K" | "2K" | "4K" | "8K";
+    background?: "auto" | "opaque" | "transparent";
+    task?: "SVG_LAYERING" | "UPSCALE";
+    previousInteractionId?: string;
 };
 
 const selectUserIdFromState = (state: any): string | null => {
@@ -100,6 +104,14 @@ const buildGeminiImageLlmContext = ({
         if (fileUrl) lines.push(`- url: ${fileUrl}`);
         if (originalName) lines.push(`- name: ${originalName}`);
         if (prompt) lines.push(`- prompt: ${prompt}`);
+    }
+
+    const interactionId = asOptionalTrimmedString(result?.interactionId);
+    if (interactionId) {
+        lines.push(`- interactionId: ${interactionId}`);
+        lines.push(
+            "For follow-up multi-turn edits to this image, pass this exact interactionId as previousInteractionId to preserve layout and thought_signature state without re-uploading the image."
+        );
     }
 
     return lines.join("\n");
@@ -214,17 +226,13 @@ export const geminiFlashLiteImageFunctionSchema = {
 export const geminiFlashImageFunctionSchema = {
     name: "geminiFlashImage",
     description: [
-        "使用 Gemini 3.1 Flash 图片模型，根据文字说明和可选的输入图片生成图像。",
+        "使用 Google Nano Banana 3（gemini-nano-banana-3）进行文生图、有状态连续多轮改图、透明背景 PNG、可编辑分层 SVG 与最高 8K 超清输出。",
         "",
         "使用建议（面向模型）：",
-        "1. 当用户只是描述希望生成怎样的图片（当前轮没有图片或不需要基于现有图片做复杂编辑）时，优先使用本工具。",
-        "2. 当用户上传了一张或多张图片，只需要做简单的风格调整、颜色修改、加一些小元素时，也可以使用本工具，并在 images 中显式传入这些图片。",
-        "3. 如果用户明确要进行复杂编辑、精细修图或多图合成，再考虑使用 geminiProImagePreview。",
-        "",
-        "关于 images：",
-        "- 如果是纯文生图：可以不传 images 字段，或传空数组。",
-        "- 如果要参考当前对话中用户上传的图片：请在调用时显式构造 images 数组，",
-        "  对每一张图片，将该图片在消息中的 image_url.url（或对应的 Base64/dataURL）填入 images[*].data。",
+        "1. 默认主力生图与改图工具：特别适合中文/多语言文字排版、HEX 色号与字体控制、海报设计、透明背景素材、自然语言对象级局部编辑、高清大图。",
+        "2. 连续多轮改图（重要）：如果本轮是对上一轮本工具生成图片的修改，务必传入上一轮返回的 previousInteractionId，并尽量原样保留用户的视觉修改细节，服务端会自动继承原图结构与 thought_signature，不要重新上传成品图。",
+        "3. 首轮参考外部图：若用户上传了参考图，再通过 images 数组传入 image_url.url。",
+        "4. 特殊输出模式：透明底传 background: \"transparent\"；可编辑分层矢量传 task: \"SVG_LAYERING\"；超分放大传 task: \"UPSCALE\"。",
     ].join("\n"),
     parameters: {
         type: "object",
@@ -232,11 +240,16 @@ export const geminiFlashImageFunctionSchema = {
             prompt: {
                 type: "string",
                 description: [
-                    "描述要生成图片的文字提示。",
+                    "描述要生成或修改图片的文字提示。连续改图时请原样保留用户的视觉细节。",
                     "示例：",
-                    '  - "生成一只坐在沙发上的可爱橘猫，卡通风格"',
-                    '  - "给用户上传的这张头像加一个圣诞帽，并做成卡通风格"',
+                    '  - "生成一张中文科技峰会海报，主标题「未来已来」，主色调 #1E40AF"',
+                    '  - "把霓虹灯文字改成「NOLO」，整体光线调成蓝调时刻，其余保持不变"',
                 ].join("\n"),
+            },
+            previousInteractionId: {
+                type: "string",
+                description:
+                    "上一轮 Nano Banana 3 返回的 interactionId。用于有状态多轮连续编辑，传入后无需再重复传上一轮图片。",
             },
             images: {
                 type: "array",
@@ -286,7 +299,17 @@ export const geminiFlashImageFunctionSchema = {
             imageSize: {
                 type: "string",
                 description:
-                    '生成图片的分辨率大小，支持 "1K" | "2K" | "4K"。不指定则默认 "2K"。',
+                    '生成图片的分辨率大小，支持 "1K" | "2K" | "4K" | "8K"。不指定则默认 "2K"。',
+            },
+            background: {
+                type: "string",
+                description:
+                    '背景模式，支持 "auto" | "opaque" | "transparent"。需要透明底 PNG 抠图/贴纸素材时传 "transparent"。',
+            },
+            task: {
+                type: "string",
+                description:
+                    '可选高级任务模式：省略为常规生图/改图；"SVG_LAYERING" 输出可编辑分层 SVG；"UPSCALE" 进行高清超分放大。',
             },
         },
         required: ["prompt"],
@@ -389,7 +412,15 @@ const createGeminiImageExecutor =
             thunkApi: any,
             context?: ToolExecutorContext
         ): Promise<{ rawData: any; displayData: string; llmContext?: unknown }> => {
-            const { prompt, images = [], aspectRatio, imageSize } = args;
+            const {
+                prompt,
+                images = [],
+                aspectRatio,
+                imageSize,
+                background,
+                task,
+                previousInteractionId,
+            } = args;
 
             const trimmedPrompt = prompt?.trim();
             if (!trimmedPrompt) {
@@ -406,7 +437,18 @@ const createGeminiImageExecutor =
             const result = await callToolApi(
                 thunkApi,
                 MEDIA_API_PATHS.image,
-                { provider: "gemini", prompt: trimmedPrompt, images, aspectRatio, imageSize, model, dialogId },
+                {
+                    provider: "gemini",
+                    prompt: trimmedPrompt,
+                    images,
+                    aspectRatio,
+                    imageSize,
+                    background,
+                    task,
+                    previousInteractionId,
+                    model,
+                    dialogId,
+                },
                 { withAuth: true }
             );
 
@@ -457,11 +499,11 @@ export const geminiFlashLiteImageFunc = createGeminiImageExecutor(
 
 /**
  * geminiFlashImage:
- * - 使用 gemini-nano-banana-2.1
- * - 适用于文生图或轻量级基于图片的修改
+ * - 使用 gemini-nano-banana-3（Nano Banana 3）
+ * - 支持文生图、Interactions API 有状态连续编辑、透明底、SVG 分层与 8K 输出
  */
 export const geminiFlashImageFunc = createGeminiImageExecutor(
-    "gemini-nano-banana-2.1"
+    "gemini-nano-banana-3"
 );
 
 /**

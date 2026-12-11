@@ -110,7 +110,11 @@ export const PLATFORM_HOSTED_GEMINI_4_CARBON_MODEL = "gemini-4-carbon";
 // 平台 id 与上游 id 同构，不需要 upstreamModelId remap。
 export const PLATFORM_HOSTED_GEMINI_4_NEON_MODEL = "gemini-4-neon";
 export const PLATFORM_HOSTED_GEMINI_FLASH_IMAGE_MODEL = "gemini-3.1-flash-image";
-// Nano Banana 2.1（2026-10-06 GA，官方新代码默认档）：id 无 preview 后缀。
+// Nano Banana 3（2026-12 GA，Google 最新全能图片生成与连续编辑模型）：
+// 支持原生 Interactions API（previous_interaction_id）、透明底、SVG_LAYERING、8K。
+export const PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL =
+  "gemini-nano-banana-3";
+// Nano Banana 2.1（2026-10-06 GA，已被 Nano Banana 3 接替；保留条目供存量记录兼容）。
 export const PLATFORM_HOSTED_GEMINI_NANO_BANANA_21_MODEL =
   "gemini-nano-banana-2.1";
 export const PLATFORM_HOSTED_GEMINI_PRO_IMAGE_MODEL = "gemini-3-pro-image";
@@ -125,6 +129,23 @@ export const PLATFORM_HOSTED_MIMO_FLASH_MODEL = "mimo-v2.6-flash";
 export const PLATFORM_HOSTED_MIMO_PRO_MODEL = "mimo-v2.6-pro";
 export const PLATFORM_HOSTED_MIMO_PRO_ULTRASPEED_MODEL =
   "mimo-v2.6-pro-ultraspeed";
+
+/**
+ * Meta Muse Ember 1.1（2026-12-08 发布，Cloudflare AI 上游）：
+ * 官方模型页：developers.cloudflare.com/ai/models/meta/muse-ember-1.1/（2026-12-09 核对），
+ * CF catalog id 是 `meta/muse-ember-1.1`，支持 Chat Completions 与 Responses，
+ * 零数据留存（Zero data retention: Yes）。
+ */
+export const PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL = "muse-ember-1.1";
+export const CLOUDFLARE_MUSE_EMBER_1_1_UPSTREAM_MODEL_ID = "meta/muse-ember-1.1";
+
+/**
+ * MiniMax M4（2026-12-03 发布，Cloudflare AI 上游）：
+ * 官方模型页：developers.cloudflare.com/ai/models/minimax/m4/（2026-12-09 核对），
+ * CF catalog id 是 `minimax/m4`，支持 Chat Completions 与 Anthropic Messages。
+ */
+export const PLATFORM_HOSTED_MINIMAX_M4_MODEL = "minimax-m4";
+export const CLOUDFLARE_MINIMAX_M4_UPSTREAM_MODEL_ID = "minimax/m4";
 
 export const PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL = "deepseek-flash";
 /** @deprecated use PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL */
@@ -166,6 +187,15 @@ export const OPENAI_GPT_6_1_TERRA_UPSTREAM_MODEL_ID = "gpt-6.1-terra";
  */
 export const CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE =
   "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/responses";
+
+/**
+ * Cloudflare AI 统一 Chat Completions 端点占位模板。
+ * 静态真值表由浏览器/服务端共享，禁止在模块求值时读取 process.env 也不得硬编码账号。
+ * 契约：运行时由服务端 resolver 将 `{account}` 替换为 CLOUDFLARE_ACCOUNT_ID；
+ * 客户端直连解析器（resolvePlatformChatCompletionsEndpoint）绝不下发此模板。
+ */
+export const CLOUDFLARE_AI_CHAT_COMPLETIONS_ENDPOINT_TEMPLATE =
+  "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions";
 
 /**
  * 平台托管上游 id（credential / usage 白名单 / keyName 共用）。
@@ -380,7 +410,16 @@ export const PLATFORM_HOSTED_ROUTING_TABLE: Readonly<
     wire: "chat.completions",
     agentRunHosted: true,
   },
-  // Gemini Nano Banana 2.1（图片线唯一在售档）-> Google official OpenAI-compatible endpoint
+  // Gemini Nano Banana 3（图片线最新主力档）-> Google official OpenAI-compatible endpoint
+  [PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL]: {
+    endpoint:
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    usageProvider: "google",
+    keyName: "google",
+    wire: "chat.completions",
+    agentRunHosted: true,
+  },
+  // Gemini Nano Banana 2.1（图片线旧代，保留路由供存量记录兼容）-> Google official OpenAI-compatible endpoint
   [PLATFORM_HOSTED_GEMINI_NANO_BANANA_21_MODEL]: {
     endpoint:
       "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -598,6 +637,29 @@ export const PLATFORM_HOSTED_ROUTING_TABLE: Readonly<
     endpoint: "https://api.xiaomimimo.com/v1/chat/completions",
     usageProvider: "mimo",
     keyName: "mimo",
+    wire: "chat.completions",
+    agentRunHosted: true,
+  },
+  // Meta Muse Ember 1.1 -> Cloudflare AI 统一 Responses 端点（账号作用域模板，作 GCP Vertex 热备）。
+  // CF catalog id 为 `meta/muse-ember-1.1`，运行时由服务端将 `{account}` 替换为
+  // CLOUDFLARE_ACCOUNT_ID，缺账号或 CLOUDFLARE_API_TOKEN 一律 fail closed。
+  // 原生 Responses wire 才能跨轮保留 `reasoning.encrypted_content` 与 `prompt_cache_key`。
+  [PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL]: {
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_MUSE_EMBER_1_1_UPSTREAM_MODEL_ID,
+    wire: "responses",
+    agentRunHosted: true,
+  },
+  // MiniMax M4 -> Cloudflare AI 统一 Chat Completions 端点（账号作用域模板）。
+  // CF catalog id 为 `minimax/m4`，运行时由服务端将 `{account}` 替换为
+  // CLOUDFLARE_ACCOUNT_ID，缺账号或 CLOUDFLARE_API_TOKEN 一律 fail closed。
+  [PLATFORM_HOSTED_MINIMAX_M4_MODEL]: {
+    endpoint: CLOUDFLARE_AI_CHAT_COMPLETIONS_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_MINIMAX_M4_UPSTREAM_MODEL_ID,
     wire: "chat.completions",
     agentRunHosted: true,
   },

@@ -1,10 +1,8 @@
 import { getHostRuntimeExecutable } from "./agentRunProtocol";
-import { DEFAULT_LOCAL_API_ORIGIN } from "../core/localOrigins";
 import { parseAuthTokenUserId } from "core/authToken";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
-import { NOLO_CLUSTER_SERVERS } from "../database/config";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, realpathSync } from "node:fs";
@@ -24,21 +22,25 @@ function isCliArgs(value: ResolverInput): value is string[] {
   return Array.isArray(value);
 }
 
-function buildServerCandidates(values: Array<string | null | undefined>) {
-  return [...new Set(
-    values
-      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-      .map((value) => normalizeServerOrigin(value))
-  )];
+function readExplicitServerOption(args: string[]) {
+  return readOption(args, "--server-url") || readOption(args, "--server");
+}
+
+function pickSingleServerCandidate(values: Array<string | null | undefined>): string[] {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim().length > 0) {
+      const normalized = normalizeServerOrigin(value);
+      if (normalized) return [normalized];
+    }
+  }
+  return [normalizeServerOrigin(DEFAULT_NOLO_SERVER_URL)];
 }
 
 export function resolveServerUrl(env: EnvLike): string;
 export function resolveServerUrl(args: string[], env: EnvLike): string;
 export function resolveServerUrl(input: ResolverInput, env?: EnvLike) {
   if (isCliArgs(input)) {
-    const explicit =
-      readOption(input, "--server-url") ||
-      readOption(input, "--server");
+    const explicit = readExplicitServerOption(input);
     return normalizeServerOrigin(explicit) || resolveServerUrlFromEnv(env ?? {});
   }
   return resolveServerUrlFromEnv(input);
@@ -57,26 +59,24 @@ export function resolveServerCandidates(
 ) {
   if (isCliArgs(input)) {
     const env = (envOrPreferred ?? {}) as EnvLike;
-    const explicitServer = resolveServerUrl(input, env);
-    return buildServerCandidates([
+    const explicitServer = readExplicitServerOption(input);
+    return pickSingleServerCandidate([
       explicitServer,
       preferred?.trim(),
       env.NOLO_SERVER,
       env.BASE_URL,
       env.NOLO_SERVER_URL,
       DEFAULT_NOLO_SERVER_URL,
-      ...NOLO_CLUSTER_SERVERS,
     ]);
   }
 
   const env = input;
-  return buildServerCandidates([
+  return pickSingleServerCandidate([
     asOptionalTrimmedString(envOrPreferred),
     env.NOLO_SERVER,
     env.BASE_URL,
     env.NOLO_SERVER_URL,
     DEFAULT_NOLO_SERVER_URL,
-    ...NOLO_CLUSTER_SERVERS,
   ]);
 }
 
@@ -84,15 +84,13 @@ function resolveDeleteServerCandidatesFromEnv(
   env: EnvLike,
   ...preferredValues: Array<string | null | undefined>
 ) {
-  return buildServerCandidates([
+  return pickSingleServerCandidate([
     ...preferredValues,
     env.NOLO_SERVER,
     env.BASE_URL,
     env.NOLO_SERVER_URL,
     env.READ_DIALOG_BASE,
     DEFAULT_NOLO_SERVER_URL,
-    ...NOLO_CLUSTER_SERVERS,
-    DEFAULT_LOCAL_API_ORIGIN,
   ]);
 }
 
@@ -109,7 +107,7 @@ export function resolveDeleteServerCandidates(
 ) {
   if (isCliArgs(input)) {
     const env = (envOrPreferred ?? {}) as EnvLike;
-    const explicitServer = resolveServerUrl(input, env);
+    const explicitServer = readExplicitServerOption(input);
     return resolveDeleteServerCandidatesFromEnv(env, explicitServer, preferred?.trim());
   }
   const env = input;
@@ -163,10 +161,18 @@ export function readOption(args: string[], flag: string) {
  * path, while `process.execPath` points at the real binary on disk. Source runs
  * under `bun` have a real `import.meta.url` ending in `.ts`.
  */
+export function isBunfsModuleUrl(url: string): boolean {
+  return (
+    url.startsWith("file:///$bunfs/root/") ||
+    url.startsWith("/$bunfs/root/") ||
+    /^file:\/\/\/[A-Za-z]:\/~BUN\/root\//i.test(url) ||
+    /^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/i.test(url)
+  );
+}
+
 export function isCompiledBinary(): boolean {
   try {
-    const url = import.meta.url;
-    return url.startsWith("file:///$bunfs/root/") || url.startsWith("/$bunfs/root/");
+    return isBunfsModuleUrl(import.meta.url);
   } catch {
     return false;
   }

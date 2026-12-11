@@ -1,4 +1,5 @@
 /** Pure cross-runtime MCP contract. No I/O, SDK, secret resolution or authorization. */
+import { clonePlainValue } from "./clonePlainValue";
 import type { CredentialRef } from "./credentialBroker";
 
 export const MCP_CONNECTION_SCHEMA_VERSION = 1 as const;
@@ -235,7 +236,7 @@ function matches(schema: ContractSchema, value: unknown): boolean {
   switch (schema.type) {
     case "string":
       return typeof value === "string" && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity) &&
-        (!schema.pattern || new RegExp(schema.pattern, "u").test(value));
+        (!schema.pattern || getCachedPatternRegex(schema.pattern).test(value));
     case "integer":
       return typeof value === "number" && Number.isSafeInteger(value) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
     case "boolean": return typeof value === "boolean";
@@ -266,10 +267,52 @@ function isBoundedJson(value: unknown, depth = 0, budget = { nodes: 0, chars: 0 
     return budget.chars <= 262144 && isBoundedJson(descriptor.value, depth + 1, budget);
   });
 }
+const MAX_PATTERN_REGEX_CACHE = 64;
+const patternRegexCache = new Map<string, RegExp>();
+function getCachedPatternRegex(pattern: string): RegExp {
+  const hit = patternRegexCache.get(pattern);
+  if (hit) return hit;
+  const compiled = new RegExp(pattern, "u");
+  if (patternRegexCache.size >= MAX_PATTERN_REGEX_CACHE) {
+    const oldest = patternRegexCache.keys().next().value;
+    if (oldest !== undefined) patternRegexCache.delete(oldest);
+  }
+  patternRegexCache.set(pattern, compiled);
+  return compiled;
+}
+
+/** Clones a value already validated by isBoundedJson (plain JSON, finite numbers, no cycles/getters). */
+function cloneValidatedJson(value: unknown): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Object.is(value, -0) ? 0 : value;
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) {
+      out[i] = i in value && value[i] !== undefined ? cloneValidatedJson(value[i]) : null;
+    }
+    return out;
+  }
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const v = record[key];
+    if (v === undefined) continue;
+    const cloned = cloneValidatedJson(v);
+    if (key === "__proto__") {
+      Object.defineProperty(out, key, { value: cloned, enumerable: true, writable: true, configurable: true });
+    } else {
+      out[key] = cloned;
+    }
+  }
+  return out;
+}
+
 function parse<T>(schema: ContractSchema, value: unknown): McpResult<T> {
   if (!isBoundedJson(value) || !matches(schema, value)) return failure("invalid_input");
   // Snapshot validated data to break aliases with caller-owned input.
-  return { ok: true, value: JSON.parse(JSON.stringify(value)) as T };
+  return { ok: true, value: cloneValidatedJson(value) as T };
 }
 /** Runtime semantic checks are mandatory in addition to JSON Schema shape validation. */
 export function parseMcpConnectionWrite(value: unknown): McpResult<McpConnectionWrite> {
@@ -460,7 +503,7 @@ export function toMcpConnectionSummary(connection: McpConnection): McpConnection
     schemaVersion: 1, id: connection.id, label: connection.label, enabled: connection.enabled, revision: connection.revision,
     ...(connection.presetId ? { presetId: connection.presetId } : {}),
     allowedToolNames: [...connection.allowedToolNames],
-    readPolicies: structuredClone(connection.readPolicies),
+    readPolicies: clonePlainValue(connection.readPolicies),
     placement: connection.placement.kind === "machine" ? { kind: "machine", machineId: connection.placement.machineId } : { kind: connection.placement.kind },
     transportKind: connection.transport.kind, authKind: connection.auth.kind,
     ...(connection.toolAccessMode ? { toolAccessMode: connection.toolAccessMode } : {}),

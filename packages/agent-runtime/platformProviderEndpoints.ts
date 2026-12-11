@@ -177,6 +177,11 @@ export function resolvePlatformChatCompletionsEndpoint(
     // chat.completions 端点下发给请求构建器（否则会发出 OpenAI 兼容体打到
     // Messages 线上，属静默错路由）。
     if (route && route.wire === "chat.completions") {
+      // 账号作用域模板（如 Cloudflare AI 统一 Chat Completions）含 `{account}`，
+      // 账号只在服务端 runtime 解析，客户端直连选择器绝不下发模板 URL。
+      if (route.endpoint.includes(CLOUDFLARE_ACCOUNT_ID_PLACEHOLDER)) {
+        return undefined;
+      }
       return route.endpoint;
     }
     // 非 chat 协议（responses / anthropic.messages / 未来新 wire）或未识别模型
@@ -208,10 +213,15 @@ export function resolvePlatformProxyChatGatewayEndpoint(
   const aliased = PLATFORM_PROVIDER_ENDPOINT_ALIASES[key] ?? key;
   if (aliased !== "nolo") return undefined;
   const route = resolvePlatformHostedRouting(model);
-  // 只给服务端确实实现了 adapter 的线标记：目前仅 Cloudflare Messages
-  // （anthropic.messages）。其它 key 的 messages 路由（若将来出现）服务端会显式
-  // unsupported_key 拒绝，客户端也不该给出可路由的假象。
-  return route?.wire === "anthropic.messages" && route.keyName === "cloudflare"
+  // 只给服务端确实实现了账号作用域解析的线标记：Cloudflare Messages
+  // （anthropic.messages）与 Cloudflare Chat Completions（chat.completions +
+  // `{account}` 模板）。其它 key 的路由服务端会显式拒绝，客户端也不给可路由假象。
+  const isCloudflareAccountScopedChat =
+    route?.keyName === "cloudflare" &&
+    (route.wire === "anthropic.messages" ||
+      (route.wire === "chat.completions" &&
+        route.endpoint.includes(CLOUDFLARE_ACCOUNT_ID_PLACEHOLDER)));
+  return isCloudflareAccountScopedChat
     ? PLATFORM_HOSTED_CHAT_GATEWAY_MARKER
     : undefined;
 }

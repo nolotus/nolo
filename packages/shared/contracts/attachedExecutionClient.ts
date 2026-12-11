@@ -12,7 +12,7 @@ import {
   callApiProcedure,
   type ApiResult,
   type CallApiProcedureOptions,
-} from "desktop-runtime/apiContract";
+} from "./apiContract";
 import {
   readAttachedExecutionEventsContract,
   readAttachedExecutionReceiptContract,

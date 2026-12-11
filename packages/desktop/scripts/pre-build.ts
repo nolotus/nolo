@@ -384,12 +384,23 @@ const copyBundledAssets = async () => {
   );
 };
 
+import {
+  UNUSED_PUBLIC_ART_900_VARIANTS,
+  UNUSED_PUBLIC_ART_FILES,
+} from "./trim-linux-payload";
+
+const UNUSED_PUBLIC_ART_SET = new Set<string>([
+  ...UNUSED_PUBLIC_ART_FILES,
+  ...UNUSED_PUBLIC_ART_900_VARIANTS,
+]);
+
 const copyTopLevelPublicFiles = async () => {
   const entries = await readdir(sourcePublicDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (entry.name === "meta.json") continue;
     if (entry.name.endsWith(".map")) continue;
+    if (UNUSED_PUBLIC_ART_SET.has(entry.name)) continue;
 
     const sourcePath = join(sourcePublicDir, entry.name);
     const targetPath = join(desktopPublicDir, entry.name);

@@ -15,7 +15,7 @@
  * 四条装配线无条件注入）：本 skill 的正文直接**引用该常量**，不再维护第二份口径。
  * 相应地它退出了默认提示与市场目录——
  * `ai/tools/agentSkillConfig.DEFAULT_RECOMMENDED_SKILL_SLUGS` 已不含本 slug，
- * `ai/agent/web/skillExploreDirectory.PLATFORM_CORE_SKILL_SLUGS` 把它挡在市场目录
+ * `ai-web/agent/skillExploreDirectory.PLATFORM_CORE_SKILL_SLUGS` 把它挡在市场目录
  * （含搜索）之外，因此 agent 配置里的 `disabled` 也关不掉规程本身（规程由系统层
  * 注入，不读 skill 配置）。注册表条目、slug / skillId / page-key 解析与 legacy
  * 引用读取保持原样（loadSkill 仍能取回本 skill 内容）。

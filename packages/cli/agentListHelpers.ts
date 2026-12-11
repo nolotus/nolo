@@ -1,4 +1,5 @@
 import { normalizeListAgentsKeys } from "core/listAgentsKeys";
+import { USER_SHORTCUTS_PATH, normalizeUserShortcuts } from "core/userShortcuts";
 import type { CliKvDb } from "./client/hybridRecordStore";
 import type { CliFetchImpl } from "./cliFetch";
 import {
@@ -198,6 +199,76 @@ export function sortListedAgents(agents: ListedAgent[]) {
     const ta = a.updatedAt == null ? 0 : new Date(a.updatedAt).getTime();
     const tb = b.updatedAt == null ? 0 : new Date(b.updatedAt).getTime();
     return tb - ta;
+  });
+  return agents;
+}
+
+/**
+ * Fetches user-scoped shortcuts from `GET /api/v1/users/me/shortcuts` and
+ * returns a rank map for `type === "agent"` entries (higher rank = earlier in
+ * the user's shortcut list). Always fails open to `{}` so offline/older
+ * servers never degrade agent listing or TUI catalog loading.
+ */
+export async function fetchAgentShortcutRankMap(args: {
+  serverUrl: string;
+  authToken: string;
+  fetchImpl?: CliFetchImpl;
+}): Promise<Record<string, number>> {
+  const { serverUrl, authToken, fetchImpl = fetch } = args;
+  const base = typeof serverUrl === "string" ? serverUrl.trim().replace(/\/+$/, "") : "";
+  if (!base || !authToken) return {};
+  try {
+    const res = await fetchImpl(`${base}${USER_SHORTCUTS_PATH}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as { items?: unknown };
+    const agentShortcuts = normalizeUserShortcuts(data?.items).filter(
+      (item) => item.type === "agent",
+    );
+    const ranks: Record<string, number> = {};
+    const total = agentShortcuts.length;
+    for (let i = 0; i < total; i++) {
+      const key = agentShortcuts[i]!.key;
+      ranks[key] = total - i;
+    }
+    return ranks;
+  } catch {
+    return {};
+  }
+}
+
+export function resolveListedAgentShortcutRank(
+  agent: Pick<ListedAgent, "privateKey" | "publicKey" | "id">,
+  shortcutRanks: Record<string, number>,
+): number {
+  return (
+    shortcutRanks[agent.privateKey] ??
+    shortcutRanks[agent.publicKey] ??
+    shortcutRanks[agent.id] ??
+    0
+  );
+}
+
+/**
+ * Pins shortcut agents to the top in their exact shortcut order while
+ * preserving the relative order of non-shortcut agents.
+ */
+export function sortListedAgentsWithShortcuts(
+  agents: ListedAgent[],
+  shortcutRanks: Record<string, number>,
+): ListedAgent[] {
+  if (Object.keys(shortcutRanks).length === 0) return agents;
+  const originalIndex = new Map(agents.map((agent, i) => [agent, i]));
+  agents.sort((a, b) => {
+    const ra = resolveListedAgentShortcutRank(a, shortcutRanks);
+    const rb = resolveListedAgentShortcutRank(b, shortcutRanks);
+    if (ra !== rb) return rb - ra;
+    return (originalIndex.get(a) ?? 0) - (originalIndex.get(b) ?? 0);
   });
   return agents;
 }
@@ -446,80 +517,6 @@ export async function listRemoteAgentsAcrossServers(args: {
       .filter((agent): agent is ListedAgent => agent != null)
   );
   return { agents, failures: remoteResult.failures };
-}
-
-/**
- * 拉取用户收藏的 agent（web 收藏功能的同一 RPC：POST /rpc/listFavorites）。
- * 返回 agentKey → favoritedAt；多服务器合并取最新，无时间戳时以 1 标记。
- * 单个服务器失败静默跳过（目录展示不阻塞）。
- */
-export async function listFavoriteAgentIdsAcrossServers(args: {
-  authToken: string;
-  fetchImpl: CliFetchImpl;
-  serverUrls: string[];
-  /** Optional diagnostics; legacy callers still receive best-effort favorites. */
-  onFailure?: (serverUrl: string) => void;
-  /**
-   * Optional out-param: 服务端在**收藏写入时**采集的显示摘要（displayTitle /
-   * displayAvatarFileId）也一并带出来。
-   * 三态：displayTitle === undefined = 从未采集（老收藏记录）；"" = 采集过但为空。
-   * 老服务端不返回这些字段 → 这里就没有条目（向后兼容）。
-   */
-  summariesByKey?: Record<string, { displayTitle?: string; displayAvatarFileId?: string | null }>;
-}): Promise<Record<string, number>> {
-  const favoritedAtByKey: Record<string, number> = {};
-  await Promise.all(
-    args.serverUrls.map(async (serverUrl) => {
-      try {
-        const res = await args.fetchImpl(`${serverUrl}/rpc/listFavorites`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${args.authToken}`,
-          },
-          body: JSON.stringify({ targetType: "agent" }),
-        });
-        if (!res.ok) throw new Error("favorites request failed");
-        const data: any = await res.json();
-        if (!Array.isArray(data?.items) && !Array.isArray(data?.ids)) {
-          throw new Error("invalid favorites response");
-        }
-        const items = Array.isArray(data?.items) ? data.items : [];
-        for (const item of items) {
-          const id = typeof item?.id === "string" ? item.id : "";
-          if (!id) continue;
-          const at = Number(item?.favoritedAt) || 0;
-          favoritedAtByKey[id] = Math.max(
-            favoritedAtByKey[id] ?? 0,
-            at || Date.now(),
-          );
-          if (
-            args.summariesByKey &&
-            (item?.displayTitle !== undefined || item?.displayAvatarFileId !== undefined)
-          ) {
-            args.summariesByKey[id] = {
-              ...(typeof item?.displayTitle === "string"
-                ? { displayTitle: item.displayTitle }
-                : {}),
-              ...(item?.displayAvatarFileId !== undefined
-                ? { displayAvatarFileId: item.displayAvatarFileId }
-                : {}),
-            };
-          }
-        }
-        const ids = Array.isArray(data?.ids) ? data.ids : [];
-        for (const id of ids) {
-          if (typeof id === "string" && id && !(id in favoritedAtByKey)) {
-            favoritedAtByKey[id] = 1;
-          }
-        }
-      } catch {
-        args.onFailure?.(serverUrl);
-        // 单服务器失败不阻塞目录
-      }
-    }),
-  );
-  return favoritedAtByKey;
 }
 
 export async function decorateAgentsWithPublicStatusAcrossServers(args: {

@@ -1,4 +1,5 @@
 import { createTokenStatsKey } from "database/keys";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 
 
@@ -38,22 +39,29 @@ const iterateDb = async <T>(
   const { offset = 0, limit } = options;
   let count = 0;
 
-  try {
-    for await (const [_, value] of db.iterator(options)) {
-      if (filter(value)) {
-        if (count >= offset) {
-          records.push(value);
-          if (limit && records.length >= limit) {
-            break;
+  if (limit !== undefined && limit <= 0) return records;
+
+  await readIteratorWindow(
+    db.iterator({ fillCache: false, ...options }) as NextvCapableIterator,
+    {
+      batchSize: limit ? Math.min(256, Math.max(1, offset + limit)) : 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const value = chunk[i][1] as T;
+          if (filter(value)) {
+            if (count >= offset) {
+              records.push(value);
+              if (limit && records.length >= limit) {
+                return false;
+              }
+            }
+            count++;
           }
         }
-        count++;
-      }
-    }
-    return records;
-  } catch (err) {
-    throw err;
-  }
+      },
+    },
+  );
+  return records;
 };
 
 /**

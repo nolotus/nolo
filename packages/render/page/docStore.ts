@@ -614,12 +614,16 @@ export async function saveDocState(
       justSaved: true,
     }));
   } catch (e: any) {
-    setState((prev) => ({
-      ...prev,
-      isSaving: false,
-      saveError: e?.message || "保存失败",
-      justSaved: false,
-    }));
+    setState((prev) =>
+      prev.pageKey === pageKey
+        ? {
+            ...prev,
+            isSaving: false,
+            saveError: e?.message || "保存失败",
+            justSaved: false,
+          }
+        : prev
+    );
   }
 }
 

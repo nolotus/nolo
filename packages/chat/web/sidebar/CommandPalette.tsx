@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   Autocomplete as AriaAutocomplete,
   Dialog,

@@ -45,6 +45,24 @@ import {
   buildMotionPolishSkillContent,
 } from "./motionPolishSkill";
 import {
+  PRODUCT_DEMO_VIDEO_SKILL_ID,
+  PRODUCT_DEMO_VIDEO_SKILL_SLUG,
+  buildProductDemoVideoSkillConfig,
+  buildProductDemoVideoSkillContent,
+} from "./productDemoVideoSkill";
+import {
+  IMAGE_CREATION_SKILL_ID,
+  IMAGE_CREATION_SKILL_SLUG,
+  buildImageCreationSkillConfig,
+  buildImageCreationSkillContent,
+} from "./imageCreationSkill";
+import {
+  INSTRUCTION_AUDIT_SKILL_ID,
+  INSTRUCTION_AUDIT_SKILL_SLUG,
+  buildInstructionAuditSkillConfig,
+  buildInstructionAuditSkillContent,
+} from "./instructionAuditSkill";
+import {
   PLUGIN_CONFIGURATION_SKILL_SLUGS,
   buildPluginConfigurationSkillId,
   buildPluginConfigurationSkillPageKey,
@@ -254,6 +272,27 @@ const SOURCES: BuiltinSkillSource[] = [
     buildPageKey: (userId) => `page-${userId}-${MOTION_POLISH_SKILL_ID}`,
     buildConfig: buildMotionPolishSkillConfig,
     buildContent: buildMotionPolishSkillContent,
+  },
+  {
+    slugs: [PRODUCT_DEMO_VIDEO_SKILL_SLUG],
+    buildSkillId: () => PRODUCT_DEMO_VIDEO_SKILL_ID,
+    buildPageKey: (userId) => `page-${userId}-${PRODUCT_DEMO_VIDEO_SKILL_ID}`,
+    buildConfig: buildProductDemoVideoSkillConfig,
+    buildContent: buildProductDemoVideoSkillContent,
+  },
+  {
+    slugs: [IMAGE_CREATION_SKILL_SLUG],
+    buildSkillId: () => IMAGE_CREATION_SKILL_ID,
+    buildPageKey: (userId) => `page-${userId}-${IMAGE_CREATION_SKILL_ID}`,
+    buildConfig: buildImageCreationSkillConfig,
+    buildContent: buildImageCreationSkillContent,
+  },
+  {
+    slugs: [INSTRUCTION_AUDIT_SKILL_SLUG],
+    buildSkillId: () => INSTRUCTION_AUDIT_SKILL_ID,
+    buildPageKey: (userId) => `page-${userId}-${INSTRUCTION_AUDIT_SKILL_ID}`,
+    buildConfig: buildInstructionAuditSkillConfig,
+    buildContent: buildInstructionAuditSkillContent,
   },
   {
     slugs: WORKFLOW_GUIDANCE_SKILL_SLUGS,

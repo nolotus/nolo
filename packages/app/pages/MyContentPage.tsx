@@ -1,5 +1,5 @@
 // 我的内容页（MY_ROUTE_SECTIONS 体系的渲染实现：13 个路由中 12 个走这里，
-// /favorites 走 MyFavoritesPage）。
+// /favorites 已随旧版收藏退休改为重定向到 `/`）。
 //
 // ⚠️ 已进入**弃用状态**（2026-11-14），但**不能删**——原因不是感情，是测试覆盖：
 //   `e2e/attachments.spec.ts` 共 41 处 page.goto，其中 **11 处**访问本体系的路由

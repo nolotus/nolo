@@ -25,7 +25,18 @@ export function getCompactedArchiveBySourceHash(sourceHash?: string): CompactedA
     archiveBySourceHash.delete(sourceHash);
     return undefined;
   }
+  // Refresh LRU order on hit so hot archives are retained under capacity pressure.
+  archiveBySourceHash.delete(sourceHash);
+  archiveBySourceHash.set(sourceHash, hit);
   return hit;
+}
+
+export function __getCompactedArchiveCacheSizeForTests(): number {
+  return archiveBySourceHash.size;
+}
+
+export function __resetCompactedArchiveCacheForTests(): void {
+  archiveBySourceHash.clear();
 }
 
 export type CompactedArchiveResult = {
@@ -98,7 +109,14 @@ export function archiveCompactedHistorySlice(args: {
       messageCount: args.messages.length,
     };
     if (args.sourceHash) {
-      if (archiveBySourceHash.size >= MAX_ARCHIVE_CACHE_ENTRIES) archiveBySourceHash.clear();
+      if (archiveBySourceHash.has(args.sourceHash)) {
+        archiveBySourceHash.delete(args.sourceHash);
+      } else if (archiveBySourceHash.size >= MAX_ARCHIVE_CACHE_ENTRIES) {
+        const oldestHash = archiveBySourceHash.keys().next().value;
+        if (oldestHash !== undefined) {
+          archiveBySourceHash.delete(oldestHash);
+        }
+      }
       archiveBySourceHash.set(args.sourceHash, result);
     }
     return result;

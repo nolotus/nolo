@@ -1,7 +1,7 @@
 import { useDialogMessages } from "chat/messages/storeMessage";
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useEffect, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 
 import {
   clearForegroundExecutionClientState,
@@ -23,11 +23,12 @@ import {
   type RecoveryDisplayPhase,
 } from "./foregroundTurnRecoveryDisplay";
 import { observeForegroundTurnRecoveryWithRetry, shouldStartForegroundTurnRecovery } from "./foregroundTurnRecoveryObserver";
+import { useHasActiveBackgroundRun } from "./useAgentRuns";
 
 const RECOVERY_DISPLAY_DEFAULTS: Record<RecoveryDisplayPhase, string> = {
-  attaching: "正在接回回复…",
-  running: "服务器仍在生成…",
-  interrupted: "连接中断，回复状态未知。",
+  attaching: "正在同步回复…",
+  running: "正在后台继续生成…",
+  interrupted: "连接暂时中断，可点击刷新查看回复",
 };
 
 /**
@@ -62,7 +63,8 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
   const runtimeDialogKey = dialogConfig?.dbKey ?? null;
   const activeControllers = useActiveControllers(runtimeDialogKey);
   const recoveredForegroundTurn = useRecoveredForegroundTurn(runtimeDialogKey);
-  const hasLocalForegroundOwner = Object.keys(activeControllers).length > 0;
+  const hasActiveBackgroundRun = useHasActiveBackgroundRun(dialogId);
+  const hasLocalForegroundOwner = Object.keys(activeControllers).length > 0 || hasActiveBackgroundRun;
   const messages = useDialogMessages(dialogId);
 
   // Display-only local state for the reply-area hint. The durable store keeps
@@ -149,6 +151,7 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
       origin: String(server),
       dialogId,
       token,
+      retryAfterLifecycleDrop: true,
       callbacks: {
         onForegroundEvent: (event) => observeForegroundExecutionPayload(event),
         onLifecycle: () => setSawForegroundLifecycle(true),
@@ -171,6 +174,8 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
         },
         onDropped: () => setStreamDropped(true),
         onExhausted: () => {
+          // Final persisted check to catch replies that landed near the end of the retry window.
+          rereadPersistedMessages();
           // Bounded window ended with zero lifecycle evidence: the turn state
           // is unknown. Stop quietly — never claim a failure that was not seen.
           setAttachSettled(true);
@@ -221,6 +226,15 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
 
   if (!displayPhase) return null;
 
+  const isInterrupted = displayPhase === "interrupted";
+  const handleManualRefresh = () => {
+    void dispatch(
+      initMsgs({ dialogId, dialogKey: runtimeDialogKey ?? undefined }),
+    )
+      .unwrap()
+      .catch(() => {});
+  };
+
   return (
     <div
       role="status"
@@ -228,15 +242,62 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
       data-testid="foreground-turn-recovery"
       data-phase={displayPhase}
       style={{
-        padding: "6px 12px",
-        fontSize: 12,
-        opacity: 0.72,
-        textAlign: "center",
+        display: "flex",
+        justifyContent: "center",
+        padding: "8px 12px",
       }}
     >
-      {t(`foregroundTurnRecovery.${displayPhase}`, {
-        defaultValue: RECOVERY_DISPLAY_DEFAULTS[displayPhase],
-      })}
+      <div
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "5px 12px",
+          borderRadius: 999,
+          fontSize: 12,
+          lineHeight: "18px",
+          color: "var(--text-secondary, #64748b)",
+          background: "var(--bg-secondary, rgba(148, 163, 184, 0.12))",
+          border: "1px solid var(--border, rgba(148, 163, 184, 0.24))",
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: "50%",
+            background: isInterrupted
+              ? "var(--warning, #d97706)"
+              : "var(--primary, #3b82f6)",
+            flexShrink: 0,
+            opacity: 0.9,
+          }}
+        />
+        <span>
+          {t(`foregroundTurnRecovery.${displayPhase}`, {
+            defaultValue: RECOVERY_DISPLAY_DEFAULTS[displayPhase],
+          })}
+        </span>
+        {isInterrupted && (
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            style={{
+              marginLeft: 2,
+              padding: "1px 8px",
+              borderRadius: 999,
+              border: "1px solid var(--border, rgba(148, 163, 184, 0.35))",
+              background: "var(--bg-primary, transparent)",
+              color: "var(--text-primary, inherit)",
+              fontSize: 11,
+              cursor: "pointer",
+            }}
+          >
+            {t("foregroundTurnRecovery.refresh", { defaultValue: "刷新" })}
+          </button>
+        )}
+      </div>
     </div>
   );
 };

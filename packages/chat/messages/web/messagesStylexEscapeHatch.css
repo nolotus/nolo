@@ -494,6 +494,21 @@
 [data-hook~="messages-esc-t-card-link"]:hover { background: var(--surfaceInteractiveHover, var(--backgroundHover)); border-color: var(--primaryBorder, var(--primary)); transform: translateY(-1px); }
 [data-hook~="messages-esc-btn-primary-sm"]:hover { transform: translateY(-1px); background: var(--accentSoft, var(--primaryGhost)); border-color: color-mix(in srgb, var(--primary) 24%, transparent); }
 [data-hook~="messages-esc-g-img-card"]:hover { transform: scale(1.01); border-color: var(--borderSubtle, var(--borderMuted)); }
+[data-hook~="messages-esc-g-img-card"]:hover .g-img-overlay { opacity: 1; }
+[data-hook~="messages-esc-g-img-action-btn"]:hover {
+  background-color: var(--surfaceInteractiveHover, var(--backgroundHover));
+  border-color: var(--borderSubtle, var(--border));
+  color: var(--textPrimary, var(--text));
+}
+[data-hook~="messages-esc-g-img-card"] {
+  background-image:
+    linear-gradient(45deg, rgba(128, 128, 128, 0.1) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128, 128, 128, 0.1) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128, 128, 128, 0.1) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128, 128, 128, 0.1) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
 [data-hook~="messages-esc-handoff-link"]:hover { color: var(--text); text-decoration: underline; }
 [data-hook~="messages-esc-tr-act-bar"]:hover, [data-hook~="messages-esc-tr-header"]:hover [data-hook~="messages-esc-tr-act-bar"] { opacity: 1; transform: translateX(0); }
 [data-hook~="messages-esc-tr-act-btn"]:hover { background-color: var(--backgroundHover); color: var(--text); border-color: var(--borderSubtle); }
@@ -522,14 +537,24 @@ html[data-nolo-desktop="1"] [data-hook~="messages-esc-tr-body"]::-webkit-scrollb
 }
 [data-hook~="messages-esc-tr-phase-row"]:disabled { cursor: default; }
 /* btn-primary-sm hover（旧 1839-1843） */
-/* g-grid 单图卡片变体（旧 925）：后代规则走 hook 对 */
+/* g-grid 单图卡片变体：保持原图自然比例完整展示，不强制 16/10 裁切 */
 [data-hook~="messages-esc-g-grid-cols-1"] [data-hook~="messages-esc-g-img-card"] {
-  aspect-ratio: 16 / 10;
-  max-height: min(420px, 52vh);
+  aspect-ratio: auto;
+  width: fit-content;
+  max-width: min(460px, 100%);
+  max-height: min(460px, 58vh);
+}
+[data-hook~="messages-esc-g-grid-cols-1"] [data-hook~="messages-esc-g-img-card"] .g-img {
+  width: auto;
+  height: auto;
+  max-width: min(460px, 100%);
+  max-height: min(460px, 58vh);
+  object-fit: contain;
 }
 @media (max-width: 640px) {
-  [data-hook~="messages-esc-g-grid-cols-1"] [data-hook~="messages-esc-g-img-card"] {
-    max-height: min(300px, 46vh);
+  [data-hook~="messages-esc-g-grid-cols-1"] [data-hook~="messages-esc-g-img-card"],
+  [data-hook~="messages-esc-g-grid-cols-1"] [data-hook~="messages-esc-g-img-card"] .g-img {
+    max-height: min(320px, 48vh);
   }
 }
 

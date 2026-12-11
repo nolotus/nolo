@@ -64,6 +64,39 @@ export async function readIteratorWindow(
       await options.onBatch(buffer);
     }
   } finally {
+    if (typeof iterator.close === "function") {
+      await iterator.close();
+    } else if (typeof (iterator as AsyncIterableIterator<[string, unknown]>).return === "function") {
+      await (iterator as AsyncIterableIterator<[string, unknown]>).return?.();
+    }
+  }
+}
+
+/**
+ * Streaming generator wrapper that pulls `nextv(batchSize)` chunks when supported
+ * by the underlying iterator (e.g. ClassicLevel), falling back cleanly to `for await`,
+ * and always closing the iterator in `finally` even on early consumer break.
+ */
+export async function* iterateIteratorBatched(
+  iterator: NextvCapableIterator,
+  batchSize = 256,
+): AsyncIterableIterator<[string, unknown]> {
+  const size = Math.max(1, Math.min(batchSize, 512));
+  try {
+    if (typeof iterator.nextv === "function") {
+      while (true) {
+        const chunk = await iterator.nextv(size);
+        if (!chunk || chunk.length === 0) break;
+        for (let i = 0; i < chunk.length; i++) {
+          yield chunk[i]!;
+        }
+      }
+      return;
+    }
+    for await (const entry of iterator) {
+      yield entry;
+    }
+  } finally {
     await iterator.close?.();
   }
 }
@@ -99,7 +132,12 @@ export async function batchGetViaSingleGet(
           return { ok: true, value };
         } catch (error: any) {
           const isNotFound =
-            error?.notFound === true || error?.code === "LEVEL_NOT_FOUND" || error?.code === "NOT_FOUND";
+            error?.notFound === true ||
+            error?.code === "LEVEL_NOT_FOUND" ||
+            error?.code === "LEVEL_NOT_FOUND_ERROR" ||
+            error?.code === "NOT_FOUND" ||
+            error?.name === "NotFoundError" ||
+            error?.message === "NotFound";
           return {
             ok: false,
             error: {
@@ -149,4 +187,32 @@ export function createBatchedStoreIterator(
   options: AuthorityIteratorOptions,
 ): NextvCapableIterator {
   return store.iterator(options) as NextvCapableIterator;
+}
+
+/**
+ * Fetches multiple keys into a Map via native `batchGet` (LevelDB `getMany`),
+ * chunked by `MAX_AUTHORITY_BATCH_GET_KEYS` with `get()` fallback.
+ * Missing keys (`NOT_FOUND`) are omitted; non-NotFound I/O errors fail closed.
+ */
+export async function batchGetOptionalMap(
+  store: Pick<AuthorityStore, "get" | "batchGet">,
+  keys: readonly string[],
+): Promise<Map<string, unknown>> {
+  const out = new Map<string, unknown>();
+  if (keys.length === 0) return out;
+  const items = await batchGetValues(store, keys);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    const item = items[i];
+    if (item?.ok) {
+      out.set(key, item.value);
+    } else if (item && item.error?.code !== "NOT_FOUND") {
+      const err = new Error(item.error?.message || `Failed to read key ${key}`) as Error & {
+        code?: string;
+      };
+      if (item.error?.code) err.code = item.error.code;
+      throw err;
+    }
+  }
+  return out;
 }

@@ -1,5 +1,5 @@
 import type { AgentRuntimeOptions } from "ai/agent/types";
-import type { Agent, DialogConfig } from "app/types";
+import type { Agent, DialogConfig } from "app-contracts/types";
 import {
   resolveDialogRuntimeAgentConfig,
   resolveDialogRuntimeAgentKey,

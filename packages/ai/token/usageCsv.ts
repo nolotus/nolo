@@ -70,7 +70,7 @@ export function buildUsageCsv(
     return [
       csvCell(formatParts(ts, timeZone, "date")),
       csvCell(formatParts(ts, timeZone, "time")),
-      csvCell(r.cybotId ?? ""),
+      csvCell(r.agentId ?? ""),
       csvCell(r.model ?? ""),
       csvCell(served),
       csvCell(r.input_tokens ?? 0),

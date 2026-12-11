@@ -1,7 +1,7 @@
 import { getActiveDialogKey } from "chat/dialog/dialogRuntimeStore";
 import { getPreviewTarget, openPreviewTarget } from "app/appInspector/appInspectorStore";
 import { readHtmlArtifact } from "app/appInspector/htmlArtifactClient";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 
 // A single generation fences overlapping reads, without retaining execution history.
 let latestExecution = 0;

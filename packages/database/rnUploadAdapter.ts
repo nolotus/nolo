@@ -1,6 +1,7 @@
 import { registerRNUploadAdapter } from "./requests";
 import { selectIdentityToken } from "identity/selectors";
 import { API_ENDPOINTS } from "./config";
+import { buildRnClientHeaders, notifyUpgradeRequired } from "core/rnClientHeaders";
 
 export const initRNUploadAdapter = () => {
   registerRNUploadAdapter(async (server, uploadConfig, state) => {
@@ -13,6 +14,7 @@ export const initRNUploadAdapter = () => {
     const token = selectIdentityToken(state) ?? null;
     const headers: Record<string, string> = {
       "Content-Type": "multipart/form-data",
+      ...buildRnClientHeaders(),
     };
     if (token) {
       headers.Authorization = `Bearer ${token}`;
@@ -40,6 +42,9 @@ export const initRNUploadAdapter = () => {
       ]
     );
     const status = response.info().status;
+    if (status === 426) {
+      notifyUpgradeRequired({ url: server + `${API_ENDPOINTS.DATABASE}/upload` });
+    }
     const ok = status >= 200 && status < 300;
 
     if (!ok) {

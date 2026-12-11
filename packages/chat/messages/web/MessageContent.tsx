@@ -1,6 +1,6 @@
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 import React, { memo, useState, useMemo, useCallback, Suspense, useEffect } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import type { ImageGenerationState } from "../types";
 
 const DocxPreviewDialog = React.lazy(() => import("render/web/ui/modal/DocxPreviewDialog"));
@@ -69,6 +69,15 @@ function areMessageContentPropsEqual(
     prev.onAction === next.onAction &&
     prev.retryProgress === next.retryProgress
   );
+}
+
+const INJECTED_OUTPUT_FORMAT_GUIDANCE_RE =
+  /^Output format guidance:\n(?:- [^\n]*\n)+\n?/;
+
+function stripInjectedUserGuidance(text: string): string {
+  if (!text.startsWith("Output format guidance:\n")) return text;
+  const stripped = text.replace(INJECTED_OUTPUT_FORMAT_GUIDANCE_RE, "");
+  return stripped.length > 0 ? stripped : text;
 }
 
 export const MessageContent = memo(
@@ -187,7 +196,8 @@ export const MessageContent = memo(
       }
 
       if (typeof content === "string") {
-        return <MessageText content={content} role={role} isStreaming={isStreaming} />;
+        const displayContent = role === "self" ? stripInjectedUserGuidance(content) : content;
+        return <MessageText content={displayContent} role={role} isStreaming={isStreaming} />;
       }
 
       return segments.map((seg: any, i: number) => {

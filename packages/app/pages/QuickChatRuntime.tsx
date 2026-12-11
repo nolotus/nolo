@@ -509,7 +509,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
 
         QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] createDialog dispatch", {
           agentMode: dialogAgentMode,
-          cybots: selectedAgentId ? [effectiveAgentId] : [],
+          agentKeys: selectedAgentId ? [effectiveAgentId] : [],
           spaceId: currentSpaceId,
           title: dialogTitle,
           ...(runtimeBinding ? { runtimeBinding } : {}),
@@ -517,7 +517,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
         const result = await dispatch(
           createDialog({
             agentMode: dialogAgentMode,
-            cybots: selectedAgentId ? [effectiveAgentId] : [],
+            agentKeys: selectedAgentId ? [effectiveAgentId] : [],
             skipGreeting: true,
             skipAgentConfigRead: true,
             optimisticReturnBeforeWrite: !voiceAgentId,

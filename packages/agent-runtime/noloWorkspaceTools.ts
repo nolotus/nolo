@@ -166,16 +166,16 @@ export function buildNoloWorkspaceOpenAiTools(args: { toolNames?: string[] }) {
     },
   }, ["query"]);
   add("listAgents", LIST_AGENTS_TOOL_DESCRIPTION, {
-    query: stringToolParam("Case-insensitive substring: name/model/provider/handle/agentKey."),
+    query: stringToolParam("Substring: name/model/provider/handle/agentKey."),
     agentKeys: LIST_AGENTS_KEYS_SCHEMA,
-    scope: { type: "string", enum: ["all", "public"], description: "all (default) or public only." },
-    verbose: { type: "boolean", description: "Full safe-summary details when supported." },
-    compact: { type: "boolean", description: "Compact selection/admission fields; omit verbose text." },
+    scope: { type: "string", enum: ["all", "public"], description: "all(def)|public." },
+    verbose: { type: "boolean", description: "Full summary." },
+    compact: { type: "boolean", description: "Compact selection fields." },
     limit: { type: "number", description: "Page size." },
     offset: { type: "number", description: "Candidate offset." },
-    fragmentOffset: { type: "integer", description: "Oversized: 0 then nextFragmentOffset; same offset, filters, fragmentAgentKey and returned fragmentDigest." },
-    fragmentAgentKey: stringToolParam("Exact oversized response agentKey."),
-    fragmentDigest: stringToolParam("First-fragment SHA-256; required later to detect changes."),
+    fragmentOffset: { type: "integer", description: "Oversized: 0->nextFragmentOffset (keep offset/filters/fragmentAgentKey/fragmentDigest)." },
+    fragmentAgentKey: stringToolParam("Oversized agentKey."),
+    fragmentDigest: stringToolParam("First-fragment SHA-256."),
     space: stringToolParam("Space ID or URL."),
   });
   add("readAgent", "Read one agent's full config by exact agentKey returned by listAgents (agent-<userId>-<id> or agent-pub-<id>); do not use the display name.", {
@@ -193,18 +193,18 @@ export function buildNoloWorkspaceOpenAiTools(args: { toolNames?: string[] }) {
   add("readSkillDoc", "Read one skill doc in the Nolo workspace.", {
     doc: stringToolParam("Skill doc/page key."),
   }, ["doc"]);
-  add("loadSkill", "Return full skill instructions inline. Use legacy name alone (lists skills if missing), or one exact source without name: space+dbKey, builtin+slug, project+projectBinding+relativePath. Do not mix selectors. Server: space/builtin; CLI/desktop: builtin/project.", {
-    name: stringToolParam("Legacy discovery name only."),
+  add("loadSkill", "Load skill instructions: pass name alone OR one exact source without name (space+dbKey, builtin+slug, project+projectBinding+relativePath).", {
+    name: stringToolParam("Skill name (omit source)."),
     source: {
       type: "string",
       enum: ["space", "builtin", "project"],
-      description: "Exact source; omit name.",
+      description: "Exact source (omit name).",
     },
-    dbKey: stringToolParam("Space skill document dbKey."),
-    slug: stringToolParam("Builtin skill slug."),
-    projectBinding: stringToolParam("Project: authorized absolute root matching executor cwd."),
-    relativePath: stringToolParam("Project-relative SKILL.md under .agents/skills/."),
-    assetPath: stringToolParam("Optional bundled resource path inside the skill dir (e.g. references/guide.md, scripts/check.sh)."),
+    dbKey: stringToolParam("Space skill dbKey."),
+    slug: stringToolParam("Builtin slug."),
+    projectBinding: stringToolParam("Project absolute root."),
+    relativePath: stringToolParam("SKILL.md relative path."),
+    assetPath: stringToolParam("Bundled asset path in skill dir."),
   });
   add("listTables", "List tables in the current user scope or an optional space scope.", {
     limit: { type: "integer", description: "Maximum tables to return." },

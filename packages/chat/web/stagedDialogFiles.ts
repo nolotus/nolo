@@ -5,18 +5,27 @@
 //
 // File objects cannot go through route state or Redux (non-serializable), so
 // this is an in-memory map keyed by dialog key. Entries are removed when
-// consumed; a stale entry is harmless (it only affects the next mount of
-// that dialog's composer).
+// consumed and bounded by LRU capacity so abandoned drafts do not retain
+// File binary blobs indefinitely.
+
+export const MAX_STAGED_FILE_DIALOGS = 32;
 
 const stagedFilesByDialog = new Map<string, File[]>();
 
 export function stageFilesForDialog(dialogKey: string, files: File[]): void {
 	if (!dialogKey || files.length === 0) return;
 	const existing = stagedFilesByDialog.get(dialogKey);
-	stagedFilesByDialog.set(
-		dialogKey,
-		existing ? [...existing, ...files] : [...files]
-	);
+	if (existing !== undefined) {
+		stagedFilesByDialog.delete(dialogKey);
+		stagedFilesByDialog.set(dialogKey, [...existing, ...files]);
+		return;
+	}
+	while (stagedFilesByDialog.size >= MAX_STAGED_FILE_DIALOGS) {
+		const oldestKey = stagedFilesByDialog.keys().next().value;
+		if (oldestKey === undefined) break;
+		stagedFilesByDialog.delete(oldestKey);
+	}
+	stagedFilesByDialog.set(dialogKey, [...files]);
 }
 
 export function takeStagedFilesForDialog(dialogKey: string): File[] {
@@ -24,4 +33,8 @@ export function takeStagedFilesForDialog(dialogKey: string): File[] {
 	if (!files?.length) return [];
 	stagedFilesByDialog.delete(dialogKey);
 	return files;
+}
+
+export function __getStagedDialogFileCountForTest(): number {
+	return stagedFilesByDialog.size;
 }

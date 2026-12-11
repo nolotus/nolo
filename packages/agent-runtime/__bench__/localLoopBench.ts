@@ -206,7 +206,7 @@ async function runSaveTurnMicroBench() {
   const { createLevelAuthorityStore } = await import("../../database-engine/levelAuthorityStore");
   const { createLegacyServerDb } = await import("../../database-engine/legacyServerDb");
   const { createHybridRecordStore } = await import("../hybridRecordStore");
-  const { writeDialog } = await import("../../cli/client/localRuntimeDialog");
+  const { buildAgentRuntimeDialogWritePlan } = await import("../dialogWritePlan");
 
   const dir = mkdtempSync(join(tmpdir(), "nolo-saveturn-bench-"));
   const store = createLevelAuthorityStore(dir);
@@ -215,7 +215,6 @@ async function runSaveTurnMicroBench() {
   const hybrid = createHybridRecordStore({
     db,
     defaultServer: "https://nolo.local",
-    fallbackServers: [],
     fetchImpl: fetch,
   });
 
@@ -238,17 +237,19 @@ async function runSaveTurnMicroBench() {
 
   const measure = async (input: AgentRuntimeSaveTurnInput): Promise<number> => {
     const t0 = performance.now();
-    await writeDialog({
-      store: hybrid,
+    const existingDialog = input.continueDialogId
+      ? ((await hybrid.read(`dialog-local-${input.continueDialogId}`, { remote: false })) as Record<string, any> | null)
+      : null;
+    const plan = buildAgentRuntimeDialogWritePlan({
       input,
       userId: "local",
-      now,
+      now: now(),
       createId,
-      env: {},
-      fetchImpl: fetch,
-      cwd: "/tmp",
-      titleGenerator: null,
+      existingDialog,
+      runtimeHost: "cli",
+      runtimeMetadata: { worktreePath: "/tmp" },
     });
+    await hybrid.batch(plan.ops);
     return performance.now() - t0;
   };
 

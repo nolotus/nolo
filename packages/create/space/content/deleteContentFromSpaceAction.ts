@@ -1,7 +1,7 @@
 // create/space/deleteContentFromSpaceAction.ts
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import { patch, read, remove } from "database/dbSlice";
-import { SpaceData, SpaceContent, Agent } from "app/types";
+import { SpaceData, SpaceContent, Agent } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { isAgentKey, isPageKey, splitKey } from "database/keys";
 import { extractUserId } from "core/prefix";

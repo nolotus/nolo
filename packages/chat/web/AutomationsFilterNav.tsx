@@ -1,6 +1,6 @@
 import React from "react";
-import { NavLink, useLocation } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { NavLink, useLocation } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   AUTOMATION_FILTER_TABS,
   automationFilterPath,

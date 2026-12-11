@@ -1,9 +1,9 @@
 // 文件路径: src/hooks/useGroupedContent.ts
 import React, { useMemo } from "react";
-import { Contents } from "app/types";
-import { Category } from "app/types";
-import { Categories } from "app/types";
-import { SpaceContent, SpaceData } from "app/types";
+import { Contents } from "app-contracts/types";
+import { Category } from "app-contracts/types";
+import { Categories } from "app-contracts/types";
+import { SpaceContent, SpaceData } from "app-contracts/types";
 import { pinnedFirst } from "app/utils/myContentItems";
 
 interface ProcessedCategoryItem {

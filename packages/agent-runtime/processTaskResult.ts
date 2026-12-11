@@ -31,6 +31,17 @@ import { isSpilledToolOutput } from "./toolOutputSpillProjection";
 //   size of the buffered text alone.
 
 import { countLines, spillToolOutput } from "./toolSpillStore";
+import type {
+  ProcessTaskResultCapsule,
+  ProcessTaskResultSpillRef,
+  ProcessTaskStreamProvenance,
+} from "core/chat/processTerminalNoticeTypes";
+
+export type {
+  ProcessTaskResultCapsule,
+  ProcessTaskResultSpillRef,
+  ProcessTaskStreamProvenance,
+};
 
 /**
  * Inline tail kept per stream (chars). Big enough to carry the useful end of
@@ -45,49 +56,6 @@ export const PROCESS_RESULT_CAPSULE_TAIL_CHARS = 4_000;
  */
 export const PROCESS_RESULT_CAPSULE_SPILL_THRESHOLD_CHARS = 20_000;
 
-/**
- * Facts about an ORIGINAL stream, recorded live by a bounded caller-side
- * capture (launchProcess drain). Because the capture buffers at most a
- * bounded full-output slice, these counters — not the size of the buffered
- * text — are the source of truth for "how much did the process produce".
- */
-export type ProcessTaskStreamProvenance = {
-  /** True when the caller's tail ring evicted earlier data. */
-  evicted: boolean;
-  /** Chars in the original stream (accurate even when the capture bounded). */
-  totalChars: number;
-  /** Lines in the original stream (`countLines` convention). */
-  totalLines: number;
-};
-
-/** Recovery path and output counters (capsule.spill aggregates separate streamSpills). */
-export type ProcessTaskResultSpillRef = {
-  displayPath: string;
-  totalChars: number;
-  totalLines: number;
-};
-
-export type ProcessTaskResultCapsule = {
-  /** Bounded stdout tail (chars-capped, may be the full stream when small). */
-  stdout: string;
-  /** Bounded stderr tail (chars-capped, may be the full stream when small). */
-  stderr: string;
-  exitCode: number;
-  /**
-   * Wall time from the registry envelope's startedAt (captured at spawn) to
-   * the terminal moment. Undefined only when no envelope startedAt exists.
-   */
-  durationMs?: number;
-  /** True when the inline tails are not the complete streams. */
-  truncated: boolean;
-  /** Short fail-open diagnostic when a stdout/stderr stream could not be read. */
-  captureError?: string;
-  /** Present when the full output was spilled to the tool spill store. */
-  spill?: ProcessTaskResultSpillRef;
-  /** Separate original streams when capture already published spill files. */
-  streamSpills?: { stdout?: ProcessTaskResultSpillRef; stderr?: ProcessTaskResultSpillRef };
-};
-
 /** Keep only the last `maxChars` chars, reporting whether anything was cut. */
 function tailText(value: string, maxChars: number): { text: string; truncated: boolean } {
   if (value.length <= maxChars) return { text: value, truncated: false };
@@ -96,7 +64,9 @@ function tailText(value: string, maxChars: number): { text: string; truncated: b
 
 /** Read counters from the existing file, never from its bounded preview. */
 function reuseStreamSpill(text: string, workspaceRoot?: string): ProcessTaskResultSpillRef | undefined {
-  const displayPath = /Full output saved to ([^\n]+?)\]/.exec(text)?.[1];
+  const displayPath =
+    /Full output saved to ([^\n]+?)\]/.exec(text)?.[1] ??
+    /\[\.\.\. truncated \d+ chars; spillFile=([^\s\];]+)/.exec(text)?.[1];
   if (!displayPath) return undefined;
   const path = isAbsolute(displayPath) ? displayPath : workspaceRoot ? resolve(workspaceRoot, displayPath) : undefined;
   if (!path) return undefined;

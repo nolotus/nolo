@@ -1,6 +1,6 @@
 import "./SpaceNavigation.css";
 import React from "react";
-import { useParams, useNavigate, useLocation } from "app/routing";
+import { useParams, useNavigate, useLocation } from "app-contracts/routing";
 import {
   Settings as LuSettings,
   Users as LuUsers,

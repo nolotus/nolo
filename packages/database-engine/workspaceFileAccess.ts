@@ -7,8 +7,8 @@ import {
   type SpaceReadableStore,
   type SpaceRole,
 } from "./spaceStoreReader";
-import { fileKey as buildFileKey } from "database/keys";
-import { isTombstoneRecord } from "database/tombstones";
+import { fileKey as buildFileKey } from "core/db/keys";
+import { isTombstoneRecord } from "core/db/tombstones";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { resolveSpaceWriteAuthorization } from "./spaceWriteRole";
 

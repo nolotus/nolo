@@ -1,5 +1,6 @@
-import { createAgentGrantKey } from "database/keys";
+import { createAgentGrantKey } from "core/db/keys";
 import { asOptionalTrimmedString } from "core/optionalString";
+import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 
 export type AgentGrantRecord = {
   type: "agent-grant";
@@ -14,7 +15,7 @@ export type AgentGrantRecord = {
 export type AgentGrantStore = {
   get: (key: string) => Promise<unknown>;
   put: (key: string, value: unknown) => Promise<unknown>;
-  iterator?: (options: { gte: string; lte: string }) => AsyncIterable<[string, unknown]>;
+  iterator?: (options: { gte: string; lte: string; fillCache?: boolean }) => AsyncIterable<[string, unknown]>;
 };
 
 /**
@@ -155,16 +156,26 @@ export async function listAgentGrants(
   const range = createAgentGrantKey.rangeOfAgent(ownerUserId, agentId);
   const out: AgentGrantRecord[] = [];
   try {
-    for await (const [, value] of store.iterator({
-      gte: range.start,
-      lte: range.end,
-    })) {
-      if (!value || typeof value !== "object") continue;
-      const record = value as AgentGrantRecord;
-      if (record.type !== "agent-grant") continue;
-      if (!params.includeRevoked && !isAgentGrantActive(record)) continue;
-      out.push(record);
-    }
+    await readIteratorWindow(
+      store.iterator({
+        gte: range.start,
+        lte: range.end,
+        fillCache: false,
+      }) as NextvCapableIterator,
+      {
+        batchSize: 256,
+        onBatch: (chunk) => {
+          for (let i = 0; i < chunk.length; i++) {
+            const value = chunk[i]![1];
+            if (!value || typeof value !== "object") continue;
+            const record = value as AgentGrantRecord;
+            if (record.type !== "agent-grant") continue;
+            if (!params.includeRevoked && !isAgentGrantActive(record)) continue;
+            out.push(record);
+          }
+        },
+      },
+    );
   } catch {
     return out;
   }

@@ -1,4 +1,5 @@
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 import type { ProviderApiKeySource } from "./providerCredential";
 import type { ProviderCredentialLifecycleEvent } from "./providerCredentialLifecycle";
@@ -24,6 +25,7 @@ export type ProviderCredentialRegistryListStore = {
   iterator(options?: {
     gte?: string;
     lte?: string;
+    fillCache?: boolean;
   }): AsyncIterable<[string, unknown]>;
 };
 
@@ -93,45 +95,68 @@ export async function listProviderCredentialRegistryRecords({
 }> {
   const normalizedProvider =
     provider != null ? asTrimmedLowercaseString(provider) : undefined;
-  const lifecycleByCredential = new Map<string, ProviderCredentialLifecycleEvent>();
+  const lifecycleByCredential = new Map<
+    string,
+    { event: ProviderCredentialLifecycleEvent; effectiveMs: number }
+  >();
   const atMs = Date.parse(at);
 
-  for await (const [, value] of store.iterator({
-    gte: LIFECYCLE_PREFIX,
-    lte: `${LIFECYCLE_PREFIX}\uffff`,
-  })) {
-    if (!isLifecycleEvent(value)) continue;
-    const effectiveMs = Date.parse(value.effectiveAt);
-    if (!Number.isFinite(effectiveMs) || effectiveMs > atMs) continue;
-    const existing = lifecycleByCredential.get(value.credentialId);
-    if (
-      !existing ||
-      Date.parse(existing.effectiveAt) < effectiveMs ||
-      (existing.effectiveAt === value.effectiveAt &&
-        existing.createdAt < value.createdAt)
-    ) {
-      lifecycleByCredential.set(value.credentialId, value);
-    }
-  }
+  await readIteratorWindow(
+    store.iterator({
+      gte: LIFECYCLE_PREFIX,
+      lte: `${LIFECYCLE_PREFIX}\uffff`,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const value = chunk[i][1];
+          if (!isLifecycleEvent(value)) continue;
+          const effectiveMs = Date.parse(value.effectiveAt);
+          if (!Number.isFinite(effectiveMs) || effectiveMs > atMs) continue;
+          const existing = lifecycleByCredential.get(value.credentialId);
+          if (
+            !existing ||
+            existing.effectiveMs < effectiveMs ||
+            (existing.event.effectiveAt === value.effectiveAt &&
+              existing.event.createdAt < value.createdAt)
+          ) {
+            lifecycleByCredential.set(value.credentialId, { event: value, effectiveMs });
+          }
+        }
+      },
+    },
+  );
 
   const credentials: ProviderCredentialRegistryPublicSummary[] = [];
-  for await (const [, value] of store.iterator({
-    gte: REGISTRY_PREFIX,
-    lte: `${REGISTRY_PREFIX}\uffff`,
-  })) {
-    if (!isRegistryRecord(value)) continue;
-    if (normalizedProvider && value.provider !== normalizedProvider) continue;
-    const summary = toPublicSummary(value);
-    const lifecycle = lifecycleByCredential.get(value.credentialId);
-    if (lifecycle) {
-      summary.status = lifecycle.status;
-      if (lifecycle.status === "revoked") {
-        summary.effectiveTo = lifecycle.effectiveAt;
-      }
-    }
-    if (status && summary.status !== status) continue;
-    credentials.push(summary);
-  }
+  await readIteratorWindow(
+    store.iterator({
+      gte: REGISTRY_PREFIX,
+      lte: `${REGISTRY_PREFIX}\uffff`,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const value = chunk[i][1];
+          if (!isRegistryRecord(value)) continue;
+          if (normalizedProvider && value.provider !== normalizedProvider) continue;
+          const summary = toPublicSummary(value);
+          const lifecycle = lifecycleByCredential.get(value.credentialId)?.event;
+          if (lifecycle) {
+            summary.status = lifecycle.status;
+            if (lifecycle.status === "revoked") {
+              summary.effectiveTo = lifecycle.effectiveAt;
+            }
+          }
+          if (status && summary.status !== status) continue;
+          credentials.push(summary);
+        }
+      },
+    },
+  );
 
   credentials.sort(
     (a, b) =>

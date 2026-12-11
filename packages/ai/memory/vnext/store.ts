@@ -1,5 +1,6 @@
-import { batchGetValues } from "database-engine/batchedIterator";
+import { batchGetValues, readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { BoundedLruMap } from "core/boundedMap";
 import type {
   MemoryEntityVNext,
   MemoryEvidenceVNext,
@@ -45,11 +46,19 @@ const relationFromIndexPrefix = (ownerId: string, from: string) =>
 const relationToIndexPrefix = (ownerId: string, to: string) =>
   `mem2-rt-${enc(ownerId)}-${enc(to)}-`;
 
+const MEMORY_SCAN_BATCH_SIZE = 256;
+
 const readIndexed = async <T>(db: any, prefix: string, strict = false): Promise<T[]> => {
   const refs: string[] = [];
-  for await (const [, value] of db.iterator({ ...rangeOf(prefix), reverse: false })) {
-    if (typeof value?.key === "string") refs.push(value.key);
-  }
+  await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false, fillCache: false }), {
+    batchSize: MEMORY_SCAN_BATCH_SIZE,
+    onBatch: (entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        const value = entries[i][1] as { key?: unknown } | undefined;
+        if (typeof value?.key === "string") refs.push(value.key);
+      }
+    },
+  });
   if (refs.length === 0) return [];
   if (typeof db.batchGet === "function") {
     const items = await batchGetValues(db, refs);
@@ -78,6 +87,7 @@ const readIndexed = async <T>(db: any, prefix: string, strict = false): Promise<
 
 export const putMemoryEntityVNext = async (db: any, entity: MemoryEntityVNext): Promise<void> => {
   await db.put(entityKey(entity.ownerId, entity.id), entity);
+  invalidateMemoryVNextCatalogCache(db, entity.ownerId);
 };
 
 export const getMemoryEntityVNext = async (
@@ -85,22 +95,31 @@ export const getMemoryEntityVNext = async (
   ownerId: string,
   entityId: string
 ): Promise<MemoryEntityVNext | null> =>
-  db.get(entityKey(ownerId, entityId)).catch((error: unknown) => {
-    if (isLevelNotFoundError(error)) return null;
-    throw error;
-  });
+  db
+    .get(entityKey(ownerId, entityId))
+    .then((value: MemoryEntityVNext | undefined) => value ?? null)
+    .catch((error: unknown) => {
+      if (isLevelNotFoundError(error)) return null;
+      throw error;
+    });
 
 export const listMemoryEntitiesVNext = async (
   db: any,
   ownerId: string
 ): Promise<MemoryEntityVNext[]> => {
   const rows: MemoryEntityVNext[] = [];
-  for await (const [, value] of db.iterator({
-    ...rangeOf(entityOwnerPrefix(ownerId)),
-    reverse: false,
-  })) {
-    if (value) rows.push(value);
-  }
+  await readIteratorWindow(
+    db.iterator({ ...rangeOf(entityOwnerPrefix(ownerId)), reverse: false, fillCache: false }),
+    {
+      batchSize: MEMORY_SCAN_BATCH_SIZE,
+      onBatch: (entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const value = entries[i][1] as MemoryEntityVNext | undefined;
+          if (value) rows.push(value);
+        }
+      },
+    }
+  );
   return rows;
 };
 
@@ -109,12 +128,18 @@ const listMemoryStatesForOwnerVNext = async (
   ownerId: string
 ): Promise<MemoryStateVNext[]> => {
   const rows: MemoryStateVNext[] = [];
-  for await (const [, state] of db.iterator({
-    ...rangeOf(`mem2-s-${enc(ownerId)}-`),
-    reverse: false,
-  })) {
-    if (state && state.ownerId === ownerId) rows.push(state);
-  }
+  await readIteratorWindow(
+    db.iterator({ ...rangeOf(`mem2-s-${enc(ownerId)}-`), reverse: false, fillCache: false }),
+    {
+      batchSize: MEMORY_SCAN_BATCH_SIZE,
+      onBatch: (entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const state = entries[i][1] as MemoryStateVNext | undefined;
+          if (state && state.ownerId === ownerId) rows.push(state);
+        }
+      },
+    }
+  );
   return rows;
 };
 
@@ -124,6 +149,57 @@ const listMemoryStatesForOwnerVNext = async (
  * `mem2-s-*`) instead of O(entities) index scans + O(states) point lookups.
  * Filters out orphan States whose Entity is absent to preserve index-join semantics.
  */
+type CachedVNextCatalog = {
+  entities: MemoryEntityVNext[];
+  states: MemoryStateVNext[];
+};
+
+const MAX_CACHED_CATALOG_OWNERS_PER_DB = 128;
+const catalogCacheByDb = new WeakMap<
+  object,
+  { cache: BoundedLruMap<string, CachedVNextCatalog>; seq: Map<string, number> }
+>();
+
+const AUTHORITY_STORE_BACKING_SYMBOL = Symbol.for("nolo.authorityStore.backing");
+
+export function resolveCanonicalMemoryDbKey(db: any): object | null {
+  if (!db || typeof db !== "object") return null;
+  const backing = db[AUTHORITY_STORE_BACKING_SYMBOL];
+  return backing && typeof backing === "object" ? backing : db;
+}
+
+export function createMemoryDbBatch(db: any) {
+  return typeof db?.createBatch === "function" ? db.createBatch() : db.batch();
+}
+
+function getCatalogCacheState(db: any) {
+  const key = resolveCanonicalMemoryDbKey(db);
+  if (!key) return null;
+  let state = catalogCacheByDb.get(key);
+  if (!state) {
+    state = {
+      cache: new BoundedLruMap<string, CachedVNextCatalog>({
+        maxEntries: MAX_CACHED_CATALOG_OWNERS_PER_DB,
+      }),
+      seq: new Map<string, number>(),
+    };
+    catalogCacheByDb.set(key, state);
+  }
+  return state;
+}
+
+/**
+ * Write-through invalidation for the per-owner vNext catalog cache.
+ * Increments a monotonic per-owner sequence number so concurrent in-flight
+ * loads that started before a write cannot repopulate stale snapshots (TOCTOU guard).
+ */
+export const invalidateMemoryVNextCatalogCache = (db: any, ownerId: string): void => {
+  const state = getCatalogCacheState(db);
+  if (!state || !ownerId) return;
+  state.seq.set(ownerId, (state.seq.get(ownerId) ?? 0) + 1);
+  state.cache.delete(ownerId);
+};
+
 export const loadMemoryVNextCatalog = async (
   db: any,
   ownerId: string
@@ -140,6 +216,28 @@ export const loadMemoryVNextCatalog = async (
   return { entities, states };
 };
 
+/**
+ * Bounded per-(db, ownerId) write-through cached catalog loader for hot foreground
+ * recall paths. Returns stable `(entities, states)` array references across calls so
+ * `localRecall.ts`'s WeakMap inverted-index cache hits in O(1), with TOCTOU sequence
+ * guards preventing stale in-flight reads from repopulating after a write/retire.
+ */
+export const loadMemoryVNextCatalogCached = async (
+  db: any,
+  ownerId: string
+): Promise<{ entities: MemoryEntityVNext[]; states: MemoryStateVNext[] }> => {
+  const cacheState = getCatalogCacheState(db);
+  const cached = cacheState?.cache.get(ownerId);
+  if (cached) return cached;
+
+  const startSeq = cacheState?.seq.get(ownerId) ?? 0;
+  const result = await loadMemoryVNextCatalog(db, ownerId);
+  if (cacheState && (cacheState.seq.get(ownerId) ?? 0) === startSeq) {
+    cacheState.cache.set(ownerId, result);
+  }
+  return result;
+};
+
 export const putMemoryStateVNext = async (db: any, state: MemoryStateVNext): Promise<void> => {
   // Referential integrity: a State pointing at a missing Entity could only ever
   // be read back by id — it would be unreachable from recall/inspect with no
@@ -153,17 +251,30 @@ export const putMemoryStateVNext = async (db: any, state: MemoryStateVNext): Pro
   // Same fail-loud rule for evidence provenance: a State referencing missing
   // Evidence would silently break the audit trail downstream (inspect filters
   // unresolvable evidence). Every id must resolve under the same owner.
-  for (const evidenceId of state.evidenceIds) {
+  if (state.evidenceIds.length === 1) {
+    const evidenceId = state.evidenceIds[0];
     const ev = await getMemoryEvidenceVNext(db, state.ownerId, evidenceId);
     if (!ev) {
       throw new Error(
         `memory state ${state.id} references missing evidence ${evidenceId} (owner ${state.ownerId})`
       );
     }
+  } else if (state.evidenceIds.length > 1) {
+    const evKeys = state.evidenceIds.map((evidenceId) => evidenceKey(state.ownerId, evidenceId));
+    const items = await batchGetValues(db, evKeys);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || !item.ok || !item.value) {
+        throw new Error(
+          `memory state ${state.id} references missing evidence ${state.evidenceIds[i]} (owner ${state.ownerId})`
+        );
+      }
+    }
   }
-  const batch = db.batch();
+  const batch = createMemoryDbBatch(db);
   _appendStateBatch(batch, state);
   await batch.write();
+  invalidateMemoryVNextCatalogCache(db, state.ownerId);
 };
 
 export const getMemoryStateVNext = async (
@@ -171,10 +282,13 @@ export const getMemoryStateVNext = async (
   ownerId: string,
   stateId: string
 ): Promise<MemoryStateVNext | null> =>
-  db.get(stateKey(ownerId, stateId)).catch((error: unknown) => {
-    if (isLevelNotFoundError(error)) return null;
-    throw error;
-  });
+  db
+    .get(stateKey(ownerId, stateId))
+    .then((value: MemoryStateVNext | undefined) => value ?? null)
+    .catch((error: unknown) => {
+      if (isLevelNotFoundError(error)) return null;
+      throw error;
+    });
 
 export const listMemoryStatesForEntityVNext = (
   db: any,
@@ -188,8 +302,28 @@ export const listMemoryStatesForEntityVNext = (
 export async function* iterateMemoryStatesForOwnerVNext(
   db: any, ownerId: string,
 ): AsyncGenerator<MemoryStateVNext> {
-  for await (const [, state] of db.iterator(rangeOf(`mem2-s-${enc(ownerId)}-`))) {
-    if (state?.ownerId === ownerId) yield state;
+  const iter = db.iterator({
+    ...rangeOf(`mem2-s-${enc(ownerId)}-`),
+    fillCache: false,
+  }) as NextvCapableIterator;
+  try {
+    if (typeof iter.nextv === "function") {
+      while (true) {
+        const chunk = await iter.nextv(MEMORY_SCAN_BATCH_SIZE);
+        if (!chunk || chunk.length === 0) break;
+        for (let i = 0; i < chunk.length; i++) {
+          const state = chunk[i][1] as MemoryStateVNext | undefined;
+          if (state?.ownerId === ownerId) yield state;
+        }
+      }
+      return;
+    }
+    for await (const [, raw] of iter) {
+      const state = raw as MemoryStateVNext | undefined;
+      if (state?.ownerId === ownerId) yield state;
+    }
+  } finally {
+    await iter.close?.();
   }
 }
 
@@ -210,6 +344,7 @@ export const retireMemoryStateVNext = async (
   }
   const retired: MemoryStateVNext = { ...existing, retiredAt };
   await db.put(stateKey(ownerId, stateId), retired);
+  invalidateMemoryVNextCatalogCache(db, ownerId);
   return retired;
 };
 
@@ -225,7 +360,10 @@ export const getMemoryEvidenceVNext = async (
   ownerId: string,
   evidenceId: string
 ): Promise<MemoryEvidenceVNext | null> =>
-  db.get(evidenceKey(ownerId, evidenceId)).catch(() => null);
+  db
+    .get(evidenceKey(ownerId, evidenceId))
+    .then((value: MemoryEvidenceVNext | undefined) => value ?? null)
+    .catch(() => null);
 
 /**
  * Strict Evidence read for write paths that must distinguish a missing key from
@@ -239,7 +377,7 @@ export const getMemoryEvidenceVNextStrict = async (
   evidenceId: string
 ): Promise<MemoryEvidenceVNext | null> => {
   try {
-    return await db.get(evidenceKey(ownerId, evidenceId));
+    return (await db.get(evidenceKey(ownerId, evidenceId))) ?? null;
   } catch (error) {
     if (isLevelNotFoundError(error)) return null;
     throw error;
@@ -267,7 +405,7 @@ export const putMemoryRelationVNext = async (
       );
     }
   }
-  const batch = db.batch();
+  const batch = createMemoryDbBatch(db);
   _appendRelationBatch(batch, relation);
   await batch.write();
 };
@@ -352,9 +490,21 @@ export const loadNativeCaptureEvidenceContext = async (
   const evidence: MemoryEvidenceVNext[] = [];
   const prefix = `mem2-v-${enc(ownerId)}-`;
   let scanned = 0;
-  for await (const [, value] of db.iterator({ ...rangeOf(prefix), reverse: false })) {
-    if (++scanned > limit) return { evidence, truncated: true };
-    if (value?.nativeCapture && value.id !== excludeId) evidence.push(value);
-  }
-  return { evidence, truncated: false };
+  let truncated = false;
+  await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false, fillCache: false }), {
+    batchSize: Math.min(limit + 1, MEMORY_SCAN_BATCH_SIZE),
+    maxEntries: limit + 1,
+    onBatch: (entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        if (++scanned > limit) {
+          truncated = true;
+          return false;
+        }
+        const value = entries[i][1] as MemoryEvidenceVNext | undefined;
+        if (value?.nativeCapture && value.id !== excludeId) evidence.push(value);
+      }
+      return true;
+    },
+  });
+  return { evidence, truncated };
 };

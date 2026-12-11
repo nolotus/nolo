@@ -16,7 +16,13 @@ import {
   type ChromeConnectorLegacyToolName,
 } from "ai/tools/chromeConnectorTools";
 import { buildCodeWorkSkillPrompt, CODE_PLANNER_COMPILED_EFFECTIVE_TOOLS } from "ai/skills/codePlannerSkills";
-import { buildLocalWorkspaceToolset, buildLocalWorkspacePolicyToolNames, buildLocalWorkspaceOpenAiTools } from "agent-runtime/localWorkspaceTools";
+import { buildLocalWorkspaceToolset, buildLocalWorkspacePolicyToolNames, buildLocalWorkspaceOpenAiTools, collapseLegacyProcessToolNames } from "agent-runtime/localWorkspaceTools";
+import {
+  assembleLocalTurnSurface,
+  expandConsolidatedLocalPolicyToolNames,
+  resolveHostOsKind,
+  type AssembledLocalTurnSurface,
+} from "agent-runtime/assembleLocalTurnSurface";
 import { SHELL_TOOL_NAMES } from "agent-runtime/localWorkspaceToolDefs";
 import {
   buildExternalOpenAiTools,
@@ -28,19 +34,28 @@ import { TOOL_PACKS, FORCED_TOOLS, applyDisabledTools, expandEnabledPacks, addDe
 // from here without needing to know the shared implementation moved to toolPacks.
 export { addDefaultLightWebToolsForConfiguredAgents };
 import { prepareTools } from "ai/tools/prepareTools";
-import { readXPostFunctionSchema } from "ai/tools/readXPostTool";
-import { readXhsProfileFunctionSchema } from "ai/tools/readXhsProfileTool";
+import {
+  buildClientChromeConnectorOpenAiTools,
+  buildClientServerPlatformOpenAiTools,
+  buildClientServerTableToolExecutors,
+  buildDelegatedAgentInput,
+  CLIENT_SERVER_TABLE_TOOL_NAMES,
+  CLIENT_SERVER_TABLE_TOOL_NAME_SET,
+  createClientServerPlatformPost,
+  resolveClientServerWebToolPath,
+  stripActivityMetadataFromTool,
+} from "ai/tools/clientPlatformTools";
+export { stripActivityMetadataFromTool };
 import { asTrimmedString } from "core/trimmedString";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import { NOLO_CLUSTER_SERVERS, API_ENDPOINTS } from "database/config";
 import { resolveDesktopRuntimeEntrypoint } from "agent-runtime/desktopRuntimeEntrypoint";
 import { createChromeConnectorClientResolver, createVerifiedChromeConnectorClient, executeChromeConnectorTool, type ChromeConnectorClient } from "../../desktop-chrome-connector/chromeConnector";
 import { PUBLIC_DEEPSEEK_V4_FLASH_AGENT_KEY } from "core/builtinAgents";
 
-export const DESKTOP_SERVER_TABLE_TOOL_NAMES = ["createTable", "addTableRow", "addTableRows", "updateTableRow", "updateTableRows"] as const;
-export const DESKTOP_SERVER_TABLE_TOOL_NAME_SET = new Set<string>(DESKTOP_SERVER_TABLE_TOOL_NAMES);
+export const DESKTOP_SERVER_TABLE_TOOL_NAMES = CLIENT_SERVER_TABLE_TOOL_NAMES;
+export const DESKTOP_SERVER_TABLE_TOOL_NAME_SET = CLIENT_SERVER_TABLE_TOOL_NAME_SET;
 export const DESKTOP_SERVER_WEB_TOOL_NAMES = ["fetchWebpage", "exa_search", "firecrawl_scrape", "firecrawl_search"] as const;
 export const DESKTOP_SERVER_WEB_TOOL_NAME_SET = new Set<string>(DESKTOP_SERVER_WEB_TOOL_NAMES);
 /**
@@ -236,16 +251,9 @@ export function hasDesktopStartAgentRunTool(toolNames?: string[]) {
 }
 
 /**
- * Align userInput with server `buildDelegatedAgentInput` (task + optional INPUT block).
- * Keep inline (do not import agentDelegationServerTools — that module hard-depends on serverDb).
+ * Align userInput with shared `buildDelegatedAgentInput` (task + optional INPUT block).
  */
-export function buildDesktopDelegatedAgentInput(task: string, input: unknown): string {
-  if (input === undefined || input === null) return task;
-  if (typeof input === "string") {
-    return `${task}\n\n--- INPUT (text) ---\n${input}`;
-  }
-  return `${task}\n\n--- INPUT (json) ---\n${JSON.stringify(input, null, 2)}`;
-}
+export const buildDesktopDelegatedAgentInput = buildDelegatedAgentInput;
 
 export function withDesktopDialogId(
   body: Record<string, unknown>,
@@ -289,33 +297,13 @@ export function buildDesktopServerWebToolBody(
 }
 
 export function buildDesktopServerPlatformOpenAiTools(args: { toolNames?: string[] }) {
-  const toolNames = new Set(args.toolNames ?? []);
-  const tableTools = prepareTools(
-    (args.toolNames ?? []).filter((name) => DESKTOP_SERVER_TABLE_TOOL_NAME_SET.has(name)),
-  );
-  const webTools = prepareTools(filterDesktopServerWebToolNames(args.toolNames));
-  // Prefer prepareTools registry schema over a direct client tool import
-  // (that module also pulls Redux thunks unsuitable for the desktop server path).
-  const startAgentRunTools = hasDesktopStartAgentRunTool(args.toolNames)
-    ? prepareTools(["startAgentRun"])
-    : [];
-  return [
-    ...(toolNames.has("read_xhs_profile")
-      ? [{
-          type: "function",
-          function: readXhsProfileFunctionSchema,
-        }]
-      : []),
-    ...(toolNames.has("read_x_post")
-      ? [{
-          type: "function",
-          function: readXPostFunctionSchema,
-        }]
-      : []),
-    ...startAgentRunTools,
-    ...tableTools,
-    ...webTools,
-  ];
+  return buildClientServerPlatformOpenAiTools({
+    toolNames: args.toolNames,
+    tableToolNameSet: DESKTOP_SERVER_TABLE_TOOL_NAME_SET,
+    webToolNameSet: DESKTOP_SERVER_WEB_TOOL_NAME_SET,
+    includeManageMemory: false,
+    includeStartAgentRun: true,
+  });
 }
 
 export function buildDesktopOpenAiTools(args: {
@@ -330,7 +318,7 @@ export function buildDesktopOpenAiTools(args: {
   const tools: any[] = [
     ...forcedTools,
     ...buildLocalWorkspaceOpenAiTools({
-      toolNames: toolset.toolNames,
+      toolNames: collapseLegacyProcessToolNames(toolset.toolNames),
       exposeShellTools: toolset.exposeShellTools,
     }),
     ...buildDesktopChromeConnectorOpenAiTools({
@@ -394,28 +382,39 @@ export function buildDesktopLocalPolicyToolNames(args: {
   useDeclaredToolNamesOnly?: boolean;
 }) {
   void args.env;
-  return [
-    ...buildLocalWorkspacePolicyToolNames({
-      declaredToolNames: args.toolNames,
-      exposeShellTools: true,
-      useDeclaredToolNamesOnly: args.useDeclaredToolNamesOnly === true,
-    }),
-    ...buildDesktopChromeConnectorPolicyToolNames({
-      toolNames: args.toolNames,
-    }),
-    ...((args.toolNames ?? []).includes("read_x_post") ? ["read_x_post"] : []),
-    ...((args.toolNames ?? []).includes("read_xhs_profile") ? ["read_xhs_profile"] : []),
-    ...(args.toolNames ?? []).filter((name) => DESKTOP_SERVER_TABLE_TOOL_NAME_SET.has(name)),
-    ...filterDesktopServerWebToolNames(args.toolNames),
-    ...(hasDesktopStartAgentRunTool(args.toolNames) ? [DESKTOP_SERVER_START_AGENT_RUN_TOOL_NAME] : []),
-    ...filterNoloWorkspaceToolNames(args.toolNames),
-    // secret-request 与 buildDesktopOpenAiTools 同步放行：声明了就要同时进
-    // policy 面，否则模型调用会被「outside the final run tool surface」拦死。
-    ...((args.toolNames ?? []).includes("secret-request") ? ["secret-request"] : []),
-    // 与 buildDesktopOpenAiTools 同一道闸门：数据源工具在桌面端未放行时，
-    // 连「声明了所以允许调用」的 policy 面也不能留下它们。
-    ...filterExternalToolNamesForDesktop(args.toolNames),
-  ];
+  const workspacePolicyNames = buildLocalWorkspacePolicyToolNames({
+    declaredToolNames: args.toolNames,
+    exposeShellTools: true,
+    useDeclaredToolNamesOnly: args.useDeclaredToolNamesOnly === true,
+  });
+  const collapsedWorkspaceNames = collapseLegacyProcessToolNames(workspacePolicyNames);
+  const withManageProcess =
+    collapsedWorkspaceNames.includes("manageProcess") &&
+    !workspacePolicyNames.includes("manageProcess")
+      ? [...workspacePolicyNames, "manageProcess"]
+      : workspacePolicyNames;
+  return expandConsolidatedLocalPolicyToolNames({
+    policyNames: [
+      ...withManageProcess,
+      ...buildDesktopChromeConnectorPolicyToolNames({
+        toolNames: args.toolNames,
+      }),
+      ...((args.toolNames ?? []).includes("read_x_post") ? ["read_x_post"] : []),
+      ...((args.toolNames ?? []).includes("read_xhs_profile") ? ["read_xhs_profile"] : []),
+      ...(args.toolNames ?? []).filter((name) => DESKTOP_SERVER_TABLE_TOOL_NAME_SET.has(name)),
+      ...filterDesktopServerWebToolNames(args.toolNames),
+      ...(hasDesktopStartAgentRunTool(args.toolNames) ? [DESKTOP_SERVER_START_AGENT_RUN_TOOL_NAME] : []),
+      ...filterNoloWorkspaceToolNames(args.toolNames),
+      // secret-request 与 buildDesktopOpenAiTools 同步放行：声明了就要同时进
+      // policy 面，否则模型调用会被「outside the final run tool surface」拦死。
+      ...((args.toolNames ?? []).includes("secret-request") ? ["secret-request"] : []),
+      // 与 buildDesktopOpenAiTools 同一道闸门：数据源工具在桌面端未放行时，
+      // 连「声明了所以允许调用」的 policy 面也不能留下它们。
+      ...filterExternalToolNamesForDesktop(args.toolNames),
+    ],
+    requestedToolNames: args.toolNames,
+    includeTaskWait: true,
+  });
 }
 
 export function filterDesktopChromeConnectorToolNames(toolNames?: string[]) {
@@ -426,27 +425,10 @@ export function filterDesktopChromeConnectorToolNames(toolNames?: string[]) {
 export function buildDesktopChromeConnectorOpenAiTools(args: {
   toolNames?: string[];
 }) {
-  return prepareTools(filterDesktopChromeConnectorToolNames(args.toolNames))
-    .map(stripActivityMetadataFromTool);
-}
-
-export function stripActivityMetadataFromTool(tool: Record<string, any>) {
-  const properties = tool?.function?.parameters?.properties;
-  if (!properties || typeof properties !== "object" || !("_activity" in properties)) {
-    return tool;
-  }
-  const { _activity, ...nextProperties } = properties;
-  void _activity;
-  return {
-    ...tool,
-    function: {
-      ...tool.function,
-      parameters: {
-        ...tool.function.parameters,
-        properties: nextProperties,
-      },
-    },
-  };
+  return buildClientChromeConnectorOpenAiTools({
+    toolNames: args.toolNames,
+    stripActivityMetadata: true,
+  });
 }
 
 export function buildDesktopChromeConnectorPolicyToolNames(args: {
@@ -505,73 +487,23 @@ export type DesktopServerPlatformToolContext = {
 };
 
 export function buildDesktopServerPlatformToolExecutors(args: DesktopServerPlatformToolContext) {
-  const postServer = async (path: string, body: object) => {
-    const serverUrl = resolveDesktopAgentRuntimeServerUrl(args.env);
-    const authToken = resolveDesktopAgentRuntimeAuthToken(args.env);
-    if (!serverUrl) throw new Error("server platform tools require NOLO_SERVER or BASE_URL.");
-    if (!authToken) throw new Error("server platform tools require AUTH_TOKEN.");
-    const response = await args.fetchImpl(`${serverUrl}${path}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`,
-      },
-      body: JSON.stringify(body),
-    });
-    const text = await response.text().catch(() => "");
-    if (!response.ok) {
-      throw new Error(`server platform tool bridge failed: HTTP ${response.status} ${text.slice(0, 500)}`);
-    }
-    return text;
-  };
-  const guardExplicitTableCapture = (call: any) => {
-    return JSON.stringify({
-      error: "knowledge_capture_requires_confirmation",
-      message:
-        "当前执行面没有可信确认重放能力；请在支持确认的界面核对具体内容和目标后保存。",
-      policy: {
-        capability: "knowledge_capture",
-        target: "table",
-        mode: "explicit-only-desktop",
-      },
-    });
-  };
-  const tableExecutors = Object.fromEntries(
-    DESKTOP_SERVER_TABLE_TOOL_NAMES.map((toolName) => [
-      toolName,
-      async (call: any) => {
-        const blocked = guardExplicitTableCapture(call);
-        if (blocked) {
-          return {
-            content: blocked,
-            metadata: { serverPlatformTool: true, tableWriteBlocked: true },
-          };
-        }
-        const parsed = parseNoloWorkspaceToolArguments(call.arguments);
-        const path =
-          toolName === "createTable" ? "/api/table/create"
-          : toolName === "addTableRow" ? "/api/table/add-row"
-          : toolName === "addTableRows" ? "/api/table/add-rows"
-          : toolName === "updateTableRow" ? "/api/table/update-row"
-          : "/api/table/update-rows";
-        const content = await postServer(path, parsed);
-        return {
-          content,
-          metadata: { serverPlatformTool: true, tableWrite: true },
-        };
-      },
-    ]),
-  );
+  const postServer = createClientServerPlatformPost({
+    resolveServerUrl: () => resolveDesktopAgentRuntimeServerUrl(args.env),
+    resolveAuthToken: () => resolveDesktopAgentRuntimeAuthToken(args.env),
+    missingServerUrlMessage: "server platform tools require NOLO_SERVER or BASE_URL.",
+    missingAuthTokenMessage: "server platform tools require AUTH_TOKEN.",
+    fetchImpl: args.fetchImpl,
+  });
+  const tableExecutors = buildClientServerTableToolExecutors({
+    tableToolNames: DESKTOP_SERVER_TABLE_TOOL_NAMES,
+    policyMode: "explicit-only-desktop",
+  });
   const webExecutors = Object.fromEntries(
     DESKTOP_SERVER_WEB_TOOL_NAMES.map((toolName) => [
       toolName,
       async (call: AgentRuntimeToolCallInput) => {
         const parsed = parseNoloWorkspaceToolArguments(call.arguments);
-        const path =
-          toolName === "fetchWebpage" ? "/api/fetch-webpage"
-          : toolName === "exa_search" ? "/api/exa-search"
-          : toolName === "firecrawl_scrape" ? "/api/firecrawl-scrape"
-          : "/api/firecrawl-search";
+        const path = resolveClientServerWebToolPath(toolName);
         // Body fields/defaults match externalContentServerTools; no local EXA/FIRECRAWL keys or billing.
         const content = await postServer(
           path,
@@ -597,3 +529,47 @@ export type DesktopStartAgentRunWorkspaceAuthority =
 export type DesktopStartAgentRunChildRunner = (
   input: DesktopAgentRuntimeTurnInput
 ) => Promise<LocalAgentTurnResult>;
+
+export function buildDesktopLocalTurnSurface(args: {
+  grantId: string;
+  agentKey: string;
+  actorId?: string | null;
+  isSubtask?: boolean;
+  readOnly?: boolean;
+  background?: boolean;
+  exposeShellTools?: boolean;
+  processControl?: boolean;
+  effectiveToolNames: readonly string[];
+  allowedToolNames?: readonly string[];
+  blockedToolNames?: readonly string[];
+  disabledToolNames?: readonly string[];
+  platform?: string;
+}): AssembledLocalTurnSurface {
+  const trimmedActor = typeof args.actorId === "string" ? args.actorId.trim() : "";
+  const actorId = trimmedActor && trimmedActor !== "local" ? trimmedActor : null;
+  const visibility = actorId ? "private" : "anonymous";
+  const runKind = args.readOnly
+    ? "readonly-subtask"
+    : args.isSubtask
+      ? "subtask"
+      : "top-level";
+  const exposeShellTools = args.exposeShellTools ?? true;
+  const processControl = args.processControl ?? exposeShellTools;
+  return assembleLocalTurnSurface({
+    grantId: args.grantId,
+    uiHost: "desktop",
+    os: resolveHostOsKind(args.platform),
+    agentKey: args.agentKey,
+    actorId,
+    visibility,
+    runKind,
+    trustedPrivateInvocation: visibility === "private" && runKind !== "readonly-subtask",
+    exposeShellTools,
+    processControl,
+    interactiveApproval: !args.background,
+    explicitToolNames: args.effectiveToolNames,
+    ...(args.allowedToolNames !== undefined ? { allowedToolNames: args.allowedToolNames } : {}),
+    ...(args.blockedToolNames !== undefined ? { blockedToolNames: args.blockedToolNames } : {}),
+    ...(args.disabledToolNames !== undefined ? { disabledToolNames: args.disabledToolNames } : {}),
+  });
+}

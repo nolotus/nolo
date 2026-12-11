@@ -11,7 +11,7 @@
 //   形式产出，由调用方在列表之外呈现。
 //
 // 归属：以主对话的 primaryAgentKey 为准；子对话跟父对话，不因执行 agent
-// （cybots）重复挂到别的 agent 下。
+// （agentKeys）重复挂到别的 agent 下。
 
 import type { MyContentListItem } from "app/utils/myContentItems";
 import { selectVisibleMainDialogs } from "./runningDialogAggregation";

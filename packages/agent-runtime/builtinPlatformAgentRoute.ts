@@ -15,6 +15,7 @@ import {
 import {
   isOpenAiResponsesModel,
   resolvePlatformChatCompletionsEndpoint,
+  resolvePlatformProxyChatGatewayEndpoint,
   resolvePlatformResponsesEndpoint,
 } from "./platformProviderEndpoints";
 
@@ -68,7 +69,8 @@ export function resolveBuiltinPlatformAgentRoute(
     model: fields.model,
   })
     ? resolvePlatformResponsesEndpoint(fields.provider, fields.model)
-    : resolvePlatformChatCompletionsEndpoint(fields.provider, fields.model);
+    : (resolvePlatformChatCompletionsEndpoint(fields.provider, fields.model) ??
+      resolvePlatformProxyChatGatewayEndpoint(fields.provider, fields.model));
   return {
     provider: fields.provider,
     model: fields.model,

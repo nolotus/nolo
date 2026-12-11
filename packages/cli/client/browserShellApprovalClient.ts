@@ -1,3 +1,4 @@
+import { clonePlainValue } from "core/clonePlainValue";
 import type { ChromeConnectorRequestPayload } from "../../desktop-chrome-connector/chromeConnector";
 export const BROWSER_SHELL_BRIDGE_ENV = "NOLO_BROWSER_SHELL_BRIDGE";
 export async function requestBrowserShellAction(args: {
@@ -26,7 +27,7 @@ export async function requestBrowserShellAction(args: {
       throw Object.assign(new Error("No reply from the browser approval host. Check that the host is connected and verify the tab state before requesting fresh approval.", { cause }), { code });
     }
   };
-  const payload = structuredClone(args.payload);
+  const payload = clonePlainValue(args.payload);
   const prepared = await send({ op: "prepare", action: args.action, browser: args.browser, payload });
   const result = prepared.result?.result;
   if (!result) {

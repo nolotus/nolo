@@ -72,7 +72,7 @@ export async function saveCliPendingUserMessages(args: {
   const ops: any[] = [];
   if (!existing) ops.push({ type: "put", key: dialogKey, value: {
     id: args.dialogId, dbKey: dialogKey, type: "dialog", userId: args.userId,
-    primaryAgentKey: args.agentKey, cybots: [args.agentKey], createdAt: now, updatedAt: now,
+    primaryAgentKey: args.agentKey, agentKeys: [args.agentKey], createdAt: now, updatedAt: now,
   } });
   for (const request of args.requests) {
     if (!request.messageId) throw new Error("Pending user message requires a stable messageId");

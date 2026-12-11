@@ -48,7 +48,7 @@ import {
 import { toErrorMessage } from "core/errorMessage";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedString } from "core/trimmedString";
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { selectCurrentDialogKey, updateDialogTitle, updateTokens } from "chat/dialog/dialogSlice";
 import { updateDialogSummaryAction } from "chat/dialog/actions/updateDialogSummaryAction";
 import { lastInputTokensFromRecords } from "ai/context/realContextUsage";
@@ -701,7 +701,6 @@ export const initMsgs = messageOperation("initMsgs",
     const {
       localMessages,
       resultPromise,
-      partialPromise,
       finalTombstonesById,
       earlyReturned,
     } = await fetchAndCacheMessagesLocalFirst({
@@ -732,8 +731,8 @@ export const initMsgs = messageOperation("initMsgs",
 
     if (earlyReturned) {
       if (signal.aborted || messageSession.getMessageSession(dialogId).currentInitMsgsRequestId !== myInitRequestId) {
-        // No view belongs to this request any longer. Still observe both reads.
-        void Promise.allSettled([partialPromise, resultPromise]);
+        // No view belongs to this request any longer. Still observe the background read.
+        void Promise.allSettled([resultPromise]);
         return validLocalMessages;
       }
       const existingIds = new Set(selectAllMsgs(getState(), dialogId).map(message => message.id));
@@ -770,50 +769,15 @@ export const initMsgs = messageOperation("initMsgs",
         );
       };
 
-      // Set once the full reconcile applied its view; a late partial must
-      // never roll the visible list back to the earlier snapshot.
-      let reconcileApplied = false;
-
       const currentEntities = (): Record<string, Message> => Object.fromEntries(
         selectAllMsgs(getState(), dialogId).map(message => [message.id, message]),
       );
-
-      // Current-source-first view: show the first source's messages as
-      // soon as it settles instead of waiting for slower peers. This view
-      // only ADDS rows the dialog is not already showing: existing rows
-      // keep their (possibly newer) Redux state, so a stale snapshot can
-      // not overwrite a newer local tombstone/restore/stream-end update.
-      // Peers still reconcile through the full merge below.
-      if (partialPromise) {
-        partialPromise
-          .then((partialMessages) => {
-            if (reconcileApplied || !backgroundAllowed()) return;
-            const validPartial = partialMessages.filter(isValidMessage);
-            if (validPartial.length === 0) return;
-            const entities = currentEntities();
-            const additions = validPartial.filter(
-              (message) => !entities[message.id]
-            );
-            if (additions.length === 0) return;
-            additions.forEach((message) => publishedIds.add(message.id));
-            dispatch(
-              setMessagesOperation({
-                dialogId,
-                messages: additions,
-              })
-            );
-          })
-          .catch((err) => {
-            console.error("[initMsgs] early source view failed:", err);
-          });
-      }
 
       // Remote revalidation continues in the background. Do not block
       // bootstrap completion; the UI already shows local messages.
       resultPromise
         .then((result) => {
           if (!backgroundAllowed()) return;
-          reconcileApplied = true;
           const validFinalMessages = result.messages.filter(isValidMessage);
           if (!result.authoritativeOk) {
             const entities = currentEntities();
@@ -1148,7 +1112,6 @@ export const messageStreamEnd = messageOperation("messageStreamEnd",
       thinkContent: finalMessage.thinkContent,
       usage: finalMessage.usage,
       agentKey: finalMessage.agentKey,
-      cybotKey: finalMessage.cybotKey,
       tool_calls: (finalMessage as any).tool_calls,
       dialogId,
       agentName: finalMessage.agentName,

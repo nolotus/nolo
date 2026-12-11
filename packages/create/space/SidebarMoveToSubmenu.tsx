@@ -1,7 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { sidebarItemStyles as styles } from "./sidebarItemStyles";
 import React, { useCallback, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   Autocomplete,
   Input,
@@ -10,8 +10,8 @@ import {
 } from "react-aria-components";
 import { FolderSymlink as LuFolderSymlink, LoaderCircle as LuLoaderCircle } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { toast } from "app/utils/toast";
-import { useNavigate } from "app/routing";
+import { toast } from "app-contracts/toast";
+import { useNavigate } from "app-contracts/routing";
 import { toErrorMessage } from "core/errorMessage";
 import {
   addContentToSpace,

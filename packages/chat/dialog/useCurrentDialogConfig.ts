@@ -1,7 +1,7 @@
 // React hook for the active dialog config (Wave13).
 // Kept out of dialogSlice.ts to avoid dialogSlice → app/store → reducer → dialogSlice cycles.
 
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { useAppSelector } from "app/store";
 import { selectById } from "database/dbSlice";
 import { useCurrentDialogKey } from "./dialogRuntimeStore";

@@ -338,7 +338,7 @@ export const TOOL_FAMILY_RULES: readonly ToolFamilyRule[] = [
   { id: "search", family: TOOL_FAMILIES.search, test: hasWord("search") },
   // 抓取类：fetchWebpage
   { id: "fetch", family: TOOL_FAMILIES.fetch, test: startsWithWord("fetch") },
-  // 执行类：exec_shell / executeSql（shell 与本地诊断命令）
+  // 执行类：exec_shell / run（shell 与本地诊断命令）
   { id: "run", family: TOOL_FAMILIES.run, test: startsWithWord("exec", "execute", "run") },
 ];
 

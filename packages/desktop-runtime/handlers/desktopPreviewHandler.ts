@@ -13,6 +13,10 @@
 
 import { toErrorMessage } from "core/errorMessage";
 import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
+import {
+  createLoopbackDesktopHostIpcClient,
+  type DesktopHostIpcFetch,
+} from "../desktopHostIpcClient";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -27,6 +31,7 @@ type DesktopApiRequest = (payload: {
 type HandlerDeps = {
   env?: Record<string, string | undefined>;
   desktopApiRequest?: DesktopApiRequest;
+  fetchFn?: DesktopHostIpcFetch;
 };
 
 const json = (data: unknown, status = 200) =>
@@ -74,7 +79,8 @@ export async function handleDesktopPreviewOpenPost(
 
   const request =
     deps.desktopApiRequest ??
-    ((globalThis as any).__noloDesktopApiRequest as DesktopApiRequest | undefined);
+    ((globalThis as any).__noloDesktopApiRequest as DesktopApiRequest | undefined) ??
+    createLoopbackDesktopHostIpcClient(env, deps.fetchFn);
   if (typeof request !== "function") {
     return json(
       { error: "Desktop preview bridge is not connected (desktopApiRequest missing)." },

@@ -1,16 +1,14 @@
 import {
-  listFavoriteAgentIdsAcrossServers,
+  fetchAgentShortcutRankMap,
   listLocalCachedAgents,
   listRemoteAgents,
   listRemoteAgentsAcrossServers,
-  normalizeListedAgent,
   type ListedAgent,
 } from "../agentListHelpers";
 import { formatQuotaSummary, type AgentQuota } from "ai/agent/quotaSnapshot";
 import { getReadableCliDb } from "../agentCommandSupport";
 import type { CliKvDb } from "../client/hybridRecordStore";
 import { queryUserRecords, readDbRecord } from "../agentRecordHelpers";
-import { readLiveDbRecordAfterTombstoneMerge } from "../globalRecordOperations";
 import type { CliFetchImpl } from "../cliFetch";
 import {
   parseUserIdFromAuthToken,
@@ -687,20 +685,17 @@ async function fetchRawCatalogData(
       ? keepPrimaryServer(filterHealthyServers(allServerUrls), serverUrl)
       : allServerUrls;
   const fetchStartedAt = performance.now();
+  // Fetch user-scoped agent shortcuts in parallel (fails open to {} on older servers/offline).
+  const shortcutRanksPromise = fetchAgentShortcutRankMap({
+    serverUrl,
+    authToken,
+    fetchImpl,
+  });
   // 保留原始 ListedAgent[]，供 orphan hydrate 做三键（privateKey/publicKey/id）去重，
   // 与 agentListCommands.ts 的 `nolo agent list --safe` 对齐，避免同一 agent 重复入目。
   let listedAgents: ListedAgent[] = [];
   let catalogAuthoritative = false;
   let catalogAvailable = false;
-  let favoritesFailed = false;
-  // 收藏列表与目录并行；保留失败诊断，不能把失败当作权威空收藏。
-  const favoritesPromise = listFavoriteAgentIdsAcrossServers({
-    authToken,
-    fetchImpl,
-    serverUrls,
-    onFailure: () => { favoritesFailed = true; },
-  }).catch(() => { favoritesFailed = true; return {} as Record<string, number>; });
-
   try {
     const remoteResult = await listRemoteAgentsAcrossServers({
       authToken,
@@ -768,91 +763,11 @@ async function fetchRawCatalogData(
   }
   const privateAgents = listedAgents.map(listedAgentToCatalogEntry);
 
-  const favoritedAtByKey = await favoritesPromise;
-  // A favorite may be keyed by publicKey while the switcher uses privateKey.
-  for (const agent of listedAgents) {
-    const favoritedAt = [agent.privateKey, agent.publicKey, agent.id]
-      .map((key) => favoritedAtByKey[key])
-      .find((value) => value !== undefined);
-    if (favoritedAt !== undefined) favoritedAtByKey[agent.privateKey] = favoritedAt;
-  }
-  // orphan favorite hydrate：把「已收藏但不在 listRemoteAgentsAcrossServers 返回里」
-  // 的 agent（典型是收藏的别人/公开 agent，或跨服务器、刚收藏未同步的记录）从各服务器
-  // 按 dbKey 重新读回并并入目录，对齐 web 端 useAgentPickerCandidates 与 CLI
-  // `nolo agent list --safe`（agentListCommands.ts）的兜底行为，避免 /switch 漏项。
-  // 单个 orphan 读取失败不阻塞目录加载，但会**计数**并在目录视图给一行聚合提示
-  // （formatUnavailableFavoritesNotice）：用户至少能看到「有收藏项取不回来」，
-  // 而不是让收藏凭空消失。失败只在计数器上多一次自增，成功路径零额外开销。
-  // 三键去重：与 agentListCommands.ts 一致，privateKey/publicKey/id 任一命中即视为已存在，
-  // 防止「自有 public agent 以 publicKey 形态被收藏」时同一 agent 重复入目。
-  const existingKeys = new Set<string>();
-  for (const agent of listedAgents) {
-    existingKeys.add(agent.privateKey);
-    existingKeys.add(agent.publicKey);
-    existingKeys.add(agent.id);
-  }
-  let unavailableFavoriteCount = 0;
-  let orphanSkipped = false;
-
-  // orphan 读取共享同一个 deadline 预算：目录主链路（agents + favorites）用掉的
-  // 时间从预算里扣，剩余不足时跳过剩余 orphan——错过项由 SWR 后台刷新补齐，
-  // 不能让兜底读取把首次 /switch 再次拖过预算。
-  await Promise.all(
-    Object.keys(favoritedAtByKey).map(async (favKey) => {
-      if (existingKeys.has(favKey)) return;
-      const remainingMs = deadlineMs - (performance.now() - fetchStartedAt);
-      if (remainingMs <= 0) { orphanSkipped = true; return; }
-      try {
-        let orphanTimer: ReturnType<typeof setTimeout> | undefined;
-        const orphanDeadline = new Promise<never>((_, reject) => {
-          orphanTimer = setTimeout(
-            () => reject(new Error("orphan hydrate deadline")),
-            remainingMs,
-          );
-        });
-        try {
-          const favRead = await Promise.race([
-            readLiveDbRecordAfterTombstoneMerge({
-              authToken,
-              dbKey: favKey,
-              fallbackFetchImpl,
-              fetchImpl,
-              serverUrls,
-            }),
-            orphanDeadline,
-          ]);
-          void orphanTimer; // cleared in finally below
-          const record = favRead.record;
-          if (!record || (record.type && record.type !== "agent")) return;
-          const norm = normalizeListedAgent(record);
-          if (!norm) return;
-          // 同源去重：normalize 后的 privateKey/publicKey/id 任一已存在则跳过
-          if (
-            existingKeys.has(norm.privateKey) ||
-            existingKeys.has(norm.publicKey) ||
-            existingKeys.has(norm.id)
-          ) {
-            return;
-          }
-          existingKeys.add(norm.privateKey);
-          existingKeys.add(norm.publicKey);
-          existingKeys.add(norm.id);
-          privateAgents.push(listedAgentToCatalogEntry(norm));
-        } finally {
-          if (orphanTimer) clearTimeout(orphanTimer);
-        }
-      } catch {
-        // orphan 读取失败（404/网络/授权/orphan 超时/tombstone 记录）：不阻塞目录，
-        // 只做一次计数自增，聚合后在目录视图给一行提示。
-        unavailableFavoriteCount += 1;
-      }
-    }),
-  );
-
-
-  const status: AgentCatalogRefreshStatus = !catalogAvailable && favoritesFailed
+  const favoritedAtByKey: Record<string, number> = await shortcutRanksPromise;
+  const unavailableFavoriteCount = 0;
+  const status: AgentCatalogRefreshStatus = !catalogAvailable
     ? "failed"
-    : catalogAuthoritative && !favoritesFailed && unavailableFavoriteCount === 0 && !orphanSkipped
+    : catalogAuthoritative
       ? "success" : "degraded";
   return { privateAgents, favoritedAtByKey, unavailableFavoriteCount, status };
 }

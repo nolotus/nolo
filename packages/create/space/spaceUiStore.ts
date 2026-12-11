@@ -1,10 +1,9 @@
 // File: create/space/spaceUiStore.ts
-// Module store for space UI state: favoritesCollapsed + collapsedCategories.
+// Module store for space UI state: collapsedCategories.
 // View mode and current-space selection live in spaceCurrentStore.ts.
 //
 // Pattern: version counter + useSyncExternalStore for React consumers;
 // mutator/getter functions for non-React callers (thunks, tools);
-// localStorage persistence for favoritesCollapsed;
 // per-space collapsedCategories (delegated to spaceCollapsedState.ts).
 
 import { useSyncExternalStore } from "react";
@@ -25,38 +24,13 @@ export const DEFAULT_COLLAPSED_CATEGORIES: Record<string, boolean> = {
   [UNCATEGORIZED_ID]: false,
 };
 
-const FAVORITES_COLLAPSED_STORAGE_KEY = "nolo-sidebar-favorites-collapsed";
-
-const readStoredFavoritesCollapsed = (): boolean => {
-  try {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(FAVORITES_COLLAPSED_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
-const writeStoredFavoritesCollapsed = (collapsed: boolean): void => {
-  try {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(
-      FAVORITES_COLLAPSED_STORAGE_KEY,
-      collapsed ? "1" : "0",
-    );
-  } catch {
-    // localStorage 不可用时静默忽略
-  }
-};
-
 export interface SpaceUiState {
-  favoritesCollapsed: boolean;
   collapsedCategories: Record<string, boolean>;
   /** 当前 collapsedCategories 所属的 spaceId,用于判断是否需要重新加载。 */
   collapsedCategoriesSpaceId: string | null;
 }
 
 const createInitialState = (): SpaceUiState => ({
-  favoritesCollapsed: readStoredFavoritesCollapsed(),
   collapsedCategories: {},
   collapsedCategoriesSpaceId: null,
 });
@@ -93,10 +67,6 @@ function getSnapshot(): number {
 
 // ===== getters (non-React callers) =====
 
-export function getFavoritesCollapsed(): boolean {
-  return state.favoritesCollapsed;
-}
-
 export function getCollapsedCategories(): Readonly<Record<string, boolean>> {
   return state.collapsedCategories;
 }
@@ -109,12 +79,6 @@ export function getIsCategoryCollapsed(categoryId: string): boolean {
 }
 
 // ===== mutators =====
-
-export function toggleFavoritesCollapse(): void {
-  state = { ...state, favoritesCollapsed: !state.favoritesCollapsed };
-  writeStoredFavoritesCollapsed(state.favoritesCollapsed);
-  notify();
-}
 
 export function setCollapsedCategories(
   categories: Record<string, boolean>,
@@ -170,24 +134,16 @@ export function expandCategoryInCollapsed(
 /**
  * 重置 space UI 状态(切换用户时调用)。
  * 重置为纯默认值，不从 localStorage 读——避免与 module store 分叉。
- * 同时清 localStorage 的 favoritesCollapsed。
  */
 export function resetSpaceUiState(): void {
   state = {
-    favoritesCollapsed: false,
     collapsedCategories: {},
     collapsedCategoriesSpaceId: null,
   };
-  writeStoredFavoritesCollapsed(false);
   notify();
 }
 
 // ===== React hooks =====
-
-export function useFavoritesCollapsed(): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return state.favoritesCollapsed;
-}
 
 export function useCollapsedCategories(): Record<string, boolean> {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

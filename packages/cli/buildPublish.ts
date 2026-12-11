@@ -452,7 +452,10 @@ export async function buildPublishArtifactCompiled(
   await buildPublishArtifactBundled(sourceDir, distDir);
 
   const sourceEntryPath = join(sourceDir, "index.ts");
-  const binaryPath = join(distDir, "nolo");
+  const isWindowsTarget = target
+    ? target.includes("windows")
+    : process.platform === "win32";
+  const binaryPath = join(distDir, isWindowsTarget ? "nolo.exe" : "nolo");
   if (!existsSync(sourceEntryPath)) {
     throw new Error(`CLI source entry not found: ${sourceEntryPath}`);
   }
@@ -503,7 +506,9 @@ export async function buildPublishArtifactCompiled(
     );
   }
 
-  chmodSync(binaryPath, 0o755);
+  if (!isWindowsTarget) {
+    chmodSync(binaryPath, 0o755);
+  }
 }
 
 const PUBLISH_EXTERNAL = [

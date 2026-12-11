@@ -1,5 +1,5 @@
-import { useTranslation } from "app/i18n/react";
-import { useLocation, useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import {
   ChevronRight as LuChevronRight,

@@ -586,25 +586,23 @@ export const listAgentsFunctionSchema = {
   parameters: {
     type: "object",
     properties: {
-      limit: { type: "integer", description: "Page size: default 100, max 500." },
+      limit: { type: "integer", description: "Page size (def 100, max 500)." },
       scope: {
         type: "string",
         enum: ["all", "public"],
-        description:
-          "all (default) or public only.",
+        description: "all(def)|public.",
       },
           query: {
         type: "string",
-        description:
-          "Case-insensitive substring: name/model/provider/handle/agentKey.",
+        description: "Substring: name/model/provider/handle/agentKey.",
       },
       agentKeys: LIST_AGENTS_KEYS_SCHEMA,
-      verbose: { type: "boolean", description: "Full safe summary (prices, introduction, timestamps); default compact." },
-      compact: { type: "boolean", description: "Explicit compact selection/admission fields (incl. credentials, quota, economics); omit intro/greeting. If hasMore, use nextOffset with same filters. truncated means incomplete upstream pool. Oversized candidates error." },
+      verbose: { type: "boolean", description: "Full summary (prices/intro/timestamps); def compact." },
+      compact: { type: "boolean", description: "Compact selection/admission fields (creds/quota/economics); page via nextOffset; truncated=incomplete pool; oversized errors." },
       offset: { type: "integer", description: "Candidate offset; default 0." },
-      fragmentOffset: { type: "integer", description: "Oversized: 0 then nextFragmentOffset; same offset, filters, fragmentAgentKey and returned fragmentDigest." },
-      fragmentAgentKey: { type: "string", description: "Exact oversized response agentKey." },
-      fragmentDigest: { type: "string", description: "First-fragment SHA-256; required later to detect changes." },
+      fragmentOffset: { type: "integer", description: "Oversized: 0->nextFragmentOffset (keep offset/filters/fragmentAgentKey/fragmentDigest)." },
+      fragmentAgentKey: { type: "string", description: "Oversized agentKey." },
+      fragmentDigest: { type: "string", description: "First-fragment SHA-256." },
     },
   },
 } as const;

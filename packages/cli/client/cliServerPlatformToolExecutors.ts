@@ -48,6 +48,12 @@ import { createHash } from "node:crypto";
 
 
 import { compactMemoryQueryPayloadForModel } from "../../ai/memory/compactMemoryQueryPayload";
+import {
+  buildClientExaSearchRequestBody,
+  buildClientServerTableToolExecutors,
+  createClientServerPlatformPost,
+  resolveClientServerWebToolPath,
+} from "../../ai/tools/clientPlatformTools";
 export { compactMemoryQueryPayloadForModel };
 
 export function buildServerPlatformToolExecutors(args: {
@@ -69,89 +75,25 @@ export function buildServerPlatformToolExecutors(args: {
   localDb?: any;
   allowedMemoryActions?: readonly ("query" | "remember" | "delete")[];
 }) {
-  const postServer = async (
-    path: string,
-    body: object,
-    opts?: { retryTransient?: boolean },
-  ) => {
-    const serverUrl = resolveRuntimeServerUrl(args.env);
-    const authToken = resolveRuntimeAuthToken(args.env);
-    if (!serverUrl)
-      throw new Error(
-        "server platform tools require NOLO_SERVER_URL, NOLO_SERVER, or BASE_URL.",
-      );
-    if (!authToken)
-      throw new Error(
-        "server platform tools require AUTH_TOKEN or NOLO_MACHINE_API_KEY.",
-      );
-    const url = `${serverUrl}${path}`;
-    const init = {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`,
-      },
-      body: JSON.stringify(body),
-    };
-    // Table and web tools surface their failure to the user, who can retry by
-    // asking again. A dropped memory write is silent — nobody learns it was
-    // lost — so it is the one bridge that retries. Only 429/503 are retried
-    // (the upstream saying "not accepted"), so this cannot double-write.
-    const response = opts?.retryTransient
-      ? await fetchWithTransientRetry(args.fetchImpl, url, init)
-      : await args.fetchImpl(url, init);
-    const text = await response.text().catch(() => "");
-    if (!response.ok) {
-      throw new Error(
-        `server platform tool bridge failed: HTTP ${response.status} ${text.slice(0, 500)}`,
-      );
-    }
-    return text;
-  };
+  // Table and web tools surface their failure to the user, who can retry by
+  // asking again. A dropped memory write is silent — nobody learns it was
+  // lost — so it is the one bridge that retries. Only 429/503 are retried
+  // (the upstream saying "not accepted"), so this cannot double-write.
+  const postServer = createClientServerPlatformPost({
+    resolveServerUrl: () => resolveRuntimeServerUrl(args.env),
+    resolveAuthToken: () => resolveRuntimeAuthToken(args.env),
+    missingServerUrlMessage:
+      "server platform tools require NOLO_SERVER_URL, NOLO_SERVER, or BASE_URL.",
+    missingAuthTokenMessage:
+      "server platform tools require AUTH_TOKEN or NOLO_MACHINE_API_KEY.",
+    fetchImpl: args.fetchImpl,
+    retryFetchImpl: (url, init) => fetchWithTransientRetry(args.fetchImpl, url, init),
+  });
 
-  const guardExplicitTableCapture = (call: any) => {
-    return JSON.stringify({
-      error: "knowledge_capture_requires_confirmation",
-      message:
-        "当前执行面没有可信确认重放能力；请在支持确认的界面核对具体内容和目标后保存。",
-      policy: {
-        capability: "knowledge_capture",
-        target: "table",
-        mode: "explicit-only-local",
-      },
-    });
-  };
-
-  const tableExecutors = Object.fromEntries(
-    LOCAL_SERVER_TABLE_TOOL_NAMES.map((toolName) => [
-      toolName,
-      async (call: any) => {
-        const blocked = guardExplicitTableCapture(call);
-        if (blocked) {
-          return {
-            content: blocked,
-            metadata: { serverPlatformTool: true, tableWriteBlocked: true },
-          };
-        }
-        const parsed = parseNoloWorkspaceToolArguments(call.arguments);
-        const path =
-          toolName === "createTable"
-            ? "/api/table/create"
-            : toolName === "addTableRow"
-              ? "/api/table/add-row"
-              : toolName === "addTableRows"
-                ? "/api/table/add-rows"
-                : toolName === "updateTableRow"
-                  ? "/api/table/update-row"
-                  : "/api/table/update-rows";
-        const content = await postServer(path, parsed);
-        return {
-          content,
-          metadata: { serverPlatformTool: true, tableWrite: true },
-        };
-      },
-    ]),
-  );
+  const tableExecutors = buildClientServerTableToolExecutors({
+    tableToolNames: LOCAL_SERVER_TABLE_TOOL_NAMES,
+    policyMode: "explicit-only-local",
+  });
 
   // Web access tools (fetchWebpage / exa_search) bridge to the same server
   // routes the desktop runtime uses. The CLI holds no local API keys, so these
@@ -185,7 +127,7 @@ export function buildServerPlatformToolExecutors(args: {
               },
             };
           }
-          const content = await postServer("/api/fetch-webpage", {
+          const content = await postServer(resolveClientServerWebToolPath("fetchWebpage"), {
             url: route.url,
           });
           return {
@@ -201,35 +143,12 @@ export function buildServerPlatformToolExecutors(args: {
         // 与 exaSearchFunc 镜像同一份 body（plan 第 3 节契约）：
         // intent 原样转发，没给就不带这个键，由服务端按场景定档；
         // useAutoprompt 已废弃不转发；type 不再补默认值（服务端按 plan 定档）。
-        const body: Record<string, any> = {
-          query: parsed.query,
-          ...(parsed.numResults !== undefined ? { numResults: parsed.numResults } : {}),
-        };
-        if (typeof parsed.intent === "string" && parsed.intent) {
-          body.intent = parsed.intent;
-        }
-        if (typeof parsed.category === "string" && parsed.category) {
-          body.category = parsed.category;
-        }
-        if (typeof parsed.timeRange === "string" && parsed.timeRange) {
-          body.timeRange = parsed.timeRange;
-        }
-        if (Array.isArray(parsed.includeDomains) && parsed.includeDomains.length > 0) {
-          body.includeDomains = parsed.includeDomains;
-        }
-        if (Array.isArray(parsed.excludeDomains) && parsed.excludeDomains.length > 0) {
-          body.excludeDomains = parsed.excludeDomains;
-        }
-        // legacy：includeContent 只作兼容映射透传（服务端映射为 detail），不补默认值。
-        if (typeof parsed.includeContent === "boolean") {
-          body.includeContent = parsed.includeContent;
-        }
         // 定档信号：CLI 手里没有 dialog 消息历史（无 Redux store），
         // priorSearches / lastResultCount 拿不到就**不发**——服务端对缺失键跳过
         // 对应规则。origin 由 agent-runtime 从 turn 输入推导后随 call 注入
         // （toolCallTransaction → AgentRuntimeToolCallInput.origin），有才发。
-        if (call?.origin) body.origin = call.origin;
-        const content = await postServer("/api/exa-search", body);
+        const body = buildClientExaSearchRequestBody(parsed, call?.origin);
+        const content = await postServer(resolveClientServerWebToolPath("exa_search"), body);
         return {
           content,
           metadata: {
@@ -661,7 +580,7 @@ export function buildServerPlatformToolExecutors(args: {
       const result = await updateWorkContext(ctx.db, scope, { ...(payload.activityId !== undefined ? { activityId: payload.activityId, expectedRevision: payload.expectedRevision } : { itemKey: payload.itemKey, originRef: sourceRef }), changeId: payload.changeId, sourceRefs: [sourceRef], patch: payload.patch } as any);
       return { content: JSON.stringify({ ...writeResult(result, storageNotice, "local"), storage: "local" }), metadata: workMetadata };
     }
-    const { projectWorkContextQuery } = await import("../../ai/memory/vnext/workContextQueryProjection");
+    const { projectWorkContextQuery } = await import("../../ai/memory/vnext/workContext");
     const page = projectWorkContextQuery(await readWorkContexts(ctx.db, scope, payload));
     return { content: JSON.stringify({ ...page, storage: "local", notice: storageNotice }), metadata: workMetadata };
   };

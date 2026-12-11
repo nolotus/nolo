@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
-import { useOptionalReduxStore } from "app/reduxContext";
+import { useOptionalReduxStore } from "app-contracts/reduxContext";
 import { EMPTY_MESSAGES, lastAssistantMessage, type MessageStore } from "./messageStore";
 import { inferMessageDialogIdFromDbKey } from "./messageDialogIdentity";
 import type { Message } from "./types";

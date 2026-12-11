@@ -378,8 +378,12 @@ function renderWindowsInstallerScript(args: {
   payloadDir: string;
   version: string;
   webView2BootstrapperPath: string;
+  compression?: string;
+  solidCompression?: string;
 }) {
-  const { compression, solidCompression } = resolveWindowsInstallerCompression();
+  const defaultCompression = resolveWindowsInstallerCompression();
+  const compression = args.compression ?? defaultCompression.compression;
+  const solidCompression = args.solidCompression ?? defaultCompression.solidCompression;
   const template = readFileSync(windowsInstallerTemplatePath, "utf8");
   const appId = args.appId ?? WINDOWS_DESKTOP_APP_ID;
   return template
@@ -415,6 +419,8 @@ async function compileWindowsInstaller(args: {
   scriptPath: string;
   version: string;
   webView2BootstrapperPath: string;
+  compression?: string;
+  solidCompression?: string;
 }) {
   const innoCompiler = findInnoSetupCompiler();
   if (!innoCompiler) {
@@ -658,19 +664,30 @@ async function compileSmokeInstallerFromRunnablePayload(args: {
   payloadTarballPath: string;
   version: string;
   tempDir: string;
+  /** Reuse already-extracted payload & WebView2 bootstrapper from the stable compile pass. */
+  sharedPayloadDir?: string;
+  sharedWebView2BootstrapperPath?: string;
 }) {
   const launchScriptPath = join(args.tempDir, "Nolo Desktop Smoke.vbs");
-  const webView2BootstrapperPath = join(args.tempDir, "MicrosoftEdgeWebview2Setup.exe");
+  const webView2BootstrapperPath =
+    args.sharedWebView2BootstrapperPath ??
+    join(args.tempDir, "MicrosoftEdgeWebview2Setup.exe");
   const scriptPath = join(args.tempDir, "windows-smoke-installer.iss");
 
   writeFileSync(launchScriptPath, readFileSync(windowsLauncherTemplatePath, "utf8"), "utf8");
-  await downloadWebView2Bootstrapper(webView2BootstrapperPath);
+  if (!args.sharedWebView2BootstrapperPath) {
+    await downloadWebView2Bootstrapper(webView2BootstrapperPath);
+  }
 
-  const payloadDir = await resolveSmokeRunnablePayloadDir({
-    payloadTarballPath: args.payloadTarballPath,
-    tempDir: args.tempDir,
-  });
-  await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));
+  const payloadDir =
+    args.sharedPayloadDir ??
+    (await resolveSmokeRunnablePayloadDir({
+      payloadTarballPath: args.payloadTarballPath,
+      tempDir: args.tempDir,
+    }));
+  if (!args.sharedPayloadDir) {
+    await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));
+  }
 
   return compileWindowsInstaller({
     appId: WINDOWS_DESKTOP_SMOKE_APP_ID,
@@ -683,6 +700,9 @@ async function compileSmokeInstallerFromRunnablePayload(args: {
     scriptPath,
     version: args.version,
     webView2BootstrapperPath,
+    // Smoke installer is throwaway (never uploaded): fast zip/1 cuts ~45-60s off Windows CI.
+    compression: "zip/1",
+    solidCompression: "no",
   });
 }
 
@@ -733,7 +753,11 @@ async function compileStableInstallerFromRunnablePayload(args: {
     version: args.version,
     webView2BootstrapperPath,
   });
-  return compiled;
+  return {
+    installerPath: compiled,
+    payloadDir,
+    webView2BootstrapperPath,
+  };
 }
 
 rmSync(smokeArtifactDir, { recursive: true, force: true });
@@ -761,7 +785,7 @@ if (exitCode === 0) {
     // 先用与发布 bundle 同源的可运行载荷编译正式 stable 安装器；其产物路径作为
     // canonical installer 的真实来源交给 staging（取代旧的「拷贝上游 stub」）。
     // 编译失败属于发布形态错误——沿 IO 语义抛出，不进 recovery。
-    const stableInstallerPath = await compileStableInstallerFromRunnablePayload({
+    const stableBuild = await compileStableInstallerFromRunnablePayload({
       payloadTarballPath: upstream.updateBundlePath,
       version: upstream.version,
       tempDir: uploadSetTempDir,
@@ -769,12 +793,14 @@ if (exitCode === 0) {
     const stagedUploadSet = stageStableWindowsUploadSet({
       upstream,
       artifactDir,
-      installerSourcePath: stableInstallerPath,
+      installerSourcePath: stableBuild.installerPath,
     });
     const smokeInstallerPath = await compileSmokeInstallerFromRunnablePayload({
       payloadTarballPath: upstream.updateBundlePath,
       version: upstream.version,
       tempDir: uploadSetTempDir,
+      sharedPayloadDir: stableBuild.payloadDir,
+      sharedWebView2BootstrapperPath: stableBuild.webView2BootstrapperPath,
     });
     log(
       `staged Electrobun v2 stable upload set in ${artifactDir}: ` +

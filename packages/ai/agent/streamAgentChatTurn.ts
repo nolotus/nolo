@@ -2593,7 +2593,7 @@ export const streamAgentChatTurnHandler = async (
                                 role: "user",
                                 content: agentRunUserInput,
                                 thinkContent: "",
-                                cybotKey: agentConfigForCall.dbKey,
+                                agentKey: agentConfigForCall.dbKey,
                                 isStreaming: false,
                             } as any,
                         ];
@@ -2946,7 +2946,7 @@ export const streamAgentChatTurnHandler = async (
                             role: "user",
                             content: agentRunUserInput,
                             thinkContent: "",
-                            cybotKey: agentConfigForCall.dbKey,
+                            agentKey: agentConfigForCall.dbKey,
                             isStreaming: false,
                         } as any,
                     ];

@@ -24,6 +24,11 @@ export type AgentRuntimeMessageContent =
     >
   | null;
 
+export interface ResponsesEncryptedReasoningItem {
+  id?: string;
+  encrypted_content: string;
+}
+
 export interface AgentRuntimeToolCall {
   id: string;
   type: "function";
@@ -91,6 +96,11 @@ export interface AgentRuntimeChatMessage {
   tool_result_metadata?: Record<string, unknown>;
   reasoning_content?: string;
   /**
+   * Responses API 无状态加密思考项（`include: ["reasoning.encrypted_content"]`）。
+   * 仅由原生 Responses wire 在多轮工具循环中回放，不进入 Chat Completions 负载。
+   */
+  reasoning_items?: ResponsesEncryptedReasoningItem[];
+  /**
    * web 思考折叠可读的思考内容（web Message 模型只渲染 thinkContent，
    * 不读 reasoning_content）。仅在截断兜底时由运行时附加 reasoning 尾部
    * （带 marker、clip 到 2000 字符）；完整思维链始终走 reasoning_content。
@@ -98,7 +108,6 @@ export interface AgentRuntimeChatMessage {
    * 避免混入下一轮 provider 请求。
    */
   thinkContent?: string;
-  cybotKey?: string;
   agentKey?: string;
   agentName?: string;
 }
@@ -184,6 +193,11 @@ export interface AgentRuntimeResult {
   /** Hosted discovery completed in a terminal response. Journal before the final answer. */
   completedToolDiscovery?: Array<{ call: AgentRuntimeToolCall; content: string }>;
   reasoning_content?: string;
+  /**
+   * Responses API 无状态加密思考项（`include: ["reasoning.encrypted_content"]`）。
+   * 仅由原生 Responses wire 在多轮工具循环中回放，不进入 Chat Completions 负载。
+   */
+  reasoning_items?: ResponsesEncryptedReasoningItem[];
   /** Generic terminal provider failure used by local/server control flow. */
   runtimeProviderFailure?: RuntimeProviderFailure;
   runtimeToolNames?: string[];

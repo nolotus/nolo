@@ -387,6 +387,7 @@ export function convertMessagesToCodexInput(
       : supportsToolImages.supportsToolImages === true;
   return convertMessagesToResponsesInput(messages, { supportsToolImages: normalizedToolImages, maxImagesPerRequest: typeof supportsToolImages === "boolean" ? undefined : supportsToolImages.maxImagesPerRequest }).map((item) => {
     if (item.type !== "reasoning") return item;
+    if (!("content" in item)) return item;
     return {
       type: "reasoning",
       summary: item.content.map((part) => ({

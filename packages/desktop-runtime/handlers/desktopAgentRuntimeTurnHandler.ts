@@ -12,7 +12,7 @@ import type { LocalAgentActionGate, LocalAgentLoopEvent } from "agent-runtime/lo
 import type { AgentRuntimeToolResult } from "agent-runtime/hostAdapter";
 import { randomUUID } from "node:crypto";
 import { parseToken } from "core/authToken";
-import { getCurrentProfile, getProfileTokens, loadProfileConfig } from "../../cli/client/profileConfig";
+import { getCurrentProfile, getProfileTokens, loadProfileConfig } from "agent-runtime/profileConfig";
 import type { DesktopLegacyRecordSession } from "./desktopAgentRuntimeAdapter";
 const WEB_AUTH_TOKEN_COOKIE = "nolo_auth_token";
 import { isRecord } from "core/isRecord";
@@ -242,8 +242,14 @@ async function resolveDesktopAgentRuntimeTurnStore(
   if (args.injectedStore) return args.injectedStore;
   const dbModule = await import("database-engine/db");
   await dbModule.ensureServerDbOpen();
+  const store = dbModule.getServerAuthorityStore();
   return createDesktopAgentRuntimeHybridRecordStoreFromDb({
-    db: dbModule.default,
+    db: {
+      get: (key: string) => store.get(key),
+      put: (key: string, value: unknown) => store.put(key, value),
+      batch: (ops) => store.batchWrite(ops),
+      iterator: (opts) => store.iterator(opts),
+    },
     env: args.env,
     fetchImpl: args.fetchImpl,
   });

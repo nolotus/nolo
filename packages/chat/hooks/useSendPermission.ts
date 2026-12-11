@@ -1,6 +1,6 @@
 import { useDialogMessages } from "chat/messages/storeMessage";
 import { useUserId } from "identity";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import useAgentConfig from "ai/agent/hooks/useAgentConfig";
 import { useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";

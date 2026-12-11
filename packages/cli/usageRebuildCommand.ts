@@ -185,7 +185,7 @@ export function normalizeDetailRecord(
   if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
 
   const failed = v.status === "failed";
-  const agentRaw = asNonEmptyString(v.agentId) ?? asNonEmptyString(v.cybotId);
+  const agentRaw = asNonEmptyString(v.agentId);
 
   return {
     userId,
@@ -716,7 +716,7 @@ function formatRebuildReport(report: RebuildReport): string {
   );
   if (report.scanned.missingAgent > 0) {
     lines.push(
-      `注意: 有 ${formatInt(report.scanned.missingAgent)} 条明细没有 agentId/cybotId，这些用量不会进 agents 维度。`,
+      `注意: 有 ${formatInt(report.scanned.missingAgent)} 条明细没有 agentId/agentId，这些用量不会进 agents 维度。`,
     );
   }
   if (report.scanned.unknownBillable > 0) {

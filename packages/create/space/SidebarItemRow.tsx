@@ -16,9 +16,9 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { NavLink } from "app/routing";
+import { NavLink } from "app-contracts/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   getSnapshot as getRecentlyCreatedSnapshot,
   isRecentlyCreated,
@@ -78,7 +78,7 @@ import InlineEditInput from "render/web/ui/InlineEditInput";
 import { parseDialogKey } from "database/dialogKey";
 import { dialogSummaryStatus, dialogSummaryUnreadAt } from "app/utils/myContentItems";
 import { selectEntities } from "database/dbSlice";
-import AgentAvatar from "ai/agent/web/AgentAvatar";
+import AgentAvatar from "ai-web/agent/AgentAvatar";
 import ContentIcon from "render/contentIcon/ContentIcon";
 
 import { IconButton } from "./SidebarItemActions";

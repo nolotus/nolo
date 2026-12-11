@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   ArrowDown as LuArrowDown,
   ArrowUp as LuArrowUp,
@@ -18,7 +18,7 @@ import { addPendingFile, useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import SidebarMoveToSubmenu from "./SidebarMoveToSubmenu";
 import { Menu, MenuItem } from "render/web/ui/Menu";
 import { canDeleteSidebarItem } from "./canDeleteSidebarItem";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { resolveRoutableContentKey } from "./contentKeyUtils";
 import {
   resolvePendingAttachmentType,

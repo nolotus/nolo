@@ -1366,7 +1366,7 @@ export async function appDeployFunc(
   const previewCheck = data.previewCheck;
   const previewReady = data.previewReady ?? previewCheck?.ready;
 
-  // 部署成功后将 appRecord 同步到本地 DB 和所有 syncServers
+  // 部署成功后将 appRecord 同步到本地 DB 和权威主服务器
   if (data.appKey && data.appRecord) {
     void thunkApi.dispatch(syncAppRecord(data.appKey, data.appRecord));
   }

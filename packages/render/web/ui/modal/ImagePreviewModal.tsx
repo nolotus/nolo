@@ -4,16 +4,11 @@ import { useWebMediaSrc } from "../useWebMediaSrc";
 import "./ImagePreviewModal.css"
 import React, { useState, useEffect } from "react";
 import { BaseModal } from "./BaseModal";
-import { Share2 as LuShare2, Star as LuStar } from "lucide-react";
+import { Share2 as LuShare2 } from "lucide-react";
 import { useAppDispatch } from "app/store";
 import { shareResourceAction } from "share/action";
-import {
-  toggleContentFavorite,
-  useIsContentFavorited,
-} from "app/favorite/favoriteStore";
-import { useFavoriteDeps } from "app/favorite/useFavoriteDeps";
 import { DataType } from "create/types";
-import { toast } from "app/utils/toast"
+import { toast } from "app-contracts/toast"
 
 interface ImagePreviewModalProps {
   imageUrl: string | null;
@@ -36,8 +31,6 @@ const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
   const dispatch = useAppDispatch();
-  const isFavorited = useIsContentFavorited(contentKey ?? "");
-  const favoriteDeps = useFavoriteDeps();
   const [isSharing, setIsSharing] = useState(false);
   const mediaSrc = useWebMediaSrc(imageUrl, { spaceId });
 
@@ -47,19 +40,6 @@ const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
       setHasError(false);
     }
   }, [mediaSrc]);
-
-  const handleFavorite = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!contentKey) return;
-    
-    try {
-      if (!favoriteDeps) return;
-      await toggleContentFavorite(favoriteDeps, contentKey);
-      toast.success(isFavorited ? "已取消收藏" : "已收藏");
-    } catch (err) {
-      toast.error("操作失败");
-    }
-  };
 
   const handleShare = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -164,28 +144,16 @@ const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
 
             <div className="actions-bar">
                {contentKey && (
-                 <>
-                   <button
-                     type="button"
-                     className={`action-button ${isFavorited ? 'active' : ''}`}
-                     onClick={handleFavorite}
-                     title={isFavorited ? "取消收藏" : "收藏"}
-                     aria-label={isFavorited ? "取消收藏" : "收藏"}
-                   >
-                     <LuStar size={20} fill={isFavorited ? "currentColor" : "none"} aria-hidden="true" />
-                   </button>
-
-                   <button
-                     type="button"
-                     className="action-button"
-                     onClick={handleShare}
-                     disabled={isSharing}
-                     title="分享图片"
-                     aria-label="分享图片"
-                   >
-                     <LuShare2 size={20} aria-hidden="true" />
-                   </button>
-                 </>
+                 <button
+                   type="button"
+                   className="action-button"
+                   onClick={handleShare}
+                   disabled={isSharing}
+                   title="分享图片"
+                   aria-label="分享图片"
+                 >
+                   <LuShare2 size={20} aria-hidden="true" />
+                 </button>
                )}
 
               <button

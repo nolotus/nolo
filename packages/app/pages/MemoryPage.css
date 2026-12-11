@@ -1,0 +1,137 @@
+.nolo-memory-page {
+  width: 100%;
+  min-height: 100%;
+  overflow-y: auto;
+  background: var(--background, #fafaf8);
+  color: var(--text, #1f2733);
+}
+
+.nolo-memory-page__inner {
+  width: min(1160px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 20px 0 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.nolo-memory-page__topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border, rgba(31, 39, 51, 0.1));
+}
+
+.nolo-memory-page__title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nolo-memory-page__icon {
+  color: var(--primary, #1a5fa4);
+}
+
+.nolo-memory-page__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.nolo-memory-page__pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary, #1a5fa4);
+  background: color-mix(in srgb, var(--primary, #1a5fa4) 10%, transparent);
+}
+
+.nolo-memory-page__mcp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(31, 39, 51, 0.14));
+  background: var(--backgroundSecondary, #f5f5f3);
+  color: var(--text, #1f2733);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.nolo-memory-page__mcp-btn:hover {
+  border-color: var(--primary, #1a5fa4);
+  background: var(--background, #ffffff);
+}
+
+.nolo-memory-page__content .memory-config-page {
+  max-width: 100%;
+  gap: 14px;
+}
+
+.nolo-memory-page__content .memory-config__header {
+  display: none;
+}
+
+.nolo-memory-page__content .setting-section {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.nolo-memory-page__content .setting-section .section-header {
+  display: none;
+}
+
+.nolo-memory-page__content .memory-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.nolo-memory-page__content .memory-empty {
+  grid-column: 1 / -1;
+}
+
+.memory-portability-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.nolo-memory-page__content .memory-portability-grid .setting-section {
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--border, rgba(31, 39, 51, 0.1));
+  background: var(--backgroundSecondary, #f5f5f3);
+}
+
+.nolo-memory-page__content .memory-portability-grid .setting-section .section-header {
+  display: block;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 820px) {
+  .nolo-memory-page__content .memory-list,
+  .memory-portability-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .nolo-memory-page__inner {
+    width: calc(100% - 24px);
+    padding: 14px 0 40px;
+  }
+}

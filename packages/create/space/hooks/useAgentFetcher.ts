@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { read, selectEntities } from "database/dbSlice";
-import { SpaceContent, Agent, ContentType } from "app/types";
+import { SpaceContent, Agent, ContentType } from "app-contracts/types";
 import { calculateRetryDelayMs } from "./agentFetchRetry";
 import { isTombstoneRecord } from "database/tombstones";
 

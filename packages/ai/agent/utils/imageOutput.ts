@@ -6,6 +6,7 @@ import { getPublicImageAgentMode } from "./publicImageAgentMode";
 const LEGACY_IMAGE_MODELS = new Set([
   "google/gemini-3-pro-image",
   "google/gemini-nano-banana-2.1",
+  "google/gemini-nano-banana-3",
 ]);
 
 export function supportsImageGeneration(agent: Agent): boolean {

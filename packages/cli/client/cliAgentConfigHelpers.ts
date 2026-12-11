@@ -13,21 +13,12 @@ import { resolveRuntimeToolSurfaceForAgent } from "../../agent-runtime/runtimeTo
 import { asOptionalTrimmedString } from "core/optionalString";
 import { isSystemBuiltinTrustedAgentKey } from "core/builtinAgents";
 import type { EnvLike } from "./localRuntimeHelpers";
+import { resolveLocalUserId } from "../../agent-runtime/localUserId";
 import { NOLO_DEFAULT_AGENT_ID, NOLO_DEFAULT_AGENT_KEY } from "../agentAliases";
-import { parseUserIdFromAuthToken } from "../cliEnvHelpers";
-import {
-  resolveRuntimeAuthToken,
-} from "./localRuntimeHelpers";
 
+export { resolveLocalUserId };
 export const BUILTIN_NOLO_AGENT_KEY = NOLO_DEFAULT_AGENT_KEY;
 const BUILTIN_NOLO_AGENT_ID = NOLO_DEFAULT_AGENT_ID;
-
-export function resolveLocalUserId(env: EnvLike) {
-  const explicitUserId = env.NOLO_LOCAL_USER_ID || env.NOLO_USER_ID;
-  if (explicitUserId) return explicitUserId;
-  const tokenUserId = parseUserIdFromAuthToken(resolveRuntimeAuthToken(env));
-  return tokenUserId || "local";
-}
 
 export function isBuiltinNoloAgentRef(ref: unknown) {
   if (typeof ref !== "string") return false;

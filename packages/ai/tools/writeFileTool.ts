@@ -27,47 +27,14 @@ export type WriteFileArgs = {
 
 export const writeFileFunctionSchema = {
     name: "writeFile",
-    description: [
-        "在后端服务器上写入一个完整文件的内容，可用于新建文件或覆盖已有文件。",
-        "",
-        "适用场景：",
-        "- 新建一个全新的代码文件（例如新组件、新工具函数、配置文件等）",
-        "- 覆盖一个文件的全部内容（当你需要重写整个文件时）",
-        "",
-        "行为约定：",
-        "- 当目标文件不存在：直接创建新文件并写入 content。",
-        "- 当目标文件已存在：",
-        "  - 如果 overwrite=true，则覆盖原文件内容；",
-        "  - 否则请求会失败，以避免意外覆盖。",
-        "",
-        "返回数据约定（rawData.response 中）：",
-        "- created / overwritten：指示本次操作是新建还是覆盖。",
-        "- newContent：写入后的完整文件内容（统一使用 \\n 作为换行符），用于 UI 中的代码预览。",
-        "- diff：如果文件原本存在，则返回基于旧内容与 newContent 的行级 diff（diffLines 结果），用于 UI 中的 Diff 视图。",
-        "",
-        "注意：",
-        "- filePath 必须是相对项目根目录（bun-nolo）的相对路径，且不能越出项目根目录。",
-        "- 建议只在“新建文件/全量重写”时使用本工具；修改部分内容时优先使用 applyEdit。",
-        "- 如果用户给了 URL 或网页资料来驱动本次改动，先抓取网页并核对字段，再决定是否需要整文件覆盖。",
-    ].join("\n"),
+    description:
+        "Create or fully overwrite a file relative to workspace root (fails if file exists unless overwrite=true). Prefer applyEdit for partial edits.",
     parameters: {
         type: "object",
         properties: {
-            filePath: {
-                type: "string",
-                description:
-                    "目标文件相对项目根目录（bun-nolo）的路径，例如: packages/chat/src/messages/web/NewComponent.tsx",
-            },
-            content: {
-                type: "string",
-                description:
-                    "要写入文件的完整内容。对于新建文件，就是文件的全部内容；对于覆盖已有文件，会用该内容替换原内容。",
-            },
-            overwrite: {
-                type: "boolean",
-                description:
-                    "是否允许覆盖已存在的文件。缺省或为 false 时，如果文件已存在将报错；true 时允许覆盖。",
-            },
+            filePath: { type: "string", description: "Relative file path inside workspace root." },
+            content: { type: "string", description: "Full file content to write." },
+            overwrite: { type: "boolean", description: "Allow overwriting an existing file (default false)." },
         },
         required: ["filePath", "content"],
     },
@@ -79,7 +46,8 @@ export async function writeFilePreviewFunc(
     args: WriteFileArgs,
     _thunkApi: any
 ): Promise<{ rawData: any; displayData?: string }> {
-    const { filePath, content, overwrite } = args;
+    const filePath = args.filePath ?? (args as { path?: string }).path;
+    const { content, overwrite } = args;
 
     if (!filePath || typeof filePath !== "string") {
         throw new Error("writeFile 预览失败：必须提供有效的 filePath 字符串。");
@@ -109,7 +77,8 @@ export async function writeFileFunc(
     thunkApi: any,
     context?: { parentMessageId?: string; signal?: AbortSignal; toolRunId?: string; agentKey?: string; userInput?: string }
 ): Promise<{ rawData: any; displayData?: string }> {
-    const { filePath, content, overwrite } = args;
+    const filePath = args.filePath ?? (args as { path?: string }).path;
+    const { content, overwrite } = args;
 
     if (!filePath || typeof filePath !== "string") {
         throw new Error("写入文件失败：必须提供有效的 filePath 字符串。");

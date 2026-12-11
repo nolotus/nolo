@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState, useSyncExternalStore } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { X as LuX } from "lucide-react";
 import {

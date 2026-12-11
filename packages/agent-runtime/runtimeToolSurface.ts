@@ -82,6 +82,7 @@ export const HIGH_RISK_MUTATION_TOOL_NAMES = [
   "appFileDelete",
   "appMetadataUpdate",
   "appVisibilityConfigure",
+  "appShareLinks",
   "appResourceBind",
   "appResourceUnbind",
   "appMigrate",

@@ -718,12 +718,6 @@ export function handleTuiInput(
         action: { type: "clear" },
       };
     case "/compact":
-      if (argText) {
-        return {
-          nextState: state,
-          output: formatUnknownSlashCommand(trimmed, false),
-        };
-      }
       if (!state.dialogId) {
         return {
           nextState: state,
@@ -732,8 +726,12 @@ export function handleTuiInput(
       }
       return {
         nextState: state,
-        output: t("compactingDialog"),
-        action: { type: "compact", dialogId: state.dialogId },
+        output: "",
+        action: {
+          type: "compact",
+          dialogId: state.dialogId,
+          ...(argText ? { focus: argText } : {}),
+        },
       };
     case "/agents": {
       if (!argText) {

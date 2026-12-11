@@ -1,3 +1,4 @@
+import { resolveDynamicToolsForMessages } from "../../../agent-runtime/dynamicToolDiscovery";
 import { hasDeferrableResponsesTools } from "../../../integrations/openai/responsesToolDiscovery";
 import {
   describeOpenAiCompatibleRequestBudget,
@@ -65,23 +66,30 @@ export const resolveDirectOpenAiCompatibleTransport = async (
     buildProviderOpenAiTools,
     additionalToolNames,
   );
+  ctx.onExposedToolsResolved?.(tools);
   const nativeDiscoveryRoute = usesNativeToolDiscovery(providerConfig);
   const nativeDiscovery = nativeDiscoveryRoute && hasDeferrableResponsesTools(tools);
   const policyToolNames = summarizeOpenAiToolNames(tools);
-  const getRequestTools = () => nativeDiscovery
-    ? tools.filter((tool) => {
-        const [toolName] = summarizeOpenAiToolNames([tool]);
-        return toolName && resolveLocalToolPolicy({ env: deps.env, agentToolNames: policyToolNames, toolName }).allowed;
-      })
-    : tools;
+  const getRequestTools = (messages?: readonly unknown[]) => {
+    const base = nativeDiscovery
+      ? tools.filter((tool) => {
+          const [toolName] = summarizeOpenAiToolNames([tool]);
+          return toolName && resolveLocalToolPolicy({ env: deps.env, agentToolNames: policyToolNames, toolName }).allowed;
+        })
+      : tools;
+    if (!nativeDiscovery && ctx.loadedColdTools) {
+      return resolveDynamicToolsForMessages(base, messages, ctx.loadedColdTools) as typeof tools;
+    }
+    return base;
+  };
   return {
     transport: "direct-openai-compatible",
     model: providerConfig.model,
     ...(nativeDiscovery ? { retainToolDiscoveryHistory: true as const } : {}),
-    requestBudget: describeOpenAiCompatibleRequestBudget({ providerConfig, tools }),
+    requestBudget: describeOpenAiCompatibleRequestBudget({ providerConfig, tools: !nativeDiscovery && ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, undefined, new Set()) as typeof tools : tools }),
     complete: async (messages, options) => {
       const stream = Boolean(options?.onTextDelta);
-      const requestTools = getRequestTools();
+      const requestTools = getRequestTools(messages);
       const discoveryEnabled = nativeDiscovery && hasDeferrableResponsesTools(requestTools);
       const mcpDiscoveryTools = discoveryEnabled && ctx.loadMcpDiscoveryTools &&
         summarizeOpenAiToolNames(requestTools).includes("callMcpTool")

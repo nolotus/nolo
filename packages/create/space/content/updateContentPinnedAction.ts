@@ -1,4 +1,4 @@
-import type { SpaceData, ULID } from "app/types";
+import type { SpaceData, ULID } from "app-contracts/types";
 import * as dbSlice from "database/dbSlice";
 import { mutateDbOps, spItemKey } from "../dbMutateClient";
 import { isRemoteAccountSpace, syncLocalSpaceEntityCache } from "../spaceRemoteSync";

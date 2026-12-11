@@ -2,16 +2,16 @@ import { useCallback, useId, type ReactNode } from "react";
 import { useTheme } from "app/theme";
 import { useAppDispatch } from "app/store";
 import { object, string, optional, picklist, forward, check, pipe, minLength } from "valibot";
-import { useForm } from "form/useForm";
-import { useTranslation } from "app/i18n/react";
-import { toast } from "app/utils/toast"
-import { useNavigate } from "app/routing";
+import { useForm } from "render/form/useForm";
+import { useTranslation } from "app-contracts/i18n/react";
+import { toast } from "app-contracts/toast"
+import { useNavigate } from "app-contracts/routing";
 import { Input } from "render/web/form/Input";
 import FormTitle from "render/web/form/FormTitle";
 import Button from "render/web/ui/Button";
 import { Plus as LuPlus } from "lucide-react";
 import { Select, SelectItem } from "render/web/ui/Select";
-import { SpaceVisibility } from "app/types";
+import { SpaceVisibility } from "app-contracts/types";
 import { addSpace, changeSpace } from "./spaceThunks";
 
 type CreateSpaceRequest = {

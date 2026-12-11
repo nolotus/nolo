@@ -8,11 +8,11 @@
 // thunk 与自己的 dispatch 绑成命令；本 hook 只负责状态与用户反馈。
 
 import { useCallback, useState } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useLocation, useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { normalizeSpaceId } from "create/space/spaceKeys";
 import { isDialogKey } from "database/keys";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import {
   getDeleteErrorMessage,
   type DeleteDbKeyInput,

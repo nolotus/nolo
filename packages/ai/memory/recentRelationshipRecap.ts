@@ -1,4 +1,8 @@
 import { createDialogKey, dialogMessageRange } from "database/keys";
+import {
+  readIteratorWindow,
+  type NextvCapableIterator,
+} from "database-engine/batchedIterator";
 import { asOptionalPositiveFiniteNumber } from "core/optionalPositiveNumber";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedString } from "core/trimmedString";
@@ -6,7 +10,7 @@ import { resolveAgentMemoryPolicy } from "./policy";
 
 interface RecentDialogLike {
   dbKey?: string;
-  cybots?: string[];
+  agentKeys?: string[];
   summary?: string;
   title?: string;
   updatedAt?: string;
@@ -129,21 +133,31 @@ const loadLastAssistantMessageText = async (
     gte: range.start,
     lte: range.end,
     reverse: true,
+    fillCache: false,
   });
 
   if (iterator && typeof iterator.then === "function") {
     iterator = await iterator;
   }
 
-  for await (const [, value] of iterator) {
-    const message = (value ?? {}) as DialogMessageLike;
-    const role = normalizeText(message.role ?? message.authorRole);
-    if (role !== "assistant") continue;
-    const text = contentToText(message.content);
-    if (isMeaningfulRecapText(text)) return clip(text, 160);
-  }
+  let matchedText = "";
+  await readIteratorWindow(iterator as NextvCapableIterator, {
+    batchSize: 16,
+    onBatch(entries) {
+      for (let i = 0; i < entries.length; i++) {
+        const message = (entries[i][1] ?? {}) as DialogMessageLike;
+        const role = normalizeText(message.role ?? message.authorRole);
+        if (role !== "assistant") continue;
+        const text = contentToText(message.content);
+        if (isMeaningfulRecapText(text)) {
+          matchedText = clip(text, 160);
+          return false;
+        }
+      }
+    },
+  });
 
-  return "";
+  return matchedText;
 };
 
 const isLikelyTimestampTitle = (text: string): boolean =>
@@ -177,22 +191,28 @@ export const resolveRecentRelationshipRecap = async (input: {
     gte: range.start,
     lte: range.end,
     reverse: true,
+    fillCache: false,
   });
 
   if (iterator && typeof iterator.then === "function") {
     iterator = await iterator;
   }
 
-  for await (const [, value] of iterator) {
-    scanned += 1;
-    const record = (value ?? {}) as RecentDialogLike;
-    if (!Array.isArray(record.cybots) || !record.cybots.includes(agentKey)) {
-      if (scanned >= limit && matches.length > 0) break;
-      continue;
-    }
-    matches.push(record);
-    if (matches.length >= limit) break;
-  }
+  await readIteratorWindow(iterator as NextvCapableIterator, {
+    batchSize: Math.min(Math.max(limit, 16), 256),
+    onBatch(entries) {
+      for (let i = 0; i < entries.length; i++) {
+        scanned += 1;
+        const record = (entries[i][1] ?? {}) as RecentDialogLike;
+        if (!Array.isArray(record.agentKeys) || !record.agentKeys.includes(agentKey)) {
+          if (scanned >= limit && matches.length > 0) return false;
+          continue;
+        }
+        matches.push(record);
+        if (matches.length >= limit) return false;
+      }
+    },
+  });
 
   if (matches.length === 0) return { recap: null, reason: "no-match" };
 

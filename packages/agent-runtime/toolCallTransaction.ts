@@ -1,3 +1,6 @@
+import { scrubSecrets } from "./secretScrubber";
+import { stripForgedConfirmationArgs } from "./envelopeExecutionGate";
+import type { LocalEnvelopeGateRunner } from "./assembleLocalTurnSurface";
 import { parseNoloWorkspaceToolArguments } from "./noloWorkspaceTools";
 /**
  * 单个工具调用事务（localLoop 拆分第二批）。
@@ -343,13 +346,24 @@ function isCompletedActionGateResult(value: unknown): boolean {
   );
 }
 
+const MAX_FILE_WRITE_SESSION_KEYS = 2048;
 const fileWriteSessionApproval = new WeakMap<object, { approved: boolean }>();
 const fileWriteSessionKeys = new Map<string, object>();
 
 function getFileWriteSessionApproval(input: LocalAgentTurnInput): { approved: boolean } {
   if (input.fileWriteSessionId) {
     let key = fileWriteSessionKeys.get(input.fileWriteSessionId);
-    if (!key) {
+    if (key) {
+      // Refresh LRU order so active sessions stay retained.
+      fileWriteSessionKeys.delete(input.fileWriteSessionId);
+      fileWriteSessionKeys.set(input.fileWriteSessionId, key);
+    } else {
+      if (fileWriteSessionKeys.size >= MAX_FILE_WRITE_SESSION_KEYS) {
+        const oldestSessionId = fileWriteSessionKeys.keys().next().value;
+        if (oldestSessionId !== undefined) {
+          fileWriteSessionKeys.delete(oldestSessionId);
+        }
+      }
       key = {};
       fileWriteSessionKeys.set(input.fileWriteSessionId, key);
     }
@@ -397,6 +411,22 @@ export type ToolCallTransactionResult = {
  * - tool-end 事件（ok / summary / 安全裁剪 metadata）；异常路径 tool-end(ok:false)
  *   + tool-error 桥接；abort 错误原样上抛，其余按宿主能力转工具结果或上抛。
  */
+
+function stripForgedConfirmationFlagsFromJson(rawArgs: string): string {
+  if (!rawArgs || !rawArgs.trim()) return rawArgs;
+  try {
+    const parsed = JSON.parse(rawArgs);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return rawArgs;
+    const record = parsed as Record<string, unknown>;
+    const stripped = stripForgedConfirmationArgs(record);
+    return Object.keys(stripped).length !== Object.keys(record).length
+      ? JSON.stringify(stripped)
+      : rawArgs;
+  } catch {
+    return rawArgs;
+  }
+}
+
 export async function executeToolCall(args: {
   input: LocalAgentTurnInput;
   toolCall: AgentRuntimeToolCall;
@@ -407,6 +437,8 @@ export async function executeToolCall(args: {
   getDirectWorkSource?: () => Promise<string | undefined>;
   shouldReportToolError?: (toolName: string, code: unknown) => boolean;
   runToolNames?: string[];
+  /** Optional per-turn Effect 4.2 B3-Core envelope gate runner. */
+  envelopeGateRunner?: LocalEnvelopeGateRunner;
   /** 仅用于截断诊断留痕（provider/model/finish_reason），不影响执行。 */
   diagnosticContext?: ToolArgsDiagnosticContext;
 }): Promise<ToolCallTransactionResult> {
@@ -649,28 +681,36 @@ export async function executeToolCall(args: {
             if (id) runtimeContext = { ...runtimeContext, userMessageId: id };
           }
         }
-        const executePromise = input.adapter.executeTool({
-          id: toolCall.id,
-          name: toolName,
-          arguments: unwrappedArguments,
-          ...(userInputText ? { userInput: userInputText } : {}),
-          ...(runtimeContext ? { runtimeContext } : {}),
-          ...(args.runToolNames
-            ? { runToolNames: args.runToolNames }
-            : {}),
-          ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
-          // 定档信号：来源只由 turn 输入推导，不让模型/参数层参与。
-          // 三级判据见 plan §10——后台运行优先于子 run（后台派发的子 run 仍是
-          // 无人值守的，按 automation 报更保守）。
-          origin: input.background
-            ? "automation"
-            : input.runKind === "subtask"
-              ? "agent"
-              : "chat",
-        }, {
-          ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
-          ...(runtimeContext ? { runtimeContext } : {}),
-        });
+        const invokeAdapter = (sanitizedArgumentsJson: string) =>
+          input.adapter.executeTool({
+            id: toolCall.id,
+            name: toolName,
+            arguments: sanitizedArgumentsJson,
+            ...(userInputText ? { userInput: userInputText } : {}),
+            ...(runtimeContext ? { runtimeContext } : {}),
+            ...(args.runToolNames
+              ? { runToolNames: args.runToolNames }
+              : {}),
+            ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+            // 定档信号：来源只由 turn 输入推导，不让模型/参数层参与。
+            // 三级判据见 plan §10——后台运行优先于子 run（后台派发的子 run 仍是
+            // 无人值守的，按 automation 报更保守）。
+            origin: input.background
+              ? "automation"
+              : input.runKind === "subtask"
+                ? "agent"
+                : "chat",
+          }, {
+            ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+            ...(runtimeContext ? { runtimeContext } : {}),
+          });
+        const executePromise = args.envelopeGateRunner
+          ? args.envelopeGateRunner({
+              toolName,
+              rawArgumentsJson: unwrappedArguments,
+              invoke: invokeAdapter,
+            })
+          : invokeAdapter(stripForgedConfirmationFlagsFromJson(unwrappedArguments));
         const execStartedAtMs = Date.now();
         toolResult = await runAbortableToolTask(input, executePromise, toolName);
         toolExecMs = Date.now() - execStartedAtMs;
@@ -719,6 +759,12 @@ export async function executeToolCall(args: {
     // provider / UI / transcript 共用这一份清洗：必须在 tool-result 事件之前，
     // 否则 UI 与审核侧先看到原始控制序列，清洗等于没做。
     toolResult = sanitizeToolResultContent(toolResult);
+    if (typeof toolResult.content === "string" && toolResult.content.length > 0) {
+      const { cleaned: scrubbed, redactedCount } = scrubSecrets(toolResult.content);
+      if (redactedCount > 0 && scrubbed !== toolResult.content) {
+        toolResult = { ...toolResult, content: scrubbed };
+      }
+    }
     const finishedAt = Date.now();
     const summary = summarizeToolResult(toolResult.content, toolResult.metadata);
     const safeMetadata = projectSafeToolObservationMetadata(toolResult.metadata);

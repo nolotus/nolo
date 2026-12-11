@@ -10,6 +10,7 @@ import type {
   ExecutionLease, ExecutionReleaseReason, ExecutionRequest,
   ExecutionResult, ExecutionTicket,
 } from "./executionBackend";
+import { clonePlainValue } from "./clonePlainValue";
 import { validateConfiguredRootExecutionLease } from "./executionLeaseValidation";
 import { buildSeccompFilter, seccompArchFor, type SeccompArch } from "./linuxSandboxSeccomp";
 
@@ -235,7 +236,7 @@ export class LinuxBubblewrapBackend implements ExecutionBackend {
     // Fail closed if the binary cannot do fd-pinned mounts / userns disabling.
     assertBubblewrapCapabilities(await this.host.probe(bwrap));
     // Snapshot the Ticket so later caller mutation cannot change authority.
-    const snapshot = structuredClone(ticket);
+    const snapshot = clonePlainValue(ticket);
     const readable = snapshot.filesystem.readableRoots.map(identifyRoot);
     const writable = snapshot.filesystem.writableRoots.map(identifyRoot);
     const readableRoots = readable.map((root) => root.path);

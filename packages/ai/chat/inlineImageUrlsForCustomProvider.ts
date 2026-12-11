@@ -20,6 +20,12 @@ const FILE_CONTENT_PATH = `${API_ENDPOINTS.DATABASE}/file/content/`;
 
 export function trustedInlineFile(url: string, serverUrl?: string, pageOrigin?: string) {
   try {
+    if (url.startsWith(FILE_CONTENT_PATH) && !pageOrigin && !serverUrl) {
+      const rel = new URL(url, "http://localhost");
+      const id = rel.pathname.slice(FILE_CONTENT_PATH.length);
+      if (!/^[A-Za-z0-9._~-]{1,256}$/.test(id) || id === "." || id === "..") return null;
+      return { origin: "", id, spaceId: rel.searchParams.get("spaceId") };
+    }
     const source = new URL(url, pageOrigin ?? serverUrl);
     const originOf = (base?: string) => base ? new URL(base).origin : undefined;
     if (!/^https?:$/.test(source.protocol) || source.username || source.password ||

@@ -4,7 +4,7 @@ import path from "node:path";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { createServer as createTlsServer, type SecureContextOptions } from "node:tls";
 import { toErrorMessage } from "core/errorMessage";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 
 import { createCliAuthorityBrokerClient } from "./cliAuthorityBrokerClient";
 import {
@@ -404,9 +404,14 @@ async function openAuthorityStoreWithCorruptionRecovery(
     await attemptStore.open();
     return attemptStore;
   } catch (error) {
-    // 没有 dbPath（内存 store / 测试）时绝不碰磁盘。corruption 也绝不按锁错误
-    // 重试：重试会再构造一个 native owner，把损坏扩大。
-    if (!options.dbPath || !isLevelCorruptionError(error)) throw error;
+    // 没有 dbPath（内存 store / 测试）或底层为 SQLite / overlay（不可走 LevelDB
+    // 目录 rename / Level.repair，否则会误触保留作备份的旧 leveldb/ 目录）时，
+    // 绝不碰磁盘。corruption 也绝不按锁错误重试。
+    const loc = attemptStore?.location ?? "";
+    const isNonLevelStore = /\.(sqlite|sqlite3|db)$/i.test(loc) || loc.startsWith("overlay(");
+    if (!options.dbPath || isNonLevelStore || !isLevelCorruptionError(error)) {
+      throw error;
+    }
 
     if (attemptStore) {
       // 必须先关掉失败的 native 句柄，否则 rename/repair 会撞上仍被占用的
@@ -534,6 +539,7 @@ async function createBrokerHandle(
           endpoint: listeningEndpoint,
           invoke: (request) => dispatchCliAuthorityBrokerRequest(readyStore, request),
         }),
+        get capabilities() { return readyStore.capabilities; },
         get location() { return readyStore.location; },
         get status() { return readyStore.status; },
       },

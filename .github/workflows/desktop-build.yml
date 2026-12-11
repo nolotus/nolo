@@ -211,6 +211,19 @@ jobs:
             echo "[mac-signing] inconsistent Apple credentials; refusing to build" >&2
             exit 1
           fi
+      - name: Cache Bun dependencies (macOS/Linux)
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-
+      - name: Cache bundled ripgrep
+        uses: actions/cache@v4
+        with:
+          path: packages/desktop/vendor/ripgrep
+          key: bundled-ripgrep-${{ runner.os }}-${{ hashFiles('packages/desktop/scripts/ensure-bundled-ripgrep.ts') }}
       - name: Install dependencies
         if: runner.os != 'Windows'
         run: bun install --frozen-lockfile
@@ -295,7 +308,7 @@ jobs:
     # !cancelled() 是必须的：build 是三条 matrix 腿，只要其中一条失败，GitHub 默认
     # 会**跳过**依赖它的 release job，于是「逐平台独立发布」形同虚设——已成功的
     # 平台也发不出去。取消则不应发布，故用 !cancelled() 而不是 always()。
-    if: ${{ !cancelled() && inputs.mode != 'build-only' }}
+    if: ${{ !cancelled() && needs.select-targets.result == 'success' && inputs.mode != 'build-only' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -307,7 +320,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      - run: bun install
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
 
       - name: Merge artifacts
         uses: actions/download-artifact@v4

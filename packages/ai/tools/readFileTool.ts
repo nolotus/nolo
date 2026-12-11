@@ -26,31 +26,14 @@ export type ReadFileArgs = {
 
 export const readFileFunctionSchema = {
     name: "readFile",
-    description: [
-        "从后端服务器读取文本文件的完整内容，也为 applyLineEdits 提供精确行号。",
-        "在改文件前先读最新内容；用 startLine/endLine 只读局部时，lines[0] 的真实行号是 lineOffset，绝对行号 = lineOffset + index，全文件行数是 lineCount（= totalLineCount）。",
-        "为 applyLineEdits 提供 originalSnippet：replaceRange / deleteRange 取目标那几行用 \\n 拼接；insertBefore / insertAfter 取插入点附近一行的原始文本。",
-        "返回 rawData：content（统一 \\n）、lines（按行数组）、lineCount（最大可用行号）、lineOffset。文件不存在返回错误；二进制会被当 UTF-8 读取，可能乱码。",
-        "filePath 为相对项目根（bun-nolo）的路径，不能越出项目根。",
-    ].join("\n"),
+    description:
+        "Read a text file relative to the workspace root (optional 1-based startLine..endLine). Returns content, lines, lineCount, lineOffset. Read latest content before editing.",
     parameters: {
         type: "object",
         properties: {
-            filePath: {
-                type: "string",
-                description:
-                    "目标文件相对项目根目录（bun-nolo）的路径，例如: packages/chat/src/messages/web/ToolMessageContent.tsx",
-            },
-            startLine: {
-                type: "number",
-                description:
-                    "可选：从该行开始读取（1-based，包含）。与 endLine 搭配可只读局部内容。",
-            },
-            endLine: {
-                type: "number",
-                description:
-                    "可选：读取到该行结束（1-based，包含）。与 startLine 搭配可只读局部内容。",
-            },
+            filePath: { type: "string", description: "Relative file path inside workspace root." },
+            startLine: { type: "number", description: "Start line (1-based inclusive)." },
+            endLine: { type: "number", description: "End line (1-based inclusive)." },
         },
         required: ["filePath"],
     },
@@ -62,7 +45,8 @@ export async function readFilePreviewFunc(
     args: ReadFileArgs,
     _thunkApi: any
 ): Promise<{ rawData: any; displayData?: string }> {
-    const { filePath, startLine, endLine } = args;
+    const filePath = args.filePath ?? (args as { path?: string }).path;
+    const { startLine, endLine } = args;
 
     if (!filePath || typeof filePath !== "string") {
         throw new Error("readFile 预览失败：必须提供有效的 filePath 字符串。");
@@ -86,7 +70,8 @@ export async function readFileFunc(
     thunkApi: any,
     context?: { parentMessageId?: string; signal?: AbortSignal; toolRunId?: string; agentKey?: string; userInput?: string }
 ): Promise<{ rawData: any; displayData?: string }> {
-    const { filePath, startLine, endLine } = args;
+    const filePath = args.filePath ?? (args as { path?: string }).path;
+    const { startLine, endLine } = args;
 
     if (!filePath || typeof filePath !== "string") {
         throw new Error("读取文件失败：必须提供有效的 filePath 字符串。");

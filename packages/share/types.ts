@@ -3,11 +3,10 @@ import { DataType } from "create/types";
 export type ShareType =
   | DataType.DOC
   | DataType.DIALOG
-  // 历史分享记录的 type 字段可能是已退役的 "cybot"（即现在的 agent），仅保留读取兼容
-  | "cybot"
-  | DataType.IMAGE
   | DataType.APP
   | DataType.TABLE;
+
+export type ShareListedIn = "none" | "explore";
 
 export interface ShareMeta {
   authorId: string;
@@ -16,6 +15,8 @@ export interface ShareMeta {
   createdAt: number;
   updatedAt?: number | string;
   visibility: "private" | "community";
+  /** Canonical listing axis ("none" | "explore"); mirrors visibility ("private" | "community"). */
+  listedIn?: ShareListedIn;
   title: string;
   description?: string;
   originalId?: string;
@@ -35,7 +36,6 @@ export interface ShareMeta {
   tableDbKey?: string;
   tableOwnerId?: string;
   lastReplicationAt?: number;
-  replicationDirtyAt?: number;
   lastReplicationError?: string;
 }
 
@@ -62,13 +62,14 @@ export interface ShareSummary {
   agentKey?: string;
   agentName?: string;
   visibility?: "private" | "community";
+  /** Canonical listing axis ("none" | "explore"); mirrors visibility ("private" | "community"). */
+  listedIn?: ShareListedIn;
   originalId?: string;
   mode?: "live";
   originServer?: string;
   tableDbKey?: string;
   tableOwnerId?: string;
   lastReplicationAt?: number;
-  replicationDirtyAt?: number;
   lastReplicationError?: string;
   /** App URL — populated only for DataType.APP shares */
   url?: string;
@@ -83,16 +84,12 @@ export interface ShareSummary {
 export const isShareType = (type: unknown): type is ShareType =>
   type === DataType.DOC ||
   type === DataType.DIALOG ||
-  type === "cybot" ||
-  type === DataType.IMAGE ||
   type === DataType.APP ||
   type === DataType.TABLE;
 
 export const SHARE_TYPE_LABELS: Record<ShareType, string> = {
   [DataType.DOC]: "文章",
   [DataType.DIALOG]: "对话",
-  [DataType.IMAGE]: "图片",
-  cybot: "AI",
   [DataType.APP]: "应用",
   [DataType.TABLE]: "表格",
 };

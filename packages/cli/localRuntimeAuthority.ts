@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { SecureContextOptions } from "node:tls";
 
 import { toErrorMessage } from "core/errorMessage";
+import { resolveServerStoreDriver, resolveSqliteFilePath } from "../database-engine/serverStoreFactory";
 import {
   createCliAuthorityBrokerClient,
   createCliAuthorityBrokerSocketInvoker,
@@ -125,6 +127,12 @@ type CliAuthorityBrokerConnectDeps = {
   sleep: (ms: number) => Promise<void>;
   verifyBroker?: (args: { endpoint: string; metadataPath: string; dbPath: string }, liveLocation?: string) => void;
   /**
+   * Gracefully stops a verified outdated broker process (same endpoint + matching
+   * `__authority-broker(-supervise)` command line) so the CLI can seamlessly
+   * start a protocol-compatible replacement without forcing manual `kill -TERM`.
+   */
+  restartOutdatedBroker?: (args: { endpoint: string; metadataPath: string; dbPath: string }) => Promise<boolean>;
+  /**
    * PERF: 快速路径开关——先尝试直接 open 连到已有 broker，跳过 startBroker
    * 的 LevelDB open + lock 检测。生产默认 true；测试 mock 的 open 不做真实
    * socket 连接，传 false 跳过快速路径走原有 startBroker 流程。
@@ -144,15 +152,25 @@ const defaultCliAuthorityBrokerConnectDeps: CliAuthorityBrokerConnectDeps = {
 };
 
 function verifyBrokerDatabase(args: { endpoint: string; metadataPath: string; dbPath: string }, liveLocation?: string) {
-  const expected = fs.existsSync(args.dbPath)
-    ? fs.realpathSync(args.dbPath)
-    : path.join(fs.realpathSync(path.dirname(args.dbPath)), path.basename(args.dbPath));
+  const expectedRaw =
+    resolveServerStoreDriver() === "sqlite"
+      ? resolveSqliteFilePath(args.dbPath)
+      : args.dbPath;
+  const expected = fs.existsSync(expectedRaw)
+    ? fs.realpathSync(expectedRaw)
+    : path.join(fs.realpathSync(path.dirname(expectedRaw)), path.basename(expectedRaw));
   if (typeof liveLocation !== "string" || fs.realpathSync(liveLocation) !== expected) {
-    throw new Error(`Authority broker at ${args.endpoint} does not match the requested database ${args.dbPath}`);
+    throw new Error(`Authority broker at ${args.endpoint} does not match the requested database ${expectedRaw}`);
   }
 }
 
-function readBrokerUpgradeMetadata(args: { endpoint: string; metadataPath: string }) {
+export type BrokerUpgradeMetadata = {
+  pid: number;
+  supervisorPid?: number;
+  protocolVersion: unknown;
+};
+
+function readBrokerUpgradeMetadata(args: { endpoint: string; metadataPath: string }): BrokerUpgradeMetadata | undefined {
   try {
     const metadata = JSON.parse(fs.readFileSync(args.metadataPath, "utf8"));
     if (metadata.endpoint !== args.endpoint || !isBrokerPid(metadata.pid)) return undefined;
@@ -193,6 +211,112 @@ function findLegacyBrokerOwner(args: { endpoint: string; metadataPath: string; d
   }
 }
 
+function isOutdatedBrokerProtocolError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    (error as { code?: unknown }).code === "BROKER_PROTOCOL_OUTDATED"
+  );
+}
+
+function readProcessCommandLine(pid: number): string | undefined {
+  if (process.platform === "win32") return undefined;
+  try {
+    const output = execFileSync("ps", ["-ww", "-p", String(pid), "-o", "args="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    }).trim();
+    return output || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isVerifiedBrokerOwnerCommandLine(
+  cmdLine: string | undefined,
+  expected: { endpoint: string; commandToken: "__authority-broker-supervise" | "__authority-broker" },
+): boolean {
+  if (!cmdLine) return false;
+  const tokens = cmdLine.trim().split(/\s+/);
+  const idx = tokens.indexOf(expected.commandToken);
+  return idx > 0 && tokens[idx + 1] === expected.endpoint;
+}
+
+const DEFAULT_OUTDATED_BROKER_EXIT_TIMEOUT_MS = 7_000;
+const DEFAULT_OUTDATED_BROKER_POLL_MS = 100;
+
+export async function stopVerifiedOutdatedBrokerProcess(
+  args: { endpoint: string; metadataPath: string; dbPath: string },
+  options?: {
+    readMetadata?: () => BrokerUpgradeMetadata | undefined;
+    readCommandLine?: (pid: number) => string | undefined;
+    signalProcess?: (pid: number, signal: NodeJS.Signals) => void;
+    hasExited?: (pid: number) => boolean;
+    sleepFn?: (ms: number) => Promise<void>;
+    timeoutMs?: number;
+    pollMs?: number;
+  },
+): Promise<boolean> {
+  const readMetadata = options?.readMetadata ?? (() => readBrokerUpgradeMetadata(args));
+  const readCommandLine = options?.readCommandLine ?? readProcessCommandLine;
+  const signalProcess = options?.signalProcess ?? ((pid, signal) => { process.kill(pid, signal); });
+  const hasExited = options?.hasExited ?? brokerPidHasExited;
+  const sleepFn = options?.sleepFn ?? sleep;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_OUTDATED_BROKER_EXIT_TIMEOUT_MS;
+  const pollMs = options?.pollMs ?? DEFAULT_OUTDATED_BROKER_POLL_MS;
+
+  const metadata = readMetadata();
+  if (
+    !metadata ||
+    !isBrokerPid(metadata.pid) ||
+    typeof metadata.protocolVersion !== "number" ||
+    !Number.isInteger(metadata.protocolVersion) ||
+    metadata.protocolVersion < 1 ||
+    metadata.protocolVersion >= CLI_AUTHORITY_BROKER_PROTOCOL_VERSION
+  ) {
+    return false;
+  }
+
+  const ownerPid = metadata.supervisorPid ?? metadata.pid;
+  if (!isBrokerPid(ownerPid) || ownerPid === process.pid || metadata.pid === process.pid) {
+    return false;
+  }
+
+  const commandToken = metadata.supervisorPid
+    ? "__authority-broker-supervise"
+    : "__authority-broker";
+  const cmdLine = readCommandLine(ownerPid);
+  if (!isVerifiedBrokerOwnerCommandLine(cmdLine, { endpoint: args.endpoint, commandToken })) {
+    return false;
+  }
+
+  getLogger("cli.authorityBroker").info(
+    `Stopping outdated CLI Authority Broker (protocol ${metadata.protocolVersion} < ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION}, PID ${ownerPid}) at ${args.endpoint} for seamless upgrade`,
+  );
+
+  try {
+    signalProcess(ownerPid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ESRCH") {
+      return false;
+    }
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const ownerGone = hasExited(ownerPid);
+    const workerGone = ownerPid === metadata.pid ? ownerGone : hasExited(metadata.pid);
+    if (ownerGone && workerGone) {
+      return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
+    }
+    await sleepFn(pollMs);
+  }
+}
+
 export async function connectCliAuthorityBroker(args: {
   endpoint: string;
   metadataPath: string;
@@ -205,8 +329,11 @@ export async function connectCliAuthorityBroker(args: {
     ...defaultCliAuthorityBrokerConnectDeps,
     ...args.deps,
   };
+  const restartOutdatedBroker =
+    deps.restartOutdatedBroker ??
+    ((target) => stopVerifiedOutdatedBrokerProcess(target, { sleepFn: deps.sleep }));
 
-  async function connectClient() {
+  async function connectClient(allowOutdatedRestart: boolean): Promise<AuthorityStore> {
     const invoke = createCliAuthorityBrokerSocketInvoker({ endpoint: args.endpoint, tls: args.tls });
     const readBrokerProcess = () => readBrokerUpgradeMetadata(args);
     const clientOptions = { endpoint: args.endpoint, invoke, readBrokerProcess };
@@ -257,107 +384,122 @@ export async function connectCliAuthorityBroker(args: {
     // startBroker 的 LevelDB open + lock 检测（实测撞锁路径 ~800ms，
     // 直接 open ~10ms）。若 broker 不存在或因宿主事件循环瞬时繁忙超时，
     // 落入下方的 startBroker + 锁检测/有界退避附着恢复流程。
-    if (deps.useFastPath) {
+    const runConnectFlow = async (): Promise<AuthorityStore> => {
+      if (deps.useFastPath) {
+        try {
+          await client.open();
+          return client;
+        } catch (error) {
+          if (!isTransientBrokerOpenError(error)) throw error;
+          lastAttachError = error;
+        }
+      }
+
+      const metadata = readBrokerProcess();
+      if (metadata && typeof metadata.protocolVersion === "number" && Number.isInteger(metadata.protocolVersion) && metadata.protocolVersion >= 1 &&
+          metadata.protocolVersion < CLI_AUTHORITY_BROKER_PROTOCOL_VERSION && brokerPidHasExited(metadata.pid) &&
+          (metadata.supervisorPid === undefined || brokerPidHasExited(metadata.supervisorPid))) {
+        getLogger("cli.authorityBroker").warn(
+          `Stale CLI Authority Broker metadata at ${args.metadataPath} for ${args.endpoint} (protocol ${metadata.protocolVersion}, worker PID ${metadata.pid}). The recorded broker is no longer running; attempting normal startup with protocol ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION} on the same database.`,
+        );
+      }
+
       try {
+        await deps.startBroker({
+          endpoint: args.endpoint,
+          metadataPath: args.metadataPath,
+          healthPath: args.healthPath,
+          dbPath: args.dbPath,
+        });
         await client.open();
         return client;
       } catch (error) {
-        if (!isTransientBrokerOpenError(error)) throw error;
-        lastAttachError = error;
-      }
-    }
+        if (!isCliAuthorityLockError(error)) throwCliAuthorityStartupError(error);
 
-    const metadata = readBrokerProcess();
-    if (metadata && Number.isInteger(metadata.protocolVersion) && metadata.protocolVersion >= 1 &&
-        metadata.protocolVersion < CLI_AUTHORITY_BROKER_PROTOCOL_VERSION && brokerPidHasExited(metadata.pid) &&
-        (metadata.supervisorPid === undefined || brokerPidHasExited(metadata.supervisorPid))) {
-      getLogger("cli.authorityBroker").warn(
-        `Stale CLI Authority Broker metadata at ${args.metadataPath} for ${args.endpoint} (protocol ${metadata.protocolVersion}, worker PID ${metadata.pid}). The recorded broker is no longer running; attempting normal startup with protocol ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION} on the same database.`,
-      );
-    }
-
-    try {
-      await deps.startBroker({
-        endpoint: args.endpoint,
-        metadataPath: args.metadataPath,
-        healthPath: args.healthPath,
-        dbPath: args.dbPath,
-      });
-      await client.open();
-      return client;
-    } catch (error) {
-      if (!isCliAuthorityLockError(error)) throwCliAuthorityStartupError(error);
-
-      if (await attachToExistingBroker(5)) {
-        return client;
-      }
-
-      let lastError: unknown = error;
-      while (await waitBackoff()) {
-        try {
-          await deps.startBroker({
-            endpoint: args.endpoint,
-            metadataPath: args.metadataPath,
-            healthPath: args.healthPath,
-            dbPath: args.dbPath,
-          });
-          await client.open();
+        if (await attachToExistingBroker(5)) {
           return client;
-        } catch (retryError) {
-          lastError = retryError;
-          if (isCliAuthorityLockError(retryError)) {
-            if (await attachToExistingBroker(2)) {
-              return client;
-            }
-            continue;
-          }
-          if (isTransientBrokerOpenError(retryError)) {
-            lastAttachError = retryError;
-            continue;
-          }
-          throwCliAuthorityStartupError(retryError);
         }
-      }
-      const lastMessage = toErrorMessage(lastError);
-      const attachCause = lastAttachError instanceof Error ? lastAttachError.cause : undefined;
-      const attachMessage = lastAttachError
-        ? [toErrorMessage(lastAttachError), ...(attachCause ? [toErrorMessage(attachCause)] : [])].join(" / ")
-        : "";
-      const portInUse = (
-        lastError !== null && typeof lastError === "object" &&
-        "code" in lastError && lastError.code === "EADDRINUSE"
-      ) || /EADDRINUSE/i.test(lastMessage);
-      const ownerPid = findOwnerPid(lastError);
-      const legacyOwner = args.tls ? findLegacyBrokerOwner(args) : undefined;
-      if (legacyOwner !== undefined) {
-        throw new Error(`CLI authority broker upgrade requires exit of the previous Nolo process (PID ${legacyOwner}). Close its Nolo window or let it finish, then retry. The new broker will reopen the same database.`, {
+
+        let lastError: unknown = error;
+        while (await waitBackoff()) {
+          try {
+            await deps.startBroker({
+              endpoint: args.endpoint,
+              metadataPath: args.metadataPath,
+              healthPath: args.healthPath,
+              dbPath: args.dbPath,
+            });
+            await client.open();
+            return client;
+          } catch (retryError) {
+            lastError = retryError;
+            if (isCliAuthorityLockError(retryError)) {
+              if (await attachToExistingBroker(2)) {
+                return client;
+              }
+              continue;
+            }
+            if (isTransientBrokerOpenError(retryError)) {
+              lastAttachError = retryError;
+              continue;
+            }
+            throwCliAuthorityStartupError(retryError);
+          }
+        }
+        const lastMessage = toErrorMessage(lastError);
+        const attachCause = lastAttachError instanceof Error ? lastAttachError.cause : undefined;
+        const attachMessage = lastAttachError
+          ? [toErrorMessage(lastAttachError), ...(attachCause ? [toErrorMessage(attachCause)] : [])].join(" / ")
+          : "";
+        const portInUse = (
+          lastError !== null && typeof lastError === "object" &&
+          "code" in lastError && lastError.code === "EADDRINUSE"
+        ) || /EADDRINUSE/i.test(lastMessage);
+        const ownerPid = findOwnerPid(lastError);
+        const legacyOwner = args.tls ? findLegacyBrokerOwner(args) : undefined;
+        if (legacyOwner !== undefined) {
+          throw new Error(`CLI authority broker upgrade requires exit of the previous Nolo process (PID ${legacyOwner}). Close its Nolo window or let it finish, then retry. The new broker will reopen the same database.`, {
+            cause: lastError,
+          });
+        }
+        let detail = "";
+        if (portInUse) {
+          detail = `: EADDRINUSE (${lastMessage}). The broker endpoint is already in use; check the process using it or set NOLO_CLI_AUTHORITY_BROKER_PORT to a free port for all local CLI processes`;
+        } else {
+          const parts = [
+            ownerPid !== undefined ? `ownerPid=${ownerPid}` : undefined,
+            lastMessage || undefined,
+            attachMessage && attachMessage !== lastMessage ? `attach=${attachMessage}` : undefined,
+          ].filter(Boolean);
+          if (parts.length > 0) {
+            detail = `: ${parts.join("; ")}`;
+          }
+        }
+        throw new Error(`CLI authority broker could not attach or take ownership for ${args.endpoint}${detail}`, {
           cause: lastError,
         });
       }
-      let detail = "";
-      if (portInUse) {
-        detail = `: EADDRINUSE (${lastMessage}). The broker endpoint is already in use; check the process using it or set NOLO_CLI_AUTHORITY_BROKER_PORT to a free port for all local CLI processes`;
-      } else {
-        const parts = [
-          ownerPid !== undefined ? `ownerPid=${ownerPid}` : undefined,
-          lastMessage || undefined,
-          attachMessage && attachMessage !== lastMessage ? `attach=${attachMessage}` : undefined,
-        ].filter(Boolean);
-        if (parts.length > 0) {
-          detail = `: ${parts.join("; ")}`;
+    };
+
+    try {
+      return await runConnectFlow();
+    } catch (error) {
+      if (allowOutdatedRestart && isOutdatedBrokerProtocolError(error)) {
+        invoke.close?.();
+        if (await restartOutdatedBroker(args)) {
+          return await connectClient(false);
         }
       }
-      throw new Error(`CLI authority broker could not attach or take ownership for ${args.endpoint}${detail}`, {
-        cause: lastError,
-      });
+      invoke.close?.();
+      throw error;
     }
   }
 
-  let client = await connectClient();
+  let client = await connectClient(true);
   let reconnecting: Promise<AuthorityStore> | null = null;
 
   async function reconnect() {
-    reconnecting ??= connectClient();
+    reconnecting ??= connectClient(true);
     try {
       client = await reconnecting;
       return client;
@@ -379,6 +521,9 @@ export async function connectCliAuthorityBroker(args: {
   }
 
   const wrappedStore: AuthorityStore = {
+    get capabilities() {
+      return client.capabilities;
+    },
     get location() {
       return client.location;
     },

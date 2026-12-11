@@ -29,6 +29,11 @@ import { resolveModelTier } from "../ai/agent/dispatchSelectionPolicy";
 import { toErrorMessage } from "core/errorMessage";
 import { runAbortableWithTimeout } from "./abortableKernel";
 import { applyToolSurfaceConstraints } from "./runtimeToolSurface";
+import {
+  createLocalEnvelopeGateRunner,
+  type AssembledLocalTurnSurface,
+} from "./assembleLocalTurnSurface";
+import type { RunEvent } from "./envelopeExecutionGate";
 import { hasMemoryTools } from "./turnContext";
 import { MEMORY_USE_GUIDANCE } from "./memoryUseGuidance";
 import type { ManagedRuntime } from "effect";
@@ -253,6 +258,25 @@ export type LocalAgentTurnInput = {
    * [Observation Stream boundary] 统一观测事件流回调（可选）。
    */
   onObservationEvent?: (event: LocalLoopObservationEvent) => void;
+  /**
+   * Optional B3-Core compiled local turn surface (assembled via `assembleLocalTurnSurface`).
+   * When provided, every tool execution routes through ONE reusable per-turn Effect 4.2
+   * `executeWithEnvelope` gate (C4 TOCTOU + forged flag strip, C6 scrub, C11 arg normalization, C14 audit).
+   */
+  localTurnSurface?: AssembledLocalTurnSurface;
+  /**
+   * Optional lazy B3-Core turn surface resolver invoked ONCE after `loadAgentConfig`
+   * and `applyToolSurfaceConstraints` (when `localTurnSurface` is not pre-supplied).
+   */
+  resolveLocalTurnSurface?: (ctx: {
+    agentConfig: NonNullable<Awaited<ReturnType<AgentRuntimeHostAdapter["loadAgentConfig"]>>>;
+    effectiveToolNames: readonly string[];
+    allowedToolNames?: readonly string[];
+    blockedToolNames?: readonly string[];
+    disabledToolNames?: readonly string[];
+  }) => AssembledLocalTurnSurface | undefined | Promise<AssembledLocalTurnSurface | undefined>;
+  /** Optional audit callback receiving typed B3-Core `RunEvent`s from `executeWithEnvelope`. */
+  onEnvelopeRunEvent?: (event: RunEvent) => void;
   /**
    * [Observation Stream boundary] 自定义观测 boundary（可选，用于 Stream 收集/测试）。
    */
@@ -949,6 +973,12 @@ export async function runLocalAgentTurn(
   // 计时探针（NOLO_LOOP_TIMING=1）：per-turn 实例，并发 turn 互不污染；
   // 门控关闭时每个调用点仅一次布尔判断（见 ./loopTiming）。
   const loopTiming = createLoopTiming();
+  let localEnvelopeGateRunner = input.localTurnSurface
+    ? createLocalEnvelopeGateRunner({
+        assembled: input.localTurnSurface,
+        onRunEvent: input.onEnvelopeRunEvent,
+      })
+    : undefined;
 
   try {
     // 入口先打点，覆盖 loadAgentConfig/loadDialogHistory 段。
@@ -995,6 +1025,32 @@ export async function runLocalAgentTurn(
       toolSurface: constrainedSurface,
       runScopedToolSurface: constrainedSurface,
     } as typeof agentConfig;
+  }
+  if (!localEnvelopeGateRunner && input.resolveLocalTurnSurface) {
+    const resolvedEffectiveToolNames = Array.isArray(agentConfig.exposedToolNames)
+      ? agentConfig.exposedToolNames
+      : Array.isArray(agentConfig.toolNames)
+        ? agentConfig.toolNames
+        : [];
+    const rawDisabledTools =
+      (agentConfig as { disabledTools?: unknown }).disabledTools ??
+      agentConfig.rawRecord?.disabledTools;
+    const disabledToolNames = Array.isArray(rawDisabledTools)
+      ? rawDisabledTools.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+      : undefined;
+    const assembledSurface = await input.resolveLocalTurnSurface({
+      agentConfig,
+      effectiveToolNames: resolvedEffectiveToolNames,
+      allowedToolNames: runConstraints.allowedToolNames,
+      blockedToolNames: runConstraints.blockedToolNames,
+      ...(disabledToolNames && disabledToolNames.length > 0 ? { disabledToolNames } : {}),
+    });
+    if (assembledSurface) {
+      localEnvelopeGateRunner = createLocalEnvelopeGateRunner({
+        assembled: assembledSurface,
+        onRunEvent: input.onEnvelopeRunEvent,
+      });
+    }
   }
   const rawBillingConfig = agentConfig.rawRecord ?? {};
   const billingConfig: NonNullable<AgentRuntimeSaveTurnInput["billingConfig"]> = {
@@ -1139,15 +1195,16 @@ export async function runLocalAgentTurn(
   // resolveToolGuidedSections。本地运行时此前只拼 runtime guidance 块，review
   // 硬门因此只在服务端路径生效——“本地会话不走第三方 review”事故的根因。
   // menuUsage 已并入该表，不再单独注入。
+  // 单调锁定：历史里任一 user 消息命中派发关键词、或已出现过
+  // startAgentRun/controlAgentRun 的 tool_calls，后续每轮都保持 true，
+  // 防止 session-scope 的派发段逐轮翻转击穿前缀缓存。
+  const dispatchIntent =
+    detectDispatchIntentFromMessages(history) ||
+    detectDispatchIntent(
+      typeof input.input === "string" ? input.input : undefined
+    );
   const toolGuidedSections = resolveToolGuidedSections(agentTools, {
-    // 单调锁定：历史里任一 user 消息命中派发关键词、或已出现过
-    // startAgentRun/controlAgentRun 的 tool_calls，后续每轮都保持 true，
-    // 防止 session-scope 的 agentCollaboration 段逐轮翻转击穿前缀缓存。
-    dispatchIntent:
-      detectDispatchIntentFromMessages(history) ||
-      detectDispatchIntent(
-        typeof input.input === "string" ? input.input : undefined
-      ),
+    dispatchIntent,
     runKind: input.runKind,
     // 主 Agent 强弱姿态：本地宿主能直读当前会话模型（agentConfig.model，会话内
     // 恒定），显式透传后由 resolveToolGuidedSections 按档位追加一句短指引；
@@ -1229,7 +1286,7 @@ export async function runLocalAgentTurn(
   ];
   const mergedContextBlockScopes: ContextBlockScope[] = [
     // 顶部固定平台层（唯一真源见 platformStaticPromptLayers.ts；localLoop 无 static 作用域，session 占位）。
-    ...buildPlatformStaticScopedBlocks({ toolNames: agentTools }),
+    ...buildPlatformStaticScopedBlocks({ toolNames: agentTools, dispatchIntent }),
     { content: identityBlock, cacheScope: "session" as const },
     ...guidanceScopes,
     // 回复行为准则：local 线（CLI 非交互 / 桌面 / TUI）的唯一注入边界。
@@ -2290,6 +2347,7 @@ export async function runLocalAgentTurn(
         role: "assistant",
         content: result.content || null,
         ...(result.reasoning_content ? { reasoning_content: result.reasoning_content } : {}),
+        ...(result.reasoning_items?.length ? { reasoning_items: result.reasoning_items } : {}),
         tool_calls: toolCalls,
       });
       const executedToolResults: Array<{
@@ -2326,6 +2384,7 @@ export async function runLocalAgentTurn(
           loopTiming,
           userInputText,
           runToolNames: (agentConfig as any).runScopedToolSurface?.finalToolNames,
+          ...(localEnvelopeGateRunner ? { envelopeGateRunner: localEnvelopeGateRunner } : {}),
           diagnosticContext: {
             ...(agentConfig.provider ? { provider: String(agentConfig.provider) } : {}),
             ...(agentConfig.model ? { model: String(agentConfig.model) } : {}),
@@ -2455,6 +2514,67 @@ export async function runLocalAgentTurn(
       if (executedToolResults.some(({ metadata }) => metadata?.uiAskChoice === true && metadata.resolved !== true)) {
         stopReason = "pending";
         break;
+      }
+      // 专用图像 Agent（剔除运行时注入的内置元工具后，业务工具全部为生图工具）
+      // 单次生图成功时直接结轮：省去第 2 轮 LLM 往返（~8~9s），图片卡片已直出展示；
+      // 同时写入简短确定性 assistant 结语，维持跨 provider 的 user/tool/assistant 对话协议完整。
+      // 通用 Agent（含文档/代码等非生图工具）与失败/0 图调用不触发直结，零副作用。
+      const IMAGE_TERMINAL_TOOLS = new Set([
+        "geminiFlashImage",
+        "openAIGptImage",
+        "openAIGptImageGenerate",
+        "openAIGptImageEdit",
+        "chatgptWebImageGenerate",
+      ]);
+      const IMAGE_AGENT_META_TOOLS = new Set([
+        "loadSkill",
+        "ask_user",
+        "discoverTools",
+        "__nolo_tool_discovery",
+        "show_interaction",
+        "readMemory",
+        "writeMemory",
+        "searchMemory",
+        "deleteMemory",
+      ]);
+      const declaredTools = canonicalizeToolNames(agentConfig.toolNames ?? []);
+      const businessToolsSource =
+        declaredTools.length > 0 ? declaredTools : agentTools;
+      const businessTools = businessToolsSource.filter(
+        (name) => !IMAGE_AGENT_META_TOOLS.has(name)
+      );
+      if (
+        businessTools.length > 0 &&
+        businessTools.every((name) => IMAGE_TERMINAL_TOOLS.has(name)) &&
+        toolCalls.length === 1 &&
+        executedToolResults.length === 1 &&
+        !isToolExecutionFailure(executedToolResults[0])
+      ) {
+        const onlyCallName = normalizeLocalToolName(toolCalls[0].function.name);
+        if (IMAGE_TERMINAL_TOOLS.has(onlyCallName)) {
+          let generatedCount = 0;
+          try {
+            const raw = executedToolResults[0].content;
+            const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+            const files = parsed?.files ?? parsed?.rawData?.files;
+            generatedCount = Array.isArray(files)
+              ? files.length
+              : typeof parsed?.imageCount === "number"
+                ? parsed.imageCount
+                : 0;
+          } catch {
+            generatedCount = 0;
+          }
+          if (generatedCount > 0) {
+            const summaryText =
+              generatedCount === 1
+                ? "已生成图片，可直接点击下方按钮继续修改、放大或导出。"
+                : `已生成 ${generatedCount} 张图片，可直接点击下方按钮继续修改、放大或导出。`;
+            result = { ...result, content: summaryText };
+            stopReason = "done";
+            break;
+          }
+        }
       }
       // 熔断保护：检查工具调用序列与返回结果是否陷入无进展停滞死循环
       const toolExecutionGuardVerdict = progressGuard.observeToolExecution(
@@ -2597,6 +2717,9 @@ export async function runLocalAgentTurn(
       // 空轮/异常排查时能回看模型实际想了什么。
       ...(result.reasoning_content
         ? { reasoning_content: result.reasoning_content }
+        : {}),
+      ...(result.reasoning_items?.length
+        ? { reasoning_items: result.reasoning_items }
         : {}),
       ...(truncatedReasoningTailLog ? { thinkContent: truncatedReasoningTailLog } : {}),
     });

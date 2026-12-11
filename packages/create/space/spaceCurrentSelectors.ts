@@ -15,7 +15,7 @@ import {
   getCurrentSpaceRaw,
   getViewMode,
 } from "./spaceCurrentStore";
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 
 const getSpaceUpdatedAt = (space: any): number =>
   space ? Number(space.updatedAt) || 0 : 0;

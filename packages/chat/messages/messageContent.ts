@@ -13,7 +13,7 @@ import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { dataURLtoFile, waitForFileReady } from "core/file/dataUrl";
 import { buildMessageFileContentUrl } from "./fileUrl";
 
-import { ContentType } from "app/types";
+import { ContentType } from "app-contracts/types";
 import { addContentAction } from "create/space/content/addContentAction";
 import { stripDurableImageInlinePayload } from "./imagePayloadPersistence";
 

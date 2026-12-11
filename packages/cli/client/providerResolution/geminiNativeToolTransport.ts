@@ -1,3 +1,4 @@
+import { resolveDynamicToolsForMessages } from "../../../agent-runtime/dynamicToolDiscovery";
 import { estimateTokenCount } from "../../../ai/context/tokenUtils";
 /**
  * transport 分支：Gemini 3 + tools 的 native generateContent 路由（platform proxy 传不了 thought_signature）
@@ -57,7 +58,9 @@ export const resolveGeminiNativeToolTransport: ProviderResolver = async (ctx) =>
         model: providerConfig.model,
         hasApiKey: Boolean(providerConfig.apiKey),
       });
-      const budgetBody = buildGeminiGenerateContentRequest({ messages: [], tools: tools as unknown[],
+      ctx.onExposedToolsResolved?.(tools);
+      const budgetTools = ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, undefined, new Set()) : tools;
+      const budgetBody = buildGeminiGenerateContentRequest({ messages: [], tools: budgetTools as unknown[],
         maxTokens: typeof agentConfig.max_tokens === "number" ? agentConfig.max_tokens : undefined,
         attachSkipThoughtSignature: resolveGeminiModelQuirks(providerConfig.model).allowsThoughtSignatureSentinel });
       return {
@@ -82,9 +85,10 @@ export const resolveGeminiNativeToolTransport: ProviderResolver = async (ctx) =>
             customProviderUrl: providerConfig.endpoint,
             hasVision: (agentConfig as any).hasVision,
           } as const;
+          const requestTools = ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, messages, ctx.loadedColdTools) : tools;
           const requestBody = buildGeminiGenerateContentRequest({
             messages: messages as unknown[],
-            tools: tools as unknown[],
+            tools: requestTools as unknown[],
             maxTokens: typeof agentConfig.max_tokens === "number"
               ? agentConfig.max_tokens
               : undefined,
@@ -103,7 +107,7 @@ export const resolveGeminiNativeToolTransport: ProviderResolver = async (ctx) =>
             transport: "gemini-native-tool",
             model,
             messageCount: messages.length,
-            toolCount: tools.length,
+            toolCount: requestTools.length,
             requestedToolNames,
           });
 

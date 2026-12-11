@@ -1,5 +1,11 @@
 import { MCP_TOOL_NAMES } from "../../agent-runtime/mcpConnectionSpecs";
 import { buildManageProcessTool } from "../../agent-runtime/localWorkspaceToolDefs";
+import {
+  assembleLocalTurnSurface,
+  expandConsolidatedLocalPolicyToolNames,
+  resolveHostOsKind,
+  type AssembledLocalTurnSurface,
+} from "../../agent-runtime/assembleLocalTurnSurface";
 import type {
   AgentRuntimeAgentConfig,
 } from "../agentRuntimeLocal";
@@ -12,6 +18,7 @@ import {
 } from "./cliWorkspaceToolVariants";
 import {
   buildLocalWorkspaceOpenAiTools,
+  collapseLegacyProcessToolNames,
   buildLocalWorkspaceToolset,
 } from "../agentRuntimeLocal";
 import {
@@ -31,7 +38,6 @@ import {
 import { resolveAgentRequiredPackIds } from "../../ai/tools/agentSkillConfig";
 import { prepareTools } from "../../ai/tools/prepareTools";
 import {
-  CHROME_CONNECTOR_ACCEPTED_TOOL_NAMES,
   canonicalizeChromeConnectorToolNames,
 } from "../../ai/tools/chromeConnectorTools";
 import {
@@ -49,21 +55,15 @@ import {
   buildNoloWorkspaceOpenAiTools,
   filterClientNoloWorkspaceToolNames,
 } from "../../agent-runtime/noloWorkspaceTools";
-import { readXhsProfileFunctionSchema } from "../../ai/tools/readXhsProfileTool";
-import { readXPostFunctionSchema } from "../../ai/tools/readXPostTool";
 import {
-  buildManageMemoryFunctionSchema,
-  type ManageMemoryAction,
-} from "../../ai/tools/manageMemoryToolSchema";
+  buildClientChromeConnectorOpenAiTools,
+  buildClientServerPlatformOpenAiTools,
+} from "../../ai/tools/clientPlatformTools";
 import {
   parseJsonObject,
   buildDelegatedTaskContent,
 } from "./cliProviderHelpers";
 import { resolveRequestedRuntimeToolNames } from "../agentRuntimeLocal";
-
-const CLI_CHROME_CONNECTOR_TOOL_NAME_SET = new Set<string>(
-  CHROME_CONNECTOR_ACCEPTED_TOOL_NAMES,
-);
 
 /** Declared `chrome_*` names (agent manifest / run surface), order-preserving. */
 export function filterCliChromeConnectorToolNames(toolNames?: string[]) {
@@ -90,7 +90,10 @@ export function filterCliChromeConnectorToolNames(toolNames?: string[]) {
 export function buildCliChromeConnectorOpenAiTools(args: {
   toolNames?: string[];
 }) {
-  return prepareTools(filterCliChromeConnectorToolNames(args.toolNames));
+  return buildClientChromeConnectorOpenAiTools({
+    toolNames: args.toolNames,
+    stripActivityMetadata: false,
+  });
 }
 
 export function buildOpenAiTools(args: {
@@ -107,35 +110,16 @@ export function buildOpenAiTools(args: {
   // capsule, so exposing taskWait only invites an expensive polling round-trip.
   // Keep the schema on non-wake/headless hosts as the explicit fallback; the
   // executor/runtime capability itself remains available in both cases.
-  const LEGACY_PROCESS_SCHEMA_TOOLS = new Set([
-    "launchProcess",
-    "listProcesses",
-    "readProcessOutput",
-    "taskWait",
-    "taskStop",
-  ]);
   const rawModelWorkspaceToolNames = (
     args.effectiveToolNames ?? workspaceToolNames
   ).filter((toolName) =>
     toolName !== "taskWait" || !hasRunWakeChannel(args.env)
   );
-  // Collapse the full 4-5 legacy process schemas into single static manageProcess
-  // whenever the complete writable process suite is present (including real CLI runs
-  // where effectiveToolNames is populated). Read-only subsets (missing launchProcess/taskStop)
-  // and narrow explicit ablations (missing listProcesses/readProcessOutput) are preserved as-is.
-  const shouldCollapseProcessSchemas =
-    rawModelWorkspaceToolNames.includes("launchProcess") &&
-    rawModelWorkspaceToolNames.includes("listProcesses") &&
-    rawModelWorkspaceToolNames.includes("readProcessOutput") &&
-    rawModelWorkspaceToolNames.includes("taskStop");
-  const modelWorkspaceToolNames = shouldCollapseProcessSchemas
-    ? [
-        ...rawModelWorkspaceToolNames.filter(
-          (name) => !LEGACY_PROCESS_SCHEMA_TOOLS.has(name) && name !== "manageProcess",
-        ),
-        "manageProcess",
-      ]
-    : rawModelWorkspaceToolNames;
+  // Shared SSOT consolidation with Desktop (Wave G): collapse the full writable
+  // legacy process suite into single static manageProcess.
+  const modelWorkspaceToolNames = collapseLegacyProcessToolNames(
+    rawModelWorkspaceToolNames,
+  );
   const toolNameSet = new Set(args.toolNames ?? []);
   const uiAskChoiceTools = toolNameSet.has("ask_user")
     ? prepareTools(["ask_user"])
@@ -489,75 +473,63 @@ export function buildLocalPolicyToolNames(args: {
   const policyNames = summarizeOpenAiToolNames(
     tools as Array<Record<string, unknown>>,
   );
-  if (policyNames.includes("manageProcess")) {
-    const requestedSet = new Set(args.toolNames ?? []);
-    const legacyFallbacks = [
-      "launchProcess",
-      "listProcesses",
-      "readProcessOutput",
-      "taskStop",
-      ...(!hasRunWakeChannel(args.env) || requestedSet.has("taskWait") ? ["taskWait"] : []),
-    ];
-    for (const legacy of legacyFallbacks) {
-      if (!args.toolNames || requestedSet.has(legacy)) {
-        policyNames.push(legacy);
-      }
-    }
-  }
-  if (policyNames.includes("manageMemory")) {
-    const requestedSet = new Set(args.toolNames ?? []);
-    for (const legacy of ["queryMemory", "rememberMemory", "deleteMemory"]) {
-      if (!args.toolNames || requestedSet.has(legacy)) {
-        policyNames.push(legacy);
-      }
-    }
-  }
-  return [...new Set(policyNames)];
+  return expandConsolidatedLocalPolicyToolNames({
+    policyNames,
+    requestedToolNames: args.toolNames,
+    includeTaskWait: !hasRunWakeChannel(args.env),
+  });
 }
 
 export function buildServerPlatformOpenAiTools(args: { toolNames?: string[] }) {
-  const toolNameSet = new Set(args.toolNames ?? []);
-  const tableTools = prepareTools(
-    Array.from(toolNameSet).filter((name) =>
-      LOCAL_SERVER_TABLE_TOOL_NAME_SET.has(name),
-    ),
-  );
-  const webTools = prepareTools(
-    Array.from(toolNameSet).filter((name) =>
-      LOCAL_SERVER_WEB_TOOL_NAME_SET.has(name),
-    ),
-  );
-  const memoryActions: ManageMemoryAction[] = [
-    ...(toolNameSet.has("queryMemory") ? (["query"] as const) : []),
-    ...(toolNameSet.has("rememberMemory") ? (["remember"] as const) : []),
-    ...(toolNameSet.has("deleteMemory") ? (["delete"] as const) : []),
-  ];
-  return [
-    ...(memoryActions.length > 0
-      ? [
-          {
-            type: "function",
-            function: buildManageMemoryFunctionSchema({ actions: memoryActions }),
-          },
-        ]
-      : []),
-    ...(toolNameSet.has("read_xhs_profile")
-      ? [
-          {
-            type: "function",
-            function: readXhsProfileFunctionSchema,
-          },
-        ]
-      : []),
-    ...(toolNameSet.has("read_x_post")
-      ? [
-          {
-            type: "function",
-            function: readXPostFunctionSchema,
-          },
-        ]
-      : []),
-    ...tableTools,
-    ...webTools,
-  ];
+  return buildClientServerPlatformOpenAiTools({
+    toolNames: args.toolNames,
+    tableToolNameSet: LOCAL_SERVER_TABLE_TOOL_NAME_SET,
+    webToolNameSet: LOCAL_SERVER_WEB_TOOL_NAME_SET,
+    includeManageMemory: true,
+    includeStartAgentRun: false,
+  });
+}
+
+export function buildCliLocalTurnSurface(args: {
+  grantId: string;
+  agentKey: string;
+  actorId?: string | null;
+  isSubtask?: boolean;
+  readOnly?: boolean;
+  background?: boolean;
+  exposeShellTools?: boolean;
+  processControl?: boolean;
+  effectiveToolNames: readonly string[];
+  allowedToolNames?: readonly string[];
+  blockedToolNames?: readonly string[];
+  disabledToolNames?: readonly string[];
+  platform?: string;
+}): AssembledLocalTurnSurface {
+  const trimmedActor = typeof args.actorId === "string" ? args.actorId.trim() : "";
+  const actorId = trimmedActor && trimmedActor !== "local" ? trimmedActor : null;
+  const visibility = actorId ? "private" : "anonymous";
+  const runKind = args.readOnly
+    ? "readonly-subtask"
+    : args.isSubtask
+      ? "subtask"
+      : "top-level";
+  const exposeShellTools = args.exposeShellTools ?? true;
+  const processControl = args.processControl ?? exposeShellTools;
+  return assembleLocalTurnSurface({
+    grantId: args.grantId,
+    uiHost: "cli",
+    os: resolveHostOsKind(args.platform),
+    agentKey: args.agentKey,
+    actorId,
+    visibility,
+    runKind,
+    trustedPrivateInvocation: visibility === "private" && runKind !== "readonly-subtask",
+    exposeShellTools,
+    processControl,
+    interactiveApproval: !args.background,
+    explicitToolNames: args.effectiveToolNames,
+    ...(args.allowedToolNames !== undefined ? { allowedToolNames: args.allowedToolNames } : {}),
+    ...(args.blockedToolNames !== undefined ? { blockedToolNames: args.blockedToolNames } : {}),
+    ...(args.disabledToolNames !== undefined ? { disabledToolNames: args.disabledToolNames } : {}),
+  });
 }

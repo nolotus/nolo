@@ -1,14 +1,14 @@
 /* render/web/pages/SpaceSettings.tsx */
 import "./SpaceSettings.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useNavigate } from "app/routing";
+import { useParams, useNavigate } from "app-contracts/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { updateSpace, deleteSpace } from "create/space/spaceThunks";
 import { useViewMode, setViewMode } from "create/space/spaceCurrentStore";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { createSpaceKey, normalizeSpaceId } from "../spaceKeys";
 import { useSpaceData } from "../hooks/useSpaceData";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { useIsLoggedIn, useUserId } from "identity";
 import { toErrorMessage } from "core/errorMessage";
 import { asTrimmedString } from "core/trimmedString";
@@ -27,7 +27,7 @@ import {
 import Button from "render/web/ui/Button";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 import { Dialog } from "render/web/ui/modal/Dialog";
-import { toast } from "app/utils/toast"
+import { toast } from "app-contracts/toast"
 import { Input } from "render/web/form/Input";
 import { TextArea } from "render/web/form/TextArea";
 

@@ -22,6 +22,7 @@ export const PublicDownloadsPayloadSchema = v.object({
   cli: v.object({
     npmCommand: v.string(),
     curlCommand: v.string(),
+    powershellCommand: v.optional(v.string()),
     npmUrl: v.string(),
     meta: v.string(),
   }),

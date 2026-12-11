@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { ChevronDown as LuChevronDown, ChevronRight as LuChevronRight } from "lucide-react";
 import { StatusIcon, safeParse, withLiteralClass } from "./toolMessageShared";
 import ToolMessageContent from "./ToolMessageContent";
@@ -45,6 +45,15 @@ const TR_HEADER_BUTTON_STYLE: React.CSSProperties = {
 
 /** Placeholder phase titles from buildActivityTimeline — never show in UI. */
 const GENERIC_PHASE_TITLES = new Set(["执行工具步骤", "工具"]);
+
+/** Image-generation tools whose output IS the user-visible result and should stay expanded. */
+const ALWAYS_EXPANDED_IMAGE_TOOLS = new Set([
+  "geminiFlashImage",
+  "openAIGptImage",
+  "openAIGptImageGenerate",
+  "openAIGptImageEdit",
+  "chatgptWebImageGenerate",
+]);
 
 /** Stick to bottom while within this distance of the body scroller end. */
 const BODY_STICK_BOTTOM_PX = 56;
@@ -259,10 +268,34 @@ export const ToolMessageGroup = memo(
       return "success";
     }, [canCollapse, hasTimeline, messageStatus, timeline, unsettledStatus]);
 
-    // Default: open while waiting for the final reply; closed for historical turns.
-    const [expanded, setExpanded] = useState(() => !canCollapse);
+    // Generated images are the primary user-visible output — keep them expanded
+    // after the turn ends (and on reload) instead of hiding them behind a click.
+    const hasGeneratedImageOutput = useMemo(
+      () =>
+        visibleMessages.some((msg) => {
+          const name = typeof msg?.toolName === "string" ? msg.toolName.trim() : "";
+          if (!ALWAYS_EXPANDED_IMAGE_TOOLS.has(name)) return false;
+          if (isToolCallFailed(msg)) return false;
+          const parsed = safeParse(msg.content);
+          const files = parsed?.files ?? parsed?.rawData?.files;
+          return Array.isArray(files) && files.length > 0;
+        }),
+      [visibleMessages]
+    );
 
-    // Expand for the whole turn; collapse only once the final reply is ready.
+    const isStandaloneGeneratedImage =
+      visibleMessages.length === 1 &&
+      namedPhases.length === 0 &&
+      hasGeneratedImageOutput;
+
+    const shouldStayExpanded = !canCollapse || hasGeneratedImageOutput;
+
+    // Default: open while waiting for the final reply or showing generated images;
+    // closed for ordinary historical turns.
+    const [expanded, setExpanded] = useState(() => shouldStayExpanded);
+
+    // Expand for the whole turn; collapse only once the final reply is ready
+    // (unless the group holds generated images or the user manually toggled).
     useEffect(() => {
       if (!canCollapse) {
         userOverrideRef.current = false;
@@ -272,11 +305,17 @@ export const ToolMessageGroup = memo(
         stickToBottomRef.current = true;
         return;
       }
+      if (hasGeneratedImageOutput) {
+        if (!userOverrideRef.current) {
+          setExpanded(true);
+        }
+        return;
+      }
       // Final reply landed (or historical load) → auto-collapse unless user toggled.
       if (!userOverrideRef.current) {
         setExpanded(false);
       }
-    }, [canCollapse]);
+    }, [canCollapse, hasGeneratedImageOutput]);
 
     const actionCount = useFlatActions
       ? flatActions.length
@@ -529,7 +568,7 @@ export const ToolMessageGroup = memo(
         data-hook="messages-esc-tool-row"
         {...withLiteralClass(`tool-msg-row ${overallStatus} ${expanded ? "" : "is-collapsed"}`, toolStyles.row)}
       >
-        {!isSingleOrdinaryRow && <button
+        {!isSingleOrdinaryRow && !isStandaloneGeneratedImage && <button
           type="button"
           data-hook="messages-esc-tr-header" {...withLiteralClass("tr-header", toolStyles.header)}
           style={TR_HEADER_BUTTON_STYLE}
@@ -563,7 +602,9 @@ export const ToolMessageGroup = memo(
             data-hook="messages-esc-tr-body"
             {...withLiteralClass(
               `tr-body tool-group__body${namedPhases.length > 0 ? "" : " tool-group__body--flat"}`,
-              namedPhases.length > 0 ? toolStyles.groupBody : toolStyles.groupBodyFlat
+              namedPhases.length > 0 ? toolStyles.groupBody : toolStyles.groupBodyFlat,
+              hasGeneratedImageOutput && toolStyles.groupBodyUnbounded,
+              isStandaloneGeneratedImage && toolStyles.groupBodyImageStandalone
             )}
             onScroll={handleBodyScroll}
           >

@@ -29,17 +29,17 @@ import {
   createAgentAutomationOwnerIndexKey,
   isAgentAutomationKey,
   isAgentAutomationOwnerIndexKey,
-} from "database/keys";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
-import { isAuthorityHomeKey } from "database/authorityHomeWriteGuard";
-import { getRecordTimestamp, isTombstoneRecord } from "database/tombstones";
+} from "core/db/keys";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
+import { isAuthorityHomeKey } from "core/db/authorityHomeWriteGuard";
+import { isTombstoneRecord, shouldAcceptTombstoneSafeLww } from "core/db/tombstones";
 import {
   BLOB_SHA256_HEX,
   isBlobNotFoundError,
   normalizeManagedPrefix,
   type BlobStorageAdapter,
 } from "./blobStorageAdapter";
-import { batchGetValues } from "./batchedIterator";
+import { batchGetOptionalMap, readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 import {
   changeStreamPrefix,
   isKeyAllowedInStream,
@@ -191,34 +191,6 @@ const textDecoder = new TextDecoder();
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/**
- * Fetches multiple keys in a single native `batchGet` (LevelDB `getMany`) call,
- * automatically chunked by `MAX_AUTHORITY_BATCH_GET_KEYS` with `get()` fallback.
- * Missing keys are omitted; non-NotFound storage I/O errors fail closed.
- */
-async function batchGetOptionalMap(
-  store: Pick<WalLevelStore, "get" | "batchGet">,
-  keys: readonly string[],
-): Promise<Map<string, unknown>> {
-  const out = new Map<string, unknown>();
-  if (keys.length === 0) return out;
-  const items = await batchGetValues(store, keys);
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i]!;
-    const item = items[i];
-    if (item?.ok) {
-      out.set(key, item.value);
-    } else if (item && item.error?.code !== "NOT_FOUND") {
-      const err = new Error(item.error?.message || `Failed to read key ${key}`) as Error & {
-        code?: string;
-      };
-      if (item.error?.code) err.code = item.error.code;
-      throw err;
-    }
-  }
-  return out;
 }
 
 function sha256Hex(data: Uint8Array): string {
@@ -620,7 +592,7 @@ async function buildBaseCheckpointFromSegments(
         throw new WalIntegrityError(`Forged automation payload for ${parsed.key} in ${objectKey}`);
       }
       const prev = merged.get(parsed.key);
-      if (!prev || shouldAcceptWalRecord(prev.record, parsed.value)) {
+      if (!prev || shouldAcceptTombstoneSafeLww(prev.record, parsed.value)) {
         merged.set(parsed.key, {
           record: parsed.value,
           epoch: typeof parsed.epoch === "number" ? parsed.epoch : 1,
@@ -715,11 +687,18 @@ export async function discoverChangeStreams(
     let cursor = prefix;
     const end = `${prefix}\uffff`;
     while (streams.length < maxStreams) {
-      let foundKey: string | null = null;
-      for await (const [rawKey] of store.iterator({ gt: cursor, lte: end, limit: 1, values: false })) {
-        foundKey = String(rawKey);
-        break;
-      }
+      let foundKey = null as string | null;
+      await readIteratorWindow(
+        store.iterator({ gt: cursor, lte: end, limit: 1, values: false, fillCache: false }) as NextvCapableIterator,
+        {
+          batchSize: 1,
+          maxEntries: 1,
+          onBatch: (chunk) => {
+            if (chunk[0]) foundKey = String(chunk[0][0]);
+            return false;
+          },
+        },
+      );
       if (!foundKey) break;
       const rest = foundKey.slice(prefix.length);
       const colonIdx = rest.indexOf(":");
@@ -959,28 +938,6 @@ export async function shipStreamWalOnce(
   };
 }
 
-function getExplicitRestoreTs(rec: Record<string, unknown>): number {
-  const v = rec.restoredAt;
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string") {
-    const parsed = Date.parse(v);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 0;
-}
-
-function shouldAcceptWalRecord(existing: unknown, incoming: Record<string, unknown>): boolean {
-  if (!isPlainObject(existing)) return true;
-  const existingTomb = isTombstoneRecord(existing);
-  const incomingTomb = isTombstoneRecord(incoming);
-  const existingTs = getRecordTimestamp(existing);
-  const incomingTs = getRecordTimestamp(incoming);
-  if (existingTomb && !incomingTomb) {
-    return getExplicitRestoreTs(incoming) > existingTs;
-  }
-  return incomingTs >= existingTs;
-}
-
 function isSafeSegmentObjectKey(
   objectKey: string,
   normalizedPrefix: string,
@@ -1211,7 +1168,7 @@ export async function replayStreamWalFromStore(
         persistedBaseline.set(entry.key, baseline);
       }
 
-      if (!shouldAcceptWalRecord(baseline, entry.value)) {
+      if (!shouldAcceptTombstoneSafeLww(baseline, entry.value)) {
         skippedInSegment += 1;
         continue;
       }

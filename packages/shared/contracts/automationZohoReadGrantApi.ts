@@ -40,9 +40,9 @@
  * upgrade to the contract below (drop `connectionId`, add `confirmationVersion`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
-import { ZOHO_MAIL_TOOL_NAMES } from "../../agent-runtime/zohoMailSpecs";
+import { ZOHO_MAIL_TOOL_NAMES } from "../specs/zohoMailSpecs";
 
 export const AUTOMATION_ZOHO_READ_GRANT_API_PATHS = Object.freeze({
   grant: "/api/automation/zoho-read-grant",

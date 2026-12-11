@@ -45,12 +45,15 @@ import {
 } from "ai/agent/agentAvailabilityShared";
 import {
   decorateAgentsWithPublicStatusAcrossServers,
+  fetchAgentShortcutRankMap,
   listLocalCachedAgents,
   listRemoteAgentsAcrossServers,
   listRemoteAgents,
   listRemotePublicAgents,
   parseAgentListArgs,
   isAgentUnavailableNow,
+  resolveListedAgentShortcutRank,
+  sortListedAgentsWithShortcuts,
   type ListedAgent,
 } from "./agentListHelpers";
 import {
@@ -208,10 +211,17 @@ export async function runAgentListCommand(
         })
       : undefined;
 
-    const [ownResult, publicResults, spaceRead] = await Promise.all([
+    const shortcutRanksPromise = fetchAgentShortcutRankMap({
+      serverUrl,
+      authToken,
+      fetchImpl,
+    });
+
+    const [ownResult, publicResults, spaceRead, shortcutRanks] = await Promise.all([
       ownAgentsPromise,
       publicResultsPromise ?? Promise.resolve(undefined),
       spaceReadPromise ?? Promise.resolve(undefined),
+      shortcutRanksPromise,
     ]);
 
     let { agents, source, serverFailures } = ownResult;
@@ -301,7 +311,7 @@ export async function runAgentListCommand(
     // 改变结果（兼容既有脚本 / agent-runtime 调用）。
     // 在 space/publicOnly 过滤之后计算总数，避免把无关排除的 agent 计入。
     let unavailableCount = agents.filter((agent) => isAgentUnavailableNow(agent)).length;
-    let agentsForOutput = agents;
+    let agentsForOutput = sortListedAgentsWithShortcuts([...agents], shortcutRanks);
     if (query && typeof query === "string" && query.trim()) {
       agentsForOutput = agentsForOutput.filter((agent) => matchesAgentQuery(agent as any, query));
     }
@@ -551,9 +561,10 @@ export async function runAgentListCommand(
           typeof recoveryAt === "number" ? formatCooldownUntilLocal(new Date(recoveryAt)) : "-",
         ));
       }
+      const shortcutStar = resolveListedAgentShortcutRank(agent, shortcutRanks) > 0 ? " ★" : "";
       output.write(
         [
-          `\n[${status}] ${agent.name}`,
+          `\n[${status}] ${agent.name}${shortcutStar}`,
           `id=${agent.id}`,
           `type=${agent.type ?? "-"}`,
           `model=${agent.model}`,

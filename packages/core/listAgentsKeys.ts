@@ -4,7 +4,7 @@ export const LIST_AGENTS_KEYS_SCHEMA = {
   type: "array",
   items: { type: "string" },
   maxItems: MAX_LIST_AGENTS_KEYS,
-  description: "Exact agentKeys for rechecking known candidates only (deduplicated; a nonempty list must contain a non-blank key). Not a first full-pool scan: poolComplete is false.",
+  description: "Exact agentKeys to recheck known candidates (nonempty needs non-blank; poolComplete=false, not first full-pool scan).",
 } as const;
 
 export function normalizeListAgentsKeys(value: unknown): string[] {

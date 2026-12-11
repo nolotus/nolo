@@ -14,6 +14,7 @@ import { connectorWorkspaceIsWithinRoots } from "./connectorWorkspaceCwd";
 import { ownedAgentKey } from "core/prefix";
 import type { MachineRunPermissionPolicy } from "../ai/agent/machineRunPermissions";
 import { runLocalAgentTurn, type LocalAgentToolEvent } from "../agent-runtime/localLoop";
+import { buildCliLocalTurnSurface } from "./client/localRuntimeTools";
 import { applyToolSurfaceConstraints } from "../agent-runtime/runtimeToolSurface";
 import { resolveLocalRuntimeEnvFromPolicy } from "../agent-runtime/runtimeToolPolicy";
 import {
@@ -448,6 +449,74 @@ export function normalizeConnectorLocalAgentConfig(config: Record<string, unknow
   };
 }
 
+const CONNECTOR_SHELL_DISABLED_BLOCKED_TOOLS = [
+  "execShell",
+  "manageProcess",
+  "launchProcess",
+  "listProcesses",
+  "readProcessOutput",
+  "terminateProcess",
+] as const;
+
+const CONNECTOR_WORKSPACE_FILE_TOOL_SET = new Set([
+  "readFile",
+  "writeFile",
+  "editFile",
+  "globFiles",
+  "searchFiles",
+]);
+
+export function buildConnectorLocalTurnSurface(args: {
+  grantId: string;
+  agentKey: string;
+  actorId?: string | null;
+  readOnly?: boolean;
+  shellEnabled: boolean;
+  strictNames?: readonly string[];
+  runtimeContextAllowedToolNames?: readonly string[];
+  runtimeContextBlockedToolNames?: readonly string[];
+  effectiveToolNames: readonly string[];
+  allowedToolNames?: readonly string[];
+  blockedToolNames?: readonly string[];
+  disabledToolNames?: readonly string[];
+  platform?: string;
+}) {
+  const baseAllowed = args.strictNames
+    ? (args.runtimeContextAllowedToolNames
+        ? args.strictNames.filter((name) => args.runtimeContextAllowedToolNames!.includes(name))
+        : args.strictNames)
+    : args.runtimeContextAllowedToolNames;
+  const mergedAllowedToolNames =
+    args.allowedToolNames === undefined
+      ? baseAllowed
+      : baseAllowed === undefined
+        ? args.allowedToolNames
+        : baseAllowed.filter((name) => args.allowedToolNames!.includes(name));
+  const mergedBlockedToolNames = Array.from(new Set([
+    ...(args.runtimeContextBlockedToolNames ?? []),
+    ...(args.blockedToolNames ?? []),
+    ...(args.shellEnabled ? [] : CONNECTOR_SHELL_DISABLED_BLOCKED_TOOLS),
+  ]));
+  const hasWorkspaceFileTools = args.effectiveToolNames.some((name) =>
+    CONNECTOR_WORKSPACE_FILE_TOOL_SET.has(name),
+  );
+  return buildCliLocalTurnSurface({
+    grantId: args.grantId,
+    agentKey: args.agentKey,
+    actorId: args.actorId,
+    isSubtask: true,
+    readOnly: args.readOnly === true,
+    background: true,
+    exposeShellTools: args.shellEnabled || hasWorkspaceFileTools,
+    processControl: args.shellEnabled,
+    effectiveToolNames: args.effectiveToolNames,
+    allowedToolNames: mergedAllowedToolNames,
+    blockedToolNames: mergedBlockedToolNames.length > 0 ? mergedBlockedToolNames : undefined,
+    disabledToolNames: args.disabledToolNames,
+    platform: args.platform,
+  });
+}
+
 export async function defaultRunConnectorLocalRuntimeAgent(args: {
   parsed: unknown;
   blockLocalCli?: boolean;
@@ -481,15 +550,17 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
     policy?.runtimeTools,
   );
   const runtimeContext = asRecordOrEmpty(readField(payload, "runtimeContext"));
+  const runtimeContextAllowedToolNames = Array.isArray(readField(runtimeContext, "allowedToolNames"))
+    ? readField(runtimeContext, "allowedToolNames") as string[]
+    : undefined;
+  const runtimeContextBlockedToolNames = Array.isArray(readField(runtimeContext, "blockedToolNames"))
+    ? readField(runtimeContext, "blockedToolNames") as string[]
+    : undefined;
   const requestedSurface = applyToolSurfaceConstraints(
     { explicitToolNames: candidateToolNames, injectedToolNames: [], finalToolNames: candidateToolNames },
     {
-      allowedToolNames: Array.isArray(readField(runtimeContext, "allowedToolNames"))
-        ? readField(runtimeContext, "allowedToolNames") as string[]
-        : undefined,
-      blockedToolNames: Array.isArray(readField(runtimeContext, "blockedToolNames"))
-        ? readField(runtimeContext, "blockedToolNames") as string[]
-        : undefined,
+      allowedToolNames: runtimeContextAllowedToolNames,
+      blockedToolNames: runtimeContextBlockedToolNames,
     },
   );
   const constrainedSurface = strictNames
@@ -663,6 +734,24 @@ export async function defaultRunConnectorLocalRuntimeAgent(args: {
     adapter: trackedAdapter,
     userLanguage: args.runtimeEnv.NOLO_LANG ?? null,
     agentRef: agentKey,
+    resolveLocalTurnSurface: ({ agentConfig, effectiveToolNames, allowedToolNames, blockedToolNames, disabledToolNames }) =>
+      buildConnectorLocalTurnSurface({
+        grantId:
+          (typeof continueDialogIdRaw === "string" && continueDialogIdRaw.trim()) ||
+          args.dialogTurnLease?.dialogRef.dialogId ||
+          agentConfig.key,
+        agentKey: agentConfig.key,
+        actorId: asOptionalTrimmedString(readField(payload, "userId")) ?? asOptionalTrimmedString(args.runtimeEnv.NOLO_USER_ID) ?? null,
+        readOnly: readField(payload, "readOnly") === true || readField(runtimeContext, "readOnly") === true,
+        shellEnabled: policy?.shell?.enabled !== false,
+        strictNames,
+        runtimeContextAllowedToolNames,
+        runtimeContextBlockedToolNames,
+        effectiveToolNames,
+        allowedToolNames,
+        blockedToolNames,
+        disabledToolNames,
+      }),
     input: typeof userInputRaw === "string" ? userInputRaw : "",
     continueDialogId:
       typeof continueDialogIdRaw === "string" ? continueDialogIdRaw :

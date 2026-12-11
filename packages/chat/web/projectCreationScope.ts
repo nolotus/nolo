@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "app/routing";
-import { getIsDesktopApp } from "app/utils/env";
+import { useLocation } from "app-contracts/routing";
+import { getIsDesktopApp } from "app-contracts/env";
 import {
   DESKTOP_FOLDER_PROJECTS_KEY,
   DESKTOP_FOLDER_SELECTION_EVENT,

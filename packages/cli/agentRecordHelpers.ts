@@ -873,6 +873,7 @@ export function parseAgentUpdateArgs(args: string[]) {
   );
   const expiresAt = parseIsoTimestampOption(readOption(args, "--expires-at"), "--expires-at");
   const handle = readOption(args, "--handle")?.trim();
+  const knowledgeSpacesRaw = readOption(args, "--knowledge-spaces");
 
   // `--prompt ""` is an explicit request to clear the prompt, so presence
   // (not truthiness) decides whether the flag was passed.
@@ -898,6 +899,19 @@ export function parseAgentUpdateArgs(args: string[]) {
     updates.scheduling = { expiresAt };
   }
   if (handle) updates.handle = handle;
+  if (knowledgeSpacesRaw !== undefined) {
+    const trimmed = knowledgeSpacesRaw.trim();
+    const parsedKs = trimmed.startsWith("[")
+      ? parseJsonishValue(trimmed)
+      : trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+    if (!Array.isArray(parsedKs) || !parsedKs.every((v) => typeof v === "string" && v.trim().length > 0)) {
+      throw new Error("--knowledge-spaces must be a comma-separated list or JSON array of space IDs");
+    }
+    updates.knowledgeSpaceIds = [...new Set(parsedKs.map((s) => s.trim()))];
+  }
 
   for (const entry of readRepeatedOption(args, "--field")) {
     const index = entry.indexOf("=");
@@ -920,6 +934,14 @@ export function parseAgentUpdateArgs(args: string[]) {
     if (invalidModes.length > 0) {
       throw new Error(formatInvalidAgentSkillModeMessage(invalidModes[0]));
     }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(updates, "knowledgeSpaceIds")) {
+    const ks = updates.knowledgeSpaceIds;
+    if (!Array.isArray(ks) || !ks.every((v) => typeof v === "string" && v.trim().length > 0)) {
+      throw new Error("knowledgeSpaceIds must be an array of non-empty space ID strings");
+    }
+    updates.knowledgeSpaceIds = [...new Set(ks.map((s) => s.trim()))];
   }
 
   if (Object.keys(updates).length === 0) {

@@ -17,22 +17,16 @@ import React, {
     useRef,
     type ReactNode,
 } from "react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import { Bot as LuBot } from "lucide-react";
-import { toast } from "app/utils/toast"
-import { useTranslation } from "app/i18n/react";
+import { toast } from "app-contracts/toast"
+import { useTranslation } from "app-contracts/i18n/react";
 
 import StreamingIndicator from "render/web/ui/StreamingIndicator";
 
 import { useAppDispatch } from "app/store";
 import { useIsLoggedIn } from "identity";
-import type { ReferenceItem } from "app/types";
-import {
-    useFavoriteAgentIds,
-    useFavoritesError,
-    useFavoritesInitialized,
-    useFavoritesLoading,
-} from "app/favorite/favoriteStore";
+import type { ReferenceItem } from "app-contracts/types";
 
 import {
     createDialog,
@@ -91,44 +85,6 @@ const EmptyState = memo(
     )
 );
 
-// --- 收藏助手逻辑（读 favoriteStore hooks，不再 init）---
-
-const useFavoriteAgentsLogic = (
-    isLoggedIn: boolean,
-    preferredAgentKeys: string[] = []
-) => {
-    const { t } = useTranslation();
-    const favoriteAgentKeys = useFavoriteAgentIds();
-    const loading = useFavoritesLoading();
-    const initialized = useFavoritesInitialized();
-    const error = useFavoritesError();
-
-    useEffect(() => {
-        if (isLoggedIn && error) {
-            toast.error(t("loadFavoriteError", "加载收藏失败，请稍后重试"));
-        }
-    }, [isLoggedIn, error, t]);
-
-    const isLoading =
-        isLoggedIn && (!initialized || (loading && favoriteAgentKeys.length === 0));
-    const agentKeys = React.useMemo(() => {
-        const merged: string[] = [];
-        const seen = new Set<string>();
-
-        for (const key of [...preferredAgentKeys, ...favoriteAgentKeys]) {
-            if (!key || seen.has(key)) continue;
-            seen.add(key);
-            merged.push(key);
-        }
-
-        return merged;
-    }, [favoriteAgentKeys, preferredAgentKeys]);
-    return {
-        agentKeys,
-        isLoading,
-    };
-};
-
 export interface AssistantQuickPrompt {
     label: string;
     prompt: string;
@@ -182,10 +138,16 @@ export const ArtifactAssistantPanel = memo(
     const currentDialogConfig = useCurrentDialogConfig();
     const messageCount = useDialogMessages(dialogId).length;
     const pendingEpubPromptDraft = useEpubPromptDraft(epubContentKey);
-    const { agentKeys, isLoading } = useFavoriteAgentsLogic(
-        isLoggedIn,
-        preferredAgentKeys
-    );
+    const agentKeys = React.useMemo(() => {
+        const merged: string[] = [];
+        const seen = new Set<string>();
+        for (const key of preferredAgentKeys) {
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            merged.push(key);
+        }
+        return merged;
+    }, [preferredAgentKeys]);
 
     // 兼容 nolo 默认档（auto 模式，无 primaryAgentKey）与指定 Agent（fixed 模式）
     const isChatActive =
@@ -242,8 +204,8 @@ export const ArtifactAssistantPanel = memo(
                 const result = await dispatch(
                     createDialog({
                         ...(agentKey
-                            ? { cybots: [agentKey] }
-                            : { cybots: [], agentMode: "auto" as const }),
+                            ? { agentKeys: [agentKey] }
+                            : { agentKeys: [], agentMode: "auto" as const }),
                         ...(extraReferences?.length ? { extraReferences } : {}),
                     })
                 ).unwrap();
@@ -275,7 +237,6 @@ export const ArtifactAssistantPanel = memo(
         if (
             hasAutoStartedRef.current ||
             !isLoggedIn ||
-            isLoading ||
             isCreatingDialog ||
             sideDialogKey
         ) {
@@ -288,7 +249,6 @@ export const ArtifactAssistantPanel = memo(
         agentKeys,
         handleStartDialog,
         isCreatingDialog,
-        isLoading,
         isLoggedIn,
         sideDialogKey,
     ]);

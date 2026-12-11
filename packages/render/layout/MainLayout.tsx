@@ -12,7 +12,7 @@ import React, {
   useState,
   lazy,
 } from "react";
-import { Outlet, useLocation } from "app/routing";
+import { Outlet, useLocation } from "app-contracts/routing";
 import { zIndex } from "render/styles/zIndex";
 import { setSidebarWidth, useSidebarWidth } from "app/settings/localDevicePreferences";
 import { DEFAULT_SIDEBAR_WIDTH } from "app/settings/layoutConstants";
@@ -54,10 +54,10 @@ import {
   shouldForceCategoriesViewMode,
 } from "./mainLayoutViewMode";
 import { MobileDownloadBanner } from "./MobileDownloadBanner";
-import { getIsDesktopUiPreview } from "app/utils/env";
+import { getIsDesktopUiPreview } from "app-contracts/env";
 import { getGuestNaturePage } from "./guestNaturePages";
 import { SidebarToggleContext } from "./SidebarToggleContext";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { PanelLeftClose as LuPanelLeftClose, PanelLeftOpen as LuPanelLeftOpen } from "lucide-react";
 import "./layout.css";
 import "./sidebarContextToggle.css";

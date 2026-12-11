@@ -1,6 +1,6 @@
 import { DataType } from "create/types";
 import { createWebSharePath } from "./link";
-import { loadOwnerSharesAcrossServers } from "./loadOwnerShares";
+import { loadOwnerShares } from "./loadOwnerShares";
 import type { ShareSummary } from "./types";
 
 export interface TableShareState {
@@ -9,7 +9,6 @@ export interface TableShareState {
   currentShare: ShareSummary | null;
   communityShare: ShareSummary | null;
   isCommunityShared: boolean;
-  hasReplicationIssue: boolean;
   shareUrl?: string;
   communityShareUrl?: string;
 }
@@ -48,7 +47,6 @@ export const buildTableShareState = (
     currentShare,
     communityShare,
     isCommunityShared: !!communityShare,
-    hasReplicationIssue: Number(communityShare?.replicationDirtyAt ?? 0) > 0,
     ...(currentShare ? { shareUrl: createWebSharePath(currentShare.token) } : {}),
     ...(communityShare
       ? { communityShareUrl: createWebSharePath(communityShare.token) }
@@ -57,16 +55,14 @@ export const buildTableShareState = (
 };
 
 export const loadTableShareState = async (args: {
-  currentServer?: string;
-  servers?: string[];
+  server?: string;
   userId: string;
   token: string;
   tableDbKey: string;
   pageSize?: number;
 }): Promise<TableShareState> => {
-  const shares = await loadOwnerSharesAcrossServers({
-    currentServer: args.currentServer,
-    servers: args.servers,
+  const shares = await loadOwnerShares({
+    server: args.server,
     userId: args.userId,
     token: args.token,
     ...(typeof args.pageSize === "number" ? { pageSize: args.pageSize } : {}),

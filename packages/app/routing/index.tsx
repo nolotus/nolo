@@ -31,7 +31,7 @@ import {
   type ReactRouteObject,
   type RouterProps,
   type StaticRouterProps,
-} from "./react";
+} from "app-contracts/routing/react";
 import { handleMainSiteBeforeCommit } from "./platform/mainSiteTransitions";
 
 export {
@@ -50,7 +50,7 @@ export {
   type RouterHistory,
   type ScrollBehaviorMode,
   type To,
-} from "./core";
+} from "app-contracts/routing/core";
 
 export type RouteObject = ReactRouteObject;
 export type RouteMatch = ReactRouteMatch;

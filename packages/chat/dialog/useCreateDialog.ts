@@ -2,9 +2,9 @@
 
 import { useAppDispatch } from "app/store";
 import { useState } from "react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import { markRecentlyCreated } from "chat/web/sidebar/recentlyCreatedStore";
-import type { DialogRuntimeBinding } from "app/types";
+import type { DialogRuntimeBinding } from "app-contracts/types";
 import { createDialog } from "./dialogSlice";
 import { buildDialogUrl } from "./dialogUrl";
 
@@ -59,7 +59,7 @@ export const useCreateDialog = (options?: UseCreateDialogOptions): UseCreateDial
       const result = await dispatch(
         createDialog({
           agentMode: resolvedAgentMode,
-          cybots: resolvedAgentMode === "auto" ? [] : agents,
+          agentKeys: resolvedAgentMode === "auto" ? [] : agents,
           spaceId,
           preferredServerOrigin,
           category,

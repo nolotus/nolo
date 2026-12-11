@@ -1,4 +1,4 @@
-import { useRuntimeRemoteServers, useRuntimeSnapshot } from "app/stateViews/runtime";
+import { useRuntimeRemoteServer, useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useCallback, useEffect } from "react";
 import { useTranslation } from "app/i18n/react";
 import { useAppDispatch } from "app/store";
@@ -117,9 +117,9 @@ export function useUserNotifications() {
   const { t } = useTranslation();
   const { currentServer, currentToken, currentUserId } =
     useRuntimeSnapshot();
-  const remoteServers = useRuntimeRemoteServers();
+  const targetServer = useRuntimeRemoteServer();
   // 多个入口（侧栏用户菜单、页面头部的通知入口）会各自挂载此 hook，
-  // 用 hydrated flag 去重，避免重复远端拉取（3 server × 2 组件 = 6 次请求 → 3 次）。
+  // 用 hydrated flag 去重，避免重复远端拉取。
   const hydrated = useNotificationsHydrated();
 
   const hydrateNotifications = useCallback(async () => {
@@ -141,43 +141,44 @@ export function useUserNotifications() {
         })
       ).unwrap()) as NotificationRecord[];
 
-    const remoteResults = await Promise.all(
-      remoteServers.map((serverOrigin) =>
-        loadRemoteNotifications({ serverOrigin, token: currentToken }).catch(
-          (error) => {
-            console.warn(
-              "[notifications] failed to load remote notifications",
-              serverOrigin,
-              error
-            );
-            return { data: { data: [] as NotificationRecord[] } };
-          }
+      const remoteResults = targetServer
+        ? [
+            await loadRemoteNotifications({
+              serverOrigin: targetServer,
+              token: currentToken,
+            }).catch((error) => {
+              console.warn(
+                "[notifications] failed to load remote notifications",
+                targetServer,
+                error
+              );
+              return { data: { data: [] as NotificationRecord[] } };
+            }),
+          ]
+        : [];
+
+      const merged = mergeAndDedupUserData(localRecords, remoteResults)
+        .filter(isNotificationRecord)
+        .sort(
+          (left, right) =>
+            normalizeNotificationTimestamp(right.updatedAt) -
+            normalizeNotificationTimestamp(left.updatedAt)
         )
-      )
-    );
+        .slice(0, NOTIFICATION_LIMIT);
 
-    const merged = mergeAndDedupUserData(localRecords, remoteResults)
-      .filter(isNotificationRecord)
-      .sort(
-        (left, right) =>
-          normalizeNotificationTimestamp(right.updatedAt) -
-          normalizeNotificationTimestamp(left.updatedAt)
-      )
-      .slice(0, NOTIFICATION_LIMIT);
+      if (merged.length > 0) {
+        await dispatch(
+          cacheMergedUserDataThunk({ records: merged as any })
+        ).unwrap();
+      }
 
-    if (merged.length > 0) {
-      await dispatch(
-        cacheMergedUserDataThunk({ records: merged as any })
-      ).unwrap();
-    }
-
-    replaceNotifications(
-      merged.map((record) => notificationRecordToAppNotification(record, t as any))
-    );
+      replaceNotifications(
+        merged.map((record) => notificationRecordToAppNotification(record, t as any))
+      );
     })().finally(() => {
       hydrateInFlight = null;
     });
-  }, [currentToken, currentUserId, dispatch, remoteServers, t, hydrated]);
+  }, [currentToken, currentUserId, dispatch, targetServer, t, hydrated]);
 
   useEffect(() => {
     void hydrateNotifications().catch((error) => {
@@ -266,6 +267,12 @@ export function useUserNotifications() {
           : undefined,
         onEvent: (event) => {
           if (dispatchRealtimeSyncEvent(event)) return;
+          if (event?.type === "run_graph_node") {
+            void import("chat/runGraph/runGraphClientStore")
+              .then((mod) => mod.applyRunGraphStreamEvent(event, currentUserId))
+              .catch(() => {});
+            return;
+          }
           let notificationRecord: NotificationRecord | null = null;
           if (isNotificationEventPayload(event)) {
             notificationRecord = event.notification;

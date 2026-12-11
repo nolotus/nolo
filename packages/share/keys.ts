@@ -97,7 +97,8 @@ const findAgentKeyInArray = (arr: unknown[]): string => {
 const findAgentKeyInMessages = (messages: unknown[]): string => {
   for (const raw of messages) {
     if (!raw || typeof raw !== "object") continue;
-    const key = toSafeAgentKey((raw as Record<string, unknown>).cybotKey);
+    const msg = raw as Record<string, unknown>;
+    const key = toSafeAgentKey(msg.agentKey) || toSafeAgentKey(msg.sourceAgentKey);
     if (key) return key;
   }
   return "";
@@ -111,8 +112,7 @@ const resolveAgentKeyFromPayload = (data: any): string => {
 
   const directCandidates: unknown[] = [
     meta?.sourceAgentKey, meta?.agentKey,
-    data?.sourceAgentKey, data?.agentKey, data?.cybotKey,
-    data?.type === "cybot" ? (data?.dbKey ?? data?.id) : "",
+    data?.sourceAgentKey, data?.agentKey,
   ];
 
   for (const c of directCandidates) {
@@ -122,17 +122,16 @@ const resolveAgentKeyFromPayload = (data: any): string => {
 
   if (payload && typeof payload === "object") {
     const payloadCandidates: unknown[] = [
-      payload?.sourceAgentKey, payload?.agentKey, payload?.cybotKey,
+      payload?.sourceAgentKey, payload?.agentKey,
       payload?.meta?.sourceAgentKey, payload?.meta?.agentKey,
-      data?.type === "cybot" ? (payload?.dbKey ?? payload?.id) : "",
     ];
     for (const c of payloadCandidates) {
       const key = toSafeAgentKey(c);
       if (key) return key;
     }
 
-    if (Array.isArray(payload?.cybots)) {
-      const key = findAgentKeyInArray(payload.cybots);
+    if (Array.isArray(payload?.agents)) {
+      const key = findAgentKeyInArray(payload.agents);
       if (key) return key;
     }
     if (Array.isArray(payload?.messages)) {

@@ -306,7 +306,6 @@ export async function runServerOwnedWebForegroundTurn(
     dialogId,
     dispatch: thunk.dispatch,
     messageMetadata: {
-      cybotKey: args.agentKey,
       agentKey: args.agentKey,
       userId,
     },
@@ -323,7 +322,6 @@ export async function runServerOwnedWebForegroundTurn(
         role: "assistant",
         content: assistantStream.text,
         thinkContent: assistantStream.thinking,
-        cybotKey: args.agentKey,
         agentKey: args.agentKey,
         userId,
       }),
@@ -514,14 +512,12 @@ export async function runServerOwnedWebForegroundTurn(
     stageLog.stage("headers", `status=${response.status} ok=${response.ok}`);
     if (!response.ok) {
       const text = await response.text().catch(() => "");
-      if (args.rnAdmission) {
-        let payload: unknown;
-        try { payload = JSON.parse(text); } catch { /* Not a structured rejection. */ }
-        const busy = readDialogBusyTurn(response.status, payload);
-        if (busy) return { serverOwned: true, busy };
-        if (isDialogTurnRecord(payload) && (payload.reason === "connector_offline" || payload.code === "connector_offline")) {
-          return { serverOwned: true, offline: true };
-        }
+      let payload: unknown;
+      try { payload = JSON.parse(text); } catch { /* Not a structured rejection. */ }
+      const busy = readDialogBusyTurn(response.status, payload);
+      if (busy) return { serverOwned: true, busy };
+      if (isDialogTurnRecord(payload) && (payload.reason === "connector_offline" || payload.code === "connector_offline")) {
+        return { serverOwned: true, offline: true };
       }
       throw new Error(text || `Agent run failed (${response.status})`);
     }
@@ -537,7 +533,7 @@ export async function runServerOwnedWebForegroundTurn(
     const decoder = new TextDecoder();
     const outcome = await consumeAgentRunStream({
       reader,
-      retainExecutionOnDisconnect: isNative,
+      retainExecutionOnDisconnect: true,
       decoder,
       parseChunk: (raw) => parseSSE(raw),
       isAborted: () => controller.signal.aborted,
@@ -607,8 +603,7 @@ export async function runServerOwnedWebForegroundTurn(
         }
       },
     }).catch((error) => {
-      if (!isNative) throw error;
-      console.warn("[chat] RN server-owned foreground transport disconnected", { dialogId, error });
+      console.warn("[chat] server-owned foreground transport disconnected", { dialogId, isNative, error });
       return { outcome: "streamEnded", sawDone: false } as const;
     }).finally(() => reader.releaseLock());
 

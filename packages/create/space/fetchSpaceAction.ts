@@ -1,5 +1,5 @@
 import type { SpaceId } from "create/space/types";
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import {
   fetchAuthoritativeSpaceDirectory,

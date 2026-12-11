@@ -1,5 +1,5 @@
 import React, { Suspense, use } from "react";
-import { useLocation, useParams } from "app/routing";
+import { useLocation, useParams } from "app-contracts/routing";
 import { getQuickChatFirstMessageText } from "chat/dialog/dialogPageRenderMode";
 import DialogEntrySkeleton from "./DialogEntrySkeleton";
 

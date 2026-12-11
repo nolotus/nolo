@@ -1,7 +1,7 @@
 import { isGoogleAuthoritySession } from "core/googleSessionScope";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { TFunction } from "app/i18n/fastI18n";
+import type { TFunction } from "app-contracts/i18n/fastI18n";
 import { ulid } from "ulid";
 import { useUserId } from "identity";
 import type { AppDispatch } from "app/store";

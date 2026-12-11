@@ -13,6 +13,7 @@ import {
   GEMINI_NEON_SERVICE_TIER_MULTIPLIERS,
   GEMINI_NEON_STANDARD_PRICE_USD,
 } from "./geminiNeonPricing";
+import { RUNINFRA_GLM_53_FLASH_PRICE } from "./runinfra";
 import type { ImageSizeKey } from "./imagePricing";
 import {
   PLATFORM_HOSTED_KIMI_K26_MODEL,
@@ -43,6 +44,7 @@ import {
   PLATFORM_HOSTED_GEMINI_4_HYDROGEN_MODEL,
   PLATFORM_HOSTED_GEMINI_4_CARBON_MODEL,
   PLATFORM_HOSTED_GEMINI_4_NEON_MODEL,
+  PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL,
   PLATFORM_HOSTED_GEMINI_NANO_BANANA_21_MODEL,
   PLATFORM_HOSTED_GEMINI_FLASH_IMAGE_MODEL,
   PLATFORM_HOSTED_GEMINI_PRO_IMAGE_MODEL,
@@ -54,6 +56,8 @@ import {
   PLATFORM_HOSTED_MIMO_FLASH_MODEL,
   PLATFORM_HOSTED_MIMO_PRO_MODEL,
   PLATFORM_HOSTED_MIMO_PRO_ULTRASPEED_MODEL,
+  PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL,
+  PLATFORM_HOSTED_MINIMAX_M4_MODEL,
   PLATFORM_HOSTED_KIMI_K3_MIN_CLIENT_VERSION,
   PLATFORM_HOSTED_GLM_53_FLASH_MIN_CLIENT_VERSION,
 } from "./platformHostedRoutingTable";
@@ -105,6 +109,28 @@ export const isPlatformHostedGrokModel = (model?: string | null): boolean =>
 export const PLATFORM_HOSTED_GROK_PRICE = {
   input: toPlatformCredits(2), // 16 credits
   output: toPlatformCredits(6), // 48 credits
+} as const;
+
+/**
+ * Meta Muse Ember 1.1（平台托管语义）：上游 Cloudflare AI 统一 Chat Completions
+ * （catalog id `meta/muse-ember-1.1`，key 用 CLOUDFLARE_API_TOKEN，账号用 CLOUDFLARE_ACCOUNT_ID）。
+ * 价格取自 CF 官方模型页 developers.cloudflare.com/ai/models/meta/muse-ember-1.1/（2026-12-09 核对）：
+ */
+export const PLATFORM_HOSTED_MUSE_EMBER_1_1_PRICE = {
+  input: toPlatformCredits(0.07), // 0.56 credits
+  inputCacheHit: toPlatformCredits(0.002), // 0.016 credits
+  output: toPlatformCredits(0.35), // 2.8 credits
+} as const;
+
+/**
+ * MiniMax M4（平台托管语义）：上游 Cloudflare AI 统一 Chat Completions
+ * （catalog id `minimax/m4`，key 用 CLOUDFLARE_API_TOKEN，账号用 CLOUDFLARE_ACCOUNT_ID）。
+ * 价格取自 CF 官方模型页 developers.cloudflare.com/ai/models/minimax/m4/（2026-12-09 核对）：
+ */
+export const PLATFORM_HOSTED_MINIMAX_M4_PRICE = {
+  input: toPlatformCredits(0.8), // 6.4 credits
+  inputCacheHit: toPlatformCredits(0.05), // 0.4 credits
+  output: toPlatformCredits(3.1), // 24.8 credits
 } as const;
 
 /**
@@ -469,11 +495,7 @@ export const PLATFORM_HOSTED_GPT_6_1_TERRA_LONG_CONTEXT_PRICE = {
  */
 /**
  */
-export const PLATFORM_HOSTED_GLM_53_FLASH_PRICE = {
-  input: toPlatformCredits(0.1), // 0.8 credits
-  inputCacheHit: toPlatformCredits(0.01), // 0.08 credits
-  output: toPlatformCredits(0.4), // 3.2 credits
-} as const;
+export const PLATFORM_HOSTED_GLM_53_FLASH_PRICE = RUNINFRA_GLM_53_FLASH_PRICE;
 
 export const PLATFORM_HOSTED_GLM_53_FLASH_BASETEN_PRICE = {
   input: toPlatformCredits(0.1),
@@ -579,6 +601,7 @@ export const isPlatformHostedOpenAIImageModel = (
   asTrimmedLowercaseString(model) === PLATFORM_HOSTED_OPENAI_IMAGE_MODEL;
 
 export const PLATFORM_HOSTED_GEMINI_IMAGE_MODELS = [
+  PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL,
   PLATFORM_HOSTED_GEMINI_NANO_BANANA_21_MODEL,
   PLATFORM_HOSTED_GEMINI_FLASH_LITE_IMAGE_MODEL,
   PLATFORM_HOSTED_GEMINI_FLASH_IMAGE_MODEL,
@@ -614,6 +637,7 @@ const createPlatformHostedGeminiImageModel = ({
   contextWindow,
   imageGenerationWaitTimeSeconds,
   imageGenerationProfiles,
+  supportedImageSizes,
 }: {
   name: string;
   displayName: string;
@@ -628,6 +652,7 @@ const createPlatformHostedGeminiImageModel = ({
   contextWindow: number;
   imageGenerationWaitTimeSeconds?: Model["imageGenerationWaitTimeSeconds"];
   imageGenerationProfiles?: Model["imageGenerationProfiles"];
+  supportedImageSizes?: string[];
 }) => ({
   name,
   displayName,
@@ -640,7 +665,7 @@ const createPlatformHostedGeminiImageModel = ({
     Model["defaultModalities"]
   >,
   supportedAspectRatios: PLATFORM_HOSTED_IMAGE_ASPECT_RATIOS,
-  supportedImageSizes: PLATFORM_HOSTED_IMAGE_SIZES,
+  supportedImageSizes: supportedImageSizes ?? PLATFORM_HOSTED_IMAGE_SIZES,
   price: {
     input: inputPrice,
     output: outputPrice,
@@ -1275,6 +1300,37 @@ export const platformHostedModels: Model[] = [
     supportsTool: true,
   },
   {
+    // Meta Muse Ember 1.1（2026-12-08 发布，上游 Cloudflare AI Chat Completions）：
+    // 官方规格（dev.meta.ai/docs/muse-ember & developers.cloudflare.com/ai/models/meta/muse-ember-1.1/，
+    // 2026-12-09 核对）：1,048,576 上下文 / 524,288 最大输出 / 文本+图+音视频+PDF 输入 /
+    // 工具调用 / reasoning effort minimal-max（默认 max）。
+    name: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL,
+    displayName: "Muse Ember 1.1",
+    endpointKey: "responses",
+    hasVision: true,
+    price: { ...PLATFORM_HOSTED_MUSE_EMBER_1_1_PRICE },
+    releasedAtMs: catalogReleasedAt(2026, 12, 8),
+    maxOutputTokens: 524_288,
+    contextWindow: 1_048_576,
+    supportsTool: true,
+    supportsReasoningEffort: true,
+  },
+  {
+    // MiniMax M4（2026-12-03 发布，上游 Cloudflare AI Chat Completions）：
+    // 官方规格（developers.cloudflare.com/ai/models/minimax/m4/，2026-12-09 核对）：
+    // 1,000,000 上下文 / 512,000 最大输出 / 文本+图像+视频输入 / 工具调用 /
+    // 始终推理，支持 5 档 reasoning_effort（low/medium/high/xhigh/max，默认 max）。
+    name: PLATFORM_HOSTED_MINIMAX_M4_MODEL,
+    displayName: "MiniMax M4",
+    hasVision: true,
+    price: { ...PLATFORM_HOSTED_MINIMAX_M4_PRICE },
+    releasedAtMs: catalogReleasedAt(2026, 12, 3),
+    maxOutputTokens: 512_000,
+    contextWindow: 1_000_000,
+    supportsTool: true,
+    supportsReasoningEffort: true,
+  },
+  {
     name: PLATFORM_HOSTED_OPENAI_IMAGE_MODEL,
     displayName: "GPT Image 2",
     endpointKey: "responses",
@@ -1332,7 +1388,49 @@ export const platformHostedModels: Model[] = [
       },
     ],
   }),
-  // Nano Banana 2.1（gemini-nano-banana-2.1）：2026-10-06 GA。
+  // Nano Banana 3（gemini-nano-banana-3）：2026-12 GA，与 2.1 同价，新增原生透明底、
+  // SVG_LAYERING 分层矢量、Interactions API 有状态连续编辑与 8K 输出。
+  createPlatformHostedGeminiImageModel({
+    name: PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL,
+    displayName: "Nano Banana 3 (Gemini Image)",
+    inputPrice: 12,
+    outputPrice: 60,
+    imageTokenPricePerMillion: 240,
+    imageOutputTokenEstimateBySize: {
+      "1K": 1120,
+      "2K": 1680,
+      "4K": 3780,
+      "8K": 11340,
+    },
+    supportedImageSizes: ["1K", "2K", "4K", "8K"],
+    maxOutputTokens: 65536,
+    contextWindow: 65536,
+    imageGenerationWaitTimeSeconds: {
+      min: 10,
+      max: 25,
+    },
+    imageGenerationProfiles: [
+      {
+        key: "speed",
+        label: "速度优先",
+        imageModel: PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL,
+        waitTimeSeconds: {
+          min: 10,
+          max: 25,
+        },
+      },
+      {
+        key: "quality",
+        label: "质量优先",
+        imageModel: PLATFORM_HOSTED_GEMINI_NANO_BANANA_3_MODEL,
+        waitTimeSeconds: {
+          min: 15,
+          max: 45,
+        },
+      },
+    ],
+  }),
+  // Nano Banana 2.1（gemini-nano-banana-2.1）：2026-10-06 GA（保留供存量兼容）。
   createPlatformHostedGeminiImageModel({
     name: PLATFORM_HOSTED_GEMINI_NANO_BANANA_21_MODEL,
     displayName: "Nano Banana 2.1 (Gemini 2.1 Image)",

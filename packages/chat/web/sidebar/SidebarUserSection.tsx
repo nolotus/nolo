@@ -1,8 +1,8 @@
 import { useRuntimeCurrentServer } from "app/stateViews/runtime";
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "app/i18n/react";
-import { useNavigate, useLocation } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useNavigate, useLocation } from "app-contracts/routing";
 import { LEGAL_LINKS } from "app/constants/legalLinks";
 import {
   Bell as LuBell,
@@ -193,6 +193,15 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
   // --- 状态控制 ---
   const [bellOpen, setBellOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [liveProExpiresAt, setLiveProExpiresAt] = useState<number>(0);
+  useEffect(() => {
+    const onProUpdated = (evt: Event) => {
+      const exp = Number((evt as CustomEvent<{ proExpiresAt?: number }>).detail?.proExpiresAt || 0);
+      if (Number.isFinite(exp) && exp > 0) setLiveProExpiresAt(exp);
+    };
+    window.addEventListener("nolo:pro-updated", onProUpdated);
+    return () => window.removeEventListener("nolo:pro-updated", onProUpdated);
+  }, []);
   // MessageInputCore.tsx:981 惯例：spread 在前，className 显式合并字面类（防 clobber）。
   const menuToggleStyleProps = stylex.props(
     sidebarStyles.sidebarUserSectionMenuToggle,
@@ -398,7 +407,27 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
         >
           {/* 身份余额 */}
           <div className="topbar-user-menu__header">
-            <div className="topbar-user-menu__username">{authUser.username}</div>
+            <div className="topbar-user-menu__username" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+              <span>{authUser.username}</span>
+              {(() => {
+                const exp = Math.max(liveProExpiresAt, Number((authUser as { proExpiresAt?: unknown }).proExpiresAt || 0));
+                const isPro = Number.isFinite(exp) && exp > Date.now();
+                return (
+                  <span
+                    style={{
+                      fontSize: "0.7rem",
+                      fontWeight: 600,
+                      padding: "2px 7px",
+                      borderRadius: "999px",
+                      background: isPro ? "color-mix(in srgb, var(--primary) 16%, transparent)" : "var(--backgroundTertiary, rgba(128,128,128,0.14))",
+                      color: isPro ? "var(--primary)" : "var(--textSecondary)",
+                    }}
+                  >
+                    {isPro ? `PRO · ${new Date(exp).toISOString().slice(0, 10)}` : "FREE"}
+                  </span>
+                );
+              })()}
+            </div>
             {authUser.email && authUser.email !== authUser.username ? (
               <div className="topbar-user-menu__email" title={authUser.email}>
                 {authUser.email}
@@ -432,6 +461,26 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
           <div className="topbar-user-menu__divider" />
 
           <div className="topbar-user-menu__list">
+            <button
+              type="button"
+              className="topbar-user-menu__item"
+              onClick={() => {
+                navigate("/recharge?sku=pro_monthly");
+                setMenuOpen(false);
+              }}
+              style={{ color: "var(--primary)", fontWeight: 600 }}
+            >
+              <LuPlus size={14} aria-hidden="true" />
+              <span>
+                {(() => {
+                  const exp = Math.max(liveProExpiresAt, Number((authUser as { proExpiresAt?: unknown }).proExpiresAt || 0));
+                  const isPro = Number.isFinite(exp) && exp > Date.now();
+                  return isPro
+                    ? t("pro.renew", "续费 Pro 会员")
+                    : t("pro.upgrade", "升级 Pro 会员");
+                })()}
+              </span>
+            </button>
             {/* railCompact：独立铃铛已隐藏，通知列表入口移到账号菜单 */}
             {railCompact && (
               <button

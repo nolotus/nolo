@@ -31,7 +31,7 @@ const isEmptyContent = (content: unknown): boolean => {
  * - 所有 Agent：
  *   - 丢弃「assistant 且 content 为空 且 没有 tool 调用」的消息（通常是 streaming 占位，没实际内容）
  *
- * - 当前 Agent（消息的 cybotKey 字段匹配）：
+ * - 当前 Agent（消息的 agentKey 字段匹配）：
  *   - user / assistant / tool 消息：原样保留（保证自己工具链完整）
  *   - 特别地：即使 assistant 只有 tool 调用、没有文本，也要保留
  *
@@ -72,7 +72,7 @@ export const buildAgentViewMessages = (
             continue;
         }
 
-        const isCurrentAgent = (msg as any).cybotKey === currentAgentKey;
+        const isCurrentAgent = (msg as any).agentKey === currentAgentKey;
 
         // ---- 用户消息：所有 Agent 都需要完整历史 ----
         if (role === "user") {

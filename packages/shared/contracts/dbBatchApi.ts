@@ -7,7 +7,7 @@
  * runtime schema via `defineApiContract` + `callApiProcedure`.
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 import { isContractId } from "./executionAttachment";
 
 export const DB_BATCH_PATH = "/api/v1/db/batch" as const;

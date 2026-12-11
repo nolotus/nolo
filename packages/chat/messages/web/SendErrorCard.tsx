@@ -1,6 +1,6 @@
 import React, { memo, useState, useCallback } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   CircleAlert as LuCircleAlert,
   WifiOff as LuWifiOff,

@@ -2,8 +2,8 @@
 
 import { ulid } from "ulid";
 import { Descendant } from "slate";
-import { toast } from "app/utils/toast"
-import { TFunction } from "app/i18n/fastI18n";
+import { toast } from "app-contracts/toast"
+import { TFunction } from "app-contracts/i18n/fastI18n";
 import { toErrorMessage } from "core/errorMessage";
 
 import {

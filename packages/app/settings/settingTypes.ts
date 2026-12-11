@@ -40,9 +40,7 @@ export interface SettingsWriteFailure {
 }
 
 export interface SettingState {
-  isAutoSync: boolean;
   currentServer: string;
-  syncServers: string[];
 
   userAuthorityRegistry?: Record<string, string>;
 }

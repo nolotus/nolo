@@ -142,6 +142,24 @@ const MODEL_REASONING_OVERRIDES: ModelReasoningOverride[] = [
     efforts: ["low", "medium", "high", "xhigh"] as ReasoningEffort[],
     note: "Gemini 4 Neon 在 Google OpenAI 兼容端点上的 reasoning_effort 档位（官方映射表）",
   },
+  {
+    // Meta 官方文档（dev.meta.ai/docs/muse-ember，2026-12-09 核对）：
+    // Muse Ember 1.1 支持 "minimal" 到 "max" 推理强度（默认 "max"）。
+    providers: ["meta", "cloudflare"],
+    prefix: "muse-ember-1.1",
+    exact: true,
+    efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] as ReasoningEffort[],
+    note: "Meta 官方文档（dev.meta.ai/docs/muse-ember，2026-12-09 核对）：muse-ember-1.1 支持 minimal-max 推理强度",
+  },
+  {
+    // Cloudflare 官方模型页（developers.cloudflare.com/ai/models/minimax/m4/，2026-12-09 核对）：
+    // MiniMax M4 始终先推理再回答，暴露 5 档推理强度（low/medium/high/xhigh/max，默认 max）。
+    providers: ["minimax", "cloudflare"],
+    prefix: "minimax-m4",
+    exact: true,
+    efforts: ["low", "medium", "high", "xhigh", "max"] as ReasoningEffort[],
+    note: "MiniMax M4 官方支持 5 档推理强度（low/medium/high/xhigh/max，不可关闭）",
+  },
   // Platform GPT models accept medium even though the nolo provider fallback
   // describes DeepSeek's narrower low/high/max scale.
   ...["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"].map((prefix) => ({

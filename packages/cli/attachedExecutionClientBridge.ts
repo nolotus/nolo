@@ -22,6 +22,7 @@ import {
   type ExecutionHeartbeat,
   type ExecutionIdentity,
 } from "../shared/contracts/executionAttachment";
+import { clonePlainValue } from "core/clonePlainValue";
 import type { AttachedExecutionHost } from "./tui/attachedExecutionHost";
 
 export type AttachedExecutionWsSender = (message: string) => void;
@@ -124,7 +125,7 @@ export function createAttachedExecutionClientBridge(
   return {
     registerHost(binding) {
       bindings.set(binding.identity.dialogKey, {
-        identity: Object.freeze(structuredClone(binding.identity)),
+        identity: Object.freeze(clonePlainValue(binding.identity)),
         host: binding.host,
       });
     },

@@ -20,8 +20,23 @@ type StartDesktopLocalConnectorArgs = {
   fetchImpl?: typeof fetch;
 };
 
+export const MAX_STARTED_RESULTS = 64;
+
 const startedResults = new Map<string, DesktopLocalConnectorStartResult>();
 const inFlightStarts = new Map<string, Promise<DesktopLocalConnectorStartResult>>();
+
+function setStartedResult(key: string, result: DesktopLocalConnectorStartResult): void {
+  if (startedResults.has(key)) {
+    startedResults.delete(key);
+  } else {
+    while (startedResults.size >= MAX_STARTED_RESULTS) {
+      const oldestKey = startedResults.keys().next().value;
+      if (oldestKey === undefined) break;
+      startedResults.delete(oldestKey);
+    }
+  }
+  startedResults.set(key, result);
+}
 
 function startKey(serverUrl: string, authToken: string) {
   return `${normalizeServerOrigin(serverUrl)}:${authToken.slice(-16)}`;
@@ -40,7 +55,12 @@ export async function startDesktopLocalConnectorFromSession({
 
   const key = startKey(normalizedServerUrl, trimmedToken);
   const startedResult = startedResults.get(key);
-  if (startedResult) return { ...startedResult, status: "already-started" };
+  if (startedResult) {
+    // Refresh LRU order on cache hit.
+    startedResults.delete(key);
+    startedResults.set(key, startedResult);
+    return { ...startedResult, status: "already-started" };
+  }
 
   const existing = inFlightStarts.get(key);
   if (existing) return existing;
@@ -70,7 +90,7 @@ export async function startDesktopLocalConnectorFromSession({
         status: data?.started === false ? "already-started" : "started",
         ...(machineId ? { machineId } : {}),
       } satisfies DesktopLocalConnectorStartResult;
-      startedResults.set(key, result);
+      setStartedResult(key, result);
       return result;
     })
     .catch((error) => ({
@@ -84,6 +104,10 @@ export async function startDesktopLocalConnectorFromSession({
 
   inFlightStarts.set(key, request);
   return request;
+}
+
+export function __getStartedResultsSizeForTest(): number {
+  return startedResults.size;
 }
 
 export function __resetDesktopLocalConnectorClientForTest() {

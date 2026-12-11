@@ -1,10 +1,10 @@
 // routes/space.tsx
 import React, { Suspense } from "react";
-import { Navigate, useLocation, useParams } from "app/routing";
+import { Navigate, useLocation, useParams } from "app-contracts/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import PageLoading from "render/web/ui/PageLoading";
 import PageContentErrorBoundary from "render/layout/PageContentErrorBoundary";
-import { lazyWithTimeout } from "web/lazyWithTimeout";
+import { lazyWithTimeout } from "render/web/lazyWithTimeout";
 
 const SpaceLayout = lazyWithTimeout(() => import("create/space/components/SpaceLayout"));
 const SpaceSettings = lazyWithTimeout(() => import("create/space/pages/SpaceSettings"));

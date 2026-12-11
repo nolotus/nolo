@@ -41,17 +41,18 @@ export type CompactionSummaryQuality = {
   writtenPathsCovered: number | null;
 };
 
-/** 匹配独立章节标题行（容忍前导空白、可选 markdown `#` 及尾随冒号）。 */
-function hasSectionHeading(text: string, heading: string): boolean {
-  const re = new RegExp(`^\\s*(?:#{1,6}\\s*)?${heading}\\s*[:：]?\\s*$`, "m");
-  return re.test(text);
-}
+const SECTION_HEADING_PATTERNS: ReadonlyArray<RegExp> = COMPACTION_REQUIRED_SECTIONS.map(
+  (heading) => new RegExp(`^\\s*(?:#{1,6}\\s*)?${heading}\\s*[:：]?\\s*$`, "m"),
+);
 
-/** 匹配关键槽位标记（如 `- 原始目标：...` / `- 「原始目标」：...` / `原始目标:`）。 */
-function hasSlotMarker(text: string, slot: string): boolean {
-  const re = new RegExp(`(?:^|\\n)\\s*(?:[-*•]\\s*)?(?:\\*\\*)?[「【\\[]?${slot}[」】\\]]?(?:\\*\\*)?\\s*[:：]`, "m");
-  return re.test(text);
-}
+const SLOT_MARKER_PATTERNS: ReadonlyArray<{ slot: (typeof COMPACTION_REQUIRED_SLOTS)[number]; pattern: RegExp }> =
+  COMPACTION_REQUIRED_SLOTS.map((slot) => ({
+    slot,
+    pattern: new RegExp(
+      `(?:^|\\n)\\s*(?:[-*•]\\s*)?(?:\\*\\*)?[「【\\[]?${slot}[」】\\]]?(?:\\*\\*)?\\s*[:：]`,
+      "m",
+    ),
+  }));
 
 /** 提取「原始目标」所在行的正文（用于增量压缩前后比对，不对外暴露）。 */
 function extractOriginalGoalText(text: string): string | null {
@@ -107,15 +108,18 @@ export function inspectCompactionSummaryQuality(args: {
   const text = typeof args.newSummary === "string" ? args.newSummary : "";
 
   let sectionsPresent = 0;
-  for (const heading of COMPACTION_REQUIRED_SECTIONS) {
-    if (hasSectionHeading(text, heading)) sectionsPresent++;
+  for (const pattern of SECTION_HEADING_PATTERNS) {
+    if (pattern.test(text)) sectionsPresent++;
   }
 
   let requiredSlotsPresent = 0;
-  for (const slot of COMPACTION_REQUIRED_SLOTS) {
-    if (hasSlotMarker(text, slot)) requiredSlotsPresent++;
+  let hasOriginalGoal = false;
+  for (const { slot, pattern } of SLOT_MARKER_PATTERNS) {
+    if (pattern.test(text)) {
+      requiredSlotsPresent++;
+      if (slot === "原始目标") hasOriginalGoal = true;
+    }
   }
-  const hasOriginalGoal = hasSlotMarker(text, "原始目标");
 
   const prevGoal =
     typeof args.previousSummary === "string" && args.previousSummary.trim().length > 0

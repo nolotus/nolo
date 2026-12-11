@@ -33,6 +33,14 @@ export function getAppInternalCommandEntries(): CommandEntry[] {
       const { runAppVisibilityCommand } = await import("./appConfigCommands");
       return runAppVisibilityCommand(args, deps);
     }),
+    createEnvCommand(["app", "share-links"], "List, create, or revoke app share links", async (args, deps) => {
+      const { runAppShareLinksCommand } = await import("./appConfigCommands");
+      return runAppShareLinksCommand(args, deps);
+    }),
+    createEnvCommand(["app", "assets", "push"], "Upload a static binary asset for an app (reusing fileService)", async (args, deps) => {
+      const { runAppAssetPushCommand } = await import("./appConfigCommands");
+      return runAppAssetPushCommand(args, deps);
+    }),
     ...(["list", "bind", "unbind"] as const).map((action) =>
       createEnvCommand(["app", "bindings", action], `Manage app resource bindings (${action})`, async (args, deps) => {
         const { runAppBindingsCommand } = await import("./appConfigCommands");
@@ -54,6 +62,10 @@ export function getAppInternalCommandEntries(): CommandEntry[] {
     createEnvCommand(["app", "deploy", "promote"], "Promote or roll back a deployment to live (0ms)", async (args, deps) => {
       const { runAppDeployPromoteCommand } = await import("./appConfigCommands");
       return runAppDeployPromoteCommand(args, deps);
+    }),
+    createEnvCommand(["app", "screenshot"], "Capture a live screenshot of an owned app", async (args, deps) => {
+      const { runAppScreenshotCommand } = await import("./appScreenshotCommand");
+      return runAppScreenshotCommand(args, deps);
     }),
     createEnvCommand(["app", "delete"], "Delete an app", async (args, deps) => {
       const { runAppDeleteCommand } = await import("./appDeleteCommands");

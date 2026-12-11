@@ -1,6 +1,6 @@
 // 路径: app/features/ai/agent/hooks/useAgentValidation.ts
 
-import { useForm } from "form/useForm";
+import { useForm } from "render/form/useForm";
 import { useCallback } from "react";
 import { useAppDispatch } from "app/store";
 import { useIdentity } from "identity";

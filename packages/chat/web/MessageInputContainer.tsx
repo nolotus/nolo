@@ -11,8 +11,8 @@ import React, {
   useMemo,
   forwardRef,
 } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useNavigate } from "app-contracts/routing";
 import { useSendPermission } from "../hooks/useSendPermission";
 import { useAppSelector, useAppDispatch } from "app/store";
 import { useAccountProfileRefresh } from "app/hooks/useAccountProfileRefresh";
@@ -26,12 +26,12 @@ import {
 import { isPlatformPaidAgentCall } from "ai/agent/platformPaidCall";
 import { pickRechargeTier } from "core/rechargePreset";
 import { buildNoloDefaultAgentOption } from "./noloDefaultAgentOption";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { setPrimaryDialogAgent } from "../dialog/dialogSlice";
 import { useCurrentDialogConfig } from "../dialog/useCurrentDialogConfig";
 import { read, selectById } from "database/dbSlice";
 import type { AgentRuntimeOptions } from "ai/agent/types";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { getActiveDialogAgentId } from "chat/dialog/dialogAgents";
 import {
   isAutoDialog,

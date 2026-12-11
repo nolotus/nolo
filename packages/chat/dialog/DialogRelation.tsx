@@ -4,8 +4,8 @@
 // 复用已授权的单条 DB read；不 hydrate 列表或消息，不写缓存。
 
 import React, { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useLocation, useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { useToken } from "identity";
 import { useAuthTargetServer } from "app/settings/useAuthTargetServer";
 import { isTombstoneRecord } from "database/tombstones";

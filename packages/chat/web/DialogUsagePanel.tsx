@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { formatCredits } from "app/utils/credits";
 import type { ContextWindowState } from "chat/dialog/useDialogContextUsage";
 import type { TokenStats } from "chat/dialog/dialogSlice";

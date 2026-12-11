@@ -75,6 +75,13 @@ export type PlatformStaticLayersOptions = {
    * 缺省时保持全量 8 层向后兼容。
    */
   toolNames?: readonly string[];
+  /**
+   * 派发意图门控（单调锁定的 `dispatchIntent`）：
+   * - 显式 `false`：本轮未进入派发意图（普通问答/单文件编辑），跳过
+   *   `dispatch-backend-policy` 与 `dispatch-candidate-policy`（省 ~775 tok/轮）；
+   * - `true` 或缺省（`undefined`）：仍由 `toolNames` 是否含派发工具决定（向后兼容）。
+   */
+  dispatchIntent?: boolean;
 };
 
 function normalizeStaticLayerToolName(raw: string): string {
@@ -101,7 +108,8 @@ export function hasWorktreeMutationCapabilityTools(toolNames?: readonly string[]
 export function buildPlatformStaticContextLayers(
   options?: PlatformStaticLayersOptions,
 ): PlatformStaticContextLayer[] {
-  const includeDispatchPolicies = hasDispatchCapabilityTools(options?.toolNames);
+  const includeDispatchPolicies =
+    options?.dispatchIntent !== false && hasDispatchCapabilityTools(options?.toolNames);
   const includeWorktreePrelude = hasWorktreeMutationCapabilityTools(options?.toolNames);
   const allLayers: PlatformStaticContextLayer[] = [
     {

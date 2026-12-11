@@ -61,13 +61,12 @@ function buildWorkspacePathProperty() {
   return {
     type: "string",
     minLength: 1,
-    description:
-      "Path relative to the workspace root. Absolute paths and ~/ (home directory) are also accepted. Defaults to workspace root when omitted.",
+    description: "Workspace-relative, absolute, or ~/ path (default: workspace root).",
   };
 }
 
 function buildReadWorkspaceDescription() {
-  return "Read UTF-8 text (including runtime spills). Read known targets concurrently in one turn; search/glob first if paths or ranges are unknown, then use lines.";
+  return "Read UTF-8 text (incl. spills). Batch known reads concurrently; search/glob first if unknown, then pass lines.";
 }
 
 function buildReadWorkspaceParameters() {
@@ -75,12 +74,12 @@ function buildReadWorkspaceParameters() {
   const lines = {
     type: "string",
     description:
-      "1-based inclusive slice: \"40-120\", \"120-\" (to EOF), \"-50\" (tail), \"50\" (head). Omit to start at top; large reads are bounded. Continue at metadata endLine+1.",
+      "1-based slice: \"40-120\", \"120-\" (EOF), \"-50\" (tail), \"50\" (head). Continue at endLine+1.",
   };
   const force = {
     type: "boolean",
     description:
-      "An unchanged, already delivered range returns only a notice; true refetches (e.g. after compaction).",
+      "Refetch unchanged already-delivered range (e.g. post-compaction).",
   };
   return {
     type: "object",
@@ -90,7 +89,7 @@ function buildReadWorkspaceParameters() {
       force,
       raw: {
         type: "boolean",
-        description: "Original *.result.md bytes incl. acceptance observations. Default compacts only machine observations, preserving report text and physical line numbers.",
+        description: "Raw *.result.md bytes incl. machine observations (default compacts observations, keeping text & line numbers).",
       },
     },
     required: ["path"],
@@ -114,14 +113,14 @@ function buildWriteWorkspaceFileTool(): OpenAiCompatibleTool {
     function: {
       name: "writeFile",
       description:
-        "Write full UTF-8 file content in the workspace (new files or whole-file rewrites). Prefer editFile for targeted edits.",
+        "Write full UTF-8 file (new or full rewrite; prefer editFile for partial edits).",
       parameters: {
         type: "object",
         properties: {
           path: buildWorkspacePathProperty(),
           content: {
             type: "string",
-            description: "Full UTF-8 file content to write.",
+            description: "Full UTF-8 content.",
           },
         },
         required: ["path", "content"],
@@ -176,12 +175,11 @@ function buildGlobWorkspaceParameters() {
   const path = buildWorkspacePathProperty();
   const includeIgnored = {
     type: "boolean",
-    description:
-      "Include gitignored files, never .git or node_modules.",
+    description: "Include gitignored (never .git/node_modules).",
   };
   const maxResults = {
     type: "integer",
-    description: "Maximum paths.",
+    description: "Max paths.",
   };
   const exclude = {
     type: "array",
@@ -462,32 +460,28 @@ export function buildManageProcessTool(options?: { includeWait?: boolean }): Ope
     function: {
       name: "manageProcess",
       description:
-        "Manage tracked background processes (servers, watchers, REPLs, detached execShell tasks; shares one registry). " +
-        "action=launch: start server/watcher (command required; returns taskId/pid; waits if readyPattern set; finite jobs needing wakeup use execShell background:true). " +
-        "action=list: list running (or includeFinished) tasks. " +
-        "action=read: read live/final stdout/stderr by taskId (supports cursor/stream/maxChars/waitForPattern). " +
-        (includeWait ? "action=wait: block until terminal or timeoutMs (avoid polling on wake hosts). " : "") +
-        "action=stop: stateless SIGTERM->SIGKILL by taskId (never pass runId; verify ownership via list first; stop own temp verification server before returning, but leave user previews up — a new turn is NOT proof that verification finished, ask instead of guessing).",
+        "Manage tracked background processes (shared registry; finite wakeup jobs use execShell background:true). " +
+        "launch: start server/watcher (command req; returns taskId/pid; waits if readyPattern set). " +
+        "list: running (or includeFinished) tasks. " +
+        "read: live/final output by taskId. " +
+        (includeWait ? "wait: block to terminal/timeoutMs (no polling on wake hosts). " : "") +
+        "stop: SIGTERM->SIGKILL by taskId (never runId; verify ownership via list; stop own temp verification server before returning, leave user previews up — new turn != finished, ask if unsure).",
       parameters: {
         type: "object",
         properties: {
-          action: {
-            type: "string",
-            enum: actions,
-            description: "Process action to perform.",
-          },
-          command: { type: "string", description: "launch: background shell command." },
-          label: { type: "string", description: "launch: display label." },
-          persist: { type: "boolean", description: "launch: survive session close (default false)." },
-          readyPattern: { type: "string", minLength: 1, description: "launch: wait for stdout/stderr regex." },
-          readyTimeoutMs: { type: "integer", minimum: 100, maximum: 120000, description: "launch: ready wait ms (default 30000)." },
-          taskId: { type: "string", minLength: 1, description: includeWait ? "read/wait/stop: target taskId." : "read/stop: target taskId." },
-          includeFinished: { type: "boolean", description: "list: include finished tasks (default false)." },
-          cursor: { type: "string", description: "read: <stdoutLines>:<stderrLines> cursor." },
-          stream: { type: "string", enum: ["both", "stdout", "stderr"], description: "read: stream filter (default both)." },
-          maxChars: { type: "integer", minimum: 256, maximum: 32000, description: "read: max chars/stream (default 8000)." },
-          waitForPattern: { type: "string", minLength: 1, description: "read: wait for regex match." },
-          timeoutMs: { type: "integer", minimum: 0, maximum: 300000, description: includeWait ? "read/wait: timeout ms." : "read: waitForPattern timeout ms." },
+          action: { type: "string", enum: actions, description: "Action." },
+          command: { type: "string", description: "launch: shell cmd." },
+          label: { type: "string", description: "launch: label." },
+          persist: { type: "boolean", description: "launch: survive close (default false)." },
+          readyPattern: { type: "string", minLength: 1, description: "launch: ready regex." },
+          readyTimeoutMs: { type: "integer", minimum: 100, maximum: 120000, description: "launch: ready ms (def 30000)." },
+          taskId: { type: "string", minLength: 1, description: includeWait ? "read/wait/stop: taskId." : "read/stop: taskId." },
+          includeFinished: { type: "boolean", description: "list: include finished." },
+          cursor: { type: "string", description: "read: <out>:<err> lines." },
+          stream: { type: "string", enum: ["both", "stdout", "stderr"], description: "read: stream (def both)." },
+          maxChars: { type: "integer", minimum: 256, maximum: 32000, description: "read: max chars (def 8000)." },
+          waitForPattern: { type: "string", minLength: 1, description: "read: wait regex." },
+          timeoutMs: { type: "integer", minimum: 0, maximum: 300000, description: includeWait ? "read/wait: ms." : "read: wait regex ms." },
         },
         required: ["action"],
       },
@@ -539,19 +533,19 @@ export function buildWorkspaceToolDefinition(toolName: string) {
       type: "function",
       function: {
         name: "searchFiles",
-        description: "Search workspace UTF-8 text, literal or regex, on Windows/macOS/Linux. Prefer over shell grep/rg/Select-String.",
+        description: "Search workspace UTF-8 text (literal/regex). Prefer over shell grep/rg.",
         parameters: {
           type: "object",
           properties: {
-            query: { type: "string", minLength: 1, description: "Search text; pattern is a grep/rg alias if query is omitted." },
+            query: { type: "string", minLength: 1, description: "Search text (or pattern alias)." },
             path: buildWorkspacePathProperty(),
-            regex: { type: "boolean", description: "Regex if true; literal by default." },
+            regex: { type: "boolean", description: "Regex mode (default false)." },
             caseSensitive: { type: "boolean", description: "Default true." },
             include: { type: "string", description: "Include glob, e.g. *.{ts,md}." },
             exclude: { type: "array", items: { type: "string" } },
-            contextLines: { type: "integer", minimum: 0, maximum: 5, description: "Context lines around each match (0..5)." },
-            maxResults: { type: "integer", minimum: 1, maximum: 1000, description: "Stop at this many matches; default 100." },
-            includeIgnored: { type: "boolean", description: "Include gitignored files; default false." },
+            contextLines: { type: "integer", minimum: 0, maximum: 5, description: "Context lines (0..5)." },
+            maxResults: { type: "integer", minimum: 1, maximum: 1000, description: "Max matches (default 100)." },
+            includeIgnored: { type: "boolean", description: "Include gitignored (default false)." },
           },
           required: ["query"],
           additionalProperties: false,

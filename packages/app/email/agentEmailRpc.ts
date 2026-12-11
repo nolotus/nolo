@@ -38,3 +38,16 @@ export async function listAgentInboxEmails(args: {
     limit: args.limit ?? 50,
   });
 }
+
+export async function deleteAgentInboxEmail(args: {
+  serverOrigin: string;
+  token: string;
+  dbKey: string;
+}) {
+  return postAuthorizedJsonRpc<{ deleted: true; dbKey: string }>(
+    args.serverOrigin,
+    args.token,
+    "/rpc/deleteEmail",
+    { dbKey: args.dbKey },
+  );
+}

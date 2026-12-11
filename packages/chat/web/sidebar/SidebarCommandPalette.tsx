@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import type { Key } from "react-aria-components";
 import { Boxes as LuBoxes, Bot as LuBot, LoaderCircle as LuLoaderCircle, Star as LuStar } from "lucide-react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import {
   enableNextStackNavViewTransition,
   isDialogDetailPath,
@@ -10,12 +10,6 @@ import {
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useUserId } from "identity";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
-import { useFavoriteSidebarItems } from "app/favorite/useFavoriteSidebarItems";
-import {
-  initFavorites,
-  useFavoritesInitialized,
-} from "app/favorite/favoriteStore";
-import { useFavoriteDeps } from "app/favorite/useFavoriteDeps";
 import { usePublicAgents } from "ai/agent/hooks/usePublicAgents";
 import { getSpaceContentTypeLabel } from "create/space/contentLabels";
 import {
@@ -138,7 +132,13 @@ export type SidebarCommandPaletteProps = {
   onOpenChange: (isOpen: boolean) => void;
 };
 
-export function SidebarCommandPalette({
+export function SidebarCommandPalette(props: SidebarCommandPaletteProps) {
+  // 关闭态不挂载内部数据订阅（useMyContentItems / useAllMemberSpaces），避免首屏多发一整路 HTTP + IndexedDB 扫描
+  if (!props.isOpen) return null;
+  return <SidebarCommandPaletteOpen {...props} />;
+}
+
+function SidebarCommandPaletteOpen({
   isOpen,
   onOpenChange,
 }: SidebarCommandPaletteProps) {
@@ -146,11 +146,8 @@ export function SidebarCommandPalette({
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const currentUserId = useUserId();
-  const favoritesInitialized = useFavoritesInitialized();
-  const favoriteDeps = useFavoriteDeps();
   const memberSpaces = useAllMemberSpaces();
   const { items: recentItems } = useMyContentItems();
-  const favoriteItems = useFavoriteSidebarItems(recentItems);
   const [query, setQuery] = useState("");
   const {
     warmed: publicAgentsWarmed,
@@ -169,12 +166,6 @@ export function SidebarCommandPalette({
     [onOpenChange],
   );
 
-  useEffect(() => {
-    if (isOpen && !favoritesInitialized && favoriteDeps?.token) {
-      void initFavorites(favoriteDeps);
-    }
-  }, [favoriteDeps, favoritesInitialized, isOpen]);
-
   const isIdle = query.trim().length === 0;
   const limits = isIdle ? SIDEBAR_PALETTE_IDLE_LIMITS : SIDEBAR_PALETTE_LIMITS;
 
@@ -185,14 +176,13 @@ export function SidebarCommandPalette({
   );
 
   const favoriteEntries = useMemo(
-    () => buildFavoritePaletteEntries(favoriteItems, typeLabel, limits.favorites),
-    [favoriteItems, typeLabel, limits.favorites],
+    () => buildFavoritePaletteEntries([], typeLabel, limits.favorites),
+    [typeLabel, limits.favorites],
   );
 
-  // Exclude from the full favorites set, not the capped visible slice.
   const excludedKeys = useMemo(
-    () => collectExcludedContentKeys(favoriteItems),
-    [favoriteItems],
+    () => collectExcludedContentKeys([]),
+    [],
   );
 
   const spaceEntries = useMemo(

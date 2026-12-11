@@ -27,6 +27,9 @@ import {
   Users as LuUsers,
   Database as LuDatabase,
   Trash2 as LuTrash2,
+  Pencil as LuPencil,
+  Maximize2 as LuMaximize2,
+  Layers as LuLayers,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { useStore } from "core/plainStoreReact";
@@ -48,13 +51,14 @@ import { DiffViewer } from "./DiffViewer";
 import { ToolProps, guessLanguageFromPath } from "./ToolMessageTypes";
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import { useCurrentUser } from "identity";
-import { toast } from "app/utils/toast"
+import { toast } from "app-contracts/toast"
 import { asOptionalTrimmedString } from "core/optionalString";
 import { foldHomePath } from "core/foldHomePath";
 import { createDocState } from "render/page/docStore";
 import { CollapsibleToolText, withLiteralClass } from "./toolMessageShared";
 import { previewToolText, shouldPreviewToolText } from "../toolPresentation";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
+import { publishChatInputSeed } from "chat/hooks/useChatInputSeed";
 
 /* --- 代码文件预览（用于 readFile 等：只看最终文件） --- */
 
@@ -716,30 +720,58 @@ const GeminiImageItem: React.FC<{
 };
 
 const GeminiGallery: React.FC<ToolProps> = ({ rawData, isError, t }) => {
+  const dispatch = useAppDispatch();
   const spaceId = useCurrentSpaceId();
   const [preview, setPreview] = useState<{ url: string; alt: string } | null>(
     null
   );
+  const files = Array.isArray(rawData?.files) ? rawData.files : [];
+  const firstFile = files[0];
+  const firstOriginalSrc =
+    firstFile?.fileUrl ||
+    firstFile?.url ||
+    (firstFile?.fileId
+      ? `${API_ENDPOINTS.DATABASE}/file/content/${encodeURIComponent(firstFile.fileId)}`
+      : null);
+  const firstDownloadSrc = useWebMediaSrc(firstOriginalSrc, { spaceId });
   if (isError || !rawData) return null;
 
-  const files = Array.isArray(rawData.files) ? rawData.files : [];
   const count = rawData.imageCount ?? files.length;
-  const countLabel = t("gemini.count", `${count} images generated`).replace(
-    "{{count}}",
-    String(count)
-  );
+  const isZeroImages = count === 0;
+  const countLabel = isZeroImages
+    ? t("gemini.empty", "未生成图片")
+    : t("gemini.count", `${count} images generated`).replace(
+        "{{count}}",
+        String(count)
+      );
 
   return (
-    <div  data-hook="messages-esc-t-content-block" {...withLiteralClass("t-content-block", contentStyles.contentBlock)}>
+    <div
+      data-hook="messages-esc-t-content-block"
+      {...withLiteralClass(
+        "t-content-block",
+        contentStyles.contentBlock,
+        files.length === 1 && contentStyles.imageContentBlockSingle
+      )}
+    >
       <div  {...withLiteralClass("t-block-header", contentStyles.blockHeader)}>
-        <div  {...withLiteralClass("t-badge info", contentStyles.badge, contentStyles.badgeInfo)}>
+        <div
+          {...withLiteralClass(
+            isZeroImages ? "t-badge warning" : "t-badge info",
+            contentStyles.badge,
+            isZeroImages ? contentStyles.badgeWarning : contentStyles.badgeInfo
+          )}
+        >
           <LuImage size={14} aria-hidden="true" />
         </div>
         <div className="u-min-w-0">
           <span {...withLiteralClass("u-font-bold u-text-sm", contentStyles.blockTitle)}>
             {t("gemini.title", "Image Generation")}
           </span>
-          <span {...withLiteralClass("u-text-xs u-dim", contentStyles.dimText)} style={{ marginLeft: 8 }}>
+          <span
+            {...withLiteralClass("u-text-xs u-dim", contentStyles.dimText)}
+            style={{ marginLeft: 8, ...(isZeroImages ? { color: "var(--error, #ef4444)" } : {}) }}
+          >
             {countLabel}
           </span>
         </div>
@@ -756,6 +788,86 @@ const GeminiGallery: React.FC<ToolProps> = ({ rawData, isError, t }) => {
           />
         ))}
       </div>
+      {files.length > 0 && (() => {
+        const firstName =
+          firstFile?.metadata?.originalName || t("imgOpts.defaultName", "image.png");
+        const isSvgOutput =
+          String(firstFile?.metadata?.mimeType || "").toLowerCase() === "image/svg+xml" ||
+          String(firstName).toLowerCase().endsWith(".svg");
+        const downloadHref = firstDownloadSrc || firstOriginalSrc;
+
+        return (
+          <div
+            data-hook="messages-esc-g-img-actions"
+            {...withLiteralClass("g-img-actions", contentStyles.imageActionBar)}
+          >
+            <button
+              type="button"
+              data-hook="messages-esc-g-img-action-btn"
+              {...withLiteralClass("g-img-action-btn", contentStyles.imageActionBtn)}
+              onClick={() =>
+                publishChatInputSeed({
+                  text: t("gemini.actions.editSeed", "继续修改这张图："),
+                  mode: "replace",
+                  focus: true,
+                })
+              }
+            >
+              <LuPencil size={12} aria-hidden="true" />
+              <span>{t("gemini.actions.edit", "继续改这张")}</span>
+            </button>
+            <button
+              type="button"
+              data-hook="messages-esc-g-img-action-btn"
+              {...withLiteralClass("g-img-action-btn", contentStyles.imageActionBtn)}
+              onClick={() =>
+                dispatch(
+                  handleSendMessage({
+                    userInput: t(
+                      "gemini.actions.upscale4kSeed",
+                      "将上一张图放大到 4K 高清，保持原有细节不变"
+                    ),
+                  } as any)
+                )
+              }
+            >
+              <LuMaximize2 size={12} aria-hidden="true" />
+              <span>{t("gemini.actions.upscale4k", "放大 4K")}</span>
+            </button>
+            {!isSvgOutput && (
+              <button
+                type="button"
+                data-hook="messages-esc-g-img-action-btn"
+                {...withLiteralClass("g-img-action-btn", contentStyles.imageActionBtn)}
+                onClick={() =>
+                  dispatch(
+                    handleSendMessage({
+                      userInput: t(
+                        "gemini.actions.svgSeed",
+                        "将上一张图转为可编辑分层 SVG"
+                      ),
+                    } as any)
+                  )
+                }
+              >
+                <LuLayers size={12} aria-hidden="true" />
+                <span>{t("gemini.actions.svg", "转分层 SVG")}</span>
+              </button>
+            )}
+            {files.length === 1 && downloadHref && (
+              <a
+                href={downloadHref}
+                download={firstName}
+                data-hook="messages-esc-g-img-action-btn"
+                {...withLiteralClass("g-img-action-btn", contentStyles.imageActionBtn)}
+              >
+                <LuDownload size={12} aria-hidden="true" />
+                <span>{t("gemini.actions.download", "下载")}</span>
+              </a>
+            )}
+          </div>
+        );
+      })()}
       <ImagePreviewModal
         imageUrl={preview?.url ?? null}
         spaceId={spaceId}

@@ -753,9 +753,8 @@ export async function writeDialog(args: {
     diagLog.info(`perf writeDialog C:store-batch (cumulative): ${ms}ms`);
   }
 
-  let tokenOps: Array<{ type: "put"; key: string; value: any }> = [];
   try {
-    tokenOps = await writeLocalTokenRecord({
+    await writeLocalTokenRecord({
       store: args.store,
       input: args.input,
       userId: args.userId,
@@ -801,11 +800,29 @@ export async function writeDialog(args: {
         typeof existingDialog?.dialogRevision === "number"
           ? existingDialog.dialogRevision
           : undefined;
+      const dialogKey = `dialog-${args.userId}-${plan.dialogId}`;
+      const msgPrefix = `dialog-${plan.dialogId}-msg-`;
+      const dialogOp = plan.ops.find((op) => op.key === dialogKey);
+      const planMsgOps = plan.ops.filter((op) => op.key.startsWith(msgPrefix));
+      const seenMsgKeys = new Set(planMsgOps.map((op) => op.key));
+      const missingCaptureMsgOps = captureSources.filter(
+        (op) => op.key.startsWith(msgPrefix) && !seenMsgKeys.has(op.key),
+      );
+      const extraOps = plan.ops.filter((op) => op !== dialogOp && !op.key.startsWith(msgPrefix));
       const syncResult = args.userId === "local" ? { attempted: false as const } :
         await syncLocalDialogEvidenceToRemote({
           env: args.env, fetchImpl,
           input: args.input,
-          ops: [...plan.ops, ...tokenOps, ...captureSources],
+          ...(dialogOp
+            ? {
+                turn: {
+                  dialogId: plan.dialogId,
+                  dialogOp,
+                  messageOps: [...planMsgOps, ...missingCaptureMsgOps],
+                  ...(extraOps.length > 0 ? { extraOps } : {}),
+                },
+              }
+            : { ops: [...plan.ops, ...missingCaptureMsgOps] }),
           localStore: args.store,
           output: args.output, userId: args.userId,
           commandId: turnCommandId,
@@ -823,8 +840,17 @@ export async function writeDialog(args: {
         return syncResult;
       }
       if (!syncResult.synced) {
+        const safeHttp =
+          typeof syncResult.httpStatus === "number" && Number.isInteger(syncResult.httpStatus)
+            ? `http=${syncResult.httpStatus}`
+            : "";
+        const safeServer =
+          typeof syncResult.serverStatus === "string" && /^[a-z0-9_]{1,48}$/i.test(syncResult.serverStatus)
+            ? `server=${syncResult.serverStatus}`
+            : "";
+        const diagSuffix = [safeHttp, safeServer].filter(Boolean).join(" ");
         args.output?.write(
-          `[nolo] Remote dialog sync skipped (${syncResult.reason}); local history retained.\n`,
+          `[nolo] Remote dialog sync skipped (${syncResult.reason})${diagSuffix ? ` [${diagSuffix}]` : ""}; local history retained.\n`,
         );
         reportCapture([{ status: "deferred", reason: syncResult.reason }]);
         return syncResult;

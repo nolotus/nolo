@@ -105,6 +105,128 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
   }
 }
 
+export async function runAppShareLinksCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+  if (hasHelpArg(args)) {
+    process.stdout.write(
+      "Usage: nolo app share-links --app <appId> --action list|create|revoke [--label <text>] [--passcode <4-32 chars>] [--expires-in-hours <hours>] [--pass-id <passId>] [--json]\n",
+    );
+    return 0;
+  }
+  try {
+    const { appId, action, label, passcode, expiresInHours, passId } = parseCliInput(
+      args,
+      v.object({
+        appId: nonEmpty,
+        action: v.picklist(["list", "create", "revoke"]),
+        label: v.optional(nonEmpty),
+        passcode: v.optional(nonEmpty),
+        expiresInHours: v.optional(v.number()),
+        passId: v.optional(nonEmpty),
+      }),
+      {
+        appId: { flag: "--app", type: "string" },
+        action: { flag: "--action", type: "string" },
+        label: { flag: "--label", type: "string" },
+        passcode: { flag: "--passcode", type: "string" },
+        expiresInHours: { flag: "--expires-in-hours", type: "number" },
+        passId: { flag: "--pass-id", type: "string" },
+      },
+    );
+    const { serverUrl, authToken } = resolveCliContext(args, deps.env);
+    let data: Record<string, unknown>;
+    if (action === "list") {
+      data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/share-links`, method: "GET" });
+    } else if (action === "create") {
+      data = await cliApiRequest({
+        serverUrl,
+        authToken,
+        path: `/api/apps/${enc(appId)}/share-links`,
+        method: "POST",
+        body: {
+          ...(label !== undefined ? { label } : {}),
+          ...(passcode !== undefined ? { passcode } : {}),
+          ...(expiresInHours !== undefined ? { expiresInHours } : {}),
+        },
+      });
+    } else {
+      if (!passId) throw new Error("--pass-id is required when --action revoke");
+      data = await cliApiRequest({
+        serverUrl,
+        authToken,
+        path: `/api/apps/${enc(appId)}/share-links/${enc(passId)}`,
+        method: "DELETE",
+      });
+    }
+    outputResult(data, hasFlag(args, "--json"), () => {
+      if (action === "create") {
+        process.stdout.write(`${formatFields([["appId", appId], ["shareUrl", data.shareUrl]])}\n`);
+      } else {
+        process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+      }
+    });
+    return 0;
+  } catch (err) {
+    printCliError(err);
+    return 1;
+  }
+}
+
+export async function runAppAssetPushCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+  if (hasHelpArg(args)) {
+    process.stdout.write(
+      "Usage: nolo app assets push --app <appId> --file <localPath> [--path <routePath>] [--json]\n",
+    );
+    return 0;
+  }
+  try {
+    const { appId, filePath, routePath } = parseCliInput(
+      args,
+      v.object({
+        appId: nonEmpty,
+        filePath: nonEmpty,
+        routePath: v.optional(nonEmpty),
+      }),
+      {
+        appId: { flag: "--app", type: "string" },
+        filePath: { flag: "--file", type: "string" },
+        routePath: { flag: "--path", type: "string" },
+      },
+    );
+    const { readFile } = await import("node:fs/promises");
+    const { basename } = await import("node:path");
+    const bytes = await readFile(filePath);
+    const { serverUrl, authToken } = resolveCliContext(args, deps.env);
+    const form = new FormData();
+    const detectedType = Bun.file(filePath).type;
+    form.set("file", new File([bytes], basename(filePath), detectedType ? { type: detectedType } : undefined));
+    if (routePath) form.set("path", routePath);
+    const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/apps/${enc(appId)}/assets`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: form,
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok || !data.ok) {
+      throw new Error(typeof data.message === "string" ? data.message : `Upload failed (${res.status})`);
+    }
+    outputResult(data, hasFlag(args, "--json"), () => {
+      process.stdout.write(
+        `${formatFields([
+          ["appId", appId],
+          ["path", data.path],
+          ["fileId", data.fileId],
+          ["size", data.size],
+          ["mimeType", data.mimeType],
+        ])}\n`,
+      );
+    });
+    return 0;
+  } catch (err) {
+    printCliError(err);
+    return 1;
+  }
+}
+
 export async function runAppBindingsCommand(
   action: "list" | "bind" | "unbind",
   args: string[],

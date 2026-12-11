@@ -1,9 +1,10 @@
 // packages/database/config.ts
 
 // 这个文件现在是前后端通用的，不包含任何后端模块如 'fs' 或 'path'。
+import { API_VERSION } from "core/apiVersion";
 import { normalizeServerOrigin } from "core/serverOrigin";
 
-export const API_VERSION = "/api/v1";
+export { API_VERSION };
 export const SERVERS = {
   MAIN: "https://nolo.chat",
   US: "https://us.nolo.chat",
@@ -54,7 +55,6 @@ export const API_ENDPOINTS = {
   WEATHER: `${API_VERSION}/weather`,
   HI: `${API_VERSION}/hi`,
   CHAT: `${API_VERSION}/chat`,
-  EXECUTE_SQL: `${API_VERSION}/sqlite/execute_sql`,
   // --- 新增端点 ---
   TRANSACTIONS: `${API_VERSION}/transactions`,
 };

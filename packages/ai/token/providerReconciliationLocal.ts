@@ -1,9 +1,10 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import type { ProviderCallCompletedEvent, ProviderCallEvent } from "./providerCall";
 import type { RatingResult } from "./ratingResult";
 import type { LocalProviderReconciliationBucketTotals } from "./providerReconciliation";
 
 export type ProviderReconciliationLocalStore = {
-  iterator(options: { gte?: string; lte?: string }): AsyncIterable<[string, unknown]>;
+  iterator(options: { gte?: string; lte?: string; fillCache?: boolean }): AsyncIterable<[string, unknown]>;
 };
 
 const PROVIDER_CALL_PREFIX = "provider-call-";
@@ -64,32 +65,52 @@ export async function aggregateLocalProviderBillingBucket({
     platformCredits: 0,
   };
 
-  for await (const [, value] of store.iterator({
-    gte: PROVIDER_CALL_PREFIX,
-    lte: PROVIDER_CALL_RANGE_END,
-  })) {
-    if (!isProviderCallCompletedEvent(value)) continue;
-    if (value.provider !== provider) continue;
-    if (model && value.model !== model) continue;
-    if (!isWithinWindow(value.completedAt, bucketStartMs, bucketEndMs)) continue;
-    totals.requestCount += 1;
-    totals.inputTokens += value.usage.inputTokens;
-    totals.outputTokens += value.usage.outputTokens;
-    if (value.cost.rawProviderCurrency === "USD") {
-      totals.rawProviderCostUsd += value.cost.rawProviderCost ?? 0;
+  await readIteratorWindow(
+    store.iterator({
+      gte: PROVIDER_CALL_PREFIX,
+      lte: PROVIDER_CALL_RANGE_END,
+      fillCache: false,
+    }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i];
+          if (!isProviderCallCompletedEvent(value)) continue;
+          if (value.provider !== provider) continue;
+          if (model && value.model !== model) continue;
+          if (!isWithinWindow(value.completedAt, bucketStartMs, bucketEndMs)) continue;
+          totals.requestCount += 1;
+          totals.inputTokens += value.usage.inputTokens;
+          totals.outputTokens += value.usage.outputTokens;
+          if (value.cost.rawProviderCurrency === "USD") {
+            totals.rawProviderCostUsd += value.cost.rawProviderCost ?? 0;
+          }
+        }
+      },
     }
-  }
+  );
 
-  for await (const [, value] of store.iterator({
-    gte: RATING_RESULT_PREFIX,
-    lte: RATING_RESULT_RANGE_END,
-  })) {
-    if (!isRatingResult(value)) continue;
-    if (value.provider !== provider) continue;
-    if (model && value.model !== model) continue;
-    if (!isWithinWindow(value.createdAt, bucketStartMs, bucketEndMs)) continue;
-    totals.platformCredits += value.platformCredits;
-  }
+  await readIteratorWindow(
+    store.iterator({
+      gte: RATING_RESULT_PREFIX,
+      lte: RATING_RESULT_RANGE_END,
+      fillCache: false,
+    }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i];
+          if (!isRatingResult(value)) continue;
+          if (value.provider !== provider) continue;
+          if (model && value.model !== model) continue;
+          if (!isWithinWindow(value.createdAt, bucketStartMs, bucketEndMs)) continue;
+          totals.platformCredits += value.platformCredits;
+        }
+      },
+    }
+  );
 
   totals.rawProviderCostUsd = roundMoney(totals.rawProviderCostUsd);
   totals.platformCredits = roundMoney(totals.platformCredits);

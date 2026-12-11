@@ -1,7 +1,7 @@
 // 文件路径: packages/render/web/ui/modal/ShareModal.tsx
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   Globe as LuGlobe,
   Copy as LuCopy,
@@ -10,11 +10,11 @@ import {
   ExternalLink as LuExternalLink,
   Share2 as LuShare2,
 } from "lucide-react";
-import { Link } from "app/routing";
+import { Link } from "app-contracts/routing";
 import { Dialog } from "./Dialog";
 import Button from "../Button";
 import { copyTextToClipboard } from "app/utils/clipboard";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import "./ShareModal.css";
 
 /**
@@ -193,10 +193,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                           "shareAppNoticeOwner",
                           "这个应用目前只有你能打开：链接给别人也打不开，要给别人看请先把应用设为公开或放进空间。",
                         )
-                : t(
-                    "snapshotNotice",
-                    "生成内容为当前时刻的只读快照，后续新对话或修改不会出现在此链接中。",
-                  )}
+                : itemType === "page"
+                  ? t(
+                      "sharePageLiveNotice",
+                      "实时同步：你后续编辑该页面会自动更新到此链接，可随时在「我的分享」中撤回。",
+                    )
+                  : t(
+                      "snapshotNotice",
+                      "已截止到当前时刻：后续新对话不会出现在此链接中，可随时撤回。",
+                    )}
             </span>
           </div>
         </div>

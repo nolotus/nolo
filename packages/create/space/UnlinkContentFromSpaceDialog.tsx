@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { unlinkSpaceContent } from "create/space/content/contentThunks";
 
 export interface UnlinkContentRequest {
@@ -20,8 +20,9 @@ export interface UnlinkContentRequest {
 export const UnlinkContentFromSpaceDialog: React.FC<{
   request: UnlinkContentRequest | null;
   onClose: () => void;
+  onUnlinked?: (request: UnlinkContentRequest) => void;
   dispatch: (action: any) => any;
-}> = ({ request, onClose, dispatch }) => {
+}> = ({ request, onClose, onUnlinked, dispatch }) => {
   const { t } = useTranslation("space");
   const [loading, setLoading] = useState(false);
 
@@ -40,6 +41,7 @@ export const UnlinkContentFromSpaceDialog: React.FC<{
         })
       ).unwrap();
       toast.success(t("removeFromSpaceDone", "已从空间移除"));
+      onUnlinked?.(request);
       onClose();
     } catch (error) {
       const message =

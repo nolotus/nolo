@@ -1,4 +1,4 @@
-import { ContentType } from "app/types";
+import { ContentType } from "app-contracts/types";
 import {
   buildAppDetailPath,
   buildAppEditorPath,

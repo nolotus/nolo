@@ -250,6 +250,9 @@ export const rewriteTarballFromDir = async (
         ...process.env,
         // Keep macOS AppleDouble (._*) files out of published archives.
         COPYFILE_DISABLE: "1",
+        // Preserve high zstd compression across Linux launcher preflight repacks.
+        ZSTD_CLEVEL: process.env.NOLO_ZSTD_LEVEL || "15",
+        ZSTD_NBTHREADS: "0",
       },
     }
   );

@@ -14,6 +14,7 @@ export enum AppRoutePaths {
   CLIENT_DOWNLOADS = "/downloads",
   NOTIFICATIONS = "/notifications",
   AUTOMATIONS = "/automations",
+  MEMORY = "/memory",
 }
 
 /**

@@ -10,6 +10,7 @@ import {
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { buildTombstoneRecord } from "database/tombstones";
 import { tableIndexTableAllRanges } from "./tableIndexEncoding";
+import { readIteratorWindow, type NextvCapableIterator } from "database-engine/batchedIterator";
 
 export interface KeyValueDB {
   iterator: (opts: {
@@ -17,11 +18,18 @@ export interface KeyValueDB {
     lte?: string;
     keys?: boolean;
     values?: boolean;
+    fillCache?: boolean;
   }) => AsyncIterable<[string, unknown]>;
   get?: (key: string) => Promise<unknown>;
   put?: (key: string, value: unknown) => Promise<void>;
   del: (key: string) => Promise<void>;
   batch?: (
+    ops: Array<
+      | { type: "del"; key: string }
+      | { type: "put"; key: string; value: unknown }
+    >
+  ) => Promise<void>;
+  batchWrite?: (
     ops: Array<
       | { type: "del"; key: string }
       | { type: "put"; key: string; value: unknown }
@@ -59,15 +67,22 @@ const collectEntriesInRange = async (
   let iterator = (db as any).iterator({
     gte: range.gte,
     lte: range.lte,
+    fillCache: false,
   });
 
   if (iterator && typeof iterator.then === "function") {
     iterator = await iterator;
   }
 
-  for await (const [key, value] of iterator) {
-    entries.push([key as string, value]);
-  }
+  await readIteratorWindow(iterator as NextvCapableIterator, {
+    batchSize: 256,
+    onBatch: (chunk) => {
+      for (let i = 0; i < chunk.length; i++) {
+        const [key, value] = chunk[i]!;
+        entries.push([key as string, value]);
+      }
+    },
+  });
 
   return entries;
 };
@@ -200,19 +215,20 @@ export const deleteTable = async (
     processingIds.add(exactKey);
   }
 
-  if (typeof db.batch === "function") {
-    await db.batch(
-      [
-        ...putOps,
-        ...Array.from(deleteKeys).map((key) => ({
-          type: "del" as const,
-          key,
-        })),
-      ]
-    );
+  const batchOps = [
+    ...putOps,
+    ...Array.from(deleteKeys).map((key) => ({
+      type: "del" as const,
+      key,
+    })),
+  ];
+  if (typeof db.batchWrite === "function") {
+    await db.batchWrite(batchOps);
+  } else if (typeof db.batch === "function") {
+    await db.batch(batchOps);
   } else {
     if (putOps.length > 0 && typeof db.put !== "function") {
-      throw new Error("deleteTable tombstone writes require db.put or db.batch");
+      throw new Error("deleteTable tombstone writes require db.put, db.batchWrite, or db.batch");
     }
     await Promise.all([
       ...putOps.map((op) => db.put!(op.key, op.value)),

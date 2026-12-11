@@ -32,9 +32,11 @@ export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
   { mcpTool: "delete_app", domain: "app", cli: ["app", "delete"], webTools: ["appDelete"], webSkill: "nolo-app" },
   { mcpTool: "migrate_app", domain: "app", cli: ["app", "migrate"], webTools: ["appMigrate"], webSkill: "nolo-app" },
   { mcpTool: "configure_app_visibility", domain: "app", cli: ["app", "visibility"], webTools: ["appVisibilityConfigure"], webSkill: "nolo-app" },
+  { mcpTool: "manage_app_share_links", domain: "app", cli: ["app", "share-links"], webTools: ["appShareLinks"], webSkill: "nolo-app" },
   { mcpTool: "list_app_bindings", domain: "app", cli: ["app", "bindings", "list"], webTools: ["appBindingsList"], webSkill: "nolo-app" },
   { mcpTool: "bind_app_resource", domain: "app", cli: ["app", "bindings", "bind"], webTools: ["appResourceBind"], webSkill: "nolo-app" },
   { mcpTool: "unbind_app_resource", domain: "app", cli: ["app", "bindings", "unbind"], webTools: ["appResourceUnbind"], webSkill: "nolo-app" },
+  { mcpTool: "capture_app_screenshot", domain: "app", cli: ["app", "screenshot"], exemptReason: "Outbound MCP & CLI visual self-check via Cloudflare Browser Rendering; Web agents already use cf_browser_render." },
 
   // ─── Automation (7) ───
   { mcpTool: "automation_list", domain: "automation", cli: ["automation", "list"], webTools: ["listAgentAutomations"], webSkill: "automation" },
@@ -56,17 +58,19 @@ export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
   { mcpTool: "table_update_schema", domain: "table", cli: ["table", "add-column"], webTools: ["createTable"], webSkill: "table" },
   { mcpTool: "table_delete", domain: "table", cli: ["table", "delete-rows"], webTools: ["deleteTableRow"], webSkill: "table" },
 
-  // ─── Memory (4) ───
+  // ─── Memory (5) ───
   { mcpTool: "list_memories", domain: "memory", cli: ["memory", "list"], webTools: ["listMemories"], webSkill: "memory" },
   { mcpTool: "query_memory", domain: "memory", cli: ["memory", "query"], webTools: ["queryMemory"], webSkill: "memory" },
   { mcpTool: "export_memories", domain: "memory", cli: ["memory", "export"], webTools: ["exportMemories"], webSkill: "memory" },
   { mcpTool: "import_memories", domain: "memory", cli: ["memory", "import"], webTools: ["importMemories"], webSkill: "memory" },
+  { mcpTool: "remember_memory", domain: "memory", cli: ["memory", "remember"], webTools: ["rememberMemory"], webSkill: "memory" },
 
   // ─── Agent Run (4) ───
   { mcpTool: "list_agents", domain: "agent", cli: ["agent", "list"], webTools: ["listAgents"] },
   { mcpTool: "start_agent_run", domain: "agent", cli: ["agent", "run"], webTools: ["startAgentRun"] },
   { mcpTool: "get_agent_run", domain: "agent", cli: ["agent", "run-status"], webTools: ["controlAgentRun"] },
   { mcpTool: "control_agent_run", domain: "agent", cli: ["agent", "run-append"], webTools: ["controlAgentRun"] },
+  { mcpTool: "create_agent", domain: "agent", cli: ["agent", "create"], exemptReason: "Web creates owned private agents via the Agent Create UI" },
   { mcpTool: "update_agent", domain: "agent", cli: ["agent", "update"], exemptReason: "Web manages owned agent configuration and runtimeTools via the Agent Edit UI (AdvancedRuntimeSection)" },
 
   // ─── Space / Doc (3) ───

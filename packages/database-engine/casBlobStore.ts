@@ -1,16 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
+import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
@@ -54,6 +43,10 @@ function shardPath(rootDir: string, sha256: string): string {
   return join(rootDir, sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 
+function isEnoentError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as { code?: unknown }).code === "ENOENT");
+}
+
 /**
  * Type 3 Immutable Content-Addressed Blob Store on local filesystem (R2-sync friendly).
  *
@@ -83,19 +76,17 @@ export function createFileCasBlobStore(
       const sha256 = sha256Buffer(buf);
       const targetPath = shardPath(rootDir, sha256);
 
-      if (existsSync(targetPath)) {
-        try {
-          const st = lstatSync(targetPath);
-          if (st.isFile() && st.size === buf.byteLength) {
-            return { sha256, bytes: buf.byteLength, deduplicated: true };
-          }
-        } catch {
-          // Fall through to rewrite safely.
+      try {
+        const st = await lstat(targetPath);
+        if (st.isFile() && st.size === buf.byteLength) {
+          return { sha256, bytes: buf.byteLength, deduplicated: true };
         }
+      } catch {
+        // ENOENT or transient error -> fall through to atomic write.
       }
 
       const parentDir = dirname(targetPath);
-      mkdirSync(parentDir, { recursive: true });
+      await mkdir(parentDir, { recursive: true });
       const tempPath = join(
         parentDir,
         `.${sha256}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
@@ -103,26 +94,30 @@ export function createFileCasBlobStore(
 
       let pending = false;
       try {
-        const fd = openSync(tempPath, "wx", 0o644);
+        const fh = await open(tempPath, "wx", 0o644);
         pending = true;
         try {
           let offset = 0;
           while (offset < buf.byteLength) {
-            offset += writeSync(fd, buf, offset, buf.byteLength - offset);
+            const { bytesWritten } = await fh.write(
+              buf,
+              offset,
+              buf.byteLength - offset,
+            );
+            if (bytesWritten === 0) {
+              throw new Error(`Short write while persisting CAS blob ${sha256}`);
+            }
+            offset += bytesWritten;
           }
-          fsyncSync(fd);
+          await fh.sync();
         } finally {
-          closeSync(fd);
+          await fh.close();
         }
-        renameSync(tempPath, targetPath);
+        await rename(tempPath, targetPath);
         pending = false;
       } finally {
         if (pending) {
-          try {
-            unlinkSync(tempPath);
-          } catch {
-            // best-effort cleanup
-          }
+          await unlink(tempPath).catch(() => {});
         }
       }
 
@@ -132,12 +127,23 @@ export function createFileCasBlobStore(
     async get(sha256: string): Promise<Buffer | null> {
       if (!isValidSha256Hex(sha256)) return null;
       const targetPath = shardPath(rootDir, sha256);
-      if (!existsSync(targetPath)) return null;
-      const st = lstatSync(targetPath);
+      let st;
+      try {
+        st = await lstat(targetPath);
+      } catch (err) {
+        if (isEnoentError(err)) return null;
+        throw err;
+      }
       if (!st.isFile()) {
         throw new Error(`CAS blob entry is not a regular file: ${sha256}`);
       }
-      const buf = readFileSync(targetPath);
+      let buf: Buffer;
+      try {
+        buf = await readFile(targetPath);
+      } catch (err) {
+        if (isEnoentError(err)) return null;
+        throw err;
+      }
       if (verifyOnRead) {
         const actual = sha256Buffer(buf);
         if (actual !== sha256) {
@@ -157,9 +163,8 @@ export function createFileCasBlobStore(
     async has(sha256: string): Promise<boolean> {
       if (!isValidSha256Hex(sha256)) return false;
       const targetPath = shardPath(rootDir, sha256);
-      if (!existsSync(targetPath)) return false;
       try {
-        return lstatSync(targetPath).isFile();
+        return (await lstat(targetPath)).isFile();
       } catch {
         return false;
       }

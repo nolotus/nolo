@@ -12,6 +12,7 @@ export interface SSEClientOptions {
     onMessage: (data: string) => void;
     onError: (error: Error) => void;
     onComplete: () => void;
+    EventSourceImpl?: typeof EventSource;
 }
 
 /**
@@ -19,10 +20,25 @@ export interface SSEClientOptions {
  * 使用 react-native-sse 库实现
  */
 export async function createSSEClient(options: SSEClientOptions): Promise<void> {
-    const { url, method, headers, body, signal, onMessage, onError, onComplete } = options;
+    const {
+        url,
+        method,
+        headers,
+        body,
+        signal,
+        onMessage,
+        onError,
+        onComplete,
+        EventSourceImpl = EventSource,
+    } = options;
+
+    if (signal?.aborted) {
+        onComplete();
+        return;
+    }
 
     return new Promise<void>((resolve) => {
-        const es = new EventSource(url, {
+        const es = new EventSourceImpl(url, {
             method,
             headers: {
                 ...headers,
@@ -33,8 +49,18 @@ export async function createSSEClient(options: SSEClientOptions): Promise<void> 
         });
 
         let isCompleted = false;
+        let receivedDone = false;
+
+        const onAbort = () => {
+            console.log('[SSE Native] Aborted by signal');
+            if (!isCompleted) {
+                cleanup();
+                onComplete();
+            }
+        };
 
         const cleanup = () => {
+            signal?.removeEventListener('abort', onAbort);
             if (!isCompleted) {
                 isCompleted = true;
                 es.close();
@@ -45,6 +71,9 @@ export async function createSSEClient(options: SSEClientOptions): Promise<void> 
         // 处理原始消息事件
         es.addEventListener('message', (event: any) => {
             if (event.data) {
+                if (String(event.data).trim() === '[DONE]') {
+                    receivedDone = true;
+                }
                 // react-native-sse 返回的是已解析的单行数据
                 // 需要包装成 SSE 格式以便 parseMultilineSSE 处理
                 onMessage(`data: ${event.data}\n\n`);
@@ -59,33 +88,37 @@ export async function createSSEClient(options: SSEClientOptions): Promise<void> 
         // 处理错误
         es.addEventListener('error', (event: any) => {
             console.error('[SSE Native] Error:', event);
-            if (!isCompleted) {
-                // 检查是否是正常结束
-                if (event.message?.includes('DONE') || event.type === 'close') {
-                    onComplete();
-                } else {
-                    onError(new Error(event.message || 'SSE connection error'));
-                }
+            if (isCompleted) return;
+
+            // 仅当已收到 [DONE]（或事件消息含 [DONE]）时视为正常结束；
+            // xhrStatus === 0 且未收到 [DONE] 必须上报网络中断错误而非静默成功。
+            if (receivedDone || event?.message?.includes('[DONE]')) {
                 cleanup();
+                onComplete();
+                return;
             }
+
+            const message =
+                event?.message ||
+                (event?.xhrStatus === 0
+                    ? 'SSE connection dropped unexpectedly'
+                    : 'SSE connection error');
+            cleanup();
+            onError(new Error(message));
         });
 
         // 处理关闭事件
         es.addEventListener('close', () => {
             console.log('[SSE Native] Connection closed');
             if (!isCompleted) {
-                onComplete();
                 cleanup();
+                onComplete();
             }
         });
 
         // 处理 abort signal
         if (signal) {
-            signal.addEventListener('abort', () => {
-                console.log('[SSE Native] Aborted by signal');
-                cleanup();
-                onComplete();
-            });
+            signal.addEventListener('abort', onAbort);
         }
     });
 }

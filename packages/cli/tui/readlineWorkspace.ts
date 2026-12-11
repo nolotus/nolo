@@ -89,7 +89,7 @@ import {
   type ClipboardPasteOutcome,
   type ClipboardPasteSource,
 } from "./pasteFlow";
-import { readClipboardText, writeClipboard as writeClipboardEnhanced } from "./clipboard";
+import { readClipboardText, writeClipboard as writeClipboardEnhanced, writeSystemClipboardText } from "./clipboard";
 import { detectGitStatusAsync } from "./gitStatus";
 import { getProcessRegistry } from "../../agent-runtime/processRegistry";
 import {
@@ -610,10 +610,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       }
     : (text: string) =>
         writeClipboardEnhanced(text, {
-          systemWrite: async (t) => {
-            const { default: clipboard } = await import("clipboardy");
-            await clipboard.write(t);
-          },
+          systemWrite: (t) => writeSystemClipboardText(t),
           output,
           // Local sessions have direct access to the user's OS clipboard and
           // must not enqueue a redundant OSC 52 write behind it: that late
@@ -1061,7 +1058,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         const turns = await (options.dialogHistoryLoader ?? loadDialogHistoryForDisplay)({
           dialog: { id: state.dialogId, dbKey: state.dialogKey, title: state.dialogLabel,
             status: null, updatedAt: null, createdAt: null, spaceId: null, triggerType: null,
-            parentDialogId: null, primaryAgentKey: state.agentKey, cybots: [] },
+            parentDialogId: null, primaryAgentKey: state.agentKey, agentKeys: [] },
           env: runtimeEnv,
           fetchImpl,
           cwd: state.cwd,
@@ -2094,6 +2091,30 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     selfUpdater,
     spawnRunner,
     installAltScreenRestoreHandlers,
+    runCancellableActivity: async (initialLabel, run) => {
+      const controller = new AbortController();
+      const ownsAbort = activeTurnAbort === null;
+      if (ownsAbort) {
+        activeTurnAbort = controller;
+      }
+      activityIndicator.report(initialLabel);
+      try {
+        return await run({
+          signal: controller.signal,
+          setLabel: (nextLabel) => {
+            if (!controller.signal.aborted) {
+              activityIndicator.report(nextLabel);
+            }
+          },
+        });
+      } finally {
+        if (ownsAbort && activeTurnAbort === controller) {
+          activeTurnAbort = null;
+        }
+        activityIndicator.stop();
+        scheduleRender();
+      }
+    },
   };
 
   const copyImagePathWithFeedback = async (sourcePath: string): Promise<void> => {
@@ -4052,10 +4073,19 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
               );
               if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
             }
+          } else if (decision.kind === "compact-blocked") {
+            emitCommandOutput(
+              themeText(
+                `! ${t("compactBusyBlocked")}`,
+                "warning",
+                resolveCliColorEnabled(),
+              ),
+            );
+            if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
           }
           // Empty Enter is not permission to interrupt the active reply.
           // Explicit stop/flush controls retain their existing handlers.
-          // arm-fresh-dialog / compact-blocked / noop / multi-image-blocked
+          // arm-fresh-dialog / noop / multi-image-blocked
           // are all intentionally no-ops while busy: the draft is preserved
           // and the user can act on it once the turn completes.
           return;

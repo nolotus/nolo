@@ -1,4 +1,4 @@
-import { MemberRole, SpaceVisibility, type SpaceData, type SpaceMemberWithSpaceInfo } from "app/types";
+import { MemberRole, SpaceVisibility, type SpaceData, type SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { DataType } from "create/types";
 
 import { createSpaceKey } from "./spaceKeys";

@@ -1,3 +1,4 @@
+import { resolveDynamicToolsForMessages } from "../../agent-runtime/dynamicToolDiscovery";
 import { resolveNativeToolDiscoveryProtocol } from "agent-runtime/toolDiscovery";
 import { registerDialogOwner } from "database-engine/dialogOwner";
 import { resolveSessionKey } from "../../agent-runtime/sessionIdentity";
@@ -44,13 +45,11 @@ import { createOAuthTokenStore, type OAuthTokenStore } from "agent-runtime/oauth
 import { parseToken } from "core/authToken";
 import { isRecord } from "core/isRecord";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { normalizeServerOrigin } from "core/serverOrigin";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 import { asTrimmedString } from "core/trimmedString";
 import {
   resolveBuiltinPlatformAgentConfig as resolveSharedBuiltinPlatformAgentConfig,
 } from "agent-runtime/builtinPlatformAgentConfigs";
-import { NOLO_CLUSTER_SERVERS } from "database/config";
 import {
   describeDesktopAgentRuntimeHostFacts,
   type DesktopAgentRuntimeEnv,
@@ -505,7 +504,7 @@ export async function saveDesktopAgentRuntimeTurnToRecordStore(args: {
       cost: prepared.tokenData.cost,
       cache_read_input_tokens: prepared.usage.cache_read_input_tokens,
       cache_creation_input_tokens: prepared.usage.cache_creation_input_tokens,
-      agentId: prepared.tokenData.agentId ?? prepared.tokenData.cybotId,
+      agentId: prepared.tokenData.agentId,
       entry_path: prepared.tokenData.entry_path,
       billingCategory: (prepared.tokenData.billable ?? false) ? "platform" : "subscription",
     });
@@ -570,16 +569,6 @@ export function createDesktopAgentRuntimeRecordStoreActions(args: {
  * 与 server agentRun 默认 LLM 请求超时对齐为 5min。
  */
 export const DESKTOP_REMOTE_REQUEST_TIMEOUT_MS = 300_000;
-
-/** 从集群列表里去掉主站，得到按序尝试的 fallback 服务器（仅主站失败后才使用）。 */
-export function resolveDesktopAgentRuntimeServerFallbacks(args: {
-  primaryServer: string;
-}): string[] {
-  const primary = normalizeServerOrigin(args.primaryServer);
-  return NOLO_CLUSTER_SERVERS
-    .map((s) => normalizeServerOrigin(s))
-    .filter((s) => s && s !== primary);
-}
 
 /**
  * 桌面侧「custom provider native wire」的判别 —— 与 CLI 三条 transport
@@ -710,6 +699,7 @@ export async function resolveDesktopOpenAiCompatibleProvider(args: {
   agentConfig: AgentRuntimeAgentConfig;
   fetchImpl?: typeof fetch;
   tools?: Record<string, unknown>[];
+  loadedColdTools?: Set<string>;
   /** Provider credential broker; uses the desktop store mode with legacy file read fallback in system modes. */
   credentialBroker?: CredentialBroker;
 }): Promise<AgentRuntimeProvider> {
@@ -728,7 +718,7 @@ export async function resolveDesktopOpenAiCompatibleProvider(args: {
         providerConfig: { ...providerConfig, enableToolDiscovery: false,
           ...(options?.max_tokens !== undefined ? { requestOptions: { ...providerConfig.requestOptions, max_tokens: options.max_tokens } } : {}) },
         messages,
-        tools: args.tools as any,
+        tools: (args.loadedColdTools && args.tools ? resolveDynamicToolsForMessages(args.tools, messages, args.loadedColdTools) : args.tools) as any,
         fetchImpl,
         ...(options?.signal ? { signal: options.signal } : {}),
         ...(options?.noRetries ? { noRetries: true as const } : {}),
@@ -748,7 +738,7 @@ export async function resolveDesktopPlatformChatProvider(args: {
   agentConfig: AgentRuntimeAgentConfig;
   fetchImpl?: typeof fetch;
   tools?: Record<string, unknown>[];
-  fallbackServers?: string[];
+  loadedColdTools?: Set<string>;
   requestTimeoutMs?: number;
   /** Provider credential broker; uses the desktop store mode with legacy file read fallback in system modes. */
   credentialBroker?: CredentialBroker;
@@ -761,20 +751,15 @@ export async function resolveDesktopPlatformChatProvider(args: {
     env: args.env,
     credentialBroker,
   });
-  const fallbackServers =
-    args.fallbackServers ??
-    resolveDesktopAgentRuntimeServerFallbacks({
-      primaryServer: providerConfig.serverUrl,
-    });
   return {
     model: providerConfig.model,
     complete: async (messages, options) =>
       executePlatformChatCompletionWithFallback({
         providerConfig,
         messages,
-        tools: args.tools as any,
+        tools: (args.loadedColdTools && args.tools ? resolveDynamicToolsForMessages(args.tools, messages, args.loadedColdTools) : args.tools) as any,
         fetchImpl,
-        serverUrls: options?.noRetries ? [providerConfig.serverUrl] : [providerConfig.serverUrl, ...fallbackServers],
+        serverUrls: [providerConfig.serverUrl],
         ...(options?.signal ? { signal: options.signal } : {}),
         ...(options?.dialogId ? { dialogId: options.dialogId } : {}),
         ...(args.requestTimeoutMs ? { requestTimeoutMs: args.requestTimeoutMs } : {}),
@@ -853,6 +838,7 @@ export async function resolveDesktopConfiguredProvider(args: {
   agentConfig: AgentRuntimeAgentConfig;
   fetchImpl?: typeof fetch;
   tools?: Record<string, unknown>[];
+  loadedColdTools?: Set<string>;
   requestTimeoutMs?: number;
   credentialBroker?: CredentialBroker;
   apiKeyRefResolver?: ApiKeyRefResolver;
@@ -865,7 +851,7 @@ export async function resolveDesktopConfiguredProvider(args: {
   if (callPlan.authMethod.kind === "oauth") {
     const ref = callPlan.authMethod.ref;
     const resolver = args.apiKeyRefResolver ?? (await import(
-      "../../cli/oauth/apiKeyRefResolver"
+      "agent-runtime/oauth/apiKeyRefResolver"
     )).createOAuthApiKeyRefResolver();
     const accessToken = await resolver(ref);
     if (!accessToken) {
@@ -901,12 +887,15 @@ export async function resolveDesktopConfiguredProvider(args: {
         trace: messages,
       };
     };
-    const openAiBody = (messages: AgentRuntimeChatMessage[]) => ({
-      model,
-      messages,
-      stream: false,
-      ...(tools.length > 0 ? { tools } : {}),
-    });
+    const openAiBody = (messages: AgentRuntimeChatMessage[]) => {
+      const effectiveTools = args.loadedColdTools ? resolveDynamicToolsForMessages(tools, messages, args.loadedColdTools) : tools;
+      return {
+        model,
+        messages,
+        stream: false,
+        ...(effectiveTools.length > 0 ? { tools: effectiveTools } : {}),
+      };
+    };
 
     if (ref === "chatgpt") {
       const credential = (args.oauthTokenStore ?? createOAuthTokenStore()).read("chatgpt");
@@ -997,7 +986,7 @@ export async function resolveDesktopConfiguredProvider(args: {
           requestOptions: pickAgentRuntimeInferenceOptions(args.agentConfig),
         },
         messages,
-        tools: tools as any,
+        tools: (args.loadedColdTools ? resolveDynamicToolsForMessages(tools, messages, args.loadedColdTools) : tools) as any,
         fetchImpl,
         ...(options?.signal ? { signal: options.signal } : {}),
         ...(options?.noRetries ? { noRetries: true as const } : {}),

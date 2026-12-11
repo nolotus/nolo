@@ -63,7 +63,18 @@ export const createToolRunId = () =>
 
 // Map preserves insertion order; getAllToolRuns sorts by startedAt ascending
 // (same as the old entity adapter sortComparer).
+export const MAX_RETAINED_TOOL_RUNS = 512;
 const runsById = new Map<string, ToolRun>();
+
+function pruneCompletedToolRunsIfNeeded(): void {
+  if (runsById.size <= MAX_RETAINED_TOOL_RUNS) return;
+  for (const [runId, run] of runsById) {
+    if (runsById.size <= MAX_RETAINED_TOOL_RUNS) break;
+    if (run.status !== "running" && run.status !== "pending") {
+      runsById.delete(runId);
+    }
+  }
+}
 
 const listeners = new Set<() => void>();
 
@@ -121,6 +132,7 @@ export function toolRunStarted(payload: {
     outputSummary: undefined,
     steps: undefined,
   });
+  pruneCompletedToolRunsIfNeeded();
   notify();
 }
 
@@ -149,6 +161,7 @@ export function toolRunSucceeded(payload: {
       run.steps = steps;
     }
     run.finishedAt = finishedAt ?? Date.now();
+    pruneCompletedToolRunsIfNeeded();
     notify();
   }
 }
@@ -190,6 +203,7 @@ export function toolRunFailed(payload: {
       run.steps = steps;
     }
     run.finishedAt = finishedAt ?? Date.now();
+    pruneCompletedToolRunsIfNeeded();
     notify();
   }
 }

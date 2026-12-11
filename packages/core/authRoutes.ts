@@ -1,5 +1,5 @@
 // authRoutes: 路由路径常量 + createPathMatcher 纯函数。
-import { API_VERSION } from "database/config";
+import { API_VERSION } from "./apiVersion";
 
 export interface RouteParams {
   userId?: string;

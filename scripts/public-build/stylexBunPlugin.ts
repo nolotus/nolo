@@ -30,7 +30,7 @@
  * 协议强制提前求值 @babel/core，RSS 依旧 68MB——review 实证 2026-09-13）。
  */
 const STYLEX_FILE_FILTER =
-  /(^|\/)packages\/(?:account|admin|ai\/agent|app|auth|chat|create|life|render)\/.*([Ss]tyles\.ts|\.stylex\.ts)$/;
+  /(^|[\\/])packages[\\/](?:account|admin|ai[\\/]agent|app|auth|chat|create|life|render)[\\/].*([Ss]tyles\.ts|\.stylex\.ts)$/;
 
 if (process.env.NOLO_TEST_NO_STYLEX === "1") {
   console.log("[stylexBunPlugin] NOLO_TEST_NO_STYLEX=1 → 跳过 StyleX 编译通道（省 ~35MB/worker）");

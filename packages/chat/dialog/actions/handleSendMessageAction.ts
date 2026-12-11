@@ -24,7 +24,7 @@ import {
 } from "../../../agent-runtime/skillSlashReference";
 import { loadSkillFunc, type LoadSkillToolArgs } from "../../../ai/tools/loadSkillTool";
 import { readAndWait, selectById } from "database/dbSlice";
-import type { DialogConfig, ReferenceItem } from "app/types";
+import type { DialogConfig, ReferenceItem } from "app-contracts/types";
 import { readDialogProjectId } from "chat/web/desktopFolderProjects";
 import { projectContextForDialog } from "chat/web/projectContext";
 import { createDialogMessageKeyAndId, dialogMessageKey } from "database/keys";
@@ -98,8 +98,8 @@ const ensureDialogConfig = async (
         const existingDialog = getDialogConfig(state, resolvedDialogKey);
         if (
             existingDialog &&
-            Array.isArray(existingDialog.cybots) &&
-            existingDialog.cybots.length > 0
+            Array.isArray(existingDialog.agentKeys) &&
+            existingDialog.agentKeys.length > 0
         ) {
             return existingDialog;
         }
@@ -282,7 +282,7 @@ export const handleSendMessageAction = async (
         }
         logQuickChatPerfStage(args.quickChatPerfStartedAt, "handle-send-message-dialog-ready", {
             dialogKey: dialogConfig.dbKey,
-            cybotCount: dialogConfig.cybots?.length ?? 0,
+            agentCount: dialogConfig.agentKeys?.length ?? 0,
         });
 
         if (args.userMessageId) {

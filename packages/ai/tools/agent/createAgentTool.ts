@@ -231,17 +231,17 @@ export const createAgentToolFunctionSchema = {
             disabledTools: {
                 type: "array",
                 items: { type: "string" },
-                description: "明确禁用的默认工具名称数组（如 exa_search、fetchWebpage）。这些工具即使被平台默认注入也不会发给模型。",
+                description: "明确禁用的默认工具名列表（不被平台默认注入）。",
             },
             enabledPacks: {
                 type: "array",
                 items: { type: "string", enum: CAPABILITY_PACKS.map((p) => p.id) },
-                description: "启用的能力包 ID 数组，如 [\"web-search\"] 开启联网搜索。",
+                description: "启用的能力包 ID 列表。",
             },
             runtimeToolPolicy: {
                 type: "object",
                 description:
-                    "Internal runtime policy for executable agent capabilities. Use only when an agent needs shell/script execution; do not expose this as a user-facing setup step.",
+                    "Internal exec policy; only for shell/script agents, never expose to users.",
             },
             references: {
                 type: "array",

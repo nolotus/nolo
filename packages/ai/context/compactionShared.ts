@@ -126,6 +126,8 @@ export function buildCompactionUserContent(args: {
   fileOpsText?: string;
   /** Request-local generation target, distinct from the transport hard cap. */
   outputTokenBudget?: number;
+  /** Optional user-provided focus instruction from `/compact <focus>`. */
+  focusInstruction?: string;
 }): string {
   const parts: string[] = [];
   if (args.outputTokenBudget !== undefined) {
@@ -139,6 +141,10 @@ export function buildCompactionUserContent(args: {
   parts.push(`【现有记忆】：\n${args.previousSummary || "(无)"}`);
   if (args.fileOpsText !== undefined) {
     parts.push(`【文件操作清单】：\n${args.fileOpsText || "无"}`);
+  }
+  const trimmedFocus = args.focusInstruction?.trim();
+  if (trimmedFocus) {
+    parts.push(`【用户重点保留要求】：\n${trimmedFocus}`);
   }
   parts.push(`【新增对话】：\n${args.messagesText}`);
   return parts.join("\n\n").trim();
@@ -425,6 +431,7 @@ export function buildHistoricalCompactionRequest<T extends CompactionRequestMess
   previousSummary: string;
   contextWindow: number;
   canonicalizeToolName?: (name: string) => string;
+  focusInstruction?: string;
 }): BoundedCompactionRequest<T> {
   const source = args.msgsToCompress;
   const projected = projectInterruptedHistoricalBatches(source);
@@ -504,6 +511,7 @@ export function buildBoundedCompactionRequest<T extends CompactionRequestMessage
   previousSummary: string;
   contextWindow: number;
   canonicalizeToolName?: (name: string) => string;
+  focusInstruction?: string;
 }): BoundedCompactionRequest<T> {
   const { msgsToCompress: msgs, previousSummary, contextWindow } = args;
   // 窗口/预算数值保持原有口径（`Math.min(8192, ...)` 一字未改）；只是提前算出，
@@ -590,7 +598,7 @@ export function buildBoundedCompactionRequest<T extends CompactionRequestMessage
   // Anchors use coveredMessages, not prompt labels. Repeating long IDs here
   // consumes the budget needed for actual content in thousand-message plans.
   const promptFor = (messagesText: string) => buildCompactionUserContent({
-    previousSummary, fileOpsText, outputTokenBudget, messagesText,
+    previousSummary, fileOpsText, outputTokenBudget, messagesText, focusInstruction: args.focusInstruction,
   });
   const demands = raw.map((text) => estimateTokenCount(text));
   /** Per-line overhead of `role: ` + newline, charged before any content. */

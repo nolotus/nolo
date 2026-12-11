@@ -57,7 +57,7 @@ export const writeAction = async (
   }
 
   const state = thunkApi.getState() as import("app/store").RootState;
-  const { currentServer, syncServers, currentUserId } =
+  const { currentServer, currentUserId } =
     getRuntimeServerContext(state);
 
   const { data, customKey } = writeConfig;
@@ -116,7 +116,6 @@ export const writeAction = async (
     // 5. 解析单个权威主服务器（A2-Thin 单 home 权威，无多服务器 fan-out）
     const servers = resolveAuthorityReplicationServers({
       currentServer,
-      syncServers,
       dbKey: customKey,
       record: willSaveData,
       state,

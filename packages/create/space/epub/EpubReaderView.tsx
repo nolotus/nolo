@@ -9,7 +9,7 @@
 // 章节由父组件控制（上一章/下一章/目录/键盘），进度只存章节序号。
 import "./EpubReaderView.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   ChevronLeft as LuChevronLeft,
   ChevronRight as LuChevronRight,

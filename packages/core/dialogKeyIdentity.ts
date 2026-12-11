@@ -20,6 +20,10 @@
 
 export const DIALOG_KEY_PREFIX = "dialog-";
 
+/** Arg is dialogId (not full dialogKey). */
+export const dialogMessageKey = (dialogId: string, messageId: string): string =>
+  `${DIALOG_KEY_PREFIX}${dialogId}-msg-${messageId}`;
+
 /** ULID：26 位 Crockford base32。 */
 export const DIALOG_ID_ULID_SOURCE = "[0-9A-HJKMNP-TV-Z]{26}";
 

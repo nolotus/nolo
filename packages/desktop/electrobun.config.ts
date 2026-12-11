@@ -66,7 +66,7 @@ export const resolveDesktopDevWatchIgnores = (
     "../../public/**",
     "../../packages/render/**",
     "../../packages/rn/**",
-    "../../packages/ai/agent/web/**",
+    "../../packages/ai-web/**",
   ];
 
 // macOS 签名计划的唯一判定源在 ./scripts/macSigningPlan（postWrap 与 DMG
@@ -95,6 +95,21 @@ export const resolveGeneratePatch = (
   return true;
 };
 
+const resolveDefaultReleaseBaseUrl = (): string => {
+  const buildEnv = process.env.ELECTROBUN_BUILD_ENV?.trim().toLowerCase();
+  if (buildEnv === "stable") {
+    return "https://nolo.chat/public/downloads";
+  }
+  const isCanary =
+    buildEnv === "canary" ||
+    buildEnv === "alpha" ||
+    DESKTOP_APP_VERSION.includes("-alpha") ||
+    DESKTOP_APP_VERSION.includes("-canary");
+  return isCanary
+    ? "https://us.nolo.chat/public/downloads"
+    : "https://nolo.chat/public/downloads";
+};
+
 export default {
   app: {
     name: "Nolo Desktop",
@@ -104,7 +119,7 @@ export default {
   release: {
     baseUrl:
       process.env.ELECTROBUN_RELEASE_BASE_URL ??
-      "https://nolo.chat/public/downloads",
+      resolveDefaultReleaseBaseUrl(),
     // Linux delta patches for the full CEF payload (~693MB) OOM on the one-core
     // self-hosted runner. Default off there; force with NOLO_DESKTOP_FORCE_PATCH=1.
     // Other platforms still honor NOLO_DESKTOP_SKIP_PATCH=1 to opt out.

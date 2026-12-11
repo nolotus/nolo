@@ -1,6 +1,6 @@
 import React from "react";
-import { NavLink, useLocation } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { NavLink, useLocation } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   EXPLORE_CATEGORIES,
   exploreCategoryPath,
@@ -10,10 +10,7 @@ import {
 
 const FALLBACK: Record<ExploreCategory, string> = {
   agent: "Agent",
-  dialog: "对话",
-  article: "文章",
   app: "应用",
-  user: "用户",
   plugin: "插件",
   skill: "Skill",
   "my-shares": "我的分享",

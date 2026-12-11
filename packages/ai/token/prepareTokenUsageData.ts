@@ -18,6 +18,7 @@ type SharingLevel = "default" | "split" | "full";
  * 同一组映射只告警一次（否则每次调用都会刷一条，掩盖真正的新映射）。
  */
 const warnedBillingTargetFallbacks = new Set<string>();
+const WARNED_BILLING_TARGET_FALLBACKS_LIMIT = 512;
 
 function warnBillingTargetFallbackOnce(args: {
   billedProvider?: string;
@@ -27,6 +28,10 @@ function warnBillingTargetFallbackOnce(args: {
 }): void {
   const key = `${args.billedProvider ?? "?"}|${args.billedModel}->${args.fallbackProvider}|${args.fallbackModel}`;
   if (warnedBillingTargetFallbacks.has(key)) return;
+  if (warnedBillingTargetFallbacks.size >= WARNED_BILLING_TARGET_FALLBACKS_LIMIT) {
+    const oldest = warnedBillingTargetFallbacks.values().next().value;
+    if (oldest !== undefined) warnedBillingTargetFallbacks.delete(oldest);
+  }
   warnedBillingTargetFallbacks.add(key);
   console.warn(
     `[billing] billed target has no catalog price (provider=${args.billedProvider ?? "?"} model=${args.billedModel}); ` +
@@ -87,9 +92,8 @@ export function resolveTokenUsagePricing(args: {
   const billedModel = billingTarget.model;
   const billedServiceTier = billingTarget.serviceTier;
 
-  // Only the call-site canonical key is trusted for this policy. A mutable
-  // record id must never grant builtin pricing semantics when the canonical
-  // identity is missing or points at another agent.
+  // Match the call-site agent key against the builtin platform catalog id
+  // (supports canonical `agent-pub-<id>`, owned `agent-<uid>-<id>`, or bare `<id>`).
   const canonicalAgentId = args.agentId?.trim();
   const isCodeOwnedBuiltin = isBuiltinPlatformAgentKey(canonicalAgentId);
 
@@ -220,8 +224,6 @@ interface PrepareTokenUsageDataParams {
   username?: string;
   /** Canonical agent identity (preferred). */
   agentId?: string;
-  /** Deprecated legacy identity; used only when agentId is absent/blank. */
-  cybotId?: string;
   dialogId: string;
   timestamp?: number;
   /** 本次请求所发送的稳定前缀指纹，来自 CompiledContext.cacheProfile.stablePrefixHash。 */
@@ -318,7 +320,6 @@ export const prepareTokenUsageData = ({
   userId,
   username,
   agentId,
-  cybotId,
   dialogId,
   timestamp = Date.now(),
   stable_prefix_hash,
@@ -330,7 +331,6 @@ export const prepareTokenUsageData = ({
   // 记录保存（desktop/cli-local）整批失败，属于静默漏记。
   const resolvedAgentId =
     (typeof agentId === "string" && agentId.trim()) ||
-    (typeof cybotId === "string" && cybotId.trim()) ||
     "";
   const { usage, billedProvider, billedModel, billedServiceTier, cost, pay, hasExternalPrice } =
     resolveTokenUsagePricing({
@@ -361,7 +361,6 @@ export const prepareTokenUsageData = ({
       userId,
       username,
       agentId: resolvedAgentId,
-      cybotId: resolvedAgentId,
       model: billedModel,
       provider: recordProvider,
       billing_service_tier: billedServiceTier,

@@ -22,7 +22,11 @@ export function createCliBinaryPublishPlan(
   if ((channel === "alpha") !== isAlpha) {
     throw new Error(`CLI version ${version} does not match channel ${channel}`);
   }
-  const binaries = ["nolo-darwin-arm64.tar.gz", "nolo-linux-x64.tar.gz"];
+  const binaries = [
+    "nolo-darwin-arm64.tar.gz",
+    "nolo-linux-x64.tar.gz",
+    "nolo-win32-x64.tar.gz",
+  ];
   const uploads = binaries.flatMap((sourceName) => {
     const stem = sourceName.slice(0, -".tar.gz".length);
     const fixedName = channel === "alpha" ? `${stem}-alpha.tar.gz` : sourceName;
@@ -31,24 +35,42 @@ export function createCliBinaryPublishPlan(
       { sourceName, targetName: fixedName, contentType: "application/gzip", kind: "fixed" as const },
     ];
   });
-  uploads.push({
-    sourceName: "install-nolo.sh",
-    targetName: channel === "alpha" ? "install-nolo-alpha.sh" : "install-nolo.sh",
-    contentType: "text/plain; charset=utf-8",
-    kind: "fixed",
-  });
+  uploads.push(
+    {
+      sourceName: "install-nolo.sh",
+      targetName: channel === "alpha" ? "install-nolo-alpha.sh" : "install-nolo.sh",
+      contentType: "text/plain; charset=utf-8",
+      kind: "fixed",
+    },
+    {
+      sourceName: "install-nolo.ps1",
+      targetName: channel === "alpha" ? "install-nolo-alpha.ps1" : "install-nolo.ps1",
+      contentType: "text/plain; charset=utf-8",
+      kind: "fixed",
+    },
+  );
   return { channel, uploads };
 }
 
-const INSTALL_CHANNEL_DEFAULT = 'NOLO_INSTALL_CHANNEL="${NOLO_INSTALL_CHANNEL:-latest}"';
+const INSTALL_CHANNEL_DEFAULT_SH = 'NOLO_INSTALL_CHANNEL="${NOLO_INSTALL_CHANNEL:-latest}"';
+const INSTALL_CHANNEL_DEFAULT_PS1 = '$NoloInstallChannel = if ($env:NOLO_INSTALL_CHANNEL) { $env:NOLO_INSTALL_CHANNEL } else { "latest" }';
 
 export function prepareCliInstallerSource(source: string, channel: CliBinaryChannel): string {
   if (channel === "main") return source;
-  const matches = source.match(/NOLO_INSTALL_CHANNEL="\$\{NOLO_INSTALL_CHANNEL:-latest\}"/g) ?? [];
-  if (matches.length !== 1 || matches[0] !== INSTALL_CHANNEL_DEFAULT) {
-    throw new Error(`Expected exactly one installer channel default marker; found ${matches.length}`);
+  const shMatches = source.match(/NOLO_INSTALL_CHANNEL="\$\{NOLO_INSTALL_CHANNEL:-latest\}"/g) ?? [];
+  const ps1Matches = source.match(/\$NoloInstallChannel = if \(\$env:NOLO_INSTALL_CHANNEL\) \{ \$env:NOLO_INSTALL_CHANNEL \} else \{ "latest" \}/g) ?? [];
+  if (shMatches.length === 1 && ps1Matches.length === 0 && shMatches[0] === INSTALL_CHANNEL_DEFAULT_SH) {
+    return source.replace(INSTALL_CHANNEL_DEFAULT_SH, 'NOLO_INSTALL_CHANNEL="${NOLO_INSTALL_CHANNEL:-alpha}"');
   }
-  return source.replace(INSTALL_CHANNEL_DEFAULT, 'NOLO_INSTALL_CHANNEL="${NOLO_INSTALL_CHANNEL:-alpha}"');
+  if (ps1Matches.length === 1 && shMatches.length === 0 && ps1Matches[0] === INSTALL_CHANNEL_DEFAULT_PS1) {
+    return source.replace(
+      INSTALL_CHANNEL_DEFAULT_PS1,
+      '$NoloInstallChannel = if ($env:NOLO_INSTALL_CHANNEL) { $env:NOLO_INSTALL_CHANNEL } else { "alpha" }',
+    );
+  }
+  throw new Error(
+    `Expected exactly one installer channel default marker; found ${shMatches.length + ps1Matches.length}`,
+  );
 }
 
 export async function executeCliBinaryPublishPlan<T>(

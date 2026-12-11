@@ -488,6 +488,7 @@ export async function fetchIncrementalUserChanges<
       res = await doFetch(`${origin}/api/v1/sync/changes?${qs.toString()}`, {
         method: "GET",
         headers: buildSyncAuthHeaders(params.authToken),
+        signal: AbortSignal.timeout(15_000),
       });
     } catch {
       return { status: "error" };

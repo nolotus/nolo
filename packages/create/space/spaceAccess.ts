@@ -1,6 +1,6 @@
-import { getRuntimeServerSnapshot } from "app/settings/storeRuntimeServer";
+import { getRuntimeServerSnapshot } from "app-contracts/storeRuntimeServer";
 import { googleSessionRequestToken, isGoogleAuthoritySession, scopeGoogleSessionServers } from "core/googleSessionScope";
-import type { SpaceData, SpaceMemberWithSpaceInfo } from "app/types";
+import type { SpaceData, SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
 import { fetchFromServer, getAllServers } from "database/actions/common";
 import { normalizeKnownServerOrigin } from "database/config";
@@ -30,8 +30,8 @@ export interface RemoteMembershipFetchResult {
 }
 
 const resolveSpaceRemoteServers = (state: any): string[] => {
-  const { currentServer, syncServers } = getRuntimeServerSnapshot(state);
-  return scopeGoogleSessionServers(selectIdentityToken(state), currentServer, getAllServers(currentServer, [...syncServers]));
+  const { currentServer } = getRuntimeServerSnapshot(state);
+  return scopeGoogleSessionServers(selectIdentityToken(state), currentServer, getAllServers(currentServer));
 };
 
 export const selectSpaceRemoteAuth = (state: any): SpaceRemoteAuth => ({

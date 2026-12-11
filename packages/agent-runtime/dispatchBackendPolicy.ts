@@ -23,10 +23,6 @@
  */
 export const DISPATCH_BACKEND_POLICY = [
   "【派发落点 · 执行后端】",
-  "派发子 run 看**能力条件**，勿一律加 `local`：",
-  '① 有宿主执行器（CLI/desktop）且按给定 `cwd` 改目录 → `runtimeKey: "local"` + `allowHostWrites: true`（缺一即拒）。',
-  "② 访线上或宿主凭据 → 选**有该能力**的执行面（有宿主执行器用 `local`，无则用已连接 `machine:<machineId>`）。",
-  "服务端 run 没有宿主执行器，兑现不了调用方的本地 `cwd`：`local` 绕不过去（`local_target_unsupported`），改走 `machine:<machineId>` 或省落点。",
-  "沙盒边界：不兑现宿主绝对 `cwd`、不自动继承宿主凭据，工具与网络以就绪环境为准。",
-  "CLI 本地派发通道：未点名写型默认宿主（须 allowHostWrites: true，未确认拒绝，不回落 docker），只读仍在宿主；docker 沙盒须显式指定 runtimeKey: docker / docker:<id>。",
+  "按能力条件选执行面（勿一律 `local`）：① 有宿主（CLI/desktop）且改 `cwd` → `runtimeKey: \"local\"` + `allowHostWrites: true`；② 访线上/宿主凭据 → `local` 或已连接 `machine:<machineId>`。",
+  "服务端无宿主执行器（`local` 报 `local_target_unsupported`），用 `machine:<machineId>` 或省落点；沙盒不兑现宿主 `cwd`、不继承宿主凭据。CLI 本地写型默认宿主（须 `allowHostWrites: true`，不回落 docker），docker 须显式 `runtimeKey: docker`。",
 ].join("\n");

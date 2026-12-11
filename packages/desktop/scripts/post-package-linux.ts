@@ -106,7 +106,7 @@ Nolo Desktop client.
 
 %install
 mkdir -p $RPM_BUILD_ROOT/opt/nolo-desktop
-cp -aL "%{_sourcedir}/nolo-desktop-linux/${innerFolder}"* $RPM_BUILD_ROOT/opt/nolo-desktop/
+cp -a "%{_sourcedir}/nolo-desktop-linux/${innerFolder}"* $RPM_BUILD_ROOT/opt/nolo-desktop/
 
 mkdir -p $RPM_BUILD_ROOT/usr/share/applications
 cp "%{_sourcedir}/nolo-desktop.desktop" $RPM_BUILD_ROOT/usr/share/applications/

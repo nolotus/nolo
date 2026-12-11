@@ -35,6 +35,7 @@ import { buildRuntimeGuidanceBlocks } from "../../agent-runtime/runtimeGuidance"
 import { buildSkillDiscoveryContextBlock } from "../../agent-runtime/skillDiscovery";
 import { canonicalizeToolNames } from "../../agent-runtime/toolNameAliases";
 import { readAgentsMdLayerFromDisk } from "../../agent-runtime/agentsMd";
+import { resolveDynamicToolsForMessages } from "../../agent-runtime/dynamicToolDiscovery";
 
 /**
  * 估算所依据的宿主环境：TUI 会话（context chip 的唯一调用方）带终态唤醒通道，
@@ -130,17 +131,23 @@ function readAgentsMd(cwd: string): string {
   return readAgentsMdLayerFromDisk(cwd)?.content ?? "";
 }
 
-/** 与本地运行时同一个 schema 构造器（buildOpenAiTools），不再自拼子集。 */
+/**
+ * 与本地运行时同一条 wire 工具装配链：先由 `buildOpenAiTools` 构造完整候选面，
+ * 再经 `resolveDynamicToolsForMessages` 按动态发现规则折叠未加载的冷工具（并在
+ * `messages` 里恢复已加载过的冷工具），让 TUI context chip 反映真实上行 token。
+ */
 function estimateToolSchemas(
   toolNames: string[],
   env: Record<string, string | undefined>,
+  messages?: readonly unknown[],
 ): number {
   const tools = buildOpenAiTools({
     agentKey: BUILTIN_NOLO_AGENT_KEY,
     toolNames,
     env,
   });
-  return estimateTokenCount(JSON.stringify(tools));
+  const wireTools = resolveDynamicToolsForMessages(tools, messages, new Set());
+  return estimateTokenCount(JSON.stringify(wireTools));
 }
 
 /** 估算器接受的入参（导出是为了让测试与调用方共用同一份形状）。 */
@@ -152,7 +159,7 @@ export type CliContextEstimateOptions = {
   agentPrompt?: string;
   userLanguage?: string;
   /** 对话历史消息（如 /switch、/compact 之后或 provider 未回 usage 时的估算） */
-  messages?: readonly { role?: string; content?: unknown }[];
+  messages?: readonly { role?: string; content?: unknown; tool_calls?: readonly unknown[] }[];
   /** 纯文本历史或拼接内容 */
   historyText?: string;
   /**
@@ -171,6 +178,7 @@ export type CliContextEstimateOptions = {
    * 仅 true 时估算口径与生产装配一致地换成池顶姿态；缺省 undefined 时逐字不变。
    */
   callerIsPoolTop?: boolean;
+  dispatchIntent?: boolean;
   /**
    * 宿主 env（可选）。只为让估算看见**影响工具面**的开关——当前是
    * `NOLO_EXPOSE_MCP_TOOLS=1`（本地运行时据此补上 3 个 MCP 工具 schema）与
@@ -212,7 +220,9 @@ export function buildCliEstimateSystemText(
   const guidance = buildRuntimeGuidanceBlocks(guidanceToolNames);
   // Same table the runtimes inject, so the estimate tracks the orchestration /
   // review-gate sections too.
+  const dispatchIntent = opts.dispatchIntent ?? false;
   const toolSections = resolveToolGuidedSections(guidanceToolNames, {
+    dispatchIntent,
     callerModel: opts.model?.trim() || undefined,
     callerIsPoolTop: opts.callerIsPoolTop,
   });
@@ -227,7 +237,7 @@ export function buildCliEstimateSystemText(
 
   const systemParts = [
     // 顶部固定平台层（唯一真源见 agent-runtime/platformStaticPromptLayers.ts）。
-    ...buildPlatformStaticPromptBlocks({ toolNames: guidanceToolNames }),
+    ...buildPlatformStaticPromptBlocks({ toolNames: guidanceToolNames, dispatchIntent }),
     prompt,
     opts.userLanguage?.trim()
       ? buildUserResponseLanguageContext({ language: opts.userLanguage })
@@ -270,7 +280,7 @@ export function estimateDefaultCliContextTokens(
   const toolNames = resolveDefaultCliToolNames(env);
 
   const systemTokens = estimateTokenCount(buildCliEstimateSystemText(opts));
-  const toolTokens = estimateToolSchemas(toolNames, env);
+  const toolTokens = estimateToolSchemas(toolNames, env, opts.messages);
   // 守卫：若同时传入 messages 与 historyText，优先使用结构化的 messages（estimateMessagesTokens），避免双计历史。
   const historyTokens =
     opts.messages && opts.messages.length > 0

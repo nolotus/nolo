@@ -5,7 +5,7 @@ import { withLiteralClass } from "./withLiteralClass";
 import "./chatStylexEscapeHatch.css";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Mic as LuMic } from "lucide-react";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import { useCurrentDialogKey } from "chat/dialog/dialogSlice";
 import { extractCustomId } from "core/prefix";
 import { asTrimmedString } from "core/trimmedString";

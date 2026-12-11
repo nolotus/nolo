@@ -1,7 +1,7 @@
 // render/web/ui/LinkModal.tsx
 import React, { useState, useEffect, useCallback } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Dialog } from "render/web/ui/modal/Dialog";
 import Button from "render/web/ui/Button";
 import { Link as LuLink, Trash2 as LuTrash2 } from "lucide-react";

@@ -106,16 +106,46 @@ export async function readWorkContexts(db: any, scope: WorkContextScope, query: 
   if (query.activityId !== undefined && !bounded(query.activityId, 256)) throw new Error("invalid activityId");
   if (query.query !== undefined && !bounded(query.query, 512)) throw new Error("invalid query text");
   const states = query.activityId ? await listMemoryStatesForEntityVNext(db, scope.ownerId, query.activityId) : (await loadMemoryVNextCatalog(db, scope.ownerId)).states;
-  const items: WorkContextItem[] = [];
-  for (const state of states) {
+  const queryLower = query.query ? query.query.toLowerCase() : null;
+  const decorated: Array<{ item: WorkContextItem; inThisDialog: number }> = [];
+  for (let i = 0; i < states.length; i += 1) {
+    const state = states[i]!;
     if (!isWorkContextState(state) || state.retiredAt) continue;
     if (!validValue(state.value) || !bounded(state.entityId, 256) || !bounded(state.updatedAt, 128)) throw new Error("invalid work context state");
     const value = state.value;
-    if (value.spaceId !== scope.spaceId || (!query.activityId && query.discovery !== "scope" && !value.dialogIds.includes(scope.dialogId))) continue;
+    if (value.spaceId !== scope.spaceId) continue;
+    const inDialog = value.dialogIds.includes(scope.dialogId);
+    if (!query.activityId && query.discovery !== "scope" && !inDialog) continue;
     if (query.status !== "all" && value.status !== (query.status ?? (query.activityId ? value.status : "active"))) continue;
-    if (query.query && !JSON.stringify([value.goal, value.constraints, value.openItems, value.nextStep]).toLowerCase().includes(query.query.toLowerCase())) continue;
-    items.push({ activityId: state.entityId, value, updatedAt: state.updatedAt });
+    if (queryLower && !JSON.stringify([value.goal, value.constraints, value.openItems, value.nextStep]).toLowerCase().includes(queryLower)) continue;
+    decorated.push({
+      item: { activityId: state.entityId, value, updatedAt: state.updatedAt },
+      inThisDialog: inDialog ? 1 : 0,
+    });
   }
-  items.sort((a, b) => Number(b.value.dialogIds.includes(scope.dialogId)) - Number(a.value.dialogIds.includes(scope.dialogId)) || b.updatedAt.localeCompare(a.updatedAt) || a.activityId.localeCompare(b.activityId));
-  return { items: items.slice(0, limit), hasMore: items.length > limit };
+  decorated.sort(
+    (a, b) =>
+      b.inThisDialog - a.inThisDialog ||
+      b.item.updatedAt.localeCompare(a.item.updatedAt) ||
+      a.item.activityId.localeCompare(b.item.activityId),
+  );
+  const outLen = Math.min(limit, decorated.length);
+  const items = new Array<WorkContextItem>(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    items[i] = decorated[i]!.item;
+  }
+  return { items, hasMore: decorated.length > limit };
+}
+
+/** Keep recorded steps searchable and intact in storage, but not current in tool replies. */
+export function projectWorkContextQuery(page: WorkContextPage) {
+  return {
+    ...page,
+    items: page.items.map((item) => {
+      const { status } = item.value;
+      if (!isClosedWorkStatus(status)) return item;
+      const { nextStep, openItems, ...value } = item.value;
+      return { ...item, value: { ...value, historicalSteps: { nextStep, openItems } } };
+    }),
+  };
 }

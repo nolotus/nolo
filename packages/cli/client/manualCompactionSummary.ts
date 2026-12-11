@@ -1,6 +1,6 @@
 import { createTuiSummaryLlmCaller } from "./tuiSummaryLlmCaller";
 import { createSummaryBudget, classifySummaryError, runSummaryWithContract } from "../../ai/context/summaryRouting";
-import { PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL } from "../../ai/llm/platformHostedRoutingTable";
+import { PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL } from "../../ai/llm/platformHostedRoutingTable";
 import { COMPACTION_SUMMARY_SYSTEM_PROMPT } from "../../ai/context/compactionShared";
 import type { AgentRuntimeHostAdapter } from "../../agent-runtime/hostAdapter";
 import type { LocalCompactionSummaryFallbackOptions } from "../../agent-runtime/localAutoCompaction";
@@ -25,7 +25,7 @@ export function createManualCompactionSummaryCaller(args: {
       const eligible = await budget.run(() => platform.preferPlatform(callOptions));
       const result = await runSummaryWithContract({ budget,
         eligibility: { userId: "authenticated-account", authenticated: eligible, platformAvailable: eligible, credits: eligible ? 1 : undefined },
-        platform: { model: PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL, provider: "nolo", attemptId: options?.attemptId,
+        platform: { model: PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL, provider: "nolo", attemptId: options?.attemptId,
           run: context => platform.complete(content, { ...callOptions, ...context }) },
         current: { attemptId: options?.attemptId, run: async ({ signal, deadlineMs }) => {
           if (!args.agentRef) throw { code: "SUMMARY_CURRENT_UNAVAILABLE", stage: "resolve" };
@@ -52,7 +52,7 @@ export function createManualCompactionSummaryCaller(args: {
         } },
       });
       outcome = result.kind;
-      if (result.route === "platform") { model = PLATFORM_HOSTED_DEEPSEEK_FLASH_MODEL; providerName = "nolo"; }
+      if (result.route === "platform") { model = PLATFORM_HOSTED_MUSE_EMBER_1_1_MODEL; providerName = "nolo"; }
       if (result.kind === "success") return result.text;
       if (result.kind === "empty") return null;
       if (result.kind === "truncated") throw { code: "SUMMARY_TRUNCATED", stage: "decode" };

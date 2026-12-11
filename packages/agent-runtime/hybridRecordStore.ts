@@ -27,25 +27,23 @@ export type HybridRecordStore = {
 type HybridRecordStoreDeps = {
   db: HybridRecordKvDb;
   defaultServer: string;
-  fallbackServers?: string[];
   authToken?: string;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  /** Per-remote-read timeout in ms. Prevents a slow/dead cluster server from
-   * blocking the whole read for minutes. Defaults to undefined (no timeout). */
+  /** Remote-read timeout in ms. Prevents a slow/dead authoritative server from
+   * blocking the read indefinitely. Defaults to DEFAULT_HYBRID_READ_TIMEOUT_MS. */
   requestTimeoutMs?: number;
 };
 
 function resolveHybridServers(
   defaultServer: string,
-  preferredServerOrigin?: string | null,
-  fallbackServers: string[] = []
-) {
-  const raw = [
-    preferredServerOrigin || "",
-    defaultServer,
-    ...fallbackServers,
-  ].filter((value) => value.trim().length > 0);
-  return [...new Set(raw.map(normalizeServerOrigin))];
+  preferredServerOrigin?: string | null
+): string[] {
+  const target =
+    typeof preferredServerOrigin === "string" && preferredServerOrigin.trim().length > 0
+      ? preferredServerOrigin
+      : defaultServer;
+  const trimmed = target.trim();
+  return trimmed.length > 0 ? [normalizeServerOrigin(trimmed)] : [];
 }
 
 function normalizeHybridRecord(dbKey: string, record: any, serverOrigin?: string | null) {
@@ -148,35 +146,15 @@ export function shouldCacheHybridRemoteRecord(remoteRecord: any, localRecord: an
   return shouldReplaceWithHybridRecord(remoteRecord, localRecord);
 }
 
-export type SyncServersEnvLike = Record<string, string | undefined>;
-
-/**
- * Parse NOLO_SYNC_SERVERS: comma-separated extra site origins the runtime
- * should consult on local miss (e.g. "https://alpha.nolo.chat,https://us.nolo.chat").
- * Shared by CLI and desktop hybrid stores so extra sites behave identically
- * regardless of which runtime executes the agent.
- */
-export function parseSyncServersEnv(env: SyncServersEnvLike | undefined) {
-  const raw = env?.NOLO_SYNC_SERVERS?.trim();
-  if (!raw) return [];
-  return raw
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-}
-
-/** Read 路径远端 fallback 的整体预算（ms），requestTimeoutMs 未传时生效；0/负数=关闭超时。 */
+/** Read 路径单站点远端回源的超时预算（ms），requestTimeoutMs 未传时生效；0/负数=关闭超时。 */
 export const DEFAULT_HYBRID_READ_TIMEOUT_MS = 250;
 
 export function createHybridRecordStore(
   deps: HybridRecordStoreDeps
 ): HybridRecordStore {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  // PERF(H2): 本地 miss → 远端 fallback 需要超时保护。未显式配置时默认 250ms
-  // （整体预算，跨 server 共享）。注意语义：显式传 requestTimeoutMs（含 desktop
-  // 的 300s）也按「整体预算、超时=miss 不 advance」执行——per-server 单次超时
-  // 语义已并入共享预算；desktop 单 server 场景等价，多 server 下总预算从
-  // N×300s 收敛为 300s（如需放宽可调大 requestTimeoutMs）。
+  // PERF(H2): 本地 miss → 单权威站点远端回源超时保护。未显式配置时默认 250ms；
+  // requestTimeoutMs <= 0 → 关闭超时（保持历史行为）。
   const requestTimeoutMs = deps.requestTimeoutMs ?? DEFAULT_HYBRID_READ_TIMEOUT_MS;
 
   return {
@@ -186,61 +164,43 @@ export function createHybridRecordStore(
       if (normalizedLocalRecord && options?.remote !== true) return normalizedLocalRecord;
       if (options?.remote === false) return null;
 
-      // 远端 fallback 整体预算：每个 server 尝试只用剩余预算（AbortSignal.timeout）。
-      // 超时/失败沿用既有 miss 语义（进 catch → 下一个 server / 返回本地），
-      // 不新增重试；预算耗尽后不再发起新的远端请求，按 miss 返回本地结果。
-      // requestTimeoutMs <= 0 → 关闭超时（保持历史行为）。
+      const [server] = resolveHybridServers(
+        deps.defaultServer,
+        options?.preferredServerOrigin
+      );
+      if (!server) return normalizedLocalRecord ?? null;
+
       // 单次调用可用 options.timeoutMs 覆盖本次预算（仅接受有限正数，见类型注释），
-      // 未覆盖时沿用 store 级预算——其它调用方行为不变。
+      // 未覆盖时沿用 store 级预算；effectiveTimeoutMs <= 0 表示关闭超时。
       const effectiveTimeoutMs =
         typeof options?.timeoutMs === "number" &&
         Number.isFinite(options.timeoutMs) &&
         options.timeoutMs > 0
           ? options.timeoutMs
           : requestTimeoutMs;
-      const fallbackDeadlineMs =
-        effectiveTimeoutMs > 0 ? Date.now() + effectiveTimeoutMs : null;
 
-      for (const server of resolveHybridServers(
-        deps.defaultServer,
-        options?.preferredServerOrigin,
-        deps.fallbackServers
-      )) {
-        const remainingMs =
-          fallbackDeadlineMs === null
-            ? null
-            : fallbackDeadlineMs - Date.now();
-        if (remainingMs !== null && remainingMs <= 0) {
-          options?.onRemoteUnavailable?.();
-          break;
-        }
-
-        let remoteRecord = null;
-        try {
-          remoteRecord = await fetchHybridRemoteRecord({
-            dbKey,
-            server,
-            authToken: deps.authToken,
-            fetchImpl,
-            onUnavailable: options?.onRemoteUnavailable,
-            ...(remainingMs !== null
-              ? { signal: AbortSignal.timeout(remainingMs) }
-              : {}),
-          });
-        } catch {
-          options?.onRemoteUnavailable?.();
-          // network error or timeout: advance to the next server sequentially
-          continue;
-        }
-        if (!remoteRecord) continue;
-        if (shouldCacheHybridRemoteRecord(remoteRecord, localRecord)) {
-          await deps.db.put(dbKey, remoteRecord);
-          return remoteRecord;
-        }
-        return normalizedLocalRecord ?? remoteRecord;
+      let remoteRecord = null;
+      try {
+        remoteRecord = await fetchHybridRemoteRecord({
+          dbKey,
+          server,
+          authToken: deps.authToken,
+          fetchImpl,
+          onUnavailable: options?.onRemoteUnavailable,
+          ...(effectiveTimeoutMs > 0
+            ? { signal: AbortSignal.timeout(effectiveTimeoutMs) }
+            : {}),
+        });
+      } catch {
+        options?.onRemoteUnavailable?.();
+        return normalizedLocalRecord ?? null;
       }
-
-      return normalizedLocalRecord ?? null;
+      if (!remoteRecord) return normalizedLocalRecord ?? null;
+      if (shouldCacheHybridRemoteRecord(remoteRecord, localRecord)) {
+        await deps.db.put(dbKey, remoteRecord);
+        return remoteRecord;
+      }
+      return normalizedLocalRecord ?? remoteRecord;
     },
     write: async (dbKey, record) => {
       const nextRecord = normalizeHybridRecord(dbKey, record) ?? { dbKey };

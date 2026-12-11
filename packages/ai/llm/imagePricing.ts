@@ -3,7 +3,7 @@ import { findModelConfig } from "./providers";
 import { isPlatformHostedImageModel } from "./platformHosted";
 import type { Model } from "./types";
 
-export type ImageSizeKey = "1K" | "2K" | "4K";
+export type ImageSizeKey = "1K" | "2K" | "4K" | "8K";
 export type ImageQualityKey = "low" | "medium" | "high" | "auto";
 
 type ImagePricingModel = Pick<

@@ -1,4 +1,4 @@
-import { SpaceData } from "app/types";
+import { SpaceData } from "app-contracts/types";
 
 export type SpaceId = string;
 

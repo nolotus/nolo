@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
-import { useNavigate } from "app/routing";
-import { useTranslation } from "app/i18n/react";
-import { toast } from "app/utils/toast"
+import { useNavigate } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { toast } from "app-contracts/toast"
 import { useAppDispatch } from "app/store";
 import { useUserId } from "identity";
 import { createTable, addRow } from "./tableStore";

@@ -246,7 +246,28 @@ export interface CliSessionTurnResult extends CliExecuteResult {
   sessionId: string;
 }
 
+export const MAX_CLI_SESSIONS = 256;
+export const CLI_SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+
 const cliSessions = new Map<string, CliSessionState>();
+
+function touchCliSession(sessionId: string, session: CliSessionState): void {
+  cliSessions.delete(sessionId);
+  cliSessions.set(sessionId, session);
+}
+
+function pruneCliSessions(now: number): void {
+  for (const [id, session] of cliSessions) {
+    if (now - session.updatedAt > CLI_SESSION_TTL_MS) {
+      closeCliSession(id);
+    }
+  }
+  while (cliSessions.size >= MAX_CLI_SESSIONS) {
+    const oldestKey = cliSessions.keys().next().value;
+    if (oldestKey === undefined) break;
+    closeCliSession(oldestKey);
+  }
+}
 
 /**
  * Probe binaries for each CLI provider — mirrors spawn/exec targets in this module.
@@ -2001,6 +2022,12 @@ function getCliSessionOrThrow(sessionId: string): CliSessionState {
   if (!session) {
     throw new Error(`Unknown CLI session: "${sessionId}"`);
   }
+  if (Date.now() - session.updatedAt > CLI_SESSION_TTL_MS) {
+    closeCliSession(sessionId);
+    throw new Error(`Unknown CLI session: "${sessionId}"`);
+  }
+  session.updatedAt = Date.now();
+  touchCliSession(sessionId, session);
   return session;
 }
 
@@ -2046,6 +2073,8 @@ export function startCliSession(
     throw new Error(`Unknown CLI provider: "${provider}". Supported: ${Object.keys(EXECUTORS).join(", ")}`);
   }
 
+  const now = Date.now();
+  pruneCliSessions(now);
   const sessionId = randomUUID();
   cliSessions.set(sessionId, {
     sessionId,
@@ -2068,15 +2097,22 @@ export function startCliSession(
       thinkingBudget: options.thinkingBudget,
     },
     messages: [],
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   });
 
   return { sessionId, provider };
 }
 
 export function getCliSession(sessionId: string): CliSessionState | null {
-  return cliSessions.get(sessionId) ?? null;
+  const session = cliSessions.get(sessionId);
+  if (!session) return null;
+  if (Date.now() - session.updatedAt > CLI_SESSION_TTL_MS) {
+    closeCliSession(sessionId);
+    return null;
+  }
+  touchCliSession(sessionId, session);
+  return session;
 }
 
 export function closeCliSession(sessionId: string): boolean {
@@ -2222,7 +2258,7 @@ async function executeAgyAcpTurn(
 export async function prewarmCliSession(
   sessionId: string,
 ): Promise<{ ok: boolean; warm?: boolean; error?: string }> {
-  const session = cliSessions.get(sessionId);
+  const session = getCliSession(sessionId);
   if (!session) return { ok: false, error: `CLI session not found: ${sessionId}` };
   if (session.provider !== "agy" || !isAgyAcpEnabled(session.options.env)) {
     return { ok: true, warm: false };

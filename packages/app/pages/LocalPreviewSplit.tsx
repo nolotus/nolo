@@ -54,6 +54,13 @@ export default function LocalPreviewSplit({ children }: { children: React.ReactN
   return (
     <div
       className={`LocalPreviewSplit${previewOpen ? " LocalPreviewSplit--open LocalPreviewSplit--chat-narrow" : ""}`}
+      style={
+        previewOpen
+          ? ({
+              "--workbench-secondary-px": `${Math.round(preference.secondaryFraction * 100)}%`,
+            } as React.CSSProperties)
+          : undefined
+      }
     >
       <Suspense fallback={<DialogEntrySkeleton />}>
         <WorkbenchSplit

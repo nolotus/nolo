@@ -84,8 +84,11 @@ export function createDeviceAuthorizationProtocol(options: {
   return {
     check,
     get deadline() { return deadline; },
-    async start(clientName: string): Promise<DeviceAuthorizationStart> {
-      const { response, data } = await post('start', { clientName });
+    async start(clientName: string, startOptions?: { codeChallenge?: string }): Promise<DeviceAuthorizationStart> {
+      const { response, data } = await post('start', {
+        clientName,
+        ...(startOptions?.codeChallenge ? { codeChallenge: startOptions.codeChallenge } : {}),
+      });
       if (!response.ok) return fail('start_failed');
       const start = parseDeviceAuthorizationStart(data, origin);
       deadline = Math.min(deadline, now() + Math.min(start.expiresIn, 600) * 1000);

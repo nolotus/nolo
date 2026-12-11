@@ -220,6 +220,8 @@ export type TuiAction =
   | {
       type: "compact";
       dialogId: string;
+      /** Optional user focus instruction from `/compact <focus>`. */
+      focus?: string;
     }
   | {
       type: "learn-history";

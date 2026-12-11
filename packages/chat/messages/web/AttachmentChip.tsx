@@ -1,7 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import React, { memo } from "react";
 import { Paperclip as LuPaperclip } from "lucide-react";
-import { Link } from "app/routing";
+import { Link } from "app-contracts/routing";
 import { getCompactFileMetaLabel } from "app/utils/fileUtils";
 import { describeAttachmentCard, resolveAttachmentCardHref } from "../attachmentCardModel";
 import { fileItemStyles as fileStyles } from "./fileItemStyles";

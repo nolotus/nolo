@@ -163,7 +163,7 @@ import {
   Workflow as LuWorkflow,
   Zap as LuZap,
 } from "lucide-react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { Input } from "render/web/form/Input";
 import Button from "render/web/ui/Button";

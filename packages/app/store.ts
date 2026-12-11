@@ -20,7 +20,7 @@ import {
   attachSessionSnapshot,
   configureSessionSnapshot,
 } from "app/sessionSnapshot";
-import { selectRemoteServer, selectRemoteServers } from "app/settings/settingSlice";
+import { selectRemoteServer } from "app/settings/settingSlice";
 import {
   bindStoreSessionRuntime,
   createStoreSessionCore,
@@ -134,13 +134,16 @@ export const createAppStore = (options: CreateStoreOptions = {}): any => {
   // SSR（server/render、ssrPreload）不挂载快照：模块级单例在“每请求一个 store”
   // 的并发下会串扰（W2，2026-08-21 review）。客户端才有 window。
   if (typeof window !== "undefined") {
-    configureSessionSnapshot((state) => ({
-      token: selectIdentityToken(state) ?? null,
-      server: selectRemoteServer(state) || "",
-      balance: selectIdentityUserBalance(state),
-      userId: selectIdentityUserId(state) ?? null,
-      servers: selectRemoteServers(state),
-    }));
+    configureSessionSnapshot((state) => {
+      const server = selectRemoteServer(state) || "";
+      return {
+        token: selectIdentityToken(state) ?? null,
+        server,
+        balance: selectIdentityUserBalance(state),
+        userId: selectIdentityUserId(state) ?? null,
+        servers: server ? [server] : [],
+      };
+    });
     attachSessionSnapshot(created, getRuntimeServerStore(created)!.subscribe);
   }
   return created;
@@ -149,7 +152,7 @@ export const createAppStore = (options: CreateStoreOptions = {}): any => {
 const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
   const { dbInstance, tokenManager, preloadedState, preloadedRuntimeServer } = options;
   const { settings: legacySettings, db: preloadedDb } = preloadedState ?? {};
-  const { currentServer, syncServers, isAutoSync, userAuthorityRegistry } = legacySettings ?? {};
+  const { currentServer, userAuthorityRegistry } = legacySettings ?? {};
 
   // Bind durable explicit-sync mapping persistence to the same client DB.
   // Dynamic import avoids static cycles; best-effort when DB is present.
@@ -204,8 +207,6 @@ const createAppStoreInner = (options: CreateStoreOptions = {}): any => {
   const disposeRuntimeServer = bindStoreRuntimeServer(store, {
     ...initialRuntimeServer,
     ...(currentServer !== undefined ? { currentServer } : {}),
-    ...(syncServers !== undefined ? { syncServers } : {}),
-    ...(isAutoSync !== undefined ? { isAutoSync } : {}),
     userAuthorityRegistry,
     ...preloadedRuntimeServer,
   }, sessionCore);

@@ -1,4 +1,4 @@
-import serverDb from "database-engine/db";
+import { getServerAuthorityStore } from "database-engine/db";
 import {
   mergeAvailabilityDeadline,
   resolveAvailabilityAction,
@@ -86,9 +86,10 @@ export async function markAgentTemporarilyUnavailable(
 ): Promise<void> {
   const dbKey = typeof agent?.dbKey === "string" ? agent.dbKey : undefined;
   if (!dbKey || !Number.isFinite(nextAvailableAt)) return;
-  const current = await serverDb.get(dbKey).catch(() => null);
+  const store = getServerAuthorityStore();
+  const current = await store.get(dbKey).catch(() => null);
   if (!current || typeof current !== "object") return;
-  await serverDb.put(dbKey, {
+  await store.put(dbKey, {
     ...(current as Record<string, unknown>),
     nextAvailableAt: mergeAvailabilityDeadline(
       (current as Record<string, unknown>).nextAvailableAt,
@@ -103,10 +104,11 @@ export async function clearAgentTemporarilyUnavailable(
 ): Promise<void> {
   const dbKey = typeof agent?.dbKey === "string" ? agent.dbKey : undefined;
   if (!dbKey) return;
-  const current = await serverDb.get(dbKey).catch(() => null);
+  const store = getServerAuthorityStore();
+  const current = await store.get(dbKey).catch(() => null);
   if (!current || typeof current !== "object") return;
   // 无 deadline 时不写（避免每次成功响应都触发一次 put）。
   if (!("nextAvailableAt" in (current as Record<string, unknown>))) return;
   const { nextAvailableAt: _ignored, ...rest } = current as Record<string, unknown>;
-  await serverDb.put(dbKey, rest);
+  await store.put(dbKey, rest);
 }

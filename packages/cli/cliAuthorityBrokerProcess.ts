@@ -41,7 +41,7 @@ async function launchBroker(options: BrokerProcessOptions, detached: boolean): P
   const { endpoint, dbPath, metadataPath, healthPath } = options;
   if (!dbPath || !metadataPath || !healthPath) throw new Error("Missing authority broker paths");
   const entrypoint = isCompiledBinary() ? [] : [resolveCliEntrypointPath(import.meta.url)];
-  const { PATH, HOME, USERPROFILE, LOCALAPPDATA, SystemRoot, TMPDIR, TEMP, TMP } = process.env;
+  const { PATH, HOME, USERPROFILE, LOCALAPPDATA, SystemRoot, TMPDIR, TEMP, TMP, NOLO_SERVER_AUTHORITY_DRIVER } = process.env;
   const testOwned = testOwnedBroker();
   const child = spawn(getHostRuntimeExecutable(), [
     ...entrypoint, detached ? "__authority-broker-supervise" : "__authority-broker",
@@ -55,6 +55,7 @@ async function launchBroker(options: BrokerProcessOptions, detached: boolean): P
     env: {
       PATH, HOME, USERPROFILE, LOCALAPPDATA, SystemRoot, TMPDIR, TEMP, TMP,
       NOLO_HOME: dirname(dirname(resolve(dbPath))),
+      ...(NOLO_SERVER_AUTHORITY_DRIVER ? { NOLO_SERVER_AUTHORITY_DRIVER } : {}),
       ...(testOwned ? { NOLO_TEST_AUTHORITY_BROKER_LIFETIME: "1" } : {}),
     },
   });
@@ -173,7 +174,10 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
 }
 
 /** Foreground worker. It can also run under an OS service supervisor. */
-export async function runCliAuthorityBrokerProcess(args: string[]): Promise<void> {
+export async function runCliAuthorityBrokerProcess(
+  args: string[],
+  options?: { waitForClose?: boolean },
+): Promise<void> {
   const [endpoint, dbPath, metadataPath, healthPath, supervisor] = args;
   process.stdout.on("error", () => {}); // The initiating client may have exited.
   try {
@@ -183,27 +187,47 @@ export async function runCliAuthorityBrokerProcess(args: string[]): Promise<void
     if (!/^tcp:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint!)) {
       throw new Error("Authority broker must listen on IPv4 loopback");
     }
-    const [{ getOrCreateCliAuthorityBrokerServer }, { createLevelAuthorityStore }] = await Promise.all([
+    const [{ getOrCreateCliAuthorityBrokerServer }, { createAuthorityStoreForDriver, resolveServerStoreDriver }] = await Promise.all([
       import("../database-engine/cliAuthorityBrokerServer"),
-      import("../database-engine/levelAuthorityStore"),
+      import("../database-engine/serverStoreFactory"),
     ]);
+    const driver = resolveServerStoreDriver();
+    if (driver === "memory" && !testOwnedBroker()) {
+      throw new Error("Authority broker does not allow non-durable memory driver outside tests");
+    }
     const broker = await getOrCreateCliAuthorityBrokerServer({
       endpoint: endpoint!, dbPath: dbPath!, metadataPath, healthPath, keepProcessAlive: true,
       tls: await loadCliAuthorityBrokerTls(metadataPath!),
       ...(supervisor === String(process.ppid) ? { supervisorPid: process.ppid } : {}),
-      createStore: () => createLevelAuthorityStore(dbPath!),
+      createStore: () => createAuthorityStoreForDriver(driver, dbPath!),
     });
+    let resolveClosed: (() => void) | undefined;
+    const closed = options?.waitForClose
+      ? new Promise<void>((resolve) => {
+          resolveClosed = resolve;
+        })
+      : null;
+    let closing = false;
     const close = () => {
+      if (closing) return;
+      closing = true;
       if (testOwnedBroker()) process.stdin.destroy();
-      void broker.close().catch((error) => {
-        getLogger("cli.authorityBroker").error("Authority broker worker shutdown failed", error);
-        process.exit(1);
-      });
+      void broker.close()
+        .then(() => {
+          resolveClosed?.();
+        })
+        .catch((error) => {
+          getLogger("cli.authorityBroker").error("Authority broker worker shutdown failed", error);
+          process.exit(1);
+        });
     };
     process.once("SIGTERM", close);
     process.once("SIGINT", close);
     if (testOwnedBroker()) stopOnParentExit(close);
     process.stdout.write('{"ok":true}\n');
+    if (closed) {
+      await closed;
+    }
   } catch (error) {
     process.exitCode = 1;
     process.stdout.write(`${JSON.stringify({ ok: false, error: describeFailure(error) })}\n`);

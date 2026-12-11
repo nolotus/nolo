@@ -298,6 +298,9 @@ export async function handleDesktopPickFolder(
   if (env.NOLO_DESKTOP !== "1") {
     return json({ error: "Desktop runtime only" }, 404);
   }
+  if (!isTrustedDesktopSameOriginRequest(req, env)) {
+    return json({ ok: false, error: "Trusted Desktop request required" }, 403);
+  }
 
   let name: string | null = null;
   if (req.headers.get("content-type")?.includes("application/json")) {
@@ -309,9 +312,6 @@ export async function handleDesktopPickFolder(
     }
     if (!body || typeof body !== "object" || !("action" in body) || body.action !== "create") {
       return json({ ok: false, error: "Unknown folder action" }, 400);
-    }
-    if (!isTrustedDesktopSameOriginRequest(req, env)) {
-      return json({ ok: false, error: "Trusted Desktop request required" }, 403);
     }
     name = "name" in body && typeof body.name === "string" ? body.name.trim() : "";
     // One portable child name only. Never accept a path or overwrite an existing directory.

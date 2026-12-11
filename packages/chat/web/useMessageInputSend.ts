@@ -14,10 +14,10 @@ import {
   useState,
   type MutableRefObject,
 } from "react";
-import { useTranslation } from "app/i18n/react";
-import { useNavigate } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { useNavigate } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import {
   createDialog,
@@ -217,7 +217,7 @@ export type UseMessageInputSendArgs = {
   runtimeOptions?: AgentRuntimeOptions;
   imageUiConfig?: ImageUiConfig | null;
   imageAspectRatio: string | undefined;
-  imageSize: "1K" | "2K" | "4K" | undefined;
+  imageSize: "1K" | "2K" | "4K" | "8K" | undefined;
   selectedImageProfile: ImageProfileOption | undefined;
   canvasEditSelection: any;
   editingSession: EditingSession | null;
@@ -398,7 +398,7 @@ export function useMessageInputSend(args: UseMessageInputSendArgs) {
       }
 
       const result = await dispatch(
-        createDialog({ cybots: [nextAgentKey], skipGreeting: true })
+        createDialog({ agentKeys: [nextAgentKey], skipGreeting: true })
       ).unwrap();
 
       navigate(buildDialogUrl(result.dbKey, result.spaceId), {
@@ -431,7 +431,12 @@ export function useMessageInputSend(args: UseMessageInputSendArgs) {
     // `if (sendingGuardRef.current) return;` silently swallowed repeats when a
     // turn never settled. The turn lease (turnId/dialogKey/startedAt/phase) is
     // the single observable record shared by the resolver and the composer.
-    const lease = turnLeaseRef.current;
+    const rawLease = turnLeaseRef.current;
+    const lease =
+      rawLease &&
+      (!rawLease.dialogKey || rawLease.dialogKey === snap.currentDialogKey)
+        ? rawLease
+        : null;
     const leaseActive = lease !== null;
     const decisionIsSendPending =
       leaseActive && !snap.hasStreamingMessage && !snap.isLoopRunning;

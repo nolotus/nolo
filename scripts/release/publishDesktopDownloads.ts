@@ -386,44 +386,66 @@ const updates: Partial<Record<DesktopReleasePlatform, Awaited<ReturnType<typeof 
 // 已在 update.json 之前提前上传的对象名（清单引用名 ⇒ 不能留到清单之后）。
 const uploadedAliasNames = new Set<string>();
 
-for (const target of plan.primary) {
-  console.log(`[publish-desktop] Uploading ${target.uploadName}`);
-  await uploadFile({
-    config,
-    sourcePath: target.sourcePath,
-    uploadName: target.uploadName,
-  });
-  const updateJsonTarget = plan.updateMetadata[target.platform];
-  updates[target.platform] = await createDesktopReleaseArtifact({
-    sourcePath: target.sourcePath,
-    uploadName: target.uploadName,
-    publicBase: config.publicBase,
-    version,
-    buildSha,
-    publishedAt,
-    updateJsonSourcePath: updateJsonTarget?.sourcePath,
-    updateJsonUploadName: updateJsonTarget?.uploadName,
-  });
-}
+await Promise.all(
+  plan.primary.map(async (target) => {
+    console.log(`[publish-desktop] Uploading ${target.uploadName}`);
+    await uploadFile({
+      config,
+      sourcePath: target.sourcePath,
+      uploadName: target.uploadName,
+    });
+    const updateJsonTarget = plan.updateMetadata[target.platform];
+    updates[target.platform] = await createDesktopReleaseArtifact({
+      sourcePath: target.sourcePath,
+      uploadName: target.uploadName,
+      publicBase: config.publicBase,
+      version,
+      buildSha,
+      publishedAt,
+      updateJsonSourcePath: updateJsonTarget?.sourcePath,
+      updateJsonUploadName: updateJsonTarget?.uploadName,
+    });
+  }),
+);
 
-for (const aliasName of earlyAliasNames) {
-  const sourcePath = aliasSources.get(aliasName);
-  if (!sourcePath) continue;
-  console.log(
-    `[publish-desktop] Uploading referenced payload ${aliasName} before its update manifest`,
-  );
-  await uploadFile({ config, sourcePath, uploadName: aliasName });
-  uploadedAliasNames.add(aliasName);
-}
+await Promise.all(
+  earlyAliasNames.map(async (aliasName) => {
+    const sourcePath = aliasSources.get(aliasName);
+    if (!sourcePath) return;
+    console.log(
+      `[publish-desktop] Uploading referenced payload ${aliasName} before its update manifest`,
+    );
+    await uploadFile({ config, sourcePath, uploadName: aliasName });
+    uploadedAliasNames.add(aliasName);
+  }),
+);
 
-for (const target of orderedOptional) {
-  console.log(`[publish-desktop] Uploading optional ${target.uploadName}`);
-  await uploadFile({
-    config,
-    sourcePath: target.sourcePath,
-    uploadName: target.uploadName,
-  });
-}
+// Keep *-update.json strictly after all non-manifest optional payloads/sidecars,
+// while parallelizing within each phase to cut R2 publish wall time.
+const optionalPayloads = orderedOptional.filter((t) => !isDesktopUpdateManifestUploadName(t.uploadName));
+const optionalUpdateManifests = orderedOptional.filter((t) => isDesktopUpdateManifestUploadName(t.uploadName));
+
+await Promise.all(
+  optionalPayloads.map(async (target) => {
+    console.log(`[publish-desktop] Uploading optional ${target.uploadName}`);
+    await uploadFile({
+      config,
+      sourcePath: target.sourcePath,
+      uploadName: target.uploadName,
+    });
+  }),
+);
+
+await Promise.all(
+  optionalUpdateManifests.map(async (target) => {
+    console.log(`[publish-desktop] Uploading update manifest ${target.uploadName}`);
+    await uploadFile({
+      config,
+      sourcePath: target.sourcePath,
+      uploadName: target.uploadName,
+    });
+  }),
+);
 
 const nextManifest = mergeDesktopReleaseManifest({
   channel,

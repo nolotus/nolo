@@ -1,3 +1,4 @@
+import { assertPaidPlatformAgentApproval } from "../../ai/agent/platformPaidCall";
 import { prepareWorkspaceIsolation, rollbackWorkspaceIsolation, type WorkspaceIsolation } from "./workspaceIsolation";
 import { type McpApprovalHost } from "../mcp/mcpApprovalTransport";
 import { validateChildImagePaths, validateChildImages } from "./childRunImages";
@@ -173,6 +174,7 @@ export type CliAgentRunToolExecutorDeps = {
    */
   resolveAgentImageSupport?: (agentKey: string) => Promise<boolean>;
   resolveAgentModel?: (agentKey: string) => Promise<string | undefined>;
+  resolveAgentRequiresPaidApproval?: (agentKey: string) => Promise<boolean | undefined>;
   /**
    * 推理档自动联动的输入：目标 agent 记录里的真实 `provider` 与**已显式设置**的
    * `reasoning_effort`（两者从同一份生产 agent 记录读，避免分头解析出互相矛盾的
@@ -675,6 +677,13 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
       if (!imageSupport) throw new Error("image_model_unsupported: child model image capability is unsupported or unknown");
       await validateChildImages(imagePaths);
     }
+    let requiresPaidApproval: boolean | undefined;
+    try { requiresPaidApproval = await deps.resolveAgentRequiresPaidApproval?.(agentKey); } catch { /* 解析失败不阻断已知免费路径 */ }
+    assertPaidPlatformAgentApproval({
+      agentKey,
+      requiresPaidApproval,
+      userApprovedPlatformCredits: args.userApprovedPlatformCredits,
+    });
     const selectionCheck = assertDispatchSelectionAdmission({
       dimension: args.dimension,
       difficulty: args.difficulty,

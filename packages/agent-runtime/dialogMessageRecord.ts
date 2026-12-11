@@ -20,6 +20,9 @@ export function dialogMessageRecordToAgentRuntimeMessage(
     ...(typeof record.reasoning_content === "string"
       ? { reasoning_content: record.reasoning_content }
       : {}),
+    ...(Array.isArray(record.reasoning_items) && record.reasoning_items.length > 0
+      ? { reasoning_items: record.reasoning_items }
+      : {}),
     ...(typeof record.toolCallId === "string" ? { tool_call_id: record.toolCallId } : {}),
     ...(Array.isArray(record.tool_calls) ? { tool_calls: record.tool_calls } : {}),
     ...(record.toolPayload !== undefined ? { toolPayload: record.toolPayload } : {}),

@@ -67,11 +67,11 @@ export const MessageInputAttachmentsPanel = memo(
 export type MessageInputImageConfigPanelProps = {
   visible: boolean;
   aspectRatio: string | undefined;
-  imageSize: "1K" | "2K" | "4K" | undefined;
+  imageSize: "1K" | "2K" | "4K" | "8K" | undefined;
   imageProfileKey: string | undefined;
   imageUiConfig: ImageUiConfig;
   onAspectRatioChange: (value: string | undefined) => void;
-  onImageSizeChange: (value: "1K" | "2K" | "4K" | undefined) => void;
+  onImageSizeChange: (value: "1K" | "2K" | "4K" | "8K" | undefined) => void;
   onImageProfileChange: (value: string | undefined) => void;
 };
 

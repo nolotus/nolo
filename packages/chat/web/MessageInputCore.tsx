@@ -1,3 +1,4 @@
+import { useHasActiveBackgroundRun } from "./useAgentRuns";
 import { useDialogMessages } from "chat/messages/storeMessage";
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 // packages/chat/web/MessageInputCore.tsx
@@ -17,10 +18,10 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { useAppSelector, useAppDispatch } from "app/store";
 import { selectIdentityUserBalance, selectIdentityUserId } from "identity/selectors";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import {
   abortAllMessages,
   useCurrentDialogKey,
@@ -37,7 +38,6 @@ import { useAllToolRuns } from "ai/tools/toolRunStore";
 import { useMessageInputFiles } from "./useMessageInputFiles";
 import { takeStagedFilesForDialog } from "./stagedDialogFiles";
 import type { PendingImagePreview } from "./AttachmentsPreview";
-import { read, selectById } from "database/dbSlice";
 import { useOcrModel } from "app/settings/userPreferencesStore";
 import type { AgentRuntimeOptions } from "ai/agent/types";
 import { useIsMobile } from "app/hooks/useIsMobile";
@@ -48,9 +48,8 @@ import { useElementSizeVar } from "app/hooks/useElementSizeVar";
 import { shouldDeferEnterForIme } from "app/utils/ime";
 import { viewTransitionStyle, QUICK_CHAT_COMPOSER_VT_NAME } from "app/viewTransitions";
 import { runAttachmentViewTransition } from "./attachmentViewTransitions";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { getApproxPricePerImage, type ImageSizeKey } from "ai/llm/imagePricing";
-import { useFavoriteAgentIds } from "app/favorite/favoriteStore";
 import { decideMessageInputKeyAction } from "./messageInputKeyBehavior";
 import { useChatInput } from "chat/hooks/useChatInput";
 import {
@@ -62,7 +61,6 @@ import {
 import { useCanvasEditSelection } from "render/canvas/canvasEditContext";
 import {
   filterFavoriteAgentsByQuery,
-  resolveFavoriteAgentSummaries,
   type FavoriteAgentSummary,
   type ImageUiConfig,
   type ImageProfileOption,
@@ -175,42 +173,6 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
   const { currentServer, currentToken: token } =
     useRuntimeSnapshot();
   const ocrModel = useOcrModel();
-  const favoriteAgentIds = useFavoriteAgentIds();
-  // Primitive signature so effect deps stay stable across selector identity churn.
-  const favoriteAgentIdsSignature = useMemo(
-    () => favoriteAgentIds.join("|"),
-    [favoriteAgentIds]
-  );
-  const favoriteAgentIdList = useMemo(
-    () =>
-      favoriteAgentIdsSignature.length > 0
-        ? favoriteAgentIdsSignature.split("|")
-        : [],
-    [favoriteAgentIdsSignature]
-  );
-  const cachedFavoriteAgents = useAppSelector((state) =>
-    favoriteAgentIds.map((agentKey: string) => {
-      try {
-        return {
-          agentKey,
-          agent: (selectById(state, agentKey) as Agent | null) ?? null,
-        };
-      } catch {
-        return {
-          agentKey,
-          agent: null,
-        };
-      }
-    })
-  );
-  // Latest cache for skip-if-present checks without re-firing the load effect.
-  const cachedFavoriteAgentsRef = useRef(cachedFavoriteAgents);
-  useEffect(() => {
-    cachedFavoriteAgentsRef.current = cachedFavoriteAgents;
-  }, [cachedFavoriteAgents]);
-  const [loadedFavoriteAgentsByKey, setLoadedFavoriteAgentsByKey] = useState<
-    Record<string, Agent>
-  >({});
 
   const {
     text,
@@ -319,7 +281,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
   const [imageAspectRatio, setImageAspectRatio] = useState<string | undefined>(
     undefined
   );
-  const [imageSize, setImageSize] = useState<"1K" | "2K" | "4K" | undefined>(
+  const [imageSize, setImageSize] = useState<ImageSizeKey | undefined>(
     undefined
   );
   const [imageProfileKey, setImageProfileKey] = useState<
@@ -484,84 +446,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
     disabled: manualHeight != null,
   });
 
-  /**
-   * 根据收藏的 agentId 拉取 agent 的 name
-   */
-  useEffect(() => {
-    if (favoriteAgentIdList.length === 0) {
-      setLoadedFavoriteAgentsByKey({});
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadFavoriteAgents = async () => {
-      const results = await Promise.all(
-        favoriteAgentIdList.map(async (agentKey: string) => {
-          try {
-            const cachedEntry = cachedFavoriteAgentsRef.current.find(
-              (entry: any) => entry.agentKey === agentKey
-            );
-            if (cachedEntry?.agent) return null;
-
-            const agent = (await dispatch(
-              read({ dbKey: agentKey })
-            ).unwrap()) as Agent;
-            if (!agent || cancelled) return null;
-
-            return { agentKey, agent };
-          } catch (err) {
-            console.warn(
-              "[MessageInput] Failed to load favorite agent:",
-              agentKey,
-              err
-            );
-            return null;
-          }
-        })
-      );
-
-      if (!cancelled) {
-        setLoadedFavoriteAgentsByKey((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          for (const result of results) {
-            if (
-              result?.agentKey &&
-              result.agent &&
-              next[result.agentKey] !== result.agent
-            ) {
-              next[result.agentKey] = result.agent;
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
-      }
-    };
-
-    void loadFavoriteAgents();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [favoriteAgentIdList, dispatch]);
-
-  const favoriteAgents = useMemo(
-    () =>
-      resolveFavoriteAgentSummaries(
-        favoriteAgentIdList.map((agentKey: string) => ({
-          agentKey,
-          agent:
-            cachedFavoriteAgents.find(
-              (entry: any) => entry.agentKey === agentKey
-            )?.agent ??
-            loadedFavoriteAgentsByKey[agentKey] ??
-            null,
-        }))
-      ),
-    [cachedFavoriteAgents, favoriteAgentIdList, loadedFavoriteAgentsByKey]
-  );
+  const favoriteAgents = useMemo<FavoriteAgentSummary[]>(() => [], []);
 
   /**
    * 更新统一 suggestion 状态（@ 收藏助手 / / 命令补全）
@@ -1049,14 +934,23 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
 
   const imageConfigSummary = useMemo(() => {
     if (!showImageConfigRow) return undefined;
-    const parts = [imageAspectRatio, imageSize].filter(Boolean);
-    return parts.length > 0 ? parts.join(" · ") : "Image";
-  }, [showImageConfigRow, imageAspectRatio, imageSize]);
+    const parts: string[] = [];
+    if (imageAspectRatio) parts.push(imageAspectRatio);
+    if (imageSize) parts.push(imageSize);
+    if (typeof resolvedImageUiConfig?.pricePerImage === "number") {
+      parts.push(`~${resolvedImageUiConfig.pricePerImage.toFixed(2)} ${t("imagePriceShortUnit", "积分/张")}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : t("imageConfigDefaultShort", "默认参数");
+  }, [showImageConfigRow, imageAspectRatio, imageSize, resolvedImageUiConfig?.pricePerImage, t]);
 
   const totalAttachmentCount =
     (imgPreviews?.length ?? 0) + (pendingFilesWithStatus?.length ?? 0);
 
-  const [drawerExpanded, setDrawerExpanded] = useState(true);
+  // 无附件/网页上下文时默认收起为单行紧凑摘要栏，减少输入框纵向占位；
+  // 添加附件时自动展开，点击摘要栏可随时展开调整比例/清晰度/模式。
+  const [drawerExpanded, setDrawerExpanded] = useState(
+    () => totalAttachmentCount > 0 || Boolean(browseContext?.url)
+  );
   const prevAttachmentCountRef = useRef(totalAttachmentCount);
 
   useEffect(() => {
@@ -1129,8 +1023,13 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
     "正在编辑历史消息，发送后将丢弃其后的消息。系统可能需要重新读取部分对话内容。"
   );
 
+  const hasActiveBackgroundRun = useHasActiveBackgroundRun(currentDialogId);
   const placeholder =
-    processingCount > 0 ? t("waitForProcessing") : t("messageOrFileHere");
+    processingCount > 0
+      ? t("waitForProcessing")
+      : hasActiveBackgroundRun
+        ? t("backgroundRunHandoffPlaceholder", "后台任务执行中，输入消息将在当前轮次后继续…")
+        : t("messageOrFileHere");
   const composerVtStyle = viewTransitionStyle(QUICK_CHAT_COMPOSER_VT_NAME);
 
   return (

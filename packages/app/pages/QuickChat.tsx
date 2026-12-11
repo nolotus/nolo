@@ -11,6 +11,8 @@ import {
   ArrowUp as LuArrowUp,
   LayoutGrid as LuLayoutGrid,
   Download as LuDownload,
+  Plug as LuPlug,
+  Brain as LuBrain,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "app/store";
 import { selectResolvedDefaultAgentId } from "app/settings/settingNormalizers";
@@ -368,6 +370,12 @@ const QuickChat: React.FC<QuickChatProps> = ({
         navigate(AppRoutePaths.CLIENT_DOWNLOADS);
         return;
       }
+      if (chip.action === "mcp") {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("nolo:open-mcp-connect"));
+        }
+        return;
+      }
       setDraft(chip.prompt);
       // 专职入口不再写死专用内置 Agent：沿用用户在输入框当前选中的 Agent
       // （无选中则由 runtime 走默认档 nolo 本体），只把「内置专职技能」作为
@@ -584,6 +592,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
         </Suspense>
       </QuickChatChunkErrorBoundary>
       {!isCompact && <QuickChatChips onChipClick={handleChipClick} showDownload={!isDesktopApp} />}
+      {!isCompact && isEmptyState && <QuickChatStarterCards onSelect={handleChipClick} />}
     </div>
   );
 };
@@ -747,7 +756,8 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
 type QuickChatChipAction =
   | { action: "prompt"; prompt: string }
   | { action: "specialist"; skillSlug: SpecialistSkillSlug; prompt: string }
-  | { action: "download" };
+  | { action: "download" }
+  | { action: "mcp" };
 
 interface QuickChatChip {
   key: string;
@@ -799,6 +809,12 @@ const QuickChatChips: React.FC<QuickChatChipsProps> = ({
           prompt: t("quickChat.chipCreateAppPrompt", "帮我创建一个应用"),
         },
       },
+      {
+        key: "connectMcp",
+        label: t("quickChat.chipConnectMcp", "接入 MCP"),
+        icon: <LuPlug size={16} aria-hidden="true" />,
+        action: { action: "mcp" as const },
+      },
     ],
     [showDownload, t]
   );
@@ -814,6 +830,76 @@ const QuickChatChips: React.FC<QuickChatChipsProps> = ({
         >
           {chip.icon}
           <span>{chip.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+};
+
+
+const QuickChatStarterCards: React.FC<{
+  onSelect: (action: QuickChatChipAction) => void;
+}> = ({ onSelect }) => {
+  const { t } = useTranslation();
+
+  const cards = useMemo(
+    () => [
+      {
+        key: "starter-app",
+        icon: <LuLayoutGrid size={16} aria-hidden="true" />,
+        tag: t("quickChat.starterAppTag", "原生使用"),
+        title: t("quickChat.starterAppTitle", "建第一个私有看板"),
+        desc: t("quickChat.starterAppDesc", "用自然语言直接建表并部署个人电费/开支看板，仅自己可见。"),
+        action: {
+          action: "specialist" as const,
+          skillSlug: "nolo-app" as const,
+          prompt: t(
+            "quickChat.starterAppPrompt",
+            "帮我建一张家庭月度开支与电费记录表，再生成一个只有我能看的趋势看板并部署。"
+          ),
+        },
+      },
+      {
+        key: "starter-mcp",
+        icon: <LuPlug size={16} aria-hidden="true" />,
+        tag: t("quickChat.starterMcpTag", "跨模型底座"),
+        title: t("quickChat.starterMcpTitle", "接入你正在用的 AI"),
+        desc: t("quickChat.starterMcpDesc", "30 秒把 Nolo 的记忆、表格与微应用通过 MCP 连进 Gemini / Claude / Cursor。"),
+        action: { action: "mcp" as const },
+      },
+      {
+        key: "starter-memory",
+        icon: <LuBrain size={16} aria-hidden="true" />,
+        tag: t("quickChat.starterMemoryTag", "长期沉淀"),
+        title: t("quickChat.starterMemoryTitle", "写下第一条长期记忆"),
+        desc: t("quickChat.starterMemoryDesc", "记录你的职业、偏好与常用技术栈，以后无论换哪个模型都不用重头教。"),
+        action: {
+          action: "prompt" as const,
+          prompt: t(
+            "quickChat.starterMemoryPrompt",
+            "请帮我把以下个人背景和沟通偏好存入长期记忆，以后跨对话和外部 AI 都按这个标准配合我："
+          ),
+        },
+      },
+    ],
+    [t]
+  );
+
+  return (
+    <div className="quick-chat-starters" data-testid="quick-chat-starters">
+      {cards.map((card) => (
+        <button
+          key={card.key}
+          type="button"
+          className="quick-chat-starter-card"
+          onClick={() => onSelect(card.action)}
+        >
+          <div className="quick-chat-starter-card__top">
+            <span className="quick-chat-starter-card__icon">{card.icon}</span>
+            <span className="quick-chat-starter-card__tag">{card.tag}</span>
+          </div>
+          <strong className="quick-chat-starter-card__title">{card.title}</strong>
+          <p className="quick-chat-starter-card__desc">{card.desc}</p>
         </button>
       ))}
     </div>

@@ -1,7 +1,7 @@
 import "./Lab.css";
 import React, { useState } from "react";
 import { object, string, pipe, minLength, email, number, minValue, maxValue, optional } from "valibot";
-import { useForm } from "form/useForm";
+import { useForm } from "render/form/useForm";
 import { useAppSelector } from "app/store";
 import { useWebTheme } from "app/theme/webTheme";
 import Button from "render/web/ui/Button";

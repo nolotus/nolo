@@ -57,10 +57,17 @@ export type ResponseFunctionCallOutput = {
   call_id: string;
   output: string | Array<ResponseFunctionCallOutputItem>;
 };
-type ResponseReasoning = {
-  type: "reasoning";
-  content: Array<{ type: "reasoning_text"; text: string }>;
-};
+type ResponseReasoning =
+  | {
+      type: "reasoning";
+      content: Array<{ type: "reasoning_text"; text: string }>;
+    }
+  | {
+      type: "reasoning";
+      id?: string;
+      encrypted_content: string;
+      summary: Array<unknown>;
+    };
 
 export type ResponseInputItem =
   | ResponseInputMessage
@@ -173,8 +180,18 @@ export const toResponsesTools = (tools: any[] | undefined): any[] | undefined =>
 
 export const convertMessagesToResponsesInput = (
   messages: Array<
-    | (Pick<Message, "role" | "content" | "tool_calls" | "tool_call_id"> & { reasoning_content?: unknown })
-    | { role: string; content?: any; tool_calls?: any; tool_call_id?: string; reasoning_content?: unknown }
+    | (Pick<Message, "role" | "content" | "tool_calls" | "tool_call_id"> & {
+        reasoning_content?: unknown;
+        reasoning_items?: unknown;
+      })
+    | {
+        role: string;
+        content?: any;
+        tool_calls?: any;
+        tool_call_id?: string;
+        reasoning_content?: unknown;
+        reasoning_items?: unknown;
+      }
   >,
   options?: { stripReasoningContent?: boolean; replayReasoningPlaceholder?: string; supportsToolImages?: boolean; maxImagesPerRequest?: number },
 ): ResponseInputItem[] => {
@@ -256,7 +273,30 @@ export const convertMessagesToResponsesInput = (
       : hasReplayableToolCalls && options?.replayReasoningPlaceholder?.trim()
         ? options.replayReasoningPlaceholder
         : undefined;
-    if (role === "assistant" && !options?.stripReasoningContent && reasoningText) {
+    const rawReasoningItems = message.reasoning_items;
+    const encryptedReasoningItems =
+      role === "assistant" &&
+      !options?.stripReasoningContent &&
+      Array.isArray(rawReasoningItems)
+        ? rawReasoningItems.filter(
+            (item): item is { id?: string; encrypted_content: string } =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as { encrypted_content?: unknown }).encrypted_content === "string" &&
+              (item as { encrypted_content: string }).encrypted_content.length > 0,
+          )
+        : [];
+    if (encryptedReasoningItems.length > 0) {
+      for (const item of encryptedReasoningItems) {
+        const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : undefined;
+        input.push({
+          type: "reasoning",
+          ...(id ? { id } : {}),
+          encrypted_content: item.encrypted_content,
+          summary: [],
+        });
+      }
+    } else if (role === "assistant" && !options?.stripReasoningContent && reasoningText) {
       // 数组 content（reasoning_text parts）是 OpenAI 官方与 DeepSeek 官方
       // Responses API 都接受的格式；字符串 content 会被 DeepSeek 拒绝
       // （serde "expected a sequence"，实测 400）。
@@ -648,4 +688,32 @@ export const convertResponsesToolsToChatCompletions = (
     });
   }
   return out;
+};
+
+/**
+ * Extract stateless encrypted reasoning items from a Responses API envelope
+ * (`response.output[]` items with `type === "reasoning"` and non-empty
+ * `encrypted_content`). Used to preserve multi-turn reasoning continuity on
+ * stateless (`store: false`) Responses models such as Meta Muse Ember 1.1.
+ */
+export const extractEncryptedReasoningItemsFromResponseOutput = (
+  response: unknown,
+): Array<{ id?: string; encrypted_content: string }> => {
+  const output = isRecord(response) ? response.output : undefined;
+  if (!Array.isArray(output)) return [];
+  const items: Array<{ id?: string; encrypted_content: string }> = [];
+  for (const item of output) {
+    if (!isRecord(item) || item.type !== "reasoning") continue;
+    const encryptedContent =
+      typeof item.encrypted_content === "string" && item.encrypted_content.length > 0
+        ? item.encrypted_content
+        : undefined;
+    if (!encryptedContent) continue;
+    const id = asOptionalTrimmedString(item.id);
+    items.push({
+      ...(id ? { id } : {}),
+      encrypted_content: encryptedContent,
+    });
+  }
+  return items;
 };

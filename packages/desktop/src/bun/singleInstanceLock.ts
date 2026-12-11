@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type AddressInfo, type Server } from "node:net";
 import { dirname, join } from "node:path";
 
@@ -145,19 +145,48 @@ export function acquireDesktopInstanceLock({
   const attempts = Math.max(1, maxAttempts);
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const payload: LockRecord = {
+      pid,
+      port,
+      ...(focusPort !== undefined ? { focusPort } : {}),
+      ...(focusToken ? { focusToken } : {}),
+      startedAt: now().toISOString(),
+    };
+    const serialized = JSON.stringify(payload);
+    const tempPath = join(
+      channelDir,
+      `.desktop-instance.lock.${pid}.${randomBytes(6).toString("hex")}.tmp`,
+    );
     try {
-      const fd = openSync(lockPath, "wx", 0o600);
+      // Write full JSON to a private temp file first, then atomically hard-link to
+      // lockPath so a concurrent launcher can never observe a 0-byte O_EXCL file
+      // and misclassify a live holder as corrupt/stale.
+      writeFileSync(tempPath, serialized, { mode: 0o600 });
       try {
-        const payload: LockRecord = {
-          pid,
-          port,
-          ...(focusPort !== undefined ? { focusPort } : {}),
-          ...(focusToken ? { focusToken } : {}),
-          startedAt: now().toISOString(),
-        };
-        writeFileSync(fd, JSON.stringify(payload));
+        linkSync(tempPath, lockPath);
+      } catch (linkError: any) {
+        if (linkError?.code === "EEXIST") throw linkError;
+        if (
+          linkError?.code === "EXDEV" ||
+          linkError?.code === "EPERM" ||
+          linkError?.code === "ENOTSUP" ||
+          linkError?.code === "EOPNOTSUPP"
+        ) {
+          const fd = openSync(lockPath, "wx", 0o600);
+          try {
+            writeFileSync(fd, serialized);
+          } finally {
+            closeSync(fd);
+          }
+        } else {
+          throw linkError;
+        }
       } finally {
-        closeSync(fd);
+        try {
+          rmSync(tempPath, { force: true });
+        } catch {
+          // Best-effort temp cleanup.
+        }
       }
 
       let released = false;
@@ -176,6 +205,11 @@ export function acquireDesktopInstanceLock({
         },
       };
     } catch (error: any) {
+      try {
+        rmSync(tempPath, { force: true });
+      } catch {
+        // Best-effort temp cleanup.
+      }
       if (error?.code !== "EEXIST") throw error;
 
       const live = liveHolderFromLock(lockPath, pidAlive);

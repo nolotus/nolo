@@ -1,3 +1,4 @@
+import { resolveDynamicToolsForMessages } from "../../../agent-runtime/dynamicToolDiscovery";
 /**
  * transport 分支：Codex OAuth —— /backend-api/codex/responses wire
  *
@@ -150,6 +151,7 @@ export const resolveCodexOAuthTransport: ProviderResolver = async (ctx) => {
       model: agentConfig.model ?? "gpt-5.6-sol",
       hasApiKey: true,
     });
+    ctx.onExposedToolsResolved?.(tools);
     return {
       transport: "codex-responses",
       model: agentConfig.model || "gpt-5.6-sol",
@@ -179,7 +181,7 @@ export const resolveCodexOAuthTransport: ProviderResolver = async (ctx) => {
             model: agentConfig.model || "gpt-5.6-sol",
             messages,
             stream: false,
-            ...(tools.length > 0 ? { tools } : {}),
+            ...(tools.length > 0 ? { tools: ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, messages, ctx.loadedColdTools) : tools } : {}),
             ...(options?.reasoning_effort ? { reasoning_effort: options.reasoning_effort } : {}),
           },
           sessionKey: resolveSessionKey({ dialogId: options?.dialogId }),

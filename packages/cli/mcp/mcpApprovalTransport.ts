@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
+import { clonePlainValue } from "core/clonePlainValue";
 import type { McpExecutionBridgeDependencies } from "../../agent-runtime/mcpExecutionBridge";
 import type { OriginShellApprovalBinding } from "../client/originShellApprovalBridge";
 import { bindInheritedApprovalLifetime, sendInheritedApproval, type InheritedApprovalChannel } from "../client/inheritedApprovalChannel";
@@ -53,7 +54,7 @@ export function attachMcpApprovalHost(channel: InheritedApprovalChannel, host: M
     let preview: Preview;
     try {
       if (typeof m.snapshot !== "string" || JSON.stringify(m.preview).length > 262144) throw new Error("invalid preview");
-      preview = structuredClone(m.preview);
+      preview = clonePlainValue(m.preview);
       if (m.runId !== binding.runId || !valid(preview, binding) || snapshot(preview) !== m.snapshot) throw new Error("binding mismatch");
     } catch { send({ type: "decision", id: m.id, runId: binding.runId, snapshot: m.snapshot, decision: "deny" }); return; }
     const controller = new AbortController();
@@ -125,7 +126,7 @@ export function createMcpApprovalChild(channel: InheritedApprovalChannel) {
     });
     if (closed || !binding) return "unavailable";
     if (signal.aborted || !valid(input, binding)) return "deny";
-    const preview = structuredClone(input), id = randomUUID(), digest = snapshot(preview);
+    const preview = clonePlainValue(input), id = randomUUID(), digest = snapshot(preview);
     return new Promise(resolve => {
       const abort = () => { send({ type: "cancel", id }); finish("deny"); };
       const timer = setTimeout(abort, Math.max(0, preview.expiresAt - Date.now()));

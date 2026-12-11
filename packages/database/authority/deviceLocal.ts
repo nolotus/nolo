@@ -125,7 +125,7 @@ export const isDeviceLocalDialogOrAgent = (input: {
   dbKey?: string | null;
   userId?: string | null;
   agentKey?: string | null;
-  cybots?: readonly string[] | null;
+  agentKeys?: readonly string[] | null;
   primaryAgentKey?: string | null;
 }): boolean => {
   if (isDeviceLocalOwnerId(input.userId)) return true;
@@ -134,8 +134,8 @@ export const isDeviceLocalDialogOrAgent = (input: {
   if (input.primaryAgentKey && isDeviceLocalDbKey(input.primaryAgentKey)) {
     return true;
   }
-  if (Array.isArray(input.cybots)) {
-    for (const key of input.cybots) {
+  if (Array.isArray(input.agentKeys)) {
+    for (const key of input.agentKeys) {
       if (typeof key === "string" && isDeviceLocalDbKey(key)) return true;
     }
   }
@@ -150,6 +150,6 @@ export const canChatDeviceLocalWithoutLogin = (input: {
   dbKey?: string | null;
   userId?: string | null;
   agentKey?: string | null;
-  cybots?: readonly string[] | null;
+  agentKeys?: readonly string[] | null;
   primaryAgentKey?: string | null;
 }): boolean => isDeviceLocalDialogOrAgent(input);

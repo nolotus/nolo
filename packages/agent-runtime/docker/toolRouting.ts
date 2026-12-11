@@ -1,4 +1,5 @@
 import type { AgentRunGrant } from "../runGrant";
+import { clonePlainValue } from "../clonePlainValue";
 import type { ExecutionTicket } from "../executionBackend";
 import { isDestructiveShellCommand } from "./destructiveShellPolicy";
 import { buildPrimaryExecutionTicket } from "./executionTicket";
@@ -107,7 +108,7 @@ export function createDockerToolChannel(
             try {
                 // A backend cannot mutate authority retained for subsequent calls.
                 return await backend.execute({
-                    ticket: structuredClone(ticket),
+                    ticket: clonePlainValue(ticket),
                     command: args.command,
                     ...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
                     ...(signal ? { signal } : {}),
@@ -128,7 +129,7 @@ export function createDockerToolChannel(
 
         try {
             const rawResult = await backend.execute({
-                ticket: structuredClone(ticket),
+                ticket: clonePlainValue(ticket),
                 kind: "command",
                 argv: invocation.argv,
                 command: invocation.argv.join(" "),

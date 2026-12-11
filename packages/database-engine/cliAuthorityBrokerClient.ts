@@ -4,6 +4,7 @@ import type {
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
   AuthorityStore,
+  AuthorityStoreCapabilities,
 } from "./authorityStoreTypes";
 import {
   CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
@@ -154,6 +155,7 @@ function outdatedBrokerError(options: BrokerUpgradeContext, version?: number) {
 type BrokerInvokeOptions = BrokerUpgradeContext & { invoke: CliAuthorityBrokerRequestInvoker };
 
 export type CliAuthorityBrokerClientOptions = BrokerInvokeOptions & {
+  capabilities?: AuthorityStoreCapabilities;
   location?: string;
   status?: string;
   iteratorPageSize?: number;
@@ -807,6 +809,9 @@ export function createCliAuthorityBrokerClient(
     );
 
   return {
+    get capabilities() {
+      return options.capabilities ?? { durable: true, atomicBatch: true };
+    },
     get location() {
       return options.location ?? options.endpoint;
     },

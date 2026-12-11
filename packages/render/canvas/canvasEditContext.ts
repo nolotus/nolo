@@ -13,12 +13,22 @@ export type CanvasEditSelection = {
 };
 
 const CANVAS_EDIT_SELECTION_EVENT = "nolo:canvas-edit-selection";
+export const MAX_QUEUED_PATCHES_PER_MESSAGE = 64;
+export const MAX_QUEUED_PATCH_MESSAGES = 128;
 
 let currentSelection: CanvasEditSelection | null = null;
 let pendingSelection: CanvasEditSelection | null = null;
 const listeners = new Set<(selection: CanvasEditSelection | null) => void>();
 const patchListeners = new Map<string, Set<(events: CanvasEvent[]) => void>>();
 const queuedPatches = new Map<string, CanvasEvent[][]>();
+
+export function __getQueuedCanvasPatchMessageCountForTest(): number {
+  return queuedPatches.size;
+}
+
+export function __getQueuedCanvasPatchCountForTest(sourceMessageId: string): number {
+  return queuedPatches.get(sourceMessageId)?.length ?? 0;
+}
 
 export function publishCanvasEditSelection(
   selection: CanvasEditSelection | null
@@ -73,13 +83,30 @@ export function publishCanvasMessagePatch(
 ) {
   if (!events.length) return;
 
-  const queued = queuedPatches.get(sourceMessageId) ?? [];
-  queued.push(events);
-  queuedPatches.set(sourceMessageId, queued);
+  let queued = queuedPatches.get(sourceMessageId);
+  if (queued) {
+    // Refresh LRU recency so actively edited canvases are evicted last.
+    queuedPatches.delete(sourceMessageId);
+    queuedPatches.set(sourceMessageId, queued);
+  } else {
+    while (queuedPatches.size >= MAX_QUEUED_PATCH_MESSAGES) {
+      const oldestMessageId = queuedPatches.keys().next().value;
+      if (oldestMessageId === undefined) break;
+      queuedPatches.delete(oldestMessageId);
+    }
+    queued = [];
+    queuedPatches.set(sourceMessageId, queued);
+  }
 
-  patchListeners
-    .get(sourceMessageId)
-    ?.forEach((listener) => listener(events));
+  queued.push(events);
+  if (queued.length > MAX_QUEUED_PATCHES_PER_MESSAGE) {
+    queued.splice(0, queued.length - MAX_QUEUED_PATCHES_PER_MESSAGE);
+  }
+
+  const activeListeners = patchListeners.get(sourceMessageId);
+  if (activeListeners && activeListeners.size > 0) {
+    activeListeners.forEach((listener) => listener(events));
+  }
 }
 
 export function subscribeCanvasMessagePatches(
@@ -90,9 +117,14 @@ export function subscribeCanvasMessagePatches(
   listenersForMessage.add(listener);
   patchListeners.set(sourceMessageId, listenersForMessage);
 
-  queuedPatches
-    .get(sourceMessageId)
-    ?.forEach((events) => listener(events));
+  const queued = queuedPatches.get(sourceMessageId);
+  if (queued) {
+    // Keep bounded replay log intact so virtual-scroll remounts and React
+    // StrictMode double-effects do not lose applied canvas patches.
+    queuedPatches.delete(sourceMessageId);
+    queuedPatches.set(sourceMessageId, queued);
+    queued.forEach((events) => listener(events));
+  }
 
   return () => {
     listenersForMessage.delete(listener);

@@ -1,7 +1,7 @@
-import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app-contracts/storeRuntimeServer";
 import { useCallback, useEffect, useState } from "react";
-import { useTranslation } from "app/i18n/react";
-import { toast } from "app/utils/toast"
+import { useTranslation } from "app-contracts/i18n/react";
+import { toast } from "app-contracts/toast"
 
 import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
@@ -78,7 +78,7 @@ export function useTableShareActions({
     setShareStateError(null);
     try {
       const nextState = await loadTableShareState({
-        currentServer,
+        server: currentServer,
         userId,
         token: currentToken,
         tableDbKey: tableMeta.dbKey,
@@ -169,9 +169,7 @@ export function useTableShareActions({
       ? `${t("tableShareReplicationIssue")}: ${
           tableShareState.communityShare.lastReplicationError
         }`
-      : tableShareState?.communityShare?.replicationDirtyAt
-        ? t("tableShareReplicationLag")
-        : null;
+      : null;
 
   const canPublishCommunityShare =
     !isPublishingShare &&

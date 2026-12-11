@@ -5,7 +5,7 @@
  * share exact route paths, auth modes, and runtime Valibot schemas.
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const VERSION_API_PATHS = Object.freeze({
   save: "/api/version/save",

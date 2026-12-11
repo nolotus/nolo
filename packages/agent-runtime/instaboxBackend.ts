@@ -37,6 +37,7 @@
  * 全程零真实网络、零真实等待。
  */
 
+import { clonePlainValue } from "./clonePlainValue";
 import type {
   ExecutionBackend,
   ExecutionBackendDescriptor,
@@ -437,7 +438,7 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
           !Number.isSafeInteger(a.generation) || a.generation < 0) {
         throw new InstaboxBackendError("instabox_invalid_config", "invalid recovery binding");
       }
-      this.#recovery = { ...options.recovery, authority: structuredClone(a) };
+      this.#recovery = { ...options.recovery, authority: clonePlainValue(a) };
     }
     const apiKey = options.apiKey?.trim() ?? "";
     const templateId = options.templateId?.trim() ?? "";
@@ -455,8 +456,8 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
         "creation plan is required: a plan-less create would bypass the billing gate",
       );
     }
-    this.#creationPlan = options.creationPlan ? structuredClone(options.creationPlan) : undefined;
-    this.#freeOrgObservation = options.freeOrgObservation ? structuredClone(options.freeOrgObservation) : undefined;
+    this.#creationPlan = options.creationPlan ? clonePlainValue(options.creationPlan) : undefined;
+    this.#freeOrgObservation = options.freeOrgObservation ? clonePlainValue(options.freeOrgObservation) : undefined;
     this.#billingPolicy = options.billingPolicy ?? "free-only";
     this.#deleteMachineImpl = options.deleteMachineImpl;
     this.#apiKey = apiKey;
@@ -563,7 +564,7 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
       context.record = {
         version: 1, recordId: crypto.randomUUID(), revision: 0,
         ...authority, accountId: this.#recovery.accountId, provider: "instabox",
-        baseUrl: this.#baseUrl, plan: structuredClone(plan),
+        baseUrl: this.#baseUrl, plan: clonePlainValue(plan),
         billingPolicy: this.#billingPolicy, persistentDiskGiB: expectedSpec.persistentDiskGiB,
         create: { method: "POST", path: "/machines", body: JSON.stringify(createBody),
           idempotencyKey: createKey, requestedAt, state: "submitted-unknown" },
@@ -1177,7 +1178,7 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
     // fresh record may resume; never silently retry a stale/uncertain snapshot.
     const task = previous.then(async () => {
       const revision = record.revision;
-      const next = structuredClone({ ...record, revision: revision + 1 });
+      const next = clonePlainValue({ ...record, revision: revision + 1 });
       try {
         await this.#recovery!.store.save(next, revision);
         record.revision = next.revision;
@@ -1261,7 +1262,7 @@ export class InstaboxBackend implements Omit<ExecutionBackend, "release"> {
     if (this.#leases.has(leaseId)) throw this.#withRecovery(new InstaboxBackendError("instabox_lease_mismatch"), record);
     this.#leases.set(leaseId, {
       ciWritableRoots: [],
-      recovery: structuredClone(record), machineId, ticketId: record.ticketId, grantId: record.grantId,
+      recovery: clonePlainValue(record), machineId, ticketId: record.ticketId, grantId: record.grantId,
       requestedAt: record.create.requestedAt, readyAt: this.#now(),
       createOperationId: record.createOperationId ?? "", usageBaselineRunningMs: null,
       releasedAt: null, releaseOutcome: null, stopState: "unknown", stopAccepted: record.stop.accepted,

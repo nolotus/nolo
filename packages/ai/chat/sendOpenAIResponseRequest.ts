@@ -387,7 +387,6 @@ export const sendOpenAIResponseRequest = async ({
       thinkContent: state.reasoning,
       role: "assistant",
       agentKey: agentConfig.dbKey,
-      cybotKey: agentConfig.dbKey,
       ...(asOptionalTrimmedString(agentConfig?.name)
         ? { agentName: asOptionalTrimmedString(agentConfig?.name) }
         : {}),
@@ -452,7 +451,6 @@ export const sendOpenAIResponseRequest = async ({
           thinkContent: state.reasoning,
           role: "assistant",
           agentKey: agentConfig.dbKey,
-          cybotKey: agentConfig.dbKey,
           ...(asOptionalTrimmedString(agentConfig?.name)
             ? { agentName: asOptionalTrimmedString(agentConfig?.name) }
             : {}),
@@ -546,7 +544,7 @@ export const sendOpenAIResponseRequest = async ({
           content: selfHealContent,
           toolCallId: callId,
           thinkContent: "",
-          cybotKey: agentConfig.dbKey,
+          agentKey: agentConfig.dbKey,
           isStreaming: false,
           toolName,
           parentMessageId: messageId,
@@ -634,7 +632,6 @@ export const sendOpenAIResponseRequest = async ({
           content: "",
           role: "assistant",
           agentKey: agentConfig.dbKey,
-          cybotKey: agentConfig.dbKey,
           ...(asOptionalTrimmedString(agentConfig?.name)
             ? { agentName: asOptionalTrimmedString(agentConfig?.name) }
             : {}),
@@ -682,7 +679,6 @@ export const sendOpenAIResponseRequest = async ({
               content: "",
               role: "assistant",
               agentKey: agentConfig.dbKey,
-              cybotKey: agentConfig.dbKey,
               ...(activeMessageMetadata ?? {}),
               isStreaming: true,
               retryProgress: info,
@@ -708,7 +704,6 @@ export const sendOpenAIResponseRequest = async ({
             content: "",
             role: "assistant",
             agentKey: agentConfig.dbKey,
-            cybotKey: agentConfig.dbKey,
             ...(asOptionalTrimmedString(agentConfig?.name)
               ? { agentName: asOptionalTrimmedString(agentConfig?.name) }
               : {}),

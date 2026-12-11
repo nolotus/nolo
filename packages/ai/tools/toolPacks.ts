@@ -222,6 +222,7 @@ export const CAPABILITY_PACKS: CapabilityPack[] = [
       "appDeployPromote",
       "appMetadataUpdate",
       "appVisibilityConfigure",
+      "appShareLinks",
       "appBindingsList",
       "appResourceBind",
       "appResourceUnbind",

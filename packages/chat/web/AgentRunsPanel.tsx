@@ -1,5 +1,5 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
-import React, { memo, useEffect, useMemo } from "react";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
+import React, { memo, useEffect, useMemo, useState } from "react";
 import { useToken } from "identity";
 import { useAgentRunEventStream, useAgentRuns, useRemoteTaskCards } from "./useAgentRuns";
 import {
@@ -104,6 +104,7 @@ export const AgentRunsPanel = memo(function AgentRunsPanel({ scope }: { scope: A
     () => runs.slice(0, AGENT_RUN_FIXED_AREA_VISIBLE_ROWS),
     [runs],
   );
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const visibleRemoteTasks = useMemo(
     () => remoteTasks.slice(0, AGENT_RUN_FIXED_AREA_VISIBLE_ROWS),
     [remoteTasks],
@@ -115,17 +116,36 @@ export const AgentRunsPanel = memo(function AgentRunsPanel({ scope }: { scope: A
       {visibleRuns.map((run) => {
         const name = run.title || run.agentName || shortId(run.runId);
         const terminal = run.status !== "running";
+        const latestTool = !terminal
+          ? (run.inFlight ? `正在执行 ${run.inFlight}` : (run.lastToolNames?.length ? `最近 ${run.lastToolNames[run.lastToolNames.length - 1]}` : null))
+          : null;
+        const trail = run.lastToolNames && run.lastToolNames.length > 0 ? run.lastToolNames : null;
+        const isExpanded = Boolean(trail && expandedRunId === run.runId);
         return (
-          <div className="agent-runs-panel__row" key={run.runId}>
-            <span aria-hidden="true">{terminal ? terminalIcon(run.status) : "⚙"}</span>
-            <span aria-hidden="true" style={AGENT_ICON_STYLE}>
-              <NoloHeadMark size={12} />
-            </span>
-            <span className="agent-runs-panel__name">{name}</span>
-            {(run.agentName && run.title) && <><span aria-hidden="true"> · </span><span className="agent-runs-panel__detail">{run.agentName}</span></>}
-            <span aria-hidden="true"> · </span><span className="agent-runs-panel__elapsed">{terminal ? `${terminalLabel(run.status)} · 用时 ${formatAgentRunElapsed(run.elapsedMs)}` : `已运行 ${formatAgentRunElapsed(run.elapsedMs)}`}</span>
-            {run.toolCallCount !== undefined && <><span aria-hidden="true"> · </span><span className="agent-runs-panel__detail">{run.toolCallCount} tools</span></>}
-          </div>
+          <React.Fragment key={run.runId}>
+            <div
+              className="agent-runs-panel__row"
+              onClick={trail ? () => setExpandedRunId((prev) => (prev === run.runId ? null : run.runId)) : undefined}
+              style={trail ? { cursor: "pointer" } : undefined}
+              title={trail ? "点击展开/收起最近工具轨迹" : undefined}
+            >
+              <span aria-hidden="true">{terminal ? terminalIcon(run.status) : (run.stale ? "⚠" : "⚙")}</span>
+              <span aria-hidden="true" style={AGENT_ICON_STYLE}>
+                <NoloHeadMark size={12} />
+              </span>
+              <span className="agent-runs-panel__name">{name}</span>
+              {(run.agentName && run.title) && <><span aria-hidden="true"> · </span><span className="agent-runs-panel__detail">{run.agentName}</span></>}
+              <span aria-hidden="true"> · </span><span className="agent-runs-panel__elapsed">{terminal ? `${terminalLabel(run.status)} · 用时 ${formatAgentRunElapsed(run.elapsedMs)}` : (run.stale ? `用时 ${formatAgentRunElapsed(run.elapsedMs)}（暂未回报）` : `已运行 ${formatAgentRunElapsed(run.elapsedMs)}`)}</span>
+              {!terminal && run.stale && run.lastEvidenceAt !== undefined && <><span aria-hidden="true"> · </span><span className="agent-runs-panel__detail">{formatRemoteTaskHeartbeat(run.lastEvidenceAt)}</span></>}
+              {latestTool && <><span aria-hidden="true"> · </span><span className="agent-runs-panel__detail">{latestTool}</span></>}
+              {run.toolCallCount !== undefined && <><span aria-hidden="true"> · </span><span className="agent-runs-panel__detail">{run.toolCallCount} tools</span></>}
+            </div>
+            {isExpanded && trail && (
+              <div className="agent-runs-panel__row" style={{ opacity: 0.78, paddingLeft: 20 }}>
+                <span className="agent-runs-panel__detail">轨迹: {trail.join(" → ")}</span>
+              </div>
+            )}
+          </React.Fragment>
         );
       })}
       {runs.length > AGENT_RUN_FIXED_AREA_VISIBLE_ROWS && (

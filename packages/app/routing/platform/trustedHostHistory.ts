@@ -30,6 +30,9 @@ const PREVIEW_DEP_SEGMENT_RE = /^\/@[0-9A-Za-z_-]{4,64}(?=\/|$)/;
 function matchAppBaseCandidate(normalized: string, appBase: string): string | null {
   const sandboxPrefix = `${appBase}/${NOLO_APP_SANDBOX_SEGMENT}`;
   if (normalized === sandboxPrefix || normalized.startsWith(`${sandboxPrefix}/`)) {
+    const afterSandbox = normalized.slice(sandboxPrefix.length);
+    const previewInSandbox = PREVIEW_DEP_SEGMENT_RE.exec(afterSandbox);
+    if (previewInSandbox) return `${sandboxPrefix}${previewInSandbox[0]}`;
     return sandboxPrefix;
   }
   if (normalized.startsWith(`${appBase}/@`)) {
@@ -51,6 +54,9 @@ export function detectAppBasePath(pathname: string, appId?: string): string {
     }
     return "";
   }
+
+  const sandboxPreviewMatch = /^(\/apps\/[^/]+\/__nolo_sandbox__\/@[0-9A-Za-z_-]{4,64})(?:\/|$)/.exec(normalized);
+  if (sandboxPreviewMatch) return sandboxPreviewMatch[1];
 
   const sandboxMatch = /^(\/apps\/[^/]+\/__nolo_sandbox__)(?:\/|$)/.exec(normalized);
   if (sandboxMatch) return sandboxMatch[1];

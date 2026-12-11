@@ -1,7 +1,7 @@
 // render/web/elements/TextBlockRenderer.tsx
 import "../elements.css";
 import React, { useMemo } from "react";
-import { NavLink } from "app/routing";
+import { NavLink } from "app-contracts/routing";
 
 // 类型定义
 type TextBlockType =

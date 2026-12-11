@@ -56,6 +56,37 @@ export interface FlipToken {
   digit: number | null;
 }
 
+const MAX_NUMBER_FORMATTER_CACHE = 32;
+const numberFormatterCache = new Map<string, Intl.NumberFormat>();
+
+const getCachedNumberFormatter = (
+  locale: string | string[],
+  minimumFractionDigits: number,
+  maximumFractionDigits: number
+): Intl.NumberFormat => {
+  const localeKey = Array.isArray(locale) ? locale.join("\0") : locale;
+  const cacheKey = `${localeKey}\x1f${minimumFractionDigits}\x1f${maximumFractionDigits}`;
+  const cached = numberFormatterCache.get(cacheKey);
+  if (cached) {
+    // LRU touch
+    numberFormatterCache.delete(cacheKey);
+    numberFormatterCache.set(cacheKey, cached);
+    return cached;
+  }
+  const formatter = new Intl.NumberFormat(locale, {
+    minimumFractionDigits,
+    maximumFractionDigits,
+  });
+  if (numberFormatterCache.size >= MAX_NUMBER_FORMATTER_CACHE) {
+    const oldestKey = numberFormatterCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      numberFormatterCache.delete(oldestKey);
+    }
+  }
+  numberFormatterCache.set(cacheKey, formatter);
+  return formatter;
+};
+
 /** 把数值格式化成待展示字符串（纯函数，供测试与调用方复用）。 */
 export const formatNumberForFlip = (
   value: number,
@@ -70,10 +101,11 @@ export const formatNumberForFlip = (
       : undefined;
 
   if (locale) {
-    return new Intl.NumberFormat(locale, {
-      minimumFractionDigits: fixedDigits ?? 0,
-      maximumFractionDigits: fixedDigits ?? 3,
-    }).format(safeValue);
+    return getCachedNumberFormatter(
+      locale,
+      fixedDigits ?? 0,
+      fixedDigits ?? 3
+    ).format(safeValue);
   }
 
   return fixedDigits === undefined ? String(safeValue) : safeValue.toFixed(fixedDigits);

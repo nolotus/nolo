@@ -253,6 +253,7 @@ export type RunAgentTurnOptions = {
   subjectRefs?: AgentRunSubjectRef[];
   blockedToolNames?: string[];
   allowedToolNames?: string[];
+  readOnly?: boolean;
   /**
    * 请求级 runtime tool policy 申请（`nolo agent run --machine-shell`）：随
    * `runtimeContext.runtimeToolPolicyOverride` 上行。服务端只经白名单取值

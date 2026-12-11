@@ -34,7 +34,7 @@ import {
   catalogReleasedAtMs,
   isRetiredCatalogEntry,
 } from "core/builtinAgentCatalog";
-import { PUBLIC_AGENT_DEFS, type AgentSeedConfig } from "core/publicAgentSeeds";
+import { PUBLIC_AGENT_DEFS, type AgentSeedConfig } from "ai/agent/publicAgentSeeds";
 import { parsePublicAgentId, parseSystemAgentId } from "core/prefix";
 import { isRecord } from "core/isRecord";
 

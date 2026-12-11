@@ -99,7 +99,7 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
     group: "builtin",
     name: "nolo",
     provider: "nolo",
-    model: "deepseek-flash",
+    model: "muse-ember-1.1",
     runtimeFallback: true,
   },
   {
@@ -396,15 +396,63 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
     model: "gemini-4-neon",
   },
   {
+    // deterministicId("01GEM4HYDPB", "shared-space-google-gemini-4-hydrogen")
+    id: "01GEM4HYDPB00000000URUY06",
+    group: "public",
+    lifecycle: "active",
+    name: "Gemini 4 Hydrogen",
+    provider: "nolo",
+    model: "gemini-4-hydrogen",
+    // 出处：2026-12-08 广场上架日（platformHosted 目录未填官方发布日，不猜官方日期）。
+    releasedAtMs: releasedAt("2026-12-08"),
+  },
+  {
+    // deterministicId("01GEM4CARPB", "shared-space-google-gemini-4-carbon")
+    id: "01GEM4CARPB00000000PHHTAY",
+    group: "public",
+    lifecycle: "active",
+    name: "Gemini 4 Carbon",
+    provider: "nolo",
+    model: "gemini-4-carbon",
+    // 出处：2026-12-08 广场上架日（platformHosted 目录未填官方发布日，不猜官方日期）。
+    releasedAtMs: releasedAt("2026-12-08"),
+  },
+  {
+    // deterministicId("01MUSEMB11PB", "shared-space-meta-muse-ember-1-1")
+    id: "01MUSEMB11PB00000001D4AEK0",
+    group: "public",
+    lifecycle: "active",
+    name: "Muse Ember 1.1",
+    provider: "nolo",
+    model: "muse-ember-1.1",
+    // 出处：platformHosted 目录记录的官方发布日（2026-12-08）。
+    releasedAtMs: releasedAt("2026-12-08"),
+  },
+  {
+    // deterministicId("01MNMAXM4PB", "shared-space-minimax-m4")
+    id: "01MNMAXM4PB00000000A4EIQW",
+    group: "public",
+    lifecycle: "active",
+    name: "MiniMax M4",
+    provider: "nolo",
+    model: "minimax-m4",
+    // 出处：platformHosted 目录记录的官方发布日（2026-12-03）。
+    releasedAtMs: releasedAt("2026-12-03"),
+  },
+  {
     id: "01GROK46PLAZ00000001PTJZ3K",
     group: "public",
     name: "Grok 4.6",
     provider: "xai",
     model: "grok-4.6",
   },
+  // 2026-12 图像广场收敛：旧 3 个 GPT Image 2.6 碎片入口退场（group=internal +
+  // lifecycle=retired，保留旧 ID 与历史对话兼容），能力并入内置 skill `image-creation`
+  // 与统一广场入口 `01NB2LITEGEN00000001XE1MNO`（AI 图像创作）。
   {
     id: "01GPTIMG2GEN00000000SSEBOS",
-    group: "public",
+    group: "internal",
+    lifecycle: "retired",
     name: "GPT Image 2.6 图片生成器",
     provider: "nolo",
     model: "deepseek-flash",
@@ -415,7 +463,8 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
   },
   {
     id: "01GPTIMG2EDT00000001R4R4H4",
-    group: "public",
+    group: "internal",
+    lifecycle: "retired",
     name: "GPT Image 2.6 图片编辑器",
     provider: "nolo",
     model: "deepseek-flash",
@@ -426,7 +475,8 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
   },
   {
     id: "01GPTIMG2CNT00000000USKZFO",
-    group: "public",
+    group: "internal",
+    lifecycle: "retired",
     name: "GPT Image 2.6 连续创作助手",
     provider: "nolo",
     model: "deepseek-flash",
@@ -438,10 +488,13 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
   {
     id: "01NB2LITEGEN00000001XE1MNO",
     group: "public",
-    name: "Nano Banana 2.1 文生图",
+    name: "AI 图像创作",
     provider: "nolo",
-    model: "gemini-nano-banana-2.1",
+    model: "muse-ember-1.1",
     hasImageOutput: true,
+    imageModel: "gemini-nano-banana-3",
+    imageWorkflow: "continuous",
+    imageConfig: { enabled: true },
   },
 ];
 

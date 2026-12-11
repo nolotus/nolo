@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DataType } from "create/types";
-import { createKey, dialogMessageKey } from "database/keys";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { createKey, dialogMessageKey } from "core/db/keys";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 import {
   DIALOG_TURN_DEFAULT_TTL_MS, DIALOG_TURN_MAX_PAYLOAD_BYTES, isDialogTurnMessageId,
   isDialogTurnRecord, validateDialogTurnRequest,

@@ -1,4 +1,6 @@
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
+import type { AuthorityBatchGetItem } from "./authorityStoreTypes";
+import { batchGetOptionalMap, readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 
 export const MIGRATION_LEDGER_PREFIX = "sys:migration:";
 
@@ -17,9 +19,11 @@ export interface MigrationLedgerRecord {
 export interface MigrationLedgerStore {
   get: (key: string) => Promise<unknown>;
   put: (key: string, value: unknown) => Promise<unknown>;
+  batchGet?: (keys: readonly string[]) => Promise<AuthorityBatchGetItem[]>;
   iterator?: (options: {
     gte: string;
     lte: string;
+    fillCache?: boolean;
   }) => AsyncIterable<[string, unknown]> | Iterable<[string, unknown]>;
 }
 
@@ -75,27 +79,42 @@ export async function listMigrationRecords(
 ): Promise<MigrationLedgerRecord[]> {
   if (typeof store.iterator !== "function") return [];
   const rows: MigrationLedgerRecord[] = [];
-  for await (const [key, value] of store.iterator({
-    gte: MIGRATION_LEDGER_PREFIX,
-    lte: `${MIGRATION_LEDGER_PREFIX}\uffff`,
-  })) {
-    if (!String(key).startsWith(MIGRATION_LEDGER_PREFIX)) continue;
-    if (isLedgerRecord(value)) rows.push(value);
-  }
+  await readIteratorWindow(
+    store.iterator({
+      gte: MIGRATION_LEDGER_PREFIX,
+      lte: `${MIGRATION_LEDGER_PREFIX}\uffff`,
+      fillCache: false,
+    }) as NextvCapableIterator,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [key, value] = chunk[i]!;
+          if (!String(key).startsWith(MIGRATION_LEDGER_PREFIX)) continue;
+          if (isLedgerRecord(value)) rows.push(value);
+        }
+      },
+    },
+  );
   rows.sort((a, b) => a.id.localeCompare(b.id));
   return rows;
 }
 
 export async function checkRequiredMigrations(
-  store: Pick<MigrationLedgerStore, "get">,
+  store: Pick<MigrationLedgerStore, "get"> & Partial<Pick<MigrationLedgerStore, "batchGet">>,
   requiredIds: readonly string[],
 ): Promise<RequiredMigrationCheckResult> {
   const missing: string[] = [];
   const incomplete: string[] = [];
   const completed: string[] = [];
 
-  for (const id of requiredIds) {
-    const rec = await readMigrationRecord(store, id);
+  const keys = requiredIds.map((id) => migrationLedgerKey(id));
+  const byKey = await batchGetOptionalMap(store, keys);
+
+  for (let i = 0; i < requiredIds.length; i++) {
+    const id = requiredIds[i]!;
+    const raw = byKey.get(keys[i]!);
+    const rec = isLedgerRecord(raw) ? raw : null;
     if (!rec) {
       missing.push(id);
     } else if (rec.status !== "completed") {

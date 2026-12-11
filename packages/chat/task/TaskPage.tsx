@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Link, useParams } from "app/routing";
+import { Link, useParams } from "app-contracts/routing";
 import { useAppDispatch, useAppSelector } from "app/store";
-import type { Agent, AgentAutomationConfig } from "app/types";
+import type { Agent, AgentAutomationConfig } from "app-contracts/types";
 import { selectCurrentServer } from "app/settings/settingSlice";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { DataType } from "create/types";
@@ -11,7 +11,7 @@ import { useToken, useUserId } from "identity";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import AutomationZohoReadGrantControl, {
   hasDeclaredZohoTools,
-} from "ai/agent/web/AutomationZohoReadGrantControl";
+} from "ai-web/agent/AutomationZohoReadGrantControl";
 
 const formatTime = (value?: number) => {
   const ms = asOptionalFiniteNumber(value);

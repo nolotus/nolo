@@ -2,7 +2,7 @@
 
 import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk";
 import { ulid } from "ulid";
-import type { Category, Contents, SpaceContent, SpaceData, ULID } from "app/types";
+import type { Category, Contents, SpaceContent, SpaceData, ULID } from "app-contracts/types";
 import { selectIdentityUserId } from "identity/selectors";
 import { createSpaceKey } from "create/space/spaceKeys";
 import * as dbSlice from "database/dbSlice";

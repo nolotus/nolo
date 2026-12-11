@@ -4,7 +4,7 @@
  * `/api/html-artifacts` durable HTML artifact CRUD).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const ARTIFACT_API_PATHS = Object.freeze({
   registerPreviewHtml: "/api/artifact-html",

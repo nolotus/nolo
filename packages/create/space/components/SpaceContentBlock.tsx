@@ -13,8 +13,8 @@ import {
   Check as LuCheck,
   Video as LuVideo,
 } from "lucide-react";
-import { SpaceContent, ContentType } from "app/types";
-import { useTranslation } from "app/i18n/react";
+import { SpaceContent, ContentType } from "app-contracts/types";
+import { useTranslation } from "app-contracts/i18n/react";
 import Button from "render/web/ui/Button";
 import { getCompactFileMetaLabel } from "app/utils/fileUtils";
 import { getSpaceContentTypeLabel } from "create/space/contentLabels";

@@ -169,11 +169,13 @@ export function useContentOwnershipEvidence(input: {
             : null;
         const candidate =
           record && typeof record === "object"
-            ? typeof (record as any).userId === "string"
+            ? typeof (record as any).userId === "string" && (record as any).userId.trim()
               ? (record as any).userId
-              : typeof (record as any).ownerId === "string"
+              : typeof (record as any).ownerId === "string" && (record as any).ownerId.trim()
                 ? (record as any).ownerId
-                : null
+                : typeof (record as any).uploadedBy === "string" && (record as any).uploadedBy.trim()
+                  ? (record as any).uploadedBy
+                  : null
             : null;
         owner =
           typeof candidate === "string" && candidate.trim()

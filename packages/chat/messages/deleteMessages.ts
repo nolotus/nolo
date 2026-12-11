@@ -19,6 +19,7 @@ export async function deleteRows(db: KeyValueDB, prefix: string) {
   let iterator = (db as any).iterator({
     gte: prefix,
     lte: prefix + "\uffff",
+    values: false,
   });
 
   if (iterator && typeof iterator.then === 'function') {

@@ -21,6 +21,7 @@ export const HOT_EAGER_TOOL_NAMES: ReadonlySet<string> = new Set([
   "loadSkill",
   "ask_user",
   "callMcpTool",
+  "geminiFlashImage",
 ]);
 
 export function isHotEagerTool(name: string): boolean {

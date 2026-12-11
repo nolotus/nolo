@@ -1,4 +1,4 @@
-import { useCurrentServer, useSyncServers } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // 文件路径: ai/agent/hooks/usePublicAgents.ts
 
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -25,7 +25,6 @@ import {
 } from "ai/agent/publicAgentIdentity";
 import { cacheMergedUserDataThunk } from "database/actions/cacheMergedUserData";
 import { remove } from "database/dbSlice";
-import { getAllServers } from "database/actions/common";
 import { isTombstoneRecord } from "database/tombstones";
 import { isAbortError } from "core/abortError";
 
@@ -68,8 +67,7 @@ export function shouldPruneStalePublicAgentCache({
 /* 远程获取（支持 Abort）                                                     */
 /* -------------------------------------------------------------------------- */
 
-// 远程请求超时：此前无超时，任一 server 响应慢/挂起时 Promise.allSettled 会等到
-// 浏览器默认超时（数十秒），是 explore「超级慢」的直接原因之一。
+// 远程请求超时：避免单次请求挂起到浏览器默认超时（数十秒）。
 const REMOTE_FETCH_TIMEOUT_MS = 8_000;
 
 async function fetchRemoteAgents(
@@ -121,13 +119,9 @@ export function usePublicAgents({
   initialData = [],
   reloadMode = "catalog",
 }: UsePublicAgentsOptions = {}) {
-  // Intentionally still uses the raw configured server selectors instead of the
-  // newer content/runtime helpers. Public-agent discovery is a mixed path:
-  // local cache hydration + marketplace-style remote aggregation across the
-  // currently configured peers. Keep it out of the local-first content CRUD
-  // refactor until the agent marketplace/server-ownership phase.
+  // Public-agent discovery queries the single authoritative server
+  // (configured currentServer first, falling back to runtimeOrigin).
   const currentServer = useCurrentServer();
-  const syncServers = useSyncServers();
   const currentUserId = useUserId();
   const dispatch = useAppDispatch();
   const { t } = useTranslation();
@@ -170,15 +164,12 @@ export function usePublicAgents({
       /^https?:\/\//.test(window.location.origin)
         ? window.location.origin
         : undefined;
-    // currentServer 优先（配置的当前 server 是权威源；runtimeOrigin 兜底桌面/直连场景）
-    const servers = [
-      ...new Set(
-        [currentServer, runtimeOrigin].filter(
-          (s): s is string => typeof s === "string" && s.trim().length > 0
-        )
-      ),
-    ];
-    const hasRemoteServers = servers.length > 0;
+    // currentServer 优先（配置的当前 server 是权威源；runtimeOrigin 仅在无配置时兜底）
+    const targetServer =
+      (typeof currentServer === "string" && currentServer.trim().length > 0
+        ? currentServer.trim()
+        : undefined) ?? runtimeOrigin;
+    const hasRemoteServer = Boolean(targetServer);
 
     /* -------------------------- 1) 本地优先渲染 -------------------------- */
 
@@ -208,7 +199,7 @@ export function usePublicAgents({
         options: uiOptions,
       }).localFallbackAgents;
 
-      if (!hasRemoteServers) {
+      if (!hasRemoteServer) {
         setState((prev) => ({ ...prev, data: localSortedForFallback }));
       }
     } catch {
@@ -218,7 +209,7 @@ export function usePublicAgents({
     /* -------------------------- 2) 构造远程服务器列表 --------------------- */
 
     // 若没有任何可用远程（离线或未配置），则结束（只保留本地）
-    if (servers.length === 0) {
+    if (!targetServer) {
       if (excludedIds.size > 0) {
         const stillPending = new Set(
           Array.from(excludedIds).filter((identifier) =>
@@ -249,29 +240,29 @@ export function usePublicAgents({
         summary: summary && !currentUserId,
       };
 
-      const remoteResults = await Promise.allSettled(
-        servers.map((server) =>
-          fetchRemoteAgents(server, remoteOptions, abortRef.current!.signal)
-        )
-      );
+      let remotePayload: { data: Agent[] } | null = null;
+      let hasAuthoritativeRemoteResult = false;
+      try {
+        remotePayload = await fetchRemoteAgents(
+          targetServer,
+          remoteOptions,
+          abortRef.current!.signal
+        );
+        hasAuthoritativeRemoteResult = true;
+      } catch (fetchErr) {
+        if (abortRef.current?.signal.aborted && isAbortError(fetchErr)) return;
+      }
 
       if (myReqId !== requestIdRef.current) return;
 
-      const hasAuthoritativeRemoteResult = remoteResults.some(
-        (res) => res.status === "fulfilled"
-      );
       const remoteData = maskRemoteAgentsByLocalTombstones(
         dedupeRemotePublicAgents(
-          remoteResults.flatMap((res, index) => {
-            if (res.status !== "fulfilled") return [];
-            const originServer = servers[index];
-            return (res.value?.data ?? [])
-              .filter((agent: Agent) => !isTombstoneRecord(agent))
-              .map((agent: Agent) => ({
-                ...agent,
-                originServer,
-              }));
-          })
+          (remotePayload?.data ?? [])
+            .filter((agent: Agent) => !isTombstoneRecord(agent))
+            .map((agent: Agent) => ({
+              ...agent,
+              originServer: targetServer,
+            }))
         ),
         localResult.tombstones ?? [],
         { currentUserId }
@@ -351,8 +342,8 @@ export function usePublicAgents({
 
       setState({
         loading: false,
-        // allSettled 不会 throw：远程全部失败时（hasAuthoritative=false）必须显式标记
-        // error，否则 error UI 永远无法覆盖「远程失败」场景。
+        // 远程失败时（hasAuthoritative=false）必须显式标记 error，
+        // 否则 error UI 永远无法覆盖「远程失败」场景。
         error: hasAuthoritativeRemoteResult
           ? null
           : new Error("public agents remote fetch failed"),
@@ -381,7 +372,6 @@ export function usePublicAgents({
     toolName,
     summary,
     currentServer,
-    syncServers,
     currentUserId,
     dispatch,
   ]);

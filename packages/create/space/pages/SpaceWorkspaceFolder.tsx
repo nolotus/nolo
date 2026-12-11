@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useUserId } from "identity";
 import Button from "render/web/ui/Button";
-import { getIsDesktopApp } from "app/utils/env";
+import { getIsDesktopApp } from "app-contracts/env";
 import { requestPickFolderPath, probeFolderPicker, FolderPickerUnavailableError } from "chat/web/desktopFolderProjectsPicker";
 import { subscribeSpaceWorkspaces, readSpaceWorkspaceFolder, writeSpaceWorkspaceFolder, clearSpaceWorkspaceFolder } from "chat/web/spaceWorkspaces";
 

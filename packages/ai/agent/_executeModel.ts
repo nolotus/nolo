@@ -102,7 +102,7 @@ export const _executeModel = async (
   } else if (args.agentConfig) {
     agentConfig = args.agentConfig;
   } else {
-    const agentKey = args.agentKey || selectCurrentDialogConfig(state)?.cybots?.[0];
+    const agentKey = args.agentKey || selectCurrentDialogConfig(state)?.agentKeys?.[0];
     if (!agentKey) {
       const msg = "Model execution failed: No llmConfig, agentConfig, or agentKey provided.";
       console.error(msg);

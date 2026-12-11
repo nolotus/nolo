@@ -1,5 +1,5 @@
 import React from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { CircleAlert as LuCircleAlert, Share2 as LuShare2 } from "lucide-react";
 
 type TableTopbarOverflowContentProps = {

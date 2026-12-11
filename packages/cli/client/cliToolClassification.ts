@@ -8,17 +8,14 @@
  * name lists with slight drift. All consumers now read these sets.
  */
 
+import {
+  CLIENT_SERVER_TABLE_TOOL_NAMES,
+  CLIENT_SERVER_TABLE_TOOL_NAME_SET,
+} from "../../ai/tools/clientPlatformTools";
+
 /** Table tools the CLI proxies to the nolo server. */
-export const LOCAL_SERVER_TABLE_TOOL_NAMES = [
-  "createTable",
-  "addTableRow",
-  "addTableRows",
-  "updateTableRow",
-  "updateTableRows",
-] as const;
-export const LOCAL_SERVER_TABLE_TOOL_NAME_SET = new Set<string>(
-  LOCAL_SERVER_TABLE_TOOL_NAMES,
-);
+export const LOCAL_SERVER_TABLE_TOOL_NAMES = CLIENT_SERVER_TABLE_TOOL_NAMES;
+export const LOCAL_SERVER_TABLE_TOOL_NAME_SET = CLIENT_SERVER_TABLE_TOOL_NAME_SET;
 
 /**
  * Web access tools the CLI local runtime proxies through the nolo server

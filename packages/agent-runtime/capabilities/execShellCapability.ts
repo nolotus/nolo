@@ -50,7 +50,7 @@ export interface ExecShellInput {
 /** Windows 专属说明只在 win32 注入：Linux/macOS 上这段不可执行，每轮都在为用不上的环境付费。
  *  平台是会话期常量，不会破坏前缀缓存的逐字节稳定性。 */
 const WINDOWS_SHELL_NOTE = process.platform === "win32"
-  ? ` On Windows the runtime prefers pwsh (PowerShell 7+): it is resolved first (PATH, then the WindowsApps alias), and powershell.exe 5.1 is only a fallback when pwsh is absent. Read metadata.shellKind from the result — "pwsh" supports '&&'/'||' and $PSStyle, "powershell5" does not (join with ';' or split calls). Match the syntax to the kind you actually got; never assume the version.`
+  ? ` On Windows the runtime prefers pwsh (PowerShell 7+): it is resolved first (PATH, then the WindowsApps alias), and powershell.exe 5.1 is only a fallback when pwsh is absent. Read metadata.shellKind from the result — "pwsh" supports '&&'/'||' and $PSStyle, "powershell5" does not (join with ';' or split calls). Match the syntax to the kind you actually got; never assume the version. Avoid nested powershell -Command / cmd /c quote-escaping, pass -Encoding UTF8 when reading UTF-8 files on powershell5, and batch independent read-only checks into one script or parallel calls instead of serial 1-command turns.`
   : "";
 
 export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiCompatibleTool {
@@ -59,33 +59,32 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
     function: {
       name: toolName,
       description:
-        `Execute a shell command from the workspace root. Prefer one compound command (e.g. 'git status && git diff --stat'); never cd guessed paths.${WINDOWS_SHELL_NOTE} ` +
-        `Sync commands wait up to 120s (result with exitCode is finished). Long commands (sleep over ${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s, servers) auto-detach; use launchProcess for servers, background:true for tracked finite jobs (no standalone sleeps). Only detached: true + taskId yields an auto-completion turn (taskId is not a file path; never rerun the command just for its output; use readFile only on overflow paths; stdout text like STARTED has no lifecycle meaning; &/nohup/disown are untracked).`,
+        `Execute a shell command from the workspace root. Chain with '&&'; never cd guessed paths.${WINDOWS_SHELL_NOTE} ` +
+        `Sync waits <=120s (exitCode=done). Long jobs (sleep>${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s) auto-detach; use launchProcess for servers, background:true for finite jobs (no bare sleep). Only detached:true+taskId auto-resumes (taskId!=path; readFile only for overflow; never rerun for output; &/nohup/disown untracked).`,
       parameters: {
         type: "object",
         properties: {
           command: {
             type: "string",
-            description: "Shell command to run (non-empty).",
+            description: "Non-empty shell command.",
           },
           cmd: {
             type: "string",
-            description: "Compatibility alias for command.",
+            description: "Alias for command.",
           },
           background: {
             type: "boolean",
             description:
-              "Detach finite job into tracked background task ({detached: true, taskId}); resumes turn on exit. Default false. Not for servers (use launchProcess).",
+              "Detach finite job into tracked task (resumes on exit; default false; servers use launchProcess).",
           },
           label: {
             type: "string",
-            description:
-              "Optional background task label.",
+            description: "Background task label.",
           },
           timeout_s: {
             type: "number",
             description:
-              "Optional sync timeout in seconds (host-capped); waits synchronously instead of detaching early (ignored for background:true or immediate-detach heuristics).",
+              "Sync timeout in seconds (host-capped; ignored if detached).",
           },
         },
       },

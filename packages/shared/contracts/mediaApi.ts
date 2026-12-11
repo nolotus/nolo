@@ -8,7 +8,7 @@
  * into a single provider-dispatched contract (`POST /api/media/image`).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const MEDIA_API_PATHS = Object.freeze({
   image: "/api/media/image",

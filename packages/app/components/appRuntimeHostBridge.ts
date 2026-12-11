@@ -8,6 +8,7 @@ import {
   type AppRuntimeResourceKind,
   type AppSdkOperation,
 } from "shared/contracts/appRuntimeProtocol";
+import { sanitizeAppApiBasePath } from "shared/contracts/noloAppSdk";
 
 /**
  * Trusted Host ↔ Sandboxed Opaque-Origin App MessageChannel Bridge (Section 11).
@@ -34,6 +35,9 @@ export interface AppRuntimeHostBridgeOptions {
   getTargetWindow: () => Window | null;
   appId: string;
   deploymentId?: string;
+  isPreview?: boolean;
+  previewToken?: string;
+  apiBasePath?: string;
   baseUrl: string;
   getAuthHeaders: () => Record<string, string> | Promise<Record<string, string>>;
   fetchImpl?: typeof fetch;
@@ -64,6 +68,14 @@ export function createAppRuntimeHostBridge(
   options: AppRuntimeHostBridgeOptions,
 ): AppRuntimeHostBridgeHandle {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  const trimmedDeploymentId = options.deploymentId?.trim() || undefined;
+  const effectiveIsPreview = Boolean(
+    trimmedDeploymentId && (options.isPreview ?? Boolean(options.previewToken?.trim())),
+  );
+  const trimmedPreviewToken = effectiveIsPreview
+    ? options.previewToken?.trim() || undefined
+    : undefined;
+  const sanitizedApiBasePath = sanitizeAppApiBasePath(options.apiBasePath) || undefined;
   const fetchImpl = options.fetchImpl ?? fetch;
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? APP_RUNTIME_MAX_CONCURRENT_REQUESTS);
   const timeoutMs = Math.max(1000, options.timeoutMs ?? APP_RUNTIME_DEFAULT_TIMEOUT_MS);
@@ -211,8 +223,10 @@ export function createAppRuntimeHostBridge(
         ...(options.credentials ? { credentials: options.credentials } : {}),
         headers: {
           "Content-Type": "application/json",
+          ...((kind === "ai" || kind === "agent") && req.operation === "stream" ? { Accept: "text/event-stream" } : {}),
           "X-Nolo-App-Runtime": "1",
-          ...(options.deploymentId ? { "X-Nolo-Deployment-Id": options.deploymentId } : {}),
+          ...(trimmedDeploymentId ? { "X-Nolo-Deployment-Id": trimmedDeploymentId } : {}),
+          ...(trimmedPreviewToken ? { "X-Nolo-Preview-Token": trimmedPreviewToken } : {}),
           ...authHeaders,
         },
         body: JSON.stringify(req.payload ?? {}),
@@ -264,6 +278,62 @@ export function createAppRuntimeHostBridge(
           });
           return;
         }
+      }
+      if ((kind === "ai" || kind === "agent") && req.operation === "stream" && (res.headers.get("Content-Type") ?? "").toLowerCase().includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let fullText = "";
+        let usage: Record<string, unknown> | undefined;
+        let finishReason: string | undefined;
+        const streamTimeoutMs = Math.max(timeoutMs, 60_000);
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), streamTimeoutMs);
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done || destroyed || port1 !== targetPort) break;
+          clearTimeout(timer);
+          timer = setTimeout(() => controller.abort(), streamTimeoutMs);
+          buffer += decoder.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buffer.indexOf("\n")) !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const rawData = line.slice(5).trim();
+            if (!rawData || rawData === "[DONE]") continue;
+            try {
+              const parsedChunk = JSON.parse(rawData) as Record<string, any>;
+              const delta = typeof parsedChunk.delta === "string" ? parsedChunk.delta : "";
+              const reasoningDelta = typeof parsedChunk.reasoningDelta === "string" ? parsedChunk.reasoningDelta : undefined;
+              if (delta) fullText += delta;
+              if (parsedChunk.usage && typeof parsedChunk.usage === "object") usage = parsedChunk.usage;
+              if (typeof parsedChunk.finishReason === "string") finishReason = parsedChunk.finishReason;
+              if ((delta || reasoningDelta || parsedChunk.usage || parsedChunk.finishReason) && !destroyed && port1 === targetPort) {
+                targetPort.postMessage({
+                  version: APP_RUNTIME_PROTOCOL_VERSION,
+                  type: "nolo:runtime:stream-chunk",
+                  requestId: req.requestId,
+                  ...(delta ? { delta } : {}),
+                  ...(reasoningDelta ? { reasoningDelta } : {}),
+                  ...(parsedChunk.usage ? { usage: parsedChunk.usage } : {}),
+                  ...(parsedChunk.finishReason ? { finishReason: parsedChunk.finishReason } : {}),
+                });
+              }
+            } catch {
+              // Ignore malformed SSE keepalive/comment frame
+            }
+          }
+        }
+        sendResponse(targetPort, req.requestId, {
+          ok: true,
+          data: {
+            text: fullText,
+            ...(usage ? { usage } : {}),
+            ...(finishReason ? { finishReason } : {}),
+          },
+        });
+        return;
       }
       if (kind === "attachment" && req.operation === "read") {
         const bytes = await res.arrayBuffer();
@@ -328,7 +398,18 @@ export function createAppRuntimeHostBridge(
     // for opaque-origin sandboxed iframes, and security comes from transferring the unforgeable
     // MessagePort directly to `iframe.contentWindow`.
     targetWindow.postMessage(
-      { version: APP_RUNTIME_PROTOCOL_VERSION, type: "nolo:runtime:handshake", appId: options.appId },
+      {
+        version: APP_RUNTIME_PROTOCOL_VERSION,
+        type: "nolo:runtime:handshake",
+        appId: options.appId,
+        runtimeMeta: {
+          appId: options.appId,
+          ...(trimmedDeploymentId ? { deploymentId: trimmedDeploymentId } : {}),
+          isPreview: effectiveIsPreview,
+          ...(trimmedPreviewToken ? { previewToken: trimmedPreviewToken } : {}),
+          ...(sanitizedApiBasePath ? { apiBasePath: sanitizedApiBasePath } : {}),
+        },
+      },
       "*",
       [channel.port2],
     );

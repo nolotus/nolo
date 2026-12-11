@@ -3,7 +3,7 @@ import "./FileDropZone.css";
 import React, { useState } from "react";
 import { useTheme } from "app/theme";
 import { Upload as LuUpload } from "lucide-react";
-import { toast } from "app/utils/toast"
+import { toast } from "app-contracts/toast"
 
 interface FileDropZoneProps {
   onFilesAdded: (files: File[]) => void;

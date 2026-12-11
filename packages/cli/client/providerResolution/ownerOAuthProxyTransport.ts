@@ -1,3 +1,4 @@
+import { resolveDynamicToolsForMessages } from "../../../agent-runtime/dynamicToolDiscovery";
 /**
  * transport 分支：owner-required 模型代理（分享者 OAuth agent）。
  *
@@ -362,10 +363,12 @@ export const resolveOwnerOAuthProxyTransport: ProviderResolver = async (ctx) => 
         .toLowerCase()
         .endsWith("/responses");
       const stream = Boolean(options?.onTextDelta);
+      ctx.onExposedToolsResolved?.(tools);
+      const requestTools = ctx.loadedColdTools ? resolveDynamicToolsForMessages(tools, messages, ctx.loadedColdTools) as typeof tools : tools;
       const request = buildPlatformChatCompletionRequest({
         providerConfig,
         messages,
-        tools,
+        tools: requestTools,
         stream,
         requestId,
         ...(options?.dialogId ? { dialogId: options.dialogId } : {}),
@@ -390,9 +393,9 @@ export const resolveOwnerOAuthProxyTransport: ProviderResolver = async (ctx) => 
         requestUrl: summarizeEndpoint(request.url) ?? null,
         model: providerConfig.model,
         messageCount: messages.length,
-        toolCount: tools.length,
+        toolCount: requestTools.length,
         requestedToolNames,
-        openAiToolNames: summarizeOpenAiToolNames(tools),
+        openAiToolNames: summarizeOpenAiToolNames(requestTools),
         stream,
         requestId,
         originMachineId: ownerOriginExecution.origin.machineId,

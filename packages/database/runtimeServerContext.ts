@@ -10,7 +10,6 @@ export type RuntimeServerContext = {
   currentToken?: string;
   currentUserId?: string;
   currentServer?: string;
-  syncServers: string[];
   remoteServers: string[];
   userAuthorityRegistry?: UserAuthorityRegistry;
 };
@@ -23,20 +22,18 @@ export const getRuntimeServerContext = (
     currentToken,
     currentUserId,
     currentServer,
-    syncServers = [],
   } = selectRuntimeSnapshot(state);
 
   return {
     currentToken,
     currentUserId,
     currentServer,
-    syncServers,
     userAuthorityRegistry: resolveRuntimeUserAuthorityRegistry(state),
-    remoteServers: scopeGoogleSessionServers(currentToken, currentServer, getAllServers(
+    remoteServers: scopeGoogleSessionServers(
+      currentToken,
       currentServer,
-      syncServers,
-      preferredServerOrigin
-    )),
+      getAllServers(currentServer, preferredServerOrigin)
+    ),
   };
 };
 

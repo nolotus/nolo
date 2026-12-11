@@ -1,4 +1,4 @@
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 
 import type { TokenStats } from "./dialogSlice";
 

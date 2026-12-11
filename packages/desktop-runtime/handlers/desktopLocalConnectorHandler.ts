@@ -4,10 +4,30 @@ import { detectMachineInfo } from "connector/machineInfo";
 import { toErrorMessage } from "core/errorMessage";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { asTrimmedString } from "core/trimmedString";
-import { runMachineConnectCommand } from "../../cli/machineCommands";
+/**
+ * Injection seam for the local machine connector runner (`runMachineConnectCommand`).
+ * Registered by the desktop host (`packages/desktop/src/bun/index.ts`) at boot so
+ * `desktop-runtime` stays decoupled from the `packages/cli` leaf app.
+ */
+export type DesktopLocalConnectorRunner = (
+  args: string[],
+  deps: {
+    env?: Record<string, string | undefined>;
+    signal?: AbortSignal;
+    output?: { write(chunk: string): unknown };
+  },
+) => Promise<number>;
+
+let registeredDesktopLocalConnectorRunner: DesktopLocalConnectorRunner | null = null;
+
+export function registerDesktopLocalConnectorRunner(
+  runner: DesktopLocalConnectorRunner | null,
+): void {
+  registeredDesktopLocalConnectorRunner = runner;
+}
 
 type StartDeps = {
-  runConnect?: typeof runMachineConnectCommand;
+  runConnect?: DesktopLocalConnectorRunner;
   machineInfo?: () => Pick<MachineHeartbeat, "machineId">;
 };
 
@@ -119,12 +139,24 @@ export async function handleDesktopLocalConnectorStart(
     });
   }
 
+  const runConnect = deps.runConnect ?? registeredDesktopLocalConnectorRunner;
+  if (!runConnect) {
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        error: "Desktop local connector runner is not registered",
+      }),
+      {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  }
   const chunks: string[] = [];
   const machineId = resolveMachineId();
   activeConnectorAbort?.abort("desktop-local-connector-replaced");
   const abortController = new AbortController();
   activeConnectorAbort = abortController;
-  const runConnect = deps.runConnect ?? runMachineConnectCommand;
   const connectorPromise = runConnect(["--ws"], {
     env: {
       ...process.env,

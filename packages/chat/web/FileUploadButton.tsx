@@ -2,7 +2,7 @@
 import React, { useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { fileUploadButtonStyles } from "./fileUploadButton.styles";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { Plus as LuPlus, Upload as LuUpload } from "lucide-react";
 
 export interface FileUploadButtonProps {

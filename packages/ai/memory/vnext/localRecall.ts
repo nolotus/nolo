@@ -1,5 +1,6 @@
-import { tokenize } from "../rank";
+import { tokenizeIntoSet } from "../rank";
 import type { MemoryEntityVNext, MemoryStateVNext } from "./types";
+import { isWorkContextState } from "./workContext";
 
 /**
  * Memory vNext M4/M5 — cheap local recall over current States.
@@ -18,6 +19,7 @@ import type { MemoryEntityVNext, MemoryStateVNext } from "./types";
 
 export const MIN_SHARED_TOKENS = 2;
 export const MAX_LOCAL_RECALL_STATES = 8;
+export const VNEXT_CORRECTION_SUPPRESS_THRESHOLD = 2;
 
 /**
  * IDF 门控：小语料下统计量没有意义，且会让既有小样本断言变得脆弱，
@@ -53,6 +55,18 @@ export interface MemoryVNextLocalRecallHit {
 }
 
 /**
+ * Pre-compiled inverted token index over a snapshot of active Memory vNext States.
+ *
+ * Lookup complexity drops from O(|states| * avgLen + |query| * |states|) to
+ * O(|query| + sum_{t in query} |postings(t)|) with O(1) document-frequency
+ * (`postings.get(token).length`) for IDF gating.
+ */
+export interface CompiledMemoryVNextRecallIndex {
+  readonly states: readonly MemoryStateVNext[];
+  readonly postings: ReadonlyMap<string, readonly number[]>;
+}
+
+/**
  * Safe, unambiguous domain-specific synonyms.
  * Deliberately excludes high-collision general verbs like "run" / "running" / "jog",
  * which cause false positive bleed in software tasks (e.g. "how to run deploy script").
@@ -66,94 +80,308 @@ const SAFE_TECHNICAL_SYNONYMS: Record<string, string[]> = {
   desktop: ["桌面", "桌面端"],
 };
 
-const distinctTokens = (text: string): Set<string> =>
-  new Set(tokenize(text).filter((token) => token.length >= 2));
+// Pre-tokenize static synonym expansions once at module load instead of per query.
+const SAFE_TECHNICAL_SYNONYM_TOKENS = new Map<string, readonly string[]>(
+  Object.entries(SAFE_TECHNICAL_SYNONYMS).map(([key, syns]) => {
+    const expanded = new Set<string>();
+    for (let i = 0; i < syns.length; i += 1) {
+      tokenizeIntoSet(syns[i]!, expanded);
+    }
+    return [key, Array.from(expanded)];
+  })
+);
 
-const haystackTokens = (
-  state: MemoryStateVNext,
-  entity: MemoryEntityVNext | undefined
-): Set<string> =>
-  distinctTokens(
-    [state.facet, state.text, entity?.name ?? "", ...(entity?.aliases ?? [])].join(" ")
-  );
+const buildQueryTokens = (query: string): Set<string> => {
+  const queryTokens = new Set<string>();
+  tokenizeIntoSet(query, queryTokens);
+  if (queryTokens.size === 0) return queryTokens;
+
+  // Collect expansions from raw tokens only (non-transitive, matching prior rawTokens pass).
+  let extra: string[] | null = null;
+  for (const token of queryTokens) {
+    const syns = SAFE_TECHNICAL_SYNONYM_TOKENS.get(token);
+    if (syns) {
+      if (!extra) extra = [];
+      for (let i = 0; i < syns.length; i += 1) {
+        extra.push(syns[i]!);
+      }
+    }
+  }
+  if (extra) {
+    for (let i = 0; i < extra.length; i += 1) {
+      queryTokens.add(extra[i]!);
+    }
+  }
+  return queryTokens;
+};
+
+/**
+ * Compile an inverted token index over active non-empty States.
+ * Pure and deterministic; safe to reuse across any number of queries against
+ * the same `(entities, states)` snapshot.
+ */
+export const compileMemoryVNextRecallIndex = (
+  entities: readonly MemoryEntityVNext[],
+  states: readonly MemoryStateVNext[],
+  options?: { excludeWorkContext?: boolean }
+): CompiledMemoryVNextRecallIndex => {
+  const excludeWorkContext = options?.excludeWorkContext === true;
+  const entityById = new Map<string, MemoryEntityVNext>();
+  for (let i = 0; i < entities.length; i += 1) {
+    const entity = entities[i]!;
+    entityById.set(entity.id, entity);
+  }
+
+  // Only scan for semantic-covered evidence IDs when at least one `st-legacy-*` state exists.
+  let hasLegacyState = false;
+  for (let i = 0; i < states.length; i += 1) {
+    if (states[i]!.id.startsWith("st-legacy-")) {
+      hasLegacyState = true;
+      break;
+    }
+  }
+
+  let semanticCoveredEvidenceIds: Set<string> | null = null;
+  if (hasLegacyState) {
+    semanticCoveredEvidenceIds = new Set<string>();
+    for (let i = 0; i < states.length; i += 1) {
+      const state = states[i]!;
+      if (
+        state.id.startsWith("st-legacy-") ||
+        state.retiredAt ||
+        (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
+        !state.text.trim()
+      ) {
+        continue;
+      }
+      if (excludeWorkContext && isWorkContextState(state)) continue;
+      for (let j = 0; j < state.evidenceIds.length; j += 1) {
+        semanticCoveredEvidenceIds.add(state.evidenceIds[j]!);
+      }
+    }
+  }
+
+  const activeStates: MemoryStateVNext[] = [];
+  const postings = new Map<string, number[]>();
+  const stateTokens = new Set<string>();
+
+  for (let i = 0; i < states.length; i += 1) {
+    const state = states[i]!;
+    if (
+      state.retiredAt ||
+      (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
+      !state.text.trim()
+    ) {
+      continue;
+    }
+    if (excludeWorkContext && isWorkContextState(state)) continue;
+    if (
+      semanticCoveredEvidenceIds &&
+      state.id.startsWith("st-legacy-") &&
+      state.evidenceIds.length > 0 &&
+      state.evidenceIds.every((evId) => semanticCoveredEvidenceIds.has(evId))
+    ) {
+      continue;
+    }
+
+    const stateIdx = activeStates.length;
+    activeStates.push(state);
+
+    stateTokens.clear();
+    tokenizeIntoSet(state.facet, stateTokens);
+    tokenizeIntoSet(state.text, stateTokens);
+    const entity = entityById.get(state.entityId);
+    if (entity) {
+      tokenizeIntoSet(entity.name, stateTokens);
+      const aliases = entity.aliases;
+      if (aliases && aliases.length > 0) {
+        for (let j = 0; j < aliases.length; j += 1) {
+          tokenizeIntoSet(aliases[j]!, stateTokens);
+        }
+      }
+    }
+
+    for (const token of stateTokens) {
+      let list = postings.get(token);
+      if (!list) {
+        list = [stateIdx];
+        postings.set(token, list);
+      } else {
+        list.push(stateIdx);
+      }
+    }
+  }
+
+  return { states: activeStates, postings };
+};
+
+interface CachedIndexPair {
+  all?: CompiledMemoryVNextRecallIndex;
+  nonWorkContext?: CompiledMemoryVNextRecallIndex;
+}
+
+// Weakly-held two-level cache keyed by (states array ref -> entities array ref).
+// Automatically GC'd when catalog snapshots are replaced; zero staleness risk.
+const indexCache = new WeakMap<
+  readonly MemoryStateVNext[],
+  WeakMap<readonly MemoryEntityVNext[], CachedIndexPair>
+>();
+
+const getOrCompileIndex = (
+  entities: readonly MemoryEntityVNext[],
+  states: readonly MemoryStateVNext[],
+  excludeWorkContext: boolean
+): CompiledMemoryVNextRecallIndex => {
+  let byEntities = indexCache.get(states);
+  if (!byEntities) {
+    byEntities = new WeakMap();
+    indexCache.set(states, byEntities);
+  }
+  let pair = byEntities.get(entities);
+  if (!pair) {
+    pair = {};
+    byEntities.set(entities, pair);
+  }
+  if (excludeWorkContext) {
+    if (!pair.nonWorkContext) {
+      pair.nonWorkContext = compileMemoryVNextRecallIndex(entities, states, {
+        excludeWorkContext: true,
+      });
+    }
+    return pair.nonWorkContext;
+  }
+  if (!pair.all) {
+    pair.all = compileMemoryVNextRecallIndex(entities, states);
+  }
+  return pair.all;
+};
+
+// Reusable generation-stamped scratch buffers for synchronous O(1) posting accumulation
+// (avoids per-query Map<number, number> allocations and hash lookups).
+let scratchCapacity = 0;
+let scratchStamp = 0;
+let stampBuf = new Uint32Array(0);
+let sharedBuf = new Uint32Array(0);
+let rareBuf = new Uint32Array(0);
+
+const ensureScratch = (needed: number): number => {
+  if (needed > scratchCapacity) {
+    let next = Math.max(256, scratchCapacity);
+    while (next < needed) next *= 2;
+    scratchCapacity = next;
+    stampBuf = new Uint32Array(next);
+    sharedBuf = new Uint32Array(next);
+    rareBuf = new Uint32Array(next);
+    scratchStamp = 0;
+  }
+  scratchStamp += 1;
+  if (scratchStamp === 0xffffffff) {
+    stampBuf.fill(0);
+    scratchStamp = 1;
+  }
+  return scratchStamp;
+};
+
+/**
+ * Execute foreground lexical + IDF-gated recall against a pre-compiled index.
+ * Visits only states present in the posting lists of `query` tokens.
+ */
+export const recallMemoryVNextFromIndex = (
+  index: CompiledMemoryVNextRecallIndex,
+  query: string,
+  limit = MAX_LOCAL_RECALL_STATES
+): MemoryVNextLocalRecallHit[] => {
+  const activeCount = index.states.length;
+  if (activeCount === 0 || limit <= 0) return [];
+
+  const queryTokens = buildQueryTokens(query);
+  if (queryTokens.size === 0) return [];
+
+  // IDF 门控：为每个 query token 算文档频率，泛词降权。
+  // 语料太小（< IDF_MIN_CORPUS）时统计无意义，跳过门控，行为与旧版一致。
+  const useIdf = activeCount >= IDF_MIN_CORPUS;
+  const rareCutoff = Math.min(activeCount * RARE_DF_RATIO, RARE_DF_MAX_DOCS);
+
+  const stamp = ensureScratch(activeCount);
+  const touched: number[] = [];
+  let rareTokenCount = 0;
+
+  for (const token of queryTokens) {
+    const posting = index.postings.get(token);
+    if (!posting || posting.length === 0) continue;
+
+    // 只有「库里存在但少见」的词才算稀有词（df > 0 && df <= rareCutoff）。
+    // df === 0 表示整个语料里没有这个词——它无法区分相关与不相关。
+    const isRare = useIdf && posting.length <= rareCutoff;
+    if (isRare) rareTokenCount += 1;
+
+    for (let i = 0; i < posting.length; i += 1) {
+      const stateIdx = posting[i]!;
+      if (stampBuf[stateIdx] !== stamp) {
+        stampBuf[stateIdx] = stamp;
+        sharedBuf[stateIdx] = 1;
+        rareBuf[stateIdx] = isRare ? 1 : 0;
+        touched.push(stateIdx);
+      } else {
+        sharedBuf[stateIdx] += 1;
+        if (isRare) rareBuf[stateIdx] += 1;
+      }
+    }
+  }
+
+  if (touched.length === 0) return [];
+
+  const scored: Array<MemoryVNextLocalRecallHit & { score: number }> = [];
+  for (let i = 0; i < touched.length; i += 1) {
+    const stateIdx = touched[i]!;
+    const sharedTokens = sharedBuf[stateIdx]!;
+    const rareShared = rareBuf[stateIdx]!;
+    if (sharedTokens < MIN_SHARED_TOKENS) {
+      // 例外：命中一个**稀有词**就够（"clash"/"worktree"/"grok" 这类专有词）。
+      if (!(useIdf && rareShared >= 1)) continue;
+    }
+    // 生产规模下，若 query 里存在稀有词而本条一个都没命中，说明只是靠
+    // 「本机/系统」这类泛词蹭上的，丢弃。
+    if (useIdf && rareTokenCount > 0 && rareShared === 0) continue;
+
+    const state = index.states[stateIdx]!;
+    const baseScore = useIdf ? rareShared * 10 + sharedTokens : sharedTokens;
+    const correctionPenalty = (state.correctionCount ?? 0) > 0 ? 0.5 : 0;
+    scored.push({
+      state,
+      sharedTokens,
+      score: baseScore - correctionPenalty,
+    });
+  }
+
+  if (scored.length === 0) return [];
+  scored.sort((a, b) => b.score - a.score || a.state.id.localeCompare(b.state.id));
+
+  const outLen = Math.min(limit, scored.length);
+  const result = new Array<MemoryVNextLocalRecallHit>(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const hit = scored[i]!;
+    result[i] = { state: hit.state, sharedTokens: hit.sharedTokens };
+  }
+  return result;
+};
 
 export const recallMemoryVNextLocal = (input: {
   query: string;
   entities: readonly MemoryEntityVNext[];
   states: readonly MemoryStateVNext[];
   limit?: number;
+  excludeWorkContext?: boolean;
 }): MemoryVNextLocalRecallHit[] => {
-  const rawTokens = distinctTokens(input.query);
-  if (rawTokens.size === 0) return [];
-
-  const queryTokens = new Set<string>(rawTokens);
-  for (const token of rawTokens) {
-    const syns = SAFE_TECHNICAL_SYNONYMS[token.toLowerCase()];
-    if (syns) {
-      for (const syn of syns) {
-        for (const t of distinctTokens(syn)) queryTokens.add(t);
-      }
-    }
-  }
-
-  const entityById = new Map(input.entities.map((entity) => [entity.id, entity]));
-
-  // 先做一次 tokenize（每个 State 只切一次，避免下面重复计算）。
-  const prepared: Array<{ state: MemoryStateVNext; tokens: Set<string> }> = [];
-  for (const state of input.states) {
-    if (state.retiredAt || !state.text.trim()) continue;
-    prepared.push({
-      state,
-      tokens: haystackTokens(state, entityById.get(state.entityId)),
-    });
-  }
-  if (prepared.length === 0) return [];
-
-  // IDF 门控：为每个 query token 算文档频率，泛词降权。
-  // 语料太小（< IDF_MIN_CORPUS）时统计无意义，跳过门控，行为与旧版一致。
-  const useIdf = prepared.length >= IDF_MIN_CORPUS;
-  const rareCutoff = Math.min(prepared.length * RARE_DF_RATIO, RARE_DF_MAX_DOCS);
-  const rareTokens = new Set<string>();
-  if (useIdf) {
-    for (const token of queryTokens) {
-      let df = 0;
-      for (const item of prepared) if (item.tokens.has(token)) df++;
-      // 只有「库里存在但少见」的词才算稀有词。
-      // df === 0 表示整个语料里没有这个词——它无法区分相关与不相关，
-      // 若把它算作稀有词，带一个生词的正常 query（如「本机系统配置是什么」
-      // 里的「是什/什么」）会激活下面的丢弃规则，把只命中泛词的状态全部丢掉。
-      if (df > 0 && df <= rareCutoff) rareTokens.add(token);
-    }
-  }
-
-  const scored: Array<MemoryVNextLocalRecallHit & { score: number }> = [];
-  for (const item of prepared) {
-    let sharedTokens = 0;
-    let rareShared = 0;
-    for (const token of queryTokens) {
-      if (!item.tokens.has(token)) continue;
-      sharedTokens++;
-      if (rareTokens.has(token)) rareShared++;
-    }
-    if (sharedTokens < MIN_SHARED_TOKENS) {
-      // 例外：命中一个**稀有词**就够（"clash"/"worktree"/"grok" 这类专有词）。
-      // 生产实测：query "clash" 只切出一个 token，旧逻辑永远无法满足
-      // MIN_SHARED_TOKENS=2，导致切到 pure vNext 后短查询一条记忆都召不回。
-      if (!(useIdf && rareShared >= 1)) continue;
-    }
-    // 生产规模下，若 query 里存在稀有词而本条一个都没命中，说明只是靠
-    // 「本机/系统」这类泛词蹭上的，丢弃。
-    // query 本身全是泛词时无稀有词可用，退回旧行为，避免整类查询判死。
-    if (useIdf && rareTokens.size > 0 && rareShared === 0) continue;
-    scored.push({
-      state: item.state,
-      sharedTokens,
-      score: useIdf ? rareShared * 10 + sharedTokens : sharedTokens,
-    });
-  }
-
-  return scored
-    .sort((a, b) => b.score - a.score || a.state.id.localeCompare(b.state.id))
-    .slice(0, input.limit ?? MAX_LOCAL_RECALL_STATES)
-    .map(({ state, sharedTokens }) => ({ state, sharedTokens }));
+  if (input.states.length === 0) return [];
+  const index = getOrCompileIndex(
+    input.entities,
+    input.states,
+    input.excludeWorkContext === true
+  );
+  return recallMemoryVNextFromIndex(
+    index,
+    input.query,
+    input.limit ?? MAX_LOCAL_RECALL_STATES
+  );
 };

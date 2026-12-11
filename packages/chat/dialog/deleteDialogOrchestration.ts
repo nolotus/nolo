@@ -5,7 +5,7 @@
 // 这里不持有任何与 dialogSlice 直接关联的 import（避免循环依赖），
 // 与 dialogSlice 自身的内嵌动作 `clearPendingAttachments` 协调时使用 lazy import。
 
-import type { DialogConfig } from "app/types";
+import type { DialogConfig } from "app-contracts/types";
 import { getRuntimeServerContext } from "database/runtimeServerContext";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { extractCustomId } from "core/prefix";
@@ -149,7 +149,7 @@ export const deleteDialogThunk = async (
   const { dispatch, getState, extra } = thunkApi as any;
   const { db } = extra;
   const state = getState() as any;
-  const { currentServer, syncServers } = getRuntimeServerContext(state);
+  const { currentServer } = getRuntimeServerContext(state);
   const currentDialogKey = getActiveDialogKey();
   const currentDialogId = currentDialogKey
     ? extractCustomId(currentDialogKey)
@@ -218,7 +218,6 @@ export const deleteDialogThunk = async (
   if (deletedIds.length > 0) {
     scheduleDeleteReplication({
       currentServer,
-      syncServers,
       dbKey: targetDialogId,
       deleteOptions: { type: "messages" },
       state,

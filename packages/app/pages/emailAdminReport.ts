@@ -133,72 +133,62 @@ export const summarizeFailureDiagnostics = (
   };
 };
 
-export const mergeEmailReports = (
-  reports: Array<{ server: string; data: EmailReportData }>,
+export const normalizeEmailReport = (
+  data: EmailReportData | null | undefined,
+  server?: string,
   maxFailures = 200
 ): EmailReportData => {
+  const report = data || ({} as Partial<EmailReportData>);
   const totals = {
-    sent: 0,
-    failed: 0,
-    retried: 0,
-    queued: 0,
-    pendingRetryCount: 0,
+    sent: toSafeNumber(report.totals?.sent),
+    failed: toSafeNumber(report.totals?.failed),
+    retried: toSafeNumber(report.totals?.retried),
+    queued: toSafeNumber(report.totals?.queued),
+    pendingRetryCount: toSafeNumber(report.totals?.pendingRetryCount),
   };
+
   const statsMap = new Map<string, EmailStatRow>();
-  const failureMap = new Map<string, EmailFailureSample>();
-
-  let latestGeneratedAt = 0;
-
-  for (const item of reports) {
-    const report = item.data || {};
-    latestGeneratedAt = Math.max(latestGeneratedAt, toSafeNumber(report.generatedAt));
-    totals.sent += toSafeNumber(report.totals?.sent);
-    totals.failed += toSafeNumber(report.totals?.failed);
-    totals.retried += toSafeNumber(report.totals?.retried);
-    totals.queued += toSafeNumber(report.totals?.queued);
-    totals.pendingRetryCount += toSafeNumber(report.totals?.pendingRetryCount);
-
-    if (Array.isArray(report.stats)) {
-      for (const stat of report.stats) {
-        const dayKey = String(stat?.dayKey || "");
-        const tag = String(stat?.tag || "untagged");
-        if (!dayKey) continue;
-        const key = `${dayKey}:${tag}`;
-        const current = statsMap.get(key) || {
-          dayKey,
-          tag,
-          sent: 0,
-          failed: 0,
-          retried: 0,
-          queued: 0,
-        };
-        current.sent += toSafeNumber(stat?.sent);
-        current.failed += toSafeNumber(stat?.failed);
-        current.retried += toSafeNumber(stat?.retried);
-        current.queued += toSafeNumber(stat?.queued);
-        statsMap.set(key, current);
-      }
+  if (Array.isArray(report.stats)) {
+    for (const stat of report.stats) {
+      const dayKey = String(stat?.dayKey || "");
+      const tag = String(stat?.tag || "untagged");
+      if (!dayKey) continue;
+      const key = `${dayKey}:${tag}`;
+      const current = statsMap.get(key) || {
+        dayKey,
+        tag,
+        sent: 0,
+        failed: 0,
+        retried: 0,
+        queued: 0,
+      };
+      current.sent += toSafeNumber(stat?.sent);
+      current.failed += toSafeNumber(stat?.failed);
+      current.retried += toSafeNumber(stat?.retried);
+      current.queued += toSafeNumber(stat?.queued);
+      statsMap.set(key, current);
     }
+  }
 
-    if (Array.isArray(report.recentFailures)) {
-      for (const failure of report.recentFailures) {
-        const normalized: EmailFailureSample = {
-          id: String(failure?.id || ""),
-          userId: failure?.userId ? String(failure.userId) : undefined,
-          server: item.server,
-          timestamp: toSafeNumber(failure?.timestamp),
-          tag: String(failure?.tag || "untagged"),
-          to: String(failure?.to || ""),
-          subject: String(failure?.subject || ""),
-          attempt: toSafeNumber(failure?.attempt),
-          error: failure?.error ? String(failure.error) : undefined,
-        };
-        if (!normalized.id && !normalized.timestamp) continue;
-        const key = getFailureKey(normalized);
-        const existing = failureMap.get(key);
-        if (!existing || normalized.timestamp > existing.timestamp) {
-          failureMap.set(key, normalized);
-        }
+  const failureMap = new Map<string, EmailFailureSample>();
+  if (Array.isArray(report.recentFailures)) {
+    for (const failure of report.recentFailures) {
+      const normalized: EmailFailureSample = {
+        id: String(failure?.id || ""),
+        userId: failure?.userId ? String(failure.userId) : undefined,
+        server: server || (failure?.server ? String(failure.server) : undefined),
+        timestamp: toSafeNumber(failure?.timestamp),
+        tag: String(failure?.tag || "untagged"),
+        to: String(failure?.to || ""),
+        subject: String(failure?.subject || ""),
+        attempt: toSafeNumber(failure?.attempt),
+        error: failure?.error ? String(failure.error) : undefined,
+      };
+      if (!normalized.id && !normalized.timestamp) continue;
+      const key = getFailureKey(normalized);
+      const existing = failureMap.get(key);
+      if (!existing || normalized.timestamp > existing.timestamp) {
+        failureMap.set(key, normalized);
       }
     }
   }
@@ -213,7 +203,7 @@ export const mergeEmailReports = (
   const recentFailures = allSortedFailures.slice(0, Math.max(1, maxFailures));
 
   return {
-    generatedAt: latestGeneratedAt || Date.now(),
+    generatedAt: toSafeNumber(report.generatedAt) || Date.now(),
     totals,
     stats,
     recentFailures,
@@ -235,46 +225,33 @@ const isRecordNewer = (
   return next.id > current.id;
 };
 
-export const buildReengagementReplayPlan = (
-  reports: Array<{ server: string; data: EmailReportData }>
-) => {
-  const latestByUser = new Map<
-    string,
-    {
-      server: string;
-      record: { id: string; timestamp: number; status: string };
-    }
-  >();
+export const collectReengagementReplayUserIds = (
+  recent: EmailReportData["recent"]
+): string[] => {
+  const latestByUser = new Map<string, { id: string; timestamp: number; status: string }>();
 
-  for (const item of reports) {
-    const recent = Array.isArray(item.data?.recent) ? item.data.recent : [];
-    for (const record of recent) {
-      const tag = asTrimmedLowercaseString(record?.tag);
-      const userId = toTrimmedString(record?.userId);
-      if (tag !== "reengagement" || !userId) continue;
-      const normalized = {
-        id: String(record?.id || ""),
-        timestamp: toSafeNumber(record?.timestamp),
-        status: asTrimmedLowercaseString(record?.status),
-      };
-      const existing = latestByUser.get(userId);
-      if (!existing || isRecordNewer(normalized, existing.record)) {
-        latestByUser.set(userId, {
-          server: item.server,
-          record: normalized,
-        });
-      }
+  for (const record of Array.isArray(recent) ? recent : []) {
+    const tag = asTrimmedLowercaseString(record?.tag);
+    const userId = toTrimmedString(record?.userId);
+    if (tag !== "reengagement" || !userId) continue;
+    const normalized = {
+      id: String(record?.id || ""),
+      timestamp: toSafeNumber(record?.timestamp),
+      status: asTrimmedLowercaseString(record?.status),
+    };
+    const existing = latestByUser.get(userId);
+    if (!existing || isRecordNewer(normalized, existing)) {
+      latestByUser.set(userId, normalized);
     }
   }
 
-  const plan = new Map<string, string[]>();
-  for (const [userId, value] of latestByUser.entries()) {
-    if (value.record.status !== "failed") continue;
-    const list = plan.get(value.server) || [];
-    list.push(userId);
-    plan.set(value.server, list);
+  const userIds: string[] = [];
+  for (const [userId, record] of latestByUser.entries()) {
+    if (record.status === "failed") {
+      userIds.push(userId);
+    }
   }
-  return plan;
+  return userIds;
 };
 
 export const aggregateUsageByTag = (

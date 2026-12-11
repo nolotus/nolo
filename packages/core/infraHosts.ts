@@ -18,8 +18,8 @@
 /** alpha 应用机（德国 netcup）。同时是 GitHub runner `alpha-ci` 与 nolo-ci 控制面宿主。 */
 export const ALPHA_ORIGIN_IP = "62.83.99.45";
 
-/** 生产 main（GCP asia-east1-c，台湾）。 */
-export const MAIN_ORIGIN_IP = "34.81.179.232";
+/** 生产 main（GCP asia-northeast1，东京；2026-12-04 由台湾 34.81.179.232 迁入）。 */
+export const MAIN_ORIGIN_IP = "34.146.3.122";
 
 /**
  * 平台域 → 期望的源站 A 记录。
@@ -31,7 +31,7 @@ export const PLATFORM_ORIGIN_IPS: ReadonlyMap<string, string> = new Map([
   ["us.nolo.chat", ALPHA_ORIGIN_IP],
   ["de.nolo.chat", ALPHA_ORIGIN_IP],
   // ⚠️ 待核验的既有不一致：这里是 `34.81.108.123`，而 nolo.chat 当前实际解析是
-  // `34.81.179.232`（DoH 实测，docs/cloudflare.md 把 34.81.108.123 记在 tw.nolo.chat）。
+  // `34.146.3.122`（原台湾 34.81.179.232 已于 2026-12-04 迁至东京，docs/cloudflare.md 把 34.81.108.123 记在 tw.nolo.chat）。
   // 该值决定「自定义域名该指向哪个 IP」的引导文案，改它等于改行为，故保留原值并标注，
   // 由 owner 确认路由/证书/承载后再改。
   ["nolo.chat", "34.81.108.123"],

@@ -1,6 +1,8 @@
 import path from "node:path";
+import { realpathSync } from "node:fs";
 import { link, mkdir, open, rm, stat as fsStat } from "node:fs/promises";
 import { S3Client } from "bun";
+import { guardExternalSideEffect } from "core/shadowModeGuard";
 
 export type BlobStorageDriver = "local-fs" | "s3" | "r2";
 
@@ -79,6 +81,7 @@ export interface BlobStorageAdapter {
   readonly capabilities: BlobStorageCapabilities;
   physicalLocationId(): string;
   putIfAbsent?(key: string, data: Uint8Array | Buffer, options?: BlobPutOptions): Promise<BlobConditionalPutResult>;
+  putIfAbsentFromFile?(key: string, filePath: string, options?: BlobPutOptions): Promise<BlobConditionalPutResult>;
   buildObjectKey(sha256: string, storageDomain?: string): string;
   isManagedKey(key: string): boolean;
   put(key: string, data: Uint8Array | Buffer, options?: BlobPutOptions): Promise<BlobPutResult>;
@@ -385,6 +388,40 @@ const endpointIdentity = (url: URL): string => url.origin + url.pathname.replace
 const locationId = (...parts: string[]): string =>
   new Bun.CryptoHasher("sha256").update(JSON.stringify(parts)).digest("hex");
 
+/**
+ * Resolves symlinks along a local directory path, even when leaf segments do not exist yet,
+ * so symlinked release directories pointing at the same shared data directory yield the same
+ * canonical physical path.
+ */
+export function canonicalizeLocalDir(dirPath: string): string {
+  const resolved = path.resolve(dirPath);
+  const trailingSegments: string[] = [];
+  let cursor = resolved;
+  while (true) {
+    try {
+      const real = realpathSync(cursor);
+      return trailingSegments.length > 0
+        ? path.join(real, ...trailingSegments.reverse())
+        : real;
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return resolved;
+      }
+      trailingSegments.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+export function computeLocalFsPhysicalLocationId(baseDir: string): string {
+  return locationId("local-fs", canonicalizeLocalDir(baseDir));
+}
+
+export function computeLegacyLexicalLocalFsPhysicalLocationId(baseDir: string): string {
+  return locationId("local-fs", path.resolve(baseDir));
+}
+
 export interface LocalFsBlobAdapterConfig {
   profileId?: string;
   /** Fixed base directory or resolver (defaults to `<cwd>/data/uploads`). */
@@ -459,7 +496,7 @@ export class LocalFsBlobAdapter implements BlobStorageAdapter {
   }
 
   physicalLocationId(): string {
-    return locationId("local-fs", path.resolve(this.getBaseDir()));
+    return computeLocalFsPhysicalLocationId(this.getBaseDir());
   }
 
   async putIfAbsent(key: string, data: Uint8Array | Buffer): Promise<BlobConditionalPutResult> {
@@ -702,6 +739,15 @@ export class S3CompatibleBlobAdapter implements BlobStorageAdapter {
   async putIfAbsent(key: string, data: Uint8Array | Buffer, options?: BlobPutOptions): Promise<BlobConditionalPutResult> {
     if (!this.#conditionalCreate) throw new Error("Storage profile has not enabled conditional creation");
     const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    if (
+      guardExternalSideEffect({
+        channel: "object-storage-write",
+        target: `${this.bucket}/${managedKey}`,
+        summary: `S3 putIfAbsent (${data.byteLength} bytes, profile=${this.profileId})`,
+      }).blocked
+    ) {
+      return { status: "created" };
+    }
     // Bun's S3File.write does not expose conditional headers. Use its signed
     // PUT URL, without following redirects or retrying with an unconditional PUT.
     const url = this.#client.presign(managedKey, { method: "PUT", expiresIn: 60 });
@@ -723,8 +769,118 @@ export class S3CompatibleBlobAdapter implements BlobStorageAdapter {
     };
   }
 
+  async putIfAbsentFromFile(
+    key: string,
+    filePath: string,
+    options?: BlobPutOptions,
+  ): Promise<BlobConditionalPutResult> {
+    if (!this.#conditionalCreate) throw new Error("Storage profile has not enabled conditional creation");
+    const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    const fileStat = await fsStat(filePath);
+    if (
+      guardExternalSideEffect({
+        channel: "object-storage-write",
+        target: `${this.bucket}/${managedKey}`,
+        summary: `S3 putIfAbsentFromFile (${fileStat.size} bytes, profile=${this.profileId})`,
+      }).blocked
+    ) {
+      return { status: "created" };
+    }
+
+    const url = this.#client.presign(managedKey, { method: "PUT", expiresIn: 1800 });
+    if (/[\r\n\0]/.test(url)) {
+      throw new Error("Invalid presigned S3 URL");
+    }
+    const escapeCurlConfigValue = (value: string): string =>
+      value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+
+    const configLines = [
+      `url = "${escapeCurlConfigValue(url)}"`,
+      `header = "If-None-Match: *"`,
+    ];
+    if (options?.contentType) {
+      if (/[\r\n\0]/.test(options.contentType)) {
+        throw new Error("Invalid Content-Type header value");
+      }
+      configLines.push(`header = "Content-Type: ${escapeCurlConfigValue(options.contentType)}"`);
+    }
+    const curlConfig = `${configLines.join("\n")}\n`;
+
+    const marker = "__NOLO_HTTP_STATUS__:";
+    const proc = Bun.spawn(
+      [
+        "curl",
+        "--silent",
+        "--show-error",
+        "--max-redirs",
+        "0",
+        "-X",
+        "PUT",
+        "--upload-file",
+        filePath,
+        "-D",
+        "-",
+        "-o",
+        "/dev/null",
+        "-w",
+        `\n${marker}%{http_code}`,
+        "-K",
+        "-",
+      ],
+      {
+        stdin: new Response(curlConfig),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+
+    const [stdoutText, _stderrText, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+
+    const markerIdx = stdoutText.lastIndexOf(marker);
+    const statusRaw = markerIdx >= 0 ? stdoutText.slice(markerIdx + marker.length).trim() : "";
+    const statusCode = Number.parseInt(statusRaw, 10);
+    if (exitCode !== 0 || !Number.isFinite(statusCode) || statusCode <= 0) {
+      throw new Error(`Conditional S3 streaming PUT request failed (curl exit ${exitCode})`);
+    }
+    if (statusCode === 412) return { status: "exists" };
+    if (statusCode < 200 || statusCode >= 300) {
+      throw new Error(`Conditional S3 streaming PUT failed (HTTP ${statusCode})`);
+    }
+
+    const headersText = markerIdx >= 0 ? stdoutText.slice(0, markerIdx) : "";
+    let etag: string | undefined;
+    let version: string | undefined;
+    for (const line of headersText.split(/\r?\n/)) {
+      const colonIdx = line.indexOf(":");
+      if (colonIdx <= 0) continue;
+      const name = line.slice(0, colonIdx).trim().toLowerCase();
+      const val = line.slice(colonIdx + 1).trim();
+      if (name === "etag") etag = val;
+      if (name === "x-amz-version-id") version = val;
+    }
+
+    return {
+      status: "created",
+      etag: isStrongBlobEtag(etag) ? etag : undefined,
+      objectVersionId: isUniqueBlobVersionId(version) ? version : undefined,
+    };
+  }
+
   async put(key: string, data: Uint8Array | Buffer, options?: BlobPutOptions): Promise<BlobPutResult> {
     const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    if (
+      guardExternalSideEffect({
+        channel: "object-storage-write",
+        target: `${this.bucket}/${managedKey}`,
+        summary: `S3 put (${data.byteLength} bytes, profile=${this.profileId})`,
+      }).blocked
+    ) {
+      return { key: managedKey, size: data.byteLength };
+    }
     if (options?.ifMatchEtag || options?.ifNoneMatch) {
       if (options.ifMatchEtag && options.ifNoneMatch) {
         throw new Error("ifMatchEtag and ifNoneMatch are mutually exclusive");
@@ -846,6 +1002,15 @@ export class S3CompatibleBlobAdapter implements BlobStorageAdapter {
       return "unsupported";
     }
     const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    if (
+      guardExternalSideEffect({
+        channel: "object-storage-write",
+        target: `${this.bucket}/${managedKey}`,
+        summary: `S3 deleteIfMatch (profile=${this.profileId})`,
+      }).blocked
+    ) {
+      return "deleted";
+    }
     const url = this.#client.presign(managedKey, { method: "DELETE", expiresIn: 60 });
     const response = await fetch(url, {
       method: "DELETE",
@@ -861,6 +1026,15 @@ export class S3CompatibleBlobAdapter implements BlobStorageAdapter {
 
   async delete(key: string): Promise<BlobDeleteResult> {
     const managedKey = assertManagedObjectKey(this.objectPrefix, key);
+    if (
+      guardExternalSideEffect({
+        channel: "object-storage-write",
+        target: `${this.bucket}/${managedKey}`,
+        summary: `S3 delete (profile=${this.profileId})`,
+      }).blocked
+    ) {
+      return { deleted: true, alreadyMissing: false };
+    }
     try {
       await this.#client.file(managedKey).delete();
       return { deleted: true, alreadyMissing: false };

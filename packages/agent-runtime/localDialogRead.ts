@@ -62,7 +62,7 @@ export async function readDialogFromLocalDb(args: {
     serverDb = args.db;
   } else {
     const dbModule = await import("../database-engine/db");
-    serverDb = dbModule.default;
+    serverDb = dbModule.getServerAuthorityStore();
     await dbModule.ensureServerDbOpen(
       resolveLocalReadOpenOptions(args.lockTimeoutMs)
     );

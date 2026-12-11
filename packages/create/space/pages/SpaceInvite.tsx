@@ -1,10 +1,10 @@
-import { useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CircleAlert as LuCircleAlert, CircleCheck as LuCircleCheck, LogIn as LuLogIn, UserPlus as LuUserPlus } from "lucide-react";
 import { authRoutes as authApiRoutes } from "core/authRoutes";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { useCurrentUser, useToken } from "identity";
-import { NavLink, useNavigate, useSearchParams } from "app/routing";
+import { NavLink, useNavigate, useSearchParams } from "app-contracts/routing";
 import Button from "render/web/ui/Button";
 
 type InviteSummary = {

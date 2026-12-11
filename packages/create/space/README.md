@@ -8,7 +8,7 @@ Space state is Redux-free. Do not add new state fields to `spaceSlice.ts`.
 | DB entity fallback for current space | `spaceCurrentSelectors.ts` | `useCurrentSpaceFromEntity` |
 | Membership list and loading status | `spaceMembershipStore.ts` | `useAllMemberSpaces`, `useMembershipStatus`, `useSpaceLoading` |
 | Dialog runtime/SSE state | `spaceDialogStore.ts` | `useDialogStatus`, `useIsDialogUnread` |
-| Favorites/category collapse UI | `spaceUiStore.ts` | `useFavoritesCollapsed`, `useCollapsedCategories` |
+| Category collapse UI | `spaceUiStore.ts` | `useCollapsedCategories` |
 | Durable entities and persistence | database stores/actions | Use the existing database API |
 
 ## Non-React code

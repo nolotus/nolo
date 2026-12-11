@@ -10,7 +10,7 @@
 //   - `decideMembershipWrite` 是纯函数，便于单测穷举；
 //   - `applyMembershipResponse` 负责按裁决调用 module store（真值单一入口）。
 
-import type { SpaceMemberWithSpaceInfo } from "app/types";
+import type { SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { isDeviceLocalOwnerId } from "database/authority/deviceLocal";
 import {
   setMemberSpaces,

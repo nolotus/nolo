@@ -328,6 +328,9 @@ function buildDialogMessageWriteOps(args: {
           ...(typeof message.reasoning_content === "string"
             ? { reasoning_content: message.reasoning_content }
             : {}),
+          ...(Array.isArray(message.reasoning_items) && message.reasoning_items.length > 0
+            ? { reasoning_items: message.reasoning_items }
+            : {}),
           // web 思考折叠可读的截断 reasoning 尾部（带 marker）。仅在截断
           // 兜底/告警轮由 localLoop 附加，正常轮无此字段。
           ...(typeof message.thinkContent === "string"
@@ -336,7 +339,6 @@ function buildDialogMessageWriteOps(args: {
           ...(message.role === "user" ? { userId: args.userId } : {}),
           ...(message.role === "assistant" ? {
             agentKey: args.input.agentKey,
-            cybotKey: args.input.agentKey,
           } : {}),
           ...(message.tool_call_id ? { toolCallId: message.tool_call_id } : {}),
           ...(toolName ? { toolName } : {}),
@@ -450,12 +452,12 @@ export function buildAgentRuntimeDialogWritePlan(args: {
     agentMode === "auto"
       ? {
           agentMode: "auto" as const,
-          cybots: [] as string[],
+          agentKeys: [] as string[],
           primaryAgentKey: undefined,
         }
       : {
           agentMode: "fixed" as const,
-          cybots: [args.input.agentKey],
+          agentKeys: [args.input.agentKey],
           primaryAgentKey: args.input.agentKey,
         };
   const pickedTitle = pickDialogTitle({

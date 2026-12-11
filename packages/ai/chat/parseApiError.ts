@@ -292,6 +292,14 @@ export function classifyGenerationError(data: any, status?: number) {
   const rawCode = error?.code ?? data?.code;
   const code = typeof rawCode === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(rawCode) &&
     !/^(sk-|Bearer|AIza)/i.test(rawCode) ? rawCode : undefined;
+  // 流式代理将非 2xx 上游错误包成 HTTP 200 SSE 帧，携带 code="UPSTREAM_<status>"。
+  // 在未显式传入 HTTP status 时从 code 中还原真实状态码，避免 401/402/429/5xx 全被抹平为 config_protocol。
+  if (status === undefined && code) {
+    const upstreamCodeMatch = /^UPSTREAM_(\d{3})$/i.exec(code);
+    if (upstreamCodeMatch) {
+      status = Number(upstreamCodeMatch[1]);
+    }
+  }
   const message = typeof error?.message === "string" ? error.message :
     typeof error?.msg === "string" ? error.msg : typeof data === "string" ? data : "";
   const evidence = `${code ?? ""} ${message}`;
@@ -308,13 +316,14 @@ export function classifyGenerationError(data: any, status?: number) {
   } else if (code === "EMPTY_RESPONSE" || /空响应|empty response/i.test(message)) {
     category = "empty";
   } else if (status === 408 || status === 429 || (status !== undefined && status >= 500) ||
-    /timeout|timed out|秒内没有返回新内容|network|fetch failed|failed to fetch|ECONNRESET|ECONNREFUSED|EPIPE|socket hang up|connection (?:reset|closed)|rate[_ -]limit|overloaded|temporarily unavailable|internal_server_error|service_unavailable/i.test(evidence)) {
+    code === "PLATFORM_LLM_BUSY" ||
+    /服务器紧张|timeout|timed out|秒内没有返回新内容|network|fetch failed|failed to fetch|ECONNRESET|ECONNREFUSED|EPIPE|socket hang up|connection (?:reset|closed)|rate[_ -]limit|overloaded|temporarily unavailable|internal_server_error|service_unavailable/i.test(evidence)) {
     category = "transient";
   }
   const authFailure =
     status === 401 ||
     status === 403 ||
-    /authentication|unauthori[sz]ed|forbidden|invalid[_ -]api[_ -]key|api[_ -]key (?:invalid|revoked)/i.test(
+    /authentication|unauthori[sz]ed|forbidden|invalid[_ -]api[_ -]key|api[_ -]key (?:invalid|revoked)|api_key_invalid|please pass a valid api key/i.test(
       evidence,
     );
   const messages = {

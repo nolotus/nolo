@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "app/routing";
+import { useNavigate } from "app-contracts/routing";
 import {
   ArrowRight as LuArrowRight,
   BookOpen as LuBookOpen,
@@ -21,7 +21,7 @@ import {
 } from "chat/dialog/dialogSlice";
 import type { GuidedAgentDraft } from "ai/agent/guidedCreation/types";
 import { getGuidedCapabilityLabels } from "ai/agent/guidedCreation/capabilityPresentation";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import { useAgentDialog } from "ai/agent/hooks/useAgentDialog";
 import { resolveAgentCardDialogKey } from "chat/messages/web/resolveAgentCardDialogKey";
 import { asNonEmptyStringArray } from "core/stringArray";

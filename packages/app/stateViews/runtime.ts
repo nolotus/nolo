@@ -16,7 +16,6 @@ export type RuntimeSnapshot = {
   currentToken?: string;
   currentUserId?: string;
   currentServer?: string;
-  syncServers: string[];
   localRuntimeOrigin?: string;
 };
 
@@ -36,17 +35,9 @@ const selectCurrentUserId = (state: object) => {
   return typeof userId === "string" ? userId : undefined;
 };
 
-const EMPTY_SYNC_SERVERS: string[] = [];
-
 const normalizeServer = (currentServer: string): string => {
   const configured = normalizeKnownServerOrigin(currentServer) ?? undefined;
   return (getIsDesktopApp() && isLocalServerUrl(configured) ? undefined : configured) || SERVERS.MAIN;
-};
-
-const normalizeSyncServers = (syncServers: readonly string[]): string[] => {
-  if (!syncServers.length) return EMPTY_SYNC_SERVERS;
-  return syncServers.map(normalizeKnownServerOrigin).filter((server): server is string =>
-    !!server && (!getIsDesktopApp() || !isLocalServerUrl(server)));
 };
 
 const selectLocalRuntimeOrigin = (): string | undefined => {
@@ -69,9 +60,9 @@ function resolveRuntimeSnapshot(
   const currentServer = normalizeServer(servers.currentServer);
   const googleServer = googleSessionServer(currentToken, currentServer);
   return {
-    currentToken, currentUserId,
+    currentToken,
+    currentUserId,
     currentServer: googleServer ?? currentServer,
-    syncServers: googleServer === undefined ? normalizeSyncServers(servers.syncServers) : EMPTY_SYNC_SERVERS,
     localRuntimeOrigin,
   };
 }
@@ -81,10 +72,14 @@ export const selectRuntimeSnapshot = (state: object) => resolveRuntimeSnapshot(
 );
 export const selectRuntimeCurrentServer = (state: object) => selectRuntimeSnapshot(state).currentServer;
 
-function remoteServers(runtime: RuntimeSnapshot) {
-  return scopeGoogleSessionServers(runtime.currentToken, runtime.currentServer, getAllServers(runtime.currentServer, runtime.syncServers));
+function remoteServer(runtime: RuntimeSnapshot): string | undefined {
+  return scopeGoogleSessionServers(
+    runtime.currentToken,
+    runtime.currentServer,
+    getAllServers(runtime.currentServer),
+  )[0];
 }
-export const selectRuntimeRemoteServers = (state: object) => remoteServers(selectRuntimeSnapshot(state));
+export const selectRuntimeRemoteServer = (state: object) => remoteServer(selectRuntimeSnapshot(state));
 
 export function useRuntimeSnapshot() {
   const servers = useRuntimeServers();
@@ -95,7 +90,7 @@ export function useRuntimeSnapshot() {
   return useMemo(() => resolveRuntimeSnapshot(servers, token, userId, local), [servers, token, userId, local]);
 }
 export const useRuntimeCurrentServer = () => useRuntimeSnapshot().currentServer;
-export function useRuntimeRemoteServers() {
+export function useRuntimeRemoteServer(): string | undefined {
   const runtime = useRuntimeSnapshot();
-  return useMemo(() => remoteServers(runtime), [runtime]);
+  return useMemo(() => remoteServer(runtime), [runtime]);
 }

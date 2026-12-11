@@ -1,6 +1,6 @@
 import React from "react";
-import { useTranslation } from "app/i18n/react";
-import { Link } from "app/routing";
+import { useTranslation } from "app-contracts/i18n/react";
+import { Link } from "app-contracts/routing";
 import { LEGAL_LINKS } from "app/constants/legalLinks";
 import { AppRoutePaths } from "app/constants/routePaths";
 import NoloHeadMark from "render/web/ui/NoloHeadMark";

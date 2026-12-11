@@ -21,6 +21,7 @@ export type LegacyServerDb = {
   iterator(
     options?: AuthorityIteratorOptions
   ): AsyncIterableIterator<[string, unknown]>;
+  compactRange?(start: string, end: string): Promise<void>;
 };
 
 export function createLegacyServerDb(store: AuthorityStore): LegacyServerDb {
@@ -32,6 +33,7 @@ export function createLegacyServerDb(store: AuthorityStore): LegacyServerDb {
   };
 
   return {
+    [Symbol.for("nolo.authorityStore.backing")]: store,
     get location() {
       return store.location;
     },
@@ -58,5 +60,8 @@ export function createLegacyServerDb(store: AuthorityStore): LegacyServerDb {
     iterator(options: AuthorityIteratorOptions = {}) {
       return store.iterator(options);
     },
+    ...(store.compactRange
+      ? { compactRange: (start: string, end: string) => store.compactRange!(start, end) }
+      : {}),
   };
 }

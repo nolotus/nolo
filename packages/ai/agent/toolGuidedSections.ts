@@ -28,10 +28,14 @@ import {
 // 选人优先级契约由「多 Agent 协作」段唯一承载，本段只保留派发之后的盯梢与排错。
 // ============================================================================
 const AGENT_ORCHESTRATION_RUN_INSTRUCTIONS = `--- 多 Agent 编排（后台 Run） ---
-- 异步派发后先推进独立已授权工作，只有无可推进工作才结束等待终态。有 wait 且（<100s 急需或用户要同步）才阻塞，否则等 terminal wake（无则告知手查），禁轮询；发布等待仅用 \`scripts/ci/pushAndAwaitLive.ts\`。
-- status 仅诊断（tailLines:0 摘要，失败/超时/久无进展才 tailLines:30）；append/stop 直调，stop 不改终态；只有真实依赖才串行，禁止的串行借口见「并行是默认 · 派发纪律」。key 报错先 readAgent 复核，≥2 候选实败才报整体不可用；orphaned/0 tool calls 先查 logTail.stderr 再重派。
-- 已内联完整摘要（truncated="false"）的常规非审查结果可直接消费；未内联完整摘要（无摘要胶囊或 truncated="true"），或有异常/缺口、涉高风险决策或需 review verdict 全量核验时，readFile 读 status.resultFile，先 \`lines:"1-60"\` 再按区间续读，review 结论文件完整核验 verdict/findings，不以 .log 或 2000 字 lastAssistantText 替代，无文件＝无结论，不补读日志或猜故障/中断。
-- 不要用 \`execShell\` 调 \`nolo agent run\`（绕过运行面板与终态回收）；用 \`startAgentRun\` 的 \`cwd\` 参数（绝对路径）。continueDialogId 显式传原 primaryAgentKey；closure 优先原 agent（重查可用性，不可用才换 key 并说明）。`;
+- 异步派发后先推进独立已授权工作，只有无可推进工作才结束等待终态；仅 <100s 急需或用户要同步且有 wait 才阻塞，否则等 terminal wake（无则告知手查），禁轮询；发布等 \`scripts/ci/pushAndAwaitLive.ts\`。
+- status 仅诊断（tailLines:0 摘要，异常才 tailLines:30）；append/stop 直调且不改终态；只有真实依赖才串行，禁止的串行借口见「并行是默认 · 派发纪律」。key 报错先 readAgent，≥2 候选实败才报整体不可用；orphaned/0 tool calls 先查 logTail.stderr 再重派。
+- 已内联完整摘要（truncated="false"）的常规非审查结果可直接消费；未内联完整摘要（无摘要胶囊或 truncated="true"），或有异常/缺口、涉高风险决策或需 review verdict 全量核验时，readFile 读 status.resultFile（先 \`lines:"1-60"\` 按区间续读，review 结论文件完整核验 verdict/findings，不以 .log 或 2000 字 lastAssistantText 替代，无文件＝无结论，不补读日志或猜故障/中断）。
+- 不要用 \`execShell\` 调 \`nolo agent run\`（绕过运行面板与终态回收）；用 \`startAgentRun\` 的 \`cwd\` 参数（绝对路径）。continueDialogId 传原 primaryAgentKey；closure 优先原 agent（重查可用性，不可用才换 key 并说明）。`;
+
+// 非派发回合（dispatchIntent===false）仅保留最小入口防误调；命中派发意图后自动切上方完整后台 Run 编排协议。
+const AGENT_ORCHESTRATION_RUN_MIN_INSTRUCTIONS = `--- 多 Agent 编排（后台 Run） ---
+不要用 \`execShell\` 调 \`nolo agent run\`（绕过运行面板与终态回收）；用 \`startAgentRun\` 的 \`cwd\` 参数（绝对路径）异步派发，派发后自动切完整后台 Run 编排与终态回收协议。`;
 
 // ============================================================================
 // 多 Agent 协作 - 计划/派发/审查 方法论纪律（命中编排工具时注入）
@@ -39,22 +43,20 @@ const AGENT_ORCHESTRATION_RUN_INSTRUCTIONS = `--- 多 Agent 编排（后台 Run�
 // 项目自己的 skill 里）。原则：默认提供，agent 无编排工具则不注入。
 // 仓库级 plan / review / worktree 细节以 AGENTS.md 为准，这里只留指针与平台独有纪律。
 // ============================================================================
-const AGENT_DISPATCH_MECHANICS = `startAgentRun 异步返回 runId。省略 agentKey 或传 'self' 仅全池扫描后兜底；其他 agentKey 必须原样照抄 listAgents 的 agentKey（禁拼接/推断/换格式/传 name）；并行同 batchId，禁止轮询。同一凭证默认允许并发（429/预算除外），按 credentialGroup 分散；credentialed:false 只限制「这些候选彼此之间的同批并发」（同批 1 个或 allowUnknownCredential），不把整轮工作降级为串行；并发依常驻「并行是默认 · 派发纪律」。`;
+const AGENT_DISPATCH_MECHANICS = `startAgentRun 异步返回 runId（禁轮询；并行同 batchId）。agentKey 须原样照抄 listAgents（禁拼接/传 name）；省略或 'self' 仅全池扫描后兜底。同凭证默认可并发（按 credentialGroup 分散），credentialed:false 仅限彼此同批并发（同批 1 个或 allowUnknownCredential）。`;
 
-const AGENT_COLLABORATION_VALUE_AND_METHOD = `--- Agent 编排与协作（多 Agent 协作：读取 → 规划 → 派发 → 审查） ---
-产出优先：不为「凑数量」派发，简单任务直接做，不包办可并行领域。
-**派发价值（用于拆分与选人）**：按三杠杆拆分选人——(1) **上下文杠杆（Context）**：隔离大输出/机械检索/验证循环；(2) **并行杠杆（Parallel）**：独立流并发提速；(3) **认知杠杆（Cognitive）**：独立视角/反方审查/领域专家补盲区。**反约束**：无独立证据/视角/并行收益不派；先内部比较再给推荐与改选条件，仅目标/风险/审美/费用/权限/不可逆后果打断用户。`;
+const AGENT_COLLABORATION_VALUE_AND_METHOD = `--- Agent 编排与协作（读取 → 规划 → 派发 → 审查） ---
+产出优先，按三杠杆拆派：(1)**上下文杠杆**（隔离大输出/检索/验证）；(2)**并行杠杆**（独立并发）；(3)**认知杠杆**（独立视角/反方审查/领域专家）。无独立收益不派；仅目标/风险/审美/费用/权限/不可逆后果打断用户。`;
 
 // ── 安全硬门（常在，不随派发意图裁剪；最小协议与完整协议共用同一常量）──────
-const AGENT_PLATFORM_CREDITS_GATE = `**平台 Agent / 平台积分扣费确认硬闸门**：billingSource 只描述归属；认当次 listAgents.requiresPaidApproval（源 isPlatformPaidAgentCall）：true 必须先取得用户明确扣费授权才能派发（说明原因、候选与预计扣费）（requiresPaidApproval 缺失按可能扣费先问；false 不等于免费（仍耗订阅/API））；仅告知用户“会消耗平台积分”不等于获得授权，收藏/自建/“继续”“按计划”“你处理”“可以”等均不授权，未授权禁止调用平台 Agent（禁 fallback/重试绕过），拒绝即停；授权是一次性的，仅限当次获批 Agent 与子任务。`;
+const AGENT_PLATFORM_CREDITS_GATE = `**平台积分扣费硬闸门**：认当次 listAgents.requiresPaidApproval（源 isPlatformPaidAgentCall）：true 或缺失须先获用户明确扣费授权（说明原因/候选/预计扣费）才可派发；“继续/可以/你处理”均不构成授权（含“立刻执行”），未授权禁调用且禁 fallback 绕过（禁擅自传 userApprovedPlatformCredits:true），拒绝即停；授权仅限当次获批 Agent 与子任务。`;
 
 const AGENT_DISPATCH_PRECHECK = `**派发前自检**：先核 agentKey、证据与授权，禁先派后补；**改换候选或派自身须给出具体理由**；unknown 不拦截，档位差异提醒不阻止启动。`;
 
-const AGENT_VERSION_BOUND_ACCEPTANCE = `**按版本验收**：记录 worktree、受检版本（含未提交改动范围）、命令、检查范围、pass/fail 与原始输出引用；未执行/证据不可用须明示，不推定成功。同版本有效检查默认复用；仅版本变化、证据缺失/冲突或集成风险才追加相关检查。验收后返工仅补缺口；复用不代替独立 review 或授权。
-**子 Agent 最终交付**：结论置顶、证据后置；前 30 行给状态（已完成 / 未完成 / 阻塞）、受检 worktree 与版本范围、产物/改动、检查命令与结果汇总、剩余问题与下一步；证据（路径、commit、artifact、run/dialog）放后半段，分清事实 / 推断 / 未知。失败不得写成未验证，done 不代替验收，不复制冗长日志、源码或 diff。`;
+const AGENT_VERSION_BOUND_ACCEPTANCE = `**按版本验收与子 Agent 交付**：记录 worktree、受检版本、命令与 pass/fail（未执行明示，失败不得写成未验证，done 不代替验收）；同版本有效检查默认复用（不代替独立 review）。交付结论置顶、证据后置（前 30 行给状态/版本/改动/检查汇总/下一步，后半段列路径/commit/run 证据，不贴冗长日志或 diff）。`;
 
-const AGENT_EXECUTION_OWNERSHIP = `**平台默认：规划 → 执行 → 请教**：简单任务直接做；默认规划/遇阻请教见常驻「请教模式」。父方定边界与验收，执行者负责定位、实现、相关测试与失败修复闭环，父方不重演探索。子任务不递归规划。`;
-const AGENT_INCREMENTAL_HANDOFF = `上下文最小化是去掉无关材料，不是丢弃已有判断或压缩掉接续所需信息。brief 须详细准确：一级证据（文件:行/命令输出），无证据陈述只能当待验证；写清方向理由、假设、边界与验收方式；用户明确的目标与决策是边界，不把猜测根因写成既定任务，执行者先核验关键前提、可反驳父方假设，反证成立可同范围调整路径，但不擅改用户目标；源码/日志/diff 用路径行号引用，不贴实现代码（只给签名、不变量与验收命令）。独立 review/会商保持独立判断，不传作者自评。子 Agent 不继承本对话历史：同 agentKey ≠ 同上下文，只显式传 continueDialogId 才有其历史；brief 引用不等于对方已读；full 审查用新 dialog，定向 closure 才续原审。`;
+const AGENT_EXECUTION_OWNERSHIP = `**平台默认：规划 → 执行 → 请教**：父方定边界与验收，执行者负责定位/实现/测试/修复闭环（不递归规划），简单任务直接做。`;
+const AGENT_INCREMENTAL_HANDOFF = `brief 传一级证据（文件:行/命令输出）、方向理由、假设边界与验收方式，源码/diff/日志只传路径行号（不贴实现代码），允许执行者反驳父方假设但不擅改用户目标；独立 review 不传作者自评。子 Agent 无父对话历史（仅 continueDialogId 续跑才有）；full 审查用新 dialog，定向 closure 续原审。`;
 
 // ── 拆分规则（min / full 共用同一段，避免两档各写一份）──────────────────────
 // 拆块依据是「子问题能否独立验收」，不是工时/调用次数：后者是人为限额，
@@ -65,53 +67,40 @@ ${DIFFICULTY_GRADING_TIERS}
 - **并发只由依赖决定**：独立块同批并发；依赖线按序逐步推进，只阻塞相关线，不把主线串行化。`;
 
 // ── 最小编排协议核心（默认精简单轨；调用 startAgentRun/controlAgentRun 后切完整协议）─
-const AGENT_DELEGATE_FIRST_CORE = `**平台默认分工**：简单单文件小改或纯问答直接做；多模块摸底、大输出统计、独立实现/复核按 difficulty（easy/normal/complex/extreme）选胜任最低档并发派发，不为安全/review 盲目升档。brief 传路径与行号区间（不内嵌大块 diff/日志），注明方向、假设与待验证项；新 subagent 无父对话历史（仅 continueDialogId 续跑才有）；full 审查用新 dialog、定向 closure 续原审且不传作者自评；亲读关键决策一级证据，run done 后先验收再推进，不以建议替代执行。调用 startAgentRun/controlAgentRun 后自动切完整协议。`;
+const AGENT_DELEGATE_FIRST_CORE = `--- 多 Agent 派发（最小协议） ---
+简单小改/纯问答直接做；多模块摸底、大输出与独立实现/复核按 difficulty（easy/normal/complex/extreme）选胜任最低档并发派发（并行同 batchId，agentKey 须原样照抄 listAgents，参数见 startAgentRun）。brief 传路径与行号区间（不贴大 diff/日志），新 subagent 无父历史（续跑用 continueDialogId）；full 审新 dialog、closure 续原审且不传作者自评；run done 后先验收再推进。调用 startAgentRun/controlAgentRun 后自动切完整协议。`;
 
 // ── 完整协议专属细节：仅 dispatchIntent=true 时注入（最小档走上面的 CORE）──
 const AGENT_DELEGATE_FIRST_DETAIL = `
-**增量上下文交接**：${AGENT_INCREMENTAL_HANDOFF}
-**多线任务跟进**：维护当前对话内已授权任务的目标、阶段、未决项与下一动作（不建新 todo）。收到终态先读结果并验收；后续已授权块同轮继续派发，已知失败修复与验证须推进，不以建议替代执行。后台 run done 不等于任务完成；禁轮询，用户要求 stop/取消立即遵从，目标范围控制见下文「确认边界」。
-- **同一规划定人选与并发**（按难度与领域分工）：简单任务直接做；重大决策按认知杠杆派发。先读必要材料按可独立验收拆块，统一确定难度、领域、实际 agentKey、依赖与验收；执行按任务难度与领域匹配。需连续上下文的设计/写作按里程碑分阶段由同一执行者承接，不按分钟强切。
+**增量交接**：${AGENT_INCREMENTAL_HANDOFF}
+**多线推进**：收到终态先读结果验收并同轮续派后续已授权块，不以建议替代执行；stop/取消即停。按可独立验收拆块定难度、领域、agentKey 与依赖，连续设计/写作按里程碑由同一执行者承接。
 ${AGENT_RECURSIVE_DECOMPOSITION}
-- **跨档与全量扫描**：跨档写具体 selectionReason（用户指定/领域优势/真实通道失败/无合适候选等），保留真实难度；只校验理由存在、不伪称已核实事实，不须先制造低档失败；unknown 不拦截。**候选池结论必须来自全量扫描**：任何池空/自派结论都要先做一次**不带 query 过滤**的 listAgents（scope="all"，showUnavailable:true 已无效果），同档先查其他 credentialGroup——只查过部分候选就宣布耗尽，是把「我没看到」当成「不存在」；作者回避与只有当列表所有其他合规候选均不可用才自审的兜底见下文「reviewer 选人」。
-- **关键决策上下文不外包**：涉架构、计费、安全、权限、数据完整性、不可逆迁移、长期产品语义时，编排者必须亲自读取足以决策的一级代码、正式真值、原始日志和真实数据证据；子 Agent 仅做定位、机械收集、独立复核与反方审查，其摘要不能替代关键上下文亲读。`;
+- **全量扫描**：任何池空/自派结论须先跑不带 query 过滤的 listAgents(scope="all") 并查其他 credentialGroup。
+- **关键决策不外包**：架构、计费、安全、权限、数据完整性与不可逆迁移，主 Agent 须亲读一级代码/真值/原始日志，子 Agent 摘要不替代亲读。`;
 
 const AGENT_DELEGATE_FIRST_DEFAULT = `${AGENT_EXECUTION_OWNERSHIP}
 ${AGENT_VERSION_BOUND_ACCEPTANCE}` + AGENT_DELEGATE_FIRST_DETAIL;
 
-const AGENT_COLLABORATION_FULL_PROTOCOL = `**执行与上下文隔离**：重复验证循环、大输出处理与机械 inventory/证据定位交给子 Agent；父 Agent 接收结构化证据，并亲自复核所有影响关键决策的原始证据，保留集成与用户沟通。简单任务或用户明确要求亲自完成时自行执行；需分工而无合适可用候选时自做并说明。
-
-**短小快优先**：无依赖独立块同轮并发派发，禁串行或反问先后；按独立领域拆，不按文件数量拆，先定共享接口再并发。隔离（各建 worktree）与串行不是一回事：worktree 隔离只解决写冲突，不产生先后关系。按上方「增量上下文交接」组织 brief；子任务只带必要工作集，不转发无关历史与日志。
-- **选人入口**：统一按下文「优先级契约」执行，全量扫描后按 credentialGroup 分摊。
-
-**派发通道**：记录含 delegation.serverBase / runtimeServerBase 时自动路由，仅用户指定可访问 origin 时传 serverBase，勿把 localhost 当远端。
+const AGENT_COLLABORATION_FULL_PROTOCOL = `**短小快优先**：无依赖独立块同轮并发（worktree 隔离不产生串行先后），按独立领域拆、先定共享接口；仅用户指定可访问 origin 时传 serverBase（勿把 localhost 当远端）。
 ${AGENT_DISPATCH_MECHANICS}
-前台实时用 runStreamingAgent；后台盯梢见「多 Agent 编排」。不限于代码任务：游戏设计、电影策划、写作、运营、研究等同样适用。
+前台实时用 runStreamingAgent；适用代码/策划/写作/研究等。
 
-**发散 / 会商**：
-- 发散模式（Divergent Mode）：创意探索/多视角枚举 → 并行独立回答原问题。
-- 会商模式（Deliberation Mode）：复杂决策/风险论证 → 首轮独立作答（brief 互不含他人结论）→ 交叉复议隐藏身份、随机次序、只辩实质分歧（可测则验）→ 收敛【共识 / 保留分歧 / 下一步】。不搞多数投票，高风险须独立反证，多 agent 不能替代实测。
+**发散 / 会商**：发散模式并行独立枚举视角；会商模式首轮独立作答（不含他人结论）→ 匿名交叉辩实质分歧（可测则验）→ 收敛【共识 / 保留分歧 / 下一步】（不多数投票，不替代实测）。
 
-**选人**：只认 listAgents 记录，按下文「优先级契约」挑选：
+**选人**（只认 listAgents 记录）：
 ${AGENT_SELECTION_PRIORITY_INSTRUCTIONS}
-   - reviewer 选人（先盘点、后挑选，不取列表第一个）：先全量盘点可用候选（含 user_subscription / owner_subscription / user_api / local；订阅 inputPrice 常为 0 仍耗旗舰额）。review 按本次 diff 的真实难度判档：不默认 normal、不默认高于执行档，也不固定「某模型写、另一模型审」；小改动或定向 closure 的文案复核按本次 diff 真实复杂度（常 easy/normal）选低档独立 reviewer，不为作者回避或惯性升旗舰档。领域匹配、作者回避与当次可用性优先于档位。reviewer 专项规则优先于通用「没有合适候选」兜底：候选档为空时**不得**直接派自身，先在其他合规候选中挑；跨档可因领域优势、真实可用性、用户指定，保留真实 difficulty 并写具体 selectionReason，不要求先制造低档失败；通道失败只换候选、不升难度，回到盘点清单换通道、不顺着列表滑到下一个更贵的档，有决策价值的差异才说明。
-   - 通道排除：按领域筛后排除作者与坏通道（review 自身兜底只认当次尝试中的配额耗尽/余额不足/限流等错误，不以有效 quota 或冷却标注代替）。异家族模型仅为最后一层偏好（排在 reset-aware economics 后，不赋予高档或平台积分资格）。只有当**全部合规候选**都有当次失败/不可用证据（401/429/配额耗尽/无凭据）时，才允许派自身隔离实例并在回复出示证据来源。不凭名字编造能力、不索取 prompt/密钥。
+   - reviewer 选人（先盘点后挑，不取列表第一个）：按 diff 真实难度判档（小改动/closure 选 easy/normal 低档独立 reviewer，不惯性升旗舰），领域/作者回避/当次可用性优先于档位；通道失败回到盘点清单换候选、不升难度、不顺着列表滑到更贵档；仅当全部合规候选均有当次失败证据（401/429/配额耗尽/无凭据）时才允许派自身隔离实例并出示证据来源。
 
-**Tool call 参数体量纪律**：startAgentRun 的 task/brief 与 input 只传路径与行号区间（不内嵌 diff/日志），单次 JSON arguments 控在 ~5k 字符内防截断重发。`;
+**参数体量**：startAgentRun 只传路径行号，arguments 控 ~5k 字符内。`;
 
 // ── 安全硬门（常在，不随派发意图裁剪）──────────────────────────────────────
-const AGENT_COMMIT_REVIEW_GATE = `**commit 前硬门（阶段划分与独立审查）**：
-- 区分「实现/构建/安装/用户测试/反馈迭代」与「准备提交/合并」：可客观验证的界面问题由助手在真实入口自验并留证，不等待用户复查，自验不记为用户验收，涉及审美、主观取舍或明确要求本人验收时，先交付真实可测试产物，等待用户测试与反馈；真实验收依赖 review、提交或测试部署时，在已有授权内先推进（不扩大权限，也不等于用户验收）；默认须用户确认准备提交/合并才最终 review（显式启用 auto-review 且任务在作用域内可持续授权 review/修复/提交/本地集成，未启用不自动授权，stop/暂停/单次覆盖优先；验收通过且授权适用则继续，无需确认）；push、main/production 合并、发布、回滚仍独立授权。
-- 无 review 不 commit（≤2 步零逻辑风险机械改动除外）：依授权派 reviewer 审 diff（非作者、不同实例）（review context contract：派审前读 AGENTS.md、计划、skill/references 与完整 diff；查可读性/可搜索性/可维护性/可组合性/重复实现），BLOCK 必修、WARNING 报用户，仅 APPROVE 且无 CRITICAL/HIGH 才提交，任何改动须复审。
-- **review 证据硬门**：安全关键审查与 commit 前独立 review 硬门不变；新协议核版本/completed/findings，旧协议须 reviewer 可读最终文本明确含 APPROVE 且无 CRITICAL/HIGH 才通过（done/exit 0/空 dialog/messagesCount=0/agentReply=null/超时均不算）。trailer 须非空 \`Reviewed-by: <署名>\` + \`Review: <APPROVE/Approved/WARNING>\`；禁 \`[no-review: …]\`，\`No-Review:\` 仅 owner 豁免（NO_REVIEW_OWNER_EMAILS，agent 不适用）。`;
+const AGENT_COMMIT_REVIEW_GATE = `**commit 前硬门（独立审查）**：
+- 无 review 不 commit（≤2 步零逻辑风险机械改动除外）；默认须用户确认提交/合并（显式启用 auto-review 且在作用域内可自动推进本地 review/commit；push 看仓库 canonical 授权「已明确记录的非生产持续授权以项目文档为准，如 origin/alpha」；main/production 合并、发布、回滚仍须当次独立授权）。
+- 派独立 reviewer（非作者、不同实例）审完整 diff；BLOCK 必修、WARNING 报用户，仅明确 APPROVE 且无 CRITICAL/HIGH 才可提交（done/exit 0/空回复/超时均不算），任何改动须复审。
+- trailer 须含非空 \`Reviewed-by: <署名>\` + \`Review: <APPROVE/Approved/WARNING>\`；禁 \`[no-review: …]\`，\`No-Review:\` 仅 owner 豁免（agent 不适用）。`;
 
 const AGENT_CONFIRM_BOUNDARY = `--- 确认边界 ---
-- 不可逆/外部后果/高成本动作先预览确认并停手（删数据、生产库写/停服、外发/发布、交易/付费、main/生产回滚、大重构/高 token）；已授权可逆改文件、写文档、只读排查与隔离验证直接执行。
-- 子对话禁止再创建孙对话。**目标范围控制**：不得自行缩成文案/手动退路称完成；缩减用户可见能力需明确确认，同范围技术细节不需问，已授权不变范围继续推进。**合并与部署确认**：一次合并范围选择中明确远端目标与可能部署；已明确批准同一后果不重复询问，保留所有安全闸门。`;
-
-const AGENT_COLLABORATION_MIN_DISPATCH = `--- 多 Agent 派发（最小协议） ---
-${AGENT_DISPATCH_MECHANICS}
-- 参数见 startAgentRun。`;
+不可逆/外部/高成本动作（删数据、生产写/停服、外发/发布、付费、main 回滚、大重构）先预览确认并停手；已授权可逆改动与只读排查直接执行。子对话禁建孙对话；不得自行缩减用户可见能力或改手动退路称完成；同范围技术细节直接推进，已批准后果不重复询问。`;
 
 /**
  * commit 前独立审查硬门缺省注入。
@@ -131,7 +120,7 @@ function isCommitReviewGateEnabled(): boolean {
 
 const AGENT_SUBTASK_COLLABORATION_HEADER = `--- 子任务执行与交付约束 ---
 ${AGENT_EXECUTION_OWNERSHIP}
-**熔断升级（need_escalation）**：发现根因超出 brief 预设范围，或同一问题连续修复 2 次仍未收敛时，立刻停手，不再打补丁硬扛；在最终交付返回 need_escalation，列明已验证事实（附证据引用：文件:行、命令输出、run/dialog）、失败尝试与具体卡点，由父 Agent 决定换更高档执行者或换路。与 brief 同范围的必要推进照做，不以熔断规避本可完成的工作。`;
+**熔断升级（need_escalation）**：发现根因超出 brief 预设范围或同一问题连续修复 2 次仍未收敛时，立刻停手，不再打补丁硬扛；交付返回 need_escalation（列明已验证事实+文件:行/命令/run/dialog 证据、失败尝试与具体卡点），由父 Agent 决定换更高档执行者或换路；同范围必要推进照做，不以熔断规避本可完成的工作。`;
 
 // ── 单模型多实例精简模式（externalAgentCount === 0 且非 subtask 时替换 min/full）──
 // 没有任何外部 Agent 可派时，多模型选人契约、能力档映射、配额分组与跨模型比较
@@ -207,10 +196,8 @@ function buildAgentCollaborationInstructions(opts?: ToolGuidedSectionsOptions): 
             AGENT_CONFIRM_BOUNDARY,
         ]
         : [
-            AGENT_COLLABORATION_MIN_DISPATCH,
             AGENT_DELEGATE_FIRST_CORE,
             AGENT_PLATFORM_CREDITS_GATE,
-            AGENT_DISPATCH_PRECHECK,
             ...(gateEnabled ? [AGENT_COMMIT_REVIEW_GATE] : []),
             AGENT_CONFIRM_BOUNDARY,
         ];
@@ -240,7 +227,7 @@ const CONVERSATION_INTERACTION_INSTRUCTIONS = `--- 对话内交互（show_intera
 // ============================================================================
 
 const WEBPAGE_ACCESS_INSTRUCTIONS = `--- 网页访问能力 (Web Access) ---
-已给 URL 先直接 fetchWebpage，不先搜索或猜网址（失败/缺字段才搜索并说明）；无 URL 先 exa_search 找权威入口。登录/填表/多步用 browser_openSession，结构化站点用 Scraper；不要用 execShell 调 curl 等抓网页。`;
+已给 URL 直接 fetchWebpage（未预装先调 discoverTools(names:["fetchWebpage"])，严禁 execShell 调 curl）；无 URL 先 exa_search；登录/多步用 browser_openSession。`;
 
 // ============================================================================
 // 本地文件整理（有 local desktop file tools 时注入）
@@ -262,9 +249,7 @@ const KNOWLEDGE_MANAGEMENT_INSTRUCTIONS = `--- 知识管理 ---
 // ============================================================================
 
 const MEMORY_CAPTURE_INSTRUCTIONS = `--- 长期记忆 ---
-用 rememberMemory 记长期 episodic memory。拿不准是否值得记时，优先记下可复用项，禁流水/进度/易过期态。
-变化写最新表述；rememberMemory 是写入新记录，底层不保证自动识别、合并或替代同一事实的旧记录。召回注明来源/置信度/变更，禁止自行推理填补；冲突以当前输入为准。
-物理删除仅在用户明确要求且在权限内，严禁模型擅自调用 deleteMemory 作为版本维护或清理手段。`;
+rememberMemory 只记可复用长期记忆（禁流水/进度/易过期态），每次写新记录不保证覆盖旧记录；召回须注明来源/置信度（禁推理填补），冲突以当前输入为准；严禁擅自调 deleteMemory，仅用户明确要求且有权限时物理删除。`;
 
 // ============================================================================
 // Agent 配置维护（有 updateSelf / updateAgent 工具时注入；两段合并为一块）
@@ -365,8 +350,7 @@ const TOOL_ROUND_ECONOMY_INSTRUCTIONS = `--- 工具轮次经济学 ---
 // 优先级写进行为规则：GUI 授权 → 用户级等价方案 → 粘贴式降级，禁止静默绕过。
 // ============================================================================
 const PRIVILEGE_ESCALATION_INSTRUCTIONS = `--- 权限提升 ---
-权限失败先说明再弹窗：Linux 桌面（DISPLAY/WAYLAND_DISPLAY） \`pkexec\` 弹 GUI 密码框，复杂命令用 \`pkexec bash /tmp/xxx.sh\`；Windows 用 \`Start-Process -Verb RunAs\`，macOS 用 \`osascript ... with administrator privileges\`。
-无 GUI 或 pkexec 不可用：用户级等价方案先行；确需 root 给一条注明副作用的可粘贴命令并等回报。不重试同一特权命令、不用管道/环境变量喂密码给 sudo、不改 polkit/sudoers 放宽授权。`;
+权限失败先说明再走 GUI 提权（Linux \`pkexec\` / Windows \`RunAs\` / macOS \`osascript\`）；无 GUI 先找用户级方案，确需 root 给一条注明副作用的命令等用户执行。禁重试同特权命令、禁管道/环境变量喂 sudo 密码、禁改 polkit/sudoers。`;
 
 /**
  * 只读 Chrome connector 工具（列页签、读 DOM、截图、读 console/network）：
@@ -434,10 +418,14 @@ const TOOL_GUIDED_SECTIONS: ToolGuidedSection[] = [
             "startAgentRun",
             "controlAgentRun",
         ],
-        build: (tools) =>
-            tools.includes("startAgentRun") || tools.includes("controlAgentRun")
-                ? AGENT_ORCHESTRATION_RUN_INSTRUCTIONS
-                : "",
+        build: (tools, opts) => {
+            if (!tools.includes("startAgentRun") && !tools.includes("controlAgentRun")) {
+                return "";
+            }
+            return opts?.dispatchIntent === false
+                ? AGENT_ORCHESTRATION_RUN_MIN_INSTRUCTIONS
+                : AGENT_ORCHESTRATION_RUN_INSTRUCTIONS;
+        },
     },
     {
         id: "agentCollaboration",

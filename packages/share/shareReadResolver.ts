@@ -7,50 +7,47 @@ export const normalizeShareReadServerOrigin = (value: unknown): string | null =>
   return normalizeKnownServerOrigin(value) ?? normalizeServerOrigin(value);
 };
 
-export const buildShareReadServerCandidates = ({
+export const resolveShareReadServer = ({
   currentOrigin,
   currentServer,
   originServer,
 }: {
   currentOrigin?: unknown;
   currentServer?: unknown;
-  syncServers?: unknown;
   originServer?: unknown;
-}): string[] => {
-  const normalized = [currentOrigin, currentServer, originServer]
-    .map(normalizeShareReadServerOrigin)
-    .filter((server): server is string => !!server);
+}): string | null =>
+  normalizeShareReadServerOrigin(currentOrigin) ??
+  normalizeShareReadServerOrigin(currentServer) ??
+  normalizeShareReadServerOrigin(originServer);
 
-  return Array.from(new Set(normalized));
-};
-
-export const fetchSharedRecordFromServers = async ({
+export const fetchSharedRecordFromServer = async ({
   dbKey,
-  servers,
+  server,
   token,
   fetchImpl = fetch,
 }: {
   dbKey: string;
-  servers: string[];
+  server: string | null | undefined;
   token?: string | null;
   fetchImpl?: typeof fetch;
 }): Promise<{ record: Record<string, unknown>; server: string } | null> => {
-  for (const server of servers) {
-    try {
-      const response = await fetchImpl(
-        `${server}${API_ENDPOINTS.DATABASE}/read/${encodeURIComponent(dbKey)}`,
-        {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        }
-      );
-      if (response.status !== 200) continue;
-      const payload = await response.json();
-      if (isRecord(payload)) {
-        return { record: payload, server };
+  const targetServer = normalizeShareReadServerOrigin(server);
+  if (!targetServer) return null;
+
+  try {
+    const response = await fetchImpl(
+      `${targetServer}${API_ENDPOINTS.DATABASE}/read/${encodeURIComponent(dbKey)}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       }
-    } catch {
-      // Try the next server.
+    );
+    if (response.status !== 200) return null;
+    const payload = await response.json();
+    if (isRecord(payload)) {
+      return { record: payload, server: targetServer };
     }
+  } catch {
+    return null;
   }
 
   return null;

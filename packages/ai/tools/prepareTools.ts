@@ -11,11 +11,13 @@ import { sanitizeToolForProvider } from "./toolSchemaCompatibility";
 
 /** Per (language, toolName) translated function schema — avoids re-walking i18n on every turn. */
 const translatedFunctionCache = new Map<string, any>();
+const TRANSLATED_FUNCTION_CACHE_LIMIT = 512;
 /** Per (language, provider, disabled, toolNames) full prepareTools result. */
 const prepareToolsResultCache = new Map<string, any[]>();
 const PREPARE_TOOLS_CACHE_LIMIT = 128;
 /** 已 warn 过的未知工具名——prepareTools 每 turn 都会调用，去重避免刷屏。 */
 const warnedUnknownToolNames = new Set<string>();
+const WARNED_UNKNOWN_TOOL_NAMES_LIMIT = 512;
 
 function getTranslation(keys: string[], defaultVal: string): string {
   for (const key of keys) {
@@ -30,10 +32,60 @@ function getTranslation(keys: string[], defaultVal: string): string {
   return defaultVal;
 }
 
+function cloneJsonValue(value: unknown): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) {
+      if (!(i in value)) {
+        out[i] = null;
+        continue;
+      }
+      const item = value[i];
+      if (item === undefined || typeof item === "function" || typeof item === "symbol") {
+        out[i] = null;
+      } else {
+        const cloned = cloneJsonValue(item);
+        out[i] = cloned === undefined ? null : cloned;
+      }
+    }
+    return out;
+  }
+  if (typeof value === "object") {
+    const maybeToJson = (value as { toJSON?: () => unknown }).toJSON;
+    if (typeof maybeToJson === "function") {
+      return cloneJsonValue(maybeToJson.call(value));
+    }
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+      const v = record[key];
+      if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+      const cloned = cloneJsonValue(v);
+      if (cloned === undefined) continue;
+      if (key === "__proto__") {
+        Object.defineProperty(out, key, { value: cloned, enumerable: true, writable: true, configurable: true });
+      } else {
+        out[key] = cloned;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
 export function translateSchema(schema: any): any {
   if (!schema || typeof schema !== "object") return schema;
 
-  const nextSchema = JSON.parse(JSON.stringify(schema));
+  const nextSchema = cloneJsonValue(schema) as any;
   const toolName = nextSchema.name;
   if (!toolName) return nextSchema;
 
@@ -100,9 +152,19 @@ function translateSchemaCached(schema: any, variantKey?: string): any {
     ? `${currentI18nLanguage()}\0${toolName}\0${variantKey}`
     : `${currentI18nLanguage()}\0${toolName}`;
   const hit = translatedFunctionCache.get(cacheKey);
-  if (hit) return hit;
+  if (hit) {
+    translatedFunctionCache.delete(cacheKey);
+    translatedFunctionCache.set(cacheKey, hit);
+    return hit;
+  }
 
   const translated = translateSchema(schema);
+  if (translatedFunctionCache.size >= TRANSLATED_FUNCTION_CACHE_LIMIT) {
+    const oldestKey = translatedFunctionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      translatedFunctionCache.delete(oldestKey);
+    }
+  }
   translatedFunctionCache.set(cacheKey, translated);
   return translated;
 }
@@ -171,6 +233,9 @@ export const prepareTools = (
   );
   const cached = prepareToolsResultCache.get(cacheKey);
   if (cached) {
+    // Refresh LRU order on hit.
+    prepareToolsResultCache.delete(cacheKey);
+    prepareToolsResultCache.set(cacheKey, cached);
     // Shallow-copy the array so callers cannot poison the cache via push/splice.
     return cached.slice();
   }
@@ -209,6 +274,12 @@ export const prepareTools = (
         // 未知/已废弃工具名（如改名后的历史遗留配置）被静默忽略。
         // 每名字只 warn 一次，让这类配置问题可见而不刷屏。
         if (!warnedUnknownToolNames.has(toolName)) {
+          if (warnedUnknownToolNames.size >= WARNED_UNKNOWN_TOOL_NAMES_LIMIT) {
+            const oldestName = warnedUnknownToolNames.keys().next().value;
+            if (oldestName !== undefined) {
+              warnedUnknownToolNames.delete(oldestName);
+            }
+          }
           warnedUnknownToolNames.add(toolName);
           console.warn(
             `[prepareTools] unknown tool name "${toolName}" ignored (not in toolRegistry); likely stale agent config from a renamed/deprecated tool.`,
@@ -232,4 +303,11 @@ export const prepareTools = (
 export const __clearPrepareToolsCacheForTests = () => {
   translatedFunctionCache.clear();
   prepareToolsResultCache.clear();
+  warnedUnknownToolNames.clear();
 };
+
+export const __getPrepareToolsCacheSizesForTests = () => ({
+  translatedFunctions: translatedFunctionCache.size,
+  prepareResults: prepareToolsResultCache.size,
+  warnedUnknownTools: warnedUnknownToolNames.size,
+});

@@ -24,7 +24,7 @@ export async function transcribeWithGrok(opts: {
     if (vadThreshold !== undefined) form.append("vad_threshold", String(vadThreshold));
     form.append("file", new Blob([new Uint8Array(data)], { type: opts.mimeType }), opts.filePath.split(/[\\/]/).pop() || "audio");
     const response = await (opts.fetchImpl ?? fetch)("https://api.x.ai/v1/stt", { method: "POST", headers: { Authorization: `Bearer ${opts.apiKey}` }, body: form });
-    if (!response.ok) throw new Error(`Grok STT HTTP ${response.status}: ${(await response.text()).slice(0, 1000)}`);
+    if (!response.ok) throw new Error(`Grok STT HTTP ${response.status}: ${await readRedactedErrorBody(response, opts.apiKey)}`);
     const result: any = await response.json();
     return {
       text: String(result.text ?? ""),

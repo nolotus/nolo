@@ -1,6 +1,7 @@
 import { createToolLoadingState, mcpDiscoveryEntry, type AuthorizedMcpDiscoveryTool } from "./toolDiscovery";
 import { permitsMcpTool } from "./mcpReadPolicy";
 import { createHash } from "node:crypto";
+import { clonePlainValue } from "./clonePlainValue";
 import { createOneShotApproval } from "./oneShotApproval";
 import {
   MCP_CALL_TOOL_INPUT_SCHEMA, MCP_LIST_TOOLS_INPUT_SCHEMA,
@@ -149,7 +150,7 @@ export function createMcpExecutionBridge(deps: McpExecutionBridgeDependencies) {
           const abort = () => { approvals.revoke(); reject(new Error("cancelled")); };
           signal.addEventListener("abort", abort, { once: true });
           if (signal.aborted) { abort(); return; }
-          Promise.resolve().then(() => deps.confirm({ binding: structuredClone(binding), arguments: structuredClone(input.arguments), expiresAt: requested.request.expiresAt }, signal))
+          Promise.resolve().then(() => deps.confirm({ binding: clonePlainValue(binding), arguments: clonePlainValue(input.arguments), expiresAt: requested.request.expiresAt }, signal))
             .then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
         });
         // A cancelled run must report cancellation even when the host answered "deny" *because* of that

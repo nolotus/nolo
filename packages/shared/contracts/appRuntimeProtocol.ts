@@ -12,7 +12,7 @@ export const APP_RUNTIME_MAX_PAYLOAD_BYTES = 64 * 1024;
 export const APP_RUNTIME_MAX_CONCURRENT_REQUESTS = 8;
 export const APP_RUNTIME_DEFAULT_TIMEOUT_MS = 15_000;
 
-export const APP_RUNTIME_RESOURCE_KINDS = ["table", "page", "attachment", "agent", "space", "auth"] as const;
+export const APP_RUNTIME_RESOURCE_KINDS = ["table", "page", "attachment", "agent", "space", "auth", "ai"] as const;
 export type AppRuntimeResourceKind = (typeof APP_RUNTIME_RESOURCE_KINDS)[number];
 
 export const APP_TABLE_SDK_OPERATIONS = [
@@ -34,11 +34,14 @@ export type AppAttachmentSdkOperation = (typeof APP_ATTACHMENT_SDK_OPERATIONS)[n
 export const APP_SPACE_SDK_OPERATIONS = ["query", "get"] as const;
 export type AppSpaceSdkOperation = (typeof APP_SPACE_SDK_OPERATIONS)[number];
 
-export const APP_AGENT_SDK_OPERATIONS = ["run", "get", "cancel"] as const;
+export const APP_AGENT_SDK_OPERATIONS = ["run", "get", "cancel", "stream"] as const;
 export type AppAgentSdkOperation = (typeof APP_AGENT_SDK_OPERATIONS)[number];
 
 export const APP_AUTH_SDK_OPERATIONS = ["getUser"] as const;
 export type AppAuthSdkOperation = (typeof APP_AUTH_SDK_OPERATIONS)[number];
+
+export const APP_AI_SDK_OPERATIONS = ["complete", "stream"] as const;
+export type AppAiSdkOperation = (typeof APP_AI_SDK_OPERATIONS)[number];
 
 export type AppSdkOperation =
   | AppTableSdkOperation
@@ -46,7 +49,8 @@ export type AppSdkOperation =
   | AppAttachmentSdkOperation
   | AppSpaceSdkOperation
   | AppAgentSdkOperation
-  | AppAuthSdkOperation;
+  | AppAuthSdkOperation
+  | AppAiSdkOperation;
 
 export const APP_TABLE_SDK_TO_MANIFEST_OP: Readonly<Record<AppTableSdkOperation, string>> = {
   describe: "schema_read",
@@ -76,6 +80,7 @@ export const APP_AGENT_SDK_TO_MANIFEST_OP: Readonly<Record<AppAgentSdkOperation,
   run: "invoke",
   get: "read",
   cancel: "cancel",
+  stream: "invoke",
 };
 
 const ALL_SDK_OPERATIONS = [
@@ -84,6 +89,7 @@ const ALL_SDK_OPERATIONS = [
   ...APP_ATTACHMENT_SDK_OPERATIONS,
   ...APP_AGENT_SDK_OPERATIONS,
   ...APP_AUTH_SDK_OPERATIONS,
+  ...APP_AI_SDK_OPERATIONS,
 ] as const;
 
 export const AppRuntimeRequestEnvelopeSchema = v.strictObject({
@@ -125,6 +131,28 @@ export function safeParseAppRuntimeRequest(input: unknown) {
 export function safeParseAppRuntimeResponse(input: unknown) {
   return v.safeParse(AppRuntimeResponseEnvelopeSchema, input);
 }
+
+export const AppRuntimeStreamChunkEnvelopeSchema = v.strictObject({
+  version: v.literal(APP_RUNTIME_PROTOCOL_VERSION),
+  type: v.literal("nolo:runtime:stream-chunk"),
+  requestId: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
+  delta: v.optional(v.string()),
+  reasoningDelta: v.optional(v.string()),
+  usage: v.optional(
+    v.strictObject({
+      inputTokens: v.optional(v.number()),
+      outputTokens: v.optional(v.number()),
+    }),
+  ),
+  finishReason: v.optional(v.string()),
+});
+
+export type AppRuntimeStreamChunkEnvelope = v.InferOutput<typeof AppRuntimeStreamChunkEnvelopeSchema>;
+
+export function safeParseAppRuntimeStreamChunk(input: unknown) {
+  return v.safeParse(AppRuntimeStreamChunkEnvelopeSchema, input);
+}
+
 
 export function utf8ByteLength(value: unknown): number {
   const serialized = JSON.stringify(value ?? null);

@@ -12,7 +12,6 @@ import { asOptionalTrimmedString } from "core/optionalString";
 export type TokenRecordLike = {
   model?: string;
   agentId?: string;
-  cybotId?: string;
   entry_path?: string;
   dialogId?: string;
   input_tokens?: number;
@@ -162,7 +161,7 @@ const addNamedBucket = (
 
 const agentKey = (record: TokenRecordLike): string | undefined =>
   asOptionalTrimmedString(record.agentId) ??
-  asOptionalTrimmedString(record.cybotId);
+  asOptionalTrimmedString(record.agentId);
 
 const finalizeBuckets = (
   buckets: Record<string, MutableBucket>,

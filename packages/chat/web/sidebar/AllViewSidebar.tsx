@@ -1,5 +1,5 @@
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
-import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app-contracts/storeRuntimeServer";
 // ── Sidebar performance timing ──
 const __debugPerfEnabled = (() => {
   try {
@@ -40,8 +40,8 @@ import * as stylex from "@stylexjs/stylex";
 import { sidebarStyles } from "../sidebarStyles";
 import "../chatStylexEscapeHatch.css";
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { NavLink, useLocation, useNavigate, useParams } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { NavLink, useLocation, useNavigate, useParams } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
 import { useAppDispatch } from "app/store";
@@ -68,7 +68,6 @@ import {
   updateContentPinned,
 } from "create/space/content/contentThunks";
 import { runPinnedToggleWithTransition } from "create/space/content/optimisticPinnedUpdate";
-import { useFavoriteSidebarItems } from "app/favorite/useFavoriteSidebarItems";
 import { useUnreadDialogIds, useClearedDialogTimestamps } from "create/space/spaceDialogStore";
 import { collectAgentUnreadKeys, isAgentRowUnread } from "./agentUnread";
 import {
@@ -154,10 +153,6 @@ const isSidebarContentType = (value: string): value is SidebarContentType =>
 
 const normalizeSidebarItemType = (type?: string): SidebarContentType => {
   const normalizedType = String(type || "").toLowerCase();
-  // Residual persisted type label from the pre-agent rename; treat as agent for row UI.
-  if (normalizedType === "cybot") {
-    return "agent";
-  }
   if (isSidebarContentType(normalizedType)) {
     return normalizedType;
   }
@@ -579,45 +574,19 @@ const AllViewSidebar: React.FC<{
   const hierarchyItems = useMemo(() => sidebarRecentItems.filter((item) =>
     recentFilter === "agent" ? item.type === "agent" || item.type === "dialog" : item.type === "dialog"
   ), [sidebarRecentItems, recentFilter]);
-  const favoriteItems = useFavoriteSidebarItems(recentItems);
-
-  const favoriteKeysSet = useMemo(
-    () => new Set(favoriteItems.map((item) => item.contentKey)),
-    [favoriteItems],
-  );
-
-  // A favorited item that is also pinned already renders in the pinned block. Both blocks draw from
-  // the same records (useFavoriteSidebarItems keeps the original `pinned` flag), so without this the
-  // same row would appear twice. Pinned wins: the favorite block only takes what has no other home.
-  const pinnedKeys = useMemo(
-    () => new Set(stableRecentItems.filter((item) => item.pinned).map((item) => item.contentKey)),
-    [stableRecentItems]
-  );
-  const filteredFavoriteItems = useMemo(
-    () =>
-      favoriteItems
-        .filter((item) => matchesTypeFilter(item, recentFilter))
-        .filter((item) => !pinnedKeys.has(item.contentKey)),
-    [favoriteItems, recentFilter, pinnedKeys]
-  );
-
   const hierarchySourceItems = useMemo(() => {
     const byKey = new Map(hierarchyItems.map((item) => [item.contentKey, item]));
-    for (const item of favoriteItems) {
-      if ((item.type === "agent" && recentFilter === "agent" || item.type === "dialog" && recentFilter === "dialog") && !byKey.has(item.contentKey)) byKey.set(item.contentKey, item);
-    }
-    return [...byKey.values()].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || Number(favoriteKeysSet.has(b.contentKey)) - Number(favoriteKeysSet.has(a.contentKey)));
-  }, [hierarchyItems, favoriteItems, recentFilter, favoriteKeysSet]);
+    return [...byKey.values()].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [hierarchyItems]);
   const hierarchyChildCounts = useMemo(() => {
     if (recentFilter !== "agent" && recentFilter !== "dialog") return undefined;
     const allExpanded = new Set(hierarchySourceItems.map((item) => item.contentKey));
     return new Map(buildHierarchyRows(hierarchySourceItems, allExpanded, Date.now(), recentFilter).rows.map((row) => [row.item.contentKey, row.loadedChildCount]));
   }, [hierarchySourceItems, recentFilter]);
 
-  const hierarchyExcludedKeys = useMemo(() => new Set([
-    ...favoriteKeysSet,
-    ...sidebarRecentItems.filter((item) => item.pinned).map((item) => item.contentKey),
-  ]), [favoriteKeysSet, sidebarRecentItems]);
+  const hierarchyExcludedKeys = useMemo(() => new Set(
+    sidebarRecentItems.filter((item) => item.pinned).map((item) => item.contentKey),
+  ), [sidebarRecentItems]);
 
   // ── perf: mark mount ──
   React.useEffect(() => {
@@ -761,7 +730,6 @@ const AllViewSidebar: React.FC<{
           </section>
         </div>
 
-      <AllViewStyles />
       </div>
     );
   }
@@ -793,37 +761,6 @@ const AllViewSidebar: React.FC<{
         className={`AllViewSidebar__scroll-area ${stylex.props(sidebarStyles.scrollArea).className ?? ""}`}
         ref={scrollAreaRef}
       >
-        {/* Favorites were filtered out of the recent list below (`favoriteKeysSet`) and then never
-            rendered: every favorited item vanished from this sidebar. SidebarPinnedBlock already
-            special-cases blockId="favorites" (pinned=false, 取消收藏 quick action), so the block only
-            had to be mounted. Without this, favoriting an agent removed it from the list entirely.
-
-            Mounted *inside* the scroll area, ahead of the recent list, wrapped in
-            `.AllViewSidebar__favorites-content` — the wrapper repeats the exact padding of
-            `.AllViewSidebar__recent-content` (both from `sidebarScrollContentPadding`), because the
-            scroll area already insets by `--sidebar-gutter` and the recent content insets once more.
-            Without the wrapper the favorites rows sat 8px left of every recent row. Consequence: the
-            favorites block now scrolls with the list, while the pinned block above stays fixed. */}
-        {recentFilter !== "agent" && recentFilter !== "dialog" && filteredFavoriteItems.length > 0 && (
-          <div
-            className={`AllViewSidebar__favorites-content ${
-              stylex.props(sidebarStyles.allViewFavoritesContent).className ?? ""
-            }`}
-          >
-            <SidebarPinnedBlock
-              items={filteredFavoriteItems}
-              activeMenuKey={activeMenuKey}
-              onToggleMenu={setActiveMenuKey}
-              childCounts={hierarchyChildCounts}
-              expandedKeys={expandedKeys}
-              onToggleExpand={toggleExpanded}
-              blockId="favorites"
-              className="AllViewSidebar__favorites-block"
-              unreadAgentKeys={unreadAgentKeys}
-            />
-          </div>
-        )}
-
         <div
           className={`AllViewSidebar__recent-content ${
             stylex.props(sidebarStyles.allViewRecentContent).className ?? ""
@@ -857,7 +794,7 @@ const AllViewSidebar: React.FC<{
             </div>
           ) : (
             <RecentVirtualList
-              items={recentFilter === "agent" || recentFilter === "dialog" ? hierarchySourceItems : stableRecentItems.filter((i) => !i.pinned && !favoriteKeysSet.has(i.contentKey))}
+              items={recentFilter === "agent" || recentFilter === "dialog" ? hierarchySourceItems : stableRecentItems.filter((i) => !i.pinned)}
               hierarchyMode={recentFilter === "agent" || recentFilter === "dialog" ? recentFilter : undefined}
               excludedKeys={hierarchyExcludedKeys}
               expandedKeys={expandedKeys}
@@ -874,11 +811,9 @@ const AllViewSidebar: React.FC<{
         </div>
       </div>
 
-      <AllViewStyles />
     </div>
   );
 };
 
-const AllViewStyles: React.FC = () => null;
 
 export default AllViewSidebar;

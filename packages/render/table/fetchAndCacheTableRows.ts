@@ -3,7 +3,6 @@ import { isAbortError } from "core/abortError";
 import { DataType } from "create/types";
 import { rowKey } from "database/keys";
 import { protectedSyncStateKey, type ProtectedSyncState } from "database/actions/protectedRecordSync";
-import { getIsDesktopApp } from "app/utils/env";
 
 /**
  * 服务器批量行读取上限，与 database/actions/common.ts 的 SERVER_TIMEOUT（5s）对齐。
@@ -58,18 +57,6 @@ interface TableRowsSnapshot {
   /** True ONLY when the server explicitly proves a consistent single-snapshot view. */
   snapshotConsistent?: boolean;
 }
-
-const getLatestTableMeta = (snapshots: TableRowsSnapshot[]): any | null => {
-  let latestMeta: any | null = null;
-  for (const snapshot of snapshots) {
-    const tableMeta = snapshot.tableMeta;
-    if (!tableMeta || typeof tableMeta !== "object") continue;
-    if (!latestMeta || shouldReplaceMergedRow(tableMeta, latestMeta)) {
-      latestMeta = tableMeta;
-    }
-  }
-  return latestMeta;
-};
 
 const loadLocalTableRows = async (
   db: any,
@@ -370,66 +357,62 @@ export const fetchAndCacheTableRows = async ({
     headers.Authorization = `Bearer ${token.trim()}`;
   }
 
-  // 架构减法：Web 纯网页模式只向当前主服务读取，不再向全部 remoteServers 盲目扇出并发
-  const isWebBrowser = typeof window !== "undefined" && !getIsDesktopApp();
-  const serversToQuery = isWebBrowser && remoteServers.length > 0
-    ? [remoteServers[0]]
-    : remoteServers;
+  // A2-Thin 单 home 权威：全端统一只向单一权威服务器读取，不再向多台 remoteServers 扇出并发。
+  const targetServer = remoteServers[0];
 
   const localRows = await loadLocalTableRows(db, tenantId, tableId);
-  const remoteResults = await Promise.allSettled(
-    serversToQuery.map((server) =>
-      fetchTableRowsFromServer(server, tenantId, tableId, headers, fetchImpl, signal)
-    )
-  );
-
-  const fulfilledRemoteSnapshots = remoteResults
-    .filter(
-      (result): result is PromiseFulfilledResult<TableRowsSnapshot> =>
-        result.status === "fulfilled"
-    )
-    .map((result) => result.value);
-
-  if (fulfilledRemoteSnapshots.length === 0 && localRows.length === 0) {
-    const firstFailure = remoteResults.find(
-      (result): result is PromiseRejectedResult =>
-        result.status === "rejected"
-    );
-    throw new Error(firstFailure?.reason?.message || "加载表行失败");
+  let remoteSnapshot: TableRowsSnapshot | null = null;
+  let remoteError: unknown = null;
+  if (targetServer) {
+    try {
+      remoteSnapshot = await fetchTableRowsFromServer(
+        targetServer,
+        tenantId,
+        tableId,
+        headers,
+        fetchImpl,
+        signal
+      );
+    } catch (error) {
+      remoteError = error;
+    }
   }
 
-  const allRemoteSnapshotsComplete =
-    serversToQuery.length > 0 &&
-    remoteResults.length === serversToQuery.length &&
-    fulfilledRemoteSnapshots.length === serversToQuery.length &&
-    fulfilledRemoteSnapshots.every((snapshot) => snapshot.complete);
+  if (!remoteSnapshot && localRows.length === 0) {
+    const message =
+      remoteError && typeof remoteError === "object" && "message" in remoteError
+        ? String((remoteError as { message?: unknown }).message || "")
+        : "";
+    throw new Error(message || "加载表行失败");
+  }
+
+  const remoteSnapshotComplete = Boolean(remoteSnapshot?.complete);
   const localRowsByKey = new Map(
     localRows
       .filter((row) => typeof row?.dbKey === "string" && row.dbKey.length > 0)
       .map((row) => [row.dbKey, row])
   );
-  const remoteRowLists = fulfilledRemoteSnapshots.map((snapshot) => {
-    const snapshotRows = [...snapshot.rows, ...snapshot.deletedRows];
-    return allRemoteSnapshotsComplete
-      ? snapshotRows
-      : snapshotRows.filter((row) => keepRemoteRowForPartialMerge(row, localRowsByKey));
-  });
-  const authoritativeRemoteRows = remoteRowLists.flat();
+  const authoritativeRemoteRows = remoteSnapshot
+    ? (() => {
+        const snapshotRows = [...remoteSnapshot.rows, ...remoteSnapshot.deletedRows];
+        return remoteSnapshotComplete
+          ? snapshotRows
+          : snapshotRows.filter((row) => keepRemoteRowForPartialMerge(row, localRowsByKey));
+      })()
+    : [];
   const tableDeleted =
-    allRemoteSnapshotsComplete &&
-    Boolean(getLatestTableMeta(fulfilledRemoteSnapshots)?.deletedAt);
+    remoteSnapshotComplete && Boolean(remoteSnapshot?.tableMeta?.deletedAt);
 
-  const allRemoteSnapshotsConsistent =
-    allRemoteSnapshotsComplete &&
-    fulfilledRemoteSnapshots.every((snapshot) => snapshot.snapshotConsistent === true);
+  const remoteSnapshotConsistent =
+    remoteSnapshotComplete && remoteSnapshot?.snapshotConsistent === true;
 
   // C1: Pagination completion is NOT a point-in-time snapshot proof.
   // Only prune absent local rows when the remote proved snapshot consistency AND the row has no pending local mutations.
-  if (allRemoteSnapshotsConsistent) {
+  if (remoteSnapshotConsistent) {
     await clearStaleLocalRows(db, localRows, authoritativeRemoteRows, tenantId);
   }
 
-  const authoritativeRemoteKeys = allRemoteSnapshotsConsistent
+  const authoritativeRemoteKeys = remoteSnapshotConsistent
     ? new Set(
         authoritativeRemoteRows
           .map((remoteRow) => remoteRow?.dbKey)
@@ -453,10 +436,10 @@ export const fetchAndCacheTableRows = async ({
     : localRows;
 
   // Never let remote snapshots overwrite a row with pending local workingCopy/outbox.
-  const filteredRemoteRowLists = remoteRowLists.map((list) =>
-    list.filter((row) => typeof row?.dbKey !== "string" || !pendingProtectedKeys.has(row.dbKey))
+  const filteredRemoteRows = authoritativeRemoteRows.filter(
+    (row) => typeof row?.dbKey !== "string" || !pendingProtectedKeys.has(row.dbKey)
   );
-  const mergedRows = mergeTableRows(localRowsForMerge, ...filteredRemoteRowLists);
+  const mergedRows = mergeTableRows(localRowsForMerge, filteredRemoteRows);
   await cacheMergedTableRows(db, mergedRows, tenantId);
 
   return tableDeleted ? [] : mergedRows.filter((row) => !row?.deletedAt);

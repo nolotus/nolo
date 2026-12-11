@@ -4,7 +4,7 @@ import { createTokenKey, createTokenStatsKey } from "database/keys";
 import { ulid } from "ulid";
 import { formatLocalDate as format } from "core/dateDisplay";
 import { patch, read, selectById, write } from "database/dbSlice";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import {
   createTokenRecord,
   saveTokenRecord,
@@ -61,7 +61,7 @@ const updateStats = async (
       cost: data.cost,
       cache_read_input_tokens: data.cache_read_input_tokens,
       cache_creation_input_tokens: data.cache_creation_input_tokens,
-      agentId: data.agentId ?? data.cybotId,
+      agentId: data.agentId,
       entry_path: data.entry_path,
       billingCategory: data.billable ? "platform" : "subscription",
     });
@@ -92,7 +92,7 @@ const updateStats = async (
  * 1. 服务端是 token-stats-* 的唯一权威写入源（write/patch/delete 三处均已拦截客户端写 stats）。
  *    agent-run 与 chat-proxy 均由服务端原子写入 daily stats 与 dialog projection。
  * 2. 客户端此处仍保留本地 stats 写入，主要用于离线模式/local 用户本地状态展示与兼容既有单测契约。
- *    向服务端发起的 stats replication 会被服务端 400 静默拦截，不影响主流程与明细记录写入。
+ *    `resolveAuthorityReplicationServers` 已在客户端拦截 `token-stats-*` 复制（返回空列表），不再发往服务端。
  * 3. 后续规划：待按明细聚合（detail aggregation）读路径改造落地后，客户端日统计写入将彻底下线。
  */
 export const saveTokenUsage = async (data: TokenUsageData, thunkApi: any) => {

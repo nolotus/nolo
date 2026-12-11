@@ -1,6 +1,5 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { prepareCliNativePackage, type CliNativePlatform } from "./prepareCliNativePackage";
 
@@ -18,68 +17,72 @@ export async function stageCliDownloads(repoRoot: string): Promise<void> {
   }
   mkdirSync(TMP_DIR, { recursive: true });
 
-  const darwinPlatform: CliNativePlatform = { os: "darwin", cpu: "arm64", binaryName: "nolo" };
-  const { packageDir } = await prepareCliNativePackage({
-    repoRoot,
-    outDir: TMP_DIR,
-    platform: darwinPlatform,
-  });
+  const stagePlatform = async (
+    platform: CliNativePlatform,
+    tarballName: string,
+    binaryOutputName: string,
+  ) => {
+    const platformOutDir = join(TMP_DIR, `${platform.os}-${platform.cpu}`);
+    mkdirSync(platformOutDir, { recursive: true });
+    const { packageDir } = await prepareCliNativePackage({
+      repoRoot,
+      outDir: platformOutDir,
+      platform,
+    });
 
-  const tarballName = "nolo-darwin-arm64.tar.gz";
-  const tarballPath = join(publicDownloadsDir, tarballName);
-
-  const tarResult = spawnSync(
-    "tar",
-    ["-czf", tarballPath, "-C", packageDir, "nolo", "package.json", "node_modules"],
-    { cwd: repoRoot, encoding: "utf8" },
-  );
-  if (tarResult.status !== 0) {
-    throw new Error(
-      `tar failed (status ${tarResult.status}): ${tarResult.stderr || tarResult.stdout || "unknown error"}`,
+    const tarballPath = join(publicDownloadsDir, tarballName);
+    const tarProc = Bun.spawn(
+      ["tar", "-czf", tarballPath, "-C", packageDir, platform.binaryName, "package.json", "node_modules"],
+      { cwd: repoRoot, stdout: "pipe", stderr: "pipe" },
     );
-  }
+    const [tarStderr, tarExitCode] = await Promise.all([
+      new Response(tarProc.stderr).text(),
+      tarProc.exited,
+    ]);
+    if (tarExitCode !== 0) {
+      throw new Error(
+        `tar failed for ${platform.os}-${platform.cpu} (status ${tarExitCode}): ${tarStderr.trim() || "unknown error"}`,
+      );
+    }
 
-  // Keep a standalone binary copy as well for direct downloads.
-  const destBinaryPath = join(publicDownloadsDir, "nolo-darwin-arm64");
-  cpSync(join(packageDir, "nolo"), destBinaryPath, { force: true });
-  chmodSync(destBinaryPath, 0o755);
+    const destBinaryPath = join(publicDownloadsDir, binaryOutputName);
+    cpSync(join(packageDir, platform.binaryName), destBinaryPath, { force: true });
+    if (platform.os !== "win32") {
+      chmodSync(destBinaryPath, 0o755);
+    }
+    return { tarballPath, destBinaryPath };
+  };
 
-  // Cross-compile linux-x64 binary.
-  const linuxPlatform: CliNativePlatform = { os: "linux", cpu: "x64", binaryName: "nolo" };
-  const { packageDir: linuxPackageDir } = await prepareCliNativePackage({
-    repoRoot,
-    outDir: TMP_DIR,
-    platform: linuxPlatform,
-  });
+  const [darwinResult, linuxResult, win32Result] = await Promise.all([
+    stagePlatform(
+      { os: "darwin", cpu: "arm64", binaryName: "nolo" },
+      "nolo-darwin-arm64.tar.gz",
+      "nolo-darwin-arm64",
+    ),
+    stagePlatform(
+      { os: "linux", cpu: "x64", binaryName: "nolo" },
+      "nolo-linux-x64.tar.gz",
+      "nolo-linux-x64",
+    ),
+    stagePlatform(
+      { os: "win32", cpu: "x64", binaryName: "nolo.exe" },
+      "nolo-win32-x64.tar.gz",
+      "nolo-win32-x64.exe",
+    ),
+  ]);
 
-  const linuxTarballName = "nolo-linux-x64.tar.gz";
-  const linuxTarballPath = join(publicDownloadsDir, linuxTarballName);
-
-  const linuxTarResult = spawnSync(
-    "tar",
-    ["-czf", linuxTarballPath, "-C", linuxPackageDir, "nolo", "package.json", "node_modules"],
-    { cwd: repoRoot, encoding: "utf8" },
-  );
-  if (linuxTarResult.status !== 0) {
-    throw new Error(
-      `tar failed for linux (status ${linuxTarResult.status}): ${linuxTarResult.stderr || linuxTarResult.stdout || "unknown error"}`,
-    );
-  }
-
-  const linuxDestBinaryPath = join(publicDownloadsDir, "nolo-linux-x64");
-  cpSync(join(linuxPackageDir, "nolo"), linuxDestBinaryPath, { force: true });
-  chmodSync(linuxDestBinaryPath, 0o755);
-
-  console.log(`Staged Linux CLI tarball at ${linuxTarballPath}`);
-  console.log(`Staged Linux CLI binary at ${linuxDestBinaryPath}`);
+  console.log(`Staged Linux CLI tarball at ${linuxResult.tarballPath}`);
+  console.log(`Staged Linux CLI binary at ${linuxResult.destBinaryPath}`);
+  console.log(`Staged Windows CLI tarball at ${win32Result.tarballPath}`);
+  console.log(`Staged Windows CLI binary at ${win32Result.destBinaryPath}`);
 
   const installScriptSource = join(repoRoot, "public/downloads/install-nolo.sh");
   if (existsSync(installScriptSource)) {
     chmodSync(installScriptSource, 0o755);
   }
 
-  console.log(`Staged CLI tarball at ${tarballPath}`);
-  console.log(`Staged CLI binary at ${destBinaryPath}`);
+  console.log(`Staged CLI tarball at ${darwinResult.tarballPath}`);
+  console.log(`Staged CLI binary at ${darwinResult.destBinaryPath}`);
 }
 
 // CLI entry point

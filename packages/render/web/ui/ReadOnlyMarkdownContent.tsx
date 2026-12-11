@@ -4,6 +4,36 @@ import React, { useEffect, useMemo, useState } from "react";
 import { getRenderableReadOnlyMarkdown } from "core/readOnlyMarkdown";
 import PageLoading from "./PageLoading";
 
+const MAX_RENDERED_MARKDOWN_CACHE_ENTRIES = 64;
+const renderedMarkdownCache = new Map<string, string>();
+
+const peekCachedRenderedMarkdown = (key: string): string | null =>
+  renderedMarkdownCache.get(key) ?? null;
+
+const touchCachedRenderedMarkdown = (key: string): string | null => {
+  const hit = renderedMarkdownCache.get(key);
+  if (hit === undefined) return null;
+  renderedMarkdownCache.delete(key);
+  renderedMarkdownCache.set(key, hit);
+  return hit;
+};
+
+const setCachedRenderedMarkdown = (key: string, html: string): void => {
+  if (renderedMarkdownCache.has(key)) {
+    renderedMarkdownCache.delete(key);
+  } else if (renderedMarkdownCache.size >= MAX_RENDERED_MARKDOWN_CACHE_ENTRIES) {
+    const oldestKey = renderedMarkdownCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      renderedMarkdownCache.delete(oldestKey);
+    }
+  }
+  renderedMarkdownCache.set(key, html);
+};
+
+export const resetReadOnlyMarkdownCacheForTests = (): void => {
+  renderedMarkdownCache.clear();
+};
+
 type Props = {
   markdown?: string | null;
   fallback?: React.ReactNode;
@@ -15,8 +45,6 @@ const ReadOnlyMarkdownContent: React.FC<Props> = ({
   fallback = null,
   className = "",
 }) => {
-  const [html, setHtml] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const currentServer = useRuntimeCurrentServer();
 
   const normalizedMarkdown = getRenderableReadOnlyMarkdown(markdown);
@@ -30,14 +58,32 @@ const ReadOnlyMarkdownContent: React.FC<Props> = ({
     }
   }, [currentServer]);
 
+  const cacheKey = canRenderMarkdown ? `${endpoint}\0${normalizedMarkdown}` : null;
+  const cachedHtml = cacheKey ? peekCachedRenderedMarkdown(cacheKey) : null;
+
+  const [fetchedState, setFetchedState] = useState<{
+    key: string | null;
+    html: string | null;
+  }>(() => ({ key: cacheKey, html: cachedHtml }));
+  const [isLoading, setIsLoading] = useState(false);
+
   useEffect(() => {
-    if (!canRenderMarkdown) {
-      setHtml(null);
+    if (!canRenderMarkdown || !cacheKey) {
+      setFetchedState({ key: null, html: null });
+      setIsLoading(false);
+      return;
+    }
+
+    const hit = touchCachedRenderedMarkdown(cacheKey);
+    if (hit !== null) {
+      setFetchedState({ key: cacheKey, html: hit });
       setIsLoading(false);
       return;
     }
 
     let cancelled = false;
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
     setIsLoading(true);
 
     void fetch(endpoint, {
@@ -46,6 +92,7 @@ const ReadOnlyMarkdownContent: React.FC<Props> = ({
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ markdown: normalizedMarkdown }),
+      ...(controller ? { signal: controller.signal } : {}),
     })
       .then(async (response) => {
         if (!response.ok) {
@@ -55,11 +102,18 @@ const ReadOnlyMarkdownContent: React.FC<Props> = ({
       })
       .then((payload) => {
         if (cancelled) return;
-        setHtml(typeof payload.html === "string" ? payload.html : null);
+        const nextHtml =
+          typeof payload.html === "string" && payload.html.length > 0
+            ? payload.html
+            : null;
+        if (nextHtml !== null) {
+          setCachedRenderedMarkdown(cacheKey, nextHtml);
+        }
+        setFetchedState({ key: cacheKey, html: nextHtml });
       })
       .catch(() => {
         if (cancelled) return;
-        setHtml(null);
+        setFetchedState({ key: cacheKey, html: null });
       })
       .finally(() => {
         if (cancelled) return;
@@ -68,8 +122,12 @@ const ReadOnlyMarkdownContent: React.FC<Props> = ({
 
     return () => {
       cancelled = true;
+      controller?.abort();
     };
-  }, [canRenderMarkdown, endpoint, normalizedMarkdown]);
+  }, [cacheKey, canRenderMarkdown, endpoint, normalizedMarkdown]);
+
+  const html =
+    cachedHtml ?? (fetchedState.key === cacheKey ? fetchedState.html : null);
 
   if (html) {
     return (

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { clonePlainValue } from "core/clonePlainValue";
 import type { AuthorityStore } from "../../database-engine/authorityStoreTypes";
 import { isLevelNotFoundError } from "../../database/levelNotFoundError";
 import type { CredentialBroker } from "../../agent-runtime/credentialBroker";
@@ -31,7 +32,7 @@ export function createMcpLocalConnectionRepository(deps: {
   resolveAccessToken?: McpLocalAccessTokenResolver;
 }) {
   const { authority, broker, authenticatedUserId: user } = deps;
-  const placement = structuredClone(deps.placement);
+  const placement = clonePlainValue(deps.placement);
   if (!user || placement.kind === "server") throw new Error("Local MCP host identity required");
   const writer = createCliLocalMcpConnectionRevisionWriter(authority, user);
   const prefix = `mcp-private:v1:${encodeURIComponent(user)}:connection:`;
@@ -87,7 +88,7 @@ export function createMcpLocalConnectionRepository(deps: {
     async save(input: McpLocalSaveInput): Promise<McpResult<ReturnType<typeof toMcpConnectionSummary>>> {
       const parsed = parseMcpConnectionWrite(input.connection);
       if (!parsed.ok) return parsed;
-      const c = structuredClone(parsed.value);
+      const c = clonePlainValue(parsed.value);
       if (!sameMcpPlacement(c.placement, placement)) return bad("placement_unavailable");
       if ((input.connectionId === undefined) !== (input.expectedRevision === undefined)) return bad("invalid_input");
       if (input.expectedRevision !== undefined && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1 || input.expectedRevision >= Number.MAX_SAFE_INTEGER)) return bad("invalid_input");

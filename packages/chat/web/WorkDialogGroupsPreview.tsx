@@ -14,7 +14,7 @@ import {
   subscribeSessionTombstones,
   subscribeUserDataUpdated,
 } from "database/userDataEvents";
-import { useLocation } from "app/routing";
+import { useLocation } from "app-contracts/routing";
 import { pinnedFirst, toTimestamp, type MyContentListItem } from "app/utils/myContentItems";
 import { parseDialogKey } from "database/dialogKey";
 import { useDialogEventTimestamps, useDialogStatuses } from "create/space/spaceDialogStore";
@@ -34,12 +34,12 @@ import { selectOptionalEntities } from "database/dbSlice";
 import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId } from "database/authority/deviceLocal";
 import { createSpaceKey } from "create/space/spaceKeys";
 import { isTombstoneRecord } from "database/tombstones";
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 import SidebarItemRow from "create/space/SidebarItemRow";
 import { SidebarItemMoreMenu } from "create/space/SidebarItemMoreMenu";
 import { buildQuickShortcutAction, useQuickFavorites } from "./quickFavoriteStore";
 import { MenuPopover } from "render/web/ui/MenuPopover";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { canDeleteSidebarItem } from "create/space/canDeleteSidebarItem";
 import { sidebarStyles } from "./sidebarStyles";
 import { withLiteralClass } from "./withLiteralClass";
@@ -68,16 +68,20 @@ const itemOwnerIdentity = (item: any): string | null => {
   const owner = typeof item?.userId === "string" ? item.userId.trim() : "";
   if (owner) return owner;
   const summaryOwner = typeof item?.ownerUserId === "string" ? item.ownerUserId.trim() : "";
-  return summaryOwner || null;
+  if (summaryOwner) return summaryOwner;
+  const uploader = typeof item?.uploadedBy === "string" ? item.uploadedBy.trim() : "";
+  return uploader || null;
 };
 
-/** 实际实体记录里的归属身份（已核实的证据）。 */
+/** 实际实体记录里的归属身份（已核实的证据；附件文件实体使用 uploadedBy）。 */
 const entityOwnerIdFrom = (record: any): string | null => {
   if (!record || typeof record !== "object") return null;
   const owner = typeof record.userId === "string" ? record.userId.trim() : "";
   if (owner) return owner;
   const ownerId = typeof record.ownerId === "string" ? record.ownerId.trim() : "";
-  return ownerId || null;
+  if (ownerId) return ownerId;
+  const uploader = typeof record.uploadedBy === "string" ? record.uploadedBy.trim() : "";
+  return uploader || null;
 };
 
 /** 列表行来源：本地投影条目（含本人缓存与空间目录投影）。 */
@@ -270,6 +274,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   }, [autoLoadActive, hasIdlePendingSource]);
 
   const [activeMenuKey, setActiveMenuKey] = useState<string | null>(null);
+  const [activeMenuSpaceId, setActiveMenuSpaceId] = useState<string | null | undefined>(undefined);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const menuAnchorKeyRef = useRef<string | null>(null);
   const [editRequest, setEditRequest] = useState<{ key: string; nonce: number } | null>(null);
@@ -296,7 +301,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     if (el) { menuAnchorKeyRef.current = key; setMenuAnchorEl(el); return; }
     if (menuAnchorKeyRef.current === key) { menuAnchorKeyRef.current = null; setMenuAnchorEl(null); }
   }, []);
-  const closeMenu = useCallback(() => { setActiveMenuKey(null); menuAnchorKeyRef.current = null; setMenuAnchorEl(null); }, []);
+  const closeMenu = useCallback(() => { setActiveMenuKey(null); setActiveMenuSpaceId(undefined); menuAnchorKeyRef.current = null; setMenuAnchorEl(null); }, []);
   const activeItem = activeMenuKey ? contentByKey.get(activeMenuKey) : undefined;
 
   // ── Dialog 入口的层级 / 日期分组 ──────────────────────────────────────────
@@ -335,7 +340,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     () => aggregateRunningAncestors(flatRows.map((entry) => entry.item), dialogStatuses),
     [flatRows, dialogStatuses],
   );
-  const nameScope = JSON.stringify([runtime.currentUserId, runtime.currentToken, runtime.currentServer, runtime.syncServers]);
+  const nameScope = JSON.stringify([runtime.currentUserId, runtime.currentToken, runtime.currentServer]);
   const [resolvedRecords, setResolvedRecords] = useState<{ scope: string; records: Map<string, WorkSpaceRecord> }>();
   const [pendingCategories, setPendingCategories] = useState<{
     scope: string;
@@ -380,7 +385,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     let active = true;
     if (!remoteDirectoryEnabled || !runtime.currentToken || !runtime.currentUserId) return;
     const authToken = runtime.currentToken;
-    const servers = [...new Set([runtime.currentServer, ...runtime.syncServers].filter((server): server is string => Boolean(server)))];
+    const servers = runtime.currentServer ? [runtime.currentServer] : [];
     const refresh = (skipWhenHidden = false) => {
       if (
         skipWhenHidden &&
@@ -403,22 +408,35 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       }
       if (remoteSpaceIds.length === 0) return;
 
-      void Promise.all(
-        remoteSpaceIds.map(async (spaceId) => {
-          const readRemoteDirectory =
-            spaceAccessModule.fetchAuthoritativeSpaceDirectory ??
-            spaceAccessModule.fetchAuthoritativeRemoteSpace;
-          const record = await readCachedSpaceRecord(nameScope, spaceId, async () =>
-            readRemoteDirectory({
-              servers,
-              token: authToken,
-              userId: runtime.currentUserId!,
-              spaceId,
-            }),
-          );
-          return [spaceId, record] as const;
-        }),
-      ).then((fetchedEntries) => {
+      const fetchWithConcurrency = async (): Promise<Array<readonly [string, WorkSpaceRecord | null]>> => {
+        const CONCURRENCY = 4;
+        const results: Array<readonly [string, WorkSpaceRecord | null]> = new Array(remoteSpaceIds.length);
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < remoteSpaceIds.length) {
+            const idx = cursor++;
+            const spaceId = remoteSpaceIds[idx]!;
+            const readRemoteDirectory =
+              spaceAccessModule.fetchAuthoritativeSpaceDirectory ??
+              spaceAccessModule.fetchAuthoritativeRemoteSpace;
+            const record = await readCachedSpaceRecord(nameScope, spaceId, async () =>
+              readRemoteDirectory({
+                servers,
+                token: authToken,
+                userId: runtime.currentUserId!,
+                spaceId,
+              }),
+            );
+            results[idx] = [spaceId, record] as const;
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(CONCURRENCY, remoteSpaceIds.length) }, () => worker()),
+        );
+        return results;
+      };
+
+      void fetchWithConcurrency().then((fetchedEntries) => {
         if (!active) return;
         setResolvedRecords((previous) => {
           const prevSameScope = previous?.scope === nameScope;
@@ -427,12 +445,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           if (!changed && prevMap) {
             for (const [spaceId, record] of fetchedEntries) {
               const prevRec = prevMap.get(spaceId);
-              if (record) {
-                if (!prevRec || !areWorkSpaceRecordsEquivalent(prevRec, record)) {
-                  changed = true;
-                  break;
-                }
-              } else if (prevMap.has(spaceId)) {
+              if (record && (!prevRec || !areWorkSpaceRecordsEquivalent(prevRec, record))) {
                 changed = true;
                 break;
               }
@@ -441,8 +454,8 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           if (!changed && previous) return previous;
           const records = new Map(prevMap ?? []);
           for (const [spaceId, record] of fetchedEntries) {
+            // 拉取失败时保留此前已成功加载的目录，绝不抹除旧内容
             if (record) records.set(spaceId, record);
-            else records.delete(spaceId);
           }
           return { scope: nameScope, records };
         });
@@ -584,6 +597,32 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     });
     triggerRecordRefresh();
   }, [nameScope, triggerRecordRefresh]);
+  const handleContentUnlinked = useCallback(
+    ({ spaceId, contentKey }: { spaceId: string; contentKey: string }) => {
+      const id = normalizeSpaceId(spaceId);
+      if (!id) return;
+      setResolvedRecords((prev) => {
+        if (prev?.scope !== nameScope) return prev;
+        const rec = prev.records.get(id);
+        if (!rec?.contents) return prev;
+        let removed = false;
+        const remainingContents: Record<string, any> = {};
+        for (const [entryKey, entry] of Object.entries(rec.contents)) {
+          if (entryKey === contentKey || entry?.contentKey === contentKey) {
+            removed = true;
+            continue;
+          }
+          remainingContents[entryKey] = entry;
+        }
+        if (!removed) return prev;
+        const nextRecords = new Map(prev.records);
+        nextRecords.set(id, { ...rec, contents: remainingContents });
+        return { scope: nameScope, records: nextRecords };
+      });
+      handleSpaceRecordUpdate(id);
+    },
+    [nameScope, handleSpaceRecordUpdate],
+  );
   const knownRemoteRecords = resolvedRecords?.scope === nameScope ? resolvedRecords.records : undefined;
   const remoteRecords = remoteDirectoryEnabled ? knownRemoteRecords : undefined;
   const deviceLocalRecords = useMemo(() => {
@@ -822,10 +861,20 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   );
 
   const { deleteContent } = useSidebarDelete();
-  const eligibleRowMap = useMemo(
-    () => new Map(eligibleRows.map((r) => [r.key, r])),
-    [eligibleRows]
-  );
+  const actionableRowMap = useMemo(() => {
+    const map = new Map<string, WorkDialogFlatRow>();
+    for (const row of eligibleRows) {
+      map.set(row.key, row as WorkDialogFlatRow);
+    }
+    for (const group of spaceGroups) {
+      for (const row of group.rows) {
+        if (!map.has(row.key)) {
+          map.set(row.key, row);
+        }
+      }
+    }
+    return map;
+  }, [eligibleRows, spaceGroups]);
   // 当前路由上真实打开的那一行（无回退）：供「空间外」分组自动展开使用，
   // 也作为侧栏焦点行的首选，避免同一判据写两遍。
   const activeRowKey = useMemo(() => {
@@ -848,7 +897,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
 
   const canDeleteRow = useCallback(
     (key: string) => {
-      const row = eligibleRowMap.get(key);
+      const row = actionableRowMap.get(key);
       if (!row) return false;
       const capability = capabilityFor(key, row.item);
       return canDeleteSidebarItem({
@@ -857,12 +906,12 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         canDeleteContent: capability.canDeleteContent,
       });
     },
-    [eligibleRowMap, capabilityFor]
+    [actionableRowMap, capabilityFor]
   );
 
   const handleDeleteRow = useCallback(
-    (key: string) => {
-      const row = eligibleRowMap.get(key);
+    (key: string, rowOverride?: WorkDialogFlatRow) => {
+      const row = rowOverride ?? actionableRowMap.get(key);
       if (!row) return;
       return deleteContent({
         contentKey: row.key,
@@ -871,7 +920,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         sourceServerOrigin: "serverOrigin" in row.item ? row.item.serverOrigin : undefined,
       });
     },
-    [eligibleRowMap, deleteContent, titles]
+    [actionableRowMap, deleteContent, titles]
   );
 
   const { containerRef, containerProps, getRowProps, setFocusedKey } = useRovingRowKeyboard({
@@ -930,11 +979,19 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       pinned: isPinned,
       onToggle: () => handleTogglePinned(key, item, rowSpaceId || null),
     } : undefined;
+    const isRowMenuOpen =
+      !rowReadOnly &&
+      activeMenuKey === key &&
+      (activeMenuSpaceId === undefined || activeMenuSpaceId === rowSpaceKey);
+    const handleToggleRowMenu = (nextKey: string | null) => {
+      setActiveMenuKey(nextKey);
+      setActiveMenuSpaceId(nextKey ? rowSpaceKey : undefined);
+    };
     const rowKeyboardProps = getRowProps(key);
     if (item.type.toLowerCase() !== "dialog") {
       return (
         <div key={key} role="row" {...rowKeyboardProps} onClickCapture={rememberRowActivation}>
-          <SidebarItemRow spaceIdOverride={rowSpaceId} contentKey={key} sourceServerOrigin={"serverOrigin" in item ? item.serverOrigin : undefined} type={item.type.toLowerCase()} title={item.title || key} isActive={isActive} isMenuOpen={!rowReadOnly && activeMenuKey === key} readOnly={rowReadOnly} canDeleteContent={canDeleteOwnedContent} onToggleMenu={rowReadOnly ? ignoreMenuToggle : setActiveMenuKey} onMenuAnchorChange={rowReadOnly ? undefined : handleMenuAnchorChange} editSignal={rowReadOnly ? undefined : editRequest?.key === key ? editRequest.nonce : undefined} pinned={isPinned} pinAction={pinAction} hasUnread={item.type.toLowerCase() === "agent" ? isAgentRowUnread(unreadAgentKeys, key, userId) : undefined} />
+          <SidebarItemRow spaceIdOverride={rowSpaceId} contentKey={key} sourceServerOrigin={"serverOrigin" in item ? item.serverOrigin : undefined} type={item.type.toLowerCase()} title={item.title || key} isActive={isActive} isMenuOpen={isRowMenuOpen} readOnly={rowReadOnly} canDeleteContent={canDeleteOwnedContent} onToggleMenu={rowReadOnly ? ignoreMenuToggle : handleToggleRowMenu} onMenuAnchorChange={rowReadOnly ? undefined : handleMenuAnchorChange} editSignal={rowReadOnly ? undefined : editRequest?.key === key ? editRequest.nonce : undefined} pinned={isPinned} pinAction={pinAction} hasUnread={item.type.toLowerCase() === "agent" ? isAgentRowUnread(unreadAgentKeys, key, userId) : undefined} />
         </div>
       );
     }
@@ -949,7 +1006,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         {...rowKeyboardProps}
         onClickCapture={rememberRowActivation}
       >
-        <SidebarItemRow spaceIdOverride={rowSpaceId} contentKey={key} type="dialog" title={item.title || titles.get(key) || key} disableAutoRead summaryStatus={summary && "status" in summary ? summary.status : undefined} summaryUnreadAt={summary && "unreadAt" in summary ? summary.unreadAt : undefined} isActive={isActive} isMenuOpen={!rowReadOnly && activeMenuKey === key} readOnly={rowReadOnly} canDeleteContent={canDeleteOwnedContent} onToggleMenu={rowReadOnly ? ignoreMenuToggle : setActiveMenuKey} onMenuAnchorChange={rowReadOnly ? undefined : handleMenuAnchorChange} editSignal={rowReadOnly ? undefined : editRequest?.key === key ? editRequest.nonce : undefined} pinned={isPinned} pinAction={pinAction} {...(loadedChildCount > 0 ? { childCount: loadedChildCount, isChildCollapsed: !expandedDialogKeys.has(key), onToggleChildCollapse: () => toggleDialogExpanded(key) } : {})} {...(isChildRow ? { isChildRow: true } : {})} depth={Math.min(depth, 2) as 0 | 1 | 2} aggregatedRunning={aggregatedRunningKeys.has(key)} />
+        <SidebarItemRow spaceIdOverride={rowSpaceId} contentKey={key} type="dialog" title={item.title || titles.get(key) || key} disableAutoRead summaryStatus={summary && "status" in summary ? summary.status : undefined} summaryUnreadAt={summary && "unreadAt" in summary ? summary.unreadAt : undefined} isActive={isActive} isMenuOpen={isRowMenuOpen} readOnly={rowReadOnly} canDeleteContent={canDeleteOwnedContent} onToggleMenu={rowReadOnly ? ignoreMenuToggle : handleToggleRowMenu} onMenuAnchorChange={rowReadOnly ? undefined : handleMenuAnchorChange} editSignal={rowReadOnly ? undefined : editRequest?.key === key ? editRequest.nonce : undefined} pinned={isPinned} pinAction={pinAction} {...(loadedChildCount > 0 ? { childCount: loadedChildCount, isChildCollapsed: !expandedDialogKeys.has(key), onToggleChildCollapse: () => toggleDialogExpanded(key) } : {})} {...(isChildRow ? { isChildRow: true } : {})} depth={Math.min(depth, 2) as 0 | 1 | 2} aggregatedRunning={aggregatedRunningKeys.has(key)} />
       </div>
     );
   };
@@ -1233,13 +1290,25 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     );
   };
 
-  const activeRow = activeMenuKey ? eligibleRows.find((row) => row.key === activeMenuKey) : undefined;
+  const activeRow = useMemo(() => {
+    if (!activeMenuKey) return undefined;
+    if (activeMenuSpaceId !== undefined) {
+      for (const group of spaceGroups) {
+        const groupKey = normalizeSpaceId(group.spaceId) ?? null;
+        if (groupKey !== activeMenuSpaceId) continue;
+        const matched = group.rows.find((row) => row.key === activeMenuKey);
+        if (matched) return matched;
+      }
+    }
+    return actionableRowMap.get(activeMenuKey);
+  }, [activeMenuKey, activeMenuSpaceId, spaceGroups, actionableRowMap]);
   // 菜单可用性与行级一致：只有「自有内容」或「空间管理角色」才开菜单；
   // 删除本体/编辑标题/移出空间一律要求自有内容的正证据。
   const activeCapability = activeRow ? capabilityFor(activeRow.key, activeRow.item) : undefined;
   const activeIsReadOnly = !activeCapability || activeCapability.readOnly;
   const activeCanDeleteContent = Boolean(activeCapability?.canDeleteContent);
   const activeItemRow = activeRow?.item ?? activeItem;
+  const activeItemTitle = activeItemRow?.title || (activeMenuKey ? titles.get(activeMenuKey) : undefined) || activeMenuKey || "";
   const activeSpaceId = normalizeSpaceId(activeItemRow?.spaceId);
   const canEditActiveInSpace = Boolean(
     activeSpaceId &&
@@ -1296,7 +1365,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         )
     )}
     {(homeScope.kind === "all" ? spaceGroups.every(group => group.rows.length === 0) : total === 0) ? <p>{emptyMessage}</p> : homeScope.kind === "project" ? renderHierarchy(hierarchyView, `project:${homeScope.projectId}`) : null}
-    {remoteDirectoryEnabled && records && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id) return false; return !records.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
+    {remoteDirectoryEnabled && remoteRecords && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id || deviceLocalRecords.has(id)) return false; return !remoteRecords.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
     {ownershipFailedKeys.size > 0 && <p role="status" data-hook="work-dialog-ownership-unverified">
       {`有 ${ownershipFailedKeys.size} 条内容的归属未能核实（暂时按不可删除处理，内容不受影响）。`}
       <button type="button" onClick={retryOwnershipEvidence}>重新核实</button>
@@ -1308,7 +1377,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     {activeMenuKey && !activeIsReadOnly && menuAnchorEl && <MenuPopover triggerRef={{ current: menuAnchorEl }} isOpen onOpenChange={(open) => { if (!open) closeMenu(); }} placement="bottom end">
       <SidebarItemMoreMenu
         contentKey={activeMenuKey}
-        title={titles.get(activeMenuKey) || activeMenuKey}
+        title={activeItemTitle}
         type={activeItemRow?.type ?? "dialog"}
         fileCategory={(activeItemRow as { fileCategory?: string | null } | undefined)?.fileCategory ?? null}
         sourceServerOrigin={serverOriginOfSourceItem(activeItemRow)}
@@ -1317,22 +1386,24 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         canMoveToSpace={activeCanDeleteContent && activeItemRow?.type !== "app"}
         canDeleteContent={activeCanDeleteContent}
         onDeleteContent={() => {
-          void handleDeleteRow(activeMenuKey);
+          void handleDeleteRow(activeMenuKey, activeRow);
         }}
         quickAction={buildQuickShortcutAction({
           owner: userId,
           quickFavorites,
           contentKey: activeMenuKey,
           type: activeItemRow?.type ?? "dialog",
-          title: titles.get(activeMenuKey) || activeMenuKey,
+          title: activeItemTitle,
           spaceId: activeSpaceId ?? undefined,
           serverOrigin: serverOriginOfSourceItem(activeItemRow),
+          avatarFileId: (activeItemRow as { avatarFileId?: string | null } | undefined)?.avatarFileId,
+          icon: (dbEntities[activeMenuKey]?.icon ?? (activeItemRow as any)?.icon) ?? null,
         })}
         canRemoveFromSpace={activeSpaceManager && Boolean(activeSpaceId)}
         onRemoveFromSpace={() =>
           setUnlinkRequest({
             contentKey: activeMenuKey,
-            title: titles.get(activeMenuKey) || activeMenuKey,
+            title: activeItemTitle,
             spaceId: String(activeSpaceId),
             spaceName: activeSpaceId ? records?.get(activeSpaceId)?.name : undefined,
           })
@@ -1360,6 +1431,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     <UnlinkContentFromSpaceDialog
       request={unlinkRequest}
       onClose={() => setUnlinkRequest(null)}
+      onUnlinked={handleContentUnlinked}
       dispatch={dispatch}
     />
   </div>;

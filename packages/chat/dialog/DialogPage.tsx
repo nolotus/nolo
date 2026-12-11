@@ -1,18 +1,18 @@
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useDialogMessages, useLastAssistantMessage } from "chat/messages/storeMessage";
 import { isLoopbackUrl } from "core/localOrigins";
-import { useRuntimeServers, useCurrentServer } from "app/settings/storeRuntimeServer";
+import { useRuntimeServers, useCurrentServer } from "app-contracts/storeRuntimeServer";
 // 文件路径: chat/dialog/DialogPage.tsx
 
 import React, { useEffect, Suspense, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "app/routing";
+import { useLocation, useNavigate } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import { useFetchData } from "app/hooks";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import { useIdentity, useToken, useUserId } from "identity";
 import { useActiveControllers, useRecoveredForegroundTurn } from "chat/dialog/dialogSlice";
 import { useDialogBackgroundWake } from "chat/web/useDialogBackgroundWake";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   markDialogRead,
 } from "create/space/markDialogReadThunk";
@@ -28,13 +28,13 @@ import {
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { ChatArea } from "chat/web/ChatArea";
 import { SpaceContextBadge } from "./SpaceContextBadge";
-import { getIsDesktopApp } from "app/utils/env";
+import { getIsDesktopApp } from "app-contracts/env";
 import { subscribeSpaceWorkspaces } from "chat/web/spaceWorkspaces";
 import { resolveDialogWorkspaceFolder } from "chat/web/desktopFolderProjects";
 import { LiveVoicePanel } from "chat/web/LiveVoicePanel";
 import { useMediaJobContextInjection } from "../web/mediaJobContextInjection";
 import { liveVoiceProviderForLoadedAgent } from "chat/web/liveVoiceWebRtcClient";
-import type { Agent } from "app/types";
+import type { Agent } from "app-contracts/types";
 import {
   initMsgs,
   resetMsgs,
@@ -218,7 +218,7 @@ const DialogPage = ({
       | {
           dbKey?: string;
           userId?: string;
-          cybots?: string[];
+          agentKeys?: string[];
           primaryAgentKey?: string;
         }
       | null
@@ -226,7 +226,7 @@ const DialogPage = ({
     return canChatDeviceLocalWithoutLogin({
       dbKey: pageKey || config?.dbKey || null,
       userId: config?.userId ?? null,
-      cybots: config?.cybots ?? null,
+      agentKeys: config?.agentKeys ?? null,
       primaryAgentKey: config?.primaryAgentKey ?? null,
     });
   }, [currentDialogConfig, pageKey]);
@@ -410,13 +410,13 @@ const DialogPage = ({
 
   const liveAudioAgentKey = useMemo(() => {
     const config = currentDialogConfig as
-      | { primaryAgentKey?: string; cybots?: string[] }
+      | { primaryAgentKey?: string; agentKeys?: string[] }
       | null
       | undefined;
     if (!config) return null;
     const primary = asOptionalTrimmedString(config.primaryAgentKey);
     if (primary) return primary;
-    const firstAgent = Array.isArray(config.cybots) ? config.cybots[0] : null;
+    const firstAgent = Array.isArray(config.agentKeys) ? config.agentKeys[0] : null;
     return asOptionalTrimmedString(firstAgent) ?? null;
   }, [currentDialogConfig]);
 

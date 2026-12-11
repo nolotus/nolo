@@ -1,7 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import React from "react";
-import { useLocation, useNavigate } from "app/routing";
-import { useTranslation } from "app/i18n/react";
+import { useLocation, useNavigate } from "app-contracts/routing";
+import { useTranslation } from "app-contracts/i18n/react";
 import {
   ArrowRight as LuArrowRight,
   Bot as LuBot,

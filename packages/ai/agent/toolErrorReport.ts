@@ -360,7 +360,7 @@ export function resolveSafeReportOrigin(value: unknown): string | null {
   return url.origin;
 }
 
-/** state 里所有「已配置」的 server origin（currentServer / syncServers / 权威登记）。 */
+/** state 里所有「已配置」的 server origin（currentServer / 权威登记）。 */
 const collectConfiguredOrigins = (runtime: RuntimeServerSnapshot): Set<string> => {
   const origins = new Set<string>();
   const push = (value: unknown) => {
@@ -368,8 +368,6 @@ const collectConfiguredOrigins = (runtime: RuntimeServerSnapshot): Set<string> =
     if (normalized) origins.add(normalized);
   };
   push(runtime.currentServer);
-  const syncServers = runtime.syncServers;
-  if (Array.isArray(syncServers)) syncServers.forEach(push);
   const registry = runtime.userAuthorityRegistry;
   if (registry && typeof registry === "object") {
     for (const entry of Object.values(registry)) {

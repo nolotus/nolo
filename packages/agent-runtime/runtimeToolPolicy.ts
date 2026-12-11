@@ -256,13 +256,43 @@ export function resolveEffectiveRuntimeToolPolicy(args: {
    * 边界：override 申请得到的能力仍受 web 基线的 sandbox/审批/审计约束。
    */
   runtimeToolPolicyOverride?: unknown;
+  /**
+   * 仅当「已认证 Owner 的私有 Agent 派发到其自有 machine」时由调用方置 true：
+   * 此时 Agent 自身 `runtimeToolPolicy` 显式写出的 shell.commandPolicy /
+   * shell.networkPolicy / isolation.mode 不再被 web 基线覆盖；未显式写出的字段、
+   * audit 仍走基线。请求级 override 不参与（其白名单本就不含这些字段）。
+   * 其它一切情形（server / instabox / docker / 公共或非 Owner Agent）保持强制基线。
+   */
+  trustOwnerMachineExplicitPolicy?: boolean;
 }): AgentRuntimeToolPolicy | undefined {
   const agentPolicy = resolveCurrentRunRuntimeToolPolicy(args.agentConfig);
   const requestedPolicy = normalizeRuntimeToolPolicyOverride(
     args.runtimeToolPolicyOverride,
   );
   const effectivePolicy = mergeAgentRuntimeToolPolicies(agentPolicy, requestedPolicy);
-  return args.host === "web"
-    ? applyWebRuntimeSafetyBaseline(effectivePolicy)
-    : effectivePolicy;
+  if (args.host !== "web") return effectivePolicy;
+  const baselined = applyWebRuntimeSafetyBaseline(effectivePolicy);
+  if (!args.trustOwnerMachineExplicitPolicy || !baselined) return baselined;
+  const explicit = normalizeAgentRuntimeToolPolicy(
+    args.agentConfig.runtimeToolPolicy,
+  );
+  const shell: Record<string, unknown> = {};
+  if (explicit?.shell?.commandPolicy !== undefined)
+    shell.commandPolicy = explicit.shell.commandPolicy;
+  if (explicit?.shell?.networkPolicy !== undefined)
+    shell.networkPolicy = explicit.shell.networkPolicy;
+  const isolation: Record<string, unknown> = {};
+  if (explicit?.isolation?.mode !== undefined)
+    isolation.mode = explicit.isolation.mode;
+  // Owner 未显式写出任何可信字段（含 runtimeToolPolicy 为空）：trust 不产生任何效果。
+  if (!Object.keys(shell).length && !Object.keys(isolation).length) {
+    return baselined;
+  }
+  // 只回填 commandPolicy / networkPolicy / isolation.mode；shell.enabled 等其它字段
+  // （含 enabled:false）沿用 baselined，信任不会重新启用被关闭的 shell。
+  return mergeAgentRuntimeToolPolicies(baselined, {
+    version: 1,
+    ...(Object.keys(shell).length ? { shell } : {}),
+    ...(Object.keys(isolation).length ? { isolation } : {}),
+  } as AgentRuntimeToolPolicy);
 }

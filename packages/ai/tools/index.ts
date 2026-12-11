@@ -94,8 +94,6 @@ import {
 } from "./category/queryContentsByCategoryTool";
 
 // 数据操作
-import { importDataFunctionSchema, importDataFunc } from "./importDataTool";
-import { executeSqlFunctionSchema, executeSqlFunc } from "./executeSqlTool";
 import { readFunctionSchema, readFunc } from "./readTool";
 import {
   listUserSpacesFunctionSchema,
@@ -1190,33 +1188,6 @@ const baseToolDefinitions: ToolDefinition[] = [
     defaultConsent: "ask",
   },
   {
-    id: "importData",
-    schema: importDataFunctionSchema,
-    executor: importDataFunc,
-    description: {
-      name: "importData",
-      description: "将用户上传的文件数据导入数据库表",
-      category: "数据操作",
-    },
-    behavior: "data",
-    uiGroup: "data",
-    capability: "space_context",
-    riskLevel: "low",
-    costLevel: "medium",
-  },
-  {
-    id: "executeSql",
-    schema: executeSqlFunctionSchema,
-    executor: executeSqlFunc,
-    description: {
-      name: "executeSql",
-      description: "直接执行 SQL 语句",
-      category: "数据操作",
-    },
-    behavior: "data",
-    uiGroup: "data",
-  },
-  {
     id: "read",
     schema: readFunctionSchema,
     executor: readFunc,
@@ -2301,7 +2272,7 @@ const baseToolDefinitions: ToolDefinition[] = [
     description: {
       name: "geminiFlashImage",
       description:
-        "使用 Gemini 2.5 Flash 模型，根据文字说明和可选输入图片生成图像，适合文生图和轻量编辑。",
+        "使用 Google Nano Banana 3（gemini-nano-banana-3）进行文生图、有状态连续改图、透明底 PNG、分层 SVG 与最高 8K 输出。",
       category: "多媒体生成",
     },
     behavior: "action",

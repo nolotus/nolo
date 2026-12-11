@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { copyTextToClipboard } from "app/utils/clipboard";
-import { toast } from "app/utils/toast";
+import { toast } from "app-contracts/toast";
 import type {
   SharePayload,
   ShareRunResult,

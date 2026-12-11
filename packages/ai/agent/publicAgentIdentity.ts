@@ -21,8 +21,7 @@ const parsePublicDbKey = (value: unknown) => {
   return null;
 };
 
-const buildPublicDbKey = (type: unknown, id: string): string => {
-  if (type === "cybot") return "";
+const buildPublicDbKey = (_type: unknown, id: string): string => {
   return `${PUBLIC_AGENT_PREFIX}${id}`;
 };
 
@@ -37,8 +36,6 @@ export function getPublicAgentId(agent?: PublicAgentRecord | null): string | und
 export function getPublicAgentDbKey(agent?: PublicAgentRecord | null): string | undefined {
   const directDbKey = toNonEmptyString(agent?.dbKey);
   if (directDbKey) {
-    // Reject legacy cybot-pub keys
-    if (directDbKey.startsWith("cybot-")) return undefined;
     return directDbKey;
   }
 
@@ -47,7 +44,6 @@ export function getPublicAgentDbKey(agent?: PublicAgentRecord | null): string | 
 
   const id = getPublicAgentId(agent);
   if (!id) return undefined;
-  if (toNonEmptyString(agent?.type) === "cybot") return undefined;
   return buildPublicDbKey(agent?.type, id) || undefined;
 }
 

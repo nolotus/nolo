@@ -138,6 +138,8 @@ const renderWindowsInstallerScript = ({
   payloadDir,
   version,
   webView2BootstrapperPath,
+  compression: compressionOverride,
+  solidCompression: solidCompressionOverride,
 }: {
   appId?: string;
   appName?: string;
@@ -151,8 +153,12 @@ const renderWindowsInstallerScript = ({
   payloadDir: string;
   version: string;
   webView2BootstrapperPath: string;
+  compression?: string;
+  solidCompression?: string;
 }) => {
-  const { compression, solidCompression } = resolveWindowsInstallerCompression();
+  const defaultCompression = resolveWindowsInstallerCompression();
+  const compression = compressionOverride ?? defaultCompression.compression;
+  const solidCompression = solidCompressionOverride ?? defaultCompression.solidCompression;
   const template = readFileSync(windowsInstallerTemplatePath, "utf8");
   return template
     .replaceAll("__APP_NAME__", appName)
@@ -183,6 +189,8 @@ const compileWindowsInstaller = async ({
   scriptPath,
   version,
   webView2BootstrapperPath,
+  compression,
+  solidCompression,
 }: {
   appId?: string;
   appName?: string;
@@ -195,6 +203,8 @@ const compileWindowsInstaller = async ({
   scriptPath: string;
   version: string;
   webView2BootstrapperPath: string;
+  compression?: string;
+  solidCompression?: string;
 }) => {
   const innoCompiler = findInnoSetupCompiler();
   if (!innoCompiler) {
@@ -217,6 +227,8 @@ const compileWindowsInstaller = async ({
       payloadDir,
       version,
       webView2BootstrapperPath,
+      compression,
+      solidCompression,
     }),
     "utf8"
   );
@@ -323,6 +335,9 @@ export const createWindowsInstallerArtifact = async ({
       scriptPath: join(tempDir, "windows-smoke-installer.iss"),
       version,
       webView2BootstrapperPath,
+      // Throwaway smoke installer (never uploaded): fast zip/1 cuts ~45-60s off Windows CI.
+      compression: "zip/1",
+      solidCompression: "no",
     });
   });
 };

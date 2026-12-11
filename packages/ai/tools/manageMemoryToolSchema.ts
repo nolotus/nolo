@@ -27,17 +27,17 @@ export function buildManageMemoryFunctionSchema(opts?: {
   const descParts: string[] = [];
   if (hasQuery) {
     descParts.push(
-      "action=query: 按需查长期记忆（预载不足或提及既往约定/偏好/未完事项时查，普通事实不查、不换近义词反复查；保留来源/置信度，inferred 标存疑）或 mode=work+status 查工作接续（completed/cancelled 为记录者判断，非验收/授权；historicalSteps 非当前待办）。",
+      "query: 查长期记忆（保留来源，inferred 标存疑）或 mode=work 查工作接续（状态非验收/授权）。",
     );
   }
   if (hasRemember) {
     descParts.push(
-      "action=remember: 记长期偏好/纠正/Space 共识（「记住/以后都/别再/下次」默认静默写；个人表达/语气偏好用 content+scope=user 省略 mode；真实任务进度才用 mode=work+patch）。同一事实沿用 topicKey 退役旧版，严禁自行删记忆维护版本；禁存易过期快照（配额/冷却/部署状态）；procedural 须 recurrenceEvidence；须标 provenance。",
+      "remember: 记长期偏好/纠正/Space 共识（个人偏好用 content+scope=user；工作进度用 mode=work+patch）；同事实复用 topicKey 覆盖，禁存易过期快照。",
     );
   }
   if (hasDelete) {
     descParts.push(
-      "action=delete: 仅用户明确要求才可物理删除当前用户自有记忆（不可逆、禁全量清空，须 reason + ≥1 过滤项）；先 confirmed:false 预检展示完整清单获确认，再带 deletionToken 传 confirmed:true 执行。",
+      "delete: 仅用户明确要求才删（须 reason+≥1 过滤项）；先 confirmed:false 预检获确认再带 deletionToken+confirmed:true。",
     );
   }
 
@@ -53,23 +53,23 @@ export function buildManageMemoryFunctionSchema(opts?: {
     properties.storage = {
       type: "string",
       enum: ["local", "server"],
-      description: "CLI 工作存储（默认 local，两端不同步）。",
+      description: "CLI 存储（默认 local，两端不同步）。",
     };
     properties.mode = {
       type: "string",
       enum: ["work"],
-      description: "省略=长期记忆；work=工作接续（状态可能过时，非验收/授权）。",
+      description: "省略=长期记忆；work=工作接续。",
     };
     properties.activityId = {
       type: "string",
-      description: "work 精确工作 ID（query 查询 / remember 更新）。",
+      description: "work 精确 ID。",
     };
   }
 
   if (hasQuery) {
     properties.query = {
       type: "string",
-      description: "query：长期记忆关键词/问题，或 work 字面子串（忽略大小写，不判状态）。",
+      description: "query：关键词/问题，或 work 字面子串（忽略大小写）。",
     };
     properties.status = {
       type: "string",
@@ -90,33 +90,33 @@ export function buildManageMemoryFunctionSchema(opts?: {
       type: "integer",
       minimum: 1,
       maximum: 100,
-      description: "query(仅 source=archive 或 mode=work，普通长期记忆禁传)：每页默认 20，archive 最多 100。",
+      description: "query(仅 archive/work，普通记忆禁传)：默认 20，archive≤100。",
     };
     properties.cursor = {
       type: "string",
-      description: "query(archive)：首查省略，续查原样传上页非空 cursor，query 不变。",
+      description: "query(archive)：续查原样传上页 cursor，query 不变。",
     };
   }
 
   if (hasRemember) {
     properties.content = {
       type: "string",
-      description: "remember：一句能长期读懂的话。",
+      description: "remember：长期可读的一句话。",
     };
     properties.scope = {
       type: "string",
       enum: ["auto", "user", "space"],
-      description: "remember：user=个人身份/偏好；space=协作共识；auto=助手相关偏好。",
+      description: "remember：user=个人偏好；space=共识；auto=助手偏好。",
     };
     properties.kind = {
       type: "string",
       enum: ["episodic", "semantic", "procedural"],
-      description: "remember：默认 episodic；procedural 限重复≥2次稳定流程。",
+      description: "remember：默认 episodic；procedural 限≥2次流程（须 recurrenceEvidence）。",
     };
     properties.provenance = {
       type: "string",
       enum: ["verified", "stated", "inferred"],
-      description: "remember：verified=实测；stated=用户陈述；inferred=推断。",
+      description: "remember 必填来源：verified/stated/inferred。",
     };
     properties.recurrenceEvidence = {
       type: "string",
@@ -124,7 +124,7 @@ export function buildManageMemoryFunctionSchema(opts?: {
     };
     properties.topicKey = {
       type: "string",
-      description: "remember：稳定键（小写字母/数字/._:-，≤128），同事实覆盖旧版。",
+      description: "remember：稳定键（[a-z0-9._:-]，≤128）覆盖旧版。",
     };
     properties.itemKey = {
       type: "string",
@@ -141,7 +141,7 @@ export function buildManageMemoryFunctionSchema(opts?: {
     };
     properties.patch = {
       type: "object",
-      description: "remember(work)：新建须非空 goal（≤4096）；更新目标未变则省略 goal。",
+      description: "remember(work)：新建须 goal（≤4096）；未变则省。",
       properties: {
         goal: { type: "string" },
         constraints: { type: "array", items: { type: "string" } },
@@ -178,7 +178,7 @@ export function buildManageMemoryFunctionSchema(opts?: {
     properties.confirmed = {
       type: "boolean",
       default: false,
-      description: "delete：默认 false 预检；获用户确认后带 deletionToken 传 true。",
+      description: "delete：false 预检；确认后带 deletionToken 传 true。",
     };
     properties.deletionToken = {
       type: "string",
@@ -186,7 +186,7 @@ export function buildManageMemoryFunctionSchema(opts?: {
     };
     properties.reason = {
       type: "string",
-      description: "delete 必填：用户提出删除的原因。",
+      description: "delete 必填：删除原因。",
     };
   }
 

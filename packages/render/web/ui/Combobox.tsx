@@ -8,7 +8,7 @@ import React, {
   useMemo,
   useCallback,
 } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { ChevronDown as LuChevronDown, Check as LuCheck, X as LuX, Search as LuSearch } from "lucide-react";
 import { comboboxStyles } from "./combobox.styles";
 

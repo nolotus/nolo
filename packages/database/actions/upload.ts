@@ -49,7 +49,7 @@ const saveToClientDb = async (
  * 设计要点：
  * - 以 fileId 作为文件唯一 ID；
  * - 本地 IndexedDB 完整缓存一份（离线可用）；
- * - A2-Thin 单 home 权威：仅上传到单个权威主服务器（resolveUploadReplicationServers / uploadToCurrentServer），不再向次级 syncServers fan-out。
+ * - A2-Thin 单 home 权威：仅上传到单个权威主服务器（resolveUploadReplicationServers / uploadToCurrentServer），无多服务器 fan-out。
  */
 export const uploadFileAction = async (
   uploadConfig: UploadOwnershipClaim & {
@@ -65,7 +65,7 @@ export const uploadFileAction = async (
 ): Promise<any> => {
   const { db: clientDb } = thunkApi.extra as import("app/store").AppExtra;
   const state = thunkApi.getState() as import("app/store").RootState;
-  const { currentServer, syncServers, currentUserId } =
+  const { currentServer, currentUserId } =
     getRuntimeServerContext(state);
 
   const { file, customKey, onProgress, signal, ownerType, spaceId } = uploadConfig;
@@ -131,7 +131,7 @@ export const uploadFileAction = async (
       await cacheLocally();
     }
 
-    // 5. 解析单个权威主服务器并直接上传（无次级 syncServers fan-out）
+    // 5. 解析单个权威主服务器并直接上传（无多服务器 fan-out）
     const tenantId = userId || "default";
     const uploadReplicationConfig = {
       file,
@@ -146,8 +146,6 @@ export const uploadFileAction = async (
 
     const uploadServers = resolveUploadReplicationServers({
       currentServer,
-      syncServers,
-      tenantId,
       uploadConfig: uploadReplicationConfig,
       state,
     });

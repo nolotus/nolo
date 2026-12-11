@@ -2,7 +2,7 @@
 // Secondary context drawer for ChatComposer (attachments, browse context, image config, usage).
 
 import React, { memo, useId } from "react";
-import { useTranslation } from "app/i18n/react";
+import { useTranslation } from "app-contracts/i18n/react";
 import { ChevronDown as LuChevronDown, Globe as LuGlobe, Image as LuImage, Paperclip as LuPaperclip } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
 import { composerDrawerStyles } from "./composerDrawerStyles";

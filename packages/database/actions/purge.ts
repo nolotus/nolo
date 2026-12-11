@@ -30,7 +30,7 @@ export const purgeAction = async (
   }
 
   const state = thunkApi.getState() as import("app/store").RootState;
-  const { currentServer, syncServers } = getRuntimeServerContext(state);
+  const { currentServer } = getRuntimeServerContext(state);
 
   // 1. 防御：仅 tombstone 可被 purge，活记录不要走这里。
   const localData = await fetchFromClientDb(clientDb, dbKey);
@@ -47,7 +47,6 @@ export const purgeAction = async (
   // 3. 通知单个权威主服务器物理删除该记录。
   const servers = resolveAuthorityReplicationServers({
     currentServer,
-    syncServers,
     preferredServerOrigin,
     dbKey,
     state,

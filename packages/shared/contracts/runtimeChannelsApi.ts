@@ -4,7 +4,7 @@
  * inbound email webhook, provider model discovery, and surf tide proxy).
  */
 import * as v from "valibot";
-import { defineApiContract } from "desktop-runtime/apiContract";
+import { defineApiContract } from "./apiContract";
 
 export const RUNTIME_CHANNELS_API_PATHS = Object.freeze({
   cliChat: "/api/cli/chat",

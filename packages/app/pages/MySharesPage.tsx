@@ -3,9 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import React, { useCallback, useEffect, useState } from "react";
 import { NavLink } from "app/routing";
 import {
-  Bot as LuBot,
   FileText as LuFileText,
-  Image as LuImage,
   LayoutDashboard as LuLayoutDashboard,
   MessageSquare as LuMessageSquare,
   Table as LuTable,
@@ -18,7 +16,12 @@ import { remove } from "database/dbSlice";
 import type { ShareSummary } from "share/types";
 import { createWebSharePath } from "share/link";
 import { formatShareTime } from "share/helpers";
-import { loadOwnerSharesAcrossServers } from "share/loadOwnerShares";
+import { loadOwnerShares } from "share/loadOwnerShares";
+import {
+  listOwnerSharePasses,
+  revokeLiveSharePass,
+  type LiveSharePassSummaryItem,
+} from "share/liveSharePassClient";
 import { getShareTypeLabel } from "share/types";
 import { toast } from "app/utils/toast"
 import { DataType } from "create/types";
@@ -29,8 +32,6 @@ const PAGE_SIZE = 30;
 const getShareTypeIcon = (type: ShareSummary["type"]) => {
   if (type === DataType.DOC) return LuFileText;
   if (type === DataType.DIALOG) return LuMessageSquare;
-  if (type === "cybot") return LuBot;
-  if (type === DataType.IMAGE) return LuImage;
   if (type === DataType.APP) return LuLayoutDashboard;
   if (type === DataType.TABLE) return LuTable;
   return LuFileText;
@@ -43,6 +44,8 @@ const MySharesPage: React.FC = () => {
   const currentToken = useToken();
   const currentServer = useRemoteServer();
   const [shares, setShares] = useState<ShareSummary[]>([]);
+  const [livePasses, setLivePasses] = useState<LiveSharePassSummaryItem[]>([]);
+  const [revokingPassIds, setRevokingPassIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -55,13 +58,20 @@ const MySharesPage: React.FC = () => {
       setError(null);
 
       try {
-        const items = await loadOwnerSharesAcrossServers({
-          currentServer,
-          userId,
-          token: currentToken,
-          pageSize: 200,
-        });
+        const [items, passes] = await Promise.all([
+          loadOwnerShares({
+            server: currentServer,
+            userId,
+            token: currentToken,
+            pageSize: 200,
+          }),
+          listOwnerSharePasses(
+            currentServer || (typeof window !== "undefined" ? window.location.origin : null),
+            currentToken,
+          ).catch(() => []),
+        ]);
         setShares(items);
+        setLivePasses(passes);
         setVisibleCount(PAGE_SIZE);
       } catch (err: any) {
         setError(err?.message || t("myShares.loadError", "加载分享列表失败"));
@@ -75,6 +85,45 @@ const MySharesPage: React.FC = () => {
   useEffect(() => {
     void fetchShares();
   }, [fetchShares]);
+
+  const handleRevokePass = useCallback(
+    async (pass: LiveSharePassSummaryItem) => {
+      const apiBase =
+        currentServer || (typeof window !== "undefined" ? window.location.origin : "");
+      if (!apiBase || !currentToken) return;
+      setRevokingPassIds((prev) => new Set(prev).add(pass.passId));
+      try {
+        await revokeLiveSharePass({
+          server: apiBase,
+          authToken: currentToken,
+          passId: pass.passId,
+          targetKind: pass.targetKind,
+          targetId: pass.targetId,
+        });
+        setLivePasses((prev) =>
+          prev.map((item) =>
+            item.passId === pass.passId
+              ? { ...item, active: false, revokedAt: new Date().toISOString() }
+              : item,
+          ),
+        );
+        toast.success(t("myShares.revoked", "分享链接已撤回"));
+      } catch (err: any) {
+        toast.error(
+          t("myShares.revokeFailed", "撤回失败：{{error}}", {
+            error: err?.message || t("unknown"),
+          }),
+        );
+      } finally {
+        setRevokingPassIds((prev) => {
+          const next = new Set(prev);
+          next.delete(pass.passId);
+          return next;
+        });
+      }
+    },
+    [currentServer, currentToken, t],
+  );
 
   const handleDelete = useCallback(
     async (token: string) => {
@@ -128,10 +177,69 @@ const MySharesPage: React.FC = () => {
       {error && !loading && (
         <div {...stylex.props(styles.status)}>{error}</div>
       )}
-      {!loading && !error && shares.length === 0 && (
+      {!loading && !error && shares.length === 0 && livePasses.length === 0 && (
         <div {...stylex.props(styles.empty)}>
           <p>{t("myShares.empty", "还没有任何分享。")}</p>
           <p>{t("myShares.emptyHint", "在文章、对话或表格页面点击分享按钮即可创建。")}</p>
+        </div>
+      )}
+
+      {!loading && livePasses.length > 0 && (
+        <div {...stylex.props(styles.list)}>
+          {livePasses.map((pass) => {
+            const shareType =
+              pass.targetKind === "dialog"
+                ? DataType.DIALOG
+                : pass.targetKind === "table"
+                  ? DataType.TABLE
+                  : pass.targetKind === "app"
+                    ? DataType.APP
+                    : DataType.DOC;
+            return (
+              <article key={pass.passId} {...stylex.props(styles.item)}>
+                <div {...stylex.props(styles.cover, coverStyles[shareType as keyof typeof coverStyles])}>
+                  {React.createElement(getShareTypeIcon(shareType), {
+                    size: 26,
+                    "aria-hidden": true,
+                  })}
+                </div>
+                {pass.active && (
+                  <button
+                    type="button"
+                    {...stylex.props(styles.deleteBtn)}
+                    disabled={revokingPassIds.has(pass.passId)}
+                    onClick={() => void handleRevokePass(pass)}
+                    aria-label={t("myShares.revoke", "撤回分享")}
+                    title={t("myShares.revoke", "撤回分享")}
+                  >
+                    <LuTrash2 size={16} aria-hidden="true" />
+                  </button>
+                )}
+                <div {...stylex.props(styles.itemMain)}>
+                  <div {...stylex.props(styles.itemTitle)}>
+                    {pass.label || pass.targetId}
+                  </div>
+                  <div {...stylex.props(styles.itemMeta)}>
+                    <span {...stylex.props(styles.badge)}>
+                      {getShareTypeLabel(shareType)}
+                    </span>
+                    <span {...stylex.props(styles.visibility)}>
+                      {pass.active
+                        ? pass.hasPasscode
+                          ? t("myShares.liveProtected", "实时 · 口令保护")
+                          : t("myShares.liveActive", "实时生效中")
+                        : pass.revokedAt
+                          ? t("myShares.statusRevoked", "已撤回")
+                          : t("myShares.statusExpired", "已过期")}
+                    </span>
+                    <span {...stylex.props(styles.time)}>
+                      {formatShareTime(Date.parse(pass.createdAt) || Date.now())}
+                    </span>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 

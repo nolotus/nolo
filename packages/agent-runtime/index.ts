@@ -253,7 +253,6 @@ export {
 } from "./dialogWritePlan";
 export {
   createHybridRecordStore,
-  parseSyncServersEnv,
   shouldCacheHybridRemoteRecord,
   DEFAULT_HYBRID_READ_TIMEOUT_MS,
 } from "./hybridRecordStore";
@@ -295,6 +294,8 @@ export {
 export {
   buildLocalWorkspaceOpenAiTools,
   buildLocalWorkspacePolicyToolNames,
+  collapseLegacyProcessToolNames,
+  LEGACY_PROCESS_SCHEMA_TOOL_NAMES,
   buildLocalWorkspaceToolset,
   createLocalWorkspaceToolExecutors,
 } from "./localWorkspaceTools";

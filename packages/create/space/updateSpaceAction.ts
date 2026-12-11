@@ -9,7 +9,7 @@ import type {
   SpaceMember,
   SpaceVisibility,
   SpaceData,
-} from "app/types";
+} from "app-contracts/types";
 import type { AppDispatch, RootState } from "app/store";
 
 export const updateSpaceAction = async (

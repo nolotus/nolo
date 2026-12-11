@@ -129,20 +129,34 @@ export async function observeForegroundTurnRecovery(args: {
           callbacks.onForegroundEvent(frame);
 
           const type = typeof frame.type === "string" ? frame.type : "";
+          const isBackgroundRunning =
+            (type === "status" && frame.status === "running") ||
+            (type === "agent_run" &&
+              frame.phase !== "finished" &&
+              typeof frame.run === "object" &&
+              frame.run !== null &&
+              (frame.run as { status?: unknown }).status === "running");
+          const isBackgroundTerminal =
+            type === "done" ||
+            type === "failed" ||
+            type === "cancelled" ||
+            (type === "agent_run" && frame.phase === "finished");
           if (
             type === FOREGROUND_STATUS_EVENT ||
-            type === FOREGROUND_TERMINAL_EVENT
+            type === FOREGROUND_TERMINAL_EVENT ||
+            isBackgroundRunning ||
+            isBackgroundTerminal
           ) {
             sawForegroundLifecycle = true;
             callbacks.onLifecycle();
           }
-          if (type === FOREGROUND_TERMINAL_EVENT) {
+          if (type === FOREGROUND_TERMINAL_EVENT || isBackgroundTerminal) {
             timers.clearTimeout(discoveryTimer);
             await callbacks.onTerminal();
             controller.abort("foreground-recovery-terminal");
             return;
           }
-          if (type === FOREGROUND_STATUS_EVENT && frame.status === "running") {
+          if ((type === FOREGROUND_STATUS_EVENT && frame.status === "running") || isBackgroundRunning) {
             timers.clearTimeout(discoveryTimer);
             callbacks.onRunning();
           }

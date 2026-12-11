@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 import { clampInteger } from "core/clampedInteger";
 import { isRecord } from "core/isRecord";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
@@ -16,7 +17,7 @@ import type { RatingResult } from "./ratingResult";
 
 export type ProviderBillingDrilldownStore = {
   get(key: string): Promise<unknown>;
-  iterator(options: { gte?: string; lte?: string }): AsyncIterable<[string, unknown]>;
+  iterator(options: { gte?: string; lte?: string; fillCache?: boolean }): AsyncIterable<[string, unknown]>;
 };
 
 export type ProviderBillingDrilldownTokenRecord = {
@@ -153,8 +154,8 @@ const normalizeTokenRecord = (
     agentId:
       typeof value.agentId === "string"
         ? value.agentId
-        : typeof value.cybotId === "string"
-          ? value.cybotId
+        : typeof value.agentId === "string"
+          ? value.agentId
           : undefined,
     provider: typeof value.provider === "string" ? value.provider : undefined,
     model: typeof value.model === "string" ? value.model : undefined,
@@ -237,10 +238,18 @@ export async function buildProviderBillingDrilldown({
   const tokenRecords: ProviderBillingDrilldownTokenRecord[] = [];
   const tokenKeys = new Set<string>();
   const matchedOfficialRequestIds = new Set<string>();
-  for await (const [key, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: TOKEN_PREFIX,
     lte: TOKEN_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [key, value] = chunk[i] as any;
+
     if (key.startsWith(TOKEN_STATS_PREFIX) || !isRecord(value)) continue;
     if (value.type !== "token") continue;
     const tokenRecord = normalizeTokenRecord(key, value);
@@ -260,16 +269,30 @@ export async function buildProviderBillingDrilldown({
     }
     tokenRecords.push(tokenRecord);
     tokenKeys.add(key);
-  }
+          }
+      },
+    },
+  );
 
   const allLedgerTransactions: ProviderBillingDrilldownLedgerTransaction[] = [];
-  for await (const [key, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: LEDGER_TX_PREFIX,
     lte: LEDGER_TX_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [key, value] = chunk[i] as any;
+
     if (!isRecord(value)) continue;
     allLedgerTransactions.push(normalizeLedgerTransaction(key, value));
-  }
+          }
+      },
+    },
+  );
 
   const exactProviderCallIds = new Set<string>();
   for (const tx of allLedgerTransactions) {
@@ -282,10 +305,18 @@ export async function buildProviderBillingDrilldown({
 
   const providerCalls: ProviderCallCompletedEvent[] = [];
   const providerCallIds = new Set<string>();
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: PROVIDER_CALL_PREFIX,
     lte: PROVIDER_CALL_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isCompletedProviderCall(value)) continue;
     if (!matchesBucket(bucket, value)) continue;
     if (!isWithinWindow(value.completedAt, startMs, endMs)) continue;
@@ -298,14 +329,25 @@ export async function buildProviderBillingDrilldown({
     }
     providerCalls.push(value);
     providerCallIds.add(value.providerCallId);
-  }
+          }
+      },
+    },
+  );
 
   const billableEvents: ProviderBillableEvent[] = [];
   const billableEventIds = new Set<string>();
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: BILLABLE_EVENT_PREFIX,
     lte: BILLABLE_EVENT_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isProviderBillableEvent(value)) continue;
     if (!matchesBucket(bucket, value)) continue;
     if (
@@ -317,18 +359,32 @@ export async function buildProviderBillingDrilldown({
     }
     billableEvents.push(value);
     billableEventIds.add(value.id);
-  }
+          }
+      },
+    },
+  );
 
   const ratingResults: RatingResult[] = [];
-  for await (const [, value] of store.iterator({
+  await readIteratorWindow(
+    store.iterator({
     gte: RATING_RESULT_PREFIX,
     lte: RATING_RESULT_RANGE_END,
-  })) {
+    fillCache: false,
+  }) as any,
+    {
+      batchSize: 256,
+      onBatch: (chunk) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const [, value] = chunk[i] as any;
+
     if (!isRatingResult(value)) continue;
     if (!matchesBucket(bucket, value)) continue;
     if (!billableEventIds.has(value.billableEventId)) continue;
     ratingResults.push(value);
-  }
+          }
+      },
+    },
+  );
 
   const ledgerTransactions: ProviderBillingDrilldownLedgerTransaction[] = [];
   for (const tx of allLedgerTransactions) {

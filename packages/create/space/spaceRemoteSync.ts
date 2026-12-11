@@ -4,7 +4,7 @@
 // to atomic `/api/v1/spaces/*` endpoints: determines remote-vs-local routing
 // and keeps `localDb` + in-memory `DbEntityStore` in sync after remote commits.
 
-import type { SpaceData } from "app/types";
+import type { SpaceData } from "app-contracts/types";
 import { isDeviceLocalSpaceBody } from "database/authority/deviceLocal";
 import * as dbSlice from "database/dbSlice";
 import { canUseRemoteSpaceApi, type SpaceApiCallOptions } from "./spaceApiClient";

@@ -6,6 +6,35 @@ type CustomEditor = ReactEditor & {
   nodeToDecorations?: Map<SlateElement, Range[]>;
 };
 
+function clonePlainValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const length = value.length;
+    const copy = new Array(length);
+    for (let i = 0; i < length; i++) {
+      copy[i] = clonePlainValue(value[i]);
+    }
+    return copy as unknown as T;
+  }
+  const source = value as Record<string, unknown>;
+  const keys = Object.keys(source);
+  const copy: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue;
+    }
+    copy[key] = clonePlainValue(source[key]);
+  }
+  return copy as T;
+}
+
+export function cloneTableColumns<T extends readonly unknown[]>(columns: T): T {
+  return clonePlainValue(columns);
+}
+
 export const isSelectionInTable = (editor: CustomEditor): boolean => {
   const [table] = Editor.nodes(editor, {
     match: (n) => isCustomElement(n) && n.type === "table",
@@ -169,18 +198,12 @@ export const setColumnWidth = (
   newWidth: number
 ) => {
   const tableNode = Editor.node(editor, tablePath)[0] as Element;
-  if (!tableNode || tableNode.type !== "table" || !tableNode.columns) {
+  if (!tableNode || tableNode.type !== "table" || !tableNode.columns || !tableNode.columns[columnIndex]) {
     return;
   }
-  // 使用 structuredClone 替代 JSON.parse(JSON.stringify(...))，更现代、性能更好
-  const newColumns = structuredClone(tableNode.columns);
-
-  if (newColumns[columnIndex]) {
-    // 确保宽度不小于一个最小值，比如40px
-    newColumns[columnIndex].width = Math.max(newWidth, 40);
-  } else {
-    return;
-  }
+  const newColumns = cloneTableColumns(tableNode.columns);
+  // 确保宽度不小于一个最小值，比如40px
+  newColumns[columnIndex].width = Math.max(newWidth, 40);
   Transforms.setNodes<Element>(editor, { columns: newColumns }, { at: tablePath });
 };
 

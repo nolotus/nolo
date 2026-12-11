@@ -71,6 +71,129 @@ const OBSERVATION_ONLY_METADATA_KEYS = new Set<string>([
   TOOL_HAD_IMAGES,
 ]);
 
+const PROGRESS_BAR_LINE_RE =
+  /^\s*[█▒▓░#=-]{6,}\s+(?:\d{1,3}%|\d+(?:\.\d+)?\s*[KMGT]?B\s*\/\s*\d+(?:\.\d+)?\s*[KMGT]?B)\s*$/;
+const LONE_SPINNER_LINE_RE = /^\s*[-\\|/]\s*$/;
+const WHITESPACE_ONLY_LINE_RE = /^[ \t]+$/;
+
+/**
+ * 折叠终端进度条与旋转动画噪声（如 winget 的 0%..100% 块字符行、`- \ | /` 旋转帧与
+ * 120 空格清行），只保留连续进度条的最后一帧，绝不改动任何业务文本。
+ */
+export function collapseShellProgressNoise(text: string): string {
+  if (!text || (!text.includes("\n") && !PROGRESS_BAR_LINE_RE.test(text))) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let pendingProgress: string | null = null;
+  let sawNoise = false;
+
+  const flushProgress = () => {
+    if (pendingProgress !== null) {
+      out.push(pendingProgress);
+      pendingProgress = null;
+    }
+  };
+
+  for (const line of lines) {
+    if (PROGRESS_BAR_LINE_RE.test(line)) {
+      pendingProgress = line.trimEnd();
+      sawNoise = true;
+      continue;
+    }
+    if (LONE_SPINNER_LINE_RE.test(line)) {
+      sawNoise = true;
+      continue;
+    }
+    if (WHITESPACE_ONLY_LINE_RE.test(line)) {
+      if (out.length > 0 && out[out.length - 1] !== "") {
+        flushProgress();
+        out.push("");
+      }
+      sawNoise = true;
+      continue;
+    }
+    flushProgress();
+    out.push(line);
+  }
+  flushProgress();
+  return sawNoise ? out.join("\n") : text;
+}
+
+const SHELL_ENVELOPE_KEYS = new Set([
+  "command",
+  "cwd",
+  "stdout",
+  "stderr",
+  "exitCode",
+  "timedOut",
+  "blocked",
+]);
+
+function isShellEnvelopeObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0 || !keys.every((key) => SHELL_ENVELOPE_KEYS.has(key))) {
+    return false;
+  }
+  if (typeof record.command !== "string") return false;
+  if (typeof record.stdout !== "string" && typeof record.stderr !== "string") return false;
+  if (
+    "exitCode" in record &&
+    record.exitCode !== null &&
+    record.exitCode !== undefined &&
+    typeof record.exitCode !== "number"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 对 provider 侧的 shell 工具输出做零信息损失精简：
+ * 1. 若内容是 JSON 包装的 shell 结果（如 Desktop/UI 持久化的 `{ command, cwd, stdout, stderr, exitCode, timedOut, blocked }`），
+ *    在反序列化后对 stdout/stderr 折叠终端进度条噪声，并剔除冗余默认字段（`cwd: null/""`、`timedOut: false`、`blocked: false`、空 `stdout`/`stderr`）；
+ * 2. 若是纯文本输出，直接折叠进度条噪声。
+ */
+export function compactShellToolContentForProvider(text: string): string {
+  if (!text) return text;
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isShellEnvelopeObject(parsed)) {
+        const compact: Record<string, unknown> = {};
+        let changed = false;
+        for (const [key, value] of Object.entries(parsed)) {
+          if (key === "cwd" && (value === null || value === "")) {
+            changed = true;
+            continue;
+          }
+          if ((key === "timedOut" || key === "blocked") && value === false) {
+            changed = true;
+            continue;
+          }
+          if ((key === "stdout" || key === "stderr") && typeof value === "string") {
+            const denoised = collapseShellProgressNoise(value);
+            if (denoised !== value) changed = true;
+            if (denoised === "") {
+              changed = true;
+              continue;
+            }
+            compact[key] = denoised;
+            continue;
+          }
+          compact[key] = value;
+        }
+        return changed ? JSON.stringify(compact) : text;
+      }
+    } catch {
+      // Fall through to plain-text progress denoising.
+    }
+  }
+  return collapseShellProgressNoise(text);
+}
+
 export function formatToolMessageContent(args: {
   toolName: string;
   content: string;
@@ -79,7 +202,13 @@ export function formatToolMessageContent(args: {
 }) {
   // 控制序列清洗要在脱敏之前：先删掉不可见序列，正则看到的是模型真正会看到的文本。
   const sanitizedContent = sanitizeToolOutputText(args.content ?? "");
-  const scrubbedContent = spillLargeToolOutput(scrubSecrets(sanitizedContent).cleaned, args.toolName, args.workspaceRoot);
+  const denoisedContent =
+    args.toolName === "execShell" ||
+    args.toolName === "run_command" ||
+    args.toolName === "readProcessOutput"
+      ? compactShellToolContentForProvider(sanitizedContent)
+      : sanitizedContent;
+  const scrubbedContent = spillLargeToolOutput(scrubSecrets(denoisedContent).cleaned, args.toolName, args.workspaceRoot);
   if (
     (
       args.toolName !== "globFiles" &&

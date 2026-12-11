@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from "react";
 import { toTimestampMs } from "core/timestamp";
-import { MemberRole, type SpaceMemberWithSpaceInfo } from "app/types";
+import { MemberRole, type SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { normalizeSpaceId } from "./spaceKeys";
 import { invalidateMembershipRequests } from "./member/membershipRequestGeneration";
 

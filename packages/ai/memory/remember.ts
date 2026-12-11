@@ -1,5 +1,5 @@
 import { buildAgentSubjectTarget, resolveScopedMemoryTargets, type MemoryScope } from "./scope";
-import { createMemoryItem } from "./store";
+import { createMemoryItem } from "./storeShared";
 import { normalizeTopicKey, rememberExplicitVNext } from "./vnext/rememberExplicit";
 import { loadExplicitMemoryItems } from "./vnext/explicitItems";
 import { tokenize } from "./rank";
@@ -249,7 +249,7 @@ export const rememberMemory = async (
     throw new Error("rememberMemory: no valid owner scope found");
   }
 
-  const getDefaultDb = async () => (await import("database-engine/db")).default;
+  const getDefaultDb = async () => (await import("database-engine/db")).getServerAuthorityStore();
   const db = input.db ?? await getDefaultDb();
   const { kind, requestedKind, downgraded, recurrenceEvidence } = resolveEffectiveKind({
     kind: input.kind,

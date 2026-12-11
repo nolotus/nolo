@@ -37,7 +37,27 @@ Function CanAppendLog(path)
   On Error GoTo 0
 End Function
 
+Sub RotateLogIfOversized(path, maxBytes)
+  Dim logFileObj, backupPath
+  On Error Resume Next
+  If fso.FileExists(path) Then
+    Set logFileObj = fso.GetFile(path)
+    If Err.Number = 0 Then
+      If logFileObj.Size > maxBytes Then
+        backupPath = path & ".1"
+        If fso.FileExists(backupPath) Then
+          fso.DeleteFile backupPath, True
+        End If
+        fso.MoveFile path, backupPath
+      End If
+    End If
+  End If
+  Err.Clear
+  On Error GoTo 0
+End Sub
+
 EnsureFolder logDir
+RotateLogIfOversized logPath, 5242880
 If Not CanAppendLog(logPath) Then
   logDir = tempDir
   logPath = logDir & "\Nolo Desktop launcher.log"

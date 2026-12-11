@@ -13,6 +13,7 @@ import {
 } from "chat/messages/messageSlice";
 import { useMessageDelete } from "chat/messages/hooks/useMessageDelete";
 import { deriveIncompleteBrowserTurn } from "./incompleteBrowserTurn";
+import { useHasActiveBackgroundRun } from "./useAgentRuns";
 
 // ForegroundTurnRecovery needs 1.5s to discover a detached server-owned turn.
 // Arm this browser-owned fallback slightly later so it cannot race the durable
@@ -158,11 +159,12 @@ export const IncompleteBrowserTurnNotice: React.FC<{ dialogId: string }> = ({
   const dialogConfig = useCurrentDialogConfig();
   const dialogKey = dialogConfig?.dbKey ?? null;
   const hasReplyAgent =
-    Array.isArray(dialogConfig?.cybots) && dialogConfig.cybots.length > 0;
+    Array.isArray(dialogConfig?.agentKeys) && dialogConfig.agentKeys.length > 0;
   const messages = useDialogMessages(dialogId);
   const { isLoadingInitial } = useMessagesLoadingState(dialogId);
   const activeControllers = useActiveControllers(dialogKey);
   const recoveredForegroundTurn = useRecoveredForegroundTurn(dialogKey);
+  const hasActiveBackgroundRun = useHasActiveBackgroundRun(dialogId);
   const [armed, setArmed] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -181,13 +183,14 @@ export const IncompleteBrowserTurnNotice: React.FC<{ dialogId: string }> = ({
         ? deriveIncompleteBrowserTurn({
             messages,
             isLoadingInitial,
-            hasLocalOwner: Object.keys(activeControllers).length > 0,
+            hasLocalOwner: Object.keys(activeControllers).length > 0 || hasActiveBackgroundRun,
             recoveredForegroundTurn,
           })
         : null,
     [
       activeControllers,
       armed,
+      hasActiveBackgroundRun,
       hasReplyAgent,
       isLoadingInitial,
       messages,

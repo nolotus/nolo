@@ -1,5 +1,5 @@
 import { toTimestampMs } from "core/timestamp";
-import { SpaceData } from "app/types";
+import { SpaceData } from "app-contracts/types";
 import { normalizeSpaceId } from "./spaceKeys";
 import { fetchSpaceSidebarStateAction } from "./fetchSpaceSidebarStateAction";
 import { fetchSpaceAction } from "./fetchSpaceAction";

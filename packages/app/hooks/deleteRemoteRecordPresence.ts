@@ -11,9 +11,9 @@ import { API_ENDPOINTS } from "database/config";
  *      也回滚不了这些本地副作用）。
  * 本地 read 的失败对两者是同一个异常，所以这里回到服务端要一个明确答复。
  *
- * 结果语义（聚合多个服务器）：
- * - `present`：任一服务器返回了记录正文（附带该记录，用作 owner 复核依据）；
- * - `absent`：**所有**探测服务器都明确回答「没有这条记录」（404 / 410 / 204）；
+ * 结果语义（A2-Thin 单 home 权威，仅探测单一权威服务器）：
+ * - `present`：权威服务器返回了记录正文（附带该记录，用作 owner 复核依据）；
+ * - `absent`：权威服务器明确回答「没有这条记录」（404 / 410 / 204）；
  * - `unknown`：其它一切情况（网络错误、超时、鉴权失败、200 空体、无服务器可探）——
  *   调用方必须按「未核实」处理，不能当成不存在。
  */
@@ -84,13 +84,10 @@ export async function probeRemoteRecordPresence(input: {
   const dbKey = typeof input.dbKey === "string" ? input.dbKey.trim() : "";
   if (!dbKey) return { status: "unknown", reason: "empty dbKey" };
 
-  const servers: string[] = [];
-  for (const candidate of input.servers ?? []) {
-    const origin = trimOrigin(candidate ?? "");
-    if (!origin || servers.includes(origin)) continue;
-    servers.push(origin);
-  }
-  if (servers.length === 0) {
+  const targetServer = (input.servers ?? [])
+    .map((candidate) => trimOrigin(candidate ?? ""))
+    .find((origin) => origin.length > 0);
+  if (!targetServer) {
     return { status: "unknown", reason: "no server to probe" };
   }
 
@@ -100,22 +97,19 @@ export async function probeRemoteRecordPresence(input: {
       : DEFAULT_TIMEOUT_MS;
   const fetchImpl = input.fetchImpl ?? fetch;
 
-  const probes: Array<{ server: string; result: ServerProbe; record?: unknown }> = await Promise.all(
-    servers.map((server) =>
-      probeServer({ server, dbKey, token: input.token, timeoutMs, fetchImpl })
-        .then((value) => ({ server, ...value }))
-        .catch(() => ({ server, result: "unknown" as ServerProbe })),
-    ),
-  );
+  const probe = await probeServer({
+    server: targetServer,
+    dbKey,
+    token: input.token,
+    timeoutMs,
+    fetchImpl,
+  }).catch((): { result: ServerProbe; record?: unknown } => ({ result: "unknown" }));
 
-  // 任一服务器给了正文 → 实体还在，交给 owner 复核。
-  const present = probes.find((probe) => probe.result === "present");
-  if (present) return { status: "present", record: present.record };
-
-  // 有服务器说不清（网络/鉴权/超时）→ 不能判定为不存在。
-  if (probes.some((probe) => probe.result !== "absent")) {
-    return { status: "unknown", reason: "probe inconclusive" };
+  if (probe.result === "present") {
+    return { status: "present", record: probe.record };
   }
-
-  return { status: "absent" };
+  if (probe.result === "absent") {
+    return { status: "absent" };
+  }
+  return { status: "unknown", reason: "probe inconclusive" };
 }

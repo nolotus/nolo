@@ -2,6 +2,7 @@ import { tagLedgerLockTarget } from "core/ledgerLockTarget";
 import type {
   AuthorityBatchOperation,
   AuthorityStore,
+  AuthorityStoreCapabilities,
 } from "./authorityStoreTypes";
 
 type BatchWriterLike = {
@@ -31,7 +32,10 @@ type LevelLikeForTests = {
   ): AsyncIterableIterator<[string, unknown]>;
 };
 
-export function createTestAuthorityStore(levelDb: LevelLikeForTests): AuthorityStore {
+export function createTestAuthorityStore(
+  levelDb: LevelLikeForTests,
+  options?: { capabilities?: AuthorityStoreCapabilities },
+): AuthorityStore {
   const writeBatchOps = async (ops: AuthorityBatchOperation[]) => {
     const result = levelDb.batch(ops);
     if (result && typeof (result as any).then === "function") {
@@ -53,6 +57,7 @@ export function createTestAuthorityStore(levelDb: LevelLikeForTests): AuthorityS
   };
 
   const store: AuthorityStore = {
+    capabilities: options?.capabilities ?? { durable: true, atomicBatch: true },
     get location() {
       return levelDb.location;
     },

@@ -15,7 +15,7 @@ export interface SessionSnapshot {
   server: string;
   balance: number | undefined;
   userId: string | null;
-  /** 远程服务器列表（currentServer + syncServers），供账号删除等多服务器写操作读端使用 */
+  /** 远程服务器列表（当前权威服务器），供账号删除等写操作读端使用 */
   servers: string[];
 }
 

@@ -2,32 +2,20 @@ import { agentAutomationTriggerSchema, agentAutomationExecutionTargetSchema, age
 
 export const queryModelUsageFunctionSchema = {
   name: "queryModelUsage",
-  description:
-    "查询模型/API 用量与费用，以及 token 使用量的分析视图（cache hit rate、output/input ratio、"
-    + "按模型/agent/入口切片、pricing what-if 模拟、break-even cache hit 计算）。"
-    + "普通用户只能查自己的用量；系统管理员可以查指定用户或全站。"
-    + "费用默认返回 credits，也可附带 USD 换算。"
-    + "数据来源是 TokenRecord 的只读投影，不影响计费。",
+  description: "只读查询模型/API 用量、费用（credits/USD）与 cache/pricing 分析视图。普通用户仅限本人；管理员可查指定用户或全站。",
   parameters: {
     type: "object",
     properties: {
       analysisType: {
         type: "string",
         enum: ["billing", "workload", "cacheBreakdown", "pricingReplay", "breakEven", "prefixChurn", "dialogCacheHealth"],
-        description:
-          "分析类型。billing=用量费用统计（默认，向后兼容）；workload=cache hit/output-input ratio 指纹；"
-          + "cacheBreakdown=按模型/agent/入口的 cache hit 分组；"
-          + "pricingReplay=输入定价方案 × 历史 workload = counterfactual 成本对比；"
-          + "breakEven=两个定价方案的 break-even cache hit rate；"
-          + "prefixChurn=stable prefix 变更诊断；"
-          + "dialogCacheHealth=按对话分组的 cache hit 健康探针（cache_read 钉死/input 持续涨的对话，hitRatio 升序最差在前）。",
+        description: "billing(默认) | workload | cacheBreakdown | pricingReplay | breakEven | prefixChurn | dialogCacheHealth。",
         default: "billing",
       },
       scope: {
         type: "string",
         enum: ["user", "all", "space"],
-        description:
-          "查询范围。user 为个人，all 为全站管理员查询，space 预留给空间范围。",
+        description: "user(个人) | all(全站管理员) | space(预留)。",
         default: "user",
       },
       userId: {
@@ -64,8 +52,7 @@ export const queryModelUsageFunctionSchema = {
       },
       minCalls: {
         type: "number",
-        description:
-          "可选：dialogCacheHealth 的最小调用次数阈值，低于该值的对话会被过滤（避免首轮 0% 噪音）。默认 3。",
+        description: "dialogCacheHealth 最小调用次数（默认 3）。",
       },
       currency: {
         type: "string",
@@ -79,13 +66,11 @@ export const queryModelUsageFunctionSchema = {
       },
       thresholdCredits: {
         type: "number",
-        description:
-          "可选阈值，单位 credits；返回 threshold.exceeded 与 0-100 的 threshold.usedPercent。",
+        description: "可选 credits 阈值（返回 exceeded/usedPercent）。",
       },
       thresholdUsd: {
         type: "number",
-        description:
-          "可选阈值，单位 USD；会按 creditsPerUsd 换算，并返回 0-100 的 threshold.usedPercent。",
+        description: "可选 USD 阈值（按 creditsPerUsd 换算）。",
       },
       groupBy: {
         type: "string",
@@ -141,8 +126,7 @@ export const queryUserGrowthReportFunctionSchema = {
 
 export const createAgentAutomationFunctionSchema = {
   name: "createAgentAutomation",
-  description:
-    "创建长期 agent automation。支持 cron 定时、once 单次定时，以及新邮件事件触发（可设 acceptAll 接收全部邮件，或按发件人/主题过滤；*Any 数组字段内部 OR、字段之间 AND）。email 触发只在代码过滤命中后启动后台 Agent run。",
+  description: "创建长期 agent automation（cron/once/email 触发，email 过滤命中后启动后台 run）。",
   parameters: {
     type: "object",
     properties: {
@@ -154,8 +138,7 @@ export const createAgentAutomationFunctionSchema = {
       },
       instruction: {
         type: "string",
-        description:
-          "automation 每次执行时交给 agent 的完整任务描述，应包含处理目标和必要的通知方式。",
+        description: "每次执行交给 agent 的任务描述与通知方式。",
       },
       trigger: agentAutomationTriggerSchema,
       executionTarget: agentAutomationExecutionTargetSchema,
@@ -184,8 +167,7 @@ export const createAgentAutomationFunctionSchema = {
       },
       runOnceNow: {
         type: "boolean",
-        description:
-          "cron 创建后可立即试运行；once 和 email trigger 不支持（email 创建时没有触发邮件上下文）。",
+        description: "cron 创建后立即试运行（once/email 不支持）。",
         default: false,
       },
     },
@@ -195,10 +177,7 @@ export const createAgentAutomationFunctionSchema = {
 
 export const updateAgentAutomationFunctionSchema = {
   name: "updateAgentAutomation",
-  description:
-    "部分更新一个 agent automation。只允许 owner user（automation 创建者）且 owner agent（automation 的 ownerAgentKey）调用。" +
-    "可更新字段：title、instruction、status（active/paused）、trigger、executionTarget、stopPolicy、spaceId、subjectRefs。" +
-    "不可更新：id、dbKey、ownerAgentKey、createdBy、createdAt、runStatus、runCount。",
+  description: "部分更新 agent automation（仅限 owner user + ownerAgentKey；不可改 id/dbKey/ownerAgentKey/createdAt/runCount）。",
   parameters: {
     type: "object",
     properties: {

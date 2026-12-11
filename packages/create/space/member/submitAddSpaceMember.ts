@@ -10,7 +10,7 @@
 
 import { selectSpaceRemoteAuth } from "create/space/spaceAccess";
 import { invalidateMembershipFetchCache } from "create/space/spaceDirectoryScan";
-import type { MemberRole } from "app/types";
+import type { MemberRole } from "app-contracts/types";
 
 export const ADD_SPACE_MEMBER_TIMEOUT_MS = 10_000;
 

@@ -1,3 +1,4 @@
+import { buildCliLocalTurnSurface } from "./localRuntimeTools";
 import { resolveAgentImageInputSupport } from "../../ai/llm/agentCapabilities";
 import type { ReasoningEffort } from "../../ai/agent/createAgentSchema";
 import { withReasoningEffortOverride, resolveEffectiveReasoningEffortOverride } from "../../ai/agent/defaultReasoningEffort";
@@ -33,6 +34,7 @@ import { isDockerRuntimeKey } from "./localDockerWorkload";
 import { resolveCliLocalRuntimeKeyCapability } from "../../ai/tools/agent/cliLocalRuntimeCapability";
 import { isOAuthApiKeyRef } from "../../agent-runtime/serverProxyPolicy";
 import { resolveLocalUserId } from "./cliAgentConfigHelpers";
+import { resolveAuthenticatedLocalActorId } from "../../agent-runtime/localUserId";
 import { persistDirectWorkMemorySource, resolvePersistedTurnUserMessageId } from "./cliTurnUserMessage";
 import { resolveCliWorkContext } from "../memoryRecall";
 import { isTransientFetchError } from "./localRuntimeFetchRetry";
@@ -2861,6 +2863,19 @@ async function executeLocalAgentTurnForCliWithAdapter(
         store: await getTurnStore(), userId, dialogId: currentDialogId, userMessages: messages,
       }) } : {}),
       runKind: options.env.NOLO_AGENT_RUN_CHILD === "1" ? "subtask" : "interactive",
+      resolveLocalTurnSurface: ({ agentConfig, effectiveToolNames, allowedToolNames, blockedToolNames, disabledToolNames }) =>
+        buildCliLocalTurnSurface({
+          grantId: turnId || currentDialogId || agentConfig.key,
+          agentKey: agentConfig.key,
+          actorId: resolveAuthenticatedLocalActorId(options.env),
+          isSubtask: options.env.NOLO_AGENT_RUN_CHILD === "1",
+          readOnly: options.readOnly === true,
+          background: options.background === true,
+          effectiveToolNames,
+          allowedToolNames,
+          blockedToolNames,
+          disabledToolNames,
+        }),
       ...(callerIsPoolTop === undefined ? {} : { callerIsPoolTop }),
       // 展示能力由宿主声明（TUI=narrow），非交互 CLI/后台留空 → unknown；
       // 排版段只在能力已知时由 localLoop 注入，server 线不读该字段。

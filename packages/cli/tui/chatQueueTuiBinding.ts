@@ -250,7 +250,7 @@ export function createChatQueueTuiBinding(
       isLoopRunning: isRunning,
       isSendPending: false,
       isFreshDialogSlashCommand: (s: string) => s === "/new",
-      isCompactDialogSlashCommand: (s: string) => s === "/compact",
+      isCompactDialogSlashCommand: (s: string) => s === "/compact" || s.startsWith("/compact "),
     });
   };
 

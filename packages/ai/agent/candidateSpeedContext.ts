@@ -1,3 +1,4 @@
+import { readIteratorWindow } from "database-engine/batchedIterator";
 // ai/agent/candidateSpeedContext.ts
 //
 // Candidate-scoped, compact speed context for agent selection (`speedContext`,
@@ -213,6 +214,7 @@ export type SpeedSampleIteratorOptions = {
   lte?: string;
   gt?: string;
   limit?: number;
+  fillCache?: boolean;
 };
 
 export interface SpeedSampleDb {
@@ -371,29 +373,31 @@ export async function collectRecentSpeedSamples(
       ...(lastKey === undefined ? { gte: start } : { gt: lastKey }),
       lte: end,
       limit: pageSize,
+      fillCache: false,
     };
     let accepted = 0;
     let newestKey = lastKey;
-    for await (const [key, raw] of db.iterator(pageOptions)) {
-      if (typeof key !== "string") continue;
-      if (lastKey !== undefined && key <= lastKey) continue;
-      accepted += 1;
-      scanned += 1;
-      newestKey = key;
-      if (key.startsWith(failedPrefix)) continue;
-      if (!raw || typeof raw !== "object") continue;
-      const record = raw as Record<string, unknown>;
-      const resolver = options.isDispatchRun ?? db.isDispatchRun;
-      if (
-        !(await isDispatchSampleRecord(
-          record,
-          resolver ? (runId: string, entryPath: string) => resolver.call(db, runId, entryPath) : undefined,
-          dispatchRunCache,
-        ))
-      )
-        continue;
-      collectSample(collected, record);
-    }
+    const resolver = options.isDispatchRun ?? db.isDispatchRun;
+    const boundResolver = resolver
+      ? (runId: string, entryPath: string) => resolver.call(db, runId, entryPath)
+      : undefined;
+    await readIteratorWindow(db.iterator(pageOptions) as any, {
+      batchSize: Math.min(pageSize, 256),
+      onBatch: async (entries) => {
+        for (const [key, raw] of entries) {
+          if (typeof key !== "string") continue;
+          if (lastKey !== undefined && key <= lastKey) continue;
+          accepted += 1;
+          scanned += 1;
+          newestKey = key;
+          if (key.startsWith(failedPrefix)) continue;
+          if (!raw || typeof raw !== "object") continue;
+          const record = raw as Record<string, unknown>;
+          if (!(await isDispatchSampleRecord(record, boundResolver, dispatchRunCache))) continue;
+          collectSample(collected, record);
+        }
+      },
+    });
     if (accepted === 0 || accepted < pageSize) break;
     lastKey = newestKey;
   }

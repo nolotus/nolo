@@ -29,7 +29,7 @@ export const UNREAD_CLEAR_CLOCK_TOLERANCE_MS = 3000;
  * 2. 严格 owner 隔离：只计入当前用户（或 device-local）的 dialog，共享 agent 下他人的对话绝对不跨账号泄露未读；
  * 3. 统一已读抑制：无论 summary 还是 recentItems，只要在本 session 内被 clearDialogUnread 清读过（且未产生新终态），绝不被旧 unreadAt 误复活；
  * 4. 独立未读：多 dialog 场景下读了其中一个只清该对话，同 agent 其他未读依然保留红点；
- * 5. 归属语义：严格遵循 primaryAgentKey 规范（primaryAgentKey || cybots[0]）。
+ * 5. 归属语义：严格遵循 primaryAgentKey 规范（primaryAgentKey || agentKeys[0]）。
  */
 export function collectAgentUnreadKeys(
   items: MyContentListItem[],
@@ -110,14 +110,14 @@ export function collectAgentUnreadKeys(
 
       if (!isUnread) continue;
 
-      // 与系统 primaryAgent 归属规范保持一致（primaryAgentKey || cybots[0]）
+      // 与系统 primaryAgent 归属规范保持一致（primaryAgentKey || agentKeys[0]）
       const primaryAgentKey =
         typeof item.primaryAgentKey === "string" && item.primaryAgentKey.trim().length > 0
           ? item.primaryAgentKey.trim()
-          : Array.isArray(item.cybots) &&
-              typeof item.cybots[0] === "string" &&
-              item.cybots[0].trim().length > 0
-            ? item.cybots[0].trim()
+          : Array.isArray(item.agentKeys) &&
+              typeof item.agentKeys[0] === "string" &&
+              item.agentKeys[0].trim().length > 0
+            ? item.agentKeys[0].trim()
             : null;
 
       if (primaryAgentKey) {

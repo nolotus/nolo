@@ -1,9 +1,8 @@
 import type { AppCatalogFields } from "core/appCatalog";
-import { useRemoteServer, useSyncServers } from "app/settings/storeRuntimeServer";
+import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
-import { getAllServers } from "database/actions/common";
 import type { AppVisibility } from "app/types/appSummary";
 import { syncAppRecord } from "app/actions/syncAppRecord";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
@@ -144,8 +143,6 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
   const token = useToken();
   const currentUserId = useUserId();
   const server = useRemoteServer();
-  const syncServers = useSyncServers();
-  const readServersKey = JSON.stringify(getAllServers(server, syncServers));
   // app 与 error 绑定在它们所属的 appKey 上：切换 appKey 后，新请求落地前调用方
   // 只能看到「还没加载」，不会看到上一个应用的数据。
   // 否则详情页会拿上一个应用的 appKey 去做 URL 归一化，把地址栏 replace 回
@@ -180,7 +177,7 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
 
     try {
       const candidateServers = [
-        ...new Set(asTrimmedNonEmptyStringArray([server, options.serverOrigin, ...JSON.parse(readServersKey)])),
+        ...new Set(asTrimmedNonEmptyStringArray([server, options.serverOrigin])),
       ];
 
       let lastError: Error | null = null;
@@ -273,7 +270,7 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
     } finally {
       if (isCurrentRequest()) setLoading(false);
     }
-  }, [appKey, currentUserId, dispatch, options.prepareEdit, options.serverOrigin, readServersKey, server, token]);
+  }, [appKey, currentUserId, dispatch, options.prepareEdit, options.serverOrigin, server, token]);
 
   useEffect(() => {
     void fetchApp();

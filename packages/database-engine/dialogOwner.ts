@@ -1,5 +1,5 @@
 import { Mutex } from "core/boundedMap";
-import { isLevelNotFoundError } from "database/levelNotFoundError";
+import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 
 export interface DialogOwnerRecord {
   dialogId: string;

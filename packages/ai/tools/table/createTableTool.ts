@@ -82,111 +82,85 @@ const toPreviewJson = (value: unknown, maxLength = 400): string => {
  */
 export const createTableFunctionSchema = {
     name: "createTable",
-    description: [
-        "在当前用户（租户）下创建一张新的结构化数据表。",
-        "根据用户的描述，设计表的标题（title）、用途说明（description）以及字段列表（columns）。",
-        "字段名建议使用简洁的英文或拼音（如 name, desc, status, dueDate），避免空格和特殊符号。",
-    ].join("\n"),
+    description:
+        "在当前用户下创建结构化数据表（title、description、columns）。字段名用简洁英文/拼音标识符，勿含空格或特殊符号。",
     parameters: {
         type: "object",
         properties: {
             spaceId: {
                 type: "string",
-                description:
-                    "可选：指定要创建到的 Space ID。不传则使用当前 Space。",
+                description: "目标 Space ID（省略用当前 Space）。",
             },
             title: {
                 type: "string",
-                description:
-                    "表的显示名称，可以使用中文，例如「任务清单」「客户管理」。",
+                description: "表显示名（可中文）。",
             },
             purpose: {
                 type: "string",
-                description:
-                    "可选：机器可读用途，用于之后在当前用户/Space 范围内查找这类表，例如 agent_eval_workbench。不要用它写自然语言说明。",
+                description: "机器可读用途键（如 agent_eval_workbench，非自然语言），用于按用途检索。",
             },
             description: {
                 type: "string",
-                description:
-                    "表用途说明（给人和 AI 看）：建议描述每一行代表什么，以及这张表大致用来干什么。",
+                description: "表用途与单行语义说明。",
             },
             tags: {
                 type: "array",
                 items: { type: "string" },
-                description:
-                    "可选：表示该表的关键词标签列表，例如 [\"记账\",\"交易\",\"预算\"]。主要供 AI 选表使用，用户无需手动维护。",
+                description: "关键词标签（供 AI 选表）。",
             },
             publicIntake: {
                 type: "object",
                 description:
-                    "可选：开启公开匿名表单提交。只适合收集需求、报名、反馈等 append-only 数据；公开访客只能写入 allowedFields，不能读取/修改/删除表。",
+                    "公开匿名表单提交（仅 append-only；访客仅可写 allowedFields，不可读/改/删）。",
                 properties: {
                     enabled: {
                         type: "boolean",
-                        description: "是否开启公开提交。",
+                        description: "是否开启。",
                     },
                     slug: {
                         type: "string",
-                        description:
-                            "公开提交使用的短标识，例如 consult-leads。前端提交时传 table=slug。",
+                        description: "短标识（提交传 table=slug）。",
                     },
                     appIds: {
                         type: "array",
                         items: { type: "string" },
-                        description:
-                            "可选：允许提交到这张表的 appId 列表。配置后，公开提交必须携带匹配 appId。",
+                        description: "允许提交的 appId 白名单。",
                     },
                     allowedFields: {
                         type: "array",
                         items: { type: "string" },
-                        description:
-                            "允许公开访客写入的字段 machine name 白名单，例如 [\"need\",\"email\",\"wechat\"]。",
+                        description: "访客可写字段名白名单。",
                     },
                     requiredFields: {
                         type: "array",
                         items: { type: "string" },
-                        description:
-                            "公开提交时必填的字段 machine name，例如 [\"need\"]。",
+                        description: "公开提交必填字段名。",
                     },
                     honeypotField: {
                         type: "string",
-                        description:
-                            "可选：反垃圾隐藏字段名。访客填写了该字段时，服务端会忽略提交。",
+                        description: "反垃圾蜜罐字段名（被填则忽略提交）。",
                     },
                 },
                 required: ["enabled", "allowedFields"],
             },
             categoryId: {
                 type: "string",
-                description: "可选：Space 内分类 ID。",
+                description: "Space 内分类 ID。",
             },
             columns: {
                 type: "array",
-                description: [
-                    "要创建的字段列表，至少包含 1 个字段。",
-                    "字段顺序会按数组顺序保存。",
-                    "",
-                    "每个字段对象支持：",
-                    "- name: 字段 machine 名（英文/拼音，无空格），必填；",
-                    "- label: 字段显示名，可中文；",
-                    "- type: 字段类型，默认 text，可选：text/number/boolean/date/datetime/select/multi_select；",
-                    "- description: 字段含义说明，给人和 AI 看；",
-                    "- required: 是否必填；",
-                    "- options: 对于 select/multi_select 的可选值列表。",
-                ].join("\n"),
+                description: "字段列表（至少 1 个，按数组顺序保存）。",
                 minItems: 1,
                 items: {
                     type: "object",
                     properties: {
                         name: {
                             type: "string",
-                            description:
-                                "字段名（machine name），例如 name、desc、status、dueDate。必须是单个标识符，不要包含空格。",
+                            description: "字段 machine 名（单个标识符、无空格）。",
                         },
                         label: {
                             type: "string",
-                            description:
-                                "字段显示名，可中文，例如「订单金额」「备注」。不填时前端会回退为 name。",
+                            description: "显示名（可中文，默认回退 name）。",
                         },
                         type: {
                             type: "string",
@@ -199,23 +173,20 @@ export const createTableFunctionSchema = {
                                 "select",
                                 "multi_select",
                             ],
-                            description:
-                                "字段类型，默认 text。选择类字段请使用 select 或 multi_select。",
+                            description: "字段类型（默认 text）。",
                         },
                         description: {
                             type: "string",
-                            description:
-                                "字段含义说明，既给用户也给 AI 看，例如「订单金额（单位人民币）」。",
+                            description: "字段含义说明。",
                         },
                         required: {
                             type: "boolean",
-                            description: "是否为必填字段。",
+                            description: "是否必填。",
                         },
                         options: {
                             type: "array",
                             items: { type: "string" },
-                            description:
-                                "当 type 为 select 或 multi_select 时可用，表示允许的取值列表，例如 [\"created\",\"paid\",\"done\"]。",
+                            description: "select/multi_select 允许取值列表。",
                         },
                     },
                     required: ["name"],
@@ -223,8 +194,7 @@ export const createTableFunctionSchema = {
             },
             withDefaultRows: {
                 type: "boolean",
-                description:
-                    "是否自动创建两行示例数据。默认 false（AI 创建的表通常不需要示例行）。",
+                description: "是否建 2 行示例数据（默认 false）。",
             },
         },
         required: ["columns"],

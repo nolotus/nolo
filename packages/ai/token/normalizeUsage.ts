@@ -66,18 +66,22 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
   }
 
   const inputTokens =
-    "input_tokens" in usage
-      ? (usage.input_tokens ?? 0)
-      : "prompt_tokens" in usage
-        ? usage.prompt_tokens
-        : 0;
+    finiteTokenCount(
+      "input_tokens" in usage
+        ? usage.input_tokens
+        : "prompt_tokens" in usage
+          ? usage.prompt_tokens
+          : 0
+    ) ?? 0;
 
   const outputTokens =
-    "output_tokens" in usage
-      ? (usage.output_tokens ?? 0)
-      : "completion_tokens" in usage
-        ? usage.completion_tokens
-        : 0;
+    finiteTokenCount(
+      "output_tokens" in usage
+        ? usage.output_tokens
+        : "completion_tokens" in usage
+          ? usage.completion_tokens
+          : 0
+    ) ?? 0;
 
   const cacheCreationInputTokens = readCacheCreationInputTokens(usage);
 
