@@ -97,12 +97,6 @@ export function resolveDesktopManifestTruthBase(): string {
   return DESKTOP_RELEASE_MANIFEST_TRUTH_BASE;
 }
 
-export function resolveDesktopReleasePublicBase(
-  channel: DesktopReleaseChannel,
-): string {
-  return DESKTOP_RELEASE_PUBLIC_DOWNLOAD_BASES[channel];
-}
-
 export function resolveDesktopReleaseManifestRemoteUrl(
   channel: DesktopReleaseChannel,
 ): string {
@@ -122,10 +116,6 @@ export function resolveLegacyDesktopReleaseManifestRemoteUrl(
 
 export function isDesktopReleaseChannel(value: unknown): value is DesktopReleaseChannel {
   return value === "alpha" || value === "stable";
-}
-
-export function isDesktopReleasePlatform(value: unknown): value is DesktopReleasePlatform {
-  return value === "windows" || value === "linux" || value === "macos";
 }
 
 export function normalizeDesktopReleaseManifest(

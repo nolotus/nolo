@@ -35,6 +35,14 @@ export interface StoredFileRecord {
 let dbPromise: Promise<IDBDatabase> | null = null;
 let dbFactoryRef: IDBFactory | undefined;
 
+const isClosedConnectionError = (err: unknown): boolean =>
+    Boolean(
+        err &&
+            typeof err === "object" &&
+            "name" in err &&
+            (err as { name?: unknown }).name === "InvalidStateError"
+    );
+
 const openFileDb = (): Promise<IDBDatabase> => {
     if (typeof indexedDB === "undefined") {
         dbPromise = null;
@@ -49,21 +57,21 @@ const openFileDb = (): Promise<IDBDatabase> => {
 
     if (dbPromise && dbFactoryRef === indexedDB) return dbPromise;
 
+    let request: IDBOpenDBRequest;
+    try {
+        request = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+        dbPromise = null;
+        return Promise.reject(err);
+    }
+
     dbFactoryRef = indexedDB;
-    dbPromise = new Promise((resolve, reject) => {
-        let request: IDBOpenDBRequest;
-        try {
-            request = indexedDB.open(DB_NAME, DB_VERSION);
-        } catch (err) {
-            dbPromise = null;
-            reject(err);
-            return;
-        }
+    const currentPromise: Promise<IDBDatabase> = new Promise((resolve, reject) => {
 
         request.onerror = () => {
             console.error("[fileStorage] Failed to open IndexedDB:", request.error);
-            dbPromise = null;
-            reject(request.error);
+            if (dbPromise === currentPromise) dbPromise = null;
+            reject(request.error ?? new Error("Failed to open IndexedDB"));
         };
 
         request.onupgradeneeded = () => {
@@ -80,19 +88,68 @@ const openFileDb = (): Promise<IDBDatabase> => {
             const db = request.result;
             db.onversionchange = () => {
                 db.close();
-                dbPromise = null;
+                if (dbPromise === currentPromise) dbPromise = null;
                 console.warn(
                     "[fileStorage] IndexedDB version change detected, closing old connection."
                 );
             };
             db.onclose = () => {
-                dbPromise = null;
+                if (dbPromise === currentPromise) dbPromise = null;
             };
             resolve(db);
         };
     });
 
-    return dbPromise;
+    dbPromise = currentPromise;
+    return currentPromise;
+};
+
+const openStoreTransaction = async (
+    mode: IDBTransactionMode
+): Promise<IDBTransaction> => {
+    const currentDbPromise = openFileDb();
+    const db = await currentDbPromise;
+    try {
+        return db.transaction(STORE_NAME, mode);
+    } catch (err) {
+        if (!isClosedConnectionError(err)) throw err;
+        // Browser may close idle IndexedDB connections without firing onclose.
+        // Drop only the stale handle we observed so concurrent callers share one reopen.
+        if (dbPromise === currentDbPromise) {
+            dbPromise = null;
+        }
+        const reopened = await openFileDb();
+        return reopened.transaction(STORE_NAME, mode);
+    }
+};
+
+const awaitRequestAndTx = (
+    request: IDBRequest,
+    tx: IDBTransaction,
+    options: {
+        onSuccess?: () => void;
+        onError?: (error: unknown) => void;
+    } = {}
+): Promise<void> => {
+    const reqDone = new Promise<void>((resolve, reject) => {
+        request.onsuccess = () => {
+            options.onSuccess?.();
+            resolve();
+        };
+        request.onerror = () => {
+            const err = request.error ?? new Error("IndexedDB request failed");
+            options.onError?.(err);
+            reject(err);
+        };
+    });
+
+    const txDone = new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    });
+
+    return Promise.all([reqDone, txDone]).then(() => undefined);
 };
 
 /**
@@ -104,8 +161,7 @@ export const saveFileToIndexedDb = async (
     file: File | Blob
 ): Promise<void> => {
     try {
-        const db = await openFileDb();
-        const tx = db.transaction(STORE_NAME, "readwrite");
+        const tx = await openStoreTransaction("readwrite");
         const store = tx.objectStore(STORE_NAME);
 
         const blob = file instanceof Blob ? file : new Blob([file]);
@@ -119,9 +175,8 @@ export const saveFileToIndexedDb = async (
         };
 
         const request = store.put(record);
-
-        await new Promise<void>((resolve, reject) => {
-            request.onsuccess = () => {
+        await awaitRequestAndTx(request, tx, {
+            onSuccess: () => {
                 console.debug(
                     "[fileStorage] Saved file to IndexedDB:",
                     fileId,
@@ -130,22 +185,14 @@ export const saveFileToIndexedDb = async (
                     "type=",
                     record.type
                 );
-                resolve();
-            };
-            request.onerror = () => {
+            },
+            onError: (err) => {
                 console.error(
                     "[fileStorage] Failed to save file to IndexedDB:",
                     fileId,
-                    request.error
+                    err
                 );
-                reject(request.error);
-            };
-        });
-
-        await new Promise<void>((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
+            },
         });
     } catch (err) {
         console.warn(
@@ -163,8 +210,7 @@ export const loadFileFromIndexedDb = async (
     fileId: string
 ): Promise<StoredFileRecord | null> => {
     try {
-        const db = await openFileDb();
-        const tx = db.transaction(STORE_NAME, "readonly");
+        const tx = await openStoreTransaction("readonly");
         const store = tx.objectStore(STORE_NAME);
 
         const request = store.get(fileId);
@@ -191,12 +237,13 @@ export const loadFileFromIndexedDb = async (
                     resolve(result ?? null);
                 };
                 request.onerror = () => {
+                    const err = request.error ?? new Error("IndexedDB read failed");
                     console.error(
                         "[fileStorage] Failed to load file from IndexedDB:",
                         fileId,
-                        request.error
+                        err
                     );
-                    reject(request.error);
+                    reject(err);
                 };
             }
         );
@@ -217,31 +264,21 @@ export const loadFileFromIndexedDb = async (
  */
 export const deleteFileFromIndexedDb = async (fileId: string): Promise<void> => {
     try {
-        const db = await openFileDb();
-        const tx = db.transaction(STORE_NAME, "readwrite");
+        const tx = await openStoreTransaction("readwrite");
         const store = tx.objectStore(STORE_NAME);
 
         const request = store.delete(fileId);
-
-        await new Promise<void>((resolve, reject) => {
-            request.onsuccess = () => {
+        await awaitRequestAndTx(request, tx, {
+            onSuccess: () => {
                 console.debug("[fileStorage] Deleted file from IndexedDB:", fileId);
-                resolve();
-            };
-            request.onerror = () => {
+            },
+            onError: (err) => {
                 console.error(
                     "[fileStorage] Failed to delete file from IndexedDB:",
                     fileId,
-                    request.error
+                    err
                 );
-                reject(request.error);
-            };
-        });
-
-        await new Promise<void>((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
+            },
         });
     } catch (err) {
         console.warn("[fileStorage] deleteFileFromIndexedDb error:", err);
@@ -258,33 +295,21 @@ export const clearAllFilesFromIndexedDb = async (): Promise<void> => {
         return;
     }
     try {
-        const db = await openFileDb();
-        const tx = db.transaction(STORE_NAME, "readwrite");
+        const tx = await openStoreTransaction("readwrite");
         const store = tx.objectStore(STORE_NAME);
 
         const request = store.clear();
-
-        const reqDone = new Promise<void>((resolve, reject) => {
-            request.onsuccess = () => {
+        await awaitRequestAndTx(request, tx, {
+            onSuccess: () => {
                 console.debug("[fileStorage] Cleared all files from IndexedDB");
-                resolve();
-            };
-            request.onerror = () => {
+            },
+            onError: (err) => {
                 console.error(
                     "[fileStorage] Failed to clear files from IndexedDB:",
-                    request.error
+                    err
                 );
-                reject(request.error);
-            };
+            },
         });
-
-        const txDone = new Promise<void>((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
-        });
-
-        await Promise.all([reqDone, txDone]);
     } catch (err) {
         console.warn("[fileStorage] clearAllFilesFromIndexedDb error:", err);
     }

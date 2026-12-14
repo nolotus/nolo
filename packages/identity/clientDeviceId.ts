@@ -155,6 +155,18 @@ export async function registerCurrentClientDevice(options: {
   if (!origin || !token || !AUTH_TOKEN_DEVICE_ID_RE.test(options.deviceId)) {
     return { ok: false, error: "Invalid device registration parameters" };
   }
+  try {
+    const parsedOrigin = new URL(origin);
+    if (
+      (parsedOrigin.protocol !== "https:" && parsedOrigin.protocol !== "http:") ||
+      parsedOrigin.username ||
+      parsedOrigin.password
+    ) {
+      return { ok: false, error: "Invalid device registration parameters" };
+    }
+  } catch {
+    return { ok: false, error: "Invalid device registration parameters" };
+  }
   const meta = detectClientDeviceMeta();
   const fetchFn = options.fetchImpl ?? fetch;
   try {

@@ -294,8 +294,8 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
       <Tooltip
         content={
           s.isObjectAssistantOpen
-            ? s.objectAssistantLabels.hide
-            : s.objectAssistantLabels.open
+            ? s.objectAssistantLabels.hideTooltip
+            : s.objectAssistantLabels.openTooltip
         }
         placement="bottom"
       >
@@ -303,6 +303,7 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
           type="button"
           className={`topbar__button topbar__button--sidechat ${s.isObjectAssistantOpen ? "is-active" : ""}`}
           onClick={s.handleToggleObjectAssistant}
+          aria-keyshortcuts={s.isMac ? "Meta+J" : "Control+J"}
           aria-label={
             s.isObjectAssistantOpen
               ? s.objectAssistantLabels.hide

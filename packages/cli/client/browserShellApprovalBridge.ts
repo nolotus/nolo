@@ -12,7 +12,6 @@ import {
   type HostApprovalResult,
 } from "./hostApprovalFlow";
 
-export type BrowserShellApprovalRequest = { approvalId: string; browser: "chrome" | "firefox" };
 export type BrowserShellApprovalOutcome =
   | "allowed"
   | "denied"

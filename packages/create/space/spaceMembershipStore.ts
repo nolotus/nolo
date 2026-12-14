@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from "react";
 import { toTimestampMs } from "core/timestamp";
-import { MemberRole, type SpaceMemberWithSpaceInfo } from "app-contracts/types";
+import type { SpaceMemberWithSpaceInfo } from "app-contracts/types";
 import { normalizeSpaceId } from "./spaceKeys";
 import { invalidateMembershipRequests } from "./member/membershipRequestGeneration";
 
@@ -91,26 +91,12 @@ export function getAllMemberSpaces(): readonly SpaceMemberWithSpaceInfo[] {
   });
 }
 
-export function getOwnedMemberSpaces(): readonly SpaceMemberWithSpaceInfo[] {
-  return getAllMemberSpaces().filter(
-    (space) => space.role === MemberRole.OWNER
-  );
-}
-
-export function getMemberSpacesLoaded(): boolean {
-  return state.memberSpaces !== null;
-}
-
 export function getMembershipStatus(): MembershipStatus {
   return state.membershipStatus ?? "idle";
 }
 
 export function getSpaceLoading(): boolean {
   return state.loading;
-}
-
-export function getSpaceInitialized(): boolean {
-  return state.initialized;
 }
 
 export function getSpaceError(): string | undefined {
@@ -273,21 +259,6 @@ export function useAllMemberSpaces(): readonly SpaceMemberWithSpaceInfo[] {
   return getAllMemberSpaces();
 }
 
-export function useOwnedMemberSpaces(): readonly SpaceMemberWithSpaceInfo[] {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return getOwnedMemberSpaces();
-}
-
-export function useMemberSpacesLoaded(): boolean {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return getMemberSpacesLoaded();
-}
-
-export function useMembershipStatus(): MembershipStatus {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return getMembershipStatus();
-}
-
 export function useSpaceLoading(): boolean {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return getSpaceLoading();
@@ -295,5 +266,5 @@ export function useSpaceLoading(): boolean {
 
 export function useSpaceInitialized(): boolean {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return getSpaceInitialized();
+  return state.initialized;
 }

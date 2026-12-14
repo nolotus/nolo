@@ -71,9 +71,11 @@ export const describeGlbParseFailure = (rawMessage: string): GlbLoadError => {
 
 export interface GlbLoadDeps {
   /** 取字节的实现（测试注入）。 */
-  fetchImpl?: (url: string) => Promise<Response>;
+  fetchImpl?: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
   /** 解析实现（测试注入）；缺省走 three 的 GLTFLoader。 */
   parseBuffer?: (buffer: ArrayBuffer) => Promise<Object3D>;
+  /** 取消在途下载（组件卸载或 URL 切换时释放弱网连接）。 */
+  signal?: AbortSignal;
 }
 
 const defaultParseBuffer = async (buffer: ArrayBuffer): Promise<Object3D> => {
@@ -87,12 +89,15 @@ export const loadGlbFromUrl = async (
   url: string,
   deps: GlbLoadDeps = {},
 ): Promise<GlbLoadResult> => {
-  const fetchImpl = deps.fetchImpl ?? ((input: string) => fetch(input));
+  const fetchImpl =
+    deps.fetchImpl ??
+    ((input: string, init?: { signal?: AbortSignal }) =>
+      init?.signal ? fetch(input, init) : fetch(input));
   const parseBuffer = deps.parseBuffer ?? defaultParseBuffer;
 
   let response: Response;
   try {
-    response = await fetchImpl(url);
+    response = await fetchImpl(url, deps.signal ? { signal: deps.signal } : undefined);
   } catch (error) {
     return {
       ok: false,

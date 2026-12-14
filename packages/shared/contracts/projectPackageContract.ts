@@ -107,7 +107,16 @@ export const ManifestResourceEntrySchema = v.object({
   kind: ProjectResourceKindSchema,
   alias: SafeAliasStringSchema,
   originalId: SafeIdString,
-  entryPath: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
+  entryPath: v.pipe(
+    v.string(),
+    v.minLength(1),
+    v.maxLength(512),
+    v.check((entryPath) => {
+      if (/[\u0000-\u001f\u007f]/.test(entryPath) || entryPath.includes("\\")) return false;
+      if (entryPath.startsWith("/") || /^[A-Za-z]:/.test(entryPath)) return false;
+      return entryPath.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+    }, "entryPath must be a safe relative path without traversal"),
+  ),
   filename: v.optional(SafeFilenameSchema),
   mimeType: v.optional(v.pipe(v.string(), v.maxLength(128))),
   byteLength: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),

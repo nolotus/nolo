@@ -1,5 +1,12 @@
 import * as v from "valibot";
+import { createConcurrencyLimiter } from "core/concurrencyLimiter";
+import {
+  cancelResponseBody,
+  clampPositiveInt,
+  readBoundedResponseText,
+} from "../httpUtils";
 import { buildFunctionToolSchema } from "../toolSchema";
+
 /**
  * 微信公众号文章搜索数据源（后端）。
  *
@@ -13,8 +20,6 @@ import { buildFunctionToolSchema } from "../toolSchema";
  *   **绝不**返回空数组冒充「没搜到」。
  * - 反爬风险要求低频：全局并发上限 1，请求间隔 ≥1s。
  */
-
-import { createConcurrencyLimiter } from "core/concurrencyLimiter";
 
 import {
   parseWechatSearchHtml,
@@ -35,6 +40,7 @@ export const WECHAT_SEARCH_MAX_NUM = 20;
 const PAGE_SIZE = 10;
 const MAX_PAGES = Math.ceil(WECHAT_SEARCH_MAX_NUM / PAGE_SIZE);
 const REQUEST_TIMEOUT_MS = 15_000;
+const WECHAT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 /** 两次请求起始时刻的最小间隔（反爬前的自我限速）。 */
 const MIN_REQUEST_INTERVAL_MS = 1_000;
 
@@ -108,18 +114,16 @@ async function fetchSearchPage(query: string, page: number): Promise<string> {
       // response.url 不是合法 URL 时不据此判定，交给 parser 的结构化检测。
       redirectedToAntispider = false;
     }
-    if (redirectedToAntispider) throw new WechatSearchBlockedError();
+    if (redirectedToAntispider) {
+      cancelResponseBody(response);
+      throw new WechatSearchBlockedError();
+    }
     if (!response.ok) {
+      cancelResponseBody(response);
       throw new Error(`Sogou WeChat search returned HTTP ${response.status}`);
     }
-    return await response.text();
+    return await readBoundedResponseText(response, WECHAT_MAX_RESPONSE_BYTES);
   });
-}
-
-function normalizeNum(num?: number): number {
-  const requested = Number(num);
-  if (!Number.isFinite(requested) || requested <= 0) return WECHAT_SEARCH_DEFAULT_NUM;
-  return Math.max(1, Math.min(WECHAT_SEARCH_MAX_NUM, Math.trunc(requested)));
 }
 
 /**
@@ -136,7 +140,12 @@ export async function searchWechatArticles(
     throw new Error("Search query cannot be empty.");
   }
   const keyword = query.trim();
-  const limit = normalizeNum(num);
+  const limit = clampPositiveInt(
+    num,
+    WECHAT_SEARCH_DEFAULT_NUM,
+    1,
+    WECHAT_SEARCH_MAX_NUM,
+  );
 
   const results: WechatArticle[] = [];
   const seen = new Set<string>();

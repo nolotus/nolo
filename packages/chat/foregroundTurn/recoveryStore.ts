@@ -167,10 +167,15 @@ export function startForegroundRecovery(args: {
           reconcile();
         },
         onRetryScheduled: () => { if (valid()) reconcile(); },
+        onAuthError: settleUnknown,
         onDropped: settleUnknown,
         onExhausted: settleUnknown,
       },
-    }).catch(settleUnknown);
+    })
+      .catch(settleUnknown)
+      .finally(() => {
+        if (attach === connection) attach = undefined;
+      });
   };
   return {
     updateHistory(next: History) {

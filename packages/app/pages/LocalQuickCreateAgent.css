@@ -410,6 +410,67 @@
   color: var(--textSecondary);
 }
 
+.local-quick-create__adopt-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--primary, #6d7cff) 34%, var(--border, #333));
+  background: color-mix(in srgb, var(--primary, #6d7cff) 8%, var(--background, #000));
+}
+
+.local-quick-create__adopt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.local-quick-create__adopt-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.local-quick-create__auth-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.local-quick-create__auth-pill {
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #333);
+  background: color-mix(in srgb, var(--background, #000) 70%, transparent);
+  color: var(--textSecondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.local-quick-create__auth-pill:hover {
+  border-color: color-mix(in srgb, var(--primary, #6d7cff) 50%, var(--border, #333));
+  color: var(--text);
+}
+
+.local-quick-create__auth-pill.is-active {
+  border-color: color-mix(in srgb, var(--primary, #6d7cff) 80%, var(--border, #333));
+  background: color-mix(in srgb, var(--primary, #6d7cff) 16%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.local-quick-create__auth-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--textSecondary);
+}
+
 @media (min-width: 560px) {
   .local-quick-create__presets {
     grid-template-columns: 1fr;

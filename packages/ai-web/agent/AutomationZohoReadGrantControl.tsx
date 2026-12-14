@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "app-contracts/routing";
 import { ZOHO_MAIL_TOOL_NAMES } from "agent-runtime/zohoMailSpecs";
 import { AUTOMATION_ZOHO_READ_GRANT_API_PATHS } from "shared/contracts/automationZohoReadGrantApi";
@@ -57,11 +57,33 @@ export const AutomationZohoReadGrantControl: React.FC<{
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
-  const loadStatus = useCallback(async () => {
-    if (!automationKey) return;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
+  }, []);
+
+  const loadStatus = useCallback(async (options?: { preserveError?: boolean }) => {
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    const gen = ++loadGenRef.current;
+    if (!automationKey) {
+      setView(null);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
-    setError(null);
+    if (!options?.preserveError) setError(null);
     try {
       // Browser-session cookie only: intentionally omit Authorization header.
       const res = await fetch(
@@ -69,26 +91,50 @@ export const AutomationZohoReadGrantControl: React.FC<{
         {
           method: "GET",
           credentials: "include",
+          signal: controller.signal,
         },
       );
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        setError(body?.error ?? "无法读取 Zoho 授权状态");
+        if (!options?.preserveError) {
+          setError(body?.error ?? "无法读取 Zoho 授权状态");
+        }
         setView(null);
         return;
       }
       const data = (await res.json()) as AutomationZohoReadGrantStatusView;
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
       setView(data);
     } catch {
-      setError("无法读取 Zoho 授权状态");
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
+      if (!options?.preserveError) {
+        setError("无法读取 Zoho 授权状态");
+      }
       setView(null);
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
+      if (mountedRef.current && gen === loadGenRef.current) {
+        setLoading(false);
+      }
     }
   }, [automationKey]);
 
   useEffect(() => {
     void loadStatus();
+    return () => {
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
   }, [loadStatus, refreshToken]);
 
   const handleApprove = async () => {
@@ -115,7 +161,9 @@ export const AutomationZohoReadGrantControl: React.FC<{
           }),
         },
       );
+      let hadMutationError = false;
       if (!res.ok) {
+        hadMutationError = true;
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(
           body?.error === "grant_not_available"
@@ -123,7 +171,7 @@ export const AutomationZohoReadGrantControl: React.FC<{
             : body?.error ?? "授权确认失败",
         );
       }
-      await loadStatus();
+      await loadStatus({ preserveError: hadMutationError });
     } catch {
       setError("授权确认失败");
     } finally {
@@ -150,11 +198,13 @@ export const AutomationZohoReadGrantControl: React.FC<{
           }),
         },
       );
+      let hadMutationError = false;
       if (!res.ok) {
+        hadMutationError = true;
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(body?.error ?? "撤销授权失败");
       }
-      await loadStatus();
+      await loadStatus({ preserveError: hadMutationError });
     } catch {
       setError("撤销授权失败");
     } finally {

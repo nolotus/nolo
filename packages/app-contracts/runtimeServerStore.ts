@@ -20,9 +20,16 @@ export function resolveHostToCurrentServer(raw: string): string | undefined {
     try { return new URL(trimmed).origin; } catch { return; }
   }
   const host = trimmed.replace(/^\/+|\/+$/g, "");
-  const [hostname] = host.split(":");
+  if (!host) return;
+  const hostname = host.startsWith("[")
+    ? host.slice(0, host.indexOf("]") + 1).toLowerCase()
+    : (host.split(":")[0] ?? "").toLowerCase();
   if (!hostname) return;
-  const local = ["nolotus.local", "localhost"].includes(hostname) || /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
+  const local =
+    hostname === "nolotus.local" ||
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
   return `${local ? "http" : "https"}://${host}`;
 }
 
@@ -56,10 +63,19 @@ export function createRuntimeServerStore(initial: Partial<RuntimeServerSnapshot>
     subscribe: (listener: () => void) => $snapshot.listen(() => listener()),
     getAuthorityHomeServer: (userId: string) => resolveUserAuthorityServer({ ownerUserId: userId, registry: $snapshot.get().userAuthorityRegistry }),
     setAuthorityHomeServer: (userId: string, server: string | null) => {
-      const registry = { ...$snapshot.get().userAuthorityRegistry };
-      if (server) Object.defineProperty(registry, userId, { value: server, enumerable: true, configurable: true });
-      else delete registry[userId];
-      update({ userAuthorityRegistry: registry });
+      const currentRegistry = $snapshot.get().userAuthorityRegistry;
+      const hasExisting = currentRegistry !== undefined && Object.prototype.hasOwnProperty.call(currentRegistry, userId);
+      if (server) {
+        if (hasExisting && currentRegistry[userId] === server) return;
+        const registry = { ...currentRegistry };
+        Object.defineProperty(registry, userId, { value: server, enumerable: true, configurable: true });
+        update({ userAuthorityRegistry: registry });
+      } else {
+        if (!hasExisting) return;
+        const registry = { ...currentRegistry };
+        delete registry[userId];
+        update({ userAuthorityRegistry: registry });
+      }
     },
     clearAuthorityHomes: () => {
       if ($snapshot.get().userAuthorityRegistry) update({ userAuthorityRegistry: undefined });

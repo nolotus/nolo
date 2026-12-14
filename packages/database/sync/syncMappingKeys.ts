@@ -50,17 +50,3 @@ export function syncMappingRecordKeyRange(): { gte: string; lte: string } {
     lte: `${start}\uffff`,
   };
 }
-
-export function parseSyncMappingRecordKey(
-  dbKey: string
-): { accountUserId: string; localDbKey: string } | null {
-  const key = normalizeSegment(dbKey);
-  if (!key.startsWith(SYNC_MAPPING_KEY_PREFIX)) return null;
-  const rest = key.slice(SYNC_MAPPING_KEY_PREFIX.length);
-  const sep = rest.indexOf(SYNC_MAPPING_KEY_SEPARATOR);
-  if (sep <= 0) return null;
-  const accountUserId = rest.slice(0, sep).trim();
-  const localDbKey = rest.slice(sep + SYNC_MAPPING_KEY_SEPARATOR.length).trim();
-  if (!accountUserId || !localDbKey) return null;
-  return { accountUserId, localDbKey };
-}

@@ -157,7 +157,7 @@
   color: var(--primary, #3b82f6) !important;
   border: 1px solid var(--borderAccent, var(--borderLight)) !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease !important;
 }
 
 .agent-page__primary-action:hover:not(:disabled) {
@@ -179,7 +179,7 @@
   background: var(--backgroundHover) !important;
   border: 1px solid var(--borderLight, var(--border)) !important;
   color: var(--textSecondary) !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease !important;
 }
 
 .agent-page__admin-btn:hover:not(:disabled) {

@@ -103,7 +103,8 @@ export function createDebouncedHintCatchUp(
     if (!shouldTriggerSyncFromHint(hint, options.getLocalCursor())) return;
 
     inFlight = true;
-    void Promise.resolve(options.onCatchUp(hint))
+    void Promise.resolve()
+      .then(() => options.onCatchUp(hint))
       .catch((err) => {
         console.warn("[syncRealtimeBridge] catch-up error:", err);
       })

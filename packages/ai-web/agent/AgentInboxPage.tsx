@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import "./AgentInboxPage.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -61,6 +62,7 @@ const isEmailRecord = (value: unknown): value is EmailRecord =>
   isRecord(value) && typeof value.subject === "string";
 
 const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
+  useRouteStylesheet("workspace-pages.css");
   const params = useParams() as Record<string, string | undefined>;
   const agentPageKey = params.agentPageKey;
   const agentKey =

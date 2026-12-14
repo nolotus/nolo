@@ -2114,9 +2114,43 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(*) {
   animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Home first-send composer only: center -> bottom in 280ms (global groups stay 340ms). */
+/* Home first-send composer: smooth ease-out morph without stretching inner text/icons. */
+@keyframes vt-composer-clip-radius {
+  from {
+    border-radius: var(--radius-md, 12px);
+  }
+  to {
+    border-radius: var(--radius-xl, 24px);
+  }
+}
+
 html[data-nolo-route-view-transition="1"]::view-transition-group(quick-chat-composer) {
-  animation-duration: 280ms;
+  animation-duration: 250ms;
+  animation-timing-function: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  overflow: clip;
+}
+
+html[data-nolo-route-view-transition="1"]::view-transition-image-pair(quick-chat-composer) {
+  overflow: clip;
+  animation: 250ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both vt-composer-clip-radius;
+}
+
+html[data-nolo-route-view-transition="1"]::view-transition-old(quick-chat-composer) {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: left top;
+  mix-blend-mode: normal;
+  animation: 110ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both vt-content-fade-out;
+}
+
+html[data-nolo-route-view-transition="1"]::view-transition-new(quick-chat-composer) {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: left top;
+  mix-blend-mode: normal;
+  animation: 250ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both vt-content-fade-in;
 }
 
 html[data-nolo-route-view-transition="1"]::view-transition-group(main-content) {
@@ -2379,20 +2413,6 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   min-width: 140px;
 }
 
-/* Nav V2 desktop: sidebar toggle folds Context, not the persistent Rail. */
-@media (min-width: 769px) {
-  .MainLayout__sidebar--rail-only .MainLayout__sidebarContent {
-    min-width: 0;
-    /* 只锁横向：矮视口（小窗/放大缩放）下 Rail 列必须仍可纵向滚动，
-       否则底部的通知/设置/头像会被裁掉且无法到达。 */
-    overflow-x: hidden;
-    overflow-y: auto;
-  }
-  .MainLayout__sidebar--rail-only .navigation-v2-context { display: none; }
-  .MainLayout__sidebar--rail-only .navigation-v2-shell { width: var(--navigation-rail-width, 52px); min-width: 0; }
-  .MainLayout__sidebar--rail-only .navigation-v2-rail { width: var(--navigation-rail-width, 52px); flex: 0 0 var(--navigation-rail-width, 52px); }
-}
-
 /* =============================================================================
    页面对象头部（内容区顶部的对象动作条）
    ========================================================================== */
@@ -2535,9 +2555,11 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
 
 /* Home Work owns a finite column height. Stretch the loaded list through its
    wrappers; the workspace list scrolls inside the remaining space, not 60vh. */
-.ChatSidebar.navigation-v2-context--fixed .ChatSidebar__work-content {
+.ChatSidebar .ChatSidebar__work-content {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
 }
 .ChatSidebar__work-content [data-hook="work-dialog-groups"],
@@ -2588,11 +2610,10 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   padding-bottom: var(--space-3, 12px);
 }
 
-/* Match navigationRail.css's short-column degradation: once the context slot is
-   <= 460px tall, .navigation-v2-context--fixed becomes the sole scroll host and
-   these higher-specificity work-content wrappers must release their own scroll locks. */
-@container navigation-v2-context-slot (max-height: 460px) {
-  .ChatSidebar.navigation-v2-context--fixed .ChatSidebar__work-content,
+/* Short-viewport degradation: once viewport height is <= 460px, release nested
+   scroll locks so the outer .MainLayout__sidebarContent remains the sole scroll host. */
+@media (max-height: 460px) {
+  .ChatSidebar .ChatSidebar__work-content,
   .ChatSidebar__work-content [data-hook="work-dialog-groups"],
   .ChatSidebar__work-content .home-work-dialog-list,
   .ChatSidebar__work-content [data-hook="space-workspaces-scroll"],

@@ -90,73 +90,19 @@ const DEFAULT_SCROLL_CONTAINER_SELECTOR = ".MainLayout__main";
 const getNearBottomThreshold = () =>
   Math.min(window.innerHeight * 0.15, 200);
 
-export function updateSentMessageSpace(scroller: HTMLElement, row: HTMLElement, spacer: HTMLElement): number {
-  const target = scroller.scrollTop + row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  const contentHeight = scroller.scrollHeight - spacer.offsetHeight;
-  spacer.style.height = `${Math.max(0, target + scroller.clientHeight - contentHeight)}px`;
-  return target;
-}
+import {
+  updateSentMessageSpace,
+  syncScrollShadowAttrs,
+  createMessageScrollState,
+  nextMessageScroll,
+} from "./messageListScroll";
 
-/**
- * Syncs `data-top-scroll` / `data-bottom-scroll` on the chat scroll container only
- * when the threshold crossing actually changes, avoiding redundant DOM attribute writes
- * on every streaming token or scroll frame.
- */
-export function syncScrollShadowAttrs(scroller: HTMLElement): boolean {
-  const distanceFromBottom =
-    scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  const wantTop = scroller.scrollTop > 1;
-  const wantBottom = distanceFromBottom > 1;
-  let mutated = false;
-
-  if (wantTop) {
-    if (!scroller.hasAttribute("data-top-scroll")) {
-      scroller.setAttribute("data-top-scroll", "");
-      mutated = true;
-    }
-  } else if (scroller.hasAttribute("data-top-scroll")) {
-    scroller.removeAttribute("data-top-scroll");
-    mutated = true;
-  }
-
-  if (wantBottom) {
-    if (!scroller.hasAttribute("data-bottom-scroll")) {
-      scroller.setAttribute("data-bottom-scroll", "");
-      mutated = true;
-    }
-  } else if (scroller.hasAttribute("data-bottom-scroll")) {
-    scroller.removeAttribute("data-bottom-scroll");
-    mutated = true;
-  }
-
-  return mutated;
-}
-
-type ScrollMessage = { id: string; role: string };
-export function createMessageScrollState() {
-  return { dialogId: null as string | null, initial: true, tailId: null as string | null };
-}
-export function nextMessageScroll(
-  state: ReturnType<typeof createMessageScrollState>, dialogId: string, isNew: boolean, messages: ScrollMessage[],
-): { type: "initial" | "none" } | { type: "anchor"; id: string } {
-  if (state.dialogId !== dialogId) {
-    state.dialogId = dialogId;
-    state.initial = true;
-    state.tailId = null;
-  }
-  if (state.initial && !isNew && messages.length === 0) return { type: "none" };
-  if (state.initial && !isNew) {
-    state.initial = false;
-    state.tailId = messages.at(-1)?.id ?? null;
-    return { type: "initial" };
-  }
-  state.initial = false;
-  const tailIndex = state.tailId === null ? -1 : messages.findIndex((message) => message.id === state.tailId);
-  const appended = state.tailId !== null && tailIndex < 0 ? [] : messages.slice(tailIndex + 1);
-  state.tailId = messages.at(-1)?.id ?? null;
-  const user = [...appended].reverse().find((message) => message.role === "user");
-  return user ? { type: "anchor", id: user.id } : { type: "none" };
-}
+export {
+  updateSentMessageSpace,
+  syncScrollShadowAttrs,
+  createMessageScrollState,
+  nextMessageScroll,
+};
 
 interface MessagesListProps {
   dialogId: string;
@@ -372,6 +318,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
   });
   // RAF 节流 id
   const rafIdRef = useRef<number | null>(null);
+  const initialScrollRafRef = useRef<number | null>(null);
   const scrollStateRef = useRef(createMessageScrollState());
   const spacerRef = useRef<HTMLDivElement>(null);
   const anchoredRowRef = useRef<HTMLElement | null>(null);
@@ -449,6 +396,10 @@ const MessagesList: React.FC<MessagesListProps> = ({
     const previousDialogId = scrollStateRef.current.dialogId;
     const action = nextMessageScroll(scrollStateRef.current, dialogId, !!(location.state as QuickChatRouteState)?.isNew, messages);
     if (previousDialogId !== dialogId) {
+      if (initialScrollRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollRafRef.current);
+        initialScrollRafRef.current = null;
+      }
       anchoredRowRef.current = null;
       if (spacerRef.current) spacerRef.current.style.height = "0px";
       setShowScrollToBottom(false);
@@ -456,7 +407,11 @@ const MessagesList: React.FC<MessagesListProps> = ({
       setIsInitialRender(true);
     }
     if (action.type === "initial") {
-      requestAnimationFrame(() => {
+      if (initialScrollRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollRafRef.current);
+      }
+      initialScrollRafRef.current = requestAnimationFrame(() => {
+        initialScrollRafRef.current = null;
         if (scrollStateRef.current.dialogId !== dialogId) return;
         scroller.scrollTo({ top: scroller.scrollHeight, behavior: "auto" });
         setIsInitialRender(false);
@@ -492,6 +447,10 @@ const MessagesList: React.FC<MessagesListProps> = ({
   useEffect(() => {
     return () => {
       if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+      if (initialScrollRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollRafRef.current);
+        initialScrollRafRef.current = null;
+      }
     };
   }, []);
 
@@ -526,6 +485,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
         beforeKey,
       })
     ).then(() => {
+      if (scrollStateRef.current.dialogId !== dialogId) return;
       const currentScroller = getScroller();
       if (!currentScroller) return;
 

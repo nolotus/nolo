@@ -125,8 +125,13 @@ export async function inspectLocalRunWorkspace(
 export function shouldPrintLocalRunSummary(args: {
   parsed: ParsedAgentRunArgsLike;
   localRuntimeCwd?: string;
+  hasWorkspaceActivity?: boolean;
 }) {
-  return Boolean(args.localRuntimeCwd && args.parsed.runtimeMode === "local");
+  return Boolean(
+    args.localRuntimeCwd &&
+      args.parsed.runtimeMode === "local" &&
+      (args.hasWorkspaceActivity ?? true),
+  );
 }
 
 export function formatLocalRunSummary(args: {

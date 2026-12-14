@@ -603,10 +603,6 @@ function isPolishFenceInteriorLine(line: string): boolean {
   return /^\x00F\d+\x00$/.test(line);
 }
 
-function isPolishTableMaskLine(line: string): boolean {
-  return TABLE_MASK_SENTINEL_RE.test(line);
-}
-
 /** 标题层级（1-6）；非标题返回 null。剥掉 ANSI 后判定。 */
 export function polishHeadingLevel(line: string): number | null {
   const match = stripAnsi(line).match(/^(#{1,6})\s/);

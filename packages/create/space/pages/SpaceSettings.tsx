@@ -1,4 +1,5 @@
 /* render/web/pages/SpaceSettings.tsx */
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./SpaceSettings.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "app-contracts/routing";
@@ -50,6 +51,7 @@ type UnwrapDispatch = {
 };
 
 const SpaceSettings: React.FC = () => {
+  useRouteStylesheet("space-pages.css");
   const { spaceId } = useParams<"spaceId">();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();

@@ -162,29 +162,47 @@ function consumeDevLoginParams() {
   return { currentServer: normalizedDevCurrentServer };
 }
 
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 const devLoginSettings = consumeDevLoginParams();
-const bootstrappedAuthState = readBootstrappedAuthState(window.localStorage);
+const safeLocalStorage = getSafeLocalStorage();
+let bootstrappedAuthState: ReturnType<typeof readBootstrappedAuthState> = null;
+if (safeLocalStorage) {
+  try {
+    bootstrappedAuthState = readBootstrappedAuthState(safeLocalStorage);
+  } catch {
+    bootstrappedAuthState = null;
+  }
+}
 syncWebAuthTokenCookie(
   bootstrappedAuthState?.currentToken ? [bootstrappedAuthState.currentToken] : []
 );
 
 // 同步读主题 mode，消除 hydration 覆盖首屏主题的闪烁
 const themeModePreload = resolveThemeModePreload({
-  storage: window.localStorage,
-  systemPrefersDark: window.matchMedia(SYSTEM_DARK_MEDIA_QUERY).matches,
+  storage: safeLocalStorage,
+  systemPrefersDark: window.matchMedia?.(SYSTEM_DARK_MEDIA_QUERY)?.matches ?? false,
 });
 
 // 同步读主题名，但仅尊重显式选择或非旧默认值，避免历史 neutral 持续覆盖新默认主题。
-const storedThemeName = readStoredThemeName(window.localStorage);
+const storedThemeName = readStoredThemeName(safeLocalStorage);
 
-try {
-  const rawStoredThemeName = window.localStorage.getItem("nolo-theme-name");
-  const themeExplicit = window.localStorage.getItem("nolo-theme-name-explicit") === "1";
-  if (!storedThemeName && rawStoredThemeName === "neutral" && !themeExplicit) {
-    window.localStorage.removeItem("nolo-theme-name");
+if (safeLocalStorage) {
+  try {
+    const rawStoredThemeName = safeLocalStorage.getItem("nolo-theme-name");
+    const themeExplicit = safeLocalStorage.getItem("nolo-theme-name-explicit") === "1";
+    if (!storedThemeName && rawStoredThemeName === "neutral" && !themeExplicit) {
+      safeLocalStorage.removeItem("nolo-theme-name");
+    }
+  } catch {
+    // ignore localStorage access failures
   }
-} catch {
-  // ignore localStorage access failures
 }
 
 // 提前同步 HTML 根节点的 StyleX 主题 class，保证 pre-React 零闪烁
@@ -217,7 +235,7 @@ const hostname = window.location.hostname;
 // inject one would reintroduce a hydration mismatch.
 const requestedLng =
   window.__SSR_LANG__ ||
-  readStoredLanguage(window.localStorage) ||
+  readStoredLanguage(safeLocalStorage) ||
   window.navigator.language;
 const desktopSearchParams = new URLSearchParams(window.location.search);
 // Desktop mode must survive location.reload(): the ?noloDesktop=1 query param
@@ -258,15 +276,15 @@ if (isDesktopShell) {
   // Desktop bridge for server-side handlers (e.g. /api/desktop/preview/open)
   // to open the LOCAL PREVIEW SPLIT's iframe at a given URL inside this window.
   // Assigned here so packages/desktop/src/bun can reach it via webview.executeJavascript.
-  try {
-    void import("app/appInspector/appInspectorStore").then((m) => {
+  void import("app/appInspector/appInspectorStore")
+    .then((m) => {
       (window as any).__noloSetDesktopPreview = (open: boolean, url?: string | null) => {
         m.setPreview(open, typeof url === "string" ? url : url ?? undefined);
       };
+    })
+    .catch(() => {
+      // non-fatal at boot
     });
-  } catch {
-    // non-fatal at boot
-  }
 
   // Desktop "click-to-preview": clicking any cross-origin http(s) link opens it
   // in the LocalPreviewSplit iframe instead of navigating away or launching an
@@ -432,13 +450,14 @@ if (isDesktopShell) {
       // Flush on next macrotask so many console calls within one tick coalesce.
       setTimeout(flush, 50);
     };
+    window.addEventListener("pagehide", flush);
     const wrapConsole = (level: string) => {
       return (...args: any[]) => {
         (originalConsole as any)[level].apply(console, args);
-        if (level === "debug" && localStorage.getItem("debugDesktopConsole") !== "1") {
-          return;
-        }
         try {
+          if (level === "debug" && safeLocalStorage?.getItem("debugDesktopConsole") !== "1") {
+            return;
+          }
           if (pending.length < 50) {
             pending.push({ level, args: args.map(serializeArg) });
             scheduleFlush();
@@ -465,19 +484,28 @@ if (isDesktopShell) {
       // ignore sessionStorage access failures
     }
   }
+  let strippedDesktopParams = false;
   if (titlebarMode) {
     document.documentElement.dataset.noloDesktopTitlebar = titlebarMode;
-    desktopSearchParams.delete("noloDesktopTitlebar");
+    if (desktopSearchParams.has("noloDesktopTitlebar")) {
+      desktopSearchParams.delete("noloDesktopTitlebar");
+      strippedDesktopParams = true;
+    }
     try {
       window.sessionStorage.setItem("noloDesktopTitlebar", titlebarMode);
     } catch {
       // ignore sessionStorage access failures
     }
   }
-  desktopSearchParams.delete("noloDesktop");
-  const nextSearch = desktopSearchParams.toString();
-  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
-  window.history.replaceState(window.history.state, "", nextUrl);
+  if (desktopSearchParams.has("noloDesktop")) {
+    desktopSearchParams.delete("noloDesktop");
+    strippedDesktopParams = true;
+  }
+  if (strippedDesktopParams) {
+    const nextSearch = desktopSearchParams.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }
 }
 
 // 创建浏览器端 store

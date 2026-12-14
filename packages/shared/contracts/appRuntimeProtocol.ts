@@ -76,13 +76,6 @@ export const APP_SPACE_SDK_TO_MANIFEST_OP: Readonly<Record<AppSpaceSdkOperation,
   get: "read",
 };
 
-export const APP_AGENT_SDK_TO_MANIFEST_OP: Readonly<Record<AppAgentSdkOperation, string>> = {
-  run: "invoke",
-  get: "read",
-  cancel: "cancel",
-  stream: "invoke",
-};
-
 const ALL_SDK_OPERATIONS = [
   ...APP_TABLE_SDK_OPERATIONS,
   ...APP_PAGE_SDK_OPERATIONS,

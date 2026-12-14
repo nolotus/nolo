@@ -307,6 +307,7 @@ async function readSseOnce(
   }
 
   if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => {});
     if (response.status === 401 || response.status === 403) {
       args.onTerminalStatus?.(response.status);
       publish({ type: "terminal-status", status: response.status });
@@ -440,6 +441,8 @@ export async function runSharedSseReadLoop(
     }
 
     if (outcome.cause.status === 401 || outcome.cause.status === 403) {
+      args.onTerminalStatus?.(outcome.cause.status);
+      publish({ type: "terminal-status", status: outcome.cause.status });
       return "terminal";
     }
     if (outcome.healthy) retryDelay = RETRY_INITIAL_MS;

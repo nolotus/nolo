@@ -65,10 +65,19 @@ export function createPlaywrightXReader(
       return;
     }
 
-    await Promise.race([
-      browser.close(),
-      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        browser.close(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 3000);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
   }
 
   return {

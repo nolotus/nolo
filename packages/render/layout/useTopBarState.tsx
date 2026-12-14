@@ -208,8 +208,8 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
 
   const objectAssistantLabels = useMemo(
     () =>
-      getObjectAssistantLabels((key, fallback) => t(key, fallback as string), contentKeyType),
-    [contentKeyType, t],
+      getObjectAssistantLabels((key, fallback) => t(key, fallback as string), contentKeyType, isMac),
+    [contentKeyType, isMac, t],
   );
 
   const isAgentFavorited = false;
@@ -665,6 +665,34 @@ const handleOpenDeleteConfirm = useCallback(async () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [deleteShortcut, deleteKey, deleteContext, handleOpenDeleteConfirm]);
+
+  useEffect(() => {
+    if (!showObjectAssistantAction || typeof window === "undefined") {
+      return;
+    }
+
+    const handleObjectAssistantShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) {
+        return;
+      }
+      const hasPrimaryMod = isMac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (!hasPrimaryMod || event.key.toLowerCase() !== "j") {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [aria-modal="true"]')) {
+        return;
+      }
+      event.preventDefault();
+      handleToggleObjectAssistant();
+    };
+
+    window.addEventListener("keydown", handleObjectAssistantShortcut);
+    return () => {
+      window.removeEventListener("keydown", handleObjectAssistantShortcut);
+    };
+  }, [showObjectAssistantAction, isMac, handleToggleObjectAssistant]);
 
   return {
     t,

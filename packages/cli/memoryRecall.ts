@@ -96,9 +96,14 @@ export interface MemoryRecallInput {
   signal?: AbortSignal;
 }
 
+type RemoteMemoryQueryOutcome =
+  | { ok: true; promptBlock: string | null }
+  | { ok: false };
+
 /**
- * 远程查询 /api/memory/query，成功返回 promptBlock，失败返回 null。
- * 独立 try/catch 保证网络错误不会跳过外层的 local fallback。
+ * 远程查询 /api/memory/query：HTTP 2xx 且返回合法 JSON 对象（含空结果）返回 `{ ok: true, promptBlock }`，
+ * 避免远端正常返回空记忆时误触发本地 DB / machineId 冷启动探测；
+ * 网络错误、非 2xx 或非 JSON 响应（如网关 HTML 错误页）返回 `{ ok: false }` 触发 local fallback。
  */
 const queryRemoteMemory = async (
   serverUrl: string,
@@ -107,10 +112,12 @@ const queryRemoteMemory = async (
   userInput: string,
   spaceId?: string,
   signal?: AbortSignal,
-): Promise<string | null> => {
+): Promise<RemoteMemoryQueryOutcome> => {
   try {
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-    const response = await fetch(`${serverUrl}/api/memory/query`, {
+    const baseUrl = serverUrl.replace(/\/+$/, "");
+    const normalizedSpaceId = spaceId?.trim();
+    const response = await fetch(`${baseUrl}/api/memory/query`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -119,7 +126,7 @@ const queryRemoteMemory = async (
       body: JSON.stringify({
         agentKey,
         userInput,
-        ...(spaceId ? { spaceId } : {}),
+        ...(normalizedSpaceId ? { spaceId: normalizedSpaceId } : {}),
       }),
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
@@ -131,14 +138,22 @@ const queryRemoteMemory = async (
         fingerprintFor("remote-nonok", response.status),
         `remote query returned non-ok status ${response.status} — falling back to local`,
       );
-      return null;
+      return { ok: false };
     }
     const payload = (await response.json().catch(() => null)) as
       | { promptBlock?: unknown }
       | null;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      logDeduped(
+        "warn",
+        fingerprintFor("remote-invalid-json", response.status),
+        "remote query returned non-JSON payload — falling back to local",
+      );
+      return { ok: false };
+    }
     const block =
-      typeof payload?.promptBlock === "string" ? payload.promptBlock.trim() : "";
-    return block || null;
+      typeof payload.promptBlock === "string" ? payload.promptBlock.trim() : "";
+    return { ok: true, promptBlock: block || null };
   } catch (error) {
     // 用户取消不属于网络降级；向上传递以禁止 fallback。
     if (signal?.aborted) throw error;
@@ -149,7 +164,7 @@ const queryRemoteMemory = async (
       "remote query failed, falling back to local",
       normalizeError(error),
     );
-    return null;
+    return { ok: false };
   }
 };
 
@@ -161,6 +176,7 @@ const queryLocalMemory = async (
 ): Promise<string | null> => {
   const localDb = await getDefaultCliLocalRuntimeDb({ env });
   const machineId = resolveMachineId();
+  const normalizedSpaceId = spaceId?.trim();
   // Slice 5: CLI local fallback has no RunInfra credentials — provider stays
   // undefined, so the flag alone cannot start shadow LLM calls here. Remote
   // queries already run shadow server-side.
@@ -169,7 +185,7 @@ const queryLocalMemory = async (
     userId: machineId,
     agentKey,
     userInput,
-    ...(spaceId ? { spaceId } : {}),
+    ...(normalizedSpaceId ? { spaceId: normalizedSpaceId } : {}),
   });
   return resolution.promptBlock;
 };
@@ -182,7 +198,7 @@ export const resolveCliMemory = async (
 
   // 1. 远程优先（有认证时）
   if (input.authToken && input.serverUrl) {
-    const remoteBlock = await queryRemoteMemory(
+    const remote = await queryRemoteMemory(
       input.serverUrl,
       input.authToken,
       input.agentKey,
@@ -190,10 +206,10 @@ export const resolveCliMemory = async (
       input.spaceId,
       input.signal,
     );
-    if (remoteBlock) return remoteBlock;
+    if (remote.ok) return remote.promptBlock;
   }
 
-  // 2. 本地 fallback（无认证 / 远程失败 / 远程返回空）
+  // 2. 本地 fallback（无认证 / 远程失败）
   if (input.signal?.aborted) throw input.signal.reason ?? new DOMException("Aborted", "AbortError");
   try {
     if (input.signal?.aborted) throw input.signal.reason ?? new DOMException("Aborted", "AbortError");
@@ -251,10 +267,11 @@ export const resolveCliWorkContext = async (
   try {
     const localDb = input.db ?? (await getDefaultCliLocalRuntimeDb({ env: input.env }));
     const userId = resolveLocalUserId(input.env);
+    const normalizedSpaceId = input.spaceId?.trim() || null;
     if (input.requireLocalDialogAccess) {
       const { scope } = await resolveWorkContextAccess(localDb, userId, dialogId);
       // Match the local work tool: no local proof of space membership.
-      if (scope.spaceId || input.spaceId) return null;
+      if (scope.spaceId || normalizedSpaceId) return null;
     }
     const trimmedUserInput = input.userInput?.trim().slice(0, 200);
     const result = await recallWorkContextBlock({
@@ -262,7 +279,7 @@ export const resolveCliWorkContext = async (
       // owner 必须与写入侧（工具经 resolveLocalUserId 校验并写个人 owner）一致，
       // 否则工具成功写入后这里按机器 id 去查，永远召回不到。
       owner: { ownerType: "user", ownerId: userId },
-      spaceId: input.spaceId ?? null,
+      spaceId: normalizedSpaceId,
       dialogId,
       ...(input.requireLocalDialogAccess ? { canonicalOwnerOnly: true } : {}),
       ...(trimmedUserInput ? { relatedQuery: trimmedUserInput } : {}),

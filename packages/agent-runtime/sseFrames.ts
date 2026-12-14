@@ -46,19 +46,7 @@ export async function* readSseFrames(
     if (buffer.trim()) yield buffer;
   } finally {
     signal?.removeEventListener("abort", cancelOnAbort);
-    // 关键生命周期管理（Sol & Gemini 4 副作用审查一致发现）：
-    // 当外层消费方收到 [DONE] 提前 break 退出生成器时，
-    // 由持有锁的 reader 执行 cancel 并释放锁，确保底层流干净关闭、不泄漏 reader 锁。
-    try {
-      await reader.cancel();
-    } catch {
-      // cancel 失败不阻塞释放锁
-    }
-    try {
-      reader.releaseLock();
-    } catch {
-      // 已经释放则忽略
-    }
+    await releaseSseReader(reader);
   }
 }
 
@@ -88,6 +76,21 @@ function findSseFrameBoundary(
 /**
  * 逐行解析 SSE `data:` 并以 AsyncGenerator 形式实时 yield `parse` 返回的非空值。
  */
+async function releaseSseReader(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  // 关键生命周期管理：当消费方提前 break 或抛出异常退出生成器时，
+  // 由持有锁的 reader 执行 cancel 并释放锁，确保底层流干净关闭、不泄漏 reader 锁。
+  try {
+    await reader.cancel();
+  } catch {
+    // cancel 失败不阻塞释放锁
+  }
+  try {
+    reader.releaseLock();
+  } catch {
+    // 已经释放则忽略
+  }
+}
+
 export async function* streamSseDataValues<T>(
   response: Response,
   parse: (line: string) => T | null,
@@ -96,30 +99,34 @@ export async function* streamSseDataValues<T>(
   if (!reader) return;
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      const parsed = parse(line);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const parsed = parse(line);
+        if (parsed) yield parsed;
+      }
+    }
+    const remaining = decoder.decode();
+    if (remaining) {
+      buffer += remaining;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const parsed = parse(line);
+        if (parsed) yield parsed;
+      }
+    }
+    if (buffer.trim()) {
+      const parsed = parse(buffer);
       if (parsed) yield parsed;
     }
-  }
-  const remaining = decoder.decode();
-  if (remaining) {
-    buffer += remaining;
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      const parsed = parse(line);
-      if (parsed) yield parsed;
-    }
-  }
-  if (buffer.trim()) {
-    const parsed = parse(buffer);
-    if (parsed) yield parsed;
+  } finally {
+    await releaseSseReader(reader);
   }
 }
 

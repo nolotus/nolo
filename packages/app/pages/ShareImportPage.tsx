@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import "./ShareImportPage.css";
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
@@ -118,6 +119,7 @@ const readSharedTablePreviewFromServer = async (
 };
 
 const ShareImportPage: React.FC = () => {
+  useRouteStylesheet("share.css");
   const { token } = useParams<"token">();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();

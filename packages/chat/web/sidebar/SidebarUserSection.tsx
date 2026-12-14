@@ -7,6 +7,8 @@ import { LEGAL_LINKS } from "app/constants/legalLinks";
 import {
   Bell as LuBell,
   Settings as LuSettings,
+  Brain as LuBrain,
+  Plug as LuPlug,
   Plus as LuPlus,
   User as LuUser,
   LogIn as LuLogIn,
@@ -65,7 +67,6 @@ import { sidebarStyles } from "../sidebarStyles";
 import { withLiteralClass } from "../withLiteralClass";
 import { SidebarUpdateButton } from "./SidebarUpdateButton";
 import "../chatStylexEscapeHatch.css";
-import "./railAccountMenu.css";
 
 const getNotificationIcon = (item: AppNotification) => {
   if (item.kind === "agent_notice") return <LuBell size={15} aria-hidden="true" />;
@@ -169,7 +170,9 @@ const PortalDropdown: React.FC<{
   );
 };
 
-export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCompact = false }) => {
+export const McpQuickConnectDialog = React.lazy(() => import("../McpQuickConnectDialog"));
+
+const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCompact = false }) => {
   const { t } = useTranslation(["common", "chat", "space"]);
   const navigate = useNavigate();
   const location = useLocation();
@@ -192,6 +195,13 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
 
   // --- 状态控制 ---
   const [bellOpen, setBellOpen] = useState(false);
+  const [mcpDialogOpen, setMcpDialogOpen] = useState(false);
+
+  useEffect(() => {
+    const onOpenMcp = () => setMcpDialogOpen(true);
+    window.addEventListener("nolo:open-mcp-connect", onOpenMcp);
+    return () => window.removeEventListener("nolo:open-mcp-connect", onOpenMcp);
+  }, []);
   const [menuOpen, setMenuOpen] = useState(false);
   const [liveProExpiresAt, setLiveProExpiresAt] = useState<number>(0);
   useEffect(() => {
@@ -511,6 +521,30 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
               <LuChartColumnBig size={14} aria-hidden="true" />
               <span>{t("usage_dashboard", "使用统计")}</span>
             </button>
+            <button
+              type="button"
+              className="topbar-user-menu__item"
+              data-hook="account-menu-memory"
+              onClick={() => {
+                navigate("/memory");
+                setMenuOpen(false);
+              }}
+            >
+              <LuBrain size={14} aria-hidden="true" />
+              <span>{t("common:longTermMemory", "长期记忆")}</span>
+            </button>
+            <button
+              type="button"
+              className="topbar-user-menu__item"
+              data-hook="account-menu-mcp"
+              onClick={() => {
+                setMenuOpen(false);
+                setMcpDialogOpen(true);
+              }}
+            >
+              <LuPlug size={14} aria-hidden="true" />
+              <span>{t("common:connectMcp", "接入 MCP")}</span>
+            </button>
           </div>
 
           {/* 切换账号 */}
@@ -755,6 +789,14 @@ export const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCo
       </div>
 
       <InviteRewards isOpen={inviteOpen} onClose={() => setInviteOpen(false)} />
+      {mcpDialogOpen && (
+        <React.Suspense fallback={null}>
+          <McpQuickConnectDialog
+            isOpen={mcpDialogOpen}
+            onClose={() => setMcpDialogOpen(false)}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

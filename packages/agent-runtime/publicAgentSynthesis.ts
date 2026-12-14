@@ -75,12 +75,6 @@ const SYNTHESIZABLE_PUBLIC_ENTRIES = new Map(
  * 某个 catalog id 是否属于「可合成的 public 条目」。
  * retired / internal / builtin / 未知 id 一律 false。
  */
-export function isSynthesizablePublicAgentId(
-  id: string | null | undefined,
-): id is string {
-  return !!id && SYNTHESIZABLE_PUBLIC_ENTRIES.has(id);
-}
-
 /**
  * `agent-pub-<catalogId>` → 可合成的 catalog 条目；其它任何形态（用户自建、
  * builtin、retired、未知 id、非 agent-pub 前缀）一律 null。

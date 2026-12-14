@@ -19,6 +19,7 @@ export type TokenUsageChargeResult =
         | "invalid_split_projection"
         | "insufficient_funds"
         | "ledger_rejected"
+        | "ledger_conflict"
         | "failed";
       userId: string;
       tokenKey: string;
@@ -26,4 +27,3 @@ export type TokenUsageChargeResult =
       error: string;
       balance?: number;
     };
-// TODO: 接管 agentRun / dataHandlers 等地的计费调用

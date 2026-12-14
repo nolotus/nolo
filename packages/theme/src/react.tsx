@@ -208,7 +208,12 @@ export function ThemeProvider({
         : undefined;
     const root = doc?.documentElement;
     if (!root) return;
-    root.setAttribute(attribute, snapshot.resolvedMode);
+    const safeAttr = attribute.trim() || "data-theme";
+    try {
+      root.setAttribute(safeAttr, snapshot.resolvedMode);
+    } catch {
+      // Ignore invalid attribute name in non-standard DOM hosts
+    }
     if (root.style) {
       root.style.colorScheme = snapshot.resolvedMode;
     }

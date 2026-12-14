@@ -82,6 +82,31 @@ type RemoteTaskRecord = {
 
 const MAX_TERMINAL_TOMBSTONES = 512;
 const MAX_STOP_REQUESTS = 256;
+export const MAX_REMOTE_TASKS = 256;
+
+function isRemoteTaskTerminal(task: RemoteTaskState): boolean {
+  const status = task.cleanup?.status;
+  return status === "stopped" || status === "expired";
+}
+
+function setBoundedRemoteTaskEntry(key: string, value: RemoteTaskRecord): void {
+  if (remoteTasks.has(key)) remoteTasks.delete(key);
+  remoteTasks.set(key, value);
+  while (remoteTasks.size > MAX_REMOTE_TASKS) {
+    let evictKey: string | undefined;
+    for (const [candidateKey, candidateRecord] of remoteTasks.entries()) {
+      if (isRemoteTaskTerminal(candidateRecord.task)) {
+        evictKey = candidateKey;
+        break;
+      }
+    }
+    if (evictKey === undefined) {
+      evictKey = remoteTasks.keys().next().value;
+    }
+    if (evictKey === undefined) break;
+    remoteTasks.delete(evictKey);
+  }
+}
 
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
   if (map.has(key)) map.delete(key);
@@ -276,7 +301,7 @@ function applyRemoteTaskEvent(event: AgentRunStreamRemoteTaskEvent, scope?: Agen
   // M1：值级 merge 只有 core 一份真值，本模块不再写第二份 spread merge。
   const task = mergeRemoteTaskState(existing?.task, payload, runId);
   const now = clock();
-  remoteTasks.set(runId, {
+  setBoundedRemoteTaskEntry(runId, {
     runId,
     task,
     eventSeq,
@@ -370,8 +395,20 @@ export function hasActiveBackgroundRunForDialog(dialogId?: string | null): boole
 }
 let sharedTickTimer: ReturnType<typeof setInterval> | null = null;
 
+function hasActiveRemoteTaskWork(): boolean {
+  for (const record of remoteTasks.values()) {
+    if (!isRemoteTaskTerminal(record.task)) return true;
+  }
+  return false;
+}
+
 function hasActiveTickWork(): boolean {
-  return runs.size > 0 || remoteTasks.size > 0 || linger.size > 0;
+  return runs.size > 0 || hasActiveRemoteTaskWork() || linger.size > 0;
+}
+
+/** Test seam to verify demand-driven ticker teardown without waiting on timers. */
+export function isAgentRunTickerActiveForTests(): boolean {
+  return sharedTickTimer !== null;
 }
 
 function stopSharedTickTimer(): void {
@@ -397,7 +434,7 @@ export function syncAgentRunTicker(): void {
 
 export function tickAgentRuns(now = clock()): void {
   const expired = removeExpiredLinger(now);
-  if (runs.size > 0 || remoteTasks.size > 0 || expired) notify();
+  if (runs.size > 0 || hasActiveRemoteTaskWork() || expired) notify();
   syncAgentRunTicker();
 }
 

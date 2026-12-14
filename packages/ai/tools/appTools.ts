@@ -1,3 +1,4 @@
+import { waitForAbortableDelay } from "core/abortableDelay";
 // packages/ai/tools/appTools.ts
 // Web 应用部署/管理工具
 // 当前统一发布到平台托管运行时
@@ -554,7 +555,6 @@ function formatStoplossPlan(payload: AppStoplossPayload): string {
     .join("\n");
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function pollAppDeployJob(
   thunkApi: any,
@@ -703,7 +703,7 @@ async function pollAppDeployJob(
         throw repairError;
       }
 
-      await sleep(Math.min(400 + attempt * 50, 2000));
+      await waitForAbortableDelay(Math.min(400 + attempt * 50, 2000), thunkApi?.signal);
     }
 
     throw new Error("部署任务仍在服务端执行，请稍后重试查看结果。");

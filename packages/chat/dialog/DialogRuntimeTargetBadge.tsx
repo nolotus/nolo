@@ -65,10 +65,12 @@ export const DialogRuntimeTargetBadge: React.FC<
     const requestMachineId = machineId;
     const requestServer = server;
     let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       try {
         const res = await fetch(`${requestServer}/api/machines`, {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
         if (!res.ok) return;
         const body = await res.json().catch(() => null);
@@ -97,6 +99,7 @@ export const DialogRuntimeTargetBadge: React.FC<
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [isMachineTarget, machineId, server, token]);
 

@@ -39,6 +39,17 @@
   "popupExtensionVersion": {
     "message": "Extension"
   },
+  "popupSessionTrust": {
+    "message": "Session trust active for $COUNT$ site control(s). Same controls will not ask again until the browser closes.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupRevokeTrust": {
+    "message": "Revoke session trust"
+  },
   "popupPrivacy": {
     "message": "Page reads and actions run through the Nolo app on this computer. Cookies, passwords and profile databases are never read."
   },
@@ -111,6 +122,9 @@
   },
   "approveCancel": {
     "message": "Cancel"
+  },
+  "approveTrustSession": {
+    "message": "Trust this site for this session (same control won't ask again)"
   },
   "approveAllow": {
     "message": "Allow once"

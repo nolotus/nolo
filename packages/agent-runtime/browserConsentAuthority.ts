@@ -41,8 +41,6 @@ export const BROWSER_CONSENT_BINDING_KEYS = [
   "formDigest",
 ] as const;
 
-export type BrowserConsentBindingKey = (typeof BROWSER_CONSENT_BINDING_KEYS)[number];
-
 /**
  * Browser action binding identity.
  * Strictly frozen, deep-cloned immutable representation of the target browser context.

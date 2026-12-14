@@ -50,6 +50,7 @@ type DispatchProviderRequestInput = {
   store: ProviderGatewayStore;
   call: ProviderRequestCall;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  connectTimeoutMs?: number;
   now?: () => Date;
   ids?: ProviderGatewayIds;
   writers?: ProviderGatewayWriters;
@@ -250,6 +251,7 @@ export async function dispatchProviderRequest({
   store,
   call,
   fetchImpl = fetch,
+  connectTimeoutMs,
   now = () => new Date(),
   ids = {},
   writers = {},
@@ -343,7 +345,8 @@ export async function dispatchProviderRequest({
     const response = await fetchWithConnectTimeout(
       fetchImpl,
       call.url,
-      withClientRequestIdHeader(call.init, providerCallId)
+      withClientRequestIdHeader(call.init, providerCallId),
+      connectTimeoutMs
     );
     return {
       providerCallId,

@@ -64,6 +64,16 @@ export function createMcpLocalOAuth<C extends LocalOAuthContext>(deps: LocalOAut
   const requestedScope = deps.scopes.join(" ");
   const pending = new Map<string, Attempt>();
   const failures = new Map<string, LocalOAuthFailure>();
+  const MAX_FAILURE_RECORDS = 64;
+  const recordFailure = (id: string, failure: LocalOAuthFailure) => {
+    if (failures.has(id)) failures.delete(id);
+    failures.set(id, failure);
+    while (failures.size > MAX_FAILURE_RECORDS) {
+      const oldest = failures.keys().next().value;
+      if (oldest === undefined) break;
+      failures.delete(oldest);
+    }
+  };
   const refreshing = new Map<string, Promise<{ accessToken: string } | undefined>>();
   const request = async (url: string, init: RequestInit = {}) => {
     const target = safeUrl(url, origins);
@@ -139,7 +149,7 @@ export function createMcpLocalOAuth<C extends LocalOAuthContext>(deps: LocalOAut
     } catch (error) {
       const known = ["oauth_scope_denied", "oauth_token_invalid", "oauth_request_failed", "oauth_binding_mismatch", "network_denied", "cancelled", "timeout"];
       const code = error instanceof Error && known.includes(error.message) ? error.message : "oauth_stage_failed";
-      failures.set(attemptId, { stage, code, ...(error instanceof ScopeDeniedError ? { scope: error.diagnostic } : {}) }); a.settle(ctx.signal.aborted ? "cancelled" : "failed"); throw new Error(code);
+      recordFailure(attemptId, { stage, code, ...(error instanceof ScopeDeniedError ? { scope: error.diagnostic } : {}) }); a.settle(ctx.signal.aborted ? "cancelled" : "failed"); throw new Error(code);
     }
   }
   async function beginAuthorization(ctx: C, client: Client | { register: true }): Promise<{ authorizationUrl: string; attemptId: string; completion: Promise<LocalOAuthAttemptResult> }> {

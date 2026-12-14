@@ -39,7 +39,7 @@ export type ClipboardImageDeps = {
 };
 
 /** 剪贴板子进程默认读取超时（毫秒）。到期后 kill 进程并按可读错误降级。 */
-export const DEFAULT_CLIPBOARD_TIMEOUT_MS = 30_000;
+const DEFAULT_CLIPBOARD_TIMEOUT_MS = 30_000;
 
 /** nolo 剪贴板临时文件的落盘目录名（`<tmpdir>/nolo-clipboard`）。 */
 const CLIPBOARD_TEMP_DIR_NAME = "nolo-clipboard";
@@ -274,9 +274,22 @@ export async function readClipboardImage(
     });
 
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let exited = false;
+    const killProc = () => {
+      if (exited) return;
+      try {
+        proc.kill();
+      } catch {
+        /* ignore if subprocess already exited */
+      }
+    };
+    const exitedPromise = proc.exited.then((code) => {
+      exited = true;
+      return code;
+    });
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
-        proc.kill();
+        killProc();
         reject(
           new ClipboardImageError(
             "read-failed",
@@ -291,7 +304,7 @@ export async function readClipboardImage(
         Promise.all([
           new Response(proc.stdout).arrayBuffer(),
           new Response(proc.stderr).text(),
-          proc.exited,
+          exitedPromise,
         ]),
         timeoutPromise,
       ]);
@@ -317,6 +330,7 @@ export async function readClipboardImage(
       stdoutBuf = new Uint8Array(stdoutArrayBuffer);
     } finally {
       clearTimeout(timeout);
+      killProc();
     }
   } catch (err) {
     if (err instanceof ClipboardImageError) {

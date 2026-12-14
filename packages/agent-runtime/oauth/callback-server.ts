@@ -57,39 +57,47 @@ function startCallbackServerOnPort(
     let settled = false;
     let listening = false;
 
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
     const codePromise = new Promise<OAuthCallbackResult>((res, rej) => {
       resultResolve = res;
       resultReject = rej;
     });
+    // Prevent UnhandledPromiseRejection if timeout/error/close fires before waitForCode() is awaited.
+    codePromise.catch(() => {});
 
-    const timeoutTimer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      const err = new Error(`OAuth callback timed out after ${Math.round(timeoutMs / 1000)}s`);
-      server.close();
-      resultReject?.(err);
-    }, Math.max(0, deadline - now()));
+    let closePromise: Promise<void> | null = null;
+    const closeServer = (): Promise<void> => {
+      if (closePromise) return closePromise;
+      if (!server.listening) {
+        closePromise = Promise.resolve();
+        return closePromise;
+      }
+      closePromise = new Promise<void>((res) => server.close(() => res()));
+      (server as Server & { closeIdleConnections?: () => void }).closeIdleConnections?.();
+      return closePromise;
+    };
 
     const server = createServer((req, res) => {
       if (!req.url) {
-        res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+        res.writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" });
         res.end(ERROR_HTML);
         return;
       }
       const query = parseQuery(req.url);
       const code = query.code;
       if (!code) {
-        res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+        res.writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" });
         res.end(ERROR_HTML);
         return;
       }
       result = { code, ...(query.state ? { state: query.state } : {}) };
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", Connection: "close" });
       res.end(SUCCESS_HTML);
       if (!settled) {
         settled = true;
-        clearTimeout(timeoutTimer);
-        server.close();
+        if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+        void closeServer();
         resultResolve?.(result);
       }
     });
@@ -97,8 +105,8 @@ function startCallbackServerOnPort(
     server.on("error", (err) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeoutTimer);
-      server.close();
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+      void closeServer();
       if (listening) {
         resultReject?.(err);
       } else {
@@ -112,19 +120,28 @@ function startCallbackServerOnPort(
       if (!address || typeof address === "string") {
         const err = new Error("OAuth callback server did not bind a TCP port.");
         settled = true;
-        clearTimeout(timeoutTimer);
-        server.close();
+        void closeServer();
         reject(err);
         return;
       }
+      timeoutTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const err = new Error(`OAuth callback timed out after ${Math.round(timeoutMs / 1000)}s`);
+        void closeServer();
+        resultReject?.(err);
+      }, Math.max(0, deadline - now()));
       resolve({
         server,
         port: (address as AddressInfo).port,
         waitForCode: () => codePromise,
         close: () => {
-          clearTimeout(timeoutTimer);
-          settled = true;
-          return new Promise<void>((res) => server.close(() => res()));
+          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+          if (!settled) {
+            settled = true;
+            resultReject?.(new Error("OAuth callback server closed before authorization completed"));
+          }
+          return closeServer();
         },
       });
     });

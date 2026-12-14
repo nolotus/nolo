@@ -197,6 +197,7 @@ import {
   DESKTOP_CHROME_CONNECTOR_TOOL_NAME_SET,
   BUILTIN_NOLO_AGENT_ID,
 } from "./desktopAgentRuntimeToolBuilders";
+import { buildDesktopRemoteSkillLayers } from "./desktopRemoteSkillLayers";
 import { readDesktopAccountSettings } from "./desktopAccountSettings";
 
 type DesktopAgentRuntimeBaseTurnInput = {
@@ -780,8 +781,16 @@ function buildDesktopLocalToolExecutors(args: {
     }),
     // loadSkill is a local-fs tool (resolves SKILL.md from the agent's bound
     // workspace), wired here with the workspace root rather than inside the
-    // CLI-bridge executor map.
-    loadSkill: buildLoadSkillExecutor({ cwd: args.workspaceRoot }),
+    // CLI-bridge executor map. REV-001：登录态下再挂真实的 Space / Personal
+    // 远端层（未登录/离线静默降级为本地 Project + Builtin）。
+    loadSkill: buildLoadSkillExecutor({
+      cwd: args.workspaceRoot,
+      remoteSkillLayers: buildDesktopRemoteSkillLayers({
+        env: args.env,
+        fetchImpl: args.fetchImpl,
+        spaceId: args.spaceId,
+      }),
+    }),
     [DESKTOP_SERVER_START_AGENT_RUN_TOOL_NAME]: buildDesktopStartAgentRunToolExecutor({
       env: args.env,
       store: args.store,

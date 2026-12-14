@@ -14,11 +14,6 @@
           gap: var(--space-8);
         }
 
-        @keyframes agentExploreFadeIn {
-          from { opacity: 0; transform: translateY(12px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
         .agent-explore-header {
           display: flex;
           flex-direction: column;
@@ -87,8 +82,6 @@
 
         .agent-explore-content {
           width: 100%;
-          opacity: 0;
-          animation: agentExploreFadeIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.05s forwards;
         }
 
         /* ── 窄视口分类条 ────────────────────────────────────────────────
@@ -97,7 +90,7 @@
            Context 列自动收成 Rail，这里接管分类入口。
            两边必须同一个阈值，否则会出现「列还在 + 顶部也有」或「两处都没有」的空档。 */
         .agent-explore-category-bar {
-          display: none;
+          display: block;
           min-width: 0;
         }
 
@@ -141,11 +134,7 @@
           font-weight: 600;
         }
 
-        @media (max-width: 1200px) {
-          .agent-explore-category-bar {
-            display: block;
-          }
-        }
+
 
         .agent-explore-content .public-agents {
           max-width: none;
@@ -180,7 +169,7 @@
           background-color: var(--surfaceSecondary, var(--surface, #f4f4f5));
           border-radius: var(--radius-md, 8px);
           text-decoration: none;
-          transition: all 0.15s ease;
+          transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
         }
 
         .agent-explore-community-link:hover {

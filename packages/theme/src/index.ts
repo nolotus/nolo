@@ -2,6 +2,7 @@ export {
   COMPACT_SPACE,
   SPACIOUS_SPACE,
   SYSTEM_DARK_MEDIA_QUERY,
+  SYSTEM_HIGH_CONTRAST_MEDIA_QUERY,
   THEME_DENSITY_VALUES,
   THEME_MODE_VALUES,
   THEME_STORAGE_KEYS,
@@ -21,6 +22,7 @@ export {
   resolveThemeMode,
   resolveThemeModeIsDark,
   toCssVariables,
+  toHighContrastCssVariables,
 } from "./core";
 
 export {

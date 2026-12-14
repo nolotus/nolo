@@ -399,71 +399,22 @@ export type ToolConsentMode = "auto" | "ask" | "blocked";
 // - authorize: 需要用户授权后才执行（权限/敏感资源）
 export type ToolInteraction = "auto" | "confirm" | "authorize";
 
-/**
- * 前端分组用：
- * - general: 普通
- * - agent  : Agent / 应用相关
- * - content: 内容与页面
- * - media  : 多媒体（生成图片 / 生成视频等）
- * - data   : 数据操作
- */
-export type ToolUiGroup =
-  | "general"
-  | "agent"
-  | "content"
-  | "media"
-  | "data"
-  | "external";
-
-/**
- * 分组元信息：
- * - id: 分组 ID（与 ToolUiGroup 一致）
- * - label: 默认中文标题（前端可直接用，也可以自己做 i18n 映射）
- * - order: 分组显示顺序（从小到大）
- * - fallbackCategories:
- *   当某个工具没有显式指定 uiGroup 时，可以根据工具的 category 使用兜底分组。
- */
-export interface ToolGroupMeta {
-  id: ToolUiGroup;
-  label: string;
-  order: number;
-  fallbackCategories?: string[];
-}
-
-/**
- * 单一事实来源：所有分组配置
- * 以后增加 / 修改分组，只需要改这里一处。
- */
-export const TOOL_GROUP_META: ToolGroupMeta[] = [
-  {
-    id: "general",
-    label: "普通",
-    order: 0,
-  },
-  {
-    id: "agent",
-    label: "Agent / 应用",
-    order: 1,
-  },
-  {
-    id: "content",
-    label: "内容与页面",
-    order: 2,
-    fallbackCategories: ["内容管理"],
-  },
-  {
-    id: "media",
-    label: "多媒体生成",
-    order: 3,
-    fallbackCategories: ["多媒体生成"],
-  },
-  {
-    id: "data",
-    label: "数据操作",
-    order: 4,
-    fallbackCategories: ["数据操作"],
-  },
-];
+import {
+  TOOL_GROUP_META,
+  toolCatalogMeta,
+  type ToolCatalogMetaEntry,
+  type ToolDescriptionMeta,
+  type ToolGroupMeta,
+  type ToolUiGroup,
+} from "./toolCatalogMeta";
+export {
+  TOOL_GROUP_META,
+  toolCatalogMeta,
+  type ToolCatalogMetaEntry,
+  type ToolDescriptionMeta,
+  type ToolGroupMeta,
+  type ToolUiGroup,
+};
 
 /** Shared tool run context passed from chat / agent loop into executors. */
 export type ToolExecutorContext = {

@@ -49,7 +49,8 @@ export const OAuthStatusBox = ({
   const isDesktop = getIsDesktopApp();
   const [state, setState] = useState<OAuthConnectionState>({ kind: "loading" });
   const [showModal, setShowModal] = useState(false);
-  const [pollAbort, setPollAbort] = useState<AbortController | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stateRef = useRef(state);
   useEffect(() => {
@@ -126,10 +127,21 @@ export const OAuthStatusBox = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerId, serverOrigin, authToken]);
 
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (pollAbortRef.current) {
+      pollAbortRef.current.abort();
+      pollAbortRef.current = null;
+    }
+  }, []);
+
   const startPolling = useCallback(() => {
-    if (pollAbort) pollAbort.abort();
+    stopPolling();
     const ctrl = new AbortController();
-    setPollAbort(ctrl);
+    pollAbortRef.current = ctrl;
     let ticks = 0;
     const tick = (): void => {
       if (ctrl.signal.aborted) return;
@@ -138,13 +150,13 @@ export const OAuthStatusBox = ({
 
         if (stateRef.current.kind === "connected") {
           setShowModal(false);
-          ctrl.abort();
+          stopPolling();
           return;
         }
 
         ticks += 1;
         if (ticks >= POLL_MAX_TICKS) {
-          ctrl.abort();
+          stopPolling();
           setState({
             kind: "error" as const,
             message:
@@ -152,17 +164,20 @@ export const OAuthStatusBox = ({
           });
           return;
         }
-        setTimeout(tick, POLL_INTERVAL_MS);
+        pollTimerRef.current = setTimeout(() => {
+          pollTimerRef.current = null;
+          tick();
+        }, POLL_INTERVAL_MS);
       });
     };
     tick();
-  }, [fetchStatus, pollAbort]);
+  }, [fetchStatus, stopPolling]);
 
   useEffect(() => {
     return () => {
-      if (pollAbort) pollAbort.abort();
+      stopPolling();
     };
-  }, [pollAbort]);
+  }, [stopPolling]);
 
   const disconnect = useCallback(async () => {
     if (!isDesktop && (!serverOrigin || !authToken)) return;

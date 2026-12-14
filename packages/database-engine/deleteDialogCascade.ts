@@ -31,13 +31,13 @@ export type DeleteDialogCascadeOptions = {
   deleteMessages?: DeleteDialogMessagesFn;
 };
 
-async function deleteDialogMessagesDirectly(
+async function collectDialogMessageKeys(
   db: DeleteDialogCascadeDb,
   dialogId: string,
+  sink?: { del: (key: string) => void },
 ): Promise<string[]> {
   const prefix = dialogMessagePrefix(dialogId);
-  const batch = db.batch();
-  const deletedKeys: string[] = [];
+  const messageKeys: string[] = [];
   let iterator = db.iterator({ gte: prefix, lte: prefix + "\uffff", values: false, fillCache: false }) as any;
   if (iterator && typeof iterator.then === "function") iterator = await iterator;
   await readIteratorWindow(iterator as NextvCapableIterator, {
@@ -45,13 +45,12 @@ async function deleteDialogMessagesDirectly(
     onBatch: (chunk) => {
       for (let i = 0; i < chunk.length; i++) {
         const keyStr = String(chunk[i]![0]);
-        batch.del(keyStr);
-        deletedKeys.push(keyStr);
+        messageKeys.push(keyStr);
+        sink?.del(keyStr);
       }
     },
   });
-  await batch.write();
-  return deletedKeys;
+  return messageKeys;
 }
 
 export async function deleteDialogCascade(
@@ -81,39 +80,34 @@ export async function deleteDialogCascade(
 
   if (options.accumulate) {
     // Auth batch path: collect message keys + index + optional primary into batch
-    const prefix = dialogMessagePrefix(dialogId);
-    const messageKeys: string[] = [];
-    let iterator = db.iterator({ gte: prefix, lte: prefix + "\uffff", values: false, fillCache: false }) as any;
-    if (iterator && typeof iterator.then === "function") iterator = await iterator;
-    await readIteratorWindow(iterator as NextvCapableIterator, {
-      batchSize: 256,
-      onBatch: (chunk) => {
-        for (let i = 0; i < chunk.length; i++) {
-          const keyStr = String(chunk[i]![0]);
-          messageKeys.push(keyStr);
-          options.accumulate!.del(keyStr);
-        }
-      },
-    });
+    const messageKeys = await collectDialogMessageKeys(db, dialogId, options.accumulate);
     for (const k of agentListIndexKeys) options.accumulate.del(k);
     if (options.deletePrimary) options.accumulate.del(dialogKey);
     return { parsed, messageKeys, agentListIndexKeys };
   }
 
   // Immediate write path: use caller-injected deleteMessages when provided,
-  // otherwise delete dialog message prefix keys directly without importing chat/*.
-  let messageKeys: string[];
+  // otherwise collect messages + index + optional primary into a SINGLE atomic db.batch().
   if (options.deleteMessages) {
     const msgResult = await options.deleteMessages(db, dialogId);
-    messageKeys = Array.isArray(msgResult?.processingIds)
+    const messageKeys = Array.isArray(msgResult?.processingIds)
       ? msgResult.processingIds.map(String)
       : [];
-  } else {
-    messageKeys = await deleteDialogMessagesDirectly(db, dialogId);
+    if (agentListIndexKeys.length > 0 || options.deletePrimary) {
+      const batch = db.batch();
+      for (const k of agentListIndexKeys) batch.del(k);
+      if (options.deletePrimary) batch.del(dialogKey);
+      await batch.write();
+    }
+    return { parsed, messageKeys, agentListIndexKeys };
   }
 
-  if (agentListIndexKeys.length > 0 || options.deletePrimary) {
+  const messageKeys = await collectDialogMessageKeys(db, dialogId);
+  const totalOps =
+    messageKeys.length + agentListIndexKeys.length + (options.deletePrimary ? 1 : 0);
+  if (totalOps > 0) {
     const batch = db.batch();
+    for (const k of messageKeys) batch.del(k);
     for (const k of agentListIndexKeys) batch.del(k);
     if (options.deletePrimary) batch.del(dialogKey);
     await batch.write();

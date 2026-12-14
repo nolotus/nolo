@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 // ai-web/agent/CreatorPage.tsx
 import "./CreatorPage.css";
@@ -26,6 +27,7 @@ import EmptyState from "ai-web/agent/EmptyState";
 const formatCount = (value: number) => value.toLocaleString();
 
 const CreatorPage: React.FC = () => {
+  useRouteStylesheet("explore.css");
     const { userId = "" } = useParams<"userId">();
     const { t } = useTranslation(["ai", "common", "space"]);
     const dispatch = useAppDispatch();
@@ -53,7 +55,7 @@ const CreatorPage: React.FC = () => {
             return;
         }
 
-        let cancelled = false;
+        const controller = new AbortController();
 
         const loadCreatorShares = async () => {
             setSharesLoading(true);
@@ -62,7 +64,8 @@ const CreatorPage: React.FC = () => {
             try {
                 const params = new URLSearchParams({ limit: "100" });
                 const response = await fetch(
-                    shareApi.creatorCommunity(server, cleanUserId, params)
+                    shareApi.creatorCommunity(server, cleanUserId, params),
+                    { signal: controller.signal }
                 );
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
@@ -71,21 +74,21 @@ const CreatorPage: React.FC = () => {
                 const list = Array.isArray(payload?.data)
                     ? (payload.data as ShareSummary[])
                     : [];
-                if (!cancelled) setShares(list);
+                if (!controller.signal.aborted) setShares(list);
             } catch {
-                if (!cancelled) {
+                if (!controller.signal.aborted) {
                     setShares([]);
                     setSharesError(t("loadError", "无法加载创作者内容"));
                 }
             } finally {
-                if (!cancelled) setSharesLoading(false);
+                if (!controller.signal.aborted) setSharesLoading(false);
             }
         };
 
         void loadCreatorShares();
 
         return () => {
-            cancelled = true;
+            controller.abort();
         };
     }, [cleanUserId, t, server]);
 
@@ -224,11 +227,11 @@ const CreatorPage: React.FC = () => {
                                                 aria-hidden="true"
                                             />
                                             <a
-                                                href={profile.website.startsWith('http') ? profile.website : `https://${profile.website}`}
+                                                href={/^https?:\/\//i.test(profile.website.trim()) ? profile.website.trim() : `https://${profile.website.trim()}`}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                             >
-                                                {profile.website.replace(/^https?:\/\//, '')}
+                                                {profile.website.trim().replace(/^https?:\/\//i, '')}
                                             </a>
                                         </div>
                                     )}

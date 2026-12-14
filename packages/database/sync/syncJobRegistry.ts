@@ -117,11 +117,11 @@ export function createSyncJobRegistry(options?: {
         },
       };
 
-      controller.signal.addEventListener("abort", internal.onAbort, { once: true });
       if (controller.signal.aborted) {
-        // Already aborted controllers never enter the active set.
+        // Already aborted controllers never enter the active set and must not leak a listener.
         return toPublicJob(internal);
       }
+      controller.signal.addEventListener("abort", internal.onAbort, { once: true });
 
       jobs.set(id, internal);
       return toPublicJob(internal);

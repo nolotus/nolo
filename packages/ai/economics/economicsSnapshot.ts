@@ -204,6 +204,7 @@ export function resolveEconomicsSnapshot(
   at: number,
   policies: readonly EconomicsPolicy[] = ECONOMICS_POLICIES
 ): AgentEconomicsSnapshot | null {
+  if (!Number.isFinite(at)) return null;
   const sourceId = resolveEconomicsSourceId(input);
   if (!sourceId) return null;
   const policy = selectEconomicsPolicyVersion(policies, sourceId, at);

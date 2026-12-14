@@ -95,8 +95,9 @@ if (process.platform === "win32") {
 // 从英文变中文，属于回归。TUI 侧沿用 initCliLocale 的 zh 默认，行为不变。
 initCliLocale(process.env, "en");
 
-const SOURCE_CLI_DIR = dirname(fileURLToPath(import.meta.url));
-const CLI_DIR = isCompiledBinary() ? dirname(getHostRuntimeExecutable()) : SOURCE_CLI_DIR;
+const CLI_DIR = isCompiledBinary()
+  ? dirname(getHostRuntimeExecutable())
+  : dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(CLI_DIR, "..", "..");
 const SCRIPT_DIR = join(ROOT_DIR, "scripts");
 const packageInfo = readPackageInfo();
@@ -134,30 +135,40 @@ async function runScript(script: string, forwardedArgs: string[], env: NodeJS.Pr
 
 /** TUI pulls agentRun → localRuntimeAdapter graph; only load when launching interactive shell. */
 async function launchTuiWorkspace(args: { scriptDir: string; env: NodeJS.ProcessEnv }) {
-  const { startTuiWorkspace } = await import("./tui/readlineWorkspace");
-  const { createTuiSummaryLlmCaller } = await import("./client/tuiSummaryLlmCaller");
-  const { setCliAutoCompactionSummaryFallback } = await import(
-    "./client/localRuntimeAdapter"
-  );
+  const [
+    { startTuiWorkspace },
+    { createTuiSummaryLlmCaller },
+    { setCliAutoCompactionSummaryFallback },
+  ] = await Promise.all([
+    import("./tui/readlineWorkspace"),
+    import("./client/tuiSummaryLlmCaller"),
+    import("./client/localRuntimeAdapter"),
+  ]);
   // 自动压缩：已登录且余额为正先走平台默认 Flash；否则用当前 text-only provider。
   // 仅明确用户平台余额不足允许 current 一次；上游失败/超时/空摘要不切换。
   // 不覆盖共享自动 60s 总预算；与手动 /compact 的 120s 实例独立。
   setCliAutoCompactionSummaryFallback(
     createTuiSummaryLlmCaller(args.env, { platformPrimary: true }),
   );
-  const { buildRestartEnv, buildRestartArgv, replaceTuiProcess, captureRestartExecutable } = await import("./tui/tuiRestart");
-  const restartExecutable = isCompiledBinary()
-    ? captureRestartExecutable(process.execPath, process.argv0) : process.execPath;
-  let restartEnv: NodeJS.ProcessEnv | undefined;
+  const compiled = isCompiledBinary();
+  let restartState: Parameters<(typeof import("./tui/tuiRestart"))["buildRestartEnv"]>[1] | undefined;
   await startTuiWorkspace({
     ...args,
-    requestRestart: state => { restartEnv = buildRestartEnv(args.env, state); },
+    requestRestart: state => { restartState = state; },
     // Manual /compact owns the same routed policy, including current text-only fallback.
   });
-  if (restartEnv) {
-    const executable = restartExecutable;
-    const argv = buildRestartArgv({ executable, compiled: isCompiledBinary(),
-      execArgv: process.execArgv, entrypoint: fileURLToPath(import.meta.url) });
+  if (restartState) {
+    const { buildRestartEnv, buildRestartArgv, captureRestartExecutable, replaceTuiProcess } = await import("./tui/tuiRestart");
+    const restartEnv = buildRestartEnv(args.env, restartState);
+    const executable = compiled
+      ? captureRestartExecutable(process.execPath, process.argv0)
+      : process.execPath;
+    const argv = buildRestartArgv({
+      executable,
+      compiled,
+      execArgv: process.execArgv,
+      entrypoint: compiled ? executable : fileURLToPath(import.meta.url),
+    });
     // Cleanup has restored the terminal; a failed replacement must never
     // spawn another process or replay input.
     replaceTuiProcess(executable, argv, restartEnv);

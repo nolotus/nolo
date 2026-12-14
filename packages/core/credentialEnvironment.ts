@@ -13,8 +13,6 @@
 //   就算生产。这样做只会比旧实现更严（旧实现只认 NODE_ENV），绝不会因为优先级
 //   把「NODE_ENV=production」这类既有保护放松掉。
 
-export type CredentialEnvironment = string;
-
 /** 接受 `process.env` 与 `Record<string, string | undefined>` 两种来源。 */
 export type CredentialEnvSource = Record<string, string | undefined>;
 

@@ -218,6 +218,7 @@ export interface GenerateThemeCssOptions {
   readonly lightSelector?: string;
   readonly darkSelector?: string;
   readonly includeSystemMediaQuery?: boolean;
+  readonly includeHighContrastMediaQuery?: boolean;
   readonly includeColorScheme?: boolean;
   readonly customPalettes?: Readonly<Record<string, ThemePalette>>;
 }

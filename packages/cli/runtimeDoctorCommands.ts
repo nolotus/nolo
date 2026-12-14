@@ -181,6 +181,68 @@ export async function runDoctorRuntimeCommand(
     ),
   });
 
+  let nativeSqliteOk = false;
+  let nativeSqliteError: string | undefined;
+  try {
+    if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {
+      await import("bun:sqlite");
+    } else {
+      const nodeSqliteModule = "node:sqlite";
+      await import(nodeSqliteModule);
+    }
+    nativeSqliteOk = true;
+  } catch (nativeError) {
+    nativeSqliteError = toErrorMessage(nativeError);
+  }
+  const authState = resolveAuthGuidanceState(env);
+  const authorityStatus =
+    localProbe.authorityHealthy === true
+      ? "healthy"
+      : localProbe.authorityHealthy === false
+        ? "unhealthy"
+        : "unknown";
+  const serverFallback =
+    decision.runnable && decision.mode === "server"
+      ? serverUrl
+      : authToken || env.NOLO_SERVER || env.BASE_URL
+        ? serverUrl
+        : "unavailable";
+
+  if (args.includes("--json")) {
+    output.write(
+      JSON.stringify(
+        {
+          runnable: decision.runnable,
+          runtime: decision.mode,
+          reason: decision.reason,
+          leveldbOk: localProbe.ok,
+          dbPath: localProbe.dbPath,
+          ...(localProbe.ok || !localProbe.error ? {} : { dbError: localProbe.error }),
+          authorityDriver: localProbe.authorityDriver ?? "unknown",
+          authorityEndpoint: localProbe.authorityEndpoint ?? null,
+          authorityStatus,
+          ...(localProbe.authorityHealthy === false && localProbe.authorityError
+            ? { authorityError: localProbe.authorityError }
+            : {}),
+          nativeSqliteOk,
+          ...(nativeSqliteError ? { nativeSqliteError } : {}),
+          agentConfigFound: Boolean(localProbe.agentFound),
+          agentKey: localProbe.agentKey ?? null,
+          providerAvailable: hasLocalProvider,
+          providerLabel: detectProviderLabel(env),
+          syncAvailable: Boolean(authToken),
+          platformLoggedIn: authState.platformLoggedIn || Boolean(authToken),
+          localProviders: authState.localProviders,
+          serverFallback,
+          missingLocalCapabilities: decision.missingLocalCapabilities,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return decision.runnable ? 0 : 1;
+  }
+
   output.write(`Runtime: ${decision.mode}\n`);
   output.write(`Reason: ${decision.reason}\n`);
   output.write(`LevelDB: ${localProbe.ok ? "ok" : "failed"}\n`);
@@ -195,15 +257,7 @@ export async function runDoctorRuntimeCommand(
   if (localProbe.authorityHealthPath) {
     output.write(`Authority health: ${localProbe.authorityHealthPath}\n`);
   }
-  output.write(
-    `Authority broker: ${
-      localProbe.authorityHealthy === true
-        ? "healthy"
-        : localProbe.authorityHealthy === false
-          ? "unhealthy"
-          : "unknown"
-    }\n`
-  );
+  output.write(`Authority broker: ${authorityStatus}\n`);
   if (localProbe.authorityHealthy === false && localProbe.authorityError) {
     output.write(`Authority error: ${localProbe.authorityError}\n`);
   }
@@ -216,43 +270,23 @@ export async function runDoctorRuntimeCommand(
     output.write("Agent config: missing (no local agent key)\n");
   }
   output.write(`Provider: ${hasLocalProvider ? "available" : "missing"} (${detectProviderLabel(env)})\n`);
-  output.write("Persistence: LevelDB local store\n");
-  // Probe the local-store stack the way the runtime loads it: levelLazyShim
-  // resolves "level" via createRequire, and `level` pulls classic-level, whose
-  // module top level eagerly loads its .node via node-gyp-build. Probing
-  // "level" matches the shipped dependency tree exactly — a flat bundled
-  // layout where "level" loads but a transitive dep like classic-level is not
-  // directly resolvable cannot produce a false negative. Resolution is rooted
-  // at this file's own URL so the published artifact checks the dependencies
-  // shipped inside its bundle, not a CWD-relative install.
-  try {
-    const { createRequire } = await import("node:module");
-    const requireFromHere = createRequire(import.meta.url);
-    requireFromHere("level");
-    output.write("Native binding (level): ok\n");
-  } catch (nativeError) {
+  output.write("Persistence: SQLite local store\n");
+  if (nativeSqliteOk) {
+    output.write("Native binding (sqlite): ok\n");
+  } else {
     output.write(
-      `Native binding (level): failed (${toErrorMessage(nativeError)}). ` +
-        `The bundled level dependency did not load. Reinstall with ` +
-        `\`npm install -g nolo-cli\`; if it still fails, run \`nolo doctor\` ` +
-        `and report this output.\n`
+      `Native binding (sqlite): failed (${nativeSqliteError}). ` +
+        `Built-in SQLite (bun:sqlite or Node 22.13+ node:sqlite) did not load. ` +
+        `Run \`nolo doctor\` and report this output.\n`
     );
   }
   output.write(`Sync: ${authToken ? "available" : "unavailable"}${authToken ? "" : " (not authenticated)"}\n`);
-  // Auth surface for the guidance feature: distinguish "platform login" (a
-  // bearer resolvePlatformAuthToken reads) from "local credentials" (the
-  // $NOLO_HOME/credentials/<provider>.json files `nolo auth`/`nolo run` use).
-  // Both come from resolveAuthGuidanceState so doctor and the welcome block
-  // never disagree about whether the user has a working path.
-  // `authToken` (already resolved above, includes --token) also counts as a
-  // platform login so this line agrees with the Sync line.
-  const authState = resolveAuthGuidanceState(env);
   output.write(
     `auth     platform login: ${authState.platformLoggedIn || Boolean(authToken) ? "yes" : "none"} · local credentials: ${
       authState.localProviders.length > 0 ? authState.localProviders.join(", ") : "none"
     }\n`
   );
-  output.write(`Server fallback: ${decision.runnable && decision.mode === "server" ? serverUrl : authToken || env.NOLO_SERVER || env.BASE_URL ? serverUrl : "unavailable"}\n`);
+  output.write(`Server fallback: ${serverFallback}\n`);
   if (decision.missingLocalCapabilities.length > 0) {
     output.write("Missing local capabilities:\n");
     for (const capability of decision.missingLocalCapabilities) {

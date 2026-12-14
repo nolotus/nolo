@@ -205,9 +205,6 @@ export const isMediaFile = (file: File): boolean =>
   file.type.toLowerCase().startsWith("video/") ||
   MEDIA_EXTENSION_RE.test(file.name.trim())
 
-export const isMediaMimeType = (value: unknown): value is string =>
-  typeof value === "string" && /^(audio|video)\//i.test(value)
-
 export const MAX_MEDIA_FILE_SIZE = 120 * 1024 * 1024
 
 export const isMediaFileWithinLimit = (file: File): boolean =>

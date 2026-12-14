@@ -292,7 +292,8 @@ export const recallMemoryVNextFromIndex = (
   limit = MAX_LOCAL_RECALL_STATES
 ): MemoryVNextLocalRecallHit[] => {
   const activeCount = index.states.length;
-  if (activeCount === 0 || limit <= 0) return [];
+  const maxResults = Number.isFinite(limit) ? Math.floor(limit) : MAX_LOCAL_RECALL_STATES;
+  if (activeCount === 0 || maxResults <= 0) return [];
 
   const queryTokens = buildQueryTokens(query);
   if (queryTokens.size === 0) return [];
@@ -357,7 +358,7 @@ export const recallMemoryVNextFromIndex = (
   if (scored.length === 0) return [];
   scored.sort((a, b) => b.score - a.score || a.state.id.localeCompare(b.state.id));
 
-  const outLen = Math.min(limit, scored.length);
+  const outLen = Math.min(maxResults, scored.length);
   const result = new Array<MemoryVNextLocalRecallHit>(outLen);
   for (let i = 0; i < outLen; i += 1) {
     const hit = scored[i]!;

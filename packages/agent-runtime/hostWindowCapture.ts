@@ -61,14 +61,27 @@ export const capturePortalScreenshot: PortalCapture = (signal) => new Promise((r
   const child = spawn("/usr/bin/python3", ["-c", PORTAL_SCRIPT], { stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
-  const stop = () => { child.kill("SIGTERM"); };
+  let settled = false;
+  const stop = () => {
+    try { child.kill("SIGTERM"); } catch { /* already exited */ }
+  };
+  const cleanup = () => {
+    signal.removeEventListener("abort", stop);
+  };
   signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) stop();
   child.stdout.on("data", (data) => { stdout = (stdout + data).slice(-16_384); });
   child.stderr.on("data", (data) => { stderr = (stderr + data).slice(-4096); });
-  child.once("error", reject);
+  child.once("error", (err) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    reject(err);
+  });
   child.once("close", (code) => {
-    signal.removeEventListener("abort", stop);
+    if (settled) return;
+    settled = true;
+    cleanup();
     if (signal.aborted) return reject(new Error("portal capture timeout"));
     if (code !== 0) return reject(new Error(stderr.trim() || `portal helper exited ${code}`));
     try { resolve(JSON.parse(stdout)); } catch { reject(new Error("invalid portal response")); }

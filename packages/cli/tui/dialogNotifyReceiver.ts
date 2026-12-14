@@ -283,6 +283,14 @@ export function attachDialogNotifyReceiver(args: {
   let watcher: FSWatcher | null = null;
   try {
     watcher = watch(dirs.dialogDir, { persistent: false }, () => schedule());
+    watcher.on("error", () => {
+      try {
+        watcher?.close();
+      } catch {
+        /* ignore watcher close errors after failure */
+      }
+      watcher = null; // Degrade cleanly to interval scan instead of crashing the TUI.
+    });
   } catch {
     watcher = null; // Interval scan alone is enough; watching is only a latency win.
   }

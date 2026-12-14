@@ -8,7 +8,7 @@ import {
   type CollapsedPasteStore,
 } from "core/collapsedPaste";
 import { compactWhitespace } from "core/compactWhitespace";
-import { readdirSync, statSync } from "node:fs";
+import { opendirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { discoverSkills } from "../../agent-runtime/skillDiscovery";
@@ -335,8 +335,12 @@ export function getCompletionMenuSelection(
   cursorPos?: number,
   cwd?: string,
   candidates?: SlashCommandCandidate[],
+  resolvedMenu?: ComposerCompletionMenu | null,
 ): number {
-  const menu = resolveComposerCompletionMenu(buffer, cursorPos, cwd);
+  const menu =
+    resolvedMenu !== undefined
+      ? resolvedMenu
+      : resolveComposerCompletionMenu(buffer, cursorPos, cwd);
   if (!menu) return -1;
   if (menu.kind === "slash") {
     return getSlashCompletionSelection(buffer, cwd, candidates ?? menu.candidates);
@@ -696,10 +700,13 @@ function applyNonArrowTuiInputKey(
   if (seq === "\u000c" || (key.ctrl && key.name === "l")) {
     return { buffer, cursorPos: curPos, redraw: true };
   }
-  // Ctrl+O used to open the retired copy view. Keep the control byte out of
-  // the draft instead of treating it as printable input.
+  // Ctrl+O: list conversation links (same output as submitting `/links`)
+  // without touching the draft. This is the keyboard path for terminals
+  // that swallow Ctrl+click upstream (e.g. Ghostty's own URL handling) —
+  // the transcript links stay clickable there via `/links` + Ctrl+click,
+  // and Ctrl+O reaches the same list with no mouse at all.
   if (seq === "\u000f" || (key.ctrl && key.name === "o")) {
-    return { buffer, cursorPos: curPos };
+    return { buffer, cursorPos: curPos, showLinks: true };
   }
   // Plain Enter and Shift+Enter newline sequences are handled above before nav checks.
 
@@ -1055,6 +1062,10 @@ export const SLASH_COMMANDS = [
   "/restart",
   "/learn",
   "/transcribe",
+  "/grill",
+  "/plan",
+  "/boost",
+  "/goal",
 ] as const;
 
 export const CURATED_ROOT_SLASH_COMMANDS: readonly (typeof SLASH_COMMANDS)[number][] = [
@@ -1112,6 +1123,10 @@ export const SLASH_COMMAND_DESCRIPTIONS: Record<
   "/restart": { zh: "原地重启当前 CLI 会话", en: "Restart CLI session in place" },
   "/learn": { zh: "复盘对话沉淀可复用改进", en: "Review dialog for learnings" },
   "/transcribe": { zh: "转写音视频文件为文本", en: "Transcribe audio/video file" },
+  "/grill": { zh: "需求追问澄清（grill-me）", en: "Structured requirement clarification (grill-me)" },
+  "/plan": { zh: "结构化规划与依赖拆分（plan）", en: "Structured planning & task breakdown (plan)" },
+  "/boost": { zh: "高风险深度攻坚与复核（boost）", en: "Deep high-risk verification & review (boost)" },
+  "/goal": { zh: "长程目标章程与自治推进（goal）", en: "Long-running goal charter & autonomous loop (goal)" },
 };
 
 /**
@@ -1255,6 +1270,99 @@ export function completeSlashCommand(buffer: string, cwd?: string): string[] {
  * - 隐藏目录默认不列，除非待匹配段以 `.` 开头（含 `/cd sub/.` 看隐藏目录）。
  * - 返回完整候选行：`/cd <head><name>/`，head 保持用户输入风格（相对/绝对/~/）。
  */
+type CachedCdDirEntry = {
+  name: string;
+  isDirectory: boolean;
+};
+
+type CachedCdDirListing = {
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  size: bigint;
+  nlink: bigint;
+  expiresAt: number;
+  entries: CachedCdDirEntry[];
+};
+
+const CD_DIR_CACHE_MAX = 16;
+const CD_DIR_CACHE_TTL_MS = 1500;
+/**
+ * 单次同步目录补全扫描上限（与 @filename 的 visitedDirs 预算同理）：
+ * 防止在超大目录（如共享 tmpdir、海量构建产物目录）敲 /cd 时单次同步扫盘
+ * 与排序锁死 TUI 主线程。补全菜单本身最多只展示 6 行；直接回车仍由
+ * sessionDispatch 按真实路径 statSync 解析，不受补全预算影响。
+ */
+export const CD_DIR_SCAN_BUDGET = 2000;
+const cdDirListingCache = new Map<string, CachedCdDirListing>();
+
+function readCdDirEntries(dirPath: string): CachedCdDirEntry[] | null {
+  const now = Date.now();
+  let dirStat;
+  try {
+    dirStat = statSync(dirPath, { bigint: true });
+  } catch {
+    cdDirListingCache.delete(dirPath);
+    return null;
+  }
+  const cached = cdDirListingCache.get(dirPath);
+  if (
+    cached &&
+    cached.expiresAt > now &&
+    cached.mtimeNs === dirStat.mtimeNs &&
+    cached.ctimeNs === dirStat.ctimeNs &&
+    cached.size === dirStat.size &&
+    cached.nlink === dirStat.nlink
+  ) {
+    // 命中时刷新 LRU 顺序，避免大目录在连续敲键/粘贴路径时反复同步扫盘阻塞主线程。
+    cdDirListingCache.delete(dirPath);
+    cdDirListingCache.set(dirPath, cached);
+    return cached.entries;
+  }
+  let dir;
+  try {
+    dir = opendirSync(dirPath);
+  } catch {
+    cdDirListingCache.delete(dirPath);
+    return null;
+  }
+  const entries: CachedCdDirEntry[] = [];
+  try {
+    let scanned = 0;
+    while (scanned < CD_DIR_SCAN_BUDGET) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      scanned += 1;
+      const isDirectory = entry.isDirectory();
+      if (!isDirectory && !entry.isSymbolicLink()) continue;
+      entries.push({ name: entry.name, isDirectory });
+    }
+  } catch {
+    cdDirListingCache.delete(dirPath);
+    return null;
+  } finally {
+    try {
+      dir.closeSync();
+    } catch {
+      // ignore close errors
+    }
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  cdDirListingCache.delete(dirPath);
+  if (cdDirListingCache.size >= CD_DIR_CACHE_MAX) {
+    const oldestKey = cdDirListingCache.keys().next().value;
+    if (oldestKey !== undefined) cdDirListingCache.delete(oldestKey);
+  }
+  cdDirListingCache.set(dirPath, {
+    mtimeNs: dirStat.mtimeNs,
+    ctimeNs: dirStat.ctimeNs,
+    size: dirStat.size,
+    nlink: dirStat.nlink,
+    expiresAt: now + CD_DIR_CACHE_TTL_MS,
+    entries,
+  });
+  return entries;
+}
+
 function completeCdPathCandidates(prefix: string, cwd: string): string[] {
   // 拆成 head（已输入的目录前缀，保留用户输入风格）与 baseName（待匹配段）。
   // 不能依赖 resolve 后的 basename：resolve 会规范化掉尾部斜杠、丢失分隔符
@@ -1271,32 +1379,27 @@ function completeCdPathCandidates(prefix: string, cwd: string): string[] {
   } else {
     dirPath = head.startsWith("/") ? head : resolve(cwd, head);
   }
-  let entries;
-  try {
-    entries = readdirSync(dirPath, { withFileTypes: true });
-  } catch {
-    return [];
-  }
+  const entries = readCdDirEntries(dirPath);
+  if (!entries) return [];
   const hiddenRequested = baseName.startsWith(".");
-  const names = entries
-    .filter((e) => {
-      if (e.isDirectory()) return true;
+  const result: string[] = [];
+  for (const e of entries) {
+    // 先按前缀和隐藏规则过滤，再对命中的 symlink 跟随一次 statSync，
+    // 避免对整个目录里不相关的 symlink 逐一 stat。
+    if (!e.name.startsWith(baseName)) continue;
+    if (!hiddenRequested && e.name.startsWith(".")) continue;
+    if (!e.isDirectory) {
       // symlink → 目录在 dirent 上 isDirectory() 为 false（pnpm 等大量用
       // symlink 目录），需跟随一次 stat 才能列出；断链按不存在处理。
-      if (!e.isSymbolicLink()) return false;
       try {
-        return statSync(resolve(dirPath, e.name)).isDirectory();
+        if (!statSync(resolve(dirPath, e.name)).isDirectory()) continue;
       } catch {
-        return false;
+        continue;
       }
-    })
-    .map((e) => e.name)
-    .filter((name) => {
-      if (!name.startsWith(baseName)) return false;
-      return hiddenRequested || !name.startsWith(".");
-    })
-    .sort();
-  return names.map((name) => `/cd ${head}${name}/`);
+    }
+    result.push(`/cd ${head}${e.name}/`);
+  }
+  return result;
 }
 
 // ─── Input classification ───────────────────────────────────────────────────

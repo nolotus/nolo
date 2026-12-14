@@ -895,6 +895,7 @@ export async function runSubmittedSlashLine(
       const pickResult = await dialogHost.run((anchor) =>
         (options.dialogPickerRunner ?? runDialogPicker)({
           env: options.env ?? process.env,
+          cwd: host.state.cwd,
           input: input as NodeJS.ReadStream,
           output: output as NodeJS.WritableStream,
           interactive: interactivePicker,

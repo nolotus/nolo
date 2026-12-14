@@ -32,8 +32,8 @@ export function createSSEParser() {
       for (const line of lines) {
         const t = line.trim();
 
-        // 1. 处理 [DONE]
-        if (t === "data: [DONE]") {
+        // 1. 处理 [DONE]（兼容 `data: [DONE]` 与无空格 `data:[DONE]`）
+        if (t === "data: [DONE]" || t === "data:[DONE]") {
           if (accumulator.trim()) {
             // 尝试解析残余
             try { results.push(JSON.parse(accumulator)); } catch (e) { }
@@ -46,15 +46,22 @@ export function createSSEParser() {
         let content = "";
         let isDataLine = false;
 
-        // 2. 提取内容
+        // 2. 提取内容（跳过 SSE 注释/心跳行 `:` 及 event/id/retry 字段）
         if (t.startsWith("data:")) {
           content = line.substring(line.indexOf("data:") + 5).trim();
           isDataLine = true;
-        } else if (accumulator && t && !t.startsWith("event:") && !t.startsWith("id:") && !t.startsWith("retry:")) {
+        } else if (
+          accumulator &&
+          t &&
+          !t.startsWith(":") &&
+          !t.startsWith("event:") &&
+          !t.startsWith("id:") &&
+          !t.startsWith("retry:")
+        ) {
           // 支持非标多行 JSON（没有 data: 前缀的行，视为上一行的延续）
           content = line;
         } else {
-          continue; // 其他行或空行忽略
+          continue; // 其他行、注释行或空行忽略
         }
 
         // 3. 尝试即时解析（针对每行都是独立 JSON 的情况）
@@ -90,6 +97,3 @@ export function createSSEParser() {
     return results;
   };
 }
-
-/** 若仍需旧的函数名导入，可用此单例（但不隔离并发流） */
-export const parseMultilineSSE = createSSEParser();

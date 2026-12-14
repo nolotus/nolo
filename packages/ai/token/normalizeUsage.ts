@@ -87,12 +87,12 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
 
   const cacheReadInputTokens = readCacheReadInputTokens(usage);
 
-  // ✅ 如果 provider 返回 usage.cost，则先原样透传；
+  // ✅ 如果 provider 返回 usage.cost，则先原样透传（钳位到 >= 0）；
   // 后续由 calculatePrice 按各 provider 的账单单位再做换算。
   let cost = 0;
   const providedCost = readFiniteNumberField(usage, "cost");
   if (providedCost !== undefined) {
-    cost = providedCost;
+    cost = Math.max(0, providedCost);
   }
 
   // xAI returns cost_in_usd_ticks (1 tick = 1e-10 USD). It reflects the
@@ -102,7 +102,7 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
   // in a different unit (e.g. credits).
   const xaiTicks = readCostInUsdTicks(usage);
   if (xaiTicks !== undefined && providedCost === undefined) {
-    cost = xaiTicks / 1e10;
+    cost = Math.max(0, xaiTicks / 1e10);
   }
 
   const billingProvider = asOptionalTrimmedString(usage.billing_provider);

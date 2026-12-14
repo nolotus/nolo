@@ -6,15 +6,15 @@
 
 | Provider   | CLI 命令                |
 |------------|----------------------|
-| `copilot`  | `gh copilot`            |
-| `gemini`   | `gemini`                |
-| `codex`    | `codex exec`            |
-| `claude`   | `claude -p`             |
-| `agy`      | `agy --print` / `agy acp` |
-| `qoder`    | `qoder -p`              |
-| `opencode` | `opencode run --format json` |
-| `grok`     | `grok -p --output-format json` |
-| `kimi`     | `kimi -p --output-format stream-json` |
+| `copilot`  | `copilot --acp` / `gh copilot` |
+| `gemini`   | `gemini --experimental-acp` / `gemini -p` |
+| `codex`    | `codex app-server` / `codex exec` |
+| `claude`   | `claude -p --input-format stream-json --output-format stream-json` / `claude -p` |
+| `agy`      | `agy acp` / `agy --print` |
+| `qoder`    | `qoder acp` / `qoder -p` |
+| `opencode` | `opencode acp` / `opencode run --format json` |
+| `grok`     | `grok agent stdio` / `grok -p --output-format json` |
+| `kimi`     | `kimi acp` / `kimi -p --output-format stream-json` |
 
 ### AGY (Google Antigravity CLI)
 
@@ -110,39 +110,44 @@ session/prompt {sessionId, prompt:[{type:"text", text}]}
   `configOptions`。请求的模型不在列表里时只告警、不改当前模型（不假装切换成功）。
 - **多轮上下文**：同一 `sessionId` 由 agy 进程自己持有，不再每轮重放 transcript。因此主 Agent
   的会话默认走 ACP，`cliSessionId` 仍然是对外标识。
-- **图片输入**：与其它 provider 走同一条 `resolveCliExecution` 预处理（materialize + 引用注入），
-  ACP 的 prompt 里带的是本地文件路径引用，并附带「图片以引用形式传入」的 warning。
-- **进程回收（精确口径）**：只有在**没有在途 turn** 时才开始计空闲；`runTurn` 一开始就清掉 idle
-  timer，turn 收尾时在统一 `finally` 里重新计时——**成功、失败、超时、取消四条路径都算**（漏掉任一条
-  都会让 warm 会话失去回收器，槽被永久占用、`agy --print` 全部被挡）。空闲超过 10 分钟关闭子进程；
-  再下次 turn 自动重启，并把本客户端记录的历史作为「上下文重建」前导重发一次（agent 侧上下文不丢，
-  只多花一次输入）。
+- **图片与非图片资源输入（原生多模态优先）**：
+  - 图片：当 ACP 服务端在 `initialize` 中声明 `agentCapabilities.promptCapabilities.image === true`（`agy 1.5.30+` 与 `gemini --experimental-acp` 均原生支持）时，客户端在 `session/prompt` 中直传 `{ type: "image", data, mimeType, uri? }` 内容块（`executors/agyAcpImages.ts`），免去落盘临时目录与额外 `read_file` 往返；仅当服务端未声明原生图片能力或输入为不可直读的远程 HTTP URL 时，才退回本地文件路径引用并附带 warning。
+  - 非图片资源（`executors/agyAcpResources.ts`）：支持本地文件、`file://`、`http(s)://` 与 `data:` URI；当服务端声明 `promptCapabilities.embeddedContext === true` 且为较小 UTF-8 文本/代码/Markdown/JSON（默认 `<= 256 KiB`）或带内联 `text` 时，发出标准 `{ type: "resource", resource: { uri, mimeType, text } }`；其余二进制附件（`.pdf`/音视频）、大文件或远程 URL 发出 `{ type: "resource_link", uri, name, mimeType? }`（不可解析或禁用时退回文本引用）。
+- **思考链、计划、有界工具输出与便宜模型路由**：
+  - 客户端实时收集 `agent_thought_chunk`（汇入 `AgentRuntimeResult.reasoning_content`）、`tool_call`/`tool_call_update`（`executors/agyAcpToolEvents.ts`，附带有界 `rawInput` 与经 base64 脱敏/截断的 `rawOutput` 汇入 `toolTrace` / `toolCallCount`）以及 `sessionUpdate: "plan"`（映射为 `updatePlan` 进度事件与 `acpPlan`）。
+  - `pickCheapestAcpModel` 适配 `agy 1.5.30` 动态模型列表：将 `neon` / `orchestrator` / `opus` / `ultra` / `pro` 归为高价旗舰（避免 `gemini-pro-orchestrator-argon` 误命中便宜档），优先选择 `flash`/`lite`/`mini`/`haiku`/`luna` 与 `hydrogen`（次之 `sonnet`），并优先 `-low` 推理档。
+- **CLI 配额冷却（`cli:<provider>`）**：`agentAvailabilityShared.ts` 为 `apiSource === "cli"`（及缺失 `apiSource` 的存量 `cliProvider` 记录）派生共享冷却键 `cli:<provider>` / `cli:<provider>@<owner>`（不附加模型族后缀，确保同一订阅下所有同 CLI agent 共享冷却）；`cliProviderTransport.ts` 在配额/限流报错时落盘冷却并在后续成功回合自动清除。
+- **进程回收与 `session/load` 持久化无损恢复**：只有在**没有在途 turn** 时才开始计空闲；`runTurn` 一开始就清掉 idle
+  timer，turn 收尾时在统一 `finally` 里重新计时——**成功、失败、超时、取消四条路径都算**。会话拿到 `acpSessionId` 后落盘到 `${NOLO_HOME}/cache/acp-sessions.json`（`executors/acpSessionStore.ts`，可通过 `NOLO_ACP_SESSION_STORE_PATH=off` 关闭），空闲回收或 TUI/CLI 重启续聊时，若服务端支持 `loadSession`，优先调用 `session/load` 原生无损接回会话（无需重放历史）；仅当服务端会话已过期/不支持时才退回 `session/new` 并拼入对话历史与**历史工具执行摘要**作为前导重建。
+- **思考链、计划与工具轨迹汇总**：客户端实时收集 `agent_thought_chunk`（汇入 `AgentRuntimeResult.reasoning_content`）、`tool_call`/`tool_call_update`（汇入 `toolTrace` / `toolCallCount`）以及 `sessionUpdate: "plan"`（映射为 `updatePlan` 进度事件与 `acpPlan`）。
 - **异常退出**：在途请求全部失败（错误里带 exit code/signal 与 stderr 尾部），监听器与 timer
   清理干净；下一次 turn 自动重建。
 - **取消（精确口径）**：`AbortSignal` → 发 `session/cancel` 通知；**agent 在 800ms 内确认取消**
   时保留进程（会话不销毁，下一轮无需历史重放），**只有宽限期内不确认**才终止进程组。两种情况
   都抛 `AbortError`，且被取消的 turn 不写入历史。握手窗口（spawn/initialize/session/new）内的
   abort 同样生效（在 `ensureReady` 之后与竞速结束后各判一次）。
-- **回调映射（权限 / fs / terminal）**：
-  - `session/request_permission`：`yolo !== false` 时自动选 `allow_*`；`yolo === false` 时选
-    `reject_*`，**找不到 reject 选项则回 `cancelled`（fail-closed，绝不回落成自动批准）**，
-    并给 `agy acp` 加 `--sandbox`。**默认不传 `--dangerously-skip-permissions`**。
-  - `fs/read_text_file` / `fs/write_text_file`：边界判定用 **realpath** 真身，不是词法路径——
-    `cwd` 内指向外部的符号链接会被拒绝（读：`realpathSync` 解真身；写：取最近已存在祖先的真身后
-    拼后缀）。另外写路径会先 `lstat` 链上第一个缺失的组件：**悬空符号链接一律拒绝**（`existsSync`
-    对它返回 false，但 `writeFileSync` 会跟随它写到沙箱外）。读目标不存在、写路径无法解析同样拒绝。
-    越界一律返回 JSON-RPC error，不静默放行。残留风险：`realpath` 与真正 open 之间仍有极短的
-    TOCTOU 窗口（路径式沙箱固有限制，未用 `O_NOFOLLOW`）。
-  - `terminal/create`：**非 yolo 会话直接拒绝**（命令内容无法被 cwd 约束）。yolo 会话里只校验
-    启动 cwd 的真身在沙箱内；命令本身能读写什么，取决于 agy/子进程的操作系统权限——这条边界
-    是本实现的**已知局限**，不要据此认为 terminal 被限制在 `cwd` 内。
-- **开关**：`NOLO_AGY_ACP=0|false|off` 可让会话回合退回旧的 transcript 重放路径。
-- **隔离并发与 HTTP MCP（`agy 1.5.25+`）**：设 `NOLO_AGY_ACP_PROCESS_PER_SESSION=1`（或在配置里传 `processPerSession: true` / 配置 `http`/`sse` 类型的 `mcpServers`）会自动附加 `--process-per-session`，每个会话由独立 worker 进程服务，允许并发多会话并安全挂载 HTTP MCP server。
-- **MCP 注入**：支持通过 `NOLO_AGY_ACP_MCP_SERVERS`（JSON 数组或 JSON 文件路径）或显式 `mcpServers` 参数向 `session/new` & `session/load` 注入标准 ACP MCP server（合规划一接入 Nolo 工具）。
-- **四端复用与预热**：
-  - TUI（`cliProviderTransport.ts`）对 `agy` 默认复用常驻 ACP 会话（支持切 agent 后台预热 `prewarmAgyAcpSession`、新对话第 1→2 轮 `adoptAgyAcpSession` 迁移、以及增量发消息与 `onReasoningDelta`/`onToolEvent` 透传）。
-  - Web/Desktop（`/api/cli/chat`）支持 `action: "prewarm"` 与 `thought`/`toolEvent` SSE 帧。
-  - RN/远程 Web 经 Machine Connector WS（`machineWsRunDispatch.ts`）路由到用户本机常驻 ACP 会话并实时回传 `agent.run.delta`（合规：始终由用户本机 `agy` 原生登录态执行）。
+- **回调映射（工具围栏 / 交互审批 / fs / terminal，`executors/agyAcpPermission.ts`）**：
+  - **工具白黑名单围栏（最高优先）**：Agent 配置声明的 `blockedToolNames` / `disabledTools` / `allowedToolNames`（以及 `textOnly` 模式的 `disallowAllTools: true`）同时约束 `session/request_permission`、`fs/read_text_file`、`fs/write_text_file` 与 `terminal/create`，即使 `yolo: true` 也不会越界放行。
+  - **交互式审批桥接（Action Gate）**：当 `yolo === false`（如 `NOLO_AGY_ACP_YOLO=0` 或 Agent `yolo: false`）或设置 `NOLO_AGY_ACP_INTERACTIVE_APPROVAL=1` 且宿主提供 `onActionGate` / `confirmDestructiveAction` 时，`session/request_permission` 挂起看门狗保活心跳并弹窗由用户选择「允许一次（`allow_once`）/ 本次会话信任（`allow_always`）/ 拒绝（`reject`）」；无交互宿主时保持严格 fail-closed 拒绝，绝不回落自动批准。
+  - `fs/read_text_file` / `fs/write_text_file`：以 `cwd` 与 `addDirs` 的 **realpath** 真身判定沙箱边界——指向沙箱外的符号链接与悬空符号链接一律拒绝。
+  - `terminal/create`：受工具围栏与 `yolo !== false` 双重约束，启动 `cwd` 真身必须落在沙箱根集合内。
+- **开关与回滚口**：
+  - `NOLO_AGY_ACP=0|false|off`：让 `agy` 会话退回单轮 `--print` + transcript 重放路径。
+  - `NOLO_GEMINI_ACP=0|false|off`：让官方 `gemini` CLI 退回单轮 `gemini -p --output-format stream-json`（若本机旧版 `gemini` 不识别 `--experimental-acp`，握手期也会自动降级回 `-p`）。
+  - `NOLO_OPENCODE_ACP=0|false|off` / `NOLO_KIMI_ACP=0|false|off` / `NOLO_COPILOT_ACP=0|false|off` / `NOLO_QODER_ACP=0|false|off` / `NOLO_GROK_ACP=0|false|off`：分别控制对应 ACP provider 退回单轮 CLI；握手期检测到旧版 CLI 不支持 ACP flag/子命令时通过 `isUnsupportedProviderAcpError` 自动透明降级。
+  - `NOLO_CLAUDE_STREAM_JSON=0|false|off`：让 `claude` 退回单轮 `claude -p`（`executors/claudeStreamJsonClient.ts` 对齐常驻多轮、`--resume`、工具/思考流、`/mcp`、`--add-dir`、交互式审批与文件/图片块；旧版不支持对应 flag 时通过 `isUnsupportedClaudeStreamJsonError` 自动降级）。
+  - `NOLO_CODEX_APP_SERVER=0|false|off`：让 `codex` 退回单轮 `codex exec`（`executors/codexAppServerClient.ts` 通过 `codex app-server` JSON-RPC 2.0 对齐常驻多轮、`thread/resume`、`turn/plan/updated`、`skills/extraRoots/set`、MCP、交互审批与图片/资源块；不支持 `app-server` 时通过 `isUnsupportedCodexAppServerError` 自动降级）。
+  - `NOLO_AGY_ACP_PROCESS_PER_SESSION=0|false|off`：关闭默认开启的 `--process-per-session` 多会话隔离 worker 模式，退回单进程单槽模式。
+  - `NOLO_AGY_ACP_AUTO_MCP=0|false|off`：关闭自动向 ACP / `claude` / `codex` 常驻会话注入 Nolo Outbound `/mcp` 平台工具面。
+- **隔离并发与自动 Nolo `/mcp` 挂载（`agy 1.5.25+`）**：默认启用 `--process-per-session` 与 `agyAcpSharedDaemon` 多路复用（新建会话 ~14ms），允许并发多会话并安全挂载 HTTP MCP server。当宿主具备有效 `serverUrl` 与用户级 Bearer 凭证（自动排除不兼容 `/mcp` 的 `nmk_*` 机器密钥）时，`resolveAgyAcpMcpServers` 自动注入 `{ type: "http", name: "nolo", url: "<serverUrl>/mcp" }`，使 ACP 内的 Gemini 原生具备表格、Space、Memory、App 与子代理编排能力；同时仍支持通过 `NOLO_AGY_ACP_MCP_SERVERS` 或显式 `mcpServers` 覆盖/扩展。
+- **Agent 专属 Skill 物化挂载与 `textOnly` 轻任务路由**：
+  - 启动 ACP / `claude stream-json` / `codex app-server` 常驻会话前，`acpSkillMaterializer.ts` 将 Agent 启用的内置技能按内容哈希物化到 `${NOLO_HOME}/cache/acp-skills/<agent>-<hash>/.agents/skills/<slug>/SKILL.md` 并通过 `--add-dir` / `--include-directories` / `skills/extraRoots/set` 挂载（不覆盖工作区同名本地技能）。
+  - 请求 `ctx.textOnly === true`（自动压缩摘要等纯文本轻任务）时，`cliProviderTransport.ts` 按「本地直连 OpenAI-compatible API → 零工具硬围栏一次性 ACP 会话 → Nolo 平台代理轻模型」顺序自动路由，无需因切到 ACP Agent 而丧失自动上下文压缩能力。
+- **四端复用与预热（全 9 个 CLI Provider 覆盖）**：
+  - **7 个 ACP provider**（`agy`, `gemini`, `opencode`, `kimi`, `copilot`, `qoder`, `grok`）走 `agyAcpClient` / `agyAcpSharedDaemon`；**`claude`** 走 `claudeStreamJsonClient`；**`codex`** 走 `codexAppServerClient`。
+  - TUI（`cliProviderTransport.ts`）对全部 9 个 CLI provider 默认复用常驻双向会话（支持后台预热、首轮 `adopt*Session` 迁移、跨重启 `tryResume*Session` 恢复、增量发消息、高档 `/mcp` 经济纪律注入，以及 `onReasoningDelta`/`onToolEvent`/`updatePlan`/`onActionGate` 透传）。
+  - Web/Desktop（`/api/cli/chat`）对全部 9 个 CLI provider 支持 `dialogId` 常驻会话、技能目录挂载、自动挂载已认证用户的 Nolo `/mcp` 与 `thought`/`toolEvent`/`actionGate` SSE 帧。
+  - RN/远程 Web 经 Machine Connector WS（`machineWsRunDispatch.ts`）路由到用户本机常驻双向会话（`executeAgyAcp` / `executeClaudeStreamJson` / `executeCodexAppServer` 及其 `OneShot` 通道）并实时回传 `agent.run.delta` 与交互审批门。
 
 **认证（实测，注意环境差异）**：`initialize` 不需要登录。未登录环境下 `session/new` 返回
 `-32000 Authentication required`；另有环境（本机已有凭据）`session/new` 直接成功——两种都实测过。

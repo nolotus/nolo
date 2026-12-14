@@ -174,28 +174,6 @@ export interface DialogConfig {
   };
 }
 
-export interface ScheduledTaskConfig {
-  id: string;
-  dbKey: string;
-  type: DataType.TASK;
-  title: string;
-  agentKey: string;
-  agentKeys: string[];
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-  spaceId?: string;
-  status: "active" | "paused" | "cancelled";
-  runStatus?: "idle" | "running" | "done" | "failed";
-  schedule: string;
-  taskPrompt: string;
-  nextRunAt: number;
-  lastRunAt?: number;
-  lastRunDialogKey?: string;
-  lastRunError?: string;
-  runDialogKeys?: string[];
-}
-
 export type AgentAutomationTrigger =
   | {
       type: "cron";
@@ -214,6 +192,15 @@ export type AgentAutomationMisfirePolicy = "skip" | "coalesce";
 export type AgentAutomationPreflightCheck = { kind: "command"; command: string; args?: string[]; cwd?: string; timeoutMs?: number };
 
 export type AgentAutomationStopPolicy = { maxRuns?: number; stopOnSuccess?: boolean };
+
+/**
+ * B3 Phase 3B：Automation 引用的技能包版本声明。
+ *
+ * `skillId` 为该自动化 owner 的个人技能包（裸 slug，或完整 `skill:u:{userId}:{slug}`）；
+ * `pinHash` 省略 = 每次 run 启动时取最新版并冻结（C8），显式填 = 严格固定该 `bundleHash`
+ * （漂移即 fail-closed）。**声明不授予工具权限，也不写本机信任锁（C3/C4）。**
+ */
+export type AutomationSkillRef = { skillId: string; pinHash?: string };
 
 export type AutomationExecutorFallbackReason =
   | "agent_deleted_or_missing"
@@ -241,6 +228,8 @@ export interface AgentAutomationConfig {
   /** Configuration generation; run bookkeeping does not change this. */
   configurationGeneration?: string;
   subjectRefs?: DialogSubjectRef[];
+  /** 本自动化绑定的技能包版本（Phase 3B）；只声明版本，不授予工具信任。 */
+  skillRefs?: AutomationSkillRef[];
   trigger: AgentAutomationTrigger;
   notifyPolicy?: unknown;
   executionTarget?: AgentAutomationExecutionTarget;

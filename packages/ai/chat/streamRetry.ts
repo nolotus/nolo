@@ -1,15 +1,9 @@
 import { isAbortError } from "core/abortError";
 import { waitForAbortableDelay } from "core/abortableDelay";
+import { normalizeNonNegativeMs } from "core/retryAfterMs";
 
 export const MAX_INITIAL_STREAM_RETRIES = 3;
 export const DEFAULT_INITIAL_STREAM_RETRY_AFTER_MS = 1_500;
-
-const normalizeInitialStreamRetryAfterMs = (value: unknown) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0
-    ? Math.round(parsed)
-    : DEFAULT_INITIAL_STREAM_RETRY_AFTER_MS;
-};
 
 export const isRetryableInitialStreamError = (error: unknown) => {
   if (!error || isAbortError(error)) return false;
@@ -27,7 +21,7 @@ export const waitForInitialStreamRetry = async (
   signal?: AbortSignal
 ) => {
   await waitForAbortableDelay(
-    normalizeInitialStreamRetryAfterMs(retryAfterMs),
+    normalizeNonNegativeMs(retryAfterMs, DEFAULT_INITIAL_STREAM_RETRY_AFTER_MS),
     signal,
   );
 };

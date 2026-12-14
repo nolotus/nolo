@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import React from "react";
 import { useTranslation } from "app/i18n/react";
 import { useNavigate } from "app/routing";
@@ -28,6 +29,7 @@ const formatNotificationTime = (timestamp: number): string => {
 };
 
 const NotificationsPage: React.FC = () => {
+  useRouteStylesheet("workspace-pages.css");
   const { t } = useTranslation();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();

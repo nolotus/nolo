@@ -14,17 +14,21 @@ export const withTimeout = async <T>(
   promise: Promise<T>,
   ms: number = SPACE_LOCAL_READ_TIMEOUT_MS
 ): Promise<T | null> => {
+  const delayMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race<T | null>([
       promise,
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), ms);
+        timer = setTimeout(() => resolve(null), delayMs);
+        if (typeof timer === "object" && timer !== null && "unref" in timer) {
+          (timer as { unref?: () => void }).unref?.();
+        }
       }),
     ]);
   } catch {
     return null;
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
   }
 };

@@ -52,6 +52,3 @@ export function getSharedSessionCredentialBroker(): SessionMemoryCredentialBroke
 }
 
 /** 测试用：清空共享实例（不用于生产路径）。 */
-export function resetSharedSessionCredentialBrokerForTests(): void {
-  sharedSessionBroker = undefined;
-}

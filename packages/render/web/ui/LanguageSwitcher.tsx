@@ -67,6 +67,7 @@ const LanguageSwitcher = memo(({ iconOnly = false }: LanguageSwitcherProps) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusRafRef = useRef<number | null>(null);
 
   const focusItem = useCallback((index: number) => {
     const items = itemRefs.current.filter(
@@ -97,9 +98,31 @@ const LanguageSwitcher = memo(({ iconOnly = false }: LanguageSwitcherProps) => {
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open && focusRafRef.current !== null) {
+      cancelAnimationFrame(focusRafRef.current);
+      focusRafRef.current = null;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (focusRafRef.current !== null) {
+        cancelAnimationFrame(focusRafRef.current);
+        focusRafRef.current = null;
+      }
+    };
+  }, []);
+
   const openMenuAt = (index: number) => {
     setOpen(true);
-    requestAnimationFrame(() => focusItem(index));
+    if (focusRafRef.current !== null) {
+      cancelAnimationFrame(focusRafRef.current);
+    }
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = null;
+      focusItem(index);
+    });
   };
 
   return (

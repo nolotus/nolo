@@ -40,10 +40,6 @@ export type ResourceOperationForKind<K extends ResourceKind> =
 export type ResourceOperation =
   (typeof RESOURCE_KIND_OPERATIONS)[ResourceKind][number];
 
-export const ALL_RESOURCE_OPERATIONS = Array.from(
-  new Set(RESOURCE_KINDS.flatMap((kind) => RESOURCE_KIND_OPERATIONS[kind])),
-) as readonly ResourceOperation[];
-
 export function isValidOperationForKind(kind: ResourceKind, operation: string): boolean {
   const allowed = RESOURCE_KIND_OPERATIONS[kind] as readonly string[];
   return allowed.includes(operation);
@@ -328,6 +324,12 @@ export const AppResourceManifestSchema = v.strictObject({
    * and inject as `initialData`. Authorization is enforced server-side at render time.
    */
   ssrPrefetch: v.optional(v.pipe(v.array(ManifestAliasSchema), v.maxLength(APP_MANIFEST_MAX_SSR_PREFETCH))),
+  /**
+   * Explicit opt-in allowing bound custom domains to 302-redirect browser navigations to the
+   * platform Trusted App Host (`nolo.chat/apps/:appId/`) when the app uses `NoloAppSdk`.
+   * Defaults to false (fail-closed at deploy/domain-bind time so custom domains are never silently hijacked).
+   */
+  customDomainRedirectToTrustedHost: v.optional(v.boolean()),
   resources: v.pipe(
     v.record(ManifestAliasSchema, ResourceManifestEntrySchema),
     v.check(

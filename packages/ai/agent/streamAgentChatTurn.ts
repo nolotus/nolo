@@ -99,6 +99,7 @@ import {
 } from "./streamAgentChatTurnUtils";
 import { resolveUserSkillRuntime } from "ai/skills/userSkillRuntime";
 import { buildCliPrompt } from "./cliPrompt";
+import { computeCliTurnDeltaInput } from "./cliTurnDeltaBridge";
 import { createCliChatTurnStream } from "./cliChatClient";
 import { getCliChatSession, startCliChatSession } from "./cliChatClient";
 import {
@@ -154,11 +155,17 @@ import {
     patchDialogThreadMetadata,
     patchDialogActiveAgent,
     appendCliCapabilityWarnings,
+    formatCliQuotaRelayMessage,
 } from "./streamTurnMessageBuild";
 import {
     extractImageUrlsFromMessages,
     stripImagePartsForTextOnlyAgent,
 } from "./imagePreprocessing";
+import {
+    dedupeResourceInputs,
+    extractResourceInputsFromContent,
+    extractResourceInputsFromMessages,
+} from "./cliResourceInputs";
 import { toast } from "app/utils/toast";
 import {
     consumeAgentRunStream,
@@ -741,15 +748,6 @@ export const streamAgentChatTurnHandler = async (
 
             const userText = extractAgentRunUserText(userInput);
 
-            // 上下文块进 CLI 的 system prompt，而不是拼进用户任务文本——
-            // 后者会随 turn 一起落进对话历史。
-            const prompt = buildCliPrompt(
-                [agentConfig.prompt, ...(contextBlocks ?? [])]
-                    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
-                    .join("\n\n"),
-                userText,
-            );
-
             // 生成消息 key
             const dialogConfig =
                 selectDialogConfigByKey(currentState, explicitDialogKey) ??
@@ -985,7 +983,187 @@ export const streamAgentChatTurnHandler = async (
                 };
             }
 
-            let cliSessionId = dialogConfig.cliSessionId ?? null;
+            type CliSessionByAgentEntry = {
+                sessionId: string;
+                cliProvider: string;
+                syncedNonSystemCount?: number;
+            };
+            const cliProvider = agentConfig.cliProvider || "copilot";
+            const existingCliSessionsByAgent = isRecord((dialogConfig as any)?.cliSessionsByAgent)
+                ? ((dialogConfig as any).cliSessionsByAgent as Record<string, CliSessionByAgentEntry>)
+                : undefined;
+            const existingAgentSessionEntry = agentKey
+                ? existingCliSessionsByAgent?.[agentKey]
+                : undefined;
+            const legacyCliSessionAgentKey = asOptionalTrimmedString((dialogConfig as any)?.cliSessionAgentKey);
+
+            let cliSessionId: string | null = null;
+            let savedSyncedCount: number | undefined = undefined;
+            if (
+                existingAgentSessionEntry?.sessionId &&
+                (!existingAgentSessionEntry.cliProvider || existingAgentSessionEntry.cliProvider === cliProvider)
+            ) {
+                cliSessionId = existingAgentSessionEntry.sessionId;
+                savedSyncedCount = existingAgentSessionEntry.syncedNonSystemCount;
+            } else if (
+                !existingCliSessionsByAgent &&
+                dialogConfig.cliSessionId &&
+                (!legacyCliSessionAgentKey || legacyCliSessionAgentKey === agentKey)
+            ) {
+                cliSessionId = dialogConfig.cliSessionId;
+            }
+            let reusedExistingCliSession = false;
+
+            const rawCliMessages = selectAdmittedMessages(selectAllMsgs(currentState, dialogId) ?? []);
+            const visibleCliMessages = buildAgentViewMessages(
+                rawCliMessages as any,
+                agentConfig.dbKey,
+            );
+            const cleanedCliMessages = filterAndCleanMessages(visibleCliMessages);
+            const directInputImageUrls = Array.isArray(userInput)
+                ? extractImageUrlsFromMessages([{ role: "user", content: userInput }] as Parameters<typeof extractImageUrlsFromMessages>[0])
+                : [];
+            const targetCliUserMsg = args.userMessageId
+                ? cleanedCliMessages.find((m: any) => m.id === args.userMessageId)
+                : undefined;
+            const messageImageUrls = targetCliUserMsg
+                ? extractImageUrlsFromMessages([targetCliUserMsg as any])
+                : extractImageUrlsFromMessages(cleanedCliMessages);
+            const cliImageUrls = Array.from(new Set([...directInputImageUrls, ...messageImageUrls]));
+            const cliImageInputs = cliImageUrls.length > 0
+                ? cliImageUrls.map((source) => ({ source }))
+                : undefined;
+            const directInputResources = Array.isArray(userInput)
+                ? extractResourceInputsFromContent(userInput)
+                : [];
+            const messageResources = targetCliUserMsg
+                ? extractResourceInputsFromMessages([targetCliUserMsg as any])
+                : extractResourceInputsFromMessages(cleanedCliMessages);
+            const cliResourceInputs = dedupeResourceInputs([
+                ...directInputResources,
+                ...messageResources,
+            ]);
+
+            const extractTextFromMessageContent = (content: unknown): string => {
+                if (typeof content === "string") return content.trim();
+                if (Array.isArray(content)) {
+                    return content
+                        .map((part) => {
+                            if (typeof part === "string") return part;
+                            if (part && typeof part === "object" && "text" in part && typeof (part as any).text === "string") {
+                                return (part as any).text;
+                            }
+                            return "";
+                        })
+                        .join("\n")
+                        .trim();
+                }
+                return "";
+            };
+
+            const effectiveNonSystem: Array<{ role: string; content: string }> = [];
+            let appendedTargetUserMsg = false;
+            for (const m of cleanedCliMessages) {
+                if (m.role !== "user" && m.role !== "assistant") continue;
+                const text = extractTextFromMessageContent(m.content);
+                if (text) {
+                    effectiveNonSystem.push({ role: String(m.role), content: text });
+                    if (targetCliUserMsg && (m as any).id === (targetCliUserMsg as any).id && text.length > 0) {
+                        appendedTargetUserMsg = true;
+                    }
+                }
+            }
+            const lastEffective = effectiveNonSystem[effectiveNonSystem.length - 1];
+            const trimmedUserText = userText.trim();
+            const effectiveCurrentUserText =
+                trimmedUserText ||
+                (cliImageInputs?.length || cliResourceInputs.length ? "[附加图片或资源消息]" : "");
+            const hasCurrentUserAtEnd =
+                appendedTargetUserMsg ||
+                (trimmedUserText.length > 0 &&
+                    lastEffective?.role === "user" &&
+                    lastEffective.content.trim() === trimmedUserText);
+            if (!hasCurrentUserAtEnd && effectiveCurrentUserText.length > 0) {
+                effectiveNonSystem.push({ role: "user", content: effectiveCurrentUserText });
+            }
+
+            const deltaPlan = computeCliTurnDeltaInput(effectiveNonSystem, {
+                hasExistingHistory: true,
+                syncedNonSystemCount: savedSyncedCount,
+            });
+            const coldHistoryInput =
+                effectiveNonSystem.length > 1
+                    ? computeCliTurnDeltaInput(effectiveNonSystem, { hasExistingHistory: false }).input
+                    : userText;
+
+            const explicitYolo =
+                typeof (agentConfig as any).yolo === "boolean" ? (agentConfig as any).yolo : undefined;
+            const cliInteractiveApproval =
+                (agentConfig as any).interactiveApproval === true || explicitYolo === false;
+            const cliAgentConfigRecord = agentConfig as unknown as Record<string, unknown>;
+            const cliContextJoined = (contextBlocks ?? [])
+                .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+                .join("\n\n");
+            const firstTurnPrompt = cliContextJoined
+                ? buildCliPrompt(cliContextJoined, userText)
+                : userText;
+            const coldTurnPrompt =
+                effectiveNonSystem.length > 1
+                    ? (cliContextJoined ? buildCliPrompt(cliContextJoined, coldHistoryInput) : coldHistoryInput)
+                    : firstTurnPrompt;
+            const warmTurnPrompt = deltaPlan.bridgedCount > 0 ? deltaPlan.input : userText;
+
+            const persistCliDialogSessionState = async (
+                activeSessionId: string,
+                nextSyncedCount: number | undefined,
+            ) => {
+                const latestDialogConfig =
+                    (dialogKey ? selectDialogConfigByKey(getState() as RootState, dialogKey) : undefined) ??
+                    dialogConfig;
+                const prevByAgent = isRecord((latestDialogConfig as any)?.cliSessionsByAgent)
+                    ? ((latestDialogConfig as any).cliSessionsByAgent as Record<string, CliSessionByAgentEntry>)
+                    : {};
+                const nextByAgent: Record<string, CliSessionByAgentEntry> = {
+                    ...prevByAgent,
+                    ...(agentKey
+                        ? {
+                              [agentKey]: {
+                                  sessionId: activeSessionId,
+                                  cliProvider,
+                                  ...(typeof nextSyncedCount === "number"
+                                      ? { syncedNonSystemCount: nextSyncedCount }
+                                      : {}),
+                              },
+                          }
+                        : {}),
+                };
+                const patchResult = dispatch(
+                    patch({
+                        dbKey: dialogKey,
+                        changes: {
+                            cliSessionId: activeSessionId,
+                            ...(agentKey ? { cliSessionAgentKey: agentKey } : {}),
+                            cliSessionsByAgent: nextByAgent,
+                        },
+                    }),
+                ) as any;
+                try {
+                    if (typeof patchResult?.unwrap === "function") {
+                        await patchResult.unwrap();
+                    } else {
+                        await patchResult;
+                    }
+                } catch {
+                    // Best effort only. Session still exists server-side even if dialog persistence fails.
+                }
+            };
+
+            const cliToolHandlers = createRemoteToolEventHandlers({
+                dialogKey,
+                dialogId,
+                dispatch,
+                messageMetadata: cliMessageMetadata,
+            });
 
             // 先创建一条空的流式消息（让用户立刻看到 loading 状态）
             dispatch(messageStreaming({
@@ -1005,14 +1183,16 @@ export const streamAgentChatTurnHandler = async (
                         { sessionId: cliSessionId },
                     ).catch(() => null);
                     if (existing?.ok && existing?.session?.sessionId) {
+                        reusedExistingCliSession = true;
                         return cliSessionId;
                     }
                 }
+                reusedExistingCliSession = false;
 
                 const started = await startCliChatSession(
                     { getState },
                     {
-                        cliProvider: agentConfig.cliProvider || "copilot",
+                        cliProvider,
                         model: agentConfig.model || undefined,
                         systemPrompt: agentConfig.prompt || undefined,
                         reasoningEffort:
@@ -1024,6 +1204,11 @@ export const streamAgentChatTurnHandler = async (
                         maxTokens: agentConfig.max_tokens,
                         enableThinking: agentConfig.enableThinking,
                         thinkingBudget: agentConfig.thinkingBudget,
+                        dialogId,
+                        agentKey,
+                        agentConfig: cliAgentConfigRecord,
+                        ...(explicitYolo !== undefined ? { yolo: explicitYolo } : {}),
+                        ...(cliInteractiveApproval ? { interactiveApproval: true } : {}),
                     },
                 );
 
@@ -1034,25 +1219,24 @@ export const streamAgentChatTurnHandler = async (
                 }
 
                 cliSessionId = newSessionId;
-                const patchResult = dispatch(
-                    patch({
-                        dbKey: dialogKey,
-                        changes: {
-                            cliSessionId: newSessionId,
-                        },
-                    })
-                ) as any;
-                try {
-                    if (typeof patchResult?.unwrap === "function") {
-                        await patchResult.unwrap();
-                    } else {
-                        await patchResult;
-                    }
-                } catch {
-                    // Best effort only. Session still exists server-side even if dialog persistence fails.
-                }
+                await persistCliDialogSessionState(newSessionId, savedSyncedCount);
                 return newSessionId;
             };
+
+            const buildCliTurnArgs = (targetSessionId: string, turnPrompt: string) => ({
+                sessionId: targetSessionId,
+                prompt: turnPrompt,
+                model: agentConfig.model || undefined,
+                cliProvider,
+                ...(agentConfig.prompt ? { systemPrompt: agentConfig.prompt } : {}),
+                dialogId,
+                agentKey,
+                agentConfig: cliAgentConfigRecord,
+                ...(explicitYolo !== undefined ? { yolo: explicitYolo } : {}),
+                ...(cliInteractiveApproval ? { interactiveApproval: true } : {}),
+                ...(cliImageInputs ? { imageInputs: cliImageInputs } : {}),
+                ...(cliResourceInputs.length > 0 ? { resourceInputs: cliResourceInputs } : {}),
+            });
 
             const initialSessionId = await ensureCliSession();
             console.info("[streamAgentChatTurn] Calling CLI turn stream. Session ID:", initialSessionId);
@@ -1060,11 +1244,10 @@ export const streamAgentChatTurnHandler = async (
                 {
                     getState,
                 },
-                {
-                    sessionId: initialSessionId,
-                    prompt,
-                    model: agentConfig.model || undefined,
-                },
+                buildCliTurnArgs(
+                    initialSessionId,
+                    reusedExistingCliSession ? warmTurnPrompt : coldTurnPrompt,
+                ),
                 loopController.signal,
             );
 
@@ -1077,11 +1260,7 @@ export const streamAgentChatTurnHandler = async (
                     {
                         getState,
                     },
-                    {
-                        sessionId: renewedSessionId,
-                        prompt,
-                        model: agentConfig.model || undefined,
-                    },
+                    buildCliTurnArgs(renewedSessionId, coldTurnPrompt),
                     loopController.signal,
                 );
             }
@@ -1092,7 +1271,7 @@ export const streamAgentChatTurnHandler = async (
                 dispatch(removeTransientMessage(messageId));
                 setLoopStopReason("error");
                 remoteTransientMessageFinalized = true;
-                return rejectWithValue(err.error || "CLI 执行失败");
+                return rejectWithValue(formatCliQuotaRelayMessage(cliProvider, err.error || "CLI 执行失败"));
             }
 
             // 读取 SSE 流并逐步更新消息内容
@@ -1125,6 +1304,10 @@ export const streamAgentChatTurnHandler = async (
                 } else {
                     dispatch(removeTransientMessage(messageId));
                 }
+                await persistRemoteToolMessagesAndCleanup(
+                    dispatch,
+                    cliToolHandlers.activeToolMessages,
+                ).catch(() => {});
                 setLoopStopReason("error");
                 remoteTransientMessageFinalized = true;
                 return rejectWithValue(message);
@@ -1132,9 +1315,17 @@ export const streamAgentChatTurnHandler = async (
             const abortCliStream = async () => {
                 if (w) w.__LOOP_STOP_REASON__ = "aborted";
                 if (accumulated.length <= 0) {
+                    await persistRemoteToolMessagesAndCleanup(
+                        dispatch,
+                        cliToolHandlers.activeToolMessages,
+                    ).catch(() => {});
                     return;
                 }
                 await persistMessageWithFixedId(dispatch, buildCliAssistantMessage());
+                await persistRemoteToolMessagesAndCleanup(
+                    dispatch,
+                    cliToolHandlers.activeToolMessages,
+                ).catch(() => {});
             };
 
             try {
@@ -1161,7 +1352,59 @@ export const streamAgentChatTurnHandler = async (
                     isDoneEvent: (payload) => payload?.done === true,
                     onPayload: (payload) => {
                         if (payload.error) {
-                            return { reject: payload.error };
+                            return {
+                                reject: formatCliQuotaRelayMessage(
+                                    cliProvider,
+                                    typeof payload.error === "string"
+                                        ? payload.error
+                                        : String(payload.error),
+                                ),
+                            };
+                        }
+                        if (payload.actionGate && typeof payload.actionGate === "object") {
+                            receiveActionGate(
+                                payload.actionGate,
+                                targetForRunKind("desktop-local"),
+                                dialogId,
+                            );
+                        }
+                        if (payload.toolEvent && typeof payload.toolEvent === "object") {
+                            const toolEvent = payload.toolEvent as any;
+                            if (toolEvent.type === "tool-call" && toolEvent.toolCallId && toolEvent.toolName) {
+                                cliToolHandlers.handleToolPayload({
+                                    type: "assistant_tool_calls",
+                                    tool_calls: [{
+                                        id: toolEvent.toolCallId,
+                                        type: "function",
+                                        function: {
+                                            name: toolEvent.toolName,
+                                            arguments:
+                                                typeof toolEvent.rawInput === "string"
+                                                    ? toolEvent.rawInput
+                                                    : toolEvent.rawInput
+                                                      ? JSON.stringify(toolEvent.rawInput)
+                                                      : "{}",
+                                        },
+                                    }],
+                                });
+                            } else if ((toolEvent.type === "tool-result" || toolEvent.type === "tool-error") && toolEvent.toolCallId) {
+                                const baseMeta = isRecord(toolEvent.metadata) ? toolEvent.metadata : undefined;
+                                const mergedMeta =
+                                    toolEvent.type === "tool-error"
+                                        ? { ...(baseMeta ?? {}), error: true }
+                                        : baseMeta;
+                                cliToolHandlers.handleToolPayload({
+                                    type: "tool_result",
+                                    toolCallId: toolEvent.toolCallId,
+                                    toolName: toolEvent.toolName,
+                                    content:
+                                        toolEvent.rawOutput ||
+                                        toolEvent.message ||
+                                        toolEvent.summary ||
+                                        (toolEvent.type === "tool-error" ? "Tool execution failed" : "Done"),
+                                    ...(mergedMeta ? { metadata: mergedMeta } : {}),
+                                });
+                            }
                         }
                         if (typeof payload.thought === "string" && payload.thought.length > 0) {
                             accumulatedThought += payload.thought;
@@ -1217,6 +1460,10 @@ export const streamAgentChatTurnHandler = async (
                             id: messageId,
                             error: "CLI 流式响应被中断,未收到完成信号",
                         }));
+                        await persistRemoteToolMessagesAndCleanup(
+                            dispatch,
+                            cliToolHandlers.activeToolMessages,
+                        ).catch(() => {});
                         remoteTransientMessageFinalized = true;
                         setLoopStopReason("error");
                         return rejectWithValue("CLI 流式响应被中断,未收到完成信号");
@@ -1236,6 +1483,14 @@ export const streamAgentChatTurnHandler = async (
 
                     // 持久化最终消息：用已有 ID，避免 prepareAndPersistMessage 重新生成 ID 导致重复
                     await persistMessageWithFixedId(dispatch, buildCliAssistantMessage());
+                    await persistRemoteToolMessagesAndCleanup(
+                        dispatch,
+                        cliToolHandlers.activeToolMessages,
+                    );
+                    await persistCliDialogSessionState(
+                        cliSessionId || initialSessionId,
+                        deltaPlan.nextSyncedNonSystemCount,
+                    );
                     remoteTransientMessageFinalized = true;
 
                     // 补 token 统计：CLI 子进程通常不返回 usage，走字符估算。
@@ -1274,6 +1529,12 @@ export const streamAgentChatTurnHandler = async (
                     await reader.cancel();
                 } catch {
                     // ignore
+                }
+                if (cliToolHandlers.activeToolMessages.size > 0) {
+                    await persistRemoteToolMessagesAndCleanup(
+                        dispatch,
+                        cliToolHandlers.activeToolMessages,
+                    ).catch(() => {});
                 }
             }
 

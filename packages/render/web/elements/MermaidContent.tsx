@@ -6,14 +6,19 @@ let mermaidInstancePromise: Promise<any> | null = null;
 
 const getMermaid = async () => {
   if (!mermaidInstancePromise) {
-    mermaidInstancePromise = import("mermaid").then(({ default: mermaid }) => {
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "loose",
-        theme: "default",
+    mermaidInstancePromise = import("mermaid")
+      .then(({ default: mermaid }) => {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "loose",
+          theme: "default",
+        });
+        return mermaid;
+      })
+      .catch((error) => {
+        mermaidInstancePromise = null;
+        throw error;
       });
-      return mermaid;
-    });
   }
 
   return mermaidInstancePromise;
@@ -65,7 +70,7 @@ const MermaidContent = ({
           const mermaid = await getMermaid();
           if (cancelled) return;
           setRenderError(null);
-          mermaidContainer!.innerHTML = content;
+          mermaidContainer!.textContent = content;
           mermaidContainer!.removeAttribute("data-processed");
           await mermaid.run({
             nodes: [mermaidContainer],

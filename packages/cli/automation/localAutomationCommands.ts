@@ -75,12 +75,12 @@ export async function runLocalAutomationCommand(action: string, args: string[], 
     const [id, rawRevision] = args;
     const revision = Number(rawRevision);
     if (action === "list") {
-      if (args.length && (args.length !== 1 || id !== "--json")) throw new Error("Usage: nolo automation list [--json]");
+      if (args.length && (args.length !== 1 || id !== "--json")) throw new Error("Usage: nolo automation local list [--json]");
     } else if (action === "tick") {
-      if (args.length) throw new Error("Usage: nolo automation tick");
+      if (args.length) throw new Error("Usage: nolo automation local tick");
     } else if (["pause", "resume", "remove", "run-now"].includes(action)) {
       if (args.length !== 2 || !rawRevision || !/^[1-9]\d*$/.test(rawRevision) || !Number.isSafeInteger(revision)) {
-        throw new Error(`Usage: nolo automation ${action} <id> <rev>`);
+        throw new Error(`Usage: nolo automation local ${action} <id> <rev>`);
       }
     } else if (action !== "add") throw new Error("Unknown local automation command");
 

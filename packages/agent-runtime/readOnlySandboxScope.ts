@@ -349,16 +349,6 @@ export function assertUserRootInvariants(args: {
 }
 
 /**
- * Prove a path is what it says it is, then close the handle (read-only ops on
- * FILES are served by the mounted root, not by the handle).
- */
-export function assertProofedPath(path: string): ProofedPath {
-  const proofed = openProofedPath(path);
-  closeSync(proofed.fd);
-  return { ...proofed, fd: -1 };
-}
-
-/**
  * Deadline helper for the pre-spawn half of a run (fix H1).
  *
  * WHY A SEPARATE MECHANISM FROM THE WALL TIMER IN THE EXECUTOR: the executor's
@@ -430,6 +420,7 @@ export class SandboxDeadline {
           `refusing to continue (the payload was never started)`,
         ));
       }, this.remainingMs());
+      timer.unref?.();
     });
     try {
       return await Promise.race([work, limited]);
@@ -455,6 +446,9 @@ export function buildReadOnlyOpArgv(args: {
     return ["/usr/bin/find", target, "-mindepth", "1", "-maxdepth", "1", "-printf", "%y\t%s\t%f\n"];
   }
   if (args.op === "read") {
+    if (!Number.isSafeInteger(args.maxOutputBytes) || args.maxOutputBytes <= 0) {
+      throw new Error(`read requires a positive integer maxOutputBytes (got ${String(args.maxOutputBytes)})`);
+    }
     return ["/usr/bin/head", "-c", String(args.maxOutputBytes), "--", target];
   }
   const pattern = args.pattern;

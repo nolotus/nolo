@@ -103,29 +103,6 @@ export const composerDrawerStyles = stylex.create({
     alignItems: "center",
     color: "var(--textTertiary)",
   },
-  miniProgressWrap: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "4px",
-  },
-  miniProgressTrack: {
-    width: "44px",
-    height: "4px",
-    borderRadius: "999px",
-    backgroundColor: "var(--borderMuted, var(--borderLight))",
-    overflow: "hidden",
-  },
-  miniProgressFill: {
-    height: "100%",
-    borderRadius: "999px",
-    backgroundColor: "var(--primary)",
-    transition: "width 0.3s ease",
-  },
-  miniProgressText: {
-    fontSize: "11px",
-    fontVariantNumeric: "tabular-nums",
-    color: "var(--textTertiary)",
-  },
   chevron: {
     display: "inline-flex",
     alignItems: "center",

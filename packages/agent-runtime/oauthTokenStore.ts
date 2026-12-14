@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -87,23 +89,57 @@ function ensurePrivateDir(dir: string): void {
   }
 }
 
-/** Same private-file pattern as fileCredentialBroker (0600, best-effort chmod). */
+/** Atomic private-file write (0600 temp file + best-effort chmod + rename). */
 function writePrivateFile(path: string, body: string): void {
-  writeFileSync(path, body, { encoding: "utf8", mode: 0o600 });
+  const tmpPath = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    chmodSync(path, 0o600);
+    writeFileSync(tmpPath, body, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(tmpPath, 0o600);
+    } catch {
+      // Best-effort on platforms that ignore chmod.
+    }
+    renameSync(tmpPath, path);
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Best-effort.
+    }
+  } catch (error) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
+}
+
+function parseOAuthCredentialJson(
+  raw: string,
+  expectedProvider: OAuthProvider,
+): OAuthCredential | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const candidate = parsed as Partial<OAuthCredential>;
+    if (
+      candidate.provider !== expectedProvider ||
+      typeof candidate.accessToken !== "string" ||
+      !candidate.accessToken.trim()
+    ) {
+      return null;
+    }
+    return candidate as OAuthCredential;
   } catch {
-    // Best-effort.
+    return null;
   }
 }
 
 function isValidOAuthCredential(raw: string, provider: OAuthProvider): boolean {
-  try {
-    const parsed = JSON.parse(raw) as OAuthCredential;
-    return parsed?.provider === provider && typeof parsed.accessToken === "string" && Boolean(parsed.accessToken);
-  } catch {
-    return false;
-  }
+  return parseOAuthCredentialJson(raw, provider) !== null;
 }
 
 function migrateOAuthCredentialIfNeeded(
@@ -131,13 +167,7 @@ export function readOAuthCredential(
   const path = getCredentialPath(provider, homeDir);
   if (!existsSync(path)) return null;
   const raw = readFileSync(path, "utf8");
-  try {
-    const parsed = JSON.parse(raw) as OAuthCredential;
-    if (!parsed?.provider || !parsed?.accessToken) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return parseOAuthCredentialJson(raw, provider);
 }
 
 export function writeOAuthCredential(
@@ -178,8 +208,13 @@ export function isTokenExpired(
   skewMs = DEFAULT_REFRESH_SKEW_MS,
   now = Date.now()
 ): boolean {
-  if (!credential.expiresAt) return false;
-  return credential.expiresAt - now <= skewMs;
+  if (credential.expiresAt === undefined) return false;
+  if (typeof credential.expiresAt !== "number" || !Number.isFinite(credential.expiresAt)) {
+    return true;
+  }
+  const safeSkewMs = Number.isFinite(skewMs) && skewMs >= 0 ? skewMs : DEFAULT_REFRESH_SKEW_MS;
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  return credential.expiresAt - safeNow <= safeSkewMs;
 }
 
 export async function resolveFreshAccessToken(args: {

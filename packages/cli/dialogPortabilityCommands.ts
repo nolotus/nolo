@@ -168,7 +168,10 @@ export async function runDialogImportCommand(
         stderr(`Import start failed (HTTP ${startRes.status})`);
         return 1;
       }
-      const startData = (await startRes.json()) as { batch: { batchId: string } };
+      const startData = (await startRes.json()) as { batch?: { batchId?: string } };
+      if (!startData?.batch?.batchId) {
+        throw new Error("Import start response missing batch.batchId");
+      }
       batchId = startData.batch.batchId;
 
       for (let i = 0; i < parsed.conversations.length; i += DEFAULT_CHUNK_SIZE) {
@@ -190,9 +193,9 @@ export async function runDialogImportCommand(
           updatedCount: number;
           messageCount: number;
         };
-        imported += chunkData.importedCount;
-        updated += chunkData.updatedCount;
-        messages += chunkData.messageCount;
+        imported += Number.isFinite(chunkData?.importedCount) ? chunkData.importedCount : 0;
+        updated += Number.isFinite(chunkData?.updatedCount) ? chunkData.updatedCount : 0;
+        messages += Number.isFinite(chunkData?.messageCount) ? chunkData.messageCount : 0;
       }
 
       const finishRes = await fetchFn(`${conn.serverUrl}${CHAT_PORTABILITY_API_PATHS.import}`, {
@@ -343,7 +346,7 @@ export async function runDialogExportCommand(
         nextCursor?: string;
         hasMore: boolean;
       };
-      conversations.push(...page.conversations);
+      if (Array.isArray(page.conversations)) conversations.push(...page.conversations);
       if (!page.hasMore || !page.nextCursor || seenCursors.has(page.nextCursor)) {
         hasMore = false;
       } else {

@@ -36,6 +36,7 @@ import type { OriginShellGrant } from "./originShellGrant";
 import type { ToolExecutionLocation } from "../../agent-runtime/ownerOriginExecution";
 import type { AgentRuntimeToolPolicy } from "../../agent-runtime/types";
 import type { AgentRunFailureSubclass } from "../../ai/agent/agentAvailabilityShared";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 
 export type EnvLike = Record<string, string | undefined>;
 
@@ -346,6 +347,8 @@ export type RunAgentTurnOptions = {
   abortSignal?: AbortSignal;
   /** Local loop lifecycle events; used by the CLI runner to write heartbeat activity to the registry. */
   onLoopEvent?: (event: LocalAgentLoopEvent) => void;
+  /** Working mode transition callback (e.g. model calls loadSkill for grill-me/plan/boost/goal). */
+  onWorkingModeChange?: (mode: ActiveWorkingMode) => void;
   /** Non-reasoning text evidence for durable local run checkpoints. */
   onPartialText?: (chunk: string) => void;
   /**

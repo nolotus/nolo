@@ -18,6 +18,7 @@ import {
   type TuiThemeToken,
 } from "./theme";
 import type { TuiState } from "./sessionTypes";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 
 // ─── Formatting helpers ─────────────────────────────────────────────────────
 
@@ -179,6 +180,41 @@ export function renderPermissionGrantChip(state: TuiState): string | null {
   return null;
 }
 
+type WorkingModePillPresentation = {
+  full: string;
+  compact: string;
+  tone: TuiThemeToken;
+};
+
+/**
+ * 主动工作模式状态栏胶囊：
+ * - `grill-me` → `? 澄清中` (`info`)
+ * - `plan` → `≡ 规划中` (`accent`)
+ * - `boost` → `⚡ 深度验证` (`warning`)
+ * - `goal` → `◎ 目标自治`（可选 `round/maxRounds`，`success`）
+ * 窄屏可降级为单字形 glyph，保证 80 列不换行。
+ */
+export function resolveWorkingModePillPresentation(
+  activeMode: ActiveWorkingMode | undefined,
+): WorkingModePillPresentation | null {
+  if (!activeMode || activeMode.mode === "direct") return null;
+  switch (activeMode.mode) {
+    case "grill-me":
+      return { full: "? 澄清中", compact: "?", tone: "info" };
+    case "plan":
+      return { full: "≡ 规划中", compact: "≡", tone: "accent" };
+    case "boost":
+      return { full: "⚡ 深度验证", compact: "⚡", tone: "warning" };
+    case "goal": {
+      const progress =
+        activeMode.round !== undefined && activeMode.maxRounds !== undefined
+          ? ` ${activeMode.round}/${activeMode.maxRounds}`
+          : "";
+      return { full: `◎ 目标自治${progress}`, compact: "◎", tone: "success" };
+    }
+  }
+}
+
 export function renderStatusLine(
   state: TuiState,
   maxWidth?: number,
@@ -204,7 +240,10 @@ export function renderStatusLine(
       ? ` · ${state.modeLabel}`
       : "";
   const agentLabel = `✦ ${agentDisplayName}${modeSuffix}`;
-  const agentSegment = themeText(agentLabel, "muted", colorEnabled);
+  const agentSegment = themeText(agentLabel, "accent", colorEnabled);
+
+  const modePill = resolveWorkingModePillPresentation(state.activeWorkingMode);
+  let modePillPart = modePill ? themeText(modePill.full, modePill.tone, colorEnabled) : "";
 
   // 目录段不带图标：等宽字体里没有既单宽又无歧义的「文件夹」字形，emoji 📁 是
   // 双宽彩色符号，会把整行拖回「一行彩色贴纸」的观感。裸路径本身可读，分支由
@@ -213,11 +252,15 @@ export function renderStatusLine(
 
   // 标题已由终端窗口标题区（syncWindowTitle 用 dialogLabel）显示，这里不再
   // 重复渲染 dialogTitle 段，避免输入区上方出现冗余标题。
-  const parts: string[] = [agentSegment, cwdSegment];
+  const parts: string[] = [
+    agentSegment,
+    ...(modePillPart ? [modePillPart] : []),
+    cwdSegment,
+  ];
 
   if (state.gitStatus) {
     const { branch, modified, untracked } = state.gitStatus;
-    const branchText = themeText(`⑂ ${branch}`, "muted", colorEnabled);
+    const branchText = themeText(`⑂ ${branch}`, "info", colorEnabled);
     // Modified files are the actionable signal (danger); clean branch and
     // untracked files stay quiet (muted) so the status bar only lights up
     // when there is uncommitted work.
@@ -282,7 +325,7 @@ export function renderStatusLine(
   // 分支 chip 同语义——"需要留意的状态"。两桶都未授权时不渲染任何内容。
   const grantChip = renderPermissionGrantChip(state);
   if (grantChip) {
-    parts.push(themeText(grantChip, "muted", colorEnabled));
+    parts.push(themeText(grantChip, "success", colorEnabled));
   }
 
   // Chip fill + one space of padding per side. The padding is part of the
@@ -321,9 +364,17 @@ export function renderStatusLine(
         visibleParts = visibleParts.with(contextIndex, contextPart);
       }
     }
-    // cwd 最先让路（终端标题/上下文已有），agent 名先尝试缩写，context 最后整体让路。
+    // cwd 最先让路（终端标题/上下文已有），工作模式胶囊再折叠为单字形 glyph，
+    // agent 名先尝试缩写，context 最后整体让路。
     if (widthOf(visibleParts) > maxWidth) {
       visibleParts = visibleParts.filter((part) => part !== cwdSegment);
+    }
+    if (modePill && modePillPart && widthOf(visibleParts) > maxWidth) {
+      const modeIndex = visibleParts.indexOf(modePillPart);
+      if (modeIndex >= 0) {
+        modePillPart = themeText(modePill.compact, modePill.tone, colorEnabled);
+        visibleParts = visibleParts.with(modeIndex, modePillPart);
+      }
     }
     // agent 名按 cwd 让出后的剩余可用宽度缩写（保留 ✦ 与模式后缀）。
     if (widthOf(visibleParts) > maxWidth) {
@@ -372,7 +423,7 @@ export function renderStatusLine(
           maxWidth - othersWidth - 3 - displayWidth("⑂ ") - displayWidth(dirtyText);
         const shortBranch = truncateToWidth(branch, branchBudget);
         if (shortBranch) {
-          const branchText = themeText(`⑂ ${shortBranch}`, "muted", colorEnabled);
+          const branchText = themeText(`⑂ ${shortBranch}`, "info", colorEnabled);
           const modifiedText =
             modified > 0 ? ` ${themeText(`*${modified}`, "danger", colorEnabled)}` : "";
           const untrackedText =
@@ -382,7 +433,7 @@ export function renderStatusLine(
             `${branchText}${modifiedText}${untrackedText}`,
           );
         } else {
-          const branchIcon = themeText("⑂", "muted", colorEnabled);
+          const branchIcon = themeText("⑂", "info", colorEnabled);
           const modifiedText =
             modified > 0 ? ` ${themeText(`*${modified}`, "danger", colorEnabled)}` : "";
           const untrackedText =
@@ -416,11 +467,14 @@ export function renderStatusLine(
       // silently would read as "this turn cost nothing".
       const budget = maxWidth - padWidth;
       const autoMark = renderPermissionGrantChip(state)
-        ? themeText("✓", "warning", colorEnabled)
+        ? themeText("✓", "success", colorEnabled)
+        : "";
+      const modeMark = modePill
+        ? themeText(modePill.compact, modePill.tone, colorEnabled)
         : "";
       const gitCounts = state.gitStatus
         ? [
-            themeText("⑂", "muted", colorEnabled),
+            themeText("⑂", "info", colorEnabled),
             state.gitStatus.modified > 0
               ? themeText(`*${state.gitStatus.modified}`, "danger", colorEnabled)
               : "",
@@ -434,7 +488,7 @@ export function renderStatusLine(
       // "clean" reading instead of admitting the detail was dropped.
       const gitMark = state.gitStatus
         ? [
-            themeText("⑂", "muted", colorEnabled),
+            themeText("⑂", "info", colorEnabled),
             state.gitStatus.modified > 0
               ? themeText("*", "danger", colorEnabled)
               : "",
@@ -465,6 +519,7 @@ export function renderStatusLine(
         ? themeText("⚡…", "muted", colorEnabled)
         : "";
       const stages = [
+        [modeMark, autoMark, gitCounts, noticeFull, creditsFull],
         [autoMark, gitCounts, noticeFull, creditsFull],
         [autoMark, gitMark, noticeFull, creditsFull],
         [autoMark, gitMark, noticeMark, creditsFull],

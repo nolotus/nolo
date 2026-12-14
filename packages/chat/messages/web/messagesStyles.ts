@@ -5,11 +5,6 @@ const spin = stylex.keyframes({
   to: { transform: "rotate(360deg)" },
 });
 
-const pulse = stylex.keyframes({
-  "0%, 100%": { opacity: 0.6 },
-  "50%": { opacity: 1 },
-});
-
 const memoryFadeIn = stylex.keyframes({
   from: { opacity: 0 },
   to: { opacity: 1 },
@@ -27,21 +22,6 @@ export const messagesStyles = stylex.create({
   iconError: { color: "var(--error)" },
 
   // ─── ToolRunProgress ─────────────────────────────────────
-  toolRunProgress: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "var(--space-2)",
-    paddingTop: "var(--space-2)",
-    paddingBottom: "var(--space-2)",
-    paddingLeft: "var(--space-3)",
-    paddingRight: "var(--space-3)",
-    marginBottom: "var(--space-2)",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-    borderRadius: "var(--radius-sm)",
-    backgroundColor: "var(--surfaceInset, var(--surfaceRaised, var(--backgroundSecondary)))",
-  },
   trProgressSummary: {
     fontSize: "var(--fontSize-sm)",
     fontWeight: 600,
@@ -162,100 +142,8 @@ export const messagesStyles = stylex.create({
     color: "#f59e0b",
     opacity: 0.9,
   },
-  uatcAvatarChange: {
-    display: "flex",
-    alignItems: "center",
-    gap: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 14,
-    paddingRight: 14,
-    backgroundColor: "var(--surfaceInset, var(--backgroundGhost))",
-    borderRadius: "var(--radius-sm)",
-    marginTop: 10,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-  },
-  uatcAvatarChangeIcon: {
-    color: "#f59e0b",
-    flexShrink: 0,
-  },
-  uatcAvatarChangeText: {
-    fontSize: "var(--fontSize-sm)",
-    fontWeight: 600,
-    color: "var(--textPrimary)",
-  },
-  uatcAvatarChangeSubtext: {
-    fontSize: "var(--fontSize-xs)",
-    color: "var(--textSecondary)",
-    marginTop: 2,
-  },
-  uatcAvatarPreview: {
-    display: "flex",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 8,
-  },
-  uatcAvatarOld: {
-    opacity: 0.5,
-    filter: "grayscale(1)",
-  },
-  uatcAvatarNew: {
-    boxShadow: "0 0 0 2px #f59e0b",
-    borderRadius: "var(--radius-sm)",
-  },
-  uatcAvatarDiffTag: {
-    fontSize: 10,
-    fontWeight: 600,
-    paddingTop: 1,
-    paddingBottom: 1,
-    paddingLeft: 4,
-    paddingRight: 4,
-    borderRadius: 3,
-    backgroundColor: "rgba(245, 158, 11, 0.15)",
-    color: "#f59e0b",
-  },
 
   // ─── MessageList ─────────────────────────────────────────
-  chatMessages: {
-    display: "flex",
-    flexDirection: "column",
-    height: "100%",
-    width: "100%",
-    position: "relative",
-  },
-  messagesContainer: {
-    display: "flex",
-    flexDirection: "column",
-    flex: 1,
-    minHeight: 0,
-    position: "relative",
-    width: "100%",
-  },
-  messagesViewport: {
-    flex: 1,
-    overflowY: "auto",
-    overflowX: "hidden",
-    position: "relative",
-    width: "100%",
-    WebkitOverflowScrolling: "touch",
-    paddingTop: 12,
-    paddingBottom: 24,
-  },
-  messagesListWrapper: {
-    // Shared with avatar-less assistant rows and tool rows.
-    "--chat-assistant-content-offset": "calc(32px + var(--space-4))",
-    display: "flex",
-    flexDirection: "column",
-    gap: "var(--space-4)",
-    maxWidth: 860,
-    margin: "0 auto",
-    paddingLeft: 16,
-    paddingRight: 16,
-    width: "100%",
-    boxSizing: "border-box",
-  },
   scrollToBottomButton: {
     position: "absolute",
     bottom: 16,
@@ -281,37 +169,6 @@ export const messagesStyles = stylex.create({
     visibility: "hidden",
     transform: "translateY(8px)",
     transition: "opacity 0.2s ease, visibility 0.2s ease, transform 0.2s ease, background 0.15s ease",
-  },
-  scrollToBottomButtonVisible: {
-    opacity: 1,
-    visibility: "visible",
-    transform: "translateY(0)",
-  },
-  dateDivider: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    margin: "16px 0",
-    position: "relative",
-  },
-  dateDividerText: {
-    fontSize: "var(--fontSize-xs)",
-    color: "var(--textTertiary)",
-    backgroundColor: "var(--background)",
-    paddingLeft: 12,
-    paddingRight: 12,
-    position: "relative",
-    zIndex: 1,
-  },
-  emptyMessagesPlaceholder: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: "48px 16px",
-    color: "var(--textTertiary)",
-    textAlign: "center",
-    gap: 8,
   },
 
   // ─── MemorySavedIndicator ────────────────────────────────
@@ -487,55 +344,6 @@ export const messagesStyles = stylex.create({
   },
 
   // ─── ApplyLineEditsPreviewViewer ─────────────────────────
-  applyLineEditsContainer: {
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-    borderRadius: "var(--radius-sm)",
-    overflow: "hidden",
-    marginTop: 8,
-    marginBottom: 8,
-    backgroundColor: "var(--surfaceInset, var(--backgroundSecondary))",
-  },
-  applyLineEditsHeader: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 12,
-    paddingRight: 12,
-    backgroundColor: "var(--surfaceInset, var(--backgroundGhost))",
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: "var(--borderMuted, var(--borderLight))",
-  },
-  applyLineEditsPath: {
-    fontSize: "var(--fontSize-sm)",
-    fontWeight: 600,
-    fontFamily: "var(--font-mono, monospace)",
-    color: "var(--textPrimary)",
-  },
 
   // ─── ToolMessageItem & Content ───────────────────────────
-  toolMsgRow: {
-    marginTop: 6,
-    marginBottom: 6,
-    borderRadius: "var(--radius-sm)",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-    backgroundColor: "var(--surfaceInset, var(--surfaceRaised, var(--backgroundSecondary)))",
-    overflow: "hidden",
-    transition: "border-color 0.15s ease",
-  },
-  trSummary: {
-    fontSize: "var(--fontSize-sm)",
-    fontWeight: 500,
-    color: "var(--textSecondary)",
-    minWidth: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
 });

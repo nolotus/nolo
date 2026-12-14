@@ -350,43 +350,45 @@ export class ProcessRegistry {
    * kill() on a transient entry does not signal the process, does not emit a
    * "killed" event, and returns false.
    */
+  private terminateRunningProcess(
+    item: RegisteredProcess,
+    signal: "SIGTERM" | "SIGKILL",
+  ): void {
+    try {
+      if (process.platform === "win32") {
+        process.kill(item.pid, signal);
+      } else {
+        process.kill(-item.pgid, signal);
+      }
+    } catch {
+      try {
+        process.kill(item.pid, signal);
+      } catch {
+        // ESRCH or unkillable - process might already be dead
+      }
+    }
+    item.status = "stopped";
+    item.endedAt = Date.now();
+    this.liveOutputs.get(item.taskId)?.markClosed();
+    if (!item.transient) this.emitBackgroundChange();
+    this.eventLog.append({ taskId: item.taskId, pid: item.pid, type: "killed" });
+    // User-initiated terminal transition — notify on the same instant (once:
+    // guarded by the "running" check, further kill() calls see "stopped").
+    this.emitTerminal({
+      taskId: item.taskId,
+      pid: item.pid,
+      label: item.label,
+      command: item.command,
+      status: "stopped",
+      promoted: item.promoted,
+    });
+  }
+
   kill(pid: number, signal: "SIGTERM" | "SIGKILL" = "SIGTERM"): boolean {
     const item = this.processes.get(pid);
-    if (!item) return false;
-    if (item.transient) return false;
-
-    if (item.status === "running") {
-      try {
-        if (process.platform === "win32") {
-          process.kill(item.pid, signal);
-        } else {
-          process.kill(-item.pgid, signal);
-        }
-      } catch {
-        try {
-          process.kill(item.pid, signal);
-        } catch {
-          // ESRCH or unkillable - process might already be dead
-        }
-      }
-      item.status = "stopped";
-      item.endedAt = Date.now();
-      this.liveOutputs.get(item.taskId)?.markClosed();
-      if (!item.transient) this.emitBackgroundChange();
-      this.eventLog.append({ taskId: item.taskId, pid, type: "killed" });
-      // User-initiated terminal transition — notify on the same instant (once:
-      // guarded by the "running" check, further kill() calls see "stopped").
-      this.emitTerminal({
-        taskId: item.taskId,
-        pid,
-        label: item.label,
-        command: item.command,
-        status: "stopped",
-        promoted: item.promoted,
-      });
-      return true;
-    }
-    return false;
+    if (!item || item.transient || item.status !== "running") return false;
+    this.terminateRunningProcess(item, signal);
+    return true;
   }
 
   stopAll(
@@ -401,32 +403,7 @@ export class ProcessRegistry {
       // options — at exit everything must be killed, transient included.
       if (opts?.backgroundOnly && item.transient) continue;
       if (item.status === "running" && (opts?.includePersist || !item.persist)) {
-        try {
-          if (process.platform === "win32") {
-            process.kill(item.pid, signal);
-          } else {
-            process.kill(-item.pgid, signal);
-          }
-        } catch {
-          try {
-            process.kill(item.pid, signal);
-          } catch {
-            // ESRCH guard
-          }
-        }
-        item.status = "stopped";
-        item.endedAt = Date.now();
-        this.liveOutputs.get(item.taskId)?.markClosed();
-        if (!item.transient) this.emitBackgroundChange();
-        this.eventLog.append({ taskId: item.taskId, pid: item.pid, type: "killed" });
-        this.emitTerminal({
-          taskId: item.taskId,
-          pid: item.pid,
-          label: item.label,
-          command: item.command,
-          status: "stopped",
-          promoted: item.promoted,
-        });
+        this.terminateRunningProcess(item, signal);
       }
     }
   }

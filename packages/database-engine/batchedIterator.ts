@@ -30,6 +30,7 @@ export async function readIteratorWindow(
   };
   const maxEntries = options.maxEntries ?? Number.POSITIVE_INFINITY;
   let emitted = 0;
+  let usedForAwait = false;
 
   try {
     if (maxEntries <= 0) return;
@@ -49,6 +50,7 @@ export async function readIteratorWindow(
     }
 
     let buffer: Array<[string, unknown]> = [];
+    usedForAwait = true;
     for await (const entry of iterator) {
       buffer.push(entry);
       emitted += 1;
@@ -66,7 +68,7 @@ export async function readIteratorWindow(
   } finally {
     if (typeof iterator.close === "function") {
       await iterator.close();
-    } else if (typeof (iterator as AsyncIterableIterator<[string, unknown]>).return === "function") {
+    } else if (!usedForAwait && typeof (iterator as AsyncIterableIterator<[string, unknown]>).return === "function") {
       await (iterator as AsyncIterableIterator<[string, unknown]>).return?.();
     }
   }

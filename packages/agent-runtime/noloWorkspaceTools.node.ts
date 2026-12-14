@@ -29,6 +29,7 @@ import {
   compactListAgentsPayloadForModel,
   noloPositiveIntegerString,
   noloStringArg,
+  normalizePinSpaceId,
   parseNoloWorkspaceToolArguments,
   resolveNoloDialogInput,
   CLI_NOLO_WORKSPACE_TOOL_NAMES,
@@ -582,12 +583,61 @@ async function readBundledSkillAsset(
   }
 }
 
+export type SkillLayerHit = {
+  slug: string;
+  body: string;
+  spaceId?: string;
+  bundleHash?: string;
+  hasExecutableAssets?: boolean;
+  /** 仅提示，绝不自动授予工具权限（C3）。 */
+  recommendedTools?: string[];
+};
+export type RemoteSkillLayerResolver = (name: string) => Promise<SkillLayerHit | null>;
+
+/**
+ * 精确引用（`loadSkill({ source: "space" | "personal", ... })`）的解析入参。
+ * 与按名解析（`RemoteSkillLayerResolver`）分开，因为「按名找最近的一层」和
+ * 「读我指定的那一条」是两种语义，混在一个函数里会让调用方无法表达「找不到就是找不到」。
+ */
+export type RemoteSkillPreciseRef = {
+  source: "space" | "personal";
+  /** 技能 slug；space 精确引用时与 `spaceId` 或 `dbKey` 组合。 */
+  slug?: string;
+  /** space 层收窄范围（成员守卫仍在服务端）。 */
+  spaceId?: string;
+  /** 旧 Space Page 的技能页 key（精确引用历史 Space 技能页）。 */
+  dbKey?: string;
+};
+export type RemoteSkillPreciseResolver = (
+  ref: RemoteSkillPreciseRef,
+) => Promise<SkillLayerHit | null>;
+
+/** 绑机远端层注入缝（CLI / TUI / Desktop 装配，见 `remoteSkillLayerClient`）。 */
+export type RemoteSkillLayers = {
+  space?: RemoteSkillLayerResolver;
+  personal?: RemoteSkillLayerResolver;
+  /** 精确引用解析；缺省时 `source: "space" | "personal"` 一律被拒绝。 */
+  resolvePrecise?: RemoteSkillPreciseResolver;
+};
+
+
 export function buildLoadSkillExecutor(args: {
   cwd: string;
   /** Trusted host configuration only; never read policy from tool arguments. */
   agentSkillSource?: AgentSkillConfigSource | null;
   /** Fresh local host policy. null or failure means unavailable, not unconfigured. */
   resolveAgentSkillSource?: () => Promise<AgentSkillConfigSource | null>;
+  /**
+   * 绑机远端层（Space / Personal）解析器注入缝（seam）。
+   * 生产执行器（CLI / TUI / Desktop）在有服务端身份时注入真实 resolver
+   * （见 `remoteSkillLayerClient` / `cli/client/remoteSkillLayers` / `desktopRemoteSkillLayers`）；
+   * 未注入（离线、未登录）时绑机只有 Project + Builtin，`source: "space" | "personal"` 精确引用被拒绝。
+   * 远端命中同样经过本地信任锁：`hasExecutableAssets === true` 但本地未授信该 `bundleHash`
+   * 时降级为 `executable: false` + `[Trust notice]`（与本地 Project 层同一判定）。
+   */
+  remoteSkillLayers?: RemoteSkillLayers;
+  /** 信任锁隔离：测试传显式 path / env，不触碰真实 ~/.nolo。 */
+  trustLock?: import("./skillTrustLock.node").TrustLockOptions;
 }) {
   return async (call: { name: string; arguments: string }): Promise<{
     content: string;
@@ -597,7 +647,7 @@ export function buildLoadSkillExecutor(args: {
     // A precise reference must never fall through to legacy name resolution.
     const referenceKeys = ["source", "slug", "projectBinding", "relativePath", "dbKey", "id", "skillId"];
     if (referenceKeys.some((key) => Object.hasOwn(parsed, key))) {
-      return loadPreciseSkill(args.cwd, parsed, args.agentSkillSource, args.resolveAgentSkillSource);
+      return loadPreciseSkill(args.cwd, parsed, args.agentSkillSource, args.resolveAgentSkillSource, args.trustLock, args.remoteSkillLayers);
     }
     const name = noloStringArg(parsed.name ?? parsed.skillName ?? parsed.skill);
     if (!name) {
@@ -608,79 +658,135 @@ export function buildLoadSkillExecutor(args: {
     }
     const { resolveSkillByName } = await import("./skillDiscovery");
     const resolved = resolveSkillByName(args.cwd, name);
-    if (!resolved) {
-      // 系统内置 skill 回退：本地 skill 目录找不到时，按名字查内置注册表
-      // （coding / specialist / code-planner / search-* / worktree-isolation …）。
-      // fs 型宿主（CLI、desktop-runtime）无 DB 访问，注册表是内存真值，直接
-      // 返回内置内容。否则终态用户自建项目（没有 .agents/skills）里，模型按
-      // 「相关技能」提示去 loadSkill 内置 skill，只会得到 not found——提示行
-      // 挂着一个打不开的名字，比不提示更糟。
-      const { resolveBuiltinSkillByName } = await import(
-        "ai/skills/builtinSkillRegistry"
-      );
+    const { checkSkillTrust, computeLocalSkillBundle, trustDeniedMessage } = await import("./skillTrustLock.node");
+    const hasAsset = Object.hasOwn(parsed, "assetPath") && parsed.assetPath !== undefined;
+    // 分层解析：Project → Space → Personal → Builtin。每层独立命中，按优先级合并正文。
+    type Layer = { layer: "project" | "space" | "personal" | "builtin"; text: string; meta: Record<string, unknown> };
+    const layers: Layer[] = [];
+    let denial: { content: string; metadata?: Record<string, unknown> } | null = null;
+    // ADR B3：无匹配 bundleHash 的含脚本 Bundle 只降级（executable:false），正文与文件清单照常返回。
+    let trustNotice: string | null = null;
+    let trustReason: string | undefined;
+    let sawExecutable = false;
+    const trustGate = (skillId: string, hasExec: boolean, bundleHash: string | undefined) => {
+      if (hasExec) sawExecutable = true;
+      const decision = checkSkillTrust({ skillId, hasExecutableAssets: hasExec, bundleHash, lock: args.trustLock });
+      if (!decision.ok) {
+        trustNotice ??= trustDeniedMessage(name, decision);
+        trustReason ??= decision.reason;
+      }
+    };
+    const trustMeta = () =>
+      sawExecutable ? { executable: trustNotice === null, trusted: trustNotice === null, ...(trustReason ? { trustReason } : {}) } : {};
+    if (resolved) {
+      try {
+        const { dirname, basename } = await import("node:path");
+        const skillDir = dirname(resolved);
+        const bundle = computeLocalSkillBundle(skillDir);
+        trustGate(`project:${basename(skillDir)}`, bundle.hasExecutableAssets, bundle.bundleHash);
+        if (hasAsset) {
+          const rawAssetPath = typeof parsed.assetPath === "string" ? parsed.assetPath : "";
+          const assetRes = await readBundledSkillAsset(skillDir, rawAssetPath, name);
+          return {
+            content: trustNotice ? `${trustNotice}\n\n${assetRes.content}` : assetRes.content,
+            metadata: { ...assetRes.metadata, ...trustMeta() },
+          };
+        }
+        const { readFileSync } = await import("node:fs");
+        const body = readFileSync(resolved, "utf8");
+        const bundledAssets = await listBundledSkillAssets(skillDir);
+        const bundleFooter = bundledAssets.length
+          ? `\n\n[Skill bundle dir: ${skillDir} | Bundled files: ${bundledAssets.join(", ")} — pass assetPath to loadSkill or read directly.]`
+          : "";
+        layers.push({
+          layer: "project",
+          text: `${body}${bundleFooter}`,
+          meta: { path: resolved, skillDir, ...(bundledAssets.length ? { bundledAssets } : {}) },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          content: `Skill "${name}" could not be read: ${message}`,
+          metadata: { loadSkill: true, resolved: true, name, requestedName: name, path: resolved, readError: message },
+        };
+      }
+    }
+    if (!hasAsset) {
+      for (const layerName of ["space", "personal"] as const) {
+        const resolver = args.remoteSkillLayers?.[layerName];
+        if (!resolver) continue;
+        let hit: SkillLayerHit | null = null;
+        try { hit = await resolver(name); } catch { hit = null; }
+        if (!hit) continue;
+        const off = await rejectDisabledBuiltin(args.agentSkillSource, hit.slug, name, args.resolveAgentSkillSource);
+        if (off) { denial ??= off; continue; }
+        const id = layerName === "space" ? `space:${normalizePinSpaceId(hit.spaceId)}:${hit.slug}` : `personal:${hit.slug}`;
+        trustGate(id, hit.hasExecutableAssets === true, hit.bundleHash);
+        layers.push({
+          layer: layerName,
+          text: hit.body,
+          meta: {
+            slug: hit.slug,
+            ...(hit.bundleHash ? { bundleHash: hit.bundleHash } : {}),
+            ...(hit.recommendedTools?.length ? { recommendedTools: [...hit.recommendedTools] } : {}),
+          },
+        });
+      }
+    }
+    // 系统内置 skill：fs 型宿主无 DB，注册表是内存真值，作为最低优先级层。
+    // 同名用户层（Project/Space/Personal）命中时 Builtin 被遮蔽：既不合并也不读 Builtin 禁用策略
+    // （用户自有 Skill 不受 Builtin disabled 影响）。
+    if (layers.length === 0) {
+      const { resolveBuiltinSkillByName } = await import("ai/skills/builtinSkillRegistry");
       const builtin = resolveBuiltinSkillByName(name);
       if (builtin) {
-        const denied = await rejectDisabledBuiltin(args.agentSkillSource, builtin.slug, name, args.resolveAgentSkillSource);
-        if (denied) return denied;
-        if (Object.hasOwn(parsed, "assetPath") && parsed.assetPath !== undefined) {
+        const off = await rejectDisabledBuiltin(args.agentSkillSource, builtin.slug, name, args.resolveAgentSkillSource);
+        if (off) denial ??= off;
+        else if (hasAsset && layers.length === 0) {
           return {
             content: `Skill "${name}" is a builtin skill and has no bundled filesystem assets (assetPath is only supported for local project skill bundles).`,
             metadata: { loadSkill: true, resolved: false, builtin: true, name, requestedName: name, error: "assetPath_unsupported_for_builtin" },
           };
+        } else if (!hasAsset) {
+          layers.push({
+            layer: "builtin",
+            text: builtin.content,
+            // toolNames 进 metadata：仅提示，宿主据此降级；绝不授权。
+            meta: { builtin: true, ...(builtin.config.toolNames?.length ? { toolNames: [...builtin.config.toolNames] } : {}) },
+          });
         }
-        return {
-          content: `Skill "${name}" loaded inline. Follow its instructions.\n\n${builtin.content}`,
-          // toolNames 进 metadata：回退面已扩到全注册表，其中授工具型 skill
-          // （search-* 等）的工具在本宿主未必接线，宿主可据此降级提示。
-          metadata: {
-            loadSkill: true,
-            resolved: true,
-            name,
-            requestedName: name,
-            builtin: true,
-            ...(builtin.config.toolNames?.length
-              ? { toolNames: [...builtin.config.toolNames] }
-              : {}),
-          },
-        };
       }
+    }
+    if (layers.length === 0) {
+      if (denial) return denial;
       return {
         content: await formatUnknownSkillMessage(args.cwd, name),
         metadata: { loadSkill: true, resolved: false, name, requestedName: name },
       };
     }
-    try {
-      const { readFileSync } = await import("node:fs");
-      const { dirname } = await import("node:path");
-      const skillDir = dirname(resolved);
-      if (Object.hasOwn(parsed, "assetPath") && parsed.assetPath !== undefined) {
-        const rawAssetPath = typeof parsed.assetPath === "string" ? parsed.assetPath : "";
-        return await readBundledSkillAsset(skillDir, rawAssetPath, name);
-      }
-      const body = readFileSync(resolved, "utf8");
-      const bundledAssets = await listBundledSkillAssets(skillDir);
-      const bundleFooter = bundledAssets.length
-        ? `\n\n[Skill bundle dir: ${skillDir} | Bundled files: ${bundledAssets.join(", ")} — pass assetPath to loadSkill or read directly.]`
-        : "";
-      return {
-        content: `Skill "${name}" loaded inline. Follow its instructions.\n\n${body}${bundleFooter}`,
-        metadata: {
-          loadSkill: true,
-          resolved: true,
-          name,
-          requestedName: name,
-          path: resolved,
-          skillDir,
-          ...(bundledAssets.length ? { bundledAssets } : {}),
-        },
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: `Skill "${name}" could not be read: ${message}`,
-        metadata: { loadSkill: true, resolved: true, name, requestedName: name, path: resolved, readError: message },
-      };
-    }
+    const [top, ...rest] = layers as [Layer, ...Layer[]];
+    const content = rest.reduce(
+      (acc, l) => `${acc}\n\n--- [lower-priority layer: ${l.layer}] ---\n${l.text}`,
+      `Skill "${name}" loaded inline. Follow its instructions.${trustNotice ? `\n\n${trustNotice}` : ""}\n\n${top.text}`,
+    );
+    const recommendedTools = [...new Set(layers.flatMap((l) => (l.meta.recommendedTools as string[] | undefined) ?? []))];
+    const toolNames = [...new Set(layers.flatMap((l) => (l.meta.toolNames as string[] | undefined) ?? []))];
+    return {
+      content,
+      metadata: {
+        loadSkill: true,
+        resolved: true,
+        name,
+        requestedName: name,
+        ...top.meta,
+        ...(top.layer === "builtin" ? { builtin: true } : {}),
+        ...(toolNames.length ? { toolNames } : {}),
+        // recommendedTools 仅作提示，宿主不得据此授予权限。
+        ...(recommendedTools.length ? { recommendedTools } : {}),
+        ...(rest.length ? { layers: layers.map((l) => l.layer), merged: true } : {}),
+        ...trustMeta(),
+      },
+    };
   };
 }
 
@@ -700,7 +806,108 @@ async function rejectDisabledBuiltin(source: AgentSkillConfigSource | null | und
   };
 }
 
-async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, agentSkillSource?: AgentSkillConfigSource | null, resolveAgentSkillSource?: () => Promise<AgentSkillConfigSource | null>) {
+/**
+ * 精确引用走远端层（`source: "space" | "personal"`）。
+ *
+ * 与按名合并路径的三点一致、一点不同：
+ * - 一致：禁用策略（`rejectDisabledBuiltin`）、本地信任锁判定、`recommendedTools` 仅提示；
+ * - 不同：只读「我指定的那一条」，命中不了就直接说没找到，绝不回退到按名找最近的技能
+ *   （否则 `/skill@space:xxx` 这类精确引用会静默加载成另一个技能）。
+ */
+async function loadPreciseRemoteSkill(args: {
+  parsed: Record<string, unknown>;
+  source: "space" | "personal";
+  remoteSkillLayers?: RemoteSkillLayers;
+  agentSkillSource?: AgentSkillConfigSource | null;
+  resolveAgentSkillSource?: () => Promise<AgentSkillConfigSource | null>;
+  trustLock?: import("./skillTrustLock.node").TrustLockOptions;
+}) {
+  const { source, parsed } = args;
+  const has = (key: string) => Object.hasOwn(parsed, key);
+  const reject = (reason: string) => ({
+    content: `Skill reference rejected: ${reason}`,
+    metadata: { loadSkill: true, resolved: false, source, error: reason },
+  });
+  const nonEmpty = (value: unknown): value is string =>
+    typeof value === "string" && value.trim().length > 0;
+
+  const resolvePrecise = args.remoteSkillLayers?.resolvePrecise;
+  if (!resolvePrecise) {
+    // 离线 / 未登录：保留「本地只有 Project + Builtin」这句原提示，绝不假装加载成功。
+    return reject(
+      `${source} references need a server identity; this runtime has no remote skill layer wired in, so only local Project + Builtin skills are available.`,
+    );
+  }
+  if (["name", "skillName", "skill", "id", "skillId", "projectBinding", "relativePath", "assetPath"].some(has)) {
+    return reject("mixed skill reference selectors.");
+  }
+
+  let ref: RemoteSkillPreciseRef;
+  if (source === "personal") {
+    if (!nonEmpty(parsed.slug) || has("spaceId") || has("dbKey")) {
+      return reject("personal requires only an exact slug.");
+    }
+    ref = { source, slug: parsed.slug.trim() };
+  } else {
+    const slug = nonEmpty(parsed.slug) ? parsed.slug.trim() : undefined;
+    const spaceId = nonEmpty(parsed.spaceId) ? parsed.spaceId.trim() : undefined;
+    const dbKey = nonEmpty(parsed.dbKey) ? parsed.dbKey.trim() : undefined;
+    if (slug && spaceId) ref = { source, slug, spaceId };
+    else if (!slug && dbKey && !spaceId) ref = { source, dbKey };
+    else return reject("space requires (slug with spaceId) or an exact dbKey.");
+  }
+
+  let hit: SkillLayerHit | null = null;
+  try {
+    hit = await resolvePrecise(ref);
+  } catch {
+    // 网络/服务端异常：与「没找到」同样处理 —— 精确引用宁可说不存在，也不猜。
+    hit = null;
+  }
+  if (!hit) {
+    return {
+      content: `Skill reference not found: no ${source} skill matched this reference on the server.`,
+      metadata: { loadSkill: true, resolved: false, source, error: "remote_not_found" },
+    };
+  }
+
+  const denied = await rejectDisabledBuiltin(args.agentSkillSource, hit.slug, hit.slug, args.resolveAgentSkillSource);
+  if (denied) return { ...denied, metadata: { ...denied.metadata, source } };
+
+  const { checkSkillTrust, trustDeniedMessage } = await import("./skillTrustLock.node");
+  const skillId =
+    source === "space"
+      ? `space:${normalizePinSpaceId(hit.spaceId)}:${hit.slug}`
+      : `personal:${hit.slug}`;
+  const hasExecutable = hit.hasExecutableAssets === true;
+  const decision = checkSkillTrust({
+    skillId,
+    hasExecutableAssets: hasExecutable,
+    bundleHash: hit.bundleHash,
+    lock: args.trustLock,
+  });
+  const trustNotice = decision.ok ? null : trustDeniedMessage(hit.slug, decision);
+  return {
+    content: `Skill "${hit.slug}" loaded inline from the ${source} layer. Follow its instructions.${trustNotice ? `\n\n${trustNotice}` : ""}\n\n${hit.body}`,
+    metadata: {
+      loadSkill: true,
+      resolved: true,
+      source,
+      slug: hit.slug,
+      name: hit.slug,
+      requestedName: hit.slug,
+      ...(hit.spaceId ? { spaceId: hit.spaceId } : {}),
+      ...(hit.bundleHash ? { bundleHash: hit.bundleHash } : {}),
+      // 只有含可执行资产的包才谈得上 executable/trusted；纯文本层不出现这两个字段。
+      ...(hasExecutable
+        ? { executable: decision.ok, trusted: decision.ok, ...(decision.ok ? {} : { trustReason: decision.reason }) }
+        : {}),
+      ...(hit.recommendedTools?.length ? { recommendedTools: [...hit.recommendedTools] } : {}),
+    },
+  };
+}
+
+async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, agentSkillSource?: AgentSkillConfigSource | null, resolveAgentSkillSource?: () => Promise<AgentSkillConfigSource | null>, trustLock?: import("./skillTrustLock.node").TrustLockOptions, remoteSkillLayers?: RemoteSkillLayers) {
   const source = parsed.source;
   const has = (key: string) => Object.hasOwn(parsed, key);
   const reject = (reason: string) => ({
@@ -709,7 +916,16 @@ async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, ag
   });
   const nonEmpty = (value: unknown): value is string =>
     typeof value === "string" && value.trim().length > 0;
-  if (source === "space") return reject("space references are not supported by this local executor.");
+  if (source === "space" || source === "personal") {
+    return loadPreciseRemoteSkill({
+      parsed,
+      source,
+      remoteSkillLayers,
+      agentSkillSource,
+      resolveAgentSkillSource,
+      trustLock,
+    });
+  }
   if (source !== "builtin" && source !== "project") return reject("unknown or missing source.");
   if (["name", "skillName", "skill", "dbKey", "id", "skillId"].some(has)) {
     return reject("mixed skill reference selectors.");
@@ -763,13 +979,35 @@ async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, ag
     if (!statSync(realPath).isFile()) return reject("SKILL.md is not a file.");
     const { dirname } = await import("node:path");
     const skillDir = dirname(realPath);
+    let trustNotice: string | null = null;
+    let trustReason: string | undefined;
+    let trustExec: boolean | undefined;
+    const trustMeta = () =>
+      trustExec === undefined ? {} : { executable: trustExec, trusted: trustExec, ...(trustReason ? { trustReason } : {}) };
+    {
+      const { checkSkillTrust, computeLocalSkillBundle, trustDeniedMessage } = await import("./skillTrustLock.node");
+      const bundle = computeLocalSkillBundle(skillDir);
+      const decision = checkSkillTrust({
+        skillId: `project:${basename(skillDir)}`,
+        hasExecutableAssets: bundle.hasExecutableAssets,
+        bundleHash: bundle.bundleHash,
+        lock: trustLock,
+      });
+      if (!decision.ok) {
+        trustNotice = trustDeniedMessage(parsed.relativePath, decision);
+        trustReason = decision.reason;
+      }
+      if (bundle.hasExecutableAssets) trustExec = decision.ok;
+    }
     if (has("assetPath") && parsed.assetPath !== undefined) {
       const rawAssetPath = typeof parsed.assetPath === "string" ? parsed.assetPath : "";
       const assetRes = await readBundledSkillAsset(skillDir, rawAssetPath, parsed.relativePath);
       return {
         ...assetRes,
+        content: trustNotice ? `${trustNotice}\n\n${assetRes.content}` : assetRes.content,
         metadata: {
           ...assetRes.metadata,
+          ...trustMeta(),
           source,
           projectBinding: parsed.projectBinding,
           relativePath: parsed.relativePath,
@@ -782,9 +1020,10 @@ async function loadPreciseSkill(cwd: string, parsed: Record<string, unknown>, ag
       ? `\n\n[Skill bundle dir: ${skillDir} | Bundled files: ${bundledAssets.join(", ")} — pass assetPath to loadSkill or read directly.]`
       : "";
     return {
-      content: `Skill "${parsed.relativePath}" loaded inline. Follow its instructions.\n\n${body}${bundleFooter}`,
+      content: `Skill "${parsed.relativePath}" loaded inline. Follow its instructions.${trustNotice ? `\n\n${trustNotice}` : ""}\n\n${body}${bundleFooter}`,
       metadata: {
         loadSkill: true, resolved: true, source, projectBinding: parsed.projectBinding,
+        ...trustMeta(),
         relativePath: parsed.relativePath, path: realPath, skillDir,
         ...(bundledAssets.length ? { bundledAssets } : {}),
       },

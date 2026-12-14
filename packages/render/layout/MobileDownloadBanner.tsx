@@ -22,9 +22,14 @@ export const MobileDownloadBanner: React.FC = () => {
       return;
     }
 
-    const isDismissed =
-      typeof window !== "undefined" &&
-      window.localStorage.getItem("nolo-mobile-download-banner-dismissed") === "true";
+    let isDismissed = false;
+    try {
+      isDismissed =
+        typeof window !== "undefined" &&
+        window.localStorage.getItem("nolo-mobile-download-banner-dismissed") === "true";
+    } catch {
+      isDismissed = false;
+    }
 
     if (isDismissed) {
       setVisible(false);
@@ -45,8 +50,12 @@ export const MobileDownloadBanner: React.FC = () => {
 
   const handleDismiss = () => {
     setVisible(false);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("nolo-mobile-download-banner-dismissed", "true");
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("nolo-mobile-download-banner-dismissed", "true");
+      }
+    } catch {
+      // Ignore storage quota / privacy mode failures
     }
   };
 

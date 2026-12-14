@@ -23,7 +23,6 @@
 
 import {
   closeSync,
-  existsSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -510,8 +509,3 @@ function settleExisting(
   return { entry: existing, created: false, duplicate: true, ack: readAck(dirs, keyHash) };
 }
 
-/** True when a delivered entry is recorded in the mailbox (used by `--status`). */
-export function notificationExists(dirs: DialogNotifyDirs, idempotencyKey: string): boolean {
-  if (!existsSync(dirs.dialogDir)) return false;
-  return readNotificationEntry(dirs, keyHashFor(idempotencyKey)) !== null;
-}

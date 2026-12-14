@@ -58,19 +58,6 @@ export function isInstaboxBillingPolicy(mode: unknown): mode is InstaboxBillingP
   return mode === "free-only" || mode === "allow-paid";
 }
 
-export function assertInstaboxBillingPolicy(
-  billingPolicy: InstaboxBillingPolicy,
-  account?: { isPaid?: boolean; kind?: string; accountKind?: string }
-): void {
-  const isPaid =
-    account?.isPaid === true ||
-    account?.kind === "paid" ||
-    account?.accountKind === "paid";
-  if (isPaid && billingPolicy !== "allow-paid") {
-    fail("paid_account_disallowed", "付费 Instabox 账号需显式 --instabox-allow-paid");
-  }
-}
-
 export type ParsedInstaboxRunConfig = {
   bindingId: string;
   freeCreateEvidenceId: string;

@@ -34,6 +34,9 @@ function ToastItem({ toast }: { toast: InternalToast }) {
 
   return (
     <div
+      role={type === "error" ? "alert" : "status"}
+      aria-live={type === "error" ? "assertive" : "polite"}
+      aria-atomic="true"
       className={`toast-root ${stylex.props(toastStyles.root).className ?? ""}`}
       data-starting-style={toast.phase === "entering" ? "" : undefined}
       data-ending-style={toast.phase === "exiting" ? "" : undefined}
@@ -117,7 +120,11 @@ export function MyToastRegion() {
 
   if (!mounted) return null;
   return createPortal(
-    <div {...stylex.props(toastStyles.viewport)}>
+    <div
+      role="region"
+      aria-label="Notifications"
+      {...stylex.props(toastStyles.viewport)}
+    >
       <ToastList />
     </div>,
     document.body,

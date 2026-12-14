@@ -8,7 +8,11 @@ import type { AgentRuntimeCapabilityFacts } from "agent-runtime/runtimeFacts";
 
 export type DesktopAgentRuntimeEnv = Record<string, string | undefined>;
 
-function hasDesktopLevelDbPersistence(env: DesktopAgentRuntimeEnv) {
+function hasDesktopLocalPersistence(env: DesktopAgentRuntimeEnv) {
+  const driver = env.NOLO_SERVER_AUTHORITY_DRIVER?.trim().toLowerCase();
+  if (driver && driver !== "sqlite" && driver !== "level") {
+    return false;
+  }
   return Boolean(env.NOLO_SERVER_DB_PATH?.trim());
 }
 
@@ -19,15 +23,18 @@ function hasDesktopProviderRequestEndpoint(env: DesktopAgentRuntimeEnv) {
 export function describeDesktopAgentRuntimeHostFacts(
   env: DesktopAgentRuntimeEnv
 ): AgentRuntimeCapabilityFacts {
-  const hasLevelDbPersistence = hasDesktopLevelDbPersistence(env);
+  const hasLocalPersistence = hasDesktopLocalPersistence(env);
   const hasProviderRequestEndpoint = hasDesktopProviderRequestEndpoint(env);
 
   return {
     host: "desktop",
     capabilities: [
-      ...(hasLevelDbPersistence ? ["leveldb-agent-config"] : []),
+      // Retain historical `leveldb-*` capability identifiers for backward
+      // compatibility with `agent-runtime/runtimeFacts` and existing callers
+      // across both default SQLite (`authority.sqlite`) and rollback LevelDB.
+      ...(hasLocalPersistence ? ["leveldb-agent-config"] : []),
       ...(hasProviderRequestEndpoint ? ["local-provider"] : []),
-      ...(hasLevelDbPersistence ? ["leveldb-persistence"] : []),
+      ...(hasLocalPersistence ? ["leveldb-persistence"] : []),
     ],
     serverFallbackAvailable: true,
   };

@@ -25,6 +25,26 @@ Options:
 `);
 }
 
+function readConfirmationAnswer(): Promise<string> {
+  return new Promise<string>((resolve) => {
+    let settled = false;
+    const finish = (value: string) => {
+      if (settled) return;
+      settled = true;
+      process.stdin.off("data", onData);
+      process.stdin.off("end", onEnd);
+      process.stdin.pause();
+      resolve(value.trim().toLowerCase());
+    };
+    const onData = (chunk: string | Buffer) => finish(chunk.toString());
+    const onEnd = () => finish("");
+    process.stdin.setEncoding("utf-8");
+    process.stdin.once("data", onData);
+    process.stdin.once("end", onEnd);
+    process.stdin.resume();
+  });
+}
+
 export async function runAppDeleteCommand(args: string[], deps: AppCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     printAppDeleteUsage();
@@ -45,14 +65,7 @@ export async function runAppDeleteCommand(args: string[], deps: AppCommandDeps):
   if (!skipConfirm) {
     const target = name ? `name="${name}"` : `appId="${appId}"`;
     process.stdout.write(t("app.deleteConfirm", target));
-    const answer = await new Promise<string>((resolve) => {
-      let data = "";
-      process.stdin.setEncoding("utf-8");
-      process.stdin.once("data", (chunk) => {
-        data = chunk.toString();
-        resolve(data.trim().toLowerCase());
-      });
-    });
+    const answer = await readConfirmationAnswer();
     if (answer !== "y" && answer !== "yes") {
       process.stdout.write(t("app.deleteCancelled"));
       return 0;

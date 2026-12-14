@@ -179,9 +179,16 @@ export const resolveRecentRelationshipRecap = async (input: {
   currentSpaceId?: string;
   limit?: number;
 }): Promise<RecentRelationshipRecapResolution> => {
-  const { db, userId, agentKey, currentSpaceId, limit = 40 } = input;
+  const { db, userId, agentKey, currentSpaceId } = input;
+  const limit =
+    input.limit === undefined
+      ? 40
+      : Number.isFinite(input.limit)
+        ? Math.floor(input.limit)
+        : 0;
   if (!db) return { recap: null, reason: "no-db" };
   if (!userId || !agentKey) return { recap: null, reason: "missing-input" };
+  if (limit <= 0) return { recap: null, reason: "no-match" };
 
   const range = createDialogKey.rangeOfUser(userId);
   const matches: RecentDialogLike[] = [];

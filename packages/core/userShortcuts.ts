@@ -8,7 +8,6 @@ export const USER_SHORTCUTS_MAX_ITEMS = 12;
 export const USER_SHORTCUTS_DB_KEY_PREFIX = "user-shortcuts:";
 
 export const USER_SHORTCUT_TYPES = ["agent", "page", "table", "app", "dialog"] as const;
-export type UserShortcutType = (typeof USER_SHORTCUT_TYPES)[number];
 
 export interface UserShortcutIcon {
   kind: "emoji" | "lucide";
@@ -36,11 +35,6 @@ function normalizeShortcutIcon(raw: unknown): UserShortcutIcon | null | undefine
     return { kind, value };
   }
   return undefined;
-}
-
-export interface UserShortcutsResponse {
-  items: UserShortcut[];
-  updatedAt: number | null;
 }
 
 export function userShortcutsDbKey(userId: string): string {

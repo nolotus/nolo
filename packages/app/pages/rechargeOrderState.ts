@@ -198,15 +198,21 @@ export function decideConfirmPoll(input: {
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const getStorage = (storage?: StorageLike | null): StorageLike | null => {
+const resolveBrowserStorage = (
+  kind: "sessionStorage" | "localStorage",
+  storage?: StorageLike | null
+): StorageLike | null => {
   if (storage !== undefined) return storage;
   if (typeof window === "undefined") return null;
   try {
-    return window.sessionStorage;
+    return window[kind];
   } catch {
     return null;
   }
 };
+
+const getStorage = (storage?: StorageLike | null): StorageLike | null =>
+  resolveBrowserStorage("sessionStorage", storage);
 
 // ---------- 同 bundle 内的快照变更订阅 ----------
 
@@ -377,18 +383,7 @@ export function saveTransferWaiting(
   snapshot: TransferWaitingSnapshot,
   storage?: StorageLike | null
 ): void {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window === "undefined"
-        ? null
-        : (() => {
-            try {
-              return window.localStorage;
-            } catch {
-              return null;
-            }
-          })();
+  const target = resolveBrowserStorage("localStorage", storage);
   if (!target) return;
   try {
     target.setItem(TRANSFER_WAITING_STORAGE_KEY, JSON.stringify(snapshot));
@@ -400,43 +395,29 @@ export function saveTransferWaiting(
 export function readTransferWaiting(
   storage?: StorageLike | null
 ): TransferWaitingSnapshot | null {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window === "undefined"
-        ? null
-        : (() => {
-            try {
-              return window.localStorage;
-            } catch {
-              return null;
-            }
-          })();
+  const target = resolveBrowserStorage("localStorage", storage);
   if (!target) return null;
   try {
     const raw = target.getItem(TRANSFER_WAITING_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as TransferWaitingSnapshot;
-    if (!parsed || typeof parsed.startedAt !== "number") return null;
-    return parsed;
+    const parsed = JSON.parse(raw) as Partial<TransferWaitingSnapshot> | null;
+    if (
+      !parsed ||
+      typeof parsed.startedAt !== "number" ||
+      !Number.isFinite(parsed.startedAt) ||
+      typeof parsed.username !== "string" ||
+      typeof parsed.method !== "string"
+    ) {
+      return null;
+    }
+    return parsed as TransferWaitingSnapshot;
   } catch {
     return null;
   }
 }
 
 export function clearTransferWaiting(storage?: StorageLike | null): void {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window === "undefined"
-        ? null
-        : (() => {
-            try {
-              return window.localStorage;
-            } catch {
-              return null;
-            }
-          })();
+  const target = resolveBrowserStorage("localStorage", storage);
   if (!target) return;
   try {
     target.removeItem(TRANSFER_WAITING_STORAGE_KEY);

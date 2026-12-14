@@ -105,9 +105,8 @@ export function buildPrlimitArgs(limits: ReadOnlySandboxLimits): string[] {
   ];
 }
 
-/** Exit status the kernel produces for SIGXCPU (128 + 24) or SIGKILL (128 + 9). */
+/** Exit status the kernel produces for SIGXCPU (128 + 24). */
 export const SIGXCPU_EXIT_CODE = 152;
-export const SIGKILL_EXIT_CODE = 137;
 
 /** Only CPU exhaustion is attributable from the exit status. */
 export function attributeLimitFromExit(

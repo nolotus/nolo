@@ -58,6 +58,10 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const activeStreamRef = useRef<MediaStream | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+  const sendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const chunksRef = useRef<Blob[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -98,6 +102,11 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      activeStreamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
       recordingStartRef.current = Date.now();
@@ -150,6 +159,8 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
       recorder.onstop = async () => {
         cleanupVad();
         stream.getTracks().forEach((t) => t.stop());
+        if (activeStreamRef.current === stream) activeStreamRef.current = null;
+        if (!mountedRef.current) return;
         setIsRecording(false);
         if (!chunksRef.current.length) {
           toast.error("未录到声音，请重试");
@@ -173,11 +184,15 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
         });
         const reader = new FileReader();
         reader.onloadend = async () => {
+          if (!mountedRef.current) return;
           if (typeof reader.result !== "string") {
             toast.error("语音编码失败，请重试");
             setIsProcessing(false);
             return;
           }
+          transcribeAbortRef.current?.abort();
+          const controller = new AbortController();
+          transcribeAbortRef.current = controller;
           try {
             let data: any = null;
             let lastError: Error | null = null;
@@ -194,6 +209,7 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
                   language,
                   ...(dialogId ? { dialogId } : {}),
                 }),
+                signal: controller.signal,
               });
 
               const contentType = res.headers.get("content-type") || "";
@@ -226,6 +242,7 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
             if (!data) throw lastError ?? new Error("语音转文字失败");
 
             const transcript = asTrimmedString(data?.text);
+            if (!mountedRef.current || controller.signal.aborted) return;
             if (!transcript) {
               toast.error("未识别到语音内容");
               return;
@@ -233,13 +250,21 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
             onTranscribed(transcript);
             // 自动发送：先等 React 一帧更新 state，再调用发送
             if (onSend) {
-              setTimeout(() => onSend(transcript), 0);
+              if (sendTimerRef.current !== null) clearTimeout(sendTimerRef.current);
+              sendTimerRef.current = setTimeout(() => {
+                sendTimerRef.current = null;
+                if (mountedRef.current) onSend(transcript);
+              }, 0);
             }
           } catch (err) {
+            if (!mountedRef.current || controller.signal.aborted) return;
             console.error("[VoiceInput] transcription failed:", err);
             toast.error("语音转文字失败，请重试");
           } finally {
-            setIsProcessing(false);
+            if (transcribeAbortRef.current === controller) {
+              transcribeAbortRef.current = null;
+            }
+            if (mountedRef.current) setIsProcessing(false);
           }
         };
         reader.readAsDataURL(blob);
@@ -255,7 +280,24 @@ const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
   }, [currentDialogKey, currentServer, language, token, onTranscribed, onSend, stopRecording, cleanupVad]);
 
   // 组件卸载时清理
-  useEffect(() => () => { cleanupVad(); }, [cleanupVad]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanupVad();
+      transcribeAbortRef.current?.abort();
+      transcribeAbortRef.current = null;
+      if (sendTimerRef.current !== null) {
+        clearTimeout(sendTimerRef.current);
+        sendTimerRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+      activeStreamRef.current?.getTracks().forEach((t) => t.stop());
+      activeStreamRef.current = null;
+    };
+  }, [cleanupVad]);
 
   const handleClick = useCallback(() => {
     if (isProcessing) return;

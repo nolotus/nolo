@@ -58,8 +58,10 @@ export async function executeRevokeSessionsFlow(
 
   const currentTokenPayload = parseToken(input.currentToken);
   const currentTokenVersion =
-    typeof currentTokenPayload?.tokenVersion === "number"
-      ? Math.max(0, Math.floor(currentTokenPayload.tokenVersion))
+    typeof currentTokenPayload?.tokenVersion === "number" &&
+    Number.isSafeInteger(currentTokenPayload.tokenVersion) &&
+    currentTokenPayload.tokenVersion >= 0
+      ? currentTokenPayload.tokenVersion
       : 0;
 
   const verificationToken = signToken(
@@ -91,11 +93,22 @@ export async function executeRevokeSessionsFlow(
     );
   }
 
-  const data = await response.json();
-  const nextTokenVersion = Math.max(
-    0,
-    Math.floor(asOptionalFiniteNumber(data?.tokenVersion) ?? 0)
-  );
+  let data: { tokenVersion?: unknown } | null = null;
+  try {
+    data = (await response.json()) as { tokenVersion?: unknown } | null;
+  } catch {
+    throw new Error("revoke_failed");
+  }
+
+  const rawNextVersion = asOptionalFiniteNumber(data?.tokenVersion);
+  if (
+    rawNextVersion === undefined ||
+    !Number.isSafeInteger(rawNextVersion) ||
+    rawNextVersion <= currentTokenVersion
+  ) {
+    throw new Error("revoke_failed");
+  }
+  const nextTokenVersion = rawNextVersion;
 
   const nextToken = signToken(
     buildPersistentAuthTokenPayload(

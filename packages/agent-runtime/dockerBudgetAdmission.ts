@@ -48,8 +48,6 @@ import type { DockerBrowserQuotaResult } from "./dockerBrowserQuota";
 
 export const NANO_USD_PER_USD = 1_000_000_000n;
 export const NANO_USD_PER_MICRO_USD = 1_000n;
-export const NANO_USD_PER_CENT = 10_000_000n;
-
 export const DEFAULT_MAX_TTL_SECONDS = 86_400; // 24 hours
 export const DEFAULT_MAX_STALENESS_MS = 5 * 60 * 1000; // 5 minutes
 export const DEFAULT_CLOCK_SKEW_TOLERANCE_MS = 5_000; // 5 seconds

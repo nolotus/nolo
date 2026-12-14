@@ -7,7 +7,19 @@ import { isCliProvider } from "./cliProviders";
 
 type CliChatAction = "start" | "turn" | "get" | "close";
 
-type CliChatRequestBase = {
+export type CliChatImageInput = {
+  source: string;
+  mimeType?: string;
+};
+
+export type CliChatResourceInput = {
+  source: string;
+  name?: string;
+  mimeType?: string;
+  text?: string;
+};
+
+export type CliChatRequestBase = {
   cliProvider?: CliProvider;
   model?: string;
   systemPrompt?: string;
@@ -19,7 +31,28 @@ type CliChatRequestBase = {
   maxTokens?: number;
   enableThinking?: boolean;
   thinkingBudget?: number;
+  dialogId?: string;
+  agentKey?: string;
+  agentConfig?: Record<string, unknown>;
+  cwd?: string;
+  yolo?: boolean;
+  interactiveApproval?: boolean;
+  imageInputs?: CliChatImageInput[];
+  resourceInputs?: CliChatResourceInput[];
 };
+
+function pickCliChatParityFields(args: CliChatRequestBase) {
+  return {
+    dialogId: args.dialogId,
+    agentKey: args.agentKey,
+    agentConfig: args.agentConfig,
+    cwd: args.cwd,
+    yolo: args.yolo,
+    interactiveApproval: args.interactiveApproval,
+    imageInputs: args.imageInputs,
+    resourceInputs: args.resourceInputs,
+  };
+}
 
 function getCliChatRequestConfig(thunkApi: any) {
   const state = thunkApi.getState() as RootState;
@@ -77,6 +110,7 @@ export async function startCliChatSession(
       maxTokens: args.maxTokens,
       enableThinking: args.enableThinking,
       thinkingBudget: args.thinkingBudget,
+      ...pickCliChatParityFields(args),
     });
   return response.json();
 }
@@ -118,6 +152,17 @@ export async function runCliChatTurnNonStreaming(
       sessionId: args.sessionId,
       prompt: args.prompt,
       model: args.model,
+      cliProvider: args.cliProvider,
+      systemPrompt: args.systemPrompt,
+      reasoningEffort: args.reasoningEffort,
+      temperature: args.temperature,
+      topP: args.topP,
+      frequencyPenalty: args.frequencyPenalty,
+      presencePenalty: args.presencePenalty,
+      maxTokens: args.maxTokens,
+      enableThinking: args.enableThinking,
+      thinkingBudget: args.thinkingBudget,
+      ...pickCliChatParityFields(args),
       stream: false,
     },
     signal,
@@ -141,6 +186,8 @@ export function createCliChatTurnStream(
           sessionId: args.sessionId,
           prompt: args.prompt,
           model: args.model,
+          cliProvider: args.cliProvider,
+          systemPrompt: args.systemPrompt,
           reasoningEffort: args.reasoningEffort,
           temperature: args.temperature,
           topP: args.topP,
@@ -149,6 +196,7 @@ export function createCliChatTurnStream(
           maxTokens: args.maxTokens,
           enableThinking: args.enableThinking,
           thinkingBudget: args.thinkingBudget,
+          ...pickCliChatParityFields(args),
         }
       : {
           prompt: args.prompt,
@@ -163,6 +211,7 @@ export function createCliChatTurnStream(
           maxTokens: args.maxTokens,
           enableThinking: args.enableThinking,
           thinkingBudget: args.thinkingBudget,
+          ...pickCliChatParityFields(args),
         },
     signal,
   );

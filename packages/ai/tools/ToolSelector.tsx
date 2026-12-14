@@ -5,11 +5,10 @@ import type React from "react";
 import { useMemo } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
-  toolDescriptions,
-  toolDefinitionsByName,
+  toolCatalogMeta,
   type ToolUiGroup,
   TOOL_GROUP_META,
-} from "ai/tools";
+} from "ai/tools/toolCatalogMeta";
 import { isToolVisibleInUi } from "ai/tools/toolVisibility";
 import { TOOL_PACKS, FORCED_TOOLS } from "ai/tools/toolPacks";
 import { Checkbox } from "render/web/form/Checkbox";
@@ -94,12 +93,11 @@ const buildGroupedOptions = (): GroupedOptions => {
     {} as GroupedOptions
   );
 
-  Object.entries(toolDescriptions).forEach(([id, info]) => {
+  Object.entries(toolCatalogMeta).forEach(([id, info]) => {
     if (!isToolVisibleInUi(id)) return;
-    const def = toolDefinitionsByName[id];
     const rawGroup: ToolUiGroup =
-      (def?.uiGroup as ToolUiGroup | undefined) ??
-      inferGroupFromCategory((info as any).category);
+      info.uiGroup ??
+      inferGroupFromCategory(info.category);
 
     // 再做一层兜底，防止未来 uiGroup 写错时崩溃
     const safeGroup: ToolUiGroup = (grouped as any)[rawGroup]

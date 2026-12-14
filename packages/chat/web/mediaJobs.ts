@@ -16,8 +16,6 @@ export { normalizeMediaConfirmExecutionRevision };
  */
 export const SUPPORTED_MEDIA_TARGET_LANGS = MEDIA_TARGET_LANG_CODES;
 
-export type SupportedMediaTargetLang = (typeof SUPPORTED_MEDIA_TARGET_LANGS)[number];
-
 export function normalizeMediaTargetLang(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const code = raw.trim().toLowerCase();

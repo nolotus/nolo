@@ -263,14 +263,71 @@ export const resolveShareAuthorIdentity = (args: {
 
 // ── Sanitization ────────────────────────────────────────────────────
 
-const SENSITIVE_FIELDS = ["apiKey", "secret", "password"] as const;
+const SENSITIVE_FIELD_NAMES = new Set([
+  "apikey",
+  "api_key",
+  "secret",
+  "password",
+  "passwd",
+  "accesstoken",
+  "access_token",
+  "refreshtoken",
+  "refresh_token",
+  "privatekey",
+  "private_key",
+  "signingkey",
+  "signing_key",
+  "sessiontoken",
+  "session_token",
+  "tokenhash",
+  "passcodehash",
+  "authtoken",
+  "auth_token",
+]);
+
+const MAX_SANITIZE_DEPTH = 12;
+
+const sanitizeValue = (
+  value: unknown,
+  depth: number,
+  ancestors: WeakSet<object>,
+): unknown => {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  // Fail closed beyond MAX_SANITIZE_DEPTH or on cyclic back-edges: never return unsanitized objects.
+  if (depth > MAX_SANITIZE_DEPTH || ancestors.has(value)) {
+    return undefined;
+  }
+
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const sanitizedArray: unknown[] = [];
+      for (const item of value) {
+        const sanitized = sanitizeValue(item, depth + 1, ancestors);
+        if (sanitized !== undefined) {
+          sanitizedArray.push(sanitized);
+        }
+      }
+      return sanitizedArray;
+    }
+
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_FIELD_NAMES.has(key.toLowerCase())) continue;
+      const sanitized = sanitizeValue(val, depth + 1, ancestors);
+      if (sanitized !== undefined) {
+        result[key] = sanitized;
+      }
+    }
+    return result;
+  } finally {
+    ancestors.delete(value);
+  }
+};
 
 export const sanitizeShareData = (
   data: Record<string, unknown>
-): Record<string, unknown> => {
-  const snapshot = { ...data };
-  for (const field of SENSITIVE_FIELDS) {
-    delete snapshot[field];
-  }
-  return snapshot;
-};
+): Record<string, unknown> =>
+  (sanitizeValue(data, 0, new WeakSet<object>()) as Record<string, unknown>) ?? {};

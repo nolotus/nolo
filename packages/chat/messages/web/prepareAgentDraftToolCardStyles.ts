@@ -153,21 +153,6 @@ export const prepareAgentDraftToolCardStyles = stylex.create({
       "@media (max-width: 640px)": "1 1 0",
     },
   },
-  actionPrimary: {
-    backgroundColor: {
-      default: "var(--primary, #2563eb)",
-      ":hover": "var(--primaryHover, #1d4ed8)",
-    },
-    borderColor: {
-      default: "var(--primary, #2563eb)",
-      ":hover": "var(--primaryHover, #1d4ed8)",
-    },
-    color: "var(--primaryText, #ffffff)",
-  },
-  actionPrimaryDisabled: {
-    cursor: "not-allowed",
-    opacity: 0.6,
-  },
   actionSecondary: {
     backgroundColor: {
       default: "var(--surfaceInteractive, var(--background, #ffffff))",

@@ -19,7 +19,7 @@ import { asOptionalTrimmedString } from "core/optionalString";
  *
  * Accepts bare ids (`abc`), prefixed keys (`space-abc`), or space page URLs
  * (`https://host/space/abc`, `https://host/space/space-abc`). Returns `""`
- * for empty input or URLs that are not `/space/<id>` paths.
+ * for empty input, malformed URLs/percent-encoding, or non-`/space/<id>` URLs.
  */
 export function normalizeSpaceIdInput(rawInput: string): string {
   const raw = rawInput.trim();
@@ -27,14 +27,19 @@ export function normalizeSpaceIdInput(rawInput: string): string {
 
   let candidate = raw;
   if (raw.startsWith("http://") || raw.startsWith("https://")) {
-    const match = new URL(raw).pathname.match(/^\/space\/([^/?#]+)/);
-    if (!match?.[1]) return "";
-    candidate = decodeURIComponent(match[1]);
+    try {
+      const match = new URL(raw).pathname.match(/^\/space\/([^/?#]+)/);
+      if (!match?.[1]) return "";
+      candidate = decodeURIComponent(match[1]).trim();
+    } catch {
+      return "";
+    }
   }
 
-  return candidate.startsWith("space-")
+  const stripped = candidate.startsWith("space-")
     ? candidate.slice("space-".length)
     : candidate;
+  return stripped.trim();
 }
 
 export function buildSpaceLookup(rawInput: string) {

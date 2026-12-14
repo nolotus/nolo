@@ -52,4 +52,35 @@ async function render() {
   }
 }
 
+// Standing session grants: show count when any exist and offer revoke-all.
+// Grants live in chrome.storage.session; revoking clears them immediately.
+async function renderSessionTrust() {
+  try {
+    const area = chrome?.storage?.session;
+    if (!area?.get) return;
+    const stored = await area.get("noloConnectorApprovalGrants");
+    const list = stored?.["noloConnectorApprovalGrants"];
+    const now = Date.now();
+    const live = Array.isArray(list) ? list.filter((e) => e && typeof e.expiresAt === "number" && e.expiresAt > now) : [];
+    const box = document.getElementById("session-trust");
+    const label = document.getElementById("session-trust-label");
+    const revoke = document.getElementById("revoke-trust");
+    if (!box) return;
+    if (live.length === 0) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    if (label) label.textContent = t("popupSessionTrust", `Session trust active for ${live.length} site control(s). They will not ask again until the browser closes.`, [String(live.length)]);
+    if (revoke) {
+      revoke.textContent = t("popupRevokeTrust", "Revoke session trust");
+      revoke.onclick = async () => {
+        try { await chrome.runtime.sendMessage({ type: "revoke_session_trust" }); } catch {}
+        box.hidden = true;
+      };
+    }
+  } catch {}
+}
+
 void render();
+void renderSessionTrust();

@@ -41,6 +41,9 @@ export const resolveChapterKeyTarget = (
     return null;
   }
   if (isEditableTarget(event.target)) return null;
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total <= 0 || index < 0 || index >= total) {
+    return null;
+  }
   if (event.key === "ArrowLeft") return index > 0 ? index - 1 : null;
   if (event.key === "ArrowRight") return index < total - 1 ? index + 1 : null;
   return null;

@@ -158,6 +158,12 @@ export const authRoutes = {
       createPath: (params: RouteParams) =>
         `${API_VERSION}/users/${params.userId}/admin-permissions`,
     },
+    adminEmailPreferences: {
+      path: `${API_VERSION}/users/:userId/email-preferences`,
+      method: "PUT" as const,
+      createPath: (params: RouteParams) =>
+        `${API_VERSION}/users/${params.userId}/email-preferences`,
+    },
     sendEmail: {
       path: `${API_VERSION}/users/send-email`,
       method: "POST" as const,

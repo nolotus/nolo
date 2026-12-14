@@ -168,21 +168,22 @@ function IframeArtifactBlock({
     return new URL("/artifact-runtime", window.location.origin).toString();
   }, []);
 
-  const postedRuntimeRef = useRef<Window | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const postRenderCode = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe?.contentWindow || !buildResult.code) return;
-    postedRuntimeRef.current = iframe.contentWindow;
+    const latestData = dataRef.current;
     iframe.contentWindow.postMessage(
       {
         source: "nolo-artifact-host",
         type: "render",
         code: `${buildResult.code}\n//# sourceURL=nolo-artifact.js`,
-        ...(data === undefined ? {} : { data }),
+        ...(latestData === undefined ? {} : { data: latestData }),
       },
       "*"
     );
-  }, [buildResult.code, data]);
+  }, [buildResult.code]);
 
   useEffect(() => {
     if (!ready || data === undefined) return;

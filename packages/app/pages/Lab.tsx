@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./Lab.css";
 import React, { useState } from "react";
 import { object, string, pipe, minLength, email, number, minValue, maxValue, optional } from "valibot";
@@ -34,6 +35,7 @@ interface FormData {
 }
 
 const Lab = () => {
+  useRouteStylesheet("workspace-pages.css");
   const theme = useWebTheme();
   const form = useForm<FormData>({
     schema: object({

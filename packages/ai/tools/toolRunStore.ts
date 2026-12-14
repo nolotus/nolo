@@ -208,18 +208,6 @@ export function toolRunFailed(payload: {
   }
 }
 
-export function resetToolRunsForMessage(payload: { messageId: string }): void {
-  const { messageId } = payload;
-  let changed = false;
-  for (const [id, run] of runsById) {
-    if (run.messageId === messageId) {
-      runsById.delete(id);
-      changed = true;
-    }
-  }
-  if (changed) notify();
-}
-
 export function resetAllToolRuns(): void {
   if (runsById.size === 0) return;
   runsById.clear();

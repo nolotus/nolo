@@ -58,10 +58,12 @@ export const fetchSpaceSidebarState = createAsyncThunk(
 );
 
 export const SPACE_SWITCH_TIMEOUT_MS = 10_000;
+let changeSpaceRequestSeq = 0;
 
 export const changeSpace = createAsyncThunk(
   "space/changeSpace",
   async (arg: any, thunkAPI: any) => {
+    const requestSeq = ++changeSpaceRequestSeq;
     // pending 副作用：必须在 async 体开头同步执行，保持原 pending reducer 的即时性。
     const newSpaceId = normalizeSpaceId(arg);
     if (getCurrentSpaceIdRaw() !== newSpaceId) {
@@ -93,6 +95,7 @@ export const changeSpace = createAsyncThunk(
           );
         }),
       ]);
+      if (requestSeq !== changeSpaceRequestSeq) return payload;
       setCurrentSpaceBoth(payload.spaceId, payload.spaceData);
       setMembershipLoaded();
       setCollapsedCategoriesUi(
@@ -101,9 +104,11 @@ export const changeSpace = createAsyncThunk(
       );
       return payload;
     } catch (error) {
-      setMembershipRejected(errorMessage(error) || "切换空间失败", false);
-      setCurrentSpaceBoth(null, null);
-      setCollapsedCategoriesUi({}, null);
+      if (requestSeq === changeSpaceRequestSeq) {
+        setMembershipRejected(errorMessage(error) || "切换空间失败", false);
+        setCurrentSpaceBoth(null, null);
+        setCollapsedCategoriesUi({}, null);
+      }
       throw error;
     } finally {
       // Normal switches settle in tens of ms; without this the 10s timer keeps

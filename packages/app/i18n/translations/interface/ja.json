@@ -20,7 +20,10 @@
     "bindingHint": "現在のアカウントに Google を連携します。同じメールアドレスでも自動的にアカウントは統合されません。",
     "failed": "Google ログインを完了できませんでした。現在のアカウントは切り替わっていません。もう一度お試しください。",
     "back": "アカウントに戻る",
-    "revokeDescription": "パスワードを使わず Google で本人確認します。既存のセッションは無効化されますが、Google との連携は維持されます。再ログインが必要です。"
+    "revokeDescription": "パスワードを使わず Google で本人確認します。既存のセッションは無効化されますが、Google との連携は維持されます。再ログインが必要です。",
+    "existingEmailTitle": "新しい Google アカウントを作成しました",
+    "existingEmailNotice": "このメールアドレスは別の既存アカウントでも使用されています。Google ログインにより新しいアカウントが作成され、既存アカウントのデータや残高は自動統合されません。既存アカウントを使う場合はログアウト後に元のユーザー名とパスワードでログインし、セキュリティ設定から Google を連携してください。旧アカウントの通知メールは、メール下部のリンクからログイン不要で配信停止できます。",
+    "existingEmailContinue": "新しいアカウントで続行"
   },
   "all_sources": "すべてのソース",
   "source_platform": "プラットフォーム課金",
@@ -1808,7 +1811,7 @@
   "command_palette_hint_navigate": "ナビゲーション",
   "command_palette_hint_open": "開く",
   "command_palette_loading_plaza": "AI 広場を読み込んでいます…",
-  "command_palette_placeholder": "お気に入り、スペース、最近の項目、AI を検索…",
+  "command_palette_placeholder": "スペース、最近の項目、AI、コマンドを検索…",
   "copy": "コピー",
   "search": "検索",
   "communityShares": "コミュニティ共有",

@@ -118,29 +118,38 @@ export function addNotification(item: AppNotification): void {
   bump();
 }
 
-export function markNotificationRead(args: { id: string; readAt: number }): void {
-  const item = state.items.find((entry) => entry.id === args.id);
-  if (!item) return;
-  item.read = true;
-  item.updatedAt = Math.max(item.updatedAt, args.readAt);
-  item.record = {
+const withReadMarked = (
+  item: AppNotification,
+  readAt: number
+): AppNotification => ({
+  ...item,
+  read: true,
+  updatedAt: Math.max(item.updatedAt, readAt),
+  record: {
     ...item.record,
-    readAt: args.readAt,
-    updatedAt: Math.max(item.record.updatedAt, args.readAt),
+    readAt,
+    updatedAt: Math.max(item.record.updatedAt, readAt),
+  },
+});
+
+export function markNotificationRead(args: { id: string; readAt: number }): void {
+  const idx = state.items.findIndex((entry) => entry.id === args.id);
+  if (idx < 0) return;
+  const nextItems = state.items.slice();
+  nextItems[idx] = withReadMarked(nextItems[idx], args.readAt);
+  state = {
+    items: sortItems(nextItems),
+    hydrated: state.hydrated,
   };
   bump();
 }
 
 export function markAllNotificationsRead(args: { readAt: number }): void {
-  state.items.forEach((item) => {
-    item.read = true;
-    item.updatedAt = Math.max(item.updatedAt, args.readAt);
-    item.record = {
-      ...item.record,
-      readAt: args.readAt,
-      updatedAt: Math.max(item.record.updatedAt, args.readAt),
-    };
-  });
+  if (state.items.length === 0) return;
+  state = {
+    items: sortItems(state.items.map((item) => withReadMarked(item, args.readAt))),
+    hydrated: state.hydrated,
+  };
   bump();
 }
 

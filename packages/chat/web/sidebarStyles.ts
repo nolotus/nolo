@@ -971,32 +971,6 @@ export const sidebarStyles = stylex.create({
   sidebarUserSectionMenuToggleIconOpen: {
     transform: "rotate(180deg)",
   },
-  sidebarCoachmarkClose: {
-    flexShrink: 0,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "22px",
-    height: "22px",
-    margin: "-2px -4px 0 0",
-    padding: 0,
-    borderWidth: 0,
-    borderStyle: "none",
-    borderRadius: "var(--radius-sm, 4px)",
-    backgroundColor: "transparent",
-    color: "var(--textTertiary, var(--textMuted))",
-    cursor: "pointer",
-    ":hover": {
-      color: "var(--text)",
-      backgroundColor: "color-mix(in srgb, var(--text) 8%, transparent)",
-      outline: "none",
-    },
-    ":focus-visible": {
-      color: "var(--text)",
-      backgroundColor: "color-mix(in srgb, var(--text) 8%, transparent)",
-      outline: "none",
-    },
-  },
   sidebarUserSectionBadge: {
     position: "absolute",
     top: "-4px",

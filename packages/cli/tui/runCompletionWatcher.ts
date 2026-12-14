@@ -418,8 +418,6 @@ export function escapeXmlText(text: string): string {
 /** 单个 PEM 边界标记（BEGIN / END 各算一个）。 */
 const PEM_PRIVATE_KEY_MARKER =
   /-----(BEGIN|END) (?:[A-Z0-9 ]+)?PRIVATE KEY-----/g;
-/** 多行私钥块脱敏后占用的单行占位符（与 scrubSecrets 的 placeholder 一致）。 */
-export const REDACTED_PRIVATE_KEY = "[REDACTED:PRIVATE_KEY]";
 
 /**
  * 窗口内是否有「配不成对」的 PEM 私钥边界标记（WAKE-002）。

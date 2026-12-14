@@ -1289,7 +1289,16 @@ const ReadXPostCard: React.FC<ToolProps> = ({ rawData, isError, t }) => {
   const handle = author.handle ? `@${author.handle}` : "";
   const displayName = author.displayName || handle || t("xPost.author", "X 用户");
   const backend = result.backend || post.sourceBackend;
-  const url = post.url || rawData?.url || "";
+  const rawUrl = typeof (post.url || rawData?.url) === "string" ? (post.url || rawData?.url).trim() : "";
+  const url = (() => {
+    if (!rawUrl) return "";
+    try {
+      const parsed = new URL(rawUrl);
+      return parsed.protocol === "http:" || parsed.protocol === "https:" ? rawUrl : "";
+    } catch {
+      return "";
+    }
+  })();
 
   const handleOpen = () => {
     if (url) window.open(url, "_blank", "noopener,noreferrer");

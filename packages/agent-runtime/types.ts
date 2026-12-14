@@ -331,6 +331,9 @@ export type AgentRuntimeIsolationPolicy = {
 
 export type AgentRuntimeToolPolicy = {
   version?: 1;
+  mode?: "read_only";
+  blockedToolNames?: string[];
+  allowedToolNames?: string[];
   agentTools?: string[];
   runtimeTools?: string[];
   workspace?: {
@@ -360,11 +363,5 @@ export type AgentRuntimeDecision = {
 
 export type AgentRuntimeContextUsageRecord = {
   inputTokens?: number;
-};
-
-export type AgentRuntimeContextUsageAdapter = {
-  loadLastContextUsage?(
-    dialogId: string,
-  ): Promise<AgentRuntimeContextUsageRecord | null>;
 };
 

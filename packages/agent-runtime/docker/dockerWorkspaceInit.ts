@@ -154,8 +154,6 @@ export interface WorkspaceInitExecStep {
   argv: string[];
 }
 
-export type WorkspaceInitStep = WorkspaceInitUploadStep | WorkspaceInitExecStep;
-
 export type WorkspaceInitPlan =
   | { strategy: "bundle"; steps: [{ kind: "upload"; remotePath: string; localPath: string }, { kind: "exec"; argv: string[] }] }
   | { strategy: "tar"; steps: [{ kind: "upload"; remotePath: string; localPath: string }, { kind: "exec"; argv: string[] }] }

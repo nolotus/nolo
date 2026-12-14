@@ -90,41 +90,6 @@ export function formatReadItemPath(
   return `${clippedPath}${rangePart}`;
 }
 
-export type ReadTreeItemInput = {
-  path: string;
-  metadata?: Record<string, unknown>;
-};
-
-/**
- * Format a list of read items into a tree representation matching:
- * • Read (N)
- * ├── ~/path/to/file1:2-49
- * └── ~/path/to/file2
- */
-export function formatReadTreeLines(
-  items: ReadTreeItemInput[],
-  customHomedir?: string
-): {
-  header: string;
-  count: number;
-  lines: Array<{ connector: string; pathWithRange: string }>;
-} {
-  const count = items.length;
-  const header = `Read (${count})`;
-  const lines = items.map((item, index) => {
-    const connector = index === items.length - 1 ? "└── " : "├── ";
-    const pathWithRange = formatReadItemPath(item.path, item.metadata, customHomedir);
-    return { connector, pathWithRange };
-  });
-
-  return { header, count, lines };
-}
-
-export type SearchTreeItemInput = {
-  query: string;
-  path?: string;
-};
-
 /**
  * Clean and clip query text for search tree items.
  */
@@ -140,37 +105,6 @@ export function formatSearchItemQuery(query: string, path?: string, customHomedi
   if (!text) return "search";
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
-
-/**
- * Format a list of search items into a tree representation matching:
- * • Search (N)
- * ├── selectionStart|selectionEnd|setSelectionRange
- * └── contenteditable|textarea|onInput
- */
-export function formatSearchTreeLines(
-  items: SearchTreeItemInput[],
-  customHomedir?: string
-): {
-  header: string;
-  count: number;
-  lines: Array<{ connector: string; queryText: string }>;
-} {
-  const count = items.length;
-  const header = `Search (${count})`;
-  const lines = items.map((item, index) => {
-    const connector = index === items.length - 1 ? "└── " : "├── ";
-    const queryText = formatSearchItemQuery(item.query, item.path, customHomedir);
-    return { connector, queryText };
-  });
-
-  return { header, count, lines };
-}
-
-export type RunTreeItemInput = {
-  command: string;
-  exitCode?: number;
-  timedOut?: boolean;
-};
 
 /**
  * Clip a shell command for the Run tree leaf. Commands can be long (pipelines,
@@ -195,32 +129,6 @@ export function formatRunItemCommand(
 }
 
 /**
- * Format a list of run items into a tree representation matching:
- * • Run (N)
- * ├── bun test tui/session.test.ts
- * └── git status -sb
- */
-export function formatRunTreeLines(
-  items: RunTreeItemInput[]
-): {
-  header: string;
-  count: number;
-  lines: Array<{ connector: string; commandText: string }>;
-} {
-  const count = items.length;
-  const header = `Run (${count})`;
-  const lines = items.map((item, index) => {
-    const connector = index === items.length - 1 ? "└── " : "├── ";
-    const commandText = formatRunItemCommand(item.command, item.exitCode, item.timedOut);
-    return { connector, commandText };
-  });
-
-  return { header, count, lines };
-}
-
-export type FetchTreeItemInput = { url: string };
-
-/**
  * Clip a webpage URL for the Fetch tree leaf. URLs can be long (query strings,
  * anchors), so apply the same compact-then-truncate as the search query leaf.
  */
@@ -228,28 +136,4 @@ export function formatFetchItemUrl(url: string): string {
   const text = (url || "").trim();
   if (!text) return "webpage";
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
-}
-
-/**
- * Format a list of fetch items into a tree representation matching:
- * • Fetch (N)
- * ├── https://example.com/page1
- * └── https://example.com/page2
- */
-export function formatFetchTreeLines(
-  items: FetchTreeItemInput[]
-): {
-  header: string;
-  count: number;
-  lines: Array<{ connector: string; urlText: string }>;
-} {
-  const count = items.length;
-  const header = `Fetch (${count})`;
-  const lines = items.map((item, index) => {
-    const connector = index === items.length - 1 ? "└── " : "├── ";
-    const urlText = formatFetchItemUrl(item.url);
-    return { connector, urlText };
-  });
-
-  return { header, count, lines };
 }

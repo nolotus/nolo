@@ -217,9 +217,12 @@ export function createDialogHost(args: {
   /**
    * Discard whatever the composer's raw decoder currently has buffered
    * (a debounced Enter, a partial ESC/CSI tail). Called on every close,
-   * before the keyboard claim is released — see `releaseKeyboard` below for
-   * why the order matters. Optional so callers with no raw decoder at all
-   * (tests, the non-raw readline input path) can omit it.
+   * immediately AFTER the keyboard claim is released — the drain only drops
+   * buffered bytes (never emits a token), so claim-vs-drain order is not
+   * observable in production; claim-first exists purely so a throwing drain
+   * cannot leak the claim (see `releaseKeyboard` below). Optional so callers
+   * with no raw decoder at all (tests, the non-raw readline input path) can
+   * omit it.
    */
   drainDecoder?: () => void;
   inputPolicy?: DialogInputPolicy;
@@ -268,15 +271,16 @@ export function createDialogHost(args: {
   };
 
   const releaseKeyboard = () => {
-    // Order is load-bearing (8952280c1 / b149133ee, both regressions from
-    // getting this backwards): drain the decoder's buffered bytes BEFORE
-    // flipping the claim flag back. The composer's raw decoder debounces an
-    // unmarked-paste burst (which an Enter keypress looks like) for ~40ms;
-    // if the flag drops first, that debounce can fire after the modal has
-    // closed and the Enter falls through to the composer's submit path,
-    // enqueueing whatever draft happens to be sitting there.
-    args.drainDecoder?.();
+    // The decoder drain only discards its ~40ms unmarked-paste debounce
+    // buffer (destroy() = clearTimer + drop; it never emits a token and runs
+    // no callbacks), so claim-vs-drain order is not observable in production:
+    // stdin data events are macro-tasks and cannot interleave between the
+    // flag flip and the next body's claimKeyboard() (micro-tasks). Clear the
+    // claim FIRST so even a throwing drain cannot leak it — a leaked claim
+    // pins isKeyboardClaimed() true forever and every later keystroke is
+    // swallowed by the composer guard (the "allow once 后对话卡死" symptom).
     keyboardClaimed = false;
+    args.drainDecoder?.();
   };
 
   // One workspace keyboard owner across *all* modal types. Do not execute a
@@ -339,19 +343,47 @@ export function createDialogHost(args: {
         // repaint while the dialog owns the screen. Without it a dialog opened
         // during a streaming turn is erased by the next token.
         args.composer.pause();
+        let bodyFailed = false;
         try {
           return await body(anchor);
+        } catch (e) {
+          bodyFailed = true;
+          throw e;
         } finally {
-          hostedSession.setReservedRows?.(0);
-          foregroundRepaint = null;
-          resetHistoryFrameDiffCache(args.output);
-          args.composer.resumeFromDialog();
-          // resumeFromDialog restores the normal composer mode; restore the
-          // exact pre-modal preference afterwards (notably `/mouse off`).
-          if (args.composer.setMouseEnabled) {
-            args.composer.setMouseEnabled(mouseStateBefore);
+          // releaseKeyboard moved into a nested finally so the claim is
+          // released even if the repaint throws. Putting it last inside the
+          // same finally (after resumeFromDialog repaint) meant any throw
+          // from setReservedRows/resumeFromDialog/setMouseEnabled skipped
+          // it, leaking the claim forever — every later keystroke swallowed
+          // by the composer guard ("允许一次后对话卡死/上下键无效").
+          // Each cleanup step is isolated so one throw cannot skip the
+          // mouse-preference restore or the claim release; the first cleanup
+          // error is captured and rethrown AFTER releaseKeyboard() so the
+          // failure stays diagnosable. A rethrow from finally REPLACES the
+          // body's error (verified JS semantics), so the body's own error
+          // is deliberately preserved via bodyFailed: cleanup error only
+          // surfaces when the body itself did not throw.
+          let cleanupError: unknown;
+          let cleanupFailed = false;
+          const capture = (fn: () => void) => {
+            try { fn(); } catch (e) { if (!cleanupFailed) { cleanupFailed = true; cleanupError = e; } }
+          };
+          try {
+            capture(() => hostedSession.setReservedRows?.(0));
+            foregroundRepaint = null;
+            resetHistoryFrameDiffCache(args.output);
+            capture(() => args.composer.resumeFromDialog());
+            // resumeFromDialog restores the normal composer mode; restore the
+            // exact pre-modal preference afterwards (notably `/mouse off`).
+            capture(() => {
+              if (args.composer.setMouseEnabled) {
+                args.composer.setMouseEnabled(mouseStateBefore);
+              }
+            });
+          } finally {
+            releaseKeyboard();
           }
-          releaseKeyboard();
+          if (cleanupFailed && !bodyFailed) throw cleanupError;
         }
       }, cancellation);
     },

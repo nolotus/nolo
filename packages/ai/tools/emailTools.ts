@@ -1,3 +1,4 @@
+import { waitForAbortableDelay } from "core/abortableDelay";
 import { clampInteger } from "core/clampedInteger";
 import { compactWhitespace } from "core/compactWhitespace";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -73,7 +74,6 @@ const emailPreview = (email: any): string => {
   return `- ${subject} | from: ${from} | ${email?.mailbox ?? "mailbox?"}${tags} | ${email?.dbKey ?? ""}`;
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const normalizeContains = (value?: unknown): string =>
   asTrimmedLowercaseString(value);
@@ -617,6 +617,9 @@ export async function emailWaitForFunc(args: EmailWaitForArgs, thunkApi: any) {
   let attempts = 0;
 
   while (Date.now() - startedAt <= timeoutMs) {
+    if (thunkApi?.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     attempts += 1;
     const emails = await callToolApi<any[]>(
       thunkApi,
@@ -638,7 +641,9 @@ export async function emailWaitForFunc(args: EmailWaitForArgs, thunkApi: any) {
         displayData: `收到匹配邮件：\n${emailPreview(match)}\n\n${emailText(match).slice(0, 4000)}`,
       };
     }
-    await sleep(pollIntervalMs);
+    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) break;
+    await waitForAbortableDelay(Math.min(pollIntervalMs, remainingMs), thunkApi?.signal);
   }
 
   throw new Error(`等待邮件超时：${Math.ceil(timeoutMs / 1000)} 秒内没有匹配邮件`);

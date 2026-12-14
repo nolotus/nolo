@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
   ArrowDownToLine as LuArrowDownToLine,
@@ -99,25 +99,66 @@ const DesktopUpdates: React.FC = () => {
   const [submittingAction, setSubmittingAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchSnapshot = useCallback(async () => {
+  const mountedRef = useRef(true);
+  const fetchGenRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchGenRef.current += 1;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+    };
+  }, []);
+
+  const fetchSnapshot = useCallback(async (options?: { preserveError?: boolean }) => {
+    fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
+    const gen = ++fetchGenRef.current;
     if (!isDesktopApp) {
       setLoading(false);
       return;
     }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
     try {
-      const response = await fetch("/api/desktop-updater", { method: "GET", cache: "no-store" });
+      const response = await fetch("/api/desktop-updater", {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = await response.json();
+      if (!mountedRef.current || gen !== fetchGenRef.current || controller.signal.aborted) {
+        return;
+      }
       if (!response.ok) throw new Error(data?.error || "加载更新状态失败");
       setSnapshot(data);
-      setError(null);
+      if (!options?.preserveError) setError(null);
     } catch (fetchError) {
-      setError(toErrorMessage(fetchError));
+      if (!mountedRef.current || gen !== fetchGenRef.current || controller.signal.aborted) {
+        return;
+      }
+      if (!options?.preserveError) setError(toErrorMessage(fetchError));
     } finally {
-      setLoading(false);
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+      }
+      if (mountedRef.current && gen === fetchGenRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
-  useEffect(() => { void fetchSnapshot(); }, [fetchSnapshot]);
+  useEffect(() => {
+    void fetchSnapshot();
+    return () => {
+      fetchGenRef.current += 1;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+    };
+  }, [fetchSnapshot]);
   useEffect(() => {
     if (!isDesktopApp || !snapshot?.activeOperation) return;
     const timer = window.setInterval(() => void fetchSnapshot(), 1000);
@@ -126,6 +167,7 @@ const DesktopUpdates: React.FC = () => {
 
   const submitAction = useCallback(async (action: DesktopUpdaterOperation) => {
     setSubmittingAction(action);
+    let hadSubmitError = false;
     try {
       const response = await fetch("/api/desktop-updater", {
         method: "POST",
@@ -133,14 +175,18 @@ const DesktopUpdates: React.FC = () => {
         body: JSON.stringify({ action }),
       });
       const data = await response.json();
+      if (!mountedRef.current) return;
       if (!response.ok) throw new Error(data?.error || `${action} update failed`);
       setSnapshot(data);
       setError(null);
     } catch (submitError) {
-      setError(toErrorMessage(submitError));
+      hadSubmitError = true;
+      if (mountedRef.current) setError(toErrorMessage(submitError));
     } finally {
-      setSubmittingAction(null);
-      void fetchSnapshot();
+      if (mountedRef.current) {
+        setSubmittingAction(null);
+        void fetchSnapshot({ preserveError: hadSubmitError });
+      }
     }
   }, [fetchSnapshot]);
 

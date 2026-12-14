@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { logUploadAudit, validateUploadFiles } from "../uploadSecurity.mjs";
 import { clampEvalTimeout } from "../extension/evalResult.js";
@@ -12,12 +13,31 @@ const DEFAULT_PORT = browser === "firefox" ? 38948 : 38947;
 // Chrome honours only NOLO_CHROME_CONNECTOR_PORT; Firefox honours only NOLO_FIREFOX_CONNECTOR_PORT.
 // The Chrome var is deliberately *not* a Firefox fallback: a Chrome-only override must not make a
 // Firefox wrapper collide on Chrome's port. Same rule as connectorPortForBrowser / the RPC client.
-const port = Number(
+const rawPort = Number(
   browser === "firefox"
     ? process.env.NOLO_FIREFOX_CONNECTOR_PORT || DEFAULT_PORT
     : process.env.NOLO_CHROME_CONNECTOR_PORT || DEFAULT_PORT,
 );
+const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535
+  ? rawPort
+  : DEFAULT_PORT;
 const connectorToken = process.env.NOLO_CHROME_CONNECTOR_TOKEN || "";
+const configuredMaxRpcBodyBytes = Number(process.env.NOLO_CHROME_CONNECTOR_MAX_RPC_BODY_BYTES);
+const MAX_RPC_BODY_BYTES = Number.isSafeInteger(configuredMaxRpcBodyBytes) && configuredMaxRpcBodyBytes >= 1024
+  ? configuredMaxRpcBodyBytes
+  : 4 * 1024 * 1024;
+const MAX_NATIVE_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+function constantTimeTokenEquals(expected, actual) {
+  if (typeof expected !== "string" || typeof actual !== "string" || !expected || !actual) {
+    return false;
+  }
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const actualBuf = Buffer.from(actual, "utf8");
+  if (expectedBuf.length !== actualBuf.length) return false;
+  return timingSafeEqual(expectedBuf, actualBuf);
+}
+
 /**
  * `/rpc` used to forward `body.action` verbatim to the extension, so any string that reached
  * 127.0.0.1:38947 became an extension command. An explicit allow-list of the actions the connector
@@ -88,9 +108,19 @@ process.stdin.on("data", (chunk) => {
   inputBuffer = Buffer.concat([inputBuffer, chunk]);
   while (inputBuffer.length >= 4) {
     const length = inputBuffer.readUInt32LE(0);
+    if (length > MAX_NATIVE_MESSAGE_BYTES) {
+      process.stderr.write(
+        `[nolo ${browser} connector] native messaging frame length ${length} exceeds cap (${MAX_NATIVE_MESSAGE_BYTES}); shutting down.\n`,
+      );
+      inputBuffer = Buffer.alloc(0);
+      shutdown(1);
+      return;
+    }
     if (inputBuffer.length < 4 + length) break;
     const payload = inputBuffer.subarray(4, 4 + length);
-    inputBuffer = inputBuffer.subarray(4 + length);
+    inputBuffer = inputBuffer.length === 4 + length
+      ? Buffer.alloc(0)
+      : inputBuffer.subarray(4 + length);
     let message;
     try {
       message = JSON.parse(payload.toString("utf8"));
@@ -119,16 +149,44 @@ process.stdout.on("error", (error) => {
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
+    let totalBytes = 0;
+    let settled = false;
+    const finishError = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    req.on("data", (chunk) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_RPC_BODY_BYTES) {
+        finishError(
+          Object.assign(
+            new Error(`Chrome connector RPC request body exceeds ${MAX_RPC_BODY_BYTES} bytes.`),
+            { code: "PAYLOAD_TOO_LARGE", status: 413 },
+          ),
+        );
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       try {
         const text = Buffer.concat(chunks).toString("utf8");
         resolve(text ? JSON.parse(text) : {});
       } catch (error) {
-        reject(error);
+        reject(
+          Object.assign(
+            new Error(error instanceof Error ? error.message : "Invalid JSON body"),
+            { code: "INVALID_JSON", status: 400 },
+          ),
+        );
       }
     });
-    req.on("error", reject);
+    req.on("error", finishError);
   });
 }
 
@@ -164,7 +222,8 @@ server = createServer(async (req, res) => {
     res.end(JSON.stringify({ ok: false, error: { code: "NOT_FOUND", message: "Not found" } }));
     return;
   }
-  if (!connectorToken || req.headers["x-nolo-chrome-connector-token"] !== connectorToken) {
+  const providedToken = req.headers["x-nolo-chrome-connector-token"];
+  if (!constantTimeTokenEquals(connectorToken, providedToken)) {
     res.statusCode = 401;
     res.end(JSON.stringify({
       ok: false,
@@ -255,12 +314,16 @@ server = createServer(async (req, res) => {
     res.end(JSON.stringify(response));
   } catch (error) {
     if (res.destroyed) return;
-    const isExtensionError = error?.code === "EXTENSION_TIMEOUT" || error?.code === "EXTENSION_DISCONNECTED";
-    res.statusCode = isExtensionError ? error.status : 500;
+    const isKnownStatusError =
+      error?.code === "EXTENSION_TIMEOUT" ||
+      error?.code === "EXTENSION_DISCONNECTED" ||
+      error?.code === "PAYLOAD_TOO_LARGE" ||
+      error?.code === "INVALID_JSON";
+    res.statusCode = isKnownStatusError ? error.status : 500;
     res.end(JSON.stringify({
       ok: false,
       error: {
-        code: isExtensionError ? error.code : "NATIVE_HOST_ERROR",
+        code: isKnownStatusError ? error.code : "NATIVE_HOST_ERROR",
         message: error instanceof Error ? error.message : String(error),
       },
     }));

@@ -214,7 +214,7 @@ export function adaptCloudflareClaudeMessagesStream(args: {
       };
       const sseParser = createSseEventParser({
         onEvent(sseEvent) {
-          if (cancelled) return;
+          if (cancelled || result.failed || result.completed) return;
           const data = sseEvent.data.trim();
           if (data && data !== "[DONE]") {
             try { processEvent(obj(JSON.parse(data))); } catch { /* malformed frame ignored */ }
@@ -243,7 +243,7 @@ export function adaptCloudflareClaudeMessagesStream(args: {
     cancel() {
       cancelled = true;
       args.onCancel?.();
-      void reader?.cancel();
+      void reader?.cancel().catch(() => {});
       if (!result.completed && !result.failed) {
         const input = parts.input_tokens + parts.cache_creation_input_tokens + parts.cache_read_input_tokens;
         const usage: CloudflareUsage = { prompt_tokens: input, input_tokens: input, completion_tokens: parts.output_tokens, output_tokens: parts.output_tokens, total_tokens: input + parts.output_tokens, cache_creation_input_tokens: parts.cache_creation_input_tokens, cache_read_input_tokens: parts.cache_read_input_tokens, billing_estimated: true };

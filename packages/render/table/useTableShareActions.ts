@@ -1,5 +1,5 @@
 import { useRemoteServer } from "app-contracts/storeRuntimeServer";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import { toast } from "app-contracts/toast"
 
@@ -65,8 +65,17 @@ export function useTableShareActions({
   const [isShareStateLoading, setIsShareStateLoading] = useState(false);
   const [shareStateError, setShareStateError] = useState<string | null>(null);
   const [isPublishingShare, setIsPublishingShare] = useState(false);
+  const mountedRef = useRef(true);
+  const scopeGenerationRef = useRef(0);
+  const loadGenerationRef = useRef(0);
+  const publishingRef = useRef(false);
+
+  const isCurrentScope = (scopeGeneration: number) =>
+    mountedRef.current && scopeGeneration === scopeGenerationRef.current;
 
   const refreshTableShareState = useCallback(async () => {
+    const loadGeneration = ++loadGenerationRef.current;
+    const scopeGeneration = scopeGenerationRef.current;
     if (!tableMeta?.dbKey || !userId || !currentToken || !currentServer) {
       setTableShareState(null);
       setShareStateError(null);
@@ -83,24 +92,42 @@ export function useTableShareActions({
         token: currentToken,
         tableDbKey: tableMeta.dbKey,
       });
+      if (!isCurrentScope(scopeGeneration) || loadGeneration !== loadGenerationRef.current) {
+        return null;
+      }
       setTableShareState(nextState);
       return nextState;
     } catch (error) {
+      if (!isCurrentScope(scopeGeneration) || loadGeneration !== loadGenerationRef.current) {
+        return null;
+      }
       setTableShareState(null);
       setShareStateError(getTableShareErrorMessage(error));
       return null;
     } finally {
-      setIsShareStateLoading(false);
+      if (isCurrentScope(scopeGeneration) && loadGeneration === loadGenerationRef.current) {
+        setIsShareStateLoading(false);
+      }
     }
   }, [currentServer, currentToken, tableMeta?.dbKey, userId]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    scopeGenerationRef.current += 1;
+    publishingRef.current = false;
+    setIsPublishingShare(false);
     void refreshTableShareState();
+    return () => {
+      mountedRef.current = false;
+      scopeGenerationRef.current += 1;
+      loadGenerationRef.current += 1;
+      publishingRef.current = false;
+    };
   }, [refreshTableShareState]);
 
   const handleCommunityShare = useCallback(
     async (onAfterAction?: () => void) => {
-      if (!tableMeta) return;
+      if (!tableMeta || publishingRef.current) return;
 
       const sharePayload = {
         ...tableMeta,
@@ -115,6 +142,8 @@ export function useTableShareActions({
             : tenantId,
       };
 
+      const scopeGeneration = scopeGenerationRef.current;
+      publishingRef.current = true;
       setIsPublishingShare(true);
       try {
         await dispatch(
@@ -126,10 +155,12 @@ export function useTableShareActions({
           }),
         ).unwrap();
 
+        if (!isCurrentScope(scopeGeneration)) return;
         toast.success(t("tableSharePublished"));
         onAfterAction?.();
         await refreshTableShareState();
       } catch (error) {
+        if (!isCurrentScope(scopeGeneration)) return;
         const detail = getTableShareErrorMessage(error);
         toast.error(
           detail
@@ -137,7 +168,10 @@ export function useTableShareActions({
             : t("tableSharePublishFailed"),
         );
       } finally {
-        setIsPublishingShare(false);
+        if (isCurrentScope(scopeGeneration)) {
+          publishingRef.current = false;
+          setIsPublishingShare(false);
+        }
       }
     },
     [dispatch, refreshTableShareState, t, tableKey, tableMeta, tenantId],

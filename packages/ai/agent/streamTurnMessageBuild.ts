@@ -19,6 +19,10 @@ import {
 import { resolveRuntimeToolSurfaceForAgent } from "../../agent-runtime/runtimeToolSurface";
 import { getIsDesktopApp } from "app/utils/env";
 import { patch } from "database/dbSlice";
+// 配额文本识别是浏览器安全的纯函数；不要从 "./cliExecutor" 值导入（那会静态拉入
+// child_process / node:fs，Bun 浏览器打包直接 fail）。
+import { detectCliProviderQuotaLimit } from "./cliProviderQuota";
+import { CLI_PROVIDER_DISPLAY_LABELS, isCliProvider } from "./cliProviders";
 import type { Agent } from "app/types";
 import type { RootState } from "app/store";
 
@@ -272,4 +276,24 @@ export function appendCliCapabilityWarnings(content: string, warnings: string[])
     if (!warnings.length) return content;
     const warningBlock = `\n\n[CLI 能力提示]\n${warnings.map((warning) => `- ${warning}`).join("\n")}`;
     return `${content}${warningBlock}`;
+}
+
+export function formatCliQuotaRelayMessage(cliProvider: string, rawMessage: string): string {
+    if (!rawMessage || rawMessage.includes("接力")) {
+        return rawMessage;
+    }
+    if (
+        detectCliProviderQuotaLimit(
+            isCliProvider(cliProvider) ? cliProvider : "codex",
+            "",
+            rawMessage,
+            null,
+        ).limited
+    ) {
+        const label = isCliProvider(cliProvider)
+            ? CLI_PROVIDER_DISPLAY_LABELS[cliProvider]
+            : cliProvider;
+        return `${rawMessage}\n提示：当前 ${label} 额度或频率已达上限，可直接在当前对话 @ 或切换其他可用 AI 接力，已聊上下文会自动增量同步。`;
+    }
+    return rawMessage;
 }

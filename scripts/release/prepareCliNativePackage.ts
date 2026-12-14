@@ -1,22 +1,28 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, cpSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, cpSync, openSync, readSync, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildPublishArtifactCompiled } from "../../packages/cli/buildPublish";
+import {
+  buildPublishArtifactCompiled,
+  buildPublishArtifactBunJs,
+} from "../../packages/cli/buildPublish";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPT_DIR, "../..");
 const CLI_SOURCE_DIR = join(REPO_ROOT, "packages/cli");
 
+export type CliNativeBundleFormat = "compiled" | "bun-js";
+
 export type CliNativePlatform = {
   os: string;
   cpu: string;
   binaryName: string;
+  bundleFormat?: CliNativeBundleFormat;
 };
 
 export const SUPPORTED_NATIVE_PLATFORMS: CliNativePlatform[] = [
-  { os: "darwin", cpu: "arm64", binaryName: "nolo" },
-  { os: "linux", cpu: "x64", binaryName: "nolo" },
-  { os: "win32", cpu: "x64", binaryName: "nolo.exe" },
+  { os: "darwin", cpu: "arm64", binaryName: "nolo", bundleFormat: "compiled" },
+  { os: "linux", cpu: "x64", binaryName: "nolo", bundleFormat: "compiled" },
+  { os: "win32", cpu: "x64", binaryName: "index.js", bundleFormat: "bun-js" },
 ];
 
 export function resolveCurrentNativePlatform(): CliNativePlatform | null {
@@ -30,25 +36,6 @@ export function resolveCurrentNativePlatform(): CliNativePlatform | null {
 
 export function buildNativePackageName(platform: CliNativePlatform): string {
   return `nolo-cli-${platform.os}-${platform.cpu}`;
-}
-
-/**
- * classic-level 的 JS 已全量 bundle 进编译二进制，shim (nodeGypBuildShim.ts)
- * 从随包的 prebuilds 目录定位 .node 原生文件。因此只需分发 classic-level 的
- * package.json + prebuilds/<目标平台>/，不再需要 abstract-level、node-gyp-build
- * 等其他 JS 依赖。
- */
-
-/**
- * prebuilds 子目录名前缀 → 目标平台匹配。
- * classic-level v3 的 prebuilds 目录用 `<os>-<arch>` 或 `<os>-<arch>+<arch>` 命名。
- */
-function prebuildDirMatchesTarget(dirName: string, os: string, cpu: string): boolean {
-  const [osPart, archPartRaw] = dirName.split("-");
-  if (osPart !== os) return false;
-  if (!archPartRaw) return false;
-  const archParts = archPartRaw.split("+");
-  return archParts.includes(cpu);
 }
 
 /**
@@ -150,49 +137,6 @@ export function assertBinaryMagicBytes(
   }
 }
 
-/**
- * 把 classic-level 的 package.json + prebuilds（目标平台）复制进
- * packageDir/node_modules/classic-level/，并裁剪 prebuilds 仅保留目标平台。
- * classic-level 的 JS 已 bundle 进二进制，shim 只需要 prebuilds 里的 .node。
- */
-function copyClassicLevelRuntimeDeps(
-  packageDir: string,
-  repoRoot: string,
-  platform: CliNativePlatform,
-): void {
-  const srcClassicLevel = join(repoRoot, "node_modules", "classic-level");
-  const destClassicLevel = join(packageDir, "node_modules", "classic-level");
-  if (!existsSync(srcClassicLevel)) {
-    throw new Error(
-      `Cannot copy classic-level: ${srcClassicLevel} not found in repo node_modules`,
-    );
-  }
-
-  mkdirSync(destClassicLevel, { recursive: true });
-
-  // 复制 package.json（shim 候选1 可能需要它做 basename 定位）
-  cpSync(
-    join(srcClassicLevel, "package.json"),
-    join(destClassicLevel, "package.json"),
-    { force: true },
-  );
-
-  // 复制 prebuilds 并裁剪仅保留目标平台目录
-  const srcPrebuilds = join(srcClassicLevel, "prebuilds");
-  const destPrebuilds = join(destClassicLevel, "prebuilds");
-  if (existsSync(srcPrebuilds)) {
-    mkdirSync(destPrebuilds, { recursive: true });
-    for (const entry of readdirSync(srcPrebuilds)) {
-      if (prebuildDirMatchesTarget(entry, platform.os, platform.cpu)) {
-        cpSync(join(srcPrebuilds, entry), join(destPrebuilds, entry), {
-          force: true,
-          recursive: true,
-        });
-      }
-    }
-  }
-}
-
 export async function prepareCliNativePackage(input: {
   repoRoot: string;
   outDir: string;
@@ -209,6 +153,44 @@ export async function prepareCliNativePackage(input: {
   }
 
   const sourceDir = join(repoRoot, "packages/cli");
+  const packageName = buildNativePackageName(resolvedPlatform);
+  const packageDir = join(outDir, packageName);
+  mkdirSync(packageDir, { recursive: true });
+
+  const bundleFormat: CliNativeBundleFormat =
+    resolvedPlatform.bundleFormat ?? (resolvedPlatform.os === "win32" ? "bun-js" : "compiled");
+
+  const sourceManifest = JSON.parse(
+    readFileSync(join(sourceDir, "package.json"), "utf8"),
+  );
+
+  if (bundleFormat === "bun-js") {
+    await buildPublishArtifactBunJs(sourceDir, packageDir);
+    const entryPath = join(packageDir, "index.js");
+    if (!existsSync(entryPath)) {
+      throw new Error(`Bundled JS entrypoint not found at ${entryPath}`);
+    }
+    const nativeManifest = {
+      name: packageName,
+      version: version ?? sourceManifest.version,
+      description: `Pre-bundled ${resolvedPlatform.os}-${resolvedPlatform.cpu} Bun JS package for nolo-cli`,
+      type: "module",
+      main: "index.js",
+      noloBundleFormat: "bun-js",
+      bunVersion: typeof Bun !== "undefined" ? Bun.version : "1.4.4",
+      os: [resolvedPlatform.os],
+      cpu: [resolvedPlatform.cpu],
+      files: ["index.js", "package.json"],
+      publishConfig: { access: "public" },
+      license: sourceManifest.license,
+    };
+    writeFileSync(
+      join(packageDir, "package.json"),
+      JSON.stringify(nativeManifest, null, 2) + "\n",
+    );
+    return { packageDir, binaryPath: entryPath };
+  }
+
   const distDir = join(outDir, ".build-dist");
   mkdirSync(distDir, { recursive: true });
 
@@ -220,10 +202,6 @@ export async function prepareCliNativePackage(input: {
     ? `bun-${bunOs}-${resolvedPlatform.cpu}`
     : undefined;
   await buildPublishArtifactCompiled(sourceDir, distDir, target);
-
-  const packageName = buildNativePackageName(resolvedPlatform);
-  const packageDir = join(outDir, packageName);
-  mkdirSync(packageDir, { recursive: true });
 
   const binarySource = join(distDir, resolvedPlatform.binaryName);
   const binaryDest = join(packageDir, resolvedPlatform.binaryName);
@@ -237,15 +215,9 @@ export async function prepareCliNativePackage(input: {
   // ELF inside a darwin tarball (or vice versa).
   assertBinaryMagicBytes(binaryDest, resolvedPlatform);
 
-  // Ship classic-level's native .node prebuilds alongside the compiled
-  // binary. classic-level's JS is bundled into the binary; the shim
-  // (nodeGypBuildShim.ts, aliased in at build time) resolves the .node
-  // from this sibling node_modules/classic-level/prebuilds at runtime.
-  copyClassicLevelRuntimeDeps(packageDir, repoRoot, resolvedPlatform);
+  // CLI local authority store now uses built-in bun:sqlite (no classic-level
+  // native .node prebuilds or node_modules directory needed alongside binary).
 
-  const sourceManifest = JSON.parse(
-    readFileSync(join(sourceDir, "package.json"), "utf8"),
-  );
   const nativeManifest = {
     name: packageName,
     version: version ?? sourceManifest.version,
@@ -253,7 +225,7 @@ export async function prepareCliNativePackage(input: {
     os: [resolvedPlatform.os],
     cpu: [resolvedPlatform.cpu],
     bin: { nolo: resolvedPlatform.binaryName },
-    files: [resolvedPlatform.binaryName, "package.json", "node_modules/**"],
+    files: [resolvedPlatform.binaryName, "package.json"],
     publishConfig: { access: "public" },
     license: sourceManifest.license,
   };

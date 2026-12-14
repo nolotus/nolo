@@ -65,7 +65,9 @@ function defaultProfileRoot() {
 }
 
 async function defaultFetchVersion(versionEndpoint: string) {
-  const response = await fetch(versionEndpoint);
+  const response = await fetch(versionEndpoint, {
+    signal: AbortSignal.timeout(3000),
+  });
   if (!response.ok) {
     throw new Error(`CDP version endpoint returned ${response.status}`);
   }
@@ -200,12 +202,24 @@ export function createChromeBridgeManager(
         }
       });
 
-      const webSocketDebuggerUrl = await waitForVersion({
-        endpoint,
-        fetchVersion,
-        startupTimeoutMs,
-        pollIntervalMs,
-      });
+      let webSocketDebuggerUrl: string;
+      try {
+        webSocketDebuggerUrl = await waitForVersion({
+          endpoint,
+          fetchVersion,
+          startupTimeoutMs,
+          pollIntervalMs,
+        });
+      } catch (error) {
+        if (activeProcess === child) {
+          activeProcess = null;
+          activeSession = null;
+        }
+        if (!child.killed && child.exitCode === null) {
+          child.kill();
+        }
+        throw error;
+      }
 
       activeSession = {
         endpoint,

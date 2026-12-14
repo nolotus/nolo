@@ -56,6 +56,10 @@ export async function defaultLoopbackRequest(
   input: FetchInput,
   init?: FetchInit,
 ) {
+  const signal = init?.signal;
+  if (signal?.aborted) {
+    throw signal.reason ?? new Error("request aborted");
+  }
   const target =
     typeof input === "string" || input instanceof URL
       ? new URL(String(input))
@@ -66,6 +70,22 @@ export async function defaultLoopbackRequest(
     headers.set("Content-Length", String(body.byteLength));
   }
   return await new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const settleResolve = (value: Response) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
     const requestImpl = target.protocol === "https:" ? httpsRequest : httpRequest;
     const req = requestImpl(
       target,
@@ -78,8 +98,15 @@ export async function defaultLoopbackRequest(
         res.on("data", (chunk) =>
           chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)),
         );
+        res.on("error", settleReject);
+        res.on("aborted", () => settleReject(new Error("response aborted")));
+        res.on("close", () => {
+          if (!res.complete) {
+            settleReject(new Error("response closed before completion"));
+          }
+        });
         res.on("end", () => {
-          resolve(
+          settleResolve(
             new Response(Buffer.concat(chunks), {
               status: res.statusCode ?? 500,
               headers: res.headers as Record<string, string>,
@@ -88,19 +115,15 @@ export async function defaultLoopbackRequest(
         });
       },
     );
-    req.on("error", reject);
-    init?.signal?.addEventListener(
-      "abort",
-      () => {
-        req.destroy(
-          init.signal?.reason instanceof Error
-            ? init.signal?.reason
-            : new Error("request aborted"),
-        );
-        reject(init.signal?.reason ?? new Error("request aborted"));
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      const reason = signal?.reason;
+      req.destroy(
+        reason instanceof Error ? reason : new Error("request aborted"),
+      );
+      settleReject(reason ?? new Error("request aborted"));
+    };
+    req.on("error", settleReject);
+    signal?.addEventListener("abort", onAbort, { once: true });
     if (body) req.write(body);
     req.end();
   });

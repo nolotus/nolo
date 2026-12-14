@@ -31,7 +31,14 @@ export function createLiveImageSupportResolver(
     if (!userId || owner !== userId) return withLiveImageSupport(config, false);
     discovery ??= new Promise<Record<string, LiveDiscoveredModel>>((resolve) => {
       const timer = setTimeout(() => resolve({}), timeoutMs);
-      Promise.resolve().then(discover).then(resolve, () => resolve({})).finally(() => clearTimeout(timer));
+      timer.unref?.();
+      Promise.resolve()
+        .then(discover)
+        .then(
+          (result) => resolve(result && typeof result === "object" ? result : {}),
+          () => resolve({}),
+        )
+        .finally(() => clearTimeout(timer));
     });
     const models = await discovery;
     const model = config.model?.trim() ?? "";

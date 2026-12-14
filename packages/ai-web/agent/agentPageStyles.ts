@@ -119,12 +119,6 @@ export const agentPageStyles = stylex.create({
     marginLeft: "auto",
     flexShrink: 0,
   },
-  favBtn: {
-    position: "static",
-    ":active": {
-      transform: "scale(0.9)",
-    },
-  },
   info: {
     flex: 1,
     minWidth: 0,

@@ -96,7 +96,13 @@ function isBlockedSsrfHost(hostname: string): boolean {
   if (/^fe[89ab][0-9a-f]:/i.test(stripped)) return true;
   if (stripped.startsWith("::ffff:")) {
     const mapped = stripped.slice("::ffff:".length);
-    if (mapped === "0.0.0.0" || mapped.startsWith("169.254.") || mapped.startsWith("100.100.100.")) {
+    const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(mapped);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1]!, 16);
+      const lo = parseInt(hexMatch[2]!, 16);
+      const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      if (isBlockedSsrfHost(ipv4)) return true;
+    } else if (isBlockedSsrfHost(mapped)) {
       return true;
     }
   }

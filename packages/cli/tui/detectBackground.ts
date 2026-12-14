@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { ReadStream } from "node:tty";
 import { detectSystemBrightnessFromEnv, type TuiBrightness } from "./theme";
 
@@ -240,6 +242,10 @@ export type DetectTerminalBackgroundArgs = {
   trustHostCanvas?: boolean;
   /** Test seam for the gsettings reads behind trustHostCanvas. */
   readGsettings?: GsettingsReader;
+  /** Platform override for testing platform-specific defaults/detectors. */
+  platform?: NodeJS.Platform;
+  /** Test seam for reading Windows Terminal settings.json contents. */
+  readWindowsTerminalSettings?: () => string | null;
   /**
    * When the terminal probe returns null (silent / non-TTY), fall back to the
    * system dark/light preference (reads macOS `defaults` / Linux `gsettings`).
@@ -249,6 +255,213 @@ export type DetectTerminalBackgroundArgs = {
    */
   allowSystemFallback?: boolean;
 };
+
+/**
+ * Built-in Windows Terminal color schemes → exact background hex (6-digit uppercase).
+ */
+const WINDOWS_TERMINAL_BUILTIN_SCHEMES: Record<string, string> = {
+  campbell: "0C0C0C",
+  "campbell powershell": "012456",
+  vintage: "000000",
+  "one half dark": "282C34",
+  "one half light": "FAFAFA",
+  "solarized dark": "002B36",
+  "solarized light": "FDF6E3",
+  "tango dark": "000000",
+  "tango light": "FFFFFF",
+  frost: "FFFFFF",
+  "dark+": "1E1E1E",
+  "light+": "FFFFFF",
+  ottosson: "1B1B1B",
+};
+
+function parseHexBackground(raw: unknown): DetectedTerminalBackground | null {
+  if (typeof raw !== "string") return null;
+  const hex = raw.trim().replace(/^#/, "").toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(hex)) return null;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  return { brightness: brightnessFromRgb(r, g, b), hex };
+}
+
+/** Strip JSONC comments and trailing commas so WT settings.json parses cleanly. */
+function parseJsonc(raw: string): unknown {
+  const cleaned = raw.replace(/^\uFEFF/, "");
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    // Strip // and /* */ comments outside double-quoted strings, then trailing commas.
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i]!;
+      const next = cleaned[i + 1];
+      if (inString) {
+        out += ch;
+        if (ch === "\\" && next !== undefined) {
+          out += next;
+          i++;
+        } else if (ch === '"') {
+          inString = false;
+        }
+      } else if (ch === '"') {
+        inString = true;
+        out += ch;
+      } else if (ch === "/" && next === "/") {
+        i += 2;
+        while (i < cleaned.length && cleaned[i] !== "\n") i++;
+        if (i < cleaned.length) out += "\n";
+      } else if (ch === "/" && next === "*") {
+        i += 2;
+        while (i < cleaned.length && !(cleaned[i] === "*" && cleaned[i + 1] === "/")) i++;
+        i++;
+      } else {
+        out += ch;
+      }
+    }
+    return JSON.parse(out.replace(/,\s*([}\]])/g, "$1"));
+  }
+}
+
+function resolveWtSchemeName(colorScheme: unknown, settingsTheme: unknown): string | null {
+  if (typeof colorScheme === "string") {
+    const trimmed = colorScheme.trim();
+    return trimmed || null;
+  }
+  if (colorScheme && typeof colorScheme === "object") {
+    const obj = colorScheme as { light?: unknown; dark?: unknown };
+    const themeStr = typeof settingsTheme === "string" ? settingsTheme.trim().toLowerCase() : "";
+    const preferred = themeStr === "light" ? obj.light : themeStr === "dark" ? obj.dark : undefined;
+    if (typeof preferred === "string" && preferred.trim()) return preferred.trim();
+    const light = typeof obj.light === "string" ? obj.light.trim() : "";
+    const dark = typeof obj.dark === "string" ? obj.dark.trim() : "";
+    if (light && !dark) return light;
+    if (dark && !light) return dark;
+    if (light && dark && light.toLowerCase() === dark.toLowerCase()) return light;
+  }
+  return null;
+}
+
+/** Parse Windows Terminal settings.json text into its active background hex + brightness. */
+export function parseWindowsTerminalSettingsBackground(
+  raw: string,
+  env: Record<string, string | undefined> = process.env,
+): DetectedTerminalBackground | null {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const settings = parsed as {
+    theme?: unknown;
+    defaultProfile?: unknown;
+    profiles?: {
+      defaults?: { background?: unknown; colorScheme?: unknown };
+      list?: Array<{ guid?: unknown; background?: unknown; colorScheme?: unknown }>;
+    };
+    schemes?: Array<{ name?: unknown; background?: unknown }>;
+  };
+
+  const profileList = Array.isArray(settings.profiles?.list) ? settings.profiles.list : [];
+  const findProfileByGuid = (guid: string | undefined) => {
+    const target = (guid ?? "").trim().toLowerCase();
+    if (!target) return undefined;
+    return profileList.find(
+      (p) => typeof p?.guid === "string" && p.guid.trim().toLowerCase() === target,
+    );
+  };
+
+  const candidates = [
+    findProfileByGuid(env.WT_PROFILE_ID),
+    settings.profiles?.defaults,
+    typeof settings.defaultProfile === "string"
+      ? findProfileByGuid(settings.defaultProfile)
+      : undefined,
+  ];
+
+  let schemeName: string | null = null;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const directBg = parseHexBackground(candidate.background);
+    if (directBg) return directBg;
+    schemeName = resolveWtSchemeName(candidate.colorScheme, settings.theme);
+    if (schemeName) break;
+  }
+  if (!schemeName) return null;
+
+  const targetScheme = schemeName.toLowerCase();
+  if (Array.isArray(settings.schemes)) {
+    const matched = settings.schemes.find(
+      (s) => typeof s?.name === "string" && s.name.trim().toLowerCase() === targetScheme,
+    );
+    const schemeBg = parseHexBackground(matched?.background);
+    if (schemeBg) return schemeBg;
+  }
+
+  const builtinHex = WINDOWS_TERMINAL_BUILTIN_SCHEMES[targetScheme];
+  return builtinHex ? parseHexBackground(builtinHex) : null;
+}
+
+function readWindowsTerminalSettingsFromDisk(
+  env: Record<string, string | undefined>,
+): string | null {
+  const localAppData = (env.LOCALAPPDATA ?? "").trim();
+  if (!localAppData) return null;
+
+  const packagesDir = path.join(localAppData, "Packages");
+  try {
+    const entries = readdirSync(packagesDir)
+      .filter((name) => name.toLowerCase().startsWith("microsoft.windowsterminal"))
+      .sort((a, b) => {
+        // Prefer stable Windows Terminal over Preview/Canary when multiple are installed.
+        const aStable = a.toLowerCase().startsWith("microsoft.windowsterminal_") ? 0 : 1;
+        const bStable = b.toLowerCase().startsWith("microsoft.windowsterminal_") ? 0 : 1;
+        return aStable !== bStable ? aStable - bStable : a.localeCompare(b);
+      });
+    for (const entry of entries) {
+      const settingsPath = path.join(packagesDir, entry, "LocalState", "settings.json");
+      try {
+        return readFileSync(settingsPath, "utf8");
+      } catch {
+        // Try next package directory.
+      }
+    }
+  } catch {
+    // Packages directory unreadable or absent.
+  }
+
+  // Fallback for unpackaged Windows Terminal installations.
+  try {
+    return readFileSync(
+      path.join(localAppData, "Microsoft", "Windows Terminal", "settings.json"),
+      "utf8",
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fast, synchronous Windows Terminal canvas detector.
+ *
+ * When running inside Windows Terminal (`WT_SESSION` set on `win32`) and OSC 11
+ * didn't reply in time, read Windows Terminal's own `settings.json` to extract
+ * the exact configured canvas background hex and brightness.
+ */
+export function detectWindowsTerminalBackground(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  readSettings?: () => string | null,
+): DetectedTerminalBackground | null {
+  if (platform !== "win32") return null;
+  if (!(env.WT_SESSION ?? "").trim()) return null;
+  const raw = readSettings ? readSettings() : readWindowsTerminalSettingsFromDisk(env);
+  if (!raw) return null;
+  return parseWindowsTerminalSettingsBackground(raw, env);
+}
 
 export type DetectedTerminalBackground = {
   brightness: TuiBrightness;
@@ -273,7 +486,8 @@ async function probeTerminalBackground(
 ): Promise<DetectedTerminalBackground | null> {
   const stdin = (args.stdin ?? process.stdin) as Stdin;
   const stdout = args.stdout ?? process.stdout;
-  const timeoutMs = args.timeoutMs ?? 100;
+  const platform = args.platform ?? process.platform;
+  const timeoutMs = args.timeoutMs ?? (platform === "win32" ? 250 : 100);
   const isTerminal = args.isTerminal ?? isTerminalDevice;
 
   if (!stdout || !(stdout as { isTTY?: boolean }).isTTY) return null;
@@ -360,7 +574,17 @@ export async function detectTerminalBackground(
     : null;
   if (hostCanvas) return { brightness: hostCanvas, hex: "", trustedCanvas: true };
   const r = await probeTerminalBackground(args);
-  if (r || !args.allowSystemFallback) return r;
+  if (r) return r;
+  // Windows Terminal settings.json gives the terminal's own configured canvas
+  // hex (not an OS guess), so it applies even in "terminal" mode without
+  // allowSystemFallback.
+  const wtCanvas = detectWindowsTerminalBackground(
+    args.env ?? process.env,
+    args.platform ?? process.platform,
+    args.readWindowsTerminalSettings,
+  );
+  if (wtCanvas) return wtCanvas;
+  if (!args.allowSystemFallback) return null;
   const brightness = detectSystemBrightness(args.env ?? process.env, {
     allowSubprocess: true,
   });

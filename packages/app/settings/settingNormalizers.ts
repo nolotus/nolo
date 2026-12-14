@@ -5,12 +5,6 @@
 
 import { noloAgentId } from "core/init";
 import { normalizeServerOrigin } from "core/serverOrigin";
-import {
-  DEFAULT_USER_PREFERENCE_PROFILE,
-  type KnowledgeCaptureLevel,
-  type SpaceContextLevel,
-  type TonePreset,
-} from "ai/policy/types";
 
 import { SYSTEM_DEFAULT_AGENT_ID } from "./settingTypes";
 
@@ -34,30 +28,6 @@ export const normalizeAuthorityHomeServerSetting = (
 ): string | null => {
   const normalized = normalizeServerOrigin(value);
   return /^https?:\/\//i.test(normalized) ? normalized : null;
-};
-
-export const normalizeTonePresetSetting = (value: unknown): TonePreset => {
-  switch (value) {
-    case "professional":
-    case "friendly":
-    case "direct":
-    case "pragmatic":
-    case "default":
-      return value;
-    default:
-      return DEFAULT_USER_PREFERENCE_PROFILE.tone?.preset ?? "default";
-  }
-};
-
-export const normalizePolicyLevelSetting = (
-  value: unknown,
-  fallback: KnowledgeCaptureLevel | SpaceContextLevel,
-): KnowledgeCaptureLevel | SpaceContextLevel => {
-  const n = Number(value);
-  if (n === 1 || n === 2 || n === 3 || n === 4) {
-    return n;
-  }
-  return fallback;
 };
 
 export const resolveDefaultAgentIdSetting = (value: unknown): string =>

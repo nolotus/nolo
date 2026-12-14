@@ -7,7 +7,6 @@
 // 4. desktopAgentRuntimeAdapter.ts (Desktop local agent runtime token projection)
 // 5. localRuntimeDialog.ts (CLI local runtime dialog token projection)
 // 6. externalToolCost.ts (External tool cost charge and daily token-stats projection)
-import type { TokenUsageData } from "./types";
 
 export interface TokenCount {
   input: number;
@@ -52,6 +51,9 @@ const ZERO_STATS: ModelStats = {
   failedCount: 0,
 };
 
+const safeNonNegative = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
 /**
  * Normalize a legacy ModelStats (pre-cache-fields) into the current shape.
  * Old records loaded from LevelDB may lack `cacheRead` / `cacheCreation`
@@ -61,15 +63,15 @@ export function normalizeStats(s: ModelStats | undefined | null): ModelStats {
   if (!s) return { ...ZERO_STATS };
   const t = s.tokens as any;
   return {
-    count: s.count ?? 0,
+    count: safeNonNegative(s.count),
     tokens: {
-      input: t?.input ?? 0,
-      output: t?.output ?? 0,
-      cacheRead: t?.cacheRead ?? t?.cache_read ?? 0,
-      cacheCreation: t?.cacheCreation ?? t?.cache_creation ?? 0,
+      input: safeNonNegative(t?.input),
+      output: safeNonNegative(t?.output),
+      cacheRead: safeNonNegative(t?.cacheRead ?? t?.cache_read),
+      cacheCreation: safeNonNegative(t?.cacheCreation ?? t?.cache_creation),
     },
-    cost: s.cost ?? 0,
-    failedCount: s.failedCount ?? 0,
+    cost: safeNonNegative(s.cost),
+    failedCount: safeNonNegative(s.failedCount),
   };
 }
 
@@ -178,8 +180,11 @@ export function applyTokenUsageToDayStats(
 
   const modelName = delta.model || "unknown";
   const providerName = delta.provider || "unknown";
-  const cacheRead = delta.cache_read_input_tokens ?? 0;
-  const cacheCreation = delta.cache_creation_input_tokens ?? 0;
+  const inputTokens = safeNonNegative(delta.input_tokens);
+  const outputTokens = safeNonNegative(delta.output_tokens);
+  const cacheRead = safeNonNegative(delta.cache_read_input_tokens);
+  const cacheCreation = safeNonNegative(delta.cache_creation_input_tokens);
+  const deltaCost = safeNonNegative(delta.cost);
   const isFailed = delta.status === "failed";
   const category: BillingCategory = delta.billingCategory || "platform";
   const modelCategoryKey = `${modelName}:::${category}`;
@@ -196,14 +201,14 @@ export function applyTokenUsageToDayStats(
     return {
       count: n.count + 1,
       tokens: {
-        input: n.tokens.input + delta.input_tokens,
-        output: n.tokens.output + delta.output_tokens,
+        input: n.tokens.input + inputTokens,
+        output: n.tokens.output + outputTokens,
         cacheRead: n.tokens.cacheRead + cacheRead,
         cacheCreation: n.tokens.cacheCreation + cacheCreation,
       },
       // 非计费记录（订阅/OAuth/CLI，billable=false）不向平台积分统计贡献 cost：
       // 订阅已付费、不按 token 计费，若不归零，图表「成本」视图会把订阅用量误显示为积分消耗。
-      cost: Number((n.cost + (category === "subscription" ? 0 : delta.cost)).toFixed(6)),
+      cost: Number((n.cost + (category === "subscription" ? 0 : deltaCost)).toFixed(6)),
       failedCount: n.failedCount,
     };
   };

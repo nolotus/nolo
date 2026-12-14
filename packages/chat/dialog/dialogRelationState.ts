@@ -68,76 +68,11 @@ export const buildOwnedDialogKey = (
   return buildDialogKey(owner, id);
 };
 
-export type ParentSummaryItem = {
-  contentKey: string;
-  title?: string;
-  spaceId?: string | null;
-  userId?: string;
-  dialogId?: string;
-};
-
-/** 把任意摘要条目收敛成判定父关系所需的最小字段（运行期校验，不做类型断言）。 */
-export const toParentSummaryItems = (
-  items: readonly unknown[] | null | undefined,
-): ParentSummaryItem[] => {
-  const result: ParentSummaryItem[] = [];
-  for (const item of items ?? []) {
-    if (!item || typeof item !== "object") continue;
-    const record = item as Record<string, unknown>;
-    const contentKey =
-      asOptionalTrimmedString(record.contentKey) ??
-      asOptionalTrimmedString(record.dbKey);
-    if (!contentKey) continue;
-    const userId = asOptionalTrimmedString(record.userId) ?? undefined;
-    // dialogId 只在已知 owner 时按前缀裁剪（保留 id 内的连字符）。
-    const dialogId =
-      asOptionalTrimmedString(record.dialogId) ??
-      (userId ? normalizeDialogId(contentKey, userId) ?? undefined : undefined);
-    result.push({
-      contentKey,
-      title: asOptionalTrimmedString(record.title) ?? undefined,
-      spaceId:
-        typeof record.spaceId === "string" && record.spaceId.trim()
-          ? record.spaceId.trim()
-          : null,
-      userId,
-      dialogId,
-    });
-  }
-  return result;
-};
-
 export type ParentDialogSummary = {
   title: string | null;
   /** 父对话自身所属 space。 */
   spaceId: string | null;
   dialogKey: string | null;
-};
-
-/**
- * 在轻量摘要里找父对话：只按 owner + 裸 dialogId 精确匹配，
- * 绝不按标题匹配，也不跨 owner 匹配。
- */
-export const findParentDialogSummary = (
-  items: readonly ParentSummaryItem[] | null | undefined,
-  args: { ownerId: string | null | undefined; parentDialogId: string | null | undefined },
-): ParentDialogSummary | null => {
-  const owner = asOptionalTrimmedString(args.ownerId);
-  const parentId = asOptionalTrimmedString(args.parentDialogId);
-  if (!owner || !parentId) return null;
-  const expectedKey = buildOwnedDialogKey(owner, parentId);
-  for (const item of items ?? []) {
-    const matchesKey = expectedKey !== null && item.contentKey === expectedKey;
-    const matchesIds =
-      item.userId === owner && item.dialogId === parentId;
-    if (!matchesKey && !matchesIds) continue;
-    return {
-      title: asOptionalTrimmedString(item.title) ?? null,
-      spaceId: item.spaceId ?? null,
-      dialogKey: expectedKey ?? item.contentKey,
-    };
-  }
-  return null;
 };
 
 /**
@@ -188,29 +123,4 @@ export const resolveParentRelation = (args: {
     parentDialogKey: summary.dialogKey,
     parentSpaceId: summary.spaceId,
   };
-};
-
-export type ChildDialogLink = {
-  /** 子对话完整 key。 */
-  dialogKey: string;
-  /** 子对话裸 id。 */
-  dialogId: string;
-};
-
-/**
- * 从线程摘要里取可进入的子对话 key。
- * 只有 key 属于当前 owner 时才可进入（避免跨账号死链）。
- */
-export const resolveChildDialogLink = (
-  thread: { dialogKey?: string | null; dialogId?: string | null } | null | undefined,
-  ownerId: string | null | undefined,
-): ChildDialogLink | null => {
-  const owner = asOptionalTrimmedString(ownerId);
-  const key = asOptionalTrimmedString(thread?.dialogKey);
-  if (!owner || !key) return null;
-  const prefix = `dialog-${owner}-`;
-  if (!key.startsWith(prefix)) return null;
-  const dialogId = key.slice(prefix.length).trim();
-  if (!dialogId) return null;
-  return { dialogKey: key, dialogId };
 };

@@ -11,7 +11,6 @@ import type {
 } from "./types";
 import {
   DEFAULT_AGENT_BASE_POLICY,
-  DEFAULT_USER_PREFERENCE_PROFILE,
 } from "./types";
 
 export type CaptureIntent = "none" | "possible" | "strong";
@@ -121,33 +120,6 @@ export const resolveAgentBasePolicy = (agentConfig?: Agent | any): AgentBasePoli
     selfEvolutionMode: normalizeSelfEvolutionMode(
       raw?.selfEvolutionMode,
       DEFAULT_AGENT_BASE_POLICY.selfEvolutionMode,
-    ),
-  };
-};
-
-export const resolveUserPreferenceProfile = (
-  settingsRecord?: Record<string, any> | null,
-): UserPreferenceProfile => {
-  const fallbackSpaceLevel =
-    settingsRecord?.enableReadCurrentSpace === false
-      ? 1
-      : DEFAULT_USER_PREFERENCE_PROFILE.spaceContextLevel;
-
-  return {
-    version: 1,
-    tone: {
-      preset: normalizeTonePreset(
-        settingsRecord?.userTonePreset,
-        DEFAULT_USER_PREFERENCE_PROFILE.tone?.preset ?? "default",
-      ),
-    },
-    knowledgeCaptureLevel: clampLevel(
-      settingsRecord?.knowledgeCaptureLevel,
-      DEFAULT_USER_PREFERENCE_PROFILE.knowledgeCaptureLevel,
-    ),
-    spaceContextLevel: clampLevel(
-      settingsRecord?.spaceContextLevel,
-      fallbackSpaceLevel,
     ),
   };
 };

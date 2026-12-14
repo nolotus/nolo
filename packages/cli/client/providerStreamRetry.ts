@@ -75,8 +75,20 @@ export function isBusyProviderStreamError(error: unknown): boolean {
   return BUSY_STREAM_ERROR_RE.test(toErrorMessage(error));
 }
 
-async function defaultSleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export function isRetryableProviderStreamError(error: unknown): boolean {
@@ -155,7 +167,12 @@ export function withProviderStreamRetry(
           // 尚未恢复的上游。流中断/瞬时网络错误保持立即重试，不进这里。
           if (isBusyProviderStreamError(error)) {
             deps.activityReporter?.("服务器紧张 · 稍候自动重试");
-            await (deps.sleep ?? defaultSleep)(BUSY_STREAM_RETRY_DELAY_MS);
+            if (deps.sleep) {
+              await deps.sleep(BUSY_STREAM_RETRY_DELAY_MS);
+            } else {
+              await defaultSleep(BUSY_STREAM_RETRY_DELAY_MS, options?.signal);
+            }
+            if (options?.signal?.aborted) throw error;
           } else {
             deps.activityReporter?.("上游流中断 · 自动重试");
           }

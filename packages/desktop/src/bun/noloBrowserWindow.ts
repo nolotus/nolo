@@ -189,7 +189,7 @@ export function createNoloBrowserController(options: {
       }, timeoutMs);
       const onReady = () => {
         clearTimeout(timer);
-        resolve(true);
+        resolve(shellDomReady);
       };
       shellReadyWaiters.push(onReady);
     });
@@ -606,15 +606,17 @@ export function createNoloBrowserController(options: {
           return;
         }
         if (kind === "tab-select" && intent.tabId) {
+          if (!tabsState.tabs.some((entry) => entry.id === intent.tabId)) return;
           tabsState = selectBrowserTab(tabsState, intent.tabId);
           pushShellState(created);
           // M5：切过去之后补一次激活同步（对"再点一次当前标签"也幂等：
           // context 整对象重写无副作用；注入每次都做，见 P2）。
-          syncActiveTabActivation(intent.tabId);
+          syncActiveTabActivation(tabsState.activeId);
           return;
         }
         if (kind === "tab-close" && intent.tabId) {
           const closingTab = tabsState.tabs.find((entry) => entry.id === intent.tabId);
+          const wasActive = isActiveBrowserTab(tabsState, intent.tabId);
           if (closingTab && isPersistableBrowserUrl(closingTab.url)) {
             closedTabUrls.push(closingTab.url);
             if (closedTabUrls.length > MAX_CLOSED_TAB_HISTORY) {
@@ -626,6 +628,9 @@ export function createNoloBrowserController(options: {
           rejectPendingRpcsForTab(intent.tabId, "TAB_CLOSED", "The browser tab was closed.");
           resolveLoadWaitersForTab(intent.tabId);
           pushShellState(created);
+          if (wasActive && tabsState.activeId) {
+            syncActiveTabActivation(tabsState.activeId);
+          }
           return;
         }
         if (kind === "tab-dom-ready" && intent.tabId) {

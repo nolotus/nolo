@@ -549,7 +549,8 @@ async function recoverInstallerFromRawTar() {
       throw error;
     }
     await pruneClassicLevelPrebuilds(payloadDir);
-    await applyWindowsExecutableIcon(join(payloadDir, "bin", "bun.exe"));
+    // Do NOT run rcedit on bin/bun.exe: mutating PE resources invalidates Oven's
+    // Authenticode signature and triggers ~7-8s Windows Defender cold-start scans.
     await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));
 
     const versionInfo = readPayloadVersion(payloadDir);
@@ -740,7 +741,8 @@ async function compileStableInstallerFromRunnablePayload(args: {
     tempDir: args.tempDir,
     workSubDir: "stable-runnable-payload",
   });
-  await applyWindowsExecutableIcon(join(payloadDir, "bin", "bun.exe"));
+  // Do NOT run rcedit on bin/bun.exe: mutating PE resources invalidates Oven's
+  // Authenticode signature and triggers ~7-8s Windows Defender cold-start scans.
   await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));
 
   const compiled = await compileWindowsInstaller({

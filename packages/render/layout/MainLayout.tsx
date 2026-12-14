@@ -23,7 +23,6 @@ import PageLoading from "../web/ui/PageLoading";
 import RightSidebarContext, {
   RightSidebarOptions,
 } from "./RightSidebarContext";
-import MainSidebarContext from "./MainSidebarContext";
 import {
   useRightSidebarPreferredWidth,
   setRightSidebarPreferredWidth,
@@ -93,11 +92,6 @@ interface RightSidebarSlotItem {
   isDefault?: boolean;
 }
 
-interface MainSidebarState {
-  content: React.ReactNode | null;
-  id?: string;
-}
-
 const MainLayout: React.FC = () => {
   const location = useLocation();
   const isLoggedIn = useIsLoggedIn();
@@ -133,10 +127,6 @@ const MainLayout: React.FC = () => {
   const bodyOverflowRef = useRef<string | null>(null);
 
   const [rightSidebarSlots, setRightSidebarSlots] = useState<RightSidebarSlotItem[]>([]);
-  const [mainSidebar, setMainSidebar] = useState<MainSidebarState>({
-    content: null,
-    id: undefined,
-  });
 
   const contentRowRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(() =>
@@ -153,6 +143,10 @@ const MainLayout: React.FC = () => {
   /** 本次过渡的目标宽度：用于忽略上一次切换残留的 transitionend。 */
   const transitionTargetWidthRef = useRef<number | null>(null);
   const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commitWidthRafRef = useRef<number | null>(null);
+  const commitWidthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rightResizeRafRef = useRef<number | null>(null);
+  const rightDragWidthRef = useRef<number | null>(null);
 
   const finishSidebarTransition = useCallback(() => {
     if (transitionTimerRef.current) {
@@ -168,6 +162,27 @@ const MainLayout: React.FC = () => {
       pendingContainerWidthRef.current = null;
       setContainerWidth(finalW);
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) {
+        clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = null;
+      }
+      if (commitWidthTimerRef.current) {
+        clearTimeout(commitWidthTimerRef.current);
+        commitWidthTimerRef.current = null;
+      }
+      if (commitWidthRafRef.current !== null) {
+        cancelAnimationFrame(commitWidthRafRef.current);
+        commitWidthRafRef.current = null;
+      }
+      if (rightResizeRafRef.current !== null) {
+        cancelAnimationFrame(rightResizeRafRef.current);
+        rightResizeRafRef.current = null;
+      }
+    };
   }, []);
 
   const preferredWidth = useRightSidebarPreferredWidth();
@@ -328,22 +343,18 @@ const MainLayout: React.FC = () => {
     </ChatErrorBoundary>
   ) : null;
 
-  const sidebarContent = mainSidebar.content ?? defaultSidebarContent;
+  const sidebarContent = defaultSidebarContent;
 
   const hasSidebar = sidebarContent !== null;
   const { t } = useTranslation();
-  const hasRail = !isMobile && renderChatSidebar && mainSidebar.content === null;
-  // Explore 窄视口把 Context 列折叠成 Rail —— **只派生，不写 sidebarWidth**。
-  // sidebarWidth 是设备持久化的布局偏好；
-  // 自动折叠若写进去，下次在宽窗口打开 Explore 会继承折叠态，而宽视口不显示顶部横条，
-  // 结果是分类入口两处都看不见。派生值同时修掉了「跨断点连续 resize 时恢复被覆盖」的竞态。
-  const exploreContextFolded =
-    shouldFoldExploreContext && !exploreContextExpanded && sidebarWidth > 0;
-  const effectiveSidebarWidth = exploreContextFolded ? 0 : sidebarWidth;
-  const railOnly = hasRail && effectiveSidebarWidth <= 0;
-  // 侧边栏开关是 shell 级控件（控制整个布局），不属于任何页面；
-  // Rail 模式下由 Rail 自带的开关负责，这里不重复渲染。
-  const showShellSidebarToggle = hasSidebar && !hasRail;
+  const hasRail = false;
+  const exploreContextFolded = false;
+  const effectiveSidebarWidth = sidebarWidth;
+  const railOnly = false;
+  // 侧边栏开关是 shell 级控件：单栏 ChatSidebar 展开态由自身顶栏提供收起按钮，
+  // 收起到 0px（或非 ChatSidebar）时由 shell-sidebar-toggle 接管展开入口。
+  const showShellSidebarToggle =
+    hasSidebar && (!isOpen || !renderChatSidebar);
   const sidebarToggleLabel = isOpen
     ? t("collapseSidebar", "收起侧边栏")
     : t("expandSidebar", "展开侧边栏");
@@ -371,11 +382,10 @@ const MainLayout: React.FC = () => {
 
     const prefersReducedMotion =
       !isMobile &&
-      hasRail &&
       typeof window !== "undefined" &&
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
 
-    if (!isMobile && hasRail && !prefersReducedMotion) {
+    if (!isMobile && !prefersReducedMotion) {
       isSidebarTransitioningRef.current = true;
       setIsSidebarTransitioning(true);
       if (transitionTimerRef.current) {
@@ -392,18 +402,34 @@ const MainLayout: React.FC = () => {
       pendingSidebarWidthRef.current = newWidth;
       // 折叠时 DOM 的目标宽度是 rail 的 52px（railOnly 时内联 width 取 52），
       // 不是 store 里的 0；记录错会让本次 transitionend 被当成残留事件丢弃。
-      transitionTargetWidthRef.current = newWidth <= 0 ? 52 : newWidth;
+      transitionTargetWidthRef.current = newWidth <= 0 ? 0 : newWidth;
       // 先提交一帧带过渡属性的样式再改宽度，动画才会发生；rAF 在后台标签页
       // 会被浏览器挂起，所以再加一个定时器兜底，保证折叠在任何情况下都生效。
+      if (commitWidthRafRef.current !== null) {
+        cancelAnimationFrame(commitWidthRafRef.current);
+        commitWidthRafRef.current = null;
+      }
+      if (commitWidthTimerRef.current) {
+        clearTimeout(commitWidthTimerRef.current);
+        commitWidthTimerRef.current = null;
+      }
       let committed = false;
       const commitWidth = () => {
         if (committed) return;
         committed = true;
+        if (commitWidthRafRef.current !== null) {
+          cancelAnimationFrame(commitWidthRafRef.current);
+          commitWidthRafRef.current = null;
+        }
+        if (commitWidthTimerRef.current) {
+          clearTimeout(commitWidthTimerRef.current);
+          commitWidthTimerRef.current = null;
+        }
         pendingSidebarWidthRef.current = null;
         setSidebarWidth(newWidth);
       };
-      requestAnimationFrame(commitWidth);
-      setTimeout(commitWidth, 32);
+      commitWidthRafRef.current = requestAnimationFrame(commitWidth);
+      commitWidthTimerRef.current = setTimeout(commitWidth, 32);
       return;
     }
 
@@ -481,28 +507,6 @@ const MainLayout: React.FC = () => {
     );
   }, []);
 
-  const setMainSidebarContent = useCallback(
-    (content: React.ReactNode, options?: { id?: string }) => {
-      setMainSidebar({
-        content,
-        id: options?.id,
-      });
-    },
-    []
-  );
-
-  const clearMainSidebarContent = useCallback((id?: string) => {
-    setMainSidebar((prev) => {
-      if (id && prev.id !== id) {
-        return prev;
-      }
-      return {
-        content: null,
-        id: undefined,
-      };
-    });
-  }, []);
-
   const currentDragWidthRef = useRef<number | null>(null);
 
   const { handlePointerDown: startResizing } = useDragResize({
@@ -559,9 +563,16 @@ const MainLayout: React.FC = () => {
 
   const { handlePointerDown: startRightResizing } = useDragResize({
     cursor: "col-resize",
-    onStart: () => setIsRightResizing(true),
+    onStart: () => {
+      rightDragWidthRef.current = null;
+      setIsRightResizing(true);
+    },
     onMove: (clientX) => {
-      requestAnimationFrame(() => {
+      if (rightResizeRafRef.current !== null) {
+        cancelAnimationFrame(rightResizeRafRef.current);
+      }
+      rightResizeRafRef.current = requestAnimationFrame(() => {
+        rightResizeRafRef.current = null;
         const rowEl = contentRowRef.current;
         const domRect = rowEl?.getBoundingClientRect();
         const rect =
@@ -582,22 +593,31 @@ const MainLayout: React.FC = () => {
           preferredWidth: rawWidth,
           containerWidth: rect.width,
         });
+        rightDragWidthRef.current = clamped;
         if (rightSidebarRef.current) {
           rightSidebarRef.current.style.width = `${clamped}px`;
         }
       });
     },
     onStop: () => {
+      if (rightResizeRafRef.current !== null) {
+        cancelAnimationFrame(rightResizeRafRef.current);
+        rightResizeRafRef.current = null;
+      }
       if (rightSidebarRef.current) {
-        const finalWidth = parseInt(rightSidebarRef.current.style.width, 10);
+        const parsedWidth = parseInt(rightSidebarRef.current.style.width, 10);
+        const finalWidth = rightDragWidthRef.current ?? (isNaN(parsedWidth) ? null : parsedWidth);
+        rightDragWidthRef.current = null;
         rightSidebarRef.current.style.width = "";
-        if (!isNaN(finalWidth)) {
+        if (finalWidth !== null && !isNaN(finalWidth)) {
           setRightSidebarPreferredWidth(finalWidth);
           // 手动调整宽度后取消各槽位的显式宽度，避免继续压过用户偏好。
           setRightSidebarSlots((prev) =>
             prev.map((slot) => ({ ...slot, requestedWidth: null }))
           );
         }
+      } else {
+        rightDragWidthRef.current = null;
       }
       setIsRightResizing(false);
     },
@@ -714,29 +734,26 @@ const MainLayout: React.FC = () => {
       isOpen: hasSidebar ? isOpen && !exploreContextFolded : false,
       isDesktop,
       hasRail,
+      showShellToggle: showShellSidebarToggle,
     }),
-    [toggleSidebar, hasSidebar, isOpen, isDesktop, hasRail, exploreContextFolded]
+    [toggleSidebar, hasSidebar, isOpen, isDesktop, hasRail, exploreContextFolded, showShellSidebarToggle]
+  );
+
+  const rightSidebarValue = useMemo(
+    () => ({
+      open: openRightSidebar,
+      close: closeRightSidebar,
+      openSlot,
+      closeSlot,
+      isOpen: isRightOpen,
+      currentId: currentSlotId,
+    }),
+    [openRightSidebar, closeRightSidebar, openSlot, closeSlot, isRightOpen, currentSlotId]
   );
 
   return (
     <SidebarToggleContext.Provider value={sidebarToggleValue}>
-      <MainSidebarContext.Provider
-        value={{
-          setContent: setMainSidebarContent,
-          clearContent: clearMainSidebarContent,
-          currentId: mainSidebar.id,
-        }}
-      >
-        <RightSidebarContext.Provider
-          value={{
-            open: openRightSidebar,
-            close: closeRightSidebar,
-            openSlot,
-            closeSlot,
-            isOpen: isRightOpen,
-            currentId: currentSlotId,
-          }}
-        >
+      <RightSidebarContext.Provider value={rightSidebarValue}>
         <div
           ref={mainLayoutRef}
           className={`MainLayout ${placementClass} ${isResizing ? "is-resizing" : ""} ${guestNaturePage ? `MainLayout--guest-nature MainLayout--guest-${guestNaturePage}` : ""}`.trim()}
@@ -745,24 +762,23 @@ const MainLayout: React.FC = () => {
         {hasSidebar && (
           <aside
             ref={sidebarRef}
-            className={`MainLayout__sidebar ${isOpen ? "is-open" : ""} ${railOnly ? "MainLayout__sidebar--rail-only" : ""} ${hasRail ? "MainLayout__sidebar--has-rail" : ""} ${isSidebarTransitioning ? "is-transitioning" : ""}`}
+            className={`MainLayout__sidebar ${isOpen ? "is-open" : ""} ${isSidebarTransitioning ? "is-transitioning" : ""}`}
             style={
               shouldRenderMobileLayout
                 ? undefined
                 : {
-                    width: railOnly ? 52 : effectiveSidebarWidth,
-                    ["--sidebar-shell-width" as any]: `${(railOnly ? lastWidthRef.current : effectiveSidebarWidth) || DEFAULT_SIDEBAR_WIDTH}px`,
+                    width: effectiveSidebarWidth,
+                    ["--sidebar-shell-width" as any]: `${effectiveSidebarWidth || DEFAULT_SIDEBAR_WIDTH}px`,
                   }
             }
           >
             <div className="MainLayout__sidebarContent">{sidebarContent}</div>
-            {/* ChatSidebar owns its Rail footer; non-Chat sidebars keep the legacy footer. */}
-            {isLoggedIn && (!renderChatSidebar || mainSidebar.content !== null) && (
+            {isLoggedIn && (
               <Suspense fallback={null}>
                 <SidebarUserSection />
               </Suspense>
             )}
-            {!shouldRenderMobileLayout && !railOnly && (
+            {!shouldRenderMobileLayout && isOpen && (
               <div
                 className="MainLayout__resizeHandle"
                 data-hook="sidebar-resize-handle"
@@ -884,8 +900,7 @@ const MainLayout: React.FC = () => {
         <RechargeCreditWatcher />
         </div>
       </RightSidebarContext.Provider>
-    </MainSidebarContext.Provider>
-  </SidebarToggleContext.Provider>
+    </SidebarToggleContext.Provider>
   );
 };
 

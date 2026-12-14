@@ -39,14 +39,16 @@ export function useProviderModelDiscovery(args: UseProviderModelDiscoveryArgs): 
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       void (async () => {
         const result = await fetchDiscoveredModels({
           serverOrigin,
           token,
           presetId,
+          signal: controller.signal,
         });
-        if (!cancelled && generation === generationRef.current) {
+        if (!cancelled && !controller.signal.aborted && generation === generationRef.current) {
           setState({ serverOrigin, token, presetId, result });
         }
       })();
@@ -54,6 +56,7 @@ export function useProviderModelDiscovery(args: UseProviderModelDiscoveryArgs): 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [serverOrigin, token, presetId, enabled]);
 

@@ -2895,6 +2895,9 @@ async function executeLocalAgentTurnForCliWithAdapter(
       ...(options.actionGateHandler
         ? { onActionGate: options.actionGateHandler }
         : {}),
+      ...(options.onWorkingModeChange
+        ? { onWorkingModeChange: options.onWorkingModeChange }
+        : {}),
       ...(options.onPartialText ? { onObservationEvent: (event: import("../../agent-runtime/observationStream").LocalLoopObservationEvent) => {
         if (event.kind === "text-delta") options.onPartialText?.(event.chunk);
       } } : {}),

@@ -31,13 +31,11 @@ function isDesktopWebView(): boolean {
 
 function readStoredTokens(): string[] {
   if (typeof localStorage === "undefined") return [];
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) return [];
   try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return [];
     const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed)
-      ? parsed.filter((token): token is string => typeof token === "string")
-      : [];
+    return asNonEmptyStringArray(parsed);
   } catch {
     return [];
   }
@@ -51,7 +49,11 @@ function tokenUserId(token: string): string | null {
 
 function writeStoredTokens(tokens: readonly string[]): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+  } catch {
+    // Non-fatal in restricted or quota-exceeded WebView storage.
+  }
 }
 
 async function readDesktopSessionTokens(): Promise<string[]> {
@@ -91,13 +93,15 @@ export const desktopTokenManager: TokenManager = {
   },
 
   async storeToken(newToken: string) {
+    const trimmed = typeof newToken === "string" ? newToken.trim() : "";
+    if (!trimmed) return;
     const tokens = readStoredTokens();
-    const newUserId = tokenUserId(newToken);
+    const newUserId = tokenUserId(trimmed);
     const filtered = tokens.filter((token) => {
-      if (token === newToken) return false;
+      if (token === trimmed) return false;
       return !newUserId || tokenUserId(token) !== newUserId;
     });
-    filtered.unshift(newToken);
+    filtered.unshift(trimmed);
     writeStoredTokens(filtered);
   },
 

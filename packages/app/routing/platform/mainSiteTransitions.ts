@@ -7,7 +7,7 @@ import {
   stackNavDirectionForPaths,
   type StackNavDirection,
 } from "app/stackNavViewTransitions";
-import type { BeforeCommitInfo } from "../react";
+import type { BeforeCommitInfo } from "app-contracts/routing/react";
 
 /**
  * bun-nolo main-site View Transition & Stack Navigator adapter.

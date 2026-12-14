@@ -58,6 +58,7 @@ export const PROCESS_RESULT_CAPSULE_SPILL_THRESHOLD_CHARS = 20_000;
 
 /** Keep only the last `maxChars` chars, reporting whether anything was cut. */
 function tailText(value: string, maxChars: number): { text: string; truncated: boolean } {
+  if (maxChars <= 0) return { text: "", truncated: value.length > 0 };
   if (value.length <= maxChars) return { text: value, truncated: false };
   return { text: value.slice(-maxChars), truncated: true };
 }
@@ -130,16 +131,27 @@ export function buildProcessTaskResultCapsule(args: {
     stderr?: ProcessTaskStreamProvenance;
   };
 }): ProcessTaskResultCapsule {
-  const tailChars = args.tailChars ?? PROCESS_RESULT_CAPSULE_TAIL_CHARS;
+  const rawTailChars = args.tailChars;
+  const tailChars =
+    typeof rawTailChars === "number" && Number.isFinite(rawTailChars) && rawTailChars >= 0
+      ? Math.floor(rawTailChars)
+      : PROCESS_RESULT_CAPSULE_TAIL_CHARS;
+  const rawSpillThreshold = args.spillThresholdChars;
   const spillThresholdChars =
-    args.spillThresholdChars ?? PROCESS_RESULT_CAPSULE_SPILL_THRESHOLD_CHARS;
+    typeof rawSpillThreshold === "number" && Number.isFinite(rawSpillThreshold) && rawSpillThreshold >= 0
+      ? Math.floor(rawSpillThreshold)
+      : PROCESS_RESULT_CAPSULE_SPILL_THRESHOLD_CHARS;
   const stdout = typeof args.stdout === "string" ? args.stdout : "";
   const stderr = typeof args.stderr === "string" ? args.stderr : "";
   const exitCode = args.exitCode;
   const captureError = args.captureError?.trim() || undefined;
+  const endedAt =
+    typeof args.endedAt === "number" && Number.isFinite(args.endedAt)
+      ? args.endedAt
+      : Date.now();
   const durationMs =
     typeof args.startedAt === "number" && Number.isFinite(args.startedAt)
-      ? Math.max(0, (args.endedAt ?? Date.now()) - args.startedAt)
+      ? Math.max(0, endedAt - args.startedAt)
       : undefined;
 
   const stdoutProvenance = args.streamProvenance?.stdout;

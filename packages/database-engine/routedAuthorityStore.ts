@@ -197,7 +197,11 @@ export function createRoutedAuthorityStore(options: {
     stateStore,
     sysStore,
     get capabilities() {
-      return stateStore.capabilities;
+      if (!stateStore.capabilities || !sysStore.capabilities) return undefined;
+      return {
+        durable: stateStore.capabilities.durable && sysStore.capabilities.durable,
+        atomicBatch: stateStore.capabilities.atomicBatch && sysStore.capabilities.atomicBatch,
+      };
     },
     get location() {
       return stateStore.location;

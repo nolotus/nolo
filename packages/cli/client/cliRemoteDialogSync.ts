@@ -587,6 +587,7 @@ async function maybeWakeParentDialogAfterLocalSync(args: {
 // ── remote turn authority sync + watermarks ─────────────────────────────
 
 export type RemoteDialogSyncUnsyncedReason =
+  | "remote_invalid_request"
   | "remote_commit_unsupported"
   | "remote_commit_uncertain"
   | "remote_conflict"
@@ -816,8 +817,8 @@ function classifyRemoteTurnFailure(args: {
     return failure("remote_transient");
   }
   if (serverStatus === "forbidden") return failure("remote_forbidden");
+  if (status === 400) return failure("remote_invalid_request");
   if (
-    status === 400 ||
     status === 404 ||
     status === 405 ||
     serverStatus === "atomic_batch_unsupported"
@@ -1261,9 +1262,9 @@ async function commitWatermarkAndClearInflightLocally(args: RemoteDialogWatermar
 
 // ── sync local dialog evidence to remote ─────────────────────────────────
 
-type RemoteSyncPutOp = { type: "put"; key: string; value: any };
+export type RemoteSyncPutOp = { type: "put"; key: string; value: any };
 
-type PartitionedRemoteSyncOps = {
+type ResolvedRemoteSyncTurn = {
   orderedOps: RemoteSyncPutOp[];
   turnPayload: {
     dialogOp: RemoteSyncPutOp;
@@ -1275,17 +1276,133 @@ type PartitionedRemoteSyncOps = {
   wakeTargetOp: RemoteSyncPutOp | undefined;
 };
 
-function partitionRemoteSyncOps(
-  ops: ReadonlyArray<{ type: "put"; key: string; value: any }>,
-  userId: string,
-): PartitionedRemoteSyncOps {
-  // Single pass: partition into msg ops (front) and non-msg ops (back),
-  // deduplicating by key (e.g. plan.ops + captureSources can carry the same
-  // user message key, which /dialogs/turn/commit rejects as invalid_message_key)
-  // while skipping server-authoritative token stats and local-only index/backup keys.
+export type RemoteDialogSyncTurnCommitInput = {
+  dialogId: string;
+  dialogOp: RemoteSyncPutOp;
+  messageOps: ReadonlyArray<RemoteSyncPutOp>;
+  extraOps?: ReadonlyArray<RemoteSyncPutOp>;
+};
+
+export type RemoteDialogSyncExtraOnlyInput = {
+  dialogId?: undefined;
+  dialogOp?: undefined;
+  messageOps?: undefined;
+  extraOps: ReadonlyArray<RemoteSyncPutOp>;
+};
+
+export type RemoteDialogSyncTurnInput =
+  | RemoteDialogSyncTurnCommitInput
+  | RemoteDialogSyncExtraOnlyInput;
+
+/**
+ * Assemble a structured remote dialog turn payload from local write-plan ops
+ * plus optional persisted capture sources and auxiliary ops.
+ * Deduplicates `-msg-` keys in insertion order (planOps takes precedence over captureSources)
+ * and filters local-only / server-authoritative excluded keys from extraOps.
+ */
+export function buildRemoteDialogSyncTurn(args: {
+  dialogId: string;
+  userId: string;
+  planOps: ReadonlyArray<RemoteSyncPutOp>;
+  captureSources?: ReadonlyArray<RemoteSyncPutOp>;
+  extraOps?: ReadonlyArray<RemoteSyncPutOp>;
+}): RemoteDialogSyncTurnCommitInput {
+  const dialogKey = `dialog-${args.userId}-${args.dialogId}`;
+  const msgPrefix = `dialog-${args.dialogId}-msg-`;
+  const dialogOp = args.planOps.find((op) => op.type === "put" && op.key === dialogKey);
+  if (!dialogOp || !dialogOp.value || typeof dialogOp.value !== "object") {
+    throw new Error(`Missing dialog header op for ${dialogKey}`);
+  }
+  const messageOpsByKey = new Map<string, RemoteSyncPutOp>();
+  for (const op of args.planOps) {
+    if (op.type === "put" && op.key.startsWith(msgPrefix) && !messageOpsByKey.has(op.key)) {
+      messageOpsByKey.set(op.key, op);
+    }
+  }
+  for (const op of args.captureSources ?? []) {
+    if (op.type === "put" && op.key.startsWith(msgPrefix) && !messageOpsByKey.has(op.key)) {
+      messageOpsByKey.set(op.key, op);
+    }
+  }
+  const extraOpsByKey = new Map<string, RemoteSyncPutOp>();
+  for (const op of [...args.planOps, ...(args.extraOps ?? [])]) {
+    if (
+      op.type !== "put" ||
+      op.key === dialogKey ||
+      op.key.startsWith(msgPrefix) ||
+      isRemoteDialogEvidenceExcludedKey(op.key)
+    ) {
+      continue;
+    }
+    if (!extraOpsByKey.has(op.key)) {
+      extraOpsByKey.set(op.key, op);
+    }
+  }
+  const extraOps = [...extraOpsByKey.values()];
+  return {
+    dialogId: args.dialogId,
+    dialogOp,
+    messageOps: [...messageOpsByKey.values()],
+    ...(extraOps.length > 0 ? { extraOps } : {}),
+  };
+}
+
+function resolveStructuredRemoteSyncTurn(
+  turn: RemoteDialogSyncTurnInput | undefined,
+): ResolvedRemoteSyncTurn {
+  if (!turn || typeof turn !== "object") {
+    throw new Error("syncLocalDialogEvidenceToRemote requires structured turn input");
+  }
+  if ("dialogOp" in turn && turn.dialogOp !== undefined) {
+    const dialogId = asOptionalTrimmedString(turn.dialogId);
+    if (!dialogId || turn.dialogOp.type !== "put" || !asOptionalTrimmedString(turn.dialogOp.key)) {
+      throw new Error("Invalid dialogOp or dialogId in remote dialog sync turn");
+    }
+    const seenMessageKeys = new Set<string>();
+    const messageOps: RemoteSyncPutOp[] = [];
+    for (const op of turn.messageOps) {
+      if (seenMessageKeys.has(op.key)) {
+        throw new Error(`Duplicate message key in remote dialog sync turn: ${op.key}`);
+      }
+      seenMessageKeys.add(op.key);
+      messageOps.push(op);
+    }
+    const extraOpsByKey = new Map<string, RemoteSyncPutOp>();
+    for (const op of turn.extraOps ?? []) {
+      if (
+        op.type !== "put" ||
+        op === turn.dialogOp ||
+        op.key === turn.dialogOp.key ||
+        seenMessageKeys.has(op.key) ||
+        isRemoteDialogEvidenceExcludedKey(op.key)
+      ) {
+        continue;
+      }
+      if (!extraOpsByKey.has(op.key)) {
+        extraOpsByKey.set(op.key, op);
+      }
+    }
+    const extraOps = [...extraOpsByKey.values()];
+    const orderedOps: RemoteSyncPutOp[] = [...messageOps, turn.dialogOp, ...extraOps];
+    return {
+      orderedOps,
+      turnPayload: {
+        dialogOp: turn.dialogOp,
+        dialogId,
+        dialogKey: turn.dialogOp.key,
+        messageOps,
+      },
+      extraOps,
+      wakeTargetOp: turn.dialogOp,
+    };
+  }
+
+  if (!Array.isArray(turn.extraOps)) {
+    throw new Error("syncLocalDialogEvidenceToRemote requires turn.dialogOp or turn.extraOps");
+  }
   const msgOpsByKey = new Map<string, RemoteSyncPutOp>();
   const nonMsgOpsByKey = new Map<string, RemoteSyncPutOp>();
-  for (const op of ops) {
+  for (const op of turn.extraOps) {
     if (op.type !== "put" || isRemoteDialogEvidenceExcludedKey(op.key)) continue;
     if (op.key.includes("-msg-")) {
       if (!msgOpsByKey.has(op.key)) msgOpsByKey.set(op.key, op);
@@ -1295,71 +1412,12 @@ function partitionRemoteSyncOps(
   }
   const nonMsgOps = [...nonMsgOpsByKey.values()];
   const orderedOps: RemoteSyncPutOp[] = [...msgOpsByKey.values(), ...nonMsgOps];
-
-  const dialogPrefix = `dialog-${userId}-`;
-  const dialogOp = nonMsgOps.find(
-    (op) =>
-      op.key.startsWith(dialogPrefix) &&
-      !op.key.includes("-msg-") &&
-      (op.value?.type === "dialog" ||
-        (typeof op.value?.id === "string" && op.key === `dialog-${userId}-${op.value.id}`) ||
-        !op.key.slice(dialogPrefix.length).includes("-")),
-  );
-  const dialogId = dialogOp
-    ? (asOptionalTrimmedString(dialogOp.value?.id) ?? dialogOp.key.slice(dialogPrefix.length))
-    : undefined;
   const wakeTargetOp = nonMsgOps.find((op) => op.key.startsWith("dialog-")) ?? nonMsgOps[0];
-
-  if (!dialogOp || !dialogId) {
-    return { orderedOps, turnPayload: null, extraOps: orderedOps, wakeTargetOp };
-  }
-  const msgPrefix = `dialog-${dialogId}-msg-`;
   return {
     orderedOps,
-    turnPayload: {
-      dialogOp,
-      dialogId,
-      dialogKey: dialogOp.key,
-      messageOps: orderedOps.filter((op) => op.key.startsWith(msgPrefix)),
-    },
-    extraOps: orderedOps.filter((op) => op !== dialogOp && !op.key.startsWith(msgPrefix)),
+    turnPayload: null,
+    extraOps: orderedOps,
     wakeTargetOp,
-  };
-}
-
-export type RemoteDialogSyncTurnInput = {
-  dialogId: string;
-  dialogOp: RemoteSyncPutOp;
-  messageOps: ReadonlyArray<RemoteSyncPutOp>;
-  extraOps?: ReadonlyArray<RemoteSyncPutOp>;
-};
-
-function resolveStructuredRemoteSyncTurn(
-  turn: RemoteDialogSyncTurnInput,
-): PartitionedRemoteSyncOps {
-  const seenMessageKeys = new Set<string>();
-  const messageOps: RemoteSyncPutOp[] = [];
-  for (const op of turn.messageOps) {
-    if (seenMessageKeys.has(op.key)) {
-      throw new Error(`Duplicate message key in remote dialog sync turn: ${op.key}`);
-    }
-    seenMessageKeys.add(op.key);
-    messageOps.push(op);
-  }
-  const extraOps = (turn.extraOps ?? []).filter(
-    (op) => op.type === "put" && !isRemoteDialogEvidenceExcludedKey(op.key),
-  );
-  const orderedOps: RemoteSyncPutOp[] = [...messageOps, turn.dialogOp, ...extraOps];
-  return {
-    orderedOps,
-    turnPayload: {
-      dialogOp: turn.dialogOp,
-      dialogId: turn.dialogId,
-      dialogKey: turn.dialogOp.key,
-      messageOps,
-    },
-    extraOps,
-    wakeTargetOp: turn.dialogOp,
   };
 }
 
@@ -1367,10 +1425,8 @@ export async function syncLocalDialogEvidenceToRemote(args: {
   env: EnvLike;
   fetchImpl: CliFetchImpl;
   input: AgentRuntimeSaveTurnInput;
-  /** Structured turn payload (preferred; skips key-string partitioning and fails fast on duplicate message keys). */
-  turn?: RemoteDialogSyncTurnInput;
-  /** @deprecated Legacy flat ops list kept for existing tests; production callers should pass `turn`. */
-  ops?: Array<{ type: "put"; key: string; value: any }>;
+  /** Structured turn payload (dialog turn commit and/or auxiliary record writes). */
+  turn: RemoteDialogSyncTurnInput;
   output?: { write(chunk: string): unknown };
   userId: string;
   /** Local-only batch context for legacy member-only save/replay. Never remote fallback. */
@@ -1382,15 +1438,14 @@ export async function syncLocalDialogEvidenceToRemote(args: {
   remoteBaseRevision?: number;
   commandId?: string;
 }): Promise<RemoteDialogSyncResult> {
+  const { orderedOps, turnPayload, extraOps, wakeTargetOp } = resolveStructuredRemoteSyncTurn(
+    args.turn,
+  );
   const serverUrl = resolveRuntimeServerUrl(args.env);
   const authToken = resolveRuntimeAuthToken(args.env);
   if (!serverUrl || !authToken || args.userId === "local") {
     return { attempted: false };
   }
-
-  const { orderedOps, turnPayload, extraOps, wakeTargetOp } = args.turn
-    ? resolveStructuredRemoteSyncTurn(args.turn)
-    : partitionRemoteSyncOps(args.ops ?? [], args.userId);
   const acceptedBatchKeys = await collectAcceptedUserBatchMessageKeys(
     orderedOps,
     typeof args.localStore?.iterator === "function"

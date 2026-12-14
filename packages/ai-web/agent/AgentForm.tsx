@@ -342,6 +342,13 @@ const AgentForm: React.FC<AgentFormProps> = ({
           enabledPacks: sanitizedDraft.enabledPacks ?? [],
           ...(sanitizedDraft.enableThinking != null ? { enableThinking: sanitizedDraft.enableThinking } : {}),
           ...(sanitizedDraft.thinkingBudget != null ? { thinkingBudget: sanitizedDraft.thinkingBudget } : {}),
+          ...(typeof (sanitizedDraft as any).yolo === "boolean" ? { yolo: (sanitizedDraft as any).yolo } : {}),
+          ...(typeof (sanitizedDraft as any).interactiveApproval === "boolean"
+            ? { interactiveApproval: (sanitizedDraft as any).interactiveApproval }
+            : {}),
+          ...((sanitizedDraft as any).runtimeToolPolicy !== undefined
+            ? { runtimeToolPolicy: (sanitizedDraft as any).runtimeToolPolicy }
+            : {}),
           linkedSpaces: sanitizedDraft.linkedSpaces ?? [],
           temperature: sanitizedDraft.temperature,
           top_p: sanitizedDraft.top_p,
@@ -422,6 +429,15 @@ const AgentForm: React.FC<AgentFormProps> = ({
           ...fullAgent,
           // Normalize historical camelCase without writing it back on an unrelated edit.
           reasoning_effort: fullAgent.reasoning_effort === undefined ? fullAgent.reasoningEffort : fullAgent.reasoning_effort,
+          yolo:
+            typeof (fullAgent as any).yolo === "boolean"
+              ? (fullAgent as any).yolo
+              : null,
+          interactiveApproval:
+            typeof (fullAgent as any).interactiveApproval === "boolean"
+              ? (fullAgent as any).interactiveApproval
+              : null,
+          runtimeToolPolicy: (fullAgent as any).runtimeToolPolicy ?? null,
           dbKey: agentKey,
           references: normRefs,
           tags: Array.isArray(fullAgent.tags)
@@ -596,12 +612,12 @@ const AgentForm: React.FC<AgentFormProps> = ({
   }, [hydratedInitialValues, isCreate, reset]);
 
   const thinkingControl = useThinkingControl(apiSource === "cli" ? {} : formValues);
-  const createThinkingSelection = isCreate ? resolveNewAgentThinkingSelection(thinkingControl, {
+  const createThinkingSelection = isCreate && apiSource !== "cli" ? resolveNewAgentThinkingSelection(thinkingControl, {
     reasoningEffort: formValues.reasoning_effort,
     enableThinking: formValues.enableThinking,
   }) : undefined;
   const buildSubmitPayload = (data: any) => {
-    const selection = isCreate ? resolveNewAgentThinkingSelection(thinkingControl, {
+    const selection = isCreate && apiSource !== "cli" ? resolveNewAgentThinkingSelection(thinkingControl, {
       reasoningEffort: data.reasoning_effort,
       enableThinking: data.enableThinking,
     }) : undefined;

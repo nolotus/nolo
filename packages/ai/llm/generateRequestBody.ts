@@ -9,7 +9,13 @@ import {
   resolveClientWire,
 } from "../../agent-runtime/agentCallPlan";
 import { usesCodexDeveloperPrefix } from "../../agent-runtime/codexOAuthPure";
-import { stablePromptCacheKey } from "../../agent-runtime/promptCacheKey";
+import {
+  serializeToolsForCacheKey,
+  shouldInjectPromptCacheKey,
+  stablePromptCacheKey,
+} from "../../agent-runtime/promptCacheKey";
+
+export { serializeToolsForCacheKey };
 import { Contexts } from "../types";
 import { getModelConfig } from "./providers";
 import type { Model } from "./types";
@@ -25,6 +31,8 @@ export interface GenerateRequestBodyArgs {
   /** Provider/model-bound Responses continuation state; null explicitly clears it. */
   responsesState?: ResponsesConversationState | null;
   tools?: unknown[];
+  /** Explicit caller-provided prompt_cache_key; never overwritten when non-empty. */
+  promptCacheKey?: string;
 }
 
 const IMAGE_OUTPUT_EXECUTION_PROMPT = [
@@ -136,54 +144,33 @@ const applyImageConfigIfNeeded = (
   return body;
 };
 
-function canonicalizeJsonValue(val: unknown): unknown {
-  if (val === null || typeof val !== "object") {
-    return typeof val === "function" ? undefined : val;
-  }
-  if (Array.isArray(val)) {
-    return val.map(canonicalizeJsonValue);
-  }
-  const obj = val as Record<string, unknown>;
-  const sortedKeys = Object.keys(obj).sort();
-  const res: Record<string, unknown> = {};
-  for (const k of sortedKeys) {
-    const v = canonicalizeJsonValue(obj[k]);
-    if (v !== undefined) {
-      res[k] = v;
-    }
-  }
-  return res;
+/**
+ * 委托 `agent-runtime/promptCacheKey` 单一真相源执行白名单判定，
+ * 避免跨包双实现与主机匹配策略漂移。
+ */
+export function shouldInjectChatPromptCacheKey(
+  provider: string,
+  customProviderUrl?: string,
+  resolvedEndpoint?: string,
+): boolean {
+  return shouldInjectPromptCacheKey({
+    provider,
+    customProviderUrl,
+    endpoint: resolvedEndpoint,
+  });
 }
 
-export function serializeToolsForCacheKey(tools: unknown): string {
-  if (!Array.isArray(tools) || tools.length === 0) {
-    return "";
-  }
-  const items: string[] = [];
-  for (const tool of tools) {
-    if (!tool || typeof tool !== "object") continue;
-    const t = tool as Record<string, unknown>;
-    const fn =
-      typeof t.function === "object" && t.function !== null
-        ? (t.function as Record<string, unknown>)
-        : undefined;
-    const name = fn?.name ?? t.name ?? (t.type ? String(t.type) : "");
-    const description = fn?.description ?? t.description ?? "";
-    const rawParams = fn?.parameters !== undefined ? fn.parameters : t.parameters;
-    const parameters =
-      rawParams !== undefined ? canonicalizeJsonValue(rawParams) ?? null : null;
-
-    items.push(
-      JSON.stringify({
-        description: typeof description === "string" ? description : String(description),
-        name: typeof name === "string" ? name : String(name),
-        parameters,
-      }),
-    );
-  }
-  if (items.length === 0) return "";
-  items.sort();
-  return items.join(";");
+function buildStablePromptCacheKey(agentConfig: Agent, tools: unknown): string {
+  const serializedTools = serializeToolsForCacheKey(tools);
+  return stablePromptCacheKey(
+    [
+      agentConfig.model,
+      agentConfig.dbKey ?? "",
+      agentConfig.prompt ?? "",
+      serializedTools,
+    ],
+    "nolo-openai",
+  );
 }
 
 export const generateRequestBody = ({
@@ -194,6 +181,7 @@ export const generateRequestBody = ({
   prependSystemPrompt = true,
   responsesState,
   tools,
+  promptCacheKey,
 }: GenerateRequestBodyArgs) => {
   const provider = (agentConfig.provider || "").toLowerCase();
   const imageSettings = getImageOutputSettings(agentConfig, provider);
@@ -201,6 +189,9 @@ export const generateRequestBody = ({
     agentConfig,
     imageSettings.shouldEnableImage
   );
+  const explicitPromptCacheKey =
+    asTrimmedString(promptCacheKey) ||
+    asTrimmedString((agentConfigForRequest as Record<string, unknown>).prompt_cache_key);
 
   // 1) Response API 走新版 /v1/responses。用描述符的 client wire 判定，
   //    而不是 isResponseAPIModel —— 后者只看 provider/model，对 codex
@@ -217,16 +208,18 @@ export const generateRequestBody = ({
     );
     // 缓存路由亲和：generated instructions 含时间/摘要等动态尾巴，不能整串进键；
     // model + agent 身份 + 自定义 prompt + 工具定义是跨轮稳定子集。同 agent 同模型同工具的轮次
-    const serializedTools = serializeToolsForCacheKey(tools);
-    body.prompt_cache_key ??= stablePromptCacheKey(
-      [
-        agentConfigForRequest.model,
-        agentConfigForRequest.dbKey ?? "",
-        agentConfigForRequest.prompt ?? "",
-        serializedTools,
-      ],
-      "nolo-openai",
-    );
+    if (explicitPromptCacheKey) {
+      body.prompt_cache_key ??= explicitPromptCacheKey;
+    } else if (
+      !body.prompt_cache_key &&
+      shouldInjectChatPromptCacheKey(
+        provider,
+        agentConfigForRequest.customProviderUrl,
+        plan.endpoint,
+      )
+    ) {
+      body.prompt_cache_key = buildStablePromptCacheKey(agentConfigForRequest, tools);
+    }
     return body;
   }
 
@@ -245,5 +238,24 @@ export const generateRequestBody = ({
   );
 
   // 在基础请求体上注入图像相关配置（如果模型 + Agent 都支持/需要）
-  return applyImageConfigIfNeeded(baseBody, agentConfigForRequest, provider);
+  const finalBody = applyImageConfigIfNeeded(baseBody, agentConfigForRequest, provider);
+
+  // chat/completions 缓存路由亲和：与 /v1/responses 共用跨轮稳定前缀派生口径，
+  // 但仅在白名单兼容 provider/endpoint 下注入，绝不向未知第三方网关透传未知字段，
+  // 也不覆盖调用方显式传入的 prompt_cache_key；Codex OAuth 由专用翻译器单独生成。
+  if (explicitPromptCacheKey) {
+    finalBody.prompt_cache_key ??= explicitPromptCacheKey;
+  } else if (
+    !codexOAuth &&
+    !finalBody.prompt_cache_key &&
+    shouldInjectChatPromptCacheKey(
+      provider,
+      agentConfigForRequest.customProviderUrl,
+      plan.endpoint,
+    )
+  ) {
+    finalBody.prompt_cache_key = buildStablePromptCacheKey(agentConfigForRequest, tools);
+  }
+
+  return finalBody;
 };

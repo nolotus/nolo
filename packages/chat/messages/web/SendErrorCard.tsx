@@ -64,6 +64,20 @@ const ACTION_LABELS: Record<SendErrorAction, { key: string; fallback: string }> 
   retry: { key: "sendErrorCard.retry", fallback: "重试" },
 };
 
+const isSafeCardHref = (url: string | undefined): url is string => {
+  if (typeof url !== "string" || !url.trim()) return false;
+  try {
+    const base =
+      typeof window !== "undefined" && window.location?.href
+        ? window.location.href
+        : "https://nolo.local";
+    const parsed = new URL(url.trim(), base);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 const isSameOriginLink = (url: string): boolean => {
   if (typeof window === "undefined") return false;
   try {
@@ -84,8 +98,14 @@ export const SendErrorCard = memo(({ errorMeta, onRetry, isRetrying = false, onA
   const IconComponent = KIND_ICONS[errorMeta.kind] || LuCircleAlert;
   const kindLabel = KIND_LABELS[errorMeta.kind] || KIND_LABELS.unknown;
 
-  const hasExtraLinks = Array.isArray(errorMeta.extraLinks) && errorMeta.extraLinks.length > 0;
-  const hasValidationUrl = Boolean(errorMeta.validationUrl);
+  const safeExtraLinks = Array.isArray(errorMeta.extraLinks)
+    ? errorMeta.extraLinks.filter((link) => isSafeCardHref(link?.url))
+    : [];
+  const hasExtraLinks = safeExtraLinks.length > 0;
+  const safeValidationUrl = isSafeCardHref(errorMeta.validationUrl)
+    ? errorMeta.validationUrl.trim()
+    : null;
+  const hasValidationUrl = Boolean(safeValidationUrl);
   const showDetailsToggle = Boolean(errorMeta.fallbackText && errorMeta.fallbackText.trim().length > 0);
 
   return (
@@ -157,9 +177,9 @@ export const SendErrorCard = memo(({ errorMeta, onRetry, isRetrying = false, onA
           </button>
         )}
 
-        {hasValidationUrl && (
+        {hasValidationUrl && safeValidationUrl && (
           <a
-            href={errorMeta.validationUrl}
+            href={safeValidationUrl}
             target="_blank"
             rel="noreferrer noopener"
             {...withLiteralClass("send-error-card__val-btn", styles.validationButton)}
@@ -170,7 +190,7 @@ export const SendErrorCard = memo(({ errorMeta, onRetry, isRetrying = false, onA
         )}
 
         {hasExtraLinks &&
-          errorMeta.extraLinks!.map((link, idx) => {
+          safeExtraLinks.map((link, idx) => {
             // 站内链接（如 /login）在当前窗口导航：桌面端会进入已注册的
             // 登录引导页（cloudRoutes.desktop），不在 webview 里另开未受控窗口；
             // 外部链接仍在新窗口打开。按浏览器的实际解析结果判定同源，

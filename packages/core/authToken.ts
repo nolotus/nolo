@@ -119,10 +119,11 @@ export const verifyToken = (
     if (!keys.publicKey) {
       throw new Error("Invalid signature");
     }
-    const [payloadPart, signature] = token.split(".");
-    if (!payloadPart || !signature) {
+    const parts = token.split(".");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
       throw new Error("Invalid signature");
     }
+    const [payloadPart, signature] = parts;
     if (!verifyDetachedSignature(payloadPart, signature, keys.publicKey)) {
       throw new Error("Invalid signature");
     }
@@ -131,9 +132,9 @@ export const verifyToken = (
 
   const payload = JSON.parse(Base64.decode(encodedPayload));
 
-  // exp 统一为 Unix 秒（number），直接与当前时间比较
-  if (payload.exp && typeof payload.exp === "number") {
-    if (Math.floor(Date.now() / 1000) > payload.exp) {
+  // exp 统一为 Unix 秒（number），直接与当前时间比较（0 / 非有限数同样视为过期）
+  if (typeof payload.exp === "number") {
+    if (!Number.isFinite(payload.exp) || Math.floor(Date.now() / 1000) > payload.exp) {
       throw new Error("Token has expired");
     }
   }

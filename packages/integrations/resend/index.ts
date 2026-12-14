@@ -5,6 +5,7 @@ import { isRetryableHttpStatus } from "core/retryableHttpStatus";
 import { toTrimmedString } from "core/toTrimmedString";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { isTransientNetworkError } from "core/transientNetworkError";
+import { readBoundedResponseText, sanitizeErrorMessage } from "../httpUtils";
 
 export interface ResendEmailOptions {
   from?: string;
@@ -49,6 +50,8 @@ const RESEND_BROADCAST_API_URL = "https://api.resend.com/broadcasts";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RETRY_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 30_000;
+const RESEND_MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_BATCH_SIZE = 100;
 const MAX_RECIPIENTS_PER_EMAIL = 50;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -79,7 +82,10 @@ const normalizeRecipients = (to: string | string[]) => {
 };
 
 const parseResponsePayload = async (response: Response) => {
-  const payloadText = await response.text();
+  const payloadText = await readBoundedResponseText(
+    response,
+    RESEND_MAX_RESPONSE_BYTES,
+  );
   if (!payloadText) return {};
   try {
     return JSON.parse(payloadText);
@@ -88,8 +94,11 @@ const parseResponsePayload = async (response: Response) => {
   }
 };
 
-const getResendErrorMessage = (result: any) =>
-  result?.error?.message || result?.message || "Unknown Resend error";
+const getResendErrorMessage = (result: any, apiKey: string) =>
+  sanitizeErrorMessage(
+    String(result?.error?.message || result?.message || "Unknown Resend error"),
+    [apiKey],
+  );
 
 const createTimeoutSignal = (timeoutMs: number) =>
   typeof AbortSignal !== "undefined" &&
@@ -117,7 +126,7 @@ const requestResend = async (
   body: unknown,
   method: "POST" | "PATCH" | "DELETE" = "POST"
 ) => {
-  const apiKey = process.env.RESEND_API_KEY;
+  const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("RESEND_API_KEY is not defined");
   }
@@ -158,15 +167,21 @@ const requestResend = async (
         return result;
       }
 
-      const errorMessage = getResendErrorMessage(result);
+      const errorMessage = getResendErrorMessage(result, apiKey);
+      const retryAfterMs = parseRetryAfterHeaderMs(
+        response.headers.get("retry-after"),
+      );
+      const retryAfterExceedsBudget =
+        retryAfterMs !== null && retryAfterMs > MAX_RETRY_DELAY_MS;
       const canRetry =
-        isRetryableHttpStatus(response.status) && attempt < maxRetryAttempts;
+        isRetryableHttpStatus(response.status) &&
+        attempt < maxRetryAttempts &&
+        !retryAfterExceedsBudget;
       if (canRetry) {
-        const retryAfterMs = parseRetryAfterHeaderMs(
-          response.headers.get("retry-after"),
+        const backoffMs = Math.min(
+          MAX_RETRY_DELAY_MS,
+          retryAfterMs ?? retryBaseDelayMs * Math.pow(2, attempt - 1),
         );
-        const backoffMs =
-          retryAfterMs ?? retryBaseDelayMs * Math.pow(2, attempt - 1);
         await sleep(backoffMs);
         continue;
       }
@@ -175,9 +190,18 @@ const requestResend = async (
     } catch (error: any) {
       lastError = error;
       if (isTransientNetworkError(error) && attempt < maxRetryAttempts) {
-        const backoffMs = retryBaseDelayMs * Math.pow(2, attempt - 1);
+        const backoffMs = Math.min(
+          MAX_RETRY_DELAY_MS,
+          retryBaseDelayMs * Math.pow(2, attempt - 1),
+        );
         await sleep(backoffMs);
         continue;
+      }
+      if (error instanceof Error) {
+        const sanitized = sanitizeErrorMessage(error.message, [apiKey]);
+        if (sanitized !== error.message) {
+          throw new Error(sanitized);
+        }
       }
       throw error;
     }

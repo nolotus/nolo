@@ -3,8 +3,6 @@ import { getAgentRecordIdentifiers, getAgentRecordKey } from "ai/agent/utils/age
 import { buildRoutableContentPath } from "create/space/contentKeyUtils";
 import { isAllViewDialogImageAttachment } from "./allViewSearch";
 
-export type PaletteSectionId = "favorites" | "spaces" | "content" | "publicAgents";
-
 export type SidebarPaletteEntry =
   | {
       id: string;

@@ -4,8 +4,11 @@
  * @returns 提取出的文本字符串。
  */
 function getNodeText(node: any): string {
+  if (!node || typeof node !== "object") {
+    return "";
+  }
   // 如果是文本节点，直接返回其文本内容
-  if (node.text) {
+  if (typeof node.text === "string") {
     return node.text;
   }
 

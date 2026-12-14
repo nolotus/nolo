@@ -11,18 +11,45 @@ import {
 } from "./appCommandShared";
 import { t } from "./tui/i18n";
 
+const TERMINAL_DEPLOY_STATUSES = new Set([
+  "done",
+  "completed",
+  "failed",
+  "error",
+  "cancelled",
+  "canceled",
+  "timeout",
+]);
+const FAILED_DEPLOY_STATUSES = new Set(["failed", "error", "cancelled", "canceled", "timeout"]);
+const DEFAULT_POLL_INTERVAL_MS = 2000;
+const DEFAULT_MAX_POLLS = 300;
+
 function printAppDeployStatusUsage() {
   process.stdout.write(`Usage:
   nolo app deploy status --job-id <id> [--watch]
 
 Options:
   --job-id <id>        Deploy job id (required)
-  --watch              Poll until status is done or failed
-  --interval-ms <ms>  Poll interval (default 2000)
+  --watch              Poll until status is terminal (done/failed)
+  --interval-ms <ms>   Poll interval in ms (default 2000)
+  --max-polls <n>      Max poll iterations when --watch is set (default 300)
   --json               Print machine-readable JSON
   --server <url>       Server to query
   --token <jwt>        Auth token. Required for reads.
 `);
+}
+
+function parsePositiveIntegerFlag(raw: string | undefined, flagName: string, fallback: number): number {
+  if (raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid ${flagName} "${raw}". Expected a positive integer.`);
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${flagName} "${raw}". Expected a positive integer.`);
+  }
+  return parsed;
 }
 
 /**
@@ -47,7 +74,7 @@ export async function runAppDeployStatusCommand(args: string[], deps: AppCommand
     return 0;
   }
 
-  const jobId = readOption(args, "--job-id");
+  const jobId = readOption(args, "--job-id")?.trim();
   if (!jobId) {
     printAppDeployStatusUsage();
     process.stderr.write(t("app.errorJobIdRequired"));
@@ -56,18 +83,39 @@ export async function runAppDeployStatusCommand(args: string[], deps: AppCommand
 
   const shouldWatch = hasFlag(args, "--watch");
   const shouldOutputJson = hasFlag(args, "--json");
-  const intervalMs = (() => {
-    const raw = readOption(args, "--interval-ms");
-    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 2000;
-  })();
+
+  let intervalMs: number;
+  let maxPolls: number;
+  try {
+    intervalMs = parsePositiveIntegerFlag(
+      readOption(args, "--interval-ms"),
+      "--interval-ms",
+      DEFAULT_POLL_INTERVAL_MS,
+    );
+    maxPolls = parsePositiveIntegerFlag(
+      readOption(args, "--max-polls"),
+      "--max-polls",
+      DEFAULT_MAX_POLLS,
+    );
+  } catch (error) {
+    printCliError(error);
+    return 1;
+  }
 
   try {
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
     let data = await fetchDeployStatus(serverUrl, authToken, jobId);
 
     if (shouldWatch) {
-      while (data.status !== "done" && data.status !== "failed") {
+      let polls = 0;
+      while (
+        typeof data.status === "string" &&
+        !TERMINAL_DEPLOY_STATUSES.has(data.status)
+      ) {
+        if (polls >= maxPolls) {
+          throw new Error(`Timed out watching deploy job ${jobId} after ${maxPolls} polls (last status: ${data.status})`);
+        }
+        polls += 1;
         await new Promise((resolve) => setTimeout(resolve, intervalMs));
         data = await fetchDeployStatus(serverUrl, authToken, jobId);
       }
@@ -95,7 +143,7 @@ export async function runAppDeployStatusCommand(args: string[], deps: AppCommand
         process.stdout.write("\n");
       }
     });
-    return data.status === "failed" ? 1 : 0;
+    return typeof data.status === "string" && FAILED_DEPLOY_STATUSES.has(data.status) ? 1 : 0;
   } catch (error) {
     printCliError(error);
     return 1;

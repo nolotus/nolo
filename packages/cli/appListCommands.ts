@@ -1,4 +1,5 @@
 import {
+  appendCommonAppFields,
   hasFlag,
   hasHelpArg,
   readOption,
@@ -8,10 +9,11 @@ import {
   pickDefined,
   outputResult,
   formatFields,
-  formatAppDomainsSummary,
   type AppCommandDeps,
 } from "./appCommandShared";
 import { t } from "./tui/i18n";
+
+const VALID_SCOPES = new Set(["owned", "accessible"]);
 
 function printAppListUsage() {
   process.stdout.write(`Usage:
@@ -32,10 +34,17 @@ export async function runAppListCommand(args: string[], deps: AppCommandDeps): P
     return 0;
   }
 
+  const scope = readOption(args, "--scope")?.trim();
+  if (scope && !VALID_SCOPES.has(scope)) {
+    printAppListUsage();
+    process.stderr.write(`Invalid --scope "${scope}". Expected "owned" or "accessible".\n`);
+    return 1;
+  }
+
   try {
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
     const body = pickDefined({
-      scope: readOption(args, "--scope"),
+      scope,
       spaceId: readOption(args, "--space-id"),
     });
 
@@ -57,12 +66,7 @@ export async function runAppListCommand(args: string[], deps: AppCommandDeps): P
           ["framework", app.framework],
           ["visibility", app.visibility],
         ];
-        if (app.sourceKind) fields.push(["sourceKind", app.sourceKind]);
-        if (app.deploymentState) fields.push(["deploymentState", app.deploymentState]);
-        if (app.customUrl) fields.push(["customUrl", app.customUrl]);
-        if (app.activeCommit) fields.push(["activeCommit", app.activeCommit]);
-        const domainsSummary = formatAppDomainsSummary(app.domains);
-        if (domainsSummary) fields.push(["domains", domainsSummary]);
+        appendCommonAppFields(fields, app);
         if (app.modifiedOn) fields.push(["modified", app.modifiedOn]);
         process.stdout.write(formatFields(fields, "    "));
         process.stdout.write("\n\n");

@@ -2,7 +2,7 @@ import { hasCliFlag } from "./cliParseArgs";
 import { MemberRole, SpaceVisibility, ContentType } from "../app/types";
 import { authRoutes } from "core/authRoutes";
 import { DataType } from "../create/types";
-import { createSpaceKey, normalizeSpaceId } from "../create/space/spaceKeys";
+import { createSpaceKey } from "../create/space/spaceKeys";
 import {
   parseUserIdFromAuthToken,
   readOption,
@@ -10,6 +10,7 @@ import {
   resolveServerUrl,
   resolveServerCandidates,
 } from "./cliEnvHelpers";
+import { normalizeSpaceIdInput } from "./cliSpaceHelpers";
 import { readDbRecord, writeAgentRecord } from "./agentRecordHelpers";
 import { readLiveDbRecordAfterTombstoneMerge } from "./globalRecordOperations";
 import { ulid } from "ulid";
@@ -29,6 +30,13 @@ const VALID_INVITE_ROLES = new Set<string>([
   MemberRole.MEMBER,
   MemberRole.GUEST,
 ]);
+
+const VALID_VISIBILITIES = new Set<string>([
+  SpaceVisibility.PRIVATE,
+  SpaceVisibility.PUBLIC,
+]);
+
+const VALID_ITEM_DISPOSITIONS = new Set<string>(["unlink", "move", "delete"]);
 
 /**
  * MIME type used for `space upload`, inferred from the file extension.
@@ -266,21 +274,38 @@ export async function runSpaceCreateCommand(
     return 0;
   }
 
-  const name = readOption(args, "--name") ?? args.find((value) => !value.startsWith("-"));
+  const createValueFlags = new Set([
+    "--name",
+    "--description",
+    "--id",
+    "--visibility",
+    "--server",
+    "--server-url",
+    "--token",
+  ]);
+  const name = readOption(args, "--name") ?? collectPositionalArgs(args, createValueFlags)[0];
   if (!name?.trim()) {
     throw new Error("space create requires --name <name>.");
   }
 
-  const { authToken, userId } = requireTokenUser(args, deps.env);
-  const serverUrl = resolveServerUrl(args, deps.env);
-  const fetchImpl = deps.fetchImpl ?? fetch;
-  const spaceId = normalizeSpaceId(readOption(args, "--id") ?? ulid());
-  const now = Date.now();
-  const nowISO = new Date(now).toISOString();
-  const visibilityRaw = readOption(args, "--visibility");
+  const visibilityRaw = readOption(args, "--visibility")?.trim();
+  if (visibilityRaw && !VALID_VISIBILITIES.has(visibilityRaw)) {
+    throw new Error("--visibility must be one of private or public.");
+  }
   const visibility = hasFlag(args, "--public") || visibilityRaw === SpaceVisibility.PUBLIC
     ? SpaceVisibility.PUBLIC
     : SpaceVisibility.PRIVATE;
+
+  const { authToken, userId } = requireTokenUser(args, deps.env);
+  const serverUrl = resolveServerUrl(args, deps.env);
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const rawId = readOption(args, "--id");
+  const spaceId = rawId !== undefined ? normalizeSpaceIdInput(rawId) : ulid();
+  if (!spaceId) {
+    throw new Error(`Invalid --id: ${rawId}`);
+  }
+  const now = Date.now();
+  const nowISO = new Date(now).toISOString();
   const description = readOption(args, "--description") ?? "";
   const spaceKey = createSpaceKey.space(spaceId);
   const memberKey = createSpaceKey.member(userId, spaceId);
@@ -337,10 +362,10 @@ export async function runSpaceInviteCommand(
   }
 
   const spaceIdRaw = readOption(args, "--space") ?? readOption(args, "--space-id");
-  const email = readOption(args, "--email");
-  const memberId = readOption(args, "--member") ?? readOption(args, "--member-id");
+  const email = readOption(args, "--email")?.trim();
+  const memberId = (readOption(args, "--member") ?? readOption(args, "--member-id"))?.trim();
   if (!spaceIdRaw?.trim()) throw new Error("space invite requires --space <spaceId>.");
-  if (!memberId?.trim() && !email?.trim()) {
+  if (!memberId && !email) {
     throw new Error("space invite requires --member <userId> or --email <address>.");
   }
 
@@ -352,9 +377,12 @@ export async function runSpaceInviteCommand(
   const { authToken, userId } = requireTokenUser(args, deps.env);
   const serverUrl = resolveServerUrl(args, deps.env);
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const spaceId = normalizeSpaceId(spaceIdRaw);
+  const spaceId = normalizeSpaceIdInput(spaceIdRaw);
+  if (!spaceId) {
+    throw new Error(`Invalid --space: ${spaceIdRaw}`);
+  }
 
-  if (email?.trim()) {
+  if (email) {
     const response = await fetchImpl(`${serverUrl}${authRoutes.users.spaceInvite.path}`, {
       method: authRoutes.users.spaceInvite.method,
       headers: {
@@ -363,7 +391,7 @@ export async function runSpaceInviteCommand(
       },
       body: JSON.stringify({
         spaceId,
-        email: email.trim(),
+        email,
         role,
       }),
     });
@@ -376,7 +404,7 @@ export async function runSpaceInviteCommand(
     if (hasFlag(args, "--json")) {
       writeOutput(deps, `${JSON.stringify(data, null, 2)}\n`);
     } else {
-      writeOutput(deps, `Invited ${email.trim()} to space ${spaceId} as ${role}\n`);
+      writeOutput(deps, `Invited ${email} to space ${spaceId} as ${role}\n`);
     }
     return 0;
   }
@@ -403,14 +431,11 @@ export async function runSpaceInviteCommand(
     members: [...members, memberId],
     updatedAt: now,
   };
-  if (!memberId?.trim()) {
-    throw new Error("space invite requires --member <userId>.");
-  }
-  const memberKey = createSpaceKey.member(memberId.trim(), spaceId);
+  const memberKey = createSpaceKey.member(memberId!, spaceId);
   const memberRecord = {
     dbKey: memberKey,
     type: DataType.SPACE,
-    userId: memberId,
+    userId: memberId!,
     role,
     joinedAt: now,
     updatedAt: now,
@@ -518,7 +543,10 @@ export async function runSpaceUploadCommand(
   const { authToken, userId } = requireTokenUser(args, deps.env);
   const serverUrl = resolveServerUrl(args, deps.env);
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const spaceId = personalStorage ? null : normalizeSpaceId(spaceIdRaw as string);
+  const spaceId = personalStorage ? null : normalizeSpaceIdInput(spaceIdRaw as string);
+  if (!personalStorage && !spaceId) {
+    throw new Error(`Invalid --space: ${spaceIdRaw}`);
+  }
 
   const fileContent = readFileSync(filePath);
   const spaceKey = spaceId ? createSpaceKey.space(spaceId) : null;
@@ -539,7 +567,7 @@ export async function runSpaceUploadCommand(
 
   const formData = new FormData();
   formData.append("file", new Blob([fileContent], { type: mimeType }), uploadName);
-  
+
   const fileId = ulid();
   const fileDbKey = `file-${userId}-${fileId}`;
   formData.append("metadata", JSON.stringify({
@@ -647,6 +675,18 @@ export async function runSpaceUploadCommand(
   return 0;
 }
 
+function extractApiErrorMessage(payload: any, status: number): string {
+  if (typeof payload?.error === "string" && payload.error.trim()) {
+    return payload.error.trim();
+  }
+  if (typeof payload?.error?.message === "string" && payload.error.message.trim()) {
+    return payload.error.message.trim();
+  }
+  if (typeof payload?.message === "string" && payload.message.trim()) {
+    return payload.message.trim();
+  }
+  return `Request failed (HTTP ${status})`;
+}
 
 async function callSpaceCrudApi(
   args: string[],
@@ -660,7 +700,7 @@ async function callSpaceCrudApi(
     writeOutput(deps, "[nolo] Auth token required. Run `nolo login` or set AUTH_TOKEN.\n");
     return { ok: false, exitCode: 1 };
   }
-  const serverUrl = resolveServerUrl(args, deps.env);
+  const serverUrl = resolveServerUrl(args, deps.env).replace(/\/+$/, "");
   const fetchFn = deps.fetchImpl ?? fetch;
   const res = await fetchFn(`${serverUrl}${path}`, {
     method,
@@ -672,7 +712,7 @@ async function callSpaceCrudApi(
   });
   const payload = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) {
-    writeOutput(deps, `[nolo] ${payload?.error || `Request failed (HTTP ${res.status})`}\n`);
+    writeOutput(deps, `[nolo] ${extractApiErrorMessage(payload, res.status)}\n`);
     return { ok: false, exitCode: 1 };
   }
   return { ok: true, data: payload };
@@ -686,28 +726,53 @@ function collectPositionalArgs(args: string[], valueFlags: Set<string>): string[
       i += 1;
       continue;
     }
-    if (cur.startsWith("--")) continue;
+    if (cur.startsWith("-")) continue;
     out.push(cur);
   }
   return out;
 }
 
+const SPACE_UPDATE_USAGE =
+  "Usage: nolo space update <spaceId> [--name <name>] [--description <desc>] [--visibility private|public] [--json]\n";
+const SPACE_DELETE_USAGE =
+  "Usage: nolo space delete <spaceId> [--items unlink|move|delete] [--target <spaceId>] [--dry-run] [--json]\n";
+const SPACE_MERGE_USAGE =
+  "Usage: nolo space merge --from <spaceId1,spaceId2> --to <targetSpaceId> [--dry-run] [--json]\n";
+const SPACE_ITEMS_USAGE =
+  "Usage: nolo space items <spaceId> [--type <type>] [--category <catId>] [--limit <n>] [--json]\n";
+const SPACE_MOVE_USAGE =
+  "Usage: nolo space move <contentKey...> --to <targetSpaceId|none> [--from <sourceSpaceId>] [--category <catId>] [--json]\n";
+const SPACE_UNLINK_USAGE =
+  "Usage: nolo space unlink <spaceId> <contentKey...> [--json]\n";
+const SPACE_DELETE_ITEMS_USAGE =
+  "Usage: nolo space delete-items <contentKey...> [--space <spaceId>] [--dry-run] [--json]\n";
+
 export async function runSpaceUpdateCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
-  const positionals = collectPositionalArgs(args, new Set(["--name", "--description", "--visibility", "--server", "--token"]));
-  const spaceId = positionals[0];
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_UPDATE_USAGE);
+    return 0;
+  }
+  const positionals = collectPositionalArgs(args, new Set(["--name", "--description", "--visibility", "--server", "--server-url", "--token"]));
+  const spaceId = positionals[0] ? normalizeSpaceIdInput(positionals[0]) : "";
   if (!spaceId) {
-    writeOutput(deps, "Usage: nolo space update <spaceId> [--name <name>] [--description <desc>] [--visibility private|public] [--json]\n");
+    writeOutput(deps, SPACE_UPDATE_USAGE);
     return 1;
   }
   const body: Record<string, unknown> = {};
   const name = readOption(args, "--name");
   const description = readOption(args, "--description");
-  const visibility = readOption(args, "--visibility");
+  const visibility = readOption(args, "--visibility")?.trim();
+  if (visibility !== undefined) {
+    if (!VALID_VISIBILITIES.has(visibility)) {
+      writeOutput(deps, "[nolo] --visibility must be one of private or public.\n");
+      return 1;
+    }
+    body.visibility = visibility;
+  }
   if (name !== undefined) body.name = name;
   if (description !== undefined) body.description = description;
-  if (visibility !== undefined) body.visibility = visibility;
 
-  const res = await callSpaceCrudApi(args, deps, "PATCH", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}`, body);
+  const res = await callSpaceCrudApi(args, deps, "PATCH", `/api/v1/spaces/${encodeURIComponent(spaceId)}`, body);
   if (!res.ok) return res.exitCode;
   if (hasFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
@@ -718,16 +783,33 @@ export async function runSpaceUpdateCommand(args: string[], deps: SpaceCommandDe
 }
 
 export async function runSpaceDeleteCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
-  const positionals = collectPositionalArgs(args, new Set(["--items", "--target", "--server", "--token"]));
-  const spaceId = positionals[0];
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_DELETE_USAGE);
+    return 0;
+  }
+  const positionals = collectPositionalArgs(args, new Set(["--items", "--target", "--server", "--server-url", "--token"]));
+  const spaceId = positionals[0] ? normalizeSpaceIdInput(positionals[0]) : "";
   if (!spaceId) {
-    writeOutput(deps, "Usage: nolo space delete <spaceId> [--items unlink|move|delete] [--target <spaceId>] [--dry-run] [--json]\n");
+    writeOutput(deps, SPACE_DELETE_USAGE);
     return 1;
   }
-  const itemDisposition = readOption(args, "--items") ?? "unlink";
-  const targetSpaceId = readOption(args, "--target");
+  const itemDisposition = (readOption(args, "--items") ?? "unlink").trim();
+  if (!VALID_ITEM_DISPOSITIONS.has(itemDisposition)) {
+    writeOutput(deps, "[nolo] --items must be one of unlink, move, or delete.\n");
+    return 1;
+  }
+  const targetSpaceRaw = readOption(args, "--target");
+  const targetSpaceId = targetSpaceRaw !== undefined ? normalizeSpaceIdInput(targetSpaceRaw) : undefined;
+  if (targetSpaceRaw !== undefined && !targetSpaceId) {
+    writeOutput(deps, `[nolo] Invalid --target space id: ${targetSpaceRaw}\n`);
+    return 1;
+  }
+  if (itemDisposition === "move" && !targetSpaceId) {
+    writeOutput(deps, "[nolo] --items move requires --target <spaceId>.\n");
+    return 1;
+  }
   const dryRun = hasFlag(args, "--dry-run");
-  const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}/delete`, {
+  const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(spaceId)}/delete`, {
     itemDisposition,
     ...(targetSpaceId ? { targetSpaceId } : {}),
     dryRun,
@@ -743,13 +825,22 @@ export async function runSpaceDeleteCommand(args: string[], deps: SpaceCommandDe
 }
 
 export async function runSpaceMergeCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_MERGE_USAGE);
+    return 0;
+  }
   const fromRaw = readOption(args, "--from");
-  const targetSpaceId = readOption(args, "--to");
-  if (!fromRaw || !targetSpaceId) {
-    writeOutput(deps, "Usage: nolo space merge --from <spaceId1,spaceId2> --to <targetSpaceId> [--dry-run] [--json]\n");
+  const toRaw = readOption(args, "--to");
+  if (!fromRaw || !toRaw) {
+    writeOutput(deps, SPACE_MERGE_USAGE);
     return 1;
   }
-  const sourceSpaceIds = fromRaw.split(",").map((s) => s.trim()).filter(Boolean);
+  const sourceSpaceIds = fromRaw.split(",").map((s) => normalizeSpaceIdInput(s)).filter(Boolean);
+  const targetSpaceId = normalizeSpaceIdInput(toRaw);
+  if (sourceSpaceIds.length === 0 || !targetSpaceId) {
+    writeOutput(deps, SPACE_MERGE_USAGE);
+    return 1;
+  }
   const dryRun = hasFlag(args, "--dry-run");
   const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/merge", {
     sourceSpaceIds,
@@ -770,21 +861,37 @@ export async function runSpaceMergeCommand(args: string[], deps: SpaceCommandDep
 }
 
 export async function runSpaceItemsListCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
-  const positionals = collectPositionalArgs(args, new Set(["--type", "--category", "--limit", "--server", "--token"]));
-  const spaceId = positionals[0];
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_ITEMS_USAGE);
+    return 0;
+  }
+  const positionals = collectPositionalArgs(args, new Set(["--type", "--category", "--limit", "--server", "--server-url", "--token"]));
+  const spaceId = positionals[0] ? normalizeSpaceIdInput(positionals[0]) : "";
   if (!spaceId) {
-    writeOutput(deps, "Usage: nolo space items <spaceId> [--type <type>] [--category <catId>] [--limit <n>] [--json]\n");
+    writeOutput(deps, SPACE_ITEMS_USAGE);
     return 1;
   }
   const params = new URLSearchParams();
   const type = readOption(args, "--type");
   const category = readOption(args, "--category");
-  const limit = readOption(args, "--limit");
+  const limitRaw = readOption(args, "--limit");
+  if (limitRaw === undefined && hasFlag(args, "--limit")) {
+    writeOutput(deps, "[nolo] Invalid --limit: expected a positive integer\n");
+    return 1;
+  }
+  if (limitRaw !== undefined) {
+    const trimmedLimit = limitRaw.trim();
+    const parsedLimit = Number(trimmedLimit);
+    if (!/^\d+$/.test(trimmedLimit) || !Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+      writeOutput(deps, `[nolo] Invalid --limit: ${limitRaw}\n`);
+      return 1;
+    }
+    params.set("limit", String(parsedLimit));
+  }
   if (type) params.set("type", type);
   if (category) params.set("categoryId", category);
-  if (limit) params.set("limit", limit);
   const qs = params.toString() ? `?${params.toString()}` : "";
-  const res = await callSpaceCrudApi(args, deps, "GET", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}/items${qs}`);
+  const res = await callSpaceCrudApi(args, deps, "GET", `/api/v1/spaces/${encodeURIComponent(spaceId)}/items${qs}`);
   if (!res.ok) return res.exitCode;
   if (hasFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
@@ -799,15 +906,29 @@ export async function runSpaceItemsListCommand(args: string[], deps: SpaceComman
 }
 
 export async function runSpaceItemsMoveCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
-  const positionals = collectPositionalArgs(args, new Set(["--to", "--from", "--category", "--server", "--token"]));
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_MOVE_USAGE);
+    return 0;
+  }
+  const positionals = collectPositionalArgs(args, new Set(["--to", "--from", "--category", "--server", "--server-url", "--token"]));
   const toRaw = readOption(args, "--to");
   if (positionals.length === 0 || toRaw === undefined) {
-    writeOutput(deps, "Usage: nolo space move <contentKey...> --to <targetSpaceId|none> [--from <sourceSpaceId>] [--category <catId>] [--json]\n");
+    writeOutput(deps, SPACE_MOVE_USAGE);
     return 1;
   }
-  const sourceSpaceId = readOption(args, "--from");
+  const sourceSpaceRaw = readOption(args, "--from");
+  const sourceSpaceId = sourceSpaceRaw !== undefined ? normalizeSpaceIdInput(sourceSpaceRaw) : undefined;
+  if (sourceSpaceRaw !== undefined && !sourceSpaceId) {
+    writeOutput(deps, `[nolo] Invalid --from space id: ${sourceSpaceRaw}\n`);
+    return 1;
+  }
   const categoryId = readOption(args, "--category");
-  const targetSpaceId = toRaw === "none" || toRaw === "null" ? null : toRaw;
+  const trimmedTo = toRaw.trim();
+  const targetSpaceId = trimmedTo === "none" || trimmedTo === "null" ? null : normalizeSpaceIdInput(trimmedTo);
+  if (trimmedTo !== "none" && trimmedTo !== "null" && !targetSpaceId) {
+    writeOutput(deps, `[nolo] Invalid --to space id: ${toRaw}\n`);
+    return 1;
+  }
   const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/items/move", {
     contentKeys: positionals,
     ...(sourceSpaceId ? { sourceSpaceId } : {}),
@@ -824,13 +945,18 @@ export async function runSpaceItemsMoveCommand(args: string[], deps: SpaceComman
 }
 
 export async function runSpaceItemsUnlinkCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
-  const positionals = collectPositionalArgs(args, new Set(["--server", "--token"]));
-  const [spaceId, ...contentKeys] = positionals;
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_UNLINK_USAGE);
+    return 0;
+  }
+  const positionals = collectPositionalArgs(args, new Set(["--server", "--server-url", "--token"]));
+  const [spaceIdRaw, ...contentKeys] = positionals;
+  const spaceId = spaceIdRaw ? normalizeSpaceIdInput(spaceIdRaw) : "";
   if (!spaceId || contentKeys.length === 0) {
-    writeOutput(deps, "Usage: nolo space unlink <spaceId> <contentKey...> [--json]\n");
+    writeOutput(deps, SPACE_UNLINK_USAGE);
     return 1;
   }
-  const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(normalizeSpaceId(spaceId))}/items/unlink`, {
+  const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(spaceId)}/items/unlink`, {
     contentKeys,
   });
   if (!res.ok) return res.exitCode;
@@ -843,12 +969,21 @@ export async function runSpaceItemsUnlinkCommand(args: string[], deps: SpaceComm
 }
 
 export async function runSpaceItemsDeleteCommand(args: string[], deps: SpaceCommandDeps): Promise<number> {
-  const positionals = collectPositionalArgs(args, new Set(["--space", "--server", "--token"]));
+  if (hasHelpArg(args)) {
+    writeOutput(deps, SPACE_DELETE_ITEMS_USAGE);
+    return 0;
+  }
+  const positionals = collectPositionalArgs(args, new Set(["--space", "--server", "--server-url", "--token"]));
   if (positionals.length === 0) {
-    writeOutput(deps, "Usage: nolo space delete-items <contentKey...> [--space <spaceId>] [--dry-run] [--json]\n");
+    writeOutput(deps, SPACE_DELETE_ITEMS_USAGE);
     return 1;
   }
-  const spaceId = readOption(args, "--space");
+  const spaceRaw = readOption(args, "--space");
+  const spaceId = spaceRaw !== undefined ? normalizeSpaceIdInput(spaceRaw) : undefined;
+  if (spaceRaw !== undefined && !spaceId) {
+    writeOutput(deps, `[nolo] Invalid --space id: ${spaceRaw}\n`);
+    return 1;
+  }
   const dryRun = hasFlag(args, "--dry-run");
   const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/items/delete", {
     contentKeys: positionals,

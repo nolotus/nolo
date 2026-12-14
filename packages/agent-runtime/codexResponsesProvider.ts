@@ -23,6 +23,7 @@ import {
 } from "../integrations/openai/responsesHelpers";
 import {
   collectStablePromptPrefix,
+  serializeToolsForCacheKey,
   stablePromptCacheKey,
 } from "./promptCacheKey";
 import { parseSseDataLineObject } from "./sseDataLine";
@@ -456,7 +457,7 @@ export function buildCodexRequestBody(
     prompt_cache_key:
       sessionKey && isStableSessionIdentityEnabled()
         ? identity.sessionId
-        : stablePromptCacheKey([model, stableInstructions, tools ?? []], "nolo-codex"),
+        : stablePromptCacheKey([model, stableInstructions, serializeToolsForCacheKey(tools)], "nolo-codex"),
     client_metadata: identity.clientMetadata,
   };
   const reasoningEffort = args.openAiBody.reasoning_effort;

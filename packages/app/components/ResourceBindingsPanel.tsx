@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Database as LuDatabase,
@@ -52,6 +53,7 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
   token,
   availableTables,
 }) => {
+  useRouteStylesheet("app-detail.css");
   const [data, setData] = useState<AppBindingsListResult | null>(null);
   const [revisionScope, setRevisionScope] = useState<"active" | "head" | undefined>(undefined);
   const [tables, setTables] = useState<TableOption[]>(availableTables ?? []);

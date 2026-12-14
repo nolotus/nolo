@@ -81,6 +81,7 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
     if (!active) return;
 
     let cancelled = false;
+    const controller = new AbortController();
     const load = async () => {
       if (!hadInitialCards.current) {
         setLoading(true);
@@ -96,7 +97,9 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
             coverImage: "url",
           });
           if (cursor) params.set("cursor", cursor);
-          const res = await fetch(shareApi.community(server, params));
+          const res = await fetch(shareApi.community(server, params), {
+            signal: controller.signal,
+          });
           if (!res.ok) throw new Error(`Server responded ${res.status}`);
           const json = await res.json();
           if (cancelled) return;
@@ -125,6 +128,7 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [active, server, contentCategory]);
 

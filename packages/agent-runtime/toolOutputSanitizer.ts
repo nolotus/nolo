@@ -122,13 +122,12 @@ function skipControlStringBody(
   start: number,
   limit: number,
 ): number {
-  const length = text.length;
   let i = start;
   while (i < limit) {
     const code = text.charCodeAt(i);
     if (code === BEL || code === C1_ST) return i + 1;
-    if (code === ESC && i + 1 < length && text.charCodeAt(i + 1) === 0x5c) {
-      return Math.min(i + 2, limit);
+    if (code === ESC && i + 1 < limit && text.charCodeAt(i + 1) === 0x5c) {
+      return i + 2;
     }
     i += 1;
   }
@@ -266,9 +265,10 @@ export function sanitizeToolOutputText(text: string): string {
  * 字节入口：先按 UTF-8 宽松解码（非法字节 → U+FFFD，等价于「非法 UTF-8 → U+FFFD」），
  * 再走文本清洗。给仍然持有原始 Buffer 的调用方（进程流、spill 回读）使用。
  */
+const UTF8_LENIENT_DECODER = new TextDecoder("utf-8", { fatal: false });
+
 export function decodeAndSanitizeToolOutputBytes(bytes: Uint8Array): string {
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-  return sanitizeToolOutputText(decoder.decode(bytes));
+  return sanitizeToolOutputText(UTF8_LENIENT_DECODER.decode(bytes));
 }
 
 /** 非字符串内容（图片块、结构化内容）原样透传：本模块只清洗文本。 */

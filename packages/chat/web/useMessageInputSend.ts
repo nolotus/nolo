@@ -26,12 +26,12 @@ import {
 } from "../dialog/dialogSlice";
 import { sendFirstMessage } from "chat/messages/sendFirstMessage";
 import { preparePendingAttachmentParts } from "chat/messages/preparePendingAttachmentParts";
-import { getMediaJob } from "./mediaJobs";
 import { resolveBrowserModelImageUrl } from "chat/messages/browserImageUrl";
 import { compactDialogAndForkAction } from "chat/dialog/actions/compactDialogAndForkAction";
 import { getPrimaryDialogAgentId, getActiveDialogAgentId } from "chat/dialog/dialogAgents";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import {
+  expandWorkingModeSlashCommand,
   isCompactDialogSlashCommand,
   isFreshDialogSlashCommand,
 } from "./messageSlashCommands";
@@ -81,73 +81,6 @@ export type TurnLease = {
  * may still have a real request behind it (§3.4 / §8.1).
  */
 export const STALE_LEASE_GRACE_MS = 4000;
-
-export const MEDIA_JOB_TOOL_NAMES = [
-  "transcribe",
-  "translate",
-  "exportDocument",
-  "readArtifact",
-] as const;
-
-export const withMediaJobExtraTools = <
-  T extends { extraTools?: string[] } | undefined,
->(
-  runtimeOptions: T,
-  pendingFiles: ReadonlyArray<{ type?: string } | null | undefined>,
-): T => {
-  const hasMediaJob = pendingFiles.some(
-    (file) => String(file?.type ?? "").trim() === "media_job",
-  );
-  if (!hasMediaJob) return runtimeOptions;
-
-  const base = (runtimeOptions ?? {}) as { extraTools?: string[] };
-  const existing = base.extraTools ?? [];
-  const missing = MEDIA_JOB_TOOL_NAMES.filter((t) => !existing.includes(t));
-  if (missing.length === 0) return runtimeOptions;
-  return { ...base, extraTools: [...existing, ...missing] } as T;
-};
-
-/**
- * media_job pendingFile 只有 {id,name,type,trackingId}，时长要问服务端。
- * 逐项 hydrate；任一项取不到（网络/接口失败）就省略该项时长——绝不阻塞发送。
- */
-export const hydrateMediaJobDurations = async <
-  T extends { id?: string; type?: string; durationSec?: number },
->(
-  files: T[],
-): Promise<T[]> => {
-  const mediaJobs = files.filter(
-    (file) =>
-      String(file?.type ?? "").trim() === "media_job" &&
-      Boolean(file?.id) &&
-      !Number.isFinite(file?.durationSec),
-  );
-  if (mediaJobs.length === 0) return files;
-
-  const durations = new Map<string, number>();
-  await Promise.all(
-    mediaJobs.map(async (file) => {
-      const id = file.id as string;
-      try {
-        const { job } = await getMediaJob(id);
-        const durationSec = Number(job?.durationSec);
-        if (Number.isFinite(durationSec) && durationSec > 0) {
-          durations.set(id, durationSec);
-        }
-      } catch {
-        // 仅影响展示时长，失败不阻塞发送
-      }
-    }),
-  );
-  if (durations.size === 0) return files;
-
-  return files.map((file) => {
-    const durationSec = file.id ? durations.get(file.id) : undefined;
-    return durationSec === undefined
-      ? file
-      : ({ ...file, durationSec } as T);
-  });
-};
 
 /**
  * 依据工作台打开状态与当前活跃对话，解析是否应当向模型注入 HTML 成品编辑身份。
@@ -526,13 +459,14 @@ export function useMessageInputSend(args: UseMessageInputSendArgs) {
             resolveImageUrl: imageUrl => resolveBrowserModelImageUrl(imageUrl, { authToken: snap.token }),
           });
           const images = await Promise.all(Array.from(snap.imageFiles.values()).map(file => readFileAsDataURL(file)));
+          const queuedText = expandWorkingModeSlashCommand(liveText.trim());
           const parts: any[] = [
-            ...(liveText.trim() ? [{ type: "text", text: liveText.trim() }] : []),
+            ...(queuedText ? [{ type: "text", text: queuedText }] : []),
             ...images.map(url => ({ type: "image_url", image_url: { url } })),
             ...attachmentParts,
           ];
           const saved = await dispatch(prepareAndPersistUserMessage({
-            dialogConfig, userInput: parts.length === 1 && parts[0].type === "text" ? liveText.trim() : parts,
+            dialogConfig, userInput: parts.length === 1 && parts[0].type === "text" ? queuedText : parts,
             pending: true,
           })).unwrap();
           // Local durability already succeeded. Never leave this submitted draft
@@ -571,7 +505,7 @@ export function useMessageInputSend(args: UseMessageInputSendArgs) {
       }
       return;
     }
-    const trimmed = decision.text;
+    const trimmed = expandWorkingModeSlashCommand(decision.text);
 
     const currentImageFiles = Array.from(snap.imageFiles.values());
     const targetAgentKey = snap.mentionTargetAgentKey ?? undefined;

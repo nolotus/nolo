@@ -121,9 +121,6 @@ type LocalWorkspaceToolArgs = {
   resolveGrepBinary?: () => string | null;
 };
 
-const EXEC_SHELL_TIMEOUT_ENV = "NOLO_EXEC_SHELL_TIMEOUT_MS";
-const EXEC_SHELL_DETACH_ENV = "NOLO_EXEC_SHELL_DETACH_MS";
-const DEFAULT_EXEC_SHELL_DETACH_MS = 120000;
 const DEFAULT_LOCAL_API_ORIGIN = "http://127.0.0.1:38123";
 
 /**
@@ -2451,6 +2448,9 @@ async function launchProcessTool(args: {
 
   const pid = proc.pid;
   if (typeof pid !== "number") {
+    // Prevent an uncaught async 'error' event (e.g. ENOENT) after pid-less spawn failure.
+    proc.once("error", () => {});
+    liveOutput.releaseFullCapture();
     liveOutput.markClosed();
     return {
       content: JSON.stringify({ error: "Failed to spawn child process" }),
@@ -2458,7 +2458,7 @@ async function launchProcessTool(args: {
     };
   }
 
-  const pgid = detached ? pid : pid;
+  const pgid = pid;
   const registry = getProcessRegistry();
   const envelope = registry.add({
     pid,
@@ -2490,13 +2490,18 @@ async function launchProcessTool(args: {
     process.once("SIGINT", cleanupChildOnHostSignal);
   }
 
-  proc.on("close", (code) => {
+  let finalized = false;
+  const finalizeLaunchExit = (exitCode: number, spawnError?: unknown) => {
+    if (finalized) return;
+    finalized = true;
     if (detached) {
       (process as any).removeListener("SIGHUP", cleanupChildOnHostSignal);
       (process as any).removeListener("SIGTERM", cleanupChildOnHostSignal);
       (process as any).removeListener("SIGINT", cleanupChildOnHostSignal);
     }
-    const exitCode = code ?? 1;
+    if (spawnError !== undefined) {
+      liveOutput.pushStderr(`spawn failed: ${toErrorMessage(spawnError)}\n`);
+    }
     // P1: bounded result capsule from the drained captures (exitCode,
     // duration, stdout/stderr tail, spill ref with the full output when
     // truncated). Natural exits only — a
@@ -2535,8 +2540,12 @@ async function launchProcessTool(args: {
       // Fail-open: a missing capsule must not swallow the terminal event.
     }
     liveOutput.releaseFullCapture();
+    liveOutput.markClosed();
     registry.markExited(pid, exitCode, capsule, envelope.taskId);
-  });
+  };
+
+  proc.once("error", (error) => finalizeLaunchExit(127, error));
+  proc.once("close", (code) => finalizeLaunchExit(code ?? 1));
 
   const activity = extractActivity(parsed);
   if (compiledReadyPattern) {

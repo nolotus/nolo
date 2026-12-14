@@ -263,7 +263,7 @@ export type DesktopFocusServer = {
   close: () => void;
 };
 
-function tokensMatch(expected: string, actual: string): boolean {
+export function constantTimeTokenEquals(expected: string, actual: string): boolean {
   const a = Buffer.from(expected, "utf8");
   const b = Buffer.from(actual, "utf8");
   if (a.length !== b.length) return false;
@@ -282,6 +282,11 @@ export async function startDesktopFocusServer({
   token: string;
   onFocus: () => void;
 }): Promise<DesktopFocusServer> {
+  const expectedToken = token.trim();
+  if (!expectedToken) {
+    throw new Error("Desktop focus server requires a non-empty token");
+  }
+
   const server: Server = createServer((socket) => {
     let buffer = "";
     let handled = false;
@@ -301,7 +306,7 @@ export async function startDesktopFocusServer({
       if (newlineIndex === -1) return;
       handled = true;
       const received = buffer.slice(0, newlineIndex).trim();
-      if (tokensMatch(token, received)) {
+      if (received.length > 0 && constantTimeTokenEquals(expectedToken, received)) {
         try {
           onFocus();
         } catch {

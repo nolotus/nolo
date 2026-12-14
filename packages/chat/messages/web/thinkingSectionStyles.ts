@@ -77,15 +77,6 @@ export const thinkingSectionStyles = stylex.create({
     animationIterationCount: "infinite",
     animationTimingFunction: "cubic-bezier(0.25, 0.1, 0.25, 1)",
   },
-  statusIndicator: {
-    width: 5,
-    height: 5,
-    borderRadius: 999,
-    backgroundColor: "color-mix(in srgb, var(--primary) 32%, var(--textTertiary))",
-    boxShadow: "0 0 0 2px color-mix(in srgb, var(--primary) 8%, transparent)",
-    flexShrink: 0,
-    opacity: 0.9,
-  },
   /**
    * 折叠容器：grid-template-rows 动画。
    * 注意：ThinkingSection 在折叠时同时卸载子树（{isExpanded && ...}），

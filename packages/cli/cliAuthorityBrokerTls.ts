@@ -68,6 +68,21 @@ export async function loadCliAuthorityBrokerTls(metadataPath: string): Promise<S
     }
     return JSON.parse(await readFile(identityPath, "utf8")) as Identity;
   }
+  async function readIdentityWithRetry(): Promise<Identity> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try {
+        return await readIdentity();
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof SyntaxError) || attempt === 9) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    throw lastError;
+  }
   let identity: Identity | null = null;
   let needsRotation = false;
   try {
@@ -89,14 +104,29 @@ export async function loadCliAuthorityBrokerTls(metadataPath: string): Promise<S
       if (needsRotation) {
         await rename(temporary, identityPath);
       } else {
-        await link(temporary, identityPath);
+        try {
+          await link(temporary, identityPath);
+        } catch (linkError) {
+          const code = (linkError as NodeJS.ErrnoException).code;
+          if (
+            code === "EPERM" ||
+            code === "EXDEV" ||
+            code === "ENOTSUP" ||
+            code === "EACCES" ||
+            code === "ENOSYS"
+          ) {
+            await writeFile(identityPath, JSON.stringify(generated), { mode: 0o600, flag: "wx" });
+          } else {
+            throw linkError;
+          }
+        }
       }
     } catch (linkError) {
       if ((linkError as NodeJS.ErrnoException).code !== "EEXIST") throw linkError;
     } finally {
       await unlink(temporary).catch(() => {});
     }
-    identity = await readIdentity();
+    identity = await readIdentityWithRetry();
   }
   return { ...identity, ca: identity.cert, minVersion: "TLSv1.3" };
 }

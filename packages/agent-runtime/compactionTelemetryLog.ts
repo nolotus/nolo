@@ -162,8 +162,8 @@ export function resolveCompactionTelemetryLogPath(
   return join(resolveNoloStateDir("telemetry"), "compaction.jsonl");
 }
 
-export function appendCompactionTelemetryRecord(
-  record: CompactionTelemetryRecord,
+function appendJsonlRecord(
+  record: CompactionTelemetryRecord | PostCompactionTurnTelemetryRecord,
   opts?: CompactionTelemetryWriteOptions,
 ): boolean {
   const file = resolveCompactionTelemetryLogPath(opts);
@@ -177,20 +177,18 @@ export function appendCompactionTelemetryRecord(
   }
 }
 
+export function appendCompactionTelemetryRecord(
+  record: CompactionTelemetryRecord,
+  opts?: CompactionTelemetryWriteOptions,
+): boolean {
+  return appendJsonlRecord(record, opts);
+}
 
 export function appendPostCompactionTurnRecord(
   record: PostCompactionTurnTelemetryRecord,
   opts?: CompactionTelemetryWriteOptions,
 ): boolean {
-  const file = resolveCompactionTelemetryLogPath(opts);
-  if (!file) return false;
-  try {
-    mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, JSON.stringify(record) + "\n", "utf8");
-    return true;
-  } catch {
-    return false;
-  }
+  return appendJsonlRecord(record, opts);
 }
 
 const optFiniteNum = (v: unknown): number | null =>
@@ -600,22 +598,28 @@ export function summarizeCompactionTelemetry(
     .sort((a, b) => b.score - a.score || b.r.ts.localeCompare(a.r.ts));
 
   const seenDialogs = new Set<string>();
-  const maxSamples = opts?.maxAuditSamples ?? 10;
+  const rawMaxSamples = opts?.maxAuditSamples;
+  const maxSamples =
+    typeof rawMaxSamples === "number" && Number.isFinite(rawMaxSamples)
+      ? Math.max(0, Math.floor(rawMaxSamples))
+      : 10;
   const auditSamples: CompactionAuditSample[] = [];
-  for (const item of ranked) {
-    if (seenDialogs.has(item.r.dialogId)) continue;
-    seenDialogs.add(item.r.dialogId);
-    auditSamples.push({
-      dialogId: item.r.dialogId,
-      ts: item.r.ts,
-      model: item.r.model,
-      outcome: item.r.outcome,
-      triggerPromptTokens: item.r.triggerPromptTokens,
-      summaryOmittedMessages: item.r.summaryOmittedMessages,
-      elapsedMs: item.r.elapsedMs,
-      reason: item.reason,
-    });
-    if (auditSamples.length >= maxSamples) break;
+  if (maxSamples > 0) {
+    for (const item of ranked) {
+      if (seenDialogs.has(item.r.dialogId)) continue;
+      seenDialogs.add(item.r.dialogId);
+      auditSamples.push({
+        dialogId: item.r.dialogId,
+        ts: item.r.ts,
+        model: item.r.model,
+        outcome: item.r.outcome,
+        triggerPromptTokens: item.r.triggerPromptTokens,
+        summaryOmittedMessages: item.r.summaryOmittedMessages,
+        elapsedMs: item.r.elapsedMs,
+        reason: item.reason,
+      });
+      if (auditSamples.length >= maxSamples) break;
+    }
   }
 
   const postRows = opts?.postCompactionRecords ?? [];
@@ -629,7 +633,12 @@ export function summarizeCompactionTelemetry(
     .map((r) => r.dropErrorRatio)
     .filter((n): n is number => typeof n === "number" && Number.isFinite(n));
   const regressionsCount = postRows.filter(
-    (r) => typeof r.triggerPromptTokens === "number" && r.triggerPromptTokens > 0 && r.nextPromptTokens >= r.triggerPromptTokens,
+    (r) =>
+      typeof r.triggerPromptTokens === "number" &&
+      Number.isFinite(r.triggerPromptTokens) &&
+      r.triggerPromptTokens > 0 &&
+      Number.isFinite(r.nextPromptTokens) &&
+      r.nextPromptTokens >= r.triggerPromptTokens,
   ).length;
   const postCompaction: PostCompactionSummary = {
     samples: postRows.length,

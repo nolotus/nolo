@@ -8,11 +8,6 @@ import {
   type PluginManagementResult,
 } from "../../agent-runtime/pluginManagementSpecs";
 
-export const listPluginsFunctionSchema = PLUGIN_MANAGEMENT_SCHEMAS.listPlugins;
-export const setPluginEnabledFunctionSchema = PLUGIN_MANAGEMENT_SCHEMAS.setPluginEnabled;
-export const configurePluginFunctionSchema = PLUGIN_MANAGEMENT_SCHEMAS.configurePlugin;
-export const diagnosePluginFunctionSchema = PLUGIN_MANAGEMENT_SCHEMAS.diagnosePlugin;
-
 /** The aggregation owner supplies an authenticated service closure. No model-provided identity, token or service URL. */
 export type PluginManagementToolContext = {
   pluginManagement?: { execute(tool: PluginManagementToolName, input: unknown): Promise<PluginManagementResult> };

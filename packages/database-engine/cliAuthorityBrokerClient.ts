@@ -4,6 +4,7 @@ import type {
   AuthorityBatchWriter,
   AuthorityIteratorOptions,
   AuthorityStore,
+  AuthorityStoreCapabilities,
 } from "./authorityStoreTypes";
 import {
   CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
@@ -154,6 +155,7 @@ function outdatedBrokerError(options: BrokerUpgradeContext, version?: number) {
 type BrokerInvokeOptions = BrokerUpgradeContext & { invoke: CliAuthorityBrokerRequestInvoker };
 
 export type CliAuthorityBrokerClientOptions = BrokerInvokeOptions & {
+  capabilities?: AuthorityStoreCapabilities;
   location?: string;
   status?: string;
   iteratorPageSize?: number;
@@ -193,6 +195,7 @@ function isRetryableReadRequest(request: CliAuthorityBrokerRequest): boolean {
 type PendingSocketRequest = {
   id: number;
   request: CliAuthorityBrokerRequest;
+  serialized: string;
   resolve: (response: CliAuthorityBrokerResponse) => void;
   reject: (error: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -573,7 +576,7 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       for (const req of queued) {
         if (req.settled) continue;
         req.written = true;
-        socket.write(`${JSON.stringify({ id: req.id, request: req.request })}\n`);
+        socket.write(req.serialized);
       }
     });
 
@@ -647,12 +650,19 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
     if (legacyBareMode) {
       return sendLegacyBare(request);
     }
+    const id = nextRequestId++;
+    let serialized: string;
+    try {
+      serialized = `${JSON.stringify({ id, request })}\n`;
+    } catch (error) {
+      return Promise.reject(error);
+    }
     return new Promise<CliAuthorityBrokerResponse>((resolve, reject) => {
       const conn = getOrOpenConnection();
-      const id = nextRequestId++;
       const req: PendingSocketRequest = {
         id,
         request,
+        serialized,
         resolve,
         reject,
         timer: undefined as unknown as ReturnType<typeof setTimeout>,
@@ -674,7 +684,7 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       conn.pending.set(id, req);
       if (conn.connected) {
         req.written = true;
-        conn.socket.write(`${JSON.stringify({ id: req.id, request: req.request })}\n`);
+        conn.socket.write(req.serialized);
       } else {
         conn.writeQueue.push(req);
       }
@@ -783,6 +793,15 @@ export function createCliAuthorityBrokerClient(
           if (result.type !== "get") {
             throw new Error(`CLI authority broker protocol mismatch for get at ${options.endpoint}`);
           }
+          if (result.value === undefined) {
+            return {
+              ok: false,
+              error: {
+                code: "NOT_FOUND",
+                message: "Key not found",
+              },
+            };
+          }
           return { ok: true, value: result.value };
         } catch (error) {
           if (isNotFoundBrokerError(error)) {
@@ -807,6 +826,9 @@ export function createCliAuthorityBrokerClient(
     );
 
   return {
+    get capabilities() {
+      return options.capabilities ?? { durable: true, atomicBatch: true };
+    },
     get location() {
       return options.location ?? options.endpoint;
     },

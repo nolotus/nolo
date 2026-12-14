@@ -110,7 +110,9 @@ import {
   type TurnContextLayer,
 } from "../agent-runtime/turnContext";
 import { resolveCliMemory, resolveCliWorkContext } from "./memoryRecall";
+import { runSkillAutoRefreshBeforeRun } from "./skillPackageAutoRefresh";
 import { isSubtaskRun } from "../agent-runtime/agentRunIsolation";
+import { getLogger } from "./diagnostics";
 
 // Re-export the public surface so existing callers that import from
 // `./agentRunCommand` keep working without changes.
@@ -337,6 +339,18 @@ export async function runAgentRunCommand(args: string[], deps: AgentRunCommandDe
 
 async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps) {
   const env = deps.env ?? process.env;
+  const __perfEnabled = env.NOLO_CLI_PERF === "1";
+  const __perfBootMs = __perfEnabled ? performance.now() : 0;
+  let __perfPrevMs = __perfBootMs;
+  const logPerf = (stage: string) => {
+    if (!__perfEnabled) return;
+    const now = performance.now();
+    const stepMs = (now - __perfPrevMs).toFixed(1);
+    const totalMs = now.toFixed(1);
+    __perfPrevMs = now;
+    getLogger("cli.agentRun").info(`perf agentRun ${stage}: +${stepMs}ms (proc=${totalMs}ms)`);
+  };
+  logPerf("0:enter-impl");
   // 非交互一次性运行（无注入 output）：失败行（deadline 等可操作错误）走
   // stderr，stdout 只承载回合输出，管道/脚本可安全解析（batch 3）。
   // 注入 output（TUI / 测试）保持单流行为——runLocalAgentTurnForCli 在
@@ -824,7 +838,6 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   }
   const acceptanceCwd = localRuntimeCwd && (parsed.runtimeMode === "local" || hostRuntimeLocal)
     ? localRuntimeCwd : undefined;
-  const acceptanceBase = acceptanceCwd ? await (deps.captureLocalRunBase ?? captureLocalRunBase)(acceptanceCwd, deps.localRunBaseCaptureOptions) : null;
   let finalWorkspaceInspection: LocalRunWorkspaceInspection | undefined;
 
   if (parsed.runtimeKey === "instabox") {
@@ -923,9 +936,6 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
 
   const extraContextBlocks: string[] = [];
   const contextBlockScopes: ContextBlockScope[] = [];
-  let memoryPromptBlock: string | null = null;
-  let memoryOverlayLayer: ReturnType<typeof buildMemoryOverlayLayer> = null;
-  let memoryUseGuidanceLayer: ReturnType<typeof buildMemoryUseGuidanceLayer> = null;
   const recallVerifiedLocalWork = (dialogId: string) => resolveCliWorkContext({
     env,
     dialogId,
@@ -934,74 +944,72 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     userInput: effectiveMessage,
   });
 
+  logPerf("1:pre-capture-base");
+  const acceptanceBasePromise = acceptanceCwd
+    ? (deps.captureLocalRunBase ?? captureLocalRunBase)(acceptanceCwd, deps.localRunBaseCaptureOptions).then((base) => {
+        logPerf("2:capture-base");
+        return base;
+      })
+    : Promise.resolve<string | null>(null);
+
+  // Start remote-first memory recall & continuation work-context recall concurrently
+  // with local disk layer assembly, initial HEAD capture, and image normalization.
+  const memoryPromptBlockPromise: Promise<string | null> =
+    !isSubtask && !deps.memoryRecallDisabled
+      ? resolveCliMemory({
+          serverUrl: resolveServerUrl(env),
+          authToken: resolveAuthToken(args, env),
+          agentKey: effectiveAgentKey,
+          userInput: effectiveMessage,
+          ...(parsed.spaceId ? { spaceId: parsed.spaceId } : {}),
+          env,
+        })
+          .catch((memoryError) => {
+            console.warn("[cli-memory] memory recall failed, omitting memory layer:", memoryError);
+            return null;
+          })
+          .then((block) => {
+            logPerf("4:memory-recall");
+            return block;
+          })
+      : Promise.resolve(null);
+
+  const workContextBlockPromise: Promise<string | null> =
+    !isSubtask && !deps.memoryRecallDisabled && parsed.continueDialogId && !parsed.ephemeral
+      ? recallVerifiedLocalWork(parsed.continueDialogId)
+      : Promise.resolve(null);
+
+  // B3 Phase 2C：run 启动前的一次性技能包自动刷新（单向云 → 本地镜像）。
+  // 位置很关键：必须在本 run 定格 `bundleHash` / checkpoint pin 之前（C8 冻结），
+  // 之后再改动本地包不会影响本轮 run。派生子 run（isSubtask）由父 run 统一刷新，
+  // 这里以冻结态早退，避免一批子任务重复联网。
+  // 该钩子自带时间预算且永不抛错：离线 / 未登录 / 超时一律降级，绝不阻塞 run 启动。
+  const skillRefreshReport = await runSkillAutoRefreshBeforeRun({
+    args,
+    env,
+    ...(deps.homedir ? { homeDir: deps.homedir() } : {}),
+    alreadyPinnedInRun: isSubtask,
+  });
+  // 绝不允许静默吞掉「含脚本包有更新」的提示：用户必须知道要去本机 pull + trust。
+  for (const notice of skillRefreshReport.notices) writeDiag(`${notice}\n`);
+
   if (!isSubtask) {
-  // AGENTS.md project instructions（共享实现：agent-runtime/agentsMd，
-  // 预算内全文、超预算降级，保留 CLAUDE.md 回退，三 host 同源）
-  const agentsMdLayer = readAgentsMdLayerFromDisk(cliCwd);
-  if (agentsMdLayer) scopedLayers.push(agentsMdLayer);
-  // Skill content blocks
-  skillContentBlocks.push(...buildSkillContextBlocks(skillReferences));
+    // AGENTS.md project instructions（共享实现：agent-runtime/agentsMd，
+    // 预算内全文、超预算降级，保留 CLAUDE.md 回退，三 host 同源）
+    const agentsMdLayer = readAgentsMdLayerFromDisk(cliCwd);
+    if (agentsMdLayer) scopedLayers.push(agentsMdLayer);
+    // Skill content blocks
+    skillContentBlocks.push(...buildSkillContextBlocks(skillReferences));
 
-  // Skill discovery: scan conventional skill dir (.agents/skills)
-  // for SKILL.md files and inject an index layer so the model knows what skills
-  // are available and can readFile them on-demand. Without this, skills like
-  // nolo-commit/nolo-cli are invisible to CLI agents even though their SKILL.md
-  // files exist in the workspace.
-  scopedLayers.push(buildSkillDiscoveryContextLayer(cliCwd));
-  scopedLayers.push(buildHostEnvironmentLayer());
-
-  // T3456 — Memory injection route (CLI analogue of desktop T14).
-  // Remote-first recall with local fallback. See memoryRecall.ts for details.
-  if (!deps.memoryRecallDisabled) {
-    try {
-      memoryPromptBlock = await resolveCliMemory({
-        serverUrl: resolveServerUrl(env),
-        authToken: resolveAuthToken(args, env),
-        agentKey: effectiveAgentKey,
-        userInput: effectiveMessage,
-        ...(parsed.spaceId ? { spaceId: parsed.spaceId } : {}),
-        env,
-      });
-    } catch (memoryError) {
-      console.warn("[cli-memory] memory recall failed, omitting memory layer:", memoryError);
-    }
+    // Skill discovery: scan conventional skill dir (.agents/skills)
+    // for SKILL.md files and inject an index layer so the model knows what skills
+    // are available and can readFile them on-demand. Without this, skills like
+    // nolo-commit/nolo-cli are invisible to CLI agents even though their SKILL.md
+    // files exist in the workspace.
+    scopedLayers.push(buildSkillDiscoveryContextLayer(cliCwd));
+    scopedLayers.push(buildHostEnvironmentLayer());
+    logPerf("3:layers-and-writer-lock");
   }
-
-  // A continuation has an ID to validate now. A fresh local turn waits until
-  // the local runner has persisted its actual dialog and user message.
-  const workContextBlock = !deps.memoryRecallDisabled && parsed.continueDialogId && !parsed.ephemeral
-    ? await recallVerifiedLocalWork(parsed.continueDialogId)
-    : null;
-
-  memoryOverlayLayer = buildMemoryOverlayLayer({ promptBlock: memoryPromptBlock });
-  memoryUseGuidanceLayer = buildMemoryUseGuidanceLayer({ promptBlock: memoryPromptBlock });
-
-  // T3456 — Assemble contextBlockScopes. Every builder stamps its own
-  // cacheScope, so nothing here has to infer scope from a block's marker text:
-  //   session — AGENTS.md, skill discovery index, memory-use-guidance
-  //   turn    — attached skill content, memory-overlay
-  // partitionScopedBlocks then orders session ahead of turn so the cacheable
-  // prefix stays contiguous.
-  contextBlockScopes.push(
-    ...partitionScopedBlocks([
-      ...renderTurnContextBlocksWithScope([
-        ...scopedLayers,
-        memoryUseGuidanceLayer,
-      ]),
-      ...skillContentBlocks
-        .map((content) => content.trim())
-        .filter((content) => content.length > 0)
-        .map((content) => ({ content, cacheScope: "turn" as const })),
-      ...renderTurnContextBlocksWithScope([memoryOverlayLayer]),
-      ...(workContextBlock
-        ? [{ content: workContextBlock, cacheScope: "turn" as const }]
-        : []),
-    ]),
-  );
-  // Legacy string-block fallback for runners that don't take scoped blocks.
-  // Derived from the scoped list so the two can never disagree.
-  extraContextBlocks.push(...contextBlockScopes.map((block) => block.content));
-  } // end if (!isSubtask) — subtask keeps extraContextBlocks/contextBlockScopes empty
 
   // 后台子 run 的父对话引用：spawn 时只写进本机 run 记录（rawArgs 不含
   // --parent-dialog，那会连带打开 parentWakeOnTerminal，改变唤醒行为），子进程
@@ -1048,7 +1056,41 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   const shellApprovalChild = process.connected && typeof process.send === "function"
     ? createShellApprovalChild(process) : undefined;
   try {
-  const imageUrls = await normalizeCliRunImages(parsed.imageUrls, normalizeCliImageInput);
+  logPerf("5:pre-images");
+  const [acceptanceBase, memoryPromptBlock, workContextBlock, imageUrls] = await Promise.all([
+    acceptanceBasePromise,
+    memoryPromptBlockPromise,
+    workContextBlockPromise,
+    normalizeCliRunImages(parsed.imageUrls, normalizeCliImageInput),
+  ]);
+  logPerf("6:startup-ready");
+
+  if (!isSubtask) {
+    const memoryOverlayLayer = buildMemoryOverlayLayer({ promptBlock: memoryPromptBlock });
+    const memoryUseGuidanceLayer = buildMemoryUseGuidanceLayer({ promptBlock: memoryPromptBlock });
+    // T3456 — Assemble contextBlockScopes in deterministic order:
+    //   session — AGENTS.md, skill discovery index, memory-use-guidance
+    //   turn    — attached skill content, memory-overlay, work-context
+    // partitionScopedBlocks orders session ahead of turn so the cacheable prefix stays contiguous.
+    contextBlockScopes.push(
+      ...partitionScopedBlocks([
+        ...renderTurnContextBlocksWithScope([
+          ...scopedLayers,
+          memoryUseGuidanceLayer,
+        ]),
+        ...skillContentBlocks
+          .map((content) => content.trim())
+          .filter((content) => content.length > 0)
+          .map((content) => ({ content, cacheScope: "turn" as const })),
+        ...renderTurnContextBlocksWithScope([memoryOverlayLayer]),
+        ...(workContextBlock
+          ? [{ content: workContextBlock, cacheScope: "turn" as const }]
+          : []),
+      ]),
+    );
+    // Legacy string-block fallback for runners that don't take scoped blocks.
+    extraContextBlocks.push(...contextBlockScopes.map((block) => block.content));
+  }
   const buildRunOptions = (
     targetAgentKey: string,
     turnMessage: string = effectiveMessage,
@@ -1311,6 +1353,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     }
   }
   clearWatchdogs();
+  logPerf("7:runner-complete");
 
   if (!isJsonOutput && result.dialogId) {
     if (parsed.background) {
@@ -1320,12 +1363,25 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       output.write(`\n[nolo] dialog ${result.dialogId}\n`);
     }
   }
-  if (acceptanceCwd || shouldPrintLocalRunSummary({ parsed, localRuntimeCwd })) {
+  const totalToolCalls = Math.max(
+    observedToolCalls,
+    activityTracker?.getActivity().counters.toolCalls ?? 0,
+  );
+  const hasWorkspaceActivity =
+    totalToolCalls > 0 || runCommandObservations.length > 0 || explicitLocalCli;
+  const printLocalSummary = shouldPrintLocalRunSummary({
+    parsed,
+    localRuntimeCwd,
+    hasWorkspaceActivity,
+  });
+  const requiresManagedAcceptanceInspection =
+    typeof childRunId === "string" && childRunId.length > 0 && Boolean(acceptanceCwd);
+  if (requiresManagedAcceptanceInspection || printLocalSummary) {
     try {
       const inspect = deps.inspectLocalRunWorkspace ?? inspectLocalRunWorkspace;
       const inspection = await inspect(localRuntimeCwd!, {}, acceptanceCwd ? acceptanceBase : undefined);
       finalWorkspaceInspection = inspection;
-      if (!isJsonOutput && shouldPrintLocalRunSummary({ parsed, localRuntimeCwd })) output.write(formatLocalRunSummary({
+      if (!isJsonOutput && printLocalSummary) output.write(formatLocalRunSummary({
         dialogId: result.dialogId,
         inspection,
       }));
@@ -1335,11 +1391,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       );
     }
   }
-
-  const totalToolCalls = Math.max(
-    observedToolCalls,
-    activityTracker?.getActivity().counters.toolCalls ?? 0,
-  );
+  logPerf("8:workspace-inspect");
   let hollowTurnFailure = false;
   if (parsed.requireToolCall && result.exitCode === 0 && totalToolCalls === 0) {
     hollowTurnFailure = true;
@@ -1517,6 +1569,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     };
     output.write(`${JSON.stringify(jsonPayload)}\n`);
   }
+  logPerf("9:command-settlement-done");
   return result.exitCode;
   } catch (error) {
     terminalStatus.fail();

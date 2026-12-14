@@ -11,13 +11,14 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import * as stylex from "@stylexjs/stylex";
 import { Gauge as LuGauge } from "lucide-react";
-import { parseQuotaWindowScope, selectQuotaWindowsForModel, type AgentQuota, type QuotaWindow } from "ai/agent/quotaSnapshot";
+import type { AgentQuota } from "ai/agent/quotaSnapshot";
 import { agentPageStyles as styles } from "./agentPageStyles";
 // 口径来源标签：面板显示的是「我们探测到的上游接口」，不是官方用量页面的镜像。
 // 两者刷新时机/统计窗口/是否含子功能额度都可能不同，直接对比会误判成"显示错误"。
 // 纯映射逻辑放在 quotaProvenance.ts（可单测，见 quotaProvenance.test.ts）。
 import { describeQuotaProvenance, formatProbeAge } from "./quotaProvenance";
 import { QUOTA_RESET_TICK_MS, formatResetLine } from "./quotaResetLabels";
+import { computeQuotaRemainingPercent, pickDisplayWindows } from "./quotaDisplay";
 
 type Props = {
   agentKey: string;
@@ -30,36 +31,8 @@ type Props = {
   snapshotOnly?: boolean;
 };
 
-const WINDOW_LABELS = [
-  { period: "5h", key: "quota.period.fiveHours", label: "5 小时" },
-  { period: "daily", key: "quota.period.daily", label: "每日" },
-  { period: "7d", key: "quota.period.weekly", label: "每周" },
-  { period: "weekly", key: "quota.period.weekly", label: "每周" },
-  { period: "monthly", key: "quota.period.monthly", label: "每月" },
-];
-
-// 口径来源标签的再导出（import 已在文件顶部）。
-export { describeQuotaProvenance, formatProbeAge };
-
-export function pickDisplayWindows(
-  quota: AgentQuota | undefined,
-  now = Date.now(),
-  model?: string | null,
-  translate: (key: string, fallback: string) => string = (_key, fallback) => fallback,
-): Array<{ label: string; window: QuotaWindow }> {
-  // 与徽章/TUI/RN 共用同一个窗口选择（剔过期 + 按模型族），避免同一份快照
-  // 在面板里显示另一个端已经不再显示的历史读数。
-  const windows = selectQuotaWindowsForModel(quota, now, model);
-  if (windows.length === 0) return [];
-  const out: Array<{ label: string; window: QuotaWindow }> = [];
-  for (const { period, key, label } of WINDOW_LABELS) {
-    const window = windows.find(
-      (w) => parseQuotaWindowScope(w.scope).period.trim().toLowerCase() === period && typeof w.utilization === "number",
-    );
-    if (window) out.push({ label: translate(key, label), window });
-  }
-  return out;
-}
+// 口径来源与窗口选择的再导出（import 已在文件顶部）。
+export { describeQuotaProvenance, formatProbeAge, pickDisplayWindows };
 
 export function AgentQuotaPanel({
   agentKey,
@@ -73,11 +46,11 @@ export function AgentQuotaPanel({
   const [quota, setQuota] = useState<AgentQuota | undefined>(initialQuota);
   const [now, setNow] = useState(() => Date.now());
 
+  // 切换 agent 或快照更新时同步基线，避免 !snapshotOnly 下旧 agent 的额度残留到新 agent。
   useEffect(() => {
-    if (!snapshotOnly) return;
     setQuota(initialQuota);
     setNow(Date.now());
-  }, [agentKey, initialQuota, snapshotOnly]);
+  }, [agentKey, initialQuota]);
 
   useEffect(() => {
     if (snapshotOnly) return;
@@ -93,8 +66,9 @@ export function AgentQuotaPanel({
           body: JSON.stringify({ agentKeys: [agentKey] }),
           signal: ctrl.signal,
         });
-        if (!res.ok) return;
+        if (!res.ok || ctrl.signal.aborted) return;
         const data = (await res.json()) as { quotas?: Record<string, AgentQuota> };
+        if (ctrl.signal.aborted) return;
         const next = data?.quotas?.[agentKey];
         if (next) {
           setQuota(next);
@@ -135,10 +109,7 @@ export function AgentQuotaPanel({
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {rows.map(({ label, window }) => {
-          const used = Number.isFinite(window.utilization)
-            ? (window.utilization as number)
-            : 0;
-          const remaining = Math.min(100, Math.max(0, Math.round((1 - used) * 100)));
+          const remaining = computeQuotaRemainingPercent(window.utilization);
           const color =
             remaining <= 10
               ? "var(--error, #e5484d)"

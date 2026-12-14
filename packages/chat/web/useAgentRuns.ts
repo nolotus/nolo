@@ -92,6 +92,7 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   let disposed = false;
   let endpointUnavailable = false;
   let latestRequest = 0;
+  let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
   const hydrate = (force: boolean) => {
     if (disposed || endpointUnavailable) return;
@@ -115,9 +116,13 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
             : undefined;
         if (status === 404) {
           // Embedded runtimes (e.g. desktop local server) may not mount
-          // /api/agent/runs/control; stop repeating 404 polls on focus/visibility.
+          // /api/agent/runs/control; stop repeating 404 polls on focus/visibility/timer.
           if (!disposed && requestId === latestRequest) {
             endpointUnavailable = true;
+            if (refreshTimer !== undefined) {
+              clearInterval(refreshTimer);
+              refreshTimer = undefined;
+            }
             options.onListError?.(error);
           }
           return;
@@ -138,7 +143,7 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   target?.addEventListener("focus", onFocus);
   // 可选周期刷新：只有显式开启才建定时器（默认不新增后台开销）。
   // 作用是让「仍在运行」的时间锚点保持新鲜，否则快照过期后只能报状态不确定。
-  const refreshTimer = options.refreshIntervalMs && options.refreshIntervalMs > 0
+  refreshTimer = !endpointUnavailable && options.refreshIntervalMs && options.refreshIntervalMs > 0
     ? setInterval(() => {
         if (readVisibilityState() === "visible") hydrate(true);
       }, options.refreshIntervalMs)
@@ -313,10 +318,11 @@ export function installAgentRunEventStream(
   const dialogId = scope?.dialogId;
   if (!scope?.userId || !dialogId || !server || !token) return () => {};
 
+  const cleanServer = server.replace(/\/+$/, "");
   let disposed = false;
   const unsubscribe = subscribe({
-    key: agentRunStreamSubscriptionKey(server, dialogId),
-    url: `${server}/api/events/${agentRunStreamChannel(dialogId)}`,
+    key: agentRunStreamSubscriptionKey(cleanServer, dialogId),
+    url: `${cleanServer}/api/events/${encodeURIComponent(agentRunStreamChannel(dialogId))}`,
     headers: { Authorization: `Bearer ${token}` },
     onEvent: (event) => {
       if (disposed) return;

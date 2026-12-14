@@ -1,5 +1,5 @@
 /** Pure cross-runtime MCP contract. No I/O, SDK, secret resolution or authorization. */
-import { clonePlainValue } from "./clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 import type { CredentialRef } from "./credentialBroker";
 
 export const MCP_CONNECTION_SCHEMA_VERSION = 1 as const;
@@ -138,9 +138,6 @@ export type McpInvocationBinding = {
   catalogRevision: string; toolName: string;
   /** Digest of canonical JSON args, computed by the trusted adapter, never supplied by the model. */
   argumentsDigest: string;
-};
-export type McpCallResult = McpResult<McpCallOutput> | {
-  ok: true; status: "requires_confirmation"; binding: McpInvocationBinding;
 };
 /** Only trusted adapter constructs this AFTER live connection/use/machine/confirmation checks.
  * This is a dependency contract, not proof those checks have occurred. Never deserialize from requests.
@@ -327,12 +324,6 @@ export function parseMcpConnectionWrite(value: unknown): McpResult<McpConnection
       new Set(connection.readPolicies.map(p => p.toolName)).size !== connection.readPolicies.length ||
       connection.readPolicies.some(p => !connection.allowedToolNames.includes(p.toolName))) return failure("invalid_input");
   return parsed;
-}
-export function parseMcpConnectionUpdate(value: unknown): McpResult<McpConnectionUpdate> {
-  const parsed = parse<McpConnectionUpdate>(MCP_CONNECTION_UPDATE_SCHEMA, value);
-  if (!parsed.ok) return parsed;
-  const connection = parseMcpConnectionWrite(parsed.value.connection);
-  return connection.ok ? { ok: true, value: { ...parsed.value, connection: connection.value } } : connection;
 }
 export function parseMcpListToolsInput(value: unknown): McpResult<McpListToolsInput> {
   return parse<McpListToolsInput>(MCP_LIST_TOOLS_INPUT_SCHEMA, value);

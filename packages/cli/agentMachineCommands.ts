@@ -50,6 +50,40 @@ async function defaultExecuteAgyAcpOneShot(
   return executeAgyAcpOneShot(userInput, options);
 }
 
+async function defaultExecuteClaudeStreamJson(
+  sessionKey: string,
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeClaudeStreamJson>[2],
+) {
+  const { executeClaudeStreamJson } = await import("ai/agent/cliExecutor");
+  return executeClaudeStreamJson(sessionKey, userInput, options);
+}
+
+async function defaultExecuteClaudeStreamJsonOneShot(
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeClaudeStreamJsonOneShot>[1],
+) {
+  const { executeClaudeStreamJsonOneShot } = await import("ai/agent/cliExecutor");
+  return executeClaudeStreamJsonOneShot(userInput, options);
+}
+
+async function defaultExecuteCodexAppServer(
+  sessionKey: string,
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeCodexAppServer>[2],
+) {
+  const { executeCodexAppServer } = await import("ai/agent/cliExecutor");
+  return executeCodexAppServer(sessionKey, userInput, options);
+}
+
+async function defaultExecuteCodexAppServerOneShot(
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeCodexAppServerOneShot>[1],
+) {
+  const { executeCodexAppServerOneShot } = await import("ai/agent/cliExecutor");
+  return executeCodexAppServerOneShot(userInput, options);
+}
+
 async function defaultExecuteCliStreaming(
   provider: Parameters<typeof import("ai/agent/cliExecutor").executeCliStreaming>[0],
   prompt: string,
@@ -78,6 +112,10 @@ async function forwardConnectorRunMessage(
       ? {
           executeAgyAcp: defaultExecuteAgyAcp,
           executeAgyAcpOneShot: defaultExecuteAgyAcpOneShot,
+          executeClaudeStreamJson: defaultExecuteClaudeStreamJson,
+          executeClaudeStreamJsonOneShot: defaultExecuteClaudeStreamJsonOneShot,
+          executeCodexAppServer: defaultExecuteCodexAppServer,
+          executeCodexAppServerOneShot: defaultExecuteCodexAppServerOneShot,
           executeCliStreaming: defaultExecuteCliStreaming,
         }
       : {},

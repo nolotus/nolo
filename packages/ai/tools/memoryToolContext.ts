@@ -63,15 +63,6 @@ function findLoadedDialogs(
   return matches;
 }
 
-/** 按 dialogId 找**唯一**已加载的对话记录；多匹配或零匹配都返回 null。 */
-export function selectLoadedDialogById(
-  state: unknown,
-  dialogId: string
-): DialogConfig | null {
-  const matches = findLoadedDialogs(state, dialogId);
-  return matches.length === 1 ? matches[0].record : null;
-}
-
 /**
  * 解析记忆工具的归属上下文。
  *

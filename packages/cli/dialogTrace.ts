@@ -395,28 +395,25 @@ const readUsageRecordCached = (
 const usageRecordModelOf = (record: Record<string, unknown>): string =>
   asString(record.model) ?? asString(record.billing_model) ?? "(unknown)";
 
-const aggregateUsageRecords = (records: readonly unknown[]): UsageAggregate => {
-  const aggregate = emptyAggregate();
-  for (const raw of records) {
-    const record = asRecord(raw);
-    if (!record) continue;
-    aggregate.llmCalls += 1;
-    const input = asCount(record.input_tokens) ?? asCount(record.prompt_tokens);
-    if (input === undefined) aggregate.inputUnknownRecords += 1;
-    else aggregate.inputTokens += input;
-    const cached = readUsageRecordCached(record);
-    if (cached === undefined) aggregate.cachedUnknownRecords += 1;
-    else aggregate.cachedTokens += cached;
-    // 未命中量只在两者都已知时才有意义（未知缓存 ≠ 全未命中）。
-    if (input !== undefined && cached !== undefined) {
-      aggregate.uncachedInputTokens += Math.max(0, input - cached);
-    }
-    const output =
-      asCount(record.output_tokens) ?? asCount(record.completion_tokens);
-    if (output === undefined) aggregate.outputUnknownRecords += 1;
-    else aggregate.outputTokens += output;
+const accumulateUsageRecord = (
+  aggregate: UsageAggregate,
+  record: Record<string, unknown>,
+): void => {
+  aggregate.llmCalls += 1;
+  const input = asCount(record.input_tokens) ?? asCount(record.prompt_tokens);
+  if (input === undefined) aggregate.inputUnknownRecords += 1;
+  else aggregate.inputTokens += input;
+  const cached = readUsageRecordCached(record);
+  if (cached === undefined) aggregate.cachedUnknownRecords += 1;
+  else aggregate.cachedTokens += cached;
+  // 未命中量只在两者都已知时才有意义（未知缓存 ≠ 全未命中）。
+  if (input !== undefined && cached !== undefined) {
+    aggregate.uncachedInputTokens += Math.max(0, input - cached);
   }
-  return aggregate;
+  const output =
+    asCount(record.output_tokens) ?? asCount(record.completion_tokens);
+  if (output === undefined) aggregate.outputUnknownRecords += 1;
+  else aggregate.outputTokens += output;
 };
 
 /**
@@ -663,7 +660,7 @@ const toSubagent = (run: DialogTraceRunLike): DialogTraceSubagent => {
       ? { uncachedInputTokens: Math.max(0, inputTokens - cachedTokens) }
       : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(typeof run.cacheHitRatio === "number" || run.cacheHitRatio === null
+    ...((typeof run.cacheHitRatio === "number" && Number.isFinite(run.cacheHitRatio)) || run.cacheHitRatio === null
       ? { cacheHitRatio: run.cacheHitRatio }
       : cachedTokens !== undefined
         ? { cacheHitRatio: derivedRatio }
@@ -757,8 +754,8 @@ export function buildDialogTraceReport(
   const usedAssistantPartFallback =
     !useToolMessages && Object.keys(assistantPartCounts).length > 0;
 
-  // ---- root：逐次调用 token 明细（按 model 分组）----
-  const rootAggregate = aggregateUsageRecords(usageRecords);
+  // ---- root：逐次调用 token 明细（单遍同时汇总 root 与按 model 分组）----
+  const rootAggregate = emptyAggregate();
   const usageByModel = new Map<string, UsageAggregate>();
   const usageRecordTimes: Array<string | undefined> = [];
   for (const raw of usageRecords) {
@@ -767,18 +764,14 @@ export function buildDialogTraceReport(
     usageRecordTimes.push(
       asTimeIso(record.createdAt) ?? asTimeIso(record.timestamp),
     );
+    accumulateUsageRecord(rootAggregate, record);
     const model = usageRecordModelOf(record);
-    const bucket = usageByModel.get(model) ?? emptyAggregate();
-    const single = aggregateUsageRecords([record]);
-    bucket.llmCalls += single.llmCalls;
-    bucket.inputTokens += single.inputTokens;
-    bucket.cachedTokens += single.cachedTokens;
-    bucket.uncachedInputTokens += single.uncachedInputTokens;
-    bucket.outputTokens += single.outputTokens;
-    bucket.inputUnknownRecords += single.inputUnknownRecords;
-    bucket.cachedUnknownRecords += single.cachedUnknownRecords;
-    bucket.outputUnknownRecords += single.outputUnknownRecords;
-    usageByModel.set(model, bucket);
+    let bucket = usageByModel.get(model);
+    if (!bucket) {
+      bucket = emptyAggregate();
+      usageByModel.set(model, bucket);
+    }
+    accumulateUsageRecord(bucket, record);
   }
   const resolveBuiltinModelPurpose = (model: string): string | undefined =>
     usageByModel.size > 1 && /^mimo-v2\.[56]-flash$/i.test(model) ? "title" : undefined;
@@ -1146,7 +1139,7 @@ export function buildDialogTraceReport(
 }
 
 const formatRatio = (value: number | null | undefined): string =>
-  typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "未知";
+  typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "未知";
 
 /** 默认文本输出：一眼能读的成本与派发分布；需要逐字段就加 `--json`。 */
 export function formatDialogTraceReport(report: DialogTraceReport): string {

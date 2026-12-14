@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import React from "react";
 import { Brain as LuBrain, Plug as LuPlug } from "lucide-react";
 import { useTranslation } from "app/i18n/react";
@@ -5,6 +6,7 @@ import MemoryConfig from "app/settings/web/MemoryConfig";
 import "./MemoryPage.css";
 
 const MemoryPage: React.FC = () => {
+  useRouteStylesheet("workspace-pages.css");
   const { t, i18n } = useTranslation();
   const isZh = (i18n?.language ?? "").toLowerCase().startsWith("zh");
 

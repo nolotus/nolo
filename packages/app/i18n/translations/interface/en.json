@@ -20,7 +20,10 @@
     "bindingHint": "Connect Google to your current account. Accounts are never merged by email automatically.",
     "failed": "Google sign-in could not be completed. Your current account has not been switched. Please try again.",
     "back": "Back to account",
-    "revokeDescription": "Verify with Google, without a password. Existing sessions will be revoked; Google stays connected. Sign in again afterwards."
+    "revokeDescription": "Verify with Google, without a password. Existing sessions will be revoked; Google stays connected. Sign in again afterwards.",
+    "existingEmailTitle": "New Google account created",
+    "existingEmailNotice": "We noticed another account already uses this email address. Signing in with Google created a separate new account and did not merge your existing account's data or balance. To use your previous account, sign out and log in with your original username and password, then bind Google in Security Settings. You can also unsubscribe from the old account's reminder emails without signing in via the link at the bottom of any reminder email.",
+    "existingEmailContinue": "Continue with new account"
   },
   "all_sources": "All Sources",
   "source_platform": "Platform billing",
@@ -1841,7 +1844,7 @@
   "command_palette_hint_navigate": "Navigation",
   "command_palette_hint_open": "Open",
   "command_palette_loading_plaza": "Loading AI Plaza…",
-  "command_palette_placeholder": "Search favorites, spaces, recent items, AI…",
+  "command_palette_placeholder": "Search spaces, recent items, AI, or commands…",
   "copy": "Copy",
   "search": "Search",
   "communityShares": "Community Shares",

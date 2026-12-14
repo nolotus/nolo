@@ -1,4 +1,5 @@
 import {
+  isExternalHref,
   joinBasename,
   normalizeBasename,
   normalizePath,
@@ -206,7 +207,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   const createHref = (to: To): string => {
     const href = toHref(to);
-    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return href;
+    if (isExternalHref(href)) return href;
     const parts = resolvePathParts(to, currentLocation.pathname);
     return `${joinBasename(basename, parts.pathname, { trailingSlashOnRoot })}${parts.search}${parts.hash}`;
   };
@@ -342,8 +343,8 @@ export function createMemoryHistory(options: MemoryHistoryOptions = {}): RouterH
   });
 
   let index =
-    options.initialIndex !== undefined
-      ? Math.max(0, Math.min(entries.length - 1, options.initialIndex))
+    options.initialIndex !== undefined && Number.isFinite(options.initialIndex)
+      ? Math.max(0, Math.min(entries.length - 1, Math.trunc(options.initialIndex)))
       : entries.length - 1;
   let currentAction: NavigationType = "POP";
   const listeners = new Set<HistoryListener>();
@@ -399,7 +400,9 @@ export function createMemoryHistory(options: MemoryHistoryOptions = {}): RouterH
       notify(writeOptions?.preventScrollReset);
     },
     go(delta) {
-      const nextIndex = Math.max(0, Math.min(entries.length - 1, index + delta));
+      if (!Number.isFinite(delta)) return;
+      const step = Math.trunc(delta);
+      const nextIndex = Math.max(0, Math.min(entries.length - 1, index + step));
       if (nextIndex === index) return;
       index = nextIndex;
       currentAction = "POP";
@@ -419,7 +422,7 @@ export function createMemoryHistory(options: MemoryHistoryOptions = {}): RouterH
     },
     createHref(to) {
       const href = toHref(to);
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return href;
+      if (isExternalHref(href)) return href;
       const parts = resolvePathParts(to, entries[index].pathname);
       return `${joinBasename(basename, parts.pathname)}${parts.search}${parts.hash}`;
     },
@@ -478,7 +481,7 @@ export function createServerHistory(
     },
     createHref(to) {
       const href = toHref(to);
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return href;
+      if (isExternalHref(href)) return href;
       const parts = resolvePathParts(to, location.pathname);
       return `${joinBasename(basename, parts.pathname, { trailingSlashOnRoot })}${parts.search}${parts.hash}`;
     },

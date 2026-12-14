@@ -133,10 +133,10 @@ function buildColumnPropertySchema(column: TableColumn): Record<string, unknown>
     case "text":
     default: {
       schema.type = withNullable("string");
-      if (typeof column.minLength === "number" && column.minLength >= 0) {
+      if (typeof column.minLength === "number" && Number.isInteger(column.minLength) && column.minLength >= 0) {
         schema.minLength = column.minLength;
       }
-      if (typeof column.maxLength === "number" && column.maxLength >= 0) {
+      if (typeof column.maxLength === "number" && Number.isInteger(column.maxLength) && column.maxLength >= 0) {
         schema.maxLength = column.maxLength;
       }
       if (column.format === "uri" || column.format === "url") {

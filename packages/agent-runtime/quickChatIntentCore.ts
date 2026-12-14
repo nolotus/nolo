@@ -41,24 +41,6 @@ const VALID_QUICK_CHAT_SKILLS: ReadonlySet<string> = new Set<QuickChatSkillKind>
   "pagebuilder",
 ]);
 
-export interface QuickChatIntentResult {
-  agentKey: string;
-  /** LLM 分类是否成功；false 表示走了 fallback */
-  classified: boolean;
-  /**
-   * 分类器自评的置信度(0-1)。仅供诊断展示/阈值判断参考，
-   * 缺失或格式不对时不影响 agentKey 的判定(不会因此走 fallback)。
-   */
-  confidence?: number;
-  /**
-   * 本轮消息命中了哪些对象操作技能
-   * ("table"=建表/表格数据处理，"doc"=文档写改，"code"=代码开发规范，
-   *  "pagebuilder"=生成可交互可视化页面/报告/看板/教程/对比页/计划页)。
-   * 调用方可据此给对话挂载对应内置 skill 引用；未命中时为 undefined。
-   */
-  skills?: QuickChatSkillKind[];
-}
-
 /**
  * 判断是否为「明显是问候/闲聊」的短文本。
  * 命中后分类器会跳过 LLM 直接返回 flash 档。
@@ -93,12 +75,6 @@ export function estimateComplexity(text: string): "simple" | "medium" | "complex
 }
 
 /** 各档位的中文描述，注入分类器 system prompt。 */
-export const TIER_DESCRIPTIONS: Record<string, string> = {
-  flash: "快速简单：问候、闲聊、快速问答、翻译、短文",
-  balanced: "平衡推理：分析、中等长度写作、代码、推理（当前路由至 DeepSeek V4 Flash）",
-  quality: "高质量深度：复杂推理、长文、架构设计、深度分析（当前路由至 DeepSeek V4 Flash）",
-};
-
 /**
  * 构建意图分类器 system prompt（导出供测试断言规则与 route keys）。
  */

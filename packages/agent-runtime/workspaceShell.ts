@@ -1151,6 +1151,8 @@ export async function runWorkspaceCommand(args: {
     windowsHide: true,
   });
   if (args.stdin !== undefined && proc.stdin) {
+    // Guard against EPIPE when the child exits or fails to spawn before consuming stdin.
+    proc.stdin.on("error", () => {});
     proc.stdin.write(args.stdin);
     proc.stdin.end();
   }
@@ -1425,7 +1427,7 @@ export async function runWorkspaceCommand(args: {
             exitCode,
             // Duration is measured from the registry envelope's startedAt
             // (spawn moment), not from the detach moment.
-            startedAt: registry.get(pid)?.startedAt,
+            startedAt: envelope.startedAt,
             workspaceRoot: args.workspaceRoot,
             captureError: [stdoutResult.error, stderrResult.error]
               .filter(Boolean)
@@ -1434,7 +1436,7 @@ export async function runWorkspaceCommand(args: {
         } catch {
           // Fail-open: a missing capsule beats a missed terminal event.
         }
-        registry.markExited(pid, exitCode, capsule);
+        registry.markExited(pid, exitCode, capsule, taskId);
       })();
     }, () => {});
     const immediate = effectiveDetachMs === 0;

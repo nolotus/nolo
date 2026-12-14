@@ -186,11 +186,6 @@ function detectedWindowsTerminalAmbiguousWidth(): TuiAmbiguousWidth | null {
   return wtAmbiguousWidthCache;
 }
 
-/** 测试专用：清空 WT 策略探测缓存（非 Windows 上恒为 null）。 */
-export function __resetWtAmbiguousWidthCacheForTest(): void {
-  wtAmbiguousWidthCache = undefined;
-}
-
 /**
  * CJK 字体额外按全宽渲染的「杂项符号」区间：这些码点在 Unicode EA 表里是
  * Neutral（不是 Ambiguous），wcwidth 与 string-width 都按 1 列算，但 CJK

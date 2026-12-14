@@ -17,6 +17,7 @@ import {
   sortDialogs,
   type ListedDialog,
 } from "../dialogCommands";
+import { splitDialogKeyIdentity } from "core/dialogKeyIdentity";
 import { serializeMessageContent } from "core/chat/messageContentSerialize";
 import { clipCompactText } from "core/clipCompactText";
 import { renderCliNotice } from "./completionNoticeDisplay";
@@ -28,6 +29,92 @@ import { loadLocalRunChildDialogIds } from "./localRunChildDialogIds";
 type EnvLike = Record<string, string | undefined>;
 
 const DEFAULT_PICKER_LIMIT = 20;
+
+function dialogTimestampMs(dialog: ListedDialog): number {
+  const value = dialog.updatedAt ?? dialog.createdAt;
+  if (value == null) return 0;
+  const time = typeof value === "number" ? value : Date.parse(value);
+  return Number.isFinite(time) ? time : 0;
+}
+
+function hasRealDialogTitle(title: string | null | undefined): title is string {
+  return typeof title === "string" && title.trim().length > 0 && title !== "(untitled)";
+}
+
+function mergeDialogsById(
+  remoteDialogs: ListedDialog[],
+  localDialogs: ListedDialog[],
+): ListedDialog[] {
+  if (localDialogs.length === 0) return sortDialogs(remoteDialogs);
+  if (remoteDialogs.length === 0) return sortDialogs(localDialogs);
+
+  const byId = new Map<string, ListedDialog>();
+  for (const dialog of remoteDialogs) {
+    byId.set(dialog.id, dialog);
+  }
+  for (const local of localDialogs) {
+    const existing = byId.get(local.id);
+    if (!existing) {
+      byId.set(local.id, local);
+      continue;
+    }
+    const localNewer = dialogTimestampMs(local) > dialogTimestampMs(existing);
+    const primary = localNewer ? local : existing;
+    const secondary = localNewer ? existing : local;
+    byId.set(local.id, {
+      ...secondary,
+      ...primary,
+      title: hasRealDialogTitle(primary.title) ? primary.title : secondary.title,
+      status: primary.status ?? secondary.status,
+      spaceId: primary.spaceId ?? secondary.spaceId,
+      primaryAgentKey: primary.primaryAgentKey ?? secondary.primaryAgentKey,
+      agentKeys: primary.agentKeys.length > 0 ? primary.agentKeys : secondary.agentKeys,
+    });
+  }
+  return sortDialogs([...byId.values()]);
+}
+
+async function listLocalDialogsFromStore(args: {
+  env: EnvLike;
+  userId: string;
+  cwd?: string;
+  store?: HybridRecordStore | null;
+  localChildIds: ReadonlySet<string>;
+}): Promise<ListedDialog[]> {
+  if (args.store === null) return [];
+  const store =
+    args.store ??
+    (await getOrCreateSharedStore({ env: args.env, cwd: args.cwd }).catch(() => undefined));
+  if (!store) return [];
+
+  const prefix = `dialog-${args.userId}-`;
+  const dialogs: ListedDialog[] = [];
+  try {
+    // 倒序全量扫描当前用户前缀下的 dialog 元数据（不含消息体），避免 ULID 升序截断或漏掉随机 UUID。
+    for await (const [key, raw] of store.iterator({
+      gte: prefix,
+      lt: `${prefix}\uffff`,
+      reverse: true,
+    })) {
+      if (!key.startsWith(prefix) || key.includes("-msg-")) continue;
+      const identity = splitDialogKeyIdentity(key);
+      if (!identity || identity.userId !== args.userId) continue;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const obj = raw as Record<string, unknown>;
+      if (obj.type != null && obj.type !== "dialog") continue;
+      const normalized = normalizeDialogRecord({
+        ...obj,
+        dbKey: typeof obj.dbKey === "string" && obj.dbKey ? obj.dbKey : key,
+      });
+      if (!normalized) continue;
+      if (isHiddenFromDialogList(normalized, args.localChildIds)) continue;
+      dialogs.push(normalized);
+    }
+  } catch {
+    return [];
+  }
+  return dialogs;
+}
 
 /**
  * 服务端 ?limit=N 按原始时间戳返回最近 N 条，但不会排除 scheduled 对话
@@ -107,6 +194,9 @@ export async function fetchRecentDialogs(args: {
   fetchImpl?: CliFetchImpl;
   fallbackFetchImpl?: CliFetchImpl;
   limit?: number;
+  cwd?: string;
+  /** 本地 authority store；传 `null` 禁用本地扫描，缺省时复用共享 store。 */
+  store?: HybridRecordStore | null;
   /** 本机 run 子对话 id 集合；缺省时读取真实 ~/.nolo/runs（测试应注入以免触碰真实目录）。 */
   localChildDialogIds?: ReadonlySet<string>;
 }): Promise<{ dialogs: ListedDialog[] } | { error: string }> {
@@ -124,29 +214,45 @@ export async function fetchRecentDialogs(args: {
   const initialFetchLimit = pickerLimit * PICKER_OVERSAMPLE_FACTOR;
   // 不会把首次请求缩小到低于既有超采量；扩容上限取两者较大者。
   const maxFetchLimit = Math.max(initialFetchLimit, PICKER_MAX_FETCH_LIMIT);
+  const localDialogs = await listLocalDialogsFromStore({
+    env: args.env,
+    userId,
+    cwd: args.cwd,
+    store: args.store,
+    localChildIds,
+  });
+
   let fetchLimit = initialFetchLimit;
   for (;;) {
-    const result = await listUserRecordsFromServers({
-      authToken,
-      fetchImpl: args.fetchImpl ?? fetch,
-      fallbackFetchImpl: args.fallbackFetchImpl,
-      label: "dialog query",
-      limit: fetchLimit,
-      serverUrls,
-      type: "dialog",
-      userId,
-    });
-    const visible = sortDialogs(
-      result.records
-        .map((record) => normalizeDialogRecord(record))
-        .filter((dialog): dialog is ListedDialog => dialog != null)
-        .filter((dialog) => !isHiddenFromDialogList(dialog, localChildIds)),
-    );
+    let result: Awaited<ReturnType<typeof listUserRecordsFromServers>>;
+    try {
+      result = await listUserRecordsFromServers({
+        authToken,
+        fetchImpl: args.fetchImpl ?? fetch,
+        fallbackFetchImpl: args.fallbackFetchImpl,
+        label: "dialog query",
+        limit: fetchLimit,
+        serverUrls,
+        type: "dialog",
+        userId,
+      });
+    } catch (error) {
+      if (localDialogs.length > 0) {
+        return { dialogs: sortDialogs(localDialogs).slice(0, pickerLimit) };
+      }
+      throw error;
+    }
+    const remoteVisible = result.records
+      .map((record) => normalizeDialogRecord(record))
+      .filter((dialog): dialog is ListedDialog => dialog != null)
+      .filter((dialog) => !isHiddenFromDialogList(dialog, localChildIds));
+    const visible = mergeDialogsById(remoteVisible, localDialogs);
     // 只要任一服务器返回满额 fetchLimit 条，合并后的总数必然 >= fetchLimit；
     // 因此 total < fetchLimit 说明每台服务器都已返回不足额，即已拉完，不会误判提前停止。
+    // 注意：提前停止必须看 remoteVisible.length，不能被历史 localDialogs 凑数提前截断远端超采扩容。
     const serverExhausted = result.records.length < fetchLimit;
     if (
-      visible.length >= pickerLimit ||
+      remoteVisible.length >= pickerLimit ||
       serverExhausted ||
       fetchLimit >= maxFetchLimit
     ) {
@@ -234,6 +340,9 @@ export async function runDialogPicker(args: {
   readKey?: KeyReader;
   interactive?: boolean;
   limit?: number;
+  cwd?: string;
+  /** 本地 authority store；透传给 fetchRecentDialogs。 */
+  store?: HybridRecordStore | null;
   /** 本机 run 子对话 id 集合；透传给 fetchRecentDialogs（测试应注入以免扫描真实 ~/.nolo/runs）。 */
   localChildDialogIds?: ReadonlySet<string>;
   /** Dock the list above the composer; see runSelectDialog.bottomAnchored. */
@@ -256,6 +365,8 @@ export async function runDialogPicker(args: {
     fetchImpl: args.fetchImpl,
     fallbackFetchImpl: args.fallbackFetchImpl,
     limit: args.limit,
+    cwd: args.cwd,
+    store: args.store,
     localChildDialogIds: args.localChildDialogIds,
   });
   if ("error" in fetched) {

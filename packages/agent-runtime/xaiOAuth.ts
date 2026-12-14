@@ -62,7 +62,7 @@ export function validateXAIEndpoint(url: string, field: string): string {
   } catch {
     throw new Error(`Invalid xAI ${field}: ${url}`);
   }
-  if (parsed.protocol !== "https:") {
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
     throw new Error(`Invalid xAI ${field}: ${url}`);
   }
   const host = parsed.hostname.toLowerCase();
@@ -208,6 +208,9 @@ export function normalizeXaiTokenPayload(args: {
     context = "xAI OAuth token response",
   } = args;
 
+  if (!isRecord(payload)) {
+    throw new Error(`${context} missing access_token`);
+  }
   const accessToken =
     typeof payload.access_token === "string" ? payload.access_token.trim() : "";
   if (!accessToken) {

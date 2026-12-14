@@ -56,7 +56,9 @@ export const CREDENTIAL_MODE_LABEL: Record<string, string> = {
 };
 
 export const credentialModeLabel = (mode: string): string =>
-  CREDENTIAL_MODE_LABEL[mode] ?? mode;
+  Object.prototype.hasOwnProperty.call(CREDENTIAL_MODE_LABEL, mode)
+    ? CREDENTIAL_MODE_LABEL[mode]
+    : mode;
 
 /** Instabox 用 API Key 绑定凭据，与云厂商的 api-token 同一句人话。 */
 export const INSTABOX_CREDENTIAL_MODE = "api-token";

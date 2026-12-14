@@ -21,7 +21,12 @@
  * the match rather than excluded blind. Shared with the RN matcher so both
  * ends of the product agree on what a URL is.
  */
+import { normalizeLocalTarget } from "./tuiUrlOpener";
+
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/gi;
+/** 本地文件候选（与 tuiLinkHit.FILE_PATH_PATTERN 同口径，~/ 与相对需 cwd 校验）。 */
+const FILE_PATTERN =
+  /(?:file:\/\/[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+|~\/[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+|\.{1,2}\/[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+|(?<![A-Za-z0-9._~+\-])\/(?!\d+(?:\/|$))(?:[A-Za-z0-9._~+\-]+\/)+[A-Za-z0-9._~+\-]*|[A-Za-z]:\\[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+)/g;
 
 export type ConversationLink = {
   url: string;
@@ -90,7 +95,7 @@ export function collectConversationTurns(history: {
  */
 export function extractConversationLinks(
   turns: ReadonlyArray<{ role?: string; content?: string }>,
-  options: { limit?: number } = {},
+  options: { limit?: number; cwd?: string } = {},
 ): { links: ConversationLink[]; total: number; hasMore: boolean } {
   const limit = options.limit ?? 20;
   const seen = new Map<string, ConversationLink>();
@@ -113,6 +118,28 @@ export function extractConversationLinks(
       // "showing the first N of M" instead of silently implying there are 20.
       if (seen.size < limit) {
         seen.set(url, { url, role, index: seen.size + 1 });
+      }
+      total += 1;
+    }
+    // 本地文件路径同样进列表（点击链接面板行或正文路径均可打开）。
+    const filePattern = new RegExp(FILE_PATTERN.source, "g");
+    let fileMatch: RegExpExecArray | null;
+    while ((fileMatch = filePattern.exec(content)) !== null) {
+      // URL interior tail (e.g. /a.test/1 inside https://a.test/1) starts
+      // right after `:`/`/`/alphanumeric — the URL pass already owns it.
+      const prevChar = fileMatch.index > 0 ? content[fileMatch.index - 1] : "";
+      if (prevChar && /[A-Za-z0-9:\/]/.test(prevChar)) continue;
+      const raw = trimUrl(fileMatch[0]);
+      if (!raw || seen.has(raw)) continue;
+      if (/^https?:\/\//i.test(raw)) continue;
+      // `//a.test/1` is the tail of an https URL already recorded above.
+      if (raw.startsWith("//")) continue;
+      if (raw.startsWith("-")) continue;
+      // 入表前归一校验（与点击命中同一口径）：相对路径无 cwd 不入表，
+      // 远程 file:// host 不入表，避免 /links 被散文碎片占满。
+      if (normalizeLocalTarget(raw, { cwd: options.cwd }) === null) continue;
+      if (seen.size < limit) {
+        seen.set(raw, { url: raw, role, index: seen.size + 1 });
       }
       total += 1;
     }

@@ -1,4 +1,5 @@
 import { toErrorMessage } from "core/errorMessage";
+import { cancelResponseBody } from "../../httpUtils";
 import {
   createXReadFailure,
   type XPost,
@@ -7,6 +8,8 @@ import {
 } from "../types";
 import { parseVisibleXPostText } from "../visibleTextParser";
 import type { LocalBrowserReader } from "./localBrowser";
+
+const DEFAULT_CDP_TIMEOUT_MS = 15_000;
 
 type CdpResponse = {
   id?: number;
@@ -24,9 +27,13 @@ export type RawCdpXReaderOptions = {
 export async function getBrowserWebSocketUrl(
   endpoint: string,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = DEFAULT_CDP_TIMEOUT_MS,
 ): Promise<string> {
-  const response = await fetchImpl(`${endpoint.replace(/\/$/, "")}/json/version`);
+  const response = await fetchImpl(`${endpoint.replace(/\/$/, "")}/json/version`, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (!response.ok) {
+    cancelResponseBody(response);
     throw new Error(`CDP version endpoint returned ${response.status}`);
   }
 
@@ -41,17 +48,40 @@ export async function getBrowserWebSocketUrl(
 async function connectRawCdp(wsUrl: string, timeoutMs: number): Promise<WebSocket> {
   return await new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
-    const timeout = setTimeout(
-      () => reject(new Error(`CDP WebSocket open timed out after ${timeoutMs}ms`)),
-      timeoutMs,
-    );
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        ws.close();
+      } catch {
+        // Ignore close failures on timed-out socket.
+      }
+      reject(new Error(`CDP WebSocket open timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
 
     ws.onopen = () => {
+      if (settled) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore late-open close errors.
+        }
+        return;
+      }
+      settled = true;
       clearTimeout(timeout);
       resolve(ws);
     };
     ws.onerror = () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors on failed socket.
+      }
       reject(new Error("CDP WebSocket failed to open"));
     };
   });
@@ -62,9 +92,9 @@ export async function readVisibleTextOverRawCdp(args: {
   url: string;
   timeoutMs?: number;
 }): Promise<string> {
-  const timeoutMs = args.timeoutMs ?? 15000;
+  const timeoutMs = args.timeoutMs ?? DEFAULT_CDP_TIMEOUT_MS;
   const ws = await connectRawCdp(
-    await getBrowserWebSocketUrl(args.endpoint),
+    await getBrowserWebSocketUrl(args.endpoint, fetch, timeoutMs),
     timeoutMs,
   );
   let nextId = 1;
@@ -73,8 +103,20 @@ export async function readVisibleTextOverRawCdp(args: {
     { resolve(value: CdpResponse): void; reject(error: Error): void }
   >();
 
+  const rejectAllPending = (reason: Error) => {
+    for (const [id, waiter] of pending) {
+      pending.delete(id);
+      waiter.reject(reason);
+    }
+  };
+
   ws.onmessage = (event) => {
-    const message = JSON.parse(String(event.data)) as CdpResponse;
+    let message: CdpResponse;
+    try {
+      message = JSON.parse(String(event.data)) as CdpResponse;
+    } catch {
+      return;
+    }
     if (typeof message.id !== "number") {
       return;
     }
@@ -90,6 +132,13 @@ export async function readVisibleTextOverRawCdp(args: {
     } else {
       waiter.resolve(message);
     }
+  };
+
+  ws.onclose = () => {
+    rejectAllPending(new Error("CDP WebSocket closed unexpectedly"));
+  };
+  ws.onerror = () => {
+    rejectAllPending(new Error("CDP WebSocket encountered an error"));
   };
 
   function send(
@@ -164,6 +213,7 @@ export async function readVisibleTextOverRawCdp(args: {
 
     return lastText;
   } finally {
+    rejectAllPending(new Error("CDP session closed"));
     ws.close();
   }
 }
@@ -171,7 +221,7 @@ export async function readVisibleTextOverRawCdp(args: {
 export function createRawCdpXReader(
   options: RawCdpXReaderOptions,
 ): LocalBrowserReader {
-  const timeoutMs = options.timeoutMs ?? 15000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CDP_TIMEOUT_MS;
 
   return {
     async readVisiblePost(url: string): Promise<XReadResult<XPost>> {

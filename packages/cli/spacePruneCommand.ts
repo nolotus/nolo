@@ -1,4 +1,4 @@
-import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
+import { createSpaceKey } from "create/space/spaceKeys";
 import {
   buildPruneDanglingPatch,
   buildSpaceDanglingRefReport,
@@ -9,6 +9,7 @@ import {
 import { isTombstoneRecord } from "database/tombstones";
 import { readOption, resolveAuthToken, resolveServerUrl } from "./cliEnvHelpers";
 import { hasCliFlag } from "./cliParseArgs";
+import { normalizeSpaceIdInput } from "./cliSpaceHelpers";
 
 export interface SpacePruneCommandDeps {
   env?: NodeJS.ProcessEnv;
@@ -47,7 +48,7 @@ export async function runSpacePruneCommand(
   }
 
   const spaceIdRaw = readOption(args, "--space");
-  const spaceId = spaceIdRaw ? normalizeSpaceId(spaceIdRaw) : "";
+  const spaceId = spaceIdRaw ? normalizeSpaceIdInput(spaceIdRaw) : "";
   if (!spaceId) {
     throw new Error("space prune requires --space <spaceId>.");
   }

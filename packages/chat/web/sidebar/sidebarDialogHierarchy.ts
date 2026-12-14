@@ -357,20 +357,3 @@ export const sortAgentsForSidebar = (
     return a.contentKey.localeCompare(b.contentKey);
   });
 
-/** 主对话归属：以主对话的 primaryAgentKey 为准，执行 agent（agentKeys）不构成归属。 */
-export const resolveDialogsByAgentKey = (
-  items: readonly HierarchySidebarItem[],
-): Map<string, HierarchySidebarItem[]> => {
-  const map = new Map<string, HierarchySidebarItem[]>();
-  for (const item of items) {
-    const agentKey =
-      "primaryAgentKey" in item && typeof item.primaryAgentKey === "string"
-        ? item.primaryAgentKey.trim()
-        : "";
-    if (!agentKey) continue;
-    const bucket = map.get(agentKey);
-    if (bucket) bucket.push(item);
-    else map.set(agentKey, [item]);
-  }
-  return map;
-};

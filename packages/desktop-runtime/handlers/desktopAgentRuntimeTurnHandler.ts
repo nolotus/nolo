@@ -425,8 +425,9 @@ export async function handleDesktopAgentRuntimeTurnPost(
           });
           closeStream();
         } finally {
-          // turn 结束（无论成败）都收掉本 turn 的 pending gate，防止泄漏。
+          // turn 结束（无论成败）都收掉本 turn 的 pending gate 与 abort 监听器，防止泄漏。
           cancelPendingGatesForTurn("turn 已结束");
+          if (req.signal) req.signal.removeEventListener("abort", onRequestAbort);
         }
       })();
     },

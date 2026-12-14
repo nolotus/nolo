@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useRemoteServer } from "app-contracts/storeRuntimeServer";
 // packages/ai-web/agent/PluginExplore.tsx
 //
@@ -769,6 +770,7 @@ export const PluginExploreView: React.FC<{
 };
 
 export const PluginExplore: React.FC = () => {
+  useRouteStylesheet("explore.css");
   const currentToken = useToken();
   const configuredServer = useRemoteServer();
   const currentServer =

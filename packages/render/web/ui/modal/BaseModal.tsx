@@ -21,6 +21,28 @@ interface BaseModalProps {
  */
 const MODAL_TRANSITION_DURATION = 300;
 
+let activeBodyScrollLocks = 0;
+let savedBodyOverflow: string | null = null;
+
+function acquireBodyScrollLock(): () => void {
+  if (typeof document === "undefined" || !document.body) return () => {};
+  if (activeBodyScrollLocks === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  activeBodyScrollLocks += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeBodyScrollLocks = Math.max(0, activeBodyScrollLocks - 1);
+    if (activeBodyScrollLocks === 0 && savedBodyOverflow !== null) {
+      document.body.style.overflow = savedBodyOverflow;
+      savedBodyOverflow = null;
+    }
+  };
+}
+
 export const BaseModal: React.FC<BaseModalProps> = ({
   isOpen,
   onClose,
@@ -58,11 +80,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
 
   useEffect(() => {
     if (!shouldRender) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
+    return acquireBodyScrollLock();
   }, [shouldRender]);
 
   // Trap Tab and Escape only while open; restore focus as soon as isOpen

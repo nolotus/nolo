@@ -29,9 +29,3 @@ export function sendFunnelBeacon(payload: FunnelBeaconEvent): void {
     // 统计失败不影响页面
   }
 }
-
-/** CTA 位于结语区还是首屏：按 DOM 位置判断，避免改动页面结构。 */
-export function resolveCtaPosition(target: EventTarget | null): "hero" | "closing" {
-  const el = target as { closest?: (selector: string) => unknown } | null;
-  return el?.closest?.(".hl-closing") ? "closing" : "hero";
-}

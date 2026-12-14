@@ -71,14 +71,6 @@ export function resolveRuntimeFlagValue(
   return env[key];
 }
 
-export function setRuntimeFlagOverrideInMemory(key: RuntimeFlagKey, value: string): void {
-  overrides.set(key, validateRuntimeFlagValue(value));
-}
-
-export function clearRuntimeFlagOverrideInMemory(key: RuntimeFlagKey): void {
-  overrides.delete(key);
-}
-
 export function clearAllRuntimeFlagOverridesInMemory(): void {
   overrides.clear();
 }

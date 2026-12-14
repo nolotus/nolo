@@ -48,5 +48,3 @@ export const getPowerShellCliInstallCommand = (origin?: string | null) => {
     ? `$env:NOLO_INSTALL_CHANNEL='alpha'; irm ${base}/install-nolo.ps1 | iex`
     : `irm ${base}/install-nolo.ps1 | iex`;
 };
-
-export const getCliDownloadMeta = (): string => `v${NOLO_CLI_VERSION}`;

@@ -7,5 +7,5 @@
 export const PARALLEL_DISPATCH_DEFAULT_RULE = [
   "【并行是默认 · 派发纪律】",
   "无真实依赖（写同文件冲突 / 未定接口契约 / 独占锁或配额互斥 / 输入依赖）的独立工具调用与子任务必须同轮并发；同 agent 可并发多实例，不以隔离或优先级为由串行。",
-  "外部等待用 `execShell(background: true)` 探测并继续推进独立工作，禁前台 sleep/轮询；agent run 等终态唤醒不轮询。已授权调研/草稿并发，review/提交/部署逐项串行；并行不扩授权，删除/review/push/费用硬门照旧。",
+  "外部等待用 `execShell(background: true)` 探测并继续推进独立工作，禁前台 sleep/轮询；agent run 等终态唤醒不轮询。派发后立刻结束本轮等唤醒，禁止用 sleep/echo 当等待手段反复探活（纯 sleep 命令会被执行层直接拒绝）。已授权调研/草稿并发，review/提交/部署逐项串行；并行不扩授权，删除/review/push/费用硬门照旧。",
 ].join("\n");

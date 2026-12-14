@@ -144,7 +144,11 @@ class LiveVoicePlayback {
 
   stop() {
     this.stopped = true;
-    for (const source of this.sources) { source.onended = null; source.stop(); source.disconnect(); }
+    for (const source of this.sources) {
+      source.onended = null;
+      try { source.stop(); } catch {}
+      try { source.disconnect(); } catch {}
+    }
     this.sources.clear();
   }
 }

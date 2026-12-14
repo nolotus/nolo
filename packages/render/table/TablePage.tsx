@@ -2,6 +2,7 @@
 // 主数据表页面组件：组合 useTable 加载、TanStack v9 表格 wiring 与行模型流水线，
 // 并将样式、视图控制、网格和看板等渲染解耦到子组件与子 hook。
 
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "../table.css";
 import React, {
     useEffect,
@@ -1207,6 +1208,7 @@ const TablePageContent: React.FC<TablePageProps & { initialSearch: string }> = (
 // Keying the complete stateful page resets every local editor/filter/drag state
 // before rendering another table, rather than resetting in a post-render effect.
 const TablePage: React.FC<TablePageProps> = ({ tableKey }) => {
+  useRouteStylesheet("table.css");
     const [initialRoute] = useState(() => ({ tableKey, search: typeof window === "undefined" ? "" : window.location.search }));
     return <TablePageContent key={tableKey ?? ""} tableKey={tableKey}
         initialSearch={tableKey === initialRoute.tableKey ? initialRoute.search : ""} />;

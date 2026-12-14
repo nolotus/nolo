@@ -49,8 +49,6 @@ export type RuntimeSummary = {
   quotaSnapshot?: RuntimeQuotaSnapshot;
 };
 export type RuntimeCatalog = { runtimes: RuntimeSummary[]; selectableCount: number };
-export const INSTABOX_DEFAULT_TEMPLATE_ID = "universal";
-
 export type InstaboxReadiness = {
   ready: boolean;
   reason?: RuntimeUnavailableReason;

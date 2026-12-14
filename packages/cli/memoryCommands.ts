@@ -1,6 +1,5 @@
 import { hasCliFlag as hasFlag, readRepeatedCliOption as readRepeated } from "./cliParseArgs";
 import { toErrorMessage } from "core/errorMessage";
-import { asOptionalTrimmedString } from "core/optionalString";
 import type { AgentCommandDeps } from "./agentCommandSupport";
 import type { CliFetchImpl } from "./cliFetch";
 import {
@@ -9,6 +8,7 @@ import {
   resolveServerCandidates,
   resolveServerUrl,
 } from "./cliEnvHelpers";
+import { normalizeSpaceIdInput } from "./cliSpaceHelpers";
 
 const VALUE_FLAGS = new Set([
   "--content",
@@ -20,7 +20,7 @@ const VALUE_FLAGS = new Set([
   "--kind",
   "--limit",
   "--pattern-prefix",
- "--scope",
+  "--scope",
   "--server",
   "--server-url",
   "--space",
@@ -31,8 +31,6 @@ const VALUE_FLAGS = new Set([
   "--tag",
   "--token",
 ]);
-
-
 
 function printMemoryDeleteUsage(output: { write(chunk: string): unknown }) {
   output.write(`Usage:
@@ -70,10 +68,18 @@ function readCsvValues(args: string[], flag: string) {
 
 function readLimit(args: string[]) {
   const raw = readOption(args, "--limit");
-  if (!raw) return undefined;
+  if (!raw) {
+    if (hasFlag(args, "--limit")) {
+      throw new Error("invalid --limit: expected a positive integer");
+    }
+    return undefined;
+  }
   if (!/^\d+$/.test(raw)) throw new Error(`invalid --limit: ${raw}`);
   const parsed = Number(raw);
-  return parsed > 0 ? parsed : undefined;
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`invalid --limit: ${raw}`);
+  }
+  return parsed;
 }
 
 function assertNoUnknownFlags(args: string[], extraBooleanFlags: readonly string[] = []) {
@@ -118,13 +124,44 @@ function hasDeleteFilter(body: Record<string, unknown>) {
   return Object.keys(body).some((key) => key !== "limit");
 }
 
-async function postMemoryDelete(args: {
+/**
+ * Parse a memory API response body. Returns the decoded JSON object (typed
+ * loosely) plus an errorMessage pulled from { error.message } / { error } /
+ * { message } when present. Non-JSON bodies become { raw } with no error message.
+ */
+function parseMemoryResponse(text: string): {
+  result: Record<string, unknown> | null;
+  errorMessage: string | undefined;
+} {
+  if (!text) return { result: null, errorMessage: undefined };
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (typeof parsed === "object" && parsed !== null && "error" in parsed && parsed.error) {
+      const err = parsed.error;
+      const nestedMessage =
+        typeof err === "string"
+          ? err
+          : typeof err === "object" && err !== null && "message" in err
+            ? String((err as { message?: unknown }).message ?? "")
+            : "";
+      const fallbackMessage = typeof parsed.message === "string" ? parsed.message : "";
+      return { result: parsed, errorMessage: nestedMessage || fallbackMessage || undefined };
+    }
+    return { result: parsed, errorMessage: undefined };
+  } catch {
+    return { result: { raw: text }, errorMessage: undefined };
+  }
+}
+
+async function postMemoryApi<T = Record<string, unknown> | null>(args: {
+  endpoint: "/api/memory/delete" | "/api/memory/list" | "/api/memory/remember";
   authToken: string;
   body: Record<string, unknown>;
   fetchImpl: CliFetchImpl;
   serverUrl: string;
-}) {
-  const res = await args.fetchImpl(`${args.serverUrl}/api/memory/delete`, {
+}): Promise<T> {
+  const baseUrl = args.serverUrl.replace(/\/+$/, "");
+  const res = await args.fetchImpl(`${baseUrl}${args.endpoint}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${args.authToken}`,
@@ -133,21 +170,14 @@ async function postMemoryDelete(args: {
     body: JSON.stringify(args.body),
   });
   const text = await res.text();
-  let payload: any = null;
-  try {
-    payload = text ? JSON.parse(text) : null;
-  } catch {
-    payload = { raw: text };
+  const parsed = parseMemoryResponse(text);
+  if (!res.ok) {
+    throw new Error(parsed.errorMessage ?? `HTTP ${res.status}`);
   }
-  if (!res.ok || payload?.error) {
-    const message =
-      payload?.error?.message ??
-      payload?.message ??
-      payload?.error ??
-      `HTTP ${res.status}`;
-    throw new Error(`${message}`);
+  if (parsed.errorMessage) {
+    throw new Error(parsed.errorMessage);
   }
-  return payload;
+  return parsed.result as T;
 }
 
 export async function runMemoryDeleteCommand(
@@ -202,7 +232,8 @@ export async function runMemoryDeleteCommand(
 
     const promises = serverUrls.map(async (target) => {
       try {
-        const result = await postMemoryDelete({
+        const result = await postMemoryApi<{ deletedCount?: unknown }>({
+          endpoint: "/api/memory/delete",
           authToken,
           body,
           fetchImpl,
@@ -284,56 +315,6 @@ function buildListBody(args: string[]) {
   return body;
 }
 
-/**
- * Parse a memory API response body. Returns the decoded JSON object (typed
- * loosely) plus an errorMessage pulled from { error.message } / { message }
- * when present. Non-JSON bodies become { raw } with no error message.
- */
-function parseMemoryResponse(text: string): {
-  result: Record<string, unknown> | null;
-  errorMessage: string | undefined;
-} {
-  if (!text) return { result: null, errorMessage: undefined };
-  try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
-      const err = (parsed as { error?: { message?: string }; message?: string }).error;
-      const message = typeof err === "object" && err !== null && "message" in err
-        ? String((err as { message?: unknown }).message ?? "")
-        : "";
-      return { result: parsed, errorMessage: message || (parsed as { message?: string }).message };
-    }
-    return { result: parsed, errorMessage: undefined };
-  } catch {
-    return { result: { raw: text }, errorMessage: undefined };
-  }
-}
-
-async function postMemoryList(args: {
-  authToken: string;
-  body: Record<string, unknown>;
-  fetchImpl: CliFetchImpl;
-  serverUrl: string;
-}) {
-  const res = await args.fetchImpl(`${args.serverUrl}/api/memory/list`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${args.authToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(args.body),
-  });
-  const text = await res.text();
-  const parsed = parseMemoryResponse(text);
-  if (!res.ok) {
-    throw new Error(parsed.errorMessage ?? `HTTP ${res.status}`);
-  }
-  if (parsed.errorMessage) {
-    throw new Error(parsed.errorMessage);
-  }
-  return parsed.result as { items?: unknown[]; nextCursor?: string; truncated?: boolean };
-}
-
 function renderMemoryItem(item: unknown): string {
   if (typeof item !== "object" || item === null) return String(item);
   const record = item as {
@@ -379,30 +360,35 @@ export async function runMemoryListCommand(
     const fetchImpl = deps.fetchImpl ?? fetch;
     const serverUrl = resolveServerUrl(args, env);
     const serverUrls = resolveServerCandidates(args, env, serverUrl);
-
     const target = serverUrls[0] ?? serverUrl;
-    try {
-      const result = await postMemoryList({ authToken, body, fetchImpl, serverUrl: target });
-      const items = Array.isArray(result.items) ? result.items : [];
-      if (wantJson) {
-        output.write(`${JSON.stringify({ items, nextCursor: result.nextCursor, truncated: result.truncated }, null, 2)}\n`);
-      } else {
-        output.write(`${target}: ${items.length} memor${items.length === 1 ? "y" : "ies"}\n`);
-        for (const item of items) {
-          output.write(`  ${renderMemoryItem(item)}\n`);
-        }
-        if (result.nextCursor) {
-          output.write(`nextCursor: ${result.nextCursor}\n`);
-        }
-        if (result.truncated) {
-          output.write("truncated: true (more entries may exist; page with --cursor)\n");
-        }
+
+    const result = await postMemoryApi<{
+      items?: unknown[];
+      nextCursor?: string;
+      truncated?: boolean;
+    } | null>({
+      endpoint: "/api/memory/list",
+      authToken,
+      body,
+      fetchImpl,
+      serverUrl: target,
+    });
+    const items = Array.isArray(result?.items) ? result.items : [];
+    if (wantJson) {
+      output.write(`${JSON.stringify({ items, nextCursor: result?.nextCursor, truncated: result?.truncated }, null, 2)}\n`);
+    } else {
+      output.write(`${target}: ${items.length} memor${items.length === 1 ? "y" : "ies"}\n`);
+      for (const item of items) {
+        output.write(`  ${renderMemoryItem(item)}\n`);
       }
-      return 0;
-    } catch (error) {
-      output.write(`[nolo] memory list failed: ${toErrorMessage(error)}\n`);
-      return 1;
+      if (result?.nextCursor) {
+        output.write(`nextCursor: ${result.nextCursor}\n`);
+      }
+      if (result?.truncated) {
+        output.write("truncated: true (more entries may exist; page with --cursor)\n");
+      }
     }
+    return 0;
   } catch (error) {
     output.write(`[nolo] memory list failed: ${toErrorMessage(error)}\n`);
     return 1;
@@ -432,34 +418,9 @@ function buildRememberBody(args: string[]) {
   const kind = readOption(args, "--kind")?.trim();
   const scope = readOption(args, "--scope")?.trim();
   const dialogId = readOption(args, "--dialog-id")?.trim();
-  const spaceId = readOption(args, "--space")?.trim();
+  const spaceIdRaw = readOption(args, "--space")?.trim();
   const resident = hasFlag(args, "--resident");
-  return { content, kind, scope, dialogId, spaceId, resident };
-}
-
-async function postMemoryRemember(args: {
-  authToken: string;
-  body: Record<string, unknown>;
-  fetchImpl: CliFetchImpl;
-  serverUrl: string;
-}) {
-  const res = await args.fetchImpl(`${args.serverUrl}/api/memory/remember`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${args.authToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(args.body),
-  });
-  const text = await res.text();
-  const parsed = parseMemoryResponse(text);
-  if (!res.ok) {
-    throw new Error(parsed.errorMessage ?? `HTTP ${res.status}`);
-  }
-  if (parsed.errorMessage) {
-    throw new Error(parsed.errorMessage);
-  }
-  return parsed.result;
+  return { content, kind, scope, dialogId, spaceIdRaw, resident };
 }
 
 const REMEMBER_KINDS = new Set(["episodic", "semantic", "procedural"]);
@@ -484,7 +445,7 @@ export async function runMemoryRememberCommand(
       return 1;
     }
 
-    const { content, kind, scope, dialogId, spaceId, resident } = buildRememberBody(args);
+    const { content, kind, scope, dialogId, spaceIdRaw, resident } = buildRememberBody(args);
     if (!content) {
       output.write("[nolo] memory remember requires --content <text>; use --help for examples.\n");
       return 1;
@@ -493,7 +454,20 @@ export async function runMemoryRememberCommand(
       output.write("[nolo] memory remember requires --kind <episodic|semantic|procedural>.\n");
       return 1;
     }
-    const normalizedScope = scope && REMEMBER_SCOPES.has(scope) ? scope : "auto";
+    if (scope && !REMEMBER_SCOPES.has(scope)) {
+      output.write("[nolo] memory remember --scope must be one of auto, user, or space.\n");
+      return 1;
+    }
+    const normalizedScope = scope || "auto";
+
+    let spaceId: string | undefined;
+    if (spaceIdRaw) {
+      spaceId = normalizeSpaceIdInput(spaceIdRaw);
+      if (!spaceId) {
+        output.write(`[nolo] memory remember invalid --space: ${spaceIdRaw}\n`);
+        return 1;
+      }
+    }
 
     const body: Record<string, unknown> = { content, kind, scope: normalizedScope };
     if (dialogId) body.dialogId = dialogId;
@@ -506,24 +480,25 @@ export async function runMemoryRememberCommand(
     const serverUrls = resolveServerCandidates(args, env, serverUrl);
     const target = serverUrls[0] ?? serverUrl;
 
-    try {
-      const result = await postMemoryRemember({ authToken, body, fetchImpl, serverUrl: target });
-      if (wantJson) {
-        output.write(`${JSON.stringify(result, null, 2)}\n`);
-      } else {
-        output.write(`${target}: remembered ${kind}\n`);
-        // resident 门禁被拒时必须可见：否则用户以为已常驻，实际只是普通条目。
-        const residentIgnoredReason = (result as { residentIgnoredReason?: unknown } | null)
-          ?.residentIgnoredReason;
-        if (typeof residentIgnoredReason === "string" && residentIgnoredReason) {
-          output.write(`[nolo] resident ignored: ${residentIgnoredReason}\n`);
-        }
+    const result = await postMemoryApi({
+      endpoint: "/api/memory/remember",
+      authToken,
+      body,
+      fetchImpl,
+      serverUrl: target,
+    });
+    if (wantJson) {
+      output.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      output.write(`${target}: remembered ${kind}\n`);
+      // resident 门禁被拒时必须可见：否则用户以为已常驻，实际只是普通条目。
+      const residentIgnoredReason = (result as { residentIgnoredReason?: unknown } | null)
+        ?.residentIgnoredReason;
+      if (typeof residentIgnoredReason === "string" && residentIgnoredReason) {
+        output.write(`[nolo] resident ignored: ${residentIgnoredReason}\n`);
       }
-      return 0;
-    } catch (error) {
-      output.write(`[nolo] memory remember failed: ${toErrorMessage(error)}\n`);
-      return 1;
     }
+    return 0;
   } catch (error) {
     output.write(`[nolo] memory remember failed: ${toErrorMessage(error)}\n`);
     return 1;

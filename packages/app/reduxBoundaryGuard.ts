@@ -83,7 +83,6 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/app/hooks/index.ts",
   "packages/app/hooks/useAppDetail.ts",
   "packages/app/hooks/useMyApps.ts",
-  "packages/app/hooks/useUnifiedStore.ts",
   "packages/app/hooks/useUserNotifications.ts",
   "packages/app/notifications/useNotificationActions.ts",
   "packages/app/pages/AppDetailPage.tsx",

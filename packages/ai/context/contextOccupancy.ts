@@ -12,16 +12,21 @@ export type OccupancyModelRef = {
 };
 
 /** 内容口径与消息边界开销统一，避免调用方各自估算造成占用漂移。 */
+function safeContentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (content == null) return "";
+  try {
+    return JSON.stringify(content) ?? "";
+  } catch {
+    return String(content);
+  }
+}
+
 export function estimateMessagesTokens(
   messages: readonly { role?: string; content?: unknown }[],
 ): number {
   return messages.reduce((total, message) => {
-    const content = typeof message.content === "string"
-      ? message.content
-      : message.content == null
-        ? ""
-        : JSON.stringify(message.content);
-    return total + estimateTokenCount(content) + 4;
+    return total + estimateTokenCount(safeContentText(message.content)) + 4;
   }, 0);
 }
 
@@ -39,20 +44,25 @@ export function historyTokensBeforeLatestAssistant(
 }
 
 /** 权威 input 已是最近一次快照，只叠加快照之后的内容增量。 */
+function safeNonNegativeTokens(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 export function resolveOccupancy(input: {
   authoritativeInput?: number;
   baselineEstimate?: number;
   generatedSinceAuthority?: number;
 }): { tokens: number; estimated: boolean } {
-  if (input.authoritativeInput !== undefined && input.authoritativeInput > 0) {
-    const generated = Math.max(0, input.generatedSinceAuthority ?? 0);
+  const authoritative = safeNonNegativeTokens(input.authoritativeInput);
+  if (authoritative > 0) {
+    const generated = safeNonNegativeTokens(input.generatedSinceAuthority);
     return {
-      tokens: input.authoritativeInput + generated,
+      tokens: authoritative + generated,
       estimated: generated > 0,
     };
   }
   return {
-    tokens: Math.max(0, input.baselineEstimate ?? 0),
+    tokens: safeNonNegativeTokens(input.baselineEstimate),
     estimated: true,
   };
 }

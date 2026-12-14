@@ -1,4 +1,4 @@
-import { execSync } from "child_process";
+import { execFileSync } from "node:child_process";
 
 type ProxyEnv = {
   HTTP_PROXY?: string;
@@ -15,7 +15,9 @@ function readMacSystemProxyEnv(): ProxyEnv {
   if (process.platform !== "darwin") return {};
 
   try {
-    const raw = String(execSync("scutil --proxy", { encoding: "utf8" }) || "");
+    const raw = String(
+      execFileSync("scutil", ["--proxy"], { encoding: "utf8", timeout: 2_000 }) || "",
+    );
     const values = new Map<string, string>();
     for (const line of raw.split("\n")) {
       const match = line.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/);
@@ -77,16 +79,21 @@ export function buildCliProcessEnv(extraEnv?: Record<string, string | undefined>
 
   // Enhance PATH on macOS so GUI-launched app can find brew/local tools
   if (process.platform === "darwin") {
+    const home = baseEnv.HOME || "";
     const defaultMacPaths = [
-      `${process.env.HOME || ""}/.local/bin`,
+      ...(home ? [`${home}/.local/bin`] : []),
       "/opt/homebrew/bin",
       "/opt/homebrew/sbin",
       "/usr/local/bin",
       "/usr/local/sbin",
-      `${process.env.HOME || ""}/.bun/bin`,
-      `${process.env.HOME || ""}/Library/pnpm`,
-      `${process.env.HOME || ""}/.npm-global/bin`,
-      `${process.env.HOME || ""}/bin`,
+      ...(home
+        ? [
+            `${home}/.bun/bin`,
+            `${home}/Library/pnpm`,
+            `${home}/.npm-global/bin`,
+            `${home}/bin`,
+          ]
+        : []),
     ];
     const existingPath = baseEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
     const paths = existingPath.split(":");
@@ -121,4 +128,3 @@ export function buildCliProcessEnv(extraEnv?: Record<string, string | undefined>
     )
   );
 }
-

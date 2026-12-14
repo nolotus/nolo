@@ -48,6 +48,12 @@ import type {
 import type { AgentRuntimeResult } from "./types";
 import { buildProviderSessionHeaders } from "./providerResolution";
 import {
+  collectStablePromptPrefix,
+  isPromptCacheKeyAllowedEndpoint,
+  serializeToolsForCacheKey,
+  stablePromptCacheKey,
+} from "./promptCacheKey";
+import {
   accumulateGeminiChunks,
   buildGeminiGenerateContentRequest,
   resolveGeminiModelQuirks,
@@ -316,6 +322,16 @@ function buildOpenAiResponsesCustomNativeProvider(p: ResolvedCustomNative): Agen
           : undefined;
       const reasoningEffort =
         (options as any)?.reasoning_effort ?? agentConfig.reasoning_effort;
+      const promptCacheKey = isPromptCacheKeyAllowedEndpoint(nativeEndpoint)
+        ? stablePromptCacheKey(
+            [
+              model,
+              collectStablePromptPrefix(messages as unknown[], agentConfig.prompt),
+              serializeToolsForCacheKey(responsesTools),
+            ],
+            "nolo-custom-responses",
+          )
+        : undefined;
       const body = {
         model,
         input: convertMessagesToResponsesInput(messages as any),
@@ -323,6 +339,7 @@ function buildOpenAiResponsesCustomNativeProvider(p: ResolvedCustomNative): Agen
         ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
         ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
         ...(responsesTools?.length ? { tools: responsesTools, tool_choice: "auto" } : {}),
+        ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
       };
       log("provider.request.start", {
         agentKey: agentConfig.key,
@@ -475,7 +492,6 @@ function buildAnthropicMessagesCustomNativeProvider(p: ResolvedCustomNative): Ag
       if (discover && !discovery) throw new Error("Anthropic Messages could not build the authorized tool catalog.");
       body.stream = discover ? Boolean(options?.onTextDelta) : true;
       if (!body.max_tokens) body.max_tokens = 4096; // Anthropic requires max_tokens; conservative fallback if builder input is absent.
-      if (Array.isArray(body.tools)) body.tools = body.tools.map((tool: any) => ({ ...tool, cache_control: undefined }));
       // 与 sibling 通道一致：timeoutMs 缺失时兜底 120s，避免直接调用方拿到无界 fetch。
       const timeout = AbortSignal.timeout(options?.timeoutMs ?? 120000);
       const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

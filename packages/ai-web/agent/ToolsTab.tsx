@@ -5,7 +5,7 @@ import { Link } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import { resolveReferenceAssets } from "ai/agent/referenceUtils";
 import { summarizeSkillReferences } from "ai/skills/skillReferenceSummary";
-import { toolDescriptions } from "ai/tools";
+import { toolDescriptions } from "ai/tools/toolCatalogMeta";
 import ToolSelector from "ai/tools/ToolSelector";
 import CapabilityPackSelector from "ai/tools/CapabilityPackSelector";
 import { FormField } from "render/web/form/FormField";

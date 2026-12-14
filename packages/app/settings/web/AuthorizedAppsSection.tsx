@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { ShieldCheck as LuShieldCheck, Trash2 as LuTrash2 } from "lucide-react";
 import Button from "render/web/ui/Button";
@@ -50,34 +50,69 @@ export const AuthorizedAppsSection: React.FC<AuthorizedAppsSectionProps> = ({
   const [revoking, setRevoking] = useState(false);
 
   const base = serverOrigin.replace(/\/+$/, "");
+  const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
+  }, []);
 
   const loadGrants = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    const gen = ++loadGenRef.current;
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`${base}/api/me/app-grants`, {
         method: "GET",
         credentials: "same-origin",
+        signal: controller.signal,
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           "X-Nolo-App-Runtime": "1",
         },
       });
       const json = await res.json().catch(() => null);
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
       if (!res.ok || !json?.ok) {
         setError(t("accountSecurity.authorizedAppsLoadError", "无法加载已授权应用列表"));
         return;
       }
       setGrants(Array.isArray(json.grants) ? (json.grants as AuthorizedAppGrantItem[]) : []);
     } catch {
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
       setError(t("accountSecurity.authorizedAppsLoadError", "无法加载已授权应用列表"));
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
+      if (mountedRef.current && gen === loadGenRef.current) {
+        setLoading(false);
+      }
     }
   }, [base, t, token]);
 
   useEffect(() => {
     void loadGrants();
+    return () => {
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
   }, [loadGrants]);
 
   const handleConfirmRevoke = async () => {
@@ -105,12 +140,17 @@ export const AuthorizedAppsSection: React.FC<AuthorizedAppsSectionProps> = ({
           "已撤销应用授权，你的个人数据仍保留在账号中",
         ),
       );
+      if (!mountedRef.current) return;
       setConfirmTarget(null);
       await loadGrants();
     } catch {
-      toast.error(t("accountSecurity.revokeAppFailed", "撤销授权失败，请重试"));
+      if (mountedRef.current) {
+        toast.error(t("accountSecurity.revokeAppFailed", "撤销授权失败，请重试"));
+      }
     } finally {
-      setRevoking(false);
+      if (mountedRef.current) {
+        setRevoking(false);
+      }
     }
   };
 

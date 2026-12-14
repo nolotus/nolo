@@ -8,6 +8,7 @@
     "./entry": "./entry.ts",
     "./routes": "./desktopRuntimeRoutes.ts",
     "./handlers": "./handlers/desktopRuntimeHandlers.ts",
+    "./handlers/desktopActionGateRegistry": "./handlers/desktopActionGateRegistry.ts",
     "./apiContract": "./apiContract.ts",
     "./apiRouteAdapter": "./apiRouteAdapter.ts",
     "./lazyLoader": "./lazyLoader.ts",

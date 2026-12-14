@@ -1,8 +1,11 @@
 {
   "name": "nolo-cli",
-  "version": "0.261.0",
+  "version": "0.262.0",
   "type": "module",
   "description": "Agent-first terminal workspace for Nolo",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "bin": {
     "nolo": "index.js"
   },

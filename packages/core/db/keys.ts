@@ -35,6 +35,28 @@ export const createKey = (...parts: (string | number)[]) =>
 
 export const splitKey = (key: string) => key.split(SEPARATOR);
 
+/**
+ * Builds a half-open `{ gte, lt }` range matching every key with the given `prefix`,
+ * including 3-byte CJK and 4-byte UTF-8 supplementary characters (`🚀`, `𠮷`),
+ * with identical boundary ordering across UTF-8 (SQLite `BINARY` / LevelDB)
+ * and UTF-16 code units (Web IndexedDB).
+ */
+export function prefixRange(prefix: string): { gte: string; lt: string } {
+  if (typeof prefix !== "string" || prefix.length === 0) {
+    throw new RangeError("prefixRange requires a non-empty prefix string");
+  }
+  const lastCodeUnit = prefix.charCodeAt(prefix.length - 1);
+  if (lastCodeUnit >= 0xd7ff) {
+    throw new RangeError(
+      `prefixRange requires prefix ending below U+D7FF for UTF-8/UTF-16 parity (got U+${lastCodeUnit.toString(16).toUpperCase().padStart(4, "0")})`,
+    );
+  }
+  return {
+    gte: prefix,
+    lt: `${prefix.slice(0, -1)}${String.fromCharCode(lastCodeUnit + 1)}`,
+  };
+}
+
 /* --------------------------------------------------------------------------
  * Type → Storage Prefix 映射（唯一权威数据源）
  *
@@ -156,16 +178,6 @@ export const isAppKey = (key: string): boolean => {
   const parts = splitKey(key);
   return parts.length >= 2 && parts[0] === DataType.APP;
 };
-
-/**
- * 判断一个 dbKey 是否是 Email 的 key
- * 形如：email-{ownerId}-{emailId}
- */
-export const isEmailKey = (key: string): boolean => {
-  const parts = splitKey(key);
-  return parts.length >= 3 && parts[0] === DataType.EMAIL;
-};
-
 
 /* --------------------------------------------------------------------------
  * 1. 通用存储键 —— 行 / 索引 / 目录 / 元数据 / 视图 / 触发器
@@ -356,11 +368,6 @@ export const DB_PREFIX = {
 export const createOAuthCredentialKey = (userId: string, provider: string) =>
   createKey("oauth", userId, provider);
 
-export const oauthCredentialUserRange = (userId: string) => ({
-  start: createKey("oauth", userId, ""),
-  end: createKey("oauth", userId, "\uffff"),
-});
-
 /* ---- User ---- */
 // TODO(keys): 目前 user 相关 key 没有统一的前缀（如 "user-settings-"），
 //             将来如果需要按实体类型/租户范围扫描，可以考虑加前缀做一次轻量重构。
@@ -420,11 +427,6 @@ export const createMemorySubjectKindIndexKey = (
     createdAt,
     memoryId
   );
-
-export const isMemoryKey = (key: string): boolean => {
-  const parts = splitKey(key);
-  return parts.length >= 4 && parts[0] === "mem";
-};
 
 export const memoryOwnerRange = (
   ownerType: "user" | "space" | "system",
@@ -956,16 +958,6 @@ export function buildDialogAgentListIndexOps(args: {
   return ops;
 }
 
-export const createTaskKey = Object.assign(
-  (userId: string) => createKey(DataType.TASK, userId, ulid()),
-  {
-    rangeOfUser: (userId: string) => ({
-      start: createKey(DataType.TASK, userId, ""),
-      end: createKey(DataType.TASK, userId, "\uffff"),
-    }),
-  }
-);
-
 export const createAgentAutomationKey = Object.assign(
   (userId: string) => createKey(DataType.AGENT_AUTOMATION, userId, ulid()),
   {
@@ -975,8 +967,6 @@ export const createAgentAutomationKey = Object.assign(
     }),
   }
 );
-
-export const agentAutomationKey = createAgentAutomationKey;
 
 /**
  * Secondary index: agent automations by ownerAgentKey.

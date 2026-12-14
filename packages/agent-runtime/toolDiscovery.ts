@@ -19,7 +19,6 @@ export const HOT_EAGER_TOOL_NAMES: ReadonlySet<string> = new Set([
   "globFiles",
   "searchFiles",
   "loadSkill",
-  "ask_user",
   "callMcpTool",
   "geminiFlashImage",
 ]);

@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -256,7 +256,7 @@ export async function buildPublishArtifactBundled(
   // external 只负责「不打进 bundle」，运行时仍要靠安装者解析到它。产物里实际发出的
   // external import 必须在发布 manifest 里有版本，否则用户侧 ERR_MODULE_NOT_FOUND。
   for (const name of PUBLISH_EXTERNAL) {
-    if (name.includes("*")) continue;
+    if (name.includes("*") || name.startsWith("bun:") || name.startsWith("node:")) continue;
     if (emittedExternalDeps.has(name) && !keptDeps[name]) {
       throw new Error(
         `Published manifest is missing an external dependency: "${name}" is imported by the ` +
@@ -436,9 +436,8 @@ function readInstalledPackageVersion(packageDir: string): string | undefined {
 /**
  * Build the publishable CLI artifact as a standalone compiled binary.
  *
- * This produces a Bun `--compile` executable named `nolo` inside `distDir`.
- * The bundled `index.js` is retained as a fallback, but the published native
- * package should expose the binary via `bin.nolo`.
+ * This produces a Bun `--compile` executable named `nolo` (or `nolo.exe` on
+ * Windows) inside `distDir`.
  *
  * Native-only dynamic imports (React Native, Playwright, Electron) are left
  * external because they are unreachable in CLI mode and cannot be parsed by
@@ -449,7 +448,7 @@ export async function buildPublishArtifactCompiled(
   distDir: string,
   target?: string,
 ): Promise<void> {
-  await buildPublishArtifactBundled(sourceDir, distDir);
+  mkdirSync(distDir, { recursive: true });
 
   const sourceEntryPath = join(sourceDir, "index.ts");
   const isWindowsTarget = target
@@ -461,6 +460,8 @@ export async function buildPublishArtifactCompiled(
   }
 
   const external = [
+    "classic-level",
+    "node:sqlite",
     "react-native",
     "react-native/*",
     "react-native-blob-util",
@@ -471,13 +472,10 @@ export async function buildPublishArtifactCompiled(
     "chromium-bidi/*",
   ];
 
-  // Alias node-gyp-build → nodeGypBuildShim.ts so the compiled binary
-  // resolves classic-level's native .node from the bundled prebuilds
-  // directory rather than from a baked __dirname that fails in bunfs.
-  // We invoke a separate bun process (compileRunner.ts) that calls
-  // Bun.build with the alias plugin, because calling Bun.build directly
-  // from within `bun test` causes intermittent module-resolution failures.
-  const shimAbsPath = join(BUILD_PUBLISH_DIR, "nodeGypBuildShim.ts");
+  // Alias level → levelLazyShim.mjs so compiled binaries use built-in
+  // bun:sqlite for CLI storage without bundling classic-level or eagerly
+  // requiring `level` at startup.
+  const levelShimAbsPath = join(BUILD_PUBLISH_DIR, "levelLazyShim.mjs");
   const compileRunnerPath = join(BUILD_PUBLISH_DIR, "compileRunner.ts");
   const tsconfigPath = join(REAL_REPO_ROOT, "tsconfig.json");
 
@@ -490,7 +488,7 @@ export async function buildPublishArtifactCompiled(
     NOLO_COMPILE_OUTFILE: binaryPath,
     NOLO_COMPILE_TARGET: target ?? "",
     NOLO_COMPILE_EXTERNAL: JSON.stringify(external),
-    NOLO_COMPILE_SHIM: shimAbsPath,
+    NOLO_COMPILE_LEVEL_SHIM: levelShimAbsPath,
     NOLO_COMPILE_TSCONFIG: tsconfigPath,
   };
 
@@ -511,7 +509,67 @@ export async function buildPublishArtifactCompiled(
   }
 }
 
+/**
+ * Build a single-file minified Bun JS bundle (`index.js`).
+ *
+ * Used for Windows standalone distribution alongside a pinned, officially signed
+ * `bun.exe` in `~/.nolo/runtime/bun.exe`. Single-file output (splitting: false)
+ * ensures Windows Defender scans only one JS file during installer `-v` warmup
+ * instead of 350+ chunk files on first TUI launch (first TUI: 480ms vs 8.1s),
+ * while shrinking update tarballs from ~55MB to ~2.4MB.
+ */
+export async function buildPublishArtifactBunJs(
+  sourceDir: string,
+  distDir: string,
+): Promise<void> {
+  mkdirSync(distDir, { recursive: true });
+
+  const sourceEntryPath = join(sourceDir, "index.ts");
+  if (!existsSync(sourceEntryPath)) {
+    throw new Error(`CLI source entry not found: ${sourceEntryPath}`);
+  }
+
+  const external = [
+    "classic-level",
+    "node:sqlite",
+    "react-native",
+    "react-native/*",
+    "react-native-blob-util",
+    "playwright",
+    "playwright-core",
+    "electron",
+    "chromium-bidi",
+    "chromium-bidi/*",
+  ];
+
+  const levelShimAbsPath = join(BUILD_PUBLISH_DIR, "levelLazyShim.mjs");
+  const compileRunnerPath = join(BUILD_PUBLISH_DIR, "compileRunner.ts");
+  const tsconfigPath = join(REAL_REPO_ROOT, "tsconfig.json");
+
+  const result = spawnSync("bun", [compileRunnerPath], {
+    cwd: REAL_REPO_ROOT,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      NOLO_COMPILE_MODE: "bun-js",
+      NOLO_COMPILE_ENTRY: sourceEntryPath,
+      NOLO_COMPILE_OUTDIR: distDir,
+      NOLO_COMPILE_EXTERNAL: JSON.stringify(external),
+      NOLO_COMPILE_LEVEL_SHIM: levelShimAbsPath,
+      NOLO_COMPILE_TSCONFIG: tsconfigPath,
+    },
+  });
+
+  if (result.status !== 0) {
+    throw new Error(
+      `bun-js build failed (status ${result.status}): ${result.stderr || result.stdout || "unknown error"}`,
+    );
+  }
+}
+
 const PUBLISH_EXTERNAL = [
+  "bun:sqlite",      // Bun 内置 SQLite，供 bunx 运行时动态加载
+  "node:sqlite",     // Node >= 22.13 内置 SQLite，供 Node 运行时动态加载
   "level",           // → classic-level (native .node prebuild)
   "classic-level",   // 直接依赖时也 external
   "ulid",            // UMD 初始化需 require("crypto")，不能 inline 进 ESM chunk
@@ -531,7 +589,7 @@ function createCliAliasPlugin(alias: Record<string, string>) {
   return {
     name: "cli-publish-alias",
     setup(build: { onResolve: (opts: { filter: RegExp }, cb: (args: { path: string }) => { path: string } | undefined) => void }) {
-      build.onResolve({ filter: /^(?:level|bun:sqlite)$/ }, (args) => {
+      build.onResolve({ filter: /^level$/ }, (args) => {
         const target = alias[args.path];
         return target ? { path: target } : undefined;
       });
@@ -550,12 +608,6 @@ function cliPublishBundleConfig(sourceDir: string, distDir: string) {
     external: PUBLISH_EXTERNAL,
     alias: {
       level: join(absSourceDir, "levelLazyShim.mjs"),
-      // bun:sqlite 是 Bun 内置模块，Node 运行时无等价实现；CLI 可达图（经
-      // database-engine/serverStoreFactory 的 sqlite driver）默认走 level，不
-      // 实例化 sqlite Database。仅当用户显式设置 NOLO_SERVER_AUTHORITY_DRIVER=sqlite
-      // 时才会触发 shim 抛错——这是有意的显式失败（防静默损坏），错误信息会
-      // 指导移除该环境变量（见 bunSqliteLazyShim.mjs）。
-      "bun:sqlite": join(absSourceDir, "bunSqliteLazyShim.mjs"),
     },
     sourcemap: "none" as const,
   };
@@ -573,7 +625,7 @@ export function cliPublishBundleInputs(repoRoot: string): string[] {
       plugins: [{
         name: "cli-publish-alias",
         setup(build) {
-          build.onResolve({ filter: /^(?:level|bun:sqlite)$/ }, (args) =>
+          build.onResolve({ filter: /^level$/ }, (args) =>
             alias[args.path] ? { path: alias[args.path] } : undefined
           );
         },

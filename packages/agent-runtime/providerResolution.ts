@@ -308,13 +308,22 @@ export function resolveProviderTransportDecision(args: {
   return { mode, transport: "direct", reason: "direct-provider-env" };
 }
 
+function isXiaomiMimoEndpoint(endpoint: string): boolean {
+  try {
+    const host = new URL(endpoint.trim()).hostname.toLowerCase();
+    return host === "xiaomimimo.com" || host.endsWith(".xiaomimimo.com");
+  } catch {
+    return false;
+  }
+}
+
 export function resolveProviderAuthHeaderName(args: {
   endpoint: string;
   apiKeyHeader?: string;
 }) {
   const explicitHeader = args.apiKeyHeader?.trim();
   if (explicitHeader) return explicitHeader;
-  if (/xiaomimimo\.com/i.test(args.endpoint)) return "api-key";
+  if (isXiaomiMimoEndpoint(args.endpoint)) return "api-key";
   return "Authorization";
 }
 

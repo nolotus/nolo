@@ -330,7 +330,7 @@
           background-image: none !important;
           color: var(--primary) !important;
           border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent) !important;
-          transition: all 0.2s ease !important;
+          transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease !important;
         }
         .agent:hover .agent__primary.btn-primary {
           border-color: color-mix(in srgb, var(--primary) 60%, transparent) !important;
@@ -359,7 +359,7 @@
           align-items: center;
           justify-content: center;
           color: var(--textTertiary);
-          transition: all 0.2s ease;
+          transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
           flex-shrink: 0;
         }
 
@@ -371,7 +371,7 @@
         .agent-exit {
           opacity: 0;
           transform: scale(0.98);
-          transition: all 0.2s ease;
+          transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
         }
 
         /* 移动端：所有操作按钮常显 */

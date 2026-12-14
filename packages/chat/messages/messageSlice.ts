@@ -1266,7 +1266,6 @@ export const editUserMessageAndReplay = messageOperation("editUserMessageAndRepl
 // consumer replaces the public operation (e.g. a test or a runtime adapter).
 export const addUserMessage = addUserMessageOperation;
 export const setMessages = setMessagesOperation;
-export const removeMessagesByIds = removeMessagesByIdsOperation;
 export const prepareAndPersistMessage = prepareAndPersistMessageOperation;
 export const admitPendingUserMessages = admitPendingUserMessagesOperation;
 

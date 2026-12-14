@@ -78,6 +78,8 @@ export default {
             enable: "Enable",
             disable: "Disable",
             sendEmail: "Send email",
+            optOutEmail: "Mute email reminders",
+            optInEmail: "Restore email reminders",
             delete: "Delete",
           },
           confirm: {
@@ -113,6 +115,9 @@ export default {
             resultReason: "; reason: {{reason}}",
             resultAll: "Send result: {{sent}} sent, {{failed}} failed",
             networkError: "Network error while sending the email",
+            optOutSuccess: "Muted email reminders for {{username}}",
+            optInSuccess: "Restored email reminders for {{username}}",
+            optOutFailed: "Failed to update email reminder preference",
           },
           emailReach: {
             noEmail: "No email",
@@ -595,6 +600,8 @@ export default {
             enable: "启用",
             disable: "停用",
             sendEmail: "发邮件",
+            optOutEmail: "关闭邮件提醒",
+            optInEmail: "恢复邮件提醒",
             delete: "删除",
           },
           confirm: {
@@ -627,6 +634,9 @@ export default {
             resultReason: "；原因：{{reason}}",
             resultAll: "邮件发送结果：成功 {{sent}} 封，失败 {{failed}} 封",
             networkError: "发送邮件过程中遇到网络错误",
+            optOutSuccess: "已关闭 {{username}} 的邮件提醒",
+            optInSuccess: "已恢复 {{username}} 的邮件提醒",
+            optOutFailed: "更新邮件提醒偏好失败，请重试",
           },
           emailReach: {
             noEmail: "无邮箱",
@@ -1092,6 +1102,8 @@ export default {
             enable: "啟用",
             disable: "停用",
             sendEmail: "發郵件",
+            optOutEmail: "關閉郵件提醒",
+            optInEmail: "恢復郵件提醒",
             delete: "刪除",
           },
           confirm: {
@@ -1124,6 +1136,9 @@ export default {
             resultReason: "；原因：{{reason}}",
             resultAll: "郵件發送結果：成功 {{sent}} 封，失敗 {{failed}} 封",
             networkError: "發送郵件時發生網路錯誤",
+            optOutSuccess: "已關閉 {{username}} 的郵件提醒",
+            optInSuccess: "已恢復 {{username}} 的郵件提醒",
+            optOutFailed: "更新郵件提醒偏好失敗，請重試",
           },
           emailReach: {
             noEmail: "無電郵",
@@ -1589,6 +1604,8 @@ export default {
             enable: "有効化",
             disable: "無効化",
             sendEmail: "メール送信",
+            optOutEmail: "メール通知を停止",
+            optInEmail: "メール通知を再開",
             delete: "削除",
           },
           confirm: {
@@ -1623,6 +1640,9 @@ export default {
             resultReason: "；原因：{{reason}}",
             resultAll: "メール送信結果：成功 {{sent}} 件、失敗 {{failed}} 件",
             networkError: "メール送信中にネットワークエラーが発生しました",
+            optOutSuccess: "{{username}} のメール通知を停止しました",
+            optInSuccess: "{{username}} のメール通知を再開しました",
+            optOutFailed: "メール通知設定の更新に失敗しました",
           },
           emailReach: {
             noEmail: "メールなし",

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { toErrorMessage } from "core/errorMessage";
-import { Level } from "level";
 
 export type LevelDbCorruptionRecoveryOptions = {
   dbPath: string;
@@ -36,7 +35,7 @@ const CORRUPTION_MESSAGE = /Corruption:|missing files/i;
  *
  * 静态方法在 `level` 的类型声明里没有，用最小结构类型收口。
  */
-const levelClassWithRepair = Level as unknown as {
+type LevelClassWithRepair = {
   repair(location: string): Promise<void>;
 };
 
@@ -77,7 +76,8 @@ function resolveBackupPath(dbPath: string, now: number): string {
 }
 
 async function repairLevelDatabase(dbPath: string): Promise<void> {
-  await levelClassWithRepair.repair(dbPath);
+  const { Level } = await import("level");
+  await (Level as unknown as LevelClassWithRepair).repair(dbPath);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { getHostRuntimeExecutable } from "./agentRunProtocol";
@@ -139,8 +140,8 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
         await delay(5_000, undefined, { signal: workerRunning }).catch(() => {});
         if (workerRunning.aborted) break;
         try {
-          const health = await invoke({ type: "get", key: "cli-authority-broker-health" });
-          failures = health.ok && health.result.type === "get" ? 0 : failures + 1;
+          const health = await invoke({ type: "status" });
+          failures = health.ok && health.result.type === "status" ? 0 : failures + 1;
         } catch (error) {
           failures += 1;
           logger.warn("Authority broker storage probe failed", error, { endpoint, workerPid: child.pid, failures });
@@ -187,19 +188,56 @@ export async function runCliAuthorityBrokerProcess(
     if (!/^tcp:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint!)) {
       throw new Error("Authority broker must listen on IPv4 loopback");
     }
-    const [{ getOrCreateCliAuthorityBrokerServer }, { createAuthorityStoreForDriver, resolveServerStoreDriver }] = await Promise.all([
+    const [
+      { getOrCreateCliAuthorityBrokerServer },
+      { createSqliteAuthorityStore },
+      { migrateLegacyLevelDbToSqliteIfNeeded },
+    ] = await Promise.all([
       import("../database-engine/cliAuthorityBrokerServer"),
-      import("../database-engine/serverStoreFactory"),
+      import("../database-engine/sqliteAuthorityStore"),
+      import("../database-engine/levelDbToSqliteMigrator"),
     ]);
-    const driver = resolveServerStoreDriver();
-    if (driver === "memory" && !testOwnedBroker()) {
-      throw new Error("Authority broker does not allow non-durable memory driver outside tests");
-    }
+    let requestClose: (() => void) | undefined;
     const broker = await getOrCreateCliAuthorityBrokerServer({
       endpoint: endpoint!, dbPath: dbPath!, metadataPath, healthPath, keepProcessAlive: true,
       tls: await loadCliAuthorityBrokerTls(metadataPath!),
       ...(supervisor === String(process.ppid) ? { supervisorPid: process.ppid } : {}),
-      createStore: () => createAuthorityStoreForDriver(driver, dbPath!),
+      onShutdown: () => requestClose?.(),
+      createStore: async () => {
+        const hadExistingSqlite = existsSync(dbPath!);
+        try {
+          const migration = await migrateLegacyLevelDbToSqliteIfNeeded({ sqliteDbPath: dbPath! });
+          if (migration.migrated) {
+            getLogger("cli.authorityBroker").info("Migrated legacy LevelDB to SQLite", {
+              dbPath,
+              entryCount: migration.entryCount,
+            });
+          } else if (migration.repacked) {
+            getLogger("cli.authorityBroker").info("Repacked legacy ROWID SQLite to WITHOUT ROWID + NLZ1", {
+              dbPath,
+              entryCount: migration.entryCount,
+            });
+          }
+        } catch (error) {
+          if ((error as { code?: unknown })?.code === "LEVEL_LOCKED") {
+            throw error;
+          }
+          if (hadExistingSqlite || existsSync(dbPath!)) {
+            getLogger("cli.authorityBroker").warn(
+              "Legacy SQLite repack failed; skipping repack and opening existing SQLite database in place",
+              error,
+              { dbPath },
+            );
+          } else {
+            getLogger("cli.authorityBroker").warn(
+              "Legacy LevelDB migration failed; preserving data/leveldb untouched and opening fresh SQLite database",
+              error,
+              { dbPath },
+            );
+          }
+        }
+        return createSqliteAuthorityStore(dbPath!);
+      },
     });
     let resolveClosed: (() => void) | undefined;
     const closed = options?.waitForClose
@@ -221,6 +259,7 @@ export async function runCliAuthorityBrokerProcess(
           process.exit(1);
         });
     };
+    requestClose = close;
     process.once("SIGTERM", close);
     process.once("SIGINT", close);
     if (testOwnedBroker()) stopOnParentExit(close);

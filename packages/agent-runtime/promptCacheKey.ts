@@ -17,6 +17,75 @@
  * 把增长中的历史算进去会让键每轮都变，等于没有键。
  */
 
+const PROMPT_CACHE_KEY_ALLOWED_EXACT_HOSTS = new Set([
+  "api.openai.com",
+  "api.runinfra.ai",
+]);
+
+const PROMPT_CACHE_KEY_ALLOWED_SUFFIX_HOSTS = [
+  "open-design.ai",
+  "opencode.ai",
+  "deepseek.com",
+] as const;
+
+const PROMPT_CACHE_KEY_ALLOWED_PROVIDERS = new Set([
+  "openai",
+  "deepseek",
+  "runinfra",
+  "opendesign",
+  "opencode",
+  "opencode-go",
+]);
+
+/**
+ * 严格 HTTPS URL 主机名白名单校验：仅允许已知支持 `prompt_cache_key` 的
+ * OpenAI 系直连与聚合网关端点，防止将未知字段发往严格自定义网关触发 400
+ * 或向明文 HTTP / 仿冒域名泄漏稳定指纹。
+ */
+export function isPromptCacheKeyAllowedEndpoint(endpoint?: string): boolean {
+  if (typeof endpoint !== "string" || !endpoint.trim()) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(endpoint.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  if (PROMPT_CACHE_KEY_ALLOWED_EXACT_HOSTS.has(host)) return true;
+  for (const suffix of PROMPT_CACHE_KEY_ALLOWED_SUFFIX_HOSTS) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) return true;
+  }
+  return false;
+}
+
+/**
+ * 统一 `prompt_cache_key` 注入准入判定（单一真相源）：
+ * 1. 若配置了 `customProviderUrl`，严格按自定义端点白名单判定，绝不因 provider 标签绕过；
+ * 2. 若已解析出外部绝对 `endpoint`（非 `/` 开头的站内代理路径），严格按 `endpoint` 白名单判定，
+ *    防止 `provider="openai"` 搭配第三方代理/严格网关时绕过白名单；
+ * 3. 仅在无外部端点（如站内代理相对路径或未解析端点）时回退到已验证的 `provider` 白名单。
+ */
+export function shouldInjectPromptCacheKey(params: {
+  provider?: string;
+  customProviderUrl?: string;
+  endpoint?: string;
+}): boolean {
+  const customUrl =
+    typeof params.customProviderUrl === "string" ? params.customProviderUrl.trim() : "";
+  if (customUrl) {
+    return isPromptCacheKeyAllowedEndpoint(customUrl);
+  }
+  const endpoint =
+    typeof params.endpoint === "string" ? params.endpoint.trim() : "";
+  if (endpoint && (!endpoint.startsWith("/") || endpoint.startsWith("//"))) {
+    return isPromptCacheKeyAllowedEndpoint(endpoint);
+  }
+  const provider =
+    typeof params.provider === "string" ? params.provider.trim().toLowerCase() : "";
+  return PROMPT_CACHE_KEY_ALLOWED_PROVIDERS.has(provider);
+}
+
 /**
  * 取 system/developer 消息里的稳定前缀部分。
  *
@@ -34,16 +103,105 @@ export function collectStablePromptPrefix(
     const message = raw as Record<string, unknown>;
     const role = String(message.role ?? "");
     if (role !== "system" && role !== "developer") continue;
+    let rawText = "";
     if (typeof message.content === "string") {
+      rawText = message.content;
+    } else if (Array.isArray(message.content)) {
+      rawText = message.content
+        .map((part) =>
+          part && typeof part === "object" && typeof (part as Record<string, unknown>).text === "string"
+            ? String((part as Record<string, unknown>).text)
+            : "",
+        )
+        .filter(Boolean)
+        .join("\n");
+    }
+    if (rawText) {
       const boundary = Number(message.stable_prefix_chars);
       const text =
         Number.isFinite(boundary) && boundary > 0
-          ? message.content.slice(0, boundary)
-          : message.content;
+          ? rawText.slice(0, boundary)
+          : rawText;
       if (text.trim()) systemTexts.push(text.trim());
     }
   }
   return systemTexts.join("\n\n");
+}
+
+function canonicalizeJsonValue(val: unknown, ancestors = new Set<object>()): unknown {
+  if (val === null || typeof val !== "object") {
+    if (typeof val === "function" || typeof val === "symbol") return undefined;
+    if (typeof val === "bigint") return val.toString();
+    return val;
+  }
+  if (ancestors.has(val)) {
+    return "[Circular]";
+  }
+  ancestors.add(val);
+  try {
+    if (Array.isArray(val)) {
+      return val.map((item) => canonicalizeJsonValue(item, ancestors));
+    }
+    const obj = val as Record<string, unknown>;
+    const sortedKeys = Object.keys(obj).sort();
+    const res: Record<string, unknown> = {};
+    for (const k of sortedKeys) {
+      const v = canonicalizeJsonValue(obj[k], ancestors);
+      if (v !== undefined) {
+        res[k] = v;
+      }
+    }
+    return res;
+  } finally {
+    ancestors.delete(val);
+  }
+}
+
+/**
+ * 规范化工具定义列表以生成稳定的缓存键片段：
+ * - 兼容 Chat (`function.parameters`)、Responses (`parameters`)、Anthropic (`input_schema`) 三种函数工具形状；
+ * - 保留非 function 工具（如 `web_search` / `tool_search` / `code_interpreter` 等）的完整规范化配置；
+ * - 对工具数组顺序与 JSON Schema 对象键顺序完全不敏感，并忽略函数引用等非序列化字段。
+ */
+export function serializeToolsForCacheKey(tools: unknown): string {
+  if (!Array.isArray(tools) || tools.length === 0) {
+    return "";
+  }
+  const items: string[] = [];
+  for (const tool of tools) {
+    if (!tool || typeof tool !== "object") continue;
+    const t = tool as Record<string, unknown>;
+    const fn =
+      typeof t.function === "object" && t.function !== null
+        ? (t.function as Record<string, unknown>)
+        : undefined;
+    const toolType = typeof t.type === "string" ? t.type.trim() : "";
+    if (toolType && toolType !== "function" && !fn) {
+      items.push(JSON.stringify(canonicalizeJsonValue(t)));
+      continue;
+    }
+    const name = fn?.name ?? t.name ?? (toolType || "");
+    const description = fn?.description ?? t.description ?? "";
+    const rawParams =
+      fn?.parameters !== undefined
+        ? fn.parameters
+        : t.parameters !== undefined
+          ? t.parameters
+          : t.input_schema;
+    const parameters =
+      rawParams !== undefined ? canonicalizeJsonValue(rawParams) ?? null : null;
+
+    items.push(
+      JSON.stringify({
+        description: typeof description === "string" ? description : String(description),
+        name: typeof name === "string" ? name : String(name),
+        parameters,
+      }),
+    );
+  }
+  if (items.length === 0) return "";
+  items.sort();
+  return items.join(";");
 }
 
 /** FNV-1a：与 contextCompiler 的前缀指纹同族，稳定且无依赖。 */

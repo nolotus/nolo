@@ -271,16 +271,6 @@ type HistoryFrameBuffer = {
 
 const frameBufferByOutput = new WeakMap<object, HistoryFrameBuffer>();
 
-/**
- * Invalidate the double-buffer diff cache for an output stream.
- * Call this when a non-history write (like status-line / spinner repaints)
- * has modified the terminal rows above the composer, so the next
- * renderHistory does not skip repainting rows it believes are unchanged.
- */
-export function invalidateHistoryFrameBuffer(output: object): void {
-  frameBufferByOutput.delete(output);
-}
-
 export function resetHistoryFrameDiffCache(output?: NodeJS.WritableStream): void {
   if (output && typeof output === "object") {
     frameBufferByOutput.delete(output);
@@ -1935,7 +1925,10 @@ export function renderHistory(
       surface,
       padTo: resolveSurfacePaintWidth(columns),
     });
-    const rowContent = `${band}\x1b[${columns}G${scrollbarPrefix}${thumb}${scrollbarSuffix}`;
+    const rowContent =
+      thumb === " "
+        ? `${band}\x1b[K`
+        : `${band}\x1b[${columns}G${scrollbarPrefix}${thumb}${scrollbarSuffix}`;
     nextLines[i] = rowContent;
 
     if (!prevLines || prevLines[i] !== rowContent) {

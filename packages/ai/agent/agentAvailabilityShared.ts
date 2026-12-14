@@ -14,6 +14,7 @@
  * 「周额度耗尽」修复只落在 CLI 一侧，server 侧同一个 bug continued to ship。
  */
 import { parseResetsInMs } from "../tools/agent/quotaCircuitBreaker";
+import { isCliProvider } from "./cliProviders";
 import {
   isQuotaWindowExpired,
   isQuotaWindowRelevantToFamily,
@@ -829,6 +830,23 @@ export function resolveCredentialKeyWithFallback(
     return byRef;
   }
   if (!agent || typeof agent !== "object") return undefined;
+  const apiSource = typeof agent.apiSource === "string" ? agent.apiSource.trim().toLowerCase() : undefined;
+  const customEndpointRaw = typeof agent.customProviderUrl === "string" ? agent.customProviderUrl.trim() : "";
+  const rawCliProvider = typeof agent.cliProvider === "string" ? agent.cliProvider.trim().toLowerCase() : undefined;
+  const rawProvider = typeof agent.provider === "string" ? agent.provider.trim().toLowerCase() : undefined;
+  const resolvedCliProvider =
+    (rawCliProvider && isCliProvider(rawCliProvider) ? rawCliProvider : undefined) ??
+    (apiSource === "cli" && rawProvider && isCliProvider(rawProvider) ? rawProvider : undefined);
+  const isCliRecord =
+    apiSource === "cli" ||
+    (apiSource !== "platform" &&
+      apiSource !== "custom" &&
+      !customEndpointRaw &&
+      Boolean(rawCliProvider && isCliProvider(rawCliProvider)));
+  if (isCliRecord && resolvedCliProvider) {
+    const owner = resolveAgentOwnerUserId(agent);
+    return owner ? `cli:${resolvedCliProvider}@${owner}` : `cli:${resolvedCliProvider}`;
+  }
   const endpoint = agent.customProviderUrl;
   if (typeof endpoint === "string") {
     const trimmed = endpoint.trim();
@@ -1141,5 +1159,3 @@ export function classifyFailureSubclass(
 
   return "unknown";
 }
-
-export const classifyRunFailureSubclass = classifyFailureSubclass;

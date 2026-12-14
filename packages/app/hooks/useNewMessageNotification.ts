@@ -18,17 +18,6 @@ const canUseNotification = () =>
     typeof window !== "undefined" &&
     typeof Notification !== "undefined";
 
-/**
- * 主动去请求一次权限，在用户点击某个“开启通知”开关时调用
- */
-export const requestNotificationPermission = async () => {
-    if (!canUseNotification()) return "unsupported" as const;
-    if (Notification.permission === "granted") return "granted" as const;
-    if (Notification.permission === "denied") return "denied" as const;
-    const result = await Notification.requestPermission();
-    return result;
-};
-
 const readVisibilityState = (): string | undefined =>
     typeof document !== "undefined" ? document.visibilityState : undefined;
 

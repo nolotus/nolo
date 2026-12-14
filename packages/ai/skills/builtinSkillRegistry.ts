@@ -208,6 +208,13 @@ import {
   buildWorkflowGuidanceSkillConfig,
   buildWorkflowGuidanceSkillContentBySlug,
 } from "./workflowGuidanceSkills";
+import {
+  WORKING_MODE_SKILL_SLUGS,
+  buildWorkingModeSkillId,
+  buildWorkingModeSkillPageKey,
+  buildWorkingModeSkillConfig,
+  buildWorkingModeSkillContentBySlug,
+} from "./workingModeSkills";
 
 export type BuiltinSkillEntry = {
   slug: string;
@@ -300,6 +307,13 @@ const SOURCES: BuiltinSkillSource[] = [
     buildPageKey: buildWorkflowGuidanceSkillPageKey,
     buildConfig: buildWorkflowGuidanceSkillConfig,
     buildContent: buildWorkflowGuidanceSkillContentBySlug,
+  },
+  {
+    slugs: WORKING_MODE_SKILL_SLUGS,
+    buildSkillId: buildWorkingModeSkillId,
+    buildPageKey: buildWorkingModeSkillPageKey,
+    buildConfig: buildWorkingModeSkillConfig,
+    buildContent: buildWorkingModeSkillContentBySlug,
   },
   {
     slugs: OBJECT_SKILL_KINDS,

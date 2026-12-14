@@ -60,6 +60,18 @@ import { mergeModelOptionsWithDiscovery } from "./providerModelDiscoveryClient";
 import { isAgentCredentialShared, providerCredentialRef } from "shared/providerSecrets";
 import { useProviderModelDiscovery } from "./useProviderModelDiscovery";
 import { ProviderPresetOptionLabel } from "./ProviderPresetOptionLabel";
+import { getIsDesktopApp } from "app-contracts/env";
+import {
+  mergeCliModelOptions,
+  resolveCliReasoningCapability,
+  type CliModelOption,
+} from "./useModelReasoningCapability";
+import {
+  CLI_WORK_AUTHORIZATION_OPTIONS,
+  buildCliWorkAuthorizationFields,
+  inferCliWorkAuthorizationPreset,
+  isCliWorkAuthorizationPreset,
+} from "ai/agent/localCliAdoption";
 
 // CLI 模型列表（从 AdvancedSettingsTab 提取）
 const COPILOT_CLI_MODELS = [
@@ -125,7 +137,22 @@ const CLAUDE_CLI_MODELS = [
 ];
 
 const AGY_CLI_MODELS = [
-  { value: "", label: "默认" },
+  { value: "", label: "默认 (Gemini 4 Neon)" },
+  { value: "gemini-4-neon", label: "Gemini 4 Neon" },
+  { value: "gemini-4-carbon", label: "Gemini 4 Carbon" },
+  { value: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Fast / Cheap)" },
+  { value: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
+  { value: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+  { value: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+];
+
+const KIMI_CLI_MODELS = [
+  { value: "", label: "默认 (K2.7 Coding)" },
+  { value: "kimi-code/kimi-for-coding", label: "K2.7 Coding" },
+  { value: "kimi-code/kimi-for-coding-highspeed", label: "K2.7 Coding Highspeed" },
+  { value: "kimi-code/k3", label: "K3" },
+  { value: "kimi-code/k3-256k", label: "K3-256k" },
 ];
 
 const CLI_LOGIN_COMMANDS: Record<CliProvider, string> = {
@@ -169,6 +196,19 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
     (typeof window !== "undefined" ? window.location.origin : "");
   const authToken = currentToken ?? "";
   const [machines, setMachines] = useState<MachineSummary[]>([]);
+  const [cliCapabilities, setCliCapabilities] = useState<
+    Partial<
+      Record<
+        CliProvider,
+        {
+          models?: CliModelOption[];
+          thoughtLevels?: string[];
+          currentModel?: string;
+          currentThoughtLevel?: string;
+        }
+      >
+    >
+  >({});
   const [editModelIdManually, setEditModelIdManually] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("manual");
   const [machinesError, setMachinesError] = useState<string | null>(null);
@@ -214,7 +254,7 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
     ? apiKeyRefValueStr.slice("provider-key:".length)
     : null;
 
-  const cliModels =
+  const baseCliModels =
     selectedCliProvider === "gemini"
       ? GEMINI_CLI_MODELS
       : selectedCliProvider === "codex"
@@ -223,16 +263,61 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
           ? CLAUDE_CLI_MODELS
           : selectedCliProvider === "agy"
             ? AGY_CLI_MODELS
-            : selectedCliProvider === "qoder" ||
-                selectedCliProvider === "opencode" ||
-                selectedCliProvider === "grok" ||
-                selectedCliProvider === "kimi"
-              ? []
-              : COPILOT_CLI_MODELS;
+            : selectedCliProvider === "kimi"
+              ? KIMI_CLI_MODELS
+              : selectedCliProvider === "qoder" ||
+                  selectedCliProvider === "opencode" ||
+                  selectedCliProvider === "grok"
+                ? []
+                : COPILOT_CLI_MODELS;
+  const cliProviderCapabilities = cliCapabilities[selectedCliProvider];
+  const cliModels = useMemo(
+    () =>
+      mergeCliModelOptions(
+        baseCliModels,
+        cliProviderCapabilities?.models,
+        modelValue,
+      ),
+    [baseCliModels, cliProviderCapabilities?.models, modelValue],
+  );
+  const cliReasoning = useMemo(
+    () =>
+      resolveCliReasoningCapability({
+        provider: selectedCliProvider,
+        model: modelValue,
+        discoveredThoughtLevels: cliProviderCapabilities?.thoughtLevels,
+        currentEffort: values.reasoning_effort as string | undefined,
+      }),
+    [
+      selectedCliProvider,
+      modelValue,
+      cliProviderCapabilities?.thoughtLevels,
+      values.reasoning_effort,
+    ],
+  );
 
   const selectedCliModelLabel =
     cliModels.find((m) => m.value === (modelValue || ""))?.label || modelValue || "默认";
   const cliProviderLabel = CLI_PROVIDER_DISPLAY_LABELS[selectedCliProvider];
+  const currentCliWorkAuth = useMemo(
+    () =>
+      inferCliWorkAuthorizationPreset({
+        yolo: (values as any).yolo,
+        interactiveApproval: (values as any).interactiveApproval,
+        runtimeToolPolicy: (values as any).runtimeToolPolicy,
+      }),
+    [
+      (values as any).yolo,
+      (values as any).interactiveApproval,
+      (values as any).runtimeToolPolicy,
+    ],
+  );
+  const selectedCliWorkAuthOption = useMemo(
+    () =>
+      CLI_WORK_AUTHORIZATION_OPTIONS.find((opt) => opt.id === currentCliWorkAuth) ??
+      CLI_WORK_AUTHORIZATION_OPTIONS[1],
+    [currentCliWorkAuth],
+  );
 
   const serverBase = useMemo(() => {
     const configured = normalizeServerOrigin(currentServer);
@@ -312,19 +397,20 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
     if ((!isCliApi && !isMachineBoundLocalCustomProvider) || !currentToken || !serverBase) {
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       try {
         const response = await fetch(`${serverBase}/api/machines`, {
           method: "GET",
           cache: "no-store",
           headers: { Authorization: `Bearer ${currentToken}` },
+          signal: controller.signal,
         });
         const data = await response.json().catch(() => ({})) as {
           machines?: MachineSummary[];
           error?: string;
         };
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (data.machines) {
           setMachines(data.machines);
           setMachinesError(null);
@@ -332,11 +418,55 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
           setMachinesError(data.error);
         }
       } catch {
-        if (!cancelled) setMachinesError("无法获取在线电脑列表");
+        if (!controller.signal.aborted) setMachinesError("无法获取在线电脑列表");
       }
     })();
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, [isCliApi, isMachineBoundLocalCustomProvider, currentToken, serverBase]);
+
+  useEffect(() => {
+    if (readOnly || !isCliApi || !getIsDesktopApp()) {
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch("/api/cli/scan", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+          },
+          body: JSON.stringify({ includeCapabilities: true }),
+          signal: controller.signal,
+        });
+        if (!response.ok || cancelled) return;
+        const data = (await response.json().catch(() => ({}))) as {
+          capabilities?: Partial<
+            Record<
+              CliProvider,
+              {
+                models?: CliModelOption[];
+                thoughtLevels?: string[];
+                currentModel?: string;
+                currentThoughtLevel?: string;
+              }
+            >
+          >;
+        };
+        if (!cancelled && data?.capabilities && typeof data.capabilities === "object") {
+          setCliCapabilities(data.capabilities);
+        }
+      } catch {
+        // Best-effort local probe: fall back silently to static CLI model & effort lists.
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [readOnly, isCliApi, currentToken]);
 
   const handleApiSourceChange = (next: ApiSourceType) => {
     set("apiSource", next);
@@ -483,6 +613,23 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
 
                 <FormField label={t("form.model")} {...common}>
                   <div {...stylex.props(modelStyles.readonlyValue)}>{selectedCliModelLabel}</div>
+                </FormField>
+
+                {cliReasoning.supported && values.reasoning_effort ? (
+                  <FormField label={t("form.reasoningEffort", "推理强度")} {...common}>
+                    <div {...stylex.props(modelStyles.readonlyValue)}>
+                      {t(
+                        `form.thinkingDepthOptions.${values.reasoning_effort}`,
+                        String(values.reasoning_effort),
+                      )}
+                    </div>
+                  </FormField>
+                ) : null}
+
+                <FormField label={t("editModelSource.cliWorkAuth", "工作权限")} {...common}>
+                  <div {...stylex.props(modelStyles.readonlyValue)}>
+                    {selectedCliWorkAuthOption?.label ?? "工作区自主（默认）"}
+                  </div>
                 </FormField>
 
                 <FormField label={t("editModelSource.runLocation", "运行位置")} {...common}>
@@ -699,7 +846,7 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
                         ? t("editModelSource.cliMachineBound", { machine: selectedMachine?.name ?? values.machineId })
                         : "高级选项：指定运行电脑（默认当前设备本地直连）"}
                     </summary>
-                    <FormField label={t("editModelSource.runLocation", "运行位置")} {...common}>
+                <FormField label={t("editModelSource.runLocation", "运行位置")} {...common}>
                       <Select
                         className={stylex.props(modelStyles.cliSelect).className}
                         selectedKey={(values.machineId as string) || ""}
@@ -765,6 +912,7 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
                       set("cliProvider", v as any);
                       set("machineId", "");
                       set("model", "");
+                      set("reasoning_effort", null);
                     }}
                   >
                     {CLI_PROVIDER_GROUPS.map((group) => (
@@ -854,6 +1002,69 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
                   </Select>
                 </FormField>
 
+                {cliReasoning.supported && (
+                  <FormField
+                    label={t("form.reasoningEffort", "推理强度")}
+                    error={errors.reasoning_effort}
+                    {...common}
+                  >
+                    {cliReasoning.encodedInModel ? (
+                      <p className="cli-info-box__hint">
+                        {t(
+                          "editModelSource.cliModelTierEncodedHint",
+                          "所选模型名称已内置思考档位，无需单独设置推理强度。",
+                        )}
+                      </p>
+                    ) : (
+                      <Select
+                        className={stylex.props(modelStyles.cliSelect).className}
+                        selectedKey={(values.reasoning_effort as string) || ""}
+                        onSelectionChange={(key) => {
+                          const val = String(key ?? "");
+                          set("reasoning_effort", val || null);
+                        }}
+                      >
+                        <SelectItem id="" textValue={t("form.thinkingDefault", "默认")}>
+                          {t("form.thinkingDefault", "默认")}
+                        </SelectItem>
+                        {cliReasoning.levels.map((level) => {
+                          const label = t(`form.thinkingDepthOptions.${level}`, level);
+                          return (
+                            <SelectItem key={level} id={level} textValue={label}>
+                              {label}
+                            </SelectItem>
+                          );
+                        })}
+                      </Select>
+                    )}
+                  </FormField>
+                )}
+
+                <FormField
+                  label={t("editModelSource.cliWorkAuth", "工作权限")}
+                  helperText={selectedCliWorkAuthOption?.description}
+                  {...common}
+                >
+                  <Select
+                    className={stylex.props(modelStyles.cliSelect).className}
+                    selectedKey={currentCliWorkAuth}
+                    onSelectionChange={(key) => {
+                      const nextPreset = String(key ?? "");
+                      if (!isCliWorkAuthorizationPreset(nextPreset)) return;
+                      const fields = buildCliWorkAuthorizationFields(nextPreset);
+                      set("yolo", fields.yolo);
+                      set("interactiveApproval", fields.interactiveApproval);
+                      set("runtimeToolPolicy", fields.runtimeToolPolicy ?? null);
+                    }}
+                  >
+                    {CLI_WORK_AUTHORIZATION_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.id} id={opt.id} textValue={opt.label}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                </FormField>
+
                 <details
                   open={cliMachineOpen}
                   style={{
@@ -882,7 +1093,7 @@ const ModelSourceSection: React.FC<ModelSourceSectionProps> = ({
                       ? t("editModelSource.cliMachineBound", { machine: selectedMachine?.name ?? values.machineId })
                       : t("editModelSource.cliMachineUnbound")}
                   </summary>
-                  <FormField label={t("editModelSource.runLocation", "运行位置")} {...common}>
+                <FormField label={t("editModelSource.runLocation", "运行位置")} {...common}>
                     <Select
                       className={stylex.props(modelStyles.cliSelect).className}
                       selectedKey={(values.machineId as string) || ""}

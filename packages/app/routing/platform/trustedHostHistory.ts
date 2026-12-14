@@ -12,7 +12,7 @@ import {
   type NavigationType,
   type RouterHistory,
   type To,
-} from "../core";
+} from "app-contracts/routing/core";
 
 export const NOLO_ROUTER_PROTOCOL_VERSION = 1 as const;
 export const NOLO_ROUTER_NAVIGATE_MSG = "nolo:router:navigate" as const;

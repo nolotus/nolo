@@ -292,20 +292,6 @@ export const agentDraftPanelStyles = stylex.create({
     lineHeight: 1.45,
     margin: 0,
   },
-  nextStepsButton: {
-    backgroundColor: "var(--backgroundSecondary, var(--background, #ffffff))",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight, var(--border, #d1d5db)))",
-    borderRadius: "var(--radius-xs)",
-    color: "var(--text, #111827)",
-    cursor: "pointer",
-    fontSize: "12px",
-    fontWeight: 650,
-    minHeight: "30px",
-    textAlign: "left",
-    padding: "0 9px",
-  },
   /* __primary / __secondary 共享基础 */
   actionShared: {
     alignItems: "center",

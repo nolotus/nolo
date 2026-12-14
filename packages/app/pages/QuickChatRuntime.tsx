@@ -139,6 +139,11 @@ export const takePendingQuickChatFiles = (
   return pendingShellFiles;
 };
 
+export interface QuickChatPrefillRequest {
+  id: number;
+  text: string;
+}
+
 export interface QuickChatSubmission {
   text: string;
   agentId: string | null;
@@ -162,6 +167,8 @@ export interface QuickChatRuntimeProps {
   /** Route-authoritative Space context; when set, wins over Redux for createDialog. */
   spaceId?: string;
   submission?: QuickChatSubmission;
+  prefillRequest?: QuickChatPrefillRequest | null;
+  onPrefillConsumed?: () => void;
   isEmptyState?: boolean;
   /**
    * 占位 composer 交接的一次性文件：挂载后走与 FileUploadButton 完全相同的
@@ -183,6 +190,8 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   surface = "default",
   spaceId: spaceIdProp,
   submission,
+  prefillRequest = null,
+  onPrefillConsumed,
   isEmptyState = false,
   pendingShellFiles = null,
   onPendingShellFilesConsumed,
@@ -725,6 +734,20 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   useEffect(() => {
     startQuickChatRef.current = startQuickChat;
   }, [startQuickChat]);
+
+  const consumedPrefillIdRef = useRef<number>(0);
+  useEffect(() => {
+    if (!prefillRequest || consumedPrefillIdRef.current === prefillRequest.id) return;
+    consumedPrefillIdRef.current = prefillRequest.id;
+    setText(prefillRequest.text);
+    const el = areaRef.current;
+    if (el) {
+      el.focus();
+      const end = prefillRequest.text.length;
+      el.setSelectionRange?.(end, end);
+    }
+    onPrefillConsumed?.();
+  }, [prefillRequest, onPrefillConsumed, setText]);
 
   useEffect(() => {
     if (!submission || consumedSubmissionRef.current === submission || isSending) return;

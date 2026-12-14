@@ -99,26 +99,29 @@ function postToHost(payload: Record<string, unknown>) {
   window.parent.postMessage({ source: RUNTIME_SOURCE, ...payload }, "*");
 }
 
-function sendHeight() {
+let lastSentHeight: number | null = null;
+
+function sendHeight(force = false) {
   const body = document.body;
   const doc = document.documentElement;
-  postToHost({
-    type: ARTIFACT_HEIGHT,
-    height: Math.max(
-      body.scrollHeight,
-      body.offsetHeight,
-      doc.clientHeight,
-      doc.scrollHeight,
-      doc.offsetHeight,
-      180
-    ),
-  });
+  const height = Math.max(
+    body.scrollHeight,
+    body.offsetHeight,
+    doc.clientHeight,
+    doc.scrollHeight,
+    doc.offsetHeight,
+    180
+  );
+  if (!force && lastSentHeight === height) return;
+  lastSentHeight = height;
+  postToHost({ type: ARTIFACT_HEIGHT, height });
 }
 
-function markArtifactReady() {
+function markArtifactReady(): () => void {
   postToHost({ type: ARTIFACT_READY });
-  sendHeight();
-  requestAnimationFrame(sendHeight);
+  sendHeight(true);
+  const rafId = requestAnimationFrame(() => sendHeight());
+  return () => cancelAnimationFrame(rafId);
 }
 
 let currentArtifactData: unknown;
@@ -146,14 +149,23 @@ function ArtifactRuntimePage() {
   const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
-    const resizeObserver = new ResizeObserver(() => sendHeight());
+    lastSentHeight = null;
+    let resizeRafId: number | null = null;
+    const scheduleSendHeight = () => {
+      if (resizeRafId !== null) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = null;
+        sendHeight();
+      });
+    };
+    const resizeObserver = new ResizeObserver(scheduleSendHeight);
     resizeObserver.observe(document.documentElement);
     resizeObserver.observe(document.body);
 
     const handleError = (message: string) => {
       setFailed(message || "runtime error");
       postToHost({ type: ARTIFACT_ERROR, message });
-      sendHeight();
+      sendHeight(true);
     };
 
     const onError = (event: ErrorEvent) => {
@@ -228,6 +240,7 @@ function ArtifactRuntimePage() {
     sendHeight();
 
     return () => {
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
       resizeObserver.disconnect();
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onUnhandledRejection);
@@ -237,7 +250,7 @@ function ArtifactRuntimePage() {
 
   useLayoutEffect(() => {
     if (!Component || !rootRef.current) return;
-    markArtifactReady();
+    return markArtifactReady();
   }, [Component]);
 
   return (

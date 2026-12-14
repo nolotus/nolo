@@ -16,11 +16,12 @@ import type {
 const POLL_INTERVAL_MS = 30_000;
 const BUSY_POLL_INTERVAL_MS = 2_000;
 
-const fetchSnapshot = async (): Promise<DesktopUpdaterSnapshot | null> => {
+const fetchSnapshot = async (signal?: AbortSignal): Promise<DesktopUpdaterSnapshot | null> => {
   try {
     const res = await fetch("/api/desktop-updater", {
       method: "GET",
       cache: "no-store",
+      signal,
     });
     if (!res.ok) return null;
     return (await res.json()) as DesktopUpdaterSnapshot;
@@ -110,52 +111,79 @@ export const SidebarUpdateButton: React.FC = () => {
   const [snapshot, setSnapshot] = useState<DesktopUpdaterSnapshot | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const submittingRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+      if (sleepTimerRef.current !== null) {
+        clearTimeout(sleepTimerRef.current);
+        sleepTimerRef.current = null;
+      }
     };
   }, []);
 
   const refresh = useCallback(async () => {
-    const s = await fetchSnapshot();
-    if (mountedRef.current) setSnapshot(s);
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const s = await fetchSnapshot(controller.signal);
+    if (mountedRef.current && !controller.signal.aborted) setSnapshot(s);
     return s;
   }, []);
+
+  // Initial fetch on mount only.
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    void refresh();
+  }, [refresh]);
+
+  const hasActiveOperation = Boolean(snapshot?.activeOperation);
 
   // Poll: fast while busy, slow when idle (skip when tab hidden)
   useEffect(() => {
     if (!isDesktopApp) return;
-    void refresh();
-    const isBusy = Boolean(snapshot?.activeOperation);
-    const interval = isBusy ? BUSY_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+    const interval = hasActiveOperation ? BUSY_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
     timerRef.current = setInterval(() => {
+      if (submittingRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void refresh();
     }, interval);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [refresh, snapshot?.activeOperation]);
+  }, [refresh, hasActiveOperation]);
 
   const handleClick = useCallback(async () => {
+    if (submittingRef.current) return;
     const action =
       snapshot?.summary?.primaryAction ?? snapshot?.summary?.retryAction;
     if (!action) { await refresh(); return; }
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       await postAction(action);
       // Fast-poll until operation settles or component unmounts
       const deadline = Date.now() + 180_000;
       while (mountedRef.current && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 1000));
+        await new Promise<void>((resolve) => {
+          sleepTimerRef.current = setTimeout(() => {
+            sleepTimerRef.current = null;
+            resolve();
+          }, 1000);
+        });
         if (!mountedRef.current) break;
-        const s = await fetchSnapshot();
+        const s = await refresh();
         if (!mountedRef.current) break;
-        setSnapshot(s);
-        if (s?.updateInfo?.updateReady || !s?.activeOperation) break;
+        if (!s) continue;
+        if (s.updateInfo?.updateReady || !s.activeOperation) break;
       }
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) setSubmitting(false);
     }
   }, [snapshot, refresh]);

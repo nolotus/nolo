@@ -2,6 +2,7 @@
 // Web 版 SSE 客户端实现 - 使用 fetch + ReadableStream
 
 import { isAbortError } from "core/abortError";
+import { readStream } from "./streamReader";
 
 export interface SSEClientOptions {
     url: string;
@@ -33,32 +34,13 @@ export async function createSSEClient(options: SSEClientOptions): Promise<void> 
             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
 
-        const reader = response.body?.getReader();
-        if (!reader) {
-            throw new Error('Response body is not readable');
-        }
-
-        const decoder = new TextDecoder();
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-
-                if (done) {
-                    onComplete();
-                    break;
-                }
-
-                const chunk = decoder.decode(value, { stream: true });
-                onMessage(chunk);
-            }
-        } finally {
-            try {
-                await reader.cancel();
-            } catch (_e) {
-                // ignore cancel errors
-            }
-        }
+        await readStream({
+            response,
+            signal,
+            onChunk: onMessage,
+            onError,
+            onComplete,
+        });
     } catch (error: any) {
         if (isAbortError(error)) {
             onComplete();

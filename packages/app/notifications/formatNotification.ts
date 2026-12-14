@@ -8,24 +8,6 @@ type TranslateFn = (
   options?: Record<string, unknown>
 ) => string;
 
-export function parseNotificationSseChunk(
-  chunk: string
-): Array<Record<string, unknown>> {
-  const results: Array<Record<string, unknown>> = [];
-  for (const line of chunk.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) continue;
-    const json = trimmed.slice(5).trim();
-    if (!json) continue;
-    try {
-      results.push(JSON.parse(json));
-    } catch {
-      // Ignore non-JSON SSE control frames.
-    }
-  }
-  return results;
-}
-
 export const normalizeNotificationTimestamp = (value: unknown): number => {
   const asNumber = asOptionalFiniteNumber(value);
   if (asNumber !== undefined) return asNumber;

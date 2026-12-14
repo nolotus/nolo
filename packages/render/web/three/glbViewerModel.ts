@@ -304,6 +304,14 @@ const safeSpan = (min: number, max: number): number => {
 const safeAspect = (aspect: number): number =>
   Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
 
+const safeMargin = (margin: number | undefined): number =>
+  typeof margin === "number" && Number.isFinite(margin) && margin > 0
+    ? margin
+    : DEFAULT_FIT_MARGIN;
+
+const safeFovDeg = (fovDeg: number): number =>
+  Number.isFinite(fovDeg) && fovDeg > 0 && fovDeg < 180 ? fovDeg : 45;
+
 const maxAbs = (values: number[]): number =>
   values.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
 
@@ -316,12 +324,12 @@ const maxAbs = (values: number[]): number =>
  * 不会因为共用「包围球」而让非等轴视角里的模型缩成一小块。
  */
 export const fitPerspectiveCamera = (input: CameraFitInput): CameraFit => {
-  const margin = input.margin ?? DEFAULT_FIT_MARGIN;
+  const margin = safeMargin(input.margin);
   const aspect = safeAspect(input.aspect);
   const dir = normalizeVec3(input.direction ?? STANDARD_VIEWS.iso);
   const { center, points } = projectBoxToCameraSpace(input.box, dir);
 
-  const vFov = ((Number.isFinite(input.fovDeg) ? input.fovDeg : 45) * Math.PI) / 180;
+  const vFov = (safeFovDeg(input.fovDeg) * Math.PI) / 180;
   const halfTan = Math.tan(vFov / 2);
   const maxZ = Math.max(0, ...points.map((point) => point[2]));
 
@@ -387,7 +395,7 @@ export const fitOrthographicCamera = (input: {
   margin?: number;
   direction?: Vec3;
 }): OrthographicFit => {
-  const margin = input.margin ?? DEFAULT_FIT_MARGIN;
+  const margin = safeMargin(input.margin);
   const aspect = safeAspect(input.aspect);
   const dir = normalizeVec3(input.direction ?? STANDARD_VIEWS.iso);
   const { center, points } = projectBoxToCameraSpace(input.box, dir);

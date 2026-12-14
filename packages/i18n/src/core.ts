@@ -330,7 +330,7 @@ export function formatRich<TNode = unknown>(
 
       const rawTag = str.slice(lt + 1, gt);
       const selfClosing = rawTag.endsWith("/");
-      const tagName = selfClosing ? rawTag.slice(0, -1) : rawTag;
+      const tagName = selfClosing ? rawTag.slice(0, -1).trimEnd() : rawTag;
 
       if (
         !tagName ||
@@ -539,12 +539,14 @@ function resolveLanguageChain(
 
   if (lng) {
     add(lng);
-    const dash = lng.indexOf("-");
-    const base = dash > 0 ? lng.slice(0, dash) : undefined;
+    const bcp47 = lng.includes("_") ? lng.replace(/_/g, "-") : lng;
+    if (bcp47 !== lng) add(bcp47);
+    const dash = bcp47.indexOf("-");
+    const base = dash > 0 ? bcp47.slice(0, dash) : undefined;
 
     if (fallbackLng && typeof fallbackLng === "object" && !Array.isArray(fallbackLng)) {
       const fallbackMap = fallbackLng as Record<string, readonly string[]>;
-      const exact = ownFallbackEntries(fallbackMap, lng);
+      const exact = ownFallbackEntries(fallbackMap, lng) ?? (bcp47 !== lng ? ownFallbackEntries(fallbackMap, bcp47) : undefined);
       if (exact) for (const c of exact) add(c);
       if (base) {
         add(base);
@@ -727,12 +729,16 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
           const pluralHit = skipInterpolation
             ? lookupRawInNs(nsObj, `${key}_${suffix}`)
             : lookupStringInNs(nsObj, `${key}_${suffix}`, params);
-          if (pluralHit !== undefined) return { found: true, value: pluralHit };
+          if (pluralHit !== undefined && (pluralHit !== "" || options.returnEmptyString !== false)) {
+            return { found: true, value: pluralHit };
+          }
           if (suffix !== "other") {
             const otherHit = skipInterpolation
               ? lookupRawInNs(nsObj, `${key}_other`)
               : lookupStringInNs(nsObj, `${key}_other`, params);
-            if (otherHit !== undefined) return { found: true, value: otherHit };
+            if (otherHit !== undefined && (otherHit !== "" || options.returnEmptyString !== false)) {
+              return { found: true, value: otherHit };
+            }
           }
         }
 
@@ -1025,6 +1031,10 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
       if (Object.hasOwn(data, lng) && data[lng] && Object.hasOwn(data[lng]!, ns)) {
         invalidateBucket(data[lng]![ns]);
         delete data[lng]![ns];
+        if (Object.keys(data[lng]!).length === 0) {
+          delete data[lng];
+        }
+        refreshLanguages();
       }
       emit("removed", lng, ns);
       return instance;

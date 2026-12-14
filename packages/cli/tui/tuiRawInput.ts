@@ -253,6 +253,7 @@ export function createFixedInput(
   config: FixedInputConfig,
 ): FixedInputController {
   const isTTY = (output as { isTTY?: boolean }).isTTY;
+  if (!isTTY) return createNoopFixedInput();
   const getRows = () => (output as { rows?: number }).rows ?? 24;
   const getColumns = () => (output as { columns?: number }).columns ?? 80;
   let inputLines = 1;
@@ -333,9 +334,13 @@ export function createFixedInput(
     const cwd = config.getCwd?.();
     const completionMenu = resolveComposerCompletionMenu(buffer, cursorPos, cwd);
     const completions = completionMenu?.candidates ?? [];
-    const paintWidth = resolveSurfacePaintWidth(cols);
-    const { marginLeft } = resolveHistoryLayoutGeometry(cols);
+    const paintWidth = Math.max(1, resolveSurfacePaintWidth(cols));
+    const {
+      contentWidth: bandContentWidth,
+      marginLeft,
+    } = resolveHistoryLayoutGeometry(cols);
     const leftPad = marginLeft > 0 ? " ".repeat(marginLeft) : "";
+    const bandLineBudget = Math.max(1, marginLeft + bandContentWidth);
     const bodySections: string[] = [];
 
     // Activity line(s) (e.g. active tool execution or sub-agent run panel)
@@ -353,7 +358,7 @@ export function createFixedInput(
         : [];
 
     for (const actLine of activityLines) {
-      bodySections.push(fitAnsiLine(actLine.replace(/\r?\n/g, " "), cols));
+      bodySections.push(fitAnsiLine(actLine.replace(/\r?\n/g, " "), paintWidth));
     }
 
     // The composer rule follows the theme's chrome token rather than a
@@ -362,9 +367,10 @@ export function createFixedInput(
     // 字形跟 resolveBoxCharset：EA=A=wide 的终端（WT `compatibility.ambiguousWidth: wide`）
     // 下 `─` 占 2 列，`repeat(cols)` 会变成 2*cols 格把输入区撑破，故退化为 ascii `-`。
     const ruleGlyph = boxGlyphs(resolveBoxCharset()).h;
+    const ruleBody = ruleGlyph.repeat(bandContentWidth);
     const rule = colorEnabled
-      ? `${themeColorSequence("chrome")}${ruleGlyph.repeat(paintWidth)}\x1b[0m`
-      : ruleGlyph.repeat(paintWidth);
+      ? `${leftPad}${themeColorSequence("chrome")}${ruleBody}\x1b[0m`
+      : `${leftPad}${ruleBody}`;
     bodySections.push(rule);
 
     // Queued follow-up preview lines sit between the divider rule and the input
@@ -374,14 +380,14 @@ export function createFixedInput(
       // Collapse any newline so each queued entry occupies exactly one physical
       // row. headerRows counts entries, not physical rows, so an embedded "\n"
       // would emit extra rows and drift the input cursor upward.
-      bodySections.push(fitAnsiLine(line.replace(/\r?\n/g, " "), cols));
+      bodySections.push(fitAnsiLine(line.replace(/\r?\n/g, " "), paintWidth));
     }
 
     // 附件条：紧贴输入提示行上方（草稿的组成部分，优先级高于队列预览）。
     // 同样折叠换行占恰好一行；超宽交给 fitAnsiLine 截断。
     const attachmentLine = config.getAttachmentLine?.() ?? null;
     if (attachmentLine) {
-      bodySections.push(fitAnsiLine(attachmentLine.replace(/\r?\n/g, " "), cols));
+      bodySections.push(fitAnsiLine(attachmentLine.replace(/\r?\n/g, " "), paintWidth));
     }
 
     const promptRaw = t("promptLabel");
@@ -400,7 +406,7 @@ export function createFixedInput(
       : activePromptRaw;
 
     const bodyHeaderRows = bodySections.length;
-    const contentWidth = Math.max(1, paintWidth - marginLeft - promptWidth);
+    const contentWidth = Math.max(1, bandContentWidth - promptWidth);
     const logicalLines = buffer.length === 0 ? [""] : buffer.split("\n");
 
     const targetPos = Math.max(0, Math.min(buffer.length, cursorPos ?? buffer.length));
@@ -419,7 +425,7 @@ export function createFixedInput(
 
       if (buffer.length === 0) {
         const placeholder = themeText(t("placeholder"), "chrome", colorEnabled);
-        bodySections.push(fitAnsiLine(`${prefix}${placeholder}`, Math.max(1, paintWidth)));
+        bodySections.push(fitAnsiLine(`${prefix}${placeholder}`, bandLineBudget));
         cursorCol = marginLeft + promptWidth;
         cursorRow = 0;
         inputRows = 1;
@@ -445,7 +451,7 @@ export function createFixedInput(
         const renderedRow = `${rowPrefix}${styleCollapsedPastePlaceholders(rowText, colorEnabled)}${shellGhostHint}`;
         bodySections.push(
           shellGhostHint
-            ? fitAnsiLine(renderedRow, Math.max(1, paintWidth))
+            ? fitAnsiLine(renderedRow, bandLineBudget)
             : renderedRow,
         );
 
@@ -472,10 +478,10 @@ export function createFixedInput(
     // keeping breathing room between the input row and the terminal frame.
     const titleLine = config.getTitleLine?.();
     if (titleLine) {
-      bodySections.push(fitAnsiLine(titleLine.replace(/\r?\n/g, " "), cols));
+      bodySections.push(fitAnsiLine(titleLine.replace(/\r?\n/g, " "), paintWidth));
     }
-    const maxStatusLineWidth = Math.max(1, paintWidth);
-    const statusBudget = Math.max(1, paintWidth - marginLeft);
+    const maxStatusLineWidth = bandLineBudget;
+    const statusBudget = Math.max(1, bandContentWidth);
     const shellBadgeLabel =
       getCliLocale() === "zh" ? "$ 本地 Shell 直通" : "$ Local shell";
     const shellBadgeFullWidth = displayWidth(` · ${shellBadgeLabel}`);
@@ -526,7 +532,7 @@ export function createFixedInput(
     if (completions.length > 0 && maxMenuRows > 0) {
       const selectedIndex = Math.max(
         0,
-        getCompletionMenuSelection(buffer, cursorPos, cwd, completions),
+        getCompletionMenuSelection(buffer, cursorPos, cwd, completions, completionMenu),
       );
       const hasOverflow = completions.length > maxMenuRows;
       const itemBudget =
@@ -565,9 +571,9 @@ export function createFixedInput(
         if (item.description) {
           const gap = " ".repeat(Math.max(2, labelColWidth - displayWidth(item.label)));
           const desc = themeText(item.description, "muted", colorEnabled);
-          menuSections.push(fitAnsiLine(`${leftPad}${marker}${label}${gap}${desc}`, cols));
+          menuSections.push(fitAnsiLine(`${leftPad}${marker}${label}${gap}${desc}`, paintWidth));
         } else {
-          menuSections.push(fitAnsiLine(`${leftPad}${marker}${label}`, cols));
+          menuSections.push(fitAnsiLine(`${leftPad}${marker}${label}`, paintWidth));
         }
       }
 
@@ -579,7 +585,7 @@ export function createFixedInput(
             : remainingBelow > 0
               ? `+${remainingBelow} more`
               : `↑${startIdx} above`;
-        menuSections.push(fitAnsiLine(`${leftPad}  ${dimCliText(hint, colorEnabled)}`, cols));
+        menuSections.push(fitAnsiLine(`${leftPad}  ${dimCliText(hint, colorEnabled)}`, paintWidth));
       }
     }
 
@@ -609,16 +615,20 @@ export function createFixedInput(
     // Zero-budget renders also invalidate the dock's prior visible-run projection.
     const projectedTasks = config.getTaskLines?.({ columns: getColumns(), rows: getRows(), maxEntries }) ?? [];
     const taskEntries = maxEntries > 0 ? projectedTasks : [];
-    const taskWidth = resolveSurfacePaintWidth(getColumns());
+    const taskCols = getColumns();
+    const taskWidth = Math.max(1, resolveSurfacePaintWidth(taskCols));
+    const topGeometry = resolveHistoryLayoutGeometry(taskCols);
+    const topLeftPad = topGeometry.marginLeft > 0 ? " ".repeat(topGeometry.marginLeft) : "";
     const topColorEnabled = resolveCliColorEnabled();
     const taskLines = taskEntries.map((line) =>
       fitAnsiLine(line.replace(/\r?\n/g, " "), taskWidth),
     );
     if (taskEntries.length > 0) {
       const ruleGlyph = boxGlyphs(resolveBoxCharset()).h;
+      const topRuleBody = ruleGlyph.repeat(topGeometry.contentWidth);
       const topRule = topColorEnabled
-        ? `${themeColorSequence("chrome")}${ruleGlyph.repeat(taskWidth)}\x1b[0m`
-        : ruleGlyph.repeat(taskWidth);
+        ? `${topLeftPad}${themeColorSequence("chrome")}${topRuleBody}\x1b[0m`
+        : `${topLeftPad}${topRuleBody}`;
       taskLines.push(topRule);
     }
     const topText = taskLines.join("\n");
@@ -675,8 +685,6 @@ export function createFixedInput(
     lastCursorRow = cursorLine;
     lastCursorCol = targetCursorCol;
   };
-
-  if (!isTTY) return createNoopFixedInput();
 
   // Steady bar cursor (DECSCUSR 6) while the input composer owns focus so a
   // block cursor does not box the first character of the placeholder/draft;
@@ -841,7 +849,7 @@ function isIncompleteOsc(input: string): boolean {
   return input.startsWith("\x1b]") && parseOscEnd(input, 0) === null;
 }
 
-export function isIncompleteTail(input: string, start: number): boolean {
+function isIncompleteTail(input: string, start: number): boolean {
   if (start >= input.length) return false;
   const rem = input.slice(start);
   if (rem === "\x1b") return true;
@@ -1078,6 +1086,8 @@ export function createRawInputDecoder(
   let pendingBuffer = "";
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutMs = options?.escTimeoutMs ?? 15;
+  const MAX_INCOMPLETE_OSC_CHARS = 4096;
+  const MAX_INCOMPLETE_MOUSE_CHARS = 64;
   const unmarkedPasteDebounceMs = options?.unmarkedPasteDebounceMs ?? 40;
   const mouseSplitGraceMs = options?.mouseSplitGraceMs ?? 120;
   // Timestamp of the last complete mouse report seen. Used to widen the bare-ESC
@@ -1189,13 +1199,19 @@ export function createRawInputDecoder(
       if (pendingBuffer.startsWith(PASTE_START)) return;
       if (pendingBuffer.length > 0) {
         // Incomplete SGR mouse report (`\x1b[<…`) or OSC reply (`\x1b]…`):
-        // wait indefinitely. These are real reports that complete in a later
-        // chunk, or flush()/destroy() drops them. Emitting them now would leak
-        // the report body into the composer.
-        if (
-          consumeSgrMouseSequence(pendingBuffer) === undefined ||
-          isIncompleteOsc(pendingBuffer)
-        ) {
+        // wait for the completing chunk without arming the short ESC timer
+        // (emitting them raw would leak report bytes into the composer), but
+        // cap buffered length so an unterminated sequence cannot grow without
+        // bound or permanently deadlock subsequent keyboard input.
+        const incompleteMouse = consumeSgrMouseSequence(pendingBuffer) === undefined;
+        const incompleteOsc = isIncompleteOsc(pendingBuffer);
+        if (incompleteMouse || incompleteOsc) {
+          const maxPending = incompleteOsc
+            ? MAX_INCOMPLETE_OSC_CHARS
+            : MAX_INCOMPLETE_MOUSE_CHARS;
+          if (pendingBuffer.length > maxPending) {
+            pendingBuffer = "";
+          }
           return;
         }
         if (pendingBuffer === "\x1b") {
@@ -1262,6 +1278,7 @@ export function createRawInputDecoder(
   decodeFn.destroy = () => {
     clearTimer();
     pendingBuffer = "";
+    decoder.decode();
   };
   decodeFn.hasPendingInput = () => pendingBuffer.length > 0;
 

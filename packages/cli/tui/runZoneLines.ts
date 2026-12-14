@@ -335,9 +335,6 @@ function runZoneFacts(
  */
 export type RunZoneLayout = { columns?: number; rows?: number; maxEntries?: number };
 
-export const RUN_ZONE_COMPACT_ROWS = 16;
-export const RUN_ZONE_TINY_ROWS = 10;
-
 export function resolveRunZoneMaxRows(maxRows: number, rows?: number): number {
   if (typeof rows !== "number" || !Number.isFinite(rows)) return maxRows;
   return Math.min(maxRows, preferredTopTaskEntries(rows));
@@ -628,15 +625,6 @@ export function procZoneLeadIcon(proc: RunZoneProc): string {
   if (status === "killed") return "⊘";
   if (status === "exited") return (proc.exitCode ?? 0) === 0 ? "✓" : "✗";
   return PROC_ZONE_ICON;
-}
-
-/**
- * 残留窗口时长：失败比成功留得久。仍在跑返回 0（不进入残留集合）。
- */
-export function procLingerMs(proc: RunZoneProc): number {
-  if (!procZoneFinished(proc)) return 0;
-  const failed = proc.status === "killed" || (proc.exitCode ?? 0) !== 0;
-  return failed ? PROC_LINGER_FAILURE_MS : PROC_LINGER_SUCCESS_MS;
 }
 
 /**

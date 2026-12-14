@@ -39,10 +39,6 @@ export function writeOAuthCredential(
   throw new Error("oauthTokenStore.writeOAuthCredential is not available in browser");
 }
 
-export function deleteOAuthCredential(_provider: OAuthProvider): void {
-  // no-op
-}
-
 export async function resolveFreshAccessToken(
   _provider: OAuthProvider,
   _refresh?: OAuthRefreshFn,

@@ -66,29 +66,6 @@ export function dimCliText(text: string, enabled = resolveCliColorEnabled()) {
   return styleCliText(text, "dim", enabled);
 }
 
-export function styleCliSegment(
-  text: string,
-  options: { fg?: CliTextStyle; bg?: CliBgStyle },
-  enabled = resolveCliColorEnabled()
-) {
-  if (!enabled || !text) return text;
-  const codes: string[] = [];
-  if (options.fg) codes.push(ANSI_FG[options.fg]);
-  if (options.bg) codes.push(ANSI_BG[options.bg]);
-  if (codes.length === 0) return text;
-  return `${codes.join("")}${text}${RESET}`;
-}
-
-export function composeCliStyledText(
-  parts: Array<{ text: string; style?: CliTextStyle | CliBgStyle }>,
-  enabled = resolveCliColorEnabled()
-) {
-  if (!enabled) return parts.map((part) => part.text).join("");
-  return parts
-    .map((part) => (part.style ? styleCliText(part.text, part.style, true) : part.text))
-    .join("");
-}
-
 const OSC8_OPEN = "\x1b]8;;";
 const OSC8_CLOSE = "\x1b\\";
 

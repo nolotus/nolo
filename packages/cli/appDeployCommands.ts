@@ -13,6 +13,8 @@ import {
 } from "./appCommandShared";
 import { t } from "./tui/i18n";
 
+const VALID_FRAMEWORKS = new Set(["worker", "react-spa", "nolo-react"]);
+
 function printAppDeployUsage() {
   process.stdout.write(`Usage:
   nolo app deploy --name <name> [--code <text> | --code-file <path> | --files <json>]
@@ -52,6 +54,12 @@ export function parseDeployArgs(args: string[]): {
   const codeFile = readOption(args, "--code-file");
   const filesFlag = readOption(args, "--files");
   const framework = readOption(args, "--framework");
+  if (framework && !VALID_FRAMEWORKS.has(framework)) {
+    return {
+      body: {},
+      error: `Invalid --framework "${framework}". Expected "worker", "react-spa", or "nolo-react".`,
+    };
+  }
   const spaceId = readOption(args, "--space-id");
   const target = readOption(args, "--target");
   if (target && target !== "production" && target !== "preview") {
@@ -70,9 +78,9 @@ export function parseDeployArgs(args: string[]): {
       code = readFileSync(codeFile, "utf-8");
     } catch (error) {
       return {
-      body: {},
-      error: t("app.deploy.error.codeFileUnreadable", (error as Error).message),
-    };
+        body: {},
+        error: t("app.deploy.error.codeFileUnreadable", (error as Error).message),
+      };
     }
   }
 
@@ -83,15 +91,27 @@ export function parseDeployArgs(args: string[]): {
       if (!Array.isArray(parsed)) {
         return { body: {}, error: t("app.deploy.error.filesMustBeArray") };
       }
-      files = parsed.map((f: Record<string, unknown>) => ({
-        name: String(f.name ?? ""),
-        code: String(f.code ?? ""),
-      }));
+      const normalizedFiles: Array<{ name: string; code: string }> = [];
+      for (let i = 0; i < parsed.length; i += 1) {
+        const entry = parsed[i];
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          return { body: {}, error: `Invalid --files entry at index ${i}: expected { name, code } object.` };
+        }
+        const record = entry as Record<string, unknown>;
+        if (typeof record.name !== "string" || record.name.trim().length === 0) {
+          return { body: {}, error: `Invalid --files entry at index ${i}: "name" must be a non-empty string.` };
+        }
+        if (typeof record.code !== "string") {
+          return { body: {}, error: `Invalid --files entry at index ${i}: "code" must be a string.` };
+        }
+        normalizedFiles.push({ name: record.name.trim(), code: record.code });
+      }
+      files = normalizedFiles;
     } catch (error) {
       return {
-      body: {},
-      error: t("app.deploy.error.filesParseFailed", (error as Error).message),
-    };
+        body: {},
+        error: t("app.deploy.error.filesParseFailed", (error as Error).message),
+      };
     }
   }
 

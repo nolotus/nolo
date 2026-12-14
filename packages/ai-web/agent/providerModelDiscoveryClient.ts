@@ -48,6 +48,7 @@ export type FetchDiscoveredModelsArgs = {
   token: string;
   presetId: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 };
 
 /**
@@ -99,9 +100,13 @@ export async function fetchDiscoveredModels(
   const base = (args.serverOrigin ?? "").replace(/\/+$/, "");
   if (!base) return null;
 
+  if (args.signal?.aborted) return null;
+
   const fetchImpl = args.fetchImpl ?? fetch;
   try {
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    args.signal?.addEventListener("abort", onExternalAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), 20_000);
     let res: Response;
     try {
@@ -116,6 +121,7 @@ export async function fetchDiscoveredModels(
       });
     } finally {
       clearTimeout(timer);
+      args.signal?.removeEventListener("abort", onExternalAbort);
     }
     if (!res.ok) return null;
     const body = (await res.json()) as Record<string, unknown>;

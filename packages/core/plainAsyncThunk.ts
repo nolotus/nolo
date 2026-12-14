@@ -6,10 +6,6 @@
  *   `.pending`/`.fulfilled`/`.rejected` action creators, `.match(action)`,
  *   `rejectWithValue(value)`, and `.unwrap()`.
  */
-export type PlainThunkPromise<R> = Promise<R> & {
-  unwrap: () => Promise<R>;
-};
-
 export type PlainThunkApi<S = any, D = any, E = any> = {
   dispatch: D;
   getState: () => S;

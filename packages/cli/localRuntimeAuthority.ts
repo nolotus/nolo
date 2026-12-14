@@ -5,7 +5,6 @@ import path from "node:path";
 import type { SecureContextOptions } from "node:tls";
 
 import { toErrorMessage } from "core/errorMessage";
-import { resolveServerStoreDriver, resolveSqliteFilePath } from "../database-engine/serverStoreFactory";
 import {
   createCliAuthorityBrokerClient,
   createCliAuthorityBrokerSocketInvoker,
@@ -31,7 +30,7 @@ import {
   resolveCliAuthorityBrokerMetadataPath,
 } from "../database-engine/cliAuthorityStoreDriver";
 import { isLevelLockError } from "../database/levelLockError";
-import { resolveNoloHome } from "../database-engine/dbPath";
+import { resolveCliLocalRuntimeDbPath } from "./localRuntimeDb";
 import type {
   AuthorityBatchOperation,
   AuthorityIteratorOptions,
@@ -84,17 +83,6 @@ function isCliAuthorityLockError(error: unknown) {
 
 async function sleep(ms: number) {
   await new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function resolveCliLocalRuntimeDbPath(options: ResolveCliLocalRuntimeAuthorityOptions = {}) {
-  return path.join(
-    resolveNoloHome({
-      env: options.env,
-      homeDir: options.homeDir,
-    }),
-    "data",
-    "leveldb"
-  );
 }
 
 const DEFAULT_ATTACH_BACKOFF_MS = [100, 200, 400, 800] as const;
@@ -151,16 +139,63 @@ const defaultCliAuthorityBrokerConnectDeps: CliAuthorityBrokerConnectDeps = {
   useFastPath: true,
 };
 
+function normalizePathForCompare(filePath: string): string {
+  return process.platform === "win32" ? filePath.toLowerCase() : filePath;
+}
+
+function resolvePathSafe(targetPath: string): string {
+  const abs = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(abs);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const parent = path.dirname(abs);
+    if (parent !== abs && fs.existsSync(parent)) {
+      return path.join(fs.realpathSync(parent), path.basename(abs));
+    }
+    return abs;
+  }
+}
+
+function isLegacyLevelDbSibling(liveLocation: string, expectedDbPath: string): boolean {
+  try {
+    const liveDir = path.dirname(path.resolve(liveLocation));
+    const expectedDir = path.dirname(path.resolve(expectedDbPath));
+    const resolvedLiveDir = fs.existsSync(liveDir) ? fs.realpathSync(liveDir) : liveDir;
+    const resolvedExpectedDir = fs.existsSync(expectedDir) ? fs.realpathSync(expectedDir) : expectedDir;
+    const sameParent =
+      normalizePathForCompare(resolvedLiveDir) === normalizePathForCompare(resolvedExpectedDir);
+    return (
+      sameParent &&
+      normalizePathForCompare(path.basename(liveLocation)) === "leveldb" &&
+      normalizePathForCompare(path.basename(expectedDbPath)) === "authority.sqlite"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function verifyBrokerDatabase(args: { endpoint: string; metadataPath: string; dbPath: string }, liveLocation?: string) {
-  const expectedRaw =
-    resolveServerStoreDriver() === "sqlite"
-      ? resolveSqliteFilePath(args.dbPath)
-      : args.dbPath;
-  const expected = fs.existsSync(expectedRaw)
-    ? fs.realpathSync(expectedRaw)
-    : path.join(fs.realpathSync(path.dirname(expectedRaw)), path.basename(expectedRaw));
-  if (typeof liveLocation !== "string" || fs.realpathSync(liveLocation) !== expected) {
-    throw new Error(`Authority broker at ${args.endpoint} does not match the requested database ${expectedRaw}`);
+  const expected = resolvePathSafe(args.dbPath);
+  if (typeof liveLocation === "string" && isLegacyLevelDbSibling(liveLocation, expected)) {
+    throw Object.assign(
+      new Error(`Authority broker at ${args.endpoint} is still serving legacy LevelDB at ${liveLocation}; upgrading to ${args.dbPath}`),
+      { code: "BROKER_PROTOCOL_OUTDATED" },
+    );
+  }
+  let resolvedLive: string | undefined;
+  if (typeof liveLocation === "string") {
+    try {
+      resolvedLive = resolvePathSafe(liveLocation);
+    } catch {
+      resolvedLive = undefined;
+    }
+  }
+  if (
+    resolvedLive === undefined ||
+    normalizePathForCompare(resolvedLive) !== normalizePathForCompare(expected)
+  ) {
+    throw new Error(`Authority broker at ${args.endpoint} does not match the requested database ${args.dbPath}`);
   }
 }
 
@@ -168,6 +203,7 @@ export type BrokerUpgradeMetadata = {
   pid: number;
   supervisorPid?: number;
   protocolVersion: unknown;
+  location?: string;
 };
 
 function readBrokerUpgradeMetadata(args: { endpoint: string; metadataPath: string }): BrokerUpgradeMetadata | undefined {
@@ -178,6 +214,7 @@ function readBrokerUpgradeMetadata(args: { endpoint: string; metadataPath: strin
       pid: metadata.pid,
       supervisorPid: isBrokerPid(metadata.supervisorPid) ? metadata.supervisorPid : undefined,
       protocolVersion: metadata.protocolVersion === undefined ? 1 : metadata.protocolVersion,
+      location: typeof metadata.location === "string" ? metadata.location : undefined,
     };
   } catch {
     return undefined;
@@ -200,12 +237,41 @@ function brokerPidHasExited(pid: number): boolean {
 function findLegacyBrokerOwner(args: { endpoint: string; metadataPath: string; dbPath: string }): number | undefined {
   try {
     const metadata = JSON.parse(fs.readFileSync(args.metadataPath, "utf8"));
-    const owner = JSON.parse(fs.readFileSync(`${args.dbPath}.owner`, "utf8"));
-    if (metadata.transportSecurity !== undefined || metadata.supervisorPid !== undefined || metadata.endpoint !== args.endpoint ||
-        !Number.isInteger(metadata.pid) || metadata.pid <= 0 || owner.pid !== metadata.pid ||
-        fs.realpathSync(metadata.location) !== fs.realpathSync(args.dbPath)) return undefined;
-    process.kill(metadata.pid, 0);
-    return metadata.pid;
+    if (
+      metadata.transportSecurity !== undefined ||
+      metadata.supervisorPid !== undefined ||
+      metadata.endpoint !== args.endpoint ||
+      !Number.isInteger(metadata.pid) ||
+      metadata.pid <= 0 ||
+      typeof metadata.location !== "string"
+    ) {
+      return undefined;
+    }
+    const candidateDbPaths = [args.dbPath];
+    const legacySiblingPath = path.join(path.dirname(args.dbPath), "leveldb");
+    if (
+      normalizePathForCompare(legacySiblingPath) !== normalizePathForCompare(args.dbPath) &&
+      isLegacyLevelDbSibling(metadata.location, args.dbPath)
+    ) {
+      candidateDbPaths.push(legacySiblingPath);
+    }
+    const resolvedMetaLocation = resolvePathSafe(metadata.location);
+    for (const candidateDbPath of candidateDbPaths) {
+      try {
+        const owner = JSON.parse(fs.readFileSync(`${candidateDbPath}.owner`, "utf8"));
+        if (
+          owner.pid === metadata.pid &&
+          normalizePathForCompare(resolvedMetaLocation) ===
+            normalizePathForCompare(resolvePathSafe(candidateDbPath))
+        ) {
+          process.kill(metadata.pid, 0);
+          return metadata.pid;
+        }
+      } catch {
+        // Try next candidate owner file.
+      }
+    }
+    return undefined;
   } catch {
     return undefined;
   }
@@ -220,7 +286,30 @@ function isOutdatedBrokerProtocolError(error: unknown): boolean {
 }
 
 function readProcessCommandLine(pid: number): string | undefined {
-  if (process.platform === "win32") return undefined;
+  if (process.platform === "win32") {
+    try {
+      const sysRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+      const psExe = path.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const output = execFileSync(
+        psExe,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue).CommandLine`,
+        ],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 5_000,
+          windowsHide: true,
+        },
+      ).trim();
+      return output || undefined;
+    } catch {
+      return undefined;
+    }
+  }
   try {
     const output = execFileSync("ps", ["-ww", "-p", String(pid), "-o", "args="], {
       encoding: "utf8",
@@ -238,7 +327,10 @@ export function isVerifiedBrokerOwnerCommandLine(
   expected: { endpoint: string; commandToken: "__authority-broker-supervise" | "__authority-broker" },
 ): boolean {
   if (!cmdLine) return false;
-  const tokens = cmdLine.trim().split(/\s+/);
+  const tokens = cmdLine
+    .trim()
+    .split(/\s+/)
+    .map((token) => token.replace(/^["']|["']$/g, ""));
   const idx = tokens.indexOf(expected.commandToken);
   return idx > 0 && tokens[idx + 1] === expected.endpoint;
 }
@@ -267,13 +359,19 @@ export async function stopVerifiedOutdatedBrokerProcess(
   const pollMs = options?.pollMs ?? DEFAULT_OUTDATED_BROKER_POLL_MS;
 
   const metadata = readMetadata();
+  const isOutdatedProtocol =
+    metadata !== undefined &&
+    typeof metadata.protocolVersion === "number" &&
+    Number.isInteger(metadata.protocolVersion) &&
+    metadata.protocolVersion >= 1 &&
+    metadata.protocolVersion < CLI_AUTHORITY_BROKER_PROTOCOL_VERSION;
+  const isLegacyLocation =
+    metadata?.location !== undefined &&
+    isLegacyLevelDbSibling(metadata.location, args.dbPath);
   if (
     !metadata ||
     !isBrokerPid(metadata.pid) ||
-    typeof metadata.protocolVersion !== "number" ||
-    !Number.isInteger(metadata.protocolVersion) ||
-    metadata.protocolVersion < 1 ||
-    metadata.protocolVersion >= CLI_AUTHORITY_BROKER_PROTOCOL_VERSION
+    (!isOutdatedProtocol && !isLegacyLocation)
   ) {
     return false;
   }
@@ -291,8 +389,11 @@ export async function stopVerifiedOutdatedBrokerProcess(
     return false;
   }
 
+  const upgradeReason = isOutdatedProtocol
+    ? `protocol ${metadata.protocolVersion} < ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION}`
+    : `legacy LevelDB location ${metadata.location}`;
   getLogger("cli.authorityBroker").info(
-    `Stopping outdated CLI Authority Broker (protocol ${metadata.protocolVersion} < ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION}, PID ${ownerPid}) at ${args.endpoint} for seamless upgrade`,
+    `Stopping outdated CLI Authority Broker (${upgradeReason}, PID ${ownerPid}) at ${args.endpoint} for seamless upgrade`,
   );
 
   try {
@@ -303,12 +404,35 @@ export async function stopVerifiedOutdatedBrokerProcess(
     }
   }
 
+  let signaledOrphanWorker = false;
   const deadline = Date.now() + timeoutMs;
   while (true) {
     const ownerGone = hasExited(ownerPid);
     const workerGone = ownerPid === metadata.pid ? ownerGone : hasExited(metadata.pid);
     if (ownerGone && workerGone) {
       return true;
+    }
+    if (
+      process.platform === "win32" &&
+      ownerGone &&
+      !workerGone &&
+      !signaledOrphanWorker &&
+      ownerPid !== metadata.pid
+    ) {
+      signaledOrphanWorker = true;
+      const workerCmdLine = readCommandLine(metadata.pid);
+      if (
+        isVerifiedBrokerOwnerCommandLine(workerCmdLine, {
+          endpoint: args.endpoint,
+          commandToken: "__authority-broker",
+        })
+      ) {
+        try {
+          signalProcess(metadata.pid, "SIGTERM");
+        } catch {
+          // Worker may already have exited.
+        }
+      }
     }
     if (Date.now() >= deadline) {
       return false;
@@ -333,7 +457,12 @@ export async function connectCliAuthorityBroker(args: {
     deps.restartOutdatedBroker ??
     ((target) => stopVerifiedOutdatedBrokerProcess(target, { sleepFn: deps.sleep }));
 
-  async function connectClient(allowOutdatedRestart: boolean): Promise<AuthorityStore> {
+  type ConnectedBrokerClient = {
+    client: AuthorityStore;
+    closeInvoker: () => void;
+  };
+
+  async function connectClient(allowOutdatedRestart: boolean): Promise<ConnectedBrokerClient> {
     const invoke = createCliAuthorityBrokerSocketInvoker({ endpoint: args.endpoint, tls: args.tls });
     const readBrokerProcess = () => readBrokerUpgradeMetadata(args);
     const clientOptions = { endpoint: args.endpoint, invoke, readBrokerProcess };
@@ -482,7 +611,8 @@ export async function connectCliAuthorityBroker(args: {
     };
 
     try {
-      return await runConnectFlow();
+      const connected = await runConnectFlow();
+      return { client: connected, closeInvoker: () => invoke.close?.() };
     } catch (error) {
       if (allowOutdatedRestart && isOutdatedBrokerProtocolError(error)) {
         invoke.close?.();
@@ -495,42 +625,87 @@ export async function connectCliAuthorityBroker(args: {
     }
   }
 
-  let client = await connectClient(true);
+  let active = await connectClient(true);
   let reconnecting: Promise<AuthorityStore> | null = null;
 
-  async function reconnect() {
-    reconnecting ??= connectClient(true);
-    try {
-      client = await reconnecting;
-      return client;
-    } finally {
-      reconnecting = null;
-    }
+  async function reconnect(failedClient: AuthorityStore) {
+    if (active.client !== failedClient) return active.client;
+    reconnecting ??= connectClient(true)
+      .then((next) => {
+        const previous = active;
+        active = next;
+        previous.closeInvoker();
+        return next.client;
+      })
+      .finally(() => {
+        reconnecting = null;
+      });
+    return reconnecting;
   }
 
   async function runWithSelfHealing<T>(
     operation: (activeClient: AuthorityStore) => Promise<T>
   ): Promise<T> {
+    const attemptClient = active.client;
     try {
-      return await operation(client);
+      return await operation(attemptClient);
     } catch (error) {
       if (!isCliAuthorityBrokerUnavailableError(error)) throw error;
-      const recoveredClient = await reconnect();
+      const recoveredClient = await reconnect(attemptClient);
       return operation(recoveredClient);
     }
   }
 
   const wrappedStore: AuthorityStore = {
+    get capabilities() {
+      return active.client.capabilities;
+    },
     get location() {
-      return client.location;
+      return active.client.location;
     },
     get status() {
-      return client.status;
+      return active.client.status;
     },
     open: () => runWithSelfHealing((activeClient) => activeClient.open()),
-    close: () => runWithSelfHealing((activeClient) => activeClient.close()),
+    async close() {
+      const current = active;
+      try {
+        await current.client.close();
+      } finally {
+        current.closeInvoker();
+      }
+    },
     get: (key: string) =>
       runWithSelfHealing((activeClient) => activeClient.get(key)),
+    batchGet: (keys: string[]) =>
+      runWithSelfHealing((activeClient) => {
+        if (typeof activeClient.batchGet === "function") {
+          return activeClient.batchGet(keys);
+        }
+        return Promise.all(
+          keys.map(async (key) => {
+            try {
+              const value = await activeClient.get(key);
+              return value === undefined
+                ? { ok: false as const, error: { code: "NOT_FOUND", message: "Key not found" } }
+                : { ok: true as const, value };
+            } catch (error) {
+              if (isCliAuthorityBrokerUnavailableError(error)) {
+                throw error;
+              }
+              return {
+                ok: false as const,
+                error: {
+                  code: typeof (error as { code?: unknown })?.code === "string"
+                    ? (error as { code: string }).code
+                    : "BROKER_INTERNAL_ERROR",
+                  message: toErrorMessage(error),
+                },
+              };
+            }
+          }),
+        );
+      }),
     conditionalPut: (key: string, expectedRevision: number | null, value: unknown) =>
       runWithSelfHealing((activeClient) => {
         if (!activeClient.conditionalPut) {
@@ -570,17 +745,25 @@ export async function connectCliAuthorityBroker(args: {
         let lastYieldedKey: string | undefined;
         let skipResumeKey = false;
         let recovered = false;
+        let yieldedCount = 0;
+        const hasFiniteLimit =
+          typeof options.limit === "number" && Number.isSafeInteger(options.limit) && options.limit >= 0;
 
         while (true) {
+          const attemptClient = active.client;
           try {
-            for await (const entry of client.iterator(activeOptions)) {
+            for await (const entry of attemptClient.iterator(activeOptions)) {
               if (skipResumeKey && entry[0] === lastYieldedKey) {
                 skipResumeKey = false;
                 continue;
               }
               skipResumeKey = false;
               lastYieldedKey = entry[0];
+              yieldedCount += 1;
               yield entry;
+              if (hasFiniteLimit && yieldedCount >= options.limit!) {
+                return;
+              }
             }
             return;
           } catch (error) {
@@ -591,21 +774,29 @@ export async function connectCliAuthorityBroker(args: {
               throw error;
             }
             recovered = true;
-            await reconnect();
+            await reconnect(attemptClient);
+            const remainingLimit = hasFiniteLimit ? Math.max(0, options.limit! - yieldedCount) : undefined;
+            if (remainingLimit === 0) {
+              return;
+            }
             if (lastYieldedKey === undefined) {
-              activeOptions = options;
+              activeOptions = remainingLimit !== undefined ? { ...options, limit: remainingLimit } : options;
               continue;
             }
             if (options.reverse) {
+              const { lte: _dropLte, ...rest } = options;
               activeOptions = {
-                ...options,
+                ...rest,
                 lt: lastYieldedKey,
+                ...(remainingLimit !== undefined ? { limit: remainingLimit } : {}),
               };
               continue;
             }
             activeOptions = {
               ...options,
               gte: lastYieldedKey,
+              // Account for the inclusive resume key that will be skipped on the first yielded entry.
+              ...(remainingLimit !== undefined ? { limit: remainingLimit + 1 } : {}),
             };
             skipResumeKey = true;
           }

@@ -34,3 +34,4 @@ export * from "./resourceEventContract";
 export * from "./deploymentCompatibilityContract";
 export * from "./projectPackageContract";
 export * from "./publicModelsApi";
+export * from "./skillPackageApi";

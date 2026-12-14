@@ -542,11 +542,3 @@ export const getModelInfo = (modelName: string): ModelWithProvider | null => {
 // 输出上限的真值在 provider 手里。agent 没显式配 max_tokens 时就不要发这个参数，让 provider
 // 用自己的默认；需要控制的场景走 agent 高级设置里的显式 max_tokens。
 // 截断本身由 finish_reason === "length" 上报（见 packages/agent-runtime/types.ts）。
-
-/**
- * 获取模型是否支持视觉
- */
-export const getModelHasVision = (modelName: string): boolean => {
-  const model = getModelInfo(modelName);
-  return model?.hasVision ?? false;
-};

@@ -4,7 +4,7 @@ import { asTrimmedString } from "core/trimmedString";
 import { resolveSelectOptions } from "./selectCellUtils";
 import type { TableColumn, TableMeta, TableView } from "./types";
 
-export const NOLO_TASK_BOARD_TABLE_ID = "01KWSK4Q4TESXQ06SW39JN2TTJ";
+const NOLO_TASK_BOARD_TABLE_ID = "01KWSK4Q4TESXQ06SW39JN2TTJ";
 
 export type TableDisplayMode =
   | { type: "grid" }

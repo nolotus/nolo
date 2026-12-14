@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./SpaceMembers.css";
 import React, { useEffect, useState } from "react";
 import { useParams } from "app-contracts/routing";
@@ -53,6 +54,7 @@ const roleDescriptionMap: Record<MemberRole, string> = {
 };
 
 const SpaceMembers: React.FC = () => {
+  useRouteStylesheet("space-pages.css");
   const { spaceId } = useParams<"spaceId">();
   const dispatch = useAppDispatch();
 

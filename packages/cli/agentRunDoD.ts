@@ -105,14 +105,3 @@ export function runDoDCommands(
   return commands.map((cmd) => executeDoDCommand(cmd, cwd, deps));
 }
 
-/** `3/3 passed` / `2/3 passed (1 failed)`——给唤醒消息用的一行摘要。 */
-export function summarizeDoDResults(
-  results: readonly DoDCommandResult[] | undefined
-): string | undefined {
-  if (!results || results.length === 0) return undefined;
-  const passed = results.filter((r) => r.exitCode === 0).length;
-  const failed = results.length - passed;
-  return failed === 0
-    ? `${passed}/${results.length} passed`
-    : `${passed}/${results.length} passed (${failed} failed)`;
-}

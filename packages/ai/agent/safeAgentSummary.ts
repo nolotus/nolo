@@ -2,6 +2,7 @@ import { resolveModelTier, type ModelTier } from "./dispatchSelectionPolicy";
 import { fnv1a32Hex } from "core/fnv1a32";
 import { isOAuthApiKeyRef } from "agent-runtime/serverProxyPolicy";
 import { isPlatformPaidAgentCall } from "./platformPaidCall";
+import { isCliProvider } from "./cliProviders";
 import { isOwnedAgentKey, ownedAgentKey, publicAgentKey } from "core/prefix";
 import {
   compareAgentSelection,
@@ -289,6 +290,10 @@ function safeTimestamp(val: unknown): number | string | null {
   return null;
 }
 
+function asOptionalTrimmed(val: unknown): string | undefined {
+  return typeof val === "string" && val.trim() ? val.trim() : undefined;
+}
+
 function parseAgentRecordId(privateKey?: string, explicitId?: string): string | null {
   if (explicitId && typeof explicitId === "string" && explicitId.trim()) {
     return explicitId.trim();
@@ -538,8 +543,22 @@ export function toSafeAgentSummary(
     (typeof record?.apiKeyRef === "string" && record.apiKeyRef ? record.apiKeyRef : undefined) ??
     (typeof record?.credentialRef === "string" && record.credentialRef ? record.credentialRef : undefined);
   const credInfo = deriveCredentialGroup(record?.credentialGroup ?? rawCredRef);
-  const credentialGroup = record?.credentialGroup ?? credInfo?.credentialGroup;
-  const credentialKind = record?.credentialKind ?? credInfo?.credentialKind;
+  const baseCredentialGroup = record?.credentialGroup ?? credInfo?.credentialGroup;
+  const baseCredentialKind = record?.credentialKind ?? credInfo?.credentialKind;
+  const providerId = provider?.trim().toLowerCase();
+  const explicitCli = cliProvider?.trim().toLowerCase();
+  const fallbackCli = apiSource?.trim().toLowerCase() === "cli" ? providerId : undefined;
+  const confirmedCli =
+    (explicitCli && isCliProvider(explicitCli) ? explicitCli : undefined) ??
+    (fallbackCli && isCliProvider(fallbackCli) ? fallbackCli : undefined);
+  const cliCredInfo =
+    baseCredentialGroup === undefined &&
+    !asOptionalTrimmed(record?.customProviderUrl) &&
+    confirmedCli
+      ? { credentialGroup: `cli:${confirmedCli}`, credentialKind: "oauth" as const }
+      : undefined;
+  const credentialGroup = baseCredentialGroup ?? cliCredInfo?.credentialGroup;
+  const credentialKind = baseCredentialKind ?? cliCredInfo?.credentialKind;
 
   const rawQuota: AgentQuota | undefined = record?.quota;
   const snapshot = rawQuota && Array.isArray(rawQuota.windows) && Number.isFinite(rawQuota.observedAt)
@@ -547,7 +566,6 @@ export function toSafeAgentSummary(
   const ref = typeof rawCredRef === "string" ? rawCredRef.trim().toLowerCase() : undefined;
   const group = typeof credentialGroup === "string" ? credentialGroup.trim().toLowerCase() : undefined;
   const oauthChannel = isOAuthApiKeyRef(ref) ? ref : isOAuthApiKeyRef(group) ? group : undefined;
-  const providerId = provider?.trim().toLowerCase();
   const channel = oauthChannel ?? (providerId === "google-antigravity" ? "antigravity" : providerId);
   const platformChannel = apiSource === "platform" ||
     (providerId === "nolo" && !oauthChannel && apiSource !== "custom");

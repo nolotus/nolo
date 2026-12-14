@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import {
   useCallback,
   useEffect,
@@ -39,7 +40,16 @@ import {
   type AgentSourceDescriptor,
 } from "ai/agent/agentSourceDescriptors";
 import { scanInstalledClis } from "ai/agent/cliChatClient";
-import type { CliProvider } from "ai/agent/cliProviders";
+import {
+  CLI_PROVIDER_DISPLAY_LABELS,
+  type CliProvider,
+} from "ai/agent/cliProviders";
+import {
+  CLI_WORK_AUTHORIZATION_OPTIONS,
+  applyCliWorkAuthorizationToFormData,
+  planLocalCliAdoption,
+  type CliWorkAuthorizationPreset,
+} from "ai/agent/localCliAdoption";
 import { getIsDesktopApp } from "app/utils/env";
 import { writeLocalFirstOnboardingDismissed } from "app/localFirst/onboardingDismissed";
 import { createAgentKey } from "database/keys";
@@ -155,6 +165,7 @@ export function orderSourcesWithInstalledCli(
  * Still projects through agentSourceDescriptors (no second registry).
  */
 const LocalQuickCreateAgent = () => {
+  useRouteStylesheet("workspace-pages.css");
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -191,6 +202,11 @@ const LocalQuickCreateAgent = () => {
   const [startingChat, setStartingChat] = useState(false);
   const [installedClis, setInstalledClis] = useState<CliProvider[]>([]);
   const [cliScanBusy, setCliScanBusy] = useState(false);
+  const [cliAuthPreset, setCliAuthPreset] =
+    useState<CliWorkAuthorizationPreset>("workspace_guarded");
+  const [adoptingAll, setAdoptingAll] = useState(false);
+  const hasScannedCliRef = useRef(false);
+  const mountedRef = useRef(true);
   /** The wizard's step surface — the element that slides on a step change. */
   const stepPanelRef = useRef<HTMLDivElement | null>(null);
 
@@ -215,17 +231,26 @@ const LocalQuickCreateAgent = () => {
     [installedClis],
   );
 
-  // Desktop-only: once on CLI source step, probe local host (non-blocking).
   useEffect(() => {
-    if (step !== "source" || membershipAccess !== "cli") return;
-    if (!getIsDesktopApp()) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-    let cancelled = false;
+  // Desktop-only: probe local host once on path or CLI source step (non-blocking).
+  useEffect(() => {
+    if (step !== "path" && !(step === "source" && membershipAccess === "cli")) {
+      return;
+    }
+    if (!getIsDesktopApp() || hasScannedCliRef.current) return;
+    hasScannedCliRef.current = true;
+
     setCliScanBusy(true);
     localFirstLog("quickCreate.cliScan.start", {});
     void scanInstalledClis({ getState: () => store.getState() })
       .then((list) => {
-        if (cancelled) return;
+        if (!mountedRef.current) return;
         setInstalledClis(list);
         localFirstLog("quickCreate.cliScan.done", {
           count: list.length,
@@ -233,16 +258,12 @@ const LocalQuickCreateAgent = () => {
         });
       })
       .catch(() => {
-        if (cancelled) return;
+        if (!mountedRef.current) return;
         setInstalledClis([]);
       })
       .finally(() => {
-        if (!cancelled) setCliScanBusy(false);
+        if (mountedRef.current) setCliScanBusy(false);
       });
-
-    return () => {
-      cancelled = true;
-    };
   }, [membershipAccess, store, step]);
 
   const selected = useMemo(
@@ -420,13 +441,16 @@ const LocalQuickCreateAgent = () => {
           setBusy(false);
           return;
         }
-        const formData = projectAgentSourceFormData({
+        const baseFormData = projectAgentSourceFormData({
           sourceKey,
           name: displayName,
           apiKey: needsApiKey ? apiKey : null,
           model,
           customProviderUrl: baseUrl,
         });
+        const formData = isCli
+          ? applyCliWorkAuthorizationToFormData(baseFormData, cliAuthPreset)
+          : baseFormData;
         // 创建永远落在本机（owner="local"）；云同步是创建之后显式触发的独立动作。
         const agent = await dispatch(
           createAgent({
@@ -477,6 +501,8 @@ const LocalQuickCreateAgent = () => {
       ownerUserId,
       apiKey,
       needsApiKey,
+      isCli,
+      cliAuthPreset,
       displayName,
       model,
       baseUrl,
@@ -484,6 +510,82 @@ const LocalQuickCreateAgent = () => {
       t,
     ],
   );
+
+  const onAdoptAllClis = useCallback(async () => {
+    if (adoptingAll || installedClis.length === 0) return;
+    setAdoptingAll(true);
+    setError(null);
+    try {
+      const state = store.getState() as any;
+      const rawAgents = [
+        ...Object.values(state?.agent?.entities ?? {}),
+        ...Object.values(state?.db?.entities ?? {}),
+      ];
+      const existingAgents = rawAgents.filter(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(
+            entry &&
+              typeof entry === "object" &&
+              !(entry as any).deletedAt &&
+              (entry as any).isDeleted !== true &&
+              (entry as any)._deleted !== true &&
+              ((entry as any).type === "agent" ||
+                (entry as any).apiSource === "cli" ||
+                String((entry as any).dbKey ?? (entry as any).key ?? "").startsWith("agent-")),
+          ),
+      );
+      const plan = planLocalCliAdoption({
+        installedProviders: installedClis,
+        existingAgents,
+        authorizationPreset: cliAuthPreset,
+      });
+
+      let firstCreated: { dbKey: string; name: string } | null = null;
+      for (const item of plan.toCreate) {
+        const agent = await dispatch(
+          createAgent({
+            userId: ownerUserId,
+            formData: item.formData,
+            spaceId: undefined,
+          }) as any,
+        ).unwrap();
+        const agentDbKey = resolveAgentDbKey(agent as any, ownerUserId);
+        if (agentDbKey) {
+          markRecentlyCreated(agentDbKey);
+          if (!firstCreated) {
+            firstCreated = { dbKey: agentDbKey, name: item.name };
+          }
+        }
+      }
+
+      if (getIsDesktopApp() && typeof window !== "undefined") {
+        writeLocalFirstOnboardingDismissed(window.localStorage, true);
+      }
+
+      if (firstCreated) {
+        setCreatedAgent(firstCreated);
+      } else if (plan.skippedExisting.length > 0) {
+        const firstExisting = plan.skippedExisting[0]!;
+        const existingKey = firstExisting.existingKey.startsWith("agent-")
+          ? firstExisting.existingKey
+          : createAgentKey.private(ownerUserId, firstExisting.existingKey);
+        setCreatedAgent({
+          dbKey: existingKey,
+          name:
+            firstExisting.existingName ||
+            CLI_PROVIDER_DISPLAY_LABELS[firstExisting.cliProvider],
+        });
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : t("localFirst.quickCreate.failed", "创建失败，请重试");
+      setError(message);
+    } finally {
+      setAdoptingAll(false);
+    }
+  }, [adoptingAll, installedClis, store, cliAuthPreset, dispatch, ownerUserId, t]);
 
   /**
    * 显式云同步：直接复用生产适配器（内部调用 syncStandaloneAgentToAccount，
@@ -556,7 +658,7 @@ const LocalQuickCreateAgent = () => {
         ref={stepPanelRef}
       >
         <header className="local-quick-create__header">
-          {step !== "path" ? (
+          {step !== "path" || createdAgent ? (
             <button
               type="button"
               className="local-quick-create__back"
@@ -586,7 +688,7 @@ const LocalQuickCreateAgent = () => {
                       : t("localFirst.quickCreate.titleSource", "用哪一家？")
                     : t("localFirst.quickCreate.titleForm", "差不多好了")}
           </h1>
-          {step === "path" ? (
+          {step === "path" && !createdAgent ? (
             <p className="local-quick-create__desc">
               {t(
                 "localFirst.quickCreate.descPath",
@@ -626,12 +728,13 @@ const LocalQuickCreateAgent = () => {
         </header>
 
         {/* ── Step: path ── */}
-        {step === "path" ? (
-          <div
-            className="local-quick-create__intent-list"
-            data-testid="local-quick-create-path"
-            role="listbox"
-          >
+        {step === "path" && !createdAgent ? (
+          <>
+            <div
+              className="local-quick-create__intent-list"
+              data-testid="local-quick-create-path"
+              role="listbox"
+            >
             <button
               type="button"
               role="option"
@@ -681,6 +784,54 @@ const LocalQuickCreateAgent = () => {
               </span>
             </button>
           </div>
+          {installedClis.length > 0 ? (
+            <div
+              className="local-quick-create__adopt-banner"
+              data-testid="local-quick-create-adopt-banner"
+            >
+              <div className="local-quick-create__adopt-header">
+                <span className="local-quick-create__adopt-title">
+                  {`已检测到本机 CLI：${installedClis
+                    .map((p) => CLI_PROVIDER_DISPLAY_LABELS[p])
+                    .join("、")}`}
+                </span>
+              </div>
+              <div className="local-quick-create__auth-pills" role="group" aria-label="工作权限">
+                {CLI_WORK_AUTHORIZATION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={
+                      cliAuthPreset === opt.id
+                        ? "local-quick-create__auth-pill is-active"
+                        : "local-quick-create__auth-pill"
+                    }
+                    aria-pressed={cliAuthPreset === opt.id}
+                    title={opt.description}
+                    onClick={() => setCliAuthPreset(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {error ? (
+                <p className="local-quick-create__error" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <Button
+                type="button"
+                variant="secondary"
+                size="medium"
+                disabled={adoptingAll}
+                onClick={onAdoptAllClis}
+                data-testid="local-quick-create-adopt-all"
+              >
+                {adoptingAll ? "正在认领…" : "一键认领已检测 CLI"}
+              </Button>
+            </div>
+          ) : null}
+        </>
         ) : null}
 
         {/* ── Step: membership access ── */}
@@ -849,12 +1000,47 @@ const LocalQuickCreateAgent = () => {
             ) : null}
 
             {isCli ? (
-              <p
-                className="local-quick-create__defaults-hint"
-                data-testid="local-quick-create-cli-hint"
-              >
-                {selected.cliBinaryHint || selected.label}
-              </p>
+              <>
+                <p
+                  className="local-quick-create__defaults-hint"
+                  data-testid="local-quick-create-cli-hint"
+                >
+                  {selected.cliBinaryHint || selected.label}
+                </p>
+                <div
+                  className="local-quick-create__field"
+                  data-testid="local-quick-create-cli-auth"
+                >
+                  <span className="local-quick-create__label">工作权限</span>
+                  <div className="local-quick-create__auth-pills" role="group" aria-label="工作权限">
+                    {CLI_WORK_AUTHORIZATION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={
+                          cliAuthPreset === opt.id
+                            ? "local-quick-create__auth-pill is-active"
+                            : "local-quick-create__auth-pill"
+                        }
+                        aria-pressed={cliAuthPreset === opt.id}
+                        title={opt.description}
+                        onClick={() => setCliAuthPreset(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="local-quick-create__auth-desc">
+                    {
+                      (
+                        CLI_WORK_AUTHORIZATION_OPTIONS.find(
+                          (opt) => opt.id === cliAuthPreset,
+                        ) ?? CLI_WORK_AUTHORIZATION_OPTIONS[1]
+                      )?.description
+                    }
+                  </span>
+                </div>
+              </>
             ) : null}
 
             {needsApiKey ? (
@@ -1042,7 +1228,7 @@ const LocalQuickCreateAgent = () => {
           </div>
         ) : null}
 
-        {step === "path" ? (
+        {step === "path" && !createdAgent ? (
           <button
             type="button"
             className="local-quick-create__advanced"

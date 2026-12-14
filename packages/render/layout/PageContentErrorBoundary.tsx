@@ -80,6 +80,7 @@ class PageContentErrorBoundary extends Component<
     if (this.state.hasError) {
       return (
         <div
+          role="alert"
           data-error-boundary="page-content"
           style={{
             display: "flex",

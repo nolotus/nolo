@@ -232,16 +232,18 @@ export const validatePageEmbedExpansion = (input: {
   maxResources?: number;
 }): PageEmbedExpansionDecision => {
   const targetKey = input.targetKey.trim();
-  const maxDepth = Math.min(
-    Math.max(1, Math.floor(input.maxDepth ?? PAGE_EMBED_MAX_DEPTH)),
-    PAGE_EMBED_HARD_MAX_DEPTH,
-  );
-  const maxResources = Math.min(
-    Math.max(1, Math.floor(input.maxResources ?? PAGE_EMBED_MAX_RESOURCES)),
-    PAGE_EMBED_MAX_RESOURCES,
-  );
-  const currentDepth = Math.max(0, Math.floor(input.depth ?? Math.max(0, input.ancestorKeys.length - 1)));
-  const currentResolvedCount = Math.max(0, Math.floor(input.resolvedCount ?? 0));
+  const rawMaxDepth = Number.isFinite(input.maxDepth) ? input.maxDepth! : PAGE_EMBED_MAX_DEPTH;
+  const maxDepth = Math.min(Math.max(1, Math.floor(rawMaxDepth)), PAGE_EMBED_HARD_MAX_DEPTH);
+  const rawMaxResources = Number.isFinite(input.maxResources)
+    ? input.maxResources!
+    : PAGE_EMBED_MAX_RESOURCES;
+  const maxResources = Math.min(Math.max(1, Math.floor(rawMaxResources)), PAGE_EMBED_MAX_RESOURCES);
+  const rawDepth = Number.isFinite(input.depth)
+    ? input.depth!
+    : Math.max(0, input.ancestorKeys.length - 1);
+  const currentDepth = Math.max(0, Math.floor(rawDepth));
+  const rawResolvedCount = Number.isFinite(input.resolvedCount) ? input.resolvedCount! : 0;
+  const currentResolvedCount = Math.max(0, Math.floor(rawResolvedCount));
 
   if (input.ancestorKeys.includes(targetKey)) {
     return {
@@ -294,17 +296,19 @@ export const detectPageEmbedCycles = (
   edges: ReadonlyMap<string, readonly string[]> | Record<string, readonly string[]>,
   options: { maxDepth?: number; maxResources?: number } = {},
 ): PageEmbedGraphCheckResult => {
-  const maxDepth = Math.min(
-    Math.max(1, Math.floor(options.maxDepth ?? PAGE_EMBED_MAX_DEPTH)),
-    PAGE_EMBED_HARD_MAX_DEPTH,
-  );
-  const maxResources = Math.min(
-    Math.max(1, Math.floor(options.maxResources ?? PAGE_EMBED_MAX_RESOURCES)),
-    PAGE_EMBED_MAX_RESOURCES,
-  );
+  const rawMaxDepth = Number.isFinite(options.maxDepth) ? options.maxDepth! : PAGE_EMBED_MAX_DEPTH;
+  const maxDepth = Math.min(Math.max(1, Math.floor(rawMaxDepth)), PAGE_EMBED_HARD_MAX_DEPTH);
+  const rawMaxResources = Number.isFinite(options.maxResources)
+    ? options.maxResources!
+    : PAGE_EMBED_MAX_RESOURCES;
+  const maxResources = Math.min(Math.max(1, Math.floor(rawMaxResources)), PAGE_EMBED_MAX_RESOURCES);
 
-  const getNeighbors = (key: string): readonly string[] =>
-    edges instanceof Map ? (edges.get(key) ?? []) : ((edges as Record<string, readonly string[]>)[key] ?? []);
+  const getNeighbors = (key: string): readonly string[] => {
+    if (edges instanceof Map) return edges.get(key) ?? [];
+    return Object.prototype.hasOwnProperty.call(edges, key)
+      ? ((edges as Record<string, readonly string[]>)[key] ?? [])
+      : [];
+  };
 
   const cycles: string[][] = [];
   let maxDepthExceeded = false;

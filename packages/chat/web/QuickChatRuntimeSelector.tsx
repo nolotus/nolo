@@ -95,6 +95,7 @@ export const QuickChatRuntimeSelector: React.FC<
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     setIsLoadingMachines(true);
     setMachinesError(null);
 
@@ -102,6 +103,7 @@ export const QuickChatRuntimeSelector: React.FC<
       try {
         const res = await fetch(`${server}/api/machines`, {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
         if (!res.ok) {
           if (!cancelled) {
@@ -132,6 +134,7 @@ export const QuickChatRuntimeSelector: React.FC<
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [server, token, reloadToken]);
 

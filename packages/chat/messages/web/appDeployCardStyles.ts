@@ -97,17 +97,6 @@ export const appDeployCardStyles = stylex.create({
     lineHeight: 1,
     transition: "background 0.18s ease, color 0.18s ease, border-color 0.18s ease",
   },
-  btnPrimary: {
-    backgroundColor: {
-      default: "var(--primary)",
-      ":hover": "var(--primaryHover, var(--primary))",
-    },
-    color: "var(--primaryText, #fff)",
-    borderColor: {
-      default: "var(--primary)",
-      ":hover": "var(--primaryHover, var(--primary))",
-    },
-  },
   frameWrapper: {
     position: "relative",
     backgroundColor: "var(--surfaceInset, var(--backgroundGhost))",
@@ -146,17 +135,5 @@ export const appDeployCardStyles = stylex.create({
     animationTimingFunction: "linear",
     animationIterationCount: "infinite",
     color: "var(--primary)",
-  },
-  error: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    paddingTop: 12,
-    paddingBottom: 12,
-    paddingLeft: 14,
-    paddingRight: 14,
-    color: "var(--textTertiary)",
-    fontSize: "var(--fontSize-sm)",
-    backgroundColor: "var(--surfaceInset, var(--backgroundGhost))",
   },
 });

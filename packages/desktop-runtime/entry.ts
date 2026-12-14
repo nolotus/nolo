@@ -197,7 +197,10 @@ export const bootstrapServer = async (): Promise<void> => {
       prewarmDesktopRuntimeRoutes();
     }, PREWARM_DELAY_MS);
     prewarmTimer.unref?.();
-  })();
+  })().catch((error) => {
+    bootPromise = null;
+    throw error;
+  });
 
   return bootPromise;
 };

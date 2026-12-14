@@ -1,5 +1,5 @@
 import type { AgentRunGrant } from "../runGrant";
-import { clonePlainValue } from "../clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 import type { ExecutionTicket } from "../executionBackend";
 import { isDestructiveShellCommand } from "./destructiveShellPolicy";
 import { buildPrimaryExecutionTicket } from "./executionTicket";

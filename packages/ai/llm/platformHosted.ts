@@ -142,25 +142,6 @@ export const isPlatformHostedKimiK26Model = (
   model?: string | null,
 ): boolean => asTrimmedLowercaseString(model) === PLATFORM_HOSTED_KIMI_K26_MODEL;
 
-export const PLATFORM_HOSTED_KIMI_PRICE = {
-  input: toPlatformCredits(0.4), // 3.2 credits
-  // 缺了这一项时 calculatePrice 的 nolo 分支会退回 calculateSimpleCost，
-  // 把 cache_read_input_tokens 按 input 全价收 —— agentic 循环每轮重放整个
-  // 上下文，实测 92% 的 input 是缓存读取，等于按原价重复收 10 倍以上。
-  inputCacheHit: toPlatformCredits(0.04), // 0.32 credits
-  output: toPlatformCredits(3.0), // 24.0 credits (24 = 24)
-} as const;
-
-/**
- * Kimi K3 上游为 Baseten（inference.baseten.co，key 用 BASETEN_API_KEY，body model
- * https://www.baseten.co/library/kimi-k3/ ，2026-09-15）× 8 = 24 / 2.4 / 120 credits。
- */
-export const PLATFORM_HOSTED_KIMI_K3_PRICE = {
-  input: toPlatformCredits(3), // 24.0 credits
-  inputCacheHit: toPlatformCredits(0.3), // 2.4 credits
-  output: toPlatformCredits(15), // 120.0 credits
-} as const;
-
 /**
  * Kimi K3.1 Pro 上游同为 Baseten（key 用 BASETEN_API_KEY，body model 重映射为
  * https://www.baseten.co/pricing/ ，2026-11-18 抓取）× 8 = 16 / 1.6 / 80 credits。
@@ -184,8 +165,6 @@ export const isPlatformHostedGlmModel = (
   const m = asTrimmedLowercaseString(model);
   return m === PLATFORM_HOSTED_GLM_53_MODEL || m === PLATFORM_HOSTED_GLM_52_MODEL;
 };
-export const isPlatformHostedGlm52Model = isPlatformHostedGlmModel;
-export const isPlatformHostedGlm53Model = isPlatformHostedGlmModel;
 
 export const PLATFORM_HOSTED_GLM_PRICE = {
   input: 7.84, // 11.2 credits
@@ -522,17 +501,6 @@ export const PLATFORM_HOSTED_GEMINI_38_FLASH_PRICE = {
 } as const;
 
 /**
- * Gemini 2.5 Pro（平台托管语义）：直连 Google 官方原生 API（gemini-2.5-pro，
- * key 用 GEMINI_API_KEY / GOOGLE_API_KEY）。
- */
-export const PLATFORM_HOSTED_GEMINI_25_PRO_PRICE = {
-  input: toPlatformCredits(1.25), // 10.0 credits
-  output: toPlatformCredits(5.0), // 40.0 credits
-  cachingWrite: toPlatformCredits(0.3125), // 2.5 credits
-  cachingRead: toPlatformCredits(0.3125), // 2.5 credits
-} as const;
-
-/**
  * Gemini 4 Argon（平台托管语义）：直连 Google 官方原生 API（gemini-4-argon，
  * key 用 GEMINI_API_KEY / GOOGLE_API_KEY）。
  * × 8 = 16.0 / 80.0 / 0.8 credits（常量保留作历史只读重放）。
@@ -809,8 +777,6 @@ export const getPlatformHostedDeepSeekV4Price = (
     : PLATFORM_HOSTED_DEEPSEEK_FLASH_PEAK_PRICE;
 };
 
-export const getPlatformHostedDeepSeekPrice = getPlatformHostedDeepSeekV4Price;
-
 export const isPlatformHostedDeepSeekModel = (
   model?: string | null,
 ): boolean => {
@@ -824,7 +790,6 @@ export const isPlatformHostedDeepSeekModel = (
 
 export const isPlatformHostedDeepseekModel = isPlatformHostedDeepSeekModel;
 export const isPlatformHostedDeepSeekV4Model = isPlatformHostedDeepSeekModel;
-export const isPlatformHostedDeepseekFlashModel = isPlatformHostedDeepSeekModel;
 
 export const PLATFORM_HOSTED_DEEPSEEK_CHAT_COMPLETIONS_URL =
   "https://api.deepseek.com/chat/completions";

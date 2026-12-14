@@ -50,6 +50,7 @@ export const estimateTotalTokens = (texts: (string | undefined | null)[]): numbe
  * 例如：1500 -> "1.5k", 150000 -> "150k"
  */
 export const formatTokenCount = (count: number): string => {
+    if (!Number.isFinite(count) || count <= 0) return "0";
     if (count < 1000) return String(count);
     if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
     return `${Math.round(count / 1000)}k`;
@@ -59,7 +60,7 @@ export const formatTokenCount = (count: number): string => {
  * 计算 Token 使用百分比
  */
 export const calcTokenUsagePercent = (used: number, total: number): number => {
-    if (total <= 0) return 0;
+    if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0 || used <= 0) return 0;
     return Math.min(100, Math.round((used / total) * 100));
 };
 

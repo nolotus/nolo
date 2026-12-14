@@ -383,7 +383,11 @@ export function TabList<T>(props: TabListProps<T>) {
   return <RACTabList {...props} />;
 }
 
-export function Tab(props: TabProps) {
+export interface AppTabProps extends TabProps {
+  ref?: React.Ref<HTMLDivElement>;
+}
+
+export function Tab(props: AppTabProps) {
   return (
     <RACTab {...props}>
       {composeRenderProps(props.children, (children) => (

@@ -199,17 +199,32 @@ export function assertNoForbiddenAppAgentInputFields(raw: unknown): void {
       );
     }
   }
-  if (record.structuredInput && typeof record.structuredInput === "object" && !Array.isArray(record.structuredInput)) {
-    for (const key of Object.keys(record.structuredInput as Record<string, unknown>)) {
-      if (FORBIDDEN_INPUT_KEY_SET.has(key)) {
-        throw new AppAgentInvocationError(
-          "FORBIDDEN_FIELD",
-          `structuredInput cannot specify restricted field '${key}'.`,
-          403,
-          { field: `structuredInput.${key}` },
-        );
+  if (record.structuredInput && typeof record.structuredInput === "object") {
+    const visited = new WeakSet<object>();
+    const scanStructured = (value: unknown, pathPrefix: string): void => {
+      if (!value || typeof value !== "object") return;
+      if (visited.has(value)) return;
+      visited.add(value);
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i += 1) {
+          scanStructured(value[i], `${pathPrefix}[${i}]`);
+        }
+        return;
       }
-    }
+      for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+        const fieldPath = `${pathPrefix}.${key}`;
+        if (FORBIDDEN_INPUT_KEY_SET.has(key)) {
+          throw new AppAgentInvocationError(
+            "FORBIDDEN_FIELD",
+            `structuredInput cannot specify restricted field '${key}'.`,
+            403,
+            { field: fieldPath },
+          );
+        }
+        scanStructured(nested, fieldPath);
+      }
+    };
+    scanStructured(record.structuredInput, "structuredInput");
   }
 }
 
@@ -263,6 +278,16 @@ export interface NoloAppAgentSdk {
  *   const status = await nolo.getRun(handle.runId);
  *   await nolo.cancel(handle.runId);
  */
+function withValidatedRunId<T>(
+  runId: string,
+  fn: (trimmedRunId: string) => Promise<T>,
+): Promise<T> {
+  if (typeof runId !== "string" || !runId.trim()) {
+    return Promise.reject(new AppAgentInvocationError("INVALID_INPUT", "runId is required.", 400));
+  }
+  return fn(runId.trim());
+}
+
 export function createNoloAppAgentSdk(transport: AppAgentSdkTransport): NoloAppAgentSdk {
   return {
     agent(alias: string): NoloBoundAgentHandle {
@@ -273,30 +298,18 @@ export function createNoloAppAgentSdk(transport: AppAgentSdkTransport): NoloAppA
           return transport.run(validatedAlias, validatedInput);
         },
         getRun(runId: string) {
-          if (typeof runId !== "string" || !runId.trim()) {
-            return Promise.reject(new AppAgentInvocationError("INVALID_INPUT", "runId is required.", 400));
-          }
-          return transport.getRun(runId.trim(), validatedAlias);
+          return withValidatedRunId(runId, (id) => transport.getRun(id, validatedAlias));
         },
         cancel(runId: string) {
-          if (typeof runId !== "string" || !runId.trim()) {
-            return Promise.reject(new AppAgentInvocationError("INVALID_INPUT", "runId is required.", 400));
-          }
-          return transport.cancel(runId.trim(), validatedAlias);
+          return withValidatedRunId(runId, (id) => transport.cancel(id, validatedAlias));
         },
       };
     },
     getRun(runId: string) {
-      if (typeof runId !== "string" || !runId.trim()) {
-        return Promise.reject(new AppAgentInvocationError("INVALID_INPUT", "runId is required.", 400));
-      }
-      return transport.getRun(runId.trim());
+      return withValidatedRunId(runId, (id) => transport.getRun(id));
     },
     cancel(runId: string) {
-      if (typeof runId !== "string" || !runId.trim()) {
-        return Promise.reject(new AppAgentInvocationError("INVALID_INPUT", "runId is required.", 400));
-      }
-      return transport.cancel(runId.trim());
+      return withValidatedRunId(runId, (id) => transport.cancel(id));
     },
   };
 }

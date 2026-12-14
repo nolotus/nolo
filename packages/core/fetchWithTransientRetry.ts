@@ -13,6 +13,7 @@
  * packages/cli/client/localRuntimeFetchRetry.ts, which re-exports everything
  * here so existing CLI import paths keep working unchanged.
  */
+import { waitForAbortableDelay } from "./abortableDelay";
 import { toErrorMessage } from "./errorMessage";
 import {
   createDrainExhaustedResponse,
@@ -60,10 +61,28 @@ const RETRYABLE_HTTP_STATUSES = new Set([429, 503]);
  * at the fetch-exchange stage must also be retried at the provider.complete
  * stage (mid-stream deaths) and classified correctly in user-facing messages.
  */
+const TRANSIENT_FETCH_ERROR_CODES = new Set([
+  "ConnectionRefused",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
 export function isTransientFetchError(error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && TRANSIENT_FETCH_ERROR_CODES.has(code)) {
+    return true;
+  }
   const message = toErrorMessage(error);
   return (
-    /certificate|handshake|network|socket|timed out|timeout|ECONNRESET|UND_ERR_SOCKET|other side closed/i.test(
+    /certificate|handshake|network|socket|timed out|timeout|ECONNRESET|ECONNREFUSED|ConnectionRefused|ECONNABORTED|EPIPE|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_SOCKET|other side closed|connection refused|Unable to connect\b|fetch failed/i.test(
       message,
     ) ||
     // undici（Node fetch）连接中途被断开时抛 `TypeError: terminated`，message
@@ -72,10 +91,6 @@ export function isTransientFetchError(error: unknown) {
     // （配额封禁）或 "process was terminated by signal" 误判成可重试的网络抖动。
     /(?:^|:\s*)terminated$/i.test(message.trim())
   );
-}
-
-async function defaultSleep(ms: number) {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function transientFetchRetryDelayMs(attempt: number) {
@@ -274,7 +289,7 @@ export async function fetchWithTransientRetry(
             maxAttempts: attemptBudget,
             delayMs,
           });
-          await (options.sleep ?? defaultSleep)(delayMs);
+          await (options.sleep ? options.sleep(delayMs) : waitForAbortableDelay(delayMs, init?.signal ?? undefined));
           continue;
         }
         // retry 预算耗尽：core_draining 换成用户可读提示，不暴露 raw JSON。
@@ -288,15 +303,14 @@ export async function fetchWithTransientRetry(
       if (!isTransientFetchError(error)) throw error;
       if (options.retryNetworkErrors === false) throw error;
       lastError = error;
-      if (attempt < maxAttempts) {
-        const delayMs = transientFetchRetryDelayMs(attempt);
-        options.onRetry?.({
-          attempt: attempt + 1,
-          maxAttempts,
-          delayMs,
-        });
-        await (options.sleep ?? defaultSleep)(delayMs);
-      }
+      if (attempt >= maxAttempts) throw error;
+      const delayMs = transientFetchRetryDelayMs(attempt);
+      options.onRetry?.({
+        attempt: attempt + 1,
+        maxAttempts,
+        delayMs,
+      });
+      await (options.sleep ? options.sleep(delayMs) : waitForAbortableDelay(delayMs, init?.signal ?? undefined));
     }
   }
   throw lastError;

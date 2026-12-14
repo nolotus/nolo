@@ -95,7 +95,7 @@ export const computeImageUsageCostCredits = (
   const textIn = Number(u?.input_tokens_details?.text_tokens ?? 0);
   const imageIn = Number(u?.input_tokens_details?.image_tokens ?? 0);
   const imageOut = Number(u?.output_tokens_details?.image_tokens ?? 0);
-  if (![textIn, imageIn, imageOut].every(Number.isFinite)) return undefined;
+  if (![textIn, imageIn, imageOut].every((n) => Number.isFinite(n) && n >= 0)) return undefined;
   if (textIn + imageIn + imageOut <= 0) return undefined;
   return (
     (textIn * OPENAI_IMAGE_25_TOKEN_CREDITS.textInputPerMillion +

@@ -234,10 +234,6 @@ async function appendMachineToolAudit(entry: {
   }
 }
 
-type MachineToolInvokeExecutor = (
-  call: AgentRuntimeToolCallInput
-) => Promise<{ content: string; metadata?: Record<string, unknown> }>;
-
 export type CreateMachineToolInvokeHandlersArgs = {
   /** daemon 进程 cwd：用户运行 `nolo connect` 的目录。 */
   workspaceRoot: string;

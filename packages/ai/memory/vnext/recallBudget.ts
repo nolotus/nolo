@@ -44,15 +44,55 @@ export const clipMemoryText = (text: string, maxTokens: number): string => {
 
 export type MemoryPromptRow = Record<string, unknown>;
 const DESCRIPTIVE_FIELDS = new Set(["text", "name", "facet", "subtype", "value", "aliases"]);
+
+const compactMemoryRowWithFlag = (
+  row: MemoryPromptRow,
+  fieldTokens = 128,
+): { row: MemoryPromptRow; clipped: boolean } => {
+  let clipped = false;
+  const compacted: MemoryPromptRow = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (DESCRIPTIVE_FIELDS.has(key)) {
+      const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+      if (estimateTokenCount(text) > fieldTokens) {
+        compacted[key] = clipMemoryText(text, fieldTokens);
+        clipped = true;
+        continue;
+      }
+    }
+    compacted[key] = value;
+  }
+  return { row: compacted, clipped };
+};
+
 export const compactMemoryRow = (row: MemoryPromptRow, fieldTokens = 128): MemoryPromptRow =>
-  Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
-    DESCRIPTIVE_FIELDS.has(key) && estimateTokenCount(typeof value === "string" ? value : JSON.stringify(value) ?? "") > fieldTokens
-      ? clipMemoryText(typeof value === "string" ? value : JSON.stringify(value) ?? "", fieldTokens)
-      : value,
-  ]));
+  compactMemoryRowWithFlag(row, fieldTokens).row;
 
 export const memoryMessageTokens = (messages: Array<{ content: string }>): number =>
   messages.reduce((sum, message) => sum + estimateTokenCount(message.content) + 8, 0);
+
+/**
+ * Exact additive quarter-token weight matching `estimateTokenCount` in `ai/context/tokenUtils.ts`:
+ * - CJK char (U+4E00..U+9FA5, U+3400..U+4DBF): 1.5 tokens = 6 quarter-tokens
+ * - Any other UTF-16 code unit: 0.25 tokens = 1 quarter-token
+ * Therefore `estimateTokenCount(a + b) === Math.ceil((quarterTokens(a) + quarterTokens(b)) / 4)`
+ * with zero boundary error.
+ */
+const countQuarterTokens = (text: string): number => {
+  const len = text.length;
+  if (len === 0) return 0;
+  let chineseChars = 0;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 0x4e00 && code <= 0x9fa5) || (code >= 0x3400 && code <= 0x4dbf)) {
+      chineseChars++;
+    }
+  }
+  return len + chineseChars * 5;
+};
+
+const SYSTEM_BUDGET_DISCLAIMER =
+  "\nThis is a budgeted subset. Omitted candidates are unknown, not absent. Select only supplied exact ids; never infer nonexistence from omissions.";
 
 export const buildBudgetedMemoryInput = (input: {
   system: string;
@@ -62,29 +102,47 @@ export const buildBudgetedMemoryInput = (input: {
 }) => {
   const maxTokens = resolveMemoryBudget(input.maxTokens);
   const query = clipMemoryText(input.query, Math.floor(maxTokens / 4));
-  const rows: MemoryPromptRow[] = [];
-  const messages = () => [
-    { role: "system" as const, content: input.system +
-      "\nThis is a budgeted subset. Omitted candidates are unknown, not absent. Select only supplied exact ids; never infer nonexistence from omissions." },
-    { role: "user" as const, content: `Query:\n${query}\n\nMemory catalog:\n${JSON.stringify({ candidates: rows })}` },
-  ];
-  if (memoryMessageTokens(messages()) > maxTokens) {
+  const systemContent = input.system + SYSTEM_BUDGET_DISCLAIMER;
+  const systemTokens = estimateTokenCount(systemContent) + 8;
+
+  const userPrefix = `Query:\n${query}\n\nMemory catalog:\n{"candidates":[`;
+  const userSuffix = "]}";
+  let userQuarterTokens = countQuarterTokens(userPrefix) + countQuarterTokens(userSuffix);
+
+  if (systemTokens + Math.ceil(userQuarterTokens / 4) + 8 > maxTokens) {
     throw new Error("memory budget cannot fit instructions and query");
   }
+
+  const rows: MemoryPromptRow[] = [];
+  const serializedRows: string[] = [];
   let clipped = false;
+
   for (const original of input.rows) {
-    const row = compactMemoryRow(original);
+    const { row, clipped: rowClipped } = compactMemoryRowWithFlag(original);
+    const serialized = JSON.stringify(row);
+    const commaQuarterTokens = serializedRows.length > 0 ? 1 : 0;
+    const nextUserQuarterTokens = userQuarterTokens + commaQuarterTokens + countQuarterTokens(serialized);
+    if (systemTokens + Math.ceil(nextUserQuarterTokens / 4) + 8 > maxTokens) {
+      continue;
+    }
     rows.push(row);
-    if (memoryMessageTokens(messages()) > maxTokens) rows.pop();
-    else if (JSON.stringify(row) !== JSON.stringify(original)) clipped = true;
+    serializedRows.push(serialized);
+    userQuarterTokens = nextUserQuarterTokens;
+    if (rowClipped) clipped = true;
   }
-  const result = messages();
+
+  const result = [
+    { role: "system" as const, content: systemContent },
+    { role: "user" as const, content: `${userPrefix}${serializedRows.join(",")}${userSuffix}` },
+  ];
+  const usedTokens = systemTokens + Math.ceil(userQuarterTokens / 4) + 8;
+
   return {
     messages: result,
     rows,
     budget: {
       maxTokens,
-      usedTokens: memoryMessageTokens(result),
+      usedTokens,
       truncated: clipped || rows.length !== input.rows.length || query !== input.query,
       queryTruncated: query !== input.query,
       offeredCandidates: rows.length,

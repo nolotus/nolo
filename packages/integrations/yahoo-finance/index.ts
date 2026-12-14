@@ -1,8 +1,10 @@
 import * as v from "valibot";
+import { cancelResponseBody, readBoundedResponseText } from "../httpUtils";
 import { buildFunctionToolSchema } from "../toolSchema";
 
 const YAHOO_CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
 const REQUEST_TIMEOUT_MS = 15_000;
+const YAHOO_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REQUEST_HEADERS = {
   Accept: "application/json",
   "User-Agent": "Mozilla/5.0 (compatible; NoloBot/1.0)",
@@ -60,7 +62,7 @@ function toUnixSeconds(input: string | Date, label: string): number {
 }
 
 async function fetchYahooChart(symbol: string, params: URLSearchParams) {
-  const trimmed = symbol.trim();
+  const trimmed = typeof symbol === "string" ? symbol.trim() : "";
   if (!trimmed) {
     throw new Error("Stock symbol must not be empty");
   }
@@ -70,9 +72,19 @@ async function fetchYahooChart(symbol: string, params: URLSearchParams) {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
+    cancelResponseBody(response);
     throw new Error(`Yahoo Finance HTTP ${response.status} ${response.statusText}`.trim());
   }
-  const payload = (await response.json()) as YahooChartResponse;
+  const rawText = await readBoundedResponseText(
+    response,
+    YAHOO_MAX_RESPONSE_BYTES,
+  );
+  let payload: YahooChartResponse;
+  try {
+    payload = JSON.parse(rawText) as YahooChartResponse;
+  } catch {
+    throw new Error("Yahoo Finance returned invalid JSON");
+  }
   const chartError = payload?.chart?.error;
   if (chartError) {
     throw new Error(chartError.description || chartError.code || "Yahoo Finance API error");
@@ -107,7 +119,8 @@ export async function getYahooFinanceQuote(symbol: string) {
       fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh,
       fiftyTwoWeekLow: meta.fiftyTwoWeekLow,
       regularMarketTime:
-        typeof meta.regularMarketTime === "number"
+        typeof meta.regularMarketTime === "number" &&
+        Number.isFinite(meta.regularMarketTime)
           ? new Date(meta.regularMarketTime * 1000).toISOString()
           : undefined,
       timezone: meta.timezone,
@@ -151,7 +164,7 @@ export async function getYahooFinanceHistorical(
 
     for (let i = 0; i < timestamps.length; i += 1) {
       const ts = timestamps[i];
-      if (typeof ts !== "number") continue;
+      if (typeof ts !== "number" || !Number.isFinite(ts)) continue;
       const open = quote.open?.[i] ?? null;
       const high = quote.high?.[i] ?? null;
       const low = quote.low?.[i] ?? null;

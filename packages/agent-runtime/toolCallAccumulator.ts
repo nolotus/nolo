@@ -103,8 +103,10 @@ export function accumulateToolCallDelta(
   deltas: Array<Record<string, unknown>>,
 ) {
   for (const delta of deltas) {
+    if (!delta || typeof delta !== "object") continue;
     const deltaId = typeof delta.id === "string" && delta.id ? delta.id : "";
-    const wireIndex = typeof delta.index === "number" ? delta.index : undefined;
+    const wireIndex =
+      typeof delta.index === "number" && Number.isFinite(delta.index) ? delta.index : undefined;
     const current = accumulator.slots[resolveSlot(accumulator, deltaId, wireIndex)]!;
 
     // Gemini's OpenAI-compatible API puts the opaque signature in

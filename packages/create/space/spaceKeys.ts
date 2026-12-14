@@ -22,6 +22,17 @@ export const createSpaceKey = {
     );
   },
 
+  // 规范空间内容索引键：sp:{spaceId}:item:{contentKey}
+  spaceItem: (spaceId: string, contentKey: string) => {
+    return `sp:${normalizeSpaceId(spaceId)}:item:${contentKey}`;
+  },
+
+  // 某个空间全部内容索引的范围
+  spaceItemRange: (spaceId: string) => {
+    const prefix = `sp:${normalizeSpaceId(spaceId)}:item:`;
+    return { start: prefix, end: `${prefix}\uffff` };
+  },
+
   // 查询用户所在的所有空间的范围
   memberRange: (userId: string) => {
     return {

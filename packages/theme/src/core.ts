@@ -37,6 +37,7 @@ import type {
 export const THEME_MODE_VALUES = ["system", "light", "dark"] as const;
 export const THEME_DENSITY_VALUES = ["compact", "spacious"] as const;
 export const SYSTEM_DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
+export const SYSTEM_HIGH_CONTRAST_MEDIA_QUERY = "(prefers-contrast: more)";
 
 export const THEME_STORAGE_KEYS = {
   mode: "nolo-theme-mode",
@@ -110,9 +111,10 @@ export const normalizeThemeDensity = (value: unknown): ThemeDensity | undefined 
 
 export const normalizeThemeName = (value: unknown): ThemeName | undefined => {
   if (typeof value !== "string") return undefined;
-  const canonicalName = Object.prototype.hasOwnProperty.call(THEME_NAME_ALIASES, value)
-    ? THEME_NAME_ALIASES[value as keyof typeof THEME_NAME_ALIASES]
-    : value;
+  const trimmed = value.trim().toLowerCase();
+  const canonicalName = Object.prototype.hasOwnProperty.call(THEME_NAME_ALIASES, trimmed)
+    ? THEME_NAME_ALIASES[trimmed as keyof typeof THEME_NAME_ALIASES]
+    : trimmed;
   return Object.prototype.hasOwnProperty.call(THEME_COLORS, canonicalName)
     ? (canonicalName as ThemeName)
     : undefined;
@@ -140,8 +142,7 @@ export function readStoredThemeMode(
   key: string = THEME_STORAGE_KEYS.mode,
 ): ThemeMode {
   try {
-    const value = storage?.getItem(key);
-    return isThemeMode(value) ? value : "system";
+    return normalizeThemeMode(storage?.getItem(key)) ?? "system";
   } catch {
     return "system";
   }
@@ -152,8 +153,7 @@ export function readStoredThemeDensity(
   key: string = THEME_STORAGE_KEYS.density,
 ): ThemeDensity | undefined {
   try {
-    const value = storage?.getItem(key);
-    return isThemeDensity(value) ? value : undefined;
+    return normalizeThemeDensity(storage?.getItem(key));
   } catch {
     return undefined;
   }
@@ -448,6 +448,33 @@ export function toCssVariables(
   return vars;
 }
 
+export function toHighContrastCssVariables(
+  theme: ResolvedTheme,
+  options: ToCssVariablesOptions = {},
+): Record<string, string> {
+  const p = sanitizeCssPrefix(options.prefix);
+  const { colors, palette, isDark } = theme;
+  const vars: Record<string, string> = {
+    [`${p}border`]: colors.border.strong,
+    [`${p}border-subtle`]: colors.border.default,
+    [`${p}border-faint`]: alphaColor(
+      palette.border,
+      isDark ? 0.45 : 0.6,
+      colors.border.default,
+    ),
+    [`${p}text-subtle`]: colors.text.secondary,
+    [`${p}text-faint`]: colors.text.subtle,
+    [`${p}text-placeholder`]: colors.text.subtle,
+  };
+  if (isDark) {
+    // Under strong ambient diffuse reflection, dark drop shadows vanish; a subtle 1px
+    // top hairline keeps elevated surfaces and cards legible against the canvas.
+    vars[`${p}shadow-sm`] = `inset 0 1px 0 rgba(255, 255, 255, 0.12), ${colors.shadow.sm}`;
+    vars[`${p}shadow-md`] = `inset 0 1px 0 rgba(255, 255, 255, 0.14), ${colors.shadow.md}`;
+  }
+  return vars;
+}
+
 function formatCssBlock(
   selector: string,
   declarations: Record<string, string>,
@@ -490,6 +517,7 @@ export function generateThemeCss(options: GenerateThemeCssOptions = {}): string 
   const darkSelector = options.darkSelector ?? ':root[data-theme="dark"], [data-theme="dark"]';
   const includeColorScheme = options.includeColorScheme ?? true;
   const includeSystemMediaQuery = options.includeSystemMediaQuery ?? true;
+  const includeHighContrastMediaQuery = options.includeHighContrastMediaQuery ?? true;
 
   const blocks = [
     formatCssBlock(lightSelector, lightVars, includeColorScheme ? "light" : undefined),
@@ -506,6 +534,30 @@ export function generateThemeCss(options: GenerateThemeCssOptions = {}): string 
       .map((line) => `  ${line}`)
       .join("\n");
     blocks.push(`@media ${SYSTEM_DARK_MEDIA_QUERY} {\n${mediaBody}\n}`);
+  }
+
+  if (includeHighContrastMediaQuery) {
+    const lightHcVars = toHighContrastCssVariables(lightTheme, { prefix: options.prefix });
+    const darkHcVars = toHighContrastCssVariables(darkTheme, { prefix: options.prefix });
+    const hcBlocks = [
+      formatCssBlock(lightSelector, lightHcVars),
+      formatCssBlock(darkSelector, darkHcVars),
+    ]
+      .join("\n\n")
+      .split("\n")
+      .map((line) => (line ? `  ${line}` : ""))
+      .join("\n");
+    blocks.push(`@media ${SYSTEM_HIGH_CONTRAST_MEDIA_QUERY} {\n${hcBlocks}\n}`);
+
+    if (includeSystemMediaQuery) {
+      const systemDarkHcBody = formatCssBlock(':root:not([data-theme="light"])', darkHcVars)
+        .split("\n")
+        .map((line) => `  ${line}`)
+        .join("\n");
+      blocks.push(
+        `@media ${SYSTEM_HIGH_CONTRAST_MEDIA_QUERY} and ${SYSTEM_DARK_MEDIA_QUERY} {\n${systemDarkHcBody}\n}`,
+      );
+    }
   }
 
   return blocks.join("\n\n");
@@ -559,6 +611,7 @@ export function getThemeBootstrapScript(
     "var r=document.documentElement;",
     `var k=${storageKey},a=${attribute},d=${defaultMode},m;`,
     "try{m=localStorage.getItem(k);}catch(_){}",
+    "m=typeof m==='string'?m.trim().toLowerCase():'';",
     "if(m!=='light'&&m!=='dark'&&m!=='system')m=d;",
     "var t=m==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):m;",
     "r.setAttribute(a,t);",
@@ -605,11 +658,30 @@ export function createThemeStore(options: CreateThemeStoreOptions = {}): ThemeSt
         ? readStoredThemeMode(storage, modeKey)
         : "system";
 
-  let currentName: string =
-    options.name !== undefined
-      ? options.name
-      : (storage ? readStoredThemeName(storage, nameKey) : undefined) ??
-        DEFAULT_THEME_NAME;
+  const resolveWritableThemeName = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (customPalettes && Object.prototype.hasOwnProperty.call(customPalettes, trimmed)) {
+      return trimmed;
+    }
+    return normalizeThemeName(trimmed);
+  };
+
+  let currentName: string = (() => {
+    if (options.name !== undefined) {
+      return resolveWritableThemeName(options.name) ?? DEFAULT_THEME_NAME;
+    }
+    if (storage) {
+      try {
+        const stored = resolveWritableThemeName(storage.getItem(nameKey));
+        if (stored) return stored;
+      } catch {
+        // Ignore storage read failures
+      }
+    }
+    return DEFAULT_THEME_NAME;
+  })();
 
   let currentDensity: ThemeDensity =
     options.density !== undefined
@@ -675,9 +747,10 @@ export function createThemeStore(options: CreateThemeStoreOptions = {}): ThemeSt
       commit();
     },
     setName(name: string) {
-      if (typeof name !== "string" || !name.trim()) return;
-      currentName = name;
-      persist(nameKey, name);
+      const resolved = resolveWritableThemeName(name);
+      if (!resolved) return;
+      currentName = resolved;
+      persist(nameKey, resolved);
       commit();
     },
     setDensity(density: ThemeDensity) {

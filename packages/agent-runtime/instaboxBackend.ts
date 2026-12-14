@@ -37,7 +37,7 @@
  * 全程零真实网络、零真实等待。
  */
 
-import { clonePlainValue } from "./clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 import type {
   ExecutionBackend,
   ExecutionBackendDescriptor,
@@ -1570,11 +1570,3 @@ export function extractInstaboxErrorCode(payload: unknown): string | undefined {
   return DISPLAYABLE_INSTABOX_ERROR_CODES.has(code) ? code : "upstream_error";
 }
 
-/** 供测试/调用方判断 argv 是否走 shell 透传（`bash -lc`）。 */
-export function isInstaboxShellArgv(argv: readonly string[]): boolean {
-  return (
-    argv.length === 3 &&
-    SHELL_EXECUTABLES.has(executableBase(argv[0] ?? "")) &&
-    argv[1] === "-lc"
-  );
-}

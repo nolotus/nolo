@@ -2,10 +2,7 @@
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
 import Button from "render/web/ui/Button";
-import pino from "pino";
 import { paginationStyles } from "./pagination.styles";
-
-const logger = pino({ name: "Pagination" });
 
 interface PaginationProps {
   currentPage: number;
@@ -62,8 +59,6 @@ export default function Pagination({
 
   const handlePageChange = (page: number) => {
     if (page === currentPage) return;
-
-    logger.debug({ from: currentPage, to: page }, "Page change requested");
     onPageChange(page);
   };
 

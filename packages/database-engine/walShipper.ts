@@ -40,6 +40,7 @@ import {
   type BlobStorageAdapter,
 } from "./blobStorageAdapter";
 import { batchGetOptionalMap, readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
+import { isSysDbKey } from "./routedAuthorityStore";
 import {
   changeStreamPrefix,
   isKeyAllowedInStream,
@@ -191,6 +192,44 @@ const textDecoder = new TextDecoder();
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function partitionWalBatchOps(ops: readonly WalBatchOp[]): {
+  stateOps: WalBatchOp[];
+  sysOps: WalBatchOp[];
+} {
+  const stateOps: WalBatchOp[] = [];
+  const sysOps: WalBatchOp[] = [];
+  for (const op of ops) {
+    if (isSysDbKey(op.key)) {
+      sysOps.push(op);
+    } else {
+      stateOps.push(op);
+    }
+  }
+  return { stateOps, sysOps };
+}
+
+/**
+ * Writes WAL batch operations with crash-safe store partitioning under Wave 19
+ * `RoutedAuthorityStore` (`state.db` vs `sys.db`).
+ *
+ * - Single-store batches issue a single `store.batchWrite()` with zero extra overhead.
+ * - Mixed batches write `state.db` FIRST and `sys.db` SECOND so a crash between
+ *   batches leaves `sys:wal-*` cursors unadvanced for idempotent re-replay.
+ */
+async function writePartitionedWalBatch(
+  store: Pick<WalLevelStore, "batchWrite">,
+  ops: readonly WalBatchOp[],
+): Promise<void> {
+  if (ops.length === 0) return;
+  const { stateOps, sysOps } = partitionWalBatchOps(ops);
+  if (stateOps.length > 0) {
+    await store.batchWrite(stateOps);
+  }
+  if (sysOps.length > 0) {
+    await store.batchWrite(sysOps);
+  }
 }
 
 function sha256Hex(data: Uint8Array): string {
@@ -729,6 +768,7 @@ export async function shipStreamWalOnce(
     nodeId: string;
     objectPrefix?: string;
     maxRecords?: number;
+    maxUncompressedBytes?: number;
     maxManifestSegments?: number;
     now?: number;
   },
@@ -787,14 +827,24 @@ export async function shipStreamWalOnce(
     };
   }
 
+  const maxUncompressedBytes = Math.max(
+    1,
+    Math.min(
+      MAX_WAL_SEGMENT_UNCOMPRESSED_BYTES,
+      Math.floor(options.maxUncompressedBytes ?? MAX_WAL_SEGMENT_UNCOMPRESSED_BYTES),
+    ),
+  );
   const fromSeq = scan.entries[0]!.seq;
-  const toSeq = Math.max(scan.entries[scan.entries.length - 1]!.seq, targetSeq);
+  let toSeq = Math.max(scan.entries[scan.entries.length - 1]!.seq, targetSeq);
+  let hasMore = scan.hasMore;
   const shippableEntries = scan.entries.filter((entry) => isShippableWalRecordKey(entry.key, kind, id));
   const fetchedValues = await batchGetOptionalMap(
     store,
     shippableEntries.map((entry) => entry.key),
   );
   const lines: string[] = [];
+  let totalUncompressedBytes = 0;
+  let lastIncludedSeq = fromSeq;
 
   for (const entry of shippableEntries) {
     const rawValue = fetchedValues.has(entry.key) ? fetchedValues.get(entry.key) : null;
@@ -819,7 +869,21 @@ export async function shipStreamWalOnce(
       ts: entry.ts,
       value: materialized,
     };
-    lines.push(JSON.stringify(walLine));
+    const serializedLine = JSON.stringify(walLine);
+    const lineBytes = Buffer.byteLength(serializedLine, "utf8") + 1;
+    if (lineBytes > maxUncompressedBytes) {
+      throw new WalIntegrityError(
+        `Single WAL record for ${entry.key} (${lineBytes} bytes) exceeds ${maxUncompressedBytes} bytes uncompressed segment limit.`,
+      );
+    }
+    if (lines.length > 0 && totalUncompressedBytes + lineBytes > maxUncompressedBytes) {
+      toSeq = lastIncludedSeq;
+      hasMore = true;
+      break;
+    }
+    lines.push(serializedLine);
+    totalUncompressedBytes += lineBytes;
+    lastIncludedSeq = entry.seq;
   }
 
   if (lines.length === 0) {
@@ -847,6 +911,11 @@ export async function shipStreamWalOnce(
 
   const ndjsonBytes = textEncoder.encode(`${lines.join("\n")}\n`);
   const gzBytes = Bun.gzipSync(ndjsonBytes);
+  if (gzBytes.byteLength > MAX_WAL_SEGMENT_COMPRESSED_BYTES) {
+    throw new WalIntegrityError(
+      `WAL segment exceeds ${MAX_WAL_SEGMENT_COMPRESSED_BYTES} bytes compressed limit (${gzBytes.byteLength} bytes).`,
+    );
+  }
   const digest = sha256Hex(gzBytes);
   const segKey = walSegmentObjectKey(objectPrefix, kind, id, scan.epoch, fromSeq, toSeq);
 
@@ -901,7 +970,10 @@ export async function shipStreamWalOnce(
     streamKind: kind,
     streamId: id,
     latestEpoch: scan.epoch,
-    latestSeq: toSeq,
+    latestSeq:
+      existingManifest && existingManifest.latestEpoch === scan.epoch
+        ? Math.max(existingManifest.latestSeq, toSeq)
+        : toSeq,
     updatedAt: now,
     nodeId,
     manifestVersion: (existingManifest?.manifestVersion ?? 0) + 1,
@@ -934,7 +1006,7 @@ export async function shipStreamWalOnce(
     toSeq,
     epoch: scan.epoch,
     segmentKey: segKey,
-    hasMore: scan.hasMore,
+    hasMore,
   };
 }
 
@@ -1266,10 +1338,12 @@ export async function replayStreamWalFromStore(
       }
     }
 
+    const nextEpoch = seg.epoch > latestEpoch ? seg.epoch : latestEpoch;
+    const nextSeq = seg.epoch > latestEpoch ? seg.toSeq : Math.max(latestSeq, seg.toSeq);
     const nextCursorOp: WalBatchOp = {
       type: "put",
       key: cursorKey,
-      value: { epoch: seg.epoch, seq: seg.toSeq, updatedAt: now },
+      value: { epoch: nextEpoch, seq: nextSeq, updatedAt: now },
     };
 
     if (ops.length > 0) {
@@ -1282,9 +1356,9 @@ export async function replayStreamWalFromStore(
           ...(kind === "user" ? { ownerUserId: id } : {}),
         })),
         async (changeOps) => {
-          // Advance sys:wal-shipped:* atomically past the locally emitted chg:* seqs
-          // so a standby node running WalShipper will not immediately re-ship replayed
-          // records back over the primary node's WAL segments.
+          // Advance sys:wal-shipped:* past the locally emitted chg:* seqs so a standby
+          // node running WalShipper will not immediately re-ship replayed records back
+          // over the primary node's WAL segments.
           const extraShipCursorOps: WalBatchOp[] = [];
           const streamPrefix = changeStreamPrefix(kind, id);
           let maxLocalSeq = 0;
@@ -1310,13 +1384,26 @@ export async function replayStreamWalFromStore(
             });
           }
 
-          await store.batchWrite([
+          // Wave 19C cutover/dual-write safety: RoutedAuthorityStore forbids mixing
+          // state.db and sys.db keys in a single atomic batchWrite(). Partition using
+          // the canonical `isSysDbKey` classifier and commit state.db FIRST (domain
+          // ops, derived indexes, `chg:*`), then commit sys.db cursors (`sys:wal-*`)
+          // while still inside `withAtomicTenantChangeOps` so `sys:wal-shipped:*` is
+          // persisted BEFORE the stream lock releases and `notifyTenantChangeCommitted`
+          // wakes any listening `WalShipper`.
+          const { stateOps, sysOps } = partitionWalBatchOps([
             ...ops,
             ...extraIndexOps,
             ...(changeOps as WalBatchOp[]),
             ...extraShipCursorOps,
             nextCursorOp,
           ]);
+          if (stateOps.length > 0) {
+            await store.batchWrite(stateOps);
+          }
+          if (sysOps.length > 0) {
+            await store.batchWrite(sysOps);
+          }
         },
         { now },
       );
@@ -1324,13 +1411,49 @@ export async function replayStreamWalFromStore(
         notifyAutomationRecordChanged(autoKey);
       }
     } else {
-      await store.batchWrite([nextCursorOp]);
+      // Idempotent recovery: if a prior crash happened after state.db committed
+      // replayed records + local `chg:*` but before `sys:wal-shipped:*` / `sys:wal-replayed:*`
+      // landed in sys.db, LWW skips all ops here. Re-align `sys:wal-shipped:*` with
+      // the local `chg:*` head so standby never re-ships already-replayed records.
+      const cursorOps: WalBatchOp[] = [nextCursorOp];
+      const streamPrefix = changeStreamPrefix(kind, id);
+      let latestLocalHead: { epoch: number; seq: number } | null = null;
+      const it = store.iterator({
+        gte: streamPrefix,
+        lt: `${streamPrefix}\uffff`,
+        reverse: true,
+        limit: 1,
+      });
+      try {
+        for await (const [, rawVal] of it) {
+          const val = rawVal as { e?: unknown; s?: unknown } | null;
+          if (val && typeof val.e === "number" && typeof val.s === "number" && val.s > 0 && val.e > 0) {
+            latestLocalHead = { epoch: val.e, seq: val.s };
+          }
+        }
+      } finally {
+        await (it as { close?: () => Promise<void> }).close?.();
+      }
+      if (latestLocalHead) {
+        const existingShipped = await readOptionalWalCursor(store, shippedCursorKey);
+        if (
+          latestLocalHead.epoch > existingShipped.epoch ||
+          (latestLocalHead.epoch === existingShipped.epoch && latestLocalHead.seq > existingShipped.seq)
+        ) {
+          cursorOps.push({
+            type: "put",
+            key: shippedCursorKey,
+            value: { epoch: latestLocalHead.epoch, seq: latestLocalHead.seq, updatedAt: now },
+          });
+        }
+      }
+      await writePartitionedWalBatch(store, cursorOps);
     }
 
     importedCount += ops.length;
     replayedSegments += 1;
-    latestEpoch = seg.epoch;
-    latestSeq = seg.toSeq;
+    latestEpoch = nextEpoch;
+    latestSeq = nextSeq;
   }
 
   return {

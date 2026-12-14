@@ -122,20 +122,17 @@ export interface AuthorityStore {
 }
 
 /**
- * Returns true when a store supports durable atomic multi-key batch writes.
+ * Returns true when a store explicitly declares durable atomic multi-key batch
+ * write capability (`capabilities.durable && capabilities.atomicBatch`) and
+ * implements `batchWrite`.
  *
- * - Real stores declare `capabilities` explicitly: `level` and `sqlite` declare
- *   `{ durable: true, atomicBatch: true }`; `memory` and role-blocked stores
- *   declare `durable: false` and fail closed.
- * - Minimal in-test stub stores that omit `capabilities` remain compatible as
- *   long as they implement `batchWrite`.
+ * Fails closed (`false`) whenever `capabilities` is omitted, `durable` is
+ * `false` (in-memory or role-blocked stores), or `atomicBatch` is `false`
+ * (read-only base stores).
  */
 export function supportsDurableAtomicBatch(
   store: Pick<AuthorityStore, "capabilities" | "batchWrite"> | null | undefined,
 ): boolean {
   if (!store || typeof store.batchWrite !== "function") return false;
-  if (store.capabilities) {
-    return store.capabilities.durable && store.capabilities.atomicBatch;
-  }
-  return true;
+  return Boolean(store.capabilities?.durable && store.capabilities?.atomicBatch);
 }

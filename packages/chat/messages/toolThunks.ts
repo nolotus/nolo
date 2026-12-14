@@ -6,7 +6,6 @@ import { toErrorMessage } from "core/errorMessage";
 import { isRecord } from "core/isRecord";
 import { clipHeadAndTail } from "core/clipHeadAndTail";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { findToolExecutor, toolDefinitionsByName } from "ai/tools";
 import { getToolResultErrorData } from "ai/tools/toolResultError";
 import {
   toolRunStarted,
@@ -153,6 +152,7 @@ const processToolData = createActionAsyncThunk(
     const rawToolName = func.name;
     let toolArgs = func.arguments;
 
+    const { findToolExecutor, toolDefinitionsByName } = await import("ai/tools");
     const found = findToolExecutor(rawToolName);
     const canonicalName = found.canonicalName;
 
@@ -558,16 +558,22 @@ export const handleToolCalls = createActionAsyncThunk(
     let hasHandedOff = false;
     let hasPendingInteraction = false;
 
+    let findToolExecutorFn: ((rawName: string) => { canonicalName: string }) | null = null;
+
     for (let toolIndex = 0; toolIndex < accumulatedCalls.length; toolIndex++) {
       const toolCall = accumulatedCalls[toolIndex];
       if (!toolCall.function?.name) continue;
+
+      if (!findToolExecutorFn) {
+        ({ findToolExecutor: findToolExecutorFn } = await import("ai/tools"));
+      }
 
       const toolCallId =
         toolCall.id ||
         `call_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       const toolRunId = createToolRunId();
       // 从 parent 消息 ID 派生 tool 消息 ID，保证 tool 排在 parent 之后、下一个 assistant 之前
-      const canonicalToolName = findToolExecutor(toolCall.function.name).canonicalName;
+      const canonicalToolName = findToolExecutorFn(toolCall.function.name).canonicalName;
       const runningToolMessageId = `${messageId}-t${String(toolIndex).padStart(3, "0")}`;
       const runningToolDbKey = dialogMessageKey(dialogId, runningToolMessageId);
       // `dialogId` is carried explicitly (see the identity guard): `Message`

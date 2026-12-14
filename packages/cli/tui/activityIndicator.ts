@@ -153,7 +153,12 @@ export function createActivityIndicator(
   const frameIntervalMs = deps.frameIntervalMs ?? ACTIVITY_FRAME_INTERVAL_MS;
   const fallbackDelayMs = deps.fallbackDelayMs ?? ACTIVITY_FALLBACK_DELAY_MS;
   const setIntervalFn =
-    deps.setIntervalFn ?? ((cb, ms) => setInterval(cb, ms));
+    deps.setIntervalFn ??
+    ((cb, ms) => {
+      const handle = setInterval(cb, ms);
+      (handle as { unref?: () => void }).unref?.();
+      return handle;
+    });
   const clearIntervalFn =
     deps.clearIntervalFn ??
     ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));
@@ -199,12 +204,14 @@ export function createActivityIndicator(
   };
 
   const ensureTimer = () => {
+    if (disposed) return;
     if (timer === null) {
       timer = setIntervalFn(tick, frameIntervalMs);
     }
   };
 
   const report = (label: string | null) => {
+    if (disposed) return;
     lastActivityAt = now();
     if (label !== null) {
       if (explicitLabel === null || !isSamePhase(explicitLabel, label)) {

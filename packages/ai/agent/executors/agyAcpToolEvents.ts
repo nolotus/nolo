@@ -1,5 +1,10 @@
 import type { LocalAgentToolEvent } from "../../../agent-runtime/localLoopContract";
 
+export type AgyAcpToolEvent = LocalAgentToolEvent & {
+  rawOutput?: string;
+  rawInput?: Record<string, unknown>;
+};
+
 type AcpLocation = {
   path?: string;
   line?: number;
@@ -16,7 +21,142 @@ type TrackedAcpToolCall = {
   lastErrorMessage?: string;
 };
 
+export interface AcpPlanEntry {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  priority?: string;
+}
+
+export interface AcpRecordedToolCall {
+  toolCallId: string;
+  toolName: string;
+  title: string;
+  status: "in_progress" | "completed" | "failed";
+  elapsedMs?: number;
+  path?: string;
+  command?: string;
+  query?: string;
+  url?: string;
+  errorMessage?: string;
+}
+
+export function parseAcpPlanUpdate(update: Record<string, unknown>): AcpPlanEntry[] | null {
+  const kind = asNonEmptyString(update.sessionUpdate) ?? asNonEmptyString(update.type);
+  if (kind !== "plan") return null;
+  const rawList = Array.isArray(update.entries)
+    ? update.entries
+    : Array.isArray(update.steps)
+      ? update.steps
+      : Array.isArray(update.plan)
+        ? update.plan
+        : null;
+  if (!rawList) return null;
+  const entries: AcpPlanEntry[] = [];
+  for (const item of rawList) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const content =
+      asNonEmptyString(rec.content) ??
+      asNonEmptyString(rec.title) ??
+      asNonEmptyString(rec.step);
+    if (!content) continue;
+    const rawStatus = (asNonEmptyString(rec.status) ?? "pending").toLowerCase();
+    const status: AcpPlanEntry["status"] =
+      rawStatus === "completed" || rawStatus === "done"
+        ? "completed"
+        : rawStatus === "in_progress" || rawStatus === "active" || rawStatus === "running"
+          ? "in_progress"
+          : "pending";
+    const priority = asNonEmptyString(rec.priority);
+    entries.push({
+      content,
+      status,
+      ...(priority ? { priority } : {}),
+    });
+  }
+  return entries;
+}
+
 const GENERIC_ACP_TITLES = new Set(["", "tool", "other", "unknown"]);
+const DEFAULT_MAX_RAW_OUTPUT_CHARS = 16_384;
+const DEFAULT_MAX_RAW_INPUT_VALUE_CHARS = 1_024;
+const MAX_RAW_INPUT_KEYS = 32;
+const TRUNCATED_SUFFIX = "…[truncated]";
+const INLINE_BASE64_DATA_URI_RE = /data:[^;\s"']+;base64,[A-Za-z0-9+/=]{256,}/g;
+
+function scrubInlineBase64(text: string): string {
+  return text.replace(INLINE_BASE64_DATA_URI_RE, "data:...;base64,[omitted]");
+}
+
+function boundToolText(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  if (text.length <= maxChars) return text;
+  return maxChars > TRUNCATED_SUFFIX.length
+    ? `${text.slice(0, maxChars - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`
+    : text.slice(0, maxChars);
+}
+
+/**
+ * 将 ACP 工具的 `rawOutput` / `content` 序列化为有界的纯文本（剥离大段内联 base64 并截断）。
+ */
+export function serializeBoundedToolOutput(
+  rawOutput: unknown,
+  maxChars = DEFAULT_MAX_RAW_OUTPUT_CHARS,
+): string | undefined {
+  if (rawOutput === undefined || rawOutput === null) return undefined;
+  if (typeof rawOutput === "string") {
+    const scrubbed = scrubInlineBase64(rawOutput).trim();
+    if (!scrubbed) return undefined;
+    return boundToolText(scrubbed, maxChars);
+  }
+  if (typeof rawOutput === "number" || typeof rawOutput === "boolean" || typeof rawOutput === "bigint") {
+    return boundToolText(String(rawOutput), maxChars);
+  }
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(rawOutput);
+  } catch {
+    serialized = String(rawOutput);
+  }
+  if (serialized === undefined) return undefined;
+  const scrubbed = scrubInlineBase64(serialized).trim();
+  if (!scrubbed) return undefined;
+  return boundToolText(scrubbed, maxChars);
+}
+
+function sanitizeBoundedRawInput(rawInput: unknown): Record<string, unknown> | undefined {
+  const rec = parseRawInputRecord(rawInput);
+  if (!rec) return undefined;
+  const entries = Object.entries(rec);
+  if (entries.length === 0) return undefined;
+
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of entries.slice(0, MAX_RAW_INPUT_KEYS)) {
+    if (value === undefined) continue;
+    if (typeof value === "string") {
+      out[key] = boundToolText(scrubInlineBase64(value), DEFAULT_MAX_RAW_INPUT_VALUE_CHARS);
+      continue;
+    }
+    if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
+      out[key] = value;
+      continue;
+    }
+    const bounded = serializeBoundedToolOutput(value, DEFAULT_MAX_RAW_INPUT_VALUE_CHARS);
+    if (bounded !== undefined) {
+      out[key] = bounded;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function extractBoundedRawOutputFromUpdate(update: Record<string, unknown>): string | undefined {
+  const source = update.rawOutput ?? update.raw_output ?? update.content;
+  if (source === undefined || source === null) return undefined;
+  if (Array.isArray(source) && source.length === 0) return undefined;
+  const rec = asRecord(source);
+  if (rec && Object.keys(rec).length === 0) return undefined;
+  return serializeBoundedToolOutput(source);
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -215,9 +355,48 @@ function resolveCanonicalToolName(
 export class AgyAcpToolEventTracker {
   private readonly calls = new Map<string, TrackedAcpToolCall>();
   private readonly now: () => number;
+  private readonly cliProvider: string;
 
-  constructor(now: () => number = () => Date.now()) {
+  constructor(now: () => number = () => Date.now(), cliProvider = "agy") {
     this.now = now;
+    this.cliProvider = cliProvider;
+  }
+
+  /** 返回本轮所有已记录工具调用的结构化轨迹（供持久化入 Dialog trace / 回放摘要）。 */
+  getRecordedTrace(): AcpRecordedToolCall[] {
+    const out: AcpRecordedToolCall[] = [];
+    for (const [toolCallId, entry] of this.calls.entries()) {
+      const fields = extractStructuredFields(entry);
+      const toolName = resolveCanonicalToolName(entry, fields);
+      const title = fields.acpTitle ?? entry.title ?? toolName;
+      const status: AcpRecordedToolCall["status"] = entry.emittedTerminal
+        ? entry.lastErrorMessage
+          ? "failed"
+          : "completed"
+        : "in_progress";
+      out.push({
+        toolCallId,
+        toolName,
+        title,
+        status,
+        ...(entry.emittedTerminal ? { elapsedMs: Math.max(0, this.now() - entry.startedAt) } : {}),
+        ...(fields.path ? { path: fields.path } : {}),
+        ...(fields.command ? { command: fields.command } : {}),
+        ...(fields.query ? { query: fields.query } : {}),
+        ...(fields.url ? { url: fields.url } : {}),
+        ...(entry.lastErrorMessage ? { errorMessage: entry.lastErrorMessage } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** 生成紧凑的单行工具摘要列表（供进程重建降级重放时提示模型本会话已完成的操作）。 */
+  getCompactSummaries(): string[] {
+    return this.getRecordedTrace().map((item) => {
+      const target = item.path ?? item.command ?? item.query ?? item.url ?? "";
+      const suffix = target ? ` (${target.slice(0, 120)})` : "";
+      return `${item.toolName}${suffix} [${item.status}]`;
+    });
   }
 
   /** Number of tracked tool calls that have started but not yet reached completed/failed. */
@@ -232,7 +411,7 @@ export class AgyAcpToolEventTracker {
   handleUpdate(
     update: Record<string, unknown>,
     round: number,
-  ): LocalAgentToolEvent | null {
+  ): AgyAcpToolEvent | null {
     const kind = asNonEmptyString(update.sessionUpdate) ?? asNonEmptyString(update.type);
     if (kind !== "tool_call" && kind !== "tool_call_update") return null;
 
@@ -291,7 +470,7 @@ export class AgyAcpToolEventTracker {
 
     const metadata: Record<string, unknown> = {
       source: "cli-external",
-      cliProvider: "agy",
+      cliProvider: this.cliProvider,
       ...(entry.kind ? { acpKind: entry.kind } : {}),
       ...(fields.acpTitle ? { acpTitle: fields.acpTitle } : {}),
       ...(fields.path ? { path: fields.path } : {}),
@@ -305,6 +484,7 @@ export class AgyAcpToolEventTracker {
     if (status === "pending" || status === "in_progress" || status === "") {
       if (entry.emittedCall) return null;
       entry.emittedCall = true;
+      const rawInput = sanitizeBoundedRawInput(entry.rawInput);
       return {
         type: "tool-call",
         round,
@@ -312,6 +492,7 @@ export class AgyAcpToolEventTracker {
         toolName,
         summary: `Tool call: ${displayTitle}`,
         metadata,
+        ...(rawInput ? { rawInput } : {}),
       };
     }
 
@@ -319,6 +500,8 @@ export class AgyAcpToolEventTracker {
       if (entry.emittedTerminal) return null;
       entry.emittedTerminal = true;
       const elapsedMs = Math.max(0, this.now() - entry.startedAt);
+      const rawInput = sanitizeBoundedRawInput(entry.rawInput);
+      const rawOutput = extractBoundedRawOutputFromUpdate(update);
       return {
         type: "tool-result",
         round,
@@ -327,6 +510,8 @@ export class AgyAcpToolEventTracker {
         elapsedMs,
         summary: `Tool completed: ${displayTitle}`,
         metadata,
+        ...(rawInput ? { rawInput } : {}),
+        ...(rawOutput !== undefined ? { rawOutput } : {}),
       };
     }
 
@@ -335,6 +520,8 @@ export class AgyAcpToolEventTracker {
       entry.emittedTerminal = true;
       const elapsedMs = Math.max(0, this.now() - entry.startedAt);
       const message = entry.lastErrorMessage ?? `Tool failed: ${displayTitle}`;
+      const rawInput = sanitizeBoundedRawInput(entry.rawInput);
+      const rawOutput = extractBoundedRawOutputFromUpdate(update);
       return {
         type: "tool-error",
         round,
@@ -344,6 +531,8 @@ export class AgyAcpToolEventTracker {
         message,
         summary: `Tool error: ${displayTitle}`,
         metadata,
+        ...(rawInput ? { rawInput } : {}),
+        ...(rawOutput !== undefined ? { rawOutput } : {}),
       };
     }
 

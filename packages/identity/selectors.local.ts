@@ -1,18 +1,8 @@
 import type { IdentityUser, User } from "./types";
 import { getSessionSnapshotForState } from "./sessionSource";
+import { LOCAL_USER, LOCAL_USER_ID } from "./localUser";
 
 export type { IdentityUser, User };
-
-// Local implementation of identity selectors
-// Always returns a fixed single-user setup
-const LOCAL_USER_ID =
-  (typeof process !== "undefined" ? process.env?.NOLO_LOCAL_USER_ID : undefined) ||
-  (typeof process !== "undefined" ? process.env?.NOLO_USER_ID : undefined) ||
-  "local";
-const LOCAL_USER: IdentityUser = {
-  userId: LOCAL_USER_ID,
-  username: "Local User",
-};
 
 export const selectIdentityUserId = (state: any): string | undefined => {
   // A bound/stamped session wins — including the logged-out bound state

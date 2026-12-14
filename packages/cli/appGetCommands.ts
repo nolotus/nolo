@@ -1,4 +1,5 @@
 import {
+  appendCommonAppFields,
   hasFlag,
   hasHelpArg,
   readOption,
@@ -8,7 +9,6 @@ import {
   pickDefined,
   outputResult,
   formatFields,
-  formatAppDomainsSummary,
   type AppCommandDeps,
 } from "./appCommandShared";
 import { t } from "./tui/i18n";
@@ -61,10 +61,11 @@ export async function runAppGetCommand(args: string[], deps: AppCommandDeps): Pr
       if (data.sourceKind) fields.push(["sourceKind", data.sourceKind]);
       if (data.deploymentState) fields.push(["deploymentState", data.deploymentState]);
       if (data.url) fields.push(["url", data.url]);
-      if (data.customUrl) fields.push(["customUrl", data.customUrl]);
-      if (data.activeCommit) fields.push(["activeCommit", data.activeCommit]);
-      const domainsSummary = formatAppDomainsSummary(data.domains);
-      if (domainsSummary) fields.push(["domains", domainsSummary]);
+      appendCommonAppFields(fields, {
+        customUrl: data.customUrl,
+        activeCommit: data.activeCommit,
+        domains: data.domains,
+      });
       if (data.spaceId) fields.push(["spaceId", data.spaceId]);
       if (data.sourceStatus) fields.push(["source", data.sourceStatus]);
       process.stdout.write(formatFields(fields, "  "));

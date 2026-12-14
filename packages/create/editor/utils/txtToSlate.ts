@@ -22,7 +22,7 @@ export const convertTxtToSlate = (textContent: string): Descendant[] => {
   // 2. 分割文本为行：
   // 使用换行符 `\n` 作为分隔符，将整个文本块分割成一个字符串数组。
   // `split` 方法能很好地处理各种情况，包括末尾的换行符。
-  const lines = textContent.split("\n");
+  const lines = textContent.replace(/\r\n?/g, "\n").split("\n");
 
   // 3. 将每一行映射为 Slate 段落节点：
   // 遍历 `lines` 数组，对每一行文本执行转换。

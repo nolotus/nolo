@@ -11,6 +11,7 @@ import {
   resolveCliContext,
   type AppCommandDeps,
 } from "./appCommandShared";
+import { buildCliClientVersionHeaders } from "./cliApiClient";
 import { parseCliInput } from "./cliParseArgs";
 const nonEmpty = v.pipe(v.string(), v.minLength(1));
 
@@ -146,19 +147,71 @@ export async function runTableUpsertRowsCommand(args: string[], deps: AppCommand
 
 export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
-    process.stdout.write("Usage: nolo memory query --query <text> [--limit <n>] [--json]\n");
+    process.stdout.write("Usage: nolo memory query --query <text> [--agent <agentKey>] [--space <spaceId>] [--source archive] [--limit <n>] [--cursor <c>] [--json]\n");
     return 0;
   }
   try {
-    const body = parseCliInput(
+    const parsed = parseCliInput(
       args,
-      v.object({ query: nonEmpty, limit: v.optional(v.number()) }),
-      { query: { flag: "--query", type: "string", positionalFallback: true }, limit: { flag: "--limit", type: "number" } },
+      v.object({
+        query: nonEmpty,
+        agentKey: v.optional(nonEmpty),
+        spaceId: v.optional(nonEmpty),
+        source: v.optional(v.picklist(["archive"])),
+        limit: v.optional(v.number()),
+        cursor: v.optional(nonEmpty),
+      }),
+      {
+        query: { flag: "--query", type: "string", positionalFallback: true },
+        agentKey: { flag: "--agent", type: "string" },
+        spaceId: { flag: "--space", type: "string" },
+        source: { flag: "--source", type: "string" },
+        limit: { flag: "--limit", type: "number" },
+        cursor: { flag: "--cursor", type: "string" },
+      },
     );
+    const body: Record<string, unknown> = {
+      agentKey: parsed.agentKey ?? "cli-memory-query",
+      userInput: parsed.query,
+      ...(parsed.spaceId ? { spaceId: parsed.spaceId } : {}),
+      ...(parsed.source ? { source: parsed.source } : {}),
+      ...(parsed.source === "archive" && parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+      ...(parsed.source === "archive" && parsed.cursor ? { cursor: parsed.cursor } : {}),
+    };
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
-    const data = await cliApiRequest({ serverUrl, authToken, path: "/api/memory/query", method: "POST", body });
+    const response = await fetch(`${serverUrl.replace(/\/$/, "")}/api/memory/query`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+        ...buildCliClientVersionHeaders(),
+      },
+      body: JSON.stringify(body),
+    });
+    let data: Record<string, unknown>;
+    try {
+      const parsedJson = await response.json();
+      if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+        throw new Error("non-object JSON");
+      }
+      data = parsedJson as Record<string, unknown>;
+    } catch {
+      throw new CliApiError(`Invalid non-JSON response (HTTP ${response.status})`, "INVALID_RESPONSE", response.status);
+    }
+    if (!response.ok || data.error) {
+      const errObj = typeof data.error === "object" && data.error !== null ? (data.error as Record<string, unknown>) : {};
+      throw new CliApiError(
+        (errObj.message as string) || (typeof data.error === "string" ? data.error : "") || `HTTP ${response.status}`,
+        (errObj.code as string) || `HTTP_${response.status}`,
+        response.status,
+      );
+    }
     outputResult(data, hasFlag(args, "--json"), () => {
-      const items = Array.isArray(data.items) ? (data.items as any[]) : [];
+      const items = Array.isArray(data.selectedItems)
+        ? (data.selectedItems as any[])
+        : Array.isArray(data.items)
+          ? (data.items as any[])
+          : [];
       if (items.length === 0) {
         process.stdout.write("No matching memories.\n");
         return;

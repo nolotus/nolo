@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "app/i18n/react";
@@ -58,6 +59,7 @@ const mapSummaryToItem = (s: ShareSummary): ShareCardItem => ({
 });
 
 const ShareCommunityPage: React.FC = () => {
+  useRouteStylesheet("workspace-pages.css");
   const { t } = useTranslation();
   const pageMeta = useStaticPageMeta("shareCommunity");
   usePageMeta(pageMeta);

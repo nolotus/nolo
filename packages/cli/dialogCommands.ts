@@ -790,6 +790,14 @@ async function readDialogOverHttp(args: {
         base: args.base,
       });
     }
+    if (!Array.isArray(payload.msgs)) {
+      throw Object.assign(
+        new Error(
+          `dialog read bridge messages response is not an array (got ${payload.msgs === null ? "null" : typeof payload.msgs})`,
+        ),
+        { code: "unexpected-messages-payload", status: 502, base: args.base },
+      );
+    }
     return {
       meta: payload.meta,
       msgs: payload.msgs,
@@ -957,7 +965,15 @@ function localDialogDbPath() {
 }
 
 function localDialogDbCandidates() {
-  return resolveLocalDialogDbCandidates();
+  const [primary, ...rest] = resolveLocalDialogDbCandidates();
+  const noloHomeSqlite = path.join(resolveNoloHome(), "data", "authority.sqlite");
+  const result: string[] = [];
+  if (primary) result.push(primary);
+  if (!result.includes(noloHomeSqlite)) result.push(noloHomeSqlite);
+  for (const candidate of rest) {
+    if (!result.includes(candidate)) result.push(candidate);
+  }
+  return result;
 }
 
 /**
@@ -1027,7 +1043,12 @@ async function readLocalDialogAtDbPathDefault(args: {
   dialogId: string;
   limit: number;
 }): Promise<{ meta: any; msgs: any[] }> {
-  if (!existsSync(path.join(args.dbPath, "CURRENT"))) {
+  const isSqlite = args.dbPath.endsWith(".sqlite") ||
+    (existsSync(args.dbPath) && realpathSync(args.dbPath).endsWith(".sqlite"));
+  const exists = isSqlite
+    ? existsSync(args.dbPath)
+    : existsSync(path.join(args.dbPath, "CURRENT"));
+  if (!exists) {
     throw Object.assign(
       new Error(`local database does not exist: ${args.dbPath}`),
       { code: "LEVEL_NOT_FOUND" },
@@ -1069,9 +1090,12 @@ async function readDialogFromLocalDbWithFallback(args: {
   // A primary path can itself be CLI-home (including a symlink alias).
   // Resolve it before importing serverDb: constructing that singleton auto-opens LevelDB.
   const primaryPath = candidates[0];
-  const homePath = path.join(resolveNoloHome(), "data", "leveldb");
-  const isHomePath = existsSync(primaryPath) && existsSync(homePath) &&
-    realpathSync(primaryPath) === realpathSync(homePath);
+  const homeSqlitePath = path.join(resolveNoloHome(), "data", "authority.sqlite");
+  const homeLevelPath = path.join(resolveNoloHome(), "data", "leveldb");
+  const isHomePath = existsSync(primaryPath) && (
+    (existsSync(homeSqlitePath) && realpathSync(primaryPath) === realpathSync(homeSqlitePath)) ||
+    (existsSync(homeLevelPath) && realpathSync(primaryPath) === realpathSync(homeLevelPath))
+  );
   try {
     if (!args.readLocalDialog && !existsSync(primaryPath)) {
       throw Object.assign(new Error(`local database directory does not exist: ${primaryPath}`), {

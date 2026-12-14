@@ -19,7 +19,7 @@ import { useAddCategory } from "create/space/hooks/useSpaceData";
 import { AddCategoryModal } from "create/space/category/AddCategoryModal";
 import CategoryHeader from "create/space/category/CategoryHeader";
 import { UNCATEGORIZED_ID } from "create/space/constants";
-import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
+import { normalizeSpaceId } from "./sidebar/normalizeSpaceId";
 import { sidebarStyles } from "./sidebarStyles";
 import { withLiteralClass } from "./withLiteralClass";
 import {
@@ -47,6 +47,7 @@ export function WorkDialogSpaceGroups({
   onSelectHomeScope,
   onSpaceRecordUpdate,
   activeRowKey,
+  footer,
   children,
 }: {
   groups: readonly WorkDialogSpaceGroup[];
@@ -67,6 +68,7 @@ export function WorkDialogSpaceGroups({
   ) => void;
   /** 当前路由上打开的内容键；用于把「空间外」分组按需自动展开。 */
   activeRowKey?: string | null;
+  footer?: React.ReactNode;
   children: (group: WorkDialogSpaceGroup) => React.ReactNode;
 }) {
   const navigate = useNavigate();
@@ -460,6 +462,7 @@ export function WorkDialogSpaceGroups({
           }}
         />
       )}
+      {footer}
     </div>
   );
 }
@@ -472,6 +475,7 @@ export function WorkDialogCategoryGroups({
   canEdit = false,
   onCategoryRenamed,
   onCategoryDeleted,
+  footer,
   children,
 }: {
   groups: readonly WorkCategoryGroup[];
@@ -484,6 +488,7 @@ export function WorkDialogCategoryGroups({
     name: string,
   ) => void;
   onCategoryDeleted?: (spaceId: string, categoryId: string) => void;
+  footer?: React.ReactNode;
   children: (rows: WorkCategoryGroup["rows"], categoryId?: string | null) => React.ReactNode;
 }) {
   const { t } = useTranslation("space");
@@ -532,6 +537,7 @@ export function WorkDialogCategoryGroups({
           </section>
         );
       })}
+      {footer}
     </div>
   );
 }

@@ -9,130 +9,16 @@ import { buildRoutableContentPath, normalizeAppRouteId } from "create/space/cont
 import { buildAppDetailPath } from "app/constants/appEditor";
 import {
   USER_SHORTCUTS_MAX_ITEMS,
-  USER_SHORTCUTS_PATH,
   isValidShortcutPath,
-  normalizeUserShortcuts,
   type UserShortcut,
   type UserShortcutIcon,
 } from "core/userShortcuts";
 
 export type QuickFavorite = UserShortcut;
 
-export interface QuickFavoriteSyncContext {
-  owner: string;
-  serverOrigin?: string | null;
-  token?: string | null;
-  fetchImpl?: typeof fetch;
-}
-
 const storageKey = (owner: string) => `nolo:navigation-quick-favorites:v1:${encodeURIComponent(owner)}`;
 const listeners = new Set<() => void>();
 const observedOwners = new Set<string>();
-
-let syncContext: QuickFavoriteSyncContext | null = null;
-const hydratedKeys = new Set<string>();
-const inFlightHydrations = new Map<string, Promise<QuickFavorite[]>>();
-
-function resolveShortcutsEndpoint(serverOrigin?: string | null): string {
-  const trimmed = typeof serverOrigin === "string" ? serverOrigin.trim().replace(/\/+$/, "") : "";
-  return trimmed ? `${trimmed}${USER_SHORTCUTS_PATH}` : USER_SHORTCUTS_PATH;
-}
-
-function buildAuthHeaders(token?: string | null, includeJsonContentType = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJsonContentType) {
-    headers["Content-Type"] = "application/json";
-  }
-  if (typeof token === "string" && token.trim().length > 0) {
-    headers.Authorization = `Bearer ${token.trim()}`;
-  }
-  return headers;
-}
-
-function pushQuickFavoritesToServer(owner: string, items: QuickFavorite[]): Promise<void> {
-  if (!syncContext || syncContext.owner !== owner) return Promise.resolve();
-  const fetchFn = syncContext.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
-  if (!fetchFn) return Promise.resolve();
-  const url = resolveShortcutsEndpoint(syncContext.serverOrigin);
-  return fetchFn(url, {
-    method: "PUT",
-    credentials: "include",
-    headers: buildAuthHeaders(syncContext.token, true),
-    body: JSON.stringify({ items: items.slice(0, USER_SHORTCUTS_MAX_ITEMS) }),
-  })
-    .then(() => undefined)
-    .catch(() => undefined);
-}
-
-/**
- * Configures active server sync context for write-through mutations.
- * Pass `null` on logout to stop syncing.
- */
-export function configureQuickFavoriteSync(ctx: QuickFavoriteSyncContext | null): void {
-  syncContext = ctx && ctx.owner ? { ...ctx } : null;
-}
-
-/**
- * Hydrates shortcuts for `owner` from GET /api/v1/users/me/shortcuts.
- * - Keeps localStorage as instant local cache.
- * - If server returns non-empty shortcuts, updates localStorage & notifies Rail.
- * - If server is empty but local cache has shortcuts, pushes local shortcuts once.
- */
-export async function hydrateQuickFavoritesFromServer(
-  ctx: QuickFavoriteSyncContext & { force?: boolean },
-): Promise<QuickFavorite[]> {
-  if (!ctx.owner || typeof window === "undefined") return [];
-  configureQuickFavoriteSync(ctx);
-  const url = resolveShortcutsEndpoint(ctx.serverOrigin);
-  const cacheKey = `${ctx.owner}|${url}`;
-  if (!ctx.force && hydratedKeys.has(cacheKey)) {
-    return readQuickFavorites(ctx.owner);
-  }
-  const existing = inFlightHydrations.get(cacheKey);
-  if (existing) return existing;
-
-  const fetchFn = ctx.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
-  if (!fetchFn) return readQuickFavorites(ctx.owner);
-
-  const task = (async (): Promise<QuickFavorite[]> => {
-    try {
-      const res = await fetchFn(url, {
-        method: "GET",
-        credentials: "include",
-        headers: buildAuthHeaders(ctx.token, false),
-      });
-      if (!res.ok) return readQuickFavorites(ctx.owner);
-      const data = (await res.json()) as { items?: unknown; updatedAt?: unknown };
-      const remoteItems = normalizeUserShortcuts(data?.items);
-      const hasServerAuthority = typeof data?.updatedAt === "number" && Number.isFinite(data.updatedAt);
-      hydratedKeys.add(cacheKey);
-
-      if (hasServerAuthority || remoteItems.length > 0) {
-        writeLocalQuickFavorites(ctx.owner, remoteItems);
-        return remoteItems;
-      }
-
-      const localItems = readQuickFavorites(ctx.owner);
-      if (localItems.length > 0) {
-        await pushQuickFavoritesToServer(ctx.owner, localItems);
-      }
-      return localItems;
-    } catch {
-      return readQuickFavorites(ctx.owner);
-    } finally {
-      inFlightHydrations.delete(cacheKey);
-    }
-  })();
-
-  inFlightHydrations.set(cacheKey, task);
-  return task;
-}
-
-export function resetQuickFavoriteSyncForTests(): void {
-  syncContext = null;
-  hydratedKeys.clear();
-  inFlightHydrations.clear();
-}
 
 function writeLocalQuickFavorites(owner: string, items: QuickFavorite[]): void {
   if (!owner || typeof window === "undefined") return;
@@ -149,7 +35,6 @@ subscribeUserDataUpdated((detail) => {
     const kept = items.filter((entry) => entry.key !== deletedKey);
     if (kept.length !== items.length) {
       writeLocalQuickFavorites(owner, kept);
-      void pushQuickFavoritesToServer(owner, kept);
     }
   }
 });
@@ -184,7 +69,6 @@ export function setQuickFavorite(owner: string, item: QuickFavorite, active: boo
   }
   const next = items.slice(0, USER_SHORTCUTS_MAX_ITEMS);
   writeLocalQuickFavorites(owner, next);
-  void pushQuickFavoritesToServer(owner, next);
 }
 
 export function moveQuickFavorite(owner: string, key: string, direction: -1 | 1): void {
@@ -195,24 +79,6 @@ export function moveQuickFavorite(owner: string, key: string, direction: -1 | 1)
   if (index < 0 || target < 0 || target >= items.length) return;
   [items[index], items[target]] = [items[target]!, items[index]!];
   writeLocalQuickFavorites(owner, items);
-  void pushQuickFavoritesToServer(owner, items);
-}
-
-/** Drops quick-rail pointers whose key is no longer in `validKeys` (object
- *  unfavourited or deleted) and returns how many entries were removed.
- *  Nothing is written when the stored list is already clean — every write
- *  notifies subscribers and re-renders the Rail. */
-export function pruneQuickFavorites(owner: string, validKeys: Iterable<string>): number {
-  if (!owner || typeof window === "undefined") return 0;
-  const items = readQuickFavorites(owner);
-  if (items.length === 0) return 0;
-  const valid = new Set(validKeys);
-  const kept = items.filter(entry => valid.has(entry.key));
-  const removed = items.length - kept.length;
-  if (removed === 0) return 0;
-  writeLocalQuickFavorites(owner, kept);
-  void pushQuickFavoritesToServer(owner, kept);
-  return removed;
 }
 
 export function useQuickFavorites(owner: string): QuickFavorite[] {

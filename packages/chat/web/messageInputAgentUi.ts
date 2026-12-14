@@ -13,11 +13,6 @@ export interface FavoriteAgentSummary {
   name: string;
 }
 
-export interface FavoriteAgentSource {
-  agentKey: string;
-  agent: Pick<Agent, "name"> | null | undefined;
-}
-
 export interface ImageUiConfig {
   showControls: boolean;
   supportsImageConfig: boolean;
@@ -63,16 +58,6 @@ export function normalizeFavoriteAgentSummary(
     agentKey,
     name: rawName || agentKey,
   };
-}
-
-export function resolveFavoriteAgentSummaries(
-  sources: FavoriteAgentSource[]
-): FavoriteAgentSummary[] {
-  return sources.flatMap((source) =>
-    source.agent
-      ? [normalizeFavoriteAgentSummary(source.agentKey, source.agent)]
-      : []
-  );
 }
 
 export function filterFavoriteAgentsByQuery(input: {

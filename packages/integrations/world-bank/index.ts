@@ -1,15 +1,56 @@
 import * as v from "valibot";
+import { cancelResponseBody, readBoundedResponseText } from "../httpUtils";
 import { buildFunctionToolSchema } from "../toolSchema";
-export async function getWorldBankIndicator(countryCode: string, indicatorCode: string) {
+
+const WORLD_BANK_TIMEOUT_MS = 15_000;
+const WORLD_BANK_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const COUNTRY_CODE_PATTERN = /^[A-Za-z0-9;,-]{1,64}$/;
+const INDICATOR_CODE_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
+export async function getWorldBankIndicator(
+  countryCode: string,
+  indicatorCode: string,
+) {
   try {
-    // API response format: JSON
-    const url = `http://api.worldbank.org/v2/country/${countryCode}/indicator/${indicatorCode}?format=json&per_page=50`;
-    const response = await fetch(url);
+    const normalizedCountry =
+      typeof countryCode === "string" ? countryCode.trim() : "";
+    const normalizedIndicator =
+      typeof indicatorCode === "string" ? indicatorCode.trim() : "";
+
+    if (!COUNTRY_CODE_PATTERN.test(normalizedCountry)) {
+      throw new Error("Invalid countryCode format.");
+    }
+    if (!INDICATOR_CODE_PATTERN.test(normalizedIndicator)) {
+      throw new Error("Invalid indicatorCode format.");
+    }
+
+    const url = `https://api.worldbank.org/v2/country/${encodeURIComponent(normalizedCountry)}/indicator/${encodeURIComponent(normalizedIndicator)}?format=json&per_page=50`;
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(WORLD_BANK_TIMEOUT_MS),
+    });
     if (!response.ok) {
+      cancelResponseBody(response);
       throw new Error(`HTTP error! status: ${response.status}`);
     }
-    const data = await response.json();
-    
+    const raw = await readBoundedResponseText(
+      response,
+      WORLD_BANK_MAX_RESPONSE_BYTES,
+    );
+    const data = JSON.parse(raw);
+
+    if (
+      Array.isArray(data) &&
+      data.length > 0 &&
+      Array.isArray(data[0]?.message) &&
+      data[0].message.length > 0
+    ) {
+      const apiMsg = data[0].message
+        .map((m: any) => m?.value || m?.key || m?.id)
+        .filter(Boolean)
+        .join("; ");
+      throw new Error(apiMsg || "World Bank API returned an error");
+    }
+
     if (Array.isArray(data) && data.length > 1 && Array.isArray(data[1])) {
       return data[1]
         .filter((item: any) => item.value !== null)
@@ -17,31 +58,38 @@ export async function getWorldBankIndicator(countryCode: string, indicatorCode: 
           date: item.date,
           value: item.value,
           country: item.country?.value,
-          indicator: item.indicator?.value
+          indicator: item.indicator?.value,
         }));
     }
-    
+
     return data;
   } catch (error: any) {
-    throw new Error(`Failed to fetch World Bank Data: ${error.message}`);
+    throw new Error(
+      `Failed to fetch World Bank Data: ${error?.message ?? String(error)}`,
+    );
   }
 }
 
 export const GetWorldBankIndicatorParamsSchema = v.object({
   countryCode: v.pipe(
     v.string(),
-    v.description("The 2-letter or 3-letter ISO country code (e.g., 'US', 'CN', 'WLD' for world)."),
+    v.description(
+      "The 2-letter or 3-letter ISO country code (e.g., 'US', 'CN', 'WLD' for world).",
+    ),
   ),
   indicatorCode: v.pipe(
     v.string(),
-    v.description("The World Bank indicator code (e.g., 'NY.GDP.MKTP.CD' for GDP, 'SP.POP.TOTL' for Total Population)."),
+    v.description(
+      "The World Bank indicator code (e.g., 'NY.GDP.MKTP.CD' for GDP, 'SP.POP.TOTL' for Total Population).",
+    ),
   ),
 });
 
 export const WORLD_BANK_TOOLS_SCHEMA = [
   buildFunctionToolSchema({
     name: "getWorldBankIndicator",
-    description: "Get macro economic indicators for a specific country from the World Bank Open Data.",
+    description:
+      "Get macro economic indicators for a specific country from the World Bank Open Data.",
     parameters: GetWorldBankIndicatorParamsSchema,
   }),
 ];

@@ -1,3 +1,4 @@
+import { isSupportedDialogId } from "core/dialogKeyIdentity";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { extractConversationLinks, renderConversationLinks } from "./conversationLinks";
@@ -39,6 +40,9 @@ import { listRunRecords } from "../agentRunControl";
 import { ulid } from "ulid";
 import { renderContextPanel, renderCreditsDebug, renderCreditsSummary, renderKnownAgents, renderTuiHelp } from "./sessionRender";
 import { isLikelySlashCommand, SLASH_COMMANDS, stripImageTokens } from "./sessionInput";
+import { resolveBuiltinSkillEntry } from "ai/skills/builtinSkillRegistry";
+import { formatSkillSlashReference } from "../../agent-runtime/skillSlashReference";
+import type { WorkingModeSkillSlug } from "ai/skills/workingModeSkills";
 import { resolveCliColorEnabled } from "../client/terminalStyles";
 import { resolveAuthGuidanceState } from "../client/authGuidance";
 import type { TuiState, TuiInputResult, ThinkingDisplayMode } from "./sessionTypes";
@@ -538,7 +542,7 @@ export function handleTuiInput(
       // a local turn (history) in interactive mode and writes it straight out
       // in pipe mode. Returning it here — rather than writing to the stream in
       // the workspace — is what makes /links work while idle.
-      const extracted = extractConversationLinks(historyTurns ?? []);
+      const extracted = extractConversationLinks(historyTurns ?? [], { cwd: state.cwd });
       return {
         nextState: state,
         output: `${renderConversationLinks(extracted, t as never, deps?.linksTarget)}\n`,
@@ -698,6 +702,7 @@ export function handleTuiInput(
           attachedSkills: [],
           attachedImages: [],
           turnTokens: undefined,
+          activeWorkingMode: undefined,
         },
         output: t("clearingDialog"),
         action: { type: "clear", dialogId: state.dialogId },
@@ -713,6 +718,7 @@ export function handleTuiInput(
           attachedSkills: [],
           attachedImages: [],
           turnTokens: undefined,
+          activeWorkingMode: undefined,
         },
         output: t("startedFreshDialog"),
         action: { type: "clear" },
@@ -856,7 +862,7 @@ export function handleTuiInput(
           action: { type: "pick-dialog" },
         };
       }
-      if (!/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(argText)) {
+      if (!isSupportedDialogId(argText)) {
         return {
           nextState: state,
           output: `"${argText}" ${t("resumeInvalidId")}`,
@@ -1006,6 +1012,61 @@ export function handleTuiInput(
       return {
         nextState: state,
         output: `${t("updateTuiUnknownArg", argText.trim())}\n${t("updateTuiUsage")}`,
+      };
+    }
+    case "/grill":
+    case "/plan":
+    case "/boost":
+    case "/goal": {
+      const modeSlugByCommand: Record<"/grill" | "/plan" | "/boost" | "/goal", WorkingModeSkillSlug> = {
+        "/grill": "grill-me",
+        "/plan": "plan",
+        "/boost": "boost",
+        "/goal": "goal",
+      };
+      const slug = modeSlugByCommand[command];
+      if (command === "/goal" && asTrimmedLowercaseString(argText) === "off") {
+        return {
+          nextState: {
+            ...state,
+            activeWorkingMode: undefined,
+          },
+          output:
+            state.activeWorkingMode?.mode === "goal"
+              ? "已退出目标自治模式（goal）。"
+              : "当前未处于目标自治模式。",
+        };
+      }
+      if (!argText) {
+        const entry = resolveBuiltinSkillEntry(slug);
+        const title = entry?.title ?? slug;
+        const desc = entry?.config.description ?? "";
+        return {
+          nextState: state,
+          output: [
+            `${command} — ${title}`,
+            ...(desc ? [desc] : []),
+            `Usage: ${command} <task>  (or /skill attach ${slug})`,
+          ].join("\n"),
+        };
+      }
+      return {
+        nextState: {
+          ...state,
+          activeWorkingMode: {
+            mode: slug,
+            auto: false,
+            startedAtMs: Date.now(),
+          },
+        },
+        output: "",
+        action: {
+          type: "chat",
+          message: `${formatSkillSlashReference({ source: "builtin", id: slug })} ${argText}`,
+          agentKey: state.agentKey,
+          runtimeMode: state.runtimeMode,
+          ...(state.dialogId ? { continueDialogId: state.dialogId } : {}),
+        },
       };
     }
     case "/transcribe": {

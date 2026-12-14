@@ -2,7 +2,7 @@
 
 /**
  * Context Budget Indicator
- * 
+ *
  * 显示 Agent 的上下文使用情况，包括：
  * - References Token 消耗
  * - Space Context Token 消耗
@@ -13,14 +13,70 @@
 import React, { useMemo } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import { Triangle as LuTriangle, Info as LuInfo } from "lucide-react";
-import { estimateTokenCount, formatTokenCount, CONTEXT_BUDGET } from "ai/context/tokenUtils";
+import {
+  calcTokenUsagePercent,
+  CONTEXT_BUDGET,
+  formatTokenCount,
+  isTokenUsageCritical,
+  isTokenUsageWarning,
+} from "ai/context/tokenUtils";
 import { getModelContextWindow } from "ai/llm/getModelContextWindow";
 
-interface ContextBudgetIndicatorProps {
+export interface ContextBudgetIndicatorProps {
   modelName: string;
   referencesCount?: number;
   estimatedReferencesTokens?: number;
   linkedSpacesCount?: number;
+}
+
+export interface ContextBudgetMetrics {
+  contextWindow: number;
+  refsTokens: number;
+  spacesTokens: number;
+  totalPreAllocated: number;
+  usedPercent: number;
+  isWarning: boolean;
+  isCritical: boolean;
+}
+
+const TOKENS_PER_REFERENCE_ESTIMATE = 2000;
+const TOKENS_PER_LINKED_SPACE_ESTIMATE = 500;
+
+function sanitizeNonNegativeFinite(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function computeContextBudget({
+  modelName,
+  referencesCount = 0,
+  estimatedReferencesTokens = 0,
+  linkedSpacesCount = 0,
+}: ContextBudgetIndicatorProps): ContextBudgetMetrics {
+  const rawContextWindow = getModelContextWindow(modelName);
+  const contextWindow = sanitizeNonNegativeFinite(rawContextWindow);
+  const explicitRefsTokens = sanitizeNonNegativeFinite(estimatedReferencesTokens);
+  const safeRefsCount = sanitizeNonNegativeFinite(referencesCount);
+  const safeSpacesCount = sanitizeNonNegativeFinite(linkedSpacesCount);
+
+  // 估算：每个 reference 平均 2000 tokens，每个 linked space 平均 500 tokens
+  const refsTokens =
+    explicitRefsTokens > 0 ? explicitRefsTokens : safeRefsCount * TOKENS_PER_REFERENCE_ESTIMATE;
+  const spacesTokens = safeSpacesCount * TOKENS_PER_LINKED_SPACE_ESTIMATE;
+  const totalPreAllocated = refsTokens + spacesTokens;
+
+  const usedPercent = Math.max(0, calcTokenUsagePercent(totalPreAllocated, contextWindow));
+  const isWarning = isTokenUsageWarning(usedPercent);
+  const isCritical = isTokenUsageCritical(usedPercent);
+
+  return {
+    contextWindow,
+    refsTokens,
+    spacesTokens,
+    totalPreAllocated,
+    usedPercent,
+    isWarning,
+    isCritical,
+  };
 }
 
 const styles = `
@@ -106,27 +162,16 @@ const ContextBudgetIndicator: React.FC<ContextBudgetIndicatorProps> = ({
 }) => {
   const { t } = useTranslation("ai");
 
-  const budget = useMemo(() => {
-    const contextWindow = getModelContextWindow(modelName);
-    // 估算：每个 reference 平均 2000 tokens，每个 linked space 平均 500 tokens
-    const refsTokens = estimatedReferencesTokens || referencesCount * 2000;
-    const spacesTokens = linkedSpacesCount * 500;
-    const totalPreAllocated = refsTokens + spacesTokens;
-
-    const usedPercent = Math.min(100, Math.round((totalPreAllocated / contextWindow) * 100));
-    const isWarning = usedPercent > CONTEXT_BUDGET.REFERENCES_MAX_PERCENT;
-    const isCritical = usedPercent > 60;
-
-    return {
-      contextWindow,
-      refsTokens,
-      spacesTokens,
-      totalPreAllocated,
-      usedPercent,
-      isWarning,
-      isCritical,
-    };
-  }, [modelName, referencesCount, estimatedReferencesTokens, linkedSpacesCount]);
+  const budget = useMemo(
+    () =>
+      computeContextBudget({
+        modelName,
+        referencesCount,
+        estimatedReferencesTokens,
+        linkedSpacesCount,
+      }),
+    [modelName, referencesCount, estimatedReferencesTokens, linkedSpacesCount],
+  );
 
   const progressClass = budget.isCritical
     ? "context-budget__progress-bar--critical"

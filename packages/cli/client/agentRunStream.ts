@@ -55,13 +55,14 @@ export async function readStreamingAgentRun(
   // Esc-to-stop 的即时兜底：abortSignal 触发后立刻 cancel reader，
   // 让下面 reader.read() 循环不用等下一个 SSE chunk 到达就返回/抛错。
   // 否则用户按 Esc 后仍要等到上游推送下一条事件才会退出"等一会"。
-  options.abortSignal?.addEventListener(
-    "abort",
-    () => {
-      reader.cancel("user-stop").catch(() => {});
-    },
-    { once: true },
-  );
+  const onAbort = () => {
+    reader.cancel("user-stop").catch(() => {});
+  };
+  if (options.abortSignal?.aborted) {
+    onAbort();
+  } else {
+    options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+  }
 
   const decoder = new TextDecoder();
   const turnOutput = createCliTurnOutput({
@@ -146,7 +147,7 @@ export async function readStreamingAgentRun(
   };
 
   try {
-    while (true) {
+    while (!options.abortSignal?.aborted) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -163,7 +164,7 @@ export async function readStreamingAgentRun(
         }
       }
     }
-    if (buffer.trim()) {
+    if (!options.abortSignal?.aborted && buffer.trim()) {
       const raw = buffer
         .split("\n")
         .find((line) => line.startsWith("data:"))
@@ -222,6 +223,11 @@ export async function readStreamingAgentRun(
     // 未知错误：友好包裹 + 本地化，但保留原 message 便于排查。
     options.output.write(t("agentRunStream.failed", message));
     return { exitCode: 1 };
+  } finally {
+    options.abortSignal?.removeEventListener("abort", onAbort);
+    try {
+      reader.releaseLock?.();
+    } catch {}
   }
 
   // Esc-to-stop cancels the reader, and a Web stream resolves the *pending*

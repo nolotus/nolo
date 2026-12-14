@@ -406,10 +406,6 @@ function hexToSgrParams(hex: string): string {
   return `38;2;${r};${g};${b}`;
 }
 
-function hexToSgr(hex: string): string {
-  return `\x1b[${hexToSgrParams(hex)}m`;
-}
-
 /** WCAG 2.1 sRGB relative luminance in [0, 1]. */
 export function relativeLuminanceFromHex(hex: string): number | null {
   const channels = readHexChannels(hex.replace(/^#/, "").toUpperCase());
@@ -923,8 +919,14 @@ export function surfaceBackgroundSequence(
   env: Record<string, string | undefined> = process.env,
   brightness: TuiBrightness = resolveTuiBrightness(env),
 ): string {
-  if (resolveTuiThemeMode(env) === "terminal") return "";
   if (!supportsTruecolor(env)) return "";
+  if (resolveTuiThemeMode(env) === "terminal") {
+    const explicit = (env.NOLO_TUI_THEME ?? "").trim().toLowerCase();
+    if (explicit === "terminal" || explicit === "ansi" || terminalModeExplicit) {
+      return "";
+    }
+    if (!hasTrustedCanvasEvidence(env)) return "";
+  }
   return hexToBgSgr((SURFACE_HEX[activeThemeName] ?? SURFACE_HEX.trail)[brightness]);
 }
 
@@ -937,14 +939,16 @@ function resolveSurfaceWashFallback(
   // /theme dark|light command (activeThemeMode): the latter is the user's
   // direct, in-session choice, so it authorizes the assumption just like env.
   // Only when canvas evidence, an env choice, and an in-session choice are all
-  // absent do we use ANSI 100 instead of inventing an RGB canvas from OS
-  // appearance or the default dark palette. No truecolor uses ANSI 100 too.
+  // absent do we fall back instead of inventing an RGB canvas from OS
+  // appearance or the default dark palette. Never emit dark-gray ANSI 100 on
+  // a light brightness — return "" so light canvases aren't painted with dark
+  // bars.
   if (
     !supportsTruecolor(env) ||
     (!hasTrustedCanvasEvidence(env) &&
       resolveTuiThemeMode(env) === "terminal")
   ) {
-    return "\x1b[100m";
+    return resolveTuiBrightness(env) === "light" ? "" : "\x1b[100m";
   }
   return null;
 }

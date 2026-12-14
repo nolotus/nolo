@@ -61,10 +61,6 @@ function isRunToolName(name?: string): boolean {
   return name === "execShell" || name === "runCommand" || name === "launchProcess" || name === "manageProcess";
 }
 
-function isReadToolName(name?: string): boolean {
-  return name === "readFile";
-}
-
 function isFailedToolResult(event: LocalAgentToolEvent): boolean {
   if (event.type === "tool-error") return true;
   const metadata = (event.metadata ?? {}) as Record<string, unknown>;

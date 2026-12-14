@@ -56,8 +56,10 @@ import {
   resolveSkillSlashUserPrompt,
 } from "../../agent-runtime/skillSlashReference";
 import { buildLoadSkillExecutor } from "../../agent-runtime";
+import { buildCliRemoteSkillLayers } from "../client/remoteSkillLayers";
 import { parseExternalSkillMarkdown } from "../../ai/skills/skillDocProtocol";
 import { buildSkillDiscoveryContextLayer } from "../../agent-runtime/skillDiscovery";
+import { runSkillAutoRefreshBeforeRun } from "../skillPackageAutoRefresh";
 import { buildHostEnvironmentLayer } from "../../agent-runtime/hostEnvironment";
 import { readAgentsMdLayerFromDisk } from "../../agent-runtime/agentsMd";
 import {
@@ -89,8 +91,10 @@ import type { LocalAgentActionGate, LocalAgentLoopEvent } from "../../agent-runt
 import type { ContextBlockScope } from "../../agent-runtime/contextBlockScope";
 import {
   readCommandActionGatePayload,
+  WORKFLOW_CONFIRM_ACTIONS,
   type PermissionRequest,
 } from "../../agent-runtime/actionGate";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 import type { AgentRuntimeToolResult } from "../agentRuntimeLocal";
 import type { OriginShellGrant } from "../client/originShellGrant";
 import type { ToolExecutionLocation } from "../../agent-runtime/ownerOriginExecution";
@@ -208,6 +212,8 @@ export type WorkspaceOptions = {
   clipboardImageReader?: (deps?: ClipboardImageDeps) => Promise<AttachedImage>;
   /** 外部注入的远程任务取数源（测试/特定宿主自定义取数时使用，未传入时回退默认实现） */
   remoteTasks?: RemoteTaskSource;
+  /** Optional polling interval override for runRegistryPoller (default: RUN_POLL_INTERVAL_MS). */
+  runRegistryPollIntervalMs?: number;
   /** Test seam for Ctrl+click link opening without spawning a browser. */
   urlOpener?: (url: string) => boolean;
 };
@@ -271,6 +277,11 @@ async function runAgentChat(
      */
     onLiveTurnCredits?: (credits: number) => void;
     /**
+     * 工作模式切换通知：当本轮内模型主动调用 `loadSkill("grill-me"|"plan"|"boost"|"goal")`
+     * 成功时触发，用于即时刷新状态栏模式胶囊。
+     */
+    onWorkingModeChange?: (mode: ActiveWorkingMode) => void;
+    /**
      * 分享 OAuth agent 的 shell 会话授权（块 D）：宿主装配的会话级 grant
      * 对象；owner-required 场景 adapter 在首次命令执行类调用前弹确认。
      * 非 owner 场景该字段存在也不会被触发。
@@ -321,7 +332,15 @@ async function runAgentChat(
     | undefined;
 
   if (parsedSlashSkill) {
-    const executor = buildLoadSkillExecutor({ cwd: state.cwd });
+    // REV-001：/skill@ 预加载也用同一份远端层装配（有登录身份才有 Space/Personal）。
+    const executor = buildLoadSkillExecutor({
+      cwd: state.cwd,
+      remoteSkillLayers: buildCliRemoteSkillLayers({
+        env: process.env,
+        fetchImpl: fetch,
+        serverUrl: state.serverUrl,
+      }),
+    });
     let loadArgs: Record<string, unknown>;
     if (parsedSlashSkill.reference.source === "builtin") {
       loadArgs = { source: "builtin", slug: parsedSlashSkill.reference.id };
@@ -712,15 +731,15 @@ async function runAgentChat(
     ...(options.onToolImageArtifacts ? { onToolImageArtifacts: options.onToolImageArtifacts } : {}),
     ...(options.drainInjections ? { drainInjections: options.drainInjections } : {}),
     ...(options.drainInjectedBatches ? { drainInjectedBatches: options.drainInjectedBatches } : {}),
-    // 轮内实时积分：llm-end 带原始 usage 时按平台计费口径逐帧折算上报。
-    // 口径与轮末 sumPlatformCredits 同源（platformCreditsFromUsage），
-    // 只认 billing_unit === "credits" 的帧；非平台计费不产生回调。
+    ...(options.onWorkingModeChange ? { onWorkingModeChange: options.onWorkingModeChange } : {}),
+    // 轮内实时积分：llm-end 按平台计费口径逐帧上报积分。
     ...(options.onLiveTurnCredits
       ? {
           onLoopEvent: (event: LocalAgentLoopEvent) => {
-            if (event.kind !== "llm-end" || !event.usage) return;
-            const credits = platformCreditsFromUsage(event.usage);
-            if (credits !== undefined) options.onLiveTurnCredits!(credits);
+            if (event.kind === "llm-end" && event.usage) {
+              const credits = platformCreditsFromUsage(event.usage);
+              if (credits !== undefined) options.onLiveTurnCredits?.(credits);
+            }
           },
         }
       : {}),
@@ -1106,6 +1125,7 @@ export function isAutoConfirmableFileWriteGate(gate: LocalAgentActionGate): bool
  */
 export const NON_PERSISTING_APPROVAL_GATE_ACTIONS: ReadonlySet<string> = new Set([
   "credential_unwrap_tool_use",
+  ...WORKFLOW_CONFIRM_ACTIONS,
 ]);
 
 export function isNonPersistingApprovalGate(gate: LocalAgentActionGate): boolean {
@@ -1366,6 +1386,13 @@ export interface AgentTurnContext {
    * 见 turnInjectionInbox.ts。
    */
   turnInjectionInbox: TurnInjectionInbox<TurnRequest | InternalTurnEvent | string> | null;
+  /**
+   * B3 Phase 2C：本轮 run 开始前是否已做过「本机技能包自动刷新」。
+   *
+   * 一旦写入时间戳即代表 run 已启动（`bundleHash` 快照/checkpoint pin 就此定格）：
+   * 同一轮 turn 的配额回退、唤醒重试都不再刷新，对应硬约束 C8「run 内冻结」。
+   */
+  skillAutoRefreshPinnedAt?: number;
   /** 用户 turn 已准确建档；仅宿主可附加 TUI 展示元数据。 */
   onUserImagesPrepared?: (images: readonly import("./pasteImage").AttachedImage[]) => void;
   onUserTurnFinalized?: (turn: import("./tuiHistory").Turn, imageUrls: readonly string[]) => void;
@@ -1998,6 +2025,21 @@ export async function runOneAgentTurn(
     };
   };
   settleNotices = settleTurnNotices;
+  // B3 Phase 2C：本轮 run 启动前的本机技能包自动刷新（只刷纯文本、无脚本包）。
+  // 放在 attempts 循环之外：同一轮 turn 的配额回退/唤醒重试不会重复联网，且一定
+  // 发生在 run 定格 `bundleHash` 之前（C8）。钩子自带时间预算且永不抛错——离线、
+  // 未登录、超时都只是安静跳过，绝不拖慢或阻断 run 启动。
+  if (ctx.skillAutoRefreshPinnedAt === undefined) {
+    const skillRefreshReport = await runSkillAutoRefreshBeforeRun({
+      env: ctx.effectiveEnv,
+      timeoutMs: 2_000,
+    });
+    // 不清洗提示文本：含脚本包的「有更新」必须让用户看见要去 pull + trust。
+    for (const notice of skillRefreshReport.notices) {
+      ctx.options.output?.write(`${notice}\n`);
+    }
+    ctx.skillAutoRefreshPinnedAt = Date.now();
+  }
   let attemptMessage = message;
   let attemptFreshDialog = freshDialog;
     for (let wakeAttempt = 0; ; wakeAttempt++) {
@@ -2194,6 +2236,14 @@ export async function runOneAgentTurn(
           ctx.state = {
             ...ctx.state,
             liveTurnCredits: (ctx.state.liveTurnCredits ?? 0) + credits,
+          };
+          ctx.scheduleRender();
+        },
+        onWorkingModeChange: (mode) => {
+          if (ctx.sessionEnded) return;
+          ctx.state = {
+            ...ctx.state,
+            activeWorkingMode: mode,
           };
           ctx.scheduleRender();
         },

@@ -335,8 +335,10 @@ const applyMutationWithoutCoordination = async (
         completion.ownerId !== ownerId ||
         !["applied", "no_op"].includes(completion.nativeCapture?.outcome ?? "") ||
         (completion.nativeCapture?.outcome === "applied" &&
-          (["no_op", "ambiguous"].includes(mutation.action) || !mutation.states?.length ||
-            mutation.states.some(st => !st.evidenceIds.includes(completion.id)))) ||
+          (["no_op", "ambiguous"].includes(mutation.action) ||
+            // applied 必须有实际变更：State，或（one-off State 被剔除后保留的）合法 Entity/Relation。
+            !(mutation.states?.length || mutation.entities?.length || mutation.relations?.length) ||
+            (mutation.states ?? []).some(st => !st.evidenceIds.includes(completion.id)))) ||
         (completion.nativeCapture?.outcome === "no_op" &&
           (mutation.action !== "no_op" || !!(mutation.entities?.length || mutation.states?.length ||
             mutation.relations?.length || mutation.evidence?.length || mutation.supersededStateIds?.length))) ||

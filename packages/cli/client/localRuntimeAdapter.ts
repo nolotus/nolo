@@ -820,13 +820,6 @@ export function setCliAutoCompactionSummaryFallback(
   cliAutoCompactionSummaryFallback = caller;
 }
 
-/** 当前会话注入的摘要通道选择器（未注入 → undefined）。 */
-export function getCliAutoCompactionSummaryFallback():
-  | ((content: string) => Promise<string | null>)
-  | undefined {
-  return cliAutoCompactionSummaryFallback;
-}
-
 /**
  * G12：无沙盒后端时的**一次性告警**（结构化字段 + 用户可读文案）。
  *
@@ -1495,8 +1488,13 @@ export function createCliLocalRuntimeAdapter(
       resolveLocalMachineId,
       mcpApprovalHostForAgent: async (childAgentKey: string) => {
         // Read the renderer at dispatch, not adapter construction; TUI registers it late.
-        // TUI's adapter factory carries the existing session object directly.
-        const approvalSignal = deps.mcpApprovalSignal ?? deps.shellApprovalSession?.signal;
+        // Read the LIVE session signal at dispatch: deps.mcpApprovalSignal and
+        // deps.shellApprovalSession?.signal captured at turn start are
+        // generation snapshots — after a revoke() the captured object stays
+        // aborted forever and every later MCP approval degrades to
+        // unavailable (no card). The session getter always returns the
+        // current generation.
+        const approvalSignal = deps.shellApprovalSession?.signal ?? deps.mcpApprovalSignal;
         if (!getHostApprovalRenderer() || !approvalSignal || approvalSignal.aborted) return undefined;
         const binding = await resolveChildApprovalBinding({
           readAgentConfig: async key => readAgentFromStore({ agentRef: key, store: await getOrCreateSharedStore(deps), userId }),
@@ -1563,10 +1561,16 @@ export function createCliLocalRuntimeAdapter(
     const key = JSON.stringify([agentKey, dialogId]);
     let pending = entries.get(key);
     if (!pending) {
+      // Bridge signal = bucket lifetime ONLY. deps.mcpApprovalSignal is a
+      // generation snapshot of the shell-approval session: revoke() aborts
+      // the old generation object, so composing it here permanently poisoned
+      // the session (every later call read cancelled, even after fresh
+      // approvals). The shutdown signal was never a correct lifetime for
+      // snapshot-composed bridges; the bucket lifetime already covers close.
       pending = getLocalMcpManagement()
         .then(repository => createMcpLocalRuntimeAdapter({ repository,
           identity: { authenticatedUserId: userId, agentKey, dialogId },
-          signal: deps.mcpApprovalSignal ? AbortSignal.any([lifetime.signal, deps.mcpApprovalSignal]) : lifetime.signal,
+          signal: lifetime.signal,
           confirm: deps.mcpConfirmation }));
       entries.set(key, pending);
     }

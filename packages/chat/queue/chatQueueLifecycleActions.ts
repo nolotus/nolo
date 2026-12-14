@@ -13,9 +13,6 @@
 
 import type { ChatQueueReduxAdapter } from "./chatQueueReduxAdapter";
 
-export const CHAT_QUEUE_TURN_END = "chatQueue/turnEnd" as const;
-export const CHAT_QUEUE_TURN_START = "chatQueue/turnStart" as const;
-
 type ThunkExtra = {
   chatQueueAdapter?: ChatQueueReduxAdapter;
   [key: string]: unknown;

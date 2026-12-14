@@ -66,7 +66,7 @@ export const hasActiveContentExtension = (
   filename: string | null | undefined,
 ): boolean => {
   if (typeof filename !== "string") return false;
-  const trimmed = filename.trim().toLowerCase();
+  const trimmed = filename.trim().replace(/[.\s]+$/, "").toLowerCase();
   const dotIndex = trimmed.lastIndexOf(".");
   if (dotIndex < 0) return false;
   return ACTIVE_CONTENT_EXTENSIONS.has(trimmed.slice(dotIndex));
@@ -198,8 +198,9 @@ export const validateAttachmentSize = (
   size: number,
   maxBytes = ATTACHMENT_MAX_BYTES,
 ): AttachmentSizeValidationResult => {
+  const finiteMax = Number.isFinite(maxBytes) ? maxBytes : ATTACHMENT_MAX_BYTES;
   const effectiveMax = Math.min(
-    Math.max(1, Math.floor(maxBytes)),
+    Math.max(1, Math.floor(finiteMax)),
     ATTACHMENT_MAX_BYTES,
   );
   if (!Number.isSafeInteger(size) || size < 0) {

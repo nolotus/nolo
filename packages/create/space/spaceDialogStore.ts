@@ -60,26 +60,14 @@ function getSnapshot(): number {
 
 // ===== getters (non-React callers) =====
 
-export function getDialogStatuses(): Readonly<Record<string, string>> {
-  return state.dialogStatuses;
-}
-
 export function useDialogStatuses(): Readonly<Record<string, string>> {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return state.dialogStatuses;
 }
 
-export function getDialogEventTimestamps(): Readonly<Record<string, number>> {
-  return state.dialogEventTimestamps;
-}
-
 export function useDialogEventTimestamps(): Readonly<Record<string, number>> {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return state.dialogEventTimestamps;
-}
-
-export function getDialogTitles(): Readonly<Record<string, string>> {
-  return state.dialogTitles;
 }
 
 export function getUnreadDialogIds(): Readonly<Record<string, boolean>> {
@@ -120,24 +108,24 @@ export function applySpaceEventDialog(
   ev: SpaceEvent,
   now: number = Date.now()
 ): void {
+  let changed = false;
+
   if (ev.type === "dialog.created" && ev.dialogKey && ev.dialogId && ev.title) {
     const ts = nextDialogEventTimestamp(state.dialogEventTimestamps[ev.dialogId], now);
+    let nextUnread = state.unreadDialogIds;
+    if (nextUnread[ev.dialogId] !== undefined) {
+      nextUnread = { ...nextUnread };
+      delete nextUnread[ev.dialogId];
+    }
     state = {
       ...state,
       dialogStatuses: { ...state.dialogStatuses, [ev.dialogId]: "running" },
       dialogEventTimestamps: { ...state.dialogEventTimestamps, [ev.dialogId]: ts },
       dialogTitles: { ...state.dialogTitles, [ev.dialogId]: ev.title },
-      unreadDialogIds: { ...state.unreadDialogIds, [ev.dialogId]: false },
+      unreadDialogIds: nextUnread,
     };
-    // delete 不支持展开运算符设 false，手动删
-    if (state.unreadDialogIds[ev.dialogId] !== undefined) {
-      const next = { ...state.unreadDialogIds };
-      delete next[ev.dialogId];
-      state = { ...state, unreadDialogIds: next };
-    }
-  }
-
-  if (ev.type === "dialog.done" && ev.dialogId) {
+    changed = true;
+  } else if ((ev.type === "dialog.done" || ev.type === "dialog.failed") && ev.dialogId) {
     const ts = nextDialogEventTimestamp(state.dialogEventTimestamps[ev.dialogId], now);
     let nextCleared = state.clearedDialogTimestamps;
     if (nextCleared[ev.dialogId] !== undefined) {
@@ -146,30 +134,18 @@ export function applySpaceEventDialog(
     }
     state = {
       ...state,
-      dialogStatuses: { ...state.dialogStatuses, [ev.dialogId]: "done" },
+      dialogStatuses: {
+        ...state.dialogStatuses,
+        [ev.dialogId]: ev.type === "dialog.done" ? "done" : "failed",
+      },
       dialogEventTimestamps: { ...state.dialogEventTimestamps, [ev.dialogId]: ts },
       unreadDialogIds: { ...state.unreadDialogIds, [ev.dialogId]: true },
       clearedDialogTimestamps: nextCleared,
     };
+    changed = true;
   }
 
-  if (ev.type === "dialog.failed" && ev.dialogId) {
-    const ts = nextDialogEventTimestamp(state.dialogEventTimestamps[ev.dialogId], now);
-    let nextCleared = state.clearedDialogTimestamps;
-    if (nextCleared[ev.dialogId] !== undefined) {
-      nextCleared = { ...nextCleared };
-      delete nextCleared[ev.dialogId];
-    }
-    state = {
-      ...state,
-      dialogStatuses: { ...state.dialogStatuses, [ev.dialogId]: "failed" },
-      dialogEventTimestamps: { ...state.dialogEventTimestamps, [ev.dialogId]: ts },
-      unreadDialogIds: { ...state.unreadDialogIds, [ev.dialogId]: true },
-      clearedDialogTimestamps: nextCleared,
-    };
-  }
-
-  notify();
+  if (changed) notify();
 }
 
 /**

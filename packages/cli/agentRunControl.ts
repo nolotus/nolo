@@ -421,24 +421,6 @@ export type RunRecord = {
   ephemeral?: boolean;
 };
 
-/**
- * Terminal run statuses. `orphaned` is a terminal status reached when a run
- * record still claims `running` but its pid no longer exists (process was
- * killed / OOM'd / crashed without writing back a terminal status).
- *
- * 跨模块一致性：此集合与共享层 `agentRunDisplayHelpers.AGENT_RUN_TERMINAL_STATUSES`
- * 是同一份真值（B/D1/T 三方均从共享层 `isAgentRunTerminalStatus` 派生）。
- * 本集合保留为 CLI RunStatus 类型的编译期约束；运行时判定委托共享层，
- * 避免两份集合漂移（reviewer 指出的"同一概念两个名字"根因）。
- */
-export const RUN_TERMINAL_STATUSES = new Set<RunStatus>([
-  "done",
-  "failed",
-  "timeout",
-  "killed",
-  "orphaned",
-]);
-
 export function isRunTerminalStatus(status: string | undefined): boolean {
   return sharedIsAgentRunTerminalStatus(status);
 }
@@ -581,7 +563,6 @@ export function _parseQueueLines(content: string): RunQueueEntry[] {
   return entries;
 }
 
-export const parseQueueLines = _parseQueueLines;
 
 export function _serializeQueueEntries(entries: RunQueueEntry[]): string {
   if (entries.length === 0) return "";
@@ -884,17 +865,6 @@ export async function readQueueMessages(
   });
 }
 
-export async function readQueueEntries(
-  queuePath: string,
-  depsOrFs: AgentRunControlDeps | FsLike = {}
-): Promise<RunQueueEntry[]> {
-  const deps = normalizeQueueDeps(depsOrFs);
-  const fs = deps.fs ?? nodeFs;
-  if (!fs.existsSync(queuePath)) return [];
-  return await withQueueLock(queuePath, deps, async () => {
-    return _readQueueEntriesLocked(queuePath, fs);
-  });
-}
 
 export async function popAllQueueEntries(
   queuePath: string,

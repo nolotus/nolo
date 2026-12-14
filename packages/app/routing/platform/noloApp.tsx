@@ -12,8 +12,8 @@ import {
   type RouteObject,
   type RouterHistory,
   type ScrollBehaviorMode,
-} from "../core";
-import { Outlet, Router, useLocation } from "../react";
+} from "app-contracts/routing/core";
+import { Outlet, Router, useLocation } from "app-contracts/routing/react";
 import {
   NOLO_APP_SANDBOX_SEGMENT,
   createTrustedHostHistory,
@@ -23,7 +23,7 @@ import {
   stripAppBasePath,
 } from "./trustedHostHistory";
 
-export * from "../react";
+export * from "app-contracts/routing/react";
 export {
   NOLO_APP_SANDBOX_SEGMENT,
   NOLO_ROUTER_NAVIGATE_MSG,

@@ -2,7 +2,6 @@
 // Web 版流式读取器 - 使用 fetch Response + ReadableStream
 
 import { isAbortError } from "core/abortError";
-import type { SSEClientOptions } from './sseClient';
 
 export interface StreamReaderOptions {
     response: Response;
@@ -70,6 +69,7 @@ export async function readStreamChunk(
 
     if (timeoutMs && timeoutMs > 0) {
       timeoutId = setTimeout(() => {
+        void reader.cancel().catch(() => {});
         finish(() =>
           reject(
             new Error(
@@ -108,12 +108,14 @@ export async function readStream(options: StreamReaderOptions): Promise<void> {
             const { done, value } = await readStreamChunk(reader, { signal });
 
             if (done) {
+                const tail = decoder.decode();
+                if (tail) onChunk(tail);
                 onComplete();
                 break;
             }
 
             const chunk = decoder.decode(value, { stream: true });
-            onChunk(chunk);
+            if (chunk) onChunk(chunk);
         }
     } catch (error: any) {
         if (isAbortError(error)) {

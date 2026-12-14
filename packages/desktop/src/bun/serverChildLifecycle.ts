@@ -16,7 +16,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createReadStream } from "node:fs";
 
-export const SERVER_CHILD_CONTROL_FD = 3;
+const SERVER_CHILD_CONTROL_FD = 3;
 export const QUIT_WATCHDOG_MS = 8_000;
 /**
  * 树杀总预算（递送 + 证据 + 兜底 kill 共享一个 deadline）。必须小于
@@ -146,7 +146,10 @@ export const watchControlStreamEnd = (
   stream.on("end", fire);
   stream.on("error", fire);
   stream.resume?.();
-  return () => stream.destroy();
+  return () => {
+    fired = true;
+    stream.destroy();
+  };
 };
 
 /**
@@ -182,7 +185,7 @@ export const armHardExitWatchdog = (
  * 看门狗兜底里留给「是否有待应用更新」探测的确认窗口。必须远小于
  * QUIT_WATCHDOG_MS，保证看门狗在触发后仍能及时给出确定退出码。
  */
-export const QUIT_HANDOFF_CONFIRM_TIMEOUT_MS = 1_500;
+const QUIT_HANDOFF_CONFIRM_TIMEOUT_MS = 1_500;
 
 export type QuitWatchdogExitPlan = {
   exitCode: 0 | 1;

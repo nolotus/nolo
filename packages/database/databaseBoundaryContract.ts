@@ -8,13 +8,6 @@
  * 4. prepareNoloOpenSourceMirror gate 统一复用该契约，实现 fail-closed 门禁
  */
 
-export type DatabaseBoundaryRule = {
-  id: string;
-  category: "denied-subtree" | "denied-file" | "forbidden-import";
-  description: string;
-  pattern: string | RegExp;
-};
-
 export const DATABASE_BOUNDARY_CONTRACT = {
   version: 1,
   packages: ["database", "database-engine"] as const,

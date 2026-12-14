@@ -28,6 +28,16 @@ const readEffect = <S>(read: () => S | Promise<S>) =>
 export function waitForRunTerminal<S, T = unknown>(
   args: WaitForRunTerminalArgs<S, T>,
 ): Promise<WaitForRunTerminalOutcome<S>> {
+  const timeoutMs =
+    typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) && args.timeoutMs >= 0
+      ? args.timeoutMs
+      : 0;
+  const pollIntervalMs =
+    typeof args.pollIntervalMs === "number" &&
+    Number.isFinite(args.pollIntervalMs) &&
+    args.pollIntervalMs >= 0
+      ? args.pollIntervalMs
+      : 0;
   let lastState: S | undefined;
   let token: T | null = null;
   let committed = false;
@@ -57,7 +67,7 @@ export function waitForRunTerminal<S, T = unknown>(
     // sleep stub 若同步 resolve（测试里常见），while 每轮只跑微任务，会把
     // 宏任务饿死 → timeoutOption 永远不调 → 98% CPU 死循环（worker 收尾时
     // 表现为套件冻结）。循环内自查 deadline 不依赖宏任务调度，保证必收敛。
-    const deadline = Date.now() + args.timeoutMs;
+    const deadline = Date.now() + timeoutMs;
     // 迭代硬上限（时钟无关的第二道保险）：全量 bun test --parallel=6 实测
     // （cliAgentRunToolExecutors 的 600ms timeout 用例，5/5 复现）该 worker
     // 内 macrotask 定时器整体失效——同一个 worker 里 readlineWorkspace 的
@@ -68,7 +78,7 @@ export function waitForRunTerminal<S, T = unknown>(
     // （真实 sleep）下迭代速率本身受 pollInterval 限速，上限不会提前触发；
     // 时钟/timer 任一退化下也必然收敛，不会拖垮整个 worker。
     const maxIterations =
-      Math.ceil(args.timeoutMs / Math.max(1, args.pollIntervalMs)) + 1;
+      Math.ceil(timeoutMs / Math.max(1, pollIntervalMs)) + 1;
     let iterations = 0;
     while (true) {
       const state = yield* readEffect(args.read);
@@ -79,17 +89,17 @@ export function waitForRunTerminal<S, T = unknown>(
       }
       iterations += 1;
       if (Date.now() >= deadline || iterations >= maxIterations) {
-        return { kind: "timeout", waitedMs: args.timeoutMs, lastState } as const;
+        return { kind: "timeout", waitedMs: timeoutMs, lastState } as const;
       }
       // v4 raceFirst 类型推断让 sleep 分支的 void 占主导，但 abort 桥胜出时
       // 运行时值就是 "aborted"（见 abort 用例）——这里收紧为真实联合类型。
-      const slept = (yield* sleep(args.pollIntervalMs)) as "aborted" | void;
+      const slept = (yield* sleep(pollIntervalMs)) as "aborted" | void;
       if (slept === "aborted") return { kind: "aborted" } as const;
     }
   }).pipe(
-    Effect.timeoutOption(Duration.millis(args.timeoutMs)),
+    Effect.timeoutOption(Duration.millis(timeoutMs)),
     Effect.map((result) => Option.isNone(result)
-      ? ({ kind: "timeout", waitedMs: args.timeoutMs, lastState } as const)
+      ? ({ kind: "timeout", waitedMs: timeoutMs, lastState } as const)
       : result.value),
     Effect.catch((error) => Effect.succeed({ kind: "failed", error } as const)),
     Effect.ensuring(Effect.sync(() => {

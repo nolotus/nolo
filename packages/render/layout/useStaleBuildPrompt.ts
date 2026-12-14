@@ -57,19 +57,19 @@ export const useStaleBuildPrompt = (): boolean => {
   const bootShaRef = useRef("");
   const [stale, setStale] = useState(false);
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (isCancelled?: () => boolean) => {
     if (!bootShaRef.current) {
       bootShaRef.current = readBootBuildSha();
     }
     const bootSha = bootShaRef.current;
     if (!bootSha) {
-      setStale(false);
+      if (!isCancelled?.()) setStale(false);
       return;
     }
 
     try {
       const remoteSha = await readRemoteBuildSha();
-      if (remoteSha && remoteSha !== bootSha) {
+      if (!isCancelled?.() && remoteSha && remoteSha !== bootSha) {
         setStale(true);
       }
     } catch {
@@ -78,21 +78,25 @@ export const useStaleBuildPrompt = (): boolean => {
   }, []);
 
   useEffect(() => {
+    if (stale) return;
+    let cancelled = false;
+    const isCancelled = () => cancelled;
     bootShaRef.current = readBootBuildSha();
-    void check();
+    void check(isCancelled);
 
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        void check();
+        void check(isCancelled);
       }
     };
     document.addEventListener("visibilitychange", onVisible);
-    const id = window.setInterval(() => void check(), POLL_MS);
+    const id = window.setInterval(() => void check(isCancelled), POLL_MS);
     return () => {
+      cancelled = true;
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(id);
     };
-  }, [check]);
+  }, [check, stale]);
 
   return stale;
 };

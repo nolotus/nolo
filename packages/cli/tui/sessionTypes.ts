@@ -4,6 +4,7 @@ import type { CliUpdateInfo } from "../updateCommands";
 import type { AttachedImage } from "./pasteImage";
 import type { GitStatus } from "./gitStatus";
 import type { PermissionGrants } from "../client/profileConfig";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 
 export type ThinkingDisplayMode = "show" | "hide";
 
@@ -188,6 +189,11 @@ export type TuiState = {
    * `/new`、切换对话都不清除。
    */
   permissionGrants?: PermissionGrants;
+  /**
+   * 当前激活的主动工作模式（`/grill` / `/plan` / `/boost` / `/goal` 或模型调用
+   * `loadSkill` 进入工作模式时更新），用于状态栏紧凑模式胶囊与 `/goal off` / Esc 控制。
+   */
+  activeWorkingMode?: ActiveWorkingMode;
 };
 
 export type TuiAction =
@@ -343,4 +349,6 @@ export type TuiInputKeyResult = {
   submit?: string;
   abort?: boolean;
   redraw?: boolean;
+  /** Ctrl+O：列出对话链接（与提交 `/links` 等价，不改草稿）。 */
+  showLinks?: boolean;
 };

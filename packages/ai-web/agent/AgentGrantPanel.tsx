@@ -1,5 +1,5 @@
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import { UserPlus as LuUserPlus, X as LuX, RefreshCw as LuRefreshCw } from "lucide-react";
 import Button from "render/web/ui/Button";
@@ -25,6 +25,7 @@ async function callGrantApi(args: {
   method: "GET" | "POST" | "DELETE";
   agentKey: string;
   granteeUserId?: string;
+  signal?: AbortSignal;
 }) {
   const url = new URL("/api/agent-grants", args.server);
   if (args.method === "GET") {
@@ -32,6 +33,7 @@ async function callGrantApi(args: {
   }
   const res = await fetch(url.toString(), {
     method: args.method,
+    signal: args.signal,
     headers: {
       Authorization: `Bearer ${args.token}`,
       ...(args.method === "GET" ? {} : { "Content-Type": "application/json" }),
@@ -64,9 +66,31 @@ export default function AgentGrantPanel({ agentKey }: AgentGrantPanelProps) {
   const [grants, setGrants] = useState<GrantSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
+  const refreshGenRef = useRef(0);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      refreshGenRef.current += 1;
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
-    if (!token || !server || !agentKey) return;
+    refreshAbortRef.current?.abort();
+    refreshAbortRef.current = null;
+    const gen = ++refreshGenRef.current;
+    if (!token || !server || !agentKey) {
+      setGrants([]);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
     setLoading(true);
     try {
       const body = await callGrantApi({
@@ -74,21 +98,38 @@ export default function AgentGrantPanel({ agentKey }: AgentGrantPanelProps) {
         token,
         method: "GET",
         agentKey,
+        signal: controller.signal,
       });
+      if (!mountedRef.current || gen !== refreshGenRef.current || controller.signal.aborted) {
+        return;
+      }
       setGrants(Array.isArray(body?.grants) ? body.grants : []);
     } catch (error) {
+      if (!mountedRef.current || gen !== refreshGenRef.current || controller.signal.aborted) {
+        return;
+      }
       toast.error(
         error instanceof Error
           ? error.message
           : t("grant.loadFailed", "加载授权列表失败"),
       );
     } finally {
-      setLoading(false);
+      if (refreshAbortRef.current === controller) {
+        refreshAbortRef.current = null;
+      }
+      if (mountedRef.current && gen === refreshGenRef.current) {
+        setLoading(false);
+      }
     }
   }, [agentKey, server, t, token]);
 
   useEffect(() => {
     void refresh();
+    return () => {
+      refreshGenRef.current += 1;
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
+    };
   }, [refresh]);
 
   const handleGrant = useCallback(async () => {

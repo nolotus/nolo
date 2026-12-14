@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "app/routing";
 import { useTranslation } from "app/i18n/react";
 import { useIsLoggedIn, useToken, useUserId } from "identity";
@@ -80,6 +81,7 @@ const FILTER_LABELS: Record<AutomationFilterTab, { key: string; fallback: string
 };
 
 const AutomationsPage: React.FC = () => {
+  useRouteStylesheet("workspace-pages.css");
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
@@ -101,6 +103,7 @@ const AutomationsPage: React.FC = () => {
   const [runs, setRuns] = useState<GlobalAutomationRunItem[]>([]);
   const [runsLoading, setRunsLoading] = useState<boolean>(false);
   const [runsError, setRunsError] = useState<string | null>(null);
+  const runsAbortRef = useRef<AbortController | null>(null);
 
   const { data: ownedAgents } = useUserData(DataType.AGENT, currentUserId || "", 200);
   const agentNameByKey = useMemo(() => {
@@ -127,7 +130,7 @@ const AutomationsPage: React.FC = () => {
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     const fetchAllAutomations = async () => {
       setLoading(true);
       setLoadError(null);
@@ -143,8 +146,10 @@ const AutomationsPage: React.FC = () => {
           });
           const res = await fetch(`${serverOrigin}/api/automations?${params.toString()}`, {
             headers,
+            signal: controller.signal,
           });
           const payload = (await res.json().catch(() => null)) as AutomationListPayload | null;
+          if (controller.signal.aborted) return;
           if (!res.ok || payload?.ok === false) {
             throw new Error(
               payload?.message || t("automationsPageLoadFailed", "加载自动化列表失败"),
@@ -158,11 +163,11 @@ const AutomationsPage: React.FC = () => {
           offset = payload.nextOffset;
         }
 
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setAutomations(collected);
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoadError(
             err instanceof Error
               ? err.message
@@ -170,7 +175,7 @@ const AutomationsPage: React.FC = () => {
           );
         }
       } finally {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
@@ -178,7 +183,7 @@ const AutomationsPage: React.FC = () => {
 
     void fetchAllAutomations();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [isLoggedIn, currentToken, serverOrigin, refreshCounter, t]);
 
@@ -306,21 +311,50 @@ const AutomationsPage: React.FC = () => {
     }
   }, [deleteTarget, currentToken, serverOrigin, currentUserId, t]);
 
+  const handleCloseRuns = useCallback(() => {
+    if (runsAbortRef.current) {
+      runsAbortRef.current.abort();
+      runsAbortRef.current = null;
+    }
+    setRunsTarget(null);
+    setRunsLoading(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (runsAbortRef.current) {
+        runsAbortRef.current.abort();
+        runsAbortRef.current = null;
+      }
+    };
+  }, []);
+
   const handleOpenRuns = useCallback(
     async (item: GlobalAutomationItem) => {
+      if (runsAbortRef.current) {
+        runsAbortRef.current.abort();
+        runsAbortRef.current = null;
+      }
       setRunsTarget(item);
       setRuns([]);
       setRunsError(null);
-      if (!currentToken || !serverOrigin) return;
+      if (!currentToken || !serverOrigin) {
+        setRunsLoading(false);
+        return;
+      }
+      const controller = new AbortController();
+      runsAbortRef.current = controller;
       setRunsLoading(true);
       try {
         const res = await fetch(
           `${serverOrigin}/api/automations/${encodeURIComponent(item.automationId)}/runs?limit=20`,
           {
             headers: { Authorization: `Bearer ${currentToken}` },
+            signal: controller.signal,
           },
         );
         const payload = (await res.json().catch(() => null)) as AutomationRunsPayload | null;
+        if (controller.signal.aborted) return;
         if (!res.ok || payload?.ok === false) {
           throw new Error(
             payload?.message || t("automationsPageRunsLoadFailed", "加载运行历史失败"),
@@ -328,13 +362,18 @@ const AutomationsPage: React.FC = () => {
         }
         setRuns(Array.isArray(payload?.runs) ? payload.runs : []);
       } catch (err) {
-        setRunsError(
-          err instanceof Error
-            ? err.message
-            : t("automationsPageRunsLoadFailed", "加载运行历史失败"),
-        );
+        if (!controller.signal.aborted) {
+          setRunsError(
+            err instanceof Error
+              ? err.message
+              : t("automationsPageRunsLoadFailed", "加载运行历史失败"),
+          );
+        }
       } finally {
-        setRunsLoading(false);
+        if (runsAbortRef.current === controller) {
+          runsAbortRef.current = null;
+          setRunsLoading(false);
+        }
       }
     },
     [currentToken, serverOrigin, t],
@@ -644,7 +683,7 @@ const AutomationsPage: React.FC = () => {
 
       <Dialog
         isOpen={runsTarget !== null}
-        onClose={() => setRunsTarget(null)}
+        onClose={handleCloseRuns}
         title={
           runsTarget
             ? `${runsTarget.name || t("agentAutomationUntitled", "未命名自动化")} · ${t("automationsPageRunHistory", "运行记录")}`
@@ -695,7 +734,7 @@ const AutomationsPage: React.FC = () => {
                     <Link
                       to={dialogPath}
                       className="AutomationsPage__dialogLink"
-                      onClick={() => setRunsTarget(null)}
+                      onClick={handleCloseRuns}
                     >
                       <span>{t("automationsPageViewRunDialog", "查看对话")}</span>
                       <LuExternalLink size={12} aria-hidden="true" />

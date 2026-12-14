@@ -99,4 +99,3 @@ export function runSidebarViewTransition(
   });
 }
 
-export const SIDEBAR_VIEW_TRANSITION_DATA_ATTRIBUTE = SIDEBAR_VT_DATA_ATTRIBUTE;

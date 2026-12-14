@@ -3,6 +3,7 @@ import type { AgentRuntimeToolResult } from "../hostAdapter";
 import {
   IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS,
   isImmediateDetachShellCommand,
+  pureWaitSleepSeconds,
   resolveShellCommandArg,
 } from "../shellCommandPolicy";
 import { detectExecShellSynchronousWarnings } from "../execShellCompletionWarnings";
@@ -60,7 +61,7 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
       name: toolName,
       description:
         `Execute a shell command from the workspace root. Chain with '&&'; never cd guessed paths.${WINDOWS_SHELL_NOTE} ` +
-        `Sync waits <=120s (exitCode=done). Long jobs (sleep>${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s) auto-detach; use launchProcess for servers, background:true for finite jobs (no bare sleep). Only detached:true+taskId auto-resumes (taskId!=path; readFile only for overflow; never rerun for output; &/nohup/disown untracked).`,
+        `Sync waits <=120s (exitCode=done). Long jobs (sleep over ${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s) auto-detach; use launchProcess for servers, background:true for finite jobs (no bare sleep — pure sleep+echo waits are REFUSED outright; agent runs/tasks auto-resume this conversation on terminal, so end the turn instead of polling). Only detached:true+taskId auto-resumes (taskId!=path; readFile only for overflow; never rerun for output; &/nohup/disown untracked).`,
       parameters: {
         type: "object",
         properties: {
@@ -251,6 +252,35 @@ export const execShellCapability: ExecutableCapability<ExecShellInput, AgentRunt
         metadata: {
           ...blocked.metadata,
           ...(normalized.activity ? { activity: normalized.activity } : {}),
+        },
+      };
+    }
+
+    // Pure wait loops (`sleep 90`, `sleep 90; echo waited`) are refused:
+    // they only manufacture a detached completion per poll and taught the
+    // model to wait-review9, 10, ... forever. Agent runs and tracked tasks
+    // already resume this conversation on terminal; other work should use
+    // `background: true` probes, never a bare sleep. Short pacing sleeps
+    // (<= threshold) and sleeps chained with real work stay allowed.
+    const pureWaitSeconds = pureWaitSleepSeconds({ command });
+    if (
+      pureWaitSeconds !== null &&
+      (pureWaitSeconds === Number.POSITIVE_INFINITY ||
+        pureWaitSeconds > IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS) &&
+      ctx.disableBackgroundDetach !== true
+    ) {
+      return {
+        content:
+          `Refused pure-wait command \`${command}\`: sleeping does not wait for anything. ` +
+          `Agent runs and tracked background tasks wake this conversation automatically on completion — ` +
+          `end the turn and let the terminal wake resume it. For external waits use \`execShell(background: true)\` probes ` +
+          `and continue independent work; never poll with sleep.`,
+        metadata: {
+          command,
+          exitCode: 1,
+          timedOut: false,
+          resolvedShell: "unknown" as const,
+          pureWaitRefused: true,
         },
       };
     }

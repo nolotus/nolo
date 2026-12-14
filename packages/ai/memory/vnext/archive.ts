@@ -30,10 +30,21 @@ export interface MemoryArchiveSearchInput {
 export async function searchMemoryArchive(
   input: MemoryArchiveSearchInput
 ): Promise<ArchiveSearchHit[]> {
+  const limit =
+    input.limit === undefined
+      ? 20
+      : Number.isFinite(input.limit) && input.limit > 0
+        ? Math.floor(input.limit)
+        : 0;
+  if (limit === 0) return [];
+
   const queryTokens = new Set(tokenize(input.query).filter((t) => t.length >= 2));
   if (queryTokens.size === 0) return [];
 
-  const scanLimit = input.scanLimit ?? 100;
+  const scanLimit =
+    typeof input.scanLimit === "number" && Number.isFinite(input.scanLimit) && input.scanLimit > 0
+      ? Math.floor(input.scanLimit)
+      : 100;
   // Directly scan owner items across all owners with deep scan window
   const rawItems = (
     await Promise.all(
@@ -57,7 +68,7 @@ export async function searchMemoryArchive(
   // Sort by lexical relevance desc, then recency desc
   return hits
     .sort((a, b) => b.sharedTokens - a.sharedTokens || b.item.createdAt.localeCompare(a.item.createdAt))
-    .slice(0, input.limit ?? 20);
+    .slice(0, limit);
 }
 
 

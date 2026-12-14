@@ -25,6 +25,7 @@ export type CliAuthorityBrokerRequest =
   | { type: "status"; includeLocation?: true }
   | { type: "open" }
   | { type: "close" }
+  | { type: "shutdown" }
   | { type: "get"; key: string }
   | { type: "batchGet"; keys: string[] }
   | { type: "conditionalDelete"; key: string; expectedRevision: number }
@@ -53,7 +54,7 @@ export type CliAuthorityBrokerIteratorPage = {
 export type CliAuthorityBrokerSuccessResponse =
   | { ok: true; result: TurnBrokerResult }
   | { ok: true; result: { type: "status"; location?: string; protocolVersion?: number } }
-  | { ok: true; result: { type: "open" | "close" | "put" | "del" | "batchWrite" } }
+  | { ok: true; result: { type: "open" | "close" | "put" | "del" | "batchWrite" | "shutdown" } }
   | { ok: true; result: { type: "conditionalPut" | "conditionalDelete"; status: "updated" | "conflict" } }
   | { ok: true; result: { type: "get"; value: unknown } }
   | { ok: true; result: { type: "batchGet"; items: CliAuthorityBrokerBatchGetItem[] } }

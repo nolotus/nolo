@@ -424,7 +424,7 @@ export function createChromeConnectorClient(args?: {
   const endpoint =
     args?.endpoint ?? connectorEndpointForBrowser(browser);
   const fetchImpl = args?.fetchImpl ?? fetch;
-  const token =
+  const resolveToken = () =>
     args?.token ??
     (browser === "desktop" && process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN
       ? process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN
@@ -432,6 +432,7 @@ export function createChromeConnectorClient(args?: {
   return {
     async request(action, payload) {
       validateChromeConnectorPayload(action, payload);
+      const token = resolveToken();
       let response: Response;
       try {
         response = await fetchImpl(endpoint, {
@@ -669,7 +670,20 @@ export function createVerifiedChromeConnectorClient(args?: {
           { action, missingFeatures: missing, requiredFeatures: requiredFeaturesForConnectorAction(action), features: [...negotiatedFeatures] },
         );
       }
-      return client.request(action, payload);
+      try {
+        return await client.request(action, payload);
+      } catch (error) {
+        const code = (error as ChromeConnectorError)?.code;
+        if (
+          code === "CHROME_CONNECTOR_UNAVAILABLE" ||
+          code === "EXTENSION_DISCONNECTED" ||
+          code === "UNAUTHORIZED"
+        ) {
+          verified = null;
+          negotiatedFeatures = [];
+        }
+        throw error;
+      }
     },
     features() {
       return [...negotiatedFeatures];

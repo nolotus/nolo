@@ -37,7 +37,6 @@ export {
   isSecretRequestGate,
 } from "./desktopActionGateActions";
 
-export type DesktopActionGateDialogProps = Record<string, never>;
 
 
 export const DesktopActionGateDialog: React.FC = () => {

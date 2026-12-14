@@ -13,7 +13,7 @@ export type InstaboxBalance = {
   allowanceUSD?: number; overageUSD?: number; remainingUSD?: number;
   freeSandboxHours?: number; usedFreeSandboxHours?: number;
 };
-import { clonePlainValue } from "./clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 import type { InstaboxCreationPlan, InstaboxFreeOrgObservation, InstaboxBillingPolicy } from "./instaboxBackend";
 export type { InstaboxCreationPlan, InstaboxBillingPolicy } from "./instaboxBackend";
 export type InstaboxAdmissionEvaluation = {
@@ -89,6 +89,7 @@ export async function withInstaboxDeadline<T>(
   try {
     return await Promise.race([Promise.resolve().then(() => work(controller.signal)), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { controller.abort(); reject(new Error("Instabox timeout")); }, budget);
+      timer.unref?.();
     })]);
   } finally { if (timer) clearTimeout(timer); controller.abort(); }
 }

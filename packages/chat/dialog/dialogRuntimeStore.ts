@@ -422,7 +422,10 @@ export function removeActiveController(
 ) {
   const normalized =
     typeof payload === "string" ? { messageId: payload } : payload;
-  const runtime = ensureDialogRuntimeState(normalized.dialogKey);
+  const runtime = runtimeByKey[resolveDialogRuntimeKey(normalized.dialogKey)];
+  if (!runtime || !(normalized.messageId in runtime.activeControllers)) {
+    return action("dialogRuntime/removeActiveController", normalized);
+  }
   delete runtime.activeControllers[normalized.messageId];
   notify();
   return action("dialogRuntime/removeActiveController", normalized);
@@ -450,14 +453,17 @@ export function enqueueUserInput(
   const normalized =
     typeof payload === "string" ? { text: payload } : payload;
   const runtime = ensureDialogRuntimeState(normalized.dialogKey);
-  runtime.pendingUserInputQueue.push(normalized.text);
+  runtime.pendingUserInputQueue = [...runtime.pendingUserInputQueue, normalized.text];
   notify();
   return action("dialogRuntime/enqueueUserInput", normalized);
 }
 
 export function dequeueUserInput(payload?: { dialogKey?: string }) {
-  const runtime = ensureDialogRuntimeState(payload?.dialogKey);
-  runtime.pendingUserInputQueue.shift();
+  const runtime = runtimeByKey[resolveDialogRuntimeKey(payload?.dialogKey)];
+  if (!runtime || runtime.pendingUserInputQueue.length === 0) {
+    return action("dialogRuntime/dequeueUserInput", payload);
+  }
+  runtime.pendingUserInputQueue = runtime.pendingUserInputQueue.slice(1);
   notify();
   return action("dialogRuntime/dequeueUserInput", payload);
 }
@@ -573,9 +579,12 @@ export function abortActiveControllers(args?: {
   dialogKey?: string;
   all?: boolean;
 }): void {
+  const target = runtimeByKey[resolveDialogRuntimeKey(args?.dialogKey)];
   const runtimes: DialogRuntimeState[] = args?.all
     ? Object.values(runtimeByKey)
-    : [ensureDialogRuntimeState(args?.dialogKey)];
+    : target
+      ? [target]
+      : [];
   runtimes.forEach((runtime) => {
     Object.values(runtime.activeControllers).forEach((controller) =>
       controller.abort()
@@ -760,7 +769,7 @@ export function resetDialogRuntimeStoreForTests(): void {
 }
 
 export function getDialogProviderInput(dialogKey?: string | null) {
-  return ensureDialogRuntimeState(dialogKey).lastProviderInput;
+  return getDialogRuntimeState(dialogKey).lastProviderInput;
 }
 
 export function useDialogProviderInput(dialogKey?: string | null) {

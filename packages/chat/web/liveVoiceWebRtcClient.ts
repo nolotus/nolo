@@ -64,7 +64,7 @@ export class LiveVoiceWebRtcClient implements VoiceClient {
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(action === "session" ? 30_000 : 15_000),
       keepalive: action === "close",
     });
-    const payload: RtcReply = await response.json();
+    const payload: RtcReply = await response.json().catch(() => ({}));
     if (action === "session" && typeof payload.sessionId === "string" && payload.sessionId) this.sessionId = payload.sessionId;
     if (!response.ok) throw new Error(`Voice ${action} failed (HTTP ${response.status})`);
     return payload;

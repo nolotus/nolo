@@ -79,6 +79,7 @@ type ApprovalRecord = {
 };
 
 const APPROVAL_TTL_MS = 5 * 60 * 1000;
+const MAX_PENDING_APPROVALS = 256;
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
 
 function rpcError(code: string, message: string, details?: unknown): ChromeConnectorError {
@@ -193,6 +194,13 @@ export function createNoloBrowserRpc(options: {
       );
     }
 
+    if (approvals.size >= MAX_PENDING_APPROVALS) {
+      throw rpcError(
+        "APPROVAL_QUEUE_FULL",
+        `Pending browser approval queue reached limit (${MAX_PENDING_APPROVALS}).`,
+      );
+    }
+
     const approvalId = `appr-${createId()}`;
     const createdAt = now();
     approvals.set(approvalId, {
@@ -258,6 +266,41 @@ export function createNoloBrowserRpc(options: {
           ? payload.selector.trim()
           : "";
     return { selector };
+  };
+
+  const resolveAndGateActionTarget = async (
+    action: "click" | "type" | "set_select_value",
+    tabId: string,
+    payload: ChromeConnectorRequestPayload,
+    buildProbeScript: (target: ReturnType<typeof resolvePageTarget>) => string,
+  ) => {
+    const target = resolvePageTarget(action, tabId, payload);
+    let targetName = target.knownMeta?.name ?? "";
+    let targetTag = target.knownMeta?.tag;
+    let targetUrl: string | undefined = target.knownMeta?.url;
+    if (!target.knownMeta) {
+      const probe = (await options.host.executeInTab(
+        tabId,
+        buildProbeScript(target),
+        10000,
+      )) as { target?: { name?: string; tag?: string }; url?: string };
+      targetName = String(probe?.target?.name ?? "");
+      targetTag = probe?.target?.tag;
+      targetUrl = probe?.url;
+    }
+    const gate = decideIrreversibleAction({ action, name: targetName, tag: targetTag });
+    if (gate) {
+      consumeOrRequireApproval({
+        action,
+        tabId,
+        targetName,
+        targetTag,
+        url: targetUrl,
+        approvalId: payload.approvalId,
+        message: gate.message,
+      });
+    }
+    return target;
   };
 
   const request = async (
@@ -402,42 +445,15 @@ export function createNoloBrowserRpc(options: {
 
       case "click": {
         const tabId = resolveTabId(payload.tabId);
-        const target = resolvePageTarget(action, tabId, payload);
-        let targetName = target.knownMeta?.name ?? "";
-        let targetTag = target.knownMeta?.tag;
-        let targetUrl: string | undefined = target.knownMeta?.url;
-        if (!target.knownMeta) {
-          const probe = (await options.host.executeInTab(
-            tabId,
-            buildClickScript(createId(), {
-              elementIndex: target.elementIndex,
-              snapshotToken: target.snapshotToken,
-              selector: target.selector,
-              probeOnly: true,
-            }),
-            10000,
-          )) as { target?: { name?: string; tag?: string }; url?: string };
-          targetName = String(probe?.target?.name ?? "");
-          targetTag = probe?.target?.tag;
-          targetUrl = probe?.url;
-        }
-        const gate = decideIrreversibleAction({
-          action: "click",
-          name: targetName,
-          tag: targetTag,
-        });
-        if (gate) {
-          consumeOrRequireApproval({
-            action: "click",
-            tabId,
-            targetName,
-            targetTag,
-            url: targetUrl,
-            approvalId: payload.approvalId,
-            message: gate.message,
-          });
-        }
-        const result = await options.host.executeInTab(
+        const target = await resolveAndGateActionTarget("click", tabId, payload, (t) =>
+          buildClickScript(createId(), {
+            elementIndex: t.elementIndex,
+            snapshotToken: t.snapshotToken,
+            selector: t.selector,
+            probeOnly: true,
+          }),
+        );
+        return await options.host.executeInTab(
           tabId,
           buildClickScript(createId(), {
             elementIndex: target.elementIndex,
@@ -446,48 +462,20 @@ export function createNoloBrowserRpc(options: {
           }),
           15000,
         );
-        return result;
       }
 
       case "type": {
         const tabId = resolveTabId(payload.tabId);
-        const target = resolvePageTarget(action, tabId, payload);
         const text = typeof payload.text === "string" ? payload.text : "";
-        let targetName = target.knownMeta?.name ?? "";
-        let targetTag = target.knownMeta?.tag;
-        let targetUrl: string | undefined = target.knownMeta?.url;
-        if (!target.knownMeta) {
-          const probe = (await options.host.executeInTab(
-            tabId,
-            buildTypeScript(createId(), {
-              elementIndex: target.elementIndex,
-              snapshotToken: target.snapshotToken,
-              selector: target.selector,
-              text,
-              probeOnly: true,
-            }),
-            10000,
-          )) as { target?: { name?: string; tag?: string }; url?: string };
-          targetName = String(probe?.target?.name ?? "");
-          targetTag = probe?.target?.tag;
-          targetUrl = probe?.url;
-        }
-        const gate = decideIrreversibleAction({
-          action: "type",
-          name: targetName,
-          tag: targetTag,
-        });
-        if (gate) {
-          consumeOrRequireApproval({
-            action: "type",
-            tabId,
-            targetName,
-            targetTag,
-            url: targetUrl,
-            approvalId: payload.approvalId,
-            message: gate.message,
-          });
-        }
+        const target = await resolveAndGateActionTarget("type", tabId, payload, (t) =>
+          buildTypeScript(createId(), {
+            elementIndex: t.elementIndex,
+            snapshotToken: t.snapshotToken,
+            selector: t.selector,
+            text,
+            probeOnly: true,
+          }),
+        );
         return await options.host.executeInTab(
           tabId,
           buildTypeScript(createId(), {
@@ -504,51 +492,26 @@ export function createNoloBrowserRpc(options: {
 
       case "set_select_value": {
         const tabId = resolveTabId(payload.tabId);
-        const target = resolvePageTarget(action, tabId, payload);
-        let targetName = target.knownMeta?.name ?? "";
-        let targetTag = target.knownMeta?.tag;
-        let targetUrl: string | undefined = target.knownMeta?.url;
-        if (!target.knownMeta) {
-          const probe = (await options.host.executeInTab(
-            tabId,
-            buildSetSelectValueScript(createId(), {
-              elementIndex: target.elementIndex,
-              snapshotToken: target.snapshotToken,
-              selector: target.selector,
-              value: typeof payload.value === "string" ? payload.value : undefined,
-              label: typeof payload.label === "string" ? payload.label : undefined,
-              probeOnly: true,
-            }),
-            10000,
-          )) as { target?: { name?: string; tag?: string }; url?: string };
-          targetName = String(probe?.target?.name ?? "");
-          targetTag = probe?.target?.tag;
-          targetUrl = probe?.url;
-        }
-        const gate = decideIrreversibleAction({
-          action: "set_select_value",
-          name: targetName,
-          tag: targetTag,
-        });
-        if (gate) {
-          consumeOrRequireApproval({
-            action: "set_select_value",
-            tabId,
-            targetName,
-            targetTag,
-            url: targetUrl,
-            approvalId: payload.approvalId,
-            message: gate.message,
-          });
-        }
+        const value = typeof payload.value === "string" ? payload.value : undefined;
+        const label = typeof payload.label === "string" ? payload.label : undefined;
+        const target = await resolveAndGateActionTarget("set_select_value", tabId, payload, (t) =>
+          buildSetSelectValueScript(createId(), {
+            elementIndex: t.elementIndex,
+            snapshotToken: t.snapshotToken,
+            selector: t.selector,
+            value,
+            label,
+            probeOnly: true,
+          }),
+        );
         return await options.host.executeInTab(
           tabId,
           buildSetSelectValueScript(createId(), {
             elementIndex: target.elementIndex,
             snapshotToken: target.snapshotToken,
             selector: target.selector,
-            value: typeof payload.value === "string" ? payload.value : undefined,
-            label: typeof payload.label === "string" ? payload.label : undefined,
+            value,
+            label,
           }),
           15000,
         );
@@ -817,9 +780,9 @@ export async function startNoloBrowserRpcServer(options: {
 
     req.on("end", () => {
       if (aborted) return;
-      let parsed: { action?: unknown; payload?: unknown };
+      let rawParsed: unknown;
       try {
-        parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        rawParsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       } catch {
         sendJson(400, {
           ok: false,
@@ -827,6 +790,14 @@ export async function startNoloBrowserRpcServer(options: {
         });
         return;
       }
+      if (!rawParsed || typeof rawParsed !== "object" || Array.isArray(rawParsed)) {
+        sendJson(400, {
+          ok: false,
+          error: { code: "INVALID_JSON", message: "Request body must be a JSON object." },
+        });
+        return;
+      }
+      const parsed = rawParsed as { action?: unknown; payload?: unknown };
       const action = typeof parsed.action === "string" ? parsed.action : "";
       const payload =
         parsed.payload && typeof parsed.payload === "object" && !Array.isArray(parsed.payload)

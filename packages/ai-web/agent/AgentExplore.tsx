@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./AgentExplore.css";
 import React, { lazy, Suspense } from "react";
 import PageLoading from "render/web/ui/PageLoading";
@@ -24,6 +25,7 @@ const PluginExplore = lazy(() => import("./PluginExplore"));
  * 仍然保留（宁可多一个入口，也不要出现「展开了却是空列」）。
  */
 const AgentExplore: React.FC = () => {
+  useRouteStylesheet("explore.css");
   const { t } = useTranslation();
   const location = useLocation();
   const category = resolveExploreCategory(location.search);

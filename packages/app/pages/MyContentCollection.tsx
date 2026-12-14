@@ -1,10 +1,13 @@
 // 我的内容集合视图（MyContentPage 的实现主体）。
 // ⚠️ 已弃用但保留：e2e/attachments.spec.ts 依赖本组件的 `.MyContentCollection` 类名做断言，
 // 删除前置条件见 MyContentPage.tsx 顶部注释。
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./MyContentCollection.css";
 import { Tabs, TabList, Tab } from "render/web/ui/Tabs";
+import { Menu, MenuItem } from "render/web/ui/Menu";
+import { MenuPopover } from "render/web/ui/MenuPopover";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "app/routing";
 import { useTranslation } from "app/i18n/react";
 import {
@@ -332,6 +335,7 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
   searchQuery: controlledSearchQuery,
   onSearchQueryChange,
 }) => {
+  useRouteStylesheet("my-content.css");
   const { t } = useTranslation();
   const { t: tSpace } = useTranslation("space");
   const navigate = useNavigate();
@@ -352,22 +356,12 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
     setInternalSearchQuery(value);
     onSearchQueryChange?.(value);
   };
-  const [showAttachmentTabs, setShowAttachmentTabs] = useState(
-    controlledActiveTab
-      ? controlledActiveTab === "attachment" ||
-          ATTACHMENT_SUB_TAB_IDS.has(controlledActiveTab)
-      : false,
-  );
+  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
+  const attachmentTabRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (controlledActiveTab) {
       setInternalActiveTab(controlledActiveTab);
-      if (
-        controlledActiveTab === "attachment" ||
-        ATTACHMENT_SUB_TAB_IDS.has(controlledActiveTab)
-      ) {
-        setShowAttachmentTabs(true);
-      }
     }
   }, [controlledActiveTab]);
 
@@ -425,6 +419,10 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
     activeTab === "attachment" ||
     activeTab === "file" ||
     ATTACHMENT_SUB_TAB_IDS.has(activeTab);
+  const activeAttachmentLabel = useMemo(() => {
+    if (activeTab === "attachment") return null;
+    return attachmentTabs.find((tab) => tab.id === activeTab)?.label ?? null;
+  }, [activeTab, attachmentTabs]);
   const appManageItems = useMemo(
     () =>
       buildOwnedAppContentItems(
@@ -587,22 +585,22 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
         setInternalActiveTab(tab);
       }
       onTabChange?.(tab);
-      // Selecting a primary tab auto-collapses the attachment row, unless it's the 'file' tab itself
-      if (!ATTACHMENT_SUB_TAB_IDS.has(tab) && tab !== "file") {
-        setShowAttachmentTabs(false);
-      }
+      setIsAttachmentMenuOpen(false);
     },
     [controlledActiveTab, onTabChange],
   );
 
   const handleAttachmentClick = useCallback(() => {
     if (!isAttachmentTabActive) {
-      handleTabChange("attachment");
-      setShowAttachmentTabs(true);
+      if (controlledActiveTab === undefined) {
+        setInternalActiveTab("attachment");
+      }
+      onTabChange?.("attachment");
+      setIsAttachmentMenuOpen(true);
     } else {
-      setShowAttachmentTabs((prev) => !prev);
+      setIsAttachmentMenuOpen((prev) => !prev);
     }
-  }, [isAttachmentTabActive, handleTabChange]);
+  }, [controlledActiveTab, isAttachmentTabActive, onTabChange]);
 
   useEffect(() => {
     if (!shouldDebugLog) return;
@@ -757,6 +755,7 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
       {/* Row 2: primary tabs; attachment chips hang under without an extra "island".
           /apps 是作品库：全类型筛选留在别的入口，这里不再常驻。 */}
       {!isAppsManageView && (
+      <>
       <Tabs
         selectedKey={isAttachmentTabActive ? "attachment_toggle" : activeTab}
         onSelectionChange={(key) => {
@@ -767,7 +766,36 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
           }
         }}
       >
-        <div className="MyContentCollection__tabs-wrapper">
+        <div
+          className="MyContentCollection__tabs-wrapper"
+          onClickCapture={(event) => {
+            if (
+              !isAttachmentTabActive ||
+              !attachmentTabRef.current?.contains(event.target as Node)
+            ) {
+              return;
+            }
+            setIsAttachmentMenuOpen((prev) => !prev);
+          }}
+          onKeyDown={(event) => {
+            if (
+              !isAttachmentTabActive ||
+              !attachmentTabRef.current?.contains(event.target as Node)
+            ) {
+              return;
+            }
+            if (
+              event.key === "ArrowDown" ||
+              event.key === "Enter" ||
+              event.key === " "
+            ) {
+              event.preventDefault();
+              setIsAttachmentMenuOpen((prev) =>
+                event.key === "ArrowDown" ? true : !prev,
+              );
+            }
+          }}
+        >
           <TabList
             aria-label={tSpace("homeTabs.myContent", "我的内容")}
             className="react-aria-TabList MyContentCollection__tabs"
@@ -786,40 +814,62 @@ const MyContentCollection: React.FC<MyContentCollectionProps> = ({
               );
             })}
             <Tab
+              ref={attachmentTabRef}
               id="attachment_toggle"
-              className={`react-aria-Tab MyContentCollection__tab MyContentCollection__tab-attachment${isAttachmentTabActive ? " is-active" : ""}${showAttachmentTabs ? " is-expanded" : ""}`}
+              className={`react-aria-Tab MyContentCollection__tab MyContentCollection__tab-attachment${isAttachmentTabActive ? " is-active" : ""}${isAttachmentMenuOpen ? " is-expanded" : ""}`}
             >
               <LuPaperclip size={14} aria-hidden="true" />
-              {tSpace("attachments_toggle", "附件")}
+              <span>
+                {activeAttachmentLabel
+                  ? `${tSpace("attachments_toggle", "附件")} · ${activeAttachmentLabel}`
+                  : tSpace("attachments_toggle", "附件")}
+              </span>
               <LuChevronDown
                 size={12}
-                className={`MyContentCollection__chevron${showAttachmentTabs ? " is-open" : ""}`}
+                className={`MyContentCollection__chevron${isAttachmentMenuOpen ? " is-open" : ""}`}
                 aria-hidden="true"
               />
             </Tab>
           </TabList>
-          <div
-            className={`MyContentCollection__sub-tabs${showAttachmentTabs ? " is-open" : ""}`}
-            aria-hidden={!showAttachmentTabs}
-          >
-            {attachmentTabs.map((tab) => {
-              const TabIcon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`MyContentCollection__sub-tab${activeTab === tab.id ? " is-active" : ""}`}
-                  onClick={() => handleTabChange(tab.id)}
-                  aria-pressed={activeTab === tab.id}
-                >
-                  <TabIcon size={12} aria-hidden="true" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
         </div>
       </Tabs>
+      <MenuPopover
+        triggerRef={attachmentTabRef}
+        isOpen={isAttachmentMenuOpen}
+        onOpenChange={setIsAttachmentMenuOpen}
+        placement="bottom start"
+      >
+        <Menu
+          aria-label={tSpace("attachments_toggle", "附件")}
+          selectionMode="single"
+          selectedKeys={
+            isAttachmentTabActive
+              ? new Set([
+                  activeTab === "attachment" ? "attachment" : activeTab,
+                ])
+              : new Set()
+          }
+          onAction={(key) => handleTabChange(key as ContentTab)}
+        >
+          <MenuItem
+            id="attachment"
+            textValue={tSpace("allAttachments", "全部附件")}
+          >
+            <LuPaperclip size={14} aria-hidden="true" />
+            <span>{tSpace("allAttachments", "全部附件")}</span>
+          </MenuItem>
+          {attachmentTabs.map((tab) => {
+            const TabIcon = tab.icon;
+            return (
+              <MenuItem key={tab.id} id={tab.id} textValue={tab.label}>
+                <TabIcon size={14} aria-hidden="true" />
+                <span>{tab.label}</span>
+              </MenuItem>
+            );
+          })}
+        </Menu>
+      </MenuPopover>
+      </>
       )}
 
       <ConfirmModal

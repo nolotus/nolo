@@ -42,13 +42,6 @@ export function updateDesktopProject(
   return updated;
 }
 
-export function selectDesktopProject(storage: Pick<Storage, "getItem" | "setItem" | "removeItem">, projectId: string | null): void {
-  if (projectId && !readDesktopFolderProjects(storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY)).some((p) => p.id === projectId)) throw new Error("项目不存在");
-  if (projectId) storage.setItem(DESKTOP_SELECTED_FOLDER_PROJECT_KEY, projectId);
-  else storage.removeItem(DESKTOP_SELECTED_FOLDER_PROJECT_KEY);
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(DESKTOP_FOLDER_SELECTION_EVENT));
-}
-
 export function readDesktopFolderProjects(raw: string | null): DesktopFolderProject[] {
   if (!raw) return [];
   try {

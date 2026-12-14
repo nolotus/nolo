@@ -51,6 +51,7 @@ import type {
 } from "./localRuntimeAdapterTypes";
 import type { HybridRecordStore } from "./hybridRecordStore";
 import { buildServerPlatformToolExecutors } from "./cliServerPlatformToolExecutors";
+import { buildCliRemoteSkillLayers } from "./remoteSkillLayers";
 import {
   createCliControlAgentRunExecutor,
   createCliStartAgentRunExecutor,
@@ -409,7 +410,17 @@ export function buildLocalToolExecutors(args: {
     // loadSkill resolves SKILL.md from the agent's workspace root (local-fs,
     // no `nolo` CLI subcommand), so it is wired here instead of inside
     // buildCliWorkspaceToolExecutors.
-    loadSkill: buildLoadSkillExecutor({ cwd: args.workspaceRoot, agentSkillSource: args.agentSkillSource, resolveAgentSkillSource: args.resolveAgentSkillSource }),
+    // REV-001：有服务端身份时注入真实的 Space / Personal 远端层；
+    // 无 serverUrl/authToken（本地模式、未登录）时为空对象 → 只用 Project + Builtin。
+    loadSkill: buildLoadSkillExecutor({
+      cwd: args.workspaceRoot,
+      agentSkillSource: args.agentSkillSource,
+      resolveAgentSkillSource: args.resolveAgentSkillSource,
+      remoteSkillLayers: buildCliRemoteSkillLayers({
+        env: args.env,
+        fetchImpl: args.fetchImpl,
+      }),
+    }),
     read_x_post: async (call: any) => {
       const parsedArgs = (() => {
         try {

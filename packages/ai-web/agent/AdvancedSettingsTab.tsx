@@ -94,7 +94,7 @@ const AdvancedSettingsTab: React.FC<AdvancedSettingsTabProps> = (props) => {
           border-radius: var(--radius-md);
           border: none;
           box-shadow: 0 4px 20px var(--shadowLight);
-          transition: all 0.3s ease;
+          transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease, opacity 0.3s ease, transform 0.3s ease, box-shadow 0.3s ease;
         }
 
         .adv-settings__params-header {

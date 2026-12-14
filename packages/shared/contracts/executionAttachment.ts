@@ -249,10 +249,6 @@ export function validateExecutionAttachmentFrame(value: unknown): ContractValida
   return { ok: true, value: value as unknown as ExecutionAttachmentFrame };
 }
 
-export function isExecutionAttachmentFrame(value: unknown): value is ExecutionAttachmentFrame {
-  return validateExecutionAttachmentFrame(value).ok;
-}
-
 /** Use at text transport boundaries to enforce the raw UTF-8 cap BEFORE JSON
  * decoding. Object validators cannot detect oversized whitespace/escaped input. */
 export function parseExecutionAttachmentFrame(raw: string): ContractValidationResult<ExecutionAttachmentFrame> {

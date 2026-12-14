@@ -63,6 +63,7 @@ import {
 } from "./electrobunInstallMetadata";
 import { resolveDesktopWindowTitle } from "./desktopWindowTitle";
 import { migrateLegacyDesktopChannelData } from "./desktopDataDirMigration";
+import { bootstrapDesktopAuthorityStorage } from "./desktopSqliteBootstrap";
 import { createRotatingDesktopLogWriter } from "./desktopFileLogger";
 import { resolveDesktopMenuMode } from "./desktopMenuMode";
 import {
@@ -993,13 +994,6 @@ const setupDesktopNavigationMenu = (mainWindow: DesktopBrowserWindow) => {
   });
 };
 
-type DesktopWindowFrame = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
 // Desktop webview → Bun host bridge.
 // Carries untrusted webview messages that need host privileges: opening
 // allowlisted external URLs, killing agent child processes, and forwarding
@@ -1417,7 +1411,19 @@ process.env.NOLO_DESKTOP = "1";
 // server 子进程（Windows 打包）与 in-process server 共用：updater 快照据此
 // 读取/清除持久化的「更新退出交接失败」状态（core/desktop/desktopUpdateShutdownStatus）。
 process.env.NOLO_DESKTOP_CHANNEL_DIR = desktopChannelDir;
-process.env.NOLO_SERVER_DB_PATH = join(desktopChannelDir, "data", "leveldb");
+let desktopAuthorityStorage: Awaited<ReturnType<typeof bootstrapDesktopAuthorityStorage>>;
+try {
+  desktopAuthorityStorage = await bootstrapDesktopAuthorityStorage({
+    desktopChannelDir,
+    env: process.env,
+  });
+} catch (storageBootErr) {
+  desktopFocusServer?.close();
+  desktopInstanceLock.release();
+  throw storageBootErr;
+}
+process.env.NOLO_SERVER_AUTHORITY_DRIVER = desktopAuthorityStorage.driver;
+process.env.NOLO_SERVER_DB_PATH = desktopAuthorityStorage.dbPath;
 
 let serverChild: ChildProcess | undefined;
 // 类型按 spawn 的实际形状声明：`stdio[3]` 在类型上是 Readable | Writable，

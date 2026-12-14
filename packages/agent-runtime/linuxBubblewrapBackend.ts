@@ -10,7 +10,7 @@ import type {
   ExecutionLease, ExecutionReleaseReason, ExecutionRequest,
   ExecutionResult, ExecutionTicket,
 } from "./executionBackend";
-import { clonePlainValue } from "./clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 import { validateConfiguredRootExecutionLease } from "./executionLeaseValidation";
 import { buildSeccompFilter, seccompArchFor, type SeccompArch } from "./linuxSandboxSeccomp";
 
@@ -162,13 +162,30 @@ export function assertBubblewrapCapabilities({ version, help }: BubblewrapProbe)
   }
 }
 
-async function runProbe(binary: string, flag: string): Promise<string> {
+const BWRAP_PROBE_TIMEOUT_MS = 5_000;
+
+async function runProbe(binary: string, flag: string, timeoutMs = BWRAP_PROBE_TIMEOUT_MS): Promise<string> {
   const proc = Bun.spawn([binary, flag], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: {} });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
-  ]);
-  if (code !== 0) throw new Error(`Bubblewrap ${flag} probe failed (exit ${code})`);
-  return out + err;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      try { proc.kill(); } catch { /* already gone */ }
+      reject(new Error(`Bubblewrap ${flag} probe timed out after ${timeoutMs}ms; refusing sandbox`));
+    }, timeoutMs);
+  });
+  try {
+    const [out, err, code] = await Promise.race([
+      Promise.all([
+        new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+      ]),
+      timeout,
+    ]);
+    if (code !== 0) throw new Error(`Bubblewrap ${flag} probe failed (exit ${code})`);
+    return out + err;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    try { proc.kill(); } catch { /* already gone */ }
+  }
 }
 
 const defaultBubblewrapHost: BubblewrapHost = {
@@ -326,8 +343,16 @@ export class LinuxBubblewrapBackend implements ExecutionBackend {
     }
     active.running.add(processHandle);
     onEvent?.({ type: "started", executionId, at: Date.now() });
+    const activeReaders = new Set<ReadableStreamDefaultReader<Uint8Array>>();
+    const stopAll = () => {
+      try { processHandle.kill(); } catch { /* already gone */ }
+      for (const reader of activeReaders) {
+        reader.cancel().catch(() => { /* already closed */ });
+      }
+    };
     const cap = async (stream: ReadableStream<Uint8Array>, type: "stdout" | "stderr") => {
       const reader = stream.getReader();
+      activeReaders.add(reader);
       const chunks: Uint8Array[] = [];
       let total = 0;
       try {
@@ -336,7 +361,7 @@ export class LinuxBubblewrapBackend implements ExecutionBackend {
           if (done) break;
           total += value.byteLength;
           if (total > MAX_OUTPUT_BYTES) {
-            processHandle.kill();
+            stopAll();
             throw new Error("Sandbox output limit exceeded");
           }
           chunks.push(value);
@@ -344,7 +369,15 @@ export class LinuxBubblewrapBackend implements ExecutionBackend {
         const text = new TextDecoder().decode(Buffer.concat(chunks));
         if (text) onEvent?.({ type, executionId, chunk: text, seq: 0 });
         return text;
-      } finally { reader.releaseLock(); }
+      } catch (error) {
+        if (timedOut) {
+          return new TextDecoder().decode(Buffer.concat(chunks));
+        }
+        throw error;
+      } finally {
+        activeReaders.delete(reader);
+        try { reader.releaseLock(); } catch { /* already released */ }
+      }
     };
     const limitMs = Math.min(
       request.timeoutMs && request.timeoutMs > 0 ? request.timeoutMs : 60_000,
@@ -353,7 +386,7 @@ export class LinuxBubblewrapBackend implements ExecutionBackend {
     let timedOut = false;
     const timeout = setTimeout(() => {
       timedOut = true;
-      processHandle.kill();
+      stopAll();
     }, limitMs);
     try {
       const [stdout, stderr, exitCode] = await Promise.all([
@@ -365,7 +398,7 @@ export class LinuxBubblewrapBackend implements ExecutionBackend {
       return { executionId, ok: !timedOut && exitCode === 0, exitCode, output: { stdout, stderr, timedOut } };
     } finally {
       clearTimeout(timeout);
-      if (processHandle.exitCode === null) processHandle.kill();
+      stopAll();
       active.running.delete(processHandle);
     }
   }

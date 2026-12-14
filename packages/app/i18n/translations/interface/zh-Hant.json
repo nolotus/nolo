@@ -20,7 +20,10 @@
     "bindingHint": "將 Google 綁定至目前帳號。不會根據相同電子郵件自動合併帳號。",
     "failed": "無法完成 Google 登入。目前帳號未被切換，請重試。",
     "back": "返回帳號",
-    "revokeDescription": "透過 Google 驗證，無需密碼。現有工作階段將被撤銷，Google 綁定保持不變，完成後需要重新登入。"
+    "revokeDescription": "透過 Google 驗證，無需密碼。現有工作階段將被撤銷，Google 綁定保持不變，完成後需要重新登入。",
+    "existingEmailTitle": "已建立新的 Google 帳號",
+    "existingEmailNotice": "偵測到此信箱已關聯其他舊帳號。本次透過 Google 登入為你建立了獨立的新帳號，不會自動合併舊帳號的資料或餘額。如需繼續使用舊帳號，可登出後使用原使用者名稱與密碼登入，再於「安全設定」中綁定 Google；若想停止舊帳號的郵件提醒，可直接點擊提醒郵件底部的免登入退訂連結。",
+    "existingEmailContinue": "繼續使用新帳號"
   },
   "all_sources": "全部來源",
   "source_platform": "平台計費",
@@ -1801,7 +1804,7 @@
   "command_palette_hint_navigate": "導覽",
   "command_palette_hint_open": "打開",
   "command_palette_loading_plaza": "正在載入 AI 廣場…",
-  "command_palette_placeholder": "搜索收藏、空間、最近內容、AI…",
+  "command_palette_placeholder": "搜尋空間、最近內容、AI 或指令…",
   "copy": "複製",
   "search": "搜尋",
   "communityShares": "社群分享",

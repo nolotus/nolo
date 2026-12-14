@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
 // packages/app/settings/web/MemoryConfig.tsx
 //
@@ -231,6 +232,7 @@ const formatDateTime = (value: string): string => {
 };
 
 export default function MemoryConfig() {
+  useRouteStylesheet("settings.css");
   const { t } = useTranslation();
   const tRef = useRef(t);
   tRef.current = t;

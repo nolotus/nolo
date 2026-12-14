@@ -11,7 +11,7 @@ export type ParsedCanvasSnapshotMessage = {
   eventCount: number;
 };
 
-export function hasCanvasSnapshotSignal(content: string): boolean {
+function hasCanvasSnapshotSignal(content: string): boolean {
   return content.includes("canvas_snapshot");
 }
 

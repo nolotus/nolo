@@ -276,16 +276,9 @@ export function resetServerHealthForTest() {
   serverHealth.clear();
 }
 
-/** 供测试注入时间源，生产 undefined（用 Date.now）。 */
-let serverHealthNow: () => number = () => Date.now();
-
-export function setServerHealthClockForTest(now: () => number) {
-  serverHealthNow = now;
-}
-
 /** 前台视角的可用服务器列表：冷却中的服务器被熔断跳过。 */
 export function filterHealthyServers(serverUrls: string[]): string[] {
-  const now = serverHealthNow();
+  const now = Date.now();
   const healthy = serverUrls.filter((url) => {
     const state = serverHealth.get(url);
     if (!state) return true;
@@ -307,7 +300,7 @@ function keepPrimaryServer(serverUrls: string[], primary: string): string[] {
 }
 
 function recordServerFailures(failures: Array<{ serverUrl: string }>) {
-  const now = serverHealthNow();
+  const now = Date.now();
   for (const failure of failures) {
     const state = serverHealth.get(failure.serverUrl) ?? {
       consecutiveFailures: 0,

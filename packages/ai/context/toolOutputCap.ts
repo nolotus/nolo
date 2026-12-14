@@ -23,12 +23,16 @@ const clamp = (v: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, v));
 
 /** 单条工具输出允许进入对话上下文的最大估算 token 数。 */
-export const capToolOutputTokens = (contextWindow: number): number =>
-  clamp(
+export const capToolOutputTokens = (contextWindow: number): number => {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
+    return TOOL_OUTPUT_CAP_MIN_TOKENS;
+  }
+  return clamp(
     Math.floor(contextWindow * TOOL_OUTPUT_CAP_WINDOW_RATIO),
     TOOL_OUTPUT_CAP_MIN_TOKENS,
     TOOL_OUTPUT_CAP_MAX_TOKENS,
   );
+};
 
 /** 真实占用与无遥测时估算占用共用 90% 软线，与窗口大小无关。 */
 export const resolveCompressionTriggerRatio = (

@@ -107,6 +107,7 @@ export function createTuiRender(host: TuiRenderHost) {
       renderTimer = null;
       paintSyncedFrame();
     }, RENDER_THROTTLE_MS);
+    (renderTimer as { unref?: () => void }).unref?.();
   };
 
   const renderHistoryCore = (withImages: boolean) => {

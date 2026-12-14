@@ -161,6 +161,9 @@ const greetingConfigSchema = object({
 
 const runtimeToolPolicySchema = looseObject({
   version: optional(literal(1)),
+  mode: optional(picklist(["read_only"] as const)),
+  blockedToolNames: optional(array(string())),
+  allowedToolNames: optional(array(string())),
   agentTools: optional(array(string())),
   runtimeTools: optional(array(string())),
   workspace: optional(
@@ -266,6 +269,9 @@ export const getCreateAgentSchema = (t: TFunction) => {
      * CLI provider（apiSource=cli 时有效）：见 CLI_PROVIDER_VALUES
      */
     cliProvider: nullish(picklist(CLI_PROVIDER_VALUES)),
+
+    yolo: nullish(boolean()),
+    interactiveApproval: nullish(boolean()),
 
     /**
      * Optional machine binding for CLI agents. Empty means use the server/local

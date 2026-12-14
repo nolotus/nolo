@@ -34,7 +34,7 @@ export function formatResetClock(
   now: number,
   t: QuotaLabelTranslator = defaultQuotaLabelTranslator,
 ): string {
-  if (!isValidResetAt(resetAt) || resetAt <= now) return "";
+  if (!isValidResetAt(resetAt) || !Number.isFinite(now) || resetAt <= now) return "";
   const at = new Date(resetAt);
   const text = clockText(at);
   if (localDayKey(at) === localDayKey(new Date(now))) return t("quota.reset.today", "今天 {{time}}", { time: text });
@@ -53,7 +53,7 @@ export function formatResetRemaining(
   now: number,
   t: QuotaLabelTranslator = defaultQuotaLabelTranslator,
 ): string {
-  if (!isValidResetAt(resetAt) || resetAt <= now) return "";
+  if (!isValidResetAt(resetAt) || !Number.isFinite(now) || resetAt <= now) return "";
   const totalMin = Math.floor((resetAt - now) / 60_000);
   if (totalMin < 1) return t("quota.reset.soon", "即将重置");
   const days = Math.floor(totalMin / 1440);

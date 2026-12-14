@@ -192,10 +192,16 @@ const summarizeAppKeys = (items: BaseItem[]): string[] => {
     .filter((candidate): candidate is string => typeof candidate === "string");
 };
 
-const __udPerf =
-  typeof window !== "undefined" &&
-  typeof window.localStorage !== "undefined" &&
-  window.localStorage.getItem("debugPerf") === "1"
+const isUserDataPerfEnabled = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    return typeof window.localStorage !== "undefined" && window.localStorage.getItem("debugPerf") === "1";
+  } catch {
+    return false;
+  }
+};
+
+const __udPerf = isUserDataPerfEnabled()
   ? ((window as any).__userDataPerf ??= {
       marks: {} as Record<string, number>,
       start(label: string) { this.marks[label] = performance.now(); },

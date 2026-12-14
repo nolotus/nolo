@@ -73,8 +73,17 @@ export function openDesktopAuthorizationPage(url: unknown): boolean {
   if (!isDesktopAuthorizationUrl(url)) return false;
   const message = buildDesktopBrowserActionMessage(url);
   if (!message) return false;
-  const send = resolveSendToHost();
-  if (send) { send(message); return true; }
-  if (typeof window === "undefined" || typeof window.open !== "function") return false;
-  return Boolean(window.open(url, "_blank", "noopener,noreferrer"));
+  try {
+    const send = resolveSendToHost();
+    if (send) {
+      send(message);
+      return true;
+    }
+    if (typeof window === "undefined" || typeof window.open !== "function") {
+      return false;
+    }
+    return Boolean(window.open(url, "_blank", "noopener,noreferrer"));
+  } catch {
+    return false;
+  }
 }

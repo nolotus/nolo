@@ -15,14 +15,19 @@ import { emitUserDataUpdated } from "../userDataEvents";
 /**
  * 深度合并两个对象。源对象中的 null 值会删除目标对象中对应的键。
  */
+const FORBIDDEN_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 const deepMerge = (target: any, source: any): any => {
-  const output = { ...target };
+  const output = isRecord(target) ? { ...target } : {};
   for (const key in source) {
-    if (Object.prototype.hasOwnProperty.call(source, key)) {
-      if (source[key] === null && key in output) {
+    if (
+      Object.prototype.hasOwnProperty.call(source, key) &&
+      !FORBIDDEN_MERGE_KEYS.has(key)
+    ) {
+      if (source[key] === null && Object.prototype.hasOwnProperty.call(output, key)) {
         delete output[key]; // null 值用于删除键
       } else if (isRecord(source[key])) {
-        output[key] = deepMerge(output[key] || {}, source[key]); // 递归合并
+        output[key] = deepMerge(isRecord(output[key]) ? output[key] : {}, source[key]); // 递归合并
       } else {
         output[key] = source[key]; // 直接赋值
       }

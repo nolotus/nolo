@@ -1,13 +1,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { timingSafeEqual } from "node:crypto";
 import { toErrorMessage } from "core/errorMessage";
 import { isRecord } from "core/isRecord";
+import { constantTimeTokenEquals } from "./singleInstanceLock";
 
 export const DESKTOP_HOST_IPC_URL_ENV = "NOLO_DESKTOP_HOST_IPC_URL";
 export const DESKTOP_HOST_IPC_TOKEN_ENV = "NOLO_DESKTOP_HOST_IPC_TOKEN";
 export const DESKTOP_HOST_IPC_TOKEN_HEADER = "x-nolo-desktop-host-token";
-export const DESKTOP_HOST_IPC_PATH = "/api/host-ipc";
+const DESKTOP_HOST_IPC_PATH = "/api/host-ipc";
 
 const MAX_HOST_IPC_BODY_BYTES = 64 * 1024;
 const DEFAULT_SERVER_CHILD_PROBE_TIMEOUT_MS = 1_000;
@@ -39,13 +39,6 @@ type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-function constantTimeEquals(expected: string, actual: string): boolean {
-  const expectedBuf = Buffer.from(expected, "utf8");
-  const actualBuf = Buffer.from(actual, "utf8");
-  if (expectedBuf.length !== actualBuf.length) return false;
-  return timingSafeEqual(expectedBuf, actualBuf);
-}
-
 function writeJson(res: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -70,6 +63,7 @@ async function readBoundedBody(
       totalBytes += buf.length;
       if (totalBytes > maxBytes) {
         settled = true;
+        req.resume();
         resolve({ ok: false, status: 413 });
         return;
       }
@@ -80,6 +74,17 @@ async function readBoundedBody(
       if (settled) return;
       settled = true;
       resolve({ ok: true, text: Buffer.concat(chunks).toString("utf8") });
+    });
+
+    const onDisconnect = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("Client disconnected before request body completed"));
+    };
+
+    req.on("aborted", onDisconnect);
+    req.on("close", () => {
+      if (!req.complete) onDisconnect();
     });
 
     req.on("error", (error) => {
@@ -122,7 +127,7 @@ export async function startDesktopHostIpcServer(options: {
       const rawHeader = req.headers[DESKTOP_HOST_IPC_TOKEN_HEADER];
       const receivedToken =
         typeof rawHeader === "string" ? rawHeader.trim() : "";
-      if (!receivedToken || !constantTimeEquals(expectedToken, receivedToken)) {
+      if (!receivedToken || !constantTimeTokenEquals(expectedToken, receivedToken)) {
         writeJson(res, 403, { error: "Forbidden: invalid desktop host IPC token" });
         return;
       }
@@ -180,6 +185,7 @@ export async function startDesktopHostIpcServer(options: {
       closed = true;
       await new Promise<void>((resolveClose) => {
         server.close(() => resolveClose());
+        server.closeAllConnections?.();
       });
     },
   };

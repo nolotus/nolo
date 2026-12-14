@@ -1,18 +1,19 @@
 import * as v from "valibot";
 import {
+  buildCliClientVersionHeaders,
+  CliApiError,
   cliApiRequest,
+  encodeAppPathSegment as enc,
   formatFields,
   hasFlag,
   hasHelpArg,
+  nonEmptyTrimmedString as nonEmpty,
   outputResult,
   printCliError,
   resolveCliContext,
   type AppCommandDeps,
 } from "./appCommandShared";
 import { parseCliInput } from "./cliParseArgs";
-
-const enc = (s: string) => encodeURIComponent(s.trim());
-const nonEmpty = v.pipe(v.string(), v.minLength(1));
 
 export async function runAppMetadataCommand(args: string[], deps: AppCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
@@ -119,8 +120,8 @@ export async function runAppShareLinksCommand(args: string[], deps: AppCommandDe
         appId: nonEmpty,
         action: v.picklist(["list", "create", "revoke"]),
         label: v.optional(nonEmpty),
-        passcode: v.optional(nonEmpty),
-        expiresInHours: v.optional(v.number()),
+        passcode: v.optional(v.pipe(v.string(), v.trim(), v.minLength(4), v.maxLength(32))),
+        expiresInHours: v.optional(v.pipe(v.number(), v.gtValue(0), v.maxValue(8760))),
         passId: v.optional(nonEmpty),
       }),
       {
@@ -200,14 +201,24 @@ export async function runAppAssetPushCommand(args: string[], deps: AppCommandDep
     const detectedType = Bun.file(filePath).type;
     form.set("file", new File([bytes], basename(filePath), detectedType ? { type: detectedType } : undefined));
     if (routePath) form.set("path", routePath);
-    const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/apps/${enc(appId)}/assets`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${authToken}` },
-      body: form,
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/apps/${enc(appId)}/assets`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          ...buildCliClientVersionHeaders(),
+        },
+        body: form,
+      });
+    } catch (error) {
+      throw new CliApiError((error as Error).message, "NETWORK_ERROR", 0);
+    }
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || !data.ok) {
-      throw new Error(typeof data.message === "string" ? data.message : `Upload failed (${res.status})`);
+      const code = typeof data.code === "string" ? data.code : `HTTP_${res.status}`;
+      const message = typeof data.message === "string" ? data.message : `Upload failed (${res.status})`;
+      throw new CliApiError(message, code, res.status);
     }
     outputResult(data, hasFlag(args, "--json"), () => {
       process.stdout.write(
@@ -343,7 +354,7 @@ export async function runAppDeployListCommand(args: string[], deps: AppCommandDe
       args,
       v.object({
         appId: nonEmpty,
-        limit: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(50))),
+        limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50))),
       }),
       {
         appId: { flag: "--app", type: "string" },

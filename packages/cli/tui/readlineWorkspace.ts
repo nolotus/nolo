@@ -133,7 +133,11 @@ import {
   replaceCollapsedPastesWithReferences,
 } from "../../core/collapsedPaste";
 import { toErrorMessage } from "core/errorMessage";
-import { collectConversationTurns } from "./conversationLinks";
+import {
+  collectConversationTurns,
+  extractConversationLinks,
+  renderConversationLinks,
+} from "./conversationLinks";
 import { getCliLocale, initCliLocale, t } from "./i18n";
 import { resolveTuiIdentityEnv } from "./learnPrompt";
 import { type ChatQueueTuiBinding } from "./chatQueueTuiBinding";
@@ -260,7 +264,7 @@ import {
 // Ctrl+左键打开正文 http(s) URL：命中判定走 selection 同一套布局行，
 // opener 只用 argv 数组 spawn，不拼 shell、不注入 OSC 8。
 import { openVisibleUrlAtScreen } from "./tuiLinkHit";
-import { openExternalUrl } from "./tuiUrlOpener";
+import { openExternalTarget } from "./tuiUrlOpener";
 import { createRawKeyReader, runSelectDialog } from "./selectDialog";
 import { sanitizeImageLabel } from "./tuiImageLayout";
 import { isLikelySlashCommand, stripImageTokens } from "./sessionInput";
@@ -283,7 +287,12 @@ import { createImageAttachmentCache } from "./tuiImageAttachments";
 import { createTuiImageRenderer } from "./tuiImageRenderer";
 import { randomInt, randomUUID } from "node:crypto";
 import { createScrollAnimator } from "./tuiScrollAnimation";
-import { getTopReservedRows, resolveHistoryViewportHeight, resolveHistoryLayoutGeometry } from "./tuiLayout";
+import {
+  getTopReservedRows,
+  resolveHistoryViewportHeight,
+  resolveHistoryLayoutGeometry,
+  resolveSurfacePaintWidth,
+} from "./tuiLayout";
 // S5 迁移：runSubmittedLine 的 slash 命令 bus 分发（runSubmittedSlashLine /
 // SlashDispatchHost）已迁至 ./tuiSlashRouter。依赖方向单向：
 // 本文件 → tuiSlashRouter；后者禁止回指本文件。
@@ -719,10 +728,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       ? rawWelcome
           .split("\n")
           .map((line) =>
-            padOrTruncateToWidth(
+            `${padOrTruncateToWidth(
               `${bannerLeftPad}${line}`,
-              Math.max(1, bannerColumns),
-            ),
+              Math.max(1, resolveSurfacePaintWidth(bannerColumns)),
+            )}\x1b[K`,
           )
           .join("\n")
       : rawWelcome;
@@ -1044,6 +1053,12 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     getCurrentDialogId: () => state.dialogId ?? null,
     reconcile: (runId) => checkStaleRun(runId, { env: effectiveEnv }),
     onRecordsPolled: (records) => runCompletionWatcher.observe(records),
+    intervalMs:
+      typeof options.runRegistryPollIntervalMs === "number" &&
+      Number.isFinite(options.runRegistryPollIntervalMs) &&
+      options.runRegistryPollIntervalMs > 0
+        ? options.runRegistryPollIntervalMs
+        : undefined,
     remoteTasks,
   });
   const history = createTurnHistory();
@@ -1274,11 +1289,12 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       // 窄终端下 update hint / welcome hint 这类长行会物理换行，破坏"逻辑行数 =
       // 物理行数"的逐行定位；写入前按列宽截断，保证每行正好占一行。
       const bannerLeftPad = bannerMarginLeft > 0 ? " ".repeat(bannerMarginLeft) : "";
+      const bannerPaintWidth = Math.max(1, resolveSurfacePaintWidth(currentColumns));
       const safeLines = lines.map((line) =>
-        padOrTruncateToWidth(
+        `${padOrTruncateToWidth(
           `${bannerLeftPad}${line}`,
-          Math.max(1, currentColumns),
-        ),
+          bannerPaintWidth,
+        )}\x1b[K`,
       );
       const topRows = getTopReservedRows(output);
       const historyBottom = Math.max(topRows, currentRows - fixedInput.getInputLines() - dialogHost.getReservedRows());
@@ -2949,6 +2965,9 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
 
     let autoScrollDirection: "up" | "down" = "up";
     let scrollbarDrag: { grabOffset: number } | null = null;
+    // Plain left-click candidate: recorded on press, opened on release only
+    // if the pointer never dragged (see the press/release link handling).
+    let pendingPlainClick: { x: number; y: number } | null = null;
     // autoScrollTicks 声明在外层，stopAutoScroll（鼠标移开）时重置。
     const autoScrollStep = () => autoScrollStepForTicks(++autoScrollTicks);
     const startAutoScroll = (direction: "up" | "down", mouseX: number) => {
@@ -3134,8 +3153,12 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     // 通道（见下），搬移不改逻辑与输出字节序列。
     const stopActiveTurn = (): void => {
       if (loginSession.cancel()) return;
+      if (state.activeWorkingMode?.mode === "goal") {
+        state = { ...state, activeWorkingMode: undefined };
+      }
       if (!activeTurnAbort) {
         chatQueueBinding?.preemptForStop();
+        if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
         return;
       }
       if (activeTurnAbort) {
@@ -3165,6 +3188,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         }
         activityIndicator.markStopping();
         activeTurnAbort.abort();
+        if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
         return;
       }
     };
@@ -3495,6 +3519,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       if (mouseEvent) {
         if (fixedInput.isPaused()) return;
         if (mouseEvent.kind === "wheel") {
+          pendingPlainClick = null;
           // 平滑滚动：报告只折算成目标位置，推进器按 16ms/帧限速逼近。
           // "一次手势几十条报告 → 单帧跳几十行"的瞬移由推进器消掉
           // （详见 tuiScrollAnimation）。
@@ -3562,9 +3587,13 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
               return;
             }
           }
-          // Ctrl+左键：只有坐标精确落在这行**可见**的 http(s) URL 字符区间内才用
-          // 系统默认浏览器打开，并消费这次点击（不进入拖选）；未命中原样走下面的
-          // 选区逻辑，普通点击/拖选与 Ctrl+C 复制行为不变。
+          // Ctrl+左键：立即打开（坐标精确落在可见 http(s) URL 区间内才消费）。
+          // 普通左键不在按下时打开：那会吃掉拖选的起点（按下→拖动→抬起选文
+          // 复制是既有手势）。普通左键改为在抬起时判定——按下与抬起同格且
+          // 全程无拖动才算一次点击并打开链接；一旦拖动超过一格就按选区处理。
+          // 此前只认 Ctrl+左键，但 Ghostty 等终端会在应用收到鼠标报告之前
+          // 先行处理 Ctrl+点击（自带 URL 打开），应用永远等不到那一次——
+          // 普通左键路径因此不可或缺；Ctrl+左键保留给未拦截该手势的终端。
           if (
             mouseEvent.ctrl &&
             screenRow < visibleHeight &&
@@ -3580,18 +3609,21 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
               (url) =>
                 options.urlOpener
                   ? options.urlOpener(url)
-                  : openExternalUrl(url, {
+                  : openExternalTarget(url, {
+                      cwd: state.cwd,
                       onError: (message) =>
                         reportTuiDiagnostic("tui-link", "warn", "ctrl-click open failed", {
                           message,
                         }),
                     }),
+              state.cwd,
             )
           ) {
             clearSelection();
             paintFrame(buffer);
             return;
           }
+          pendingPlainClick = { x: mouseEvent.x, y: mouseEvent.y };
           if (screenRow < visibleHeight && screenCol < columns) {
             const hit = hitTestHistory(
               history,
@@ -3637,6 +3669,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
             return;
           }
           if (!selectionState.anchor) return;
+          pendingPlainClick = null;
           selectionState.dragging = true;
           lastDragMouseX = mouseEvent.x;
           const clampedRow = Math.max(0, Math.min(visibleHeight - 1, screenRow));
@@ -3687,6 +3720,45 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
             scrollbarDrag = null;
             paintFrame(buffer);
             return;
+          }
+          if (
+            mouseEvent.button === "left" &&
+            pendingPlainClick &&
+            !selectionState.dragging &&
+            pendingPlainClick.x === mouseEvent.x &&
+            pendingPlainClick.y === mouseEvent.y
+          ) {
+            pendingPlainClick = null;
+            if (
+              screenRow < visibleHeight &&
+              hitContentCol >= 0 &&
+              hitContentCol < contentWidth &&
+              openVisibleUrlAtScreen(
+                history,
+                contentWidth,
+                history.scrollTop,
+                screenRow,
+                hitContentCol,
+                visibleHeight,
+                (url) =>
+                  options.urlOpener
+                    ? options.urlOpener(url)
+                    : openExternalTarget(url, {
+                        cwd: state.cwd,
+                        onError: (message) =>
+                          reportTuiDiagnostic("tui-link", "warn", "ctrl-click open failed", {
+                            message,
+                          }),
+                      }),
+                state.cwd,
+              )
+            ) {
+              clearSelection();
+              paintFrame(buffer);
+              return;
+            }
+          } else {
+            pendingPlainClick = null;
           }
           if (selectionState.dragging && selectionState.anchor) {
             // Some terminals coalesce the last motion report, so the release
@@ -3832,6 +3904,27 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         resetHistoryFrameDiffCache(output);
         renderHistoryToOutput();
         if (fixedInput.active) fixedInput.repaint(buffer, cursorPos, true);
+        return;
+      }
+      if (result.showLinks) {
+        // Ctrl+O == submitting `/links`: same extraction + render, same
+        // Ctrl+click promise. Channel must match turn state, exactly like
+        // the typed command: while busy, emitCommandOutput →
+        // appendLocalTurn would finalize the in-flight stream turn and
+        // silently drop its tail, so busy uses printStreamSafeNotice
+        // (the busy `/links` channel). Draft and cursor stay untouched.
+        const extracted = extractConversationLinks(collectConversationTurns(history), { cwd: state.cwd });
+        const linksText = renderConversationLinks(
+          extracted,
+          t as never,
+          isInteractiveInput(input) ? "history" : "pipe",
+        );
+        if (busyLock && isInteractiveInput(input)) {
+          printStreamSafeNotice(linksText, { dim: false });
+          if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
+        } else {
+          emitCommandOutput(linksText, "");
+        }
         return;
       }
       if (result.abort) {

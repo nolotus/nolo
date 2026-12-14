@@ -38,11 +38,6 @@ function loadLocalSecrets(): SecretsMap {
   }
 }
 
-/** 读取单个本地密钥（供离线/未登录场景调用） */
-export function getLocalSecret(key: string): string | null {
-  return loadLocalSecrets()[key] ?? null;
-}
-
 export default function SecretsConfig() {
   const { t } = useTranslation();
   const currentToken = useToken();

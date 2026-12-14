@@ -370,29 +370,35 @@ export const resolveMemoryRuntime = async (
   input: Parameters<typeof resolveSemanticMemoryRuntime>[0] &
     MemoryRuntimeWorkContextOptions
 ): Promise<MemoryRuntimeResolution> => {
-  const resolution = await resolveSemanticMemoryRuntime(input);
-  if ((input.workContext ?? "scope") === "off") return resolution;
-  if (!input.db || !input.userId || !input.dialogId) return resolution;
+  const shouldRecallWorkContext =
+    (input.workContext ?? "scope") !== "off" &&
+    Boolean(input.db && input.userId && input.dialogId);
+  if (!shouldRecallWorkContext) {
+    return resolveSemanticMemoryRuntime(input);
+  }
 
   const trimmedUserInput = input.userInput?.trim().slice(0, 200);
-  const recall = await recallWorkContextBlock({
-    db: input.db,
-    owner: { ownerType: "user", ownerId: input.userId },
-    spaceId: input.workContextSpaceId ?? input.spaceId ?? null,
-    dialogId: input.dialogId,
-    ...(trimmedUserInput ? { relatedQuery: trimmedUserInput } : {}),
-    ...(input.workContextLimit ? { limit: input.workContextLimit } : {}),
-  }).catch((error: unknown) => ({
-    status: "error" as const,
-    block: null,
-    items: [],
-    totalActive: 0,
-    hasMore: false,
-    omittedCount: 0,
-    truncated: false,
-    tokens: 0,
-    error: error instanceof Error ? error.message : String(error),
-  }));
+  const [resolution, recall] = await Promise.all([
+    resolveSemanticMemoryRuntime(input),
+    recallWorkContextBlock({
+      db: input.db,
+      owner: { ownerType: "user", ownerId: input.userId! },
+      spaceId: input.workContextSpaceId ?? input.spaceId ?? null,
+      dialogId: input.dialogId!,
+      ...(trimmedUserInput ? { relatedQuery: trimmedUserInput } : {}),
+      ...(input.workContextLimit ? { limit: input.workContextLimit } : {}),
+    }).catch((error: unknown) => ({
+      status: "error" as const,
+      block: null,
+      items: [],
+      totalActive: 0,
+      hasMore: false,
+      omittedCount: 0,
+      truncated: false,
+      tokens: 0,
+      error: error instanceof Error ? error.message : String(error),
+    })),
+  ]);
   try {
     input.workContextEmit?.(recall);
   } catch {

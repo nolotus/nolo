@@ -60,6 +60,7 @@ export type ResponseFunctionCallOutput = {
 type ResponseReasoning =
   | {
       type: "reasoning";
+      summary: Array<{ type: "summary_text"; text: string }>;
       content: Array<{ type: "reasoning_text"; text: string }>;
     }
   | {
@@ -302,6 +303,7 @@ export const convertMessagesToResponsesInput = (
       // （serde "expected a sequence"，实测 400）。
       input.push({
         type: "reasoning",
+        summary: [],
         content: [
           { type: "reasoning_text", text: reasoningText },
         ],

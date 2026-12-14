@@ -88,11 +88,19 @@ export const SUBTASK_SOFT_BUDGET_NOTICE_PREFIXES = [
   "[系统提示 · 子任务强收敛提醒]",
 ] as const;
 
+/**
+ * 长程目标自治模式（Goal）预算触顶提醒的精确前缀。
+ * 由 agent-runtime/localLoop 以 append-only `role: "user", internalNotice: true`
+ * 注入，排除在派发意图检测之外，避免污染意图分类或击穿前缀缓存。
+ */
+export const GOAL_BUDGET_REACHED_NOTICE_PREFIX = "[系统提示·Goal预算触顶]";
+
 /** 所有已知宿主内部提醒的精确前缀（顺序无关）。 */
 export const INTERNAL_NOTICE_PREFIXES: readonly string[] = [
   ROUND_BUDGET_WARNING_PREFIX,
   OFFLOAD_NUDGE_PREFIX,
   ...SUBTASK_SOFT_BUDGET_NOTICE_PREFIXES,
+  GOAL_BUDGET_REACHED_NOTICE_PREFIX,
 ];
 
 /** 该文本是否是宿主内部提醒（而非用户输入）——只认精确前缀，不做宽泛匹配。 */

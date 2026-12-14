@@ -19,18 +19,6 @@ import type { ReasoningEffort } from "./createAgentSchema";
 /** Manual open-ended custom endpoint (not in registry). */
 export const MANUAL_PROVIDER_PRESET_ID = "manual" as const;
 
-/**
- * Why a provider is not offered for new agents, or undefined when it is
- * offered. Lets a surface explain the gap instead of silently hiding a brand.
- */
-export function getOAuthProviderOfficialBan(
-  presetId: string | null | undefined,
-): OAuthProviderConfig["officialBan"] | undefined {
-  if (!presetId) return undefined;
-  return SUBSCRIPTION_OAUTH_PROVIDERS.find((provider) => provider.id === presetId)
-    ?.officialBan;
-}
-
 export type ProviderPresetId = string;
 
 export type ProviderPresetFieldBag = {
@@ -345,13 +333,6 @@ export function findPresetIdForEdit(
 export function isApiKeyTemplatePresetId(id: string | null | undefined): boolean {
   if (!id) return false;
   return CUSTOM_API_KEY_TEMPLATES.some((p) => p.id === id);
-}
-
-export function getProviderPresetDisplayLabel(presetId: string): string {
-  if (presetId === MANUAL_PROVIDER_PRESET_ID) return "Manual / Other";
-  const entry = findProviderById(presetId);
-  if (!entry) return presetId;
-  return formatProviderPresetLabel(entry);
 }
 
 export type { ApiKeyTemplateConfig, OAuthProviderConfig, ProviderRegistryEntry };

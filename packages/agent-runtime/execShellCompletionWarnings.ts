@@ -125,6 +125,12 @@ function readRedirectTarget(
     j += 1;
   }
   if (!text || text === "$") return undefined; // $(...) substitution, not a file
+  // An UNQUOTED target starting with '=' is not a file: `>=` in `foo >= bar`
+  // is a comparison, and `2>&1` was already handled as fd-dup before this
+  // read. Reporting `=0`/`=2` pointed the warning at a nonexistent file.
+  // A quoted starting '=' (e.g. `> "=foo.log"`) IS a real filename and stays
+  // reported, so the guard keys on the original first char at i, not merged text.
+  if (original[i] === "=") return undefined;
   return { text, end: j };
 }
 
@@ -187,8 +193,10 @@ export function detectExecShellSynchronousWarnings(
     }
     if (ch === ">") {
       const prev = masked[i - 1];
-      if (prev === ">" || prev === "&" || prev === "<") {
-        i += 1; // second char of >> / &> / fd-dup — already handled
+      if (prev === ">" || prev === "&" || prev === "<" || prev === "=") {
+        // >= in `a >= b` is a comparison, not a redirect; `VAR=x>file` keeps
+        // prev = word char (x), so the assignment form still warns.
+        i += 1;
         continue;
       }
       let j = i + 1;

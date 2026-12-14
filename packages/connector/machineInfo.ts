@@ -20,10 +20,6 @@ function machineIdPath(env: MachineIdEnv = process.env) {
     : join(homedir(), ".nolo", "machine-id");
 }
 
-function defaultMachineIdPath() {
-  return machineIdPath();
-}
-
 /**
  * A machine id is an opaque, single-line device identity
  * (`machine-<uuid>` since 0.1; legacy ids are hostname-derived).
@@ -59,11 +55,11 @@ export function readExistingMachineId(
   }
 }
 
-export function resolveMachineId(path = defaultMachineIdPath()) {
+export function resolveMachineId(path = machineIdPath()) {
   try {
     if (existsSync(path)) {
       const existing = readFileSync(path, "utf8").trim();
-      if (existing) return existing;
+      if (MACHINE_ID_PATTERN.test(existing)) return existing;
     }
     const next = `machine-${randomUUID()}`;
     mkdirSync(dirname(path), { recursive: true });

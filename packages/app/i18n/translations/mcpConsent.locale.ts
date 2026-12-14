@@ -29,6 +29,7 @@ export default {
           app: "Private Apps",
           automation: "Automations",
           memory: "Personal memory",
+          skill: "Skill packages",
         },
         scopes: {
           "mcp:agent:run": {
@@ -83,6 +84,16 @@ export default {
             desc: "Allows manually triggering your existing automations",
             badge: "Run",
           },
+          "mcp:skill:read": {
+            title: "Read Skill packages",
+            desc: "List and read your own Skill packages, including text-encoded files; reading never runs scripts and never grants trust",
+            badge: "Read",
+          },
+          "mcp:skill:write": {
+            title: "Create & update Skill packages",
+            desc: "Upload or overwrite your Skill packages (path traversal and bundled .trust-lock.json are rejected, conflicts are never silently overwritten); does not grant script execution — trust is granted only on your machine",
+            badge: "Write",
+          },
         },
         safetyNote:
           "Raw Nolo credentials are never shared. Sign out of Nolo anytime to revoke issued tokens.",
@@ -132,6 +143,7 @@ export default {
           app: "私有 App",
           automation: "自动化",
           memory: "个人记忆",
+          skill: "技能包",
         },
         scopes: {
           "mcp:agent:run": {
@@ -186,6 +198,16 @@ export default {
             desc: "允许手动触发你已有的自动化",
             badge: "执行",
           },
+          "mcp:skill:read": {
+            title: "读取技能包",
+            desc: "列出并读取你自己的技能包（含文本编码的文件内容）；读取不会执行脚本，也不授予任何信任",
+            badge: "只读",
+          },
+          "mcp:skill:write": {
+            title: "创建与更新技能包",
+            desc: "上传或覆盖你自己的技能包（拒绝路径穿越与包内夹带的 .trust-lock.json，冲突绝不静默覆盖）；不授予脚本执行权限——信任只能在你本机授予",
+            badge: "写入",
+          },
         },
         safetyNote: "原始凭证不会共享给外部应用；退出登录可立即撤销所有已签发令牌。",
         allowBtn: "允许授权",
@@ -233,6 +255,7 @@ export default {
           app: "私有 App",
           automation: "自動化",
           memory: "個人記憶",
+          skill: "技能包",
         },
         scopes: {
           "mcp:agent:run": {
@@ -287,6 +310,16 @@ export default {
             desc: "允許手動觸發你既有的自動化",
             badge: "執行",
           },
+          "mcp:skill:read": {
+            title: "讀取技能包",
+            desc: "列出並讀取你自己的技能包（含文字編碼的檔案內容）；讀取不會執行腳本，也不授予任何信任",
+            badge: "唯讀",
+          },
+          "mcp:skill:write": {
+            title: "建立與更新技能包",
+            desc: "上傳或覆寫你自己的技能包（拒絕路徑穿越與包內夾帶的 .trust-lock.json，衝突絕不靜默覆寫）；不授予腳本執行權限——信任只能在你本機授予",
+            badge: "寫入",
+          },
         },
         safetyNote: "原始憑證不會分享給外部應用；登出即可立即撤銷所有已簽發權杖。",
         allowBtn: "允許授權",
@@ -335,6 +368,7 @@ export default {
           app: "非公開 App",
           automation: "自動化",
           memory: "個人メモリ",
+          skill: "スキルパッケージ",
         },
         scopes: {
           "mcp:agent:run": {
@@ -388,6 +422,16 @@ export default {
             title: "自動化を今すぐ実行",
             desc: "既存の自動化を手動で実行できます",
             badge: "実行",
+          },
+          "mcp:skill:read": {
+            title: "スキルパッケージを読む",
+            desc: "自分のスキルパッケージを一覧・取得します（テキストエンコードされたファイル内容を含む）。読み取りはスクリプトを実行せず、信頼も付与しません",
+            badge: "読取",
+          },
+          "mcp:skill:write": {
+            title: "スキルパッケージを作成・更新",
+            desc: "自分のスキルパッケージをアップロード・上書きします（パス遡行と同梱の .trust-lock.json は拒否、競合は黙って上書きしません）。スクリプト実行権限は付与されません — 信頼はお使いのマシンでのみ付与できます",
+            badge: "書込",
           },
         },
         safetyNote:

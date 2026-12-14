@@ -73,9 +73,7 @@ export function bindStoreSessionRuntime(input: {
 
   if (runtime.service) {
     extra.accountSession = runtime.service;
-    store.accountSession = runtime.service;
   }
-  store.accountSessionRuntime = runtime;
   store.disposeAccountSession = () => {
     unregisterStoreSessionBridge(store);
     runtime.dispose();

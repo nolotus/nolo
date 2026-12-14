@@ -28,7 +28,6 @@ export const QUICK_CHAT_FEEDBACK_LAUNCH_PATH = `${AppRoutePaths.CHAT}?launch=fee
  * 直达内置应用构建 agent（BUILTIN_APP_BUILDER_AGENT_KEY）。
  */
 export const QUICK_CHAT_CREATE_APP_LAUNCH_SLUG = "create-app";
-export const QUICK_CHAT_CREATE_APP_SURF_LAUNCH_SLUG = "create-app-surf";
 
 /**
  * 主路由树 catch-all（404）路由的 id 标识。
@@ -41,6 +40,3 @@ export const NOT_FOUND_ROUTE_ID = "not-found";
  * 服务端用它把这类页面标为 noindex（不查库无法判断 key 真伪，但都不是公开页）。
  */
 export const PAGE_KEY_ROUTE_ID = "page-key";
-
-export const QUICK_CHAT_CREATE_APP_LAUNCH_PATH = `${AppRoutePaths.CHAT}?launch=${QUICK_CHAT_CREATE_APP_LAUNCH_SLUG}`;
-export const QUICK_CHAT_CREATE_APP_SURF_LAUNCH_PATH = `${AppRoutePaths.CHAT}?launch=${QUICK_CHAT_CREATE_APP_SURF_LAUNCH_SLUG}`;

@@ -7,6 +7,8 @@
  * 是仓库层级规则。本模块只依赖 agent-runtime/menuUsage，可安全被两个包共用。
  */
 import { MENU_USAGE_INSTRUCTIONS } from "agent-runtime/menuUsage";
+import { MIN_COLD_TOOLS_FOR_DYNAMIC_DISCOVERY } from "agent-runtime/dynamicToolDiscovery";
+import { isHotEagerTool } from "agent-runtime/toolDiscovery";
 import {
     PLATFORM_RISK_CONTROL_RULE,
     SHELL_BROWSER_RISK_CONTROL_RULE,
@@ -455,7 +457,25 @@ const TOOL_GUIDED_SECTIONS: ToolGuidedSection[] = [
             return tools.includes("execShell") ? SHELL_BROWSER_RISK_CONTROL_RULE : "";
         },
     },
-    { id: "menuUsage", triggerTools: ["ask_user"], build: () => MENU_USAGE_INSTRUCTIONS },
+    {
+        id: "menuUsage",
+        triggerTools: ["ask_user"],
+        build: (tools) => {
+            // ask_user is a cold deferred tool when the toolset triggers dynamic discovery
+            // (>= MIN_COLD_TOOLS_FOR_DYNAMIC_DISCOVERY cold tools). Do not eagerly inject
+            // 592 static tokens on round 0 when ask_user is folded behind discoverTools;
+            // specialized agents with fewer cold tools keep ask_user and menuUsage eager.
+            if (!isHotEagerTool("ask_user")) {
+                const coldCount = tools.filter(
+                    (t) => t && !isHotEagerTool(t) && t !== "readPastedText",
+                ).length;
+                if (coldCount >= MIN_COLD_TOOLS_FOR_DYNAMIC_DISCOVERY) {
+                    return "";
+                }
+            }
+            return MENU_USAGE_INSTRUCTIONS;
+        },
+    },
     {
         id: "showInteraction",
         triggerTools: ["show_interaction"],

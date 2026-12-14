@@ -19,7 +19,7 @@ function projectExplicitMemoryItem(state: MemoryStateVNext, owner: MemoryOwnerRe
   const v = state.value as Record<string, unknown>;
   if (!v || !["episodic", "semantic", "procedural"].includes(String(v.kind))) return;
   return {
-    id: `vnext-state-${state.id}`, ...owner, content: state.text,
+    id: `vnext-state-${state.id}`, ownerType: owner.ownerType, ownerId: owner.ownerId, content: state.text,
     kind: v.kind as MemoryItem["kind"], subjectType: v.subjectType as MemoryItem["subjectType"],
     subjectId: String(v.subjectId), visibility: v.visibility as MemoryItem["visibility"],
     createdAt: state.createdAt, lastActivatedAt: state.createdAt, activationCount: 0,

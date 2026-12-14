@@ -9,8 +9,10 @@ import {
 } from "ai/agent/modelReasoningCapability";
 import {
   getAvailableReasoningEfforts,
+  REASONING_EFFORT_OPTIONS,
   type ReasoningEffort,
 } from "ai/agent/createAgentSchema";
+import { hasReasoningEffortSuffix } from "ai/agent/defaultReasoningEffort";
 
 export type UseModelReasoningCapabilityArgs = {
   provider?: string | null;
@@ -144,4 +146,114 @@ export function useReasoningEffortCalibration(
       setValue(info.defaultEffort ?? info.efforts[0]!);
     }
   }, [info, value, setValue]);
+}
+
+export type CliModelOption = {
+  value: string;
+  label: string;
+};
+
+const CLI_REASONING_EFFORT_DEFAULTS: Partial<
+  Record<string, readonly ReasoningEffort[]>
+> = {
+  agy: ["low", "medium", "high", "xhigh"],
+  claude: ["low", "medium", "high", "max"],
+  copilot: ["low", "medium", "high", "max"],
+  qoder: ["low", "medium", "high"],
+  opencode: ["low", "medium", "high"],
+  grok: ["low", "medium", "high"],
+  gemini: ["low", "medium", "high"],
+};
+
+const VALID_REASONING_EFFORT_SET = new Set<string>(REASONING_EFFORT_OPTIONS);
+
+export type CliReasoningCapabilityResolution = {
+  supported: boolean;
+  levels: ReasoningEffort[];
+  encodedInModel: boolean;
+};
+
+/**
+ * Merge static base CLI model options with dynamically discovered ACP models,
+ * always keeping the default empty option and preserving any existing saved model value.
+ */
+export function mergeCliModelOptions(
+  baseModels: readonly CliModelOption[],
+  discoveredModels?: readonly CliModelOption[] | null,
+  currentModel?: string | null,
+): CliModelOption[] {
+  const trimmedCurrent = (currentModel ?? "").trim();
+  const hasDiscovered = Boolean(discoveredModels && discoveredModels.length > 0);
+  if (baseModels.length === 0 && !hasDiscovered && !trimmedCurrent) {
+    return [];
+  }
+
+  const defaultOption =
+    baseModels.find((opt) => opt.value === "") ?? { value: "", label: "默认" };
+  const merged: CliModelOption[] = [defaultOption];
+  const seen = new Set<string>([""]);
+
+  for (const opt of baseModels) {
+    if (!opt.value || seen.has(opt.value)) continue;
+    seen.add(opt.value);
+    merged.push(opt);
+  }
+
+  for (const opt of discoveredModels ?? []) {
+    const value = opt.value?.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    merged.push({ value, label: opt.label?.trim() || value });
+  }
+
+  if (trimmedCurrent && !seen.has(trimmedCurrent)) {
+    merged.push({ value: trimmedCurrent, label: trimmedCurrent });
+  }
+
+  return merged;
+}
+
+/**
+ * Resolve available reasoning effort levels for a CLI provider, preferring live-discovered
+ * ACP `thoughtLevels` and hiding/disabling the picker when `agy` selects a tier-suffixed model.
+ */
+export function resolveCliReasoningCapability(args: {
+  provider?: string | null;
+  model?: string | null;
+  discoveredThoughtLevels?: readonly string[] | null;
+  currentEffort?: string | null;
+}): CliReasoningCapabilityResolution {
+  const p = (args.provider ?? "").trim().toLowerCase();
+  const defaults = CLI_REASONING_EFFORT_DEFAULTS[p];
+  if (!defaults) {
+    return { supported: false, levels: [], encodedInModel: false };
+  }
+
+  const discoveredValid: ReasoningEffort[] = [];
+  const seen = new Set<string>();
+  for (const raw of args.discoveredThoughtLevels ?? []) {
+    const normalized = raw.trim().toLowerCase();
+    if (!VALID_REASONING_EFFORT_SET.has(normalized) || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    discoveredValid.push(normalized as ReasoningEffort);
+  }
+
+  const levels: ReasoningEffort[] =
+    discoveredValid.length > 0 ? discoveredValid : [...defaults];
+  const current = (args.currentEffort ?? "").trim().toLowerCase();
+  if (
+    current &&
+    VALID_REASONING_EFFORT_SET.has(current) &&
+    !levels.includes(current as ReasoningEffort)
+  ) {
+    levels.push(current as ReasoningEffort);
+  }
+
+  return {
+    supported: true,
+    levels,
+    encodedInModel: p === "agy" && hasReasoningEffortSuffix(args.model),
+  };
 }

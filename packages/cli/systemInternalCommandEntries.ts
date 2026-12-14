@@ -126,7 +126,7 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
         return 1;
       }
       const { buildCliDoctorText, getCliInstallChannel, resolveSelfUpdateServerUrl } = await import("./updateCommands");
-      const { isCompiledBinary } = await import("./cliEnvHelpers");
+      const { isStandaloneBundleInstall } = await import("./cliEnvHelpers");
       const serverUrl = resolveSelfUpdateServerUrl(ctx.env);
       console.log(
         buildCliDoctorText({
@@ -135,7 +135,7 @@ export function getSystemInternalCommandEntries(renderHelpText: () => string): C
           entrypoint: ctx.entrypointPath,
           serverUrl,
           profileName: ctx.env.NOLO_PROFILE || "local",
-          installKind: isCompiledBinary() ? "standalone-bundle" : "npm-global",
+          installKind: isStandaloneBundleInstall() ? "standalone-bundle" : "npm-global",
           updateChannel: getCliInstallChannel(serverUrl),
           connectorWorkdir: ctx.env.NOLO_CONNECTOR_WORKDIR,
         })

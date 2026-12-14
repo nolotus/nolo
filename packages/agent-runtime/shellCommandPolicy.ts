@@ -1,8 +1,6 @@
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import type { PermissionDecision, PermissionRequest } from "./actionGate";
 
-export type ShellCommandPolicyVerdict = "allowed" | "forbidden";
-
 export type ShellCommandPolicyResult =
   | {
       verdict: "allowed";
@@ -292,6 +290,44 @@ export function isImmediateDetachShellCommand(args: {
       pattern.test(scannable),
     )
   );
+}
+
+// Pure wait commands: the whole command does nothing but sleep (with echo
+// allowed around it, e.g. `sleep 90; echo waited`). Waiting on an agent run
+// or process via sleep only spams a detached-task completion per poll; the
+// wake channel already resumes the conversation. Refuse outright so the
+// model must use the wake channel instead of inventing a wait loop.
+// Short sleeps (<= threshold) stay allowed for pacing/backoff.
+export function pureWaitSleepSeconds(args: {
+  command?: unknown;
+  input?: unknown;
+}): number | null {
+  const scannable = resolveScannableShellInput(args);
+  if (scannable === undefined) return null;
+  const trimmed = scannable.trim();
+  // Split on ; && || keeping segments; every non-empty segment must be a
+  // sleep or a bare echo.
+  const segments = trimmed.split(/;|&&|\|\||\n/).map((seg) => seg.trim()).filter(Boolean);
+  if (segments.length === 0) return null;
+  let total = 0;
+  let sawSleep = false;
+  let sawUnparseable = false;
+  for (const seg of segments) {
+    const m = SLEEP_PREFIX_PATTERN.exec(seg);
+    if (m) {
+      sawSleep = true;
+      const token = m[1] ?? "";
+      if (/^inf(inity)?$/i.test(token)) { sawUnparseable = true; continue; }
+      const secs = parseSleepDurationSeconds(token);
+      if (secs === undefined) { sawUnparseable = true; continue; }
+      total += secs;
+      continue;
+    }
+    if (/^echo\b/.test(seg)) continue;
+    return null;
+  }
+  if (!sawSleep) return null;
+  return sawUnparseable ? Number.POSITIVE_INFINITY : total;
 }
 
 export function evaluateShellCommandPolicy(args: {

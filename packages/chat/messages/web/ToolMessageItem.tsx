@@ -79,12 +79,6 @@ const AGENT_RUN_TOOL_NAMES = new Set([
   "listAgents",
 ]);
 
-const normalizeParallelPreview = (value: unknown) => {
-  const text = asTrimmedString(value);
-  if (!text) return "";
-  return compactWhitespace(text).slice(0, 160);
-};
-
 /** Button reset so `.tr-header` / toggle keep layout when used as `<button>`. */
 const TR_HEADER_BUTTON_STYLE: React.CSSProperties = {
   width: "100%",

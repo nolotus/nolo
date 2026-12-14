@@ -91,10 +91,6 @@ export function inspectCommandCredentialUse(command: string | undefined): Comman
 }
 
 /** 兼容旧调用点：只要「是否涉及凭据」这一个布尔。 */
-export function commandCarriesCredentialRef(command: unknown): boolean {
-  return inspectCommandCredentialUse(typeof command === "string" ? command : "").hasCredential;
-}
-
 /**
  * 凭据命中的确认请求：**不复用**「破坏性命令」的文案/类型——用户看到的是
  * 「命令要用凭据」，而不是「可能删除你的内容」，两类风险分开表达。

@@ -79,6 +79,7 @@ export function MediaJobAttachment({
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
+    let controller: AbortController | null = null;
 
     const schedule = () => {
       if (active) timer = window.setTimeout(load, POLL_INTERVAL_MS);
@@ -86,8 +87,12 @@ export function MediaJobAttachment({
 
     const load = async () => {
       if (!active) return;
+      controller?.abort();
+      controller = new AbortController();
       try {
-        const response = await fetch(`/api/media-jobs/${jobId}`);
+        const response = await fetch(`/api/media-jobs/${jobId}`, {
+          signal: controller.signal,
+        });
         if (!active) return;
         if (response.status === 404 || response.status === 403) {
           callbacksRef.current.onJobMissing?.();
@@ -113,6 +118,7 @@ export function MediaJobAttachment({
         if (TERMINAL_STATUSES.has(job.status)) return;
         schedule();
       } catch {
+        if (!active) return;
         /* 网络抖动：静默，下一轮再试 */
         schedule();
       }
@@ -121,6 +127,7 @@ export function MediaJobAttachment({
     void load();
     return () => {
       active = false;
+      controller?.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [jobId]);
