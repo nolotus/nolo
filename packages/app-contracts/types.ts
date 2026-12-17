@@ -137,6 +137,10 @@ export interface DialogConfig {
   rootDialogId?: string;
   /** 当前 dialog 关联的业务对象；保持行业中立，不只服务任务表 */
   subjectRefs?: DialogSubjectRef[];
+  /** Sidebar visibility override for background/headless automation dialogs. */
+  sidebarVisibility?: "visible" | "hidden";
+  /** Automation session delivery mode that created or manages this dialog. */
+  automationSessionMode?: AgentAutomationSessionMode;
   /** Legacy scheduled task run parent. New automation runs use parentAutomationKey plus subjectRefs. */
   parentTaskKey?: string;
   /** 自动化运行产生的对话归属的 automation key；关联真值仍是 subjectRefs。 */
@@ -192,6 +196,7 @@ export type AgentAutomationMisfirePolicy = "skip" | "coalesce";
 export type AgentAutomationPreflightCheck = { kind: "command"; command: string; args?: string[]; cwd?: string; timeoutMs?: number };
 
 export type AgentAutomationStopPolicy = { maxRuns?: number; stopOnSuccess?: boolean };
+export type AgentAutomationSessionMode = "reuse_thread" | "headless" | "per_run_dialog";
 
 /**
  * B3 Phase 3B：Automation 引用的技能包版本声明。
@@ -247,6 +252,14 @@ export interface AgentAutomationConfig {
   lastRunUsedDefaultNolo?: boolean;
   lastRunFallbackApplied?: boolean;
   lastRunFallbackReason?: AutomationExecutorFallbackReason;
+  /** Session delivery mode: reuse_thread (default for new cron), headless (hidden from sidebar), or per_run_dialog (legacy default). */
+  sessionMode?: AgentAutomationSessionMode;
+  /** Bound continuous dialog key reused across runs when sessionMode is reuse_thread or headless. */
+  boundDialogKey?: string;
+  boundDialogId?: string;
+  /** Plain-text summary (<=240 chars) of the most recent successful run output. */
+  lastRunSummary?: string;
+  lastRunOutputAt?: number;
 }
 export type ReferenceItem = {
   dbKey: string;

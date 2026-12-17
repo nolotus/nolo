@@ -65,6 +65,11 @@ export interface GlobalAutomationItem {
   lastRunError?: AutomationRunErrorSummary | string;
   lastRunThreadId?: string;
   nextRunAt?: number | string;
+  sessionMode?: "reuse_thread" | "headless" | "per_run_dialog";
+  boundDialogKey?: string;
+  boundDialogUrl?: string;
+  lastRunSummary?: string;
+  lastRunOutputAt?: number;
   agentUrl?: string;
   lastRunDialogUrl?: string;
 }

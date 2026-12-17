@@ -184,6 +184,12 @@ export const toolCatalogMeta: Record<string, ToolCatalogMetaEntry> = {
     "category": "统计",
     "uiGroup": "general"
   },
+  "publishGrowthDigest": {
+    "name": "publishGrowthDigest",
+    "description": "发布结构化 AI 增长日报到增长日报中心，仅异动时发送精简告警卡。",
+    "category": "统计",
+    "uiGroup": "general"
+  },
   "createAgentAutomation": {
     "name": "createAgentAutomation",
     "description": "创建由 agent 执行的 cron automation，可选择创建后立即试运行一次。",

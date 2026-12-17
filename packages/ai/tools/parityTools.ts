@@ -3,7 +3,7 @@ import { parseAuthTokenUserId } from "core/authToken";
 import { buildParityToolSteps, type ParityToolName } from "core/parityToolRequests";
 import { RESOURCE_KINDS } from "shared/contracts/resourceRef";
 import { callToolApi, getToolRequestContext } from "./toolApiClient";
-import { valibotToolSchema } from "./valibotTool";
+import { formatValibotIssues, valibotToolSchema } from "./valibotTool";
 
 const str = (desc?: string) => (desc ? v.pipe(v.string(), v.description(desc)) : v.string());
 
@@ -351,9 +351,15 @@ export async function runParityTool(
 ): Promise<{ rawData: any; displayData: string }> {
   const spec = SPECS.find((s) => s.name === name);
   if (!spec) throw new Error(`Unknown parity tool: ${name}`);
+  const parsed = v.safeParse(spec.schema, args ?? {});
+  if (!parsed.success) {
+    const formatted = formatValibotIssues(parsed.issues);
+    throw new Error(`Invalid arguments for ${name}: ${formatted}`);
+  }
+  const validArgs = parsed.output as Record<string, any>;
   const { token } = getToolRequestContext(thunkApi);
   const userId = token ? parseAuthTokenUserId(token, { allowSub: true }) : undefined;
-  const steps = buildParityToolSteps(name, args ?? {}, { userId });
+  const steps = buildParityToolSteps(name, validArgs, { userId });
   let lastData: any;
   for (const step of steps) {
     lastData = await callToolApi<any>(thunkApi, step.path, step.body ?? {}, {
@@ -361,7 +367,7 @@ export async function runParityTool(
       method: step.method,
     });
   }
-  return spec.format(args ?? {}, lastData);
+  return spec.format(validArgs, lastData);
 }
 
 export const parityToolDefinitions = SPECS.map((spec) => {

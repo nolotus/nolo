@@ -3,6 +3,7 @@ import { API_VERSION } from "./apiVersion";
 
 export interface RouteParams {
   userId?: string;
+  dateKey?: string;
 }
 
 export const authRoutes = {
@@ -81,6 +82,17 @@ export const authRoutes = {
       path: `${API_VERSION}/users/growth-report`,
       method: "GET" as const,
       createPath: () => `${API_VERSION}/users/growth-report`,
+    },
+    growthDigests: {
+      path: `${API_VERSION}/users/growth-digests`,
+      method: "GET" as const,
+      createPath: () => `${API_VERSION}/users/growth-digests`,
+    },
+    growthDigestDetail: {
+      path: `${API_VERSION}/users/growth-digests/:dateKey`,
+      method: "GET" as const,
+      createPath: (params: RouteParams) =>
+        `${API_VERSION}/users/growth-digests/${params.dateKey}`,
     },
     providerBillingHealth: {
       path: `${API_VERSION}/users/provider-billing-health`,

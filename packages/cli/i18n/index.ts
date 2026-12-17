@@ -326,7 +326,7 @@ export const TOOL_FAMILY_RULES: readonly ToolFamilyRule[] = [
   // 删除类：deleteDialogs / deleteSpaces（表格与记忆的删除已由更具体的族先命中）
   { id: "delete", family: TOOL_FAMILIES.delete, test: startsWithWord("delete", "remove") },
   // 写入类：write* / edit* / apply* / create* / update* / import* / export* / convert* / translate* / submit*
-  { id: "write", family: TOOL_FAMILIES.write, test: startsWithWord("write", "edit", "apply", "create", "update", "import", "export", "convert", "translate", "submit") },
+  { id: "write", family: TOOL_FAMILIES.write, test: startsWithWord("write", "edit", "apply", "create", "update", "import", "export", "convert", "translate", "submit", "publish") },
   // 读取/查询类：read* / query*（含 toolquery 这类带 query/read 的名字）
   { id: "read", family: TOOL_FAMILIES.read, test: hasWord("read", "query") },
   // 列表类：list*（空间、对话、用户空间）

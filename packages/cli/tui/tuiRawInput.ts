@@ -1209,7 +1209,9 @@ export function createRawInputDecoder(
         // (emitting them raw would leak report bytes into the composer), but
         // cap buffered length so an unterminated sequence cannot grow without
         // bound or permanently deadlock subsequent keyboard input.
-        const incompleteMouse = consumeSgrMouseSequence(pendingBuffer) === undefined;
+        const incompleteMouse =
+          consumeSgrMouseSequence(pendingBuffer) === undefined ||
+          (pendingBuffer.startsWith("\x1b[<") && pendingBuffer.length > MAX_INCOMPLETE_MOUSE_CHARS);
         const incompleteOsc = isIncompleteOsc(pendingBuffer);
         if (incompleteMouse || incompleteOsc) {
           const maxPending = incompleteOsc

@@ -40,6 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Validate dispatch binding (fail closed)
         run: |
@@ -83,8 +84,16 @@ jobs:
           esac
       - uses: actions/setup-node@v4
         with:
+          # 不传 registry-url：setup-node 会在 .npmrc 写入 _authToken=${NODE_AUTH_TOKEN}，
+          # 无 token 时反而会阻断 npm OIDC Trusted Publishing（ENEEDAUTH）。
           node-version: 24
-          registry-url: https://registry.npmjs.org/
+      - name: Ensure npm supports OIDC trusted publishing
+        run: |
+          set -euo pipefail
+          npm_ver="$(npm --version)"
+          if ! node -e 'const [a,b]=(process.argv[1]||"").split(".").map(Number); process.exit(a>11||(a===11&&b>=21)?0:1)' "$npm_ver"; then
+            npm install -g npm@latest
+          fi
       - uses: actions/cache@v4
         with:
           path: ~/.bun/install/cache
@@ -93,8 +102,6 @@ jobs:
             bun-cache-${{ runner.os }}-
       - name: Publish nolo-cli to npm
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NOLO_CLI_PUBLISH_VERSION: ${{ inputs.version }}
           NOLO_CLI_PUBLISH_DIST_TAG: ${{ inputs.dist_tag }}
           NOLO_CLI_PUBLISH_NPM_PREFIX: ${{ runner.temp }}/nolo-cli-prefix

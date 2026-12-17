@@ -239,6 +239,14 @@ export function rewriteCrossPackageImports(
     `(from\\s+['"])(${patterns.join("|")})(/[^'"]*)?(['"])`,
     "g"
   );
+  const sideEffectRelativeImportRegex = new RegExp(
+    `(^\\s*import\\s+['"])${crossPackagePrefixPattern}((?!\\.)${patterns.join("|")})(/[^'"]*)?(['"])`,
+    "gm"
+  );
+  const sideEffectBareImportRegex = new RegExp(
+    `(^\\s*import\\s+['"])(${patterns.join("|")})(/[^'"]*)?(['"])`,
+    "gm"
+  );
   const dynamicRelativeImportRegex = new RegExp(
     `(import\\(\\s*['"])${crossPackagePrefixPattern}((?!\\.)${patterns.join("|")})(/[^'"]*)?(['"]\\s*\\))`,
     "g"
@@ -253,6 +261,12 @@ export function rewriteCrossPackageImports(
     return `${prefix}${createWorkspaceSpecifier(relativeFilePath, packageName, path)}${suffix}`;
   });
   result = result.replace(bareImportRegex, (_, prefix, packageName, path, suffix) => {
+    return `${prefix}${createWorkspaceSpecifier(relativeFilePath, packageName, path)}${suffix}`;
+  });
+  result = result.replace(sideEffectRelativeImportRegex, (_, prefix, packageName, path, suffix) => {
+    return `${prefix}${createWorkspaceSpecifier(relativeFilePath, packageName, path)}${suffix}`;
+  });
+  result = result.replace(sideEffectBareImportRegex, (_, prefix, packageName, path, suffix) => {
     return `${prefix}${createWorkspaceSpecifier(relativeFilePath, packageName, path)}${suffix}`;
   });
   result = result.replace(dynamicRelativeImportRegex, (_, prefix, packageName, path, suffix) => {

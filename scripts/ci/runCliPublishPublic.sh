@@ -316,14 +316,26 @@ assert_command_loads_under_node() {
   return 1
 }
 
+is_oidc_publish() {
+  [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]
+}
+
 validate_npm_token() {
-  if [[ -z "${NPM_TOKEN:-${NODE_AUTH_TOKEN:-}}" ]]; then
-    echo "NPM_TOKEN or NODE_AUTH_TOKEN is required for CLI publish." >&2
-    return 1
+  local token
+  token="$(npm_auth_token)"
+  if [[ -n "$token" ]]; then
+    NODE_AUTH_TOKEN="$token" \
+      "$NPM_BIN" whoami --registry https://registry.npmjs.org/ >/dev/null
+    return
   fi
 
-  NODE_AUTH_TOKEN="$(npm_auth_token)" \
-    "$NPM_BIN" whoami --registry https://registry.npmjs.org/ >/dev/null
+  if is_oidc_publish; then
+    log "using GitHub Actions OIDC trusted publishing (no NPM_TOKEN required)"
+    return 0
+  fi
+
+  echo "GitHub Actions OIDC (id-token: write) or NPM_TOKEN/NODE_AUTH_TOKEN is required for CLI publish." >&2
+  return 1
 }
 
 validate_cli_version_alignment() {
@@ -382,10 +394,16 @@ verify_published_dist_tag() {
       fi
     fi
 
-    fallback_tag="$(
-      NODE_AUTH_TOKEN="$(npm_auth_token)" \
+    if [[ -n "$auth_token" ]]; then
+      fallback_tag="$(
+        NODE_AUTH_TOKEN="$auth_token" \
+          "$NPM_BIN" view "nolo-cli@${DIST_TAG}" version --registry https://registry.npmjs.org/ 2>/dev/null || true
+      )"
+    else
+      fallback_tag="$(
         "$NPM_BIN" view "nolo-cli@${DIST_TAG}" version --registry https://registry.npmjs.org/ 2>/dev/null || true
-    )"
+      )"
+    fi
     if [[ -n "$fallback_tag" ]]; then
       published_tag="$fallback_tag"
     fi
@@ -431,18 +449,32 @@ publish_or_update_dist_tag() {
       return 0
     fi
     log "promoting nolo-cli@$version to dist-tag $DIST_TAG (was ${current_tag_version:-<none>})."
+    local token
+    token="$(npm_auth_token)"
     (
       cd "$OUT_DIR"
-      NODE_AUTH_TOKEN="$(npm_auth_token)" \
-        "$NPM_BIN" dist-tag add "nolo-cli@$version" "$DIST_TAG"
+      if [[ -n "$token" ]]; then
+        NODE_AUTH_TOKEN="$token" \
+          "$NPM_BIN" dist-tag add "nolo-cli@$version" "$DIST_TAG" --registry https://registry.npmjs.org/
+      else
+        env -u NODE_AUTH_TOKEN -u NPM_TOKEN \
+          "$NPM_BIN" dist-tag add "nolo-cli@$version" "$DIST_TAG" --registry https://registry.npmjs.org/
+      fi
     )
     return
   fi
 
+  local token
+  token="$(npm_auth_token)"
   (
     cd "$OUT_DIR"
-    NODE_AUTH_TOKEN="$(npm_auth_token)" \
-      "$NPM_BIN" publish --access public --tag "$DIST_TAG"
+    if [[ -n "$token" ]]; then
+      NODE_AUTH_TOKEN="$token" \
+        "$NPM_BIN" publish --access public --tag "$DIST_TAG" --registry https://registry.npmjs.org/
+    else
+      env -u NODE_AUTH_TOKEN -u NPM_TOKEN \
+        "$NPM_BIN" publish --access public --tag "$DIST_TAG" --registry https://registry.npmjs.org/
+    fi
   )
 }
 
