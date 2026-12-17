@@ -28,6 +28,12 @@ import {
  * 退回到修复前的时序。
  */
 export const FIRST_MESSAGE_WRITE_ACK_TIMEOUT_MS = DEFAULT_WRITE_ACK_TIMEOUT_MS;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+const normalizeWriteAckTimeoutMs = (value: number | undefined): number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.min(MAX_TIMER_DELAY_MS, Math.floor(value))
+    : FIRST_MESSAGE_WRITE_ACK_TIMEOUT_MS;
 
 export interface FirstMessageAckWaitOptions {
   timeoutMs: number;
@@ -113,7 +119,7 @@ export const awaitFirstMessageDialogWriteAck = async (
   dialogKey: string,
   options: AwaitFirstMessageDialogWriteAckOptions = {}
 ): Promise<WriteAckWaitResult> => {
-  const timeoutMs = options.timeoutMs ?? FIRST_MESSAGE_WRITE_ACK_TIMEOUT_MS;
+  const timeoutMs = normalizeWriteAckTimeoutMs(options.timeoutMs);
   const targetServer = options.targetServer ?? null;
   const wait = options.wait ?? defaultWait;
 

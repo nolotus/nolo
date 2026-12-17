@@ -11,17 +11,25 @@ export type FinalizeTransientOnErrorDecision =
       changes: Partial<Message>;
     };
 
-function messageHasDisplayContent(content: Message["content"]): boolean {
-  if (typeof content === "string") {
-    return content.trim().length > 0;
+function messageHasDisplayContent(existing: Message): boolean {
+  const { content, thinkContent, tool_calls: toolCalls } = existing;
+  if (typeof content === "string" && content.trim().length > 0) {
+    return true;
   }
-  return Array.isArray(content) && content.length > 0;
+  if (Array.isArray(content) && content.length > 0) {
+    return true;
+  }
+  if (typeof thinkContent === "string" && thinkContent.trim().length > 0) {
+    return true;
+  }
+  return Array.isArray(toolCalls) && toolCalls.length > 0;
 }
 
 /**
  * Decide how to finalize a transient (or any) message after a stream/tool error.
- * Empty content → remove; non-empty → stop streaming + error metadata (preserve
- * existing metadata fields). Missing message → noop.
+ * Empty content/reasoning/tool-calls → remove; non-empty → stop streaming +
+ * error metadata (preserve existing plain-object metadata fields). Missing
+ * message → noop.
  */
 export function resolveFinalizeTransientOnError(
   existing: Message | undefined,
@@ -29,16 +37,22 @@ export function resolveFinalizeTransientOnError(
 ): FinalizeTransientOnErrorDecision {
   if (!existing) return { kind: "noop" };
 
-  if (!messageHasDisplayContent(existing.content)) {
+  if (!messageHasDisplayContent(existing)) {
     return { kind: "remove" };
   }
+
+  const rawMetadata = (existing as { metadata?: unknown }).metadata;
+  const existingMetadata =
+    rawMetadata && typeof rawMetadata === "object" && !Array.isArray(rawMetadata)
+      ? (rawMetadata as Record<string, unknown>)
+      : {};
 
   return {
     kind: "markError",
     changes: {
       isStreaming: false,
       metadata: {
-        ...((existing as any).metadata ?? {}),
+        ...existingMetadata,
         error: true,
         ...(error ? { message: error } : {}),
       },

@@ -20,10 +20,29 @@ interface VersionRecord extends VersionListEntry {
 }
 
 export const RECENT_APP_VERSION_FANOUT_LIMIT = 5;
+const VERSION_REPLICATION_TIMEOUT_MS = 10_000;
 
 const normalizeOrigin = (origin?: string | null): string | null => {
   const normalized = normalizeServerOrigin(origin);
   return normalized || null;
+};
+
+const withReplicationTimeout = (init: RequestInit): RequestInit => {
+  if (init.signal || typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
+    return init;
+  }
+  return { ...init, signal: AbortSignal.timeout(VERSION_REPLICATION_TIMEOUT_MS) };
+};
+
+const normalizeCreatedAt = (value: number | string | undefined): number | undefined => {
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+const normalizeFanoutLimit = (limit: number | undefined): number => {
+  if (limit === undefined) return RECENT_APP_VERSION_FANOUT_LIMIT;
+  if (!Number.isFinite(limit) || limit <= 0) return 0;
+  return Math.trunc(limit);
 };
 
 async function fetchVersionList(
@@ -32,10 +51,14 @@ async function fetchVersionList(
   entityId: string
 ): Promise<VersionListEntry[]> {
   const request = buildVersionListRequest(server, token, "app", entityId);
-  const res = await fetch(request.url, request.init);
-  if (!res.ok) return [];
-  const data = await res.json().catch(() => null);
-  return Array.isArray(data?.versions) ? data.versions : [];
+  try {
+    const res = await fetch(request.url, withReplicationTimeout(request.init));
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    return Array.isArray(data?.versions) ? data.versions : [];
+  } catch {
+    return [];
+  }
 }
 
 async function fetchVersionRecord(
@@ -45,10 +68,14 @@ async function fetchVersionRecord(
   versionId: string
 ): Promise<VersionRecord | null> {
   const request = buildVersionGetRequest(server, token, "app", entityId, versionId);
-  const res = await fetch(request.url, request.init);
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
-  return data?.version && typeof data.version === "object" ? (data.version as VersionRecord) : null;
+  try {
+    const res = await fetch(request.url, withReplicationTimeout(request.init));
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data?.version && typeof data.version === "object" ? (data.version as VersionRecord) : null;
+  } catch {
+    return null;
+  }
 }
 
 async function saveVersionRecord(
@@ -66,14 +93,15 @@ async function saveVersionRecord(
       label: record.label,
       pinned: record.pinned,
       versionId: record.versionId,
-      createdAt:
-        typeof record.createdAt === "number"
-          ? record.createdAt
-          : Date.parse(record.createdAt),
+      createdAt: normalizeCreatedAt(record.createdAt),
     }
   );
-  const res = await fetch(request.url, request.init);
-  return res.ok;
+  try {
+    const res = await fetch(request.url, withReplicationTimeout(request.init));
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function ensureSpecificAppVersionLocal(args: {
@@ -118,7 +146,9 @@ export async function syncRecentAppVersions(args: {
   if (!currentServer || !sourceServer || currentServer === sourceServer) return 0;
 
   const remoteVersions = await fetchVersionList(sourceServer, args.token, args.appId);
-  const targetVersions = remoteVersions.slice(0, args.limit ?? RECENT_APP_VERSION_FANOUT_LIMIT);
+  const fanoutLimit = normalizeFanoutLimit(args.limit);
+  if (fanoutLimit === 0) return 0;
+  const targetVersions = remoteVersions.slice(0, fanoutLimit);
   if (targetVersions.length === 0) return 0;
 
   const results = await Promise.all(

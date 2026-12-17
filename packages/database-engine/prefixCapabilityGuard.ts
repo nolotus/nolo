@@ -124,8 +124,8 @@ export function assertValidCanonicalSegment(value: unknown, label = "segment"): 
 }
 
 export function hasForbiddenKeyChars(keyOrPrefix: string): boolean {
-  if (!keyOrPrefix || keyOrPrefix.length > MAX_KEY_OR_PREFIX_LENGTH) return true;
-  if (/[\0\r\n\uffff]/.test(keyOrPrefix)) return true;
+  if (typeof keyOrPrefix !== "string" || !keyOrPrefix || keyOrPrefix.length > MAX_KEY_OR_PREFIX_LENGTH) return true;
+  if (/[\x00-\x1f\x7f\uffff]/.test(keyOrPrefix)) return true;
   return false;
 }
 
@@ -292,9 +292,11 @@ export function evaluatePrefixCapability(
     }
     const hasExplicitSysGrant =
       grantedPrefixes !== undefined &&
-      grantedPrefixes.some(
-        (grant) => grant.startsWith("sys:") && matchesGrantedPrefix(keyOrPrefix, grant),
-      );
+      grantedPrefixes.some((grant) => {
+        if (!grant.startsWith("sys:") || grant.length <= 4) return false;
+        const grantDomain = grant.slice(4).split(":")[0];
+        return isValidCanonicalSegment(grantDomain) && matchesGrantedPrefix(keyOrPrefix, grant);
+      });
     if (!isAdmin && !hasExplicitSysGrant) {
       return {
         allowed: false,

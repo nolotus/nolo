@@ -372,6 +372,38 @@ export function extractSelectedText(
         row.rendered,
         row.prefixWidth,
       );
+      if (row.codeLabel === true) {
+        // Borderless code fence language label: layout-owned chrome, never copied.
+        skippedWrapContinuation = row.softWrapped === true;
+        continue;
+      }
+      if (row.codeBlock === true) {
+        if (r >= start.globalRow) {
+          // Layout owns the 2-space code indent on both the leading row and
+          // every soft-wrapped continuation row (hanging indent).
+          const gutterWidth = isContinuation ? 0 : 2;
+          const text = extractTextSliceByColumns(
+            row.rendered,
+            lineStartCol,
+            lineEndCol,
+            row.prefixWidth + gutterWidth,
+          );
+          const trailingWrapSpaces =
+            row.softWrapped &&
+            r < end.globalRow &&
+            (row.softWrapJoiner ?? "") === "" &&
+            lineEndCol === Infinity &&
+            text.length > 0
+              ? (plainAfterPrefix.slice(gutterWidth).match(/ +$/)?.[0] ?? "")
+              : "";
+          collected.push({
+            text,
+            softWrapped: row.softWrapped === true,
+            softWrapJoiner: (row.softWrapJoiner ?? "") || trailingWrapSpaces,
+          });
+        }
+        continue;
+      }
       if (!isContinuation && !inCodeBlock) {
         const topCharset = matchCodeBlockTopBorder(
           plainAfterPrefix,

@@ -156,7 +156,7 @@ const normalizeExtension = (name?: string | null): string | null => {
 const extensionKind = (name?: string | null): AttachmentIconKind | null => {
   const ext = normalizeExtension(name);
   if (!ext) return null;
-  return EXTENSION_KINDS[ext] ?? null;
+  return Object.hasOwn(EXTENSION_KINDS, ext) ? EXTENSION_KINDS[ext] : null;
 };
 
 /** Resolve the file kind of an attachment. Never throws on odd input. */

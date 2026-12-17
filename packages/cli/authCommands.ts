@@ -14,6 +14,7 @@ import {
   loadProfileConfig,
   saveDefaultProfile,
 } from "./client/profileConfig";
+import { parseAuthTokenUserId } from "core/authToken";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { resolveAuthTokenFromEnv } from "./cliEnvHelpers";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
@@ -80,6 +81,19 @@ function formatTokenPreview(token: string) {
   if (trimmed.length <= 4) return "***";
   if (trimmed.length <= 8) return `${trimmed.slice(0, 2)}...`;
   return `${trimmed.slice(0, 8)}...`;
+}
+
+function isValidEnvAuthTokenFormat(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("nolo_mk_") && trimmed.length > "nolo_mk_".length) {
+    return true;
+  }
+  const parts = trimmed.split(".");
+  if (parts.length < 2 || parts.some((part) => !part)) {
+    return false;
+  }
+  return Boolean(parseAuthTokenUserId(trimmed, { allowSub: true }));
 }
 
 function parseLoginServerUrl(args: string[]): { ok: true; serverUrl: string } | { ok: false; error: string } {
@@ -547,13 +561,28 @@ export function runWhoamiCommand(
   const config = loadProfileConfig(deps.configPath);
   const profile = getCurrentProfile(config);
   const profileToken = getProfileTokens(config)[0]?.trim() ?? "";
-  const envToken = resolveAuthTokenFromEnv(env).trim();
+  const envToken = resolveAuthTokenFromEnv(env, ["NOLO_AUTH_TOKEN"]).trim();
 
   const jsonMode = hasCliFlag(args, "--json");
 
+  const runtimeEnv = buildCliRuntimeEnv(env, config);
+  const explicitServer = normalizeServerOrigin(
+    env.NOLO_SERVER?.trim() || env.NOLO_SERVER_URL?.trim() || env.BASE_URL?.trim() || ""
+  );
+  const profileServer = profile?.serverUrl?.trim() || null;
+  const effectiveServer =
+    explicitServer || runtimeEnv.NOLO_SERVER?.trim() || resolveServerUrlFallback(profile);
+  const serverSource = explicitServer ? "env" : profileServer ? "profile" : "default";
+
   if (!profileToken && !envToken) {
     if (jsonMode) {
-      output.log(JSON.stringify({ loggedIn: false, profile: null, effectiveServer: resolveServerUrlFallback(profile) }, null, 2));
+      output.log(
+        JSON.stringify(
+          { loggedIn: false, profile: null, effectiveServer, serverSource },
+          null,
+          2,
+        ),
+      );
       return 1;
     }
     output.log("Not logged in. Run: nolo login");
@@ -563,24 +592,45 @@ export function runWhoamiCommand(
     return 1;
   }
 
-  const runtimeEnv = buildCliRuntimeEnv(env, config);
-  const explicitServer =
-    env.NOLO_SERVER?.trim() || env.NOLO_SERVER_URL?.trim() || env.BASE_URL?.trim() || "";
-  const profileServer = profile?.serverUrl?.trim() || null;
-  const effectiveServer = runtimeEnv.NOLO_SERVER?.trim() || resolveServerUrlFallback(profile);
-  const serverSource = explicitServer ? "env" : profileServer ? "profile" : "default";
-
   if (!profileToken && envToken) {
+    const envTokenValid = isValidEnvAuthTokenFormat(envToken);
     if (jsonMode) {
-      output.log(JSON.stringify({
-        loggedIn: true,
-        profile: null,
-        profileServer,
-        effectiveServer,
-        serverSource,
-        tokenSource: "environment",
-        tokenPreview: formatTokenPreview(envToken),
-      }, null, 2));
+      if (!envTokenValid) {
+        output.log(
+          JSON.stringify(
+            {
+              loggedIn: false,
+              profile: null,
+              profileServer,
+              effectiveServer,
+              serverSource,
+              tokenSource: "environment",
+              tokenValid: false,
+              tokenPreview: formatTokenPreview(envToken),
+              error: "Environment auth token is malformed or missing user identity.",
+            },
+            null,
+            2,
+          ),
+        );
+        return 1;
+      }
+      output.log(
+        JSON.stringify(
+          {
+            loggedIn: true,
+            profile: null,
+            profileServer,
+            effectiveServer,
+            serverSource,
+            tokenSource: "environment",
+            tokenValid: true,
+            tokenPreview: formatTokenPreview(envToken),
+          },
+          null,
+          2,
+        ),
+      );
       return 0;
     }
     output.log("profile: not logged in (no saved token)");
@@ -589,12 +639,57 @@ export function runWhoamiCommand(
     }
     output.log(`effective server: ${effectiveServer}`);
     output.log(`server source: ${serverSource}`);
+    if (!envTokenValid) {
+      output.log(
+        `env token: ${formatTokenPreview(envToken)} (source: environment, invalid: malformed or missing user identity)`,
+      );
+      return 1;
+    }
     output.log(`env token: ${formatTokenPreview(envToken)} (source: environment)`);
     return 0;
   }
 
-  const effectiveToken = runtimeEnv.AUTH_TOKEN?.trim() || profileToken;
-  const tokenSource = envToken && envToken !== profileToken ? "environment" : "profile";
+  const envOverridesProfile = Boolean(envToken && envToken !== profileToken);
+  const effectiveToken = envOverridesProfile
+    ? envToken
+    : runtimeEnv.AUTH_TOKEN?.trim() || profileToken;
+  const tokenSource = envOverridesProfile ? "environment" : "profile";
+
+  if (envOverridesProfile && !isValidEnvAuthTokenFormat(envToken)) {
+    if (jsonMode) {
+      output.log(
+        JSON.stringify(
+          {
+            loggedIn: false,
+            profile: config?.currentProfile ?? null,
+            profileServer,
+            effectiveServer,
+            serverSource,
+            tokenSource: "environment",
+            tokenValid: false,
+            tokenPreview: formatTokenPreview(effectiveToken),
+            error: "Environment auth token is malformed or missing user identity.",
+          },
+          null,
+          2,
+        ),
+      );
+      return 1;
+    }
+    output.log(`profile: ${config?.currentProfile ?? "default"}`);
+    if (profileServer) {
+      output.log(`profile server: ${profileServer}`);
+    }
+    output.log(`effective server: ${effectiveServer}`);
+    output.log(`server source: ${serverSource}`);
+    output.log(
+      `token: ${formatTokenPreview(effectiveToken)} (source: environment, invalid: malformed or missing user identity)`,
+    );
+    output.log(
+      `profile token: ${formatTokenPreview(profileToken)} (source: profile, overridden by environment)`,
+    );
+    return 1;
+  }
 
   if (jsonMode) {
     output.log(JSON.stringify({
@@ -616,7 +711,7 @@ export function runWhoamiCommand(
   output.log(`effective server: ${effectiveServer}`);
   output.log(`server source: ${serverSource}`);
   output.log(`token: ${formatTokenPreview(effectiveToken)} (source: ${tokenSource})`);
-  if (envToken && envToken !== profileToken) {
+  if (envOverridesProfile) {
     output.log(`profile token: ${formatTokenPreview(profileToken)} (source: profile, overridden by environment)`);
   }
   return 0;

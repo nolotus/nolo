@@ -204,6 +204,7 @@ export const extractCoverImage = (
       : []) as Record<string, unknown>[];
 
   for (const msg of messages) {
+    if (!msg || typeof msg !== "object") continue;
     const fromContent = extractImageFromContent(msg.content);
     if (fromContent) return fromContent;
 
@@ -285,6 +286,7 @@ const SENSITIVE_FIELD_NAMES = new Set([
   "auth_token",
 ]);
 
+const PROTO_POLLUTION_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_SANITIZE_DEPTH = 12;
 
 const sanitizeValue = (
@@ -315,7 +317,7 @@ const sanitizeValue = (
 
     const result: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_FIELD_NAMES.has(key.toLowerCase())) continue;
+      if (PROTO_POLLUTION_KEYS.has(key) || SENSITIVE_FIELD_NAMES.has(key.toLowerCase())) continue;
       const sanitized = sanitizeValue(val, depth + 1, ancestors);
       if (sanitized !== undefined) {
         result[key] = sanitized;

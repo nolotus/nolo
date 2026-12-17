@@ -51,18 +51,38 @@ export class MemoryDB {
         };
     }
 
-    async *iterator(options: { gt?: string; gte?: string; lte?: string; lt?: string; reverse?: boolean; keys?: boolean; values?: boolean } = {}): AsyncIterableIterator<[string, any]> {
-        let keys = Array.from(this.data.keys()).sort();
-        if (options.reverse) {
+    async *iterator(options: { gt?: string; gte?: string; lte?: string; lt?: string; reverse?: boolean; keys?: boolean; values?: boolean; limit?: number } = {}): AsyncIterableIterator<[string, any]> {
+        const { gt, gte, lte, lt, reverse, values, limit } = options;
+        let remaining = Infinity;
+        if (typeof limit === "number") {
+            if (!Number.isFinite(limit)) {
+                remaining = limit === Number.POSITIVE_INFINITY ? Infinity : 0;
+            } else if (limit >= 0) {
+                remaining = Math.floor(limit);
+            } else {
+                remaining = limit === -1 ? Infinity : 0;
+            }
+        }
+        if (remaining === 0) return;
+
+        const keys: string[] = [];
+        for (const key of this.data.keys()) {
+            if (gt !== undefined && key <= gt) continue;
+            if (gte !== undefined && key < gte) continue;
+            if (lte !== undefined && key > lte) continue;
+            if (lt !== undefined && key >= lt) continue;
+            keys.push(key);
+        }
+        keys.sort();
+        if (reverse) {
             keys.reverse();
         }
 
+        let yielded = 0;
         for (const key of keys) {
-            if (options.gt !== undefined && key <= options.gt) continue;
-            if (options.gte !== undefined && key < options.gte) continue;
-            if (options.lte !== undefined && key > options.lte) continue;
-            if (options.lt !== undefined && key >= options.lt) continue;
-            const value = options.values === false ? undefined : this.data.get(key);
+            if (yielded >= remaining) break;
+            yielded += 1;
+            const value = values === false ? undefined : this.data.get(key);
             yield [key, value] as [string, any];
         }
     }

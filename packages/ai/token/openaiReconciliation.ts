@@ -32,10 +32,14 @@ type OpenAICostsResponse = {
   }>;
 };
 
+const MAX_DATE_MS = 8.64e15;
+
 const unixSecondsToIso = (value: unknown) => {
   const seconds = asOptionalFiniteNumber(value);
   if (seconds === undefined) return undefined;
-  return new Date(seconds * 1000).toISOString();
+  const ms = seconds * 1000;
+  if (!Number.isFinite(ms) || Math.abs(ms) > MAX_DATE_MS) return undefined;
+  return new Date(ms).toISOString();
 };
 
 const numberOrZero = (value: unknown) => asOptionalFiniteNumber(value) ?? 0;
@@ -176,8 +180,8 @@ export function mergeOpenAIUsageAndCostBuckets(
     });
   }
 
-  for (const costBucket of costBuckets) {
-    if (!usedCostKeys.has(mergeKey(costBucket))) {
+  for (const [key, costBucket] of costByKey.entries()) {
+    if (!usedCostKeys.has(key)) {
       merged.push(costBucket);
     }
   }

@@ -7,6 +7,14 @@ import type { CompanionPlacement } from "app/layout/companionPlacementPreference
 
 export const MAIN_CONTENT_MIN_WIDTH = 320;
 
+const sanitizeNonNegativeFinite = (
+  value: number | undefined,
+  fallback: number,
+): number => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(0, value);
+};
+
 export interface CompanionGeometryInput {
   preferredWidth: number;
   containerWidth: number;
@@ -26,16 +34,20 @@ export interface CompanionGeometryResult {
  * 核心原则：
  * 1. 空间受限时：Main content minimum 优先于 Companion preferred minimum。
  * 2. 空间不足时：Companion 允许临时低于 preferred minimum (280)，最低可至 0。
- * 3. 任何情况下：绝不让容器出现负值，优先保障主内容区的最小可用空间。
+ * 3. 任何情况下：绝不让容器出现负值或 NaN/Infinity，优先保障主内容区的最小可用空间。
  * 4. 容器收窄只临时压缩 effectiveWidth，不污染用户持久化的 preferredWidth。
  */
 export const resolveCompanionEffectiveWidth = (
   input: CompanionGeometryInput
 ): CompanionGeometryResult => {
-  const minWidth = Math.max(0, input.minWidth ?? RIGHT_SIDEBAR_MIN_WIDTH);
-  const mainMinWidth = Math.max(0, input.mainMinWidth ?? MAIN_CONTENT_MIN_WIDTH);
-  const separatorSize = Math.max(0, input.separatorSize ?? 0);
-  const containerWidth = Math.max(0, input.containerWidth);
+  const minWidth = sanitizeNonNegativeFinite(input.minWidth, RIGHT_SIDEBAR_MIN_WIDTH);
+  const mainMinWidth = sanitizeNonNegativeFinite(input.mainMinWidth, MAIN_CONTENT_MIN_WIDTH);
+  const separatorSize = sanitizeNonNegativeFinite(input.separatorSize, 0);
+  const containerWidth = sanitizeNonNegativeFinite(input.containerWidth, 0);
+  const preferredWidth = sanitizeNonNegativeFinite(
+    input.preferredWidth,
+    DEFAULT_RIGHT_SIDEBAR_WIDTH,
+  );
 
   const maxWidth = Math.max(
     0,
@@ -46,7 +58,7 @@ export const resolveCompanionEffectiveWidth = (
 
   const effectiveWidth = Math.min(
     maxWidth,
-    Math.max(effectiveMinWidth, input.preferredWidth)
+    Math.max(effectiveMinWidth, preferredWidth)
   );
 
   return {
@@ -66,16 +78,18 @@ export interface PointerXToCompanionWidthInput {
  * 纯坐标解析函数：根据 PointerEvent clientX 和容器 bounding rect 计算 Companion 宽度。
  * - placement === "end": right - clientX (右边缘向左测距)
  * - placement === "start": clientX - left (左边缘向右测距)
- * 不依赖 window.innerWidth，确保在 Navigation 折叠/不同容器内坐标计算准确。
+ * 不依赖 window.innerWidth，确保在 Navigation 折叠/不同容器内坐标计算准确；
+ * 异常非有限坐标返回 0，且结果始终非负钳制。
  */
 export const pointerXToCompanionWidth = (
   input: PointerXToCompanionWidthInput
 ): number => {
+  if (!input?.containerRect) return 0;
   const { clientX, containerRect, placement = "end" } = input;
-  if (placement === "start") {
-    return Math.round(clientX - containerRect.left);
-  }
-  return Math.round(containerRect.right - clientX);
+  const edge = placement === "start" ? containerRect.left : containerRect.right;
+  if (!Number.isFinite(clientX) || !Number.isFinite(edge)) return 0;
+  const raw = placement === "start" ? clientX - edge : edge - clientX;
+  return Math.max(0, Math.round(raw));
 };
 
 export interface CompanionKeyboardDeltaInput {

@@ -2,11 +2,11 @@ import { prefixRange } from "core/db/keys";
 import { asOptionalFiniteNumber } from "core/optionalNumber";
 import { asOptionalTrimmedString } from "core/optionalString";
 import {
-  authorityBacking,
   MAX_AUTHORITY_BATCH_GET_KEYS,
   type AuthorityBatchGetItem,
   type AuthorityStore,
 } from "./authorityStoreTypes";
+import { clampProjectionBatchSize, createProjectionHandleRegistry } from "./projectionHandleRegistry";
 import type {
   SqliteAuthorityStore,
   SqliteProjectionHandle,
@@ -333,12 +333,6 @@ export function extractTokenUsageRow(
   };
 }
 
-function clampBatchSize(batchSize: number | undefined): number {
-  if (typeof batchSize !== "number" || !Number.isFinite(batchSize)) {
-    return DEFAULT_BACKFILL_BATCH_SIZE;
-  }
-  return Math.min(MAX_BACKFILL_BATCH_SIZE, Math.max(1, Math.floor(batchSize)));
-}
 
 /**
  * Helper to hydrate authoritative KV records via `batchGet` (chunked at
@@ -658,7 +652,7 @@ export function createTokenUsageProjection(
     targetStore: Pick<SqliteAuthorityStore, "iterator" | "runWriteTransaction">,
     options?: TokenUsageBackfillOptions,
   ): Promise<TokenUsageBackfillResult> => {
-    const batchSize = clampBatchSize(options?.batchSize);
+    const batchSize = clampProjectionBatchSize(options?.batchSize, DEFAULT_BACKFILL_BATCH_SIZE, MAX_BACKFILL_BATCH_SIZE);
     const range = prefixRange(TOKEN_PREFIX);
 
     let schemaEnsured = false;
@@ -775,7 +769,7 @@ export function createTokenUsageProjection(
   ): Promise<string[]> => {
     const normalizedUserId = asOptionalTrimmedString(userId);
     const normalizedDialogId = asOptionalTrimmedString(dialogId);
-    if (!normalizedUserId || !normalizedDialogId || limit <= 0) return [];
+    if (!normalizedUserId || !normalizedDialogId || !Number.isFinite(limit) || limit <= 0) return [];
     const expectedPrefix = `${TOKEN_PREFIX}${normalizedUserId}-`;
     const clampedLimit = Math.max(1, Math.floor(limit));
 
@@ -801,7 +795,7 @@ export function createTokenUsageProjection(
     query: TokenUsageRecordKeyQuery,
   ): Promise<TokenUsageKeyWithTs[]> => {
     const normalizedUserId = asOptionalTrimmedString(query.userId);
-    if (!normalizedUserId || query.limit <= 0) return [];
+    if (!normalizedUserId || !Number.isFinite(query.limit) || query.limit <= 0) return [];
     if (
       !Number.isFinite(query.startTime) ||
       !Number.isFinite(query.endTime) ||
@@ -970,70 +964,16 @@ export function createTokenUsageProjection(
   return projection;
 }
 
-const handleRegistry = new WeakMap<object, TokenUsageProjectionHandle>();
+const handleRegistry = createProjectionHandleRegistry<TokenUsageProjectionHandle>((store) => ({
+  store,
+  projection: createTokenUsageProjection(store),
+}));
 
-function isOverlayStore(store: unknown): boolean {
-  return Boolean(
-    store &&
-      typeof store === "object" &&
-      (store as { isOverlay?: unknown }).isOverlay === true,
-  );
-}
+export const attachTokenUsageProjection = (store: SqliteAuthorityStore): TokenUsageProjectionHandle =>
+  handleRegistry.attach(store);
 
-/**
- * Attaches the token usage secondary index and hourly activity rollup
- * projections to a `SqliteAuthorityStore` (idempotent per store instance) and
- * registers its handle in the WeakMap.
- */
-export function attachTokenUsageProjection(
-  store: SqliteAuthorityStore,
-): TokenUsageProjectionHandle {
-  const existing = handleRegistry.get(store);
-  if (existing) return existing;
+export const bindTokenUsageProjectionHandle = (wrapper: AuthorityStore, target: AuthorityStore): void =>
+  handleRegistry.bind(wrapper, target);
 
-  const projection = createTokenUsageProjection(store);
-  const handle: TokenUsageProjectionHandle = { store, projection };
-  handleRegistry.set(store, handle);
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object") {
-    handleRegistry.set(backing, handle);
-  }
-  return handle;
-}
-
-/**
- * Forwards an attached token usage projection handle from `target` to a
- * transparent `wrapper` (such as `withDiskSpaceWriteFuse`,
- * `createRoutedAuthorityStore` in non-cutover mode, or `withPublicationBatch`).
- * Intentionally ignores `OverlayAuthorityStore` instances.
- */
-export function bindTokenUsageProjectionHandle(
-  wrapper: AuthorityStore,
-  target: AuthorityStore,
-): void {
-  if (!wrapper || typeof wrapper !== "object" || isOverlayStore(wrapper)) {
-    return;
-  }
-  const handle = getTokenUsageProjectionHandle(target);
-  if (!handle) return;
-  handleRegistry.set(wrapper, handle);
-}
-
-/**
- * Resolves the attached token usage projection handle for a store or wrapper.
- * Always returns `null` for `OverlayAuthorityStore`, `sysStore`, `level`, and `memory`.
- */
-export function getTokenUsageProjectionHandle(
-  store: unknown,
-): TokenUsageProjectionHandle | null {
-  if (!store || typeof store !== "object") return null;
-  if (isOverlayStore(store)) return null;
-  const direct = handleRegistry.get(store);
-  if (direct) return direct;
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object" && backing !== store) {
-    if (isOverlayStore(backing)) return null;
-    return handleRegistry.get(backing) ?? null;
-  }
-  return null;
-}
+export const getTokenUsageProjectionHandle = (store: unknown): TokenUsageProjectionHandle | null =>
+  handleRegistry.get(store);

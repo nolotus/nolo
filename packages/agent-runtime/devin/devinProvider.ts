@@ -1,6 +1,7 @@
 import { deriveStableUuid, isStableSessionIdentityEnabled, resolveSessionKey } from "../sessionIdentity";
 import { randomBytes, randomUUID } from "node:crypto";
 import { DEVIN_CONNECT_URL } from "../devinOAuth";
+import { sliceUtf16SafeHead } from "../../ai/context/tokenUtils";
 import type {
   AgentRuntimeChatMessage,
   AgentRuntimeResult,
@@ -137,7 +138,7 @@ export function encodeDevinToolDefinition(tool: OpenAiCompatibleTool): Buffer {
   const parameters = fn.parameters ?? {};
   return Buffer.concat([
     writeStringField(1, name),
-    writeStringField(2, description.length > 6_998 ? `${description.slice(0, 6_995)}...` : description),
+    writeStringField(2, description.length > 6_998 ? `${sliceUtf16SafeHead(description, 6_995)}...` : description),
     writeStringField(3, JSON.stringify(parameters)),
   ]);
 }
@@ -671,11 +672,22 @@ export function createDevinProvider(options: {
       let sawTrailer = false;
 
       const reader = response.body.getReader();
+      const signal = opts?.signal;
+      const cancelOnAbort = () => {
+        void reader.cancel(signal?.reason).catch(() => {});
+      };
+      signal?.addEventListener("abort", cancelOnAbort, { once: true });
+      let streamDone = false;
 
       try {
+        signal?.throwIfAborted();
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          signal?.throwIfAborted();
+          if (done) {
+            streamDone = true;
+            break;
+          }
 
           buffer = Buffer.concat([buffer, Buffer.from(value)]);
           const { frames, remainder } = parseDevinConnectFrames(buffer);
@@ -736,7 +748,19 @@ export function createDevinProvider(options: {
           }
         }
       } finally {
-        reader.releaseLock();
+        signal?.removeEventListener("abort", cancelOnAbort);
+        if (!streamDone) {
+          try {
+            await reader.cancel();
+          } catch {
+            // cancel failure must not block releasing the reader lock
+          }
+        }
+        try {
+          reader.releaseLock();
+        } catch {
+          // already released
+        }
       }
 
       if (buffer.length > 0) {

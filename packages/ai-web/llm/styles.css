@@ -99,10 +99,3 @@
           [data-theme="dark"] .agent-chip-remove-button:hover {
                background-color: rgba(255, 255, 255, 0.1);
             }
-
-          /* 在列表中全宽展示 */
-          .agent-dialog-list .agent-chip-wrapper {
-            width: 100%;
-            box-sizing: border-box;
-            justify-content: space-between;
-          }

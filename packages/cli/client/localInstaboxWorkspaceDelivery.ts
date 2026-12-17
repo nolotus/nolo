@@ -39,15 +39,27 @@ export function hashInstaboxDeliveryManifest(manifest: InstaboxDeliveryManifest)
   return hash(JSON.stringify({ version: manifest.version, hostRoot: manifest.hostRoot, baseSha: manifest.baseSha,
     files: manifest.files.map(f => ({ path: f.path, sizeBytes: f.sizeBytes, sha256: f.sha256 })) }));
 }
-function validatePath(path: string): void {
+
+export function classifyInstaboxWorkspacePath(path: string): "ok" | "invalid_path" | "sensitive_path" {
   if (typeof path !== "string" || path.length > 1024 || !/^[A-Za-z0-9_.@+ /-]+$/.test(path)
-    || path.split("/").some(p => !p || p === "." || p === "..")) fail("invalid_path");
+    || path.split("/").some(p => !p || p === "." || p === "..")) return "invalid_path";
   // Deliberately conservative: approval does not override the sensitive-path denylist.
   const parts = path.toLowerCase().split("/");
   if (parts.some(p => /^(\.git|\.ssh|\.aws|\.azure|\.gnupg|\.nolo|nolo|data|artifacts|logs?|node_modules|credentials?|secrets?|\.npmrc|\.pypirc|\.netrc|\.docker|\.config)$/.test(p)
     || /^\.env(?:\.|$)/.test(p) || /(?:secret|credential|token|password)/.test(p)
     || /\.(?:pem|key|p12|pfx|jks|sqlite3?|db|wal|log|bundle)$/.test(p)
-    || /^id_(?:rsa|dsa|ecdsa|ed25519)/.test(p))) fail("sensitive_path");
+    || /^id_(?:rsa|dsa|ecdsa|ed25519)/.test(p))) return "sensitive_path";
+  return "ok";
+}
+
+export function hasSensitiveInstaboxContent(bytes: Buffer): boolean {
+  // Content-level tripwire; this is not a complete secret scanner.
+  return /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_-]?key|access[_-]?token|password)\s*[:=]\s*["']?[A-Za-z0-9_+\/-]{12,}/i.test(bytes.toString("utf8"));
+}
+
+function validatePath(path: string): void {
+  const result = classifyInstaboxWorkspacePath(path);
+  if (result !== "ok") fail(result);
 }
 
 /** Pure validation: called before any host filesystem operation or lease acquisition. */
@@ -114,8 +126,7 @@ async function readApprovedFiles(m: InstaboxDeliveryManifest): Promise<Buffer[]>
           const after = await file.stat();
           if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs
             || hash(bytes) !== entry.sha256) fail("file_hash_mismatch");
-          // Content-level tripwire; this is not a complete secret scanner.
-          if (/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_-]?key|access[_-]?token|password)\s*[:=]\s*["']?[A-Za-z0-9_+\/-]{12,}/i.test(bytes.toString("utf8"))) fail("sensitive_content");
+          if (hasSensitiveInstaboxContent(bytes)) fail("sensitive_content");
           result.push(bytes);
         } finally { await file.close(); }
       } finally { for (const dir of dirs.reverse()) await dir.close(); }
@@ -126,41 +137,44 @@ async function readApprovedFiles(m: InstaboxDeliveryManifest): Promise<Buffer[]>
 
 // Runs only before tools become available. Never overwrites an existing remote file.
 // Each chunk is independently acknowledged by read-back hash; the final ack hashes the full file.
-export const INSTABOX_SNAPSHOT_RECEIVER = String.raw`
+const INSTABOX_SNAPSHOT_RECEIVER = String.raw`
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const p = JSON.parse(fs.readFileSync(0, 'utf8'));
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
-if (!path.isAbsolute(p.root) || fs.realpathSync(p.root) !== p.root || !fs.lstatSync(p.root).isDirectory()) throw Error('root_invalid');
+if (typeof p.root !== 'string' || p.root.includes('\0') || !path.isAbsolute(p.root) || fs.realpathSync(p.root) !== p.root || !fs.lstatSync(p.root).isDirectory()) throw Error('root_invalid');
+if (typeof p.path !== 'string' || p.path.includes('\0')) throw Error('path_invalid');
 const parts = p.path.split('/');
 if (parts.some(x => !x || x === '.' || x === '..' || x.includes('\\'))) throw Error('path_invalid');
 let rootFd = fs.openSync('/', fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-for (const part of p.root.split('/').filter(Boolean)) {
-  const next = fs.openSync('/proc/self/fd/'+rootFd+'/'+part, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-  fs.closeSync(rootFd); rootFd = next;
-}
-let dir = '/proc/self/fd/'+rootFd;
-for (const part of parts.slice(0,-1)) {
-  const child = path.join(dir, part);
-  if (!fs.existsSync(child)) fs.mkdirSync(child);
-  const next = fs.openSync(child, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-  fs.closeSync(rootFd); rootFd = next; dir = '/proc/self/fd/'+rootFd;
-}
-const target = path.join(dir, parts.at(-1));
-const flags = fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | (p.offset === 0 ? fs.constants.O_CREAT | fs.constants.O_EXCL : 0);
-const fd = fs.openSync(target, flags, 0o600);
 try {
-  if (!fs.fstatSync(fd).isFile() || fs.fstatSync(fd).size !== p.offset) throw Error('offset_mismatch');
-  const bytes = Buffer.from(p.data, 'base64');
-  let written = 0;
-  while (written < bytes.length) written += fs.writeSync(fd, bytes, written, bytes.length-written, p.offset+written);
-  fs.fsyncSync(fd);
-  const actual = Buffer.alloc(p.offset + bytes.length);
-  let read = 0;
-  while (read < actual.length) { const n = fs.readSync(fd, actual, read, actual.length-read, read); if (!n) throw Error('short_read'); read += n; }
-  if (hash(actual.subarray(p.offset)) !== p.chunkSha256) throw Error('chunk_hash_mismatch');
-  if (p.final && (actual.length !== p.sizeBytes || hash(actual) !== p.sha256)) throw Error('file_hash_mismatch');
-  console.log(JSON.stringify({ manifestSha256:p.manifestSha256, path:p.path, sizeBytes:actual.length, sha256:hash(actual) }));
-} finally { fs.closeSync(fd); }
+  for (const part of p.root.split('/').filter(Boolean)) {
+    const next = fs.openSync('/proc/self/fd/'+rootFd+'/'+part, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    fs.closeSync(rootFd); rootFd = next;
+  }
+  let dir = '/proc/self/fd/'+rootFd;
+  for (const part of parts.slice(0,-1)) {
+    const child = path.join(dir, part);
+    if (!fs.existsSync(child)) fs.mkdirSync(child);
+    const next = fs.openSync(child, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    fs.closeSync(rootFd); rootFd = next; dir = '/proc/self/fd/'+rootFd;
+  }
+  const target = path.join(dir, parts.at(-1));
+  const flags = fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | (p.offset === 0 ? fs.constants.O_CREAT | fs.constants.O_EXCL : 0);
+  const fd = fs.openSync(target, flags, 0o600);
+  try {
+    if (!fs.fstatSync(fd).isFile() || fs.fstatSync(fd).size !== p.offset) throw Error('offset_mismatch');
+    const bytes = Buffer.from(p.data, 'base64');
+    let written = 0;
+    while (written < bytes.length) written += fs.writeSync(fd, bytes, written, bytes.length-written, p.offset+written);
+    fs.fsyncSync(fd);
+    const actual = Buffer.alloc(p.offset + bytes.length);
+    let read = 0;
+    while (read < actual.length) { const n = fs.readSync(fd, actual, read, actual.length-read, read); if (!n) throw Error('short_read'); read += n; }
+    if (hash(actual.subarray(p.offset)) !== p.chunkSha256) throw Error('chunk_hash_mismatch');
+    if (p.final && (actual.length !== p.sizeBytes || hash(actual) !== p.sha256)) throw Error('file_hash_mismatch');
+    console.log(JSON.stringify({ manifestSha256:p.manifestSha256, path:p.path, sizeBytes:actual.length, sha256:hash(actual) }));
+  } finally { fs.closeSync(fd); }
+} finally { fs.closeSync(rootFd); }
 `;
 
 export async function deliverInstaboxWorkspace(args: {
@@ -171,6 +185,9 @@ export async function deliverInstaboxWorkspace(args: {
 }): Promise<InstaboxWorkspaceDelivery> {
   validateInstaboxWorkspaceSelection(args.selection);
   if (!args.selection) return { workspaceMode: "empty", manifest: null, manifestSha256: null, approvalId: null, baseSha: null, remoteGitHistory: false };
+  if (typeof args.root !== "string" || !args.root.startsWith("/") || args.root.includes("\0") || args.root.split("/").some(p => p === "." || p === "..")) {
+    fail("invalid_remote_root");
+  }
   // Detach from mutable caller data before the first await.
   const selection: InstaboxWorkspaceSelection = JSON.parse(JSON.stringify(args.selection));
   const { manifest } = selection;

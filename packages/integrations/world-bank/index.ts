@@ -20,7 +20,12 @@ export async function getWorldBankIndicator(
     if (!COUNTRY_CODE_PATTERN.test(normalizedCountry)) {
       throw new Error("Invalid countryCode format.");
     }
-    if (!INDICATOR_CODE_PATTERN.test(normalizedIndicator)) {
+    if (
+      !INDICATOR_CODE_PATTERN.test(normalizedIndicator) ||
+      normalizedIndicator === "." ||
+      normalizedIndicator === ".." ||
+      normalizedIndicator.includes("..")
+    ) {
       throw new Error("Invalid indicatorCode format.");
     }
 

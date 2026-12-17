@@ -94,21 +94,27 @@ async function releaseSseReader(reader: ReadableStreamDefaultReader<Uint8Array>)
 export async function* streamSseDataValues<T>(
   response: Response,
   parse: (line: string) => T | null,
+  signal?: AbortSignal,
 ): AsyncGenerator<T> {
+  signal?.throwIfAborted();
   const reader = response.body?.getReader();
   if (!reader) return;
   const decoder = new TextDecoder();
   let buffer = "";
+  const cancelOnAbort = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  signal?.addEventListener("abort", cancelOnAbort, { once: true });
   try {
+    signal?.throwIfAborted();
     while (true) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) {
         const parsed = parse(line);
-        if (parsed) yield parsed;
+        if (parsed !== null) yield parsed;
       }
     }
     const remaining = decoder.decode();
@@ -118,14 +124,15 @@ export async function* streamSseDataValues<T>(
       buffer = lines.pop() ?? "";
       for (const line of lines) {
         const parsed = parse(line);
-        if (parsed) yield parsed;
+        if (parsed !== null) yield parsed;
       }
     }
     if (buffer.trim()) {
       const parsed = parse(buffer);
-      if (parsed) yield parsed;
+      if (parsed !== null) yield parsed;
     }
   } finally {
+    signal?.removeEventListener("abort", cancelOnAbort);
     await releaseSseReader(reader);
   }
 }
@@ -136,9 +143,10 @@ export async function* streamSseDataValues<T>(
 export async function readSseDataValues<T>(
   response: Response,
   parse: (line: string) => T | null,
+  signal?: AbortSignal,
 ): Promise<T[]> {
   const values: T[] = [];
-  for await (const value of streamSseDataValues(response, parse)) {
+  for await (const value of streamSseDataValues(response, parse, signal)) {
     values.push(value);
   }
   return values;

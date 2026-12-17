@@ -29,8 +29,8 @@ function buildToolCallNameIndex(
     const calls = message?.tool_calls;
     if (message?.role !== "assistant" || !Array.isArray(calls)) return;
     for (const call of calls) {
-      const id = typeof call?.id === "string" ? call.id : "";
-      const name = typeof call?.function?.name === "string" ? call.function.name : "";
+      const id = typeof call?.id === "string" ? call.id.trim() : "";
+      const name = typeof call?.function?.name === "string" ? call.function.name.trim() : "";
       // Keep the whole call, not just the name: server-persisted tool rows carry
       // no toolPayload, so the arguments only exist on this assistant call.
       if (id) index.set(id, { name, call });

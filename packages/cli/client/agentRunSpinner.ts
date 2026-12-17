@@ -2,6 +2,10 @@ import { themeColorSequence } from "../tui/theme";
 import { dimCliText } from "./terminalStyles";
 import type { OutputLike } from "./agentRunTypes";
 
+function isNoColorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return typeof env.NO_COLOR === "string" && env.NO_COLOR.length > 0;
+}
+
 export function formatElapsed(totalSeconds: number): string {
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const minutes = Math.floor(totalSeconds / 60);
@@ -53,12 +57,16 @@ export class Spinner {
       typeof explicit === "boolean" ? explicit : Boolean(process.stdout.isTTY);
   }
 
+  private canUseAnsi(): boolean {
+    return this.isTTY && !isNoColorEnabled();
+  }
+
   start() {
     if (this.silent) {
       this.startTime = Date.now();
       return;
     }
-    if (!this.isTTY) {
+    if (!this.canUseAnsi()) {
       this.output.write(`\n${this.text}\n`);
       return;
     }
@@ -93,7 +101,7 @@ export class Spinner {
     // (timer was running). Calling stop() when no spinner is active must
     // be a true no-op — otherwise \r would discard valid transcript content
     // on the current line (e.g. a just-written tool result or assistant text).
-    if (this.isTTY && wasActive) {
+    if (this.canUseAnsi() && wasActive) {
       this.output.write("\r\x1b[K");
       this.output.write("\x1b[?25h");
     }
@@ -109,7 +117,7 @@ export class Spinner {
       }
       return;
     }
-    if (!this.isTTY) return;
+    if (!this.canUseAnsi()) return;
     if (!this.timer) {
       this.start();
       return;
@@ -126,7 +134,7 @@ export class Spinner {
    */
   setThinkingHint(text: string) {
     this.thinkingHint = text;
-    if (this.silent || !this.isTTY || !this.timer) return;
+    if (this.silent || !this.canUseAnsi() || !this.timer) return;
     this.output.write(`\r${this.renderLine(this.frames[this.frameIndex])}`);
   }
 
@@ -135,6 +143,12 @@ export class Spinner {
       0,
       Math.floor((Date.now() - this.startTime) / 1000),
     );
+    if (isNoColorEnabled()) {
+      const thinkingPart = this.thinkingHint
+        ? `: ${truncateThinkingHint(this.thinkingHint, 60)}`
+        : "";
+      return `${frame} ${this.text}${thinkingPart} (${formatElapsed(elapsedSeconds)})`;
+    }
     const thinkingPart = this.thinkingHint
       ? dimCliText(`: ${truncateThinkingHint(this.thinkingHint, 60)}`)
       : "";

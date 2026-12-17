@@ -272,7 +272,7 @@ function matchNode<TElement, TRoute extends RouteObject<TElement>>(
           params = cloneParams(parentParams);
           cloned = true;
         }
-        params[part.name] = decodePathParam(seg);
+        setParam(params, part.name, decodePathParam(seg));
       }
     }
     if (!matchedAll) {
@@ -426,6 +426,15 @@ function joinSlice(segments: string[], start: number, end: number): string {
 
 function cloneParams(params: Record<string, string>): Record<string, string> {
   return params === EMPTY_PARAMS ? {} : { ...params };
+}
+
+function setParam(params: Record<string, string>, key: string, value: string): void {
+  Object.defineProperty(params, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function decodePathParam(value: string): string {

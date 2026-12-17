@@ -65,15 +65,23 @@ export const createSpaceKey = {
   // 成员 key 格式: space-member-{userId}-{spaceId}
   // userId 是单段（无连字符），spaceId 是 ULID（无连字符）
   spaceFromMember: (memberKey: string) => {
-    const parts = memberKey.split(SEPARATOR);
-    if (parts.length < 4) return "";
-    const spaceId = parts[parts.length - 1];
-    return [SPACE_PREFIX, spaceId].join(SEPARATOR);
+    const spaceId = createSpaceKey.spaceIdFromMember(memberKey);
+    return spaceId ? [SPACE_PREFIX, spaceId].join(SEPARATOR) : "";
   },
 
   // 从成员key中提取空间ID
   spaceIdFromMember: (memberKey: string) => {
+    if (typeof memberKey !== "string") return "";
     const parts = memberKey.split(SEPARATOR);
-    return parts.length >= 4 ? parts[parts.length - 1] : "";
+    if (
+      parts.length < 4 ||
+      parts[0] !== SPACE_PREFIX ||
+      parts[1] !== "member" ||
+      !parts[2]
+    ) {
+      return "";
+    }
+    const spaceId = parts[parts.length - 1];
+    return spaceId || "";
   },
 };

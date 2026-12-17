@@ -26,7 +26,11 @@ export function bindStoreRuntimeServer(
   controllers.set(store, owner);
   controllers.set(store.getState, owner);
   // The state object is only a lookup key for legacy callers, never data storage.
-  const associateState = () => controllers.set(store.getState(), owner);
+  let lastState: object | null = null;
+  const associateState = () => {
+    lastState = store.getState();
+    controllers.set(lastState, owner);
+  };
   associateState();
   const unsubscribe = store.subscribe(associateState);
   let previous = session?.getSnapshot();
@@ -39,7 +43,13 @@ export function bindStoreRuntimeServer(
     if (changed) owner.clearAuthorityHomes();
   });
   if (session && (!previous?.activeAccountId || previous.transition !== "idle")) owner.clearAuthorityHomes();
-  return () => { unsubscribeSession?.(); unsubscribe(); };
+  return () => {
+    unsubscribeSession?.();
+    unsubscribe();
+    if (controllers.get(store) === owner) controllers.delete(store);
+    if (controllers.get(store.getState) === owner) controllers.delete(store.getState);
+    if (lastState && controllers.get(lastState) === owner) controllers.delete(lastState);
+  };
 }
 
 const defaultOwner = createRuntimeServerStore();

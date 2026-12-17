@@ -16,6 +16,7 @@ import {
   type EnvLike,
 } from "./cliEnvHelpers";
 import { probeCliAuthorityBrokerHealth } from "./cliAuthorityBrokerHealth";
+import { hasCliFlag } from "./cliParseArgs";
 import { resolveAuthGuidanceState } from "./client/authGuidance";
 
 function detectLocalAgentConfig(env: EnvLike) {
@@ -150,19 +151,40 @@ export async function defaultLocalRuntimeProbe(
   }
 }
 
+export const DOCTOR_RUNTIME_HELP_TEXT = `Inspect local and server agent runtime readiness.
+
+Usage:
+  nolo doctor runtime [--json] [--server <url>] [--token <jwt>]
+
+Options:
+  --json           Print machine-readable JSON diagnostics.
+  --server <url>   Server URL to evaluate for server fallback.
+  --token <jwt>    Auth token to evaluate for sync and server fallback.
+  -h, --help       Show this help message.
+`;
+
+function detectLocalStoreEngine(dbPath: string | undefined): "leveldb" | "sqlite" {
+  return (dbPath ?? "").toLowerCase().includes("leveldb") ? "leveldb" : "sqlite";
+}
+
 export async function runDoctorRuntimeCommand(
   args: string[],
   deps: AgentCommandDeps = {}
 ) {
-  const env = deps.env ?? process.env;
   const output = deps.output ?? process.stdout;
+  if (hasCliFlag(args, "--help") || hasCliFlag(args, "-h")) {
+    output.write(DOCTOR_RUNTIME_HELP_TEXT);
+    return 0;
+  }
+  const env = deps.env ?? process.env;
   const authToken = resolveAuthToken(args, env);
   const serverUrl = resolveServerUrl(args, env);
   const localProbe = await (deps.localRuntimeProbe ?? defaultLocalRuntimeProbe)(env);
+  const localStoreEngine = detectLocalStoreEngine(localProbe.dbPath);
   const hasLocalAgentConfig = detectLocalAgentConfig(env) && localProbe.ok && localProbe.agentFound;
   const hasLocalProvider = detectLocalProvider(env);
   const missingLocalCapabilities = [
-    ...(localProbe.ok ? [] : ["leveldb"]),
+    ...(localProbe.ok ? [] : [localStoreEngine === "leveldb" ? "leveldb" : "local-store"]),
     ...(localProbe.authorityHealthy === false ? ["authority-broker"] : []),
     ...(hasLocalAgentConfig ? [] : ["agent-config"]),
     ...(hasLocalProvider ? [] : ["provider"]),
@@ -219,6 +241,8 @@ export async function runDoctorRuntimeCommand(
           runnable: decision.runnable,
           runtime: decision.mode,
           reason: decision.reason,
+          localStoreEngine,
+          localStoreOk: localProbe.ok,
           leveldbOk: localProbe.ok,
           dbPath: localProbe.dbPath,
           ...(localProbe.ok || !localProbe.error ? {} : { dbError: localProbe.error }),
@@ -249,7 +273,8 @@ export async function runDoctorRuntimeCommand(
 
   output.write(`Runtime: ${decision.mode}\n`);
   output.write(`Reason: ${decision.reason}\n`);
-  output.write(`LevelDB: ${localProbe.ok ? "ok" : "failed"}\n`);
+  const storeLabel = localStoreEngine === "leveldb" ? "LevelDB" : "Local store (SQLite)";
+  output.write(`${storeLabel}: ${localProbe.ok ? "ok" : "failed"}\n`);
   output.write(`DB path: ${localProbe.dbPath}\n`);
   output.write(`Authority driver: ${localProbe.authorityDriver ?? "unknown"}\n`);
   if (localProbe.authorityEndpoint) {

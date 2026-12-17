@@ -78,15 +78,26 @@ export function nextMessageScroll(
     return { type: "initial" };
   }
   state.initial = false;
-  const tailIndex =
-    state.tailId === null
-      ? -1
-      : messages.findIndex((message) => message.id === state.tailId);
-  const appended =
-    state.tailId !== null && tailIndex < 0 ? [] : messages.slice(tailIndex + 1);
+  // Reverse scan: in long conversations tailId is almost always at the end,
+  // avoiding O(N) forward scans + slice/reverse allocations per streamed update.
+  let tailIndex = -1;
+  if (state.tailId !== null) {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]!.id === state.tailId) {
+        tailIndex = i;
+        break;
+      }
+    }
+  }
+  const hasAppended = state.tailId === null || tailIndex >= 0;
+  const startIndex = tailIndex + 1;
   state.tailId = messages.at(-1)?.id ?? null;
-  const user = [...appended]
-    .reverse()
-    .find((message) => message.role === "user");
-  return user ? { type: "anchor", id: user.id } : { type: "none" };
+  if (!hasAppended) return { type: "none" };
+  for (let i = messages.length - 1; i >= startIndex; i -= 1) {
+    const message = messages[i]!;
+    if (message.role === "user") {
+      return { type: "anchor", id: message.id };
+    }
+  }
+  return { type: "none" };
 }

@@ -55,9 +55,10 @@ export const truncateToolOutputForContext = (
 ): string => {
   if (!text) return text;
   const capTokens = capToolOutputTokens(contextWindow);
-  if (estimateTokenCount(text) <= capTokens) return text;
+  const totalTokens = estimateTokenCount(text);
+  if (totalTokens <= capTokens) return text;
 
-  const build = (keepChars: number): string => {
+  const slicePair = (keepChars: number): { head: string; tail: string } => {
     const headBudget = Math.floor(keepChars * 0.6);
     const tailBudget = keepChars - headBudget;
     const head = sliceUtf16SafeHead(text, headBudget);
@@ -65,23 +66,39 @@ export const truncateToolOutputForContext = (
       text,
       Math.min(tailBudget, Math.max(0, text.length - head.length)),
     );
-    const omittedTokens = estimateTokenCount(
-      text.slice(head.length, text.length - tail.length),
-    );
-    return (
-      head +
-      `\n...[tool output truncated: ~${omittedTokens} tokens omitted]...\n` +
-      tail
-    );
+    return { head, tail };
   };
 
-  // 二分最大保留字符数：估算为 O(n)，~log2(n) 次，截断是一次性事件，可接受。
+  const markerForOmitted = (omittedTokens: number): string =>
+    `\n...[tool output truncated: ~${omittedTokens} tokens omitted]...\n`;
+
+  const build = (keepChars: number): string => {
+    const { head, tail } = slicePair(keepChars);
+    const omittedTokens = Math.max(
+      1,
+      totalTokens - estimateTokenCount(head) - estimateTokenCount(tail),
+    );
+    return head + markerForOmitted(omittedTokens) + tail;
+  };
+
+  // 任何字符最少计 0.25 token，因此保留字符数上界不超过 capTokens * 4；
+  // 二分期间只估算 head + tail + marker，避免每次迭代重扫数 MB 被省略中段。
+  const worstCaseMarkerTokens = estimateTokenCount(markerForOmitted(totalTokens));
   let lo = 0;
-  let hi = text.length;
+  let hi = Math.min(text.length, capTokens * 4);
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (estimateTokenCount(build(mid)) <= capTokens) lo = mid;
+    const { head, tail } = slicePair(mid);
+    const approxTotal =
+      estimateTokenCount(head) + estimateTokenCount(tail) + worstCaseMarkerTokens;
+    if (approxTotal <= capTokens) lo = mid;
     else hi = mid - 1;
   }
-  return build(lo);
+
+  let result = build(lo);
+  while (lo > 0 && estimateTokenCount(result) > capTokens) {
+    lo -= 1;
+    result = build(lo);
+  }
+  return result;
 };

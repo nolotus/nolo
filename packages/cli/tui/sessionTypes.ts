@@ -12,6 +12,8 @@ export type TuiState = {
   // autoReviewTask 已移除：续跑状态机整体下线（2026-11-15）。
   agentKey: string;
   agentName: string;
+  /** Resolved model id for the active agent (displayed right-aligned in the bottom status bar). */
+  agentModel?: string;
   dialogId?: string;
   /**
    * TUI 会话身份（与 dialogId 不同）：本 TUI 进程启动时 mint 一次、跨轮稳定，
@@ -351,6 +353,6 @@ export type TuiInputKeyResult = {
   submit?: string;
   abort?: boolean;
   redraw?: boolean;
-  /** Ctrl+O：列出对话链接（与提交 `/links` 等价，不改草稿）。 */
-  showLinks?: boolean;
+  /** Ctrl+O：原地展开/收起工具调用详情（不改草稿）。 */
+  toggleToolDetails?: boolean;
 };

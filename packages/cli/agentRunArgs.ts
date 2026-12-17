@@ -147,6 +147,9 @@ export function isFullstackCodingAgentRef(raw: string | undefined, resolved: str
   );
 }
 
+/** 32-bit signed integer upper bound enforced by Node/Bun setTimeout. */
+export const MAX_AGENT_RUN_TIMEOUT_MS = 2_147_483_647;
+
 export function parsePositiveInteger(value: string | undefined) {
   const trimmed = value?.trim();
   if (!trimmed || !/^\d+$/.test(trimmed)) return undefined;
@@ -482,6 +485,9 @@ export function parseAgentRunArgs(
         : undefined;
     if (parsedTimeoutMs === undefined) {
       throw new Error("--timeout-ms 必须是正整数（毫秒）");
+    }
+    if (parsedTimeoutMs > MAX_AGENT_RUN_TIMEOUT_MS) {
+      throw new Error(`--timeout-ms 不能超过 ${MAX_AGENT_RUN_TIMEOUT_MS}（32 位有符号整数上限，毫秒）`);
     }
     timeoutMs = parsedTimeoutMs;
   }

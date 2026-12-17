@@ -46,10 +46,18 @@ export function createRotatingDesktopLogWriter({
   maxBytes = DEFAULT_DESKTOP_LOG_MAX_BYTES,
   maxBackups = DEFAULT_DESKTOP_LOG_MAX_BACKUPS,
 }: DesktopFileLogWriterOptions): (line: string) => void {
-  mkdirSync(dirname(logPath), { recursive: true });
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+  } catch {
+    // Keep logging best-effort; unwritable log directories must not break desktop startup.
+  }
 
-  const safeMaxBytes = Math.max(1024, Math.floor(maxBytes));
-  const safeMaxBackups = Math.max(0, Math.floor(maxBackups));
+  const safeMaxBytes = Number.isFinite(maxBytes)
+    ? Math.max(1024, Math.floor(maxBytes))
+    : DEFAULT_DESKTOP_LOG_MAX_BYTES;
+  const safeMaxBackups = Number.isFinite(maxBackups)
+    ? Math.max(0, Math.floor(maxBackups))
+    : DEFAULT_DESKTOP_LOG_MAX_BACKUPS;
 
   let currentBytes = 0;
   try {

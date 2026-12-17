@@ -39,6 +39,26 @@ export const buildShareThunkArg = (
   visibility: ShareVisibility
 ): ShareThunkArg => ({ ...payload, visibility });
 
+const normalizeHttpOrigin = (value?: string | null): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "null") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * web 链接：优先本运行时 server（跨机分享也指回来源 server），其次当前 origin，
  * 最后才退回 `nolo://` 协议链接。
@@ -48,8 +68,10 @@ export const resolveWebShareLink = (
   options: { server?: string | null; windowOrigin?: string | null } = {}
 ): string => {
   const path = createWebSharePath(token);
-  if (options.server) return `${options.server}${path}`;
-  if (options.windowOrigin) return `${options.windowOrigin}${path}`;
+  const safeServer = normalizeHttpOrigin(options.server);
+  if (safeServer) return `${safeServer}${path}`;
+  const safeOrigin = normalizeHttpOrigin(options.windowOrigin);
+  if (safeOrigin) return `${safeOrigin}${path}`;
   return createShareLink(token);
 };
 
@@ -109,6 +131,8 @@ export const runShare = async ({
   return { token: result.token, webLink, visibility };
 };
 
-/** 供调用方直接拿到当前 origin（SSR / 测试里为空）。 */
+/** 供调用方直接拿到当前 origin（SSR / 沙盒 iframe / 测试里为空）。 */
 export const currentWindowOrigin = (): string | null =>
-  typeof window !== "undefined" && window.location ? window.location.origin : null;
+  typeof window !== "undefined" && window.location
+    ? normalizeHttpOrigin(window.location.origin)
+    : null;

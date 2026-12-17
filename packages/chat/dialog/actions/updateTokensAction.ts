@@ -17,11 +17,9 @@ import { findModelConfig } from "ai/llm/providers";
 import { resolveMessageOwner } from "chat/messages/resolveMessageOwner";
 import { applyTokenUsageToDayStats, type DayStats } from "ai/token/applyTokenUsageToDayStats";
 import { runKeyed } from "core/keyedTaskQueue";
+import { safeNonNegativeFinite } from "../dialogNumberUtils";
 
 const logger = createClientLogger("token-usage");
-
-const safeNonNegativeFinite = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 const updateStats = async (
   data: TokenUsageData,

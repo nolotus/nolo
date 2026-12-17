@@ -128,7 +128,7 @@ export function parseUsageRecord(usage?: Record<string, unknown> | null): TurnTo
   if (!usage || typeof usage !== "object") return undefined;
   const input = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0);
   const output = Number(usage.output_tokens ?? usage.completion_tokens ?? 0);
-  if (!Number.isFinite(input) || !Number.isFinite(output)) return undefined;
+  if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) return undefined;
   if (!input && !output) return undefined;
   // Cache field names differ per provider — Anthropic uses
   // cache_read_input_tokens, DeepSeek uses top-level prompt_cache_hit_tokens /
@@ -216,7 +216,7 @@ export function buildTurnTokenUsage(
   // cost 无元数据）一律保守按外部 provider 自报美元 ×8 credits/USD 换算。
   const isPlatformBilled = usage?.billing_unit === PLATFORM_CREDIT_UNIT;
   const credits =
-    rawCost !== undefined && rawCost > 0
+    rawCost !== undefined && Number.isFinite(rawCost) && rawCost > 0
       ? isPlatformBilled
         ? rawCost
         : rawCost * API_REPORTED_COST_MULTIPLIER
@@ -307,6 +307,9 @@ export function formatCreditsChip(
   credits: number,
   options?: { compact?: boolean }
 ): string {
+  if (!Number.isFinite(credits) || credits < 0) {
+    return options?.compact ? "⚡—" : "⚡ — 积分";
+  }
   return options?.compact
     ? `⚡${credits.toFixed(2)}`
     : `⚡ ${credits.toFixed(2)} 积分`;

@@ -15,11 +15,3 @@ export function dialogsForLocalProject(
     return parsed?.userId === userId && bindings[item.contentKey] === projectId;
   }).sort((a, b) => Date.parse(String(b.updatedAt)) - Date.parse(String(a.updatedAt)));
 }
-export function parseLocalDialogProjectBindings(raw: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const value: unknown = JSON.parse(raw);
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? value as Record<string, unknown> : {};
-  } catch { return {}; }
-}

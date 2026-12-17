@@ -31,13 +31,16 @@ export const resolveSelectOptions = (
     });
   }
 
-  rows.forEach((row) => {
-    const value = String(row[column.name] ?? "").trim();
-    if (value && !values.has(value)) {
-      values.add(value);
-      rowOnlyValues.add(value);
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const value = String(row[column.name] ?? "").trim();
+      if (value && !values.has(value)) {
+        values.add(value);
+        rowOnlyValues.add(value);
+      }
     }
-  });
+  }
 
   return [
     ...orderedValues,

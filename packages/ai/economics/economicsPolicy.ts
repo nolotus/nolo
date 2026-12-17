@@ -55,9 +55,6 @@ export interface EconomicsPolicy {
 
 /** https://api-docs.deepseek.com/quick_start/pricing */
 export const DEEPSEEK_PRICING_DOC = "https://api-docs.deepseek.com/quick_start/pricing";
-/** https://docs.bigmodel.cn/cn/coding-plan/overview */
-export const BIGMODEL_CODING_PLAN_OVERVIEW =
-  "https://docs.bigmodel.cn/cn/coding-plan/overview";
 /** https://docs.bigmodel.cn/cn/coding-plan/usage-notes */
 export const BIGMODEL_CODING_PLAN_USAGE_NOTES =
   "https://docs.bigmodel.cn/cn/coding-plan/usage-notes";

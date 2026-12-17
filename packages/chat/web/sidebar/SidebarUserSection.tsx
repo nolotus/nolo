@@ -13,6 +13,7 @@ import {
   User as LuUser,
   LogIn as LuLogIn,
   LogOut as LuLogOut,
+  Archive as LuArchive,
   Check as LuCheck,
   ArrowRight as LuArrowRight,
   CircleX as LuCircleX,
@@ -27,7 +28,6 @@ import {
 
 import { useAccountSessionService, useAppDispatch, useAppSelector } from "app/store";
 import { useAccountProfileRefresh } from "app/hooks/useAccountProfileRefresh";
-import { SettingRoutePaths } from "app/settings/config";
 import {
   AppRoutePaths,
   QUICK_CHAT_FEEDBACK_LAUNCH_PATH,
@@ -46,6 +46,7 @@ import { useClickOutside } from "app/hooks/useClickOutside";
 import { useIsMobile } from "app/hooks/useIsMobile";
 
 import { useUserNotifications } from "app/hooks/useUserNotifications";
+import { groupNotificationsBySubject } from "app/notifications/notificationGrouping";
 import { useNotificationActions } from "app/notifications/useNotificationActions";
 import {
   type AppNotification,
@@ -55,7 +56,6 @@ import {
 import {
   markDialogRead,
 } from "create/space/markDialogReadThunk";
-import { Dialog } from "render/web/ui/modal/Dialog";
 import Button from "render/web/ui/Button";
 // InviteRewards 在公开集不存在（life 包 cloud-only）；cloudLazy 用变量路径绕过 esbuild。
 const InviteRewards = cloudLazy<{ isOpen: boolean; onClose: () => void }>(
@@ -188,10 +188,14 @@ const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCompact =
 
   // --- 通知逻辑 ---
   useUserNotifications();
-  const { markAsRead, markAllAsRead } = useNotificationActions();
+  const { markAsRead, markIdsAsRead, markAllAsRead, archiveNotifications } =
+    useNotificationActions();
   const notifications = useNotifications();
   const unreadCount = useUnreadNotificationCount();
-  const visibleNotifications = useMemo(() => notifications.slice(0, 8), [notifications]);
+  const visibleNotificationGroups = useMemo(
+    () => groupNotificationsBySubject(notifications).slice(0, 8),
+    [notifications],
+  );
 
   // --- 状态控制 ---
   const [bellOpen, setBellOpen] = useState(false);
@@ -318,9 +322,13 @@ const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCompact =
     accountSession?.signOut().then(() => navigate("/"));
   }, [accountSession, navigate]);
 
-  const handleOpenNotificationItem = (item: AppNotification) => {
+  const handleOpenNotificationItem = (item: AppNotification, idsToMarkRead?: string[]) => {
     setBellOpen(false);
-    void markAsRead(item);
+    if (idsToMarkRead && idsToMarkRead.length > 1) {
+      void markIdsAsRead(idsToMarkRead);
+    } else {
+      void markAsRead(item);
+    }
     if (item.dialogId) {
       dispatch(markDialogRead({ dialogId: item.dialogId }));
     }
@@ -736,41 +744,101 @@ const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCompact =
               </button>
             </div>
 
-            {visibleNotifications.length === 0 ? (
+            {visibleNotificationGroups.length === 0 ? (
               <div className="topbar-notification__empty">
                 {t("notifications.empty", "No notifications yet")}
               </div>
             ) : (
               <div
                 className="topbar-notification__list"
-                style={{ maxHeight: "280px", overflowY: "auto", overscrollBehavior: "contain" }}
+                style={{ maxHeight: "300px", overflowY: "auto", overscrollBehavior: "contain" }}
               >
-                {visibleNotifications.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`topbar-notification__item ${item.read ? "" : "is-unread"}`}
-                    onClick={() => handleOpenNotificationItem(item)}
-                  >
-                    <div className="topbar-notification__item-icon">
-                      {getNotificationIcon(item)}
+                {visibleNotificationGroups.map((group) => {
+                  const item = group.latest;
+                  const isUnread = group.unreadCount > 0;
+                  const preview = item.summary || item.message;
+                  return (
+                    <div
+                      key={group.key}
+                      className={`topbar-notification__item ${isUnread ? "is-unread" : ""}`}
+                      style={{ display: "flex", alignItems: "flex-start", gap: "8px" }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleOpenNotificationItem(item, isUnread ? group.allIds : undefined);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "10px",
+                          flex: 1,
+                          minWidth: 0,
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          color: "inherit",
+                          textAlign: "left",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <div className="topbar-notification__item-icon">
+                          {getNotificationIcon(item)}
+                        </div>
+                        <div className="topbar-notification__item-body" style={{ minWidth: 0 }}>
+                          <div className="topbar-notification__item-title-row">
+                            <span className="topbar-notification__item-title">{item.title}</span>
+                            {isUnread && (
+                              <span className="topbar-notification__item-dot" aria-hidden="true" />
+                            )}
+                            {group.items.length > 1 && (
+                              <span style={{ fontSize: "11px", opacity: 0.7 }}>
+                                ({group.items.length})
+                              </span>
+                            )}
+                          </div>
+                          {preview && (
+                            <div
+                              className="topbar-notification__item-message"
+                              style={{
+                                display: "-webkit-box",
+                                WebkitLineClamp: 2,
+                                WebkitBoxOrient: "vertical",
+                                overflow: "hidden",
+                                whiteSpace: "pre-wrap",
+                              }}
+                            >
+                              {preview}
+                            </div>
+                          )}
+                          <div className="topbar-notification__item-time">
+                            {formatNotificationTime(item.createdAt)}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        title={t("notifications.archive", "Archive")}
+                        aria-label={t("notifications.archive", "Archive")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void archiveNotifications(group.allIds);
+                        }}
+                        style={{
+                          flex: "0 0 auto",
+                          background: "none",
+                          border: "none",
+                          padding: "4px",
+                          borderRadius: "6px",
+                          color: "var(--textTertiary)",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <LuArchive size={13} aria-hidden="true" />
+                      </button>
                     </div>
-                    <div className="topbar-notification__item-body">
-                      <div className="topbar-notification__item-title-row">
-                        <span className="topbar-notification__item-title">{item.title}</span>
-                        {!item.read && (
-                          <span className="topbar-notification__item-dot" aria-hidden="true" />
-                        )}
-                      </div>
-                      {item.message && (
-                        <div className="topbar-notification__item-message">{item.message}</div>
-                      )}
-                      <div className="topbar-notification__item-time">
-                        {formatNotificationTime(item.createdAt)}
-                      </div>
-                    </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
 

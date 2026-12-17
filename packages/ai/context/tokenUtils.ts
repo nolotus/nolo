@@ -33,17 +33,6 @@ export const estimateTokenCount = (text: string): number => {
     return Math.ceil(chineseChars * 1.5 + otherChars * 0.25);
 };
 
-/**
- * 估算多个文本的 Token 总数
- */
-export const estimateTotalTokens = (texts: (string | undefined | null)[]): number => {
-    let sum = 0;
-    for (let i = 0; i < texts.length; i++) {
-        const text = texts[i];
-        if (text) sum += estimateTokenCount(text);
-    }
-    return sum;
-};
 
 /**
  * 格式化 Token 数量为可读字符串

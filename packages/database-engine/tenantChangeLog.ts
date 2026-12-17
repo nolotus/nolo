@@ -131,7 +131,7 @@ export function changeLogKey(kind: ChangeLogStreamKind, id: string, seq: number)
   return `${changeStreamPrefix(kind, id)}${padChangeSeq(seq)}`;
 }
 
-export function changeStreamEpochKey(kind: ChangeLogStreamKind, id: string): string {
+function changeStreamEpochKey(kind: ChangeLogStreamKind, id: string): string {
   if (!isValidStreamSegment(id)) {
     throw new Error(`Invalid change-log stream id: ${id}`);
   }
@@ -157,7 +157,7 @@ function parsePersistedEpoch(raw: unknown): number {
   return 1;
 }
 
-export async function getPersistedStreamEpoch(
+async function getPersistedStreamEpoch(
   store: Pick<ChangeLogStore, "get">,
   kind: ChangeLogStreamKind,
   id: string,
@@ -228,7 +228,7 @@ export async function advanceStreamEpoch(
   });
 }
 
-export function parseChangeSeqFromKey(key: string): number | null {
+function parseChangeSeqFromKey(key: string): number | null {
   const lastColon = key.lastIndexOf(":");
   if (lastColon < 0) return null;
   const raw = key.slice(lastColon + 1);
@@ -684,7 +684,18 @@ export async function withAtomicTenantChangeOps<T>(
     nextHeads: Array<[string, StreamHeadState]>,
   ): Promise<T> => {
     if (index >= sortedStreamKeys.length) {
-      const result = await commitFn(collectedOps);
+      let result: T;
+      try {
+        result = await commitFn(collectedOps);
+      } catch (error) {
+        // commitFn may have partially persisted chg:* ops before throwing (e.g. state.db committed
+        // while sys.db failed); invalidate affected streamHeads so subsequent writes reload true
+        // max seq from disk instead of reusing stale cached head.seq and overwriting chg:* entries.
+        for (const [sk] of nextHeads) {
+          tracker.streamHeads.delete(sk);
+        }
+        throw error;
+      }
       const committedHints: TenantChangeHint[] = [];
       for (const [sk, nextHead] of nextHeads) {
         lruSet(tracker.streamHeads, sk, nextHead);
@@ -795,9 +806,13 @@ export async function scanTenantChanges(
     typeof params.afterSeq === "number" && Number.isSafeInteger(params.afterSeq) && params.afterSeq >= 0
       ? params.afterSeq
       : 0;
+  const requestedLimit =
+    typeof params.limit === "number" && Number.isFinite(params.limit)
+      ? params.limit
+      : DEFAULT_CHANGE_SCAN_LIMIT;
   const limit = Math.min(
     MAX_CHANGE_SCAN_LIMIT,
-    Math.max(1, Math.floor(params.limit ?? DEFAULT_CHANGE_SCAN_LIMIT)),
+    Math.max(1, Math.floor(requestedLimit)),
   );
   const includeValues = params.includeValues !== false;
   const prefix = changeStreamPrefix(params.kind, params.id);
@@ -847,7 +862,13 @@ export async function scanTenantChanges(
           }
           scannedCount += 1;
           const ptr = parsePointer(chunk[i]![1]);
-          if (!ptr) continue;
+          if (!ptr) {
+            const keySeq = parseChangeSeqFromKey(String(chunk[i]![0]));
+            if (keySeq !== null && keySeq > latestSeq) {
+              latestSeq = keySeq;
+            }
+            continue;
+          }
           if (ptr.s > latestSeq) {
             latestSeq = ptr.s;
             lastPtrEpoch = ptr.e;

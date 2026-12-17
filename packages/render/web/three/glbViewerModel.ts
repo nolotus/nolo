@@ -131,8 +131,13 @@ export const resolveGlbSource = (input: {
 
   const ready = (): GlbSourceResolution => ({ state: "ready", url });
 
+  const unsupportedFormatReason = (key: string): string | undefined =>
+    key && Object.hasOwn(UNSUPPORTED_MODEL_FORMATS, key)
+      ? UNSUPPORTED_MODEL_FORMATS[key]
+      : undefined;
+
   const formatReason = (format: string): string =>
-    UNSUPPORTED_MODEL_FORMATS[format] ??
+    unsupportedFormatReason(format) ??
     `当前只支持 .glb 预览；这个文件是 ${format}，不在可预览格式内。`;
 
   // 1. 内容优先：有字节就以魔数为准（这正是「有效 GLB 被扩展名误判」的兜底）。
@@ -143,9 +148,9 @@ export const resolveGlbSource = (input: {
       state: "unsupported-format",
       url,
       format,
-      message: UNSUPPORTED_MODEL_FORMATS[ext]
-        ? UNSUPPORTED_MODEL_FORMATS[ext]
-        : "文件内容不是 GLB 二进制（缺少 glTF 头），无法用 3D 预览打开。",
+      message:
+        unsupportedFormatReason(ext) ??
+        "文件内容不是 GLB 二进制（缺少 glTF 头），无法用 3D 预览打开。",
     };
   }
 
@@ -156,7 +161,7 @@ export const resolveGlbSource = (input: {
   if (ext === "glb") return ready();
 
   // 4. 其它已知 3D 格式：仍进 viewer，失败时给真实原因。
-  if (ext && UNSUPPORTED_MODEL_FORMATS[ext]) {
+  if (unsupportedFormatReason(ext)) {
     return { state: "unsupported-format", url, format: ext, message: formatReason(ext) };
   }
 

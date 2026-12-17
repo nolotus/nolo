@@ -13,6 +13,7 @@
 //     `$NOLO_HOME/connector/`，测试进程因此不会写开发者真实 home。
 import {
   closeSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -198,75 +199,178 @@ function inspectCorruptLock(lockPath: string, now: number = Date.now()): Corrupt
  * 也就是说：不靠「窗口太窄、抢时间赢了也没事」这种运气论，而是靠「读不出就当占用」
  * 把窗口本身变成无害的。
  */
+const CONNECTOR_LOCK_RECLAIM_STALE_MS = 30_000;
+
+function tryUnlinkIfInodeMatches(path: string, expectedIno: number): void {
+  try {
+    const current = statSync(path);
+    if (current.ino !== expectedIno) return;
+    unlinkSync(path);
+  } catch {
+    // Already gone or replaced.
+  }
+}
+
+function createAndWriteLockFile(
+  lockPath: string,
+): { ok: true; ino: number } | { ok: false; error: unknown } {
+  let fd: number;
+  try {
+    fd = openSync(lockPath, "wx");
+  } catch (error) {
+    if (isEexist(error)) return { ok: false, error };
+    throw error;
+  }
+  let ino: number | null = null;
+  let writeFailed = false;
+  try {
+    ino = fstatSync(fd).ino;
+    writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }), "utf8");
+    return { ok: true, ino };
+  } catch (error) {
+    writeFailed = true;
+    throw error;
+  } finally {
+    closeSync(fd);
+    if (writeFailed && ino !== null) {
+      tryUnlinkIfInodeMatches(lockPath, ino);
+    }
+  }
+}
+
+function tryAcquireReclaimLock(reclaimPath: string): (() => void) | null {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const created = createAndWriteLockFile(reclaimPath);
+    if (created.ok) {
+      return () => tryUnlinkIfInodeMatches(reclaimPath, created.ino);
+    }
+    const ownerPid = readLockPid(reclaimPath);
+    if (ownerPid !== null && isProcessAlive(ownerPid)) {
+      return null;
+    }
+    if (ownerPid === null) {
+      try {
+        const stat = statSync(reclaimPath);
+        if (Date.now() - stat.mtimeMs <= CONNECTOR_LOCK_RECLAIM_STALE_MS) {
+          return null;
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") continue;
+        return null;
+      }
+    }
+    // Dead or expired .reclaim lock: atomically quarantine before unlinking.
+    const quarantinePath = `${reclaimPath}.dead.${process.pid}.${Date.now()}`;
+    try {
+      renameSync(reclaimPath, quarantinePath);
+      try {
+        unlinkSync(quarantinePath);
+      } catch {
+        // Best-effort cleanup of quarantined dead reclaim file.
+      }
+    } catch {
+      // Another process already moved or removed it.
+    }
+  }
+  return null;
+}
+
 export function acquireConnectorInstanceLock(
   args: ConnectorInstanceLockArgs,
 ): ConnectorInstanceLockResult {
   const lockPath = connectorInstanceLockPath(args);
   mkdirSync(resolveConnectorStateDir(args), { recursive: true });
 
-  /** 本次是否接管了一个「读不出有效 pid 的坏锁」（给调用方一个可记录的标记）。 */
-  let reclaimed: "corrupt" | undefined;
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let fd: number | null = null;
-    try {
-      fd = openSync(lockPath, "wx");
-    } catch (error) {
-      if (!isEexist(error)) throw error;
-      const ownerPid = readLockPid(lockPath);
-      if (ownerPid !== null) {
-        if (isProcessAlive(ownerPid)) {
-          return { ok: false, pid: ownerPid };
-        }
-        // 正常的陈旧锁：pid 存在但进程已死（被 kill -9 的旧实例）→ 删掉后重试一次。
-        try {
-          unlinkSync(lockPath);
-        } catch {
-          // 已经被别人删了 → 下一轮直接重试。
-        }
-        continue;
-      }
-
-      // 读不出有效 pid：文件为空 / JSON 损坏 / pid 非法。
-      const state = inspectCorruptLock(lockPath);
-      if (state === "gone") {
-        // 锁在我们读它的时候被别的进程删了 → 直接重试打开。
-        continue;
-      }
-      if (state === "fresh") {
-        // fail-closed：无法证明它陈旧，就当它被占着，绝不 unlink。
-        return { ok: false, pid: 0 };
-      }
-      // 有界兜底：坏锁且已超过阈值年龄 → 接管（崩溃残留不该永久挡住机器）。
-      try {
-        unlinkSync(lockPath);
-      } catch {
-        // 已经被别人删了 → 下一轮直接重试。
-      }
-      reclaimed = "corrupt";
-      continue;
-    }
-    try {
-      writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }), "utf8");
-    } finally {
-      closeSync(fd);
-    }
+  // Fast path: atomic O_CREAT|O_EXCL without .reclaim overhead.
+  const direct = createAndWriteLockFile(lockPath);
+  if (direct.ok) {
     return {
       ok: true,
-      release: () => releaseConnectorInstanceLock(lockPath),
-      ...(reclaimed ? { reclaimed } : {}),
+      release: () => releaseConnectorInstanceLock(lockPath, direct.ino),
     };
   }
 
-  // 重试后依然被占用（有人在我们删陈旧锁的间隙抢到了）：报告当前占用者。
+  const initialPid = readLockPid(lockPath);
+  if (initialPid !== null) {
+    if (isProcessAlive(initialPid)) {
+      return { ok: false, pid: initialPid };
+    }
+  } else {
+    const initialState = inspectCorruptLock(lockPath);
+    if (initialState === "fresh") {
+      // fail-closed：无法证明它陈旧，就当它被占着，绝不 unlink。
+      return { ok: false, pid: 0 };
+    }
+    if (initialState === "gone") {
+      const retry = createAndWriteLockFile(lockPath);
+      if (retry.ok) {
+        return {
+          ok: true,
+          release: () => releaseConnectorInstanceLock(lockPath, retry.ino),
+        };
+      }
+    }
+  }
+
+  // Serialize stale/corrupt reclamation behind .reclaim so concurrent reclaimers
+  // cannot unlink a live lock created by the winning process.
+  const releaseReclaim = tryAcquireReclaimLock(`${lockPath}.reclaim`);
+  if (!releaseReclaim) {
+    const ownerPid = readLockPid(lockPath);
+    return { ok: false, pid: ownerPid ?? 0 };
+  }
+
+  try {
+    let reclaimed: "corrupt" | undefined;
+    const ownerPid = readLockPid(lockPath);
+    if (ownerPid !== null) {
+      if (isProcessAlive(ownerPid)) {
+        return { ok: false, pid: ownerPid };
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // Already removed.
+      }
+    } else {
+      const state = inspectCorruptLock(lockPath);
+      if (state === "fresh") {
+        return { ok: false, pid: 0 };
+      }
+      if (state === "expired") {
+        try {
+          unlinkSync(lockPath);
+        } catch {
+          // Already removed.
+        }
+        reclaimed = "corrupt";
+      }
+    }
+
+    const acquired = createAndWriteLockFile(lockPath);
+    if (acquired.ok) {
+      return {
+        ok: true,
+        release: () => releaseConnectorInstanceLock(lockPath, acquired.ino),
+        ...(reclaimed ? { reclaimed } : {}),
+      };
+    }
+  } finally {
+    releaseReclaim();
+  }
+
   const ownerPid = readLockPid(lockPath);
   return { ok: false, pid: ownerPid ?? 0 };
 }
 
-/** 只释放自己持有的锁：文件里的 pid 必须等于本进程，否则不删（可能是别人接管了）。 */
-export function releaseConnectorInstanceLock(lockPath: string): void {
+/** 只释放自己持有的锁：文件里的 pid（及可选 inode）必须匹配，否则不删。 */
+export function releaseConnectorInstanceLock(lockPath: string, expectedIno?: number): void {
   const ownerPid = readLockPid(lockPath);
   if (ownerPid !== process.pid) return;
+  if (expectedIno !== undefined) {
+    tryUnlinkIfInodeMatches(lockPath, expectedIno);
+    return;
+  }
   try {
     unlinkSync(lockPath);
   } catch {

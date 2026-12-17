@@ -853,8 +853,16 @@ export function createNoloAppSdk(config: {
           return res;
         },
         queryAll: async (params = {}, options) => {
-          const maxPages = Math.max(1, Math.min(20, options?.maxPages ?? 10));
-          const pageSize = Math.max(1, Math.min(200, params.limit ?? 200));
+          const rawMaxPages = options?.maxPages;
+          const maxPages =
+            typeof rawMaxPages === "number" && Number.isFinite(rawMaxPages)
+              ? Math.max(1, Math.min(20, Math.floor(rawMaxPages)))
+              : 10;
+          const rawLimit = params.limit;
+          const pageSize =
+            typeof rawLimit === "number" && Number.isFinite(rawLimit)
+              ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+              : 200;
           const allItems: NoloTableRowItem[] = [];
           let totalScanned = 0;
           let cursor: string | undefined = undefined;
@@ -997,6 +1005,12 @@ export function createNoloAppSdk(config: {
   };
 }
 
+function resolveTimeoutMs(rawTimeoutMs: number | undefined, fallbackMs: number): number {
+  return typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+    ? rawTimeoutMs
+    : fallbackMs;
+}
+
 /**
  * Transport 1: HTTP transport for Local Nolo Server, Self-hosted instances, or Server-side tests.
  * Never hardcodes `nolo.chat`; caller provides explicit `baseUrl`.
@@ -1032,13 +1046,15 @@ export function createHttpAppRuntimeTransport(config: {
       const authHeaders = config.getAuthHeaders ? await config.getAuthHeaders() : {};
       const url = `${baseUrl}/api/apps/${encodeURIComponent(config.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(alias)}/${encodeURIComponent(operation)}`;
       const controller = new AbortController();
-      const timeoutMs =
-        options?.timeoutMs ??
-        (isSpaceUpload ? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000) : APP_RUNTIME_DEFAULT_TIMEOUT_MS);
-      const timer =
-        typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
-          ? setTimeout(() => controller.abort(), timeoutMs)
-          : undefined;
+      const defaultTimeoutMs = isSpaceUpload
+        ? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000)
+        : APP_RUNTIME_DEFAULT_TIMEOUT_MS;
+      const timeoutMs = resolveTimeoutMs(options?.timeoutMs, defaultTimeoutMs);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
       const onExternalAbort = () => controller.abort();
       if (options?.signal?.aborted) {
         if (timer !== undefined) clearTimeout(timer);
@@ -1101,8 +1117,11 @@ export function createHttpAppRuntimeTransport(config: {
         return (body?.data ?? body) as T;
       } catch (err) {
         if (err instanceof NoloSdkError) throw err;
-        if ((err as Error)?.name === "AbortError") {
-          throw new NoloSdkError("ABORTED", "Runtime request aborted or timed out");
+        if (timedOut) {
+          throw new NoloSdkError("TIMEOUT", `Runtime request timed out after ${timeoutMs}ms`);
+        }
+        if ((err as Error)?.name === "AbortError" || controller.signal.aborted) {
+          throw new NoloSdkError("ABORTED", "Runtime request aborted");
         }
         throw new NoloSdkError("NETWORK_ERROR", (err as Error)?.message ?? "Runtime request failed");
       } finally {
@@ -1128,16 +1147,21 @@ export function createHttpAppRuntimeTransport(config: {
           const authHeaders = config.getAuthHeaders ? await config.getAuthHeaders() : {};
           const url = `${baseUrl}/api/apps/${encodeURIComponent(config.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(alias)}/${encodeURIComponent(operation)}`;
           const controller = new AbortController();
-          const timeoutMs = options?.timeoutMs ?? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000);
-          const hasValidTimeout =
-            typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0;
-          let timer: ReturnType<typeof setTimeout> | undefined = hasValidTimeout
-            ? setTimeout(() => controller.abort(), timeoutMs)
-            : undefined;
+          const timeoutMs = resolveTimeoutMs(
+            options?.timeoutMs,
+            Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000),
+          );
+          let timedOut = false;
+          let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs);
           const resetTimer = () => {
-            if (!hasValidTimeout) return;
             if (timer !== undefined) clearTimeout(timer);
-            timer = setTimeout(() => controller.abort(), timeoutMs);
+            timer = setTimeout(() => {
+              timedOut = true;
+              controller.abort();
+            }, timeoutMs);
           };
           const onExternalAbort = () => controller.abort();
           if (options?.signal?.aborted) {
@@ -1146,6 +1170,8 @@ export function createHttpAppRuntimeTransport(config: {
           }
           options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
 
+          let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+          let streamCompleted = false;
           try {
             const res = await fetchImpl(url, {
               method: "POST",
@@ -1173,6 +1199,7 @@ export function createHttpAppRuntimeTransport(config: {
             if (!res.body) {
               const body = (await res.json().catch(() => null)) as Record<string, any> | null;
               const data = (body?.data ?? body ?? {}) as NoloAiCompleteResult;
+              streamCompleted = true;
               yield { delta: data.text ?? "", usage: data.usage, finishReason: data.finishReason, done: true };
               return;
             }
@@ -1198,7 +1225,7 @@ export function createHttpAppRuntimeTransport(config: {
               }
               return null;
             };
-            const reader = res.body.getReader();
+            reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
             while (true) {
@@ -1220,15 +1247,32 @@ export function createHttpAppRuntimeTransport(config: {
               const chunk = parseSseLine(trailing);
               if (chunk) yield chunk;
             }
+            streamCompleted = true;
           } catch (err) {
             if (err instanceof NoloSdkError) throw err;
-            if ((err as Error)?.name === "AbortError") {
-              throw new NoloSdkError("ABORTED", "Runtime stream aborted or timed out");
+            if (timedOut) {
+              throw new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
+            }
+            if ((err as Error)?.name === "AbortError" || controller.signal.aborted) {
+              throw new NoloSdkError("ABORTED", "Runtime stream aborted");
             }
             throw new NoloSdkError("NETWORK_ERROR", (err as Error)?.message ?? "Runtime stream failed");
           } finally {
             if (timer !== undefined) clearTimeout(timer);
             options?.signal?.removeEventListener("abort", onExternalAbort);
+            if (!streamCompleted) {
+              controller.abort();
+              if (reader) {
+                await reader.cancel().catch(() => {});
+              }
+            }
+            if (reader) {
+              try {
+                reader.releaseLock();
+              } catch {
+                // Reader already released
+              }
+            }
           }
         },
       };
@@ -1255,6 +1299,7 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
   >();
 
   port.onmessage = (event: MessageEvent) => {
+    if (closed) return;
     const chunkParsed = safeParseAppRuntimeStreamChunk(event.data);
     if (chunkParsed.success) {
       const cmsg = chunkParsed.output;
@@ -1324,27 +1369,26 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
       }
 
       const requestId = `req_${++seq}_${Date.now()}`;
-      const rawTimeoutMs = options?.timeoutMs;
       const defaultTimeoutMs = isSpaceUpload
         ? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000)
         : APP_RUNTIME_DEFAULT_TIMEOUT_MS;
-      const timeoutMs =
-        typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
-          ? rawTimeoutMs
-          : defaultTimeoutMs;
+      const timeoutMs = resolveTimeoutMs(options?.timeoutMs, defaultTimeoutMs);
 
       return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(requestId);
-          reject(new NoloSdkError("TIMEOUT", `Runtime request timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
-
         const onAbort = () => {
           if (!pending.has(requestId)) return;
           pending.delete(requestId);
           clearTimeout(timer);
           reject(new NoloSdkError("ABORTED", "Runtime request aborted"));
         };
+
+        const timer = setTimeout(() => {
+          if (!pending.has(requestId)) return;
+          pending.delete(requestId);
+          options?.signal?.removeEventListener("abort", onAbort);
+          reject(new NoloSdkError("TIMEOUT", `Runtime request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+
         options?.signal?.addEventListener("abort", onAbort, { once: true });
 
         pending.set(requestId, {
@@ -1406,7 +1450,10 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
           }
 
           const requestId = `req_${++seq}_${Date.now()}`;
-          const timeoutMs = options?.timeoutMs ?? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000);
+          const timeoutMs = resolveTimeoutMs(
+            options?.timeoutMs,
+            Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000),
+          );
           const queue: NoloAiStreamChunk[] = [];
           let finished = false;
           let streamErr: Error | null = null;
@@ -1416,6 +1463,25 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
             wake = null;
             fn?.();
           };
+
+          const onAbort = () => {
+            if (!pending.has(requestId)) return;
+            pending.delete(requestId);
+            clearTimeout(entry.timer);
+            streamErr = new NoloSdkError("ABORTED", "Runtime stream aborted");
+            finished = true;
+            notify();
+          };
+
+          const scheduleTimeout = () =>
+            setTimeout(() => {
+              if (!pending.has(requestId)) return;
+              pending.delete(requestId);
+              options?.signal?.removeEventListener("abort", onAbort);
+              streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
+              finished = true;
+              notify();
+            }, timeoutMs);
 
           const entry: {
             resolve: (val: any) => void;
@@ -1435,49 +1501,38 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
               finished = true;
               notify();
             },
-            timer: setTimeout(() => {
-              pending.delete(requestId);
-              streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
-              finished = true;
-              notify();
-            }, timeoutMs),
+            timer: scheduleTimeout(),
             onChunk: (chunk) => {
               queue.push(chunk);
               notify();
             },
             resetTimer: () => {
               clearTimeout(entry.timer);
-              entry.timer = setTimeout(() => {
-                pending.delete(requestId);
-                streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
-                finished = true;
-                notify();
-              }, timeoutMs);
+              entry.timer = scheduleTimeout();
             },
           };
 
-          const onAbort = () => {
-            if (!pending.has(requestId)) return;
-            pending.delete(requestId);
-            clearTimeout(entry.timer);
-            streamErr = new NoloSdkError("ABORTED", "Runtime stream aborted");
-            finished = true;
-            notify();
-          };
           options?.signal?.addEventListener("abort", onAbort, { once: true });
           pending.set(requestId, entry);
 
-          port.postMessage({
-            version: APP_RUNTIME_PROTOCOL_VERSION,
-            type: "nolo:runtime:request",
-            requestId,
-            resourceKind: options?.resourceKind ?? "ai",
-            alias,
-            operation,
-            payload,
-          });
-
           try {
+            try {
+              port.postMessage({
+                version: APP_RUNTIME_PROTOCOL_VERSION,
+                type: "nolo:runtime:request",
+                requestId,
+                resourceKind: options?.resourceKind ?? "ai",
+                alias,
+                operation,
+                payload,
+              });
+            } catch (err) {
+              throw new NoloSdkError(
+                "POST_MESSAGE_FAILED",
+                err instanceof Error ? err.message : "Failed to send runtime stream request",
+              );
+            }
+
             while (true) {
               while (queue.length > 0) {
                 yield queue.shift()!;
@@ -1506,6 +1561,7 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
         entry.reject(new NoloSdkError("CHANNEL_CLOSED", "App runtime channel closed"));
       }
       pending.clear();
+      port.onmessage = null;
       port.close();
     },
   };
@@ -1529,6 +1585,9 @@ export function createMockAppRuntimeTransport(
       payload: Record<string, unknown>,
       options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
     ): Promise<T> {
+      if (options?.signal?.aborted) {
+        throw new NoloSdkError("ABORTED", "Runtime request aborted");
+      }
       return (await handler(alias, operation, payload, options?.resourceKind ?? "table")) as T;
     },
   };

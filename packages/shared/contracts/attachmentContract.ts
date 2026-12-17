@@ -65,10 +65,20 @@ export const hasActiveContentExtension = (
   filename: string | null | undefined,
 ): boolean => {
   if (typeof filename !== "string") return false;
-  const trimmed = filename.trim().replace(/[.\s]+$/, "").toLowerCase();
-  const dotIndex = trimmed.lastIndexOf(".");
+  const segments = filename
+    .split(/[\\/]+/)
+    .filter(
+      (s) =>
+        s.replace(/[\x00-\x1f\x7f\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "").trim().length >
+        0,
+    );
+  const lastSegment = segments.length > 0 ? segments[segments.length - 1]! : "";
+  const normalized = lastSegment
+    .replace(/[\x00-\x1f\x7f\u200E\u200F\u202A-\u202E\u2066-\u2069.\s]+$/g, "")
+    .toLowerCase();
+  const dotIndex = normalized.lastIndexOf(".");
   if (dotIndex < 0) return false;
-  return ACTIVE_CONTENT_EXTENSIONS.has(trimmed.slice(dotIndex));
+  return ACTIVE_CONTENT_EXTENSIONS.has(normalized.slice(dotIndex));
 };
 
 export interface AttachmentContentSecurityPolicy {
@@ -232,7 +242,6 @@ export const AttachmentFileIdSchema = v.pipe(
     "Attachment fileId must not contain path separators or NUL bytes.",
   ),
 );
-export type AttachmentFileId = v.InferOutput<typeof AttachmentFileIdSchema>;
 
 /**
  * Permitted binary transfer mechanisms. Base64-in-JSON is intentionally
@@ -244,12 +253,8 @@ export const AttachmentTransferModeSchema = v.picklist([
   "readableStream",
   "httpStream",
 ]);
-export type AttachmentTransferMode = v.InferOutput<
-  typeof AttachmentTransferModeSchema
->;
 
 export const AttachmentOwnerTypeSchema = v.picklist(["user", "space"]);
-export type AttachmentOwnerType = v.InferOutput<typeof AttachmentOwnerTypeSchema>;
 
 export const AttachmentMetadataSchema = v.object({
   id: NonEmptyString,

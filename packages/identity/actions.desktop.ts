@@ -76,11 +76,22 @@ export const fetchUserProfile = (): LegacyThunk => {
     const snapshot = runtime ? runtime.core.getSnapshot() : null;
     const userId = snapshot?.activeAccountId ?? undefined;
     const token = snapshot?.activeToken ?? null;
+    const sessionGeneration = snapshot?.sessionGeneration;
     const serverUrl = serverUrlOf(getState);
     if (!service || !serverUrl || !token || !userId) {
       throw new Error(SERVICE_UNAVAILABLE);
     }
     const profile = await fetchAccountProfile({ serverUrl, token, userId });
+    if ((runtime as { disposed?: boolean } | null)?.disposed) return profile;
+    const latestSnapshot = runtime ? runtime.core.getSnapshot() : null;
+    if (
+      latestSnapshot &&
+      (latestSnapshot.activeAccountId !== userId ||
+        (sessionGeneration !== undefined &&
+          latestSnapshot.sessionGeneration !== sessionGeneration))
+    ) {
+      return profile;
+    }
     service.updateAccountProfile(profile);
     return profile;
   };
@@ -93,12 +104,12 @@ export const initializeAuth = (): LegacyThunk => {
     if (!service) return { tokens: [] as string[], user: null };
     const result = await service.initialize();
     const runtime = getSessionRuntime(store as object | null);
+    const latestSnapshot = runtime?.core.getSnapshot();
     return {
       ...result,
       user:
-        runtime?.core.getSnapshot().accounts.find(
-          (a: { userId: string }) =>
-            a.userId === runtime.core.getSnapshot().activeAccountId
+        latestSnapshot?.accounts.find(
+          (a: { userId: string }) => a.userId === latestSnapshot.activeAccountId
         ) ?? null,
     };
   };

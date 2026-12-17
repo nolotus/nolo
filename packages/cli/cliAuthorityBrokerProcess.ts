@@ -105,25 +105,91 @@ async function launchBroker(options: BrokerProcessOptions, detached: boolean): P
   }
 }
 
-export async function superviseCliAuthorityBrokerProcess(args: string[]): Promise<void> {
+const MAX_CONSECUTIVE_RESTART_LAUNCH_FAILURES = 5;
+const RESTART_LAUNCH_BASE_DELAY_MS = 500;
+const RESTART_LAUNCH_MAX_DELAY_MS = 5_000;
+
+export type SuperviseBrokerHooks = {
+  launchBroker?: (options: BrokerProcessOptions, detached: boolean) => Promise<ChildProcess>;
+  loadTls?: typeof loadCliAuthorityBrokerTls;
+  createInvoker?: typeof createCliAuthorityBrokerSocketInvoker;
+  signal?: AbortSignal;
+  probeIntervalMs?: number;
+  restartDelayMs?: number;
+  restartBackoffBaseMs?: number;
+  restartBackoffMaxMs?: number;
+  maxRestartLaunchFailures?: number;
+  writeStdout?: (chunk: string) => void;
+};
+
+export async function superviseCliAuthorityBrokerProcess(
+  args: string[],
+  hooks?: SuperviseBrokerHooks,
+): Promise<void> {
   const [endpoint, dbPath, metadataPath, healthPath] = args;
   const options = { endpoint: endpoint ?? "", dbPath, metadataPath, healthPath };
   const logger = getLogger("cli.authorityBroker");
   const stop = new AbortController();
   const requestStop = () => stop.abort();
-  process.once("SIGTERM", requestStop);
-  process.once("SIGINT", requestStop);
-  if (testOwnedBroker()) stopOnParentExit(requestStop);
-  process.stdout.on("error", () => {});
+  const externalSignal = hooks?.signal;
+  if (externalSignal?.aborted) {
+    stop.abort();
+  } else {
+    externalSignal?.addEventListener("abort", requestStop, { once: true });
+  }
+  const attachProcessSignals = !hooks;
+  if (attachProcessSignals) {
+    process.once("SIGTERM", requestStop);
+    process.once("SIGINT", requestStop);
+    if (testOwnedBroker()) stopOnParentExit(requestStop);
+    process.stdout.on("error", () => {});
+  }
+  const launch = hooks?.launchBroker ?? launchBroker;
+  const loadTls = hooks?.loadTls ?? loadCliAuthorityBrokerTls;
+  const createInvoker = hooks?.createInvoker ?? createCliAuthorityBrokerSocketInvoker;
+  const writeStdout = hooks?.writeStdout ?? ((chunk: string) => { process.stdout.write(chunk); });
+  const probeIntervalMs = hooks?.probeIntervalMs ?? 5_000;
+  const restartDelayMs = hooks?.restartDelayMs ?? 1_000;
+  const restartBackoffBaseMs = hooks?.restartBackoffBaseMs ?? RESTART_LAUNCH_BASE_DELAY_MS;
+  const restartBackoffMaxMs = hooks?.restartBackoffMaxMs ?? RESTART_LAUNCH_MAX_DELAY_MS;
+  const maxRestartLaunchFailures = hooks?.maxRestartLaunchFailures ?? MAX_CONSECUTIVE_RESTART_LAUNCH_FAILURES;
   let ready = false;
+  let consecutiveLaunchFailures = 0;
   try {
     if (!metadataPath) throw new Error("Missing authority broker metadata path");
-    const tls = await loadCliAuthorityBrokerTls(metadataPath);
+    const tls = await loadTls(metadataPath);
     while (!stop.signal.aborted) {
-      const child = await launchBroker(options, false);
+      let child: ChildProcess;
+      try {
+        child = await launch(options, false);
+        consecutiveLaunchFailures = 0;
+      } catch (launchError) {
+        if (!ready || stop.signal.aborted) throw launchError;
+        consecutiveLaunchFailures += 1;
+        if (consecutiveLaunchFailures >= maxRestartLaunchFailures) {
+          logger.error("Authority broker worker restart exceeded retry budget", launchError, {
+            endpoint,
+            consecutiveLaunchFailures,
+            maxRestartLaunchFailures,
+          });
+          throw launchError;
+        }
+        const backoffMs = Math.min(
+          restartBackoffMaxMs,
+          restartBackoffBaseMs * (2 ** (consecutiveLaunchFailures - 1)),
+        );
+        logger.warn("Authority broker worker restart failed; retrying after backoff", launchError, {
+          endpoint,
+          consecutiveLaunchFailures,
+          maxRestartLaunchFailures,
+          backoffMs,
+        });
+        await delay(backoffMs, undefined, { signal: stop.signal }).catch(() => {});
+        continue;
+      }
       logger.info("Authority broker worker ready", { endpoint, workerPid: child.pid, supervisorPid: process.pid });
       if (!ready) {
-        process.stdout.write('{"ok":true}\n');
+        writeStdout('{"ok":true}\n');
         ready = true;
       }
       const workerExit = new AbortController();
@@ -134,10 +200,10 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
           resolve();
         }));
       const workerRunning = AbortSignal.any([workerExit.signal, stop.signal]);
-      const invoke = createCliAuthorityBrokerSocketInvoker({ endpoint: options.endpoint, timeoutMs: 2_000, tls });
+      const invoke = createInvoker({ endpoint: options.endpoint, timeoutMs: 2_000, tls });
       let failures = 0;
       while (!workerRunning.aborted && failures < 3) {
-        await delay(5_000, undefined, { signal: workerRunning }).catch(() => {});
+        await delay(probeIntervalMs, undefined, { signal: workerRunning }).catch(() => {});
         if (workerRunning.aborted) break;
         try {
           const health = await invoke({ type: "status" });
@@ -160,17 +226,20 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
       }
       // Only this supervisor's own worker is ever signalled. Wait for it to
       // exit before the next worker attempts to acquire database ownership.
-      if (!stop.signal.aborted) await delay(1_000);
+      if (!stop.signal.aborted) await delay(restartDelayMs, undefined, { signal: stop.signal }).catch(() => {});
     }
   } catch (error) {
     process.exitCode = 1;
     const failure = JSON.stringify({ ok: false, error: describeFailure(error) });
-    if (!ready) process.stdout.write(`${failure}\n`);
+    if (!ready) writeStdout(`${failure}\n`);
     logger.error("Authority broker supervisor stopped", error, { endpoint, ready });
   } finally {
-    process.off("SIGTERM", requestStop);
-    process.off("SIGINT", requestStop);
-    if (testOwnedBroker()) process.stdin.destroy();
+    externalSignal?.removeEventListener("abort", requestStop);
+    if (attachProcessSignals) {
+      process.off("SIGTERM", requestStop);
+      process.off("SIGINT", requestStop);
+      if (testOwnedBroker()) process.stdin.destroy();
+    }
   }
 }
 

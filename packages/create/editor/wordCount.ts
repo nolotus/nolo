@@ -6,6 +6,7 @@ import { Descendant, Node } from "slate";
  * - Each CJK Unified Ideograph (`\u4e00`–`\u9fa5`) counts as 1 word
  */
 export function countTextWords(text: string): number {
+  if (typeof text !== "string" || text.length === 0) return 0;
   let count = 0;
   let inAsciiWord = false;
   for (let i = 0; i < text.length; i++) {
@@ -38,9 +39,11 @@ const blockWordCountCache = new WeakMap<Descendant, number>();
  * only the edited block instead of concatenating and regex-scanning the entire doc.
  */
 export function countSlateWords(nodes: readonly Descendant[]): number {
+  if (!Array.isArray(nodes) || nodes.length === 0) return 0;
   let total = 0;
   for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i]!;
+    const node = nodes[i];
+    if (!node || typeof node !== "object") continue;
     const cached = blockWordCountCache.get(node);
     if (cached !== undefined) {
       total += cached;

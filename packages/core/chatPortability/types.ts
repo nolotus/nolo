@@ -118,3 +118,44 @@ export interface ParsedMemoryCandidate {
   facet?: string;
   resident?: boolean;
 }
+
+export function parseConversationJsonChunks<TEntry>(options: {
+  source: ArchiveSource;
+  jsonTexts: readonly string[];
+  filePrefix: string;
+  label: string;
+  extractEntries: (parsed: unknown, index: number, warnings: ParseWarning[]) => readonly TEntry[];
+  parseEntry: (entry: TEntry, warnings: ParseWarning[]) => PortableConversation | null;
+}): ImportParseResult {
+  const conversations: PortableConversation[] = [];
+  const warnings: ParseWarning[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < options.jsonTexts.length; i += 1) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(options.jsonTexts[i]);
+    } catch {
+      warnings.push({
+        code: "INVALID_JSON",
+        file: `${options.filePrefix}[${i}]`,
+        message: `Failed to parse ${options.label} JSON chunk #${i}`,
+      });
+      continue;
+    }
+
+    for (const entry of options.extractEntries(parsed, i, warnings)) {
+      const conv = options.parseEntry(entry, warnings);
+      if (!conv || seen.has(conv.externalId)) continue;
+      seen.add(conv.externalId);
+      conversations.push(conv);
+    }
+  }
+
+  return {
+    source: options.source,
+    conversations,
+    memories: [],
+    warnings,
+  };
+}

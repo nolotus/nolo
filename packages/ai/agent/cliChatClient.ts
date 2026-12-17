@@ -137,38 +137,6 @@ export async function closeCliChatSession(
   return response.json();
 }
 
-export async function runCliChatTurnNonStreaming(
-  thunkApi: any,
-  args: CliChatRequestBase & {
-    prompt: string;
-    sessionId: string;
-  },
-  signal?: AbortSignal,
-) {
-  const response = await postCliChat(
-    thunkApi,
-    {
-      action: "turn" satisfies CliChatAction,
-      sessionId: args.sessionId,
-      prompt: args.prompt,
-      model: args.model,
-      cliProvider: args.cliProvider,
-      systemPrompt: args.systemPrompt,
-      reasoningEffort: args.reasoningEffort,
-      temperature: args.temperature,
-      topP: args.topP,
-      frequencyPenalty: args.frequencyPenalty,
-      presencePenalty: args.presencePenalty,
-      maxTokens: args.maxTokens,
-      enableThinking: args.enableThinking,
-      thinkingBudget: args.thinkingBudget,
-      ...pickCliChatParityFields(args),
-      stream: false,
-    },
-    signal,
-  );
-  return response.json();
-}
 
 export function createCliChatTurnStream(
   thunkApi: any,

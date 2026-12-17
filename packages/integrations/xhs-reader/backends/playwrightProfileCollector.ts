@@ -408,29 +408,33 @@ export async function collectProfilePage(
   diagnostic.initialStatePresent = !!initialState;
   diagnostic.initialStateNoteCount = countNotesInState(initialState);
 
+  const mergeInitialStateIntoCollector = (
+    state: unknown,
+    url: string,
+    target: typeof collectorState,
+    shouldUpdateProfile: boolean,
+  ) => {
+    const raw = state as Record<string, unknown>;
+    const userContainer = raw.user as Record<string, unknown> | undefined;
+    const userPageData = unwrapReactiveValue(
+      userContainer?.userPageData ?? raw.userPageData,
+    ) as Record<string, unknown> | undefined;
+    if (userPageData && shouldUpdateProfile) {
+      target.profile = normalizeProfileState(
+        { userPageData: userPageData as any },
+        extractUserId(url),
+      );
+    }
+    for (const note of extractNotesFromState(state)) {
+      target.noteMap.set(note.noteId, note);
+    }
+  };
+
   if (initialState) {
-    const rawState = initialState as Record<string, unknown>;
 
     // Extract profile info — try real path (state.user.userPageData) first,
     // then flat path (state.userPageData) for backward compat with test fakes.
-    const userContainer = rawState.user as Record<string, unknown> | undefined;
-    const userPageData = unwrapReactiveValue(
-      userContainer?.userPageData ?? rawState.userPageData,
-    ) as Record<string, unknown> | undefined;
-
-    if (userPageData) {
-      const userId = extractUserId(profileUrl);
-      collectorState.profile = normalizeProfileState(
-        { userPageData: userPageData as any },
-        userId,
-      );
-    }
-
-    // Extract initial notes from __INITIAL_STATE__
-    const noteList = extractNotesFromState(initialState);
-    for (const note of noteList) {
-      collectorState.noteMap.set(note.noteId, note);
-    }
+    mergeInitialStateIntoCollector(initialState, profileUrl, collectorState, true);
   }
 
   // If no profile from state, create a minimal one from URL
@@ -488,22 +492,12 @@ export async function collectProfilePage(
     await waitForInitialProfileState(page, earlyBlocker ? 1_000 : 12_000);
     const lateState = await readSerializableInitialState(page);
     if (lateState) {
-      const rawState = lateState as Record<string, unknown>;
-      const userContainer = rawState.user as Record<string, unknown> | undefined;
-      const userPageData = unwrapReactiveValue(
-        userContainer?.userPageData ?? rawState.userPageData,
-      ) as Record<string, unknown> | undefined;
-      if (userPageData && !collectorState.profile?.nickname) {
-        const userId = extractUserId(profileUrl);
-        collectorState.profile = normalizeProfileState(
-          { userPageData: userPageData as any },
-          userId,
-        );
-      }
-      const lateNotes = extractNotesFromState(lateState);
-      for (const note of lateNotes) {
-        collectorState.noteMap.set(note.noteId, note);
-      }
+      mergeInitialStateIntoCollector(
+        lateState,
+        profileUrl,
+        collectorState,
+        !collectorState.profile?.nickname,
+      );
       diagnostic.initialStatePresent = true;
       diagnostic.initialStateNoteCount = Math.max(
         diagnostic.initialStateNoteCount ?? 0,

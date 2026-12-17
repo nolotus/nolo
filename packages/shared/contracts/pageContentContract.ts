@@ -13,7 +13,6 @@ export const PAGE_CONTENT_MAX_BYTES = 1 * 1024 * 1024; // 1 MiB per write
 export const PAGE_EMBED_MAX_DEPTH = 3;
 export const PAGE_EMBED_HARD_MAX_DEPTH = 5;
 export const PAGE_EMBED_MAX_RESOURCES = 24;
-export const PAGE_EMBED_MAX_NODES = 2000;
 
 export const PageKeySchema = v.pipe(
   v.string(),
@@ -133,61 +132,8 @@ export type PageEmbedResourceRef = v.InferOutput<
   typeof PageEmbedResourceRefSchema
 >;
 
-export const PageEmbedBudgetSchema = v.object({
-  maxDepth: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(PAGE_EMBED_HARD_MAX_DEPTH),
-    ),
-    PAGE_EMBED_MAX_DEPTH,
-  ),
-  maxResources: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(PAGE_EMBED_MAX_RESOURCES),
-    ),
-    PAGE_EMBED_MAX_RESOURCES,
-  ),
-  maxNodes: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(PAGE_EMBED_MAX_NODES),
-    ),
-    PAGE_EMBED_MAX_NODES,
-  ),
-});
-
-export const PageEmbedResolutionContextSchema = v.object({
-  ancestorKeys: v.array(NonEmptyString),
-  depth: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  resolvedCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  maxDepth: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(PAGE_EMBED_HARD_MAX_DEPTH),
-    ),
-    PAGE_EMBED_MAX_DEPTH,
-  ),
-  maxResources: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(PAGE_EMBED_MAX_RESOURCES),
-    ),
-    PAGE_EMBED_MAX_RESOURCES,
-  ),
-});
-
 export type PageEmbedGuardErrorCode =
+  | "EMBED_INVALID_TARGET"
   | "EMBED_CYCLE_DETECTED"
   | "EMBED_MAX_DEPTH_EXCEEDED"
   | "EMBED_RESOURCE_BUDGET_EXCEEDED";
@@ -217,8 +163,20 @@ export const validatePageEmbedExpansion = (input: {
   maxDepth?: number;
   maxResources?: number;
 }): PageEmbedExpansionDecision => {
-  const targetKey = input.targetKey.trim();
-  const normalizedAncestors = input.ancestorKeys.map((key) => key.trim());
+  const targetKey = typeof input.targetKey === "string" ? input.targetKey.trim() : "";
+  if (!targetKey) {
+    return {
+      allowed: false,
+      code: "EMBED_INVALID_TARGET",
+      message: "Embed target key must be a non-empty string.",
+    };
+  }
+  const normalizedAncestors = Array.isArray(input.ancestorKeys)
+    ? input.ancestorKeys
+        .filter((key): key is string => typeof key === "string")
+        .map((key) => key.trim())
+        .filter(Boolean)
+    : [];
   const rawMaxDepth = Number.isFinite(input.maxDepth) ? input.maxDepth! : PAGE_EMBED_MAX_DEPTH;
   const maxDepth = Math.min(Math.max(1, Math.floor(rawMaxDepth)), PAGE_EMBED_HARD_MAX_DEPTH);
   const rawMaxResources = Number.isFinite(input.maxResources)
@@ -290,11 +248,27 @@ export const detectPageEmbedCycles = (
     : PAGE_EMBED_MAX_RESOURCES;
   const maxResources = Math.min(Math.max(1, Math.floor(rawMaxResources)), PAGE_EMBED_MAX_RESOURCES);
 
+  const normalizedRoot = typeof rootKey === "string" ? rootKey.trim() : "";
+  if (!normalizedRoot) {
+    return {
+      ok: true,
+      cycles: [],
+      maxDepthExceeded: false,
+      budgetExceeded: false,
+      visitedCount: 0,
+    };
+  }
+
   const getNeighbors = (key: string): readonly string[] => {
-    if (edges instanceof Map) return edges.get(key) ?? [];
-    return Object.prototype.hasOwnProperty.call(edges, key)
-      ? ((edges as Record<string, readonly string[]>)[key] ?? [])
-      : [];
+    if (!edges || typeof edges !== "object") return [];
+    if (edges instanceof Map) {
+      const list = edges.get(key);
+      return Array.isArray(list) ? list : [];
+    }
+    const list = Object.prototype.hasOwnProperty.call(edges, key)
+      ? (edges as Record<string, readonly string[]>)[key]
+      : undefined;
+    return Array.isArray(list) ? list : [];
   };
 
   const cycles: string[][] = [];
@@ -304,7 +278,9 @@ export const detectPageEmbedCycles = (
 
   const walk = (nodeKey: string, path: string[], depth: number) => {
     const neighbors = getNeighbors(nodeKey);
-    for (const target of neighbors) {
+    for (const rawTarget of neighbors) {
+      const target = typeof rawTarget === "string" ? rawTarget.trim() : "";
+      if (!target) continue;
       if (path.includes(target)) {
         cycles.push([...path, target]);
         continue;
@@ -324,7 +300,7 @@ export const detectPageEmbedCycles = (
     }
   };
 
-  walk(rootKey, [rootKey], 0);
+  walk(normalizedRoot, [normalizedRoot], 0);
 
   return {
     ok: cycles.length === 0 && !maxDepthExceeded && !budgetExceeded,

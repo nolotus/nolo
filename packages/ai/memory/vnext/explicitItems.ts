@@ -15,7 +15,7 @@ export async function loadExplicitMemoryItems(db: any, owner: MemoryOwnerRef): P
   });
 }
 
-function projectExplicitMemoryItem(state: MemoryStateVNext, owner: MemoryOwnerRef): MemoryItem | undefined {
+export function projectExplicitMemoryItem(state: MemoryStateVNext, owner: MemoryOwnerRef): MemoryItem | undefined {
   if (state.retiredAt || state.facet !== "explicit-memory") return;
   const v = state.value as Record<string, unknown>;
   if (!v || !["episodic", "semantic", "procedural"].includes(String(v.kind))) return;

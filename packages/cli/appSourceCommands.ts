@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { APP_CREATION_SPEC_MARKDOWN } from "core/appCreationSpec";
 import {
+  assertNoPrototypePollutionKeys,
   cliApiRequest,
   encodeAppPathSegment as enc,
   formatFields,
@@ -105,6 +106,7 @@ export async function runAppSourceCommand(
         message: { flag: "--message", type: "string" },
         idempotencyKey: { flag: "--idempotency-key", type: "string" },
       });
+      assertNoPrototypePollutionKeys(body.operations, "--ops");
       const data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/source`, method: "POST", body });
       outputResult(data, jsonFlag, () => {
         process.stdout.write(`Updated app ${appId} source -> commit ${String(data.commit ?? "-")}\n`);

@@ -15,7 +15,22 @@ export const chargeTokenUsageWithLedger = async (opts: {
   allowBuyerNegative?: boolean;
   nowMs?: number;
 }): Promise<TokenUsageChargeResult> => {
-  const txId = opts.txId ?? `token-${opts.tokenKey}`;
+  const normalizedTokenKey =
+    typeof opts.tokenKey === "string" ? opts.tokenKey.trim() : "";
+  const explicitTxId =
+    typeof opts.txId === "string" && opts.txId.trim() ? opts.txId.trim() : undefined;
+  const txId = explicitTxId ?? `token-${normalizedTokenKey}`;
+
+  if (!normalizedTokenKey) {
+    return {
+      success: false,
+      status: "ledger_rejected",
+      userId: typeof opts.userId === "string" ? opts.userId : "",
+      tokenKey: typeof opts.tokenKey === "string" ? opts.tokenKey : "",
+      txId,
+      error: "Invalid tokenKey",
+    };
+  }
   const record =
     opts.tokenRecord && typeof opts.tokenRecord === "object"
       ? (opts.tokenRecord as { cost?: unknown; userId?: unknown })

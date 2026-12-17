@@ -47,11 +47,9 @@ function resolveSendToHost(): SendToHost | null {
  * completion receipt. Returns false on synchronous failure; never accepts a
  * non-allowlisted target.
  */
-export function openDesktopAccountPage(target: DesktopAccountTarget): boolean {
-  const url = DESKTOP_ACCOUNT_ALLOWLIST[target];
+function dispatchDesktopBrowserAction(url: unknown): boolean {
   const message = buildDesktopBrowserActionMessage(url);
   if (!message) return false;
-
   try {
     const sendToHost = resolveSendToHost();
     if (sendToHost) {
@@ -59,6 +57,8 @@ export function openDesktopAccountPage(target: DesktopAccountTarget): boolean {
       return true;
     }
     if (typeof window !== "undefined" && typeof window.open === "function") {
+      // HTML spec: window.open(..., "noopener,noreferrer") always returns null even
+      // when the tab opens; treat a non-throwing call with canonical message.url as issued.
       window.open(message.url, "_blank", "noopener,noreferrer");
       return true;
     }
@@ -68,25 +68,15 @@ export function openDesktopAccountPage(target: DesktopAccountTarget): boolean {
   return false;
 }
 
+export function openDesktopAccountPage(target: DesktopAccountTarget): boolean {
+  if (!Object.prototype.hasOwnProperty.call(DESKTOP_ACCOUNT_ALLOWLIST, target)) {
+    return false;
+  }
+  return dispatchDesktopBrowserAction(DESKTOP_ACCOUNT_ALLOWLIST[target]);
+}
+
 /** Open only a protocol-validated browser authorization URL. Host checks again. */
 export function openDesktopAuthorizationPage(url: unknown): boolean {
   if (!isDesktopAuthorizationUrl(url)) return false;
-  const message = buildDesktopBrowserActionMessage(url);
-  if (!message) return false;
-  try {
-    const send = resolveSendToHost();
-    if (send) {
-      send(message);
-      return true;
-    }
-    if (typeof window === "undefined" || typeof window.open !== "function") {
-      return false;
-    }
-    // HTML spec: window.open(..., "noopener,noreferrer") always returns null even
-    // when the tab opens; treat a non-throwing call with canonical message.url as issued.
-    window.open(message.url, "_blank", "noopener,noreferrer");
-    return true;
-  } catch {
-    return false;
-  }
+  return dispatchDesktopBrowserAction(url);
 }

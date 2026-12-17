@@ -161,7 +161,36 @@ export function scrollTopFromScrollbarDrag(
 }
 
 /**
+ * 滑块字形：U+2595 RIGHT ONE EIGHTH BLOCK。只占单元格最右 1/8，多行滑块
+ * 在等宽字体下纵向无缝连成一条贴右边缘的细线，观感接近终端/系统原生的
+ * overlay 细滚动条；轨道不画任何字形（空格），整列只有滑块可见。
+ */
+const SCROLLBAR_THUMB_GLYPH = "\u2595";
+/** 轨道字形：空格（不可见轨道）。仍需逐帧写出，用来覆盖上一帧的滑块。 */
+export const SCROLLBAR_TRACK_GLYPH = " ";
+
+/**
+ * 按已算好的几何渲染单行滚动条字符（纯函数）。geom 为 null（无需滚动）
+ * 时返回空格；可滚动时滑块行返回细竖条、轨道行返回空格——轨道与“无滚动条”
+ * 字形相同，调用方须按 geom 是否为 null（而非字形）区分可滚动行。
+ * 不再画端帽：细竖条本身已足够安静，端帽的横向笔画反而打断竖线。
+ * 渲染入口应每帧只算一次 geom 再逐行调用。
+ */
+export function renderScrollbarRowWithGeometry(
+  rowIndex: number,
+  geom: ScrollbarGeometry | null,
+): string {
+  if (!geom) return " ";
+  if (rowIndex >= geom.thumbTop && rowIndex < geom.thumbBottom) {
+    return SCROLLBAR_THUMB_GLYPH;
+  }
+  return SCROLLBAR_TRACK_GLYPH;
+}
+
+/**
  * 渲染滚动条的单行缩略字符。totalLines <= visibleHeight 时返回空格（无滚动条）。
+ * 薄封装：内部调用 computeScrollbarGeometry；逐行渲染热路径应改用
+ * renderScrollbarRowWithGeometry 避免每行重算。
  */
 export function renderScrollbarRow(
   rowIndex: number,
@@ -169,10 +198,8 @@ export function renderScrollbarRow(
   totalLines: number,
   scrollTop: number
 ): string {
-  const geom = computeScrollbarGeometry(visibleHeight, totalLines, scrollTop);
-  if (!geom) return " ";
-  if (rowIndex >= geom.thumbTop && rowIndex < geom.thumbBottom) {
-    return "█";
-  }
-  return "│";
+  return renderScrollbarRowWithGeometry(
+    rowIndex,
+    computeScrollbarGeometry(visibleHeight, totalLines, scrollTop),
+  );
 }

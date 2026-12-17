@@ -100,13 +100,21 @@ export function computeVisibleWindow(args: {
   total: number;
   maxVisible?: number;
 }) {
-  const maxVisible = Math.max(1, args.maxVisible ?? DEFAULT_MAX_VISIBLE);
-  if (args.total <= maxVisible) {
-    return { start: 0, end: args.total, maxVisible };
+  const rawMax = args.maxVisible;
+  const maxVisible =
+    typeof rawMax === "number" && Number.isFinite(rawMax)
+      ? Math.max(1, Math.floor(rawMax))
+      : DEFAULT_MAX_VISIBLE;
+  const total = Number.isFinite(args.total) ? Math.max(0, Math.floor(args.total)) : 0;
+  if (total <= maxVisible) {
+    return { start: 0, end: total, maxVisible };
   }
-  let start = Math.max(0, args.selectedIndex - Math.floor(maxVisible / 2));
-  if (start + maxVisible > args.total) {
-    start = args.total - maxVisible;
+  const safeSelected = Number.isFinite(args.selectedIndex)
+    ? Math.min(Math.max(Math.floor(args.selectedIndex), 0), total - 1)
+    : 0;
+  let start = Math.max(0, safeSelected - Math.floor(maxVisible / 2));
+  if (start + maxVisible > total) {
+    start = total - maxVisible;
   }
   return { start, end: start + maxVisible, maxVisible };
 }
@@ -220,7 +228,7 @@ export function outputIsTty(output: NodeJS.WritableStream): boolean {
   );
 }
 
-export function clearRenderedLines(output: NodeJS.WritableStream, lineCount: number) {
+function clearRenderedLines(output: NodeJS.WritableStream, lineCount: number) {
   if (!outputIsTty(output) || lineCount <= 0) return;
   for (let index = 0; index < lineCount; index += 1) {
     output.write("\x1b[1A\x1b[2K");
@@ -677,10 +685,11 @@ export async function runSelectDialog<T extends SelectDialogItem>(args: {
   let filterQuery = "";
   const indexedItems = items.map((item, index) => ({ item, index }));
   let filteredEntries = indexedItems;
-  let selectedIndex = Math.min(
-    Math.max(args.initialIndex ?? 0, 0),
-    filteredEntries.length - 1
-  );
+  const rawInitial = args.initialIndex;
+  let selectedIndex =
+    typeof rawInitial === "number" && Number.isFinite(rawInitial)
+      ? Math.min(Math.max(Math.floor(rawInitial), 0), filteredEntries.length - 1)
+      : 0;
   const output = args.output ?? process.stdout;
   const input = args.input ?? process.stdin;
   const readKey =

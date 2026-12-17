@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { dlopen } from "bun:ffi";
 import { isRecord } from "core/isRecord";
 import { isLoopbackHostname } from "core/localOrigins";
+import { parseDesktopStartupFlags } from "core/desktop/desktopAutostartTypes";
 import {
   buildDesktopUpdateShutdownStatusEntry,
   writeDesktopUpdateShutdownStatus,
@@ -81,6 +82,7 @@ import {
 } from "./desktopNotificationsAndDock";
 
 const desktopEntrypointArgs = process.argv.slice(2);
+const desktopStartupFlags = parseDesktopStartupFlags(desktopEntrypointArgs);
 const EXTERNAL_READER_CHILD_REQUEST_ENV = "NOLO_EXTERNAL_READER_CHILD_REQUEST";
 
 const DESKTOP_CLI_COMMAND_ROOTS = new Set([
@@ -1411,6 +1413,9 @@ process.env.NOLO_DESKTOP = "1";
 // server 子进程（Windows 打包）与 in-process server 共用：updater 快照据此
 // 读取/清除持久化的「更新退出交接失败」状态（core/desktop/desktopUpdateShutdownStatus）。
 process.env.NOLO_DESKTOP_CHANNEL_DIR = desktopChannelDir;
+process.env.NOLO_DESKTOP_CHANNEL = channel;
+process.env.NOLO_DESKTOP_PACKAGED_RESOURCES_DIR = PACKAGED_RESOURCES_DIR;
+process.env.NOLO_DESKTOP_IS_DEV = isDev ? "1" : "0";
 let desktopAuthorityStorage: Awaited<ReturnType<typeof bootstrapDesktopAuthorityStorage>>;
 try {
   desktopAuthorityStorage = await bootstrapDesktopAuthorityStorage({
@@ -1599,10 +1604,9 @@ if (isHeadlessProbe) {
 }
 
 let desktopLocalConnector: { stop?: (reason?: string) => void } = {};
-if (!serverChild) {
-  const { startDesktopLocalConnector } = await import("./localConnector");
-  desktopLocalConnector = await startDesktopLocalConnector({ channel });
-}
+let desktopLocalConnectorStarted = false;
+let desktopUpdateInitialTimer: ReturnType<typeof setTimeout> | undefined;
+let desktopUpdatePeriodicTimer: ReturnType<typeof setInterval> | undefined;
 let desktopTrayAndShortcuts: DesktopTrayAndShortcutsHandle | undefined;
 let desktopNotificationsAndDock: DesktopNotificationsAndDockHandle | undefined;
 let lastServerChildStop: ServerChildStopOutcome | null = null;
@@ -1618,6 +1622,14 @@ const shutdownDesktop = (reason: string) => {
       desktopHostIpcServer = undefined;
       await noloBrowserRpcServer?.close().catch(() => {});
       noloBrowserRpcServer = undefined;
+      if (desktopUpdateInitialTimer) {
+        clearTimeout(desktopUpdateInitialTimer);
+        desktopUpdateInitialTimer = undefined;
+      }
+      if (desktopUpdatePeriodicTimer) {
+        clearInterval(desktopUpdatePeriodicTimer);
+        desktopUpdatePeriodicTimer = undefined;
+      }
       desktopNotificationsAndDock?.dispose();
       desktopTrayAndShortcuts?.dispose();
       desktopLocalConnector.stop?.(reason);
@@ -1731,6 +1743,14 @@ const adjustFrameForSave = process.platform === "linux"
 if (isSmokeProbe) {
   console.log("[desktop] smoke probe mode enabled");
 }
+if (desktopStartupFlags.startMinimized && !isSmokeProbe && !isHeadlessProbe) {
+  try {
+    (mainWindow as any).minimize?.();
+    desktopDiag("window:autostart-minimized", "minimized mainWindow on autostart");
+  } catch (error) {
+    console.warn("[desktop] failed to minimize main window on autostart", error);
+  }
+}
 focusMainWindow = () => {
   try {
     if (typeof (mainWindow as any).isMinimized === "function" && (mainWindow as any).isMinimized()) {
@@ -1773,6 +1793,24 @@ if (!isSmokeProbe && !isHeadlessProbe) {
 setupDesktopNavigationMenu(mainWindow as any);
 attachDesktopHostMessageBridge(mainWindow as any);
 installDesktopApiRequestBridge(mainWindow as any);
+if (!serverChild && !desktopLocalConnectorStarted) {
+  desktopLocalConnectorStarted = true;
+  // Non-blocking: start local connector after BrowserWindow creation so cold boot
+  // reaches first paint without waiting for connector initialization.
+  void (async () => {
+    try {
+      const { startDesktopLocalConnector } = await import("./localConnector");
+      const handle = await startDesktopLocalConnector({ channel });
+      if (shutdownDesktopPromise) {
+        handle.stop?.("shutdown-during-connector-start");
+        return;
+      }
+      desktopLocalConnector = handle;
+    } catch (error) {
+      console.warn("[desktop] failed to start desktop local connector", error);
+    }
+  })();
+}
 desktopTrayAndShortcuts = setupDesktopTrayAndShortcuts({
   electrobunApi: electrobunApi as any,
   disabled: isSmokeProbe || isHeadlessProbe,
@@ -1902,33 +1940,54 @@ if (desktopE2eScriptPath) {
   });
 }
 
-const scheduleInitialUpdateCheck = () => {
+const DEFAULT_DESKTOP_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+const triggerBackgroundUpdateCheck = async (trigger: "initial" | "periodic") => {
+  if (shutdownDesktopPromise) return;
+  try {
+    const response = await fetch(`${serverUrl}/api/desktop-updater`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: serverUrl,
+      },
+      body: JSON.stringify({ action: "check" }),
+    });
+    if (!response.ok && response.status !== 409) {
+      console.warn(`[desktop] ${trigger} update check returned HTTP ${response.status}`);
+    }
+  } catch (error) {
+    console.error(`[desktop] ${trigger} update check failed`, error);
+  }
+};
+
+const scheduleDesktopUpdateChecks = () => {
   if (isDev || isSmokeProbe || isHeadlessProbe) return;
   // 检查可以自动进行；下载与安装始终由用户在设置页或工具栏显式触发。
   // 统一经由 /api/desktop-updater 走 desktopUpdaterCoordinator 串行锁：
   // 1) 不会与用户手动点击检查/下载竞态或清空 statusHistory；
   // 2) Windows 上 serverChild 内的 coordinator 也能直接拿到最新检查状态。
-  const delayMs = Number(process.env.NOLO_DESKTOP_UPDATE_CHECK_DELAY_MS ?? 12000);
-  setTimeout(async () => {
-    try {
-      const response = await fetch(`${serverUrl}/api/desktop-updater`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: serverUrl,
-        },
-        body: JSON.stringify({ action: "check" }),
-      });
-      if (!response.ok) {
-        console.warn(`[desktop] initial update check returned HTTP ${response.status}`);
-      }
-    } catch (error) {
-      console.error("[desktop] initial update check failed", error);
-    }
-  }, Math.max(0, delayMs));
+  const delayRaw = Number(process.env.NOLO_DESKTOP_UPDATE_CHECK_DELAY_MS ?? 12000);
+  const delayMs = Number.isFinite(delayRaw) ? Math.max(0, delayRaw) : 12000;
+  desktopUpdateInitialTimer = setTimeout(() => {
+    desktopUpdateInitialTimer = undefined;
+    void triggerBackgroundUpdateCheck("initial");
+  }, delayMs);
+  desktopUpdateInitialTimer.unref?.();
+
+  const intervalRaw = Number(
+    process.env.NOLO_DESKTOP_UPDATE_CHECK_INTERVAL_MS ?? DEFAULT_DESKTOP_UPDATE_CHECK_INTERVAL_MS,
+  );
+  if (Number.isFinite(intervalRaw) && intervalRaw > 0) {
+    const intervalMs = Math.max(60_000, intervalRaw);
+    desktopUpdatePeriodicTimer = setInterval(() => {
+      void triggerBackgroundUpdateCheck("periodic");
+    }, intervalMs);
+    desktopUpdatePeriodicTimer.unref?.();
+  }
 };
 
-scheduleInitialUpdateCheck();
+scheduleDesktopUpdateChecks();
 
 isDesktopBootReady = true;
 desktopDiag("boot:ready", "desktop boot ready", {

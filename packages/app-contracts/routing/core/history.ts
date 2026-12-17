@@ -273,8 +273,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       writeHistory("REPLACE", to, state, writeOptions);
     },
     go(delta) {
-      if (!win || disposed) return;
-      win.history.go(delta);
+      if (!win || disposed || !Number.isFinite(delta)) return;
+      win.history.go(Math.trunc(delta));
     },
     back() {
       if (!win || disposed) return;

@@ -185,6 +185,9 @@ export const buildSkillPackageManifest = (
     seen.add(file.path);
 
     const isText = typeof file.content === "string";
+    if (!isText && !(file.content instanceof Uint8Array)) {
+      fail("invalid_content", `invalid skill file content: ${file.path}`);
+    }
     const bytes = isText
       ? Buffer.from(file.content as string, "utf8")
       : Buffer.from(file.content as Uint8Array);

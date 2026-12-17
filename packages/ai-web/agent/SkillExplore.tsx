@@ -1,5 +1,5 @@
 import { useRouteStylesheet } from "render/web/useRouteStylesheet";
-import { useEnabledSkills, useUserPreferencesActions, useUserPreferencesSession } from "app/settings/userPreferencesStore";
+import { useEnabledSkills, useLastWriteFailure, useUserPreferencesActions, useUserPreferencesSession } from "app/settings/userPreferencesStore";
 import React, {
   useId,
   useMemo,
@@ -24,12 +24,9 @@ import {
   ShieldCheck as LuShieldCheck,
   FileText as LuFileText,
 } from "lucide-react";
-import { useAppSelector } from "app/store";
-import { useLastWriteFailure } from "app/settings/userPreferencesStore";
 import { isAccountOnDemandWorkflowSkill } from "ai/skills/userSkills";
 import type { BuiltinSkillEntry } from "ai/skills/builtinSkillRegistry";
 import {
-  filterBuiltinSkills,
   getBuiltinSkillDirectory,
   getVisibleSkillDirectory,
   getSkillDependencies,

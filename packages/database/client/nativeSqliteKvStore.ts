@@ -144,7 +144,7 @@ export function buildRangeClause(
   return { where, params, limit: normalizeLimit(options.limit) };
 }
 
-export function buildPrefixUpperBound(prefix: string): string {
+function buildPrefixUpperBound(prefix: string): string {
   const lastCharCode = prefix.charCodeAt(prefix.length - 1);
   return `${prefix.slice(0, -1)}${String.fromCharCode(lastCharCode + 1)}`;
 }
@@ -187,7 +187,7 @@ function createSnapshotIterator<V>(
       return { done: false, value: entries[index++]! };
     },
     async nextv(size: number): Promise<Array<[string, V]>> {
-      if (closed || size <= 0) return [];
+      if (closed || !Number.isFinite(size) || size <= 0) return [];
       const entries = await ensureLoaded();
       if (closed || index >= entries.length) {
         closed = true;
@@ -213,10 +213,12 @@ function createSnapshotIterator<V>(
     },
     async return(): Promise<IteratorResult<[string, V]>> {
       closed = true;
+      loaded = null;
       return { done: true, value: undefined };
     },
     async close(): Promise<void> {
       closed = true;
+      loaded = null;
     },
   };
   return iterator;
@@ -445,9 +447,9 @@ export class NativeSqliteKvStore<V = any> implements ClientKvStore<V> {
         if (this.explicitlyClosed) return;
       }
       if (this.onBeforeReady && !this.beforeReadyRan) {
-        this.beforeReadyRan = true;
         await this.onBeforeReady(this);
         if (this.explicitlyClosed) return;
+        this.beforeReadyRan = true;
       }
       this._status = "open";
     })().finally(() => {
@@ -770,7 +772,7 @@ function createOpSqliteBackend(): NativeSqliteRawBackend {
         const keys = (rows?.rows ?? []).map((r: any) => String(r.key));
         if (keys.length === 0) return;
         await db.executeBatch(
-          keys.map((k: string) => [`DELETE FROM ${NATIVE_SQLITE_TABLE} WHERE key = ?`, k]) as any,
+          keys.map((k: string) => [`DELETE FROM ${NATIVE_SQLITE_TABLE} WHERE key = ?`, [k]]) as any,
         );
         return;
       }
@@ -895,11 +897,4 @@ export function createMemoryBackend(): NativeSqliteRawBackend {
   function m_set(m: Map<string, string>, k: string, v: string) {
     m.set(k, v);
   }
-}
-
-export function createClientKvStoreFromNativeSqlite(
-  location: string,
-  options?: NativeSqliteKvStoreOptions,
-): ClientKvStore<any> {
-  return new NativeSqliteKvStore(location, options);
 }

@@ -56,12 +56,19 @@ function writeStoredTokens(tokens: readonly string[]): void {
   }
 }
 
+const DESKTOP_SESSION_FETCH_TIMEOUT_MS = 5_000;
+
 async function readDesktopSessionTokens(): Promise<string[]> {
   if (!isDesktopWebView() || typeof fetch !== "function") return [];
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), DESKTOP_SESSION_FETCH_TIMEOUT_MS)
+    : undefined;
   try {
     const response = await fetch("/api/desktop/auth/session", {
       method: "GET",
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!response.ok) return [];
     const data = (await response.json().catch(() => ({}))) as {
@@ -72,6 +79,8 @@ async function readDesktopSessionTokens(): Promise<string[]> {
     // Anonymous, locally usable: a missing/unreachable local runtime is not
     // a session failure, it just yields an empty token set.
     return [];
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -110,7 +119,12 @@ export const desktopTokenManager: TokenManager = {
   },
 
   async removeToken(tokenToRemove: string) {
-    const filtered = readStoredTokens().filter((token) => token !== tokenToRemove);
-    writeStoredTokens(filtered);
+    const trimmed = typeof tokenToRemove === "string" ? tokenToRemove.trim() : "";
+    if (!trimmed) return;
+    const tokens = readStoredTokens();
+    const filtered = tokens.filter((token) => token !== trimmed);
+    if (filtered.length !== tokens.length) {
+      writeStoredTokens(filtered);
+    }
   },
 };

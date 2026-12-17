@@ -3,7 +3,14 @@ import type { ExecutionLease, ExecutionTicket } from "./executionBackend";
 
 /** Lexical (non-symlink-aware) containment; non-absolute paths never match. */
 export function withinRoot(root: string, child: string): boolean {
-  if (!isAbsolute(root) || !isAbsolute(child)) return false;
+  if (
+    typeof root !== "string" ||
+    typeof child !== "string" ||
+    root.includes("\0") ||
+    child.includes("\0") ||
+    !isAbsolute(root) ||
+    !isAbsolute(child)
+  ) return false;
   const canonicalRoot = resolve(root);
   const canonicalChild = resolve(child);
   const suffix = relative(canonicalRoot, canonicalChild);
@@ -33,15 +40,16 @@ export function validateConfiguredRootExecutionLease(
   if (
     lease.ticketId !== ticket.ticketId ||
     lease.grantId !== ticket.grantId ||
-    !lease.leaseId ||
-    !lease.backendId
+    typeof lease.leaseId !== "string" ||
+    !lease.leaseId.trim() ||
+    typeof lease.backendId !== "string" ||
+    !lease.backendId.trim()
   ) return false;
 
   const { filesystem } = ticket;
   if (
-    filesystem.readScope === "runtime-workspace" ||
-    filesystem.readScope === "legacy-unscoped" ||
-    filesystem.writeScope === "runtime-workspace"
+    (filesystem.readScope !== "none" && filesystem.readScope !== "configured-roots") ||
+    (filesystem.writeScope !== "none" && filesystem.writeScope !== "configured-roots")
   ) return false;
 
   if (filesystem.readScope === "none" && lease.readableRoots.length > 0) return false;

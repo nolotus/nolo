@@ -8,12 +8,19 @@ export const useClickOutside = <T extends HTMLElement = HTMLElement>(
   handler: (event: OutsideEvent) => void
 ) => {
   useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
     const listener = (event: OutsideEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
       const refs = Array.isArray(ref) ? ref : [ref];
       
       const isInside = refs.some(r => {
         const el = r.current;
-        return el && el.contains(event.target as Node);
+        return el && el.contains(target);
       });
 
       if (isInside) {

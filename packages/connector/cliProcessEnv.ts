@@ -55,8 +55,19 @@ export function parseMacScutilProxyOutput(raw: string): ProxyEnv {
   const httpsPort = values.get("HTTPSPort")?.trim();
   const noProxy = exceptions.length > 0 ? exceptions.join(",") : values.get("ExceptionsList")?.trim();
 
-  const httpProxy = httpEnabled && httpHost && httpPort ? `http://${httpHost}:${httpPort}` : "";
-  const httpsProxy = httpsEnabled && httpsHost && httpsPort ? `http://${httpsHost}:${httpsPort}` : "";
+  const formatProxyUrl = (host?: string, port?: string): string => {
+    if (!host || !port) return "";
+    if (/[\s\u0000-\u001f\u007f/@?#]/.test(host)) return "";
+    if (!/^\d+$/.test(port)) return "";
+    const portNum = Number(port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return "";
+    const formattedHost =
+      host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+    return `http://${formattedHost}:${portNum}`;
+  };
+
+  const httpProxy = httpEnabled ? formatProxyUrl(httpHost, httpPort) : "";
+  const httpsProxy = httpsEnabled ? formatProxyUrl(httpsHost, httpsPort) : "";
   const allProxy = httpsProxy || httpProxy;
 
   return {

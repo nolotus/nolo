@@ -11,6 +11,8 @@
 
 import { useSyncExternalStore } from "react";
 
+import { safeNonNegativeFinite } from "./dialogNumberUtils";
+
 import {
   GLOBAL_DIALOG_RUNTIME_KEY,
   type DialogTurnPhase,
@@ -483,9 +485,6 @@ export function clearPendingUserInputQueue(
   notify();
   return action("dialogRuntime/clearPendingUserInputQueue", payload);
 }
-
-const safeNonNegativeFinite = (value: number | undefined): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 export function tokenUsageLiveUpdate(payload: LiveTokenUsagePayload) {
   const runtime = ensureDialogRuntimeState(payload.dialogKey);

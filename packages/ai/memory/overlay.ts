@@ -403,10 +403,27 @@ export const buildMemoryOverlay = (
   };
   if (items.length === 0) return finish(null);
 
-  const maxTokens = options?.maxTokens ?? DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
-  const perKindLimit = options?.perKindLimit ?? 3;
+  const rawMaxTokens = options?.maxTokens;
+  const maxTokens =
+    rawMaxTokens === undefined
+      ? DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET
+      : typeof rawMaxTokens === "number" && Number.isFinite(rawMaxTokens)
+        ? Math.max(0, Math.floor(rawMaxTokens))
+        : DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
+  const rawPerKindLimit = options?.perKindLimit;
+  const perKindLimit =
+    rawPerKindLimit === undefined
+      ? 3
+      : typeof rawPerKindLimit === "number" && Number.isFinite(rawPerKindLimit)
+        ? Math.max(0, Math.floor(rawPerKindLimit))
+        : 3;
+  const rawResidentMaxTokens = options?.residentMaxTokens;
   const residentMaxTokens =
-    options?.residentMaxTokens ?? RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET;
+    rawResidentMaxTokens === undefined
+      ? RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET
+      : typeof rawResidentMaxTokens === "number" && Number.isFinite(rawResidentMaxTokens)
+        ? Math.max(0, Math.floor(rawResidentMaxTokens))
+        : RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET;
 
   // resident（常驻偏好）与检索区分流：独立小节（置于检索区之前）+ 独立预算，
   // 不进入 byKind/perKindLimit 名额竞争——否则同一条会在两处各注入一次。
@@ -414,7 +431,11 @@ export const buildMemoryOverlay = (
   // buildMemoryOverlay 的路径（含 queryMemory 深查）也不会双重注入。
   const residentItems = items
     .filter((item) => item.resident === true)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+    .sort(
+      (a, b) =>
+        String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")) ||
+        String(a.id ?? "").localeCompare(String(b.id ?? "")),
+    );
   const retrievalItems = items.filter((item) => item.resident !== true);
 
   // resident 小节：header 固定开销单独从 resident 预算里扣。
@@ -436,7 +457,9 @@ export const buildMemoryOverlay = (
     procedural: [],
   };
   for (const item of retrievalItems) {
-    byKind[item.kind].push(item);
+    if (Object.hasOwn(byKind, item.kind)) {
+      byKind[item.kind].push(item);
+    }
   }
 
   // 检索区按预算截断：先固定开销，再按 kind 优先级 + 传入顺序逐条加入

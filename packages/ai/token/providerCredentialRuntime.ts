@@ -11,14 +11,18 @@ import {
 
 export type RuntimeCredentialEnv = Record<string, string | undefined>;
 
-const providerAccountAlias = (provider: string, env: RuntimeCredentialEnv) => {
+export function resolveProviderAccountAlias(
+  provider: string,
+  env: RuntimeCredentialEnv = process.env,
+): string | undefined {
   const normalized = provider.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+  if (!normalized) return undefined;
   return (
     env[`NOLO_${normalized}_ACCOUNT_ALIAS`]?.trim() ||
     env[`${normalized}_ACCOUNT_ALIAS`]?.trim() ||
     undefined
   );
-};
+}
 
 const credentialEnvironment = (env: RuntimeCredentialEnv) => {
   // 与其它凭据路径共用同一套环境判定（core/credentialEnvironment）；缺省仍是 undefined。
@@ -44,7 +48,7 @@ export async function resolveRuntimeProviderCredential({
     provider,
     apiKey,
     apiKeySource,
-    providerAccountAlias: providerAccountAlias(provider, env),
+    providerAccountAlias: resolveProviderAccountAlias(provider, env),
     environment: credentialEnvironment(env),
   });
   return resolveProviderCredentialIdentity({

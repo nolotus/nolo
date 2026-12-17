@@ -320,7 +320,7 @@ export function createFixedInput(
    * Minimal line-style composer:
    * ──────────────────────── rule
    * ❯ Type a message...
-   *   ✦ nolo · ~/path · ⑂ branch
+   *   ~/path · ⑂ branch                 ✦ model
    * No background wash, no side borders, status line anchors the bottom edge.
    */
   const renderInputArea = (
@@ -491,9 +491,15 @@ export function createFixedInput(
         : statusBudget;
     const rawStatus = config.getStatusLine(effectiveStatusBudget);
     const statusLeadingSpaces = stripAnsi(rawStatus).match(/^ */)?.[0].length ?? 0;
+    const hasSurfaceLeadingPad = /^\x1b\[48;/.test(rawStatus) && statusLeadingSpaces > 0;
+    const effectiveLeadingPad = hasSurfaceLeadingPad
+      ? statusLeadingSpaces
+      : statusLeadingSpaces <= marginLeft
+        ? statusLeadingSpaces
+        : 0;
     const statusText =
-      rawStatus.length > 0 && leftPad && statusLeadingSpaces < marginLeft
-        ? `${leftPad.slice(0, marginLeft - statusLeadingSpaces)}${rawStatus}`
+      rawStatus.length > 0 && leftPad && effectiveLeadingPad < marginLeft
+        ? `${leftPad.slice(0, marginLeft - effectiveLeadingPad)}${rawStatus}`
         : rawStatus;
     let combinedStatus = statusText;
     if (isShellMode) {

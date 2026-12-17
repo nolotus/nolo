@@ -599,7 +599,7 @@ export const normalizeRowValues = (
   // Apply defaults ONLY during explicit create when a column was omitted (undefined).
   if (mode === "create" && applyDefaults) {
     for (const column of columns) {
-      if (column.default !== undefined && !(column.name in sanitizedValues)) {
+      if (column.default !== undefined && !hasOwn(sanitizedValues, column.name)) {
         const normalizedDefault = normalizeSingleValue(column, column.default, validationMode);
         if (!normalizedDefault.error && normalizedDefault.value !== undefined) {
           sanitizedValues[column.name] = normalizedDefault.value;
@@ -653,7 +653,13 @@ export const sortRows = (
     if (right == null) return -1;
 
     if (typeof left === "number" && typeof right === "number") {
-      return (left - right) * factor;
+      const leftNaN = Number.isNaN(left);
+      const rightNaN = Number.isNaN(right);
+      if (leftNaN && rightNaN) return 0;
+      if (leftNaN) return 1;
+      if (rightNaN) return -1;
+      if (left === right) return 0;
+      return (left < right ? -1 : 1) * factor;
     }
 
     const leftTs = Date.parse(String(left));
@@ -683,7 +689,7 @@ export const pickRowColumns = (
 
   if (options.includeBaseFields !== false) {
     for (const baseKey of ["dbKey", "rowId", "tenantId", "tableId", "createdAt", "updatedAt"]) {
-      if (baseKey in row) {
+      if (hasOwn(row, baseKey)) {
         picked[baseKey] = row[baseKey];
       }
     }

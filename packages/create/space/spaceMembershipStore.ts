@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from "react";
 import { toTimestampMs } from "core/timestamp";
 import type { SpaceMemberWithSpaceInfo } from "app-contracts/types";
+import { createVersionedSignal } from "./createVersionedSignal";
 import { normalizeSpaceId } from "./spaceKeys";
 import { invalidateMembershipRequests } from "./member/membershipRequestGeneration";
 
@@ -26,32 +27,7 @@ const createInitialState = (): SpaceMembershipState => ({
 });
 
 let state: SpaceMembershipState = createInitialState();
-const listeners = new Set<() => void>();
-let version = 0;
-
-const notify = (): void => {
-  version += 1;
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      /* subscriber errors must not break mutators */
-    }
-  }
-};
-
-// ===== subscribe / getSnapshot =====
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function getSnapshot(): number {
-  return version;
-}
+const { notify, subscribe, getSnapshot } = createVersionedSignal();
 
 // ===== getters =====
 

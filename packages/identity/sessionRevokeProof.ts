@@ -1,7 +1,7 @@
 export const REVOKE_SESSIONS_PURPOSE = "revoke_sessions" as const;
 
 export const DEFAULT_REVOKE_PROOF_TTL_SEC = 60;
-export const MAX_REVOKE_PROOF_TTL_SEC = 300;
+const MAX_REVOKE_PROOF_TTL_SEC = 300;
 
 export interface BuildRevokeSessionProofPayloadInput {
   userId: string;

@@ -479,6 +479,8 @@ export type RunAgentTurnResult = {
    */
   pendingToolName?: string;
   localError?: unknown;
+  /** Structured error message for failed HTTP/SSE/transport runs (used by --output-format json). */
+  error?: string;
   turnTokens?: TurnTokenUsage;
   /**
    * 本轮实际扣掉的平台积分。

@@ -35,9 +35,12 @@ export interface AccountProfileGptProAccess {
   updatedAt?: number;
 }
 
+const DEFAULT_PROFILE_TIMEOUT_MS = 15_000;
+const MAX_PROFILE_ERROR_BODY_CHARS = 512;
+
 export type AccountProfileFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string> }
+  init: { method: string; headers: Record<string, string>; signal?: AbortSignal }
 ) => Promise<Response>;
 
 export interface FetchAccountProfileInput {
@@ -46,6 +49,8 @@ export interface FetchAccountProfileInput {
   userId: string;
   /** Defaults to global `fetch`; inject a retrying/stub fetch as needed. */
   fetchImpl?: AccountProfileFetch;
+  /** Request timeout in ms (defaults to 15_000). */
+  timeoutMs?: number;
 }
 
 export async function fetchAccountProfile(
@@ -58,6 +63,12 @@ export async function fetchAccountProfile(
     throw new Error("missing_profile_request_params");
   }
 
+  const rawTimeout = input.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout >= 1
+      ? Math.min(Math.floor(rawTimeout), 120_000)
+      : DEFAULT_PROFILE_TIMEOUT_MS;
+
   const path = authRoutes.users.detail.createPath({ userId });
   const fetchImpl = input.fetchImpl ?? ((url, init) => fetch(url, init));
   const response = await fetchImpl(`${serverUrl}${path}`, {
@@ -65,10 +76,14 @@ export async function fetchAccountProfile(
     headers: {
       Authorization: `Bearer ${token}`,
     },
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
+    const errorText = (await response.text().catch(() => "")).slice(
+      0,
+      MAX_PROFILE_ERROR_BODY_CHARS,
+    );
     throw new Error(`profile_fetch_failed: ${response.status} ${errorText}`);
   }
 

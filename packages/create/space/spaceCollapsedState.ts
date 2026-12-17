@@ -6,13 +6,21 @@ type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 const SPACE_COLLAPSE_STORAGE_PREFIX = "space-collapsed-categories:";
 
+const UNSAFE_CATEGORY_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export const isSafeCategoryKey = (key: string): boolean =>
+  typeof key === "string" && key.length > 0 && !UNSAFE_CATEGORY_KEYS.has(key);
+
 export const normalizeCollapsedCategories = (
   value: unknown,
 ): Record<string, boolean> => {
-  const entries = Object.entries(asRecordOrEmpty(value)).filter(
-    ([key, collapsed]) => typeof key === "string" && typeof collapsed === "boolean",
-  );
-  return Object.fromEntries(entries);
+  const result: Record<string, boolean> = {};
+  for (const [key, collapsed] of Object.entries(asRecordOrEmpty(value))) {
+    if (isSafeCategoryKey(key) && typeof collapsed === "boolean") {
+      result[key] = collapsed;
+    }
+  }
+  return result;
 };
 
 const storageKeyForSpace = (spaceId: string) =>

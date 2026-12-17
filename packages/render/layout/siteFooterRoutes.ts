@@ -10,6 +10,8 @@
 //
 // 采用白名单而非黑名单：新增工作区类路由时默认不渲染，不会意外撑坏布局。
 
+import { normalizeRoutePathname } from "./guestNaturePages";
+
 const FOOTER_EXACT_PATHS = new Set([
   "/",
   "/pricing",
@@ -30,17 +32,12 @@ export interface SiteFooterOptions {
   isLoggedIn?: boolean;
 }
 
-const stripTrailingSlash = (pathname: string) =>
-  pathname.length > 1 && pathname.endsWith("/")
-    ? pathname.replace(/\/+$/, "")
-    : pathname;
-
 export const shouldRenderSiteFooter = (
   pathname: string,
   { isLoggedIn = false }: SiteFooterOptions = {},
 ): boolean => {
   if (typeof pathname !== "string" || !pathname) return false;
-  const path = stripTrailingSlash(pathname);
+  const path = normalizeRoutePathname(pathname);
   if (isLoggedIn && path === "/") return false;
   if (FOOTER_EXACT_PATHS.has(path)) return true;
   return FOOTER_PREFIXES.some(

@@ -118,16 +118,12 @@ export const AppRuntimeRequestEnvelopeSchema = v.strictObject({
   payload: v.optional(v.record(v.string(), v.unknown())),
 });
 
-export type AppRuntimeRequestEnvelope = v.InferOutput<typeof AppRuntimeRequestEnvelopeSchema>;
-
 export const AppRuntimeErrorPayloadSchema = v.strictObject({
   code: v.string(),
   message: v.string(),
   status: v.optional(v.number()),
   details: v.optional(v.record(v.string(), v.unknown())),
 });
-
-export type AppRuntimeErrorPayload = v.InferOutput<typeof AppRuntimeErrorPayloadSchema>;
 
 export const AppRuntimeResponseEnvelopeSchema = v.strictObject({
   version: v.literal(APP_RUNTIME_PROTOCOL_VERSION),
@@ -137,8 +133,6 @@ export const AppRuntimeResponseEnvelopeSchema = v.strictObject({
   data: v.optional(v.unknown()),
   error: v.optional(AppRuntimeErrorPayloadSchema),
 });
-
-export type AppRuntimeResponseEnvelope = v.InferOutput<typeof AppRuntimeResponseEnvelopeSchema>;
 
 export function safeParseAppRuntimeRequest(input: unknown) {
   return v.safeParse(AppRuntimeRequestEnvelopeSchema, input);
@@ -163,12 +157,9 @@ export const AppRuntimeStreamChunkEnvelopeSchema = v.strictObject({
   finishReason: v.optional(v.string()),
 });
 
-export type AppRuntimeStreamChunkEnvelope = v.InferOutput<typeof AppRuntimeStreamChunkEnvelopeSchema>;
-
 export function safeParseAppRuntimeStreamChunk(input: unknown) {
   return v.safeParse(AppRuntimeStreamChunkEnvelopeSchema, input);
 }
-
 
 const sharedTextEncoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
 

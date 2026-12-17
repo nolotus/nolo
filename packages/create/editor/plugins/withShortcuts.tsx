@@ -42,40 +42,25 @@ export const SHORTCUTS = {
   "---": "divider",
 };
 
-// 热键映射
-const HOTKEYS = {
+export const MARK_HOTKEYS: Record<string, string> = {
   "mod+b": "bold",
   "mod+i": "italic",
   "mod+u": "underline",
   "mod+`": "code",
 };
 
-interface HotkeyEvent {
+export interface HotkeyEvent {
   key: string;
   ctrlKey: boolean;
   metaKey: boolean;
 }
 
-const isHotkey = (hotkey: string, event: HotkeyEvent): boolean => {
-  try {
-    // 检查是否需要 mod (Ctrl/Cmd)
-    const mod = hotkey.startsWith("mod+");
-    const key = mod ? hotkey.slice(4) : hotkey;
-
-    // 检查修饰键
-    const hasModifier = event.ctrlKey || event.metaKey;
-
-    // 如果热键需要修饰键，但用户没按，则不匹配
-    if (mod && !hasModifier) return false;
-    // 如果热键不需要修饰键，但用户按了，则不匹配 (避免误触发)
-    if (!mod && hasModifier) return false;
-
-    // 检查主键是否匹配
-    return event.key.toLowerCase() === key.toLowerCase();
-  } catch (error) {
-    console.warn("Error checking hotkey:", error);
-    return false;
-  }
+export const isEditorHotkey = (hotkey: string, event: HotkeyEvent): boolean => {
+  const mod = hotkey.startsWith("mod+");
+  const key = mod ? hotkey.slice(4) : hotkey;
+  const hasModifier = Boolean(event.ctrlKey || event.metaKey);
+  if (mod !== hasModifier) return false;
+  return typeof event.key === "string" && event.key.toLowerCase() === key.toLowerCase();
 };
 
 export const withShortcuts = (editor: Editor) => {
@@ -165,12 +150,11 @@ export const withShortcuts = (editor: Editor) => {
 
   // 处理快捷键
   (editor as any).onKeyDown = (event: KeyboardEvent) => {
-    for (const hotkey in HOTKEYS) {
-      if (isHotkey(hotkey, event)) {
+    for (const hotkey in MARK_HOTKEYS) {
+      if (isEditorHotkey(hotkey, event)) {
         event.preventDefault();
-        const mark = (HOTKEYS as Record<string, string>)[hotkey];
-        toggleMark(editor, mark);
-        return; // 匹配到一个后即可返回
+        toggleMark(editor, MARK_HOTKEYS[hotkey]!);
+        return;
       }
     }
     // 如果没有匹配到自定义热键，则调用原始的 onKeyDown

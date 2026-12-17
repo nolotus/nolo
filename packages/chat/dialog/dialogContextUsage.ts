@@ -6,6 +6,7 @@ export {
 
 import { estimateTokenCount } from "ai/context/tokenUtils";
 import { estimateMessagesTokens, historyTokensBeforeLatestAssistant, resolveOccupancy } from "ai/context/contextOccupancy";
+import { safeNonNegativeFinite } from "./dialogNumberUtils";
 
 type Message = { id: string; role?: string; content?: unknown };
 type Entry = { message: Message; tokens: number };
@@ -36,9 +37,6 @@ export type OccupancyBaseline = {
   generated: number;
 };
 
-const safeNonNegative = (value: number): number =>
-  Number.isFinite(value) && value > 0 ? value : 0;
-
 /** Provider input precedes its answer; retain that answer and subsequent content as increments. */
 export function advanceContextOccupancy(previous: OccupancyBaseline | undefined, input: {
   key: string | null | undefined;
@@ -47,12 +45,12 @@ export function advanceContextOccupancy(previous: OccupancyBaseline | undefined,
   messages: readonly { role?: string; content?: unknown }[];
   systemAndTools: string;
 }) {
-  const safeHistory = safeNonNegative(input.history);
+  const safeHistory = safeNonNegativeFinite(input.history);
   const changed = !previous || previous.key !== input.key ||
     previous.authority?.observedAt !== input.authority?.observedAt ||
     previous.authority?.inputTokens !== input.authority?.inputTokens;
   const baselineHistory = changed && input.authority
-    ? safeNonNegative(historyTokensBeforeLatestAssistant(input.messages))
+    ? safeNonNegativeFinite(historyTokensBeforeLatestAssistant(input.messages))
     : safeHistory;
   const baseline: OccupancyBaseline = changed
     ? {

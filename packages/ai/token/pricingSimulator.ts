@@ -77,15 +77,18 @@ export interface BreakEvenResult {
  * 从 DayStats.total.tokens 读取 input/cacheRead/output，兼容旧字段名 cache_read。
  * 纯函数，可在前端和后端共用。
  */
+const safeNonNegative = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
 export const aggregateWorkload = (dayStats: { total?: { tokens?: any } }[]): Workload => {
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let outputTokens = 0;
   for (const ds of dayStats) {
     const t = (ds.total?.tokens ?? {}) as any;
-    inputTokens += t.input ?? 0;
-    cachedInputTokens += t.cacheRead ?? t.cache_read ?? 0;
-    outputTokens += t.output ?? 0;
+    inputTokens += safeNonNegative(t.input);
+    cachedInputTokens += safeNonNegative(t.cacheRead ?? t.cache_read);
+    outputTokens += safeNonNegative(t.output);
   }
   return { inputTokens, cachedInputTokens, outputTokens };
 };
@@ -96,33 +99,43 @@ export const aggregateWorkload = (dayStats: { total?: { tokens?: any } }[]): Wor
  * 计算 miss tokens = max(0, input - cached)。
  */
 export const missTokens = (w: Workload): number =>
-  Math.max(0, w.inputTokens - w.cachedInputTokens);
+  Math.max(0, safeNonNegative(w.inputTokens) - safeNonNegative(w.cachedInputTokens));
 
 /**
- * 计算 cache hit rate = cached / input。input 为 0 时返回 0。
+ * 计算 cache hit rate = cached / input（钳制到 [0, 1]）。input 为 0 时返回 0。
  */
-export const cacheHitRate = (w: Workload): number =>
-  w.inputTokens > 0 ? w.cachedInputTokens / w.inputTokens : 0;
+export const cacheHitRate = (w: Workload): number => {
+  const input = safeNonNegative(w.inputTokens);
+  if (input <= 0) return 0;
+  return Math.min(1, safeNonNegative(w.cachedInputTokens) / input);
+};
 
 /**
  * 计算 output/input ratio。input 为 0 时返回 0。
  */
-export const outputInputRatio = (w: Workload): number =>
-  w.inputTokens > 0 ? w.outputTokens / w.inputTokens : 0;
+export const outputInputRatio = (w: Workload): number => {
+  const input = safeNonNegative(w.inputTokens);
+  return input > 0 ? safeNonNegative(w.outputTokens) / input : 0;
+};
 
 /**
  * 从 Workload 生成 fingerprint。
  * calls 需要外部传入（Workload 不含 calls，因为它是聚合后的数字）。
  */
-export const workloadFingerprint = (w: Workload, calls = 0): WorkloadFingerprint => ({
-  calls,
-  inputTokens: w.inputTokens,
-  cachedInputTokens: w.cachedInputTokens,
-  missInputTokens: missTokens(w),
-  outputTokens: w.outputTokens,
-  cacheHitRate: cacheHitRate(w),
-  outputInputRatio: outputInputRatio(w),
-});
+export const workloadFingerprint = (w: Workload, calls = 0): WorkloadFingerprint => {
+  const inputTokens = safeNonNegative(w.inputTokens);
+  const cachedInputTokens = Math.min(inputTokens, safeNonNegative(w.cachedInputTokens));
+  const outputTokens = safeNonNegative(w.outputTokens);
+  return {
+    calls: safeNonNegative(calls),
+    inputTokens,
+    cachedInputTokens,
+    missInputTokens: Math.max(0, inputTokens - cachedInputTokens),
+    outputTokens,
+    cacheHitRate: inputTokens > 0 ? Math.min(1, cachedInputTokens / inputTokens) : 0,
+    outputInputRatio: inputTokens > 0 ? outputTokens / inputTokens : 0,
+  };
+};
 
 /**
  * 给定 workload 和定价方案，计算总成本。
@@ -135,11 +148,14 @@ export const workloadFingerprint = (w: Workload, calls = 0): WorkloadFingerprint
  * 所以 miss = input - cached，不重复收费。
  */
 export const pricingReplay = (w: Workload, pricing: Pricing): number => {
-  const miss = missTokens(w);
+  const input = safeNonNegative(w.inputTokens);
+  const cached = Math.min(input, safeNonNegative(w.cachedInputTokens));
+  const miss = Math.max(0, input - cached);
+  const output = safeNonNegative(w.outputTokens);
   return (
-    (miss / 1_000_000) * pricing.inputPerMillion +
-    (w.cachedInputTokens / 1_000_000) * pricing.cachedInputPerMillion +
-    (w.outputTokens / 1_000_000) * pricing.outputPerMillion
+    (miss / 1_000_000) * safeNonNegative(pricing.inputPerMillion) +
+    (cached / 1_000_000) * safeNonNegative(pricing.cachedInputPerMillion) +
+    (output / 1_000_000) * safeNonNegative(pricing.outputPerMillion)
   );
 };
 
@@ -151,9 +167,10 @@ export const pricingReplayBatch = (
   scenarios: { name: string; pricing: Pricing }[],
   calls = 0,
 ): PricingReplayResult[] => {
+  const validCalls = safeNonNegative(calls);
   const results = scenarios.map(({ name, pricing }) => {
     const cost = pricingReplay(w, pricing);
-    return { name, cost, costPerCall: calls > 0 ? cost / calls : 0 };
+    return { name, cost, costPerCall: validCalls > 0 ? cost / validCalls : 0 };
   });
   // 按 cost 升序排序
   return results.sort((a, b) => a.cost - b.cost);

@@ -49,6 +49,25 @@ export type ForegroundTurnRecoveryTimers = {
   clearTimeout: typeof clearTimeout;
 };
 
+async function closeForegroundReader(
+  reader: { cancel?: (reason?: unknown) => Promise<void>; releaseLock: () => void } | undefined,
+  skipCancel = false,
+): Promise<void> {
+  if (!reader) return;
+  if (!skipCancel && typeof reader.cancel === "function") {
+    try {
+      await reader.cancel();
+    } catch {
+      // cancel failure must not block releasing the reader lock
+    }
+  }
+  try {
+    reader.releaseLock();
+  } catch {
+    // already released
+  }
+}
+
 export async function observeForegroundTurnRecovery(args: {
   controller: AbortController;
   origin: string;
@@ -97,12 +116,17 @@ export async function observeForegroundTurnRecovery(args: {
         signal: controller.signal,
       },
     );
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted) {
+      await closeForegroundReader(response.reader);
+      return;
+    }
     if (response.status === 401 || response.status === 403) {
+      await closeForegroundReader(response.reader);
       callbacks.onAuthError?.(response.status);
       return;
     }
     if (!response.ok || !response.reader) {
+      await closeForegroundReader(response.reader);
       // No lifecycle evidence was acquired; settle this display-only attach.
       callbacks.onIdle();
       return;
@@ -111,11 +135,28 @@ export async function observeForegroundTurnRecovery(args: {
     const reader = response.reader;
     const decoder = new TextDecoder();
     const parseSSE = createSSEParser();
+    const cancelOnAbort = () => {
+      if (typeof reader.cancel === "function") {
+        void reader.cancel(controller.signal.reason).catch(() => {});
+      }
+    };
+    controller.signal.addEventListener("abort", cancelOnAbort, { once: true });
+    let streamDone = false;
     try {
       for (;;) {
+        if (controller.signal.aborted) return;
         const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
+        let chunk: string;
+        if (done) {
+          streamDone = true;
+          // Flush any trailing UTF-8 bytes and finalize a pending SSE event block
+          // that arrived right before EOF without a trailing blank line.
+          chunk = `${decoder.decode()}
+
+`;
+        } else {
+          chunk = decoder.decode(value, { stream: true });
+        }
         for (const event of parseSSE(chunk)) {
           if (controller.signal.aborted) return;
           if (!event || typeof event !== "object") continue;
@@ -161,9 +202,11 @@ export async function observeForegroundTurnRecovery(args: {
             callbacks.onRunning();
           }
         }
+        if (done) break;
       }
     } finally {
-      reader.releaseLock();
+      controller.signal.removeEventListener("abort", cancelOnAbort);
+      await closeForegroundReader(reader, streamDone);
     }
     // The server keeps the channel open with heartbeats after terminal, so a
     // normal end means the transport went away mid-observation. An end that

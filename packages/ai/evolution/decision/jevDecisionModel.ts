@@ -9,6 +9,13 @@ import type {
 
 const DEFAULT_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 const DEFAULT_JEV_MODEL = "jev-latest";
+const DEFAULT_JEV_TIMEOUT_MS = 8_000;
+const MAX_ABORT_TIMEOUT_MS = 2_147_483_647;
+
+const normalizeRequestTimeoutMs = (value: number | undefined): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.min(Math.round(value), MAX_ABORT_TIMEOUT_MS)
+    : DEFAULT_JEV_TIMEOUT_MS;
 
 export type JevDecisionModelOptions = {
   apiKey: string;
@@ -266,7 +273,7 @@ export class JevEvolutionDecisionModel implements EvolutionDecisionModel {
     this.endpoint = options.endpoint ?? DEFAULT_JEV_ENDPOINT;
     this.model = options.model ?? DEFAULT_JEV_MODEL;
     this.fetchFn = options.fetchFn ?? fetch;
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 8_000;
+    this.requestTimeoutMs = normalizeRequestTimeoutMs(options.requestTimeoutMs);
   }
 
   async triage(input: EvolutionTriageInput): Promise<EvolutionTriageResult> {

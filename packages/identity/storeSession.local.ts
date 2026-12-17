@@ -3,10 +3,7 @@ import type {
   AccountSessionService,
   AccountSessionSnapshot,
 } from "identity/types";
-import {
-  registerStoreSessionBridge,
-  unregisterStoreSessionBridge,
-} from "identity/session/accountSessionStore";
+import { attachStoreSessionRuntime } from "identity/session/accountSessionStore";
 
 export interface AccountSessionCore {
   getSnapshot(): AccountSessionSnapshot;
@@ -54,6 +51,7 @@ export function bindStoreSessionRuntime(input: {
       return this.getSnapshot();
     },
     deductBalance(cost: number) {
+      if (typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0) return;
       if (typeof core.deductActiveBalance === "function") {
         core.deductActiveBalance(cost);
       }
@@ -71,13 +69,5 @@ export function bindStoreSessionRuntime(input: {
     },
   };
 
-  if (runtime.service) {
-    extra.accountSession = runtime.service;
-  }
-  store.disposeAccountSession = () => {
-    unregisterStoreSessionBridge(store);
-    runtime.dispose();
-  };
-  registerStoreSessionBridge(store, runtime);
-  (extra as { store?: unknown }).store = store;
+  attachStoreSessionRuntime(store, extra, runtime);
 }

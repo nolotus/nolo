@@ -94,13 +94,23 @@ const classifyBucket = ({
   if (!officialExists && localExists) return "extra_local";
   if (!officialExists && !localExists) return "waiting_provider";
   if (
+    !Number.isFinite(diff.requestCount) ||
+    !Number.isFinite(diff.inputTokens) ||
+    !Number.isFinite(diff.outputTokens) ||
     diff.requestCount !== 0 ||
     diff.inputTokens !== 0 ||
     diff.outputTokens !== 0
   ) {
     return "mismatched_usage";
   }
-  if (diff.absoluteRawProviderCostUsd > costTolerance) {
+  const safeTolerance =
+    Number.isFinite(costTolerance) && costTolerance >= 0 ? costTolerance : 0.000001;
+  if (
+    !Number.isFinite(official.rawProviderCostUsd) ||
+    !Number.isFinite(local.rawProviderCostUsd) ||
+    !Number.isFinite(diff.absoluteRawProviderCostUsd) ||
+    diff.absoluteRawProviderCostUsd > safeTolerance
+  ) {
     return "mismatched_cost";
   }
   return "matched";

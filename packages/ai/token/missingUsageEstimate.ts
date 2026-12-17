@@ -2,6 +2,34 @@ import type { RawUsage } from "./types";
 
 export const APPROX_CHARS_PER_TOKEN = 4;
 
+const safeToString = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (value == null) return "";
+  try {
+    return String(value);
+  } catch {
+    return "";
+  }
+};
+
+const countContentChars = (content: unknown): number => {
+  if (typeof content === "string") return content.length;
+  if (Array.isArray(content)) {
+    if (content.length === 0) return 0;
+    let chars = content.length - 1; // "\n" separators
+    for (let i = 0; i < content.length; i += 1) {
+      const part = content[i];
+      if (typeof part === "string") {
+        chars += part.length;
+      } else if (part && typeof part === "object" && "text" in part) {
+        chars += safeToString((part as Record<string, unknown>).text).length;
+      }
+    }
+    return chars;
+  }
+  return safeToString(content).length;
+};
+
 /** 任意消息内容（string / 多模态数组 / null）→ 用于 token 估算的纯文本。 */
 export const stringifyContent = (content: unknown): string => {
   if (typeof content === "string") return content;
@@ -10,14 +38,13 @@ export const stringifyContent = (content: unknown): string => {
       .map((part) => {
         if (typeof part === "string") return part;
         if (part && typeof part === "object" && "text" in part) {
-          return String((part as any).text ?? "");
+          return safeToString((part as Record<string, unknown>).text);
         }
         return "";
       })
       .join("\n");
   }
-  if (content == null) return "";
-  return String(content);
+  return safeToString(content);
 };
 
 /**
@@ -36,7 +63,7 @@ export const estimateInputTokens = (payload?: {
   const addContent = (value: unknown) => {
     if (value == null) return;
     if (typeof value === "string" || Array.isArray(value)) {
-      totalChars += stringifyContent(value).length;
+      totalChars += countContentChars(value);
     }
   };
 

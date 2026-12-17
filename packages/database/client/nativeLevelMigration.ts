@@ -65,7 +65,10 @@ export async function migrateNativeLevelToSqliteIfNeeded(
   sources: ReadonlyArray<{ name: string; source: LegacyLevelSource; keyPrefix: string }>,
   options: { batchSize?: number; now?: () => number } = {},
 ): Promise<MigrationResult> {
-  const batchSize = options.batchSize ?? MIGRATION_BATCH_SIZE;
+  const batchSize =
+    typeof options.batchSize === "number" && Number.isFinite(options.batchSize)
+      ? Math.max(1, Math.floor(options.batchSize))
+      : MIGRATION_BATCH_SIZE;
   const now = options.now ?? (() => Date.now());
   // If called from inside `NativeSqliteKvStore.open()` (`onBeforeReady`),
   // status is already "opening" with backend open — awaiting `target.open()`

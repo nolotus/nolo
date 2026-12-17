@@ -31,7 +31,6 @@ export const WEB_DESCRIPTION_MAX_CHARS = 200;
 export const WEB_FILE_MAX_BYTES = 2 * 1024 * 1024;
 export const WEB_PACKAGE_MAX_BYTES = 4 * 1024 * 1024;
 export const WEB_MAX_FILES = 64;
-export const WEB_MAX_UPLOAD_BODY_BYTES = 8 * 1024 * 1024;
 
 /** 与服务端 `SLUG_RE` 同源。 */
 export const WEB_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -59,7 +58,7 @@ export function isValidSkillSlug(slug: unknown): slug is string {
 /** 与服务端 `validateSkillRelativePath` 同义（拒绝穿越 / 绝对路径 / 反斜杠 / 空段 / NUL）。 */
 export function isValidSkillRelativePath(path: unknown): path is string {
   if (typeof path !== "string" || path.length === 0) return false;
-  if (path.includes("\0") || path.includes("\\")) return false;
+  if (/[\u0000-\u001f\u007f]/.test(path) || path.includes("\\")) return false;
   if (path.startsWith("/") || /^[a-zA-Z]:/.test(path)) return false;
   return path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }

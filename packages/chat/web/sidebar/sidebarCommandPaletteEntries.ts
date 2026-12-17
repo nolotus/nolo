@@ -106,29 +106,6 @@ export function buildPaletteEntryPath(
   });
 }
 
-export function buildFavoritePaletteEntries(
-  favoriteItems: MyContentListItem[],
-  typeLabel: (item: MyContentListItem) => string,
-  limit: number = SIDEBAR_PALETTE_LIMITS.favorites,
-): SidebarPaletteEntry[] {
-  return favoriteItems.slice(0, limit).map((item) => {
-    const title = contentTitle(item);
-    const meta = formatContentMeta(typeLabel(item), item.spaceName);
-    return {
-      id: `favorite:${item.contentKey}`,
-      section: "favorites",
-      kind: "content",
-      title,
-      meta,
-      contentKey: item.contentKey,
-      contentType: item.type,
-      spaceId: item.spaceId,
-      textValue: [title, meta, item.spaceName, item.contentKey, "favorite", "收藏"]
-        .filter(Boolean)
-        .join(" "),
-    };
-  });
-}
 
 export function buildSpacePaletteEntries(
   spaces: readonly MemberSpaceLike[],
@@ -225,17 +202,3 @@ export function buildPublicAgentPaletteEntries(
   return entries;
 }
 
-/**
- * Exclude by the full favorites set, not the visible/capped slice.
- * Otherwise idle/search caps would let a favorited item reappear under recent/plaza.
- */
-export function collectExcludedContentKeys(
-  favoriteItems: Array<{ contentKey: string }>,
-): Set<string> {
-  const keys = new Set<string>();
-  for (const item of favoriteItems) {
-    const key = item.contentKey?.trim();
-    if (key) keys.add(key);
-  }
-  return keys;
-}

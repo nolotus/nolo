@@ -160,6 +160,27 @@ export function createNoloBrowserController(options: {
     }
   };
 
+  const cleanupRemovedTab = (tabId: string, reasonMessage: string) => {
+    lastInjectedUrlByTab.delete(tabId);
+    rejectPendingRpcsForTab(tabId, "TAB_CLOSED", reasonMessage);
+    resolveLoadWaitersForTab(tabId);
+  };
+
+  const addTabWithEvictionCleanup = (
+    tabOptions: Parameters<typeof addBrowserTab>[1] = {},
+  ): BrowserTabsState => {
+    const previousIds = tabsState.tabs.map((entry) => entry.id);
+    const nextState = addBrowserTab(tabsState, tabOptions);
+    const survivingIds = new Set(nextState.tabs.map((entry) => entry.id));
+    for (const tabId of previousIds) {
+      if (!survivingIds.has(tabId)) {
+        cleanupRemovedTab(tabId, "The browser tab was evicted after reaching the tab limit.");
+      }
+    }
+    tabsState = nextState;
+    return nextState;
+  };
+
   const waitForTabLoad = (tabId: string, timeoutMs: number): Promise<void> =>
     new Promise((resolve) => {
       const list = pendingLoadWaiters.get(tabId) ?? [];
@@ -320,7 +341,7 @@ export function createNoloBrowserController(options: {
       requestShellReload?.();
       if (isPersistableBrowserUrl(targetUrl)) {
         // 已经开着 Nolo Browser 时再来一个 URL：开新标签，而不是把当前标签顶掉。
-        tabsState = addBrowserTab(tabsState, { url: targetUrl });
+        addTabWithEvictionCleanup({ url: targetUrl });
         pushShellState();
       }
       return;
@@ -583,7 +604,7 @@ export function createNoloBrowserController(options: {
             typeof intent.url === "string" && isPersistableBrowserUrl(intent.url)
               ? intent.url
               : undefined;
-          tabsState = addBrowserTab(tabsState, { url: safeUrl });
+          addTabWithEvictionCleanup({ url: safeUrl });
           pushShellState(created);
           // addBrowserTab 会把新标签设为活动标签，所以这同样是一次"激活"：
           // 新标签是空白页 → clear，上一页的 context 不会留在"当前页面"上。
@@ -593,7 +614,7 @@ export function createNoloBrowserController(options: {
         if (kind === "tab-reopen") {
           const lastClosed = closedTabUrls.pop();
           if (!lastClosed) return;
-          tabsState = addBrowserTab(tabsState, { url: lastClosed });
+          addTabWithEvictionCleanup({ url: lastClosed });
           pushShellState(created);
           if (tabsState.activeId) syncActiveTabActivation(tabsState.activeId);
           return;
@@ -626,9 +647,7 @@ export function createNoloBrowserController(options: {
             }
           }
           tabsState = closeBrowserTab(tabsState, intent.tabId);
-          lastInjectedUrlByTab.delete(intent.tabId);
-          rejectPendingRpcsForTab(intent.tabId, "TAB_CLOSED", "The browser tab was closed.");
-          resolveLoadWaitersForTab(intent.tabId);
+          cleanupRemovedTab(intent.tabId, "The browser tab was closed.");
           pushShellState(created);
           if (wasActive && tabsState.activeId) {
             syncActiveTabActivation(tabsState.activeId);
@@ -894,7 +913,7 @@ export function createNoloBrowserController(options: {
         await waitForShellReady(Math.min(timeoutMs, 10000));
       } else {
         const previousActive = tabsState.activeId;
-        tabsState = addBrowserTab(tabsState, { url });
+        addTabWithEvictionCleanup({ url });
         tabId = tabsState.activeId;
         if (!active && previousActive) {
           tabsState = selectBrowserTab(tabsState, previousActive);
@@ -915,9 +934,7 @@ export function createNoloBrowserController(options: {
       const existed = tabsState.tabs.some((entry) => entry.id === tabId);
       if (!existed) return false;
       tabsState = closeBrowserTab(tabsState, tabId);
-      lastInjectedUrlByTab.delete(tabId);
-      rejectPendingRpcsForTab(tabId, "TAB_CLOSED", "The browser tab was closed.");
-      resolveLoadWaitersForTab(tabId);
+      cleanupRemovedTab(tabId, "The browser tab was closed.");
       pushShellState();
       return true;
     },

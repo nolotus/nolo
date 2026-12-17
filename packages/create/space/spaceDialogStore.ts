@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import { toTimestampMs } from "core/timestamp";
 // Wave E: applySpaceEvent 需要把 dialog.created 写进 currentSpace.contents。
+import { createVersionedSignal } from "./createVersionedSignal";
 import { appendDialogContentEntry } from "./spaceCurrentStore";
 
 export interface SpaceDialogState {
@@ -30,33 +31,7 @@ const createInitialState = (): SpaceDialogState => ({
 });
 
 let state: SpaceDialogState = createInitialState();
-const listeners = new Set<() => void>();
-let version = 0;
-
-const notify = (): void => {
-  version += 1;
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      /* subscriber errors must not break mutators */
-    }
-  }
-};
-
-// ===== subscribe / getSnapshot (for useSyncExternalStore) =====
-// Internal-only — not exported to avoid Knip unused-export warnings.
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function getSnapshot(): number {
-  return version;
-}
+const { notify, subscribe, getSnapshot } = createVersionedSignal();
 
 // ===== getters (non-React callers) =====
 
@@ -75,11 +50,15 @@ export function getUnreadDialogIds(): Readonly<Record<string, boolean>> {
 }
 
 export function getDialogStatus(dialogId: string): string | undefined {
-  return state.dialogStatuses[dialogId];
+  return Object.hasOwn(state.dialogStatuses, dialogId)
+    ? state.dialogStatuses[dialogId]
+    : undefined;
 }
 
 export function getIsDialogUnread(dialogId: string): boolean {
-  return state.unreadDialogIds[dialogId] === true;
+  return Object.hasOwn(state.unreadDialogIds, dialogId)
+    ? state.unreadDialogIds[dialogId] === true
+    : false;
 }
 
 // ===== mutators =====
@@ -91,7 +70,10 @@ export function getIsDialogUnread(dialogId: string): boolean {
 const nextDialogEventTimestamp = (
   prev: number | string | undefined,
   now: number = Date.now()
-): number => Math.max(now, toTimestampMs(prev) + 1);
+): number => {
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  return Math.max(safeNow, toTimestampMs(prev) + 1);
+};
 
 export interface SpaceEvent {
   type: string;

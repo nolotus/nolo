@@ -41,7 +41,13 @@ const hydrate = (): void => {
   if (hydrated) return;
   hydrated = true;
   if (typeof window === "undefined" || typeof localStorage === "undefined") return;
-  const parsed = parse(localStorage.getItem(STORAGE_KEY));
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return;
+  }
+  const parsed = parse(raw);
   if (parsed) {
     if (typeof parsed.secondaryFraction === "number" && Number.isFinite(parsed.secondaryFraction)) {
       // 存储里的越界值先 clamp 回合法区间，而不是整条丢弃——比默认值更接近用户意图。
@@ -66,12 +72,14 @@ const commit = (): void => {
 
 export function setWorkbenchSecondaryFraction(fraction: number): void {
   if (!Number.isFinite(fraction)) return;
+  hydrate();
   cached = { ...cached, secondaryFraction: clampFraction(fraction) };
   persist();
   commit();
 }
 
 export function setWorkbenchPlacement(placement: WorkbenchPreferenceState["placement"]): void {
+  hydrate();
   cached = { ...cached, placement };
   persist();
   commit();
@@ -105,13 +113,9 @@ export function useWorkbenchPreference(): WorkbenchPreferenceState {
   return getWorkbenchPreference();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeWorkbenchPreference(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
-}
-
-export function subscribeWorkbenchPreference(listener: () => void): () => void {
-  return subscribe(listener);
 }

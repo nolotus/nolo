@@ -3,7 +3,6 @@
  * (import batches from ChatGPT/Claude/Nolo archives + paginated export).
  */
 import * as v from "valibot";
-import { defineApiContract } from "./apiContract";
 
 export const CHAT_PORTABILITY_API_PATHS = Object.freeze({
   import: "/api/portability/import",
@@ -108,9 +107,6 @@ export const ChatPortabilityImportInputSchema = v.variant("action", [
   ImportChunkInputSchema,
   ImportFinishInputSchema,
 ]);
-export type ChatPortabilityImportInput = v.InferOutput<
-  typeof ChatPortabilityImportInputSchema
->;
 
 export const ImportBatchSummarySchema = v.object({
   batchId: v.string(),
@@ -125,19 +121,6 @@ export const ImportBatchSummarySchema = v.object({
 });
 export type ImportBatchSummary = v.InferOutput<typeof ImportBatchSummarySchema>;
 
-export const ChatPortabilityImportOutputSchema = v.union([
-  v.object({
-    batch: ImportBatchSummarySchema,
-  }),
-  v.object({
-    batchId: v.string(),
-    importedCount: v.number(),
-    updatedCount: v.number(),
-    messageCount: v.number(),
-    totalDialogCount: v.number(),
-  }),
-]);
-
 export const ChatPortabilityExportInputSchema = v.object({
   format: v.picklist(["chatgpt", "nolo"]),
   dialogIds: v.optional(v.pipe(v.array(NonEmptyString), v.maxLength(500))),
@@ -151,51 +134,4 @@ export const ChatPortabilityExportInputSchema = v.object({
     ),
   ),
 });
-export type ChatPortabilityExportInput = v.InferOutput<
-  typeof ChatPortabilityExportInputSchema
->;
 
-export const ChatPortabilityExportOutputSchema = v.object({
-  format: v.picklist(["chatgpt", "nolo"]),
-  conversations: v.array(PortableConversationInputSchema),
-  nextCursor: v.optional(v.string()),
-  hasMore: v.boolean(),
-});
-
-export const chatPortabilityImportContract = defineApiContract({
-  method: "POST",
-  path: CHAT_PORTABILITY_API_PATHS.import,
-  auth: "required",
-  input: ChatPortabilityImportInputSchema,
-  output: ChatPortabilityImportOutputSchema,
-});
-
-export const chatPortabilityListImportsContract = defineApiContract({
-  method: "GET",
-  path: CHAT_PORTABILITY_API_PATHS.imports,
-  auth: "required",
-  input: v.optional(v.unknown()),
-  output: v.object({
-    batches: v.array(ImportBatchSummarySchema),
-  }),
-});
-
-export const chatPortabilityDeleteImportContract = defineApiContract({
-  method: "DELETE",
-  path: CHAT_PORTABILITY_API_PATHS.importBatch,
-  auth: "required",
-  input: v.optional(v.unknown()),
-  output: v.object({
-    batchId: v.string(),
-    deletedDialogs: v.number(),
-    deletedMessages: v.number(),
-  }),
-});
-
-export const chatPortabilityExportContract = defineApiContract({
-  method: "POST",
-  path: CHAT_PORTABILITY_API_PATHS.export,
-  auth: "required",
-  input: ChatPortabilityExportInputSchema,
-  output: ChatPortabilityExportOutputSchema,
-});

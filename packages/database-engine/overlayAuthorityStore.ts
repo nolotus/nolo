@@ -255,12 +255,13 @@ export function createOverlayAuthorityStore(
       };
 
       const baseIter = baseStore.iterator({ ...subOpts, values })[Symbol.asyncIterator]();
-      const deltaIter = deltaStore.iterator(subOpts)[Symbol.asyncIterator]();
+      let deltaIter: AsyncIterator<[string, unknown]> | undefined;
 
       const cmp = (a: string, b: string) =>
         reverse ? compareUtf8Keys(b, a) : compareUtf8Keys(a, b);
 
       try {
+        deltaIter = deltaStore.iterator(subOpts)[Symbol.asyncIterator]();
         let baseNext = await baseIter.next();
         let deltaNext = await deltaIter.next();
         let yielded = 0;
@@ -310,7 +311,7 @@ export function createOverlayAuthorityStore(
           }
         }
       } finally {
-        await Promise.allSettled([baseIter.return?.(), deltaIter.return?.()]);
+        await Promise.allSettled([baseIter.return?.(), deltaIter?.return?.()]);
       }
     },
   };

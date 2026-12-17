@@ -22,7 +22,18 @@ import type { MessageDictionary, MessageKey, RichValues } from "./types";
 
 let registeredI18n: I18nInstance = defaultI18n;
 
+function isValidI18nInstance(instance: unknown): instance is I18nInstance {
+  return (
+    Boolean(instance) &&
+    typeof instance === "object" &&
+    typeof (instance as I18nInstance).on === "function" &&
+    typeof (instance as I18nInstance).off === "function" &&
+    typeof (instance as I18nInstance).getFixedT === "function"
+  );
+}
+
 export function setI18n(instance: I18nInstance): void {
+  if (!isValidI18nInstance(instance)) return;
   registeredI18n = instance;
 }
 
@@ -51,7 +62,11 @@ export interface I18nextProviderProps {
 }
 
 export function I18nextProvider({ i18n, defaultNS, children }: I18nextProviderProps) {
-  const value = useMemo<I18nContextValue>(() => ({ i18n, defaultNS }), [i18n, defaultNS]);
+  const safeI18n = isValidI18nInstance(i18n) ? i18n : registeredI18n;
+  const value = useMemo<I18nContextValue>(
+    () => ({ i18n: safeI18n, defaultNS }),
+    [safeI18n, defaultNS],
+  );
   return React.createElement(I18nContext.Provider, { value }, children);
 }
 
@@ -65,6 +80,7 @@ function wrapReactRichNode(node: ReactNode, keyIndex: number): ReactNode {
   return node;
 }
 
+const wrappedRichFunctions = new WeakSet<Function>();
 const revisions = new WeakMap<I18nInstance, { rev: number }>();
 
 function ensureRevisionTracker(i18n: I18nInstance) {
@@ -94,7 +110,8 @@ export function useTranslation(
   options?: { keyPrefix?: string; i18n?: I18nInstance; useSuspense?: boolean },
 ): UseTranslationResponse {
   const ctx = useContext(I18nContext);
-  const i18n = options?.i18n ?? ctx?.i18n ?? registeredI18n;
+  const candidate = options?.i18n ?? ctx?.i18n ?? registeredI18n;
+  const i18n = isValidI18nInstance(candidate) ? candidate : registeredI18n;
   const effectiveNs = ns ?? ctx?.defaultNS;
   const nsKey = Array.isArray(effectiveNs) ? effectiveNs.join(",") : (effectiveNs ?? "");
   const keyPrefix = options?.keyPrefix;
@@ -122,8 +139,8 @@ export function useTranslation(
     const baseT = i18n.getFixedT(null, effectiveNs ?? null, keyPrefix);
     const coreRich = baseT.rich;
     // Delegate to core's single-pass raw-template rich renderer with React auto-keying.
-    if (coreRich) {
-      baseT.rich = <TNode = ReactNode>(
+    if (coreRich && !wrappedRichFunctions.has(coreRich)) {
+      const wrappedRich = <TNode = ReactNode>(
         key: string,
         tags: RichValues<TNode>,
         opts?: TOptions,
@@ -135,6 +152,8 @@ export function useTranslation(
           opts,
           wrapNode ?? (wrapReactRichNode as unknown as (node: TNode, keyIndex: number) => TNode),
         );
+      wrappedRichFunctions.add(wrappedRich);
+      baseT.rich = wrappedRich;
     }
     return baseT;
     // eslint-disable-next-line react-hooks/exhaustive-deps

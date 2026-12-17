@@ -21,6 +21,17 @@ export interface SyncCommandDeps {
   fetchImpl?: typeof fetch;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
+  timeoutMs?: number;
+}
+
+const DEFAULT_SYNC_FETCH_TIMEOUT_MS = 30_000;
+const MAX_SYNC_FETCH_TIMEOUT_MS = 2_147_483_647;
+
+function resolveSyncTimeoutMs(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 1) {
+    return DEFAULT_SYNC_FETCH_TIMEOUT_MS;
+  }
+  return Math.min(Math.floor(raw), MAX_SYNC_FETCH_TIMEOUT_MS);
 }
 
 const VALUE_TAKING_FLAGS = new Set([
@@ -123,6 +134,7 @@ export async function runSyncCommand(
   deps: SyncCommandDeps = {},
 ): Promise<number> {
   const fetchFn = deps.fetchImpl ?? fetch;
+  const timeoutMs = resolveSyncTimeoutMs(deps.timeoutMs);
   const out = deps.stdout ?? ((line: string) => console.log(line));
   const errOut = deps.stderr ?? ((line: string) => console.error(line));
 
@@ -150,6 +162,7 @@ export async function runSyncCommand(
       const res = await fetchFn(`${serverUrl}/api/v1/auth/devices`, {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {
@@ -188,6 +201,7 @@ export async function runSyncCommand(
         {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(timeoutMs),
         },
       );
       const { body, errorDetail } = await parseSyncJsonResponse(res);
@@ -211,6 +225,7 @@ export async function runSyncCommand(
       const res = await fetchFn(`${serverUrl}/api/v1/sync/wal`, {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {
@@ -283,6 +298,7 @@ export async function runSyncCommand(
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {

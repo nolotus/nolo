@@ -1,40 +1,33 @@
 import "../page.css";
-import React, { useEffect, useState, useCallback } from "react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import React, { useEffect, useState } from "react";
+import { useAppDispatch } from "app/store";
 import { read, readFileContent } from "database/dbSlice";
 import { formatLocalDate } from "core/dateDisplay";
-import { Download as LuDownload, FileText as LuFileText, Info as LuInfo, Calendar as LuCalendar, Tag as LuTag, Type as LuType, User as LuUser, HardDrive as LuHardDrive, Trash2 as LuTrash2, Inbox as LuInbox } from "lucide-react";
+import { Download as LuDownload, FileText as LuFileText, Info as LuInfo, Calendar as LuCalendar, Tag as LuTag, Type as LuType, User as LuUser, HardDrive as LuHardDrive, Inbox as LuInbox } from "lucide-react";
 import PageLoading from "render/web/ui/PageLoading";
-import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
-import { useTranslation } from "app-contracts/i18n/react";
-import { toast } from "app-contracts/toast"
-import { useNavigate } from "app-contracts/routing";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
 
 interface FileInfoPanelProps {
   pageKey: string;
 }
 
+export const formatFileSize = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes < 0) return "未知";
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
+};
+
 const FileInfoPanel: React.FC<FileInfoPanelProps> = ({ pageKey }) => {
-  const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const currentSpaceId = useCurrentSpaceId();
 
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [fileSize, setFileSize] = useState<number | null>(null);
-
-  const [isDeleting, setDeleting] = useState(false);
-
-  const formatSize = (bytes: number) => {
-    if (bytes === 0) return "0 B";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB", "TB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
-  };
 
   useEffect(() => {
     setData(null);
@@ -76,32 +69,13 @@ const FileInfoPanel: React.FC<FileInfoPanelProps> = ({ pageKey }) => {
     };
   }, [pageKey, dispatch]);
 
-  const handleDelete = useCallback(async () => {
-    if (!data || !pageKey) return;
-    if (isDeleting) return;
-
-    const spaceId = data.spaceId || currentSpaceId;
-    setDeleting(true);
-    try {
-      await (dispatch as any)(deleteDbKey(pageKey, spaceId));
-      toast.success(t("deleteMovedToTrash", { title: data.title || pageKey }));
-      navigate(-1);
-    } catch (err) {
-      const message = getDeleteErrorMessage(err, t("deleteFailed"));
-      console.error("Failed to delete file:", message, err);
-      toast.error(message === t("deleteFailed") ? message : `${t("deleteFailed")}: ${message}`);
-    } finally {
-      setDeleting(false);
-    }
-  }, [data, pageKey, currentSpaceId, dispatch, isDeleting, navigate, t]);
-
   if (loading) return <PageLoading message="加载详情..." />;
   if (!data) return <div className="FileInfoPanel__error">未找到文件数据</div>;
 
   const metadataItems = [
   { label: "名称", value: data.title || "未命名资源", icon: LuFileText },
   { label: "类型", value: data.type?.toUpperCase() || "UNKNOWN", icon: LuType },
-  { label: "大小", value: fileSize ? formatSize(fileSize) : "未知", icon: LuHardDrive },
+  { label: "大小", value: fileSize !== null ? formatFileSize(fileSize) : "未知", icon: LuHardDrive },
   { label: "创建者", value: data.creator || "未知", icon: LuUser },
   { label: "空间 ID", value: data.spaceId || currentSpaceId || "未知", icon: LuInbox },
   {

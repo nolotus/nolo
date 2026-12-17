@@ -728,6 +728,10 @@ export type WrappedTranscriptRow = {
   softWrapped?: boolean;
   /** Whitespace consumed at the wrap boundary and absent from rendered rows. */
   softWrapJoiner?: string;
+  /** True when this row belongs to a rendered fenced code block body. */
+  codeBlock?: boolean;
+  /** True when this row is a rendered fenced code block language label. */
+  codeLabel?: boolean;
 };
 
 /**

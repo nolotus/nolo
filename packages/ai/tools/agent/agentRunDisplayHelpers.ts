@@ -692,13 +692,12 @@ export function formatAgentListCard(
   const lines: string[] = [`Agents (${total})`];
   const visible = agents.slice(0, maxDisplay);
   for (const agent of visible) {
-    const star = agent.isFavorite ? "★" : " ";
-    const own = agent.isOwned ? "◎" : " ";
+    const marker = agent.isFavorite ? "★" : agent.isOwned ? "◎" : "◦";
     const name = agent.name || "(unnamed)";
     const model = agent.model || "—";
     const source = agent.apiSource || agent.provider || agent.cliProvider || "—";
     const key = agent.agentKey || "(agentKey unavailable)";
-    lines.push(`${star} ${own} ${name}  ${model}  ${source}${includeKeys ? `  ${key}` : ""}`);
+    lines.push(`${marker} ${name}  ${model}  ${source}${includeKeys ? `  ${key}` : ""}`);
     if (agent.availabilityStatus === "rate_limited" || agent.availabilityStatus === "quota_exhausted") {
       const until = typeof agent.nextAvailableAt === "number"
         ? formatLocalClockUntil(agent.nextAvailableAt, now)

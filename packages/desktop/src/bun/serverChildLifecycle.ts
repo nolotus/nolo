@@ -23,6 +23,17 @@ export const QUIT_WATCHDOG_MS = 8_000;
  * QUIT_WATCHDOG_MS：交接证据要在看门狗强杀之前拿得到。
  */
 export const SERVER_CHILD_STOP_TIMEOUT_MS = 5_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function normalizePositiveTimeoutMs(
+  timeoutMs: number | undefined,
+  fallbackMs: number,
+): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return fallbackMs;
+  }
+  return Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.trunc(timeoutMs)));
+}
 
 /** taskkill 参数：/T 树杀（含孙进程），/F 强制。纯函数便于测试。 */
 export const buildWindowsTreeKillArgs = (pid: number): string[] => [
@@ -41,8 +52,8 @@ const waitForExit = (child: ChildProcess, deadlineMs: number): Promise<ExitEvide
       resolve({ exited: true, code: child.exitCode, signal: child.signalCode });
       return;
     }
-    const remaining = deadlineMs - Date.now();
-    if (remaining <= 0) {
+    const remaining = Math.min(MAX_TIMEOUT_MS, deadlineMs - Date.now());
+    if (!Number.isFinite(remaining) || remaining <= 0) {
       resolve({ exited: false, code: null, signal: null });
       return;
     }
@@ -55,6 +66,46 @@ const waitForExit = (child: ChildProcess, deadlineMs: number): Promise<ExitEvide
       resolve({ exited: false, code: null, signal: null });
     }, remaining);
     child.once("exit", onExit);
+  });
+
+/**
+ * 等待 taskkill 退出：始终挂载 error 监听防止异步 ENOENT/EACCES 触发
+ * ERR_UNHANDLED_ERROR 崩溃主进程，且出错时立即结束等待以便回退直接 kill。
+ */
+const waitForTaskkillExit = (
+  taskkill: ChildProcess,
+  deadlineMs: number,
+): Promise<ExitEvidence> =>
+  new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      finish({ exited: true, code, signal });
+    };
+    const finish = (evidence: ExitEvidence) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      taskkill.removeListener("exit", onExit);
+      resolve(evidence);
+    };
+    taskkill.once("error", (error) => {
+      console.warn("[desktop] taskkill spawn failed; falling back to direct kill", error);
+      finish({ exited: false, code: null, signal: null });
+    });
+    if (taskkill.exitCode !== null || taskkill.signalCode !== null) {
+      finish({ exited: true, code: taskkill.exitCode, signal: taskkill.signalCode });
+      return;
+    }
+    const remaining = Math.min(MAX_TIMEOUT_MS, deadlineMs - Date.now());
+    if (!Number.isFinite(remaining) || remaining <= 0) {
+      finish({ exited: false, code: null, signal: null });
+      return;
+    }
+    timer = setTimeout(() => {
+      finish({ exited: false, code: null, signal: null });
+    }, remaining);
+    taskkill.once("exit", onExit);
   });
 
 export type ServerChildStopOutcome =
@@ -82,7 +133,10 @@ export const stopServerChildTree = async (
   serverChild: ChildProcess | undefined,
   options: StopServerChildTreeOptions = {},
 ): Promise<ServerChildStopOutcome> => {
-  const timeoutMs = options.timeoutMs ?? SERVER_CHILD_STOP_TIMEOUT_MS;
+  const timeoutMs = normalizePositiveTimeoutMs(
+    options.timeoutMs,
+    SERVER_CHILD_STOP_TIMEOUT_MS,
+  );
   const platform = options.platform ?? process.platform;
   const deadline = Date.now() + timeoutMs;
 
@@ -100,7 +154,7 @@ export const stopServerChildTree = async (
         { stdio: "ignore", windowsHide: true },
       );
       taskkill.unref?.();
-      delivery = await waitForExit(taskkill, deadline);
+      delivery = await waitForTaskkillExit(taskkill, deadline);
     } catch (error) {
       console.warn("[desktop] taskkill spawn failed; falling back to direct kill", error);
     }
@@ -177,7 +231,8 @@ export const armHardExitWatchdog = (
   exitFn: () => void,
   timeoutMs: number = QUIT_WATCHDOG_MS,
 ): (() => void) => {
-  const timer = setTimeout(exitFn, timeoutMs);
+  const safeTimeoutMs = normalizePositiveTimeoutMs(timeoutMs, QUIT_WATCHDOG_MS);
+  const timer = setTimeout(exitFn, safeTimeoutMs);
   return () => clearTimeout(timer);
 };
 
@@ -246,8 +301,10 @@ export const resolveQuitWatchdogExitPlan = async (input: {
       persistHandoffFailure: false,
     };
   }
-  const confirmTimeoutMs =
-    input.confirmTimeoutMs ?? QUIT_HANDOFF_CONFIRM_TIMEOUT_MS;
+  const confirmTimeoutMs = normalizePositiveTimeoutMs(
+    input.confirmTimeoutMs,
+    QUIT_HANDOFF_CONFIRM_TIMEOUT_MS,
+  );
   const updateReady = await raceWithTimeout<boolean | null>(
     input.resolveUpdateReady().catch(() => null),
     confirmTimeoutMs,

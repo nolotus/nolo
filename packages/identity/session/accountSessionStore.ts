@@ -40,6 +40,25 @@ export function unregisterStoreSessionBridge(store: object): void {
   bridges.delete(store);
 }
 
+/** Attach a composed runtime to store, thunk extra, and disposal lifecycle. */
+export function attachStoreSessionRuntime(
+  store: Record<string, any>,
+  extra: { accountSession?: unknown; [key: string]: unknown },
+  runtime: AccountSessionRuntime,
+  onBeforeDispose?: () => void
+): void {
+  if (runtime.service) {
+    extra.accountSession = runtime.service;
+  }
+  store.disposeAccountSession = () => {
+    onBeforeDispose?.();
+    unregisterStoreSessionBridge(store);
+    runtime.dispose?.();
+  };
+  registerStoreSessionBridge(store, runtime);
+  (extra as { store?: unknown }).store = store;
+}
+
 export const getSessionRuntime = (
   store: object | null | undefined
 ): AccountSessionRuntime | null => {

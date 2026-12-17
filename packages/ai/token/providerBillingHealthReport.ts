@@ -71,7 +71,13 @@ const ANOMALY_LIFECYCLE_RANGE_END = `${ANOMALY_LIFECYCLE_PREFIX}\uffff`;
 const PROVIDER_CALL_PREFIX = "provider-call-";
 const PROVIDER_CALL_RANGE_END = `${PROVIDER_CALL_PREFIX}\uffff`;
 
-const roundMoney = (value: number) => Number(value.toFixed(12));
+const finiteOrZero = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+
+const nonNegativeFiniteOrZero = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+const roundMoney = (value: number) => Number(finiteOrZero(value).toFixed(12));
 
 const emptyTotals = (): ProviderBillingHealthTotals => ({
   bucketCount: 0,
@@ -166,16 +172,19 @@ const addBucketToTotals = (
 ) => {
   totals.bucketCount += 1;
   totals.totalOfficialRawProviderCostUsd = roundMoney(
-    totals.totalOfficialRawProviderCostUsd + bucket.official.rawProviderCostUsd
+    totals.totalOfficialRawProviderCostUsd +
+      nonNegativeFiniteOrZero(bucket.official.rawProviderCostUsd)
   );
   totals.totalLocalRawProviderCostUsd = roundMoney(
-    totals.totalLocalRawProviderCostUsd + bucket.local.rawProviderCostUsd
+    totals.totalLocalRawProviderCostUsd +
+      nonNegativeFiniteOrZero(bucket.local.rawProviderCostUsd)
   );
   totals.signedRawProviderCostDiffUsd = roundMoney(
-    totals.signedRawProviderCostDiffUsd + bucket.diff.rawProviderCostUsd
+    totals.signedRawProviderCostDiffUsd + finiteOrZero(bucket.diff.rawProviderCostUsd)
   );
   totals.absoluteRawProviderCostDiffUsd = roundMoney(
-    totals.absoluteRawProviderCostDiffUsd + bucket.diff.absoluteRawProviderCostUsd
+    totals.absoluteRawProviderCostDiffUsd +
+      nonNegativeFiniteOrZero(bucket.diff.absoluteRawProviderCostUsd)
   );
 };
 
@@ -185,7 +194,7 @@ const addAnomalyToTotals = (
 ) => {
   totals.openAnomalyCount += 1;
   totals.riskPlatformCredits = roundMoney(
-    totals.riskPlatformCredits + (anomaly.riskPlatformCredits ?? 0)
+    totals.riskPlatformCredits + nonNegativeFiniteOrZero(anomaly.riskPlatformCredits)
   );
 };
 
@@ -194,15 +203,15 @@ const addProviderCallToAccountTotals = (
   event: ProviderCallCompletedEvent
 ) => {
   target.requestCount += 1;
-  target.inputTokens += event.usage.inputTokens;
-  target.outputTokens += event.usage.outputTokens;
+  target.inputTokens += nonNegativeFiniteOrZero(event.usage.inputTokens);
+  target.outputTokens += nonNegativeFiniteOrZero(event.usage.outputTokens);
   if (event.cost.rawProviderCurrency === "USD") {
     target.rawProviderCostUsd = roundMoney(
-      target.rawProviderCostUsd + (event.cost.rawProviderCost ?? 0)
+      target.rawProviderCostUsd + nonNegativeFiniteOrZero(event.cost.rawProviderCost)
     );
   }
   target.platformCredits = roundMoney(
-    target.platformCredits + (event.cost.platformCredits ?? 0)
+    target.platformCredits + nonNegativeFiniteOrZero(event.cost.platformCredits)
   );
 };
 
@@ -382,7 +391,8 @@ export async function buildProviderBillingHealthReport({
   const topBuckets = buckets
     .sort(
       (left, right) =>
-        right.diff.absoluteRawProviderCostUsd - left.diff.absoluteRawProviderCostUsd
+        nonNegativeFiniteOrZero(right.diff.absoluteRawProviderCostUsd) -
+        nonNegativeFiniteOrZero(left.diff.absoluteRawProviderCostUsd)
     )
     .slice(0, maxRows);
   const severityRank: Record<BillingAnomalySeverity, number> = {

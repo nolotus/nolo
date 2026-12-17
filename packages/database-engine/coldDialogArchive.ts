@@ -8,18 +8,21 @@
  *
  * Safety invariants:
  *   1. Append-only: never overwrites an existing `<dialogId>.<runStamp>.jsonl.gz`.
- *   2. Fail-closed verification: every write is read back from disk, SHA-256
- *      verified, gunzipped, and checked for exact line-count + key-order parity.
+ *   2. Fail-closed verification: every write is staged to a temp file, read back
+ *      from disk, SHA-256 verified, bounded-gunzipped, and checked for exact
+ *      line-count + key-order parity before atomic rename to its final path.
  *   3. Zero DB mutations: this module only touches archive files on disk.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -189,6 +192,7 @@ export interface WriteDialogColdArchiveInput {
   dialogId: string;
   runStamp: string;
   entries: ReadonlyArray<ColdDialogArchiveRecord>;
+  maxUncompressedBytes?: number;
 }
 
 export interface WrittenDialogColdArchiveSegment {
@@ -235,21 +239,63 @@ const SAFE_RUN_STAMP_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export const DEFAULT_COLD_DIALOG_RETENTION_DAYS = 90;
 export const MIN_COLD_DIALOG_RETENTION_DAYS = 7;
 export const MAX_COLD_DIALOG_RETENTION_DAYS = 365;
+export const MAX_COLD_DIALOG_ARCHIVE_UNCOMPRESSED_BYTES = 32 * 1024 * 1024; // 32 MiB bounded gunzip cap
+
+function clampColdDialogRetentionDays(days: number): number {
+  const wholeDays = Math.trunc(days);
+  return Math.min(
+    MAX_COLD_DIALOG_RETENTION_DAYS,
+    Math.max(MIN_COLD_DIALOG_RETENTION_DAYS, wholeDays),
+  );
+}
+
+function resolveMaxUncompressedBytes(overrideBytes?: number): number {
+  if (
+    typeof overrideBytes === "number" &&
+    Number.isFinite(overrideBytes) &&
+    overrideBytes > 0
+  ) {
+    return Math.trunc(overrideBytes);
+  }
+  return MAX_COLD_DIALOG_ARCHIVE_UNCOMPRESSED_BYTES;
+}
+
+function decompressArchiveSegment(
+  gzBuf: Buffer,
+  filePath: string,
+  maxOutputLength: number,
+): string {
+  try {
+    return gunzipSync(gzBuf, { maxOutputLength }).toString("utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength/i.test(message)) {
+      throw new Error(
+        `COLD_DIALOG_ARCHIVE_TOO_LARGE: decompressed segment ${filePath} exceeds ${maxOutputLength} bytes limit`,
+      );
+    }
+    throw new Error(
+      `COLD_DIALOG_ARCHIVE_DECOMPRESS_FAILED: failed to decompress ${filePath}: ${message}`,
+    );
+  }
+}
 
 /**
  * Resolves the whole-dialog idle retention threshold (in days) shared by both
  * archive and prune passes so they never drift.
  *
  * Precedence: explicit `overrideDays` > `env.NOLO_COLD_DIALOG_RETENTION_DAYS` > 90d default.
- * Env values are clamped to [7, 365] days (invalid/non-positive values fall back to 90d)
- * so a typo can never freeze active conversations.
+ * Both explicit `overrideDays` and env values are clamped to integer days in [7, 365]
+ * (invalid/non-positive values fall through/default to 90d) so a typo can never freeze
+ * active conversations.
  */
 export function resolveColdDialogRetentionDays(
   overrideDays?: number,
   env: Record<string, string | undefined> = process.env,
 ): number {
   if (typeof overrideDays === "number" && Number.isFinite(overrideDays) && overrideDays > 0) {
-    return overrideDays;
+    return clampColdDialogRetentionDays(overrideDays);
   }
   const raw = env.NOLO_COLD_DIALOG_RETENTION_DAYS?.trim();
   if (!raw || !/^\d+$/.test(raw)) {
@@ -259,10 +305,7 @@ export function resolveColdDialogRetentionDays(
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return DEFAULT_COLD_DIALOG_RETENTION_DAYS;
   }
-  return Math.min(
-    MAX_COLD_DIALOG_RETENTION_DAYS,
-    Math.max(MIN_COLD_DIALOG_RETENTION_DAYS, parsed),
-  );
+  return clampColdDialogRetentionDays(parsed);
 }
 
 export function sanitizeDialogIdForArchive(dialogId: string): string {
@@ -344,10 +387,16 @@ export function writeDialogColdArchiveSegment(
     throw new Error(`COLD_DIALOG_ARCHIVE_EMPTY: refusing to write empty segment for "${safeId}"`);
   }
 
+  const maxOutputLength = resolveMaxUncompressedBytes(input.maxUncompressedBytes);
   const sorted = [...input.entries].sort(compareKeyAsc);
   const lines = sorted.map((entry) => JSON.stringify({ key: entry.key, value: entry.value }));
   const ndjson = `${lines.join("\n")}\n`;
   const rawBuf = Buffer.from(ndjson, "utf8");
+  if (rawBuf.byteLength > maxOutputLength) {
+    throw new Error(
+      `COLD_DIALOG_ARCHIVE_TOO_LARGE: raw segment for "${safeId}" (${rawBuf.byteLength} bytes) exceeds ${maxOutputLength} bytes limit`,
+    );
+  }
   const gzBuf = gzipSync(rawBuf, { level: 6 });
   const expectedSha = createHash("sha256").update(gzBuf).digest("hex");
 
@@ -364,26 +413,59 @@ export function writeDialogColdArchiveSegment(
     );
   }
 
-  writeFileSync(filePath, gzBuf, { mode: 0o444 });
+  const tmpSuffix = `.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
+  const tmpFilePath = `${filePath}${tmpSuffix}`;
+  const tmpSha256Path = `${sha256Path}${tmpSuffix}`;
+  let sha256Published = false;
 
-  // Read-back SHA-256 + structural decompression verification
-  const diskBuf = readFileSync(filePath);
-  const readBackSha = createHash("sha256").update(diskBuf).digest("hex");
-  if (readBackSha !== expectedSha) {
-    throw new Error(`COLD_DIALOG_ARCHIVE_VERIFY_FAILED: SHA-256 mismatch on ${filePath}`);
-  }
-  const decoded = parseNdjsonLines(gunzipSync(diskBuf).toString("utf8"), filePath);
-  if (
-    decoded.length !== sorted.length ||
-    decoded[0]?.key !== sorted[0]?.key ||
-    decoded[decoded.length - 1]?.key !== sorted[sorted.length - 1]?.key
-  ) {
-    throw new Error(
-      `COLD_DIALOG_ARCHIVE_VERIFY_FAILED: record parity mismatch on ${filePath} (expected=${sorted.length}, actual=${decoded.length})`,
+  try {
+    writeFileSync(tmpFilePath, gzBuf, { mode: 0o600 });
+
+    // Read-back SHA-256 + bounded structural decompression verification on staged file
+    const diskBuf = readFileSync(tmpFilePath);
+    const readBackSha = createHash("sha256").update(diskBuf).digest("hex");
+    if (readBackSha !== expectedSha) {
+      throw new Error(`COLD_DIALOG_ARCHIVE_VERIFY_FAILED: SHA-256 mismatch on ${tmpFilePath}`);
+    }
+    const decoded = parseNdjsonLines(
+      decompressArchiveSegment(diskBuf, tmpFilePath, maxOutputLength),
+      tmpFilePath,
     );
+    if (
+      decoded.length !== sorted.length ||
+      decoded[0]?.key !== sorted[0]?.key ||
+      decoded[decoded.length - 1]?.key !== sorted[sorted.length - 1]?.key
+    ) {
+      throw new Error(
+        `COLD_DIALOG_ARCHIVE_VERIFY_FAILED: record parity mismatch on ${tmpFilePath} (expected=${sorted.length}, actual=${decoded.length})`,
+      );
+    }
+
+    writeFileSync(tmpSha256Path, `${expectedSha}  ${fileName}\n`, { mode: 0o600 });
+    chmodSync(tmpFilePath, 0o444);
+    chmodSync(tmpSha256Path, 0o444);
+
+    // Publish companion .sha256 before .jsonl.gz so readers (which discover only
+    // *.jsonl.gz) never observe a segment missing its checksum, and retries are
+    // never blocked by an orphan read-only .jsonl.gz.
+    renameSync(tmpSha256Path, sha256Path);
+    sha256Published = true;
+    renameSync(tmpFilePath, filePath);
+  } catch (error) {
+    try {
+      rmSync(tmpFilePath, { force: true });
+    } catch {}
+    try {
+      rmSync(tmpSha256Path, { force: true });
+    } catch {}
+    if (sha256Published && !existsSync(filePath)) {
+      try {
+        rmSync(sha256Path, { force: true });
+      } catch {}
+    }
+    throw error;
   }
 
-  writeFileSync(sha256Path, `${expectedSha}  ${fileName}\n`, { mode: 0o444 });
   invalidateColdDialogArchiveCache(input.archiveRoot, safeId);
 
   return {
@@ -419,11 +501,16 @@ export function listDialogColdArchiveSegments(archiveRoot: string, dialogId: str
 export function readDialogColdArchiveMessages(
   archiveRoot: string,
   dialogId: string,
-  options: { verifySha256?: boolean; bypassCache?: boolean } = {},
+  options: { verifySha256?: boolean; bypassCache?: boolean; maxUncompressedBytes?: number } = {},
 ): ColdDialogArchiveRecord[] {
   const safeId = sanitizeDialogIdForArchive(dialogId);
   const verifySha256 = options.verifySha256 !== false;
-  const useCache = verifySha256 && options.bypassCache !== true && coldArchiveCacheMaxBytes > 0;
+  const maxOutputLength = resolveMaxUncompressedBytes(options.maxUncompressedBytes);
+  const useCache =
+    verifySha256 &&
+    options.bypassCache !== true &&
+    options.maxUncompressedBytes === undefined &&
+    coldArchiveCacheMaxBytes > 0;
   const segments = listDialogColdArchiveSegments(archiveRoot, safeId);
   if (segments.length === 0) {
     invalidateColdDialogArchiveCache(archiveRoot, safeId);
@@ -460,7 +547,7 @@ export function readDialogColdArchiveMessages(
         );
       }
     }
-    const text = gunzipSync(gzBuf).toString("utf8");
+    const text = decompressArchiveSegment(gzBuf, segmentPath, maxOutputLength);
     totalRawTextBytes += Buffer.byteLength(text, "utf8");
     const records = parseNdjsonLines(text, segmentPath);
     for (const rec of records) {

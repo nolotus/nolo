@@ -62,19 +62,24 @@ export const buildAppDetailTargetPath = (
 };
 
 const parseTarget = (target: string) => {
-  const url = new URL(target, "https://nolo.local");
-  return {
-    pathname: url.pathname,
-    hash: url.hash,
-    // 查询参数按「key=value」排序后比较：参数顺序不同不代表 URL 需要重写。
-    search: [...url.searchParams.entries()].map(([key, value]) => `${key}=${value}`).sort(),
-  };
+  try {
+    const url = new URL(target, "https://nolo.local");
+    return {
+      pathname: url.pathname,
+      hash: url.hash,
+      // 查询参数按「key=value」排序后比较：参数顺序不同不代表 URL 需要重写。
+      search: [...url.searchParams.entries()].map(([key, value]) => `${key}=${value}`).sort(),
+    };
+  } catch {
+    return null;
+  }
 };
 
 /** 两个 URL 是否等价（pathname / hash / 查询参数集合相同，忽略参数顺序）。 */
 export const isSameAppDetailTarget = (left: string, right: string): boolean => {
   const a = parseTarget(left);
   const b = parseTarget(right);
+  if (!a || !b) return left === right;
   return (
     a.pathname === b.pathname &&
     a.hash === b.hash &&

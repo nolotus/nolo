@@ -54,6 +54,15 @@ export const useRechargeCreditWatch = (options: CreditWatchOptions): void => {
     const token = accountSession.getSnapshot().activeToken;
     if (!token || !serverUrl) return;
 
+    const safeIntervalMs =
+      Number.isFinite(intervalMs) && intervalMs > 0
+        ? Math.min(Math.floor(intervalMs), 2_147_483_647)
+        : 3_000;
+    const safeMaxAttempts =
+      Number.isFinite(maxAttempts) && maxAttempts >= 1
+        ? Math.floor(maxAttempts)
+        : 13;
+
     let cancelled = false;
     let attempts = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -71,7 +80,9 @@ export const useRechargeCreditWatch = (options: CreditWatchOptions): void => {
         const next = profile?.balance;
         if (
           typeof next === "number" &&
+          Number.isFinite(next) &&
           typeof baseline === "number" &&
+          Number.isFinite(baseline) &&
           next > baseline
         ) {
           accountSession.updateAccountProfile(profile);
@@ -82,14 +93,14 @@ export const useRechargeCreditWatch = (options: CreditWatchOptions): void => {
         /* 单次失败静默，继续下一轮 */
       }
       if (cancelled) return;
-      if (attempts >= maxAttempts) {
+      if (attempts >= safeMaxAttempts) {
         callbacksRef.current.onTimeout?.();
         return;
       }
-      timer = setTimeout(tick, intervalMs);
+      timer = setTimeout(tick, safeIntervalMs);
     };
 
-    timer = setTimeout(tick, intervalMs);
+    timer = setTimeout(tick, safeIntervalMs);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);

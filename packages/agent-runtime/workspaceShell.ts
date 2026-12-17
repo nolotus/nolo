@@ -286,7 +286,12 @@ export function wrapPowerShellCommand(command: string, shellKind: PowerShellShel
 }
 
 let cachedPowerShellExecutable: string | null | undefined;
+let cachedPowerShellCheckedAt = 0;
 let cachedBashExecutable: string | null | undefined;
+
+/** Re-probe the cached PowerShell path at most every 5 minutes (picks up a
+ * mid-session pwsh install without paying a PATH scan per command). */
+export const POWERSHELL_EXECUTABLE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export type PowerShellExecutableSelectionDeps = {
   platform?: string;
@@ -323,9 +328,18 @@ export function selectPowerShellExecutable(
   return resolveOnPath("powershell.exe") ?? resolveOnPath("powershell");
 }
 
-export function findPowerShellExecutable(): string | null {
-  if (cachedPowerShellExecutable !== undefined) return cachedPowerShellExecutable;
-  cachedPowerShellExecutable = selectPowerShellExecutable();
+export function findPowerShellExecutable(
+  select: () => string | null = selectPowerShellExecutable,
+  now: number = Date.now(),
+): string | null {
+  if (
+    cachedPowerShellExecutable !== undefined &&
+    now - cachedPowerShellCheckedAt < POWERSHELL_EXECUTABLE_CACHE_TTL_MS
+  ) {
+    return cachedPowerShellExecutable;
+  }
+  cachedPowerShellExecutable = select();
+  cachedPowerShellCheckedAt = now;
   return cachedPowerShellExecutable;
 }
 
@@ -372,6 +386,7 @@ export function buildBashCommand(command: string, options?: { login?: boolean })
 
 export function resetCachedShellExecutablesForTests(): void {
   cachedPowerShellExecutable = undefined;
+  cachedPowerShellCheckedAt = 0;
   cachedBashExecutable = undefined;
 }
 

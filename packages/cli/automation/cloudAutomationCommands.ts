@@ -1,17 +1,18 @@
 import * as v from "valibot";
 import {
+  assertNoPrototypePollutionKeys,
   cliApiRequest,
+  encodeAppPathSegment as enc,
   formatFields,
   hasFlag,
   hasHelpArg,
+  nonEmptyTrimmedString as trimmedNonEmpty,
   outputResult,
   printCliError,
   resolveCliContext,
 } from "../appCommandShared";
 import { parseCliInput } from "../cliParseArgs";
 
-const enc = (s: string) => encodeURIComponent(s.trim());
-const trimmedNonEmpty = v.pipe(v.string(), v.trim(), v.minLength(1));
 const nonBlank = v.pipe(v.string(), v.minLength(1), v.regex(/\S/));
 const positiveInt = v.pipe(v.number(), v.integer(), v.minValue(1));
 const nonNegativeInt = v.pipe(v.number(), v.integer(), v.minValue(0));
@@ -112,8 +113,14 @@ export async function runCloudAutomationCommand(
           paused: { flag: "--paused", type: "boolean" },
         },
       );
+      assertNoPrototypePollutionKeys(input.body, "--body");
+      assertNoPrototypePollutionKeys(input.trigger, "--trigger");
+      assertNoPrototypePollutionKeys(input.executionTarget, "--target-json");
       const { body: base, paused, ...fields } = input;
       const payload = { ...(base ?? {}), ...fields, ...(paused ? { enabled: false } : {}) };
+      if (Object.keys(payload).length === 0) {
+        throw new Error("Provide --body or --name/--instruction/--trigger to create an automation");
+      }
       const data = await cliApiRequest({ serverUrl, authToken, path: "/api/automations", method: "POST", body: payload });
       outputResult(data, jsonFlag, () => {
         const auto = extractAutomation(data);
@@ -138,6 +145,7 @@ export async function runCloudAutomationCommand(
           patch: { flag: "--patch", type: "json" },
         },
       );
+      assertNoPrototypePollutionKeys(patch, "--patch");
       const data = await cliApiRequest({
         serverUrl,
         authToken,

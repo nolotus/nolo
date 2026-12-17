@@ -65,10 +65,15 @@ const isLoopbackHostRequest = (req: Request): boolean => {
     if (hostname.startsWith("[")) {
       const closing = hostname.indexOf("]");
       if (closing < 0) return false;
+      const rest = hostname.slice(closing + 1);
+      if (rest && !/^:\d+$/.test(rest)) return false;
       hostname = hostname.slice(0, closing + 1);
     } else {
       const colon = hostname.indexOf(":");
-      if (colon >= 0) hostname = hostname.slice(0, colon);
+      if (colon >= 0) {
+        if (!/^\d+$/.test(hostname.slice(colon + 1))) return false;
+        hostname = hostname.slice(0, colon);
+      }
     }
     if (!LOOPBACK_HOSTNAMES.has(hostname)) return false;
   }

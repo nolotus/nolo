@@ -12,10 +12,6 @@
   overflow: auto;
 }
 
-.canvas-message__stage.is-editing .canvas-node {
-  cursor: crosshair;
-}
-
 .canvas-message__stage--pending {
   min-height: 120px;
   display: flex;
@@ -78,40 +74,6 @@
   border-top: 1px solid #e2e8f0;
   color: #64748b;
   font-size: 12px;
-}
-
-.canvas-message__mode {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid #dbe3ef;
-  border-radius: 8px;
-  background: #ffffff;
-}
-
-.canvas-message__mode button {
-  min-height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.canvas-message__mode button.is-active {
-  background: #2563eb;
-  color: #ffffff;
-}
-
-.canvas-message__editing-target {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #334155;
-  font-weight: 650;
 }
 
 .canvas-node {

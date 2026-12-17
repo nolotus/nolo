@@ -42,11 +42,17 @@ export const SafeIdString = v.pipe(
   v.regex(/^[^\x00-\x1f\x7f]+$/, "ID must not contain control characters"),
 );
 
+const FORBIDDEN_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export const SafeAliasStringSchema = v.pipe(
   v.string(),
   v.minLength(1),
   v.maxLength(64),
   v.regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "Alias must be alphanumeric with . _ - only"),
+  v.check(
+    (alias) => !FORBIDDEN_ALIAS_KEYS.has(alias.toLowerCase()),
+    "Alias cannot be a reserved property name",
+  ),
 );
 
 export const SafeFilenameSchema = v.pipe(

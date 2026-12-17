@@ -8,7 +8,7 @@ import {
   resolveServerCandidates,
   resolveServerUrl,
 } from "./cliEnvHelpers";
-import { normalizeSpaceIdInput } from "./cliSpaceHelpers";
+import { extractCliApiErrorMessage, normalizeSpaceIdInput } from "./cliSpaceHelpers";
 
 const VALUE_FLAGS = new Set([
   "--content",
@@ -68,18 +68,21 @@ function readCsvValues(args: string[], flag: string) {
     .filter(Boolean);
 }
 
-function readLimit(args: string[]) {
+const MAX_MEMORY_LIST_LIMIT = 200;
+const MAX_MEMORY_DELETE_LIMIT = 1000;
+
+function readLimit(args: string[], maxLimit: number) {
   const raw = readOption(args, "--limit");
   if (!raw) {
     if (hasFlag(args, "--limit")) {
-      throw new Error("invalid --limit: expected a positive integer");
+      throw new Error(`invalid --limit: expected an integer between 1 and ${maxLimit}`);
     }
     return undefined;
   }
   if (!/^\d+$/.test(raw)) throw new Error(`invalid --limit: ${raw}`);
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new Error(`invalid --limit: ${raw}`);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maxLimit) {
+    throw new Error(`invalid --limit: ${raw} (must be between 1 and ${maxLimit})`);
   }
   return parsed;
 }
@@ -107,7 +110,7 @@ function buildDeleteBody(args: string[]) {
   const subjectType = readOption(args, "--subject-type")?.trim();
   const subjectId = (readOption(args, "--subject") ?? readOption(args, "--subject-id"))?.trim();
   const patternKeyPrefix = readOption(args, "--pattern-prefix")?.trim();
-  const limit = readLimit(args);
+  const limit = readLimit(args, MAX_MEMORY_DELETE_LIMIT);
 
   const body: Record<string, unknown> = {};
   if (ids.length) body.ids = [...new Set(ids)];
@@ -138,18 +141,7 @@ function parseMemoryResponse(text: string): {
   if (!text) return { result: null, errorMessage: undefined };
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
-    if (typeof parsed === "object" && parsed !== null && "error" in parsed && parsed.error) {
-      const err = parsed.error;
-      const nestedMessage =
-        typeof err === "string"
-          ? err
-          : typeof err === "object" && err !== null && "message" in err
-            ? String((err as { message?: unknown }).message ?? "")
-            : "";
-      const fallbackMessage = typeof parsed.message === "string" ? parsed.message : "";
-      return { result: parsed, errorMessage: nestedMessage || fallbackMessage || undefined };
-    }
-    return { result: parsed, errorMessage: undefined };
+    return { result: parsed, errorMessage: extractCliApiErrorMessage(parsed) };
   } catch {
     return { result: { raw: text }, errorMessage: undefined };
   }
@@ -304,7 +296,7 @@ Listing is scoped to the authenticated user's memories.
 
 function buildListBody(args: string[]) {
   const body: Record<string, unknown> = {};
-  const limit = readLimit(args);
+  const limit = readLimit(args, MAX_MEMORY_LIST_LIMIT);
   if (typeof limit === "number") body.limit = limit;
   const cursor = readOption(args, "--cursor")?.trim();
   if (cursor) body.cursor = cursor;
@@ -313,7 +305,12 @@ function buildListBody(args: string[]) {
   const subjectType = readOption(args, "--subject-type")?.trim();
   if (subjectType) body.subjectType = subjectType;
   const subjectId = (readOption(args, "--subject") ?? readOption(args, "--subject-id"))?.trim();
-  if (subjectId) body.subjectId = subjectId;
+  if (subjectId) {
+    if (!subjectType) {
+      throw new Error("--subject requires --subject-type");
+    }
+    body.subjectId = subjectId;
+  }
   return body;
 }
 
@@ -349,16 +346,21 @@ export async function runMemoryListCommand(
     return 0;
   }
 
+  const wantJson = hasFlag(args, "--json");
   try {
     assertNoUnknownFlags(args);
     const authToken = resolveAuthToken(args, env);
     if (!authToken) {
-      output.write("[nolo] memory list requires an auth token. Run `nolo login` or set AUTH_TOKEN.\n");
+      const msg = "memory list requires an auth token. Run `nolo login` or set AUTH_TOKEN.";
+      if (wantJson) {
+        output.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
+      } else {
+        output.write(`[nolo] ${msg}\n`);
+      }
       return 1;
     }
 
     const body = buildListBody(args);
-    const wantJson = hasFlag(args, "--json");
     const fetchImpl = deps.fetchImpl ?? fetch;
     const serverUrl = resolveServerUrl(args, env);
     const serverUrls = resolveServerCandidates(args, env, serverUrl);
@@ -392,7 +394,12 @@ export async function runMemoryListCommand(
     }
     return 0;
   } catch (error) {
-    output.write(`[nolo] memory list failed: ${toErrorMessage(error)}\n`);
+    const msg = toErrorMessage(error);
+    if (wantJson) {
+      output.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
+    } else {
+      output.write(`[nolo] memory list failed: ${msg}\n`);
+    }
     return 1;
   }
 }

@@ -6,6 +6,14 @@ const JSON_HEADERS = {
 };
 
 const DEFAULT_CLIPBOARD_TIMEOUT_MS = 5_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+export function normalizeClipboardTimeoutMs(timeoutMs?: number): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return DEFAULT_CLIPBOARD_TIMEOUT_MS;
+  }
+  return Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.trunc(timeoutMs)));
+}
 
 type HandlerDeps = {
   env?: Record<string, string | undefined>;
@@ -44,7 +52,7 @@ export const runClipboardCommand = async (
   text: string,
   options: { ignoreOutput?: boolean; timeoutMs?: number } = {},
 ) => {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CLIPBOARD_TIMEOUT_MS;
+  const timeoutMs = normalizeClipboardTimeoutMs(options.timeoutMs);
   const proc = Bun.spawn(command, {
     stdin: "pipe",
     // xclip / wl-copy fork a background daemon that inherits open stdout/stderr pipes
@@ -55,20 +63,17 @@ export const runClipboardCommand = async (
 
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const timeoutPromise =
-    timeoutMs > 0
-      ? new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            try {
-              proc.kill();
-            } catch {
-              // Best-effort cleanup if process already exited.
-            }
-            reject(new Error(`Clipboard command timed out: ${command[0]} (${timeoutMs}ms)`));
-          }, timeoutMs);
-        })
-      : null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        proc.kill();
+      } catch {
+        // Best-effort cleanup if process already exited.
+      }
+      reject(new Error(`Clipboard command timed out: ${command[0]} (${timeoutMs}ms)`));
+    }, timeoutMs);
+  });
 
   const execPromise = (async () => {
     await writeProcessInput(proc, text);
@@ -89,11 +94,7 @@ export const runClipboardCommand = async (
   })();
 
   try {
-    if (timeoutPromise) {
-      await Promise.race([execPromise, timeoutPromise]);
-    } else {
-      await execPromise;
-    }
+    await Promise.race([execPromise, timeoutPromise]);
   } finally {
     if (timer !== null) clearTimeout(timer);
     if (timedOut) {

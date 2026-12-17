@@ -21,8 +21,8 @@ export const EVAL_MAX_RESULT_CHARS = 100_000;
  */
 export const EVAL_PREVIEW_MAX_CHARS = 2_000;
 /** Share of the preview budget given to the *end* of a cut script: payloads live in the tail. */
-export const EVAL_PREVIEW_TAIL_SHARE = 0.3;
-export const EVAL_MAX_MESSAGE_CHARS = 2_000;
+const EVAL_PREVIEW_TAIL_SHARE = 0.3;
+const EVAL_MAX_MESSAGE_CHARS = 2_000;
 
 export const EVAL_TIMEOUT_MIN_MS = 100;
 export const EVAL_TIMEOUT_MAX_MS = 60_000;

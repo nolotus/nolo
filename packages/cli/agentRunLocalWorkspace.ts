@@ -164,12 +164,17 @@ export type LocalRunBaseCaptureOptions = {
   spawn?: typeof spawnProcess;
 };
 
+const MAX_SET_TIMEOUT_MS = 2_147_483_647;
+
 export async function captureLocalRunBase(cwd: string, options: LocalRunBaseCaptureOptions = {}): Promise<string | null> {
   if (options.signal?.aborted) return null;
+  const rawTimeoutMs = options.timeoutMs ?? 2000;
+  if (!Number.isFinite(rawTimeoutMs) || rawTimeoutMs <= 0) return null;
+  const timeoutMs = Math.min(Math.floor(rawTimeoutMs), MAX_SET_TIMEOUT_MS);
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, options.timeoutMs ?? 2000);
+  const timer = setTimeout(abort, timeoutMs);
   let child: ReturnType<typeof spawnProcess> | undefined;
   let bytesRead = 0;
   let onAbort: (() => void) | undefined;
@@ -312,8 +317,9 @@ async function captureBoundedWorkspace(
   try {
   const limits = { ...COMMAND_WORKSPACE_SAMPLE_LIMITS, ...options.limits };
   if (!Number.isFinite(limits.timeoutMs) || limits.timeoutMs <= 0) return null;
+  const safeTimeoutMs = Math.min(Math.floor(limits.timeoutMs), MAX_SET_TIMEOUT_MS);
   options.signal?.addEventListener("abort", abort, { once: true });
-  timer = setTimeout(abort, limits.timeoutMs);
+  timer = setTimeout(abort, safeTimeoutMs);
   let outputBytes = 0;
   let fileBytes = 0;
   const check = () => { if (controller.signal.aborted) throw new Error("sample cancelled"); };

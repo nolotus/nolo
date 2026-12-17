@@ -7,9 +7,7 @@ import { isHiddenOrchestratorToolMessage } from "./toolPresentation";
 /** Assistant 占位行：有 tool_calls 但没有任何可见正文。 */
 export const isAssistantToolStub = (msg: any) =>
   msg?.role === "assistant" &&
-  (msg.content == null ||
-    (typeof msg.content === "string" && msg.content.trim().length === 0) ||
-    (Array.isArray(msg.content) && msg.content.length === 0)) &&
+  !hasVisibleAssistantContentValue(msg.content) &&
   Array.isArray(msg?.tool_calls) &&
   msg.tool_calls.length > 0;
 
@@ -32,8 +30,9 @@ export function hasVisibleAssistantContentValue(content: unknown): boolean {
       return typeof (part as { text?: unknown }).text === "string" &&
         (part as { text: string }).text.trim().length > 0;
     }
+    const imageUrl = (part as { image_url?: { url?: unknown } | null }).image_url?.url;
     return (part as { type?: unknown }).type === "image_url" &&
-      typeof (part as { image_url?: unknown }).image_url === "object" &&
-      (part as { image_url: { url?: unknown } }).image_url?.url != null;
+      typeof imageUrl === "string" &&
+      imageUrl.trim().length > 0;
   });
 }

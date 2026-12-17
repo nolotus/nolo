@@ -33,6 +33,9 @@ const brokerRegistry = new Map<string, Promise<CliAuthorityBrokerServerHandle>>(
 const databaseOwners = new Map<string, string>();
 const DEFAULT_ITERATOR_LIMIT = 200;
 export const MAX_BROKER_FRAME_CHARS = 64 * 1024 * 1024;
+export const DEFAULT_BROKER_SOCKET_IDLE_TIMEOUT_MS = 30_000;
+export const DEFAULT_BROKER_STARTUP_SOCKET_TIMEOUT_MS = 5_000;
+export const DEFAULT_BROKER_CLOSE_DRAIN_TIMEOUT_MS = 5_000;
 
 export type CliAuthorityBrokerServerOptions = {
   endpoint: string;
@@ -48,6 +51,10 @@ export type CliAuthorityBrokerServerOptions = {
   supervisorPid?: number;
   /** Override maximum single-frame size (defaults to MAX_BROKER_FRAME_CHARS). */
   maxFrameChars?: number;
+  /** Idle socket timeout in ms (defaults to DEFAULT_BROKER_SOCKET_IDLE_TIMEOUT_MS). */
+  socketIdleTimeoutMs?: number;
+  /** Maximum time in ms to wait for in-flight requests during close() before forcing teardown. */
+  closeDrainTimeoutMs?: number;
   /** Optional callback invoked when an authenticated client requests graceful shutdown. */
   onShutdown?: () => void;
 };
@@ -474,19 +481,36 @@ async function createBrokerHandle(
   let store: AuthorityStore | undefined;
   let ownershipLock: LevelDbOwnershipLock | undefined;
   let triggerShutdown: (() => void) | undefined;
+  const socketIdleTimeoutMs =
+    typeof options.socketIdleTimeoutMs === "number" &&
+    Number.isFinite(options.socketIdleTimeoutMs) &&
+    options.socketIdleTimeoutMs > 0
+      ? options.socketIdleTimeoutMs
+      : DEFAULT_BROKER_SOCKET_IDLE_TIMEOUT_MS;
+  const closeDrainTimeoutMs =
+    typeof options.closeDrainTimeoutMs === "number" &&
+    Number.isFinite(options.closeDrainTimeoutMs) &&
+    options.closeDrainTimeoutMs > 0
+      ? options.closeDrainTimeoutMs
+      : DEFAULT_BROKER_CLOSE_DRAIN_TIMEOUT_MS;
   const sockets = new Set<Socket>();
   const onConnection = (socket: Socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
     socket.on("error", () => {});
+    socket.once("timeout", () => {
+      if (!socket.destroyed) socket.destroy();
+    });
     // Binding reserves the endpoint before opening the native store. Never serve
     // requests from that startup window against an unready/partially open store.
     if (!storeReady || !store) {
+      socket.setTimeout(Math.min(socketIdleTimeoutMs, DEFAULT_BROKER_STARTUP_SOCKET_TIMEOUT_MS));
       socket.once("data", () => {
         socket.end(`${JSON.stringify({ ok: false, error: { code: "BROKER_UNAVAILABLE", message: "CLI authority broker is starting", retryable: true } })}\n`);
       });
       return;
     }
+    socket.setTimeout(socketIdleTimeoutMs);
     bindSocketRequestHandler({
       socket,
       store,
@@ -570,7 +594,20 @@ async function createBrokerHandle(
           storeReady = false;
           const queue = ownerQueue(readyStore);
           queue.closed = true;
-          await Promise.all(queue.active);
+          if (queue.active.size > 0) {
+            let drainTimer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await Promise.race([
+                Promise.all(queue.active),
+                new Promise<void>((resolve) => {
+                  drainTimer = setTimeout(resolve, closeDrainTimeoutMs);
+                  drainTimer.unref?.();
+                }),
+              ]);
+            } finally {
+              if (drainTimer !== undefined) clearTimeout(drainTimer);
+            }
+          }
           for (const socket of sockets) socket.destroy();
           // Remove metadata/health before releasing socket & ownership lock so a
           // successor broker that takes over immediately cannot have its fresh files deleted.

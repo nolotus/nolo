@@ -132,17 +132,6 @@ function isRestrictedLocalToolMode(env: EnvLike) {
   return env.NOLO_LOCAL_TOOL_MODE === "restricted";
 }
 
-function isToolDeclaredOrExplicitlyFree(args: {
-  env: EnvLike;
-  agentToolNames?: string[];
-  toolName: string;
-}) {
-  return (
-    new Set(args.agentToolNames ?? []).has(args.toolName) ||
-    args.env.NOLO_LOCAL_ALLOW_UNDECLARED_TOOLS === "1"
-  );
-}
-
 export function resolveLocalToolPolicy(args: {
   env: EnvLike;
   agentToolNames?: string[];

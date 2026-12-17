@@ -93,6 +93,8 @@ export interface ApplyAttachedExecutionSseResult {
 }
 
 const VALID_STATUSES = new Set<string>(["running", "done", "failed", "cancelled"]);
+const TERMINAL_STATUSES = new Set<string>(["done", "failed", "cancelled"]);
+const FORBIDDEN_PROTOTYPE_KEYS = new Set<string>(["__proto__", "constructor", "prototype"]);
 const VALID_STAGES = new Set<string>(["queued", "accepted", "applied", "rejected", "uncertain"]);
 const STAGE_RANK: Record<ExecutionCommandStage, number> = {
   queued: 0,
@@ -145,6 +147,7 @@ export function isAttachedExecutionSseFrame(
   if (value.type === "attached_execution_receipt") {
     return (
       isContractId(value.commandId) &&
+      !FORBIDDEN_PROTOTYPE_KEYS.has(value.commandId) &&
       (value.kind === "append" || value.kind === "cancel") &&
       typeof value.stage === "string" &&
       VALID_STAGES.has(value.stage)
@@ -221,7 +224,10 @@ export function applyAttachedExecutionSseFrame(
       ...(typeof frame.messageId === "string" ? { messageId: frame.messageId } : {}),
       ...(typeof frame.code === "string" ? { code: frame.code } : {}),
     };
-    const merged = mergeReceipt(state.receipts[frame.commandId], incoming);
+    const existingReceipt = Object.prototype.hasOwnProperty.call(state.receipts, frame.commandId)
+      ? state.receipts[frame.commandId]
+      : undefined;
+    const merged = mergeReceipt(existingReceipt, incoming);
     if (!merged.changed) {
       return { state, applied: false, needsCatchup: false };
     }
@@ -286,9 +292,10 @@ export function applyAttachedExecutionSseFrame(
     };
   }
 
-  // Same epoch: deduplicate already-applied sequence numbers.
+  // Same epoch: deduplicate already-applied sequence numbers without regressing terminal status.
   if (frame.seq <= state.afterSeq) {
-    if (frame.status !== state.status) {
+    const isTerminal = typeof state.status === "string" && TERMINAL_STATUSES.has(state.status);
+    if (!isTerminal && frame.status !== state.status) {
       return {
         state: { ...state, status: frame.status },
         applied: true,
@@ -398,8 +405,14 @@ export async function catchUpAttachedExecutionEvents(
   initialState: AttachedExecutionStreamState,
   options: CatchUpAttachedExecutionOptions,
 ): Promise<CatchUpAttachedExecutionResult> {
-  const limit = options.limit ?? 64;
-  const maxPages = Math.max(1, options.maxPages ?? 16);
+  const limit =
+    typeof options.limit === "number" && Number.isFinite(options.limit)
+      ? Math.max(1, Math.min(256, Math.floor(options.limit)))
+      : 64;
+  const maxPages =
+    typeof options.maxPages === "number" && Number.isFinite(options.maxPages)
+      ? Math.max(1, Math.min(128, Math.floor(options.maxPages)))
+      : 16;
   let current = initialState;
   let fetchedCount = 0;
   let hasMore = false;

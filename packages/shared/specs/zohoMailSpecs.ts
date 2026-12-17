@@ -33,7 +33,7 @@ export type ZohoMailDatacenter = typeof ZOHO_MAIL_DATACENTERS[number]["id"];
 export const ZOHO_MAIL_READONLY_SCOPES = Object.freeze([
   "ZohoMail.accounts.READ", "ZohoMail.folders.READ", "ZohoMail.messages.READ",
 ] as const);
-export const ZOHO_CAPABILITY_IDS = Object.freeze(["mail_read", "calendar_read"] as const);
+const ZOHO_CAPABILITY_IDS = Object.freeze(["mail_read", "calendar_read"] as const);
 export type ZohoCapabilityId = typeof ZOHO_CAPABILITY_IDS[number];
 export const ZOHO_CALENDAR_READONLY_SCOPES = Object.freeze(["ZohoCalendar.calendar.READ", "ZohoCalendar.event.READ"] as const);
 

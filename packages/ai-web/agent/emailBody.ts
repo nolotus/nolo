@@ -64,38 +64,47 @@ export const decodeQuotedPrintable = (input: string): string => {
   if (!input || input.indexOf("=") === -1) return input;
 
   const bytes: number[] = [];
-  const pushText = (text: string) => {
-    const encoded = utf8Encoder.encode(text);
-    for (const byte of encoded) bytes.push(byte);
-  };
+  const len = input.length;
 
-  for (let index = 0; index < input.length; index += 1) {
-    const char = input[index];
-    if (char !== "=") {
-      // Copy whole code points: slicing a surrogate pair one unit at a time
-      // would turn every emoji into U+FFFD.
-      const codePoint = input.codePointAt(index) ?? 0;
-      const width = codePoint > 0xffff ? 2 : 1;
-      pushText(input.slice(index, index + width));
-      index += width - 1;
-      continue;
+  for (let index = 0; index < len; ) {
+    const eqIndex = input.indexOf("=", index);
+    const runEnd = eqIndex === -1 ? len : eqIndex;
+    if (runEnd > index) {
+      let asciiOnly = true;
+      for (let i = index; i < runEnd; i += 1) {
+        if (input.charCodeAt(i) >= 0x80) {
+          asciiOnly = false;
+          break;
+        }
+      }
+      if (asciiOnly) {
+        for (let i = index; i < runEnd; i += 1) bytes.push(input.charCodeAt(i));
+      } else {
+        for (const byte of utf8Encoder.encode(input.slice(index, runEnd))) {
+          bytes.push(byte);
+        }
+      }
+      index = runEnd;
+      if (eqIndex === -1) break;
     }
+
     const next = input[index + 1];
     if (next === "\r" && input[index + 2] === "\n") {
-      index += 2;
+      index += 3;
       continue;
     }
     if (next === "\n") {
-      index += 1;
+      index += 2;
       continue;
     }
     const hex = input.slice(index + 1, index + 3);
     if (HEX_PAIR.test(hex)) {
       bytes.push(Number.parseInt(hex, 16));
-      index += 2;
+      index += 3;
       continue;
     }
     bytes.push(0x3d);
+    index += 1;
   }
 
   return utf8Decoder.decode(new Uint8Array(bytes));
@@ -113,8 +122,8 @@ const decodeEntities = (value: string): string =>
         return match;
       }
     }
-    const named = ENTITY_MAP[body.toLowerCase()];
-    return named ?? match;
+    const lower = body.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(ENTITY_MAP, lower) ? ENTITY_MAP[lower] : match;
   });
 
 const collapseWhitespace = (value: string): string =>
@@ -122,8 +131,13 @@ const collapseWhitespace = (value: string): string =>
 
 const toPreview = (value: string, maxLength: number): string => {
   const text = collapseWhitespace(decodeEntities(value));
-  if (maxLength <= 0 || text.length <= maxLength) return text;
-  return `${text.slice(0, maxLength).trimEnd()}…`;
+  if (!Number.isFinite(maxLength) || maxLength <= 0 || text.length <= maxLength) return text;
+  let end = Math.floor(maxLength);
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return `${text.slice(0, end).trimEnd()}…`;
 };
 
 /** True when the body is an HTML document or a closed fragment, not plain text. */
@@ -206,9 +220,12 @@ export interface EmailThemePalette {
 }
 
 const SAFE_CSS_COLOR = /^[#a-zA-Z0-9(),.%\s/-]+$/;
+const UNSAFE_CSS_VALUE = /\b(?:url|expression)\s*\(/i;
 const safeCssColor = (value: string | undefined, fallback: string): string => {
   const trimmed = value?.trim() ?? "";
-  return trimmed && SAFE_CSS_COLOR.test(trimmed) ? trimmed : fallback;
+  return trimmed && SAFE_CSS_COLOR.test(trimmed) && !UNSAFE_CSS_VALUE.test(trimmed)
+    ? trimmed
+    : fallback;
 };
 
 /**

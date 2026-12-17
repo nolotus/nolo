@@ -67,21 +67,13 @@ export function resolveRechargePreset(
   credits: number | null,
   options?: { tiers?: readonly number[]; minCredits?: number }
 ): number | null {
-  if (credits == null) return null;
+  if (credits == null || !Number.isInteger(credits) || credits <= 0) return null;
   const tiers = options?.tiers ?? RECHARGE_TIER_CREDITS;
   if (!tiers.includes(credits)) return null;
-  const minCredits = options?.minCredits ?? 1;
+  const rawMin = options?.minCredits;
+  if (rawMin === Infinity) return null;
+  const minCredits =
+    typeof rawMin === "number" && Number.isFinite(rawMin) && rawMin > 0 ? rawMin : 1;
   if (credits < minCredits) return null;
   return credits;
-}
-
-/** search → 最终预选档位，一步完成解析 + 校验。 */
-export function resolveRechargePresetFromSearch(
-  search: string,
-  options?: { tiers?: readonly number[]; minCredits?: number; param?: string }
-): number | null {
-  return resolveRechargePreset(
-    parseRechargePresetCredits(search, options?.param),
-    options
-  );
 }

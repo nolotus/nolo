@@ -54,6 +54,7 @@ function resolveLoopbackHostIpcUrl(
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "http:") return null;
+    if (parsed.username || parsed.password) return null;
     if (!isLoopbackHostname(parsed.hostname)) return null;
     return parsed.toString();
   } catch {
@@ -74,6 +75,10 @@ export function createLoopbackDesktopHostIpcClient(
   const url = resolveLoopbackHostIpcUrl(env);
   const token = env[DESKTOP_HOST_IPC_TOKEN_ENV]?.trim();
   if (!url || !token) return undefined;
+  const effectiveTimeoutMs =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.trunc(timeoutMs)
+      : DEFAULT_HOST_IPC_TIMEOUT_MS;
 
   return async (payload: DesktopHostIpcPayload) => {
     const response = await fetchFn(url, {
@@ -84,7 +89,7 @@ export function createLoopbackDesktopHostIpcClient(
       },
       body: JSON.stringify(payload),
       ...(typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-        ? { signal: AbortSignal.timeout(timeoutMs) }
+        ? { signal: AbortSignal.timeout(effectiveTimeoutMs) }
         : {}),
     });
 

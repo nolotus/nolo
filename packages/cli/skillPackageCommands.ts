@@ -12,7 +12,7 @@
  *   `trust`）；`push` 在云端 hash 与本地基线不一致时拒绝上传（除非显式 `--force`）。
  * - `skill create-doc` / `skill-doc *` 完全不受影响：这里只新增子命令。
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import * as v from "valibot";
 import {
@@ -39,6 +39,7 @@ import {
   skillPackagePutContract,
 } from "shared/contracts/skillPackageApi";
 import { CliApiError, buildCliClientVersionHeaders, resolveCliContext } from "./cliApiClient";
+import { extractApiErrorInfo } from "./appCommandShared";
 import {
   PULL_BASELINE_DIR,
   isInsideRoot,
@@ -112,7 +113,7 @@ async function postRawSkillContract<TInput, TOutput>(
   args: { serverUrl: string; authToken: string; fetchImpl?: typeof fetch },
 ): Promise<TOutput> {
   const fetchFn = args.fetchImpl ?? fetch;
-  const url = `${args.serverUrl.replace(/\/$/, "")}${contract.path}`;
+  const url = `${args.serverUrl.replace(/\/+$/, "")}${contract.path}`;
   let response: Response;
   try {
     response = await fetchFn(url, {
@@ -148,26 +149,9 @@ async function postRawSkillContract<TInput, TOutput>(
       payload && typeof payload === "object" && !Array.isArray(payload)
         ? (payload as Record<string, unknown>)
         : {};
-    const errorObj =
-      rec.error && typeof rec.error === "object" && !Array.isArray(rec.error)
-        ? (rec.error as Record<string, unknown>)
-        : null;
-    const detailsObj =
-      errorObj?.details && typeof errorObj.details === "object" && !Array.isArray(errorObj.details)
-        ? (errorObj.details as Record<string, unknown>)
-        : null;
-    const rawCode = errorObj?.code ?? rec.error;
-    const code =
-      typeof rawCode === "string" && rawCode.trim()
-        ? rawCode.trim()
-        : `HTTP_${response.status}`;
-    const rawMessage = errorObj?.message ?? rec.message;
-    const message =
-      typeof rawMessage === "string" && rawMessage.trim()
-        ? rawMessage.trim()
-        : code;
+    const { code, message, details } = extractApiErrorInfo(payload, response.status);
     if (response.status === 409 && code === "conflict") {
-      const rawRemoteHash = detailsObj?.remoteBundleHash ?? rec.remoteBundleHash;
+      const rawRemoteHash = details?.remoteBundleHash ?? rec.remoteBundleHash;
       const remoteHash =
         typeof rawRemoteHash === "string" && rawRemoteHash.trim()
           ? rawRemoteHash.trim()
@@ -237,11 +221,17 @@ type ParsedArgs = {
   flags: Map<string, string | true>;
 };
 
+const SKILL_BOOLEAN_FLAGS = new Set(["json", "force", "local-only", "remote-only", "help", "h"]);
+
 const parseArgs = (args: string[]): ParsedArgs => {
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index] as string;
+    if (token === "-h") {
+      flags.set("h", true);
+      continue;
+    }
     if (!token.startsWith("--")) {
       positionals.push(token);
       continue;
@@ -252,6 +242,10 @@ const parseArgs = (args: string[]): ParsedArgs => {
       continue;
     }
     const name = token.slice(2);
+    if (SKILL_BOOLEAN_FLAGS.has(name)) {
+      flags.set(name, true);
+      continue;
+    }
     const next = args[index + 1];
     if (next !== undefined && !next.startsWith("--")) {
       flags.set(name, next);
@@ -341,7 +335,6 @@ const resolveSkillsRootFor = (
   deps.skillsRoot ??
   flagString(flags, "skills-root", "dir-root") ??
   resolveSkillsRoot({
-    ...(flagString(flags, "skills-root") ? { dir: flagString(flags, "skills-root") } : {}),
     env: deps.env ?? process.env,
     ...(deps.homeDir ? { homeDir: deps.homeDir } : {}),
   });

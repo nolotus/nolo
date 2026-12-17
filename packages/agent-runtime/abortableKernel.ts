@@ -111,7 +111,7 @@ export function runAbortableWithTimeout<T>(
     raced = Effect.raceFirst(taskEffect, abortEffect);
   }
 
-  if (typeof args.timeoutMs === "number") {
+  if (typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)) {
     const outer = raced;
     const timeoutMs = args.timeoutMs;
     const activityVersion = args.activityVersion;
@@ -122,23 +122,25 @@ export function runAbortableWithTimeout<T>(
     // 分片切分把「最后一片才撞线」的上界误差压到一片（timeoutMs/20），同时
     // 保住「timeout 走 Effect Clock」的契约：真实 setTimeout 无法被 TestClock
     // 虚拟推进，会直接毁掉 deterministic world 测试。
-    const idleWatchdog = Effect.gen(function* () {
-      const sliceCount = activityVersion ? IDLE_WATCHDOG_SLICES : 1;
-      const baseSliceMs = Math.max(1, Math.floor(timeoutMs / sliceCount));
-      let idleMs = 0;
-      for (;;) {
-        const versionAtSliceStart = activityVersion?.();
-        const sliceMs = Math.max(1, Math.min(timeoutMs - idleMs, baseSliceMs));
-        yield* Effect.sleep(Duration.millis(sliceMs));
-        idleMs += sliceMs;
-        if (activityVersion && activityVersion() !== versionAtSliceStart) {
-          // 本片内有活动：静默 streak 从头起算（宁可少算，不可早杀）。
-          idleMs = 0;
-          continue;
-        }
-        if (idleMs >= timeoutMs) return { kind: "timeout" } as AbortableOutcome<T>;
-      }
-    });
+    const idleWatchdog = timeoutMs <= 0
+      ? Effect.succeed({ kind: "timeout" } as AbortableOutcome<T>)
+      : Effect.gen(function* () {
+          const sliceCount = activityVersion ? IDLE_WATCHDOG_SLICES : 1;
+          const baseSliceMs = Math.max(1, Math.floor(timeoutMs / sliceCount));
+          let idleMs = 0;
+          for (;;) {
+            const versionAtSliceStart = activityVersion?.();
+            const sliceMs = Math.max(1, Math.min(timeoutMs - idleMs, baseSliceMs));
+            yield* Effect.sleep(Duration.millis(sliceMs));
+            idleMs += sliceMs;
+            if (activityVersion && activityVersion() !== versionAtSliceStart) {
+              // 本片内有活动：静默 streak 从头起算（宁可少算，不可早杀）。
+              idleMs = 0;
+              continue;
+            }
+            if (idleMs >= timeoutMs) return { kind: "timeout" } as AbortableOutcome<T>;
+          }
+        });
     raced = Effect.raceFirst(outer, idleWatchdog);
   }
 

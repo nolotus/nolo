@@ -7,7 +7,8 @@ import {
 } from "core/db/tombstones";
 import { isSupportedDialogId } from "core/dialogKeyIdentity";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { authorityBacking, type AuthorityStore } from "./authorityStoreTypes";
+import type { AuthorityStore } from "./authorityStoreTypes";
+import { clampProjectionBatchSize, createProjectionHandleRegistry } from "./projectionHandleRegistry";
 import type {
   SqliteAuthorityStore,
   SqliteProjectionHandle,
@@ -115,12 +116,6 @@ function resolvePrimaryAgentKey(record: DialogRecordReader): string | null {
   return null;
 }
 
-function clampBatchSize(batchSize: number | undefined): number {
-  if (typeof batchSize !== "number" || !Number.isFinite(batchSize)) {
-    return DEFAULT_BACKFILL_BATCH_SIZE;
-  }
-  return Math.min(MAX_BACKFILL_BATCH_SIZE, Math.max(1, Math.floor(batchSize)));
-}
 
 /**
  * Pure extractor matching `dialogUnreadSummaryHandler.ts` rules 100%:
@@ -284,7 +279,7 @@ export function createDialogUnreadProjection(
     targetStore: Pick<SqliteAuthorityStore, "iterator" | "runWriteTransaction">,
     options?: DialogUnreadBackfillOptions,
   ): Promise<DialogUnreadBackfillResult> => {
-    const batchSize = clampBatchSize(options?.batchSize);
+    const batchSize = clampProjectionBatchSize(options?.batchSize, DEFAULT_BACKFILL_BATCH_SIZE, MAX_BACKFILL_BATCH_SIZE);
     const range = prefixRange("dialog-");
 
     let schemaEnsured = false;
@@ -442,70 +437,16 @@ export function createDialogUnreadProjection(
   return projection;
 }
 
-const handleRegistry = new WeakMap<object, DialogUnreadProjectionHandle>();
+const handleRegistry = createProjectionHandleRegistry<DialogUnreadProjectionHandle>((store) => ({
+  store,
+  projection: createDialogUnreadProjection(store),
+}));
 
-function isOverlayStore(store: unknown): boolean {
-  return Boolean(
-    store &&
-      typeof store === "object" &&
-      (store as { isOverlay?: unknown }).isOverlay === true,
-  );
-}
+export const attachDialogUnreadProjection = (store: SqliteAuthorityStore): DialogUnreadProjectionHandle =>
+  handleRegistry.attach(store);
 
-/**
- * Attaches the dialog unread partial secondary index projection to a
- * `SqliteAuthorityStore` (idempotent per store instance) and registers its
- * handle in the WeakMap.
- */
-export function attachDialogUnreadProjection(
-  store: SqliteAuthorityStore,
-): DialogUnreadProjectionHandle {
-  const existing = handleRegistry.get(store);
-  if (existing) return existing;
+export const bindDialogUnreadProjectionHandle = (wrapper: AuthorityStore, target: AuthorityStore): void =>
+  handleRegistry.bind(wrapper, target);
 
-  const projection = createDialogUnreadProjection(store);
-  const handle: DialogUnreadProjectionHandle = { store, projection };
-  handleRegistry.set(store, handle);
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object") {
-    handleRegistry.set(backing, handle);
-  }
-  return handle;
-}
-
-/**
- * Forwards an attached dialog unread projection handle from `target` to a
- * transparent `wrapper` (such as `withDiskSpaceWriteFuse`,
- * `createRoutedAuthorityStore`, or `withPublicationBatch`).
- * Intentionally ignores `OverlayAuthorityStore` instances.
- */
-export function bindDialogUnreadProjectionHandle(
-  wrapper: AuthorityStore,
-  target: AuthorityStore,
-): void {
-  if (!wrapper || typeof wrapper !== "object" || isOverlayStore(wrapper)) {
-    return;
-  }
-  const handle = getDialogUnreadProjectionHandle(target);
-  if (!handle) return;
-  handleRegistry.set(wrapper, handle);
-}
-
-/**
- * Resolves the attached dialog unread projection handle for a store or wrapper.
- * Always returns `null` for `OverlayAuthorityStore` (and for non-SQLite stores).
- */
-export function getDialogUnreadProjectionHandle(
-  store: unknown,
-): DialogUnreadProjectionHandle | null {
-  if (!store || typeof store !== "object") return null;
-  if (isOverlayStore(store)) return null;
-  const direct = handleRegistry.get(store);
-  if (direct) return direct;
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object" && backing !== store) {
-    if (isOverlayStore(backing)) return null;
-    return handleRegistry.get(backing) ?? null;
-  }
-  return null;
-}
+export const getDialogUnreadProjectionHandle = (store: unknown): DialogUnreadProjectionHandle | null =>
+  handleRegistry.get(store);

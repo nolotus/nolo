@@ -1,5 +1,8 @@
 import type { IdentityUser, User } from "./types";
-import { getSessionSnapshotForState } from "./sessionSource";
+import {
+  getSessionSnapshotForState,
+  identityFromSessionSnapshot,
+} from "./sessionSource";
 import { LOCAL_USER, LOCAL_USER_ID } from "./localUser";
 
 export type { IdentityUser, User };
@@ -9,35 +12,22 @@ export const selectIdentityUserId = (state: any): string | undefined => {
   // (activeAccountId null → undefined). Only a completely unbound runtime
   // (local CLI/scripts, minimal stores) falls back to the pinned local user.
   const snapshot = getSessionSnapshotForState(state);
-  if (snapshot) return snapshot.activeAccountId ?? undefined;
-  return LOCAL_USER_ID;
+  return snapshot ? snapshot.activeAccountId ?? undefined : LOCAL_USER_ID;
 };
 
-export const selectIdentityToken = (state: any): string | null | undefined => {
-  // Local-first builds still surface a server token when the user has logged
-  // in (initialize restores it into the bound AccountSessionCore). Hiding it
-  // broke credential sync and any server fetch that relied on useToken().
-  // Resolve via the state-stamped per-store reader first; the module binding
-  // is only a fallback for stateless fixtures.
-  return getSessionSnapshotForState(state)?.activeToken ?? undefined;
-};
+export const selectIdentityToken = (state: any): string | null | undefined =>
+  getSessionSnapshotForState(state)?.activeToken ?? undefined;
 
-export const selectIdentityIsLoggedIn = (state: any): boolean => true;
+export const selectIdentityIsLoggedIn = (_state: any): boolean => true;
 
-export const selectIdentityIsInitialized = (state: any): boolean => true;
+export const selectIdentityIsInitialized = (_state: any): boolean => true;
 
 export const selectIdentityUser = (state: any): IdentityUser | null => {
   // Surface the logged-in account when a session is bound (see
   // selectIdentityUserId); the pinned local user is the unbound default.
   const snapshot = getSessionSnapshotForState(state);
-  if (snapshot) {
-    const active = snapshot.accounts.find(
-      (account) => account.userId === snapshot.activeAccountId
-    );
-    return (active as IdentityUser | null) ?? null;
-  }
-  return LOCAL_USER;
+  return snapshot ? identityFromSessionSnapshot(snapshot).currentUser : LOCAL_USER;
 };
 
 // balance 是云端专属能力（无账号模式下无意义）。local edition 返回 undefined。
-export const selectIdentityUserBalance = (state: any): number | undefined => undefined;
+export const selectIdentityUserBalance = (_state: any): number | undefined => undefined;

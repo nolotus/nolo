@@ -10,9 +10,7 @@ import {
   resolveServerUrl,
   resolveServerCandidates,
 } from "./cliEnvHelpers";
-import { normalizeSpaceIdInput } from "./cliSpaceHelpers";
-import { readDbRecord, writeAgentRecord } from "./agentRecordHelpers";
-import { readLiveDbRecordAfterTombstoneMerge } from "./globalRecordOperations";
+import { extractCliApiErrorMessage, normalizeSpaceIdInput } from "./cliSpaceHelpers";
 import { ulid } from "ulid";
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
@@ -22,6 +20,7 @@ import type { CliFetchImpl } from "./cliFetch";
 type SpaceCommandDeps = {
   env: NodeJS.ProcessEnv;
   output?: { write(chunk: string): unknown };
+  errorOutput?: { write(chunk: string): unknown };
   fetchImpl?: CliFetchImpl;
 };
 
@@ -148,19 +147,28 @@ export function resolveFilePageUrl(args: {
   spaceId?: string | null;
 }): string {
   const pageKey = encodeURIComponent(args.fileDbKey);
-  return args.spaceId ? `${args.serverUrl}/space/${args.spaceId}/${pageKey}` : `${args.serverUrl}/${pageKey}`;
+  return args.spaceId ? `${args.serverUrl}/space/${encodeURIComponent(args.spaceId)}/${pageKey}` : `${args.serverUrl}/${pageKey}`;
 }
 
 function hasHelpArg(args: string[]) {
   return hasCliFlag(args, "--help") || hasCliFlag(args, "-h");
 }
 
-function hasFlag(args: string[], flag: string) {
-  return hasCliFlag(args, flag);
-}
-
 function writeOutput(deps: SpaceCommandDeps, text: string) {
   (deps.output ?? process.stdout).write(text);
+}
+
+function failSpaceValidation(
+  args: string[],
+  deps: SpaceCommandDeps,
+  message: string,
+): number {
+  if (hasCliFlag(args, "--json")) {
+    writeOutput(deps, `${JSON.stringify({ ok: false, error: message })}\n`);
+  } else {
+    (deps.errorOutput ?? process.stderr).write(`[nolo] ${message}\n`);
+  }
+  return 1;
 }
 
 function requireTokenUser(args: string[], env: NodeJS.ProcessEnv) {
@@ -255,6 +263,7 @@ async function writeDbRecord(args: {
   serverUrl: string;
   userId: string;
 }) {
+  const { writeAgentRecord } = await import("./agentRecordHelpers");
   await writeAgentRecord({
     agentKey: args.dbKey,
     authToken: args.authToken,
@@ -285,14 +294,14 @@ export async function runSpaceCreateCommand(
   ]);
   const name = readOption(args, "--name") ?? collectPositionalArgs(args, createValueFlags)[0];
   if (!name?.trim()) {
-    throw new Error("space create requires --name <name>.");
+    return failSpaceValidation(args, deps, "space create requires --name <name>.");
   }
 
   const visibilityRaw = readOption(args, "--visibility")?.trim();
   if (visibilityRaw && !VALID_VISIBILITIES.has(visibilityRaw)) {
-    throw new Error("--visibility must be one of private or public.");
+    return failSpaceValidation(args, deps, "--visibility must be one of private or public.");
   }
-  const visibility = hasFlag(args, "--public") || visibilityRaw === SpaceVisibility.PUBLIC
+  const visibility = hasCliFlag(args, "--public") || visibilityRaw === SpaceVisibility.PUBLIC
     ? SpaceVisibility.PUBLIC
     : SpaceVisibility.PRIVATE;
 
@@ -302,7 +311,7 @@ export async function runSpaceCreateCommand(
   const rawId = readOption(args, "--id");
   const spaceId = rawId !== undefined ? normalizeSpaceIdInput(rawId) : ulid();
   if (!spaceId) {
-    throw new Error(`Invalid --id: ${rawId}`);
+    return failSpaceValidation(args, deps, `Invalid --id: ${rawId}`);
   }
   const now = Date.now();
   const nowISO = new Date(now).toISOString();
@@ -344,7 +353,7 @@ export async function runSpaceCreateCommand(
   await writeDbRecord({ authToken, dbKey: memberKey, fetchImpl, record: memberRecord, serverUrl, userId });
 
   const result = { spaceId, spaceKey, memberKey, name: name.trim(), visibility, serverUrl };
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(result, null, 2)}\n`);
   } else {
     writeOutput(deps, `Created space ${spaceId} (${name.trim()})\n`);
@@ -364,14 +373,16 @@ export async function runSpaceInviteCommand(
   const spaceIdRaw = readOption(args, "--space") ?? readOption(args, "--space-id");
   const email = readOption(args, "--email")?.trim();
   const memberId = (readOption(args, "--member") ?? readOption(args, "--member-id"))?.trim();
-  if (!spaceIdRaw?.trim()) throw new Error("space invite requires --space <spaceId>.");
+  if (!spaceIdRaw?.trim()) {
+    return failSpaceValidation(args, deps, "space invite requires --space <spaceId>.");
+  }
   if (!memberId && !email) {
-    throw new Error("space invite requires --member <userId> or --email <address>.");
+    return failSpaceValidation(args, deps, "space invite requires --member <userId> or --email <address>.");
   }
 
   const role = readOption(args, "--role") ?? MemberRole.MEMBER;
   if (!VALID_INVITE_ROLES.has(role)) {
-    throw new Error("--role must be one of member, admin, or guest.");
+    return failSpaceValidation(args, deps, "--role must be one of member, admin, or guest.");
   }
 
   const { authToken, userId } = requireTokenUser(args, deps.env);
@@ -379,7 +390,7 @@ export async function runSpaceInviteCommand(
   const fetchImpl = deps.fetchImpl ?? fetch;
   const spaceId = normalizeSpaceIdInput(spaceIdRaw);
   if (!spaceId) {
-    throw new Error(`Invalid --space: ${spaceIdRaw}`);
+    return failSpaceValidation(args, deps, `Invalid --space: ${spaceIdRaw}`);
   }
 
   if (email) {
@@ -401,7 +412,7 @@ export async function runSpaceInviteCommand(
         data?.error?.message || data?.error || `space invite failed: HTTP ${response.status}`,
       );
     }
-    if (hasFlag(args, "--json")) {
+    if (hasCliFlag(args, "--json")) {
       writeOutput(deps, `${JSON.stringify(data, null, 2)}\n`);
     } else {
       writeOutput(deps, `Invited ${email} to space ${spaceId} as ${role}\n`);
@@ -410,6 +421,7 @@ export async function runSpaceInviteCommand(
   }
 
   const spaceKey = createSpaceKey.space(spaceId);
+  const { readDbRecord } = await import("./agentRecordHelpers");
   const spaceRecord = await readDbRecord({
     dbKey: spaceKey,
     authToken,
@@ -451,7 +463,7 @@ export async function runSpaceInviteCommand(
   await writeDbRecord({ authToken, dbKey: memberKey, fetchImpl, record: memberRecord, serverUrl, userId });
 
   const result = { spaceId, spaceKey, memberKey, memberId, role, serverUrl };
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(result, null, 2)}\n`);
   } else {
     writeOutput(deps, `Invited ${memberId} to space ${spaceId} as ${role}\n`);
@@ -473,7 +485,7 @@ export async function runSpaceAcceptInviteCommand(
     readOption(args, "--space-invite") ??
     readOption(args, "--invite-token");
   if (!inviteToken?.trim()) {
-    throw new Error("space accept-invite requires --invite <inviteToken>.");
+    return failSpaceValidation(args, deps, "space accept-invite requires --invite <inviteToken>.");
   }
 
   const { authToken } = requireTokenUser(args, deps.env);
@@ -496,7 +508,7 @@ export async function runSpaceAcceptInviteCommand(
     );
   }
 
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(data, null, 2)}\n`);
   } else {
     writeOutput(deps, `Accepted invite for space ${data?.spaceId ?? ""}\n`);
@@ -513,7 +525,7 @@ export async function runSpaceUploadCommand(
     return 0;
   }
 
-  const personalStorage = hasFlag(args, "--personal") || hasFlag(args, "--private-storage");
+  const personalStorage = hasCliFlag(args, "--personal") || hasCliFlag(args, "--private-storage");
   const spaceIdRaw = readOption(args, "--space") ?? readOption(args, "--space-id");
   const filePath = readOption(args, "--file");
   if (personalStorage && spaceIdRaw?.trim()) {
@@ -556,7 +568,7 @@ export async function runSpaceUploadCommand(
   // 个人存储不挂任何空间：不读 space 记录，也不回写 space contents。
   const spaceRecord = spaceKey
     ? (
-        await readLiveDbRecordAfterTombstoneMerge({
+        await (await import("./globalRecordOperations")).readLiveDbRecordAfterTombstoneMerge({
           dbKey: spaceKey,
           authToken,
           fetchImpl,
@@ -658,7 +670,7 @@ export async function runSpaceUploadCommand(
     pageUrl: resolveFilePageUrl({ serverUrl, fileDbKey, spaceId }),
   };
 
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(result, null, 2)}\n`);
   } else if (personalStorage) {
     writeOutput(
@@ -675,17 +687,8 @@ export async function runSpaceUploadCommand(
   return 0;
 }
 
-function extractApiErrorMessage(payload: any, status: number): string {
-  if (typeof payload?.error === "string" && payload.error.trim()) {
-    return payload.error.trim();
-  }
-  if (typeof payload?.error?.message === "string" && payload.error.message.trim()) {
-    return payload.error.message.trim();
-  }
-  if (typeof payload?.message === "string" && payload.message.trim()) {
-    return payload.message.trim();
-  }
-  return `Request failed (HTTP ${status})`;
+function extractApiErrorMessage(payload: unknown, status: number): string {
+  return extractCliApiErrorMessage(payload, { includeTopLevelMessage: true }) ?? `Request failed (HTTP ${status})`;
 }
 
 async function callSpaceCrudApi(
@@ -785,7 +788,7 @@ export async function runSpaceUpdateCommand(args: string[], deps: SpaceCommandDe
 
   const res = await callSpaceCrudApi(args, deps, "PATCH", `/api/v1/spaces/${encodeURIComponent(spaceId)}`, body);
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     writeOutput(deps, `Updated space ${res.data.space?.spaceId} (${(res.data.updatedFields ?? []).join(", ")})\n`);
@@ -819,14 +822,14 @@ export async function runSpaceDeleteCommand(args: string[], deps: SpaceCommandDe
     writeOutput(deps, "[nolo] --items move requires --target <spaceId>.\n");
     return 1;
   }
-  const dryRun = hasFlag(args, "--dry-run");
+  const dryRun = hasCliFlag(args, "--dry-run");
   const res = await callSpaceCrudApi(args, deps, "POST", `/api/v1/spaces/${encodeURIComponent(spaceId)}/delete`, {
     itemDisposition,
     ...(targetSpaceId ? { targetSpaceId } : {}),
     dryRun,
   });
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     const prefix = dryRun ? "[dry-run] Would delete" : "Deleted";
@@ -869,14 +872,14 @@ export async function runSpaceMergeCommand(args: string[], deps: SpaceCommandDep
     writeOutput(deps, `[nolo] Source spaces cannot include target space: ${targetSpaceId}\n`);
     return 1;
   }
-  const dryRun = hasFlag(args, "--dry-run");
+  const dryRun = hasCliFlag(args, "--dry-run");
   const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/merge", {
     sourceSpaceIds,
     targetSpaceId,
     dryRun,
   });
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     const prefix = dryRun ? "[dry-run] Would merge" : "Merged";
@@ -903,7 +906,7 @@ export async function runSpaceItemsListCommand(args: string[], deps: SpaceComman
   const type = readOption(args, "--type");
   const category = readOption(args, "--category");
   const limitRaw = readOption(args, "--limit");
-  if (limitRaw === undefined && hasFlag(args, "--limit")) {
+  if (limitRaw === undefined && hasCliFlag(args, "--limit")) {
     writeOutput(deps, "[nolo] Invalid --limit: expected a positive integer\n");
     return 1;
   }
@@ -921,7 +924,7 @@ export async function runSpaceItemsListCommand(args: string[], deps: SpaceComman
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await callSpaceCrudApi(args, deps, "GET", `/api/v1/spaces/${encodeURIComponent(spaceId)}/items${qs}`);
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     const items = Array.isArray(res.data.items) ? res.data.items : [];
@@ -964,7 +967,7 @@ export async function runSpaceItemsMoveCommand(args: string[], deps: SpaceComman
     ...(categoryId !== undefined ? { categoryId } : {}),
   });
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     writeOutput(deps, `Moved ${res.data.movedCount ?? positionals.length} item(s) -> ${targetSpaceId ?? "(unlinked)"}\n`);
@@ -988,7 +991,7 @@ export async function runSpaceItemsUnlinkCommand(args: string[], deps: SpaceComm
     contentKeys,
   });
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     writeOutput(deps, `Unlinked ${res.data.unlinkedCount ?? contentKeys.length} item(s) from space ${res.data.spaceId}\n`);
@@ -1012,14 +1015,14 @@ export async function runSpaceItemsDeleteCommand(args: string[], deps: SpaceComm
     writeOutput(deps, `[nolo] Invalid --space id: ${spaceRaw}\n`);
     return 1;
   }
-  const dryRun = hasFlag(args, "--dry-run");
+  const dryRun = hasCliFlag(args, "--dry-run");
   const res = await callSpaceCrudApi(args, deps, "POST", "/api/v1/spaces/items/delete", {
     contentKeys: positionals,
     ...(spaceId ? { spaceId } : {}),
     dryRun,
   });
   if (!res.ok) return res.exitCode;
-  if (hasFlag(args, "--json")) {
+  if (hasCliFlag(args, "--json")) {
     writeOutput(deps, `${JSON.stringify(res.data, null, 2)}\n`);
   } else {
     const prefix = dryRun ? "[dry-run] Would delete" : "Deleted";

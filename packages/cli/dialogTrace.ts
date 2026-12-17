@@ -709,8 +709,8 @@ export function buildDialogTraceReport(
   // dialog 记录的实际形态，带 toolName），或 assistant 消息里的 tool-call
   // 部件 / tool_calls 数组。两者通常只有一个存在；都在时以 tool 结果消息为准
   // （一次执行一条，最接近「实际调用次数」）。
-  const toolMessageCounts: Record<string, number> = {};
-  const assistantPartCounts: Record<string, number> = {};
+  const toolMessageCounts = new Map<string, number>();
+  const assistantPartCounts = new Map<string, number>();
   const messageTimes: Array<string | undefined> = [];
   const timeline: DialogTraceTimelineEntry[] = [];
 
@@ -722,12 +722,12 @@ export function buildDialogTraceReport(
     messageTimes.push(at);
     const callNames = toolNamesOf(message);
     for (const name of callNames) {
-      assistantPartCounts[name] = (assistantPartCounts[name] ?? 0) + 1;
+      assistantPartCounts.set(name, (assistantPartCounts.get(name) ?? 0) + 1);
     }
     if (role === "tool") {
       const toolName = asString(message.toolName) ?? asString(message.name);
       if (toolName) {
-        toolMessageCounts[toolName] = (toolMessageCounts[toolName] ?? 0) + 1;
+        toolMessageCounts.set(toolName, (toolMessageCounts.get(toolName) ?? 0) + 1);
       }
     }
     if (role === "user") {
@@ -752,14 +752,19 @@ export function buildDialogTraceReport(
     }
   }
 
-  const useToolMessages = Object.keys(toolMessageCounts).length > 0;
-  const toolCallsByName: Record<string, number> = useToolMessages
+  const useToolMessages = toolMessageCounts.size > 0;
+  const selectedToolCounts = useToolMessages
     ? toolMessageCounts
     : assistantPartCounts;
+  const toolCallsByName: Record<string, number> = {};
   let toolCallsTotal = 0;
-  for (const count of Object.values(toolCallsByName)) toolCallsTotal += count;
+  for (const [name, count] of selectedToolCounts) {
+    toolCallsTotal += count;
+    if (name === "__proto__") continue;
+    Object.defineProperty(toolCallsByName, name, { value: count, enumerable: true, writable: true, configurable: true });
+  }
   const usedAssistantPartFallback =
-    !useToolMessages && Object.keys(assistantPartCounts).length > 0;
+    !useToolMessages && assistantPartCounts.size > 0;
 
   // ---- root：逐次调用 token 明细（单遍同时汇总 root 与按 model 分组）----
   const rootAggregate = emptyAggregate();
@@ -885,8 +890,8 @@ export function buildDialogTraceReport(
   // cached > input（口径不一致的假数字），因此不计入合计，单独计数。
   let runCachedWithoutInput = 0;
   let unknownTierRuns = 0;
-  const byTier: DialogTraceReport["totals"]["byTier"] = {};
-  const byCredentialGroup: DialogTraceReport["totals"]["byCredentialGroup"] = {};
+  const byTierMap = new Map<string, DialogTraceReport["totals"]["byTier"][string]>();
+  const byCredentialGroupMap = new Map<string, { runs: number; inputTokens: number; outputTokens: number }>();
   let subagentLlmCalls = 0;
   let failedOrEscalatedRuns = 0;
 
@@ -924,32 +929,44 @@ export function buildDialogTraceReport(
     }
 
     const tierKey = subagent.modelTier;
-    const tier = byTier[tierKey] ?? {
-      runs: 0,
-      llmCalls: 0,
-      inputTokens: 0,
-      cachedTokens: 0,
-      uncachedInputTokens: 0,
-      outputTokens: 0,
-    };
+    let tier = byTierMap.get(tierKey);
+    if (!tier) {
+      tier = {
+        runs: 0,
+        llmCalls: 0,
+        inputTokens: 0,
+        cachedTokens: 0,
+        uncachedInputTokens: 0,
+        outputTokens: 0,
+      };
+      byTierMap.set(tierKey, tier);
+    }
     tier.runs += 1;
     tier.llmCalls += subagent.llmCalls ?? 0;
     tier.inputTokens += subagent.inputTokens ?? 0;
     tier.cachedTokens += subagent.cachedTokens ?? 0;
     tier.uncachedInputTokens += subagent.uncachedInputTokens ?? 0;
     tier.outputTokens += subagent.outputTokens ?? 0;
-    byTier[tierKey] = tier;
 
     const groupKey = subagent.credentialGroup ?? "(unknown)";
-    const group = byCredentialGroup[groupKey] ?? {
-      runs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-    };
+    let group = byCredentialGroupMap.get(groupKey);
+    if (!group) {
+      group = { runs: 0, inputTokens: 0, outputTokens: 0 };
+      byCredentialGroupMap.set(groupKey, group);
+    }
     group.runs += 1;
     group.inputTokens += subagent.inputTokens ?? 0;
     group.outputTokens += subagent.outputTokens ?? 0;
-    byCredentialGroup[groupKey] = group;
+  }
+  const byTier: DialogTraceReport["totals"]["byTier"] = {};
+  for (const [tierKey, tier] of byTierMap) {
+    if (tierKey === "__proto__") continue;
+    Object.defineProperty(byTier, tierKey, { value: tier, enumerable: true, writable: true, configurable: true });
+  }
+  const byCredentialGroup: DialogTraceReport["totals"]["byCredentialGroup"] = {};
+  for (const [groupKey, group] of byCredentialGroupMap) {
+    if (groupKey === "__proto__") continue;
+    Object.defineProperty(byCredentialGroup, groupKey, { value: group, enumerable: true, writable: true, configurable: true });
   }
 
   // 根端缺失计数（与子 run 的 runInputMissing / runOutputMissing / runCachedMissing

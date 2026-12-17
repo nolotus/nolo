@@ -276,7 +276,23 @@ export function summarizeUsage(
 ): UsageSummary {
   const groupBy: GroupBy = options.groupBy ?? "provider";
   const total = emptyBucket();
-  const groups: Record<string, UsageBucket> = {};
+  const groupMap = new Map<string, UsageBucket>();
+  const addGroupBucket = (key: string, source: ModelStats): void => {
+    let bucket = groupMap.get(key);
+    if (!bucket) {
+      bucket = emptyBucket();
+      groupMap.set(key, bucket);
+    }
+    addBucket(bucket, source);
+  };
+  const toGroupsRecord = (): Record<string, UsageBucket> => {
+    const out: Record<string, UsageBucket> = {};
+    for (const [key, bucket] of groupMap) {
+      if (key === "__proto__") continue;
+      Object.defineProperty(out, key, { value: bucket, enumerable: true, writable: true, configurable: true });
+    }
+    return out;
+  };
   // 数「有数据的天数」，不是记录条数：--all-users 时同一天可能有多个账号桶。
   const datesWithData = new Set<string>();
 
@@ -294,16 +310,16 @@ export function summarizeUsage(
     const canBreakdown = groupBy === "day" || groupBy === filterDimension;
     for (const record of records) {
       const buckets = groupKeyFor(record.stats, filterDimension, record.dateKey);
-      const matched = buckets[wanted];
+      const matched = Object.hasOwn(buckets, wanted) ? buckets[wanted] : undefined;
       if (!matched) continue;
       datesWithData.add(record.dateKey);
       addBucket(total, matched);
       if (!canBreakdown) continue;
       if (groupBy === "day") {
         // 一条记录就是一个日期：该日的过滤桶即精确切分。
-        addBucket((groups[record.dateKey] ??= emptyBucket()), matched);
+        addGroupBucket(record.dateKey, matched);
       } else {
-        addBucket((groups[wanted] ??= emptyBucket()), matched);
+        addGroupBucket(wanted, matched);
       }
     }
     return {
@@ -311,7 +327,7 @@ export function summarizeUsage(
       to: options.to ?? "",
       daysWithData: datesWithData.size,
       total,
-      groups,
+      groups: toGroupsRecord(),
       breakdownUnavailable: !canBreakdown,
       filterDimension,
       groupBy,
@@ -322,7 +338,7 @@ export function summarizeUsage(
     datesWithData.add(record.dateKey);
     addBucket(total, record.stats.total);
     for (const [name, bucket] of Object.entries(groupKeyFor(record.stats, groupBy, record.dateKey))) {
-      addBucket((groups[name] ??= emptyBucket()), bucket);
+      addGroupBucket(name, bucket);
     }
   }
   return {
@@ -330,7 +346,7 @@ export function summarizeUsage(
     to: options.to ?? "",
     daysWithData: datesWithData.size,
     total,
-    groups,
+    groups: toGroupsRecord(),
     groupBy,
   };
 }
@@ -344,8 +360,9 @@ async function countUserBuckets(args: {
   let seen = 0;
   for await (const [key] of args.db.iterator({ gte: prefix, lte: `${prefix}\uffff` })) {
     const rest = String(key).slice(prefix.length);
-    // 键尾是 10 位日期，前面是 userId（可能自身含 '-'）。
-    if (rest.length <= 11) continue;
+    // 键尾必须是 `-YYYY-MM-DD`（11 字符），跳过同前缀下的幂等标记等旁支键，避免冒充其它账号桶。
+    if (rest.length <= 11 || rest[rest.length - 11] !== "-") continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rest.slice(rest.length - 10))) continue;
     users.add(rest.slice(0, rest.length - 11));
     // 只需知道个数，扫到一定量即可停止，避免把整库拉进来。
     if (++seen >= 5000) break;

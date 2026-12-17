@@ -238,9 +238,4 @@
           padding: 56px 16px;
           color: var(--textTertiary);
         }
-        .vhp-divider {
-          height: 1px;
-          background: var(--borderLight);
-          margin: 0 16px;
-        }
       

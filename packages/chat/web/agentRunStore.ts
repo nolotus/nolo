@@ -81,6 +81,7 @@ type RemoteTaskRecord = {
 };
 
 const MAX_TERMINAL_TOMBSTONES = 512;
+const MAX_LINGER_RUNS = 128;
 const MAX_STOP_REQUESTS = 256;
 export const MAX_REMOTE_TASKS = 256;
 
@@ -183,10 +184,18 @@ function notify() {
   syncAgentRunTicker();
 }
 
+function finiteTimestampOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 function removeExpiredLinger(now: number): boolean {
   let changed = false;
   for (const [runId, record] of linger) {
-    if (now >= (record.run.finishedAt ?? record.run.startedAt) + AGENT_RUN_LINGER_MS) {
+    const endAt = finiteTimestampOr(
+      record.run.finishedAt,
+      finiteTimestampOr(record.run.startedAt, 0),
+    );
+    if (now >= endAt + AGENT_RUN_LINGER_MS) {
       linger.delete(runId);
       changed = true;
     }
@@ -228,8 +237,14 @@ export function sanitizeRemoteTaskPayload(payload: Record<string, unknown>): Rec
     if (raw === null && key !== "cost") continue;
     if (key === "stage") {
       if (!isPlainObject(raw)) continue;
-      const { stdoutTail: _droppedLogBody, ...rest } = raw;
-      out.stage = rest;
+      const stageOut: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (k === "stdoutTail" || k === "__proto__" || k === "constructor" || k === "prototype") {
+          continue;
+        }
+        stageOut[k] = v;
+      }
+      out.stage = stageOut;
       continue;
     }
     if (key === "logs") {
@@ -331,6 +346,7 @@ export function applyAgentRunEvent(event: AgentRunEvent, scope?: AgentRunScope):
   if (event.type !== "agent_run" || (scope && !matchesScope(event, scope))) return false;
 
   const { run, phase } = event;
+  if (typeof run.startedAt !== "number" || !Number.isFinite(run.startedAt)) return false;
   const existing = runs.get(run.runId);
   const terminal = terminals.get(run.runId);
 
@@ -349,10 +365,12 @@ export function applyAgentRunEvent(event: AgentRunEvent, scope?: AgentRunScope):
 
   if (isTerminal(run)) {
     const current = existing?.run;
-    const finishedAt = Math.max(run.finishedAt ?? run.startedAt, current?.finishedAt ?? 0);
+    const incomingFinishedAt = finiteTimestampOr(run.finishedAt, run.startedAt);
+    const currentFinishedAt = finiteTimestampOr(current?.finishedAt, 0);
+    const finishedAt = Math.max(incomingFinishedAt, currentFinishedAt);
     const finishedRun = { ...current, ...run, finishedAt };
     setBoundedMapEntry(terminals, run.runId, { startedAt: run.startedAt, finishedAt, scope: event.scope }, MAX_TERMINAL_TOMBSTONES);
-    linger.set(run.runId, { run: finishedRun, scope: event.scope });
+    setBoundedMapEntry(linger, run.runId, { run: finishedRun, scope: event.scope }, MAX_LINGER_RUNS);
     runs.delete(run.runId);
     runScopes.delete(run.runId);
     notify();
@@ -524,7 +542,7 @@ export function getRemoteTasks(scope?: AgentRunScope, now = clock()): RemoteTask
     const elapsedFrozen = activity !== "live";
     const elapsedReferenceAt = elapsedFrozen ? record.lastEvidenceAt : now;
     const cost = record.task.cost;
-    const costUnknown = !(cost && typeof cost.amount === "number");
+    const costUnknown = !(cost && typeof cost.amount === "number" && Number.isFinite(cost.amount));
     cards.push({
       runId: record.runId,
       task: record.task,
@@ -569,6 +587,7 @@ export function formatRemoteTaskActivityLabel(activity: RemoteTaskActivity): str
 
 /** §8.1 文案：「最后心跳 N 前」。 */
 export function formatRemoteTaskHeartbeat(lastEvidenceAt: number, now = clock()): string {
+  if (!Number.isFinite(lastEvidenceAt) || !Number.isFinite(now)) return "最后心跳 未知";
   const seconds = Math.max(0, Math.floor((now - lastEvidenceAt) / 1000));
   if (seconds < 60) return `最后心跳 ${seconds}s 前`;
   const minutes = Math.floor(seconds / 60);
@@ -580,7 +599,7 @@ export function formatRemoteTaskHeartbeat(lastEvidenceAt: number, now = clock())
 /** §8.2：`cost` 未知**显式显示未知**，绝不显示 0。 */
 export function formatRemoteTaskCost(cost: RemoteTaskCostView | undefined): string {
   if (cost === null || cost === undefined) return "费用 未知";
-  if (typeof cost.amount !== "number") return "费用 未知";
+  if (typeof cost.amount !== "number" || !Number.isFinite(cost.amount)) return "费用 未知";
   return `费用 ${cost.amount}${cost.currency ? ` ${cost.currency}` : ""}`;
 }
 
@@ -828,6 +847,7 @@ export function formatRemoteTaskStopClock(ts: number | undefined): string {
 
 export function formatRemoteTaskStopDeadline(ts: number | undefined, now: number): string {
   if (ts === undefined || !Number.isFinite(ts)) return "TTL 到期 未知";
+  if (!Number.isFinite(now)) return `TTL 到期 ${formatRemoteTaskStopClock(ts)}`;
   if (now >= ts) return `TTL 到期 ${formatRemoteTaskStopClock(ts)}（已到期）`;
   const minutes = Math.max(1, Math.ceil((ts - now) / 60_000));
   return `TTL 到期 ${formatRemoteTaskStopClock(ts)}（还剩 ${minutes} 分钟）`;
@@ -927,6 +947,7 @@ export function getAgentRunElapsedMs(run: AgentRunLifecycleRun, now = clock()): 
 }
 
 export function formatAgentRunElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0s";
   const totalSeconds = Math.floor(ms / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);

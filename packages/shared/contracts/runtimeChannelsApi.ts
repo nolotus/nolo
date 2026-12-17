@@ -15,6 +15,7 @@ export const RUNTIME_CHANNELS_API_PATHS = Object.freeze({
   providerDiscoverModels: "/api/agents/providers/discover-models",
   eventsChannel: "/api/events/:channel",
   notifications: "/api/notifications",
+  notificationsBatch: "/api/notifications/batch",
   surfTide: "/api/v1/surf/tide",
 } as const);
 
@@ -93,6 +94,14 @@ export const notificationsContract = defineApiContract({
   output: v.unknown(),
 });
 
+export const notificationsBatchContract = defineApiContract({
+  method: "POST",
+  path: RUNTIME_CHANNELS_API_PATHS.notificationsBatch,
+  auth: "required",
+  input: LooseRecord,
+  output: LooseRecord,
+});
+
 export const surfTideContract = defineApiContract({
   method: "GET",
   path: RUNTIME_CHANNELS_API_PATHS.surfTide,
@@ -111,5 +120,6 @@ export const RUNTIME_CHANNELS_API_CONTRACTS = Object.freeze([
   providerDiscoverModelsContract,
   eventsChannelContract,
   notificationsContract,
+  notificationsBatchContract,
   surfTideContract,
 ] as const);

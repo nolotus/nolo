@@ -31,22 +31,31 @@
  * dataHandlers path share one definition and cannot drift on key shape.
  */
 
+const trimNonEmpty = (value?: string): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 /** Durable server-owned state marker for a provider call. */
 export const providerCallTokenRecordMarkerKey = (
   providerCallId?: string
-): string | undefined =>
-  providerCallId
-    ? `provider-call:${providerCallId}:token-record:v1`
-    : undefined;
+): string | undefined => {
+  const id = trimNonEmpty(providerCallId);
+  return id ? `provider-call:${id}:token-record:v1` : undefined;
+};
 
 /** Ledger idempotency key for a provider-call charge. */
 export const providerCallChargeIdempotencyKey = (
   userId?: string,
   providerCallId?: string
-): string | undefined =>
-  userId && providerCallId
-    ? `provider-call:${encodeURIComponent(userId)}:${providerCallId}:charge:v1`
+): string | undefined => {
+  const uid = trimNonEmpty(userId);
+  const id = trimNonEmpty(providerCallId);
+  return uid && id
+    ? `provider-call:${encodeURIComponent(uid)}:${id}:charge:v1`
     : undefined;
+};
 
 /**
  * LEGACY unscoped provider-call charge key (`provider-call:{id}:charge:v1`),
@@ -61,8 +70,10 @@ export const providerCallChargeIdempotencyKey = (
  */
 export const legacyUnscopedProviderCallChargeKey = (
   providerCallId?: string
-): string | undefined =>
-  providerCallId ? `provider-call:${providerCallId}:charge:v1` : undefined;
+): string | undefined => {
+  const id = trimNonEmpty(providerCallId);
+  return id ? `provider-call:${id}:charge:v1` : undefined;
+};
 
 export type ProviderCallMarkerOutcome =
   | "pending"

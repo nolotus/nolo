@@ -2,6 +2,7 @@ import {
   appendCommonAppFields,
   hasFlag,
   hasHelpArg,
+  readAppIdOption,
   readOption,
   cliApiRequest,
   printCliError,
@@ -34,7 +35,7 @@ export async function runAppGetCommand(args: string[], deps: AppCommandDeps): Pr
   }
 
   const name = readOption(args, "--name")?.trim() || undefined;
-  const appId = (readOption(args, "--app-id") ?? readOption(args, "--app"))?.trim() || undefined;
+  const appId = readAppIdOption(args);
   const appKey = readOption(args, "--app-key")?.trim() || undefined;
 
   if (!name && !appId && !appKey) {

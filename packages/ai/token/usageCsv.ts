@@ -8,7 +8,8 @@ export interface UsageCsvOptions {
   timeZone?: string;
 }
 
-const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX_RE = /^(?:[=+\-@\t\r]|[\s\u00A0]+[=+\-@])/;
+const MAX_VALID_DATE_MS = 8.64e15;
 
 const csvCell = (value: unknown): string => {
   if (value === null || value === undefined) return "";
@@ -29,16 +30,26 @@ const finiteOrZero = (value: unknown): number =>
 
 const tsOf = (r: TokenRecord): number => {
   const raw: unknown = r.createdAt ?? (r as any).timestamp;
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (
+    typeof raw === "number" &&
+    Number.isFinite(raw) &&
+    Math.abs(raw) <= MAX_VALID_DATE_MS
+  ) {
+    return raw;
+  }
   const parsed = typeof raw === "string" ? Date.parse(raw) : NaN;
-  return Number.isFinite(parsed) ? parsed : 0;
+  return Number.isFinite(parsed) && Math.abs(parsed) <= MAX_VALID_DATE_MS
+    ? parsed
+    : 0;
 };
 
 const formatDateTimeParts = (
   ts: number,
   fmt: Intl.DateTimeFormat
 ): [string, string] => {
-  if (!ts) return ["", ""];
+  if (!ts || !Number.isFinite(ts) || Math.abs(ts) > MAX_VALID_DATE_MS) {
+    return ["", ""];
+  }
   const parts = fmt.formatToParts(ts);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return [
@@ -65,17 +76,23 @@ export function buildUsageCsv(
   records: TokenRecord[],
   options: UsageCsvOptions = {}
 ): string {
-  const timeZone = options.timeZone ?? "UTC";
-  const fmt = new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
+  const makeFormatter = (tz: string) =>
+    new Intl.DateTimeFormat("zh-CN", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = makeFormatter(options.timeZone ?? "UTC");
+  } catch {
+    fmt = makeFormatter("UTC");
+  }
   const rows = records.map((r) => {
     const [date, time] = formatDateTimeParts(tsOf(r), fmt);
     const served =

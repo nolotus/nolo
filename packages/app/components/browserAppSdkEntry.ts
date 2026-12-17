@@ -189,13 +189,30 @@ window.addEventListener("message", (event: MessageEvent) => {
       w.resolve(client);
     }
   } else {
+    if (bufferedPort && bufferedPort !== port) {
+      try {
+        bufferedPort.close();
+      } catch {
+        // Ignore already-closed buffered port.
+      }
+    }
     bufferedPort = port;
     bufferedMeta = meta;
   }
 });
 
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+function normalizeHandshakeTimeoutMs(timeoutMs: number | undefined): number {
+  if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 0) {
+    return Math.min(MAX_TIMER_DELAY_MS, Math.floor(timeoutMs));
+  }
+  return DEFAULT_HANDSHAKE_TIMEOUT_MS;
+}
+
 window.NoloAppSdk = {
-  connect(timeoutMs = 10_000): Promise<NoloAppSdk> {
+  connect(timeoutMs = DEFAULT_HANDSHAKE_TIMEOUT_MS): Promise<NoloAppSdk> {
     if (activeClient) {
       return Promise.resolve(activeClient);
     }
@@ -221,13 +238,14 @@ window.NoloAppSdk = {
         }
       }, 200);
 
+      const effectiveTimeoutMs = normalizeHandshakeTimeoutMs(timeoutMs);
       const timer = setTimeout(() => {
         clearInterval(readyRetryInterval);
         pendingClientPromise = null;
         const idx = waiters.indexOf(entry);
         if (idx >= 0) waiters.splice(idx, 1);
         reject(new NoloSdkError("HANDSHAKE_TIMEOUT", "Did not receive host MessageChannel handshake"));
-      }, timeoutMs);
+      }, effectiveTimeoutMs);
 
       const entry = {
         resolve(client: NoloAppSdk) {

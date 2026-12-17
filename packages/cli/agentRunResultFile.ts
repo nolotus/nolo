@@ -116,7 +116,7 @@ export function serverOriginForDialog(serverUrl: string | undefined): string {
   try {
     return new URL(raw).origin;
   } catch {
-    return raw.replace(/\/+$/, "") || "local";
+    return raw.replace(/(https?:\/\/)[^@/\s]+@/gi, "$1").replace(/\/+$/, "") || "local";
   }
 }
 
@@ -127,16 +127,22 @@ function yamlScalar(value: string | number | null): string {
 }
 
 /** 生成 front matter 块（含首尾 `---` 与结尾换行）。缺省或非有限数字字段省略。 */
+function asNonNegativeFiniteNumber(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 export function buildResultFrontMatter(input: ResultFrontMatterInput): string {
+  const normalizedRunId =
+    typeof input.runId === "string" && input.runId.trim() ? input.runId.trim() : "unknown";
   const entries: Array<[string, string | number | null | undefined]> = [
-    ["runId", input.runId],
+    ["runId", normalizedRunId],
     ["status", input.status],
     ["agentName", input.agentName],
     ["model", input.model],
     ["startedAt", input.startedAt],
     ["endedAt", input.endedAt],
-    ["durationMs", input.durationMs],
-    ["toolCallCount", input.toolCallCount],
+    ["durationMs", asNonNegativeFiniteNumber(input.durationMs)],
+    ["toolCallCount", asNonNegativeFiniteNumber(input.toolCallCount)],
     // 缓存命中观测（见 ai/token/cacheRunSummary）：
     // - cacheInputTokens：本 run 输入 token 总量（各次调用相加，含命中部分）
     // - cacheCachedTokens：其中命中缓存被复用的量；**null = 未知**（provider
@@ -147,8 +153,8 @@ export function buildResultFrontMatter(input: ResultFrontMatterInput): string {
     ["cacheCachedTokens", input.cacheUsage?.cached_tokens],
     ["cacheHitRatio", input.cacheUsage?.cache_hit_ratio],
     // run 级 token 总量与生效档位（结构化回溯用；缺省省略，绝不写 0/unknown）
-    ["inputTokens", input.inputTokens],
-    ["outputTokens", input.outputTokens],
+    ["inputTokens", asNonNegativeFiniteNumber(input.inputTokens)],
+    ["outputTokens", asNonNegativeFiniteNumber(input.outputTokens)],
     ["modelTier", input.modelTier],
     ["dialogId", input.dialogId],
     ["server", input.server],

@@ -9,15 +9,15 @@ export type GuestNaturePage = "home" | "auth";
 
 const AUTH_PATHS = new Set(["/login", "/signup", "/cli/authorize"]);
 
-const stripTrailingSlash = (pathname: string) =>
-  pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+export const normalizeRoutePathname = (pathname: string): string =>
+  pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
 
 export function getGuestNaturePage(
   pathname: string,
   { isLoggedIn, isDesktop }: { isLoggedIn: boolean; isDesktop: boolean },
 ): GuestNaturePage | null {
   if (isLoggedIn || isDesktop) return null;
-  const path = stripTrailingSlash(pathname);
+  const path = normalizeRoutePathname(pathname);
   if (path === "/") return "home";
   if (AUTH_PATHS.has(path)) return "auth";
   return null;
@@ -45,7 +45,7 @@ export function shouldShowGuestBrandHome(
 ): boolean {
   if (isLoggedIn || isDesktop) return false;
   if (typeof pathname !== "string" || !pathname) return false;
-  const path = stripTrailingSlash(pathname);
+  const path = normalizeRoutePathname(pathname);
   if (!path) return false;
   return !isContentObjectPath(path);
 }

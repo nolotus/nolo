@@ -57,10 +57,13 @@ export async function fetchAgentQuotaRefresh(
   const nowMs =
     typeof args.now === "number" && Number.isFinite(args.now) ? args.now : Date.now();
   const cacheKey = makeQuotaCacheKey(origin, token, key);
+  const safeObservedAt = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) ? value : 0;
   const cached = quotaRefreshCache.get(cacheKey);
-  if (cached && nowMs - cached.fetchedAt < QUOTA_REFRESH_MIN_INTERVAL_MS) {
-    const initialObserved = args.initialQuota?.observedAt ?? 0;
-    if ((cached.quota.observedAt ?? 0) >= initialObserved) {
+  const cachedAge = cached ? nowMs - cached.fetchedAt : -1;
+  if (cached && cachedAge >= 0 && cachedAge < QUOTA_REFRESH_MIN_INTERVAL_MS) {
+    const initialObserved = safeObservedAt(args.initialQuota?.observedAt);
+    if (safeObservedAt(cached.quota.observedAt) >= initialObserved) {
       return { status: "cached", quota: cached.quota, fetchedAt: nowMs };
     }
     return { status: "skipped" };
@@ -95,10 +98,9 @@ export async function fetchAgentQuotaRefresh(
 
     const fetchedAt =
       typeof args.now === "number" && Number.isFinite(args.now) ? args.now : Date.now();
-    if (
-      !quotaRefreshCache.has(cacheKey) &&
-      quotaRefreshCache.size >= QUOTA_REFRESH_CACHE_MAX_ENTRIES
-    ) {
+    if (quotaRefreshCache.has(cacheKey)) {
+      quotaRefreshCache.delete(cacheKey);
+    } else if (quotaRefreshCache.size >= QUOTA_REFRESH_CACHE_MAX_ENTRIES) {
       const oldestKey = quotaRefreshCache.keys().next().value;
       if (oldestKey !== undefined) quotaRefreshCache.delete(oldestKey);
     }

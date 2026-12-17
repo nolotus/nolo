@@ -89,7 +89,7 @@ export const TableMapTileSourceConfigSchema = v.strictObject({
 });
 
 export const TableMapColorRuleSchema = v.strictObject({
-  value: v.union([v.string(), v.number()]),
+  value: v.union([v.string(), v.pipe(v.number(), v.finite())]),
   color: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64)),
   label: v.optional(v.pipe(v.string(), v.maxLength(128))),
 });

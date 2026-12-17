@@ -1,4 +1,5 @@
 import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { EditableSettingItem as EditableProfileItem } from "./EditableSettingItem";
 import { useWebMediaSrc } from "render/web/ui/useWebMediaSrc";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 // 直接引用 auth/hooks 实现而非 identity re-export：
@@ -18,8 +19,6 @@ import {
   ClipboardCheck as LuClipboardCheck,
   Globe as LuGlobe,
   Pencil as LuPencil,
-  Check as LuCheck,
-  X as LuX,
   ExternalLink as LuExternalLink,
   TriangleAlert as LuTriangleAlert,
 } from "lucide-react";
@@ -40,134 +39,6 @@ import LanguageSwitcher from "render/web/ui/LanguageSwitcher";
 import Button from "render/web/ui/Button";
 import { ConfirmModal } from "render/web/ui/modal/ConfirmModal";
 
-// 可编辑列
-const EditableProfileItem: React.FC<{
-  icon: React.ReactNode;
-  label: string;
-  value?: string;
-  onSave: (newValue: string) => Promise<void>;
-  placeholder?: string;
-  displayValue?: string;
-  /** 常显说明（解释留空/默认的含义），编辑态也显示 */
-  hint?: string;
-  /** 返回错误文案时不提交、保持编辑态，并把文案显示在输入框下方 */
-  validate?: (raw: string) => string | null;
-}> = ({ icon, label, value, onSave, placeholder, displayValue, hint, validate }) => {
-  const { t } = useTranslation();
-  const [isEditing, setIsEditing] = useState(false);
-  const [tempValue, setTempValue] = useState(value || "");
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setTempValue(value || "");
-  }, [value]);
-
-  const handleSave = async () => {
-    if (tempValue === (value || "")) {
-      setIsEditing(false);
-      setError(null);
-      return;
-    }
-    // 先校验再提交：非法输入保持编辑态并就地报错，不静默丢弃用户输入
-    const validationError = validate ? validate(tempValue) : null;
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-    setError(null);
-    setIsSaving(true);
-    try {
-      await onSave(tempValue);
-      setIsEditing(false);
-    } catch {
-      // onSave 内部已 toast 反馈；这里保持编辑态，避免用户输入被吞掉
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <div className="profile-item">
-      <div className="profile-item-main">
-        <div className="profile-item-icon">{icon}</div>
-        <div className="profile-item-content">
-          <span className="profile-item-label">{label}</span>
-          {isEditing ? (
-            <>
-              <input
-                autoFocus
-                className="profile-item-input"
-                value={tempValue}
-                onChange={(e) => {
-                  setTempValue(e.target.value);
-                  if (error) setError(null);
-                }}
-                onKeyDown={(e) => e.key === "Enter" && handleSave()}
-                placeholder={placeholder}
-                disabled={isSaving}
-                aria-invalid={error ? true : undefined}
-              />
-              {error && (
-                <span className="profile-item-subtext media-allowance-error" role="alert">
-                  {error}
-                </span>
-              )}
-              {hint && <span className="profile-item-subtext">{hint}</span>}
-            </>
-          ) : (
-            <>
-              <span className="profile-item-value">
-                {displayValue ?? (value || placeholder || t("userProfile.profileItem.notSet", "未设置"))}
-              </span>
-              {hint && <span className="profile-item-subtext">{hint}</span>}
-            </>
-          )}
-        </div>
-      </div>
-      <div className="profile-item-actions">
-        {isEditing ? (
-          <>
-            <button
-              type="button"
-              className="action-btn save"
-              onClick={handleSave}
-              disabled={isSaving}
-              title={t("userProfile.profileItem.save", "保存")}
-              aria-label={t("userProfile.profileItem.save", "保存")}
-            >
-              {isSaving ? (
-                <div className="spinner-small" aria-hidden="true" />
-              ) : (
-                <LuCheck size={18} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="action-btn cancel"
-              onClick={() => setIsEditing(false)}
-              disabled={isSaving}
-              title={t("userProfile.profileItem.cancel", "取消")}
-              aria-label={t("userProfile.profileItem.cancel", "取消")}
-            >
-              <LuX size={18} aria-hidden="true" />
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="action-btn"
-            onClick={() => setIsEditing(true)}
-            title={t("userProfile.profileItem.edit", "编辑")}
-            aria-label={t("userProfile.profileItem.edit", "编辑")}
-          >
-            <LuPencil size={18} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-};
 
 // 静态只读列
 const StaticProfileItem: React.FC<{

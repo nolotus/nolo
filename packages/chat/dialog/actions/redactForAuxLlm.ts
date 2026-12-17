@@ -8,55 +8,75 @@
  * zero extra tokens or network calls.
  */
 
-const PEM_BEGIN_MARKER = "-----BEGIN ";
-const PEM_END_MARKER = "-----END ";
-const PEM_KEY_SUFFIX = "PRIVATE KEY-----";
+const PEM_PRIVATE_KEY_PROBE = "PRIVATE KEY";
+// Bounded [A-Z0-9 ]{0,40} cannot match '-', so every scan step is strictly O(1)
+// with zero backtracking across the input string.
+const PEM_MARKER_RE = /-----(BEGIN|END) ([A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?)-----/g;
 
 /**
- * Linear-time PEM private key redaction. Avoids O(N^2) regex backtracking when
- * untrusted text contains repeated unclosed `-----BEGIN ... PRIVATE KEY-----` headers.
+ * Linear-time O(N) PEM private key redaction.
+ *
+ * Uses a single forward pass with a typed nesting stack so:
+ * - Fake footers (`-----END FAKE-----`) and mismatched key-type footers
+ *   (`-----END FAKE PRIVATE KEY-----`) cannot terminate an open private key block.
+ * - Nested `-----BEGIN ... PRIVATE KEY-----` headers are tracked until the
+ *   outermost block closes.
+ * - Unclosed PEM headers fail closed and redact to the end of the string.
+ * - Amortized work is strictly O(N) (each pushed marker is popped at most once).
  */
 function redactPemPrivateKeys(input: string): string {
-  if (!input.includes(PEM_KEY_SUFFIX)) return input;
+  if (!input.includes(PEM_PRIVATE_KEY_PROBE)) return input;
+
+  PEM_MARKER_RE.lastIndex = 0;
   let out = "";
   let cursor = 0;
+  const openStack: string[] = [];
+  const openCounts = new Map<string, number>();
 
-  while (cursor < input.length) {
-    const beginIdx = input.indexOf(PEM_BEGIN_MARKER, cursor);
-    if (beginIdx === -1) {
-      out += input.slice(cursor);
-      break;
-    }
-    const headerEnd = input.indexOf(PEM_KEY_SUFFIX, beginIdx + PEM_BEGIN_MARKER.length);
-    if (headerEnd === -1) {
-      out += input.slice(cursor);
-      break;
-    }
-    const headerType = input.slice(beginIdx + PEM_BEGIN_MARKER.length, headerEnd);
-    if (headerType.length > 40 || !/^[A-Z0-9 ]*$/.test(headerType)) {
-      out += input.slice(cursor, beginIdx + PEM_BEGIN_MARKER.length);
-      cursor = beginIdx + PEM_BEGIN_MARKER.length;
+  for (let match = PEM_MARKER_RE.exec(input); match !== null; match = PEM_MARKER_RE.exec(input)) {
+    const kind = match[1];
+    const keyType = match[2];
+    const matchStart = match.index;
+    const matchEnd = matchStart + match[0].length;
+
+    if (kind === "BEGIN") {
+      if (openStack.length === 0) {
+        out += input.slice(cursor, matchStart);
+      }
+      openStack.push(keyType);
+      openCounts.set(keyType, (openCounts.get(keyType) ?? 0) + 1);
       continue;
     }
-    const bodyStart = headerEnd + PEM_KEY_SUFFIX.length;
-    const endIdx = input.indexOf(PEM_END_MARKER, bodyStart);
-    if (endIdx === -1) {
-      out += input.slice(cursor);
-      break;
-    }
-    const footerEnd = input.indexOf(PEM_KEY_SUFFIX, endIdx + PEM_END_MARKER.length);
-    if (footerEnd === -1) {
-      out += input.slice(cursor);
-      break;
-    }
-    const footerType = input.slice(endIdx + PEM_END_MARKER.length, footerEnd);
-    if (footerType.length > 40 || !/^[A-Z0-9 ]*$/.test(footerType)) {
-      out += input.slice(cursor, bodyStart);
-      cursor = bodyStart;
+
+    // kind === "END": only close if a matching BEGIN keyType is currently open.
+    const matchingCount = openCounts.get(keyType) ?? 0;
+    if (matchingCount === 0) {
       continue;
     }
-    out += input.slice(cursor, beginIdx) + "[REDACTED_PRIVATE_KEY]";
-    cursor = footerEnd + PEM_KEY_SUFFIX.length;
+
+    while (openStack.length > 0) {
+      const top = openStack.pop()!;
+      const nextCount = (openCounts.get(top) ?? 1) - 1;
+      if (nextCount <= 0) {
+        openCounts.delete(top);
+      } else {
+        openCounts.set(top, nextCount);
+      }
+      if (top === keyType) {
+        break;
+      }
+    }
+
+    if (openStack.length === 0) {
+      out += "[REDACTED_PRIVATE_KEY]";
+      cursor = matchEnd;
+    }
+  }
+
+  if (openStack.length > 0) {
+    out += "[REDACTED_PRIVATE_KEY]";
+  } else {
+    out += input.slice(cursor);
   }
 
   return out;

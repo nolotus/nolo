@@ -22,13 +22,12 @@ import type { AgentRuntimeOptions } from "ai/agent/types";
 import {
   createDialog,
   clearPendingAttachments,
-  enqueueUserInput,
 } from "../dialog/dialogSlice";
 import { sendFirstMessage } from "chat/messages/sendFirstMessage";
 import { preparePendingAttachmentParts } from "chat/messages/preparePendingAttachmentParts";
 import { resolveBrowserModelImageUrl } from "chat/messages/browserImageUrl";
 import { compactDialogAndForkAction } from "chat/dialog/actions/compactDialogAndForkAction";
-import { getPrimaryDialogAgentId, getActiveDialogAgentId } from "chat/dialog/dialogAgents";
+import { getActiveDialogAgentId } from "chat/dialog/dialogAgents";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import {
   expandWorkingModeSlashCommand,

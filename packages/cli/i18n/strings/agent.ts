@@ -80,7 +80,7 @@ export const agentStrings = {
   // agent run; the count stays a plain number. The shared ai renderer keeps the
   // English default; the CLI relabels the header line.
   agentsListLabel: { en: "🤖 ({0})", zh: "🤖 ({0})" },
-  agentsCompactCount: { en: "🤖 · {0}", zh: "🤖 · {0} 个" },
+  agentsCompactCount: { en: "🤖 Agents  {0}", zh: "🤖 智能体  {0} 个" },
   agentsPageCount: { en: "{0} on this page", zh: "本页 {0} 个" },
   agentsTruncated: { en: "incomplete", zh: "结果不完整" },
   // Fallback identity for auto-generated agent ids (run zone / dock / panel).

@@ -444,7 +444,12 @@ async function handleWait(
     opts: { runId: string; timeoutMs?: number },
     contextOpts?: { signal?: AbortSignal }
 ): Promise<{ rawData: any; displayData: string }> {
-    const timeoutMs = opts.timeoutMs ?? 100000;
+    const timeoutMs =
+        typeof opts.timeoutMs === "number" &&
+        Number.isFinite(opts.timeoutMs) &&
+        opts.timeoutMs > 0
+            ? Math.min(Math.round(opts.timeoutMs), 2_147_483_647)
+            : 100_000;
     const requestContext = getToolRequestContext(thunkApi);
     const serverBase = requestContext.baseUrl || requestContext.currentServer;
     const authHeader = requestContext.token ? `Bearer ${requestContext.token}` : "";

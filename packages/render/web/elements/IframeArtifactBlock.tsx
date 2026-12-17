@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import { transform } from "sucrase";
+import { escapeHtml } from "core/escapeHtml";
 import { toErrorMessage } from "core/errorMessage";
 import {
   acceptArtifactMessage,
@@ -44,8 +45,8 @@ function shouldUseSrcDocRuntime() {
   return (window as any).__IS_PRODUCTION_BUILD__ === false;
 }
 
-function buildRuntimeSrcDoc(scriptUrl: string) {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head><body><div id="root"></div><script type="module" src="${scriptUrl}"></script></body></html>`;
+export function buildRuntimeSrcDoc(scriptUrl: string) {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head><body><div id="root"></div><script type="module" src="${escapeHtml(scriptUrl)}"></script></body></html>`;
 }
 
 function buildIconFallbackDeclarations(code: string) {
@@ -210,7 +211,7 @@ function IframeArtifactBlock({
         && (message.type === ARTIFACT_RUNTIME_LOADED || message.type === ARTIFACT_READY || message.type === ARTIFACT_HEIGHT || message.type === ARTIFACT_ERROR);
       if (isHandshake) {
         if (!iframe.contentWindow || event.source !== iframe.contentWindow) return;
-      } else if (message?.source === "nolo-artifact-runtime" && message.type === "nolo-artifact-event") {
+      } else if (message?.source === "nolo-artifact-runtime" && message.type === ARTIFACT_EVENT) {
         if (!acceptArtifactMessage(event, {
           iframeWindow: iframe.contentWindow,
           allowedEvents: allowedEventsRef.current,

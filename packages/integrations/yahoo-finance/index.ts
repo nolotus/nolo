@@ -61,10 +61,20 @@ function toUnixSeconds(input: string | Date, label: string): number {
   return Math.floor(ms / 1000);
 }
 
+function toIsoTimestampFromSeconds(seconds: unknown): string | undefined {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+  const date = new Date(seconds * 1000);
+  const ms = date.getTime();
+  return Number.isFinite(ms) ? date.toISOString() : undefined;
+}
+
 async function fetchYahooChart(symbol: string, params: URLSearchParams) {
   const trimmed = typeof symbol === "string" ? symbol.trim() : "";
   if (!trimmed) {
     throw new Error("Stock symbol must not be empty");
+  }
+  if (trimmed === "." || trimmed === "..") {
+    throw new Error("Invalid stock symbol");
   }
   const url = `${YAHOO_CHART_BASE_URL}/${encodeURIComponent(trimmed)}?${params.toString()}`;
   const response = await fetch(url, {
@@ -118,11 +128,7 @@ export async function getYahooFinanceQuote(symbol: string) {
       regularMarketVolume: meta.regularMarketVolume,
       fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh,
       fiftyTwoWeekLow: meta.fiftyTwoWeekLow,
-      regularMarketTime:
-        typeof meta.regularMarketTime === "number" &&
-        Number.isFinite(meta.regularMarketTime)
-          ? new Date(meta.regularMarketTime * 1000).toISOString()
-          : undefined,
+      regularMarketTime: toIsoTimestampFromSeconds(meta.regularMarketTime),
       timezone: meta.timezone,
     };
   } catch (error: any) {
@@ -167,8 +173,8 @@ export async function getYahooFinanceHistorical(
     }> = [];
 
     for (let i = 0; i < timestamps.length; i += 1) {
-      const ts = timestamps[i];
-      if (typeof ts !== "number" || !Number.isFinite(ts)) continue;
+      const dateIso = toIsoTimestampFromSeconds(timestamps[i]);
+      if (!dateIso) continue;
       const open = quote.open?.[i] ?? null;
       const high = quote.high?.[i] ?? null;
       const low = quote.low?.[i] ?? null;
@@ -177,7 +183,7 @@ export async function getYahooFinanceHistorical(
       const adjClose = adjclose[i] ?? close;
       if (open === null && high === null && low === null && close === null) continue;
       rows.push({
-        date: new Date(ts * 1000).toISOString(),
+        date: dateIso,
         open,
         high,
         low,

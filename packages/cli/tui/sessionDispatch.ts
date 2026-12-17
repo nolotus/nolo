@@ -87,9 +87,16 @@ export function createInitialTuiState(env: EnvLike = process.env): TuiState {
     asOptionalTrimmedString(env.NOLO_DIALOG_KEY) ??
     (dialogEnvValue?.startsWith("dialog-") ? dialogEnvValue : undefined);
 
+  const resolvedIdentity = resolveAgentModelIdentity({
+    agentKey,
+    agentName,
+    model: asOptionalTrimmedString(env.NOLO_AGENT_MODEL),
+  });
+
   return {
     agentKey,
     agentName,
+    ...(resolvedIdentity.model ? { agentModel: resolvedIdentity.model } : {}),
     dialogId,
     // TUI 会话身份：进程启动 mint 一次，跨轮稳定；owner-required 契约的
     // origin.sessionId 权威来源（dialogId 会随 /new、续聊、picker 变化）。
@@ -168,11 +175,18 @@ function applyAgentSwitch(
     agentName: target.name,
     model: target.model,
   });
+  const resolvedModel =
+    target.model ??
+    resolveAgentModelIdentity({
+      agentKey: target.key,
+      agentName: target.name,
+    }).model;
   return {
     nextState: {
       ...state,
       agentName: target.name,
       agentKey: target.key,
+      agentModel: resolvedModel,
       contextWindow,
       estimatedContextTokens: estimateDefaultCliContextTokens({
         cwd: state.cwd,

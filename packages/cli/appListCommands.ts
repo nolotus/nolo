@@ -34,7 +34,7 @@ export async function runAppListCommand(args: string[], deps: AppCommandDeps): P
     return 0;
   }
 
-  const scope = readOption(args, "--scope")?.trim();
+  const scope = readOption(args, "--scope")?.trim() || undefined;
   if (scope && !VALID_SCOPES.has(scope)) {
     printAppListUsage();
     process.stderr.write(`Invalid --scope "${scope}". Expected "owned" or "accessible".\n`);
@@ -45,7 +45,7 @@ export async function runAppListCommand(args: string[], deps: AppCommandDeps): P
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
     const body = pickDefined({
       scope,
-      spaceId: readOption(args, "--space-id"),
+      spaceId: readOption(args, "--space-id")?.trim() || undefined,
     });
 
     const data = await cliApiRequest({ serverUrl, authToken, path: "/api/app/list", body });

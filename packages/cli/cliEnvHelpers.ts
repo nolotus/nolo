@@ -150,6 +150,21 @@ export function parseUserIdFromAuthToken(token: string) {
   return parseAuthTokenUserId(token);
 }
 
+export function requireTokenUser(args: string[], env: EnvLike, dryRun: boolean) {
+  const authToken = resolveAuthToken(args, env);
+  const userId = parseUserIdFromAuthToken(authToken) || env.USER_ID || "";
+  if (!authToken && !dryRun) {
+    throw new Error("doc command requires an auth token. Pass --token or set AUTH_TOKEN.");
+  }
+  if (!userId && !dryRun) {
+    throw new Error("auth token does not contain userId. Pass a user-scoped token.");
+  }
+  return {
+    authToken,
+    userId: userId || "dry-run",
+  };
+}
+
 export function readOption(args: string[], flag: string) {
   return readCliOptionOptional(args, flag);
 }

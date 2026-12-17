@@ -1,3 +1,4 @@
+import { normalizeServerOrigin } from "core/serverOrigin";
 import { shareKey } from "./keys";
 import { API_ENDPOINTS } from "database/config";
 
@@ -7,9 +8,6 @@ export const createShareLink = (token: string) => `${SHARE_LINK_PREFIX}${token}`
 
 export const createWebSharePath = (token: string) =>
   `/share/${encodeURIComponent(token)}`;
-
-const normalizeServerOrigin = (server: string): string =>
-  server.trim().replace(/\/+$/, "");
 
 /** Build absolute share API URL for a given server origin. */
 export const shareApi = {

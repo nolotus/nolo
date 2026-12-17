@@ -35,7 +35,7 @@ const KEY_ICONS: Record<string, React.ReactNode> = {
 };
 
 const renderKey = (part: string): React.ReactNode =>
-  KEY_ICONS[part] ?? part;
+  Object.hasOwn(KEY_ICONS, part) ? KEY_ICONS[part] : part;
 
 export interface KbdProps extends React.HTMLAttributes<HTMLElement> {
   /** Platform-neutral chord, e.g. "mod+b", "meta+backspace", "ctrl+shift+delete". */

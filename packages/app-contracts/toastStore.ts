@@ -134,7 +134,8 @@ export class ToastStore {
 
   close(id?: string) {
     const current = this.$toasts.get();
-    if (id) {
+    if (id !== undefined) {
+      if (!id) return;
       const target = current.find((t) => t.id === id);
       if (!target || target.phase === "exiting") return;
       this.clearTimer(this.autoDismissTimers, id);

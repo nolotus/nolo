@@ -1586,6 +1586,15 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     stalledOrTruncated: isRunResultStalledOrTruncated(result),
   });
   if (isJsonOutput) {
+    const jsonError = result.localError
+      ? toErrorMessage(result.localError)
+      : typeof result.error === "string" && result.error.trim()
+        ? result.error.trim()
+        : result.exitCode !== 0 && !hollowTurnFailure
+          ? result.failureSubclass
+            ? `Agent run failed (${result.failureSubclass})`
+            : `Agent run failed (exitCode ${result.exitCode})`
+          : undefined;
     const jsonPayload = {
       ok: result.exitCode === 0,
       status: result.exitCode === 0 ? "done" : "failed",
@@ -1599,7 +1608,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
       text: result.finalText ?? "",
       toolCalls: totalToolCalls,
       ...(hollowTurnFailure ? { reason: "no_tool_call" } : {}),
-      ...(result.localError ? { error: toErrorMessage(result.localError) } : {}),
+      ...(jsonError ? { error: jsonError } : {}),
       ...(runCreditsTotal !== undefined ? { credits: runCreditsTotal } : {}),
       durationMs: Math.max(0, nowMs() - runStartMs),
     };

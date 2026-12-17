@@ -175,8 +175,7 @@
       color: var(--primaryLight, var(--primary));
     }
     /* Explicit content-link hover underline (prose only). */
-    .prose a:hover,
-    .markdown-body a:hover {
+    .prose a:hover {
       text-decoration: underline;
       text-underline-offset: 0.14em;
     }

@@ -209,6 +209,8 @@ export interface SafeAgentSummary {
   isFavorite: boolean;
   favoritedAt: number | string | null;
   isPublic: boolean;
+  /** True for platform built-in catalog agents (e.g. default `nolo`) merged into listAgents. */
+  builtin?: boolean;
   /**
    * 本次派发是否走**平台垫付**（billingSource=platform_credits 的同一判据，
    * 见 platformPaidCall.ts 的 isPlatformPaidAgentCall）。
@@ -250,6 +252,12 @@ export interface SafeAgentSummary {
   credentialGroup?: string;
   /** Credential kind: oauth or api-key. */
   credentialKind?: CredentialKind;
+  /**
+   * Machine this agent's runtimeBinding is pinned to. Present only when the
+   * binding names a machine; lets a local dispatcher see upfront that the
+   * agent cannot be spawned from this host (startAgentRun would reject it).
+   */
+  runtimeMachineId?: string;
   /**
    * 显式凭证归属标记：true = credentialGroup 可解析（已归属某个确定凭证组）；
    * false = 无凭据引用可归属——这是「**未知**」而不是「**独立**」：并发扇出
@@ -483,6 +491,13 @@ export function toSafeAgentSummary(
       ? record.nextAvailableAt
       : undefined;
   const currentUserId = options?.userId;
+  const runtimeBindingValue = record?.runtimeBinding;
+  const runtimeMachineId =
+    runtimeBindingValue && typeof runtimeBindingValue === "object" &&
+    typeof (runtimeBindingValue as { machineId?: unknown }).machineId === "string" &&
+    (runtimeBindingValue as { machineId: string }).machineId.trim()
+      ? (runtimeBindingValue as { machineId: string }).machineId.trim()
+      : undefined;
   // dbKey 与 privateKey 是同一个 agent-<userId>-<id> 键的两种字段名（CLI/TUI
   // 传 ListedAgent，只有 privateKey；web 传原始 record，带 dbKey）。
   const ownedKey = currentUserId
@@ -605,6 +620,7 @@ export function toSafeAgentSummary(
     isFavorite: favStatus.isFavorite,
     favoritedAt: favStatus.favoritedAt,
     isPublic,
+    ...(record?.builtin === true ? { builtin: true } : {}),
     // 复用 platformPaidCall.ts 的唯一判据（该文件头明确它是「谁出钱」的真源）：
     // 自己写 billingSource === "platform_credits" 会与 199 门槛口径分叉——
     // 例如 apiSource==="cli" 的本地 CLI Agent 在 resolveBillingSource 里会落到
@@ -623,6 +639,7 @@ export function toSafeAgentSummary(
     ...(quotaExhaustion ? { quotaExhaustion } : {}),
     ...(credentialGroup !== undefined ? { credentialGroup } : {}),
     ...(credentialKind !== undefined ? { credentialKind } : {}),
+    ...(runtimeMachineId !== undefined ? { runtimeMachineId } : {}),
     // 「未知 ≠ 独立」：无 credentialGroup 时显式 credentialed:false，调用方
     // 不得把缺失解读成独立凭证（并发扇出守卫依赖这个区分）。
     credentialed: credentialGroup !== undefined,
@@ -660,11 +677,15 @@ const AGENT_SUMMARY_FIELDS = [
   "isOAuth",
   "isOwned",
   "isPublic",
+  "builtin",
   // —— 次要身份/来源字段（仍很短）——
   "provider",
   "apiSource",
   "credentialKind",
   "credentialed",
+  // 绑定到别的机器的 agent 在本机 startAgentRun 会被拒；默认输出就带上机器 ID，
+  // 派发前即可过滤，不必等失败。
+  "runtimeMachineId",
   // 仅限流中的 agent 才会带（可用 agent 上不存在）。额度/冷却只作参考信息，
   // 不参与派发门控：这类 agent 同样在 agents 主列表里（带标注），不做过滤，
   // 所以这两个字段只在确实限流时才占字节。

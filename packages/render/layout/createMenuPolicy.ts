@@ -35,10 +35,6 @@ export function shouldShowCreateMenuLabel(args: {
   );
 }
 
-export function isUploadMenuItemVisible(hasUploadHandler: boolean): boolean {
-  return Boolean(hasUploadHandler);
-}
-
 /** Ordered create-menu ids with conditional items (e.g. upload) filtered out. */
 export function getVisibleCreateMenuItemIds(args: {
   hasUploadHandler: boolean;
@@ -46,9 +42,7 @@ export function getVisibleCreateMenuItemIds(args: {
 }): CreateMenuItemId[] {
   return CREATE_MENU_ITEM_ORDER.filter((id) => {
     if (id === "new-project") return false;
-    if (id === "upload-file") {
-      return isUploadMenuItemVisible(args.hasUploadHandler);
-    }
+    if (id === "upload-file") return Boolean(args.hasUploadHandler);
     return true;
   });
 }

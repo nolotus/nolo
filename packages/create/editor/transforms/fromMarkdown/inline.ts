@@ -1,4 +1,5 @@
 // 路径：create/editor/transforms/inline.ts
+import { isSafeLinkUrl } from "../../utils/linkCommands";
 
 // 辅助类型定义
 export interface SlateTextNode {
@@ -196,13 +197,20 @@ export function processInlineNodes(mdastChildren: any[]): SlateInlineChild[] {
           result.push(...nodes);
           break;
         }
-        case "link":
+        case "link": {
+          const rawUrl = typeof child.url === "string" ? child.url.trim() : "";
+          const linkChildren = processInlineNodes(child.children || []);
+          if (rawUrl && !isSafeLinkUrl(rawUrl)) {
+            result.push(...linkChildren);
+            break;
+          }
           result.push({
             type: "link",
-            url: child.url || "",
-            children: processInlineNodes(child.children || []),
+            url: rawUrl,
+            children: linkChildren,
           });
           break;
+        }
 
         case "inlineCode":
           result.push({

@@ -29,7 +29,6 @@ import { resolveClientHydrateServer } from "app/settings/serverBootstrap";
 import { isCloudEdition } from "identity";
 import { toast } from "app/utils/toast";
 import { registerDatabaseActionToast } from "database/actions/actionToast";
-import { installLinkPreviewInterceptor } from "app/layout/linkPreviewInterceptor";
 
 registerDatabaseActionToast({
   success: (message) => toast.success(message),
@@ -38,14 +37,6 @@ registerDatabaseActionToast({
 import { setSSRCommunityShares } from "share/shareStore";
 import { setSSRPublicAgents } from "ai/agent/publicAgentsSSRStore";
 import { installChunkLoadRecovery } from "./chunkLoadRecovery";
-import {
-  DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE,
-  resolveDesktopWindowCommand,
-  resolveDesktopWindowPlatform,
-  shouldInstallDesktopWindowCommands,
-} from "./desktopWindowCommands";
-// 与 EPUB 阅读器共用「焦点在可编辑区」判定，避免两处各写一份字符级重复实现。
-import { isEditableTarget } from "create/space/epub/epubKeyboard";
 // 样式清单单一真值（Bun 拆分壳 packages/web/bun/entry.tsx 共用同一份）。
 import "./entryStyles";
 
@@ -135,12 +126,15 @@ function consumeDevLoginParams() {
   let normalizedDevCurrentServer: string | undefined;
   if (devCurrentServer) {
     try {
-      normalizedDevCurrentServer = new URL(devCurrentServer).origin;
-      params.delete("devCurrentServer");
-      changed = true;
+      const parsed = new URL(devCurrentServer);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        normalizedDevCurrentServer = parsed.origin;
+      }
     } catch {
       // Ignore malformed dev server hints.
     }
+    params.delete("devCurrentServer");
+    changed = true;
   }
 
   // 本地开发环境：如果没有显式指定 devCurrentServer，自动使用当前 origin。
@@ -289,7 +283,13 @@ if (isDesktopShell) {
   // Desktop "click-to-preview": clicking any cross-origin http(s) link opens it
   // in the LocalPreviewSplit iframe instead of navigating away or launching an
   // external browser.
-  installLinkPreviewInterceptor();
+  void import("app/layout/linkPreviewInterceptor")
+    .then((m) => {
+      m.installLinkPreviewInterceptor();
+    })
+    .catch(() => {
+      // non-fatal at boot
+    });
 
   // 劫持 console 桥接到 Electrobun 主进程
   const sendToHost = (window as any).__electrobunSendToHost;
@@ -375,26 +375,32 @@ if (isDesktopShell) {
   // 刻意不注册任何系统级热键：只在页面聚焦时生效，不抢其它应用的按键。
   // macOS 由原生菜单的 accelerator 承担，这里不安装（避免重复执行，见
   // shouldInstallDesktopWindowCommands）。命令名由宿主侧白名单校验。
-  {
-    const platform = resolveDesktopWindowPlatform();
-    if (shouldInstallDesktopWindowCommands(platform)) {
+  void Promise.all([
+    import("./desktopWindowCommands"),
+    import("create/space/epub/epubKeyboard"),
+  ])
+    .then(([windowCommands, epubKeyboard]) => {
+      const platform = windowCommands.resolveDesktopWindowPlatform();
+      if (!windowCommands.shouldInstallDesktopWindowCommands(platform)) return;
       window.addEventListener("keydown", (event) => {
-        const action = resolveDesktopWindowCommand(event, {
+        const action = windowCommands.resolveDesktopWindowCommand(event, {
           platform,
-          editableTarget: isEditableTarget(event.target),
+          editableTarget: epubKeyboard.isEditableTarget(event.target),
         });
         if (!action) return;
         if (typeof sendToHost !== "function") return;
         // 只有真的能交给宿主才吞键，避免预览态里白吃掉原生行为。
         event.preventDefault();
         try {
-          sendToHost({ type: DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE, action });
+          sendToHost({ type: windowCommands.DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE, action });
         } catch {
           // ignore send error
         }
       });
-    }
-  }
+    })
+    .catch(() => {
+      // non-fatal at boot
+    });
 
   if (typeof sendToHost === "function") {
     const originalConsole = {
@@ -409,6 +415,7 @@ if (isDesktopShell) {
     // the number of native ScriptMessage round-trips.
     let pending: { level: string; args: any[] }[] = [];
     let flushScheduled = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const MAX_ARG_CHARS = 2000;
     const serializeArg = (arg: unknown): unknown => {
       if (arg instanceof Error) {
@@ -432,6 +439,10 @@ if (isDesktopShell) {
     };
     const flush = () => {
       flushScheduled = false;
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       if (pending.length === 0) return;
       const batch = pending;
       pending = [];
@@ -448,7 +459,7 @@ if (isDesktopShell) {
       if (flushScheduled) return;
       flushScheduled = true;
       // Flush on next macrotask so many console calls within one tick coalesce.
-      setTimeout(flush, 50);
+      flushTimer = setTimeout(flush, 50);
     };
     window.addEventListener("pagehide", flush);
     const wrapConsole = (level: string) => {

@@ -12,6 +12,17 @@ const DESKTOP_HOST_IPC_PATH = "/api/host-ipc";
 const MAX_HOST_IPC_BODY_BYTES = 64 * 1024;
 const DEFAULT_SERVER_CHILD_PROBE_TIMEOUT_MS = 1_000;
 const DEFAULT_SERVER_CHILD_PROCESS_TIMEOUT_MS = 2_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function normalizePositiveTimeoutMs(
+  timeoutMs: number | undefined,
+  fallbackMs: number,
+): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return fallbackMs;
+  }
+  return Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.trunc(timeoutMs)));
+}
 
 export type DesktopHostIpcRequestPayload = {
   type?: string;
@@ -157,6 +168,7 @@ export async function startDesktopHostIpcServer(options: {
       }
       writeJson(res, handled?.status ?? 200, { ok: true });
     } catch (error) {
+      if (res.headersSent || res.writableEnded || res.destroyed) return;
       writeJson(res, 500, { ok: false, error: toErrorMessage(error) });
     }
   });
@@ -232,7 +244,10 @@ export async function probeServerChildUpdateReady(input: {
   if (input.applyingUpdate) return true;
 
   const fetchFn = input.fetchFn ?? fetch;
-  const timeoutMs = input.timeoutMs ?? DEFAULT_SERVER_CHILD_PROBE_TIMEOUT_MS;
+  const timeoutMs = normalizePositiveTimeoutMs(
+    input.timeoutMs,
+    DEFAULT_SERVER_CHILD_PROBE_TIMEOUT_MS,
+  );
   try {
     const response = await fetchFn(`${input.serverUrl}/api/desktop-updater`, {
       method: "GET",
@@ -268,7 +283,10 @@ export async function queryServerChildProcesses(input: {
   timeoutMs?: number;
 }): Promise<string[]> {
   const fetchFn = input.fetchFn ?? fetch;
-  const timeoutMs = input.timeoutMs ?? DEFAULT_SERVER_CHILD_PROCESS_TIMEOUT_MS;
+  const timeoutMs = normalizePositiveTimeoutMs(
+    input.timeoutMs,
+    DEFAULT_SERVER_CHILD_PROCESS_TIMEOUT_MS,
+  );
   const response = await fetchFn(`${input.serverUrl}/api/desktop/processes/query`, {
     method: "POST",
     headers: {
@@ -302,7 +320,10 @@ export async function controlServerChildProcess(input: {
   timeoutMs?: number;
 }): Promise<void> {
   const fetchFn = input.fetchFn ?? fetch;
-  const timeoutMs = input.timeoutMs ?? DEFAULT_SERVER_CHILD_PROCESS_TIMEOUT_MS;
+  const timeoutMs = normalizePositiveTimeoutMs(
+    input.timeoutMs,
+    DEFAULT_SERVER_CHILD_PROCESS_TIMEOUT_MS,
+  );
   const response = await fetchFn(`${input.serverUrl}/api/desktop/processes/control`, {
     method: "POST",
     headers: {

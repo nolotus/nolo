@@ -28,8 +28,9 @@ function parseAdd(args: string[], env: NodeJS.ProcessEnv) {
   const int = (flag: string) => {
     const raw = get(flag);
     if (raw === undefined) return undefined;
-    if (!/^\d+$/.test(raw)) throw new Error(`Expected an integer for ${flag}`);
-    return Number(raw);
+    const parsed = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(parsed)) throw new Error(`Expected an integer for ${flag}`);
+    return parsed;
   };
   const expression = get("--cron"), runAt = get("--once"), command = get("--preflight-cmd");
   if ((expression === undefined) === (runAt === undefined)) throw new Error("Specify exactly one of --cron or --once");

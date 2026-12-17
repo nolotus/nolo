@@ -181,7 +181,10 @@ export function buildParityToolSteps(
     case "tableList": {
       const userId = ctx.userId?.trim();
       if (!userId) throw new Error("无法获取当前用户 ID。");
-      const limit = Math.min(Math.max(Number(args?.limit ?? 50), 1), 200);
+      const parsedLimit = Number(args?.limit ?? 50);
+      const limit = Number.isFinite(parsedLimit)
+        ? Math.min(Math.max(Math.trunc(parsedLimit), 1), 200)
+        : 50;
       return [
         {
           method: "POST",

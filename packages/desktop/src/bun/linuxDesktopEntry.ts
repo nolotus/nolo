@@ -4,7 +4,7 @@ import { posix } from "node:path";
 import { spawn } from "node:child_process";
 import { resolveDesktopDataRoot } from "./runtimePaths";
 
-export const LINUX_DESKTOP_ENTRY_ID = "nolo-desktop";
+const LINUX_DESKTOP_ENTRY_ID = "nolo-desktop";
 const entryFileName = `${LINUX_DESKTOP_ENTRY_ID}.desktop`;
 
 export const buildLinuxDesktopEntry = ({ launcherPath }: { launcherPath: string }): string =>

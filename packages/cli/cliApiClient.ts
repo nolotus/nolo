@@ -1,10 +1,6 @@
-import {
-  callApiProcedure,
-  type ApiProcedureContract,
-} from "desktop-runtime/apiContract";
+import type { ApiProcedureContract } from "desktop-runtime/apiContract";
 import packageInfo from "./package.json";
-import { resolveServerUrl } from "./cliEnvHelpers";
-import { requireTokenUser } from "./docCommandShared";
+import { requireTokenUser, resolveServerUrl } from "./cliEnvHelpers";
 import type { EnvLike } from "./cliEnvHelpers";
 import { t } from "./tui/i18n";
 
@@ -130,6 +126,7 @@ export async function cliCallProcedure<TInput, TOutput>(
     fetchImpl?: typeof fetch;
   },
 ): Promise<TOutput> {
+  const { callApiProcedure } = await import("desktop-runtime/apiContract");
   const result = await callApiProcedure(contract, input, {
     baseUrl: args.serverUrl,
     headers: buildCliClientVersionHeaders(),

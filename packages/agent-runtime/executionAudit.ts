@@ -153,7 +153,6 @@ export type ExecutionAuditRecord = {
 const MICROS_PER_UNIT = 1_000_000n;
 /** Millionths of one billing unit (vCPU / GiB). Same scale, different subject. */
 const UNIT_MICROS = 1_000_000n;
-const NANO_PER_MICRO = 1_000n;
 
 function toBigInt(value: string | number | bigint): bigint {
   if (typeof value === "bigint") return value;
@@ -163,6 +162,12 @@ function toBigInt(value: string | number | bigint): bigint {
   }
   if (!/^-?\d+$/.test(value)) throw new Error(`not an integer: ${value}`);
   return BigInt(value);
+}
+
+function toNonNegativeBigInt(value: string | number | bigint): bigint {
+  const n = toBigInt(value);
+  if (n < 0n) throw new Error(`negative billing rate: ${value}`);
+  return n;
 }
 
 /** Ceiling division for positive bigints (no float, no silent truncation). */
@@ -186,7 +191,9 @@ export function computeExecutionCost(args: {
   source?: ExecutionCost["source"];
 }): ExecutionCost {
   const source = args.source ?? "local-estimate";
-  const elapsedMs = Math.max(0, Math.floor(args.elapsedMs));
+  const elapsedMs = Number.isFinite(args.elapsedMs)
+    ? Math.max(0, Math.floor(args.elapsedMs))
+    : 0;
   // Microseconds, exact.
   const durationMicros = BigInt(elapsedMs) * 1000n;
 
@@ -213,32 +220,38 @@ export function computeExecutionCost(args: {
         source,
       };
     case "per-second":
-      return finish("second", durationMicros, toBigInt(args.model.rateNanoUsd));
+      return finish("second", durationMicros, toNonNegativeBigInt(args.model.rateNanoUsd));
     case "vcpu-gib-second": {
-      const vcpuMicro = BigInt(Math.max(0, Math.round(args.model.vcpuMicro)));
-      const gibMicro = BigInt(Math.max(0, Math.round(args.model.gibMicro)));
+      const vcpuMicro = BigInt(
+        Number.isFinite(args.model.vcpuMicro) ? Math.max(0, Math.round(args.model.vcpuMicro)) : 0,
+      );
+      const gibMicro = BigInt(
+        Number.isFinite(args.model.gibMicro) ? Math.max(0, Math.round(args.model.gibMicro)) : 0,
+      );
+      const vcpuRate = toNonNegativeBigInt(args.model.vcpuRateNanoUsd);
+      const gibRate = toNonNegativeBigInt(args.model.gibRateNanoUsd);
       // size = micro-seconds × millionths-of-a-unit → seconds scaled by 1e12.
       const denom = UNIT_MICROS * UNIT_MICROS;
       const vcpuCost = ceilDiv(
-        durationMicros * vcpuMicro * toBigInt(args.model.vcpuRateNanoUsd),
+        durationMicros * vcpuMicro * vcpuRate,
         denom,
       );
       const gibCost = ceilDiv(
-        durationMicros * gibMicro * toBigInt(args.model.gibRateNanoUsd),
+        durationMicros * gibMicro * gibRate,
         denom,
       );
       return {
         unit: "vcpu-second",
         // Quantity reported in vCPU-seconds (rounded up to a micro-unit).
         quantityMicros: ceilDiv(durationMicros * vcpuMicro, UNIT_MICROS).toString(),
-        rateNanoUsd: toBigInt(args.model.vcpuRateNanoUsd).toString(),
+        rateNanoUsd: vcpuRate.toString(),
         costNanoUsd: (vcpuCost + gibCost).toString(),
         source,
       };
     }
     case "per-hour": {
       const hoursMicro = ceilDiv(durationMicros, MICROS_PER_UNIT * 3600n) * MICROS_PER_UNIT;
-      return finish("hour", hoursMicro, toBigInt(args.model.rateNanoUsd));
+      return finish("hour", hoursMicro, toNonNegativeBigInt(args.model.rateNanoUsd));
     }
   }
 }
@@ -265,21 +278,30 @@ export function buildExecutionAuditRecord(args: {
   credentialUses?: CredentialAuditEntry[];
 }): ExecutionAuditRecord {
   const { requestedAt, readyAt, finishedAt } = args.times;
-  const bootMs = readyAt !== undefined ? Math.max(0, readyAt - requestedAt) : undefined;
-  const runMs = readyAt !== undefined && finishedAt !== undefined
-    ? Math.max(0, finishedAt - readyAt)
+  const finiteRequestedAt = Number.isFinite(requestedAt) ? requestedAt : undefined;
+  const finiteReadyAt = typeof readyAt === "number" && Number.isFinite(readyAt) ? readyAt : undefined;
+  const finiteFinishedAt = typeof finishedAt === "number" && Number.isFinite(finishedAt) ? finishedAt : undefined;
+  const bootMs = finiteReadyAt !== undefined && finiteRequestedAt !== undefined
+    ? Math.max(0, finiteReadyAt - finiteRequestedAt)
+    : undefined;
+  const runMs = finiteReadyAt !== undefined && finiteFinishedAt !== undefined
+    ? Math.max(0, finiteFinishedAt - finiteReadyAt)
     : undefined;
 
   // Provider-reported usage is billable even when we never observed readyAt
   // (a machine can be created and billed before its boot fails). Dropping it
   // would silently under-count, so provider usage wins over the local window.
-  const billableMs = args.providerUsageMs ?? runMs;
+  const finiteProviderUsageMs =
+    typeof args.providerUsageMs === "number" && Number.isFinite(args.providerUsageMs)
+      ? args.providerUsageMs
+      : undefined;
+  const billableMs = finiteProviderUsageMs ?? runMs;
   const cost = billableMs === undefined
     ? undefined
     : computeExecutionCost({
         model: args.billingModel,
         elapsedMs: billableMs,
-        ...(args.providerUsageMs !== undefined ? { source: "provider-usage" as const } : {}),
+        ...(finiteProviderUsageMs !== undefined ? { source: "provider-usage" as const } : {}),
       });
 
   // The gap is about the local window, not about money: an execution can finish

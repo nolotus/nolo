@@ -126,8 +126,11 @@ export function classifyDetailKey(key: string): DetailKeyVerdict {
   return { kind: "candidate" };
 }
 
-const asNumber = (value: unknown, fallback = 0): number =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+const asNonNegativeNumber = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+const asPositiveTimestamp = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
 const asNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
@@ -176,10 +179,12 @@ export function normalizeDetailRecord(
   const userId = asNonEmptyString(v.userId) ?? userIdFromDetailKey(key);
   if (!userId) return null;
 
-  const timestamp = asNumber(v.timestamp, asNumber(v.createdAt, Number.NaN)) ||
-    asNumber(timestampFromDetailKey(key), Number.NaN);
+  const timestamp =
+    asPositiveTimestamp(v.timestamp) ??
+    asPositiveTimestamp(v.createdAt) ??
+    asPositiveTimestamp(timestampFromDetailKey(key));
   const dateKey =
-    Number.isFinite(timestamp) && timestamp > 0
+    timestamp !== undefined
       ? format(new Date(timestamp), "yyyy-MM-dd")
       : asNonEmptyString(v.dateKey);
   if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
@@ -190,11 +195,11 @@ export function normalizeDetailRecord(
   return {
     userId,
     dateKey,
-    input: asNumber(v.input_tokens),
-    output: asNumber(v.output_tokens),
-    cacheRead: asNumber(v.cache_read_input_tokens),
-    cacheCreation: asNumber(v.cache_creation_input_tokens),
-    cost: asNumber(v.cost),
+    input: asNonNegativeNumber(v.input_tokens),
+    output: asNonNegativeNumber(v.output_tokens),
+    cacheRead: asNonNegativeNumber(v.cache_read_input_tokens),
+    cacheCreation: asNonNegativeNumber(v.cache_creation_input_tokens),
+    cost: asNonNegativeNumber(v.cost),
     model: asNonEmptyString(v.model),
     provider: asNonEmptyString(v.provider),
     agentId: agentRaw,
@@ -355,11 +360,12 @@ function detectOverwriteRisks(existing: DayStats | null, rebuilt: DayStats): str
     const beforeBucket = (existing[bucket] ?? {}) as Record<string, ModelStats>;
     const afterBucket = (rebuilt[bucket] ?? {}) as Record<string, ModelStats>;
     for (const [name, rawBefore] of Object.entries(beforeBucket)) {
-      const losses = describeLoss(normalizeStats(rawBefore), normalizeStats(afterBucket[name]));
+      const rawAfter = Object.hasOwn(afterBucket, name) ? afterBucket[name] : undefined;
+      const losses = describeLoss(normalizeStats(rawBefore), normalizeStats(rawAfter));
       if (losses.length === 0) continue;
       const label = `${bucket}/${name}`;
       risks.push(
-        afterBucket[name] === undefined
+        rawAfter === undefined
           ? `${label} 桶会整体消失（${losses.join(", ")}）`
           : `${label} 减少: ${losses.join(", ")}`,
       );

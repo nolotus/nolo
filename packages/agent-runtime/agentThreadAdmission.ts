@@ -67,17 +67,32 @@ export function decideAgentThreadAdmission(input: {
 }): AgentThreadAdmissionDecision {
   const isCliProvider = !!(input.agentConfig && (input.agentConfig as any).cliProvider);
 
+  const positiveActiveThreadCount = asOptionalPositiveFiniteNumber(
+    input.activeThreadCount,
+  );
+  const activeThreadCount =
+    positiveActiveThreadCount !== undefined
+      ? Math.floor(positiveActiveThreadCount)
+      : 0;
+
   if (input.activeCredentialThreadCount !== undefined) {
+    const positiveActiveCredCount = asOptionalPositiveFiniteNumber(
+      input.activeCredentialThreadCount,
+    );
+    const activeCredentialThreadCount =
+      positiveActiveCredCount !== undefined
+        ? Math.floor(positiveActiveCredCount)
+        : 0;
     const credBudget =
-      input.credentialBudget ??
+      normalizeAgentThreadMaxConcurrent(input.credentialBudget) ??
       resolveAgentThreadCredentialBudget(input.agentConfig) ??
       DEFAULT_AGENT_THREAD_CREDENTIAL_BUDGET;
 
-    if (input.activeCredentialThreadCount >= credBudget) {
+    if (activeCredentialThreadCount >= credBudget) {
       return {
         allowed: false,
         reason: "credential_concurrency_exhausted",
-        activeThreadCount: input.activeCredentialThreadCount,
+        activeThreadCount: activeCredentialThreadCount,
         maxConcurrent: credBudget,
       };
     }
@@ -86,18 +101,10 @@ export function decideAgentThreadAdmission(input: {
   if (isCliProvider) {
     return {
       allowed: true,
-      activeThreadCount: input.activeThreadCount,
+      activeThreadCount,
       maxConcurrent: 999,
     };
   }
-
-  const positiveActiveThreadCount = asOptionalPositiveFiniteNumber(
-    input.activeThreadCount,
-  );
-  const activeThreadCount =
-    positiveActiveThreadCount !== undefined
-      ? Math.floor(positiveActiveThreadCount)
-      : 0;
   const maxConcurrent =
     resolveAgentThreadMaxConcurrent(input.agentConfig) ??
     DEFAULT_AGENT_THREAD_MAX_CONCURRENT;

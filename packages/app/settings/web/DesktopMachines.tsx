@@ -34,6 +34,7 @@ import {
   type MachineResourceTelemetrySummary,
 } from "./machineStatus";
 import { buildQrSvgPath, encodeQrMatrix } from "./qrSvg";
+import { DesktopAutostartSection } from "./DesktopAutostartSection";
 
 type MachineSummary = {
   machineId: string;
@@ -644,6 +645,8 @@ const DesktopMachines: React.FC = () => {
           ) : null}
         </div>
       ) : null}
+
+      {isDesktop ? <DesktopAutostartSection /> : null}
 
       <div className="desktop-machine-filter-bar" role="tablist" aria-label="节点类型筛选">
         {(

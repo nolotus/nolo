@@ -15,6 +15,8 @@ import type { BeforeCommitInfo } from "app-contracts/routing/react";
  * Kept strictly in the platform layer so Router Core and React Adapter have
  * zero dependency on `react-dom`, `app/viewTransitions`, or `app/stackNavViewTransitions`.
  */
+let activeTransitionSeq = 0;
+
 export function handleMainSiteBeforeCommit({
   action,
   from,
@@ -38,26 +40,43 @@ export function handleMainSiteBeforeCommit({
       stackNavDir !== null);
 
   if (useTransition) {
+    const seq = ++activeTransitionSeq;
+    let committed = false;
+    const commitOnce = () => {
+      if (committed) return;
+      committed = true;
+      commit();
+    };
+    const cleanupIfCurrent = () => {
+      if (seq !== activeTransitionSeq) return;
+      try {
+        delete doc.documentElement.dataset.noloRouteViewTransition;
+      } catch {
+        // ignore
+      }
+      clearStackNavDirection();
+    };
     if ((autoPlazaDetailVt || stackNavDir !== null) && doc?.documentElement) {
       doc.documentElement.dataset.noloRouteViewTransition = "1";
     }
     setStackNavDirection(stackNavDir);
-    const transition = doc.startViewTransition(() => {
-      flushSync(() => {
-        commit();
+    let transition: { finished?: Promise<unknown> } | undefined;
+    try {
+      transition = doc.startViewTransition(() => {
+        flushSync(() => {
+          commitOnce();
+        });
       });
-    });
+    } catch {
+      cleanupIfCurrent();
+      commitOnce();
+      return;
+    }
     Promise.resolve(transition?.finished)
       .catch(() => undefined)
-      .finally(() => {
-        try {
-          delete doc.documentElement.dataset.noloRouteViewTransition;
-        } catch {
-          // ignore
-        }
-        clearStackNavDirection();
-      });
+      .finally(cleanupIfCurrent);
   } else {
+    activeTransitionSeq += 1;
     clearStackNavDirection();
     commit();
   }

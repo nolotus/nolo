@@ -86,8 +86,6 @@ export const BindAppResourceBodySchema = v.strictObject({
   allowAppUsersRead: v.optional(v.boolean()),
 });
 
-export type BindAppResourceBody = v.InferOutput<typeof BindAppResourceBodySchema>;
-
 export const AppBindingAliasParamSchema = ManifestAliasSchema;
 
 export interface AppResourceBindingErrorBody {

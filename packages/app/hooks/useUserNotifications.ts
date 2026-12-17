@@ -25,6 +25,8 @@ import {
 } from "app/notifications/model";
 import {
   addNotification,
+  clearNotificationStore,
+  getNotificationStoreOwnerUserId,
   replaceNotifications,
   useNotificationsHydrated,
 } from "app/notifications/notificationStore";
@@ -32,6 +34,7 @@ import {
   notificationRecordToAppNotification,
   normalizeNotificationTimestamp,
 } from "app/notifications/formatNotification";
+import { fetchRemoteNotificationsApi } from "app/notifications/notificationsApi";
 
 const isNotificationRecord = (value: unknown): value is NotificationRecord => {
   return (
@@ -56,25 +59,12 @@ const loadRemoteNotifications = async ({
   serverOrigin: string;
   token?: string;
 }) => {
-  const response = await fetch(
-    `${serverOrigin}/api/notifications?limit=${NOTIFICATION_LIMIT}`,
-    {
-      headers: {
-        Accept: "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    }
-  );
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      return { data: { data: [] as NotificationRecord[] } };
-    }
-    throw new Error(`Failed to load notifications from ${serverOrigin}`);
-  }
-  const json = (await response.json()) as { data?: NotificationRecord[] };
-  const data = Array.isArray(json.data)
-    ? json.data.map((record) => ({ ...record, serverOrigin }))
-    : [];
+  const data = await fetchRemoteNotificationsApi({
+    serverOrigin,
+    token,
+    limit: NOTIFICATION_LIMIT,
+    includeArchived: false,
+  });
   return { data: { data } };
 };
 
@@ -124,56 +114,79 @@ export function useUserNotifications() {
 
   const hydrateNotifications = useCallback(async () => {
     if (!currentUserId) {
-      replaceNotifications([]);
+      clearNotificationStore();
       return Promise.resolve();
     }
-    // 已 hydrate 过则跳过远端拉取；SSE 实时事件仍会增量更新。
-    if (hydrated) return Promise.resolve();
+    const existingOwner = getNotificationStoreOwnerUserId();
+    if (existingOwner && existingOwner !== currentUserId) {
+      clearNotificationStore();
+    }
+    // 已为当前账号 hydrate 过则跳过远端拉取；SSE 实时事件仍会增量更新。
+    if (hydrated && existingOwner === currentUserId) return Promise.resolve();
     // 多组件同一 render cycle 并发挂载时，hydrated flag 来不及在首个请求完成前
     // 翻 true，用模块级 in-flight promise 去重：第二个调用复用第一个的 promise。
     if (hydrateInFlight) return hydrateInFlight;
 
     hydrateInFlight = (async () => {
-      const localRecords = (await dispatch(
-        fetchUserDataThunk({
-          types: DataType.NOTIFICATION,
-          userId: currentUserId,
-        })
-      ).unwrap()) as NotificationRecord[];
+      let remoteSucceeded = false;
+      let remoteRecords: NotificationRecord[] = [];
+      if (targetServer) {
+        try {
+          const remoteRes = await loadRemoteNotifications({
+            serverOrigin: targetServer,
+            token: currentToken,
+          });
+          remoteRecords = remoteRes.data.data;
+          remoteSucceeded = true;
+        } catch (error) {
+          console.warn(
+            "[notifications] failed to load remote notifications",
+            targetServer,
+            error
+          );
+        }
+      }
 
-      const remoteResults = targetServer
-        ? [
-            await loadRemoteNotifications({
-              serverOrigin: targetServer,
-              token: currentToken,
-            }).catch((error) => {
-              console.warn(
-                "[notifications] failed to load remote notifications",
-                targetServer,
-                error
-              );
-              return { data: { data: [] as NotificationRecord[] } };
-            }),
-          ]
-        : [];
+      let activeRecords: NotificationRecord[];
+      if (remoteSucceeded) {
+        // Remote active list is authoritative: do not union omitted local records
+        // that may have been archived or soft-deleted on another device.
+        activeRecords = remoteRecords
+          .filter(isNotificationRecord)
+          .filter((record) => !record.deletedAt && !record.archivedAt)
+          .sort(
+            (left, right) =>
+              normalizeNotificationTimestamp(right.updatedAt) -
+              normalizeNotificationTimestamp(left.updatedAt)
+          )
+          .slice(0, NOTIFICATION_LIMIT);
+      } else {
+        const localRecords = (await dispatch(
+          fetchUserDataThunk({
+            types: DataType.NOTIFICATION,
+            userId: currentUserId,
+          })
+        ).unwrap()) as NotificationRecord[];
+        activeRecords = mergeAndDedupUserData(localRecords, [])
+          .filter(isNotificationRecord)
+          .filter((record) => !record.deletedAt && !record.archivedAt)
+          .sort(
+            (left, right) =>
+              normalizeNotificationTimestamp(right.updatedAt) -
+              normalizeNotificationTimestamp(left.updatedAt)
+          )
+          .slice(0, NOTIFICATION_LIMIT);
+      }
 
-      const merged = mergeAndDedupUserData(localRecords, remoteResults)
-        .filter(isNotificationRecord)
-        .sort(
-          (left, right) =>
-            normalizeNotificationTimestamp(right.updatedAt) -
-            normalizeNotificationTimestamp(left.updatedAt)
-        )
-        .slice(0, NOTIFICATION_LIMIT);
-
-      if (merged.length > 0) {
+      if (activeRecords.length > 0) {
         await dispatch(
-          cacheMergedUserDataThunk({ records: merged as any })
+          cacheMergedUserDataThunk({ records: activeRecords as any })
         ).unwrap();
       }
 
       replaceNotifications(
-        merged.map((record) => notificationRecordToAppNotification(record, t as any))
+        activeRecords.map((record) => notificationRecordToAppNotification(record, t as any)),
+        currentUserId,
       );
     })().finally(() => {
       hydrateInFlight = null;
@@ -292,7 +305,8 @@ export function useUserNotifications() {
                 );
               });
             addNotification(
-              notificationRecordToAppNotification(notificationRecord, t as any)
+              notificationRecordToAppNotification(notificationRecord, t as any),
+              { authoritative: true },
             );
           })();
         },

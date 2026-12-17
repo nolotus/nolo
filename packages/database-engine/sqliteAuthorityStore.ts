@@ -83,13 +83,75 @@ export interface SqliteAuthorityStore extends AuthorityStore {
   vacuumInto(targetPath: string): Promise<void>;
 }
 
-type SqliteDbAdapter = {
+export type SqliteDbAdapter = {
   exec(sql: string): void;
   query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string): SqliteStatement<Row, Params>;
   prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string): SqliteStatement<Row, Params>;
   transaction<T>(fn: () => T, immediate?: boolean): T;
   close(throwOnError?: boolean): void;
 };
+
+type NodeSqliteDatabaseLike = {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+};
+
+export function createNodeSqliteAdapter(db: NodeSqliteDatabaseLike): SqliteDbAdapter {
+  let txDepth = 0;
+  return {
+    exec(sql) {
+      db.exec(sql);
+    },
+    query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+      return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
+    },
+    prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+      return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
+    },
+    transaction<T>(fn: () => T, immediate = false): T {
+      if (txDepth === 0) {
+        db.exec(immediate ? "BEGIN IMMEDIATE" : "BEGIN");
+        txDepth = 1;
+        try {
+          const result = fn();
+          db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {
+            // Ignore rollback failure when transaction is already aborted.
+          }
+          throw error;
+        } finally {
+          txDepth = 0;
+        }
+      }
+      const savepoint = `sp_${txDepth}`;
+      db.exec(`SAVEPOINT ${savepoint}`);
+      txDepth += 1;
+      try {
+        const result = fn();
+        db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        return result;
+      } catch (error) {
+        try {
+          db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        } catch {
+          // Ignore rollback failure when transaction is already aborted.
+        }
+        throw error;
+      } finally {
+        txDepth -= 1;
+      }
+    },
+    close() {
+      db.close();
+    },
+  };
+}
 
 async function openSqliteAdapter(
   dbPath: string,
@@ -143,59 +205,7 @@ async function openSqliteAdapter(
     );
   }
   const db = new DatabaseSync(dbPath, options.readonly ? { readOnly: true } : undefined);
-  let txDepth = 0;
-  return {
-    exec(sql) {
-      db.exec(sql);
-    },
-    query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
-      return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
-    },
-    prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
-      return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
-    },
-    transaction<T>(fn: () => T, immediate = false): T {
-      if (txDepth === 0) {
-        db.exec(immediate ? "BEGIN IMMEDIATE" : "BEGIN");
-        txDepth = 1;
-        try {
-          const result = fn();
-          db.exec("COMMIT");
-          return result;
-        } catch (error) {
-          try {
-            db.exec("ROLLBACK");
-          } catch {
-            // Ignore rollback failure when transaction is already aborted.
-          }
-          throw error;
-        } finally {
-          txDepth = 0;
-        }
-      }
-      const savepoint = `sp_${txDepth}`;
-      txDepth += 1;
-      db.exec(`SAVEPOINT ${savepoint}`);
-      try {
-        const result = fn();
-        db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-        return result;
-      } catch (error) {
-        try {
-          db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-          db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-        } catch {
-          // Ignore rollback failure when transaction is already aborted.
-        }
-        throw error;
-      } finally {
-        txDepth -= 1;
-      }
-    },
-    close() {
-      db.close();
-    },
-  };
+  return createNodeSqliteAdapter(db);
 }
 
 const CREATE_TABLE_SQL = `
@@ -237,6 +247,8 @@ export type SqliteAuthorityStoreOptions = {
   zstdRuntimeOptions?: ZstdCodecRuntimeOptions;
   /** 可选同事务写投影（如 FTS5 全文检索索引），与 kv_store 在同一 SQLite 事务内原子提交或回滚。 */
   projections?: readonly SqliteWriteProjection[];
+  /** 可选底层 SQLite 适配器工厂覆盖（用于故障注入测试，零全局污染）。 */
+  openAdapter?: (dbPath: string, opts: { readonly?: boolean }) => Promise<SqliteDbAdapter>;
 };
 
 const activeExclusiveLockPaths = new Set<string>();
@@ -497,6 +509,7 @@ export function createSqliteAuthorityStore(
   let db: SqliteDbAdapter | undefined;
   let projectionHandle: SqliteProjectionHandle | undefined;
   let isOpen = false;
+  let openingPromise: Promise<void> | undefined;
   let heldLockPath: string | undefined;
   let walCheckpointTimer: ReturnType<typeof setInterval> | undefined;
   let selectValueStmt: SqliteStatement<{ value: StoredValue }, [string]> | undefined;
@@ -750,36 +763,50 @@ export function createSqliteAuthorityStore(
     },
     async open() {
       if (isOpen) return;
-      if (!isReadonly && !isEphemeralPath) {
-        mkdirSync(dirname(dbPath), { recursive: true });
-      }
-      if (useExclusiveLock) {
-        heldLockPath = acquireExclusiveLock(dbPath);
-      }
-      try {
-        db = await openSqliteAdapter(dbPath, { readonly: isReadonly });
-        ensureTable();
-        isOpen = true;
-        if (!isReadonly && !isBulkLoad && walCheckpointIntervalMs > 0) {
-          walCheckpointTimer = setInterval(runWalMaintenance, walCheckpointIntervalMs);
-          walCheckpointTimer.unref?.();
+      if (openingPromise) return openingPromise;
+      const pending = (async () => {
+        if (!isReadonly && !isEphemeralPath) {
+          mkdirSync(dirname(dbPath), { recursive: true });
         }
-      } catch (err) {
-        if (db) {
-          try {
-            db.close(false);
-          } catch {
-            // ignore close error on failed open
+        if (useExclusiveLock) {
+          heldLockPath = acquireExclusiveLock(dbPath);
+        }
+        try {
+          db = await (options.openAdapter ?? openSqliteAdapter)(dbPath, { readonly: isReadonly });
+          ensureTable();
+          isOpen = true;
+          if (!isReadonly && !isBulkLoad && walCheckpointIntervalMs > 0) {
+            walCheckpointTimer = setInterval(runWalMaintenance, walCheckpointIntervalMs);
+            walCheckpointTimer.unref?.();
           }
-          db = undefined;
+        } catch (err) {
+          if (db) {
+            try {
+              db.close(false);
+            } catch {
+              // ignore close error on failed open
+            }
+            db = undefined;
+          }
+          projectionHandle = undefined;
+          releaseExclusiveLock(heldLockPath);
+          heldLockPath = undefined;
+          throw err;
         }
-        projectionHandle = undefined;
-        releaseExclusiveLock(heldLockPath);
-        heldLockPath = undefined;
-        throw err;
+      })();
+      openingPromise = pending;
+      try {
+        await pending;
+      } finally {
+        if (openingPromise === pending) {
+          openingPromise = undefined;
+        }
       }
     },
     async close() {
+      if (openingPromise) {
+        await openingPromise.catch(() => {});
+      }
       if (!isOpen) {
         releaseExclusiveLock(heldLockPath);
         heldLockPath = undefined;
@@ -1028,27 +1055,43 @@ export function createSqliteAuthorityStore(
       // 必须使用 db.prepare() 而非 db.query()：db.query() 会缓存 Statement，若在 finally 中
       // finalize() 会污染缓存导致下一次同形 SQL 的 iterator() 抛出 "Statement has finalized"；
       // prepare() 每次分配独立游标，支持嵌套/并发迭代且 finalize() 可安全立即释放读快照。
-      const stmt = db!.prepare(`${selectClause} ${whereClause} ${orderClause}${limited ? " LIMIT ?" : ""}`);
+      // 延迟到生成器首次执行时才 prepare，避免调用方构造迭代器后直接 return() 或弃用时泄漏 Statement 与 activeFinalizers。
+      const sql = `${selectClause} ${whereClause} ${orderClause}${limited ? " LIMIT ?" : ""}`;
+      let stmt: SqliteStatement | undefined;
+      let activeCursor: IterableIterator<Record<string, unknown>> | undefined;
       let finalized = false;
       const finalizeStmt = () => {
         if (finalized) return;
         finalized = true;
         activeFinalizers.delete(finalizeStmt);
-        stmt.finalize?.();
+        try {
+          activeCursor?.return?.();
+        } catch {
+          // Ignore cursor close error during teardown
+        }
+        activeCursor = undefined;
+        stmt?.finalize?.();
+        stmt = undefined;
       };
-      activeFinalizers.add(finalizeStmt);
 
       const YIELD_EVERY_ROWS = 64;
       const yieldEventLoop = () =>
         new Promise<void>((resolveYield) => setImmediate(resolveYield));
 
       const gen = (async function* (): AsyncIterableIterator<IteratorResult> {
+        if (finalized) return;
+        assertOpen();
+        stmt = db!.prepare(sql);
+        activeFinalizers.add(finalizeStmt);
+
         // 有界分页（<= 1000 条）先一次性读出并释放读游标，防止调用方在 for-await 循环体内
         // 执行写操作或提前 break 时长时间占住读快照阻塞 WAL checkpoint。
         if (limited && options.limit! <= 1_000) {
           let rows: Array<{ key: string; value?: StoredValue }>;
           try {
-            rows = stmt.all(...params) as Array<{ key: string; value?: StoredValue }>;
+            rows = await runWithBusyRetry(
+              () => stmt!.all(...params) as Array<{ key: string; value?: StoredValue }>,
+            );
           } finally {
             finalizeStmt();
           }
@@ -1065,14 +1108,29 @@ export function createSqliteAuthorityStore(
         }
         try {
           let yielded = 0;
-          for (const row of stmt.iterate(...params)) {
-            const rowTyped = row as { key: string; value?: StoredValue };
+          const cursor = await runWithBusyRetry(() => {
+            const iter = stmt!.iterate(...params)[Symbol.iterator]();
+            try {
+              const first = iter.next();
+              return { iter, first };
+            } catch (err) {
+              try {
+                iter.return?.();
+              } catch {}
+              throw err;
+            }
+          });
+          activeCursor = cursor.iter;
+          let step = cursor.first;
+          while (!step.done) {
+            const rowTyped = step.value as { key: string; value?: StoredValue };
             const value = options.values === false ? undefined : decodeValue(rowTyped.value!, rowTyped.key);
             yield [rowTyped.key, value];
             yielded += 1;
             if (yielded % YIELD_EVERY_ROWS === 0) {
               await yieldEventLoop();
             }
+            step = cursor.iter.next();
           }
         } finally {
           finalizeStmt();

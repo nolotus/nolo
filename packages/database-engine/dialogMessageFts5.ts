@@ -19,6 +19,14 @@ export interface DialogMessageFts5Handle {
  * Pure helper mirroring `dialogMessageContentToText` semantics without importing
  * from `ai/*` so `database-engine` stays strictly at the storage layer.
  */
+function safeJsonStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function extractDialogMessageText(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -27,12 +35,12 @@ export function extractDialogMessageText(content: unknown): string {
         if (part && typeof part === "object" && "text" in part) {
           return String((part as { text?: unknown }).text ?? "");
         }
-        return JSON.stringify(part);
+        return safeJsonStringify(part);
       })
       .join("\n");
   }
   if (content == null) return "";
-  return JSON.stringify(content);
+  return safeJsonStringify(content);
 }
 
 function resolveMessageTimestamp(rec: Record<string, unknown>): number | undefined {
@@ -132,16 +140,16 @@ const LEGACY_AUTHORITY_BACKING = Symbol.for("nolo.authorityStore.backing");
 export function getDialogMessageFts5Handle(
   store: unknown,
 ): DialogMessageFts5Handle | null {
-  if (!store || typeof store !== "object") return null;
-  if (isOverlayStore(store)) return null;
-  const direct = handleRegistry.get(store);
-  if (direct) return direct;
-  const backing =
-    (store as AuthorityStore)[authorityBacking] ??
-    (store as Record<symbol, unknown>)[LEGACY_AUTHORITY_BACKING];
-  if (backing && typeof backing === "object" && backing !== store) {
-    if (isOverlayStore(backing)) return null;
-    return getDialogMessageFts5Handle(backing);
+  const visited = new Set<object>();
+  let current: unknown = store;
+  while (current && typeof current === "object") {
+    if (visited.has(current) || isOverlayStore(current)) return null;
+    visited.add(current);
+    const direct = handleRegistry.get(current);
+    if (direct) return direct;
+    current =
+      (current as AuthorityStore)[authorityBacking] ??
+      (current as Record<symbol, unknown>)[LEGACY_AUTHORITY_BACKING];
   }
   return null;
 }

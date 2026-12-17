@@ -24,6 +24,7 @@ import { getApiEndpoint } from "ai/llm/providers";
 import { createDialogMessageKeyAndId, dialogMessageKey } from "database/keys";
 import { selectIdentityToken } from "identity/selectors";
 import { isAbortError } from "core/abortError";
+import { linkAbortController } from "./streamReader";
 import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { extractCustomId } from "core/prefix";
@@ -765,8 +766,7 @@ export const sendOpenAICompletionsRequest = async ({
     // UUID 形态 dialogId 按旧的「最后一个 '-'」切法会被截断。解析不出身份时保留旧切法。
     const dialogId =
       splitDialogKeyIdentity(dialogKey)?.dialogId ?? extractCustomId(dialogKey);
-    const controller = new AbortController();
-    thunkSignal.addEventListener("abort", () => controller.abort());
+    const { controller, dispose: disposeAbortLink } = linkAbortController(thunkSignal);
     const signal = controller.signal;
 
     let messageId: string;
@@ -834,6 +834,7 @@ export const sendOpenAICompletionsRequest = async ({
             }
             resolved = true;
 
+            disposeAbortLink();
             dispatch(removeActiveController({ messageId, dialogKey }));
             cleanup?.();
             resolve(buildMeta());

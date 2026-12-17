@@ -241,7 +241,7 @@
     },
     "packages/desktop": {
       "name": "desktop",
-      "version": "0.279.0",
+      "version": "0.280.0",
       "dependencies": {
         "electrobun": "2.0.8",
         "rcedit": "^5.0.2",

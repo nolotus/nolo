@@ -631,6 +631,8 @@ export function prefetchAgentCatalog(args: {
   fetchImpl?: CliFetchImpl;
   /** 测试注入：用假的 DB 替代 getReadableCliDb。生产中 undefined。 */
   getDb?: () => Promise<unknown>;
+  /** 目录加载完成后的可选回调（如回填当前 agent 的 model 到状态栏并重绘）。 */
+  onLoaded?: (entries: AgentCatalogEntry[]) => void;
 }) {
   void (async () => {
     // 收藏元数据必须来自服务器；本地缓存不能作为 favorites-only 列表来源。
@@ -638,7 +640,10 @@ export function prefetchAgentCatalog(args: {
     // 后台网络请求刷新收藏目录缓存（SWR，后台失败静默）。
     // 用 background 截止时间：主站实测 1.5~2.5s，压线 2.5s 前台预算时会被
     // 记为失败并熔断 5 分钟，导致此后 /switch 只拿到备用服务器的残缺列表。
-    void loadAgentCatalog({ ...args, currentKey: "", deadlineKind: "background" }).catch(() => {});
+    const entries = await loadAgentCatalog({ ...args, currentKey: "", deadlineKind: "background" }).catch(() => null);
+    if (entries && args.onLoaded) {
+      args.onLoaded(entries);
+    }
   })();
 }
 

@@ -58,7 +58,8 @@ export function isLevelCorruptionError(error: unknown): boolean {
 
 function formatUtcStamp(now: number): string {
   // 2026-11-01T09:08:07.123Z -> 20261101-090807
-  return new Date(now)
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  return new Date(safeNow)
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}Z$/, "")
@@ -94,7 +95,7 @@ async function repairLevelDatabase(dbPath: string): Promise<void> {
 export async function recoverCorruptedLevelDb(
   options: LevelDbCorruptionRecoveryOptions
 ): Promise<LevelDbCorruptionRecoveryResult> {
-  const { dbPath } = options;
+  const dbPath = path.resolve(options.dbPath);
   const log = options.log ?? ((message: string) => console.warn(message));
   const repair = options.repair ?? repairLevelDatabase;
   const backupPath = resolveBackupPath(dbPath, (options.now ?? Date.now)());

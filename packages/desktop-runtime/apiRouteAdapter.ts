@@ -65,7 +65,7 @@ function resolveRouteParams(
   return decoded;
 }
 
-export const DEFAULT_MAX_API_BODY_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_API_BODY_BYTES = 16 * 1024 * 1024;
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();

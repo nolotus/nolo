@@ -88,7 +88,7 @@ export const loadOwnerItemsFromDb = async (
   return fetchMemoryItemsByKeys(db, keys);
 };
 
-export const loadSubjectKindItemsFromDb = async (
+const loadSubjectKindItemsFromDb = async (
   db: any,
   subject: MemorySubjectRef,
   kind: MemoryKind,

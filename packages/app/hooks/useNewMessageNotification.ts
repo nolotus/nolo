@@ -81,9 +81,15 @@ export const useNewMessageNotification = () => {
             return;
         }
 
-        new Notification(NOTIFICATION_TITLE, {
-            body,
-            tag: lastAssistant.id, // 相同 tag 的通知会合并
-        });
+        // Android Chrome / 部分移动 WebView 中直接构造 Notification 会抛 TypeError
+        // (Illegal constructor, 要求走 ServiceWorkerRegistration.showNotification)。
+        try {
+            new Notification(NOTIFICATION_TITLE, {
+                body,
+                tag: lastAssistant.id, // 相同 tag 的通知会合并
+            });
+        } catch {
+            // non-fatal notification failure
+        }
     }, [lastAssistant]);
 };

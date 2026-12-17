@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   hasFlag,
   hasHelpArg,
+  readAppIdOption,
   readOption,
   cliApiRequest,
   printCliError,
@@ -48,24 +49,24 @@ export function parseDeployArgs(args: string[]): {
   body: Record<string, unknown>;
   error?: string;
 } {
-  const name = readOption(args, "--name");
-  const appId = readOption(args, "--app-id");
+  const name = readOption(args, "--name")?.trim() || undefined;
+  const appId = readAppIdOption(args);
   const codeFlag = readOption(args, "--code");
-  const codeFile = readOption(args, "--code-file");
+  const codeFile = readOption(args, "--code-file")?.trim() || undefined;
   const filesFlag = readOption(args, "--files");
-  const framework = readOption(args, "--framework");
+  const framework = readOption(args, "--framework")?.trim() || undefined;
   if (framework && !VALID_FRAMEWORKS.has(framework)) {
     return {
       body: {},
       error: `Invalid --framework "${framework}". Expected "worker", "react-spa", or "nolo-react".`,
     };
   }
-  const spaceId = readOption(args, "--space-id");
-  const target = readOption(args, "--target");
+  const spaceId = readOption(args, "--space-id")?.trim() || undefined;
+  const target = readOption(args, "--target")?.trim() || undefined;
   if (target && target !== "production" && target !== "preview") {
     return { body: {}, error: `Invalid --target "${target}". Expected "production" or "preview".` };
   }
-  const deployTarget = readOption(args, "--deploy-target");
+  const deployTarget = readOption(args, "--deploy-target")?.trim() || undefined;
 
   if (!name && !appId) {
     return { body: {}, error: t("app.deploy.error.nameOrAppIdRequired") };

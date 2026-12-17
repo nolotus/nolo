@@ -32,7 +32,7 @@ export interface PlatformBillableCostRecordLike extends PlatformBillableRecordLi
 
 /**
  * 汇总一组记录里计入平台消费的 cost。读法与报表的 toFiniteNumber 一致：
- * 非有限数（缺省/NaN）按 0 计。空集返回 0。
+ * 非有限数（缺省/NaN）或非正数（<= 0，防止损坏的负值冲减累计消费）按 0 计。空集返回 0。
  */
 export const sumPlatformBillableCost = (
   records: readonly PlatformBillableCostRecordLike[] | null | undefined
@@ -41,7 +41,7 @@ export const sumPlatformBillableCost = (
   for (const record of records ?? []) {
     if (!isPlatformBillableRecord(record)) continue;
     const cost = Number(record.cost);
-    if (Number.isFinite(cost)) total += cost;
+    if (Number.isFinite(cost) && cost > 0) total += cost;
   }
   return total;
 };

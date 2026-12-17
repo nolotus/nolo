@@ -8,17 +8,25 @@
 // 把超时当失败只会把用户挡在错误态里。
 
 export const SPACE_LOCAL_READ_TIMEOUT_MS = 1500;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 /** 在 ms 内没有 settle 就返回 null。原 promise 的 rejection 也按 null 处理。 */
 export const withTimeout = async <T>(
   promise: Promise<T>,
   ms: number = SPACE_LOCAL_READ_TIMEOUT_MS
 ): Promise<T | null> => {
-  const delayMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  const delayMs =
+    Number.isFinite(ms) && ms > 0
+      ? Math.min(MAX_TIMER_DELAY_MS, Math.floor(ms))
+      : 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const safePromise = promise.then(
+    (value) => value,
+    () => null,
+  );
   try {
     return await Promise.race<T | null>([
-      promise,
+      safePromise,
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), delayMs);
         if (typeof timer === "object" && timer !== null && "unref" in timer) {
@@ -26,8 +34,6 @@ export const withTimeout = async <T>(
         }
       }),
     ]);
-  } catch {
-    return null;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }

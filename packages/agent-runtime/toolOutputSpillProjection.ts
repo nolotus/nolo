@@ -17,11 +17,17 @@ export function isSpilledToolOutput(text: string): boolean {
 export function formatSpilledToolOutput(args: {
   head: string; tail: string; totalLines: number; byteLength: number; displayPath: string;
 }): string {
-  const sizeKb = (args.byteLength / 1024).toFixed(1);
+  const safeByteLength =
+    Number.isFinite(args.byteLength) && args.byteLength > 0 ? args.byteLength : 0;
+  const safeTotalLines =
+    Number.isFinite(args.totalLines) && args.totalLines > 0
+      ? Math.floor(args.totalLines)
+      : 0;
+  const sizeKb = (safeByteLength / 1024).toFixed(1);
   // Byte-limited single-line or few-line payloads (e.g. JSON-stringified tool results)
   // have totalLines <= HEAD_LINES + TAIL_LINES; line-slicing would duplicate the same line
   // and print "Omitted 0 lines". Slice by char bounds and report omitted bytes instead.
-  if (args.totalLines <= HEAD_LINES + TAIL_LINES) {
+  if (safeTotalLines <= HEAD_LINES + TAIL_LINES) {
     const halfChars = Math.min(
       PREVIEW_CHARS,
       Math.max(1, Math.floor(Math.min(args.head.length, args.tail.length) / 3)),
@@ -30,7 +36,7 @@ export function formatSpilledToolOutput(args: {
     const tail = sliceUtf16SafeTail(args.tail, halfChars);
     const omittedBytes = Math.max(
       0,
-      args.byteLength - Buffer.byteLength(head) - Buffer.byteLength(tail),
+      safeByteLength - Buffer.byteLength(head) - Buffer.byteLength(tail),
     );
     return `${head}\n\n[Omitted ${omittedBytes} bytes (${sizeKb} KB). Full output saved to ${args.displayPath}]\n\n${tail}`;
   }
@@ -38,7 +44,7 @@ export function formatSpilledToolOutput(args: {
   const tailLines = args.tail.split("\n").slice(-TAIL_LINES);
   const head = sliceUtf16SafeHead(headLines.join("\n"), PREVIEW_CHARS);
   const tail = sliceUtf16SafeTail(tailLines.join("\n"), PREVIEW_CHARS);
-  const omitted = Math.max(0, args.totalLines - headLines.length - tailLines.length);
+  const omitted = Math.max(0, safeTotalLines - headLines.length - tailLines.length);
   return `${head}\n\n[Omitted ${omitted} lines (${sizeKb} KB). Full output saved to ${args.displayPath}]\n\n${tail}`;
 }
 

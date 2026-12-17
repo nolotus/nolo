@@ -16,10 +16,7 @@ import type {
   AccountSessionService,
   AccountSessionSnapshot,
 } from "identity/types";
-import {
-  registerStoreSessionBridge,
-  unregisterStoreSessionBridge,
-} from "identity/session/accountSessionStore";
+import { attachStoreSessionRuntime } from "identity/session/accountSessionStore";
 import { createDesktopBrowserAuthorization } from "./desktopBrowserAuthorization";
 import { desktopTokenManager } from "./session/desktopTokenManager";
 
@@ -66,15 +63,6 @@ export function bindStoreSessionRuntime(input: {
     authenticate: browserAuthorization.authenticate,
   });
 
-  if (runtime.service) {
-    extra.accountSession = runtime.service;
-  }
   store.desktopBrowserAuthorization = browserAuthorization;
-  store.disposeAccountSession = () => {
-    browserAuthorization.dispose();
-    unregisterStoreSessionBridge(store);
-    runtime.dispose();
-  };
-  registerStoreSessionBridge(store, runtime);
-  (extra as { store?: unknown }).store = store;
+  attachStoreSessionRuntime(store, extra, runtime, () => browserAuthorization.dispose());
 }

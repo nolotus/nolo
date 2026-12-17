@@ -2267,9 +2267,11 @@ async function runHttpAgentTurn(
       message: toErrorMessage(error),
       body: error,
     });
+    const transportError = toErrorMessage(error);
     options.output.write(buildTransportErrorHint(options.serverUrl, error));
     return {
       exitCode: 1,
+      error: transportError,
       ...(failureSubclass && failureSubclass !== "unknown" ? { failureSubclass } : {}),
     };
   }
@@ -2290,9 +2292,11 @@ async function runHttpAgentTurn(
           message: toErrorMessage(error),
           body: error,
         });
+        const transportError = toErrorMessage(error);
         options.output.write(buildTransportErrorHint(options.serverUrl, error));
         return {
           exitCode: 1,
+          error: transportError,
           ...(failureSubclass && failureSubclass !== "unknown" ? { failureSubclass } : {}),
         };
       }
@@ -2348,8 +2352,17 @@ async function runHttpAgentTurn(
       message: `${errorText || messageText} ${reasonText || ""} ${codeText || ""}`.trim(),
       body: data,
     });
+    const httpError = [
+      errorText || messageText || `HTTP ${res.status}`,
+      messageText && errorText && messageText !== errorText ? messageText : "",
+      codeText && codeText !== errorText && codeText !== messageText ? `code=${codeText}` : "",
+      reasonText && reasonText !== errorText && reasonText !== messageText ? `reason=${reasonText}` : "",
+    ]
+      .filter(Boolean)
+      .join(": ");
     return {
       exitCode: 1,
+      error: httpError,
       ...(dialogIdText ? { dialogId: dialogIdText } : {}),
       ...(failureSubclass && failureSubclass !== "unknown" ? { failureSubclass } : {}),
     };
@@ -2531,7 +2544,10 @@ async function executeLocalAgentTurnForCliWithAdapter(
     options.output.write(
       "[nolo] Local runtime was requested but no local runtime adapter is available.\n",
     );
-    return { exitCode: 1 };
+    return {
+      exitCode: 1,
+      error: "Local runtime was requested but no local runtime adapter is available.",
+    };
   }
 
   const subjectRefs = buildSubjectRefs(options);
@@ -3422,7 +3438,10 @@ export async function runAgentTurn(options: RunAgentTurnOptions): Promise<RunAge
       "[nolo] This install needs an auth token before it can talk to agents.\n" +
         "Run `nolo login`, or set AUTH_TOKEN / NOLO_SERVER for non-interactive runs.\n",
     );
-    return { exitCode: 1 };
+    return {
+      exitCode: 1,
+      error: "Authentication required: run `nolo login` or set AUTH_TOKEN / NOLO_SERVER.",
+    };
   }
 
   // HTTP/server path 同样支持 ephemeral（请求体透传 ephemeral: true，

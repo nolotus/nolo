@@ -82,6 +82,7 @@ export function isCheckoutSessionExpired(
   now = Date.now(),
   ttlMs = CHECKOUT_SESSION_TTL_MS
 ): boolean {
+  if (typeof now !== "number" || !Number.isFinite(now)) return true;
   const expiresAt = snapshot.checkoutExpiresAt;
   // 只有「有限且不超过 7 天上限」的 expiresAt 才可信：离谱的未来值通常是
   // 快照损坏或时间单位错误，按不可信用处理（回落 createdAt 判断）更安全
@@ -180,24 +181,6 @@ export function resolveCreditWatch(
   const baseline = snapshot.balanceBaseline;
   if (typeof baseline !== "number" || !Number.isFinite(baseline)) return null;
   return { baseline };
-}
-
-/** confirming 轮询决策：命中余额增长 → credited；次数用尽 → delayed；否则继续。 */
-export function decideConfirmPoll(input: {
-  attempt: number;
-  currentBalance?: number;
-  baseline?: number;
-  maxAttempts?: number;
-}): "poll" | "credited" | "delayed" {
-  const max = input.maxAttempts ?? CONFIRM_POLL_MAX_ATTEMPTS;
-  if (
-    typeof input.currentBalance === "number" &&
-    typeof input.baseline === "number" &&
-    input.currentBalance > input.baseline
-  ) {
-    return "credited";
-  }
-  return input.attempt >= max ? "delayed" : "poll";
 }
 
 // ---------- sessionStorage 持久化 ----------
@@ -374,61 +357,4 @@ export function clearOrderSnapshot(storage?: StorageLike | null): void {
     /* noop */
   }
   notifyOrderSnapshotChange();
-}
-
-// ---------- 人工收款「我已完成转账」等待态（localStorage，刷新仍在） ----------
-
-export const TRANSFER_WAITING_STORAGE_KEY = "rechargeTransferWaiting.v1";
-/** 人工核对承诺上限：30 分钟 */
-export const TRANSFER_WAITING_TIMEOUT_MS = 30 * 60 * 1000;
-
-export interface TransferWaitingSnapshot {
-  username: string;
-  method: string;
-  startedAt: number;
-}
-
-export function saveTransferWaiting(
-  snapshot: TransferWaitingSnapshot,
-  storage?: StorageLike | null
-): void {
-  const target = resolveBrowserStorage("localStorage", storage);
-  if (!target) return;
-  try {
-    target.setItem(TRANSFER_WAITING_STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    /* noop */
-  }
-}
-
-export function readTransferWaiting(
-  storage?: StorageLike | null
-): TransferWaitingSnapshot | null {
-  const target = resolveBrowserStorage("localStorage", storage);
-  if (!target) return null;
-  try {
-    const raw = target.getItem(TRANSFER_WAITING_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<TransferWaitingSnapshot> | null;
-    if (
-      !parsed ||
-      typeof parsed.startedAt !== "number" ||
-      !Number.isFinite(parsed.startedAt) ||
-      typeof parsed.username !== "string" ||
-      typeof parsed.method !== "string"
-    ) {
-      return null;
-    }
-    return parsed as TransferWaitingSnapshot;
-  } catch {
-    return null;
-  }
-}
-
-/** 是否已超出人工核对的 30 分钟承诺（决定是否显示「联系客服」）。 */
-export function isTransferWaitingExpired(
-  snapshot: TransferWaitingSnapshot,
-  now = Date.now()
-): boolean {
-  return now - snapshot.startedAt > TRANSFER_WAITING_TIMEOUT_MS;
 }

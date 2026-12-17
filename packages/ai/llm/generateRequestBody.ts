@@ -164,9 +164,9 @@ function buildStablePromptCacheKey(agentConfig: Agent, tools: unknown): string {
   const serializedTools = serializeToolsForCacheKey(tools);
   return stablePromptCacheKey(
     [
-      agentConfig.model,
-      agentConfig.dbKey ?? "",
-      agentConfig.prompt ?? "",
+      asTrimmedString(agentConfig.model),
+      asTrimmedString(agentConfig.dbKey),
+      asTrimmedString(agentConfig.prompt),
       serializedTools,
     ],
     "nolo-openai",
@@ -183,7 +183,7 @@ export const generateRequestBody = ({
   tools,
   promptCacheKey,
 }: GenerateRequestBodyArgs) => {
-  const provider = (agentConfig.provider || "").toLowerCase();
+  const provider = asTrimmedString(agentConfig.provider).toLowerCase();
   const imageSettings = getImageOutputSettings(agentConfig, provider);
   const agentConfigForRequest = withImageOutputPromptGuard(
     agentConfig,

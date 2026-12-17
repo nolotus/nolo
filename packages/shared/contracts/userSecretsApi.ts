@@ -85,5 +85,3 @@ export const USER_SECRETS_API_CONTRACTS = Object.freeze([
   userSecretsDeleteContract,
 ] as const);
 
-export type UserSecretSetInput = v.InferOutput<typeof UserSecretSetInputSchema>;
-export type UserSecretDeleteInput = v.InferOutput<typeof UserSecretDeleteInputSchema>;

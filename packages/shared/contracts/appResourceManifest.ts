@@ -44,6 +44,9 @@ export const RESOURCE_KIND_OPERATIONS = {
 } as const satisfies Record<ResourceKind, readonly string[]>;
 
 export function isValidOperationForKind(kind: ResourceKind, operation: string): boolean {
+  if (typeof kind !== "string" || !Object.hasOwn(RESOURCE_KIND_OPERATIONS, kind)) {
+    return false;
+  }
   const allowed = RESOURCE_KIND_OPERATIONS[kind] as readonly string[];
   return allowed.includes(operation);
 }
@@ -82,9 +85,9 @@ export const TEMPLATE_COLUMN_TYPES = [
   "json",
 ] as const;
 
-export const APP_MANIFEST_TEMPLATE_MAX_COLUMNS = 32;
-export const APP_MANIFEST_TEMPLATE_MAX_SEED_ROWS = 20;
-export const APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES = 16 * 1024;
+const APP_MANIFEST_TEMPLATE_MAX_COLUMNS = 32;
+const APP_MANIFEST_TEMPLATE_MAX_SEED_ROWS = 20;
+const APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES = 16 * 1024;
 
 export const ResourceTemplateColumnSchema = v.strictObject({
   name: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
@@ -228,7 +231,7 @@ export const NoloAppSeoSchema = v.strictObject({
   favicon: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
 });
 
-export const APP_MANIFEST_MAX_ANALYTICS_EVENTS = 16;
+const APP_MANIFEST_MAX_ANALYTICS_EVENTS = 16;
 const ANALYTICS_EVENT_NAME_PATTERN = /^[a-z][a-z0-9_.-]{0,31}$/;
 
 export const AppAnalyticsManifestSchema = v.union([
@@ -274,7 +277,7 @@ export function resolveManifestAnalyticsConfig(manifest?: Pick<AppResourceManife
  * compatible with existing `nolo-react` app manifest fields (`name`, `framework`,
  * `renderMode`, `routes`).
  */
-export const APP_BRAND_HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
+const APP_BRAND_HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 /**
  * Controlled branding whitelist for Trusted App Host login & gate cards.
@@ -514,7 +517,7 @@ export function parseAppResourceManifestJson(rawJson: string): ParseAppResourceM
 }
 
 /** `ssrPrefetch` aliases must be unique and declared in `resources`. */
-export function validateSsrPrefetchAliases(manifest: {
+function validateSsrPrefetchAliases(manifest: {
   ssrPrefetch?: readonly string[];
   resources: Record<string, unknown>;
 }): ManifestValidationIssue[] {

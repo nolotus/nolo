@@ -700,13 +700,9 @@ function applyNonArrowTuiInputKey(
   if (seq === "\u000c" || (key.ctrl && key.name === "l")) {
     return { buffer, cursorPos: curPos, redraw: true };
   }
-  // Ctrl+O: list conversation links (same output as submitting `/links`)
-  // without touching the draft. This is the keyboard path for terminals
-  // that swallow Ctrl+click upstream (e.g. Ghostty's own URL handling) —
-  // the transcript links stay clickable there via `/links` + Ctrl+click,
-  // and Ctrl+O reaches the same list with no mouse at all.
+  // Ctrl+O: toggle in-place expanded tool call details without touching the draft.
   if (seq === "\u000f" || (key.ctrl && key.name === "o")) {
-    return { buffer, cursorPos: curPos, showLinks: true };
+    return { buffer, cursorPos: curPos, toggleToolDetails: true };
   }
   // Plain Enter and Shift+Enter newline sequences are handled above before nav checks.
 

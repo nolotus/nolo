@@ -417,6 +417,7 @@ function isTenantAuthenticatedPath(pathname: string): boolean {
     pathname === "/api/cli/scan" ||
     pathname.startsWith("/api/events/") ||
     pathname === "/api/notifications" ||
+    pathname === "/api/notifications/batch" ||
     pathname.startsWith("/api/v1/db/") ||
     pathname === "/api/v1/transactions" ||
     pathname.startsWith("/api/v1/memory/") ||

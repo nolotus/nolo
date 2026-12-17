@@ -18,6 +18,7 @@ import { createConnection, type Socket } from "node:net";
 import { connect as connectTls, type SecureContextOptions } from "node:tls";
 
 const DEFAULT_ITERATOR_PAGE_SIZE = 200;
+export const MAX_BROKER_CLIENT_FRAME_CHARS = 64 * 1024 * 1024;
 
 export class CliAuthorityBrokerUnavailableError extends Error {
   readonly reason = "cli_authority_broker_unavailable";
@@ -244,16 +245,19 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
   tls?: SecureContextOptions;
   timeoutMs?: number;
   idleTimeoutMs?: number;
+  maxFrameChars?: number;
+  connect?: () => Socket;
 }): CliAuthorityBrokerSocketInvoker {
   const target = resolveCliAuthorityBrokerTarget(options.endpoint);
   const connectedEvent = options.tls ? "secureConnect" : "connect";
-  const connect = (): Socket => target.kind === "unix"
+  const connect = options.connect ?? ((): Socket => target.kind === "unix"
     ? createConnection(target.path)
     : options.tls
       ? connectTls({ host: target.host, port: target.port, servername: "localhost", ...options.tls, rejectUnauthorized: true })
-      : createConnection({ host: target.host, port: target.port });
+      : createConnection({ host: target.host, port: target.port }));
   const timeoutMs = options.timeoutMs ?? 5000;
   const idleTimeoutMs = options.idleTimeoutMs ?? 5000;
+  const maxFrameChars = options.maxFrameChars ?? MAX_BROKER_CLIENT_FRAME_CHARS;
   let nextRequestId = 1;
   let activeConn: PersistentBrokerConnection | null = null;
   let legacyBareMode = false;
@@ -357,7 +361,15 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       socket.setEncoding("utf8");
       socket.on(connectedEvent, () => {
         if (settled || explicitlyClosed) return;
-        socket.write(`${JSON.stringify(request)}\n`);
+        try {
+          socket.write(`${JSON.stringify(request)}\n`);
+        } catch (writeError) {
+          finishReject(
+            isBrokerUnavailableCause(writeError)
+              ? new CliAuthorityBrokerUnavailableError(options.endpoint, writeError)
+              : writeError
+          );
+        }
       });
 
       const handleLine = (line: string) => {
@@ -376,6 +388,16 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       socket.on("data", (chunk) => {
         if (settled) return;
         buffer += chunk;
+        if (buffer.length > maxFrameChars) {
+          buffer = "";
+          finishReject(
+            new CliAuthorityBrokerProtocolError({
+              code: "MALFORMED_RESPONSE",
+              message: `CLI authority broker at ${options.endpoint} exceeded max frame size (${maxFrameChars} chars)`,
+            })
+          );
+          return;
+        }
         let newlineIndex: number;
         while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
           const line = buffer.slice(0, newlineIndex).trim();
@@ -576,15 +598,38 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       conn.connected = true;
       const queued = conn.writeQueue.splice(0, conn.writeQueue.length);
       for (const req of queued) {
-        if (req.settled) continue;
+        if (req.settled || conn.closed) continue;
         req.written = true;
-        socket.write(req.serialized);
+        try {
+          socket.write(req.serialized);
+        } catch (writeError) {
+          const err = isBrokerUnavailableCause(writeError)
+            ? new CliAuthorityBrokerUnavailableError(options.endpoint, writeError)
+            : writeError;
+          destroyConnection(conn);
+          settlePending(conn, req, () => req.reject(err));
+          failRemainingPending(conn, () => err);
+          return;
+        }
       }
     });
 
     socket.on("data", (chunk) => {
       if (conn.closed) return;
       conn.buffer += chunk;
+      if (conn.buffer.length > maxFrameChars) {
+        conn.buffer = "";
+        const protocolError = new CliAuthorityBrokerProtocolError({
+          code: "MALFORMED_RESPONSE",
+          message: `CLI authority broker at ${options.endpoint} exceeded max frame size (${maxFrameChars} chars)`,
+        });
+        const pendingRequests = [...conn.pending.values()];
+        destroyConnection(conn);
+        for (const req of pendingRequests) {
+          settlePending(conn, req, () => req.reject(protocolError));
+        }
+        return;
+      }
       let newlineIndex: number;
       while ((newlineIndex = conn.buffer.indexOf("\n")) !== -1) {
         const line = conn.buffer.slice(0, newlineIndex).trim();
@@ -686,7 +731,16 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       conn.pending.set(id, req);
       if (conn.connected) {
         req.written = true;
-        conn.socket.write(req.serialized);
+        try {
+          conn.socket.write(req.serialized);
+        } catch (writeError) {
+          const err = isBrokerUnavailableCause(writeError)
+            ? new CliAuthorityBrokerUnavailableError(options.endpoint, writeError)
+            : writeError;
+          destroyConnection(conn);
+          settlePending(conn, req, () => req.reject(err));
+          failRemainingPending(conn, () => err);
+        }
       } else {
         conn.writeQueue.push(req);
       }
@@ -857,7 +911,9 @@ export function createCliAuthorityBrokerClient(
       }
       options.verifyLocation?.(result.location);
     },
-    async close() {},
+    async close() {
+      (options.invoke as CliAuthorityBrokerSocketInvoker | undefined)?.close?.();
+    },
     async get(key: string): Promise<any> {
       const result = await invokeBrokerRequest(options, { type: "get", key });
       if (result.type !== "get") {

@@ -2,7 +2,7 @@ import { createArgsCommand, createEnvCommand } from "./cliCommandFactories";
 import type { CommandEntry } from "./cliCommandTypes";
 import { t } from "./i18n";
 
-export function renderTableHelpText() {
+function renderTableHelpText() {
   return [
     "nolo table — table metadata and row commands",
     "",

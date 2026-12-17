@@ -1,3 +1,4 @@
+import { isRecord } from "core/isRecord";
 import { createSpaceKey } from "create/space/spaceKeys";
 import {
   buildPruneDanglingPatch,
@@ -74,10 +75,7 @@ export async function runSpacePruneCommand(
   let spaceRecord: Record<string, unknown> | null;
   try {
     const parsedSpace = await spaceRes.json();
-    spaceRecord =
-      parsedSpace && typeof parsedSpace === "object" && !Array.isArray(parsedSpace)
-        ? (parsedSpace as Record<string, unknown>)
-        : null;
+    spaceRecord = isRecord(parsedSpace) ? parsedSpace : null;
   } catch {
     throw new Error(`Failed to parse space ${spaceId} response as JSON.`);
   }
@@ -103,17 +101,25 @@ export async function runSpacePruneCommand(
       // Fail closed: malformed/truncated 200 response must not be classified as missing.
       return { status: "unreadable" };
     }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!isRecord(parsed)) {
       return { status: "unreadable" };
     }
-    const target = parsed as Record<string, unknown>;
-    return { status: classifySpaceContentTarget(target), record: target };
+    return { status: classifySpaceContentTarget(parsed), record: parsed };
   };
+
+  const spaceName =
+    Object.hasOwn(spaceRecord, "name") && typeof spaceRecord.name === "string"
+      ? spaceRecord.name
+      : spaceId;
+  const spaceContents =
+    Object.hasOwn(spaceRecord, "contents") && isRecord(spaceRecord.contents)
+      ? spaceRecord.contents
+      : {};
 
   const report = await buildSpaceDanglingRefReport({
     spaceId,
-    spaceName: typeof spaceRecord.name === "string" ? spaceRecord.name : spaceId,
-    contents: (spaceRecord.contents as Record<string, unknown> | null) ?? {},
+    spaceName,
+    contents: spaceContents,
     probeTarget,
   });
 

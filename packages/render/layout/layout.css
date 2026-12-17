@@ -526,21 +526,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
    TopBar
    ============================================================================= */
 
-/* Scroll-driven topbar bottom fade: soft edge at top of page, solid edge when scrolled */
-@property --topbar-fade-stop {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 68%;
-}
-@keyframes topbar-fade-settle {
-  from { --topbar-fade-stop: 68%; }
-  to   { --topbar-fade-stop: 100%; }
-}
-:root {
-  --topbar-blur: 0px;
-  --topbar-bg-opacity: 100%;
-}
-
 .TopBar__home {
   display: flex;
   align-items: center;
@@ -691,12 +676,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   background: var(--backgroundHover);
   color: var(--text);
   border-color: var(--borderHover, var(--border));
-}
-
-.topbar__space-filters {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: min(100%, 920px);
 }
 
 .topbar__dialog-slot {
@@ -956,9 +935,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
     display: none;
   }
 
-  .topbar__space-filters {
-    max-width: none;
-  }
   .topbar__actions { gap: var(--space-2); }
   .topbar__save-button { display: none; }
   .topbar__button--sidechat,
@@ -1618,10 +1594,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
    CreateMenuButton
    ============================================================================= */
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes popIn {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
 
 .create-menu { position: relative; display: inline-flex; }
 .create-menu--sidebar-wide { width: 100%; }

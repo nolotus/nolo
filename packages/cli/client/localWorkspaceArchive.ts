@@ -23,7 +23,7 @@
 // ——绝不带着空工作区进入工具循环（那会产出假改动）。
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -145,7 +145,7 @@ export function prepareHostWorkspaceDelivery(
   // 会是 undefined —— 那样 `git` 会退回 `process.cwd()`（守卫全过），
   // 而 `tar -C undefined` 会在打包那一刻才炸出「tar: undefined：无法 open」。
   // 这里就地 fail-closed，报出真正的病因（2026-10-07 实测踩坑）。
-  if (typeof root !== "string" || root.length === 0) {
+  if (typeof root !== "string" || root.trim().length === 0 || root.includes("\0")) {
     return fail(
       "host_workspace_root_invalid",
       `prepareHostWorkspaceDelivery 需要 { workspaceRoot } 选项对象，收到的 workspaceRoot 是 `
@@ -193,6 +193,28 @@ export function prepareHostWorkspaceDelivery(
       + "疑似把 node_modules / 构建产物打进了归档（归档只取 git ls-files）。",
     );
   }
+  if (tracked.some((entry) => entry.startsWith("/") || entry.split("/").includes(".."))) {
+    return fail(
+      "host_workspace_archive_failed",
+      "git ls-files 返回了不安全路径（含绝对路径或 ..），拒绝打包。",
+    );
+  }
+
+  // review 判据（HEAD + `git diff`）两条路径共用：bundle 与 tar 都要它。
+  // 在创建临时目录前校验，避免失败路径泄漏空目录。
+  const diff = run(["git", "diff"], { cwd: root });
+  if (!diff.ok) {
+    return fail(
+      "host_workspace_baseline_failed",
+      `git diff 失败（exit=${String(diff.exitCode)}）：${diff.stderr.slice(0, 200)}`,
+    );
+  }
+  if (diff.stdout.length > MAX_BASELINE_DIFF_CHARS) {
+    return fail(
+      "host_workspace_baseline_too_large",
+      `宿主 git diff 有 ${diff.stdout.length} 字符，超过基线上限 ${MAX_BASELINE_DIFF_CHARS}。`,
+    );
+  }
 
   const stagingDir = mkdtempSync(join(args.tmpDir ?? tmpdir(), "nolo-workspace-delivery-"));
   const stamp = `${process.pid}-${Date.now()}`;
@@ -210,22 +232,15 @@ export function prepareHostWorkspaceDelivery(
     await removeFile(archivePath).catch(() => undefined);
     await removeFile(bundlePath).catch(() => undefined);
     await removeFile(listPath).catch(() => undefined);
+    await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   };
-
-  // review 判据（HEAD + `git diff`）两条路径共用：bundle 与 tar 都要它。
-  const diff = run(["git", "diff"], { cwd: root });
-  if (!diff.ok) {
-    return fail(
-      "host_workspace_baseline_failed",
-      `git diff 失败（exit=${String(diff.exitCode)}）：${diff.stderr.slice(0, 200)}`,
-    );
-  }
-  if (diff.stdout.length > MAX_BASELINE_DIFF_CHARS) {
-    return fail(
-      "host_workspace_baseline_too_large",
-      `宿主 git diff 有 ${diff.stdout.length} 字符，超过基线上限 ${MAX_BASELINE_DIFF_CHARS}。`,
-    );
-  }
+  const failWithCleanup = (
+    code: HostWorkspaceDeliveryFailureCode,
+    message: string,
+  ): HostWorkspaceDeliveryPreparation => {
+    try { rmSync(stagingDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    return fail(code, message);
+  };
 
   const requested = args.deliveryPath ?? "bundle";
   let fallbackReason: string | undefined;
@@ -276,13 +291,13 @@ export function prepareHostWorkspaceDelivery(
       { cwd: root },
     );
     if (!tarred.ok) {
-      return fail(
+      return failWithCleanup(
         "host_workspace_archive_failed",
         `tar 打包失败（exit=${String(tarred.exitCode)}）：${tarred.stderr.slice(0, 300)}`,
       );
     }
   } catch (error) {
-    return fail(
+    return failWithCleanup(
       "host_workspace_archive_failed",
       `tar 打包异常：${error instanceof Error ? error.message : String(error)}`,
     );
@@ -292,13 +307,13 @@ export function prepareHostWorkspaceDelivery(
   try {
     archiveSizeBytes = statSync(archivePath).size;
   } catch (error) {
-    return fail(
+    return failWithCleanup(
       "host_workspace_archive_failed",
       `归档未生成：${error instanceof Error ? error.message : String(error)}`,
     );
   }
   if (archiveSizeBytes <= 0 || archiveSizeBytes > MAX_DELIVERY_ARCHIVE_BYTES) {
-    return fail(
+    return failWithCleanup(
       "host_workspace_archive_too_large",
       `归档大小 ${archiveSizeBytes} 超出允许范围（上限 ${MAX_DELIVERY_ARCHIVE_BYTES} 字节）。`,
     );

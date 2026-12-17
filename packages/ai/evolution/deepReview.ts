@@ -160,6 +160,12 @@ const asString = (value: unknown): string | undefined =>
 export const parseEvolutionDeepReviewResult = (
   raw: string,
 ): EvolutionDeepReviewResult => {
+  if (typeof raw !== "string") {
+    return {
+      verdict: "insufficient_evidence",
+      evidence: ["model output was not parseable JSON"],
+    };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripCodeFence(raw));
@@ -169,7 +175,7 @@ export const parseEvolutionDeepReviewResult = (
       evidence: ["model output was not parseable JSON"],
     };
   }
-  if (!parsed || typeof parsed !== "object") {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       verdict: "insufficient_evidence",
       evidence: ["model output was not a JSON object"],

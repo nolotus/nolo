@@ -53,6 +53,8 @@ export type ChatQueueReduxAdapterOptions = {
  * context provider) and call `notifyTurnStart` / `notifyTurnEnd` from the
  * streaming lifecycle. It lazily creates a runtime per dialogKey.
  */
+export const MAX_CHAT_QUEUE_RUNTIMES = 64;
+
 export class ChatQueueReduxAdapter {
   private runtimes = new Map<string, ChatQueueRuntime>();
   private readonly store: Store<any, any>;
@@ -70,10 +72,32 @@ export class ChatQueueReduxAdapter {
    * dialogRuntimeStore `pendingUserInputQueue` so we don't lose queued items
    * written before the adapter existed.
    */
+  private evictIdleRuntimesIfNeeded(): void {
+    while (this.runtimes.size >= MAX_CHAT_QUEUE_RUNTIMES) {
+      let evicted = false;
+      for (const [candidateKey, candidate] of this.runtimes) {
+        if (this.pendingDrains.has(candidateKey)) continue;
+        const st = candidate.getState();
+        if (!st.running && st.queue.length === 0) {
+          candidate.dispose();
+          this.runtimes.delete(candidateKey);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) break;
+    }
+  }
+
   getRuntime(dialogKey: string): ChatQueueRuntime {
     let rt = this.runtimes.get(dialogKey);
-    if (rt) return rt;
+    if (rt) {
+      this.runtimes.delete(dialogKey);
+      this.runtimes.set(dialogKey, rt);
+      return rt;
+    }
 
+    this.evictIdleRuntimesIfNeeded();
     const legacyQueue = getPendingUserInputQueue(dialogKey);
     const seed: ChatQueueState = {
       running: false,
@@ -101,7 +125,7 @@ export class ChatQueueReduxAdapter {
       const dispatch = this.store.dispatch;
       const runtime = rt!;
 
-      const promise = (async () => {
+      const drainTask = (async () => {
         try {
           if (this.opts.sendDrainedText) {
             await this.opts.sendDrainedText({ dialogKey, text, dispatch });
@@ -113,10 +137,13 @@ export class ChatQueueReduxAdapter {
               }) as any
             );
           }
+          // Guard against disposeRuntime() while sendDrainedText was in flight.
+          if (this.runtimes.get(dialogKey) !== runtime) return;
           // Commit: remove the head from both core and the runtime-store shadow.
           runtime.send({ type: "dequeue" });
           dequeueUserInput({ dialogKey });
         } catch (error) {
+          if (this.runtimes.get(dialogKey) !== runtime) return;
           const message =
             error instanceof Error
               ? error.message
@@ -125,12 +152,17 @@ export class ChatQueueReduxAdapter {
                 : "drain send failed";
           runtime.send({ type: "drain-error", message });
           // Head remains in the queue for retry. Do NOT dequeue.
-        } finally {
-          this.pendingDrains.delete(dialogKey);
         }
       })();
 
-      this.pendingDrains.set(dialogKey, promise);
+      let tracked: Promise<void> | undefined;
+      tracked = drainTask.finally(() => {
+        if (this.pendingDrains.get(dialogKey) === tracked) {
+          this.pendingDrains.delete(dialogKey);
+        }
+      });
+
+      this.pendingDrains.set(dialogKey, tracked);
     });
 
     return rt;
@@ -143,6 +175,7 @@ export class ChatQueueReduxAdapter {
       rt.dispose();
       this.runtimes.delete(dialogKey);
     }
+    this.pendingDrains.delete(dialogKey);
   }
 
   /** Call when an agent turn starts streaming for this dialog. */
@@ -198,7 +231,12 @@ export class ChatQueueReduxAdapter {
 
   /** Current queue snapshot (from the core runtime). */
   getQueue(dialogKey: string): string[] {
-    return this.getRuntime(dialogKey).getState().queue.map((req) => req.text);
+    const existing = this.runtimes.get(dialogKey);
+    if (existing) {
+      return existing.getState().queue.map((req) => req.text);
+    }
+    const legacyQueue = getPendingUserInputQueue(dialogKey);
+    return Array.isArray(legacyQueue) ? [...legacyQueue] : [];
   }
 
   /** Reflect `loopStopReason === "pending"` into the runtime's pause flag. */

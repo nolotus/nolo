@@ -55,12 +55,12 @@ import {
   type ChangeLogStreamKind,
 } from "./tenantChangeLog";
 
-export const WAL_SCHEMA_VERSION = 1 as const;
+const WAL_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_WAL_OBJECT_PREFIX = "nolo-wal/v1/";
 export const DEFAULT_WAL_SHIP_INTERVAL_MS = 3_000;
-export const DEFAULT_WAL_RECONCILE_INTERVAL_MS = 60_000;
-export const MAX_WAL_SEGMENT_RECORDS = 500;
-export const MAX_WAL_MANIFEST_SEGMENTS = 2_000;
+const DEFAULT_WAL_RECONCILE_INTERVAL_MS = 60_000;
+const MAX_WAL_SEGMENT_RECORDS = 500;
+const MAX_WAL_MANIFEST_SEGMENTS = 2_000;
 export const MAX_WAL_SEGMENT_COMPRESSED_BYTES = 16 * 1024 * 1024; // 16 MiB compressed cap
 export const MAX_WAL_SEGMENT_UNCOMPRESSED_BYTES = 32 * 1024 * 1024; // 32 MiB bounded gunzip cap
 
@@ -314,7 +314,7 @@ export function walSegmentObjectKey(
 
 const SAFE_CHECKPOINT_REL_KEY_RE = /^ep-\d+-s\d{12}-[0-9a-f]{12}\.ndjson\.gz$/;
 
-export function walCheckpointObjectKey(
+function walCheckpointObjectKey(
   prefix: string,
   kind: ChangeLogStreamKind,
   id: string,
@@ -516,9 +516,10 @@ function parseValidatedManifestBuffer(
   kind: ChangeLogStreamKind,
   id: string,
 ): WalStreamManifest {
+  const text = decodeWalUtf8(buf, manifestKey);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(buf.toString("utf8"));
+    parsed = JSON.parse(text);
   } catch {
     throw new WalIntegrityError(`Corrupted WAL manifest JSON at ${manifestKey}`);
   }
@@ -676,7 +677,7 @@ async function buildBaseCheckpointFromSegments(
   }
 
   const ordered = [...segmentsToFold].sort((a, b) =>
-    a.epoch !== b.epoch ? a.epoch - b.epoch : a.fromSeq - b.fromSeq,
+    a.epoch !== b.epoch ? a.epoch - b.epoch : a.fromSeq !== b.fromSeq ? a.fromSeq - b.fromSeq : a.toSeq - b.toSeq,
   );
   for (const seg of ordered) {
     const validSeg = validateSegmentDescriptor(seg, objectPrefix, kind, id);
@@ -962,7 +963,9 @@ export async function shipStreamWalOnce(
     ? existingManifest.segments.filter((s) => s.objectKey !== segKey)
     : [];
   prevSegments.push(descriptor);
-  prevSegments.sort((a, b) => (a.epoch !== b.epoch ? a.epoch - b.epoch : a.fromSeq - b.fromSeq));
+  prevSegments.sort((a, b) =>
+    a.epoch !== b.epoch ? a.epoch - b.epoch : a.fromSeq !== b.fromSeq ? a.fromSeq - b.fromSeq : a.toSeq - b.toSeq,
+  );
 
   const rawMax = options.maxManifestSegments;
   const maxSegments =
@@ -1173,7 +1176,9 @@ export async function replayStreamWalFromStore(
         seg.epoch > effectiveMinEpoch ||
         (seg.epoch === effectiveMinEpoch && seg.toSeq > effectiveMinSeq),
     )
-    .sort((a, b) => (a.epoch !== b.epoch ? a.epoch - b.epoch : a.fromSeq - b.fromSeq));
+    .sort((a, b) =>
+      a.epoch !== b.epoch ? a.epoch - b.epoch : a.fromSeq !== b.fromSeq ? a.fromSeq - b.fromSeq : a.toSeq - b.toSeq,
+    );
   pendingSegments.push(...tailSegments);
 
   // If pre-commit authorization is required (e.g. fresh standby Space DR), verify across

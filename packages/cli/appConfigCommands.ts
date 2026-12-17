@@ -4,6 +4,7 @@ import {
   CliApiError,
   cliApiRequest,
   encodeAppPathSegment as enc,
+  extractApiErrorInfo,
   formatFields,
   hasFlag,
   hasHelpArg,
@@ -227,9 +228,15 @@ export async function runAppShareLinksCommand(args: string[], deps: AppCommandDe
       }
     } catch (err) {
       // Legacy worker apps have no managed record, so share-link CRUD 404s
-      // for them. They are served by the legacy visibility gate instead;
-      // surface that instead of a bare "App not found".
-      if (!(err instanceof CliApiError) || err.status !== 404) throw err;
+      // for them. Never rewrite a missing share-link/pass 404 on a managed app
+      // into a false "legacy worker app" message.
+      if (
+        !(err instanceof CliApiError) ||
+        err.status !== 404 ||
+        /share[\s_-]*(?:link|pass)/i.test(err.message)
+      ) {
+        throw err;
+      }
       throw new Error(
         `App ${appId} is a legacy worker app without share-link support. ` +
           "Set its visibility with `nolo app visibility --app <id> --access public|link|private` " +
@@ -299,10 +306,13 @@ export async function runAppAssetPushCommand(args: string[], deps: AppCommandDep
     } catch (error) {
       throw new CliApiError((error as Error).message, "NETWORK_ERROR", 0);
     }
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawPayload: unknown = await res.json().catch(() => ({}));
+    const data =
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? (rawPayload as Record<string, unknown>)
+        : {};
     if (!res.ok || !data.ok) {
-      const code = typeof data.code === "string" ? data.code : `HTTP_${res.status}`;
-      const message = typeof data.message === "string" ? data.message : `Upload failed (${res.status})`;
+      const { code, message } = extractApiErrorInfo(rawPayload, res.status, `Upload failed (${res.status})`);
       throw new CliApiError(message, code, res.status);
     }
     outputResult(data, hasFlag(args, "--json"), () => {

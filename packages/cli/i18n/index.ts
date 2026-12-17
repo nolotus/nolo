@@ -361,6 +361,43 @@ export function toolIcon(name: string): string {
   return toolFamilyOf(name)[getCliLocale()];
 }
 
+const TOOL_DISPLAY_VERB_OVERRIDES: Record<string, Record<CliLocale, string>> = {
+  editFile: { en: "Edit", zh: "修改" },
+  writeFile: { en: "Write", zh: "写入" },
+  materializeWorkspaceFile: { en: "Write", zh: "写入" },
+  commitSandboxArtifact: { en: "Write", zh: "写入" },
+  readFile: { en: "Read", zh: "读取" },
+  read_image: { en: "Image", zh: "看图" },
+  readImage: { en: "Image", zh: "看图" },
+  execShell: { en: "Run", zh: "命令" },
+  exec_shell: { en: "Run", zh: "命令" },
+  runCommand: { en: "Run", zh: "命令" },
+  run_command: { en: "Run", zh: "命令" },
+  codeSearch: { en: "Search", zh: "搜索" },
+  globFiles: { en: "Search", zh: "搜索" },
+  searchFiles: { en: "Search", zh: "搜索" },
+  searchText: { en: "Search", zh: "搜索" },
+  exa_search: { en: "Search", zh: "搜索" },
+  fetchWebpage: { en: "Fetch", zh: "网页" },
+  loadSkill: { en: "Skill", zh: "技能" },
+  listAgents: { en: "🤖 Agents", zh: "🤖 智能体" },
+  readAgent: { en: "🤖 Read agent", zh: "🤖 读取智能体" },
+  startAgentRun: { en: "🤖 Start agent", zh: "🤖 启动智能体" },
+  controlAgentRun: { en: "🤖 Agent", zh: "🤖 智能体" },
+};
+
+/**
+ * Specific localized display verb for a tool row (`● <Verb> <target>`).
+ * Keeps `🤖` for agent tools and distinguishes `Edit`/`修改` from `Write`/`写入`.
+ */
+export function toolDisplayVerb(name: string, locale: CliLocale = getCliLocale()): string {
+  const override = TOOL_DISPLAY_VERB_OVERRIDES[name];
+  if (override) return override[locale];
+  const fam = toolFamilyOf(name);
+  if (fam.id === "agent") return `🤖 ${fam[locale]}`;
+  return fam[locale];
+}
+
 /** 图标或动作标签对应的族；未识别词返回 null（用于「只转换已知图标」的详情层）。 */
 export function toolFamilyOfIcon(icon: string): ToolFamily | null {
   return TOOL_FAMILY_BY_ICON[icon] ?? null;

@@ -52,7 +52,10 @@ export const extractTitleFromSlate = (slateData: EditorContent): string => {
   for (const node of slateData) {
     const text = slateNodeToString(node).trim();
     if (text) {
-      return text.length > 30 ? `${text.substring(0, 30)}...` : text;
+      if (text.length <= 30) return text;
+      const last = text.charCodeAt(29);
+      const end = last >= 0xd800 && last <= 0xdbff ? 29 : 30;
+      return `${text.slice(0, end)}...`;
     }
   }
 
@@ -105,33 +108,28 @@ export interface CategorizedMentions {
  * Extract categorized mentions for Context assembly
  */
 export const extractCategorizedMentions = (slateData: EditorContent): CategorizedMentions => {
-  const result: CategorizedMentions = {
-    tools: [],
-    pages: [],
-    agents: [],
-    spaces: []
+  const buckets = {
+    tool: new Set<string>(),
+    page: new Set<string>(),
+    agent: new Set<string>(),
+    space: new Set<string>(),
   };
 
-  const traverse = (nodes: any[]) => {
+  const traverse = (nodes: unknown[]) => {
     for (const node of nodes) {
-      if (node.type === "mention" && node.resourceId && node.resourceType) {
-        switch (node.resourceType) {
-          case "tool":
-            result.tools.push(node.resourceId);
-            break;
-          case "page":
-            result.pages.push(node.resourceId);
-            break;
-          case "agent":
-            result.agents.push(node.resourceId);
-            break;
-          case "space":
-            result.spaces.push(node.resourceId);
-            break;
-        }
+      if (!node || typeof node !== "object") continue;
+      const rec = node as Record<string, unknown>;
+      if (
+        rec.type === "mention" &&
+        typeof rec.resourceId === "string" &&
+        rec.resourceId &&
+        typeof rec.resourceType === "string" &&
+        Object.hasOwn(buckets, rec.resourceType)
+      ) {
+        buckets[rec.resourceType as keyof typeof buckets].add(rec.resourceId);
       }
-      if (node.children && Array.isArray(node.children)) {
-        traverse(node.children);
+      if (Array.isArray(rec.children)) {
+        traverse(rec.children);
       }
     }
   };
@@ -140,13 +138,12 @@ export const extractCategorizedMentions = (slateData: EditorContent): Categorize
     traverse(slateData);
   }
 
-  // Deduplicate
-  result.tools = [...new Set(result.tools)];
-  result.pages = [...new Set(result.pages)];
-  result.agents = [...new Set(result.agents)];
-  result.spaces = [...new Set(result.spaces)];
-
-  return result;
+  return {
+    tools: [...buckets.tool],
+    pages: [...buckets.page],
+    agents: [...buckets.agent],
+    spaces: [...buckets.space],
+  };
 };
 
 /**

@@ -68,8 +68,6 @@ export const CONSULTANT_TIER_MODEL_IDS = [
   "gpt-6.2-sol",
 ] as const;
 
-export type ConsultantTierModelId =
-  (typeof CONSULTANT_TIER_MODEL_IDS)[number];
 
 export interface ConsultantTierEntry {
   /** 平台 model id。 */

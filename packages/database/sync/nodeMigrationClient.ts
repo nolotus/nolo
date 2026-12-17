@@ -35,6 +35,7 @@ export interface NodeMigrationOptions {
   exportPageLimit?: number;
   importBatchSize?: number;
   blobConcurrency?: number;
+  requestTimeoutMs?: number;
   onProgress?: (progress: MigrationProgress) => void;
   fetchImpl?: typeof fetch;
 }
@@ -55,7 +56,17 @@ export interface NodeMigrationReport {
 }
 
 const MAX_EXPORT_PAGES = 10_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
 const SHA256_RE = /^[a-f0-9]{64}$/;
+
+async function readJsonSafely<T>(res: Response, invalidMessage: string): Promise<T> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new Error(invalidMessage);
+  }
+}
 
 function isLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -109,6 +120,12 @@ export async function migrateTenantBetweenNodes(
   const exportPageLimit = clampFiniteInt(options.exportPageLimit, 200, 1, 500);
   const importBatchSize = clampFiniteInt(options.importBatchSize, 200, 1, 200);
   const blobConcurrency = clampFiniteInt(options.blobConcurrency, 4, 1, 8);
+  const requestTimeoutMs = clampFiniteInt(
+    options.requestTimeoutMs,
+    DEFAULT_REQUEST_TIMEOUT_MS,
+    1,
+    MAX_REQUEST_TIMEOUT_MS,
+  );
 
   const progress: MigrationProgress = {
     phase: "export",
@@ -145,17 +162,19 @@ export async function migrateTenantBetweenNodes(
     const res = await doFetch(`${sourceOrigin}/api/v1/sync/snapshot?${qs.toString()}`, {
       method: "GET",
       headers: { Authorization: `Bearer ${options.sourceToken}` },
+      signal: AbortSignal.timeout(requestTimeoutMs),
     });
     if (!res.ok) {
+      void res.body?.cancel?.().catch(() => {});
       throw new Error(`Source export failed with HTTP ${res.status}`);
     }
-    const body = (await res.json()) as {
+    const body = await readJsonSafely<{
       ok?: boolean;
       records?: Array<{ key: string; value: Record<string, unknown> }>;
       blobManifest?: MigrationBlobManifestItem[];
       nextCursor?: string | null;
       hasMore?: boolean;
-    };
+    }>(res, "Invalid export response from source node.");
     if (!body?.ok || !Array.isArray(body.records)) {
       throw new Error("Invalid export response from source node.");
     }
@@ -222,15 +241,25 @@ export async function migrateTenantBetweenNodes(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ hashes: chunk }),
+      signal: AbortSignal.timeout(requestTimeoutMs),
     });
     if (!res.ok) {
+      void res.body?.cancel?.().catch(() => {});
       throw new Error(`Target blobs/missing failed with HTTP ${res.status}`);
     }
-    const body = (await res.json()) as { ok?: boolean; missing?: string[] };
+    const body = await readJsonSafely<{ ok?: boolean; missing?: string[] }>(
+      res,
+      "Invalid blobs/missing response from target node.",
+    );
     if (!body?.ok || !Array.isArray(body.missing)) {
       throw new Error("Invalid blobs/missing response from target node.");
     }
-    for (const sha of body.missing) missingSet.add(sha);
+    for (const sha of body.missing) {
+      if (typeof sha === "string") {
+        const normalized = sha.trim().toLowerCase();
+        if (SHA256_RE.test(normalized)) missingSet.add(normalized);
+      }
+    }
   }
   progress.missingBlobs = missingSet.size;
   emit();
@@ -275,9 +304,11 @@ export async function migrateTenantBetweenNodes(
             {
               method: "GET",
               headers: { Authorization: `Bearer ${options.sourceToken}` },
+              signal: AbortSignal.timeout(requestTimeoutMs),
             },
           );
           if (!dlRes.ok) {
+            void dlRes.body?.cancel?.().catch(() => {});
             for (const ref of fileRefs) {
               failedBlobs.push({ sha256: sha, fileKey: ref.fileKey, reason: `source HTTP ${dlRes.status}` });
             }
@@ -306,11 +337,14 @@ export async function migrateTenantBetweenNodes(
                 ...(ref.originalName ? { "X-Nolo-File-Name": encodeURIComponent(ref.originalName) } : {}),
               },
               body: bytes,
+              signal: AbortSignal.timeout(requestTimeoutMs),
             });
             if (!upRes.ok) {
+              void upRes.body?.cancel?.().catch(() => {});
               failedBlobs.push({ sha256: sha, fileKey: ref.fileKey, reason: `target HTTP ${upRes.status}` });
               continue;
             }
+            void upRes.body?.cancel?.().catch(() => {});
             uploadedBlobs += 1;
             progress.uploadedBlobs = uploadedBlobs;
             emit();
@@ -340,16 +374,27 @@ export async function migrateTenantBetweenNodes(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ records: batch }),
+      signal: AbortSignal.timeout(requestTimeoutMs),
     });
     if (!res.ok) {
+      void res.body?.cancel?.().catch(() => {});
       throw new Error(`Target KV import failed with HTTP ${res.status}`);
     }
-    const body = (await res.json()) as { ok?: boolean; importedCount?: number; skippedCount?: number };
+    const body = await readJsonSafely<{ ok?: boolean; importedCount?: number; skippedCount?: number }>(
+      res,
+      "Invalid KV import response from target node.",
+    );
     if (!body?.ok) {
       throw new Error("Invalid KV import response from target node.");
     }
-    importedRecords += body.importedCount ?? 0;
-    skippedLwwRecords += body.skippedCount ?? 0;
+    importedRecords +=
+      typeof body.importedCount === "number" && Number.isFinite(body.importedCount) && body.importedCount > 0
+        ? Math.trunc(body.importedCount)
+        : 0;
+    skippedLwwRecords +=
+      typeof body.skippedCount === "number" && Number.isFinite(body.skippedCount) && body.skippedCount > 0
+        ? Math.trunc(body.skippedCount)
+        : 0;
     progress.importedRecords = importedRecords;
     emit();
   }

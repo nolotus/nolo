@@ -5,7 +5,7 @@ import { DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET } from "../overlay";
 // existing memory allowance (3200 estimated tokens); callers can trade context
 // cost for coverage via maxInputTokens/maxContextTokens. This is an estimator
 // hard cap, not a claim about a provider's tokenizer or wire-level framing.
-export const DEFAULT_DEEP_MEMORY_TOKENS = DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
+const DEFAULT_DEEP_MEMORY_TOKENS = DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
 export const resolveMemoryBudget = (value?: number): number => {
   const budget = value ?? DEFAULT_DEEP_MEMORY_TOKENS;
   if (!Number.isSafeInteger(budget) || budget < 512) {
@@ -24,38 +24,60 @@ export interface MemoryBudgetTrace {
   totalCandidates: number;
 }
 
-// Token-aware prefix truncation, using the same estimator/binary-search
-// approach as context/toolOutputCap, but without cutting JSON or identifiers.
+const CLIP_SUFFIX = "…[truncated]";
+const CLIP_SUFFIX_QUARTER_TOKENS = CLIP_SUFFIX.length; // all non-CJK chars => 1 quarter-token each
+
+// Token-aware prefix truncation in O(min(text.length, maxTokens * 4)) time
+// using exact additive quarter-token weights matching estimateTokenCount.
 export const clipMemoryText = (text: string, maxTokens: number): string => {
-  if (estimateTokenCount(text) <= maxTokens) return text;
-  const suffix = "…[truncated]";
-  if (estimateTokenCount(suffix) > maxTokens) return "";
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (estimateTokenCount(text.slice(0, mid) + suffix) <= maxTokens) lo = mid;
-    else hi = mid - 1;
+  if (!Number.isFinite(maxTokens) || maxTokens <= 0) return "";
+  const maxQuarterTokens = Math.floor(maxTokens) * 4;
+  if (maxQuarterTokens <= 0) return "";
+  const prefixLimitQuarterTokens = maxQuarterTokens - CLIP_SUFFIX_QUARTER_TOKENS;
+  const len = text.length;
+  let quarterTokens = 0;
+  let fitEnd = 0;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    quarterTokens +=
+      (code >= 0x4e00 && code <= 0x9fa5) || (code >= 0x3400 && code <= 0x4dbf) ? 6 : 1;
+    if (quarterTokens <= prefixLimitQuarterTokens) {
+      fitEnd = i + 1;
+    } else if (quarterTokens > maxQuarterTokens) {
+      if (prefixLimitQuarterTokens < 0) return "";
+      // Avoid leaving a dangling UTF-16 high surrogate.
+      if (fitEnd > 0) {
+        const lastCode = text.charCodeAt(fitEnd - 1);
+        if (lastCode >= 0xd800 && lastCode <= 0xdbff) fitEnd--;
+      }
+      return text.slice(0, fitEnd) + CLIP_SUFFIX;
+    }
   }
-  // Avoid leaving a dangling UTF-16 high surrogate.
-  if (lo && /[\uD800-\uDBFF]/.test(text[lo - 1]!)) lo--;
-  return text.slice(0, lo) + suffix;
+  return text;
 };
 
 export type MemoryPromptRow = Record<string, unknown>;
 const DESCRIPTIVE_FIELDS = new Set(["text", "name", "facet", "subtype", "value", "aliases"]);
 
+const UNSAFE_ROW_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 const compactMemoryRowWithFlag = (
   row: MemoryPromptRow,
   fieldTokens = 128,
 ): { row: MemoryPromptRow; clipped: boolean } => {
+  const safeFieldTokens =
+    typeof fieldTokens === "number" && Number.isFinite(fieldTokens) && fieldTokens > 0
+      ? Math.floor(fieldTokens)
+      : 128;
   let clipped = false;
   const compacted: MemoryPromptRow = {};
   for (const [key, value] of Object.entries(row)) {
+    if (UNSAFE_ROW_KEYS.has(key)) continue;
     if (DESCRIPTIVE_FIELDS.has(key)) {
       const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
-      if (estimateTokenCount(text) > fieldTokens) {
-        compacted[key] = clipMemoryText(text, fieldTokens);
+      const clippedText = clipMemoryText(text, safeFieldTokens);
+      if (clippedText !== text) {
+        compacted[key] = clippedText;
         clipped = true;
         continue;
       }

@@ -48,7 +48,9 @@ const RESEND_BATCH_API_URL = "https://api.resend.com/emails/batch";
 const RESEND_CONTACTS_API_URL = "https://api.resend.com/contacts";
 const RESEND_BROADCAST_API_URL = "https://api.resend.com/broadcasts";
 const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_MAX_RETRY_ATTEMPTS = 3;
+const MAX_RETRY_ATTEMPTS_CAP = 10;
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 30_000;
 const RESEND_MAX_RESPONSE_BYTES = 256 * 1024;
@@ -100,11 +102,17 @@ const getResendErrorMessage = (result: any, apiKey: string) =>
     [apiKey],
   );
 
-const createTimeoutSignal = (timeoutMs: number) =>
-  typeof AbortSignal !== "undefined" &&
-  typeof (AbortSignal as any).timeout === "function"
-    ? (AbortSignal as any).timeout(timeoutMs)
-    : undefined;
+const createTimeoutSignal = (timeoutMs: number) => {
+  if (
+    typeof AbortSignal === "undefined" ||
+    typeof (AbortSignal as any).timeout !== "function" ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0
+  ) {
+    return undefined;
+  }
+  return (AbortSignal as any).timeout(Math.min(Math.floor(timeoutMs), MAX_TIMEOUT_MS));
+};
 
 const normalizeEmailAddress = (value: string) => {
   const normalized = asTrimmedLowercaseString(value);
@@ -121,44 +129,63 @@ const isResendConflictError = (error: unknown) =>
   isResendErrorStatus(error, 409) ||
   (error instanceof Error && /already exists/i.test(error.message));
 
-const requestResend = async (
+export const requestResend = async (
   url: string,
   body: unknown,
-  method: "POST" | "PATCH" | "DELETE" = "POST"
+  method: "GET" | "POST" | "PATCH" | "DELETE" = "POST",
+  extraHeaders?: Record<string, string>,
 ) => {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("RESEND_API_KEY is not defined");
   }
 
-  const timeoutMs = parseEnvNumber(
-    process.env.RESEND_TIMEOUT_MS,
-    DEFAULT_TIMEOUT_MS,
-    1_000
+  const timeoutMs = Math.min(
+    parseEnvNumber(process.env.RESEND_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 1_000),
+    MAX_TIMEOUT_MS,
   );
-  const maxRetryAttempts = parseEnvNumber(
-    process.env.RESEND_MAX_RETRY_ATTEMPTS,
-    DEFAULT_MAX_RETRY_ATTEMPTS,
-    1
+  const maxRetryAttempts = Math.min(
+    parseEnvNumber(
+      process.env.RESEND_MAX_RETRY_ATTEMPTS,
+      DEFAULT_MAX_RETRY_ATTEMPTS,
+      1,
+    ),
+    MAX_RETRY_ATTEMPTS_CAP,
   );
-  const retryBaseDelayMs = parseEnvNumber(
-    process.env.RESEND_RETRY_BASE_DELAY_MS,
-    DEFAULT_RETRY_BASE_DELAY_MS,
-    100
+  const retryBaseDelayMs = Math.min(
+    parseEnvNumber(
+      process.env.RESEND_RETRY_BASE_DELAY_MS,
+      DEFAULT_RETRY_BASE_DELAY_MS,
+      100,
+    ),
+    MAX_RETRY_DELAY_MS,
   );
+
+  const hasCallerIdempotencyKey =
+    extraHeaders !== undefined &&
+    Object.entries(extraHeaders).some(
+      ([key, value]) => key.toLowerCase() === "idempotency-key" && Boolean(value?.trim()),
+    );
+  const idempotencyKey =
+    method === "POST" && !hasCallerIdempotencyKey ? crypto.randomUUID() : undefined;
 
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= maxRetryAttempts; attempt += 1) {
     try {
       const payload =
-        body === undefined || method === "DELETE" ? undefined : JSON.stringify(body);
+        body === undefined || method === "GET" || method === "DELETE"
+          ? undefined
+          : JSON.stringify(body);
+      const headers: Record<string, string> = {
+        ...extraHeaders,
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      };
       const response = await fetch(url, {
         method,
         signal: createTimeoutSignal(timeoutMs),
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers,
         body: payload,
       });
 

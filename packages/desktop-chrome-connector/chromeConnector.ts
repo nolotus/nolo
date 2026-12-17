@@ -88,22 +88,48 @@ export const CONNECTOR_BROWSER_EXTENSION_IDS: Record<ConnectorBrowserTarget, str
  * Firefox default. `connectorPortForBrowser` in `nativeHostInstall.mjs` resolves the *install-time*
  * wrapper port with the same rule.
  */
-function connectorEndpointForBrowser(
+const DEFAULT_RPC_TIMEOUT_MS = 65_000;
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function parseConnectorPort(raw: string | undefined, fallback: number): number {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65_535 ? parsed : fallback;
+}
+
+function parseConnectorRpcUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function connectorEndpointForBrowser(
   browser: ConnectorBrowserTarget,
   env: Record<string, string | undefined> = process.env,
 ): string {
-  if (browser === "desktop" && env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL) {
-    return env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL;
+  if (browser === "desktop") {
+    const desktopUrl = parseConnectorRpcUrl(env.NOLO_DESKTOP_BROWSER_CONNECTOR_URL);
+    if (desktopUrl) return desktopUrl;
+  } else {
+    const explicitUrl = parseConnectorRpcUrl(env.NOLO_CHROME_CONNECTOR_RPC_URL);
+    if (explicitUrl) return explicitUrl;
   }
-  const explicitUrl = env.NOLO_CHROME_CONNECTOR_RPC_URL;
-  if (explicitUrl && browser !== "desktop") return explicitUrl;
-  const port =
+  const rawPort =
     browser === "desktop"
       ? env.NOLO_DESKTOP_BROWSER_CONNECTOR_PORT
       : browser === "firefox"
         ? env.NOLO_FIREFOX_CONNECTOR_PORT
         : env.NOLO_CHROME_CONNECTOR_PORT;
-  return `http://127.0.0.1:${port || NOLO_CHROME_CONNECTOR_DEFAULT_PORTS[browser]}/rpc`;
+  const port = parseConnectorPort(rawPort, NOLO_CHROME_CONNECTOR_DEFAULT_PORTS[browser]);
+  return `http://127.0.0.1:${port}/rpc`;
 }
 
 function defaultTokenPath() {
@@ -195,13 +221,22 @@ function createConnectorError(code: string, message: string, details?: unknown):
   return error;
 }
 
+function sanitizePayloadRecord(record: Record<string, unknown>): ChromeConnectorRequestPayload {
+  const clean: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (UNSAFE_OBJECT_KEYS.has(key)) continue;
+    clean[key] = record[key];
+  }
+  return clean as ChromeConnectorRequestPayload;
+}
+
 function parseArguments(raw: string): ChromeConnectorRequestPayload {
   try {
     const parsed = JSON.parse(raw || "{}");
     if (!isRecord(parsed)) {
       throw createConnectorError("INVALID_ARGUMENTS", "Chrome connector tool arguments must be a JSON object.");
     }
-    return parsed as ChromeConnectorRequestPayload;
+    return sanitizePayloadRecord(parsed);
   } catch (error) {
     if ((error as ChromeConnectorError).code) throw error;
     throw createConnectorError("INVALID_ARGUMENTS", "Chrome connector tool arguments must be valid JSON.");
@@ -307,6 +342,19 @@ export function validateChromeConnectorPayload(
           `Consent credential ${credentialKey} must be a non-empty string.`,
         );
       }
+    }
+  }
+
+  if (action === "eval_script" && payload.timeoutMs !== undefined) {
+    if (
+      typeof payload.timeoutMs !== "number" ||
+      !Number.isFinite(payload.timeoutMs) ||
+      payload.timeoutMs <= 0
+    ) {
+      throw createConnectorError(
+        "INVALID_ARGUMENTS",
+        "eval_script timeoutMs must be a positive finite number.",
+      );
     }
   }
 
@@ -416,6 +464,7 @@ export function createChromeConnectorClient(args?: {
     init?: RequestInit
   ) => Promise<Response>;
   request?: ChromeConnectorClient["request"];
+  timeoutMs?: number;
   token?: string;
   tokenPath?: string;
 }): ChromeConnectorClient {
@@ -424,6 +473,11 @@ export function createChromeConnectorClient(args?: {
   const endpoint =
     args?.endpoint ?? connectorEndpointForBrowser(browser);
   const fetchImpl = args?.fetchImpl ?? fetch;
+  const MAX_INT32_TIMEOUT_MS = 2_147_483_647;
+  const effectiveTimeoutMs =
+    typeof args?.timeoutMs === "number" && Number.isFinite(args.timeoutMs) && args.timeoutMs >= 1
+      ? Math.min(Math.trunc(args.timeoutMs), MAX_INT32_TIMEOUT_MS)
+      : DEFAULT_RPC_TIMEOUT_MS;
   const resolveToken = () =>
     args?.token ??
     (browser === "desktop" && process.env.NOLO_DESKTOP_BROWSER_CONNECTOR_TOKEN
@@ -433,6 +487,9 @@ export function createChromeConnectorClient(args?: {
     async request(action, payload) {
       validateChromeConnectorPayload(action, payload);
       const token = resolveToken();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
+      timer.unref?.();
       let response: Response;
       try {
         response = await fetchImpl(endpoint, {
@@ -442,13 +499,23 @@ export function createChromeConnectorClient(args?: {
             ...(token ? { "X-Nolo-Chrome-Connector-Token": token } : {}),
           },
           body: JSON.stringify({ action, payload }),
+          signal: controller.signal,
         });
       } catch (error) {
+        if (controller.signal.aborted) {
+          throw createConnectorError(
+            "CHROME_CONNECTOR_TIMEOUT",
+            `Chrome connector RPC request timed out after ${effectiveTimeoutMs}ms at ${endpoint}.`,
+            { cause: toErrorMessage(error), timeoutMs: effectiveTimeoutMs },
+          );
+        }
         throw createConnectorError(
           "CHROME_CONNECTOR_UNAVAILABLE",
           `Chrome connector RPC endpoint is unavailable at ${endpoint}.`,
           { cause: toErrorMessage(error) },
         );
+      } finally {
+        clearTimeout(timer);
       }
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data?.ok === false) {
@@ -501,7 +568,9 @@ export const REQUIRED_CHROME_CONNECTOR_FEATURES: Record<string, string[]> = {
 
 /** Features the runtime requires for an action; empty when the action needs none. */
 export function requiredFeaturesForConnectorAction(action: string): string[] {
-  return [...(REQUIRED_CHROME_CONNECTOR_FEATURES[action] ?? [])];
+  return Object.hasOwn(REQUIRED_CHROME_CONNECTOR_FEATURES, action)
+    ? [...REQUIRED_CHROME_CONNECTOR_FEATURES[action]!]
+    : [];
 }
 
 export type VerifiedChromeConnectorClient = ChromeConnectorClient & {
@@ -676,6 +745,9 @@ export function createVerifiedChromeConnectorClient(args?: {
         const code = (error as ChromeConnectorError)?.code;
         if (
           code === "CHROME_CONNECTOR_UNAVAILABLE" ||
+          code === "CHROME_CONNECTOR_TIMEOUT" ||
+          code === "EXTENSION_TIMEOUT" ||
+          code === "NATIVE_HOST_DISCONNECTED" ||
           code === "EXTENSION_DISCONNECTED" ||
           code === "UNAUTHORIZED"
         ) {
@@ -708,7 +780,9 @@ export async function executeChromeConnectorTool(args: {
   client?: ChromeConnectorClient;
   call: AgentRuntimeToolCallInput;
 }): Promise<AgentRuntimeToolResult> {
-  const action = CHROME_TOOL_ACTIONS[args.call.name];
+  const action = Object.hasOwn(CHROME_TOOL_ACTIONS, args.call.name)
+    ? CHROME_TOOL_ACTIONS[args.call.name]
+    : undefined;
   if (!action) {
     return {
       content: JSON.stringify({

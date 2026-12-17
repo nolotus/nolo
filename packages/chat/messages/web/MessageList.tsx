@@ -49,16 +49,12 @@ import {
 } from "chat/dialog/dialogPageRenderMode";
 import { useUserId } from "identity";
 import { useLocation, useNavigate } from "app-contracts/routing";
-import { AppRoutePaths } from "app/constants/routePaths";
 import { useLoopStopReason } from "./useLoopStopReason";
 import { LoopStopBadge } from "./LoopStopBadge";
 import { isHiddenOrchestratorToolMessage } from "../toolPresentation";
 import { isDuplicatedAgentRunStartReceipt } from "./agentRunStartReceipt";
 import { useAgentRunFixedAreaCoveredIds } from "chat/web/useAgentRunFixedAreaCoverage";
-import {
-  groupContextualNotices,
-  type ContextualNoticeGroup,
-} from "../contextualFragment";
+import { groupContextualNotices } from "../contextualFragment";
 import { extractTextFromContent } from "../extractTextFromContent";
 import { toolMessageNeedsDefaultExpansion } from "../toolPresentation";
 import {
@@ -319,6 +315,7 @@ const MessagesList: React.FC<MessagesListProps> = ({
   // RAF 节流 id
   const rafIdRef = useRef<number | null>(null);
   const initialScrollRafRef = useRef<number | null>(null);
+  const shadowRafRef = useRef<number | null>(null);
   const scrollStateRef = useRef(createMessageScrollState());
   const spacerRef = useRef<HTMLDivElement>(null);
   const anchoredRowRef = useRef<HTMLElement | null>(null);
@@ -451,6 +448,10 @@ const MessagesList: React.FC<MessagesListProps> = ({
         cancelAnimationFrame(initialScrollRafRef.current);
         initialScrollRafRef.current = null;
       }
+      if (shadowRafRef.current !== null) {
+        cancelAnimationFrame(shadowRafRef.current);
+        shadowRafRef.current = null;
+      }
     };
   }, []);
 
@@ -494,7 +495,13 @@ const MessagesList: React.FC<MessagesListProps> = ({
       currentScroller.scrollTop = prevScrollTop + heightDiff;
       // prepend 后 scrollTop 已改变（已离开顶部），data-top-scroll 也已变；
       // 这里需要主动刷新一次，否则 mask 不会及时出现。
-      requestAnimationFrame(updateScrollShadowAttrs);
+      if (shadowRafRef.current !== null) {
+        cancelAnimationFrame(shadowRafRef.current);
+      }
+      shadowRafRef.current = requestAnimationFrame(() => {
+        shadowRafRef.current = null;
+        updateScrollShadowAttrs();
+      });
     });
   }, [dispatch, dialogId, currentDialogConfig?.dbKey, getScroller, updateScrollShadowAttrs]);
 

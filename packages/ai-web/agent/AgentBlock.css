@@ -331,30 +331,6 @@
           transform: translateY(-1px);
         }
 
-        /* 收藏按钮：固定 40x40，不悬浮 */
-        .agent__fav-btn {
-          width: 40px;
-          height: var(--control-md);
-          min-width: 40px;
-          border-radius: var(--radius-sm);
-          background: var(--surfaceInteractive, var(--backgroundTertiary));
-          box-shadow: inset 0 0 0 1px var(--borderSubtle);
-          border: none;
-          padding: 0;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--textTertiary);
-          transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
-          flex-shrink: 0;
-        }
-
-        .agent__fav-btn:hover {
-          background: var(--surfaceInteractiveHover, var(--background));
-          color: var(--primary);
-        }
-
         .agent-exit {
           opacity: 0;
           transform: scale(0.98);
@@ -400,11 +376,6 @@
             font-size: var(--fontSize-base) !important;
             width: auto !important;
             padding: 0 24px !important;
-          }
-          .agent__fav-btn {
-            width: 48px;
-            min-width: 48px;
-            height: 48px;
           }
         }
       

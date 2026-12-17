@@ -17,10 +17,17 @@ export function normalizeNonNegativeMs(
   value: unknown,
   fallbackMs: number,
 ): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0
-    ? Math.round(parsed)
-    : Math.round(Number(fallbackMs)) || 0;
+  const fallback = Number.isFinite(fallbackMs) ? Math.round(fallbackMs) : 0;
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? Math.round(value) : fallback;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : fallback;
+  }
+  return fallback;
 }
 
 /**
@@ -41,12 +48,14 @@ export function parseRetryAfterHeaderMs(
   if (Number.isFinite(seconds)) {
     // Negative delta-seconds are invalid Retry-After; do not Date.parse them.
     if (seconds < 0) return null;
-    return Math.round(seconds * 1_000);
+    const ms = Math.round(seconds * 1_000);
+    return Number.isFinite(ms) ? ms : null;
   }
 
   const parsedDateMs = Date.parse(trimmed);
   if (Number.isFinite(parsedDateMs)) {
-    return Math.max(0, parsedDateMs - nowMs);
+    const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    return Math.max(0, parsedDateMs - safeNowMs);
   }
 
   return null;

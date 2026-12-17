@@ -14,6 +14,45 @@ declare module "react" {
   }
 }
 
+const ALLOWED_LINK_PROTOCOLS = new Set(["http", "https", "mailto", "tel"]);
+
+/**
+ * 校验并规范化 LinkModal 输入的 URL，拒绝 javascript:/vbscript:/data:/file: 等危险协议，
+ * 允许 http(s)/mailto/tel、相对路径、锚点、protocol-relative 以及裸域名（含 host:port）。
+ */
+export function sanitizeLinkModalUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.replace(/[\u0000-\u0020]+/g, "");
+  if (!normalized) return null;
+  if (
+    normalized.startsWith("//") ||
+    normalized.startsWith("/") ||
+    normalized.startsWith("#") ||
+    normalized.startsWith("?") ||
+    normalized.startsWith("./") ||
+    normalized.startsWith("../")
+  ) {
+    return trimmed;
+  }
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(normalized);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (ALLOWED_LINK_PROTOCOLS.has(scheme)) {
+      return trimmed;
+    }
+    // 允许 example.com:8080/path 形式的裸 host:port
+    if (
+      scheme.includes(".") &&
+      /^:\d+(?:[/?#]|$)/.test(normalized.slice(schemeMatch[1].length))
+    ) {
+      return trimmed;
+    }
+    return null;
+  }
+  return trimmed;
+}
+
 interface LinkModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -47,12 +86,14 @@ export const LinkModal: React.FC<LinkModalProps> = ({
     }
   }, [initialUrl, isOpen]);
 
+  const safeUrl = sanitizeLinkModalUrl(url);
+
   const handleConfirm = useCallback(() => {
-    if (url.trim()) {
-      onConfirm(url.trim());
+    if (safeUrl) {
+      onConfirm(safeUrl);
       onClose();
     }
-  }, [url, onConfirm, onClose]);
+  }, [safeUrl, onConfirm, onClose]);
 
   const handleRemove = useCallback(() => {
     onRemove();
@@ -110,7 +151,7 @@ export const LinkModal: React.FC<LinkModalProps> = ({
           <Button onClick={onClose} variant="secondary" size="small">
             {t("common.cancel", "取消")}
           </Button>
-          <Button onClick={handleConfirm} size="small" disabled={!url.trim()}>
+          <Button onClick={handleConfirm} size="small" disabled={!safeUrl}>
             {isEditing ? t("common.save", "保存") : t("common.add", "添加")}
           </Button>
         </div>

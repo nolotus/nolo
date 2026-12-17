@@ -12,12 +12,6 @@ export type ContentKeyType =
   | "other"
   | "unknown";
 
-export interface TopBarProps {
-  toggleSidebar?: () => void;
-  isSidebarOpen?: boolean;
-  hasRail?: boolean;
-}
-
 export const formatObjectAssistantShortcutHint = (isMac: boolean): string =>
   isMac ? "⌘J" : "Ctrl+J";
 
@@ -26,41 +20,32 @@ export const formatObjectAssistantTooltip = (
   isMac: boolean,
 ): string => `${label} (${formatObjectAssistantShortcutHint(isMac)})`;
 
+const OBJECT_ASSISTANT_LABEL_KEYS: Partial<
+  Record<ContentKeyType, readonly [string, string, string, string]>
+> = {
+  app: ["showAppAssistant", "打开应用 AI", "hideAppAssistant", "隐藏应用 AI"],
+  page: ["showDocAssistant", "打开文档 AI", "hideDocAssistant", "隐藏文档 AI"],
+  meta: ["showTableAssistant", "打开表格 AI", "hideTableAssistant", "隐藏表格 AI"],
+  image: ["showImageAssistant", "打开图片 AI", "hideImageAssistant", "隐藏图片 AI"],
+  file: ["showFileAssistant", "打开文件 AI", "hideFileAssistant", "隐藏文件 AI"],
+};
+
+const DEFAULT_ASSISTANT_LABEL_KEYS = [
+  "showAssistant",
+  "打开页面 AI",
+  "hideAssistant",
+  "隐藏页面 AI",
+] as const;
+
 export const getObjectAssistantLabels = (
   t: (key: string, fallback?: string) => string,
   type: ContentKeyType,
   isMac = false,
 ) => {
-  let open: string;
-  let hide: string;
-
-  switch (type) {
-    case "app":
-      open = t("showAppAssistant", "打开应用 AI");
-      hide = t("hideAppAssistant", "隐藏应用 AI");
-      break;
-    case "page":
-      open = t("showDocAssistant", "打开文档 AI");
-      hide = t("hideDocAssistant", "隐藏文档 AI");
-      break;
-    case "meta":
-      open = t("showTableAssistant", "打开表格 AI");
-      hide = t("hideTableAssistant", "隐藏表格 AI");
-      break;
-    case "image":
-      open = t("showImageAssistant", "打开图片 AI");
-      hide = t("hideImageAssistant", "隐藏图片 AI");
-      break;
-    case "file":
-      open = t("showFileAssistant", "打开文件 AI");
-      hide = t("hideFileAssistant", "隐藏文件 AI");
-      break;
-    default:
-      open = t("showAssistant", "打开页面 AI");
-      hide = t("hideAssistant", "隐藏页面 AI");
-      break;
-  }
-
+  const [openKey, openFallback, hideKey, hideFallback] =
+    OBJECT_ASSISTANT_LABEL_KEYS[type] ?? DEFAULT_ASSISTANT_LABEL_KEYS;
+  const open = t(openKey, openFallback);
+  const hide = t(hideKey, hideFallback);
   const shortcutHint = formatObjectAssistantShortcutHint(isMac);
   return {
     open,

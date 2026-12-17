@@ -8,6 +8,8 @@ const XHS_COOKIE_PATTERN = /\b(a1|web_session|webId|galaxy_sessionid|customerCli
 
 const XHS_URL_TOKEN_PATTERN = /([?&])xsec_token=[^&#]*/gi;
 
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 /**
  * Recursively redact XHS-sensitive values from any JSON-serializable object.
  * Redacts:
@@ -23,6 +25,7 @@ export function redactXhsSensitiveValue(value: unknown): unknown {
   if (value && typeof value === "object") {
     const redacted: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
       if (XHS_SENSITIVE_KEY_PATTERN.test(key)) {
         redacted[key] = "[REDACTED]";
       } else {
@@ -52,6 +55,7 @@ export function redactXhsSensitiveValue(value: unknown): unknown {
  * Useful for assertions in tests.
  */
 export function containsSensitiveValue(text: string): boolean {
+  if (typeof text !== "string") return false;
   XHS_COOKIE_PATTERN.lastIndex = 0;
   if (XHS_COOKIE_PATTERN.test(text)) {
     XHS_COOKIE_PATTERN.lastIndex = 0;

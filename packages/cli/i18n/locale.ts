@@ -7,7 +7,7 @@ type EnvLike = Record<string, string | undefined>;
 export function parseCliLocale(raw: string | undefined): CliLocale | null {
   const normalized = raw?.trim().toLowerCase();
   if (!normalized) return null;
-  if (ZH_PATTERNS.test(normalized)) return "zh";
+  if (ZH_PATTERNS.test(normalized) || normalized === "chinese") return "zh";
   if (normalized === "en" || normalized.startsWith("en")) return "en";
   return null;
 }
@@ -19,10 +19,13 @@ function detectLocaleFromEnv(env: EnvLike): CliLocale | null {
   if (explicit) return explicit;
   const candidates = [env.LC_ALL, env.LC_CTYPE, env.LANG].filter(Boolean);
   for (const candidate of candidates) {
-    if (ZH_PATTERNS.test(candidate!)) return "zh";
-    if (candidate && !candidate.startsWith("C.") && !candidate.startsWith("POSIX")) {
-      return "en";
+    const trimmed = candidate!.trim();
+    const upper = trimmed.toUpperCase();
+    if (!trimmed || upper === "C" || upper.startsWith("C.") || upper.startsWith("POSIX")) {
+      continue;
     }
+    if (ZH_PATTERNS.test(trimmed)) return "zh";
+    return "en";
   }
   return null;
 }

@@ -50,14 +50,7 @@ function cleanSummaryText(value: string): string {
     .trim();
 }
 
-function formatStructuredSummary(
-  summary: Record<string, unknown>,
-  toolName?: string
-): string {
-  const total = asOptionalFiniteNumber(summary.total);
-  const succeeded = asOptionalFiniteNumber(summary.succeeded);
-  const failed = asOptionalFiniteNumber(summary.failed);
-
+function formatStructuredSummary(summary: Record<string, unknown>): string {
   const compactPairs = Object.entries(summary)
     .flatMap(([key, value]) =>
       typeof value === "string" ||
@@ -138,9 +131,9 @@ export function resolveAgentRunStatusLabel(
   translate?: AgentRunToolTranslate,
 ): string {
   const key = asTrimmedString(status);
-  const entry =
-    AGENT_RUN_STATUS_LABELS[key] ??
-    AGENT_RUN_STATUS_KIND_LABELS[resolveAgentRunStatusKind(key)];
+  const entry = Object.hasOwn(AGENT_RUN_STATUS_LABELS, key)
+    ? AGENT_RUN_STATUS_LABELS[key]
+    : AGENT_RUN_STATUS_KIND_LABELS[resolveAgentRunStatusKind(key)];
   const t = translate ?? ((_k, fb) => fb);
   const value = asOptionalTrimmedString(t(entry.key, entry.fallback));
   return value && value !== entry.key ? value : entry.fallback;
@@ -161,7 +154,10 @@ export function resolveAgentRunActionLabel(
   translate?: AgentRunToolTranslate,
 ): string {
   const raw = asTrimmedString(action);
-  const entry = raw ? AGENT_RUN_ACTION_I18N[raw] : undefined;
+  const entry =
+    raw && Object.hasOwn(AGENT_RUN_ACTION_I18N, raw)
+      ? AGENT_RUN_ACTION_I18N[raw]
+      : undefined;
   if (!entry) return raw;
   const t = translate ?? ((_k, fb) => fb);
   const value = asOptionalTrimmedString(t(entry.key, entry.fallback));
@@ -355,7 +351,7 @@ export function normalizeToolDisplaySummary(
 
   if (isRecord(summary)) {
     const structured = cleanSummaryText(
-      formatStructuredSummary(summary, toolName)
+      formatStructuredSummary(summary)
     );
     if (structured) return structured;
   }

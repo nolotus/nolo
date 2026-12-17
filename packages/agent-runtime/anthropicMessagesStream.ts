@@ -44,6 +44,7 @@ const mergeUsage = (target: JsonRecord, source: unknown): JsonRecord => {
   if (!isJsonRecord(source)) return target;
   const next = { ...target };
   for (const [key, value] of Object.entries(source)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
     // message_delta.usage 里的 null 表示「本帧未给」，不能覆盖 message_start 的值。
     if (value === null || value === undefined) continue;
     next[key] = value;
@@ -156,7 +157,9 @@ export async function aggregateAnthropicMessageStream(
         const errorType = typeof error.type === "string" ? error.type : "";
         streamError = {
           ok: false,
-          status: ANTHROPIC_STREAM_ERROR_STATUS[errorType] ?? 500,
+          status: Object.prototype.hasOwnProperty.call(ANTHROPIC_STREAM_ERROR_STATUS, errorType)
+            ? ANTHROPIC_STREAM_ERROR_STATUS[errorType]!
+            : 500,
           body: { type: "error", error },
         };
         return;

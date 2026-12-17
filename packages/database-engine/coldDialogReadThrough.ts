@@ -87,7 +87,11 @@ export function mergeMessagesWithColdDialogArchive<T extends { _key: string }>(
   const archiveRoot = resolveColdDialogArchiveRoot(options.archiveRootDir);
   const coldRecords = safeReadColdDialogRecords(archiveRoot, dialogId);
   const limit = isPositiveLimit(options.limit) ? Math.floor(options.limit) : null;
-  if (coldRecords.length === 0) return hotMessages;
+  if (coldRecords.length === 0) {
+    return limit !== null && hotMessages.length > limit
+      ? hotMessages.slice(0, limit)
+      : hotMessages;
+  }
 
   const beforeKey = options.beforeKey ?? null;
   let coldMaxKey: string | null = null;
@@ -162,15 +166,15 @@ export async function* iterateDialogMessagesNewestFirstWithColdFallback(
     ...(beforeKey ? { lt: beforeKey } : { lte: end }),
   };
 
-  let iterator = db.iterator(iteratorOptions);
-  if (iterator && typeof iterator.then === "function") {
-    iterator = await iterator;
-  }
-
   const enabled = options.enabled ?? isColdDialogReadThroughEnabled();
   const coldRecords = enabled
     ? safeReadColdDialogRecords(resolveColdDialogArchiveRoot(options.archiveRootDir), dialogId)
     : [];
+
+  let iterator = db.iterator(iteratorOptions);
+  if (iterator && typeof iterator.then === "function") {
+    iterator = await iterator;
+  }
 
   if (coldRecords.length === 0) {
     for await (const [rawKey, value] of iterateIteratorBatched(iterator as NextvCapableIterator, 64)) {

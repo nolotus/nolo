@@ -114,12 +114,25 @@ export function createTableRowSyncAdapter(deps: TableRowSyncAdapterDeps) {
     return sync.withNextMutation(
       { actorId: input.actorId, dbKey },
       async (entry: ProtectedSyncOutboxEntry) => {
-        const origin = entry.authorityServer.replace(/\/+$/, "");
-        if (!entry.baseRevision || !entry.authorityEpoch || !entry.payload) {
+        const rawOrigin =
+          typeof entry.authorityServer === "string"
+            ? entry.authorityServer.trim().replace(/\/+$/, "")
+            : "";
+        let validOrigin = false;
+        try {
+          const parsedOrigin = new URL(rawOrigin);
+          validOrigin =
+            (parsedOrigin.protocol === "http:" || parsedOrigin.protocol === "https:") &&
+            parsedOrigin.hostname.length > 0;
+        } catch {
+          validOrigin = false;
+        }
+        const origin = rawOrigin;
+        if (!validOrigin || !entry.baseRevision || !entry.authorityEpoch || !entry.payload) {
           return {
             outcome: "blocked",
             reason: "INVALID_REQUEST",
-            detail: "Missing baseRevision, authorityEpoch, or patch payload.",
+            detail: "Missing or invalid authorityServer, baseRevision, authorityEpoch, or patch payload.",
           };
         }
         let response: Response;

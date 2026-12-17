@@ -1,7 +1,9 @@
+import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { isPidGone, type RunRecord } from "../agentRunControl";
 import type { TuiState } from "./sessionTypes";
+import { leaveAltScreen } from "./tuiRawInput";
 
 /** Restart is an idle-only process replacement, never a task migration. */
 export function getRestartBlocker(state: TuiState, checks: {
@@ -52,13 +54,108 @@ export function buildRestartArgv(args: {
     : [args.executable, ...args.execArgv, args.entrypoint, "tui"];
 }
 
-export function replaceTuiProcess(executable: string, argv: string[], env: NodeJS.ProcessEnv,
-  execve: (file: string, args: string[], env: NodeJS.ProcessEnv) => void = process.execve!,
-): void {
+export type ReplaceTuiProcessDeps = {
+  platform?: NodeJS.Platform;
+  execve?: (file: string, args: string[], env: NodeJS.ProcessEnv) => void;
+  spawnSync?: (
+    file: string,
+    args: string[],
+    options: { stdio: "inherit"; env: NodeJS.ProcessEnv; windowsHide: boolean },
+  ) => { status: number | null; signal: NodeJS.Signals | null; error?: Error };
+  exit?: (code: number) => never;
+  releaseTerminal?: () => void;
+};
+
+export function isRestartSupported(
+  platform: NodeJS.Platform = process.platform,
+  hasExecve: boolean = typeof process.execve === "function",
+): boolean {
+  return platform === "win32" || hasExecve;
+}
+
+function isExecveUnavailableError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"
+  );
+}
+
+function defaultReleaseTerminal(): void {
   try {
-    execve(executable, argv, env);
+    leaveAltScreen(process.stdout);
+  } catch {
+    /* best-effort terminal handoff */
+  }
+  if (process.stdin.isTTY) {
+    try {
+      process.stdin.setRawMode?.(false);
+    } catch {
+      /* best-effort raw mode reset */
+    }
+  }
+  try {
+    process.stdin.pause();
+  } catch {
+    /* best-effort stdin pause */
+  }
+}
+
+function wrapRestartError(env: NodeJS.ProcessEnv, error: unknown): Error {
+  return new Error(
+    `原地重启失败；未启动新进程。对话 ${env.NOLO_DIALOG_ID || "(new)"}；cwd ${env.NOLO_CWD}；${String(error)}`,
+    { cause: error },
+  );
+}
+
+export function replaceTuiProcess(
+  executable: string,
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  execveOrDeps?:
+    | ((file: string, args: string[], env: NodeJS.ProcessEnv) => void)
+    | ReplaceTuiProcessDeps,
+): void {
+  const explicitExecve = typeof execveOrDeps === "function" ? execveOrDeps : execveOrDeps?.execve;
+  const deps: ReplaceTuiProcessDeps =
+    typeof execveOrDeps === "function" ? { execve: execveOrDeps } : (execveOrDeps ?? {});
+  const platform = deps.platform ?? process.platform;
+  const execveFn = explicitExecve ?? process.execve;
+  const spawnSyncFn = deps.spawnSync ?? nodeSpawnSync;
+  const exitFn = deps.exit ?? ((code: number) => process.exit(code));
+  const releaseTerminal = deps.releaseTerminal ?? defaultReleaseTerminal;
+
+  const runSpawnFallback = () => {
+    releaseTerminal();
+    const spawnArgs = argv.slice(1);
+    const result = spawnSyncFn(executable, spawnArgs, {
+      stdio: "inherit",
+      env,
+      windowsHide: false,
+    });
+    if (result.error) {
+      throw wrapRestartError(env, result.error);
+    }
+    exitFn(result.status ?? 0);
+  };
+
+  // On Windows, process.execve is unavailable (Bun/Node throw
+  // ERR_FEATURE_UNAVAILABLE_ON_PLATFORM). Hand off the terminal cleanly and
+  // spawn the replacement process synchronously unless the caller explicitly
+  // injected an execve implementation.
+  if (!explicitExecve && (platform === "win32" || typeof execveFn !== "function")) {
+    runSpawnFallback();
+    return;
+  }
+
+  try {
+    execveFn!(executable, argv, env);
   } catch (error) {
-    throw new Error(`原地重启失败；未启动新进程。对话 ${env.NOLO_DIALOG_ID || "(new)"}；cwd ${env.NOLO_CWD}；${String(error)}`, { cause: error });
+    if (isExecveUnavailableError(error)) {
+      runSpawnFallback();
+      return;
+    }
+    throw wrapRestartError(env, error);
   }
 }
 
@@ -70,7 +167,7 @@ export function captureRestartExecutable(executable: string, invocation: string,
   realpath: (path: string) => string = realpathSync,
 ): string {
   const candidate = isAbsolute(invocation) ? invocation
-    : invocation.includes("/") ? resolve(invocation) : lookup(invocation);
+    : (invocation.includes("/") || invocation.includes("\\")) ? resolve(invocation) : lookup(invocation);
   try {
     if (candidate && realpath(candidate) === realpath(executable)) return candidate;
   } catch { /* Unverifiable invocation: retain the known executable. */ }

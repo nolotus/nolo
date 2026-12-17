@@ -1,8 +1,6 @@
 // 文件路径: ai/chat/streamReader.native.ts
 // React Native 版流式读取器 - 使用 react-native-sse
 
-import EventSource from 'react-native-sse';
-
 export interface StreamReaderOptions {
     response: Response;
     signal?: AbortSignal;
@@ -28,4 +26,24 @@ export async function readStream(options: StreamReaderOptions): Promise<void> {
  */
 export function supportsReadableStream(): boolean {
     return false;
+}
+
+export function linkAbortController(parentSignal?: AbortSignal): {
+    controller: AbortController;
+    dispose: () => void;
+} {
+    const controller = new AbortController();
+    if (!parentSignal) {
+        return { controller, dispose: () => {} };
+    }
+    if (parentSignal.aborted) {
+        controller.abort(parentSignal.reason);
+        return { controller, dispose: () => {} };
+    }
+    const onParentAbort = () => controller.abort(parentSignal.reason);
+    parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    return {
+        controller,
+        dispose: () => parentSignal.removeEventListener("abort", onParentAbort),
+    };
 }

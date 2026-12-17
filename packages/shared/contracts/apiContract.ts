@@ -136,6 +136,7 @@ export function apiStatusFromErrorCode(code: string): number {
   if (code === "not_found") return 404;
   if (code === "invalid_input") return 400;
   if (code === "timeout") return 408;
+  if (code === "CLIENT_UPGRADE_REQUIRED") return 426;
   if (code === "aborted") return 499;
   return 500;
 }
@@ -345,7 +346,10 @@ export function interpolateContractPath(
   const resolvedPath = path.replace(PATH_PARAM_RE, (_full, key: string) => {
     const hasOwn = record !== undefined && Object.prototype.hasOwnProperty.call(record, key);
     const raw = hasOwn ? record[key] : undefined;
-    if (typeof raw === "number" && !Number.isFinite(raw)) {
+    if (
+      (typeof raw === "number" && !Number.isFinite(raw)) ||
+      (typeof raw === "object" && raw !== null)
+    ) {
       missingParam ??= key;
       return "";
     }
@@ -419,10 +423,13 @@ export async function callApiProcedure<TInput, TOutput>(
     ...(options.headers ?? {}),
   };
 
-  const hasTimeout =
+  const MAX_TIMEOUT_MS = 2_147_483_647;
+  const effectiveTimeoutMs =
     typeof options.timeoutMs === "number" &&
     Number.isFinite(options.timeoutMs) &&
-    options.timeoutMs > 0;
+    options.timeoutMs > 0
+      ? Math.min(options.timeoutMs, MAX_TIMEOUT_MS)
+      : undefined;
 
   let timedOut = false;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -430,7 +437,7 @@ export async function callApiProcedure<TInput, TOutput>(
   let onCallerAbort: (() => void) | undefined;
   let effectiveSignal: AbortSignal | undefined = options.signal;
 
-  if (hasTimeout) {
+  if (effectiveTimeoutMs !== undefined) {
     controller = new AbortController();
     effectiveSignal = controller.signal;
     if (options.signal) {
@@ -445,9 +452,9 @@ export async function callApiProcedure<TInput, TOutput>(
       timeoutId = setTimeout(() => {
         timedOut = true;
         controller!.abort(
-          new DOMException(`Request timed out after ${options.timeoutMs}ms`, "TimeoutError"),
+          new DOMException(`Request timed out after ${effectiveTimeoutMs}ms`, "TimeoutError"),
         );
-      }, options.timeoutMs);
+      }, effectiveTimeoutMs);
     }
   }
 
@@ -614,7 +621,10 @@ export async function callApiProcedure<TInput, TOutput>(
       createApiError({
         code: isApiErrorCode(err?.code) ? err.code : apiErrorCodeFromStatus(response.status),
         message: typeof err?.message === "string" ? err.message : `HTTP ${response.status}`,
-        status: typeof err?.status === "number" ? err.status : response.status,
+        status:
+          typeof err?.status === "number" && Number.isFinite(err.status) && err.status >= 0
+            ? err.status
+            : response.status,
         ...(err?.details !== undefined ? { details: err.details } : {}),
       }),
     );

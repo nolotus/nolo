@@ -26,9 +26,16 @@ export async function readIteratorWindow(
 ): Promise<void> {
   const resolveBatchSize = () => {
     const raw = typeof options.batchSize === "function" ? options.batchSize() : (options.batchSize ?? 64);
-    return Math.max(1, Math.min(raw, 512));
+    if (typeof raw !== "number" || !Number.isFinite(raw)) return 64;
+    return Math.max(1, Math.min(Math.trunc(raw), 512));
   };
-  const maxEntries = options.maxEntries ?? Number.POSITIVE_INFINITY;
+  const rawMaxEntries = options.maxEntries;
+  const maxEntries =
+    rawMaxEntries === undefined
+      ? Number.POSITIVE_INFINITY
+      : typeof rawMaxEntries === "number" && !Number.isNaN(rawMaxEntries)
+        ? (Number.isFinite(rawMaxEntries) ? Math.floor(rawMaxEntries) : rawMaxEntries)
+        : 0;
   let emitted = 0;
   let usedForAwait = false;
 
@@ -83,7 +90,11 @@ export async function* iterateIteratorBatched(
   iterator: NextvCapableIterator,
   batchSize = 256,
 ): AsyncIterableIterator<[string, unknown]> {
-  const size = Math.max(1, Math.min(batchSize, 512));
+  const size =
+    typeof batchSize === "number" && Number.isFinite(batchSize)
+      ? Math.max(1, Math.min(Math.trunc(batchSize), 512))
+      : 256;
+  let usedForAwait = false;
   try {
     if (typeof iterator.nextv === "function") {
       while (true) {
@@ -95,11 +106,16 @@ export async function* iterateIteratorBatched(
       }
       return;
     }
+    usedForAwait = true;
     for await (const entry of iterator) {
       yield entry;
     }
   } finally {
-    await iterator.close?.();
+    if (typeof iterator.close === "function") {
+      await iterator.close();
+    } else if (!usedForAwait && typeof iterator.return === "function") {
+      await iterator.return();
+    }
   }
 }
 

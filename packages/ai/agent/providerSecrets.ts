@@ -13,14 +13,18 @@ function readLocalSecrets(): Record<string, string> {
   if (typeof localStorage === "undefined") return {};
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
-    return value && typeof value === "object" ? value : {};
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch {
     return {};
   }
 }
 
 export function getLocalProviderSecret(presetId: string): string | null {
-  return readLocalSecrets()[providerSecretKey(presetId)] ?? null;
+  const secrets = readLocalSecrets();
+  const key = providerSecretKey(presetId);
+  if (!Object.prototype.hasOwnProperty.call(secrets, key)) return null;
+  const val = secrets[key];
+  return typeof val === "string" ? val : null;
 }
 
 export async function getServerProviderSecret(args: {

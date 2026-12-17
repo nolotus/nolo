@@ -22,11 +22,13 @@ import {
 } from "app/utils/desktopActionGateChannel";
 
 const DesktopActionGateDialog = lazy(() => import("app/components/DesktopActionGateDialog"));
+const DesktopDockBridge = lazy(() => import("../components/DesktopDockBridge"));
+const DesktopUpdateNotifier = lazy(() => import("app/components/DesktopUpdateNotifier"));
 
 import { useAccountSessionService, useAppDispatch } from "app/store";
 import { isCloudEdition, useIdentity } from "identity";
 import { detectSite } from "./siteConstants";
-import { getIsDesktopApp, getIsDesktopUiPreview } from "app/utils/env";
+import { getIsDesktopApp, getIsDesktopUiPreview, isDesktopApp } from "app/utils/env";
 import { ClientLocalePending, ClientLocaleScopeContext, clientLocaleScope, useClientLocaleGate, useClientLocaleScopeReader } from "app/i18n/clientLocaleGate";
 import { getSettings } from "app/settings/settingSlice";
 import { isNonApiSiteHostname } from "app/settings/serverBootstrap";
@@ -37,18 +39,13 @@ import {
   fetchSpace,
   fetchSpaceSidebarState,
 } from "create/space/spaceThunks";
-import {
-  selectCurrentSpaceId,
-} from "create/space/spaceCurrentSelectors";
 import { isSpaceMembershipRemoteUnavailableError } from "create/space/member/isSpaceMembershipRemoteUnavailableError";
 import { useSystemTheme } from "app/theme/useSystemTheme";
 import GlobalThemeController from "app/theme/GlobalThemeController";
 import "app/theme/theme-ui.css";
 import { legacySettingRoutes, settingRoutes } from "app/settings/routes";
-import { isDesktopApp } from "app/utils/env";
 import { useDesktopLocalConnectorAutostart } from "app/hooks/useDesktopLocalConnectorAutostart";
 import { useNewMessageNotification } from "app/hooks/useNewMessageNotification";
-import { useDesktopDockBridge } from "app/hooks/useDesktopDockBridge";
 import {
   decideSpaceInitialization,
   resolveSpaceBootActorId,
@@ -68,15 +65,6 @@ interface AppProps {
 
 type BackgroundState = {
   backgroundLocation?: RouterLocation;
-};
-
-/**
- * Dock 桥接的挂载点：只有桌面壳才挂，web 侧连 store 订阅都不建立（零副作用）。
- * 组件本身不渲染任何内容。
- */
-const DesktopDockBridge: React.FC = () => {
-  useDesktopDockBridge();
-  return null;
 };
 
 export default function App({ hostname, manageClientLocales = false, guestLocaleEligible = detectSite(hostname) === "default", desktopShell = false, initialRoutes }: AppProps) {
@@ -177,7 +165,15 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
     // 用户信息 + 空间初始化（不包含收藏，避免 favoritesInitialized 变化触发重复执行）
     (async () => {
       let __initPerf: { start(l: string): void; end(l: string): void } | null = null;
-      if (typeof window !== "undefined" && localStorage.getItem("debugPerf") === "1") {
+      let debugPerfEnabled = false;
+      if (typeof window !== "undefined") {
+        try {
+          debugPerfEnabled = window.localStorage.getItem("debugPerf") === "1";
+        } catch {
+          debugPerfEnabled = false;
+        }
+      }
+      if (debugPerfEnabled) {
         const w = window as unknown as Record<string, unknown>;
         if (!w.__appInitPerf) {
           const marks: Record<string, number> = {};
@@ -359,7 +355,12 @@ export default function App({ hostname, manageClientLocales = false, guestLocale
       {locale.ready ? (
         <>
           <Toaster />
-          {getIsDesktopApp() ? <DesktopDockBridge /> : null}
+          {getIsDesktopApp() ? (
+            <Suspense fallback={null}>
+              <DesktopDockBridge />
+              <DesktopUpdateNotifier />
+            </Suspense>
+          ) : null}
           {hasPendingActionGate ? (
             <Suspense fallback={null}>
               <DesktopActionGateDialog />

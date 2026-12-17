@@ -171,8 +171,22 @@ const toRecallItem = (
   inThisDialog,
 });
 
+const safeHeadEnd = (text: string, end: number): number => {
+  if (end <= 0) return 0;
+  if (end >= text.length) return text.length;
+  const prev = text.charCodeAt(end - 1);
+  return prev >= 0xd800 && prev <= 0xdbff ? end - 1 : end;
+};
+
+const safeTailStart = (text: string, start: number): number => {
+  if (start <= 0) return 0;
+  if (start >= text.length) return text.length;
+  const code = text.charCodeAt(start);
+  return code >= 0xdc00 && code <= 0xdfff ? start + 1 : start;
+};
+
 const clip = (text: string, max: number): string =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  text.length <= max ? text : `${text.slice(0, safeHeadEnd(text, max - 1))}…`;
 
 /** 单条来源引用的字符上限：够定位（前缀含 dialog/message 段），又不至于吃掉整行。 */
 export const WORK_CONTEXT_SOURCE_MAX_CHARS = 60;
@@ -182,9 +196,10 @@ const MIN_GOAL_CHARS = 24;
 /** 中间省略：长来源引用保留首尾（首部定位 dialog，尾部定位 message）。 */
 const clipMiddle = (text: string, max: number): string => {
   if (text.length <= max) return text;
-  const head = Math.ceil((max - 1) / 2);
-  const tail = max - 1 - head;
-  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+  const head = safeHeadEnd(text, Math.ceil((max - 1) / 2));
+  const tail = max - 1 - Math.ceil((max - 1) / 2);
+  const tailStart = safeTailStart(text, text.length - tail);
+  return `${text.slice(0, head)}…${text.slice(tailStart)}`;
 };
 
 const renderItemLine = (item: WorkContextRecallItem): string => {
@@ -246,7 +261,10 @@ export const recallWorkContextBlock = async (
     spaceId: input.spaceId ?? null,
     dialogId,
   };
-  const now = input.now ?? Date.now();
+  const now =
+    typeof input.now === "number" && Number.isFinite(input.now)
+      ? input.now
+      : Date.now();
   const relatedQuery = input.relatedQuery?.trim();
   const relatedQueryLower = relatedQuery ? relatedQuery.toLowerCase() : "";
   const relatedQueryHasNewline = relatedQueryLower.includes("\n");

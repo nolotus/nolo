@@ -9,14 +9,17 @@ export function useElementSizeVar(
     getSize: (rect: DOMRectReadOnly) => number = defaultGetSize
 ) {
     useEffect(() => {
-        if (typeof window === "undefined") return;
+        if (typeof window === "undefined" || typeof ResizeObserver === "undefined") return;
         const el = ref.current;
         if (!el) return;
 
         const observer = new ResizeObserver((entries) => {
             const entry = entries[0];
+            if (!entry) return;
             const size = getSize(entry.contentRect);
-            document.documentElement.style.setProperty(cssVarName, `${size}px`);
+            if (Number.isFinite(size)) {
+                document.documentElement.style.setProperty(cssVarName, `${size}px`);
+            }
         });
 
         observer.observe(el);

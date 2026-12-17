@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { extractCustomId } from "core/prefix";
+import { readCacheCreationInputTokens, readCacheReadInputTokens } from "ai/token/cacheTokenFields";
 import { resolveObservedSpeed } from "ai/token/observedSpeedResolver";
 import { normalizeTimingMs } from "ai/token/providerCallTiming";
 import { fetchUsageRecordsPage } from "ai/token/usageApi";
@@ -50,11 +51,7 @@ function finiteNonNegative(value: unknown): number {
 }
 
 function readCachedTokens(record: Record<string, unknown>): number {
-  const raw =
-    record.cache_read_input_tokens ??
-    record.cached_tokens ??
-    record.prompt_cache_hit_tokens;
-  return finiteNonNegative(raw);
+  return readCacheReadInputTokens(record) || finiteNonNegative(record.cached_tokens);
 }
 
 function findDialogKeyPositional(args: string[]): string | undefined {
@@ -401,7 +398,7 @@ export async function runDialogUsageCommand(
       0,
     );
     const cacheCreationTokens = collected.records.reduce(
-      (sum, r) => sum + finiteNonNegative((r as any).cache_creation_input_tokens),
+      (sum, r) => sum + readCacheCreationInputTokens(r),
       0,
     );
     const totalCost = collected.records.reduce(
@@ -428,7 +425,7 @@ export async function runDialogUsageCommand(
           cacheCreationTokens,
           outputTokens,
           totalTokens: inputTokens + outputTokens,
-          cacheHitRate: inputTokens > 0 ? Number((cachedTokens / inputTokens).toFixed(4)) : 0,
+          cacheHitRate: inputTokens > 0 ? Number(Math.min(1, cachedTokens / inputTokens).toFixed(4)) : 0,
           totalCost: Number(totalCost.toFixed(6)),
           totalDurationMs: durations.reduce((a, b) => a + b, 0),
           durationSampleCount: durations.length,

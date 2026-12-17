@@ -65,7 +65,7 @@ export function resolveReadOnlySandboxLimits(
   for (const key of Object.keys(overrides) as Array<keyof ReadOnlySandboxLimits>) {
     const raw = overrides[key];
     if (raw === undefined) continue;
-    if (!(key in READ_ONLY_SANDBOX_LIMITS)) {
+    if (!Object.prototype.hasOwnProperty.call(READ_ONLY_SANDBOX_LIMITS, key)) {
       throw new Error(`Unknown sandbox limit: ${String(key)}`);
     }
     if (!positiveInt(raw)) {

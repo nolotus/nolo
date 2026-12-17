@@ -67,7 +67,12 @@ export async function searchMemoryArchive(
 
   // Sort by lexical relevance desc, then recency desc
   return hits
-    .sort((a, b) => b.sharedTokens - a.sharedTokens || b.item.createdAt.localeCompare(a.item.createdAt))
+    .sort(
+      (a, b) =>
+        b.sharedTokens - a.sharedTokens ||
+        String(b.item.createdAt ?? "").localeCompare(String(a.item.createdAt ?? "")) ||
+        String(a.item.id ?? "").localeCompare(String(b.item.id ?? "")),
+    )
     .slice(0, limit);
 }
 
@@ -106,7 +111,8 @@ export async function queryMemoryArchivePage(input: {
     try {
       if (typeof input.cursor !== "string" || input.cursor.length > 16000) throw new Error();
       const decoded = JSON.parse(input.cursor);
-      if (decoded.v !== 1 || decoded.ownerType !== owner.ownerType ||
+      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) ||
+          decoded.v !== 1 || decoded.ownerType !== owner.ownerType ||
           decoded.ownerId !== owner.ownerId || decoded.query !== query ||
           typeof decoded.key !== "string" || decoded.key <= range.start || decoded.key >= range.end) {
         throw new Error();

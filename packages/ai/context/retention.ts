@@ -53,7 +53,19 @@ export const planContextUsage = (params: {
   summaryTokens: number;
   recentLoad: ConversationLoad;
 }): ContextPlan => {
-  const { contextWindow, summaryTokens, recentLoad } = params;
+  const { recentLoad } = params;
+  const contextWindow =
+    Number.isFinite(params.contextWindow) && params.contextWindow > 0
+      ? Math.floor(params.contextWindow)
+      : 0;
+  const summaryTokens =
+    Number.isFinite(params.summaryTokens) && params.summaryTokens > 0
+      ? Math.floor(params.summaryTokens)
+      : 0;
+
+  if (contextWindow <= 0) {
+    return { historyBudget: 0, rawMessageBudget: 0, minTailTokens: 0 };
+  }
 
   const safeWindowLimit = Math.floor(contextWindow * SAFE_BUFFER_RATIO);
 
@@ -139,5 +151,9 @@ export const planContextUsage = (params: {
     minTailTokens = Math.floor(safeWindowLimit * 0.2);
   }
 
-  return { historyBudget, rawMessageBudget, minTailTokens };
+  return {
+    historyBudget,
+    rawMessageBudget,
+    minTailTokens: Math.min(historyBudget, minTailTokens),
+  };
 };

@@ -40,6 +40,8 @@ import {
 
 export const NOLO_DESKTOP_BROWSER_CONNECTOR_ID = "nolo-desktop-browser@nolo.chat";
 export const NOLO_DESKTOP_BROWSER_DEFAULT_PORT = 38949;
+/** Must exceed eval_script max execution timeout (60_000ms + 2_000ms host buffer). */
+export const NOLO_BROWSER_RPC_REQUEST_TIMEOUT_MS = 70_000;
 
 export const NOLO_DESKTOP_BROWSER_FEATURES: readonly string[] = Object.freeze([
   "tabs",
@@ -726,6 +728,9 @@ export async function startNoloBrowserRpcServer(options: {
   allowUnauthenticated?: boolean;
 }): Promise<NoloBrowserRpcServerHandle> {
   const port = options.port ?? NOLO_DESKTOP_BROWSER_DEFAULT_PORT;
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    throw new Error(`startNoloBrowserRpcServer requires an integer port between 0 and 65535, got ${port}.`);
+  }
   const expectedToken = typeof options.token === "string" ? options.token.trim() : "";
   if (!expectedToken && !options.allowUnauthenticated) {
     throw new Error("startNoloBrowserRpcServer requires a non-empty token.");
@@ -733,6 +738,7 @@ export async function startNoloBrowserRpcServer(options: {
 
   const server: Server = createServer((req, res) => {
     const sendJson = (status: number, body: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(body));
     };
@@ -756,6 +762,14 @@ export async function startNoloBrowserRpcServer(options: {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let aborted = false;
+
+    req.on("error", () => {
+      aborted = true;
+    });
+
+    req.on("aborted", () => {
+      aborted = true;
+    });
 
     req.on("data", (chunk: Buffer) => {
       if (aborted) return;
@@ -793,10 +807,15 @@ export async function startNoloBrowserRpcServer(options: {
       }
       const parsed = rawParsed as { action?: unknown; payload?: unknown };
       const action = typeof parsed.action === "string" ? parsed.action : "";
-      const payload =
+      const rawPayload =
         parsed.payload && typeof parsed.payload === "object" && !Array.isArray(parsed.payload)
-          ? (parsed.payload as ChromeConnectorRequestPayload)
+          ? (parsed.payload as Record<string, unknown>)
           : {};
+      const payload: ChromeConnectorRequestPayload = {};
+      for (const key of Object.keys(rawPayload)) {
+        if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        payload[key] = rawPayload[key];
+      }
       if (!action) {
         sendJson(400, {
           ok: false,
@@ -820,6 +839,10 @@ export async function startNoloBrowserRpcServer(options: {
         });
     });
   });
+
+  server.headersTimeout = 10_000;
+  server.requestTimeout = NOLO_BROWSER_RPC_REQUEST_TIMEOUT_MS;
+  server.keepAliveTimeout = 5_000;
 
   await new Promise<void>((resolveListen, rejectListen) => {
     const onError = (err: Error) => rejectListen(err);

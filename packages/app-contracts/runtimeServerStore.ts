@@ -87,18 +87,20 @@ export function createRuntimeServerStore(initial: Partial<RuntimeServerSnapshot>
     subscribe: (listener: () => void) => $snapshot.listen(() => listener()),
     getAuthorityHomeServer: (userId: string) => resolveUserAuthorityServer({ ownerUserId: userId, registry: $snapshot.get().userAuthorityRegistry }),
     setAuthorityHomeServer: (userId: string, server: string | null) => {
+      const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
+      if (!normalizedUserId) return;
       const currentRegistry = $snapshot.get().userAuthorityRegistry;
-      const hasExisting = currentRegistry !== undefined && Object.prototype.hasOwnProperty.call(currentRegistry, userId);
+      const hasExisting = currentRegistry !== undefined && Object.prototype.hasOwnProperty.call(currentRegistry, normalizedUserId);
       const normalizedServer = typeof server === "string" ? server.trim() : "";
       if (normalizedServer) {
-        if (hasExisting && currentRegistry[userId] === normalizedServer) return;
+        if (hasExisting && currentRegistry[normalizedUserId] === normalizedServer) return;
         const registry = { ...currentRegistry };
-        Object.defineProperty(registry, userId, { value: normalizedServer, enumerable: true, configurable: true });
+        Object.defineProperty(registry, normalizedUserId, { value: normalizedServer, enumerable: true, configurable: true });
         update({ userAuthorityRegistry: registry });
       } else {
         if (!hasExisting) return;
         const registry = { ...currentRegistry };
-        delete registry[userId];
+        delete registry[normalizedUserId];
         update({ userAuthorityRegistry: Object.keys(registry).length > 0 ? registry : undefined });
       }
     },

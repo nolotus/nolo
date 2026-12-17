@@ -359,26 +359,6 @@
  * 保留原因：搜索框内部表单控件、滚动条 webkit 伪元素、
  * 单一分区自适应高度链及动画 keyframes 无法用 StyleX 静态规则表达。 */
 
-/* 白名单保留：::-webkit-scrollbar 系列伪元素，StyleX 静态 API 不支持。 */
-/* .ChatSidebar__scroll-area scrollbars */
-.ChatSidebar__scroll-area:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#)::-webkit-scrollbar {
-  width: var(--space-1);
-}
-
-.ChatSidebar__scroll-area:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#)::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.ChatSidebar__scroll-area:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#)::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border-radius: 4px;
-  transition: background-color 0.15s;
-}
-
-.ChatSidebar__scroll-area:hover:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#)::-webkit-scrollbar-thumb {
-  background-color: var(--border);
-}
-
 /* 白名单保留：::-webkit-scrollbar 伪元素 + html[data-nolo-desktop] 祖先条件，
  * 二者 StyleX 均无法表达。 */
 /* .SidebarVirtualizedList__scroller scrollbars */
@@ -401,40 +381,6 @@ html[data-nolo-desktop="1"] [data-hook~="chat-esc-sidebar-scroller"]:not(#\#):no
   display: none !important;
 }
 
-/* 白名单保留：跨组件后代中和器（CategorySection 内 SidebarVirtualizedList
- * 滚动容器高度链，含 !important），StyleX 无法表达该后代关系。 */
-.CategorySection__content-inner .SidebarVirtualizedList__scroller:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-  height: auto !important;
-  max-height: min(420px, 55vh);
-  flex: 0 1 auto;
-}
-
-/* 白名单保留：单分区自适应高度链，依赖 .ChatSidebar__content--single-section
- * 祖先状态贯穿多层子组件，StyleX 静态原子类无法表达跨组件后代选择。 */
-.ChatSidebar__content--single-section .CategorySection:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-  flex: 1;
-  min-height: 0;
-}
-
-.ChatSidebar__content--single-section .CategorySection__content-wrapper:not(.CategorySection__content-wrapper--collapsed) {
-  flex: 1;
-  min-height: 0;
-}
-
-.ChatSidebar__content--single-section .CategorySection__content-inner:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-  max-height: none;
-  overflow: hidden;
-  flex: 1;
-  min-height: 0;
-}
-
-.ChatSidebar__content--single-section .CategorySection__content-inner .SidebarVirtualizedList__scroller:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-  height: 100% !important;
-  max-height: none;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
 /* 白名单保留：@container 容器查询，StyleX 不支持。 */
 @container (max-width: 250px) {
   .SidebarTypeFilter:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#),
@@ -455,10 +401,6 @@ html[data-nolo-desktop="1"] [data-hook~="chat-esc-sidebar-scroller"]:not(#\#):no
     padding: 0 5px;
   }
 
-  .AllViewSidebar__more-icon {
-    width: 24px;
-    height: 24px;
-  }
 }
 
 /* 白名单保留：相邻兄弟选择器 `+`，StyleX 静态 API 不支持。 */
@@ -503,52 +445,8 @@ html[data-nolo-desktop="1"] [data-hook~="chat-esc-sidebar-scroller"]:not(#\#):no
 }
 
 
-/* 白名单保留：跨组件后代中和器（MyContentCollection__batch-* 由 app 包组件渲染，
- * 侧边栏内需中和其卡片白底/边框），StyleX 无法表达该后代关系。 */
-.AllViewSidebar__batch-bar-wrapper.is-selection .MyContentCollection__batch-bar {
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 6px 12px;
-  margin: 0;
-  border-bottom: 1px solid var(--borderMuted, var(--borderLight, #e4e4e7));
-  gap: 8px;
-  box-shadow: none;
-  flex-direction: column;
-  align-items: stretch;
-  padding-bottom: 8px;
-}
-
-.AllViewSidebar__batch-bar-wrapper.is-selection .MyContentCollection__batch-bar button {
-  padding: 4px 8px;
-  font-size: 12px;
-  height: 26px;
-  border-radius: var(--radius-sm, 6px);
-}
-
-.AllViewSidebar__batch-bar-wrapper.is-selection .MyContentCollection__batch-bar-meta {
-  font-size: 12px;
-  color: var(--textMuted, var(--textSecondary, #71717a));
-}
-
-.AllViewSidebar__batch-bar-wrapper.is-selection .MyContentCollection__batch-bar-start {
-  justify-content: space-between;
-  width: 100%;
-}
-
-.AllViewSidebar__batch-bar-wrapper.is-selection .MyContentCollection__batch-bar-actions {
-  justify-content: flex-end;
-  width: 100%;
-  gap: 6px;
-}
-
 /* 白名单保留：@keyframes 定义（sidebarStyles.ts 的 animationName 引用它们，
  * 删除会造成悬空引用）。 */
-@keyframes chatSidebarEmptyFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 @keyframes sidebarSkeletonPulse {
   0% { opacity: 0.6; }
   50% { opacity: 0.25; }

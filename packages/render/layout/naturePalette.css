@@ -10,10 +10,8 @@
 .MainLayout--guest-nature,
 .home-landing,
 .SiteFooter,
-.client-downloads-page,
 .login-container,
-.signup-container,
-.pricing-page {
+.signup-container {
   --hl-ink: #1f2733;
   --hl-ink-hover: #2f3a48;
   --hl-on-ink: #ffffff;
@@ -57,10 +55,8 @@
   .MainLayout--guest-nature,
   .home-landing,
   .SiteFooter,
-  .client-downloads-page,
   .login-container,
-  .signup-container,
-  .pricing-page
+  .signup-container
 ) {
   color-scheme: dark;
   --hl-ink: #ece6dc;

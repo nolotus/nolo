@@ -2,11 +2,11 @@ import { prefixRange } from "core/db/keys";
 import { isRecord } from "core/isRecord";
 import { asOptionalTrimmedString } from "core/optionalString";
 import {
-  authorityBacking,
   MAX_AUTHORITY_BATCH_GET_KEYS,
   type AuthorityBatchGetItem,
   type AuthorityStore,
 } from "./authorityStoreTypes";
+import { clampProjectionBatchSize, createProjectionHandleRegistry } from "./projectionHandleRegistry";
 import type {
   SqliteAuthorityStore,
   SqliteProjectionHandle,
@@ -101,12 +101,6 @@ export function isAgentThreadCandidateKey(key: string): boolean {
   );
 }
 
-function clampBatchSize(batchSize: number | undefined): number {
-  if (typeof batchSize !== "number" || !Number.isFinite(batchSize)) {
-    return DEFAULT_BACKFILL_BATCH_SIZE;
-  }
-  return Math.min(MAX_BACKFILL_BATCH_SIZE, Math.max(1, Math.floor(batchSize)));
-}
 
 /**
  * Pure extractor for `agent_threads_idx` matching `buildAgentThreadKey`
@@ -369,7 +363,7 @@ export function createAgentThreadProjection(
     targetStore: Pick<SqliteAuthorityStore, "iterator" | "runWriteTransaction">,
     options?: AgentThreadBackfillOptions,
   ): Promise<AgentThreadBackfillResult> => {
-    const batchSize = clampBatchSize(options?.batchSize);
+    const batchSize = clampProjectionBatchSize(options?.batchSize, DEFAULT_BACKFILL_BATCH_SIZE, MAX_BACKFILL_BATCH_SIZE);
     const range = prefixRange(AGENT_THREAD_KEY_PREFIX);
 
     let schemaEnsured = false;
@@ -614,70 +608,16 @@ export function createAgentThreadProjection(
   return projection;
 }
 
-const handleRegistry = new WeakMap<object, AgentThreadProjectionHandle>();
+const handleRegistry = createProjectionHandleRegistry<AgentThreadProjectionHandle>((store) => ({
+  store,
+  projection: createAgentThreadProjection(store),
+}));
 
-function isOverlayStore(store: unknown): boolean {
-  return Boolean(
-    store &&
-      typeof store === "object" &&
-      (store as { isOverlay?: unknown }).isOverlay === true,
-  );
-}
+export const attachAgentThreadProjection = (store: SqliteAuthorityStore): AgentThreadProjectionHandle =>
+  handleRegistry.attach(store);
 
-/**
- * Attaches the agent-threads secondary index projection to a
- * `SqliteAuthorityStore` (idempotent per store instance) and registers its
- * handle in the WeakMap.
- */
-export function attachAgentThreadProjection(
-  store: SqliteAuthorityStore,
-): AgentThreadProjectionHandle {
-  const existing = handleRegistry.get(store);
-  if (existing) return existing;
+export const bindAgentThreadProjectionHandle = (wrapper: AuthorityStore, target: AuthorityStore): void =>
+  handleRegistry.bind(wrapper, target);
 
-  const projection = createAgentThreadProjection(store);
-  const handle: AgentThreadProjectionHandle = { store, projection };
-  handleRegistry.set(store, handle);
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object") {
-    handleRegistry.set(backing, handle);
-  }
-  return handle;
-}
-
-/**
- * Forwards an attached agent-threads projection handle from `target` to a
- * transparent `wrapper` (such as `withDiskSpaceWriteFuse`,
- * `createRoutedAuthorityStore`, or `withPublicationBatch`).
- * Intentionally ignores `OverlayAuthorityStore` instances.
- */
-export function bindAgentThreadProjectionHandle(
-  wrapper: AuthorityStore,
-  target: AuthorityStore,
-): void {
-  if (!wrapper || typeof wrapper !== "object" || isOverlayStore(wrapper)) {
-    return;
-  }
-  const handle = getAgentThreadProjectionHandle(target);
-  if (!handle) return;
-  handleRegistry.set(wrapper, handle);
-}
-
-/**
- * Resolves the attached agent-threads projection handle for a store or wrapper.
- * Always returns `null` for `OverlayAuthorityStore`, `sysStore`, `level`, and `memory`.
- */
-export function getAgentThreadProjectionHandle(
-  store: unknown,
-): AgentThreadProjectionHandle | null {
-  if (!store || typeof store !== "object") return null;
-  if (isOverlayStore(store)) return null;
-  const direct = handleRegistry.get(store);
-  if (direct) return direct;
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object" && backing !== store) {
-    if (isOverlayStore(backing)) return null;
-    return handleRegistry.get(backing) ?? null;
-  }
-  return null;
-}
+export const getAgentThreadProjectionHandle = (store: unknown): AgentThreadProjectionHandle | null =>
+  handleRegistry.get(store);

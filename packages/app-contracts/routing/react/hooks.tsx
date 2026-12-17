@@ -122,7 +122,7 @@ export function useSearchParams(): [
       let nextSearch: string;
       if (typeof resolvedNext === "string") {
         nextSearch =
-          resolvedNext === ""
+          resolvedNext === "" || resolvedNext === "?"
             ? ""
             : resolvedNext.startsWith("?")
               ? resolvedNext

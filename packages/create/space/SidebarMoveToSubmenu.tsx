@@ -9,7 +9,7 @@ import {
   useFilter,
 } from "react-aria-components";
 import { FolderSymlink as LuFolderSymlink, LoaderCircle as LuLoaderCircle } from "lucide-react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { toast } from "app-contracts/toast";
 import { useNavigate } from "app-contracts/routing";
 import { toErrorMessage } from "core/errorMessage";
@@ -18,7 +18,6 @@ import {
   moveContentToSpace,
 } from "create/space/content/contentThunks";
 import { changeSpace } from "create/space/spaceThunks";
-import { selectCurrentSpaceId } from "create/space/spaceCurrentSelectors";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { Menu, MenuItem, SubmenuTrigger } from "render/web/ui/Menu";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";

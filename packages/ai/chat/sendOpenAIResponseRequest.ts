@@ -26,7 +26,7 @@ import type { RootState } from "app/store";
 import { performFetchRequest } from "./fetchUtils";
 import { createSSEParser } from "./parseMultilineSSE";
 import { parseApiError } from "./parseApiError";
-import { readStreamChunk } from "./streamReader";
+import { linkAbortController, readStreamChunk } from "./streamReader";
 import {
   isRetryableInitialStreamError,
   MAX_INITIAL_STREAM_RETRIES,
@@ -309,8 +309,7 @@ export const sendOpenAIResponseRequest = async ({
   // 使 msg 键与工具错误上报的 dialogId 都错）。解析不出身份时保留旧切法，不新增抛错。
   const dialogId =
     splitDialogKeyIdentity(dialogKey)?.dialogId ?? extractCustomId(dialogKey);
-  const controller = new AbortController();
-  thunkSignal.addEventListener("abort", () => controller.abort());
+  const { controller, dispose: disposeAbortLink } = linkAbortController(thunkSignal);
   const signal = controller.signal;
   const streamSpaceId = getCurrentSpaceId() || undefined;
 
@@ -753,13 +752,31 @@ export const sendOpenAIResponseRequest = async ({
       const parseSSE = createSSEParser();
       const decoder = new TextDecoder();
       let finishReason: string | null = null;
+      let streamExhausted = false;
       let loggedFirstStreamChunk = false;
       let loggedFirstParsedEvent = false;
       let loggedFirstVisibleDelta = false;
 
       try {
         while (true) {
-          const { done, value } = await readStreamChunk(reader, { signal });
+          let events: any[] | null = null;
+          let done = streamExhausted;
+          let value: Uint8Array | undefined;
+          if (!streamExhausted) {
+            ({ done, value } = await readStreamChunk(reader, { signal }));
+            if (done) {
+              streamExhausted = true;
+              const tail = decoder.decode();
+              const flushed = [
+                ...(tail ? parseSSE(tail) : []),
+                ...parseSSE.flush(),
+              ];
+              if (flushed.length > 0) {
+                events = flushed;
+                done = false;
+              }
+            }
+          }
           if (done) {
             if (canRetryInitialResponseAttempt(attempt, loggedFirstVisibleDelta, finishReason)) {
               await safeCancel(reader);
@@ -775,7 +792,7 @@ export const sendOpenAIResponseRequest = async ({
             };
           }
 
-          if (!loggedFirstStreamChunk) {
+          if (value && !loggedFirstStreamChunk) {
             loggedFirstStreamChunk = true;
             logQuickChatPerfStage(
               quickChatPerfStartedAt,
@@ -784,8 +801,10 @@ export const sendOpenAIResponseRequest = async ({
             );
           }
 
-          const chunk = decoder.decode(value, { stream: true });
-          const events = parseSSE(chunk);
+          if (!events) {
+            const chunk = decoder.decode(value, { stream: true });
+            events = parseSSE(chunk);
+          }
           if (events.length > 0 && !loggedFirstParsedEvent) {
             loggedFirstParsedEvent = true;
             logQuickChatPerfStage(
@@ -982,6 +1001,7 @@ export const sendOpenAIResponseRequest = async ({
     logQuickChatPerfStage(quickChatPerfStartedAt, "openai-response-stream-finished", {
       dialogKey,
     });
+    disposeAbortLink();
     dispatch(removeActiveController({ messageId, dialogKey }));
     await safeCancel(reader);
   }

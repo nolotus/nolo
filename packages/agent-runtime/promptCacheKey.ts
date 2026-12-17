@@ -50,7 +50,7 @@ export function isPromptCacheKeyAllowedEndpoint(endpoint?: string): boolean {
   } catch {
     return false;
   }
-  if (parsed.protocol !== "https:") return false;
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
   const host = parsed.hostname.toLowerCase();
   if (PROMPT_CACHE_KEY_ALLOWED_EXACT_HOSTS.has(host)) return true;
   for (const suffix of PROMPT_CACHE_KEY_ALLOWED_SUFFIX_HOSTS) {
@@ -146,7 +146,7 @@ function canonicalizeJsonValue(val: unknown, ancestors = new Set<object>()): unk
     }
     const obj = val as Record<string, unknown>;
     const sortedKeys = Object.keys(obj).sort();
-    const res: Record<string, unknown> = {};
+    const res: Record<string, unknown> = Object.create(null);
     for (const k of sortedKeys) {
       const v = canonicalizeJsonValue(obj[k], ancestors);
       if (v !== undefined) {

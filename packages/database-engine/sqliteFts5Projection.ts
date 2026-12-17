@@ -16,6 +16,7 @@ const DEFAULT_BACKFILL_BATCH_SIZE = 200;
 const MAX_BACKFILL_BATCH_SIZE = 1_000;
 const MAX_SINGLE_QUERY_SCOPES = 500;
 const SCOPE_BATCH_SIZE = 450;
+const MAX_QUERY_TOKENS = 32;
 
 export interface Fts5Document {
   scope: string;
@@ -154,6 +155,8 @@ function resolveEffectiveScopes(
 function compareMergedRows(a: SearchRow, b: SearchRow): number {
   const scoreDiff = Number(a.score) - Number(b.score);
   if (scoreDiff !== 0) return scoreDiff;
+  const updatedDiff = Number(b.updated_at) - Number(a.updated_at);
+  if (updatedDiff !== 0) return updatedDiff;
   if (a.key < b.key) return -1;
   if (a.key > b.key) return 1;
   return 0;
@@ -301,11 +304,21 @@ export function createSqliteFts5Projection(
 
     const trigramTokens: string[] = [];
     const shortTokens: string[] = [];
+    const seenTrigram = new Set<string>();
+    const seenShort = new Set<string>();
     for (const token of rawTokens) {
+      if (trigramTokens.length + shortTokens.length >= MAX_QUERY_TOKENS) break;
       if (Array.from(token).length >= 3) {
-        trigramTokens.push(token);
+        if (!seenTrigram.has(token)) {
+          seenTrigram.add(token);
+          trigramTokens.push(token);
+        }
       } else {
-        shortTokens.push(token.toLowerCase());
+        const lower = token.toLowerCase();
+        if (!seenShort.has(lower)) {
+          seenShort.add(lower);
+          shortTokens.push(lower);
+        }
       }
     }
 

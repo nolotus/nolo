@@ -55,13 +55,9 @@ export function bindIdentitySessionSource(
 }
 
 /**
- * Bind a Core directly (convenience for legacy fixtures and minimal stores).
+ * Bind a Core directly (convenience alias for legacy fixtures and minimal stores).
  */
-export function bindIdentitySessionCore(core: {
-  getSnapshot(): AccountSessionSnapshot;
-}): void {
-  moduleFallbackReader = () => core.getSnapshot();
-}
+export const bindIdentitySessionCore = bindIdentitySessionSource;
 
 /** Detach the current module fallback binding (test teardown). */
 export function unbindIdentitySessionSource(): void {

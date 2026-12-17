@@ -1,4 +1,6 @@
 import { LIST_AGENTS_KEYS_SCHEMA, normalizeListAgentsKeys } from "core/listAgentsKeys";
+import { BUILTIN_NOLO_AGENT_KEY } from "core/builtinAgents";
+import { resolveBuiltinPlatformAgentRecord } from "agent-runtime/builtinPlatformAgentConfigs";
 import { selectRuntimeSnapshot } from "app/stateViews/runtime";
 import { selectIdentityToken, selectIdentityUserId } from "identity/selectors";
 import { DataType } from "create/types";
@@ -674,6 +676,21 @@ export async function listAgentsFunc(args: any, thunkApi: any, context?: import(
   // rather than emit one that cannot resolve. Explicit record.publicKey (if
   // present) is still trusted by toSafeAgentSummary.
   const allRecords = [...Array.from(recordsMap.values()), ...publicRecords];
+  const wantsBuiltinNolo =
+    Boolean(args?.query && typeof args.query === "string" && args.query.trim()) ||
+    agentKeys.includes(BUILTIN_NOLO_AGENT_KEY);
+  if (
+    !args?.space &&
+    wantsBuiltinNolo &&
+    !allRecords.some((record) =>
+      (record?.dbKey ?? record?.publicKey ?? record?.id) === BUILTIN_NOLO_AGENT_KEY
+    )
+  ) {
+    const builtinNoloRecord = resolveBuiltinPlatformAgentRecord(BUILTIN_NOLO_AGENT_KEY);
+    if (builtinNoloRecord) {
+      allRecords.push({ ...builtinNoloRecord, publicKey: BUILTIN_NOLO_AGENT_KEY, publicRecordExists: true, builtin: true });
+    }
+  }
   const agents = allRecords.map((record) => {
     const summary = toDiscoverySafeAgentSummary(record, {
       userId,

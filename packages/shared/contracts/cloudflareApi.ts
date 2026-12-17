@@ -118,5 +118,3 @@ export const CLOUDFLARE_API_CONTRACTS = Object.freeze([
   cfSpeechToTextContract,
 ] as const);
 
-export type CfBrowserRenderInput = v.InferOutput<typeof CfBrowserRenderInputSchema>;
-export type CfBrowserRenderOutput = v.InferOutput<typeof CfBrowserRenderOutputSchema>;

@@ -83,7 +83,7 @@ export const createMemoryItem = (
  * `.activationCount` / `.lastActivatedAt` reads so call sites express
  * retrieval semantics instead of "activation".
  */
-export const retrievalCountOf = (item: {
+const retrievalCountOf = (item: {
   activationCount?: number;
 }): number => item.activationCount ?? 0;
 

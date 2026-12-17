@@ -17,7 +17,9 @@
 }
 /* 让 .table-container 作为 flex item 能缩到比内容矮，从而真正滚动 */
 .table-preview-modal .table-container {
+  flex: 1;
   min-height: 0;
+  overflow: auto;
 }
 /* 避免 data-table 的 overflow:hidden 裁剪 sticky header */
 .table-preview-modal .data-table {

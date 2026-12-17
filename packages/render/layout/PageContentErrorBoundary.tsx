@@ -17,7 +17,7 @@ interface ErrorBoundaryState {
 const CHUNK_RELOAD_STORAGE_KEY = "nolo_chunk_reload_at";
 const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
 
-function isDynamicChunkLoadError(error: Error | null | undefined): boolean {
+export function isDynamicChunkLoadError(error: Error | null | undefined): boolean {
   const msg = String(error?.message || error?.name || "");
   return (
     msg.includes("Failed to fetch dynamically imported module") ||
@@ -28,12 +28,31 @@ function isDynamicChunkLoadError(error: Error | null | undefined): boolean {
   );
 }
 
+export function shouldAutoReloadForStaleChunk(
+  lastReloadAt: number | null | undefined,
+  now: number,
+  cooldownMs = CHUNK_RELOAD_COOLDOWN_MS,
+): boolean {
+  if (
+    typeof lastReloadAt !== "number" ||
+    !Number.isFinite(lastReloadAt) ||
+    lastReloadAt <= 0
+  ) {
+    return true;
+  }
+  if (!Number.isFinite(now) || now < lastReloadAt) {
+    // Clock stepped backward: never permanently suppress stale-chunk recovery.
+    return true;
+  }
+  return now - lastReloadAt >= cooldownMs;
+}
+
 function tryReloadOnceForStaleChunk(): boolean {
   if (typeof window === "undefined") return false;
   try {
     const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY) || "0");
     const now = Date.now();
-    if (Number.isFinite(last) && now - last < CHUNK_RELOAD_COOLDOWN_MS) {
+    if (!shouldAutoReloadForStaleChunk(last, now)) {
       return false;
     }
     window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));

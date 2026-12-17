@@ -91,7 +91,7 @@ const recordHitTokens = (record: TokenRecordLike): number =>
 const recordTime = (record: TokenRecordLike): number => {
   const timestamp = toNumber(record.timestamp);
   if (timestamp > 0) return timestamp;
-  if (typeof record.createdAt === "number" && record.createdAt > 0) {
+  if (typeof record.createdAt === "number" && Number.isFinite(record.createdAt) && record.createdAt > 0) {
     return record.createdAt;
   }
   if (typeof record.createdAt === "string" && record.createdAt.trim()) {
@@ -112,22 +112,30 @@ export const estimateMissAttributedCost = (record: TokenRecordLike): number => {
   const hit = recordHitTokens(record);
   const miss = recordMissTokens(record);
   const output = Math.max(0, toNumber(record.output_tokens));
-  const inputPrice = toNumber(record.inputPrice);
-  const outputPrice = toNumber(record.outputPrice);
-  const hitPrice = toNumber(record.inputCacheHitPrice);
+  const inputPrice = Math.max(0, toNumber(record.inputPrice));
+  const outputPrice = Math.max(0, toNumber(record.outputPrice));
+  const hitPrice = Math.max(0, toNumber(record.inputCacheHitPrice));
 
   if (inputPrice > 0 || outputPrice > 0 || hitPrice > 0) {
     const missWeight = miss * inputPrice;
     const hitWeight = hit * hitPrice;
     const outputWeight = output * outputPrice;
     const totalWeight = missWeight + hitWeight + outputWeight;
-    if (totalWeight <= 0) return 0;
-    return cost * (missWeight / totalWeight);
+    if (totalWeight <= 0 || !Number.isFinite(totalWeight)) return 0;
+    const ratio = missWeight / totalWeight;
+    return Number.isFinite(ratio) ? cost * ratio : 0;
   }
 
   const inputTotal = hit + miss;
-  if (inputTotal <= 0) return 0;
-  return cost * (miss / inputTotal);
+  if (inputTotal <= 0 || !Number.isFinite(inputTotal)) return 0;
+  const ratio = miss / inputTotal;
+  return Number.isFinite(ratio) ? cost * ratio : 0;
+};
+
+const safeRatio = (numerator: number, denominator: number): number => {
+  if (denominator <= 0 || !Number.isFinite(denominator)) return 0;
+  const ratio = numerator / denominator;
+  return Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
 };
 
 const finalizeBucket = (bucket: MutableBucket): CacheHitBucket => {
@@ -136,8 +144,8 @@ const finalizeBucket = (bucket: MutableBucket): CacheHitBucket => {
     calls: bucket.calls,
     hitTokens: bucket.hitTokens,
     missTokens: bucket.missTokens,
-    hitRatio: denom > 0 ? bucket.hitTokens / denom : 0,
-    missCostShare: bucket.cost > 0 ? bucket.missCost / bucket.cost : 0,
+    hitRatio: safeRatio(bucket.hitTokens, denom),
+    missCostShare: safeRatio(bucket.missCost, bucket.cost),
   };
 };
 
@@ -150,24 +158,33 @@ const addToBucket = (bucket: MutableBucket, record: TokenRecordLike) => {
 };
 
 const addNamedBucket = (
-  buckets: Record<string, MutableBucket>,
+  buckets: Map<string, MutableBucket>,
   name: string | undefined,
   record: TokenRecordLike,
 ) => {
   const key = asOptionalTrimmedString(name) ?? "unknown";
-  buckets[key] ??= emptyMutableBucket();
-  addToBucket(buckets[key], record);
+  let bucket = buckets.get(key);
+  if (!bucket) {
+    bucket = emptyMutableBucket();
+    buckets.set(key, bucket);
+  }
+  addToBucket(bucket, record);
 };
 
 const agentKey = (record: TokenRecordLike): string | undefined =>
   asOptionalTrimmedString(record.agentId);
 
 const finalizeBuckets = (
-  buckets: Record<string, MutableBucket>,
+  buckets: Map<string, MutableBucket>,
 ): Record<string, CacheHitBucket> => {
   const out: Record<string, CacheHitBucket> = {};
-  for (const [key, bucket] of Object.entries(buckets)) {
-    out[key] = finalizeBucket(bucket);
+  for (const [key, bucket] of buckets) {
+    Object.defineProperty(out, key, {
+      value: finalizeBucket(bucket),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return out;
 };
@@ -247,10 +264,10 @@ export const buildCacheHitReport = (
   records: TokenRecordLike[],
 ): CacheHitReport => {
   const total = emptyMutableBucket();
-  const byModel: Record<string, MutableBucket> = {};
-  const byAgent: Record<string, MutableBucket> = {};
-  const byEntryPath: Record<string, MutableBucket> = {};
-  const byDialog: Record<string, MutableBucket> = {};
+  const byModel = new Map<string, MutableBucket>();
+  const byAgent = new Map<string, MutableBucket>();
+  const byEntryPath = new Map<string, MutableBucket>();
+  const byDialog = new Map<string, MutableBucket>();
 
   for (const record of records) {
     addToBucket(total, record);

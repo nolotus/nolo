@@ -164,10 +164,6 @@ export const skillPackagePutContract = defineApiContract({
   output: v.object({ package: SkillPackageSummarySchema }),
 });
 
-export type SkillPackageSummaryWire = v.InferOutput<typeof SkillPackageSummarySchema>;
-export type SkillPackagePutWireInput = v.InferInput<typeof SkillPackagePutInputSchema>;
-export type SkillPackageGetWireOutput = v.InferOutput<typeof skillPackageGetContract.output>;
-
 /**
  * Memory → Skill 草稿建议（B3 Phase 3C / 3.4）。
  *
@@ -196,23 +192,3 @@ export const SkillPackageDraftSchema = v.object({
   sourceLines: v.array(v.object({ memoryId: v.string(), line: v.string() })),
 });
 
-export const skillPackageDraftContract = defineApiContract({
-  method: "POST",
-  path: SKILL_PACKAGE_API_PATHS.draft,
-  auth: "required",
-  /** 调用方只能声明自己的触发上下文（防污染自证）；无其它入参。 */
-  input: v.object({
-    triggerType: v.optional(v.string()),
-    executionMode: v.optional(v.string()),
-    turnExecutionMode: v.optional(v.string()),
-    minSources: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50))),
-  }),
-  output: v.object({
-    status: v.picklist(["draft", "refused"]),
-    draft: v.optional(SkillPackageDraftSchema),
-    reason: v.optional(v.string()),
-    detail: v.optional(v.string()),
-  }),
-});
-
-export type SkillPackageDraftWire = v.InferOutput<typeof SkillPackageDraftSchema>;

@@ -5,7 +5,7 @@ import {
   type TuiBrightness,
 } from "../tui/theme";
 import { toolFamilyOf, toolLabelVariants } from "../tui/i18n";
-import { boxGlyphs, graphemeSegmenter, resolveBoxCharset, stripAnsi } from "../tui/tuiAnsi";
+import { boxGlyphs, displayWidth, graphemeSegmenter, resolveBoxCharset, stripAnsi } from "../tui/tuiAnsi";
 import { renderMermaidBlock } from "./mermaid";
 import {
   isTableRow,
@@ -145,6 +145,9 @@ const KEYWORDS: Record<Exclude<CodeLang, "unknown" | "ini" | "yaml">, ReadonlySe
     "const", "let", "var", "function", "return", "if", "else", "for", "while",
     "class", "new", "await", "async", "import", "export", "from", "type",
     "interface", "extends", "implements", "null", "undefined", "true", "false",
+    "readonly", "boolean", "string", "number", "void", "unknown", "never",
+    "any", "as", "typeof", "keyof", "satisfies", "enum", "try", "catch",
+    "throw", "switch", "case", "of", "in", "instanceof",
   ]),
   py: new Set([
     "def", "class", "return", "if", "elif", "else", "for", "while", "import",
@@ -325,18 +328,20 @@ export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiB
   const keywords = KEYWORDS[lang];
   const caseInsensitive = lang === "sql";
   const accent = colorSeq("accent", brightness);
+  const info = colorSeq("info", brightness);
   const success = colorSeq("success", brightness);
   const warning = colorSeq("warning", brightness);
   const chrome = colorSeq("chrome", brightness);
   const reset = STYLE.reset;
+  const highlightTypes = lang === "js" || lang === "go" || lang === "rust";
 
   const out: string[] = [];
   let cursor = 0;
   for (const region of regions) {
-    // Plain gap before this region: scan for keywords + numbers, default foreground.
+    // Plain gap before this region: scan for keywords + PascalCase types + numbers, default foreground.
     if (region.start > cursor) {
       out.push(
-        emitPlainGap(line.slice(cursor, region.start), keywords, accent, warning, reset, caseInsensitive),
+        emitPlainGap(line.slice(cursor, region.start), keywords, accent, warning, reset, caseInsensitive, highlightTypes ? info : undefined),
       );
     }
     const text = line.slice(region.start, region.end);
@@ -350,13 +355,15 @@ export function highlightCodeLine(line: string, lang: CodeLang, brightness: TuiB
   // Trailing plain gap after the last region.
   if (cursor < line.length) {
     out.push(
-      emitPlainGap(line.slice(cursor), keywords, accent, warning, reset, caseInsensitive),
+      emitPlainGap(line.slice(cursor), keywords, accent, warning, reset, caseInsensitive, highlightTypes ? info : undefined),
     );
   }
   return out.join("");
 }
 
-/** Emit a plain (non-string, non-comment) gap: keywords→accent, numbers→warning, else→default foreground. */
+const PASCAL_TYPE_RE = /^[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*$/;
+
+/** Emit a plain (non-string, non-comment) gap: keywords→accent, PascalCase types→info, numbers→warning, else→default foreground. */
 function emitPlainGap(
   text: string,
   keywords: ReadonlySet<string>,
@@ -364,9 +371,10 @@ function emitPlainGap(
   warning: string,
   reset: string,
   caseInsensitive = false,
+  typeColor?: string,
 ): string {
-  // Only match keywords and numbers; ordinary identifiers, spaces, and punctuation
-  // stay in the terminal's default foreground without emitting per-character SGR.
+  // Only match keywords, PascalCase type names, and numbers; ordinary identifiers,
+  // spaces, and punctuation stay in the terminal's default foreground.
   const parts: string[] = [];
   const re = /([A-Za-z_]\w*)|(\d+(?:\.\d+)?)/g;
   let last = 0;
@@ -374,9 +382,15 @@ function emitPlainGap(
   while ((m = re.exec(text)) !== null) {
     if (m[1] !== undefined) {
       const word = m[1];
-      if (!keywords.has(caseInsensitive ? word.toLowerCase() : word)) continue;
-      if (m.index > last) parts.push(text.slice(last, m.index));
-      parts.push(`${accent}${word}${reset}`);
+      if (keywords.has(caseInsensitive ? word.toLowerCase() : word)) {
+        if (m.index > last) parts.push(text.slice(last, m.index));
+        parts.push(`${accent}${word}${reset}`);
+      } else if (typeColor && PASCAL_TYPE_RE.test(word)) {
+        if (m.index > last) parts.push(text.slice(last, m.index));
+        parts.push(`${typeColor}${word}${reset}`);
+      } else {
+        continue;
+      }
     } else if (m[2] !== undefined) {
       if (m.index > last) parts.push(text.slice(last, m.index));
       parts.push(`${warning}${m[2]}${reset}`);
@@ -435,11 +449,32 @@ function normalizeListLine(line: string): string {
   return line;
 }
 
-const TOOL_TREE_HEADER_RE = /^(?:▸|•)\s+(.+?)\s+\((\d+)\) · (.*?)  ✓$/;
+const TOOL_TREE_HEADER_RE = /^(?:▸|•|●)\s+(.+?)\s+\((\d+)\)(?:\s+·)?\s+(.*?)(?:\s{2}✓)?$/;
 const TOOL_SINGLE_RE = /^▸\s+(.+?)(?:\s+·\s+(.*?))?(?:\s{2}(✓|✗|!)(?:\s+(.*))?)$/;
+const TOOL_UNIFIED_LINE_RE = /^(●|✗|!)\s+(.+)$/;
+const TOOL_DETAIL_INDENT_RE = /^  (?:▎|\||◎|◦|★|…|● |✓ )/;
 
 function plainToolLine(line: string) {
   return stripAnsi(line);
+}
+
+function isUnifiedToolHeaderLine(line: string): boolean {
+  return TOOL_UNIFIED_LINE_RE.test(plainToolLine(line));
+}
+
+function isToolDetailLine(line: string): boolean {
+  return TOOL_DETAIL_INDENT_RE.test(plainToolLine(line));
+}
+
+function isAnyToolLine(line: string): boolean {
+  const plain = plainToolLine(line);
+  return (
+    isUnifiedToolHeaderLine(plain) ||
+    isToolDetailLine(plain) ||
+    isToolSingleLine(plain) ||
+    isToolTreeHeaderLine(plain) ||
+    /^(?:▸|✦)\s+/.test(plain)
+  );
 }
 
 /**
@@ -505,18 +540,109 @@ function toolGroupKeyOf(line: string): string | null {
 /**
  * 「工具行 ↔ 工具行」相邻对的分组边界判定。
  *
- * 返回 true = 两行之间插一个呼吸空行（不同分组）；false = 保持紧贴（同一组）；
- * null = 这不是工具行相邻对，交回通用的列表/散文规则。
- *
- * 同一组：同一 label 的连续 flat 行（含同组失败行）。
- * 不同组：完整摘要与其他工具行、flat 行换了 label。
+ * 统一工具节奏类（0 空行）：任意连续工具头行与缩进详情/diff 行（`  ▎`, `  ◎`,
+ * `  ◦`, `  ★`, `  …`）之间保持紧贴；仅在工具块 ↔ 正文/标题/表格/围栏边界留 1 行呼吸。
  */
 function toolRowBoundary(cur: string, next: string): boolean | null {
-  const curKey = toolGroupKeyOf(cur);
-  const nextKey = toolGroupKeyOf(next);
-  if (curKey === null || nextKey === null) return null;
-  // Each summary is a completed group, even when labels happen to match.
-  return isToolTreeHeaderLine(cur) || isToolTreeHeaderLine(next) || curKey !== nextKey;
+  if (isAnyToolLine(cur) && isAnyToolLine(next)) return false;
+  return null;
+}
+
+function detectUnifiedDotKind(rawLine: string, plainMarker: string, brightness: TuiBrightness): "ok" | "error" | "action" {
+  if (plainMarker === "✗") return "error";
+  if (plainMarker === "!") return "action";
+  const prefix = rawLine.slice(0, rawLine.indexOf("●"));
+  if (prefix) {
+    const dangerSeq = colorSeq("danger", brightness);
+    const warningSeq = colorSeq("warning", brightness);
+    if (dangerSeq && prefix.includes(dangerSeq)) return "error";
+    if (warningSeq && prefix.includes(warningSeq)) return "action";
+    if (/\x1b\[31m/.test(prefix)) return "error";
+    if (/\x1b\[33m/.test(prefix)) return "action";
+  }
+  return "ok";
+}
+
+function styleDiffStatsSpan(stats: string, brightness: TuiBrightness): string {
+  const chrome = colorSeq("chrome", brightness);
+  const success = colorSeq("success", brightness);
+  const danger = colorSeq("danger", brightness);
+  const match = stats.match(/^\(([^)]+)\)$/);
+  if (!match) return `${chrome}${stats}${STYLE.reset}`;
+  const parts = match[1]!.split(", ").map((part) => {
+    if (part.startsWith("+")) return `${success}${part}${STYLE.reset}`;
+    if (part.startsWith("-")) return `${danger}${part}${STYLE.reset}`;
+    return `${chrome}${part}${STYLE.reset}`;
+  });
+  return `${chrome}(${STYLE.reset}${parts.join(`${chrome}, ${STYLE.reset}`)}${chrome})${STYLE.reset}`;
+}
+
+function styleUnifiedToolBody(
+  body: string,
+  kind: "ok" | "error" | "action",
+  brightness: TuiBrightness,
+): string {
+  const chrome = colorSeq("chrome", brightness);
+  const muted = colorSeq("muted", brightness);
+  const danger = colorSeq("danger", brightness);
+  const warning = colorSeq("warning", brightness);
+  const dotColor = kind === "ok" ? colorSeq("success", brightness) : kind === "error" ? danger : warning;
+  const dot = `${dotColor}●${STYLE.reset}`;
+
+  // Split verb (`🤖 Read agent`, `🤖 智能体`, `修改`, `Edit`, etc.) from remainder.
+  const verbMatch = body.match(/^(🤖\s+(?:Read agent|Start agent|Agents|读取智能体|启动智能体|智能体|\S+)|\S+)(?:\s+(.*))?$/);
+  const verb = verbMatch?.[1] ?? body;
+  let rest = verbMatch?.[2] ?? "";
+
+  if (!rest) {
+    return `${dot} ${STYLE.bold}${verb}${STYLE.reset}`;
+  }
+
+  // Extract trailing error/action reason after the last ` · ` for failed/action rows.
+  let reasonPart = "";
+  if (kind !== "ok") {
+    const sepIdx = rest.lastIndexOf(" · ");
+    if (sepIdx >= 0) {
+      const reason = rest.slice(sepIdx + 3);
+      rest = rest.slice(0, sepIdx);
+      const reasonColor = kind === "error" ? danger : warning;
+      reasonPart = `${chrome} · ${STYLE.reset}${reasonColor}${reason}${STYLE.reset}`;
+    } else if (rest.startsWith("· ")) {
+      const reason = rest.slice(2);
+      rest = "";
+      const reasonColor = kind === "error" ? danger : warning;
+      reasonPart = `${chrome} · ${STYLE.reset}${reasonColor}${reason}${STYLE.reset}`;
+    }
+  }
+
+  // Extract trailing chrome metadata: ` · <stats/duration/hint>` or trailing `(72 B)` / `(Ctrl+O ...)`.
+  let metaPart = "";
+  if (rest.startsWith("· ")) {
+    metaPart = `${chrome} ${rest}${STYLE.reset}`;
+    rest = "";
+  } else {
+    const trailingMeta = rest.match(/^(.*?)(\s+·\s+.+)$/);
+    if (trailingMeta) {
+      rest = trailingMeta[1]!;
+      metaPart = `${chrome}${trailingMeta[2]}${STYLE.reset}`;
+    }
+  }
+  const trailingParen = rest.match(/^(.*?)(\s+\((?:\d+(?:\.\d+)?\s*(?:B|KB|MB)|Ctrl\+O[^)]*)\)|\s*（Ctrl\+O[^）]*）)$/);
+  if (trailingParen) {
+    rest = trailingParen[1]!;
+    metaPart = `${chrome}${trailingParen[2]}${STYLE.reset}${metaPart}`;
+  }
+
+  // Extract inline diff stats `(+N, -M)` before metadata.
+  let statsPart = "";
+  const statsMatch = rest.match(/^(.*?)\s+(\([+-]\d+(?:,\s*-\d+)?\))$/);
+  if (statsMatch) {
+    rest = statsMatch[1]!;
+    statsPart = ` ${styleDiffStatsSpan(statsMatch[2]!, brightness)}`;
+  }
+
+  const targetPart = rest ? ` ${muted}${rest}${STYLE.reset}` : "";
+  return `${dot} ${STYLE.bold}${verb}${STYLE.reset}${targetPart}${statsPart}${metaPart}${reasonPart}`;
 }
 
 function statusColorSeq(marker: string, brightness: TuiBrightness): string {
@@ -549,9 +675,17 @@ function styleTuiToolLine(line: string, brightness: TuiBrightness): string | nul
   const plain = plainToolLine(line);
   const chrome = colorSeq("chrome", brightness);
   const muted = colorSeq("muted", brightness);
-  const info = colorSeq("info", brightness);
   const danger = colorSeq("danger", brightness);
 
+  // New unified `● ` (and NO_COLOR `✗ ` / `! `) tool lines.
+  const unified = plain.match(TOOL_UNIFIED_LINE_RE);
+  if (unified) {
+    const [, marker, body] = unified;
+    const kind = detectUnifiedDotKind(line, marker!, brightness);
+    return styleUnifiedToolBody(body!, kind, brightness);
+  }
+
+  // Legacy `▸` / `•` tree header and single lines (preserved for historical transcripts).
   const header = toolTreeHeaderMatch(plain);
   if (header) {
     const glyph = plain.startsWith("•") ? "•" : "▸";
@@ -590,7 +724,8 @@ export function isPolishListLikeLine(line: string): boolean {
   return LIST_LIKE_RE_FOR_GUARD.test(normalizeListLine(plainToolLine(line)));
 }
 
-const LIST_LIKE_RE_FOR_GUARD = /^\s*(?:•|◦|☐|☑|\d+\.)\s|^\s*[\u2460-\u2473]|^\s*[├└]──\s|^\s*▸\s/;
+const LIST_LIKE_RE_FOR_GUARD =
+  /^\s*(?:•|◦|☐|☑|\d+\.)\s|^\s*[\u2460-\u2473]|^\s*[├└]─{1,2}\s|^\s*(?:▸|●|✦|✗|!)\s|^  (?:▎|│|\||◎|◦|★|…|● |✓ )/;
 
 /**
  * 围栏内部的行在 polish 里被遮罩成 \x00F<n>\x00 哨兵。
@@ -786,11 +921,31 @@ function polishAssistantStructureInternal(
   // one row so the final answer cannot visually merge into the activity log.
   const headingLines = afterHeading.split("\n");
   const breathed: string[] = [];
+  let inToolBlock = false;
   for (let i = 0; i < headingLines.length; i++) {
-    breathed.push(headingLines[i]);
-    const cur = headingLines[i];
+    const cur = headingLines[i]!;
+    const curPlain = plainToolLine(cur);
+    if (isAnyToolLine(curPlain)) {
+      inToolBlock = true;
+    } else if (inToolBlock && /^  \s*\S/.test(curPlain)) {
+      // Indented expanded child detail (e.g. `  ├─ ...`, `  └─ $ ...`, or continuation lines) stays in the tool block.
+    } else {
+      inToolBlock = false;
+    }
+    breathed.push(cur);
     const next = headingLines[i + 1];
     if (next === undefined) continue;
+    const nextPlain = plainToolLine(next);
+    const nextIsToolChild = inToolBlock && /^  \s*\S/.test(nextPlain);
+    if (inToolBlock && (nextIsToolChild || isAnyToolLine(nextPlain))) {
+      // 0 blank lines inside a tool block (parent ↔ expanded child ↔ next tool row).
+      continue;
+    }
+    if (inToolBlock && nextPlain !== "" && !isPolishFenceInteriorLine(next) && !isPolishHeadingLine(next)) {
+      // Tool block (including expanded child) → prose/table/fence gets 1 breathing row.
+      breathed.push("");
+      continue;
+    }
     if (polishBreathInsertsBlankBetween(cur, next)) breathed.push("");
   }
   const polishedMasked = breathed.join("\n");
@@ -824,20 +979,19 @@ function styleRichMarkdownLine(line: string, brightness: TuiBrightness) {
   if (heading) {
     const level = heading[1].length;
     const title = heading[2];
-    // High-contrast three-tier heading hierarchy (keeps `info` exclusive to inline code):
+    // High-contrast heading hierarchy:
     //   H1  → bold + underline in crisp default foreground
-    //   H2  → bold in crisp default foreground (matches agy-cli section anchors)
-    //   H3+ → bold + accent (stays above prose instead of collapsing into dim muted)
+    //   H2  → bold in crisp default foreground
+    //   H3+ → subtle chrome ▪ marker + bold in crisp default foreground
     const headingPrefix =
       level === 1
         ? `${STYLE.bold}\x1b[4m`
-        : level === 2
-          ? `${STYLE.bold}`
-          : `${STYLE.bold}${colorSeq("accent", brightness)}`;
+        : `${STYLE.bold}`;
     const styledTitle = styleInlineMarkdown(title, brightness)
       .split(STYLE.reset)
       .join(`${STYLE.reset}${headingPrefix}`);
-    return `${headingPrefix}${styledTitle}${STYLE.reset}`;
+    const marker = level >= 3 ? `${colorSeq("chrome", brightness)}▪${STYLE.reset} ` : "";
+    return `${marker}${headingPrefix}${styledTitle}${STYLE.reset}`;
   }
   // 状态行弱化：repo 规范强制每条回复首句是"进入 nolo-plan…"，连续多条
   // 回复堆叠时视觉噪声大。把它降级成 chrome 的弱化行，和正文拉开
@@ -903,36 +1057,14 @@ type FenceEvent =
   | { kind: "code-line"; lang: CodeLang }
   | { kind: "outside" };
 
-const CODE_FENCE_MIN_RULE_WIDTH = 24;
-const CODE_FENCE_DEFAULT_RULE_WIDTH = 48;
-const CODE_FENCE_MAX_RULE_WIDTH = 68;
-
-function resolveCodeFenceRuleWidth(width?: number): number {
-  if (typeof width === "number" && width > 0) {
-    return Math.max(
-      CODE_FENCE_MIN_RULE_WIDTH,
-      Math.min(width - 2, CODE_FENCE_MAX_RULE_WIDTH),
-    );
-  }
-  return CODE_FENCE_DEFAULT_RULE_WIDTH;
-}
-
-function renderCodeFenceOpen(rawLang: string, brightness: TuiBrightness, width?: number): string {
-  const { h, tl } = boxGlyphs(resolveBoxCharset());
+/**
+ * Minimalist borderless code fence opener: quiet chrome language label for
+ * annotated code blocks, omitted for unlabeled and `diff` fences.
+ */
+function renderCodeFenceOpen(rawLang: string, brightness: TuiBrightness): string | null {
+  if (!rawLang || rawLang === "diff") return null;
   const chrome = colorSeq("chrome", brightness);
-  const ruleWidth = resolveCodeFenceRuleWidth(width);
-  if (rawLang) {
-    const tailLen = Math.max(4, ruleWidth - rawLang.length - 3);
-    return `${chrome}${tl}${h} ${rawLang} ${h.repeat(tailLen)}${STYLE.reset}`;
-  }
-  return `${chrome}${tl}${h.repeat(ruleWidth)}${STYLE.reset}`;
-}
-
-function renderCodeFenceClose(brightness: TuiBrightness, width?: number): string {
-  const { h, bl } = boxGlyphs(resolveBoxCharset());
-  const chrome = colorSeq("chrome", brightness);
-  const ruleWidth = resolveCodeFenceRuleWidth(width);
-  return `${chrome}${bl}${h.repeat(ruleWidth)}${STYLE.reset}`;
+  return `  ${chrome}${rawLang}${STYLE.reset}`;
 }
 
 function renderCodeFenceLine(
@@ -940,9 +1072,7 @@ function renderCodeFenceLine(
   lang: CodeLang,
   brightness: TuiBrightness
 ): string {
-  const { v } = boxGlyphs(resolveBoxCharset());
-  const chrome = colorSeq("chrome", brightness);
-  return `${chrome}${v}${STYLE.reset} ${highlightCodeLine(line, lang, brightness)}`;
+  return `  ${highlightCodeLine(line, lang, brightness)}`;
 }
 
 /**
@@ -1047,9 +1177,13 @@ function renderMermaidBody(
   return rendered;
 }
 
+/** Private-use markers (stripped by tuiHistory) tagging rendered code rows for copy/selection. */
+export const CODE_ROW_MARKER = "\uE000";
+export const CODE_LABEL_ROW_MARKER = "\uE001";
+
 export function formatAssistantDisplay(
   text: string,
-  options: { trimEdges?: boolean; width?: number } = {}
+  options: { trimEdges?: boolean; width?: number; markCodeRows?: boolean } = {}
 ) {
   const brightness = resolveTuiBrightness();
   const { text: polished, maskedTables } = polishAssistantStructureInternal(text, {
@@ -1059,6 +1193,7 @@ export function formatAssistantDisplay(
   const lines = polished.split("\n");
   const out: string[] = [];
   let i = 0;
+  let inToolBlock = false;
   const tracker = new FenceTracker();
 
   while (i < lines.length) {
@@ -1074,17 +1209,18 @@ export function formatAssistantDisplay(
       continue;
     }
     if (event.kind === "open-code") {
-      out.push(renderCodeFenceOpen(event.rawLang, brightness, options.width));
+      const openLine = renderCodeFenceOpen(event.rawLang, brightness);
+      if (openLine !== null) out.push(options.markCodeRows ? `${CODE_LABEL_ROW_MARKER}${openLine}` : openLine);
       i++;
       continue;
     }
     if (event.kind === "close-code") {
-      out.push(renderCodeFenceClose(brightness, options.width));
       i++;
       continue;
     }
     if (event.kind === "code-line") {
-      out.push(renderCodeFenceLine(line, event.lang, brightness));
+      const codeLine = renderCodeFenceLine(line, event.lang, brightness);
+      out.push(options.markCodeRows ? `${CODE_ROW_MARKER}${codeLine}` : codeLine);
       i++;
       continue;
     }
@@ -1136,6 +1272,20 @@ export function formatAssistantDisplay(
       continue;
     }
 
+    const plainLine = plainToolLine(line);
+    if (isAnyToolLine(plainLine)) {
+      inToolBlock = true;
+    } else if (inToolBlock && /^  \s*\S/.test(plainLine)) {
+      // Expanded tool child line (e.g. `  ├─ ...`, `  └─ $ ...`, or continuation lines):
+      // keep subtle chrome/muted styling and bypass Markdown inline styling so shell
+      // metacharacters (`*`, `_`, `` ` ``) are never mangled as Markdown.
+      out.push(line.includes("\x1b") ? line : `${colorSeq("chrome", brightness)}${line}${STYLE.reset}`);
+      i++;
+      continue;
+    } else {
+      inToolBlock = false;
+    }
+
     out.push(styleRichMarkdownLine(line, brightness));
     i++;
   }
@@ -1178,7 +1328,7 @@ function classifyStreamLine(line: string): StreamLineKind {
   if (line === "") return "blank";
   const plain = plainToolLine(line);
   if (isToolTreeHeaderLine(plain)) return "tool-header";
-  if (isToolSingleLine(plain)) return "tool";
+  if (isAnyToolLine(plain)) return "tool";
   // Raw markdown forms (stream input) plus already-normalized markers.
   if (
     TASK_LIST_RE.test(plain) ||
@@ -1240,9 +1390,19 @@ function needsListProseBreath(
 
 export function createRenderAwareStreamWriter(args: {
   write: (chunk: string) => void;
-  width?: number;
+  width?: number | (() => number | undefined);
+  /** True in TUI where the first non-tool block gets a leading `◈ ` anchor. */
+  anchorFirstBlock?: boolean;
 }) {
   const brightness = resolveTuiBrightness();
+  const resolveWidth = (boxBlock = false): number | undefined => {
+    const raw = typeof args.width === "function" ? args.width() : args.width;
+    if (typeof raw !== "number" || raw <= 0) return undefined;
+    if (boxBlock && args.anchorFirstBlock && lastKind === null) {
+      return Math.max(1, raw - displayWidth("◈ "));
+    }
+    return raw;
+  };
   let buffer = "";
   const tracker = new FenceTracker();
   // Last emitted line kind outside (and across) fences — drives stream-path
@@ -1299,7 +1459,7 @@ export function createRenderAwareStreamWriter(args: {
       /!\[/.test(prefix);
     if (hasUnsafeMarkdownPrefix) return;
     emitBreathIfNeeded("prose");
-    emitFormattedAssistantBlock(args.write, prefix, false, args.width);
+    emitFormattedAssistantBlock(args.write, prefix, false, resolveWidth());
     lastKind = "prose";
     lastLine = prefix;
     buffer = prefix.length === buffer.length
@@ -1337,7 +1497,8 @@ export function createRenderAwareStreamWriter(args: {
         // run flush against ``` gets the same blank row polishAssistantStructure
         // inserts, while the code interior (also "fence") never breathes.
         emitBreathIfNeeded("fence", firstLine);
-        args.write(`${renderCodeFenceOpen(event.rawLang, brightness, args.width)}\n`);
+        const openLine = renderCodeFenceOpen(event.rawLang, brightness);
+        if (openLine !== null) args.write(`${openLine}\n`);
         lastKind = "fence";
         lastLine = firstLine;
         consumeFirstLine();
@@ -1345,7 +1506,6 @@ export function createRenderAwareStreamWriter(args: {
       }
       if (event.kind === "close-code") {
         emitBreathIfNeeded("fence", firstLine);
-        args.write(`${renderCodeFenceClose(brightness, args.width)}\n`);
         lastKind = "fence";
         lastLine = firstLine;
         consumeFirstLine();
@@ -1443,12 +1603,13 @@ export function createRenderAwareStreamWriter(args: {
           const tableComplete = end < lines.length - 1;
           if (!tableComplete) break;
 
+          const tableWidth = resolveWidth(true);
           emitBreathIfNeeded("list");
           emitFormattedAssistantBlock(
             args.write,
             lines.slice(0, end).join("\n"),
             true,
-            args.width,
+            tableWidth,
           );
           lastKind = "list";
           lastLine = lines[end - 1] ?? firstLine;
@@ -1458,7 +1619,9 @@ export function createRenderAwareStreamWriter(args: {
         }
       }
 
-      const kind = classifyStreamLine(firstLine);
+      const rawKind = classifyStreamLine(firstLine);
+      const isStreamToolChild = isStreamToolKind(lastKind) && /^  \s*\S/.test(plainToolLine(firstLine));
+      const kind: StreamLineKind = isStreamToolChild ? "tool" : rawKind;
       if (kind === "blank") {
         // 围栏外的连续空行折叠为最多 1 行（与 polish 的空白压缩一致），
         // 而且只在后面还有内容时才写：收尾的 polish 会 trim 掉边缘空白。
@@ -1469,7 +1632,15 @@ export function createRenderAwareStreamWriter(args: {
         continue;
       }
       emitBreathIfNeeded(kind, firstLine);
-      emitFormattedAssistantBlock(args.write, firstLine, true, args.width);
+      if (isStreamToolChild) {
+        args.write(
+          firstLine.includes("\x1b")
+            ? `${firstLine}\n`
+            : `${colorSeq("chrome", brightness)}${firstLine}${STYLE.reset}\n`,
+        );
+      } else {
+        emitFormattedAssistantBlock(args.write, firstLine, true, resolveWidth());
+      }
       lastKind = kind;
       lastLine = firstLine;
       consumeFirstLine();
@@ -1514,12 +1685,12 @@ export function createRenderAwareStreamWriter(args: {
         lastLine = buffer;
       } else if (event.kind === "open-code") {
         emitBreathIfNeeded("fence", buffer);
-        args.write(renderCodeFenceOpen(event.rawLang, brightness, args.width));
+        const openLine = renderCodeFenceOpen(event.rawLang, brightness);
+        if (openLine !== null) args.write(openLine);
         lastKind = "fence";
         lastLine = buffer;
       } else if (event.kind === "close-code") {
         emitBreathIfNeeded("fence", buffer);
-        args.write(renderCodeFenceClose(brightness, args.width));
         lastKind = "fence";
         lastLine = buffer;
       } else if (event.kind === "code-line") {
@@ -1531,8 +1702,9 @@ export function createRenderAwareStreamWriter(args: {
         // 换行时，流式渲染会少一行整段 polish 会插的呼吸空行（既有缺口，
         // 工具组规则只是沿用了同一条路径）。判据与整段 polish 共用
         // needsListProseBreath，两条路径不能漂移。
+        const tailWidth = resolveWidth(isTableRow(buffer.split("\n", 1)[0] ?? ""));
         emitBreathIfNeeded(classifyStreamLine(buffer), buffer);
-        emitFormattedAssistantBlock(args.write, buffer, false, args.width);
+        emitFormattedAssistantBlock(args.write, buffer, false, tailWidth);
       }
       buffer = "";
     },

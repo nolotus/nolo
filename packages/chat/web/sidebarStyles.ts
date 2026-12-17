@@ -146,43 +146,6 @@ export const sidebarStyles = stylex.create({
     fontWeight: 600,
   },
   workCategoryContents: { paddingInlineStart: "var(--sidebar-gap-x)" },
-  /* 1. 顶栏 Block (探索 + 搜索) */
-  topBar: {
-    padding: "8px var(--sidebar-gutter) 4px",
-    display: "flex",
-    alignItems: "center",
-    gap: "var(--sidebar-gap-x)",
-    minWidth: 0,
-    height: "40px",
-    boxSizing: "border-box",
-  },
-  searchBtn: {
-    boxSizing: "border-box",
-    width: "var(--sidebar-header-control-size, 28px)",
-    height: "var(--sidebar-header-control-size, 28px)",
-    minHeight: "var(--sidebar-header-control-size, 28px)",
-    flexShrink: 0,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 0,
-    borderWidth: 0,
-    borderStyle: "none",
-    borderRadius: "var(--sidebar-header-control-radius, var(--radius-md, 6px))",
-    backgroundColor: "transparent",
-    color: "var(--textSecondary, var(--textMuted))",
-    cursor: "pointer",
-    transition: "color 0.15s ease, background-color 0.15s ease",
-    ":hover": {
-      color: "var(--primary)",
-      backgroundColor: "var(--hoverBg)",
-    },
-    ":focus-visible": {
-      color: "var(--primary)",
-      backgroundColor: "var(--hoverBg)",
-      outline: "none",
-    },
-  },
   /* 自逃生舱 .ChatSidebar__header-wrapper--space 迁入（2026-08-31）
      No divider rule here on purpose: the Space switcher is the first control of
      the Context column, so a top border drew a stray horizontal line above it
@@ -259,38 +222,6 @@ export const sidebarStyles = stylex.create({
     flex: 1,
     minHeight: 0,
     overflow: "hidden",
-  },
-  /* 收藏区块容器：与 `.AllViewSidebar__recent-content` 同级、同 padding（共用常量），
-     但不参与 flex 分配 —— 收藏块按内容高度占位，最近列表继续吃掉剩余高度。 */
-  navRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: "var(--sidebar-gap-x)",
-    minHeight: "var(--sidebar-row-height)",
-    padding: "0 var(--sidebar-row-pad)",
-    margin: "2px var(--sidebar-gutter)",
-    borderRadius: "var(--radius-md)",
-    backgroundColor: "transparent",
-    color: "var(--textSecondary)",
-    borderWidth: 0,
-    borderStyle: "none",
-    cursor: "pointer",
-    transition: "background 0.15s ease, color 0.15s ease",
-    textAlign: "left",
-    width: "calc(100% - var(--sidebar-gutter) * 2)",
-    boxSizing: "border-box",
-    fontSize: "var(--fontSize-sm)",
-    fontWeight: 500,
-    textDecoration: "none",
-    ":hover": {
-      backgroundColor: "color-mix(in srgb, var(--text) 6%, transparent)",
-      color: "var(--text)",
-    },
-    ":focus-visible": {
-      backgroundColor: "color-mix(in srgb, var(--text) 6%, transparent)",
-      color: "var(--text)",
-      outline: "none",
-    },
   },
   /* 自逃生舱 .ChatSidebar__add-category-row svg 迁入（2026-08-31） */
 

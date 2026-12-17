@@ -142,22 +142,6 @@ function parseDataUrlToInlineData(
   return { mimeType: match[1], data: match[2] };
 }
 
-function extractInlineDataParts(
-  content: AgentRuntimeChatMessage["content"],
-): { inlineData: { mimeType: string; data: string } }[] {
-  if (!Array.isArray(content)) return [];
-  const parts: { inlineData: { mimeType: string; data: string } }[] = [];
-  for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    if (part.type !== "image_url") continue;
-    const url = (part as { image_url?: { url?: string } }).image_url?.url;
-    if (typeof url !== "string" || !url.trim()) continue;
-    const inline = parseDataUrlToInlineData(url);
-    if (inline) parts.push({ inlineData: inline });
-  }
-  return parts;
-}
-
 /**
  * 提前过滤掉没有匹配 preceding assistant tool_calls 的孤立工具结果（orphaned tool messages）。
  *

@@ -33,4 +33,7 @@ export {
   handleDesktopOAuthStartPost,
   handleDesktopOAuthStatusGet,
 } from "./desktopOAuthHandler";
-
+export {
+  handleDesktopAutostartGet,
+  handleDesktopAutostartPost,
+} from "./desktopAutostartHandler";

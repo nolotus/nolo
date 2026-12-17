@@ -103,9 +103,10 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
   // discounts). Only apply it when the caller did not already supply a
   // `cost` value, to avoid silently overwriting a caller-converted value
   // in a different unit (e.g. credits).
-  const xaiTicks = readCostInUsdTicks(usage);
+  const rawXaiTicks = readCostInUsdTicks(usage);
+  const xaiTicks = rawXaiTicks !== undefined ? Math.max(0, rawXaiTicks) : undefined;
   if (xaiTicks !== undefined && providedCost === undefined) {
-    cost = Math.max(0, xaiTicks / 1e10);
+    cost = xaiTicks / 1e10;
   }
 
   const billingProvider = asOptionalTrimmedString(usage.billing_provider);
@@ -122,7 +123,7 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
   const providerCallId = asOptionalTrimmedString(usage.provider_call_id);
   const imageGenerationCount =
     "image_generation_count" in usage
-      ? asOptionalFiniteNumber(usage.image_generation_count)
+      ? finiteTokenCount(usage.image_generation_count)
       : undefined;
   const providerResponseIds = normalizeStringArray(
     (usage as any).provider_response_ids
@@ -142,12 +143,20 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
       readFiniteNumberField(usage, "durationMs"),
   );
 
+  const reportedTotalTokens = finiteTokenCount(
+    (usage as Record<string, unknown>).total_tokens,
+  );
+  const summedTokens = inputTokens + outputTokens;
+  const totalTokens =
+    reportedTotalTokens !== undefined &&
+    (reportedTotalTokens > 0 || summedTokens === 0)
+      ? reportedTotalTokens
+      : summedTokens;
+
   return {
     input_tokens: inputTokens,
     output_tokens: outputTokens,
-    total_tokens:
-      finiteTokenCount((usage as Record<string, unknown>).total_tokens) ??
-      inputTokens + outputTokens,
+    total_tokens: totalTokens,
     cache_creation_input_tokens: cacheCreationInputTokens,
     cache_read_input_tokens: cacheReadInputTokens,
     cost,

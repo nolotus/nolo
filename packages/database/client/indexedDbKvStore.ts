@@ -191,7 +191,7 @@ export function compareUtf8Bytes(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length;
 }
 
-export function compareUtf8Strings(a: string, b: string): number {
+function compareUtf8Strings(a: string, b: string): number {
   if (a === b) return 0;
   return compareUtf8Bytes(textEncoder.encode(a), textEncoder.encode(b));
 }
@@ -266,7 +266,7 @@ function createSnapshotIterator<V>(
       return { done: false, value: entries[index++]! };
     },
     async nextv(size: number): Promise<Array<[string, V]>> {
-      if (closed || size <= 0) return [];
+      if (closed || !Number.isFinite(size) || size <= 0) return [];
       const entries = await ensureLoaded();
       if (closed || index >= entries.length) {
         closed = true;

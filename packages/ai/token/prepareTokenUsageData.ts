@@ -103,8 +103,12 @@ export function resolveTokenUsagePricing(args: {
   // 名单命中保留为兜底信号。
   const isPlatformBilled = agentConfig.apiSource === "platform";
   const hasPersistedPrices =
-    (agentConfig.inputPrice !== undefined && agentConfig.inputPrice > 0) ||
-    (agentConfig.outputPrice !== undefined && agentConfig.outputPrice > 0);
+    (typeof agentConfig.inputPrice === "number" &&
+      Number.isFinite(agentConfig.inputPrice) &&
+      agentConfig.inputPrice > 0) ||
+    (typeof agentConfig.outputPrice === "number" &&
+      Number.isFinite(agentConfig.outputPrice) &&
+      agentConfig.outputPrice > 0);
   if (isPlatformBilled && !isCodeOwnedBuiltin && hasPersistedPrices) {
     console.warn(
       `[billing] platform agent ignored persisted prices (input=${agentConfig.inputPrice}, output=${agentConfig.outputPrice}); canonical key missing or not in builtin set: "${canonicalAgentId || ""}"`,
@@ -273,7 +277,7 @@ export function resolveBillable(input: {
   if (apiSource === "cli") return false;
   // OAuth 订阅 agent（chatgpt/claude/cursor/xai/antigravity）——用户自带订阅
   if (isOAuthApiKeyRef(input.apiKeyRef)) return false;
-  if (input.cost <= 0) return false;
+  if (!Number.isFinite(input.cost) || input.cost <= 0) return false;
 
   // billing_estimated：CLI 和 OAuth 订阅已在上方 early return，
   // 此处只剩平台 agent / 平台代扣的估算值——仍计费（避免漏收）。
@@ -302,8 +306,12 @@ export function resolveBillableForAgent(input: {
   const { usage, cost, userId, agentConfig } = input;
   const hasExternalPrice =
     input.hasExternalPrice ??
-    ((agentConfig.inputPrice !== undefined && agentConfig.inputPrice > 0) ||
-      (agentConfig.outputPrice !== undefined && agentConfig.outputPrice > 0));
+    ((typeof agentConfig.inputPrice === "number" &&
+      Number.isFinite(agentConfig.inputPrice) &&
+      agentConfig.inputPrice > 0) ||
+      (typeof agentConfig.outputPrice === "number" &&
+        Number.isFinite(agentConfig.outputPrice) &&
+        agentConfig.outputPrice > 0));
   return resolveBillable({
     usage,
     userId,

@@ -23,7 +23,17 @@ import { clipCompactText } from "core/clipCompactText";
 import { renderCliNotice } from "./completionNoticeDisplay";
 import { t } from "./i18n";
 import { runSelectDialog, type KeyReader, type SelectDialogItem } from "./selectDialog";
-import { MAX_TUI_HISTORY_TURNS } from "./tuiHistory";
+import {
+  applyOutputChunkToCurrentTurn,
+  createTurnHistory,
+  finalizeCurrentTurn,
+  MAX_TUI_HISTORY_TURNS,
+  startTurn,
+  type TurnBlock,
+} from "./tuiHistory";
+import { createToolEventFormatter } from "../client/toolOutput";
+import { resolveCliColorEnabled } from "../client/terminalStyles";
+import type { LocalAgentToolEvent } from "../../agent-runtime/localLoopContract";
 import { loadLocalRunChildDialogIds } from "./localRunChildDialogIds";
 
 type EnvLike = Record<string, string | undefined>;
@@ -271,7 +281,257 @@ export type DialogPickerResult =
 export type DialogHistoryTurn = {
   role: "user" | "assistant";
   content: string;
+  blocks?: TurnBlock[];
 };
+
+type PersistedToolCallLike = {
+  id?: unknown;
+  name?: unknown;
+  arguments?: unknown;
+  function?: { name?: unknown; arguments?: unknown };
+};
+
+type PersistedMessageLike = {
+  role?: unknown;
+  authorRole?: unknown;
+  content?: any;
+  tool_calls?: unknown;
+  toolCalls?: unknown;
+  tool_call_id?: unknown;
+  toolCallId?: unknown;
+  toolName?: unknown;
+  name?: unknown;
+  tool_result_metadata?: unknown;
+  metadata?: unknown;
+};
+
+function parseToolArgsObject(raw: unknown): {
+  argsObj?: Record<string, unknown>;
+  argumentsPreview?: string;
+} {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const argsObj = raw as Record<string, unknown>;
+    try {
+      return { argsObj, argumentsPreview: JSON.stringify(argsObj) };
+    } catch {
+      return { argsObj };
+    }
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { argsObj: parsed as Record<string, unknown>, argumentsPreview: trimmed };
+      }
+    } catch {
+      /* keep raw string preview */
+    }
+    return { argumentsPreview: trimmed };
+  }
+  return {};
+}
+
+function asMetadataRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * Project persisted dialog messages (user / assistant / tool_calls / tool) into
+ * displayable TUI turns, replaying tool calls through the same formatter and
+ * TurnHistory block pipeline used by live turns so collapsed summaries and
+ * Ctrl+O expanded details survive /restart and /history resume.
+ */
+export function projectDialogMessagesToTurns(
+  messages: readonly PersistedMessageLike[],
+  options?: { colorEnabled?: boolean },
+): DialogHistoryTurn[] {
+  const colorEnabled = options?.colorEnabled ?? resolveCliColorEnabled();
+  const replay = createTurnHistory();
+  const formatter = createToolEventFormatter(colorEnabled, { tuiTrees: true });
+  const pendingCalls = new Map<
+    string,
+    { toolName: string; argsObj?: Record<string, unknown>; argumentsPreview?: string }
+  >();
+  let round = 0;
+
+  const flushAssistant = () => {
+    if (replay.currentRole !== null) {
+      if (replay.currentContent || replay.currentBlocks.length > 0) {
+        finalizeCurrentTurn(replay);
+      } else {
+        replay.currentRole = null;
+        replay.currentContent = "";
+        replay.currentBlocks = [];
+      }
+      formatter.reset?.();
+    }
+  };
+
+  for (const message of messages) {
+    const role = message?.role ?? message?.authorRole;
+
+    if (role === "user") {
+      flushAssistant();
+      const content = serializeMessageContent(message?.content, "[image]");
+      if (!content) continue;
+      // 系统注入的上下文片段（后台 run / 进程任务终态唤醒等）在实时路径只渲染
+      // 紧凑状态行、不进用户气泡（tuiTurnRunner 的 isInternalEvent 分支）。
+      // resume 恢复必须复用同一识别与展示模型，否则完整模型正文会被当成用户
+      // 发言渲染。识别走共享注册表（renderCliNotice 内部经 describeContextualNotice），
+      // 不做文本猜测，避免误伤普通用户消息。
+      const notice = renderCliNotice(content, []);
+      if (notice) {
+        replay.turns.push({ role: "assistant", content: notice });
+        continue;
+      }
+      replay.turns.push({ role: "user", content });
+      continue;
+    }
+
+    if (role === "assistant") {
+      const content = serializeMessageContent(message?.content, "[image]");
+      const rawToolCalls = Array.isArray(message?.tool_calls)
+        ? (message.tool_calls as PersistedToolCallLike[])
+        : Array.isArray(message?.toolCalls)
+          ? (message.toolCalls as PersistedToolCallLike[])
+          : [];
+      if (!content && rawToolCalls.length === 0) continue;
+
+      const continuingWithTools =
+        replay.currentRole === "assistant" &&
+        (replay.currentBlocks.some((b) => b.kind === "tool") || pendingCalls.size > 0);
+      if (!continuingWithTools) {
+        flushAssistant();
+        startTurn(replay, "assistant");
+      }
+
+      if (content) {
+        if (replay.currentContent && !replay.currentContent.endsWith("\n")) {
+          applyOutputChunkToCurrentTurn(replay, "\n", "assistant");
+        }
+        applyOutputChunkToCurrentTurn(replay, content, "assistant");
+        formatter.reset?.();
+      }
+
+      if (rawToolCalls.length > 0) {
+        round += 1;
+        if (replay.currentContent && !replay.currentContent.endsWith("\n")) {
+          applyOutputChunkToCurrentTurn(replay, "\n", "assistant");
+        }
+        for (let idx = 0; idx < rawToolCalls.length; idx++) {
+          const tc = rawToolCalls[idx];
+          if (!tc || typeof tc !== "object") continue;
+          const toolName =
+            typeof tc.function?.name === "string" && tc.function.name.trim()
+              ? tc.function.name.trim()
+              : typeof tc.name === "string" && tc.name.trim()
+                ? tc.name.trim()
+                : "";
+          if (!toolName) continue;
+          const toolCallId =
+            typeof tc.id === "string" && tc.id.trim()
+              ? tc.id.trim()
+              : `replay-${round}-${idx}`;
+          const { argsObj, argumentsPreview } = parseToolArgsObject(
+            tc.function?.arguments ?? tc.arguments,
+          );
+          pendingCalls.set(toolCallId, { toolName, argsObj, argumentsPreview });
+          formatter({
+            type: "tool-call",
+            round,
+            toolCallId,
+            toolName,
+            ...(argumentsPreview ? { argumentsPreview } : {}),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (role === "tool") {
+      const toolCallId =
+        typeof message?.tool_call_id === "string" && message.tool_call_id.trim()
+          ? message.tool_call_id.trim()
+          : typeof message?.toolCallId === "string" && message.toolCallId.trim()
+            ? message.toolCallId.trim()
+            : "";
+      const pending = toolCallId ? pendingCalls.get(toolCallId) : undefined;
+      if (toolCallId) pendingCalls.delete(toolCallId);
+      const rawToolName =
+        typeof message?.toolName === "string" && message.toolName.trim()
+          ? message.toolName.trim()
+          : typeof message?.name === "string" && message.name.trim()
+            ? message.name.trim()
+            : "";
+      const toolName = rawToolName || pending?.toolName || "";
+      // Ignore orphan/unidentified tool traces that have neither a tool name nor
+      // a matching tool_call_id (matches historical display filter contract).
+      if (!toolName) continue;
+
+      const persistedMeta =
+        asMetadataRecord(message?.tool_result_metadata) ??
+        asMetadataRecord(message?.metadata);
+      const metadata: Record<string, unknown> = {
+        ...(pending?.argsObj ?? {}),
+        ...(persistedMeta ?? {}),
+      };
+      const resultContent = serializeMessageContent(message?.content, "[image]");
+      const isError =
+        metadata.isError === true ||
+        (typeof metadata.error === "string" && metadata.error.trim().length > 0);
+      const event: LocalAgentToolEvent = isError
+        ? {
+            type: "tool-error",
+            round: Math.max(1, round),
+            toolCallId: toolCallId || `replay-tool-${round}`,
+            toolName,
+            ...(pending?.argumentsPreview ? { argumentsPreview: pending.argumentsPreview } : {}),
+            message:
+              typeof metadata.error === "string" && metadata.error.trim()
+                ? metadata.error.trim()
+                : resultContent || "tool error",
+            ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+          }
+        : {
+            type: "tool-result",
+            round: Math.max(1, round),
+            toolCallId: toolCallId || `replay-tool-${round}`,
+            toolName,
+            ...(pending?.argumentsPreview ? { argumentsPreview: pending.argumentsPreview } : {}),
+            content: resultContent ?? undefined,
+            ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+          };
+
+      if (replay.currentRole !== "assistant") {
+        startTurn(replay, "assistant");
+      }
+      const formatted = formatter(event);
+      if (formatted) {
+        const applied = applyOutputChunkToCurrentTurn(replay, formatted, "tool");
+        if (!applied) formatter.reset?.();
+      }
+    }
+  }
+
+  flushAssistant();
+
+  return replay.turns
+    .filter((turn): turn is typeof turn & { role: "user" | "assistant" } =>
+      turn.role === "user" || turn.role === "assistant",
+    )
+    .map((turn) => {
+      const hasToolBlocks = Boolean(turn.blocks?.some((b) => b.kind === "tool"));
+      return {
+        role: turn.role,
+        content: turn.content,
+        ...(hasToolBlocks && turn.blocks ? { blocks: turn.blocks } : {}),
+      };
+    });
+}
 
 export async function loadDialogHistoryForDisplay(args: {
   dialog: ListedDialog;
@@ -291,7 +551,7 @@ export async function loadDialogHistoryForDisplay(args: {
       ...args, store, dialogId: args.dialog.id, preferLocalHistory: true,
     });
   }
-  let messages: Array<{ role?: unknown; authorRole?: unknown; content?: any }>;
+  let messages: PersistedMessageLike[];
   if (loaded && (loaded.messages.length > 0 || loaded.source === "remote")) {
     messages = loaded.messages;
   } else if (authToken) {
@@ -310,25 +570,7 @@ export async function loadDialogHistoryForDisplay(args: {
   } else {
     throw new Error(t("historyNoToken"));
   }
-  const turns: DialogHistoryTurn[] = [];
-  for (const message of messages) {
-    const role = message?.role ?? message?.authorRole;
-    if (role !== "user" && role !== "assistant") continue;
-    const content = serializeMessageContent(message?.content, "[image]");
-    if (!content) continue;
-    // 系统注入的上下文片段（后台 run / 进程任务终态唤醒等）在实时路径只渲染
-    // 紧凑状态行、不进用户气泡（tuiTurnRunner 的 isInternalEvent 分支）。
-    // resume 恢复必须复用同一识别与展示模型，否则完整模型正文会被当成用户
-    // 发言渲染。识别走共享注册表（renderCliNotice 内部经 describeContextualNotice），
-    // 不做文本猜测，避免误伤普通用户消息。
-    const notice = role === "user" ? renderCliNotice(content, []) : "";
-    if (notice) {
-      turns.push({ role: "assistant", content: notice });
-      continue;
-    }
-    turns.push({ role, content });
-  }
-  return turns;
+  return projectDialogMessagesToTurns(messages);
 }
 
 export async function runDialogPicker(args: {

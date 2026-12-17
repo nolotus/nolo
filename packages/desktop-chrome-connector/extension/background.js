@@ -4573,6 +4573,13 @@ function postNativeReply(port, payload) {
     port.postMessage(payload);
   } catch (error) {
     console.warn(`[nolo chrome connector] failed to post native reply: ${toMessage(error)}`);
+    if (nativePort === port) {
+      nativePort = null;
+      try {
+        port.disconnect?.();
+      } catch {}
+      scheduleNativeReconnect();
+    }
   }
 }
 
@@ -4593,6 +4600,13 @@ function connectNativeHost() {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
+  }
+  if (nativePort) {
+    const previousPort = nativePort;
+    nativePort = null;
+    try {
+      previousPort.disconnect?.();
+    } catch {}
   }
   let port;
   try {

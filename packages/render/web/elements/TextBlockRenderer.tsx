@@ -38,22 +38,33 @@ type SafeLinkProps = {
   [key: string]: any;
 };
 
-// 链接分析函数
-const getLinkInfo = (
+// 链接分析函数（拒绝 javascript:/vbscript:/data:/file: 等非安全协议）
+export const getLinkInfo = (
   rawHref: string | undefined
 ): { href: string; isExternal: boolean } => {
   if (!rawHref || typeof rawHref !== "string") {
     return { href: "about:blank", isExternal: true };
   }
 
-  const href = rawHref.trim();
+  // Strip ASCII control characters to prevent scheme/path smuggling (e.g. `java\tscript:`, `https:\t//`)
+  const href = rawHref.replace(/[\u0000-\u001F\u007F]+/g, "").trim();
+  if (!href) {
+    return { href: "about:blank", isExternal: true };
+  }
 
-  if (/^(https?:|mailto:|tel:)/i.test(href)) {
+  const schemeProbe = href.replace(/\s+/g, "");
+  if (/^(https?:|mailto:|tel:)/i.test(schemeProbe)) {
     return { href, isExternal: true };
   }
 
-  if (href.startsWith("//")) {
-    return { href, isExternal: true };
+  // Reject any other explicit URL scheme (javascript:, vbscript:, data:, file:, blob:, etc.)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(schemeProbe)) {
+    return { href: "about:blank", isExternal: true };
+  }
+
+  // Reject backslash-prefixed protocol-relative bypasses (`\\evil.com`, `/\evil.com`)
+  if (/^[\/\\]{2}/.test(href)) {
+    return { href: href.startsWith("//") ? href : "about:blank", isExternal: true };
   }
 
   if (href.includes(".") && !href.includes(" ") && !href.startsWith("/")) {
@@ -78,11 +89,11 @@ export const SafeLink: React.FC<SafeLinkProps> = ({
   if (isExternal) {
     return (
       <a
+        {...attributes}
+        {...props}
         href={finalHref}
         target="_blank"
         rel="noopener noreferrer"
-        {...attributes}
-        {...props}
       >
         {children}
       </a>
@@ -152,23 +163,14 @@ export const TextBlockRenderer: React.FC<TextBlockProps> = ({
 
   const finalClassName = classNames.join(" ");
 
-  // 使用 Fragment 包裹样式和内容，<style> 利用 href 去重
-  return (
-    <>
-      
-
-      {element.type === "thematic-break" ? (
-        React.createElement(HtmlTag as any, { ...attributes, className: finalClassName })
-      ) : (
-        React.createElement(
-          HtmlTag as any,
-          { ...attributes, className: finalClassName },
-          children,
-          element.type === "quote" && element.cite ? (
-            <cite key="cite">— {element.cite}</cite>
-          ) : null
-        )
-      )}
-    </>
-  );
+  return element.type === "thematic-break"
+    ? React.createElement(HtmlTag as any, { ...attributes, className: finalClassName })
+    : React.createElement(
+        HtmlTag as any,
+        { ...attributes, className: finalClassName },
+        children,
+        element.type === "quote" && element.cite ? (
+          <cite key="cite">— {element.cite}</cite>
+        ) : null
+      );
 };

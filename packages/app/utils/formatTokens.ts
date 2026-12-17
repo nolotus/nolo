@@ -9,6 +9,7 @@
  * - 其他: "123"
  */
 export const formatTokens = (n: number): string => {
+  if (!Number.isFinite(n)) return "0";
   if (n >= 1_000_000)
     return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;

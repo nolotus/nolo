@@ -13,7 +13,9 @@ import { Spinner, formatElapsed, truncateThinkingHint } from "./agentRunSpinner"
 import type { RunAgentTurnOptions } from "./agentRunTypes";
 import { dimCliText } from "./terminalStyles";
 import { t } from "../tui/i18n";
-import { stripAnsi } from "../tui/tuiAnsi";
+import { displayWidth, stripAnsi } from "../tui/tuiAnsi";
+import { resolveHistoryLayoutGeometry } from "../tui/tuiLayout";
+import { isTableRow, isTableSeparatorLine } from "./markdownTable";
 
 /**
  * 把一条 compaction 观测事件折叠成一行 dim 摘要（无压缩事件返回空串）。
@@ -99,10 +101,46 @@ export interface CliTurnOutputOptions {
   spinner?: Spinner;
 }
 
-export function formatAssistantResponseForCli(text: string) {
+export function formatAssistantResponseForCli(text: string, width?: number) {
   return formatAssistantDisplay(
     formatAssistantTextForCli(text),
+    typeof width === "number" && width > 0 ? { width } : undefined,
   );
+}
+
+/**
+ * Resolve table/fence render width for streaming and fallback assistant output.
+ * In TUI (`assistantLabelManaged`), match `resolveHistoryLayoutGeometry(columns).contentWidth`
+ * so pre-rendered tables never exceed the history viewport width and trigger secondary wrapping.
+ */
+function resolveOutputRenderWidth(
+  output: RunAgentTurnOptions["output"],
+  env: Record<string, string | undefined>,
+): number | undefined {
+  if (output.assistantLabelManaged !== true) return undefined;
+  const override = parseInt(env.NOLO_TEST_TABLE_WIDTH ?? "", 10);
+  if (!Number.isNaN(override) && override > 0) return override;
+  const ttyColumns = (output as { columns?: number }).columns;
+  const columns =
+    typeof ttyColumns === "number" && ttyColumns > 0
+      ? ttyColumns
+      : typeof process !== "undefined" &&
+          typeof process.stdout?.columns === "number" &&
+          process.stdout.columns > 0
+        ? process.stdout.columns
+        : 80;
+  return resolveHistoryLayoutGeometry(columns).contentWidth;
+}
+
+function startsWithBoxBlock(text: string): boolean {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const plain = stripAnsi(lines[i] ?? "");
+    if (plain.trim().length === 0) continue;
+    if (/^[ ]{0,3}(?:`{3,}|~{3,})/.test(plain)) return true;
+    return isTableRow(plain) && isTableSeparatorLine(stripAnsi(lines[i + 1] ?? ""));
+  }
+  return false;
 }
 
 export function resolveAgentEventMode(options: RunAgentTurnOptions): "text" | "jsonl" {
@@ -235,6 +273,8 @@ export function createCliTurnOutput(params: CliTurnOutputOptions) {
 
   const renderWriter = createRenderAwareStreamWriter({
     write: (chunk) => options.output.write(chunk),
+    width: () => resolveOutputRenderWidth(options.output, options.env),
+    anchorFirstBlock: assistantLabelManaged,
   });
 
   // Buffer short streaming prose until a boundary, but preserve every original
@@ -471,8 +511,14 @@ export function createCliTurnOutput(params: CliTurnOutputOptions) {
       } else if (everStreamedAnyText) {
         options.output.write("\n");
       } else {
-        const content = fallbackContent
-          ? formatAssistantResponseForCli(fallbackContent.trim())
+        const trimmedFallback = fallbackContent?.trim() ?? "";
+        const baseFallbackWidth = resolveOutputRenderWidth(options.output, options.env);
+        const fallbackWidth =
+          baseFallbackWidth !== undefined && assistantLabelManaged && startsWithBoxBlock(trimmedFallback)
+            ? Math.max(1, baseFallbackWidth - displayWidth("◈ "))
+            : baseFallbackWidth;
+        const content = trimmedFallback
+          ? formatAssistantResponseForCli(trimmedFallback, fallbackWidth)
           : "";
         if (content) {
           options.output.write(

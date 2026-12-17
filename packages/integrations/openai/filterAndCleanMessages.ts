@@ -1,7 +1,6 @@
 import { LIST_AGENTS_OUTPUT_BUDGET } from "ai/agent/toolOutputPolicy";
 // packages/integrations/openai/filterAndCleanMessages.ts
 
-import { isRecord } from "core/isRecord";
 import { asTrimmedString } from "core/trimmedString";
 import { clipHeadAndTail } from "core/clipHeadAndTail";
 import { sanitizeToolOutputText } from "agent-runtime/toolOutputSanitizer";
@@ -124,16 +123,6 @@ const extractName = (msg: InternalMessage): string | undefined => {
 
 const getToolName = (msg: any): string | undefined =>
   msg?.toolName ?? msg?.toolPayload?.toolName;
-
-const parseJsonObject = (value: unknown): Record<string, any> | undefined => {
-  if (typeof value !== "string") return undefined;
-  try {
-    const parsed = JSON.parse(value);
-    return isRecord(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-};
 
 const isHandoffToolMessage = (msg: any): boolean => {
   const toolName = getToolName(msg);

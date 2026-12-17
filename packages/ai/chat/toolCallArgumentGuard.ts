@@ -89,25 +89,6 @@ export function isArgumentsInvalid(args: unknown): boolean {
   return !parseToolCallArguments(args).valid;
 }
 
-/**
- * 把任意 arguments 规范成「合法 JSON 对象字符串」。
- * - 已合法的 string：原样返回（保留 provider 期望的字符串形态）。
- * - object：JSON.stringify。
- * - 非法：返回 replacement（默认 INVALID_TOOL_ARGS_REPLACEMENT）。
- */
-export function toValidArgumentsString(
-  args: unknown,
-  replacement: string = INVALID_TOOL_ARGS_REPLACEMENT
-): string {
-  const { valid } = parseToolCallArguments(args);
-  if (!valid) return replacement;
-  if (typeof args === "string") return args;
-  try {
-    return JSON.stringify(args);
-  } catch {
-    return replacement;
-  }
-}
 
 /**
  * 防护 A：构造坏 tool call 的自愈 tool 结果消息负载。

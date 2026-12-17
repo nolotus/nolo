@@ -120,9 +120,10 @@ export function toHref(to: To): string {
   return `${to.pathname || "/"}${search}${hash}`;
 }
 
-/** Detect external URLs (scheme: or protocol-relative //). */
+/** Detect external URLs (scheme: or protocol-relative //), ignoring surrounding whitespace. */
 export function isExternalHref(href: string): boolean {
-  return /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
+  if (typeof href !== "string") return false;
+  return /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href.trim());
 }
 
 /** Extract pathname portion from a `To` target. */
@@ -146,12 +147,21 @@ export function getPathnameFromTo(to: To): string {
  * against a `routeBase` pathname.
  */
 export function resolveTo(to: To, routeBase = "/"): string {
-  const href = toHref(to);
-  if (href.startsWith("/") || isExternalHref(href)) {
-    return href;
+  const cleanBase = normalizePath(routeBase);
+  if (typeof to !== "string" && !to.pathname) {
+    const search = to.search ? (to.search.startsWith("?") ? to.search : `?${to.search}`) : "";
+    const hash = to.hash ? (to.hash.startsWith("#") ? to.hash : `#${to.hash}`) : "";
+    return `${cleanBase}${search}${hash}`;
   }
 
-  const cleanBase = normalizePath(routeBase);
+  const href = toHref(to);
+  const trimmedHref = href.trim();
+  if (isExternalHref(trimmedHref)) {
+    return trimmedHref;
+  }
+  if (href.startsWith("/")) {
+    return href;
+  }
 
   if (href.startsWith("?") || href.startsWith("#")) {
     return `${cleanBase}${href}`;
@@ -208,10 +218,13 @@ export function createSearchParams(input: SearchParamsInput): URLSearchParams {
     return new URLSearchParams(input);
   }
   const params = new URLSearchParams();
+  if (!input || typeof input !== "object") {
+    return params;
+  }
   for (const [key, value] of Object.entries(input)) {
     if (Array.isArray(value)) {
       for (const item of value) params.append(key, item);
-    } else {
+    } else if (value !== undefined) {
       params.set(key, value);
     }
   }

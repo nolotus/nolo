@@ -1,16 +1,11 @@
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
 import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  chmodSync,
-  writeFileSync,
-  openSync,
-  closeSync,
-  unlinkSync,
-} from "fs";
-import { dirname, join } from "path";
-import { resolveCredentialsDir, SecretsFileCorruptedError } from "./secretsStore";
+  resolveCredentialsDir,
+  SecretsFileCorruptedError,
+  withExclusiveFileLock,
+  writeJsonFileAtomically,
+} from "./secretsStore";
 
 export interface SecretBinding {
   version: 1;
@@ -45,28 +40,6 @@ export function getSecretBindingsFilePath(): string {
   return join(resolveCredentialsDir(), "secret_bindings.json");
 }
 
-function ensureDirectorySecured(dirPath: string): void {
-  if (!existsSync(dirPath)) {
-    mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-  }
-  try {
-    chmodSync(dirPath, 0o700);
-  } catch {
-    // best-effort on filesystems without POSIX modes
-  }
-}
-
-function sleepSync(ms: number): void {
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  } catch {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      // spin: only used while another process holds the lock
-    }
-  }
-}
-
 let lockDepth = 0;
 
 export function withSecretsLock<T>(fn: () => T): T {
@@ -79,40 +52,32 @@ export function withSecretsLock<T>(fn: () => T): T {
     }
   }
 
-  const lockPath = `${getSecretBindingsFilePath()}.lock`;
-  ensureDirectorySecured(dirname(lockPath));
-  const deadline = Date.now() + 2000;
-  let fd: number | null = null;
-  for (;;) {
-    try {
-      fd = openSync(lockPath, "wx", 0o600);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for the secret bindings lock: ${lockPath}`);
-      }
-      sleepSync(20);
-    }
-  }
-  lockDepth = 1;
-  try {
-    return fn();
-  } finally {
-    lockDepth = 0;
-    if (fd !== null) {
-      closeSync(fd);
+  return withExclusiveFileLock(
+    {
+      lockPath: `${getSecretBindingsFilePath()}.lock`,
+      label: "secret bindings",
+      timeoutMs: 2000,
+    },
+    () => {
+      lockDepth = 1;
       try {
-        unlinkSync(lockPath);
-      } catch {
-        // another writer already removed it
+        return fn();
+      } finally {
+        lockDepth = 0;
       }
-    }
-  }
+    },
+  );
 }
 
+const FORBIDDEN_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function validateAlias(alias: unknown): asserts alias is string {
-  if (typeof alias !== "string" || !alias || !/^[a-z0-9_]+$/.test(alias)) {
+  if (
+    typeof alias !== "string" ||
+    !alias ||
+    !/^[a-z0-9_]+$/.test(alias) ||
+    FORBIDDEN_ALIAS_KEYS.has(alias)
+  ) {
     throw new Error(
       `Invalid alias: ${JSON.stringify(alias)}. Alias must be a non-empty string consisting only of lowercase letters, digits, and underscores.`,
     );
@@ -161,7 +126,7 @@ function isValidSecretBinding(entry: unknown, expectedAlias?: string): entry is 
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
   const b = entry as Record<string, unknown>;
   if (b.version !== 1) return false;
-  if (typeof b.alias !== "string" || !/^[a-z0-9_]+$/.test(b.alias)) return false;
+  if (typeof b.alias !== "string" || !/^[a-z0-9_]+$/.test(b.alias) || FORBIDDEN_ALIAS_KEYS.has(b.alias)) return false;
   if (expectedAlias !== undefined && b.alias !== expectedAlias) return false;
   if (
     typeof b.brokerRef !== "string" ||
@@ -202,7 +167,7 @@ function readSecretBindingsData(): Record<string, SecretBinding> {
     throw new SecretBindingsFileCorruptedError(filePath);
   }
 
-  const result: Record<string, SecretBinding> = {};
+  const result: Record<string, SecretBinding> = Object.create(null);
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
     if (!isValidSecretBinding(value, key)) {
       throw new SecretBindingsFileCorruptedError(filePath);
@@ -213,26 +178,7 @@ function readSecretBindingsData(): Record<string, SecretBinding> {
 }
 
 function writeSecretBindingsData(data: Record<string, SecretBinding>): void {
-  const filePath = getSecretBindingsFilePath();
-  const dir = dirname(filePath);
-  ensureDirectorySecured(dir);
-
-  const tempPath = join(
-    dir,
-    `.secret_bindings-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
-  );
-  writeFileSync(tempPath, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-  try {
-    chmodSync(tempPath, 0o600);
-  } catch {
-    // best-effort
-  }
-  renameSync(tempPath, filePath);
-  try {
-    chmodSync(filePath, 0o600);
-  } catch {
-    // best-effort
-  }
+  writeJsonFileAtomically(getSecretBindingsFilePath(), ".secret_bindings", data);
 }
 
 export type SecretBindingsReadResult =
@@ -255,9 +201,9 @@ export function listSecretBindings(): SecretBinding[] {
 }
 
 export function getSecretBinding(alias: string): SecretBinding | undefined {
-  if (!alias || typeof alias !== "string") return undefined;
+  if (!alias || typeof alias !== "string" || FORBIDDEN_ALIAS_KEYS.has(alias)) return undefined;
   const data = readSecretBindingsData();
-  return data[alias];
+  return Object.hasOwn(data, alias) ? data[alias] : undefined;
 }
 
 export function setSecretBinding(binding: SetSecretBindingInput): void {
@@ -291,10 +237,10 @@ export function setSecretBinding(binding: SetSecretBindingInput): void {
 }
 
 export function deleteSecretBinding(alias: string): boolean {
-  if (!alias || typeof alias !== "string") return false;
+  if (!alias || typeof alias !== "string" || FORBIDDEN_ALIAS_KEYS.has(alias)) return false;
   return withSecretsLock(() => {
     const data = readSecretBindingsData();
-    if (!(alias in data)) return false;
+    if (!Object.hasOwn(data, alias)) return false;
     delete data[alias];
     writeSecretBindingsData(data);
     return true;

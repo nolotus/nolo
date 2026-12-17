@@ -1,4 +1,16 @@
+import { redactXhsSensitiveValue } from "./redaction";
 import type { XhsParsedProfileUrl, XhsParsedNoteUrl } from "./types";
+
+const MAX_ERROR_URL_LEN = 200;
+
+function formatInvalidXhsUrlForError(input: unknown): string {
+  if (typeof input !== "string") return "<non-string>";
+  const withoutUserinfo = input.replace(/(https?:\/\/)[^/@\s]+@/gi, "$1[REDACTED]@");
+  const redacted = String(redactXhsSensitiveValue(withoutUserinfo));
+  return redacted.length > MAX_ERROR_URL_LEN
+    ? `${redacted.slice(0, MAX_ERROR_URL_LEN)}...`
+    : redacted;
+}
 
 const PROFILE_RE =
   /^(?:(?:https?:\/\/)?(?:www\.)?xiaohongshu\.com)?\/user\/profile\/([a-f0-9]{24})\/?(?:\?[^#]*)?(?:#.*)?$/i;
@@ -33,10 +45,10 @@ function extractXhsQueryParams(trimmedInput: string): {
  * The xsecToken query param is preserved in the result for internal navigation only.
  */
 export function parseXhsProfileUrl(input: string): XhsParsedProfileUrl {
-  const trimmed = input.trim();
+  const trimmed = typeof input === "string" ? input.trim() : "";
   const match = trimmed.match(PROFILE_RE);
   if (!match) {
-    throw new Error(`Invalid XHS profile URL: ${input}`);
+    throw new Error(`Invalid XHS profile URL: ${formatInvalidXhsUrlForError(input)}`);
   }
   const userId = match[1];
   const canonicalUrl = `https://www.xiaohongshu.com/user/profile/${userId}`;
@@ -60,10 +72,10 @@ export function parseXhsProfileUrl(input: string): XhsParsedProfileUrl {
  * The xsecToken query param is preserved in the result for internal use only.
  */
 export function parseXhsNoteUrl(input: string): XhsParsedNoteUrl {
-  const trimmed = input.trim();
+  const trimmed = typeof input === "string" ? input.trim() : "";
   const match = trimmed.match(NOTE_RE);
   if (!match) {
-    throw new Error(`Invalid XHS note URL: ${input}`);
+    throw new Error(`Invalid XHS note URL: ${formatInvalidXhsUrlForError(input)}`);
   }
   const noteId = match[1];
   const { xsecToken, xsecSource } = extractXhsQueryParams(trimmed);
@@ -80,5 +92,5 @@ export function parseXhsNoteUrl(input: string): XhsParsedNoteUrl {
  * Validate that a string looks like a valid XHS note ID (24 hex chars).
  */
 export function isValidXhsId(id: string): boolean {
-  return /^[a-f0-9]{24}$/i.test(id);
+  return typeof id === "string" && /^[a-f0-9]{24}$/i.test(id);
 }

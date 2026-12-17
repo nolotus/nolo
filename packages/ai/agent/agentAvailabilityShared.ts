@@ -879,7 +879,6 @@ export type AgentRunFailureSubclass =
   | "balance"
   | "unknown";
 
-export type RunFailureSubclass = AgentRunFailureSubclass;
 
 export type ClassifyFailureSubclassInput = {
   status?: number | null;

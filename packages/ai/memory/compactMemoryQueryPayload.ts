@@ -51,22 +51,42 @@ export function compactMemoryQueryPayloadForModel(rawContent: string): string {
   if (!Array.isArray(obj.selectedItems)) {
     return rawContent;
   }
-  const items = obj.selectedItems.map((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const seenIds = new Set<string>();
+  const seenContentKeys = new Set<string>();
+  const items: unknown[] = [];
+  for (const entry of obj.selectedItems) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      items.push(entry);
+      continue;
+    }
     const rec = entry as Record<string, unknown>;
+    const id = Object.hasOwn(rec, "id") && typeof rec.id === "string" ? rec.id.trim() : "";
+    if (id) {
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+    }
+    const content = Object.hasOwn(rec, "content") && typeof rec.content === "string" ? rec.content.trim() : "";
+    const kind = Object.hasOwn(rec, "kind") && typeof rec.kind === "string" ? rec.kind.trim() : "";
+    if (content) {
+      const dedupKey = `${kind}\0${content}`;
+      if (seenContentKeys.has(dedupKey)) continue;
+      seenContentKeys.add(dedupKey);
+    }
     const out: Record<string, unknown> = {};
     for (const k of COMPACT_MEMORY_ITEM_KEYS) {
-      if (rec[k] !== undefined && rec[k] !== null && rec[k] !== "") {
-        out[k] = rec[k];
+      if (!Object.hasOwn(rec, k)) continue;
+      const val = rec[k];
+      if (val !== undefined && val !== null && val !== "") {
+        out[k] = val;
       }
     }
-    if (rec.resident === true) out.resident = true;
-    if (Array.isArray(rec.tags) && rec.tags.length > 0) out.tags = rec.tags;
-    return out;
-  });
+    if (Object.hasOwn(rec, "resident") && rec.resident === true) out.resident = true;
+    if (Object.hasOwn(rec, "tags") && Array.isArray(rec.tags) && rec.tags.length > 0) out.tags = rec.tags;
+    items.push(out);
+  }
   const compacted: Record<string, unknown> = { selectedItems: items };
   for (const topKey of COMPACT_MEMORY_TOP_KEYS) {
-    if (obj[topKey] !== undefined) compacted[topKey] = obj[topKey];
+    if (Object.hasOwn(obj, topKey) && obj[topKey] !== undefined) compacted[topKey] = obj[topKey];
   }
   return JSON.stringify(compacted);
 }

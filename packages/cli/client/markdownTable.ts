@@ -300,37 +300,39 @@ export function wrapCellToWidth(text: string, max: number): string[] {
   let active: string[] = [];
   let start = 0;
   for (let i = 1; i < n; i += 1) {
-    if (segWidth(start, i + 1) <= max) continue;
-    // 超宽：回退到最近且「段宽达标」的空格（段 = [start, j)，剩余 [j+1, i+1)
-    // 也必须 <= max，否则继续向更早的空格回退）。
-    let cut = -1;
-    for (let j = i - 1; j > start; j -= 1) {
-      if (tokens[charTokenIdx[j]].value !== " ") continue;
-      if (segWidth(start, j) <= max && segWidth(j + 1, i + 1) <= max) {
-        cut = j;
-        break;
+    // 回退或硬切后剩余 [start, i+1) 仍可能超宽（例如含零宽字符时），必须循环切到
+    // [start, i+1) 达标为止，保证末段 sliceTokens(start, n) 绝不超出 max。
+    while (start < i && segWidth(start, i + 1) > max) {
+      // 超宽：回退到最近且「段宽达标」的空格（段 = [start, j)，剩余 [j+1, i+1)
+      // 也必须 <= max，否则继续向更早的空格回退）。
+      let cut = -1;
+      for (let j = i - 1; j > start; j -= 1) {
+        if (tokens[charTokenIdx[j]].value !== " ") continue;
+        if (segWidth(start, j) <= max && segWidth(j + 1, i + 1) <= max) {
+          cut = j;
+          break;
+        }
+      }
+      if (cut >= 0) {
+        const slice = sliceTokens(start, cut);
+        segments.push(renderSegment(slice, active));
+        active = applyStyles(slice, active);
+        start = cut + 1;
+      } else {
+        // 无合格空格：硬切到显示宽度 <= max 的边界（含零宽字符，ANSI 序列随字符保留）。
+        let hard = start;
+        let w = 0;
+        while (hard < i && w + widths[hard] <= max) {
+          w += widths[hard];
+          hard += 1;
+        }
+        if (hard <= start) hard = start + 1; // 单字符超宽也先切一个
+        const slice = sliceTokens(start, hard);
+        segments.push(renderSegment(slice, active));
+        active = applyStyles(slice, active);
+        start = hard;
       }
     }
-    if (cut >= 0) {
-      const slice = sliceTokens(start, cut);
-      segments.push(renderSegment(slice, active));
-      active = applyStyles(slice, active);
-      start = cut + 1;
-    } else {
-      // 无合格空格：硬切到显示宽度 <= max 的边界（ANSI 序列随字符保留）。
-      let hard = start;
-      let w = 0;
-      while (hard < i && widths[hard] > 0 && w + widths[hard] <= max) {
-        w += widths[hard];
-        hard += 1;
-      }
-      if (hard <= start) hard = start + 1; // 单字符超宽也先切一个
-      const slice = sliceTokens(start, hard);
-      segments.push(renderSegment(slice, active));
-      active = applyStyles(slice, active);
-      start = hard;
-    }
-    // 回退后剩余 [start, i) 可能仍超宽：外层循环继续以同一 i 迭代，自然再切。
   }
   if (start < n) {
     const slice = sliceTokens(start, n);
@@ -546,7 +548,13 @@ export function renderBoxTable(
     lines.push(dataRow(cells, table.aligns, widths, style, true, glyphs, known));
   }
   lines.push(headerRuleLine(glyphs, widths, style));
+  const hasWrappedRow = bodyDisplayRows.some((count) => count > 1);
+  const emptyCells = hasWrappedRow ? Array.from({ length: colCount }, () => "") : null;
+  const zeroWidths = hasWrappedRow ? Array.from({ length: colCount }, () => 0) : null;
   bodyGrids.forEach((grid, rec) => {
+    if (rec > 0 && emptyCells && zeroWidths) {
+      lines.push(dataRow(emptyCells, table.aligns, widths, style, false, glyphs, zeroWidths));
+    }
     for (let r = 0; r < bodyDisplayRows[rec]!; r += 1) {
       const cells = Array.from({ length: colCount }, (_, c) => grid[c]?.[r] ?? "");
       const known = Array.from({ length: colCount }, (_, c) =>

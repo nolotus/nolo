@@ -77,10 +77,10 @@ export const isChunkLoadError = (error: unknown): boolean => {
  */
 const normalizeSameOriginPathname = (pathname: string): string => {
   if (!pathname) return "/";
-  // Collapse leading repeated slashes (`//evil.com/x` -> `/evil.com/x`) so
-  // `location.assign` / `history.replaceState` can never interpret the path as a
+  // Collapse leading slashes/backslashes (`//evil.com/x`, `/\evil.com/x` -> `/evil.com/x`)
+  // so `location.assign` / `history.replaceState` can never interpret the path as a
   // protocol-relative cross-origin URL.
-  const collapsed = pathname.replace(/^\/{2,}/, "/");
+  const collapsed = pathname.replace(/^[/\\]+/, "/");
   return collapsed.startsWith("/") ? collapsed : `/${collapsed}`;
 };
 

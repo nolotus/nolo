@@ -213,11 +213,14 @@ export const hasExplicitAgentPricing = (config: any): boolean =>
     (value) => asOptionalPositiveFiniteNumber(value) !== undefined
   );
 
+const toNonNegativePrice = (value: unknown): number =>
+  asNonNegativeFiniteNumber(typeof value === "string" && value.trim() === "" ? Number.NaN : Number(value ?? 0)) ?? 0;
+
 export const getPrices = (config: any, serverPrices: any): Prices => ({
-  agentInput: Number(config?.inputPrice ?? 0),
-  agentOutput: Number(config?.outputPrice ?? 0),
-  serverInput: Number(serverPrices?.inputPrice ?? 0),
-  serverOutput: Number(serverPrices?.outputPrice ?? 0),
+  agentInput: toNonNegativePrice(config?.inputPrice),
+  agentOutput: toNonNegativePrice(config?.outputPrice),
+  serverInput: toNonNegativePrice(serverPrices?.inputPrice),
+  serverOutput: toNonNegativePrice(serverPrices?.outputPrice),
 });
 
 /**
@@ -267,15 +270,7 @@ export type AgentPriceHint =
     }
   | { type: "per_turn"; amount: number };
 
-export interface CompactTurnPriceDisplay {
-  amountText: string;
-  unitCount: number;
-}
 
-const trimTrailingZeros = (value: string): string => {
-  if (!value.includes(".")) return value;
-  return value.replace(/\.?0+$/, "");
-};
 
 /**
  * 根据 agent 配置返回用户可读的价格提示：
@@ -358,7 +353,7 @@ export const formatModelCostPerMillion = (
   creditsUnit = "积分"
 ): string => {
   const finite = asOptionalFiniteNumber(value);
-  if (finite === undefined) return "未知";
+  if (finite === undefined || finite < 0) return "未知";
   if (finite === 0) return "免费";
   const decimals = Math.abs(finite) < 1 ? 3 : 2;
   const amount = finite
@@ -368,30 +363,3 @@ export const formatModelCostPerMillion = (
   return `${amount} ${creditsUnit}`;
 };
 
-export const formatCompactTurnPrice = (
-  amount: number
-): CompactTurnPriceDisplay => {
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return { amountText: "0", unitCount: 1 };
-  }
-
-  if (amount >= 0.01) {
-    return {
-      amountText: trimTrailingZeros(formatPriceAmount(amount)),
-      unitCount: 1,
-    };
-  }
-
-  const perHundred = amount * 100;
-  if (perHundred >= 0.01) {
-    return {
-      amountText: trimTrailingZeros(formatPriceAmount(perHundred)),
-      unitCount: 100,
-    };
-  }
-
-  return {
-    amountText: trimTrailingZeros(formatPriceAmount(amount * 1000)),
-    unitCount: 1000,
-  };
-};

@@ -925,6 +925,7 @@ export const streamAgentChatTurnHandler = async (
                         reader,
                         decoder,
                         parseChunk: (raw) => parseSSE(raw),
+                        flush: () => parseSSE.flush(),
                         isAborted: () =>
                             loopController.signal.aborted || thunkApi.signal.aborted,
                         signal: loopController.signal,
@@ -1376,22 +1377,12 @@ export const streamAgentChatTurnHandler = async (
             };
 
             try {
+                const parseSSE = createSSEParser();
                 const result = await consumeAgentRunStream({
                     reader,
                     decoder,
-                    parseChunk: (raw) => {
-                        // 解析 SSE 格式 "data: {...}\n\n";逐行尝试解析,失败行忽略。
-                        const parsed: any[] = [];
-                        for (const line of raw.split("\n")) {
-                            if (!line.startsWith("data: ")) continue;
-                            try {
-                                parsed.push(JSON.parse(line.slice(6)));
-                            } catch {
-                                // 忽略解析失败的行
-                            }
-                        }
-                        return parsed;
-                    },
+                    parseChunk: (raw) => parseSSE(raw),
+                    flush: () => parseSSE.flush(),
                     isAborted: () =>
                         loopController.signal.aborted || thunkApi.signal.aborted,
                     signal: loopController.signal,
@@ -2497,6 +2488,7 @@ export const streamAgentChatTurnHandler = async (
                         reader,
                         decoder,
                         parseChunk: (raw) => parseSSE(raw),
+                        flush: () => parseSSE.flush(),
                         isAborted: () =>
                             loopController.signal.aborted || thunkApi.signal.aborted,
                         signal: loopController.signal,

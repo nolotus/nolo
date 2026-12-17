@@ -1,6 +1,7 @@
 // create/editor/transforms/fromMarkdown.ts
 
 import { asTrimmedString } from "core/trimmedString";
+import { createEmptyParagraph } from "../../utils/slateUtils";
 import { processInlineNodes } from "./inline";
 import { transformTable } from "./table";
 
@@ -24,16 +25,6 @@ interface SlateNode {
   // 从 Markdown meta 里解析出来的 preview 标记
   // 使用字符串是为了兼容 element.preview === "true" 的判断
   preview?: string;
-}
-
-/**
- * 创建一个空段落节点
- */
-function createEmptyParagraph(): SlateNode {
-  return {
-    type: "paragraph",
-    children: [{ text: "" }],
-  };
 }
 
 /**

@@ -51,7 +51,7 @@ const getCurrentTable = (
   return table ? (table as [SlateElement, Path]) : undefined;
 };
 
-const createTableCell = (): SlateElement =>
+export const createTableCell = (): SlateElement =>
   ({
     type: "table-cell",
     children: [{ type: "paragraph", children: [{ text: "" }] }],
@@ -197,6 +197,12 @@ export const setColumnWidth = (
   columnIndex: number,
   newWidth: number
 ) => {
+  if (!Number.isFinite(newWidth) || !Number.isInteger(columnIndex) || columnIndex < 0) {
+    return;
+  }
+  if (!Editor.hasPath(editor, tablePath)) {
+    return;
+  }
   const tableNode = Editor.node(editor, tablePath)[0] as Element;
   if (!tableNode || tableNode.type !== "table" || !tableNode.columns || !tableNode.columns[columnIndex]) {
     return;

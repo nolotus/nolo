@@ -34,7 +34,6 @@ import copyToClipboard from "app/utils/clipboard";
 import { updateToolMessage } from "../messageSlice";
 import { handleSendMessage } from "chat/dialog/dialogSlice";
 import { executeToolRun, useToolRunById } from "ai/tools/toolRunStore";
-import { markdownToSlate } from "create/editor/transforms/markdownToSlate";
 import { streamAgentChatTurn } from "ai/agent/agentSlice";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import { messagesStyles as styles } from "./messagesStyles";
@@ -56,9 +55,7 @@ import {
 import { shouldShowToolMessageConfirmBanner } from "chat/toolConfirmPolicy";
 import { readLocalRecord, write } from "database/dbSlice";
 import { DataType } from "create/types";
-import { compactWhitespace } from "core/compactWhitespace";
 import { asOptionalTrimmedString } from "core/optionalString";
-import { asTrimmedString } from "core/trimmedString";
 import {
   createToolNameTranslator,
   extractToolCallArgs,

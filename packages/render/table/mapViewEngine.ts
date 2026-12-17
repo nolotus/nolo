@@ -185,30 +185,48 @@ function flattenGeometries(geom: GeoJsonGeometry, depth = 0): GeoJsonGeometry[] 
   return [geom];
 }
 
-function collectPositions(geom: GeoJsonGeometry, out: GeoJsonPosition[]): void {
+interface BoundsAccumulator {
+  minLon: number;
+  maxLon: number;
+  minLat: number;
+  maxLat: number;
+  count: number;
+}
+
+function extendBoundsWithPosition(pos: GeoJsonPosition, acc: BoundsAccumulator): void {
+  const lon = pos[0];
+  const lat = pos[1];
+  if (lon < acc.minLon) acc.minLon = lon;
+  if (lon > acc.maxLon) acc.maxLon = lon;
+  if (lat < acc.minLat) acc.minLat = lat;
+  if (lat > acc.maxLat) acc.maxLat = lat;
+  acc.count += 1;
+}
+
+function extendBounds(geom: GeoJsonGeometry, acc: BoundsAccumulator): void {
   switch (geom.type) {
     case "Point":
-      out.push(geom.coordinates);
+      extendBoundsWithPosition(geom.coordinates, acc);
       break;
     case "MultiPoint":
     case "LineString":
-      for (const p of geom.coordinates) out.push(p);
+      for (const p of geom.coordinates) extendBoundsWithPosition(p, acc);
       break;
     case "MultiLineString":
     case "Polygon":
       for (const ring of geom.coordinates) {
-        for (const p of ring) out.push(p);
+        for (const p of ring) extendBoundsWithPosition(p, acc);
       }
       break;
     case "MultiPolygon":
       for (const poly of geom.coordinates) {
         for (const ring of poly) {
-          for (const p of ring) out.push(p);
+          for (const p of ring) extendBoundsWithPosition(p, acc);
         }
       }
       break;
     case "GeometryCollection":
-      for (const child of geom.geometries) collectPositions(child, out);
+      for (const child of geom.geometries) extendBounds(child, acc);
       break;
   }
 }
@@ -238,6 +256,37 @@ export const DEFAULT_SEQUENTIAL_PALETTE = [
 
 export const DEFAULT_MAP_COLOR = "#2563eb";
 
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const SAFE_FUNC_COLOR_RE = /^(?:rgba?|hsla?|oklch|oklab)\(\s*[\d.,\s%/deg+-]+\s*\)$/i;
+const SAFE_CSS_VAR_COLOR_RE = /^var\(--[a-zA-Z0-9_-]+\)$/;
+const SAFE_NAMED_COLOR_RE = /^[a-z]{3,24}$/i;
+
+export function sanitizeMapColor(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  if (
+    SAFE_HEX_COLOR_RE.test(trimmed) ||
+    SAFE_FUNC_COLOR_RE.test(trimmed) ||
+    SAFE_CSS_VAR_COLOR_RE.test(trimmed) ||
+    SAFE_NAMED_COLOR_RE.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+function resolveSafePalette(
+  rawPalette: readonly unknown[] | undefined,
+  fallback: readonly string[],
+): readonly string[] {
+  if (!Array.isArray(rawPalette) || rawPalette.length === 0) return fallback;
+  const sanitized = rawPalette
+    .map(sanitizeMapColor)
+    .filter((c): c is string => c !== null);
+  return sanitized.length > 0 ? sanitized : fallback;
+}
+
 export interface MapLegendEntry {
   label: string;
   color: string;
@@ -251,15 +300,18 @@ function resolveColorMapper(
   getColor: (row: Record<string, unknown>) => string;
   legend: MapLegendEntry[];
 } {
-  const defaultColor = config.defaultColor || DEFAULT_MAP_COLOR;
+  const defaultColor = sanitizeMapColor(config.defaultColor) ?? DEFAULT_MAP_COLOR;
   if (!colorColumn) {
     return { getColor: () => defaultColor, legend: [] };
   }
 
   const ruleMap = new Map<string, { color: string; label: string }>();
   for (const rule of config.colorRules ?? []) {
+    if (!rule || typeof rule !== "object") continue;
+    const safeRuleColor = sanitizeMapColor(rule.color);
+    if (!safeRuleColor) continue;
     ruleMap.set(String(rule.value), {
-      color: rule.color,
+      color: safeRuleColor,
       label: rule.label || String(rule.value),
     });
   }
@@ -268,23 +320,36 @@ function resolveColorMapper(
     config.colorScale ?? (colorColumn.type === "number" ? "sequential" : "categorical");
 
   if (scale === "sequential") {
-    const palette =
-      config.colorPalette && config.colorPalette.length > 0
-        ? config.colorPalette
-        : DEFAULT_SEQUENTIAL_PALETTE;
-    const nums = rows
-      .map((r) => Number(r[colorColumn.name]))
-      .filter((n) => Number.isFinite(n));
-    let min = nums.length > 0 ? nums[0] : 0;
-    let max = nums.length > 0 ? nums[0] : 1;
-    for (let i = 1; i < nums.length; i++) {
-      if (nums[i] < min) min = nums[i];
-      if (nums[i] > max) max = nums[i];
+    const palette = resolveSafePalette(config.colorPalette, DEFAULT_SEQUENTIAL_PALETTE);
+    const parseFiniteNumber = (raw: unknown): number | null => {
+      if (raw === null || raw === undefined || typeof raw === "boolean") return null;
+      if (typeof raw === "string" && raw.trim() === "") return null;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    let numCount = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const r of rows) {
+      if (!r || typeof r !== "object") continue;
+      const n = parseFiniteNumber(r[colorColumn.name]);
+      if (n !== null) {
+        numCount += 1;
+        if (n < min) min = n;
+        if (n > max) max = n;
+      }
+    }
+    if (numCount === 0) {
+      min = 0;
+      max = 1;
     }
     const span = max - min;
+    const halfMin = min / 2;
+    const halfSpan = max / 2 - halfMin;
 
     const legend: MapLegendEntry[] =
-      nums.length > 0
+      numCount > 0
         ? [
             { label: `${min}`, color: palette[0] },
             { label: `${max}`, color: palette[palette.length - 1] },
@@ -294,27 +359,36 @@ function resolveColorMapper(
     return {
       getColor: (row) => {
         const raw = row[colorColumn.name];
-        if (raw === null || raw === undefined || raw === "") return defaultColor;
+        if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+          return defaultColor;
+        }
         const rule = ruleMap.get(String(raw));
         if (rule) return rule.color;
-        const n = Number(raw);
-        if (!Number.isFinite(n)) return defaultColor;
-        const t = span === 0 ? 0.5 : Math.max(0, Math.min(1, (n - min) / span));
-        const idx = Math.min(palette.length - 1, Math.floor(t * palette.length));
-        return palette[idx];
+        const n = parseFiniteNumber(raw);
+        if (n === null) return defaultColor;
+        let t: number;
+        if (span === 0) {
+          t = 0.5;
+        } else if (Number.isFinite(span)) {
+          t = (n - min) / span;
+        } else {
+          // Guard against overflow when max - min exceeds Number.MAX_VALUE
+          t = halfSpan === 0 ? 0.5 : (n / 2 - halfMin) / halfSpan;
+        }
+        const clamped = Number.isFinite(t) ? Math.max(0, Math.min(1, t)) : 0.5;
+        const idx = Math.min(palette.length - 1, Math.floor(clamped * palette.length));
+        return palette[idx] ?? defaultColor;
       },
       legend,
     };
   }
 
-  const palette =
-    config.colorPalette && config.colorPalette.length > 0
-      ? config.colorPalette
-      : DEFAULT_CATEGORICAL_PALETTE;
+  const palette = resolveSafePalette(config.colorPalette, DEFAULT_CATEGORICAL_PALETTE);
   const categoryColors = new Map<string, string>();
   const legend: MapLegendEntry[] = [];
 
   for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
     const raw = row[colorColumn.name];
     if (raw === null || raw === undefined || raw === "") continue;
     const key = String(raw);
@@ -411,15 +485,16 @@ export function buildMapViewProjection(
     ? columns.find((col) => col.id === config.colorColumnId)
     : undefined;
 
+  const provider = config.tileSource?.provider ?? ("none" as const);
   const tileSource = {
-    provider: config.tileSource?.provider ?? ("none" as const),
+    ...config.tileSource,
+    provider,
     fallbackMode: config.tileSource?.fallbackMode ?? ("svg_projection" as const),
     attribution:
       config.tileSource?.attribution ??
-      (config.tileSource?.provider === "osm"
+      (provider === "osm"
         ? "© OpenStreetMap contributors (SVG Fallback)"
         : "GeoJSON Vector Projection (Offline)"),
-    ...config.tileSource,
   };
 
   const safeWidth = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : 640;
@@ -446,7 +521,11 @@ export function buildMapViewProjection(
     };
   }
 
-  const maxFeatures = config.tileSource?.loadBudget?.maxFeatures ?? DEFAULT_LOAD_BUDGET_MAX_FEATURES;
+  const rawMaxFeatures = config.tileSource?.loadBudget?.maxFeatures;
+  const maxFeatures =
+    typeof rawMaxFeatures === "number" && Number.isFinite(rawMaxFeatures) && rawMaxFeatures >= 1
+      ? Math.floor(rawMaxFeatures)
+      : DEFAULT_LOAD_BUDGET_MAX_FEATURES;
   const { getColor, legend } = resolveColorMapper(rows, colorCol, config);
 
   let emptyGeoRows = 0;
@@ -462,10 +541,20 @@ export function buildMapViewProjection(
     geometries: GeoJsonGeometry[];
   }> = [];
 
-  const allPositions: GeoJsonPosition[] = [];
+  const boundsAcc: BoundsAccumulator = {
+    minLon: Infinity,
+    maxLon: -Infinity,
+    minLat: Infinity,
+    maxLat: -Infinity,
+    count: 0,
+  };
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
+    if (!row || typeof row !== "object") {
+      emptyGeoRows += 1;
+      continue;
+    }
     const parsed = parseGeoJsonCell(row[geoCol.name]);
     if (!parsed.ok) {
       if (parsed.reason === "empty") emptyGeoRows += 1;
@@ -479,7 +568,7 @@ export function buildMapViewProjection(
     }
 
     for (const geom of parsed.geometries) {
-      collectPositions(geom, allPositions);
+      extendBounds(geom, boundsAcc);
     }
 
     const rawDbKey = typeof row.dbKey === "string" && row.dbKey ? row.dbKey : `row-${i}`;
@@ -505,7 +594,7 @@ export function buildMapViewProjection(
     );
   }
 
-  if (allPositions.length === 0) {
+  if (boundsAcc.count === 0) {
     return {
       features: [],
       bounds: null,
@@ -524,22 +613,14 @@ export function buildMapViewProjection(
     };
   }
 
-  let minLon = Infinity;
-  let maxLon = -Infinity;
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  for (const [lon, lat] of allPositions) {
-    if (lon < minLon) minLon = lon;
-    if (lon > maxLon) maxLon = lon;
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
-  }
-
+  const { minLon, maxLon, minLat, maxLat } = boundsAcc;
   const bounds: MapBoundingBox = { minLon, minLat, maxLon, maxLat };
   const rawPadding = viewport.padding ?? 28;
-  const padding = Number.isFinite(rawPadding) && rawPadding >= 0 ? rawPadding : 28;
-  const innerW = Math.max(1, safeWidth - padding * 2);
-  const innerH = Math.max(1, safeHeight - padding * 2);
+  const requestedPadding = Number.isFinite(rawPadding) && rawPadding >= 0 ? rawPadding : 28;
+  const padX = Math.min(requestedPadding, Math.max(0, (safeWidth - 1) / 2));
+  const padY = Math.min(requestedPadding, Math.max(0, (safeHeight - 1) / 2));
+  const innerW = Math.max(1, safeWidth - padX * 2);
+  const innerH = Math.max(1, safeHeight - padY * 2);
   const lonSpan = maxLon - minLon;
   const latSpan = maxLat - minLat;
 
@@ -555,21 +636,25 @@ export function buildMapViewProjection(
 
   const projectedW = lonSpan * scale;
   const projectedH = latSpan * scale;
-  const offsetX = padding + (innerW - projectedW) / 2;
-  const offsetY = padding + (innerH - projectedH) / 2;
+  const offsetX = padX + (innerW - projectedW) / 2;
+  const offsetY = padY + (innerH - projectedH) / 2;
 
-  const project = ([lon, lat]: GeoJsonPosition): { x: number; y: number } => {
-    const x = lonSpan === 0 ? safeWidth / 2 : offsetX + (lon - minLon) * scale;
-    const y = latSpan === 0 ? safeHeight / 2 : offsetY + (maxLat - lat) * scale;
-    return {
-      x: Math.round(x * 100) / 100,
-      y: Math.round(y * 100) / 100,
-    };
-  };
+  const projectX = (lon: number): number =>
+    Math.round((lonSpan === 0 ? safeWidth / 2 : offsetX + (lon - minLon) * scale) * 100) / 100;
+  const projectY = (lat: number): number =>
+    Math.round((latSpan === 0 ? safeHeight / 2 : offsetY + (maxLat - lat) * scale) * 100) / 100;
+
+  const project = ([lon, lat]: GeoJsonPosition): { x: number; y: number } => ({
+    x: projectX(lon),
+    y: projectY(lat),
+  });
 
   const ringToPath = (positions: GeoJsonPosition[], close: boolean): string => {
-    const pts = positions.map(project);
-    const segments = pts.map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x} ${p.y}`);
+    const segments = new Array<string>(positions.length);
+    for (let i = 0; i < positions.length; i++) {
+      const pos = positions[i];
+      segments[i] = `${i === 0 ? "M" : "L"}${projectX(pos[0])} ${projectY(pos[1])}`;
+    }
     return close ? `${segments.join(" ")} Z` : segments.join(" ");
   };
 

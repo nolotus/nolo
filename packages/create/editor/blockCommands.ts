@@ -1,11 +1,11 @@
-import { Editor, Element as SlateElement, Node, Path, Transforms } from "slate";
+import { Editor, Node, Path, Transforms } from "slate";
 import { isCustomElement, type Element } from "./types";
 
 const LIST_TYPE = "list";
 
 export type ListVariant = "ordered" | "unordered" | "task" | null;
 
-const isListItem = (node: unknown): node is Element =>
+export const isListItem = (node: unknown): node is Element =>
   isCustomElement(node) && node.type === "list-item";
 
 export const isBlockActive = (

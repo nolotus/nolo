@@ -9,6 +9,7 @@ export async function canRenderMermaid(
   content: string,
   parseMermaid: MermaidParse = parseWithMermaid
 ) {
+  if (typeof content !== "string") return false;
   const trimmed = content.trim();
   if (!trimmed) return false;
 

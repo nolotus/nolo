@@ -20,6 +20,11 @@ export const DESKTOP_ACTION_GATE_DEFAULT_TTL_MS = 5 * 60 * 1000;
 /** 默认已见 gateId 上限：FIFO 淘汰最旧记录，防止长生命周期桌面会话内存无限增长。 */
 export const DESKTOP_ACTION_GATE_DEFAULT_MAX_SEEN_IDS = 2_000;
 
+/** 默认同时待决 action gate 上限，防止异常风暴导致内存与定时器无限增长。 */
+export const DESKTOP_ACTION_GATE_DEFAULT_MAX_PENDING = 256;
+
+const MAX_INT32_TIMEOUT_MS = 2_147_483_647;
+
 type PendingEntry = {
   gate: LocalAgentActionGate;
   turnScope: DesktopActionGateTurnScope;
@@ -43,6 +48,7 @@ export type DesktopActionGateResolveOutcome =
 export type DesktopActionGateRegistryDeps = {
   ttlMs?: number;
   maxSeenIds?: number;
+  maxPending?: number;
   setTimeoutImpl?: typeof setTimeout;
   clearTimeoutImpl?: typeof clearTimeout;
 };
@@ -79,13 +85,25 @@ function cancelledGateResult(
 export function createDesktopActionGateRegistry(
   deps: DesktopActionGateRegistryDeps = {},
 ): DesktopActionGateRegistry {
-  const ttlMs = deps.ttlMs ?? DESKTOP_ACTION_GATE_DEFAULT_TTL_MS;
+  const rawTtlMs = deps.ttlMs ?? DESKTOP_ACTION_GATE_DEFAULT_TTL_MS;
+  const ttlMs =
+    typeof rawTtlMs === "number" && Number.isFinite(rawTtlMs) && rawTtlMs >= 1
+      ? Math.min(Math.trunc(rawTtlMs), MAX_INT32_TIMEOUT_MS)
+      : DESKTOP_ACTION_GATE_DEFAULT_TTL_MS;
   const rawMaxSeenIds =
     deps.maxSeenIds ?? DESKTOP_ACTION_GATE_DEFAULT_MAX_SEEN_IDS;
   const maxSeenIds =
     Number.isFinite(rawMaxSeenIds) && rawMaxSeenIds >= 1
       ? Math.floor(rawMaxSeenIds)
       : DESKTOP_ACTION_GATE_DEFAULT_MAX_SEEN_IDS;
+  const rawMaxPending =
+    deps.maxPending ?? DESKTOP_ACTION_GATE_DEFAULT_MAX_PENDING;
+  const maxPending =
+    typeof rawMaxPending === "number" &&
+    Number.isFinite(rawMaxPending) &&
+    rawMaxPending >= 1
+      ? Math.floor(rawMaxPending)
+      : DESKTOP_ACTION_GATE_DEFAULT_MAX_PENDING;
   const setTimeoutImpl = deps.setTimeoutImpl ?? setTimeout;
   const clearTimeoutImpl = deps.clearTimeoutImpl ?? clearTimeout;
   const pending = new Map<string, PendingEntry>();
@@ -115,6 +133,11 @@ export function createDesktopActionGateRegistry(
     if (seenGateIds.has(gate.id) || pending.has(gate.id)) {
       return Promise.reject(
         new Error(`duplicate action gate id: ${gate.id}`),
+      );
+    }
+    if (pending.size >= maxPending) {
+      return Promise.reject(
+        new Error(`too many pending action gates (max ${maxPending})`),
       );
     }
     recordSeenGateId(gate.id);

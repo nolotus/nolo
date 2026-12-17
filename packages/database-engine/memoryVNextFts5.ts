@@ -133,14 +133,14 @@ export function bindMemoryVNextFts5Handle(
 export function getMemoryVNextFts5Handle(
   store: unknown,
 ): MemoryVNextFts5Handle | null {
-  if (!store || typeof store !== "object") return null;
-  if (isOverlayStore(store)) return null;
-  const direct = handleRegistry.get(store);
-  if (direct) return direct;
-  const backing = (store as AuthorityStore)[authorityBacking];
-  if (backing && typeof backing === "object" && backing !== store) {
-    if (isOverlayStore(backing)) return null;
-    return handleRegistry.get(backing) ?? null;
+  const visited = new Set<object>();
+  let current: unknown = store;
+  while (current && typeof current === "object") {
+    if (visited.has(current) || isOverlayStore(current)) return null;
+    visited.add(current);
+    const direct = handleRegistry.get(current);
+    if (direct) return direct;
+    current = (current as AuthorityStore)[authorityBacking];
   }
   return null;
 }

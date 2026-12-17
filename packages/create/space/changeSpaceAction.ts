@@ -1,5 +1,5 @@
-import { toTimestampMs } from "core/timestamp";
 import { SpaceData } from "app-contracts/types";
+import { getSpaceUpdatedAt } from "./spaceCurrentSelectors";
 import { normalizeSpaceId } from "./spaceKeys";
 import { fetchSpaceSidebarStateAction } from "./fetchSpaceSidebarStateAction";
 import { fetchSpaceAction } from "./fetchSpaceAction";
@@ -15,11 +15,6 @@ interface ChangeSpaceResponse {
   spaceData: SpaceData;
   sidebarState: { collapsedCategories: Record<string, boolean> };
 }
-
-const getSpaceUpdatedAt = (space: SpaceData | null | undefined): number => {
-  if (!space) return 0;
-  return toTimestampMs((space as any).updatedAt);
-};
 
 /**
  * Open a space for the sidebar as fast as possible:

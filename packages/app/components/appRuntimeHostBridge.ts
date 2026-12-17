@@ -78,8 +78,15 @@ export function createAppRuntimeHostBridge(
     : undefined;
   const sanitizedApiBasePath = sanitizeAppApiBasePath(options.apiBasePath) || undefined;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const maxConcurrent = Math.max(1, options.maxConcurrent ?? APP_RUNTIME_MAX_CONCURRENT_REQUESTS);
-  const timeoutMs = Math.max(1000, options.timeoutMs ?? APP_RUNTIME_DEFAULT_TIMEOUT_MS);
+  const MAX_TIMER_DELAY_MS = 2_147_483_647;
+  const maxConcurrent =
+    typeof options.maxConcurrent === "number" && Number.isFinite(options.maxConcurrent)
+      ? Math.max(1, Math.floor(options.maxConcurrent))
+      : APP_RUNTIME_MAX_CONCURRENT_REQUESTS;
+  const timeoutMs =
+    typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      ? Math.min(MAX_TIMER_DELAY_MS, Math.max(1000, Math.floor(options.timeoutMs)))
+      : APP_RUNTIME_DEFAULT_TIMEOUT_MS;
 
   let port1: MessagePort | null = null;
   let destroyed = false;
@@ -376,44 +383,61 @@ export function createAppRuntimeHostBridge(
         let fullText = "";
         let usage: Record<string, unknown> | undefined;
         let finishReason: string | undefined;
-        const streamTimeoutMs = Math.max(timeoutMs, 60_000);
+        const streamTimeoutMs = Math.min(MAX_TIMER_DELAY_MS, Math.max(timeoutMs, 60_000));
+        const processSseLine = (rawLine: string) => {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) return;
+          const rawData = line.slice(5).trim();
+          if (!rawData || rawData === "[DONE]") return;
+          try {
+            const parsedChunk = JSON.parse(rawData) as Record<string, any>;
+            const delta = typeof parsedChunk.delta === "string" ? parsedChunk.delta : "";
+            const reasoningDelta = typeof parsedChunk.reasoningDelta === "string" ? parsedChunk.reasoningDelta : undefined;
+            if (delta) fullText += delta;
+            if (parsedChunk.usage && typeof parsedChunk.usage === "object") usage = parsedChunk.usage;
+            if (typeof parsedChunk.finishReason === "string") finishReason = parsedChunk.finishReason;
+            if ((delta || reasoningDelta || parsedChunk.usage || parsedChunk.finishReason) && !destroyed && port1 === targetPort) {
+              targetPort.postMessage({
+                version: APP_RUNTIME_PROTOCOL_VERSION,
+                type: "nolo:runtime:stream-chunk",
+                requestId: req.requestId,
+                ...(delta ? { delta } : {}),
+                ...(reasoningDelta ? { reasoningDelta } : {}),
+                ...(parsedChunk.usage ? { usage: parsedChunk.usage } : {}),
+                ...(parsedChunk.finishReason ? { finishReason: parsedChunk.finishReason } : {}),
+              });
+            }
+          } catch {
+            // Ignore malformed SSE keepalive/comment frame
+          }
+        };
+        const drainBufferedSseLines = (flushRemainder: boolean) => {
+          let nl: number;
+          while ((nl = buffer.indexOf("\n")) !== -1) {
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            processSseLine(line);
+          }
+          if (flushRemainder && buffer.trim()) {
+            const remainder = buffer;
+            buffer = "";
+            processSseLine(remainder);
+          }
+        };
         clearTimeout(timer);
         timer = setTimeout(() => controller.abort(), streamTimeoutMs);
         while (true) {
           const { value, done } = await reader.read();
-          if (done || destroyed || port1 !== targetPort) break;
+          if (destroyed || port1 !== targetPort) break;
+          if (done) {
+            buffer += decoder.decode();
+            drainBufferedSseLines(true);
+            break;
+          }
           clearTimeout(timer);
           timer = setTimeout(() => controller.abort(), streamTimeoutMs);
           buffer += decoder.decode(value, { stream: true });
-          let nl: number;
-          while ((nl = buffer.indexOf("\n")) !== -1) {
-            const line = buffer.slice(0, nl).trim();
-            buffer = buffer.slice(nl + 1);
-            if (!line.startsWith("data:")) continue;
-            const rawData = line.slice(5).trim();
-            if (!rawData || rawData === "[DONE]") continue;
-            try {
-              const parsedChunk = JSON.parse(rawData) as Record<string, any>;
-              const delta = typeof parsedChunk.delta === "string" ? parsedChunk.delta : "";
-              const reasoningDelta = typeof parsedChunk.reasoningDelta === "string" ? parsedChunk.reasoningDelta : undefined;
-              if (delta) fullText += delta;
-              if (parsedChunk.usage && typeof parsedChunk.usage === "object") usage = parsedChunk.usage;
-              if (typeof parsedChunk.finishReason === "string") finishReason = parsedChunk.finishReason;
-              if ((delta || reasoningDelta || parsedChunk.usage || parsedChunk.finishReason) && !destroyed && port1 === targetPort) {
-                targetPort.postMessage({
-                  version: APP_RUNTIME_PROTOCOL_VERSION,
-                  type: "nolo:runtime:stream-chunk",
-                  requestId: req.requestId,
-                  ...(delta ? { delta } : {}),
-                  ...(reasoningDelta ? { reasoningDelta } : {}),
-                  ...(parsedChunk.usage ? { usage: parsedChunk.usage } : {}),
-                  ...(parsedChunk.finishReason ? { finishReason: parsedChunk.finishReason } : {}),
-                });
-              }
-            } catch {
-              // Ignore malformed SSE keepalive/comment frame
-            }
-          }
+          drainBufferedSseLines(false);
         }
         sendResponse(targetPort, req.requestId, {
           ok: true,
@@ -428,15 +452,14 @@ export function createAppRuntimeHostBridge(
       if (kind === "attachment" && req.operation === "read") {
         const bytes = await res.arrayBuffer();
         const metaHeader = res.headers.get("X-Nolo-Attachment-Meta");
-        const metadata = metaHeader
-          ? JSON.parse(decodeURIComponent(metaHeader))
-          : {
-              alias: req.alias,
-              fileName: "attachment",
-              mimeType: res.headers.get("Content-Type") ?? "application/octet-stream",
-              sizeBytes: bytes.byteLength,
-              isActiveContent: false,
-            };
+        const fallbackMetadata = {
+          alias: req.alias,
+          fileName: "attachment",
+          mimeType: res.headers.get("Content-Type") ?? "application/octet-stream",
+          sizeBytes: bytes.byteLength,
+          isActiveContent: false,
+        };
+        const metadata = parseAttachmentMetaHeader(metaHeader, fallbackMetadata);
         if (!destroyed && port1 === targetPort) {
           targetPort.postMessage(
             {
@@ -527,4 +550,20 @@ export function createAppRuntimeHostBridge(
     destroy,
     getInFlightCount: () => inFlight.size,
   };
+}
+
+export function parseAttachmentMetaHeader<T extends Record<string, unknown>>(
+  metaHeader: string | null | undefined,
+  fallback: T,
+): T {
+  if (!metaHeader) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(decodeURIComponent(metaHeader));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as T;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
 }

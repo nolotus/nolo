@@ -24,9 +24,19 @@ export function parseWebMedia(src: string | null | undefined, base: string | und
   }
 }
 
+function isSafeFallbackMediaSrc(src: string): boolean {
+  const probe = src.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+  if (!probe) return false;
+  if (/^(?:javascript|vbscript):/.test(probe)) return false;
+  if (/^data:(?:text\/html|application\/xhtml\+xml)\b/.test(probe)) return false;
+  return true;
+}
+
 /** The render decision: never emit the original database URL while access is unresolved. */
 export function resolveWebMediaSrc(src: string | null | undefined, base: string | undefined, resolved?: string | null) {
-  return parseWebMedia(src, base) ? resolved ?? null : src || null;
+  if (parseWebMedia(src, base)) return resolved ?? null;
+  if (!src) return null;
+  return isSafeFallbackMediaSrc(src) ? src : null;
 }
 
 /** No auth, cookies or redirects: only a successful, explicit boolean is proof. */
@@ -109,8 +119,9 @@ export function createWebMediaSources({ tokenFor, canProbe, now = Date.now, requ
       });
       if (response.ok) urls = await response.json();
     } catch { /* unavailable: use the same fallback as a missing ID */ }
+    const urlsMap = urls !== null && typeof urls === "object" && !Array.isArray(urls) ? urls : null;
     for (const { media, finish } of batch) {
-      const value = urls?.[media.id];
+      const value = urlsMap && Object.prototype.hasOwnProperty.call(urlsMap, media.id) ? urlsMap[media.id] : undefined;
       let src: string | null = null;
       if (typeof value === "string") {
         try {

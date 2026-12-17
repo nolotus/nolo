@@ -26,8 +26,12 @@ export const fetchAndSerializeTable = async (
     });
 
     // Format as Markdown table
+    const escapeCell = (raw: unknown): string =>
+        raw === undefined || raw === null
+            ? ""
+            : String(raw).replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
     const columns = tableMeta.columns || [];
-    const headerRow = columns.map((c) => c.label || c.name);
+    const headerRow = columns.map((c) => escapeCell(c.label || c.name));
     const separatorRow = columns.map(() => "---");
 
     let tableMd = "";
@@ -35,10 +39,11 @@ export const fetchAndSerializeTable = async (
         tableMd = `| ${headerRow.join(" | ")} |\n| ${separatorRow.join(" | ")} |\n`;
         results.forEach((row: any) => {
             const rowData = columns.map((col) => {
-                const val = row[col.name];
-                return val === undefined || val === null
-                    ? ""
-                    : String(val).replace(/\|/g, "\\|");
+                const val =
+                    row && typeof row === "object" && Object.prototype.hasOwnProperty.call(row, col.name)
+                        ? row[col.name]
+                        : undefined;
+                return escapeCell(val);
             });
             tableMd += `| ${rowData.join(" | ")} |\n`;
         });

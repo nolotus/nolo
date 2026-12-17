@@ -6,6 +6,7 @@ import type { SecureContextOptions } from "node:tls";
 
 import { toErrorMessage } from "core/errorMessage";
 import {
+  CliAuthorityBrokerUnavailableError,
   createCliAuthorityBrokerClient,
   createCliAuthorityBrokerSocketInvoker,
   createCliAuthorityDialogTurnClient,
@@ -630,11 +631,28 @@ export async function connectCliAuthorityBroker(args: {
 
   let active = await connectClient(true);
   let reconnecting: Promise<AuthorityStore> | null = null;
+  let closed = false;
 
   async function reconnect(failedClient: AuthorityStore) {
+    if (closed) {
+      throw new CliAuthorityBrokerUnavailableError(
+        args.endpoint,
+        new Error(`CLI authority broker client at ${args.endpoint} is closed`),
+      );
+    }
     if (active.client !== failedClient) return active.client;
     reconnecting ??= connectClient(true)
-      .then((next) => {
+      .then(async (next) => {
+        if (closed) {
+          try {
+            await next.client.close();
+          } catch {}
+          next.closeInvoker();
+          throw new CliAuthorityBrokerUnavailableError(
+            args.endpoint,
+            new Error(`CLI authority broker client at ${args.endpoint} is closed`),
+          );
+        }
         const previous = active;
         active = next;
         previous.closeInvoker();
@@ -653,7 +671,7 @@ export async function connectCliAuthorityBroker(args: {
     try {
       return await operation(attemptClient);
     } catch (error) {
-      if (!isCliAuthorityBrokerUnavailableError(error)) throw error;
+      if (closed || !isCliAuthorityBrokerUnavailableError(error)) throw error;
       const recoveredClient = await reconnect(attemptClient);
       return operation(recoveredClient);
     }
@@ -671,6 +689,10 @@ export async function connectCliAuthorityBroker(args: {
     },
     open: () => runWithSelfHealing((activeClient) => activeClient.open()),
     async close() {
+      closed = true;
+      if (reconnecting) {
+        await reconnecting.catch(() => {});
+      }
       const current = active;
       try {
         await current.client.close();

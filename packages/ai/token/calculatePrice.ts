@@ -99,22 +99,11 @@ export interface CostBreakdown {
 
 // ==================== 核心逻辑：阶梯定价解析 ====================
 
-const resolveModelPrice = (model: Model, usage: Usage): ModelPrice => {
+export const resolveModelPrice = (model: Model, usage: Usage): ModelPrice => {
   let activePrice = { ...model.price };
 
-  // 缓存价字段归一：Gemini / Anthropic / Fireworks 系用 cachingRead（+cachingWrite），
-  // DeepSeek 系用 inputCacheHit，两者描述同一件事（缓存命中单价）。缺
-  // inputCacheHit 而有 cachingRead 时，以 cachingRead 兜底——
-  // 否则 nolo / deepinfra 分支会退到 calculateSimpleCost，把缓存 token 按
-  // **全价**计费：Gemini 3.8 Flash 迁到 nolo provider 后，缓存读取从 0.6 变 6
-  // （多收 10 倍），2026-09-24 实测 + 独立复审 CRITICAL。
-  // 只做「缺则补」，不覆盖已显式声明的 inputCacheHit（DeepSeek 语义优先）。
-  if (typeof activePrice.inputCacheHit !== "number" && typeof activePrice.cachingRead === "number") {
-    activePrice = { ...activePrice, inputCacheHit: activePrice.cachingRead };
-  }
-
   if (model.pricingStrategy?.type === "tiered_context") {
-    const contextSize = usage.input_tokens || 0;
+    const contextSize = safeTokenCount(usage.input_tokens);
     const tiers = model.pricingStrategy.tiers || [];
 
     const sortedTiers = [...tiers].sort((a, b) => a.minContext - b.minContext);
@@ -124,6 +113,19 @@ const resolveModelPrice = (model: Model, usage: Usage): ModelPrice => {
         activePrice = { ...tier.price };
       }
     }
+  }
+
+  // 缓存价字段归一：Gemini / Anthropic / Fireworks 系用 cachingRead（+cachingWrite），
+  // DeepSeek 系用 inputCacheHit，两者描述同一件事（缓存命中单价）。缺
+  // inputCacheHit 而有 cachingRead 时，以 cachingRead 兜底——
+  // 必须放在 tiered_context 选档循环之后，否则阶梯档位替换 activePrice 时会丢掉兜底，
+  // 导致 nolo / deepinfra 分支退到 calculateSimpleCost 把缓存 token 按**全价**计费。
+  // 仅当 inputCacheHit === undefined 且 cachingRead !== undefined 时补齐，不覆盖显式 0。
+  if (
+    activePrice.inputCacheHit === undefined &&
+    activePrice.cachingRead !== undefined
+  ) {
+    activePrice = { ...activePrice, inputCacheHit: activePrice.cachingRead };
   }
 
   return activePrice;
@@ -254,6 +256,9 @@ const resolveEffectiveModelPrice = ({
 
 // ==================== 辅助逻辑：价格保护 ====================
 
+const safeNonNegativePrice = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
 const getEffectivePrices = (
   resolvedPrice: ModelPrice,
   externalPrice?: ExternalPrice
@@ -264,19 +269,19 @@ const getEffectivePrices = (
   cachingRead: number;
 } => {
   const effectiveInputPrice = Math.max(
-    externalPrice?.input || 0,
-    resolvedPrice.input
+    safeNonNegativePrice(externalPrice?.input),
+    safeNonNegativePrice(resolvedPrice.input)
   );
   const effectiveOutputPrice = Math.max(
-    externalPrice?.output || 0,
-    resolvedPrice.output
+    safeNonNegativePrice(externalPrice?.output),
+    safeNonNegativePrice(resolvedPrice.output)
   );
 
   return {
     input: effectiveInputPrice,
     output: effectiveOutputPrice,
-    cachingWrite: resolvedPrice.cachingWrite || 0,
-    cachingRead: resolvedPrice.cachingRead || 0,
+    cachingWrite: safeNonNegativePrice(resolvedPrice.cachingWrite),
+    cachingRead: safeNonNegativePrice(resolvedPrice.cachingRead),
   };
 };
 
@@ -787,7 +792,7 @@ const calculatePayDistribution = (
   return Object.fromEntries(
     Object.entries(pay).map(([key, value]) => [
       key,
-      Number(value.toFixed(6)),
+      sanitizeCost(value),
     ])
   );
 };

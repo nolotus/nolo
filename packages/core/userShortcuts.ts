@@ -61,7 +61,7 @@ export function normalizeUserShortcuts(value: unknown): UserShortcut[] {
   const seen = new Set<string>();
   const result: UserShortcut[] = [];
   for (const raw of value) {
-    if (!raw || typeof raw !== "object") continue;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const entry = raw as Record<string, unknown>;
     const key = typeof entry.key === "string" ? entry.key.trim() : "";
     const type = typeof entry.type === "string" ? entry.type.trim().toLowerCase() : "";
@@ -109,9 +109,10 @@ export const SHORTCUT_PASTEL_PALETTES: ReadonlyArray<{ bg: string; fg: string }>
 
 /** FNV-1a 32-bit hash for deterministic palette selection. */
 export function hashShortcutKey(key: string): number {
+  const safeKey = typeof key === "string" ? key : "";
   let hash = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    hash ^= key.charCodeAt(i);
+  for (let i = 0; i < safeKey.length; i++) {
+    hash ^= safeKey.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
   return hash >>> 0;
@@ -129,7 +130,7 @@ export function getShortcutPastelPalette(key: string): { bg: string; fg: string 
  * - For single-word ASCII titles: first 1-2 characters uppercased (e.g. "Nolo" -> "NO" or "A" -> "A").
  */
 export function getShortcutMonogram(title: string): string {
-  const trimmed = (title ?? "").trim();
+  const trimmed = typeof title === "string" ? title.trim() : "";
   if (!trimmed) return "?";
   const chars = Array.from(trimmed);
   const first = chars[0] ?? "?";

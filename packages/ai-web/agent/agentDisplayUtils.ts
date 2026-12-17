@@ -134,13 +134,16 @@ export const buildAgentThreadOverviewFromApi = ({
   };
 
   for (const thread of threads) {
+    const section: AgentThreadListSection = Object.hasOwn(groups, thread.section)
+      ? thread.section
+      : "recent";
     const entry: AgentThreadOverviewEntry = {
       agentKey: thread.primaryAgentKey,
       dbKey:
         toNonEmptyString(thread.dialogKey) ||
         toNonEmptyString(thread.dialogId) ||
         thread.threadId,
-      listSection: thread.section,
+      listSection: section,
       spaceId: null,
       spaceName: null,
       status: thread.status,
@@ -149,7 +152,7 @@ export const buildAgentThreadOverviewFromApi = ({
       title: toNonEmptyString(thread.title) || untitledDialogLabel,
       updatedAt: thread.updatedAt,
     };
-    groups[thread.section].push(entry);
+    groups[section].push(entry);
   }
 
   return groups;
@@ -177,9 +180,13 @@ export const toNonEmptyString = (value: unknown): string | null =>
 
 export const toTimestamp = toTimestampMs;
 
+const MAX_JS_DATE_MS = 8.64e15;
+
 export const formatDateValue = (value: unknown, pattern: string): string => {
   const timestamp = toTimestamp(value);
-  return timestamp > 0 ? formatLocalDate(new Date(timestamp), pattern) : "--";
+  return Number.isFinite(timestamp) && timestamp > 0 && timestamp <= MAX_JS_DATE_MS
+    ? formatLocalDate(new Date(timestamp), pattern)
+    : "--";
 };
 
 export const shouldShowAgentTokenCost = (

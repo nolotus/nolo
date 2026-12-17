@@ -86,7 +86,7 @@ export async function callSpaceApi<T = Record<string, any>>(
   body?: Record<string, unknown>,
   options?: SpaceApiCallOptions,
 ): Promise<T> {
-  if (!path.startsWith("/") || path.startsWith("//")) {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) {
     throw new SpaceApiError(400, "invalid_path", `Invalid Space API path "${path}".`);
   }
 
@@ -97,7 +97,11 @@ export async function callSpaceApi<T = Record<string, any>>(
 
   const requestUrl = `${target.serverOrigin}${path}`;
   const doFetch = options?.fetchImpl ?? fetch;
-  const timeoutMs = options?.timeoutMs ?? SPACE_API_TIMEOUT_MS;
+  const rawTimeoutMs = options?.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+      ? rawTimeoutMs
+      : SPACE_API_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 

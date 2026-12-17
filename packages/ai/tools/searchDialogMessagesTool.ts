@@ -20,8 +20,11 @@ async function getColdDialogReadThrough(): Promise<ColdDialogReadThroughRuntime 
   }
   coldReadThroughLoadAttempted = true;
   try {
-    const specifier = ["database-engine", "coldDialogReadThrough"].join("/");
-    await import(specifier);
+    // eslint-disable-next-line react-doctor/no-eval
+    const dynamicImport = new Function("specifier", "return import(specifier)") as (
+      specifier: string,
+    ) => Promise<unknown>;
+    await dynamicImport(["database-engine", "coldDialogReadThrough"].join("/"));
     return getColdDialogReadThroughRuntime();
   } catch {
     return null;

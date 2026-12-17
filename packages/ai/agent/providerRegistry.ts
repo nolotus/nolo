@@ -854,15 +854,7 @@ export function findProviderById(id: string): ProviderRegistryEntry | undefined 
   return ALL_PROVIDER_REGISTRY.find((p) => p.id === id);
 }
 
-export function isSubscriptionOAuthProvider(id?: string | null): boolean {
-  if (!id) return false;
-  return SUBSCRIPTION_OAUTH_PROVIDERS.some((p) => p.id === id);
-}
 
-export function isCustomApiKeyTemplate(id?: string | null): boolean {
-  if (!id) return false;
-  return CUSTOM_API_KEY_TEMPLATES.some((p) => p.id === id);
-}
 
 /**
  * customProviderUrl 规范化：小写、去首尾空白、去末尾 `/`。只用于端点归类判定，

@@ -19,8 +19,8 @@ import { resolve } from "node:path";
 
 import { toErrorMessage } from "core/errorMessage";
 import {
+  connectorEndpointForBrowser,
   createChromeConnectorClient,
-  NOLO_CHROME_CONNECTOR_DEFAULT_PORTS,
   NOLO_CHROME_CONNECTOR_EXTENSION_ID,
   NOLO_CHROME_CONNECTOR_PROTOCOL_VERSION,
   NOLO_CONNECTOR_EXTENSION_IDS,
@@ -91,7 +91,7 @@ export type ChromeCommandDeps = {
  * - the same layouts the desktop runtime probes, so a copied/installed tree can still be found.
  * The first candidate containing `extension/manifest.json` wins.
  */
-export const CLI_CONNECTOR_ROOT_CANDIDATES = [
+const CLI_CONNECTOR_ROOT_CANDIDATES = [
   "../desktop-chrome-connector",
   "../../desktop-chrome-connector",
   "../integrations/connector",
@@ -114,7 +114,7 @@ export type ConnectorBrowser = "chrome" | "firefox";
 export const FIREFOX_UNAVAILABLE_FEATURES = ["browser_debug", "file_upload", "eval"] as const;
 
 /** Map a connected `connector_info.extensionId` back to its build, or null when unrecognized. */
-export function resolveConnectorBrowser(extensionId: string | null): ConnectorBrowser | null {
+function resolveConnectorBrowser(extensionId: string | null): ConnectorBrowser | null {
   if (!extensionId) return null;
   if (extensionId === NOLO_FIREFOX_CONNECTOR_EXTENSION_ID) return "firefox";
   if (NOLO_CONNECTOR_EXTENSION_IDS.includes(extensionId)) return "chrome";
@@ -122,7 +122,7 @@ export function resolveConnectorBrowser(extensionId: string | null): ConnectorBr
 }
 
 /** Features a connected build is expected to advertise — the Firefox build drops the debugger-gated ones. */
-export function expectedFeaturesForBrowser(browser: ConnectorBrowser | null): string[] {
+function expectedFeaturesForBrowser(browser: ConnectorBrowser | null): string[] {
   return browser === "firefox"
     ? FULL_SUPPORT_CHROME_FEATURES.filter(
         (feature) => !(FIREFOX_UNAVAILABLE_FEATURES as readonly string[]).includes(feature),
@@ -147,8 +147,10 @@ export async function fetchOnlineBuildSha(
   timeoutMs: number = 3000,
 ): Promise<string | null> {
   try {
+    const effectiveTimeoutMs =
+      Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.trunc(timeoutMs) : 3000;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
     const res = await fetchImpl("https://us.nolo.chat/public/latest-assets.json", {
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
@@ -460,11 +462,7 @@ function readJsonFile(path: string): Record<string, any> | null {
  * "which port did we even try" question never needs a source dive.
  */
 function resolveConnectorEndpoint(browser: ConnectorBrowser, env: EnvLike): string {
-  const explicitUrl = (env.NOLO_CHROME_CONNECTOR_RPC_URL ?? "").trim();
-  if (explicitUrl) return explicitUrl;
-  const port =
-    browser === "firefox" ? env.NOLO_FIREFOX_CONNECTOR_PORT : env.NOLO_CHROME_CONNECTOR_PORT;
-  return `http://127.0.0.1:${port || NOLO_CHROME_CONNECTOR_DEFAULT_PORTS[browser]}/rpc`;
+  return connectorEndpointForBrowser(browser, env);
 }
 
 async function probeConnectorRpc(requestChrome: RequestChrome) {

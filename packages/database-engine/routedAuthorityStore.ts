@@ -415,7 +415,7 @@ export function createRoutedAuthorityStore(options: {
       }
 
       async function* merged(): AsyncIterableIterator<[string, unknown]> {
-        if (limit !== undefined && limit <= 0) return;
+        if (limit !== undefined && (Number.isNaN(limit) || limit <= 0)) return;
         const sysIter = sysStore.iterator(childOptions);
         let stateIter: AsyncIterableIterator<[string, unknown]> | undefined;
         try {

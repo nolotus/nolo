@@ -267,13 +267,23 @@ export function materializeSkillPackageToDir(args: {
   if (!validateSkillSlug(args.slug)) {
     return { ok: false, reason: "invalid_slug", detail: String(args.slug) };
   }
+  if (args.files.length > SKILL_PACKAGE_MAX_FILES) {
+    return { ok: false, reason: "bundle_hash_mismatch", detail: `too many files (${args.files.length})` };
+  }
   const now = args.now ?? Date.now;
   const bytes: Array<{ path: string; content: Buffer; sha256: string }> = [];
+  const seenPaths = new Set<string>();
   let total = 0;
   for (const file of args.files) {
-    if (!validateSkillRelativePath(file.path)) {
+    if (
+      !validateSkillRelativePath(file.path) ||
+      file.path === TRUST_LOCK_FILE_NAME ||
+      file.path.endsWith(`/${TRUST_LOCK_FILE_NAME}`) ||
+      seenPaths.has(file.path)
+    ) {
       return { ok: false, reason: "invalid_path", detail: file.path };
     }
+    seenPaths.add(file.path);
     const content = decodeStored(file);
     if (content.length > SKILL_FILE_MAX_BYTES) {
       return { ok: false, reason: "bundle_hash_mismatch", detail: `file too large: ${file.path}` };
@@ -295,6 +305,9 @@ export function materializeSkillPackageToDir(args: {
     return { ok: false, reason: "bundle_hash_mismatch", detail: args.bundleHash };
   }
 
+  if (existsSync(args.skillsRoot) && lstatSync(args.skillsRoot).isSymbolicLink()) {
+    return { ok: false, reason: "symlink_ancestor", detail: args.skillsRoot };
+  }
   const target = join(args.skillsRoot, args.slug);
   const ancestor = hasSymlinkAncestor(args.skillsRoot, [args.slug]);
   if (ancestor) return { ok: false, reason: "symlink_ancestor", detail: ancestor };
@@ -337,6 +350,13 @@ export function materializeSkillPackageToDir(args: {
     }
     renameSync(tmpDir, target);
   } catch (error) {
+    if (previousDir && existsSync(previousDir) && !existsSync(target)) {
+      try {
+        renameSync(previousDir, target);
+      } catch {
+        // Best-effort rollback of previous skill directory.
+      }
+    }
     try {
       rmSync(tmpDir, { recursive: true, force: true });
     } catch {
@@ -377,10 +397,26 @@ export function readPullBaseline(skillsRoot: string, slug: string): PullBaseline
 
 export function writePullBaseline(skillsRoot: string, baseline: PullBaseline): string {
   const path = pullBaselinePath(skillsRoot, baseline.slug);
+  if (existsSync(skillsRoot) && lstatSync(skillsRoot).isSymbolicLink()) {
+    throw new Error(`refusing to write baseline under symlink root: ${skillsRoot}`);
+  }
+  const symlinkAncestor = hasSymlinkAncestor(skillsRoot, [PULL_BASELINE_DIR, `${baseline.slug}.json`]);
+  if (symlinkAncestor) {
+    throw new Error(`refusing to write baseline through symlink: ${symlinkAncestor}`);
+  }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmpPath = `${path}.${process.pid}.${baseline.pulledAt}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(baseline, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmpPath, path);
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(baseline, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmpPath, path);
+  } catch (error) {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // Best-effort cleanup of temp baseline file.
+    }
+    throw error;
+  }
   return path;
 }
 

@@ -88,6 +88,7 @@ const DEFAULT_MANIFEST_CACHE_TTL_MS = 30_000;
  * 只允许短负缓存，防止把失败当 30s 真值缓存而遮蔽紧随其后的恢复。
  */
 const DEFAULT_MANIFEST_NEGATIVE_CACHE_TTL_MS = 5_000;
+const MAX_MANIFEST_CACHE_ENTRIES = 32;
 const LEGACY_MANIFEST_FILE_NAME = "desktop-release-manifest.json";
 
 const resolveDefaultDesktopReleasePlatform = (): DesktopReleasePlatform =>
@@ -133,9 +134,29 @@ export function createDesktopUpdaterCoordinator(
   const fetcher = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
   const manifestCacheTtlMs =
-    options.manifestCacheTtlMs ?? DEFAULT_MANIFEST_CACHE_TTL_MS;
+    typeof options.manifestCacheTtlMs === "number" &&
+    Number.isFinite(options.manifestCacheTtlMs) &&
+    options.manifestCacheTtlMs >= 0
+      ? Math.trunc(options.manifestCacheTtlMs)
+      : DEFAULT_MANIFEST_CACHE_TTL_MS;
   const manifestNegativeCacheTtlMs =
-    options.manifestNegativeCacheTtlMs ?? DEFAULT_MANIFEST_NEGATIVE_CACHE_TTL_MS;
+    typeof options.manifestNegativeCacheTtlMs === "number" &&
+    Number.isFinite(options.manifestNegativeCacheTtlMs) &&
+    options.manifestNegativeCacheTtlMs >= 0
+      ? Math.trunc(options.manifestNegativeCacheTtlMs)
+      : DEFAULT_MANIFEST_NEGATIVE_CACHE_TTL_MS;
+
+  const setManifestCache = (key: string, entry: ManifestCacheEntry) => {
+    if (manifestCache.has(key)) {
+      manifestCache.delete(key);
+    }
+    manifestCache.set(key, entry);
+    while (manifestCache.size > MAX_MANIFEST_CACHE_ENTRIES) {
+      const oldestKey = manifestCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      manifestCache.delete(oldestKey);
+    }
+  };
   const resolvePlatform =
     options.resolvePlatform ?? resolveDefaultDesktopReleasePlatform;
   const resolveInstallLocation =
@@ -218,7 +239,7 @@ export function createDesktopUpdaterCoordinator(
         artifact: artifact ? { platform, ...artifact } : null,
         error: artifact ? null : `manifest is missing a ${platform} artifact`,
       };
-      manifestCache.set(cacheKey, { ...result, ttlMs: manifestCacheTtlMs });
+      setManifestCache(cacheKey, { ...result, ttlMs: manifestCacheTtlMs });
       return result;
     } catch (error) {
       // 瞬时失败只做短负缓存：窗口内避免每次快照都打远端，窗口一过立即重试，
@@ -231,7 +252,7 @@ export function createDesktopUpdaterCoordinator(
             ? error.message
             : "failed to fetch desktop release manifest",
       };
-      manifestCache.set(cacheKey, {
+      setManifestCache(cacheKey, {
         ...result,
         ttlMs: manifestNegativeCacheTtlMs,
       });

@@ -1,6 +1,7 @@
 import { parseAuthTokenPayloads, parseAuthTokenUserId } from "core/authToken";
 import { hasCliFlag as hasFlag, readCliOption as readOption } from "./cliParseArgs";
 import {
+  extractCliApiErrorMessage,
   getSpaceContentKeys,
   normalizeSpaceIdInput,
 } from "./cliSpaceHelpers";
@@ -40,7 +41,7 @@ type ResultLimit = {
   fromDefault: boolean;
 };
 
-const DELETE_ROWS_QUERY_PAGE_SIZE = 200;
+const QUERY_ROWS_PAGE_SIZE = 200;
 const DEFAULT_TABLE_LIST_LIMIT = 50;
 const DEFAULT_TABLE_QUERY_LIMIT = 20;
 /** Safety cap for a single unbounded client-side dump (explicit --all). */
@@ -219,12 +220,92 @@ function resolveServerUrl(args: string[], env: EnvLike): string {
 }
 
 function extractPayloadError(payload: unknown): string | undefined {
-  if (!isRecord(payload) || !payload.error) return undefined;
-  if (typeof payload.error === "string") return payload.error;
-  if (isRecord(payload.error) && typeof payload.error.message === "string") {
-    return payload.error.message;
+  return extractCliApiErrorMessage(payload);
+}
+
+async function fetchPaginatedTableRows(args: {
+  serverUrl: string;
+  baseRequestBody: Record<string, unknown>;
+  authToken: string;
+  fetchImpl: CliFetchImpl;
+  startOffset: number;
+  maxItems: number;
+  pageSize?: number;
+}): Promise<{
+  serverUrl: string;
+  ok: boolean;
+  firstPayload?: Record<string, unknown>;
+  items: TableQueryRow[];
+  total?: number;
+  error?: string;
+}> {
+  const pageSize = Math.max(1, Math.min(QUERY_ROWS_PAGE_SIZE, args.pageSize ?? QUERY_ROWS_PAGE_SIZE));
+  const collected: TableQueryRow[] = [];
+  const seenDbKeys = new Set<string>();
+  let offset = Math.max(0, args.startOffset);
+  let total: number | undefined;
+  let firstPayload: Record<string, unknown> | undefined;
+
+  while (collected.length < args.maxItems) {
+    const remaining = args.maxItems - collected.length;
+    const requestedPageLimit = Math.min(pageSize, remaining);
+    const pageResult = await fetchTableRowsFromServer(
+      args.serverUrl,
+      {
+        ...args.baseRequestBody,
+        limit: requestedPageLimit,
+        offset,
+      },
+      args.authToken,
+      args.fetchImpl,
+    );
+    if (!pageResult.ok || !pageResult.payload) {
+      return {
+        serverUrl: pageResult.serverUrl,
+        ok: false,
+        items: collected,
+        error: pageResult.error ?? "unknown error",
+      };
+    }
+    if (!firstPayload) firstPayload = pageResult.payload;
+    const rawData = getTableQueryRawData(pageResult.payload);
+    const livePageItems = getTableQueryItems(pageResult.payload).filter((item) => !item.deletedAt);
+
+    for (const item of livePageItems) {
+      if (typeof item.dbKey === "string" && item.dbKey) {
+        if (seenDbKeys.has(item.dbKey)) continue;
+        seenDbKeys.add(item.dbKey);
+      }
+      collected.push(item);
+      if (collected.length >= args.maxItems) break;
+    }
+
+    const reportedTotal = Number(rawData?.total);
+    if (Number.isFinite(reportedTotal) && reportedTotal >= 0) {
+      total = reportedTotal;
+    }
+    const serverAppliedLimit = Number(rawData?.limit);
+    const effectivePageLimit =
+      Number.isFinite(serverAppliedLimit) && serverAppliedLimit > 0
+        ? Math.min(requestedPageLimit, serverAppliedLimit)
+        : requestedPageLimit;
+
+    if (livePageItems.length === 0) break;
+    offset += livePageItems.length;
+    if (total !== undefined) {
+      if (offset >= total) break;
+    } else if (livePageItems.length < effectivePageLimit) {
+      break;
+    }
   }
-  return String(payload.error);
+
+  return {
+    serverUrl: args.serverUrl,
+    ok: true,
+    firstPayload,
+    items: collected,
+    total,
+  };
 }
 
 async function fetchTableRowsFromServer(
@@ -623,7 +704,7 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
   }
   const sortOrder = sortOrderRaw === "asc" ? "asc" : "desc";
 
-  const requestBody: Record<string, unknown> = {
+  const baseRequestBody: Record<string, unknown> = {
     tenantId,
     tableId,
     filters: filters ?? {},
@@ -633,30 +714,33 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
     sortOrder,
     includeDeleted: true,
     envelope: "table-sync-v1",
-    limit: requestedLimit,
-    offset: requestedOffset,
   };
 
-  const result = await fetchTableRowsFromServer(serverUrl, requestBody, authToken, fetchImpl);
-  if (!result.ok || !result.payload) {
-    output.write(`[nolo] table query failed: ${result.serverUrl}: ${result.error ?? "unknown error"}\n`);
+  const paged = await fetchPaginatedTableRows({
+    serverUrl,
+    baseRequestBody,
+    authToken,
+    fetchImpl,
+    startOffset: requestedOffset,
+    maxItems: requestedLimit,
+  });
+  if (!paged.ok || !paged.firstPayload) {
+    output.write(`[nolo] table query failed: ${paged.serverUrl}: ${paged.error ?? "unknown error"}\n`);
     return 1;
   }
 
   // Client-side cap even if the server over-returns (defense in depth / mock safety).
-  const live = getTableQueryItems(result.payload).filter((item) => !item.deletedAt);
-  const fetchedBeforeSlice = live.length;
   const mergedItems = resultLimit.unlimited
-    ? live.slice(0, UNBOUNDED_CLIENT_CAP)
-    : live.slice(0, requestedLimit);
+    ? paged.items.slice(0, UNBOUNDED_CLIENT_CAP)
+    : paged.items.slice(0, requestedLimit);
 
-  // Treat as truncated when the server returned more than we emit, or when we filled
-  // the exact limit (more may exist server-side). Metadata is only attached on hit to keep
-  // small-result JSON shapes stable for existing scripts/tests.
+  // Use authoritative server `total` when present so exact-boundary final pages
+  // are not misreported as truncated; otherwise fall back to limit-hit detection.
   const hitLimit =
     !resultLimit.unlimited &&
-    (fetchedBeforeSlice > mergedItems.length ||
-      (mergedItems.length >= requestedLimit && requestedLimit > 0));
+    (paged.total !== undefined
+      ? requestedOffset + mergedItems.length < paged.total
+      : mergedItems.length >= requestedLimit && requestedLimit > 0);
 
   const truncationFields = hitLimit
     ? {
@@ -669,7 +753,7 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
 
   // Strip `deletedItems` before output so tombstones never leak into query output.
   const singleRawData = (() => {
-    const raw = getTableQueryRawData(result.payload);
+    const raw = getTableQueryRawData(paged.firstPayload);
     if (!raw || typeof raw !== "object") return raw;
     const { deletedItems: _deletedItems, ...rest } = raw as Record<string, unknown>;
     return rest;
@@ -683,9 +767,9 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
         }
       : { items: mergedItems, ...truncationFields };
   const envelope =
-    result.payload && typeof result.payload === "object"
+    paged.firstPayload && typeof paged.firstPayload === "object"
       ? {
-          ...result.payload,
+          ...paged.firstPayload,
           rawData,
           ...truncationFields,
         }
@@ -769,55 +853,27 @@ export async function runTableDeleteRowsCommand(args: string[], deps: TableComma
   const serverUrl = resolveServerUrl(args, env);
 
   if (!deletionSpec && filtersRaw !== undefined) {
-    const queryLimit = DELETE_ROWS_QUERY_PAGE_SIZE;
-    const matchedRows: TableQueryRow[] = [];
-    let offset = 0;
-    let total = Number.POSITIVE_INFINITY;
-
-    try {
-      while (offset < total && matchedRows.length < UNBOUNDED_CLIENT_CAP) {
-        const response = await fetchImpl(`${serverUrl}/api/table/query-rows`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({
-            tenantId,
-            tableId,
-            filters: filtersRaw,
-            limit: queryLimit,
-            offset,
-            includeDeleted: true,
-            envelope: "table-sync-v1",
-          }),
-        });
-        if (!response.ok) {
-          output.write(`[nolo] table delete-rows failed: query rows failed: ${response.statusText}\n`);
-          return 1;
-        }
-        const payload = await response.json();
-        const payloadError = extractPayloadError(payload);
-        if (payloadError) {
-          output.write(`[nolo] table delete-rows failed: query rows failed: ${payloadError}\n`);
-          return 1;
-        }
-        const rawData = getTableQueryRawData(payload);
-        const items = getTableQueryItems(payload).filter((item) => !item.deletedAt);
-        matchedRows.push(...items);
-        const nextTotal = Number(rawData?.total);
-        total = Number.isFinite(nextTotal) && nextTotal >= 0
-          ? nextTotal
-          : offset + items.length;
-        if (items.length === 0) break;
-        offset += items.length;
-      }
-    } catch (error) {
-      output.write(`[nolo] table delete-rows failed: query rows failed: ${toErrorMessage(error)}\n`);
+    const paged = await fetchPaginatedTableRows({
+      serverUrl,
+      baseRequestBody: {
+        tenantId,
+        tableId,
+        filters: filtersRaw,
+        includeDeleted: true,
+        envelope: "table-sync-v1",
+      },
+      authToken,
+      fetchImpl,
+      startOffset: 0,
+      maxItems: UNBOUNDED_CLIENT_CAP,
+      pageSize: QUERY_ROWS_PAGE_SIZE,
+    });
+    if (!paged.ok) {
+      output.write(`[nolo] table delete-rows failed: query rows failed: ${paged.error ?? "unknown error"}\n`);
       return 1;
     }
 
-    deletionSpec = matchedRows
+    deletionSpec = paged.items
       .filter((item): item is TableQueryRow & { dbKey: string } => typeof item?.dbKey === "string")
       .map((item) => ({ dbKey: item.dbKey, source: "--filters" }));
     if (deletionSpec.length === 0) {
@@ -888,8 +944,9 @@ export async function runTableDeleteRowsCommand(args: string[], deps: TableComma
     results.push(...deletionSpec.map(({ dbKey, source }) => ({ dbKey, source, ok: false, error: message })));
   }
 
-  output.write(`${JSON.stringify({ ok: true, deleted: results.filter((r) => r.ok).length, results })}\n`);
-  return results.every((r) => r.ok) ? 0 : 1;
+  const allOk = results.every((r) => r.ok);
+  output.write(`${JSON.stringify({ ok: allOk, deleted: results.filter((r) => r.ok).length, results })}\n`);
+  return allOk ? 0 : 1;
 }
 
 function parseValuesObject(flag: string, raw: string): Record<string, unknown> {
@@ -1038,27 +1095,33 @@ async function runExactTableMaintenanceCommand(input: {
     return 0;
   }
 
+  const outputOpt = readOption(input.args, "--output").trim();
+  const wantJson = hasFlag(input.args, "--json") || outputOpt === "json";
+  const fail = (message: string, includeUsage = false): number => {
+    if (wantJson) {
+      output.write(`${JSON.stringify({ ok: false, error: message })}\n`);
+    } else {
+      output.write(`[nolo] table ${input.action} failed: ${message}\n${includeUsage ? input.usage : ""}`);
+    }
+    return 1;
+  };
+
+  if (outputOpt && outputOpt !== "json" && outputOpt !== "text") {
+    return fail(`--output must be json or text; got ${outputOpt}`, true);
+  }
   const tableDbKey = readOption(input.args, "--table").trim();
   const parsedMaintTable = parseTableArg(tableDbKey);
   if (!tableDbKey || !tableDbKey.startsWith("meta-") || !parsedMaintTable.tenantId || !parsedMaintTable.tableId) {
-    output.write(`[nolo] table ${input.action} failed: --table must be an exact table dbKey beginning with "meta-".\n${input.usage}`);
-    return 1;
-  }
-  const outputOpt = readOption(input.args, "--output").trim();
-  if (outputOpt && outputOpt !== "json" && outputOpt !== "text") {
-    output.write(`[nolo] table ${input.action} failed: --output must be json or text; got ${outputOpt}\n${input.usage}`);
-    return 1;
+    return fail('--table must be an exact table dbKey beginning with "meta-".', true);
   }
   const authToken = resolveAuthToken(input.args, env);
   if (!authToken) {
-    output.write(`[nolo] table ${input.action} failed: AUTH_TOKEN is required.\n`);
-    return 1;
+    return fail("AUTH_TOKEN is required.");
   }
 
   const rowDbKeysRaw = readOption(input.args, "--row-dbkeys");
   if (!rowDbKeysRaw) {
-    output.write(`[nolo] table ${input.action} failed: --row-dbkeys is required.\n${input.usage}`);
-    return 1;
+    return fail("--row-dbkeys is required.", true);
   }
 
   let rowDbKeys: string[];
@@ -1073,14 +1136,12 @@ async function runExactTableMaintenanceCommand(input: {
     if (input.requireFields) {
       const fieldsRaw = readOption(input.args, "--fields");
       if (!fieldsRaw) {
-        output.write(`[nolo] table ${input.action} failed: --fields is required.\n${input.usage}`);
-        return 1;
+        return fail("--fields is required.", true);
       }
       fields = parseNonEmptyStringArray("--fields", fieldsRaw);
     }
   } catch (error) {
-    output.write(`[nolo] table ${input.action} failed: ${toErrorMessage(error)}\n${input.usage}`);
-    return 1;
+    return fail(toErrorMessage(error), true);
   }
 
   const execute = hasFlag(input.args, "--yes");
@@ -1098,11 +1159,10 @@ async function runExactTableMaintenanceCommand(input: {
     body
   );
   if (!result.ok) {
-    output.write(`[nolo] table ${input.action} failed: ${result.message}\n`);
-    return 1;
+    return fail(result.message);
   }
 
-  if (hasFlag(input.args, "--json") || readOption(input.args, "--output") === "json") {
+  if (wantJson) {
     output.write(`${JSON.stringify(result.payload)}\n`);
     return 0;
   }

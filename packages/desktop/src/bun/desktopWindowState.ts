@@ -108,7 +108,7 @@ const frameIsVisible = (
  * Clamping to the work area keeps both the window and the webview viewport
  * inside the screen; the next save then persists a sane frame.
  */
-export const clampWindowFrameToWorkArea = (
+const clampWindowFrameToWorkArea = (
   frame: DesktopWindowFrame,
   workArea: DesktopWorkArea
 ): DesktopWindowFrame => {

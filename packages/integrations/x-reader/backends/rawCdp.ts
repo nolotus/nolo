@@ -1,13 +1,19 @@
 import { toErrorMessage } from "core/errorMessage";
-import { cancelResponseBody, readBoundedResponseText } from "../../httpUtils";
+import {
+  assertSafeExternalBrowserUrl,
+  cancelResponseBody,
+  clampPositiveInt,
+  readBoundedResponseText,
+} from "../../httpUtils";
 import {
   createXReadFailure,
   type XPost,
-  type XReadResult,
-  type XThread,
 } from "../types";
 import { parseVisibleXPostText } from "../visibleTextParser";
-import type { LocalBrowserReader } from "./localBrowser";
+import {
+  createSinglePostLocalBrowserReader,
+  type LocalBrowserReader,
+} from "./localBrowser";
 
 const DEFAULT_CDP_TIMEOUT_MS = 15_000;
 const MAX_CDP_VERSION_RESPONSE_BYTES = 256 * 1024;
@@ -31,8 +37,9 @@ export async function getBrowserWebSocketUrl(
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = DEFAULT_CDP_TIMEOUT_MS,
 ): Promise<string> {
+  const safeTimeoutMs = clampPositiveInt(timeoutMs, DEFAULT_CDP_TIMEOUT_MS, 100, 120_000);
   const response = await fetchImpl(`${endpoint.replace(/\/$/, "")}/json/version`, {
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(safeTimeoutMs),
   });
   if (!response.ok) {
     cancelResponseBody(response);
@@ -107,7 +114,8 @@ export async function readVisibleTextOverRawCdp(args: {
   url: string;
   timeoutMs?: number;
 }): Promise<string> {
-  const timeoutMs = args.timeoutMs ?? DEFAULT_CDP_TIMEOUT_MS;
+  const safeUrl = assertSafeExternalBrowserUrl(args.url);
+  const timeoutMs = clampPositiveInt(args.timeoutMs, DEFAULT_CDP_TIMEOUT_MS, 100, 120_000);
   const ws = await connectRawCdp(
     await getBrowserWebSocketUrl(args.endpoint, fetch, timeoutMs),
     timeoutMs,
@@ -196,7 +204,7 @@ export async function readVisibleTextOverRawCdp(args: {
 
     await send("Page.enable", {}, sessionId);
     await send("Runtime.enable", {}, sessionId);
-    await send("Page.navigate", { url: args.url }, sessionId);
+    await send("Page.navigate", { url: safeUrl }, sessionId);
 
     const deadline = Date.now() + timeoutMs;
     let lastText = "";
@@ -255,49 +263,26 @@ export async function readVisibleTextOverRawCdp(args: {
 export function createRawCdpXReader(
   options: RawCdpXReaderOptions,
 ): LocalBrowserReader {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CDP_TIMEOUT_MS;
+  const timeoutMs = clampPositiveInt(options.timeoutMs, DEFAULT_CDP_TIMEOUT_MS, 100, 120_000);
 
-  return {
-    async readVisiblePost(url: string): Promise<XReadResult<XPost>> {
-      const fetchedAt = new Date().toISOString();
-      try {
-        const visibleText = await readVisibleTextOverRawCdp({
-          endpoint: options.endpoint,
-          url,
-          timeoutMs,
-        });
-        return parseVisibleXPostText(visibleText, {
-          url,
-          fetchedAt,
-        });
-      } catch (error) {
-        return createXReadFailure({
-          code: "network_error",
-          message: toErrorMessage(error),
-          nextStep:
-            "Start Chrome with --remote-debugging-port or check the raw CDP endpoint.",
-          backend: "desktop_local_browser",
-          fetchedAt,
-        });
-      }
-    },
-    async readVisibleThread(url: string): Promise<XReadResult<XThread>> {
-      const postResult = await this.readVisiblePost(url);
-      if (!postResult.ok) {
-        return postResult;
-      }
-
-      return {
-        ok: true,
+  return createSinglePostLocalBrowserReader(async (url: string) => {
+    const fetchedAt = new Date().toISOString();
+    try {
+      const visibleText = await readVisibleTextOverRawCdp({
+        endpoint: options.endpoint,
+        url,
+        timeoutMs,
+      });
+      return parseVisibleXPostText(visibleText, { url, fetchedAt });
+    } catch (error) {
+      return createXReadFailure({
+        code: "network_error",
+        message: toErrorMessage(error),
+        nextStep:
+          "Start Chrome with --remote-debugging-port or check the raw CDP endpoint.",
         backend: "desktop_local_browser",
-        fetchedAt: postResult.fetchedAt,
-        data: {
-          root: postResult.data,
-          posts: [postResult.data],
-          completeness: "single_post",
-          missingReason: "unsupported_content",
-        },
-      };
-    },
-  };
+        fetchedAt,
+      });
+    }
+  });
 }

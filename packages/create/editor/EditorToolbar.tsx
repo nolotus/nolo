@@ -18,6 +18,7 @@ import {
 } from "./blockCommands";
 import { isMarkActive, toggleMark } from "./mark";
 import { LinkCommands } from "./utils/linkCommands";
+import { createTableCell } from "./tableCommands";
 import { LinkModal } from "render/web/ui/LinkModal";
 import { useAppDispatch } from "app/store";
 import { isImageFile } from "app/utils/fileUtils";
@@ -58,12 +59,6 @@ const isTableActive = (editor: Editor) => {
 
 const insertTable = (editor: Editor) => {
   if (isTableActive(editor)) return;
-
-  const createTableCell = (): SlateElement =>
-    ({
-      type: "table-cell",
-      children: [{ type: "paragraph", children: [{ text: "" }] }],
-    } as unknown as SlateElement);
 
   const createTableRow = (cols: number): SlateElement =>
     ({

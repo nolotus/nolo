@@ -10,7 +10,6 @@ import { useHasMounted } from "app/hooks/useHasMounted";
 import { useCouldEdit, useCurrentUser, useIsLoggedIn } from "identity";
 import {
   useDocState,
-  getDocState,
   getDocHasPendingChanges,
   toggleReadOnlyDoc,
   saveDocState,
@@ -23,7 +22,6 @@ import { isSystemAdmin } from "core/init";
 import { useClickOutside } from "app/hooks/useClickOutside";
 import {
   buildAppAssistantSidebarId,
-  buildAppDetailPath,
   buildAppEditorPath,
 } from "app/constants/appEditor";
 import {

@@ -16,19 +16,6 @@ const NonEmptyTrimmedString = v.pipe(
   v.minLength(1),
 );
 
-/**
- * Honest compatibility maturity classification.
- * Never collapse contract-only or unimplemented capabilities into "tested".
- */
-export const CompatibilityMaturitySchema = v.picklist([
-  "implemented_and_run",
-  "tested",
-  "contract_only",
-  "not_implemented",
-  "unsupported",
-  "requires_user_config",
-]);
-
 export const DeploymentProfileSchema = v.picklist([
   "default_nolo",
   "local_first",
@@ -95,7 +82,6 @@ export const DeploymentVersionSchema = v.object({
   artifactId: v.optional(NonEmptyTrimmedString),
   deployedAt: v.optional(NonEmptyTrimmedString),
 });
-export type DeploymentVersion = v.InferOutput<typeof DeploymentVersionSchema>;
 
 /**
  * Complete 4-dimension deployment descriptor.

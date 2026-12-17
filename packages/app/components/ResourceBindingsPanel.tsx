@@ -12,6 +12,7 @@ import type {
   AppBindingReceipt,
   AppBindingsListResult,
 } from "shared/contracts/appResourceBindingApi";
+import { normalizeServerOrigin } from "core/serverOrigin";
 import "./ResourceBindingsPanel.css";
 
 export interface TableOption {
@@ -25,11 +26,6 @@ export interface ResourceBindingsPanelProps {
   token?: string | null;
   /** Optional preloaded table options (primarily for tests or parent-provided lists). */
   availableTables?: TableOption[];
-}
-
-function normalizeOrigin(origin?: string | null): string {
-  if (!origin) return "";
-  return origin.replace(/\/+$/, "");
 }
 
 function statusLabel(status: AppBindingReceipt["status"]): string {
@@ -86,7 +82,7 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
   const [busyAlias, setBusyAlias] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const base = normalizeOrigin(serverOrigin);
+  const base = normalizeServerOrigin(serverOrigin);
   const authHeaders = useCallback(
     (): Record<string, string> => ({
       ...(token ? { Authorization: `Bearer ${token}` } : {}),

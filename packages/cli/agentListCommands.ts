@@ -107,12 +107,21 @@ export async function runAgentListCommand(
   } catch { /* Missing/malformed host context remains unknown, never inferred from names. */ }
 
   const output = deps.output ?? process.stdout;
-  const { wantJson, wantSafe, publicOnly, scope: requestedScope, idsOnly, showUnavailable, verbose, compact, limit, offset, query, agentKeys, fragmentOffset, fragmentAgentKey, fragmentDigest } = parseAgentListArgs(args);
+  let parsedArgs: ReturnType<typeof parseAgentListArgs>;
+  try {
+    parsedArgs = parseAgentListArgs(args);
+  } catch (error) {
+    output.write(`[nolo] agent list: ${toErrorMessage(error)}\n`);
+    return 1;
+  }
+  const { wantJson, wantSafe, publicOnly, scope: requestedScope, idsOnly, showUnavailable, verbose, compact, limit, offset, query, agentKeys, fragmentOffset, fragmentAgentKey, fragmentDigest } = parsedArgs;
   if (requestedScope && !["preferred", "public", "all"].includes(requestedScope)) {
-    throw new Error(`Invalid scope '${requestedScope}'`);
+    output.write(`[nolo] agent list: Invalid scope '${requestedScope}'. Expected one of: preferred, public, all.\n`);
+    return 1;
   }
   if (requestedScope && publicOnly && requestedScope !== "public") {
-    throw new Error(`Conflicting arguments: scope='${requestedScope}' conflicts with publicOnly=true.`);
+    output.write(`[nolo] agent list: Conflicting arguments: scope='${requestedScope}' conflicts with publicOnly=true.\n`);
+    return 1;
   }
   // Keep the legacy CLI --public-only path on its existing companion-proof
   // filtering; explicit --scope=public uses the marketplace datasource.

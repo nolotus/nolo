@@ -187,12 +187,14 @@ function resolvePaletteEntry(
   name: string | undefined,
   customPalettes?: Readonly<Record<string, ThemePalette>>,
 ): { resolvedName: string; palette: ThemePalette } {
-  if (
-    typeof name === "string" &&
-    customPalettes &&
-    Object.prototype.hasOwnProperty.call(customPalettes, name)
-  ) {
-    return { resolvedName: name, palette: customPalettes[name] };
+  if (typeof name === "string" && customPalettes) {
+    const trimmed = name.trim();
+    if (trimmed && Object.prototype.hasOwnProperty.call(customPalettes, trimmed)) {
+      const candidate = customPalettes[trimmed];
+      if (candidate && candidate.light && candidate.dark) {
+        return { resolvedName: trimmed, palette: candidate };
+      }
+    }
   }
   const canonical = normalizeThemeName(name) ?? DEFAULT_THEME_NAME;
   return { resolvedName: canonical, palette: THEME_COLORS[canonical] };
@@ -288,8 +290,12 @@ function buildRadiusTokens(
   radiusBoost = 0,
 ): RadiusTokens {
   const compact = density === "compact";
+  const safeBoost =
+    typeof radiusBoost === "number" && Number.isFinite(radiusBoost)
+      ? radiusBoost
+      : 0;
   const xs = compact ? 10 : 12;
-  const sm = (compact ? 14 : 16) + radiusBoost;
+  const sm = Math.max(0, (compact ? 14 : 16) + safeBoost);
   const md = compact ? 20 : 24;
   return {
     xs,
@@ -633,7 +639,8 @@ export function getThemeBootstrapScript(
     parts.push(
       `var nk=${nameKey},na=${nameAttr},dn=${defaultName},n;`,
       "try{n=localStorage.getItem(nk);}catch(_){}",
-      "r.setAttribute(na,(typeof n==='string'&&/^[a-z0-9-]+$/i.test(n))?n:dn);",
+      "n=typeof n==='string'?n.trim().toLowerCase():'';",
+      "r.setAttribute(na,(n&&/^[a-z0-9-]+$/.test(n))?n:dn);",
     );
   }
 

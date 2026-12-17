@@ -128,7 +128,9 @@ export function deriveFormFieldsFromTableMeta(
     if ((RESERVED_TABLE_ROW_SYSTEM_KEYS as readonly string[]).includes(column.name)) {
       continue;
     }
-    const propSchema = properties[column.name];
+    const propSchema = Object.hasOwn(properties, column.name)
+      ? properties[column.name]
+      : undefined;
     if (!propSchema) continue;
 
     if (publicIntakeAllowed && !publicIntakeAllowed.has(column.name)) {

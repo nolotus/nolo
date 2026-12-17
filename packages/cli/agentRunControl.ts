@@ -2055,20 +2055,6 @@ export function buildAgentRunChildCommand(
 }
 
 /**
- * 读一次本机内存；任何失败都退化为 null。
- * 存在的唯一目的是保证「读内存」永远不会成为派发失败的原因。
- */
-function safeReadHostMemory(
-  reader: () => HostMemorySnapshot | null
-): HostMemorySnapshot | null {
-  try {
-    return reader();
-  } catch {
-    return null;
-  }
-}
-
-/**
  * 把内存提示写到已有 output 通道；返回写出去的文案（未写则 undefined）。
  * 写不进去（output.write 抛错）也只是没有这行提示，spawn 结果照常返回。
  */

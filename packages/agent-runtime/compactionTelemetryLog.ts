@@ -194,6 +194,12 @@ export function appendPostCompactionTurnRecord(
 const optFiniteNum = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
+const optNonNegativeNum = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+
+const optUnitRatio = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
+
 const optStr = (v: unknown): string | null =>
   typeof v === "string" && v.length > 0 ? v : null;
 
@@ -238,13 +244,13 @@ export function parseCompactionTelemetryJsonl(raw: string): {
             ts: obj.ts,
             dialogId: obj.dialogId,
             model: optStr(obj.model),
-            triggerPromptTokens: optFiniteNum(obj.triggerPromptTokens),
+            triggerPromptTokens: optNonNegativeNum(obj.triggerPromptTokens),
             nextPromptTokens,
-            nextCacheReadTokens: optFiniteNum(obj.nextCacheReadTokens),
-            nextCacheReadRatio: optFiniteNum(obj.nextCacheReadRatio),
+            nextCacheReadTokens: optNonNegativeNum(obj.nextCacheReadTokens),
+            nextCacheReadRatio: optUnitRatio(obj.nextCacheReadRatio),
             actualTokenDrop: optFiniteNum(obj.actualTokenDrop),
             estimatedReductionTokens: optFiniteNum(obj.estimatedReductionTokens),
-            dropErrorRatio: optFiniteNum(obj.dropErrorRatio),
+            dropErrorRatio: optNonNegativeNum(obj.dropErrorRatio),
           });
         } else {
           malformedLines++;
@@ -259,7 +265,8 @@ export function parseCompactionTelemetryJsonl(raw: string): {
         typeof obj.dialogId !== "string" ||
         !VALID_OUTCOMES.has(obj.outcome as CompactionTelemetryOutcome) ||
         typeof obj.contextWindow !== "number" ||
-        !Number.isFinite(obj.contextWindow)
+        !Number.isFinite(obj.contextWindow) ||
+        obj.contextWindow <= 0
       ) {
         malformedLines++;
         continue;
@@ -270,16 +277,16 @@ export function parseCompactionTelemetryJsonl(raw: string): {
         dialogId: obj.dialogId,
         outcome: obj.outcome as CompactionTelemetryOutcome,
         trigger: (typeof obj.trigger === "string" ? obj.trigger : "unknown") as CompactionTelemetryTrigger,
-        attempts: optFiniteNum(obj.attempts),
+        attempts: optNonNegativeNum(obj.attempts),
         model: optStr(obj.model),
         provider: optStr(obj.provider),
         contextWindow: obj.contextWindow,
-        triggerPromptTokens: optFiniteNum(obj.triggerPromptTokens),
-        realUsageRatio: optFiniteNum(obj.realUsageRatio),
-        estimatedTokens: optFiniteNum(obj.estimatedTokens),
-        elapsedMs: optFiniteNum(obj.elapsedMs),
-        primaryElapsedMs: optFiniteNum(obj.primaryElapsedMs),
-        saveElapsedMs: optFiniteNum(obj.saveElapsedMs),
+        triggerPromptTokens: optNonNegativeNum(obj.triggerPromptTokens),
+        realUsageRatio: optUnitRatio(obj.realUsageRatio),
+        estimatedTokens: optNonNegativeNum(obj.estimatedTokens),
+        elapsedMs: optNonNegativeNum(obj.elapsedMs),
+        primaryElapsedMs: optNonNegativeNum(obj.primaryElapsedMs),
+        saveElapsedMs: optNonNegativeNum(obj.saveElapsedMs),
         summaryInputTokens: optFiniteNum(obj.summaryInputTokens),
         summaryInputCapTokens: optFiniteNum(obj.summaryInputCapTokens),
         summaryExpandedMessages: optFiniteNum(obj.summaryExpandedMessages),

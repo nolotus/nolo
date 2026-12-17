@@ -6,11 +6,11 @@ import { fetchUserData } from "database/client/fetchUserData";
 import { noloQueryRequest } from "database/client/queryRequest";
 import { isTombstoneRecord, shouldReplaceWithNextRecord } from "database/tombstones";
 import {
-  deriveAppIdFromRouteKey,
-  isAppRouteKey,
-  resolveAppRouteKey,
-} from "app/utils/appKeys";
-import { toAppSummary, type AppSummary } from "app/types/appSummary";
+  readNonEmptyString,
+  resolveAppRecordIdentity,
+  toAppSummary,
+  type AppSummary,
+} from "./types/appSummary";
 import type { ContentIcon } from "render/contentIcon/types";
 
 export type CachedOwnedAppRecord = {
@@ -44,35 +44,9 @@ const normalizeCachedRecord = (
 ): CachedOwnedAppRecord | null => {
   if (!value || typeof value !== "object") return null;
   const record = value as Partial<CachedOwnedAppRecord>;
-  const recordDbKey =
-    typeof record.dbKey === "string" && record.dbKey.trim().length > 0
-      ? record.dbKey
-      : undefined;
-  const explicitAppId =
-    typeof record.appId === "string" && record.appId.trim().length > 0
-      ? record.appId
-      : undefined;
-  const appKey = resolveAppRouteKey(
-    typeof record.appKey === "string"
-      ? record.appKey
-      : isAppRouteKey(recordDbKey)
-        ? recordDbKey
-        : undefined,
-    explicitAppId
-  );
-  if (!appKey) return null;
-  const appId =
-    explicitAppId ??
-    deriveAppIdFromRouteKey(
-      appKey,
-      typeof record.userId === "string" && record.userId.trim().length > 0
-        ? record.userId
-        : userId
-    );
-  const name =
-    typeof record.name === "string" && record.name.trim().length > 0
-      ? record.name
-      : appId ?? appKey;
+  const identity = resolveAppRecordIdentity(record, userId);
+  if (!identity) return null;
+  const { appKey, appId, name } = identity;
   return {
     ...record,
     dbKey: appKey,
@@ -81,24 +55,14 @@ const normalizeCachedRecord = (
     appId,
     appKey,
     name,
-    customUrl:
-      typeof record.customUrl === "string" && record.customUrl.trim().length > 0
-        ? record.customUrl
-        : undefined,
+    customUrl: readNonEmptyString(record.customUrl),
     visibility: record.visibility ?? "private",
     deployMode: record.deployMode ?? "platform",
     icon: record.icon ?? null,
-    spaceId:
-      typeof record.spaceId === "string" && record.spaceId.trim().length > 0
-        ? record.spaceId
-        : null,
+    spaceId: readNonEmptyString(record.spaceId) ?? null,
     updatedAt: record.updatedAt ?? record.createdAt ?? 0,
     createdAt: record.createdAt ?? record.updatedAt ?? 0,
-    serverOrigin:
-      typeof record.serverOrigin === "string" &&
-      record.serverOrigin.trim().length > 0
-        ? record.serverOrigin
-        : serverOrigin,
+    serverOrigin: readNonEmptyString(record.serverOrigin) ?? serverOrigin,
   };
 };
 

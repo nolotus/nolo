@@ -46,7 +46,7 @@ type OAuthCallbackPayload =
   | { kind: "claim"; claimToken: string }
   | { kind: "error"; errorCode: string };
 
-export function validateSameOriginOAuthServer(
+function validateSameOriginOAuthServer(
   server: string,
 ): { ok: true } | { ok: false; message: string } {
   const trimmed = server.trim();
@@ -578,7 +578,7 @@ export async function discoverMcpConfigurationTools(input: {
   );
 }
 
-export async function probeAndStartMcpOAuth(input: {
+async function probeAndStartMcpOAuth(input: {
   server: string;
   token: string;
   signal: AbortSignal;
@@ -619,7 +619,7 @@ export async function probeAndStartMcpOAuth(input: {
   );
 }
 
-export async function completeMcpOAuth(input: {
+async function completeMcpOAuth(input: {
   server: string;
   token: string;
   signal: AbortSignal;

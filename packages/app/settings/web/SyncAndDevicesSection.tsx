@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { Laptop, RefreshCw, ShieldAlert, Smartphone, Server } from "lucide-react";
+import { normalizeServerOrigin } from "core/serverOrigin";
 import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { getOrCreateClientDeviceId } from "identity/clientDeviceId";
 import { useToken } from "identity";
@@ -22,15 +23,11 @@ export interface ManagedDeviceItem {
   wipeRequested?: boolean;
 }
 
-function normalizeServerUrl(origin: string | null | undefined): string {
-  return (origin ?? "").trim().replace(/\/+$/, "");
-}
-
 export const SyncAndDevicesSection: React.FC = () => {
   const { i18n } = useTranslation();
   const isZh = i18n.language?.startsWith("zh");
   const rawServer = useCurrentServer();
-  const currentServer = useMemo(() => normalizeServerUrl(rawServer), [rawServer]);
+  const currentServer = useMemo(() => normalizeServerOrigin(rawServer), [rawServer]);
   const token = useToken();
 
   const [devices, setDevices] = useState<ManagedDeviceItem[]>([]);
@@ -160,7 +157,7 @@ export const SyncAndDevicesSection: React.FC = () => {
 
   const handleMigrate = useCallback(
     async (dryRun: boolean) => {
-      const trimmedOrigin = normalizeServerUrl(targetOrigin);
+      const trimmedOrigin = normalizeServerOrigin(targetOrigin);
       const trimmedTargetToken = targetToken.trim();
       if (!currentServer || !token || !trimmedOrigin) {
         toast.error(isZh ? "请输入目标服务器地址" : "Enter a target server URL");

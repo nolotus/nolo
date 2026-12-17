@@ -10,6 +10,10 @@ type RetryFetchOptions = {
 };
 
 const DEFAULT_RETRY_DELAYS_MS = [300, 1000];
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+const normalizeRetryDelayMs = (ms: number): number =>
+  Number.isFinite(ms) && ms > 0 ? Math.min(MAX_TIMER_DELAY_MS, Math.floor(ms)) : 0;
 
 const createAbortError = (signal?: AbortSignal | null): unknown => {
   if (signal?.reason !== undefined) {
@@ -34,7 +38,7 @@ const sleepWithSignal = (ms: number, signal?: AbortSignal | null): Promise<void>
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
-    }, ms);
+    }, normalizeRetryDelayMs(ms));
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 };
@@ -93,13 +97,14 @@ export const fetchWithTransientReadRetry = async (
       if (!shouldRetry) throw error;
     }
 
+    const delayMs = normalizeRetryDelayMs(delaysMs[attempt] ?? 0);
     if (options.sleep) {
-      await options.sleep(delaysMs[attempt]);
+      await options.sleep(delayMs);
       if (signal?.aborted) {
         throw createAbortError(signal);
       }
     } else {
-      await sleepWithSignal(delaysMs[attempt], signal);
+      await sleepWithSignal(delayMs, signal);
     }
   }
 };

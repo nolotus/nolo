@@ -25,14 +25,19 @@ export function pickDisplayWindows(
   const windows = selectQuotaWindowsForModel(quota, now, model);
   if (windows.length === 0) return [];
   const out: Array<{ label: string; window: QuotaWindow }> = [];
+  const seenKeys = new Set<string>();
   for (const { period, key, label } of WINDOW_LABELS) {
+    if (seenKeys.has(key)) continue;
     const window = windows.find(
       (w) =>
         parseQuotaWindowScope(w.scope).period.trim().toLowerCase() === period &&
         typeof w.utilization === "number" &&
         Number.isFinite(w.utilization),
     );
-    if (window) out.push({ label: translate(key, label), window });
+    if (window) {
+      seenKeys.add(key);
+      out.push({ label: translate(key, label), window });
+    }
   }
   return out;
 }

@@ -11,17 +11,7 @@ import {
   sortRows,
   type RowFilters,
 } from "render/table/toolValueUtils";
-import { buildNewRow, ensureRowsLoaded, loadTableMetaOrThrow, patchRecord, resolveRowOrThrow, resolveTableIdentity, writeRow } from "./toolShared";
-
-const toPreviewJson = (value: unknown, maxLength = 600): string => {
-  try {
-    const json = JSON.stringify(value, null, 2);
-    if (json.length <= maxLength) return json;
-    return `${json.slice(0, maxLength)}\n…(已截断)…`;
-  } catch {
-    return "[无法序列化为 JSON]";
-  }
-};
+import { buildNewRow, ensureRowsLoaded, loadTableMetaOrThrow, patchRecord, resolveRowOrThrow, resolveTableIdentity, toPreviewJson, writeRow } from "./toolShared";
 
 const selectCurrentUserId = (state: any) => {
   const userId = selectIdentityUserId(state as never);
@@ -96,7 +86,7 @@ export async function queryTableRowsFunc(args: any, thunkApi: any) {
     displayData:
       `在表「${tableMeta.displayName || tableId}」中查询到 ${filtered.length} 行，当前返回 ${items.length} 行。\n` +
       `字段：${formatKnownColumns(tableMeta)}\n\n` +
-      `${toPreviewJson(items)}`,
+      `${toPreviewJson(items, 600)}`,
   };
 }
 
@@ -154,7 +144,7 @@ export async function updateTableRowFunc(args: any, thunkApi: any) {
     rawData: updated,
     displayData:
       `已更新表「${tableMeta.displayName || tableId}」中的行 ${targetRow.rowId}。${ignoredInfo}\n\n` +
-      `${toPreviewJson(updated)}`,
+      `${toPreviewJson(updated, 600)}`,
   };
 }
 
@@ -243,7 +233,7 @@ export async function addTableRowsFunc(args: any, thunkApi: any) {
     },
     displayData:
       `已向表「${tableMeta.displayName || tableId}」批量新增 ${createdRows.length} 行。${ignoredInfo}\n\n` +
-      `${toPreviewJson(createdRows.slice(0, 10))}`,
+      `${toPreviewJson(createdRows.slice(0, 10), 600)}`,
   };
 }
 

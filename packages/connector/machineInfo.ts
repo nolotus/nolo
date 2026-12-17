@@ -1,5 +1,5 @@
 import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join, resolve as resolvePath } from "node:path";
+import { dirname, join, posix, resolve as resolvePath } from "node:path";
 import { arch, freemem, hostname, homedir, loadavg, platform, totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
 
@@ -123,7 +123,10 @@ export function sampleMachineResourceTelemetry(
       const cgroupLine = readText("/proc/self/cgroup")
         .split(/\r?\n/)
         .find((line) => line.startsWith("0::"));
-      const relPath = cgroupLine ? cgroupLine.slice(3).trim() : "";
+      const rawRelPath = cgroupLine ? cgroupLine.slice(3).trim() : "";
+      const hasTraversal = rawRelPath.split("/").some((segment) => segment === "..");
+      const relPath =
+        rawRelPath.startsWith("/") && !hasTraversal ? posix.normalize(rawRelPath) : "";
       if (relPath && relPath.startsWith("/")) {
         const cgroupCurrent = readPositiveCgroupBytes(
           join("/sys/fs/cgroup", relPath, "memory.current"),

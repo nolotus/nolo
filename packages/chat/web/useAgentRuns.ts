@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   getAgentRuns,
   getAgentRunsVersion,
@@ -116,8 +116,12 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   const target = options.target ?? defaultTarget();
   const readVisibilityState = options.readVisibilityState ?? defaultReadVisibilityState;
   const now = options.now ?? (() => Date.now());
-  // 节流下限硬钳制在契约值，调用方无法把它调松。
-  const throttleMs = Math.max(AGENT_RUN_HYDRATE_THROTTLE_MS, options.throttleMs ?? 0);
+  // 节流下限硬钳制在契约值，调用方无法把它调松（NaN/Infinity 同样回退到契约下限）。
+  const rawThrottleMs = options.throttleMs;
+  const throttleMs =
+    typeof rawThrottleMs === "number" && Number.isFinite(rawThrottleMs)
+      ? Math.max(AGENT_RUN_HYDRATE_THROTTLE_MS, rawThrottleMs)
+      : AGENT_RUN_HYDRATE_THROTTLE_MS;
   let lastHydrateAt = Number.NEGATIVE_INFINITY;
   let disposed = false;
   let endpointUnavailable = false;
@@ -171,18 +175,27 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
     if (readVisibilityState() === "visible") hydrate(false);
   };
   const onFocus = () => hydrate(false);
+  const onOnline = () => {
+    if (readVisibilityState() === "visible") hydrate(false);
+  };
 
   // a) 挂载正拉：刷新后 store 非空靠这一步，不靠 SSE 重放。
   hydrate(true);
   target?.addEventListener("visibilitychange", onVisibilityChange);
   target?.addEventListener("focus", onFocus);
-  // 可选周期刷新：只有显式开启才建定时器（默认不新增后台开销）。
+  target?.addEventListener("online", onOnline);
+  // 可选周期刷新：只有显式开启且为有限正数时才建定时器（防止 NaN/Infinity 导致 1ms 忙循环）。
   // 作用是让「仍在运行」的时间锚点保持新鲜，否则快照过期后只能报状态不确定。
-  refreshTimer = !endpointUnavailable && options.refreshIntervalMs && options.refreshIntervalMs > 0
-    ? setInterval(() => {
-        if (readVisibilityState() === "visible") hydrate(true);
-      }, options.refreshIntervalMs)
-    : undefined;
+  const refreshIntervalMs = options.refreshIntervalMs;
+  refreshTimer =
+    !endpointUnavailable &&
+    typeof refreshIntervalMs === "number" &&
+    Number.isFinite(refreshIntervalMs) &&
+    refreshIntervalMs > 0
+      ? setInterval(() => {
+          if (readVisibilityState() === "visible") hydrate(true);
+        }, refreshIntervalMs)
+      : undefined;
 
   return () => {
     disposed = true;
@@ -192,6 +205,7 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
     if (refreshTimer) clearInterval(refreshTimer);
     target?.removeEventListener("visibilitychange", onVisibilityChange);
     target?.removeEventListener("focus", onFocus);
+    target?.removeEventListener("online", onOnline);
   };
 }
 
@@ -205,8 +219,7 @@ export function useAgentRuns(
   onListEventRef.current = onListEvent;
   activeUserRef.current = scope?.userId;
   const getSnapshot = useCallback(() => getAgentRunsVersion(), []);
-  useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
-  const snapshot = getAgentRuns(scope);
+  const storeVersion = useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
 
   // §7.2：挂载 + 回前台/可见性恢复的正拉接线（scope 变化即重装）。
   useEffect(() => {
@@ -221,28 +234,45 @@ export function useAgentRuns(
       },
     });
   }, [scope?.userId, scope?.dialogId, scope?.workspaceId, options?.refreshIntervalMs]);
+
+  const userId = scope?.userId;
+  const dialogId = scope?.dialogId;
+  const workspaceId = scope?.workspaceId;
   // Scope filtering is also applied at render time so an event received before
-  // the current dialog changed can never leak into another dialog.
-  return snapshot.map((run) => {
-    const freshness = getAgentRunFreshness(run.runId);
-    const elapsedMs = freshness.stale && freshness.frozenElapsedMs !== undefined
-      ? freshness.frozenElapsedMs
-      : getAgentRunElapsedMs(run);
-    return {
-      ...run,
-      elapsedMs,
-      stale: freshness.stale,
-      lastEvidenceAt: freshness.lastEvidenceAt,
-    };
-  });
+  // the current dialog changed can never leak into another dialog. Memoizing on
+  // storeVersion + scope fields avoids allocating fresh arrays on unrelated
+  // parent streaming re-renders.
+  return useMemo(() => {
+    void storeVersion;
+    const effectiveScope = userId ? { userId, dialogId, workspaceId } : undefined;
+    return getAgentRuns(effectiveScope).map((run) => {
+      const freshness = getAgentRunFreshness(run.runId);
+      const elapsedMs = freshness.stale && freshness.frozenElapsedMs !== undefined
+        ? freshness.frozenElapsedMs
+        : getAgentRunElapsedMs(run);
+      return {
+        ...run,
+        elapsedMs,
+        stale: freshness.stale,
+        lastEvidenceAt: freshness.lastEvidenceAt,
+      };
+    });
+  }, [storeVersion, userId, dialogId, workspaceId]);
 }
 
 /** 远程任务卡片（§7.3 终态后仍可见、§7.2 刷新后仍可见）。 */
 export function useRemoteTaskCards(scope?: AgentRunScope): RemoteTaskCard[] {
   const getSnapshot = useCallback(() => getAgentRunsVersion(), []);
-  useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
+  const storeVersion = useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
+  const userId = scope?.userId;
+  const dialogId = scope?.dialogId;
+  const workspaceId = scope?.workspaceId;
 
-  return getRemoteTasks(scope);
+  return useMemo(() => {
+    void storeVersion;
+    const effectiveScope = userId ? { userId, dialogId, workspaceId } : undefined;
+    return getRemoteTasks(effectiveScope);
+  }, [storeVersion, userId, dialogId, workspaceId]);
 }
 
 /**

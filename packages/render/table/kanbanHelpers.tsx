@@ -65,7 +65,7 @@ export const getKanbanFieldIcon = (columnName: string): React.ReactNode => {
 /**
  * 格式化卡片停留/更新相对时间（如 2d, 5h, 12m）
  */
-export const formatKanbanRelativeAge = (rowOrTs: any): string => {
+export const formatKanbanRelativeAge = (rowOrTs: any, nowMs?: number): string => {
   const rawTs =
     typeof rowOrTs === "string" || typeof rowOrTs === "number"
       ? rowOrTs
@@ -73,7 +73,8 @@ export const formatKanbanRelativeAge = (rowOrTs: any): string => {
   if (!rawTs) return "";
   const date = new Date(rawTs);
   if (isNaN(date.getTime())) return "";
-  const diffMs = Date.now() - date.getTime();
+  const safeNow = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const diffMs = safeNow - date.getTime();
   if (diffMs < 0) return "";
   const diffMins = Math.floor(diffMs / (1000 * 60));
   if (diffMins < 60) return `${Math.max(1, diffMins)}m`;

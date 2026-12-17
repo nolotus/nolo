@@ -101,7 +101,10 @@ export function buildSubmitPayload(
         return;
       }
 
-      if (value === null || value === undefined) {
+      if (
+        isEquivalentEmpty(value) ||
+        (typeof value === "number" && !Number.isFinite(value))
+      ) {
         delete cloned[field];
         return;
       }
@@ -130,40 +133,24 @@ export function buildSubmitPayload(
     const isDirty = hasDirtyFields ? Boolean((dirtyFields as any)?.[field]) : false;
     const value = data?.[field];
 
-    if (hasDirtyFields) {
-      if (!isDirty) return; // 未编辑字段一律不出现
+    if (hasDirtyFields && !isDirty) return; // 未编辑字段一律不出现
+    if (!hasDirtyFields && !initialValues) return;
+    if (value === undefined) return;
 
-      if (initialValues) {
-        const initialVal = initialValues[field];
-        if (isEqualValue(value, initialVal)) return; // 改回原值，不提交
-        if (value === undefined) return;
-        if (isEquivalentEmpty(value)) {
-          if (!isEquivalentEmpty(initialVal)) {
-            payload[field] = null; // 显式清空传 null
-          }
-          return;
-        }
-        payload[field] = value;
-      } else {
-        if (value === undefined) return;
-        if (isEquivalentEmpty(value)) {
-          payload[field] = null;
-        } else {
-          payload[field] = value;
-        }
-      }
-    } else if (initialValues) {
+    if (initialValues) {
       const initialVal = initialValues[field];
-      if (isEqualValue(value, initialVal)) return;
-      if (value === undefined) return;
+      if (isEqualValue(value, initialVal)) return; // 改回原值，不提交
       if (isEquivalentEmpty(value)) {
         if (!isEquivalentEmpty(initialVal)) {
-          payload[field] = null;
+          payload[field] = null; // 显式清空传 null
         }
         return;
       }
       payload[field] = value;
+      return;
     }
+
+    payload[field] = isEquivalentEmpty(value) ? null : value;
   });
 
   // A deliberate source change must clear the old endpoint in the same patch.
@@ -197,7 +184,9 @@ export const AGENT_FIELD_DISPLAY_LABELS: Record<string, string> = {
  * 格式化可读字段标识：优先使用「中文标签（字段名）」，未知字段直接返回字段名
  */
 export function formatFieldIdentifier(field: string): string {
-  const label = AGENT_FIELD_DISPLAY_LABELS[field];
+  const label = Object.hasOwn(AGENT_FIELD_DISPLAY_LABELS, field)
+    ? AGENT_FIELD_DISPLAY_LABELS[field]
+    : undefined;
   return label ? `${label}（${field}）` : field;
 }
 
@@ -274,13 +263,10 @@ export function resolveAgentSubmitErrorMessage(
 
   if (isValidationError) {
     if (e.fieldErrors && typeof e.fieldErrors === "object") {
-      const fieldNames = Object.keys(e.fieldErrors);
-      if (fieldNames.length > 0) {
-        const firstField = fieldNames[0];
-        const fieldMsg = e.fieldErrors[firstField];
+      for (const [fieldName, rawFieldMsg] of Object.entries(e.fieldErrors)) {
+        const fieldMsg = typeof rawFieldMsg === "string" ? rawFieldMsg.trim() : "";
         if (fieldMsg) {
-          const fieldIdentifier = formatFieldIdentifier(firstField);
-          return `保存失败：${fieldIdentifier}：${fieldMsg}`;
+          return `保存失败：${formatFieldIdentifier(fieldName)}：${fieldMsg}`;
         }
       }
     }

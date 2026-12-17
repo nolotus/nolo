@@ -1,5 +1,4 @@
-const safeNonNegativeFinite = (value: number): number =>
-  Number.isFinite(value) && value > 0 ? value : 0;
+import { safeNonNegativeFinite } from "./dialogNumberUtils";
 
 /** Compact token counts for usage UI (1.2k / 1.5M). */
 export const formatCompactTokenCount = (count: number): string => {

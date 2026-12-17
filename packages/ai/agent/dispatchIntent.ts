@@ -110,11 +110,6 @@ export function isInternalNoticeText(text: string | null | undefined): boolean {
   return INTERNAL_NOTICE_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
-/** 是否是自包提醒（前缀严格匹配 OFFLOAD_NUDGE_PREFIX）。 */
-export function isOffloadNudgeText(text: string | null | undefined): boolean {
-  if (typeof text !== "string") return false;
-  return text.trimStart().startsWith(OFFLOAD_NUDGE_PREFIX);
-}
 
 /**
  * 从**当前用户输入文本**判断是否表现出多 Agent 派发/编排意图。

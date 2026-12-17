@@ -212,26 +212,43 @@ function readJsonBody(req) {
 const configuredTimeoutMs = Number(process.env.NOLO_CHROME_CONNECTOR_TIMEOUT_MS);
 const ordinaryTimeoutMs = Number.isSafeInteger(configuredTimeoutMs) && configuredTimeoutMs > 0 && configuredTimeoutMs <= 2_147_000_000
   ? configuredTimeoutMs : 15_000;
+const configuredMaxPending = Number(process.env.NOLO_CHROME_CONNECTOR_MAX_PENDING_REQUESTS);
+const MAX_PENDING_REQUESTS =
+  Number.isSafeInteger(configuredMaxPending) && configuredMaxPending >= 1 && configuredMaxPending <= 1024
+    ? configuredMaxPending
+    : 128;
 
 function extensionRequest(action, payload, timeoutMs, signal) {
   if (shuttingDown) return Promise.reject(extensionDisconnected());
   if (signal?.aborted) return Promise.reject(signal.reason);
+  if (pending.size >= MAX_PENDING_REQUESTS) {
+    return Promise.reject(
+      Object.assign(
+        new Error(`Chrome connector has reached the maximum of ${MAX_PENDING_REQUESTS} in-flight requests.`),
+        { code: "CONNECTOR_BUSY", status: 503 },
+      ),
+    );
+  }
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timeout);
       pending.delete(id);
-      signal.removeEventListener("abort", abort);
+      signal?.removeEventListener("abort", abort);
     };
     const fail = (error) => { cleanup(); reject(error); };
-    const abort = () => fail(signal.reason);
+    const abort = () => fail(signal?.reason);
     const timeout = setTimeout(() => fail(Object.assign(
       new Error(`The browser extension did not reply to ${action} in ${timeoutMs} ms. Check the connector and verify the tab state before retrying.`),
       { code: "EXTENSION_TIMEOUT", status: 504 },
     )), timeoutMs);
     pending.set(id, { resolve: (message) => { cleanup(); resolve(message); }, reject: fail });
-    signal.addEventListener("abort", abort, { once: true });
-    writeNativeMessage({ id, action, payload });
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      writeNativeMessage({ id, action, payload });
+    } catch (error) {
+      fail(error);
+    }
   });
 }
 
@@ -266,8 +283,9 @@ server = createServer(async (req, res) => {
     return;
   }
   try {
-    const body = await readJsonBody(req);
-    const requestedAction = String(body?.action || "");
+    const rawBody = await readJsonBody(req);
+    const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {};
+    const requestedAction = String(body.action || "");
     if (!ALLOWED_RPC_ACTIONS.has(requestedAction)) {
       res.statusCode = 400;
       res.end(
@@ -281,13 +299,17 @@ server = createServer(async (req, res) => {
       );
       return;
     }
+    const payload =
+      body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+        ? body.payload
+        : {};
     if (body.action === "set_files") {
       try {
         const validated = validateUploadFiles({
-          files: body.payload?.files,
+          files: payload.files,
           env: process.env,
         });
-        body.payload.files = validated.files;
+        payload.files = validated.files;
         const targetStr = body.payload?.ref
           ? `ref:${body.payload.ref}`
           : `selector:${body.payload?.selector || ""}`;
@@ -310,7 +332,6 @@ server = createServer(async (req, res) => {
         return;
       }
     }
-    const payload = body.payload || {};
     const clampOpenTabWaitTimeout = (raw) => {
       if (raw == null || raw === "" || typeof raw === "boolean") return 15_000;
       const num = Number(raw);
@@ -319,11 +340,12 @@ server = createServer(async (req, res) => {
     };
     // The human waits outside /rpc. Only an approved eval or an explicit open_tab waitForLoad can
     // spend a bounded extra wait budget here.
-    const timeoutMs = requestedAction === "eval_script" && payload.approvalId
+    const rawTimeoutMs = requestedAction === "eval_script" && payload.approvalId
       ? clampEvalTimeout(payload.timeoutMs) + ordinaryTimeoutMs
       : requestedAction === "open_tab" && payload.waitForLoad === true
         ? clampOpenTabWaitTimeout(payload.waitTimeoutMs) + ordinaryTimeoutMs
         : ordinaryTimeoutMs;
+    const timeoutMs = Math.min(rawTimeoutMs, 2_147_478_647);
     // Give the application deadline time to send JSON instead of closing an idle socket first.
     res.setTimeout(timeoutMs + 5_000);
     const disconnected = new AbortController();
@@ -337,6 +359,7 @@ server = createServer(async (req, res) => {
     const isKnownStatusError =
       error?.code === "EXTENSION_TIMEOUT" ||
       error?.code === "EXTENSION_DISCONNECTED" ||
+      error?.code === "CONNECTOR_BUSY" ||
       error?.code === "PAYLOAD_TOO_LARGE" ||
       error?.code === "INVALID_JSON";
     res.statusCode = isKnownStatusError ? error.status : 500;

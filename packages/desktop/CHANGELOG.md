@@ -1,4 +1,19 @@
 
+## 0.280.0 (2026-12-17)
+
+### Features
+
+* **apps:** add user secret vault and controlled egress proxy (#1281) (#1286) ([1fa092b](https://github.com/nolotus/bun-nolo/commit/1fa092ba43ce701d7ec0d627c33d7c6f39fedd97))
+* **mcp-outbound:** promote MCP validation UX, Space upload (Phase 1 & 2), and parityTools pre-flight to main (#1294) ([578c96e](https://github.com/nolotus/bun-nolo/commit/578c96ea76dce2ad76196161962ab23c93b84086))
+* **mcp-outbound,connector:** promote MCP P0 screenshotUrl, P1 base64 static assets, and P2 defaultWorkspacePath fallback to main (#1298) ([29b4577](https://github.com/nolotus/bun-nolo/commit/29b45773150945f48345677c9530d0e0606ad3ca))
+
+### Bug Fixes
+
+* **memory:** treat legacy free-text value.scope as global in resolveStateScope (#1278) (#1280) ([33a7c7a](https://github.com/nolotus/bun-nolo/commit/33a7c7a844cffced8cc5df1fba5cb24d121af328))
+* **cli:** promote CLI release gate scoping and CLI bug/test fixes to main ([192137f](https://github.com/nolotus/bun-nolo/commit/192137f01c8e75bfc20b15ac359cc33cf251e70a))
+* **cli:** forward host approval AbortSignal context and align main CLI tests ([5e25832](https://github.com/nolotus/bun-nolo/commit/5e2583211781938f0adfc3e2621aab5388f5e7d2))
+
+
 ## 0.279.0 (2026-12-17)
 
 ### Features

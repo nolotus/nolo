@@ -383,10 +383,14 @@ const settledWithDeadline = <T>(
       controller.abort();
       finish({ status: "rejected", reason: new Error("ABORTED") });
     };
+    const safeTimeoutMs =
+      typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.min(Math.round(timeoutMs), 2_147_483_647)
+        : 1;
     timer = setTimeout(() => {
       controller.abort();
       finish({ status: "rejected", reason: new Error("MANAGED_OAUTH_TIMEOUT") });
-    }, timeoutMs);
+    }, safeTimeoutMs);
     outer.addEventListener("abort", onAbort, { once: true });
     run(controller.signal).then(
       (value) => finish({ status: "fulfilled", value }),

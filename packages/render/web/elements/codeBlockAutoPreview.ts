@@ -1,5 +1,5 @@
 export function canPreviewJson(rawCode: string) {
-  if (!rawCode.trim()) return false;
+  if (typeof rawCode !== "string" || !rawCode.trim()) return false;
 
   try {
     JSON.parse(rawCode);

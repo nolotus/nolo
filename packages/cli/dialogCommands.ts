@@ -77,6 +77,7 @@ export type ListedDialog = {
   createdAt: string | number | null;
   spaceId: string | null;
   triggerType: string | null;
+  executionMode?: string | null;
   parentDialogId: string | null;
   primaryAgentKey: string | null;
   agentKeys: string[];
@@ -162,7 +163,7 @@ function resolveResultLimit(args: string[], fallback: number): ResultLimit {
   if (parsed === 0) {
     return { limit: null, unlimited: true, fromDefault: false };
   }
-  return { limit: Math.floor(parsed), unlimited: false, fromDefault: false };
+  return { limit: Math.max(1, Math.floor(parsed)), unlimited: false, fromDefault: false };
 }
 
 function readOffset(args: string[]) {
@@ -365,6 +366,10 @@ export function normalizeDialogRecord(record: any, fallbackDbKey?: string): List
           : null,
     spaceId: typeof record?.spaceId === "string" && record.spaceId.trim() ? record.spaceId : null,
     triggerType: typeof record?.triggerType === "string" ? record.triggerType : null,
+    executionMode:
+      asOptionalTrimmedString(record?.executionMode) ??
+      asOptionalTrimmedString(record?.runtimeBinding?.executionMode) ??
+      null,
     parentDialogId: asOptionalTrimmedString(record?.parentDialogId) ?? null,
     primaryAgentKey:
       typeof record?.primaryAgentKey === "string" && record.primaryAgentKey.trim()
@@ -396,13 +401,19 @@ export function isScheduledDialog(record: ListedDialog) {
 }
 
 /**
- * 服务端 run 创建的会话（子对话的一类）。依据 saveDialog 的 triggerType 写入：
+ * 服务端后台派发/历史无执行模式标注的 run 子对话判据。依据 saveDialog 的写入：
  * `callerType === "localhost" ? "localhost" : runtimeAutomationKey ? "automation_run" : "api"`。
- * 因此 api / localhost 都表示该会话由服务端 run 创建；用户自己开的对话是 none / cli-local，不命中。
+ * - `executionMode === "foreground"`（如用户主动发起的 `nolo chat --server` / 前台 `nolo agent run --server`）
+ *   属于用户前台交互对话，不视为后台派发子对话（若带 `parentDialogId`，仍由 `isChildDialogByField` 识别为子对话）。
+ * - `executionMode === "background"` 或缺省（历史未落盘 executionMode 的后台/API run）仍命中；
+ *   用户自己开的 `none` / `cli-local` 对话不命中。
  * 注意：app 端创建的 run 子对话没有 triggerType，本判据识别不到（已知残留限制）。
  */
 export function isRunSpawnedDialog(record: ListedDialog) {
-  return record.triggerType === "api" || record.triggerType === "localhost";
+  if (record.triggerType !== "api" && record.triggerType !== "localhost") {
+    return false;
+  }
+  return record.executionMode?.trim().toLowerCase() !== "foreground";
 }
 
 /**
@@ -418,11 +429,11 @@ export function isChildDialogByField(record: ListedDialog) {
  * 子对话（不含 scheduled）：run 派发产生的会话，三者并集——
  * ① triggerType=api/localhost；② 本机 run 记录命中的 dialogId；③ parentDialogId 字段判据。
  */
-export function isChildDialog(record: ListedDialog, localChildIds: ReadonlySet<string>) {
+function isChildDialog(record: ListedDialog, localChildIds: ReadonlySet<string>) {
   return isRunSpawnedDialog(record) || localChildIds.has(record.id) || isChildDialogByField(record);
 }
 
-export type DialogListVisibilityOptions = {
+type DialogListVisibilityOptions = {
   /** 放行 scheduled 自动化 run 对话。 */
   includeScheduled?: boolean;
   /** 放行子对话（isChildDialog 命中的全部类别）。 */
@@ -454,8 +465,8 @@ Options:
   --offset <n>          Skip first n dialogs after sort/filter (paging).
   --all                 Full dump (same as --limit 0). Prefer --jsonl for large results.
   --include-scheduled   Include scheduled automation run dialogs (hidden by default). Independent of --include-child.
-  --include-child       Include child run dialogs (hidden by default): triggerType api/localhost, dialogs in the
-                        local run record set, or with a parentDialogId pointing to another dialog.
+  --include-child       Include child run dialogs (hidden by default): background/legacy api or localhost runs,
+                        dialogs in the local run record set, or with a parentDialogId pointing to another dialog.
                         Independent of --include-scheduled.
   --json                Print machine-readable JSON object.
   --jsonl               Stream one dialog JSON object per line (lowest memory).
@@ -565,7 +576,7 @@ function readDialogMaxResponseCharsArg(args: string[]): number | null {
   const raw = readOption(args, "--max-response-chars");
   if (!raw) return null;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : null;
 }
 
 function readDialogOwnerId(args: string[], env: Record<string, string | undefined>, authToken: string) {
@@ -663,10 +674,16 @@ function toToolName(value: unknown) {
 }
 
 function countByName(values: string[]) {
-  return values.reduce<Record<string, number>>((acc, value) => {
-    acc[value] = (acc[value] ?? 0) + 1;
-    return acc;
-  }, {});
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  const out: Record<string, number> = {};
+  for (const [key, count] of counts) {
+    if (key === "__proto__") continue;
+    Object.defineProperty(out, key, { value: count, enumerable: true, writable: true, configurable: true });
+  }
+  return out;
 }
 
 function uniq(values: string[]) {
@@ -1192,7 +1209,7 @@ const REMOTE_USAGE_META_FIELDS = [
  * 读取目标 base 的来源：精确区分「调用方显式指定」与「环境变量 / 默认值」。
  * `resolveDialogReadTarget` 返回它，`dialog read` / `status` / `trace` 三处复用。
  */
-export type DialogReadBaseSource = "url" | "server-flag" | "env";
+type DialogReadBaseSource = "url" | "server-flag" | "env";
 
 /** 是否属于显式指定（`--server` / `--server-url` 或 URL 输入）的来源。 */
 export function isExplicitDialogReadBaseSource(source: DialogReadBaseSource) {

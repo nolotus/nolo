@@ -14,8 +14,8 @@ export const isDevelopment = !isProduction;
 /** UI-only preview, restricted to loopback development; grants no native capability. */
 export const getIsDesktopPreview = (): boolean =>
   isDevelopment && typeof window !== "undefined" &&
-  ["127.0.0.1", "localhost", "[::1]"].includes(window.location?.hostname) &&
-  new URLSearchParams(window.location.search).get("desktop") === "1";
+  ["127.0.0.1", "localhost", "[::1]", "::1"].includes(window.location?.hostname ?? "") &&
+  new URLSearchParams(window.location?.search ?? "").get("desktop") === "1";
 
 /**
  * 真桌面壳判据：只由宿主注入的环境变量 / 注入标记决定。
