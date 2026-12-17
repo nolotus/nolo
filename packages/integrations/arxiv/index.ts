@@ -88,7 +88,6 @@ export const searchArxivInputSchema = v.object({
   ),
 });
 
-export type SearchArxivInput = v.InferOutput<typeof searchArxivInputSchema>;
 
 export const ARXIV_TOOLS_SCHEMA = [
   buildFunctionToolSchema({

@@ -3,10 +3,6 @@ import type { AgentRuntimeOptions } from "ai/agent/types";
 // Compatibility exports for historical dialogs; no questionnaire or writes.
 export type PersonalizationDialogSource = "signup" | "home";
 export const PERSONALIZATION_DIALOG_CATEGORY = "user-overlay-profile";
-export const PERSONALIZATION_DIALOG_EXTRA_TOOLS = [] as const;
-export const buildPersonalizationDialogTitle = (
-  language?: string | null, _source?: PersonalizationDialogSource,
-): string => language?.startsWith("zh") ? "偏好" : "Preferences";
 export const buildPersonalizationStarterPrompt = (
   _language?: string | null, _source?: PersonalizationDialogSource,
 ): string => "";

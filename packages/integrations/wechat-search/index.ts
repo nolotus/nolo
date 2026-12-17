@@ -34,9 +34,9 @@ export {
 } from "./parser";
 export type { WechatArticle } from "./parser";
 
-export const WECHAT_SEARCH_DEFAULT_NUM = 10;
+const WECHAT_SEARCH_DEFAULT_NUM = 10;
 /** 硬上限：搜狗每页 10 条，最多翻 2 页。 */
-export const WECHAT_SEARCH_MAX_NUM = 20;
+const WECHAT_SEARCH_MAX_NUM = 20;
 const PAGE_SIZE = 10;
 const MAX_PAGES = Math.ceil(WECHAT_SEARCH_MAX_NUM / PAGE_SIZE);
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -47,7 +47,7 @@ const MIN_REQUEST_INTERVAL_MS = 1_000;
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
-export const SearchWechatArticlesParamsSchema = v.object({
+const SearchWechatArticlesParamsSchema = v.object({
   query: v.pipe(
     v.string(),
     v.description("搜索关键词（如 '大模型 推理成本'）。"),

@@ -75,8 +75,9 @@ export async function executeRevokeSessionsFlow(
   );
 
   const fetcher = input.fetchImpl ?? fetch;
+  const serverBase = input.server.replace(/\/+$/, "");
   const response = await fetcher(
-    `${input.server}${authRoutes.users.sessionRevoke.createPath()}`,
+    `${serverBase}${authRoutes.users.sessionRevoke.createPath()}`,
     {
       method: authRoutes.users.sessionRevoke.method,
       headers: {

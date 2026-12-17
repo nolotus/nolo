@@ -18,6 +18,13 @@ import {
   type AuthorityBatchOperation,
   type AuthorityStore,
 } from "./authorityStoreTypes";
+import { bindDialogMessageFts5Handle } from "./dialogMessageFts5";
+import { bindMemoryVNextFts5Handle } from "./memoryVNextFts5";
+import { bindDialogUnreadProjectionHandle } from "./dialogUnreadProjection";
+import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
+import { bindNotificationsProjectionHandle } from "./notificationsProjection";
+import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
+import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
 
 export const DEFAULT_MIN_FREE_BYTES = 512 * 1024 * 1024; // 512 MiB
 export const DEFAULT_MIN_FREE_RATIO = 0.05; // 5%
@@ -141,7 +148,7 @@ export function withDiskSpaceWriteFuse(
     cachedTrippedError = null;
   };
 
-  return {
+  const wrapped: AuthorityStore = {
     [authorityBacking]: store[authorityBacking] ?? store,
     get capabilities() {
       return store.capabilities;
@@ -207,4 +214,12 @@ export function withDiskSpaceWriteFuse(
       };
     },
   };
+  bindDialogMessageFts5Handle(wrapped, store);
+  bindMemoryVNextFts5Handle(wrapped, store);
+  bindDialogUnreadProjectionHandle(wrapped, store);
+  bindTokenUsageProjectionHandle(wrapped, store);
+  bindNotificationsProjectionHandle(wrapped, store);
+  bindDialogOwnerProjectionHandle(wrapped, store);
+  bindAgentThreadProjectionHandle(wrapped, store);
+  return wrapped;
 }

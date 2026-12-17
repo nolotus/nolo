@@ -93,15 +93,6 @@ export function resolveClaudeCodeVersion(rawEnv?: string): string {
 }
 
 /**
- * 当前生效的 Claude Code 版本（env pin → 进程内 adopted → 默认）。
- * 与 {@link resolveClaudeCodeVersion} 同一取值链，单独导出这个名字是为了让调用点
- * 读起来是「取当前版本」而不是「解析某个入参」。
- */
-export function getClaudeCodeVersion(): string {
-  return resolveClaudeCodeVersion();
-}
-
-/**
  * 返回当前 Claude Code User-Agent 字符串：
  * claude-cli/<version> (external, local-agent, agent-sdk/0.1.0)
  */

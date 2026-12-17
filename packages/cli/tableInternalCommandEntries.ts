@@ -8,7 +8,7 @@ export function renderTableHelpText() {
     "",
     "Usage:",
     "  nolo table list [--limit <n>] [--all] [--output items|json|jsonl]",
-    "  nolo table create --name <name> --columns <json-array> [--space <spaceId>] [--json]",
+    "  nolo table create --title <title> --space <spaceId> --columns <json-array> [--json]",
     "  nolo table schema --table <tableId|metaKey> [--json]",
     "  nolo table query --table <tableId|metaKey> [--row <rowId|rowDbKey>] [--limit <n>] [--offset <n>] [--all] [--output items|json|jsonl]",
     "    Defaults: list --limit 50, query --limit 20. Full dump: --all or --limit 0 (prefer --output jsonl).",

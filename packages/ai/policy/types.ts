@@ -53,12 +53,3 @@ export const DEFAULT_AGENT_BASE_POLICY: AgentBasePolicy = {
   selfEvolutionMode: "knowledge_only",
 };
 
-export const DEFAULT_USER_PREFERENCE_PROFILE: UserPreferenceProfile = {
-  version: 1,
-  tone: {
-    preset: "default",
-  },
-  knowledgeCaptureLevel: 2,
-  spaceContextLevel: 3,
-};
-

@@ -704,10 +704,3 @@ export const GeminiColorIcon: ComponentType<BrandIconProps> = memo(function Gemi
   );
 });
 
-export const OpenAIMono = createMonoBrandIcon("OpenAI");
-export const ClaudeMono = createMonoBrandIcon("Claude");
-export const GeminiMono = createMonoBrandIcon("Gemini");
-export const GrokMono = createMonoBrandIcon("Grok");
-export const MinimaxMono = createMonoBrandIcon("Minimax");
-export const AntigravityMono = createMonoBrandIcon("Antigravity");
-export const CodexMono = createMonoBrandIcon("Codex");

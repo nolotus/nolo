@@ -82,10 +82,20 @@ export const Dialog: React.FC<DialogProps> = ({
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDialogElement>) => {
-      if (isActionDisabled || !onEnterPress) return;
+      if (isActionDisabled || !onEnterPress || event.defaultPrevented) return;
       if (event.key !== "Enter") return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
       const target = event.target as Element | null;
-      if (target?.matches('textarea, select, [contenteditable="true"]')) return;
+      // Never hijack Enter on interactive controls (e.g. Cancel / Close button or link)
+      // or multiline/editable fields; native button activation already handles Enter.
+      if (
+        target?.closest(
+          'button, a[href], [role="button"], [role="link"], textarea, select, [contenteditable="true"]'
+        )
+      ) {
+        return;
+      }
       event.preventDefault();
       onEnterPress();
     },

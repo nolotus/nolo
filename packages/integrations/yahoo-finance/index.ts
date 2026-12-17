@@ -138,7 +138,11 @@ export async function getYahooFinanceHistorical(
 ) {
   try {
     const startSec = toUnixSeconds(period1, "period1");
-    const endSec = period2 ? toUnixSeconds(period2, "period2") : Math.floor(Date.now() / 1000);
+    const normalizedPeriod2 =
+      typeof period2 === "string" ? period2.trim() || undefined : period2;
+    const endSec = normalizedPeriod2
+      ? toUnixSeconds(normalizedPeriod2, "period2")
+      : Math.floor(Date.now() / 1000);
     if (startSec > endSec) {
       throw new Error("period1 must be earlier than or equal to period2");
     }
@@ -189,14 +193,14 @@ export async function getYahooFinanceHistorical(
 }
 
 // 3. 工具的 OpenAI Schema 定义
-export const GetYahooFinanceQuoteParamsSchema = v.object({
+const GetYahooFinanceQuoteParamsSchema = v.object({
   symbol: v.pipe(
     v.string(),
     v.description("The stock ticker symbol to look up."),
   ),
 });
 
-export const GetYahooFinanceHistoricalParamsSchema = v.object({
+const GetYahooFinanceHistoricalParamsSchema = v.object({
   symbol: v.pipe(
     v.string(),
     v.description("The stock ticker symbol."),

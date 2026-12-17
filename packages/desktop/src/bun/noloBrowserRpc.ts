@@ -8,7 +8,8 @@
 // Electrobun browser window with zero extension installation.
 
 import { createServer, type Server } from "node:http";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { constantTimeTokenEquals } from "./singleInstanceLock";
 import {
   CONNECTOR_PROTOCOL_VERSION,
   buildCompactObservation,
@@ -102,13 +103,6 @@ function clampTimeout(raw: unknown, fallback = 15000, min = 500, max = 30000): n
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.trunc(n)));
-}
-
-function constantTimeEquals(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
 }
 
 export function createNoloBrowserRpc(options: {
@@ -750,7 +744,7 @@ export async function startNoloBrowserRpcServer(options: {
 
     if (expectedToken) {
       const provided = String(req.headers["x-nolo-chrome-connector-token"] ?? "");
-      if (!provided || !constantTimeEquals(provided, expectedToken)) {
+      if (!provided || !constantTimeTokenEquals(provided, expectedToken)) {
         sendJson(401, {
           ok: false,
           error: { code: "UNAUTHORIZED", message: "Invalid Nolo browser connector token." },

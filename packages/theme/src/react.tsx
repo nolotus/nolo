@@ -168,7 +168,13 @@ export function ThemeProvider({
         : undefined;
 
     if (!win || typeof win.matchMedia !== "function") return;
-    const mql = win.matchMedia(SYSTEM_DARK_MEDIA_QUERY);
+    let mql: ReturnType<NonNullable<typeof win.matchMedia>> | null | undefined;
+    try {
+      mql = win.matchMedia(SYSTEM_DARK_MEDIA_QUERY);
+    } catch {
+      return;
+    }
+    if (!mql) return;
     activeStore.setSystemPrefersDark(Boolean(mql.matches));
 
     const handleChange = (event: { matches: boolean }) => {
@@ -215,7 +221,11 @@ export function ThemeProvider({
       // Ignore invalid attribute name in non-standard DOM hosts
     }
     if (root.style) {
-      root.style.colorScheme = snapshot.resolvedMode;
+      try {
+        root.style.colorScheme = snapshot.resolvedMode;
+      } catch {
+        // Ignore read-only style in restricted DOM hosts
+      }
     }
   }, [syncDom, attribute, snapshot.resolvedMode]);
 

@@ -287,18 +287,6 @@
   color: var(--textSecondary);
 }
 
-.AppDetailPage__textBtn {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--primary);
-  font-size: var(--fontSize-base);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
 /* ── 预览失败态：人话 + 主操作 + 默认收起的技术详情 ───────── */
 
 .AppDetailPage__failure {

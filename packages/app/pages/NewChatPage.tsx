@@ -14,6 +14,8 @@ const NewChatPage: React.FC = () => {
   const spaceId = rawSpaceId?.trim() ? rawSpaceId : undefined;
   // `?launch=feedback` 等直达入口（用户菜单里的「我想反馈」）。
   const launch = searchParams.get("launch");
+  const rawPrompt = searchParams.get("prompt");
+  const initialPrompt = rawPrompt?.trim() ? rawPrompt : undefined;
 
   const pageMeta = useStaticPageMeta("default");
   usePageMeta(pageMeta);
@@ -37,6 +39,7 @@ const NewChatPage: React.FC = () => {
           surface="home-primary"
           spaceId={spaceId}
           launch={launch}
+          initialPrompt={initialPrompt}
           isEmptyState
         />
       </section>

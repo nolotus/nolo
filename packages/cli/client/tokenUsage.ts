@@ -40,7 +40,7 @@ export type TurnTokenUsage = {
 };
 
 /** 平台计费帧自述的单位标记；与 chatBillingSse / runBilling 的写入端同一常量语义。 */
-export const PLATFORM_CREDIT_UNIT = "credits";
+const PLATFORM_CREDIT_UNIT = "credits";
 
 const isUsableModelId = (model?: string | null): model is string => {
   const raw = model?.trim();

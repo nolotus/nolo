@@ -87,6 +87,7 @@ type LocalWorkspaceToolArgs = {
    * wrapper stays outermost.
    */
   execShellCommandPrefix?: string[];
+  deniedEnvVars?: readonly string[];
   restrictShellToWorkspace?: boolean;
   /**
    * Optional confirmation callback for file tools that resolve to a path
@@ -162,8 +163,14 @@ import {
   spawnFailedCommandResult,
   type WorkspaceExecResult,
   runWorkspaceCommand,
+  getShellChildEnvironment,
   workspaceChildEnv,
 } from "./workspaceShell";
+import {
+  getActiveRedLineTargets,
+  getDialogRedLineTargets,
+} from "../ai/context/redLineLedger";
+import "./redLineScope.node";
 
 export {
   type ActivityRef,
@@ -1795,21 +1802,6 @@ function scanWorkspaceGlobFiles(args: {
 // public searchFiles supplies literal/default-ignore options explicitly.
 // ───────────────────────────────────────────────────────────────────────────
 
-/**
- * 按 ALWAYS_EXCLUDED_GLOBS 过滤搜索输出行（形如 "path:line:content"）。
- *
- * 存在的理由：ripgrep 与 JS 兜底都能表达完整路径 glob，grep 不能。统一在输出侧
- * 过滤，保证三条路径的排除语义一致，且不依赖 grep 的有损翻译。
- */
-export function dropAlwaysExcludedLines(lines: string[]): string[] {
-  const globs = ALWAYS_EXCLUDED_GLOBS.map((pattern) => createGlob(pattern));
-  return lines.filter((line) => {
-    const filePath = line.match(/^(.*?):\d+[:-]/)?.[1];
-    if (!filePath) return true;
-    return !globs.some((glob) => glob.match(filePath));
-  });
-}
-
 function limitSearchOutputByMatches(lines: string[], maxResults?: number) {
   if (!maxResults) return { lines, truncated: false };
   const limited: string[] = [];
@@ -2325,6 +2317,7 @@ async function execShellTool(args: {
   maxCommandTimeoutMs?: number;
   commandOutputLimit?: number;
   commandPrefix?: string[];
+  deniedEnvVars?: readonly string[];
   restrictToWorkspace?: boolean;
   abortSignal?: AbortSignal;
   detachMs?: number;
@@ -2344,6 +2337,7 @@ async function execShellTool(args: {
       maxCommandTimeoutMs: args.maxCommandTimeoutMs,
       commandOutputLimit: args.commandOutputLimit,
       commandPrefix: args.commandPrefix,
+      deniedEnvVars: args.deniedEnvVars,
       restrictToWorkspace: args.restrictToWorkspace,
       abortSignal: args.abortSignal,
       detachMs: args.detachMs,
@@ -2376,6 +2370,7 @@ async function launchProcessTool(args: {
   call: AgentRuntimeToolCallInput;
   workspaceRoot: string;
   commandPrefix?: string[];
+  deniedEnvVars?: readonly string[];
   restrictToWorkspace?: boolean;
   abortSignal?: AbortSignal;
 }): Promise<AgentRuntimeToolResult> {
@@ -2419,10 +2414,19 @@ async function launchProcessTool(args: {
     ...fullCommand,
   ];
 
+  const owner = readProcessOwner(args.call.runtimeContext);
   const detached = process.platform !== "win32";
   const proc = spawnChildProcess(cmdArgs[0] ?? "", cmdArgs.slice(1), {
     cwd: resolve(args.workspaceRoot),
-    env: workspaceChildEnv(),
+    env: workspaceChildEnv(
+      { ...process.env, ...getShellChildEnvironment() },
+      process.platform,
+      [
+        ...(args.deniedEnvVars ?? []),
+        ...(getActiveRedLineTargets()?.deniedEnvVars ?? []),
+        ...(getDialogRedLineTargets(owner?.dialogId)?.deniedEnvVars ?? []),
+      ],
+    ),
     stdio: ["ignore", "pipe", "pipe"],
     detached,
     windowsHide: true,
@@ -3018,6 +3022,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
         ...(args.execShellCommandPrefix ?? []),
         ...(args.commandPrefix ?? []),
       ],
+      deniedEnvVars: args.deniedEnvVars,
       restrictToWorkspace: args.restrictShellToWorkspace,
       abortSignal: opts?.abortSignal ?? args.abortSignal,
       detachMs: opts?.detachMs ?? args.detachMs,
@@ -3032,6 +3037,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
       call,
       workspaceRoot: args.workspaceRoot,
       commandPrefix: args.commandPrefix,
+      deniedEnvVars: args.deniedEnvVars,
       restrictToWorkspace: args.restrictShellToWorkspace,
       abortSignal: args.abortSignal,
     }),
@@ -3066,6 +3072,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
           call,
           workspaceRoot: args.workspaceRoot,
           commandPrefix: args.commandPrefix,
+          deniedEnvVars: args.deniedEnvVars,
           restrictToWorkspace: args.restrictShellToWorkspace,
           abortSignal: effectiveAbortSignal,
         });

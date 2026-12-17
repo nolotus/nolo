@@ -117,7 +117,7 @@ export type CliExecuteResult = import("ai/agent/cliExecutor").CliExecuteResultLo
 export type CliImageInput = { source: string };
 import type { ReadToolFn } from "./cliLocalToolExecutors";
 import {
-  isBusyProviderStreamError,
+  isPlatformProxySafeRetryStreamError,
   withProviderStreamRetry,
 } from "./providerStreamRetry";
 
@@ -2514,6 +2514,7 @@ export function createCliLocalRuntimeAdapter(
               // - gate 被拒时抛原错误（与普通路径同一错误语义）。
               const gate = await runExecShellGates({
                 toolName: "execShell",
+                env: deps.env,
                 shellLifecycle: getLocalShellLifecycle(localToolExecutors.execShell),
                 callArguments: injectedCall.arguments,
                 execShellApproval: deps.execShellApproval,
@@ -2649,7 +2650,7 @@ export function createCliLocalRuntimeAdapter(
       const retryingProvider = shouldUsePlatformChatProvider(deps.env, agentConfig)
         ? withProviderStreamRetry(provider, {
             ...deps,
-            retryOnly: isBusyProviderStreamError,
+            retryOnly: isPlatformProxySafeRetryStreamError,
           })
         : withProviderStreamRetry(provider, deps);
       return options?.textOnly

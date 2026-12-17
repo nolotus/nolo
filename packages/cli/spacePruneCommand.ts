@@ -47,10 +47,13 @@ export async function runSpacePruneCommand(
     throw new Error("space prune requires an auth token. Pass --token or set AUTH_TOKEN.");
   }
 
-  const spaceIdRaw = readOption(args, "--space");
-  const spaceId = spaceIdRaw ? normalizeSpaceIdInput(spaceIdRaw) : "";
-  if (!spaceId) {
+  const spaceIdRaw = readOption(args, "--space") ?? readOption(args, "--space-id");
+  if (!spaceIdRaw?.trim()) {
     throw new Error("space prune requires --space <spaceId>.");
+  }
+  const spaceId = normalizeSpaceIdInput(spaceIdRaw);
+  if (!spaceId) {
+    throw new Error(`Invalid --space: ${spaceIdRaw}`);
   }
 
   const apply = hasCliFlag(args, "--apply") || hasCliFlag(args, "--fix");
@@ -68,7 +71,16 @@ export async function runSpacePruneCommand(
   if (!spaceRes.ok) {
     throw new Error(`Failed to read space ${spaceId}: HTTP ${spaceRes.status}`);
   }
-  const spaceRecord = (await spaceRes.json()) as Record<string, unknown> | null;
+  let spaceRecord: Record<string, unknown> | null;
+  try {
+    const parsedSpace = await spaceRes.json();
+    spaceRecord =
+      parsedSpace && typeof parsedSpace === "object" && !Array.isArray(parsedSpace)
+        ? (parsedSpace as Record<string, unknown>)
+        : null;
+  } catch {
+    throw new Error(`Failed to parse space ${spaceId} response as JSON.`);
+  }
   if (!spaceRecord || isTombstoneRecord(spaceRecord)) {
     throw new Error(`Space is deleted or unavailable: ${spaceId}`);
   }
@@ -84,7 +96,17 @@ export async function runSpacePruneCommand(
     if (!res.ok) {
       return { status: "unreadable" };
     }
-    const target = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    let parsed: unknown;
+    try {
+      parsed = await res.json();
+    } catch {
+      // Fail closed: malformed/truncated 200 response must not be classified as missing.
+      return { status: "unreadable" };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { status: "unreadable" };
+    }
+    const target = parsed as Record<string, unknown>;
     return { status: classifySpaceContentTarget(target), record: target };
   };
 

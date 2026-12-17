@@ -1918,7 +1918,11 @@ export function renderHistory(
     const leftPad = marginLeft > 0 ? " ".repeat(marginLeft) : "";
     const rightPad = marginRight > 0 ? " ".repeat(marginRight) : "";
     // Surface rows include both margins without changing text/wrap geometry.
-    // The scrollbar remains separate in the terminal's final column.
+    // The scrollbar glyph is appended after the band (not placed with an
+    // absolute CHA to column `columns`): the band already paints columns-1
+    // cells, so the glyph lands in the final column. Keeping the CHA would
+    // be a no-op whenever the cursor already sits there and only adds a
+    // redundant escape to every scrollable row.
     const surface = rowSurfaces[i] ?? "";
     const band = renderSurfaceLine({
       text: `${leftPad}${padded}${rightPad}`,
@@ -1928,7 +1932,7 @@ export function renderHistory(
     const rowContent =
       thumb === " "
         ? `${band}\x1b[K`
-        : `${band}\x1b[${columns}G${scrollbarPrefix}${thumb}${scrollbarSuffix}`;
+        : `${band}${scrollbarPrefix}${thumb}${scrollbarSuffix}`;
     nextLines[i] = rowContent;
 
     if (!prevLines || prevLines[i] !== rowContent) {

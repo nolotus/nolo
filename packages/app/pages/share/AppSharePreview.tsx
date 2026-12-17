@@ -117,7 +117,7 @@ const AppSharePreview: React.FC<{ shared: SharedObject }> = ({ shared }) => {
             <p className="AppSharePreview-hint">
               {t(
                 "appShare_openHint",
-                "应用会在新窗口里运行；你看到的是作者的只读版本，可以查看，不能编辑。"
+                "应用会在新窗口里运行；也可以把应用链接发给 AI 参考公开源码或二创。"
               )}{" "}
               <a
                 className="AppSharePreview-retry"

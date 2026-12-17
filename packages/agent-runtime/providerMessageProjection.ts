@@ -326,6 +326,7 @@ const TOOL_METADATA_KEYS = [
   "exitCode",
   "status",
   "timedOut",
+  "shellKind",
   "aborted",
   "replacements",
   "code",

@@ -21,7 +21,9 @@ import {
 import {
   CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
   MAX_BROKER_ITERATE_PAGE_LIMIT,
+  resolveCliAuthorityBrokerTarget,
   type CliAuthorityBrokerBatchGetItem,
+  type CliAuthorityBrokerEndpointTarget,
   type CliAuthorityBrokerIteratorPage,
   type CliAuthorityBrokerRequest,
   type CliAuthorityBrokerResponse,
@@ -58,26 +60,7 @@ export type CliAuthorityBrokerServerHandle = {
   close(): Promise<void>;
 };
 
-type BrokerListenTarget =
-  | { kind: "unix"; path: string }
-  | { kind: "tcp"; host: string; port: number };
-
-function resolveBrokerListenTarget(endpoint: string): BrokerListenTarget {
-  if (endpoint.startsWith("unix://")) {
-    return { kind: "unix", path: endpoint.slice("unix://".length) };
-  }
-  if (endpoint.startsWith("tcp://")) {
-    const url = new URL(endpoint);
-    return {
-      kind: "tcp",
-      host: url.hostname,
-      port: Number(url.port),
-    };
-  }
-  throw new Error(`Unsupported CLI authority broker endpoint: ${endpoint}`);
-}
-
-function buildListeningEndpoint(server: Server, target: BrokerListenTarget) {
+function buildListeningEndpoint(server: Server, target: CliAuthorityBrokerEndpointTarget) {
   if (target.kind === "unix") {
     return `unix://${target.path}`;
   }
@@ -486,7 +469,7 @@ async function openAuthorityStoreWithCorruptionRecovery(
 async function createBrokerHandle(
   options: CliAuthorityBrokerServerOptions
 ): Promise<CliAuthorityBrokerServerHandle> {
-  const target = resolveBrokerListenTarget(options.endpoint);
+  const target = resolveCliAuthorityBrokerTarget(options.endpoint);
   const socketMode = (options.transportMode ?? "socket") === "socket";
   let store: AuthorityStore | undefined;
   let ownershipLock: LevelDbOwnershipLock | undefined;

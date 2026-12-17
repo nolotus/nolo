@@ -11,6 +11,62 @@ type ProxyEnv = {
   no_proxy?: string;
 };
 
+/**
+ * Parses `scutil --proxy` output into standard proxy environment variables.
+ * Handles macOS nested `ExceptionsList : <array> { 0 : *.local ... }` blocks
+ * without leaking `<array> {` into `NO_PROXY`.
+ */
+export function parseMacScutilProxyOutput(raw: string): ProxyEnv {
+  const values = new Map<string, string>();
+  const exceptions: string[] = [];
+  let inExceptionsArray = false;
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (inExceptionsArray) {
+      if (/^\s*\}\s*$/.test(line)) {
+        inExceptionsArray = false;
+        continue;
+      }
+      const itemMatch = line.match(/^\s*\d+\s*:\s*(.+?)\s*$/);
+      if (itemMatch) {
+        const entry = itemMatch[1].replace(/^"|"$/g, "").trim();
+        if (entry) exceptions.push(entry);
+      }
+      continue;
+    }
+
+    if (/^\s*ExceptionsList\s*:\s*<array>\s*\{\s*$/.test(line)) {
+      inExceptionsArray = true;
+      continue;
+    }
+
+    const match = line.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/);
+    if (!match) continue;
+    const value = match[2].replace(/^"|"$/g, "").trim();
+    if (value.startsWith("<array>") || value.startsWith("<dictionary>")) continue;
+    values.set(match[1], value);
+  }
+
+  const httpEnabled = values.get("HTTPEnable") === "1";
+  const httpsEnabled = values.get("HTTPSEnable") === "1";
+  const httpHost = values.get("HTTPProxy")?.trim();
+  const httpsHost = values.get("HTTPSProxy")?.trim();
+  const httpPort = values.get("HTTPPort")?.trim();
+  const httpsPort = values.get("HTTPSPort")?.trim();
+  const noProxy = exceptions.length > 0 ? exceptions.join(",") : values.get("ExceptionsList")?.trim();
+
+  const httpProxy = httpEnabled && httpHost && httpPort ? `http://${httpHost}:${httpPort}` : "";
+  const httpsProxy = httpsEnabled && httpsHost && httpsPort ? `http://${httpsHost}:${httpsPort}` : "";
+  const allProxy = httpsProxy || httpProxy;
+
+  return {
+    ...(httpProxy ? { HTTP_PROXY: httpProxy, http_proxy: httpProxy } : {}),
+    ...(httpsProxy ? { HTTPS_PROXY: httpsProxy, https_proxy: httpsProxy } : {}),
+    ...(allProxy ? { ALL_PROXY: allProxy, all_proxy: allProxy } : {}),
+    ...(noProxy ? { NO_PROXY: noProxy, no_proxy: noProxy } : {}),
+  };
+}
+
 function readMacSystemProxyEnv(): ProxyEnv {
   if (process.platform !== "darwin") return {};
 
@@ -18,31 +74,7 @@ function readMacSystemProxyEnv(): ProxyEnv {
     const raw = String(
       execFileSync("scutil", ["--proxy"], { encoding: "utf8", timeout: 2_000 }) || "",
     );
-    const values = new Map<string, string>();
-    for (const line of raw.split("\n")) {
-      const match = line.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/);
-      if (!match) continue;
-      values.set(match[1], match[2].replace(/^"|"$/g, ""));
-    }
-
-    const httpEnabled = values.get("HTTPEnable") === "1";
-    const httpsEnabled = values.get("HTTPSEnable") === "1";
-    const httpHost = values.get("HTTPProxy")?.trim();
-    const httpsHost = values.get("HTTPSProxy")?.trim();
-    const httpPort = values.get("HTTPPort")?.trim();
-    const httpsPort = values.get("HTTPSPort")?.trim();
-    const noProxy = values.get("ExceptionsList")?.trim();
-
-    const httpProxy = httpEnabled && httpHost && httpPort ? `http://${httpHost}:${httpPort}` : "";
-    const httpsProxy = httpsEnabled && httpsHost && httpsPort ? `http://${httpsHost}:${httpsPort}` : "";
-    const allProxy = httpsProxy || httpProxy;
-
-    return {
-      ...(httpProxy ? { HTTP_PROXY: httpProxy, http_proxy: httpProxy } : {}),
-      ...(httpsProxy ? { HTTPS_PROXY: httpsProxy, https_proxy: httpsProxy } : {}),
-      ...(allProxy ? { ALL_PROXY: allProxy, all_proxy: allProxy } : {}),
-      ...(noProxy ? { NO_PROXY: noProxy, no_proxy: noProxy } : {}),
-    };
+    return parseMacScutilProxyOutput(raw);
   } catch {
     return {};
   }

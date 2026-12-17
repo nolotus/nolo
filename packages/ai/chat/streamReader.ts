@@ -43,8 +43,12 @@ export async function readStreamChunk(
     throw createAbortError();
   }
 
-  const timeoutMs = options?.timeoutMs;
-  if (!signal && !(timeoutMs && timeoutMs > 0)) {
+  const rawTimeoutMs = options?.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+      ? Math.min(rawTimeoutMs, 2_147_483_647)
+      : 0;
+  if (!signal && timeoutMs === 0) {
     return reader.read();
   }
 
@@ -67,7 +71,7 @@ export async function readStreamChunk(
     };
     signal?.addEventListener("abort", onAbort);
 
-    if (timeoutMs && timeoutMs > 0) {
+    if (timeoutMs > 0) {
       timeoutId = setTimeout(() => {
         void reader.cancel().catch(() => {});
         finish(() =>

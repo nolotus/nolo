@@ -65,9 +65,22 @@ export const TableMapLoadBudgetSchema = v.strictObject({
   timeoutMs: v.optional(v.pipe(v.number(), v.integer(), v.minValue(100), v.maxValue(60_000))),
 });
 
+const SafeTileUrlTemplateSchema = v.pipe(
+  v.string(),
+  v.trim(),
+  v.minLength(1),
+  v.maxLength(2048),
+  v.check(
+    (url) =>
+      /^https?:\/\//i.test(url) ||
+      (url.startsWith("/") && !url.startsWith("//")),
+    "tileUrlTemplate 必须使用 http(s):// 或站内相对路径（/...）。",
+  ),
+);
+
 export const TableMapTileSourceConfigSchema = v.strictObject({
   provider: v.picklist(TABLE_MAP_TILE_PROVIDERS),
-  tileUrlTemplate: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2048))),
+  tileUrlTemplate: v.optional(SafeTileUrlTemplateSchema),
   attribution: v.optional(v.pipe(v.string(), v.maxLength(512))),
   minZoom: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(24))),
   maxZoom: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(24))),

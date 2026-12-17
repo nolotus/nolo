@@ -127,6 +127,7 @@ process.stdin.on("data", (chunk) => {
     } catch {
       continue;
     }
+    if (!message || typeof message !== "object" || typeof message.id !== "string") continue;
     const waiter = pending.get(message.id);
     if (!waiter) continue;
     pending.delete(message.id);
@@ -187,6 +188,24 @@ function readJsonBody(req) {
       }
     });
     req.on("error", finishError);
+    req.on("aborted", () => {
+      finishError(
+        Object.assign(new Error("Chrome connector RPC request was aborted."), {
+          code: "REQUEST_ABORTED",
+          status: 499,
+        }),
+      );
+    });
+    req.on("close", () => {
+      if (!req.complete) {
+        finishError(
+          Object.assign(
+            new Error("Chrome connector RPC client disconnected before completing request body."),
+            { code: "REQUEST_ABORTED", status: 499 },
+          ),
+        );
+      }
+    });
   });
 }
 
@@ -196,6 +215,7 @@ const ordinaryTimeoutMs = Number.isSafeInteger(configuredTimeoutMs) && configure
 
 function extensionRequest(action, payload, timeoutMs, signal) {
   if (shuttingDown) return Promise.reject(extensionDisconnected());
+  if (signal?.aborted) return Promise.reject(signal.reason);
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const cleanup = () => {

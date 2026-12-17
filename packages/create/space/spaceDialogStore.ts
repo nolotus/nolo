@@ -104,7 +104,7 @@ export interface SpaceEvent {
 /**
  * 就地把一个 SSE space 事件的 dialog 实时状态部分应用到 module store。
  */
-export function applySpaceEventDialog(
+function applySpaceEventDialog(
   ev: SpaceEvent,
   now: number = Date.now()
 ): void {

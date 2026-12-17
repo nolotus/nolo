@@ -1,5 +1,10 @@
 import type { Word } from "./types";
 
+const normalizeOffsetSec = (offsetSec: number): number => {
+  const numeric = Number(offsetSec);
+  return Number.isFinite(numeric) ? numeric : 0;
+};
+
 /**
  * 将 Word 数组整体偏移指定秒数。
  * 纯函数：不修改入参，返回新数组。
@@ -9,7 +14,7 @@ export function offsetWords(words: Word[], offsetSec: number): Word[] {
     return [];
   }
 
-  const offset = Number(offsetSec) || 0;
+  const offset = normalizeOffsetSec(offsetSec);
   if (offset === 0) {
     return words.map((w) => ({ ...w }));
   }
@@ -35,7 +40,7 @@ export function mergeWordChunks(
   const result: Word[] = [];
   for (const chunk of chunks) {
     const words = chunk.words || [];
-    const offset = Number(chunk.offsetSec) || 0;
+    const offset = normalizeOffsetSec(chunk.offsetSec);
     if (words.length === 0) {
       continue;
     }

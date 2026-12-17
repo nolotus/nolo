@@ -534,7 +534,7 @@ function resolveLanguageChain(
 ): string[] {
   const chain: string[] = [];
   const add = (code?: string) => {
-    if (code && !isUnsafeKey(code) && !chain.includes(code)) chain.push(code);
+    if (code && isSafeLanguageCode(code) && !chain.includes(code)) chain.push(code);
   };
 
   if (lng) {
@@ -645,7 +645,7 @@ export function resolveRequestLocale<T extends string>(
 export function createInstance(initialOptions?: InitOptions): I18nInstance {
   let options: InitOptions = { ...(initialOptions ?? {}) };
   let data: Resource = Object.create(null);
-  let language = options.lng ?? "";
+  let language = options.lng && isSafeLanguageCode(options.lng) ? options.lng : "";
   let languages: string[] = [];
   let isInitialized = false;
   const plugins: ThirdPartyModule[] = [];
@@ -986,11 +986,21 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
           }
         }
       }
-      if (options.lng && (isSafeLanguageCode(options.lng) || Object.hasOwn(data, options.lng))) {
-        language = options.lng;
-      } else if (!language && options.fallbackLng) {
-        const chain = resolveLanguageChain(undefined, options.fallbackLng);
-        language = chain[0] ?? "";
+      const hasValidOptionLng = Boolean(
+        options.lng && (isSafeLanguageCode(options.lng) || Object.hasOwn(data, options.lng)),
+      );
+      if (hasValidOptionLng) {
+        language = options.lng!;
+      } else {
+        const hasValidCurrentLng = Boolean(
+          language && (isSafeLanguageCode(language) || Object.hasOwn(data, language)),
+        );
+        if (!hasValidCurrentLng) {
+          const chain = options.fallbackLng
+            ? resolveLanguageChain(undefined, options.fallbackLng)
+            : [];
+          language = chain[0] ?? "";
+        }
       }
       refreshLanguages();
       isInitialized = true;
@@ -1058,7 +1068,11 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
 
     cloneInstance(cloneOpts) {
       const { resources: _omitResources, ...baseWithoutResources } = options;
-      const nextOpts: InitOptions = { ...baseWithoutResources, ...(cloneOpts ?? {}) };
+      const nextOpts: InitOptions = {
+        ...baseWithoutResources,
+        ...(language ? { lng: language } : {}),
+        ...(cloneOpts ?? {}),
+      };
       const cloned = createInstance(nextOpts);
       if (!cloneOpts?.forkResourceStore) {
         (cloned as any)._setSharedData(data);

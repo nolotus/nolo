@@ -221,7 +221,7 @@ export const fetchRemoteSpace = async (
   }
 };
 
-export const hasActiveRemoteMembership = async (
+const hasActiveRemoteMembership = async (
   server: string,
   token: string,
   userId: string,

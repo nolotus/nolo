@@ -76,7 +76,6 @@ export type ExecutionCommand = ExecutionIdentity & ExpectedExecution & {
 );
 
 export type ExecutionAppendCommand = Extract<ExecutionCommand, { kind: "append" }>;
-export type ExecutionCancelCommand = Extract<ExecutionCommand, { kind: "cancel" }>;
 
 export type ExecutionReceiptOutcome =
   | { stage: "queued" } // server durable receipt only

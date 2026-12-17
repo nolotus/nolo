@@ -157,7 +157,9 @@ function resolvePathSafe(targetPath: string): string {
   }
 }
 
-function isLegacyLevelDbSibling(liveLocation: string, expectedDbPath: string): boolean {
+const LEGACY_AUTHORITY_DB_BASENAMES = new Set(["leveldb", "leveldb.sqlite"]);
+
+export function isLegacyLevelDbSibling(liveLocation: string, expectedDbPath: string): boolean {
   try {
     const liveDir = path.dirname(path.resolve(liveLocation));
     const expectedDir = path.dirname(path.resolve(expectedDbPath));
@@ -167,7 +169,7 @@ function isLegacyLevelDbSibling(liveLocation: string, expectedDbPath: string): b
       normalizePathForCompare(resolvedLiveDir) === normalizePathForCompare(resolvedExpectedDir);
     return (
       sameParent &&
-      normalizePathForCompare(path.basename(liveLocation)) === "leveldb" &&
+      LEGACY_AUTHORITY_DB_BASENAMES.has(normalizePathForCompare(path.basename(liveLocation))) &&
       normalizePathForCompare(path.basename(expectedDbPath)) === "authority.sqlite"
     );
   } catch {
@@ -175,11 +177,11 @@ function isLegacyLevelDbSibling(liveLocation: string, expectedDbPath: string): b
   }
 }
 
-function verifyBrokerDatabase(args: { endpoint: string; metadataPath: string; dbPath: string }, liveLocation?: string) {
+export function verifyBrokerDatabase(args: { endpoint: string; metadataPath: string; dbPath: string }, liveLocation?: string) {
   const expected = resolvePathSafe(args.dbPath);
   if (typeof liveLocation === "string" && isLegacyLevelDbSibling(liveLocation, expected)) {
     throw Object.assign(
-      new Error(`Authority broker at ${args.endpoint} is still serving legacy LevelDB at ${liveLocation}; upgrading to ${args.dbPath}`),
+      new Error(`Authority broker at ${args.endpoint} is still serving legacy database at ${liveLocation}; upgrading to ${args.dbPath}`),
       { code: "BROKER_PROTOCOL_OUTDATED" },
     );
   }
@@ -248,12 +250,13 @@ function findLegacyBrokerOwner(args: { endpoint: string; metadataPath: string; d
       return undefined;
     }
     const candidateDbPaths = [args.dbPath];
-    const legacySiblingPath = path.join(path.dirname(args.dbPath), "leveldb");
-    if (
-      normalizePathForCompare(legacySiblingPath) !== normalizePathForCompare(args.dbPath) &&
-      isLegacyLevelDbSibling(metadata.location, args.dbPath)
-    ) {
-      candidateDbPaths.push(legacySiblingPath);
+    if (isLegacyLevelDbSibling(metadata.location, args.dbPath)) {
+      for (const legacyBasename of LEGACY_AUTHORITY_DB_BASENAMES) {
+        const legacySiblingPath = path.join(path.dirname(args.dbPath), legacyBasename);
+        if (normalizePathForCompare(legacySiblingPath) !== normalizePathForCompare(args.dbPath)) {
+          candidateDbPaths.push(legacySiblingPath);
+        }
+      }
     }
     const resolvedMetaLocation = resolvePathSafe(metadata.location);
     for (const candidateDbPath of candidateDbPaths) {
@@ -391,7 +394,7 @@ export async function stopVerifiedOutdatedBrokerProcess(
 
   const upgradeReason = isOutdatedProtocol
     ? `protocol ${metadata.protocolVersion} < ${CLI_AUTHORITY_BROKER_PROTOCOL_VERSION}`
-    : `legacy LevelDB location ${metadata.location}`;
+    : `legacy database location ${metadata.location}`;
   getLogger("cli.authorityBroker").info(
     `Stopping outdated CLI Authority Broker (${upgradeReason}, PID ${ownerPid}) at ${args.endpoint} for seamless upgrade`,
   );
@@ -889,13 +892,6 @@ export async function getDefaultCliLocalRuntimeDb(
       authorityStore.conditionalPut.bind(authorityStore);
   }
   return propagateLocalDialogTurnAuthority(authorityStore, legacyDb);
-}
-
-export async function getDefaultCliLocalDialogTurnAuthority(
-  options: ResolveCliLocalRuntimeAuthorityOptions = {}
-): Promise<DialogTurnAuthority> {
-  const authorityStore = await getDefaultCliLocalRuntimeAuthority(options);
-  return resolveLocalDialogTurnAuthority(authorityStore);
 }
 
 

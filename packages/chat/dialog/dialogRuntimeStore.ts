@@ -484,14 +484,20 @@ export function clearPendingUserInputQueue(
   return action("dialogRuntime/clearPendingUserInputQueue", payload);
 }
 
+const safeNonNegativeFinite = (value: number | undefined): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
 export function tokenUsageLiveUpdate(payload: LiveTokenUsagePayload) {
   const runtime = ensureDialogRuntimeState(payload.dialogKey);
-  if (payload.input_tokens > 0) {
-    runtime.lastProviderInput = { inputTokens: payload.input_tokens, observedAt: Date.now() };
+  const inputTokens = safeNonNegativeFinite(payload.input_tokens);
+  const outputTokens = safeNonNegativeFinite(payload.output_tokens);
+  const cost = safeNonNegativeFinite(payload.cost);
+  if (inputTokens > 0) {
+    runtime.lastProviderInput = { inputTokens, observedAt: Date.now() };
   }
-  runtime.tokens.inputTokens += payload.input_tokens;
-  runtime.tokens.outputTokens += payload.output_tokens;
-  runtime.tokens.totalCost += payload.cost ?? 0;
+  runtime.tokens.inputTokens += inputTokens;
+  runtime.tokens.outputTokens += outputTokens;
+  runtime.tokens.totalCost += cost;
   notify();
   return action("dialogRuntime/tokenUsageLiveUpdate", payload);
 }
@@ -524,22 +530,25 @@ export function applyUpdateTokensFulfilled(payload: {
   const observedAt = payload.observedAt ?? Date.now();
   // Billing fulfillment may replay earlier calls after the latest live usage.
   // Compare per-call timestamps, not whether this dialog ever had live usage.
+  const inputTokens = safeNonNegativeFinite(payload.input_tokens);
+  const outputTokens = safeNonNegativeFinite(payload.output_tokens);
+  const cost = safeNonNegativeFinite(payload.cost);
   if (payload.authoritative !== false &&
-      typeof payload.input_tokens === "number" && payload.input_tokens > 0 &&
+      inputTokens > 0 &&
       (!runtime.lastProviderInput || observedAt > runtime.lastProviderInput.observedAt)) {
-    runtime.lastProviderInput = { inputTokens: payload.input_tokens, observedAt };
+    runtime.lastProviderInput = { inputTokens, observedAt };
   }
   runtime.tokens.inputTokens = Math.max(
     0,
-    runtime.tokens.inputTokens - (payload.input_tokens ?? 0)
+    runtime.tokens.inputTokens - inputTokens
   );
   runtime.tokens.outputTokens = Math.max(
     0,
-    runtime.tokens.outputTokens - (payload.output_tokens ?? 0)
+    runtime.tokens.outputTokens - outputTokens
   );
   runtime.tokens.totalCost = Math.max(
     0,
-    runtime.tokens.totalCost - (payload.cost ?? 0)
+    runtime.tokens.totalCost - cost
   );
   notify();
 }

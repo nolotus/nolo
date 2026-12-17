@@ -8,6 +8,7 @@
 export type AgentCredentialSyncContext = {
   currentServer: string;
   authToken: string;
+  fetchImpl?: typeof fetch;
 };
 
 function buildUrl(currentServer: string, credentialRef: string): string {
@@ -24,7 +25,7 @@ export async function fetchServerSyncedCredential(
   credentialRef: string,
 ): Promise<string | null> {
   try {
-    const res = await fetch(buildUrl(ctx.currentServer, credentialRef), {
+    const res = await (ctx.fetchImpl ?? fetch)(buildUrl(ctx.currentServer, credentialRef), {
       method: "GET",
       headers: { Authorization: `Bearer ${ctx.authToken}` },
     });
@@ -45,7 +46,7 @@ export async function deleteServerSyncedCredential(
   credentialRef: string,
 ): Promise<boolean> {
   try {
-    const res = await fetch(buildUrl(ctx.currentServer, credentialRef), {
+    const res = await (ctx.fetchImpl ?? fetch)(buildUrl(ctx.currentServer, credentialRef), {
       method: "DELETE",
       headers: { Authorization: `Bearer ${ctx.authToken}` },
     });
@@ -66,7 +67,7 @@ export async function pushServerSyncedCredential(
   apiKey: string,
 ): Promise<boolean> {
   try {
-    const res = await fetch(buildUrl(ctx.currentServer, credentialRef), {
+    const res = await (ctx.fetchImpl ?? fetch)(buildUrl(ctx.currentServer, credentialRef), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

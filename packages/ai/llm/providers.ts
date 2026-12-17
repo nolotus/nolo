@@ -8,7 +8,6 @@ import { deepinfraModels } from "ai/llm/deepinfra";
 import { basetenModels } from "ai/llm/baseten";
 import { runinfraModels } from "ai/llm/runinfra";
 import { xaiModels } from "integrations/xai/models";
-import './fireworks'
 import type { Model } from "./types";
 import type { Agent } from "app/types";
 import { fireworksModels } from "./fireworks";

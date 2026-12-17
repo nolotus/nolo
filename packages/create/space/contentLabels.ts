@@ -1,7 +1,7 @@
 import type { TFunction } from "app-contracts/i18n/fastI18n";
 import { ContentType, type FileCategory } from "app-contracts/types";
 
-export const getFileCategoryLabel = (
+const getFileCategoryLabel = (
   category: FileCategory | undefined,
   t: TFunction
 ): string => {

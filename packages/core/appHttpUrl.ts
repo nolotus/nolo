@@ -48,12 +48,22 @@ export const normalizeAppHttpOrigin = (value?: string | null): string | undefine
  * 由 appId + origin 重建运行地址（服务端/前端共用）：
  * `${origin}/apps/${appId}/`。origin 不合法的 http(s) 地址就返回 undefined。
  */
+const UNSAFE_APP_ID_SEGMENT_RE = /[/?#\\\s]/;
+
 export const buildAppRuntimeUrl = (
   appId?: string | null,
   origin?: string | null
 ): string | undefined => {
   const id = typeof appId === "string" ? appId.trim() : "";
   const normalizedOrigin = normalizeAppHttpOrigin(origin);
-  if (!id || !normalizedOrigin) return undefined;
+  if (
+    !id ||
+    id === "." ||
+    id === ".." ||
+    UNSAFE_APP_ID_SEGMENT_RE.test(id) ||
+    !normalizedOrigin
+  ) {
+    return undefined;
+  }
   return `${normalizedOrigin}/apps/${id}/`;
 };

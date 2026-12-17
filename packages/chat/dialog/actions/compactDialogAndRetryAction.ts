@@ -26,42 +26,74 @@ export interface CompactDialogAndRetryArgs {
   targetAgentKey?: string;
 }
 
+export interface CompactDialogAndRetryResult {
+  compactionFailed: unknown;
+  cancelled?: boolean;
+}
+
+const inFlightCompactAndRetry = new Map<string, Promise<CompactDialogAndRetryResult>>();
+
 /**
  * 返回一个 thunk：交给 `dispatch(...)` 由 thunk middleware 以
  * (dispatch, getState, extra) 运行。与旧 createAsyncThunk 版本行为等价——
- * 压缩失败不阻断重发，重发失败抛给调用方 .catch。
+ * 压缩失败不阻断重发，重发失败抛给调用方 .catch；同一 dialog 并发重复触发
+ * 复用在途 promise，避免压缩未完成即提前重发或双发。
  */
 export const compactDialogAndRetryAction = (
   args: CompactDialogAndRetryArgs
 ) => {
-  return async (
+  return (
     dispatch: (action: unknown) => Promise<unknown>,
     getState: () => unknown,
     extra: unknown
-  ) => {
-    const thunkApi = { dispatch, getState, extra };
-    let compactionFailed: unknown = null;
-    try {
-      // force: 手动触发——超窗时估算阈值可能还没到线，但用户已经明确要压缩。
-      await updateDialogSummaryAction(
-        { dialogKey: args.dialogKey, force: true, reason: "manual" },
-        thunkApi
-      );
-    } catch (error) {
-      // 压缩失败不阻断重试：上下文可能只是略超，重发仍有机会成功。
-      compactionFailed = error;
-      console.warn("[compactDialogAndRetry] compaction failed:", error);
+  ): Promise<CompactDialogAndRetryResult> => {
+    const existing = inFlightCompactAndRetry.get(args.dialogKey);
+    if (existing) {
+      return existing;
     }
 
-    await dispatch(
-      handleSendMessage({
-        isRetry: true,
-        ...(args.retryMessageId ? { retryMessageId: args.retryMessageId } : {}),
-        dialogKey: args.dialogKey,
-        ...(args.targetAgentKey ? { targetAgentKey: args.targetAgentKey } : {}),
-      })
-    );
+    const run = (async (): Promise<CompactDialogAndRetryResult> => {
+      const thunkApi = { dispatch, getState, extra };
+      let compactionFailed: unknown = null;
+      try {
+        // force: 手动触发——超窗时估算阈值可能还没到线，但用户已经明确要压缩。
+        const summaryResult = await updateDialogSummaryAction(
+          { dialogKey: args.dialogKey, force: true, reason: "manual" },
+          thunkApi
+        );
+        if (summaryResult?.kind === "cancelled") {
+          return { compactionFailed: null, cancelled: true };
+        }
+        if (summaryResult) {
+          compactionFailed =
+            summaryResult.kind === "error"
+              ? summaryResult.error
+              : new Error(`Summary ${summaryResult.kind}`);
+          console.warn("[compactDialogAndRetry] compaction failed:", compactionFailed);
+        }
+      } catch (error) {
+        // 压缩失败不阻断重试：上下文可能只是略超，重发仍有机会成功。
+        compactionFailed = error;
+        console.warn("[compactDialogAndRetry] compaction failed:", error);
+      }
 
-    return { compactionFailed };
+      await dispatch(
+        handleSendMessage({
+          isRetry: true,
+          ...(args.retryMessageId ? { retryMessageId: args.retryMessageId } : {}),
+          dialogKey: args.dialogKey,
+          ...(args.targetAgentKey ? { targetAgentKey: args.targetAgentKey } : {}),
+        })
+      );
+
+      return { compactionFailed };
+    })();
+
+    inFlightCompactAndRetry.set(args.dialogKey, run);
+    return run.finally(() => {
+      if (inFlightCompactAndRetry.get(args.dialogKey) === run) {
+        inFlightCompactAndRetry.delete(args.dialogKey);
+      }
+    });
   };
 };

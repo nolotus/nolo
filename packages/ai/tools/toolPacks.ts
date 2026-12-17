@@ -365,11 +365,6 @@ for (const [alias, canonical] of Object.entries(CAPABILITY_PACK_ALIASES)) {
   if (CAPABILITY_PACK_BY_ID[canonical]) CAPABILITY_PACK_BY_ID[alias] = CAPABILITY_PACK_BY_ID[canonical];
 }
 
-/** All tool names covered by capability packs (for detecting pack-managed tools). */
-export const PACK_MANAGED_TOOLS = new Set<string>(
-  CAPABILITY_PACKS.flatMap((pack) => pack.tools),
-);
-
 /** Default-enabled pack ids (for new agents). */
 export const DEFAULT_ENABLED_PACKS = CAPABILITY_PACKS.filter(
   (pack) => pack.defaultEnabled,

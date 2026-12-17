@@ -514,6 +514,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Update agent fields",
     zh: "更新智能体字段",
   },
+  "agent sync-credential": {
+    en: "Sync local custom agent API key(s) to encrypted cloud storage (--all, --revoke, --dry-run, --json)",
+    zh: "将本地自定义智能体的 API Key 同步到云端加密存储（--all、--revoke、--dry-run、--json）",
+  },
   "agent email provision": {
     en: "Provision a controlled inbox for an agent",
     zh: "为智能体分配受控收件箱",

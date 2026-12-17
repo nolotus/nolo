@@ -331,9 +331,35 @@ export async function flushClientOutbox(
         }
 
         if (res.ok) {
-          flushed += 1;
-          resolvedIds.add(entry.id);
-          continue;
+          let parsedOkBody: unknown = null;
+          try {
+            parsedOkBody = await res.json();
+          } catch {
+            parsedOkBody = null;
+          }
+          if (
+            parsedOkBody &&
+            typeof parsedOkBody === "object" &&
+            !Array.isArray(parsedOkBody) &&
+            (parsedOkBody as Record<string, unknown>).ok === true
+          ) {
+            flushed += 1;
+            resolvedIds.add(entry.id);
+            continue;
+          }
+          const okErr =
+            parsedOkBody &&
+            typeof parsedOkBody === "object" &&
+            !Array.isArray(parsedOkBody) &&
+            typeof (parsedOkBody as Record<string, unknown>).error === "string"
+              ? String((parsedOkBody as Record<string, unknown>).error)
+              : `Invalid sync response (HTTP ${res.status})`;
+          stoppedReason = "server_error";
+          failedMeta.set(entry.id, {
+            attempts: entry.attempts + 1,
+            lastError: okErr,
+          });
+          break;
         }
 
         if (parsedErrBody === undefined) {

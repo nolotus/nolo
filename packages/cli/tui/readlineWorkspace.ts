@@ -12,6 +12,11 @@ import { resolvePlatformAuthToken } from "../../agent-runtime/providerResolution
 import { readDbRecord } from "../agentRecordHelpers";
 import type { LocalAgentActionGate } from "../../agent-runtime/localLoop";
 import type { PermissionRequest } from "../../agent-runtime/actionGate";
+import { isAutoBypassableByLocalPermissionGrant } from "../../agent-runtime/capabilities/capabilityPolicy";
+import {
+  evaluateUnattendedActionGate,
+  evaluateUnattendedPermissionRequest,
+} from "../../agent-runtime/unattendedCharter";
 import type { AgentRuntimeToolResult } from "../agentRuntimeLocal";
 import {
   getAgentSelectionAuditPath,
@@ -1773,8 +1778,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   // 分享 OAuth agent 的 shell 会话授权（块 D）：会话级单例。确认走既有
   // runConfirmDialog + dialogHost 通道；撤销经 shellGrant.revoke() 立即生效
   // （isGranted 同步翻转）。非 owner-required 场景 adapter 不触发该路径。
-  const childShellApprovals = createShellApprovalSession(async (request, signal) =>
-    runWithInputRequiredAttention({ output, env: effectiveEnv,
+  const childShellApprovals = createShellApprovalSession(async (request, signal) => {
+    if (signal.aborted) return false;
+    if (state.unattendedMode === true && state.permissionGrants?.remote !== true) return false;
+    return runWithInputRequiredAttention({ output, env: effectiveEnv,
       onWaiting: () => reportTerminalStatus({ state: "blocked", kind: "permission" }),
       onResumed: () => reportTerminalStatus({ state: activeTurnAbort ? "working" : "idle" }),
     }, () => {
@@ -1795,7 +1802,8 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         signal, fullCommand: true, input: input as any, output: output as any,
         onApprove: createSnapshotGuardedApproval("remote", () => state.permissionGrants, approveRemoteShell), ...anchor,
       }), { signal, cancelled: () => false });
-    }), () => state.permissionGrants?.remote === true);
+    });
+  }, () => state.permissionGrants?.remote === true);
   const sessionShellGrant = createOriginShellGrant({
     confirm: async (request) => {
       // auto 已开：这条 shell 直接放行，不弹窗。granted 状态位由
@@ -1803,6 +1811,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       // 重新逐次询问，不能因为曾经 auto 过就永久授权。这里的守卫兜住直接调用
       // requestGrant 的路径（正常路径下 adapter 连 requestGrant 都不会走到）。
       if (state.permissionGrants?.remote === true) return true;
+      if (state.unattendedMode === true) return false;
       return await runWithInputRequiredAttention({ output, env: effectiveEnv,
       onWaiting: () => reportTerminalStatus({ state: "blocked", kind: "permission" }),
       onResumed: () => reportTerminalStatus({ state: activeTurnAbort ? "working" : "idle" }),
@@ -2677,6 +2686,16 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         // 权限确认，绝不能被授权短路——这是安全边界，见
         // isAutoConfirmableFileWriteGate 的文档。state 是 runTuiWorkspace 的
         // 可变绑定，这里在调用时读取，拿到的总是最新值。
+        if (state.unattendedMode === true) {
+          const decision = evaluateUnattendedActionGate(
+            gate,
+            { enabled: true, workspaceRoot: state.cwd || process.cwd(), allowWorkspaceWrites: true },
+            isAutoConfirmableFileWriteGate,
+          );
+          return decision.decision === "auto_approve"
+            ? buildGateConfirmedResult(gate)
+            : decision.toolResult;
+        }
         if (state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)) {
           return buildGateConfirmedResult(gate);
         }
@@ -2736,7 +2755,23 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         // 本地处理并回写），这里在调用时读取，拿到的总是最新值。
         // 只短路本机 run 的三类确认；远程来源的 shell 走远程桶，handoff/input
         // 类 gate（要真人接管终端）永远不短路。
-        if (state.permissionGrants?.local === true) return true;
+        if (state.unattendedMode === true) {
+          const decision = evaluateUnattendedPermissionRequest(request, {
+            enabled: true,
+            workspaceRoot: state.cwd || process.cwd(),
+            allowWorkspaceWrites: true,
+            allowWorkspaceCleanup: true,
+          });
+          return decision.decision === "auto_approve"
+            ? true
+            : { approved: false, hostResult: decision.toolResult };
+        }
+        if (
+          state.permissionGrants?.local === true &&
+          isAutoBypassableByLocalPermissionGrant(request)
+        ) {
+          return true;
+        }
         // 破坏性操作确认同属「Agent 等用户决定」：立即提醒，任何应答路径
         // （approve / cancel / Esc / 异常）都由 finally 清掉 progress。
         return await runWithInputRequiredAttention({ output, env: effectiveEnv,
@@ -2748,7 +2783,9 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
               request,
               input: input as any,
               output: output as any,
-              onApprove: createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms),
+              onApprove: isAutoBypassableByLocalPermissionGrant(request)
+                ? createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms)
+                : undefined,
               ...anchor,
             }),
           ),
@@ -4394,9 +4431,11 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       },
       columns: () => (output as { columns?: number }).columns ?? 80,
     });
-    unregisterHostApprovalRenderer = registerHostApprovalRenderer(
-      hostApprovalPrompt.awaitHostApproval,
-    );
+    const activeHostApprovalPrompt = hostApprovalPrompt;
+    unregisterHostApprovalRenderer = registerHostApprovalRenderer(async (card) => {
+      if (state.unattendedMode === true) return "deny";
+      return activeHostApprovalPrompt.awaitHostApproval(card);
+    });
     try {
       onGraphicsData = createWorkspaceInputStream((text) => graphicsRuntime!.filterInput(text), onData);
       input.on("data", onGraphicsData);
@@ -4443,14 +4482,43 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         (gate) =>
           // /auto on 同款短路，见上方交互路径的 actionGateHandler 注释：
           // 只放行 file_write 的 confirm gate，handoff/input 类仍要求真人操作。
-          state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)
-            ? Promise.resolve(buildGateConfirmedResult(gate))
-            : waitForActionGate(rl, input, output, gate, spawnRunner),
+          state.unattendedMode === true
+            ? Promise.resolve(
+                (() => {
+                  const decision = evaluateUnattendedActionGate(
+                    gate,
+                    { enabled: true, workspaceRoot: state.cwd || process.cwd(), allowWorkspaceWrites: true },
+                    isAutoConfirmableFileWriteGate,
+                  );
+                  return decision.decision === "auto_approve"
+                    ? buildGateConfirmedResult(gate)
+                    : decision.toolResult;
+                })(),
+              )
+            : state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)
+              ? Promise.resolve(buildGateConfirmedResult(gate))
+              : waitForActionGate(rl, input, output, gate, spawnRunner),
         async (request) => {
+          if (state.unattendedMode === true) {
+            const decision = evaluateUnattendedPermissionRequest(request, {
+              enabled: true,
+              workspaceRoot: state.cwd || process.cwd(),
+              allowWorkspaceWrites: true,
+              allowWorkspaceCleanup: true,
+            });
+            return decision.decision === "auto_approve"
+              ? true
+              : { approved: false, hostResult: decision.toolResult };
+          }
           // /auto on（会话级权限自动化）：跳过确认弹窗直接放行。state 是
           // runTuiWorkspace 的可变绑定（runSubmittedLine 会把 handleTuiInput
           // 的 nextState 回写），这里在调用时读取，拿到的总是最新值。
-          if (state.permissionGrants?.local === true) return true;
+          if (
+            state.permissionGrants?.local === true &&
+            isAutoBypassableByLocalPermissionGrant(request)
+          ) {
+            return true;
+          }
           // Non-TTY input has no interactive confirmation channel. Resolve the
           // request conservatively without calling rl.question(): Bun 1.4
           // closes readline as soon as an ended pipe is consumed, so waiting
@@ -4465,7 +4533,9 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
                 request,
                 input: input as any,
                 output: output as any,
-                onApprove: createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms),
+                onApprove: isAutoBypassableByLocalPermissionGrant(request)
+                  ? createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms)
+                  : undefined,
                 ...anchor,
               }),
             );

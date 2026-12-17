@@ -13,6 +13,7 @@
  * 每 5 分钟一条聚合摘要，避免远端抖动刷屏。
  */
 import { resolveMemoryRuntime } from "../ai/memory/runtime";
+import { deriveRuntimeAllowedMemoryScopes } from "../ai/memory/vnext/allowedScopes";
 import { recallWorkContextBlock } from "../ai/memory/vnext/workContextRecall";
 import { resolveWorkContextAccess } from "../ai/memory/vnext/workContextAccess";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeDb";
@@ -91,10 +92,22 @@ export interface MemoryRecallInput {
   agentKey: string;
   userInput: string;
   spaceId?: string;
+  /** 可选当前工作目录（默认取 process.cwd()，用于推导 project:<slug> scope） */
+  cwd?: string;
+  /** 可选显式追加的 allowedScopes */
+  allowedScopes?: readonly string[];
   /** 本地运行时环境（用于获取本地 db） */
   env: Record<string, string | undefined>;
   signal?: AbortSignal;
 }
+
+const safeProcessCwd = (): string | null => {
+  try {
+    return process.cwd();
+  } catch {
+    return null;
+  }
+};
 
 type RemoteMemoryQueryOutcome =
   | { ok: true; promptBlock: string | null }
@@ -112,6 +125,7 @@ const queryRemoteMemory = async (
   userInput: string,
   spaceId?: string,
   signal?: AbortSignal,
+  allowedScopes?: readonly string[],
 ): Promise<RemoteMemoryQueryOutcome> => {
   try {
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
@@ -127,6 +141,7 @@ const queryRemoteMemory = async (
         agentKey,
         userInput,
         ...(normalizedSpaceId ? { spaceId: normalizedSpaceId } : {}),
+        ...(allowedScopes && allowedScopes.length > 0 ? { allowedScopes } : {}),
       }),
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
@@ -173,10 +188,16 @@ const queryLocalMemory = async (
   agentKey: string,
   userInput: string,
   spaceId?: string,
+  allowedScopes?: readonly string[],
 ): Promise<string | null> => {
   const localDb = await getDefaultCliLocalRuntimeDb({ env });
   const machineId = resolveMachineId();
   const normalizedSpaceId = spaceId?.trim();
+  const effectiveAllowedScopes = deriveRuntimeAllowedMemoryScopes({
+    explicitScopes: allowedScopes,
+    machineId,
+    userInput,
+  });
   // Slice 5: CLI local fallback has no RunInfra credentials — provider stays
   // undefined, so the flag alone cannot start shadow LLM calls here. Remote
   // queries already run shadow server-side.
@@ -186,6 +207,7 @@ const queryLocalMemory = async (
     agentKey,
     userInput,
     ...(normalizedSpaceId ? { spaceId: normalizedSpaceId } : {}),
+    ...(effectiveAllowedScopes.length > 0 ? { allowedScopes: effectiveAllowedScopes } : {}),
   });
   return resolution.promptBlock;
 };
@@ -196,6 +218,12 @@ export const resolveCliMemory = async (
   // 取消必须贯穿远程请求；避免将 AbortError 当普通网络故障触发本地 fallback。
   if (input.signal?.aborted) throw input.signal.reason ?? new DOMException("Aborted", "AbortError");
 
+  const derivedAllowedScopes = deriveRuntimeAllowedMemoryScopes({
+    explicitScopes: input.allowedScopes,
+    workspacePath: input.cwd ?? safeProcessCwd(),
+    userInput: input.userInput,
+  });
+
   // 1. 远程优先（有认证时）
   if (input.authToken && input.serverUrl) {
     const remote = await queryRemoteMemory(
@@ -205,6 +233,7 @@ export const resolveCliMemory = async (
       input.userInput,
       input.spaceId,
       input.signal,
+      derivedAllowedScopes,
     );
     if (remote.ok) return remote.promptBlock;
   }
@@ -218,6 +247,7 @@ export const resolveCliMemory = async (
       input.agentKey,
       input.userInput,
       input.spaceId,
+      derivedAllowedScopes,
     );
   } catch (error) {
     if (input.signal?.aborted) throw error;

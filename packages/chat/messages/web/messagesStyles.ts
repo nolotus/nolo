@@ -143,34 +143,6 @@ export const messagesStyles = stylex.create({
     opacity: 0.9,
   },
 
-  // ─── MessageList ─────────────────────────────────────────
-  scrollToBottomButton: {
-    position: "absolute",
-    bottom: 16,
-    right: 24,
-    zIndex: 10,
-    width: 36,
-    height: 36,
-    borderRadius: "50%",
-    backgroundColor: {
-      default: "var(--surfaceRaised, var(--background))",
-      ":hover": "var(--surfaceInteractiveHover, var(--backgroundHover))",
-    },
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.12)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    color: "var(--textSecondary)",
-    cursor: "pointer",
-    opacity: 0,
-    visibility: "hidden",
-    transform: "translateY(8px)",
-    transition: "opacity 0.2s ease, visibility 0.2s ease, transform 0.2s ease, background 0.15s ease",
-  },
-
   // ─── MemorySavedIndicator ────────────────────────────────
   memorySavedContainer: {
     display: "flex",

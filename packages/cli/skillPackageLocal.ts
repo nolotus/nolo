@@ -25,7 +25,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import {
   SKILL_FILE_MAX_BYTES,
   SKILL_PACKAGE_ENTRY_PATH,
@@ -34,6 +34,7 @@ import {
   computeSkillBundleHash,
   detectHasExecutableAssets,
   validateSkillRelativePath,
+  validateSkillSlug,
 } from "ai/skills/skillPackageManifest";
 import {
   TRUST_LOCK_FILE_NAME,
@@ -45,11 +46,6 @@ export const SKILLS_ROOT_ENV = "NOLO_SKILLS_ROOT";
 /** 拉取基线目录：`<skillsRoot>/.pull-baseline/<slug>.json`（在包目录之外，不进 hash）。 */
 export const PULL_BASELINE_DIR = ".pull-baseline";
 const MAX_SCAN_DEPTH = 8;
-
-export type SkillFilesEnv = {
-  env?: NodeJS.ProcessEnv;
-  homeDir?: string;
-};
 
 /**
  * 解析本机 skills root。
@@ -228,6 +224,7 @@ export type MaterializeSkillResult =
   | {
       ok: false;
       reason:
+        | "invalid_slug"
         | "invalid_path"
         | "hash_mismatch"
         | "symlink_ancestor"
@@ -267,6 +264,9 @@ export function materializeSkillPackageToDir(args: {
   files: Array<{ path: string; sha256: string; encoding: "utf8" | "base64"; content: string }>;
   now?: () => number;
 }): MaterializeSkillResult {
+  if (!validateSkillSlug(args.slug)) {
+    return { ok: false, reason: "invalid_slug", detail: String(args.slug) };
+  }
   const now = args.now ?? Date.now;
   const bytes: Array<{ path: string; content: Buffer; sha256: string }> = [];
   let total = 0;
@@ -356,10 +356,14 @@ export type PullBaseline = {
 };
 
 export function pullBaselinePath(skillsRoot: string, slug: string): string {
+  if (!validateSkillSlug(slug)) {
+    throw new Error(`invalid skill slug: ${String(slug)}`);
+  }
   return join(skillsRoot, PULL_BASELINE_DIR, `${slug}.json`);
 }
 
 export function readPullBaseline(skillsRoot: string, slug: string): PullBaseline | null {
+  if (!validateSkillSlug(slug)) return null;
   try {
     const raw = JSON.parse(readFileSync(pullBaselinePath(skillsRoot, slug), "utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -403,10 +407,10 @@ export function listLocalSkillSlugs(skillsRoot: string): string[] {
   return slugs;
 }
 
-/** 目录是否在 root 之内（`--dir` 越界检查用）。 */
+/** 目录是否在 root 之内（`--dir` 越界检查用，先 resolve 消除 `..` 穿越）。 */
 export function isInsideRoot(root: string, candidate: string): boolean {
-  const normalizedRoot = root.endsWith("/") ? root : `${root}/`;
-  return candidate === root || candidate.startsWith(normalizedRoot);
+  const resolvedRoot = resolve(root);
+  const resolvedCandidate = resolve(candidate);
+  const prefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
+  return resolvedCandidate === resolvedRoot || resolvedCandidate.startsWith(prefix);
 }
-
-export const isAbsoluteSkillPath = (path: string): boolean => isAbsolute(path);

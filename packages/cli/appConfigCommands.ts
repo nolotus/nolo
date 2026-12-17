@@ -72,22 +72,88 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
       },
     );
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
+    // Set only when the legacy /api/app/share fallback actually ran. Gates
+    // the publish-check fallback below so a managed PATCH success followed
+    // by an unrelated publish-check 404 never fabricates a legacy report.
+    let usedLegacyFallback = false;
     if (access !== undefined || listedIn !== undefined || appStatus !== undefined) {
-      await cliApiRequest({
-        serverUrl,
-        authToken,
-        path: `/api/apps/${enc(appId)}/visibility`,
-        method: "PATCH",
-        body: {
-          ...(access !== undefined ? { access } : {}),
-          ...(listedIn !== undefined ? { listedIn } : {}),
-          ...(appStatus !== undefined ? { appStatus } : {}),
-        },
-      });
+      try {
+        await cliApiRequest({
+          serverUrl,
+          authToken,
+          path: `/api/apps/${enc(appId)}/visibility`,
+          method: "PATCH",
+          body: {
+            ...(access !== undefined ? { access } : {}),
+            ...(listedIn !== undefined ? { listedIn } : {}),
+            ...(appStatus !== undefined ? { appStatus } : {}),
+          },
+        });
+      } catch (err) {
+        // Legacy worker apps have no managed record, so the visibility PATCH
+        // 404s for them. Fall back to the legacy share endpoint, which maps
+        // the requested access onto the legacy visibility enum.
+        if (!(err instanceof CliApiError) || err.status !== 404) throw err;
+        if (appStatus !== undefined) {
+          throw new Error("Legacy apps do not support --status; drop the flag or migrate the app to Managed Git.");
+        }
+        if (listedIn !== undefined) {
+          throw new Error("Legacy apps do not support --listed-in; drop the flag or migrate the app to Managed Git.");
+        }
+        if (access === undefined) {
+          // No --access given: must not guess a visibility. (Defensive; the
+          // checks above already reject listedIn/status-only invocations.)
+          throw new Error("Legacy apps require --access to change visibility; drop the other flags or migrate the app to Managed Git.");
+        }
+        const legacyVisibility =
+          access === "public" ? "public" : access === "link" || access === "space" ? "unlisted" : "private";
+        await cliApiRequest({
+          serverUrl,
+          authToken,
+          path: "/api/app/share",
+          body: { appId, visibility: legacyVisibility },
+        });
+        usedLegacyFallback = true;
+      }
     }
-    const data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/publish-check`, method: "GET" });
+    let data: Record<string, unknown>;
+    if (access === undefined && listedIn === undefined && appStatus === undefined) {
+      // Read-only query: the visibility GET covers both managed and legacy
+      // apps (legacy returns { legacy: true, ... } server-side). On a 404
+      // (genuinely unknown app), fall through to publish-check so the
+      // original managed error still surfaces.
+      try {
+        data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/visibility`, method: "GET" });
+      } catch (err) {
+        if (!(err instanceof CliApiError) || err.status !== 404) throw err;
+        data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/publish-check`, method: "GET" });
+      }
+    } else {
+      try {
+        data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/publish-check`, method: "GET" });
+      } catch (err) {
+        if (!usedLegacyFallback || !(err instanceof CliApiError) || err.status !== 404) throw err;
+        const legacy = await cliApiRequest({ serverUrl, authToken, path: "/api/app/get", body: { appId } });
+        const vis = (legacy.visibility as string | undefined) ?? "private";
+        data = {
+          appId,
+          ready: true,
+          visibility: {
+            access: vis === "public" ? "public" : vis === "unlisted" ? "link" : "private",
+            listedIn: "none",
+            status: "running",
+          },
+          summary: "Legacy app visibility updated via /api/app/share; publish-check is managed-only.",
+          legacy: true,
+        };
+      }
+    }
     outputResult(data, hasFlag(args, "--json"), () => {
-      const vis = (data.visibility as Record<string, unknown>) ?? {};
+      // The read-only visibility GET returns a flat shape
+      // ({ access, listedIn, status, legacy? }), while publish-check nests
+      // visibility under data.visibility. Support both so the default
+      // (non--json) text output never degrades to "-".
+      const vis = (data.visibility as Record<string, unknown>) ?? data;
       process.stdout.write(
         `${formatFields([
           ["appId", appId],
@@ -121,7 +187,7 @@ export async function runAppShareLinksCommand(args: string[], deps: AppCommandDe
         action: v.picklist(["list", "create", "revoke"]),
         label: v.optional(nonEmpty),
         passcode: v.optional(v.pipe(v.string(), v.trim(), v.minLength(4), v.maxLength(32))),
-        expiresInHours: v.optional(v.pipe(v.number(), v.gtValue(0), v.maxValue(8760))),
+        expiresInHours: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(8760))),
         passId: v.optional(nonEmpty),
       }),
       {
@@ -135,32 +201,51 @@ export async function runAppShareLinksCommand(args: string[], deps: AppCommandDe
     );
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
     let data: Record<string, unknown>;
-    if (action === "list") {
-      data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/share-links`, method: "GET" });
-    } else if (action === "create") {
-      data = await cliApiRequest({
-        serverUrl,
-        authToken,
-        path: `/api/apps/${enc(appId)}/share-links`,
-        method: "POST",
-        body: {
-          ...(label !== undefined ? { label } : {}),
-          ...(passcode !== undefined ? { passcode } : {}),
-          ...(expiresInHours !== undefined ? { expiresInHours } : {}),
-        },
-      });
-    } else {
-      if (!passId) throw new Error("--pass-id is required when --action revoke");
-      data = await cliApiRequest({
-        serverUrl,
-        authToken,
-        path: `/api/apps/${enc(appId)}/share-links/${enc(passId)}`,
-        method: "DELETE",
-      });
+    try {
+      if (action === "list") {
+        data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/share-links`, method: "GET" });
+      } else if (action === "create") {
+        data = await cliApiRequest({
+          serverUrl,
+          authToken,
+          path: `/api/apps/${enc(appId)}/share-links`,
+          method: "POST",
+          body: {
+            ...(label !== undefined ? { label } : {}),
+            ...(passcode !== undefined ? { passcode } : {}),
+            ...(expiresInHours !== undefined ? { expiresInHours } : {}),
+          },
+        });
+      } else {
+        if (!passId) throw new Error("--pass-id is required when --action revoke");
+        data = await cliApiRequest({
+          serverUrl,
+          authToken,
+          path: `/api/apps/${enc(appId)}/share-links/${enc(passId)}`,
+          method: "DELETE",
+        });
+      }
+    } catch (err) {
+      // Legacy worker apps have no managed record, so share-link CRUD 404s
+      // for them. They are served by the legacy visibility gate instead;
+      // surface that instead of a bare "App not found".
+      if (!(err instanceof CliApiError) || err.status !== 404) throw err;
+      throw new Error(
+        `App ${appId} is a legacy worker app without share-link support. ` +
+          "Set its visibility with `nolo app visibility --app <id> --access public|link|private` " +
+          "(link maps to legacy unlisted) instead of share-links.",
+      );
     }
     outputResult(data, hasFlag(args, "--json"), () => {
       if (action === "create") {
-        process.stdout.write(`${formatFields([["appId", appId], ["shareUrl", data.shareUrl]])}\n`);
+        const pass = data.pass as Record<string, unknown> | undefined;
+        process.stdout.write(
+          `${formatFields([
+            ["appId", appId],
+            ...(pass?.passId ? ([["passId", pass.passId]] as Array<[string, unknown]>) : []),
+            ["shareUrl", data.shareUrl],
+          ])}\n`,
+        );
       } else {
         process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
       }

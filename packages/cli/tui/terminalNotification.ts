@@ -87,11 +87,7 @@ export function emitTerminalAttention(args: TerminalAttentionArgs): void {
   if (args.env?.NOLO_TUI_BELL === "1") emitTerminalBell(args.output);
   if (!isWindowsTerminal(args.env)) return;
   try {
-    args.output.write(
-      args.reason === "input-required"
-        ? buildWindowsTerminalProgressSequence(3)
-        : buildWindowsTerminalProgressSequence(0),
-    );
+    args.output.write(buildWindowsTerminalProgressSequence(3));
   } catch {
     // 视觉增强失败不影响基础 BEL，更不能让已完成的 turn 失败。
   }
@@ -123,9 +119,9 @@ export async function runWithInputRequiredAttention<T>(
   body: () => Promise<T>,
 ): Promise<T> {
   emitTerminalAttention({ output: args.output, env: args.env, reason: "input-required" });
-  args.onWaiting?.();
   let completed = false;
   try {
+    args.onWaiting?.();
     const result = await body();
     completed = true;
     return result;

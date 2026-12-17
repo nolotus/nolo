@@ -4,6 +4,11 @@
 // Ensures consistent policy enforcement across native tool calls, programmatic SDK, and standalone invocations.
 
 import type { PermissionRequest } from "../actionGate";
+import {
+  evaluateUnattendedPermissionRequest,
+  resolveActiveUnattendedCharter,
+  type UnattendedCharter,
+} from "../unattendedCharter";
 import { isDestructiveShellCommand, resolveShellCommandArg } from "../shellCommandPolicy";
 import type { CapabilityExecutionContext, ExecutableCapability } from "./capability";
 
@@ -95,6 +100,17 @@ export function inspectCommandCredentialUse(command: string | undefined): Comman
  * 凭据命中的确认请求：**不复用**「破坏性命令」的文案/类型——用户看到的是
  * 「命令要用凭据」，而不是「可能删除你的内容」，两类风险分开表达。
  */
+/**
+ * C3 security boundary: `/auto local on` (`permissionGrants.local`) may bypass
+ * local file-write and local destructive-shell prompts, but MUST NEVER auto-bypass
+ * `shell_command_credential_use` (raw API keys / vault tokens in shell commands).
+ */
+export function isAutoBypassableByLocalPermissionGrant(
+  request: Pick<PermissionRequest, "action"> | null | undefined,
+): boolean {
+  return request?.action !== "shell_command_credential_use";
+}
+
 export function buildCredentialUsePermissionRequest(command?: string): PermissionRequest {
   return {
     id: "permission-shell-credential-use",
@@ -143,25 +159,46 @@ export async function evaluateExecShellDestructiveGuard(
 
   const destructive = isDestructiveShellCommand({ command: rawCommand, input: extraInput });
   const displayCommand = toDisplayCommand(rawCommand);
+  const stdinText = typeof extraInput === "string" ? extraInput.trim() : "";
+  const combinedDisplayCommand = stdinText ? `${displayCommand}\n${stdinText}` : displayCommand;
   // 精确判据：vault 引用 / $nolo_cred 令牌 / 密钥形态的值（不看 PASSWORD 之类子串）。
   const credentialUse =
     inspectCommandCredentialUse(displayCommand).hasCredential ||
-    (typeof extraInput === "string" && inspectCommandCredentialUse(extraInput).hasCredential);
+    (stdinText.length > 0 && inspectCommandCredentialUse(stdinText).hasCredential);
   if (!destructive && !credentialUse) {
     return null;
   }
 
-  // 两类风险分开表达：破坏性命令 → 原文案；仅凭据相关 → 独立的凭据确认请求。
-  const request = destructive
-    ? buildDestructiveShellPermissionRequest(displayCommand)
-    : buildCredentialUsePermissionRequest(displayCommand);
+  // C3 安全边界：凭据风险优先级严格高于破坏性命令！复合命令（如 `rm -rf dist && curl ... $nolo_cred:prod`）
+  // 必须归类为 `shell_command_credential_use`，绝不能因同句含 `rm` 而降级成可被 `/auto local on` 或
+  // 无人值守工作区清理自动放行的 `destructive_shell_command`。
+  const request = credentialUse
+    ? buildCredentialUsePermissionRequest(combinedDisplayCommand)
+    : buildDestructiveShellPermissionRequest(combinedDisplayCommand);
+
+  const explicitCharter = (ctx as { unattendedCharter?: UnattendedCharter | null }).unattendedCharter;
+  const unattendedCharter = resolveActiveUnattendedCharter(process.env, explicitCharter);
+  if (unattendedCharter) {
+    const unattendedDecision = evaluateUnattendedPermissionRequest(
+      request,
+      {
+        ...unattendedCharter,
+        workspaceRoot: unattendedCharter.workspaceRoot ?? ctx.workspaceRoot,
+      },
+      { hasStdinInput: stdinText.length > 0 },
+    );
+    if (unattendedDecision.decision === "auto_approve") {
+      return null;
+    }
+    return unattendedDecision.toolResult;
+  }
 
   if (!ctx.confirmDestructiveAction) {
     if (credentialUse) {
       // 凭据命令在没有确认通道时**必须拒绝**（fail closed）：否则凭据会无声进 argv。
       throw buildCredentialUseBlockedError(
         "shell command carrying credentials blocked: no confirmation channel available",
-        displayCommand,
+        combinedDisplayCommand,
       );
     }
     if (ctx.blockDestructiveWithoutConfirmation) {
@@ -178,6 +215,20 @@ export async function evaluateExecShellDestructiveGuard(
   const decision: DestructiveConfirmDecision = await ctx.confirmDestructiveAction(request);
   const approved = typeof decision === "boolean" ? decision : decision?.approved === true;
   if (!approved) {
+    if (
+      typeof decision === "object" &&
+      decision?.hostResult &&
+      (decision.hostResult.metadata as Record<string, unknown> | undefined)?.unattendedSoftDenial ===
+        true
+    ) {
+      return decision.hostResult;
+    }
+    if (credentialUse) {
+      throw buildCredentialUseBlockedError(
+        "shell command carrying credentials blocked: user declined confirmation",
+        combinedDisplayCommand,
+      );
+    }
     throw buildDestructiveShellBlockedError(
       "destructive shell command blocked: user declined confirmation",
       request,

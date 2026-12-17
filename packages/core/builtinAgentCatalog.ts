@@ -339,16 +339,16 @@ export const BUILTIN_AGENT_CATALOG: BuiltinAgentCatalogEntry[] = [
   // builtinAgents.identity.test 做 1:1 交叉断言，禁止手抄漂移。
   {
     // deterministicId("01GPT6ASTRAP", "shared-space-nolo-gpt-6-astra")
+    // 2026-12-15 换代：广场 Astra 档升级为 GPT-6.3 Astra。
+    // id / deterministicId / presetKey 保持不变（硬 key 引用），只换展示名、model 与发布日。
     id: "01GPT6ASTRAP00000001H1J4UG",
     group: "public",
     lifecycle: "active",
-    name: "GPT-6 Astra",
+    name: "GPT-6.3 Astra",
     provider: "nolo",
-    model: "gpt-6-astra",
-    // 出处：无官方发布日的代码出处（platformHosted 目录对 gpt-6-astra 未填
-    // releasedAtMs）。填本次广场上架日（2026-10-20）——即该商品在本目录里的
-    // 上架时间真值，不猜官方发布日期。
-    releasedAtMs: releasedAt("2026-10-20"),
+    model: "gpt-6.3-astra",
+    // 出处：platformHosted 目录记录的官方发布日（2026-12-11）。
+    releasedAtMs: releasedAt("2026-12-11"),
   },
   {
     // deterministicId("01GPT61SOLPB", "shared-space-nolo-gpt-6-1-sol")

@@ -47,11 +47,6 @@ export type CreateEvolutionCaseInput = {
 export const buildEvolutionCaseKey = (caseId: string) =>
   `evolution-case-${caseId}`;
 
-export const buildEvolutionCaseRange = () => ({
-  start: "evolution-case-",
-  end: "evolution-case-\uffff",
-});
-
 /**
  * Minimal durable analysis unit. It references source evidence rather than
  * copying trace, observations, conversation content, or tool payloads.

@@ -209,7 +209,7 @@ function IframeArtifactBlock({
       const isHandshake = message?.source === "nolo-artifact-runtime"
         && (message.type === ARTIFACT_RUNTIME_LOADED || message.type === ARTIFACT_READY || message.type === ARTIFACT_HEIGHT || message.type === ARTIFACT_ERROR);
       if (isHandshake) {
-        if (event.source !== iframe.contentWindow) return;
+        if (!iframe.contentWindow || event.source !== iframe.contentWindow) return;
       } else if (message?.source === "nolo-artifact-runtime" && message.type === "nolo-artifact-event") {
         if (!acceptArtifactMessage(event, {
           iframeWindow: iframe.contentWindow,

@@ -269,8 +269,9 @@ export async function observeForegroundTurnRecoveryWithRetry(args: {
   };
   controller.signal.addEventListener("abort", onSessionAbort, { once: true });
 
-  const waitForRetry = (delayMs: number) =>
-    new Promise<void>((resolve) => {
+  const waitForRetry = (delayMs: number) => {
+    if (ended || controller.signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
       resolveRetryWait = resolve;
       retryTimer = timers.setTimeout(() => {
         retryTimer = null;
@@ -278,6 +279,7 @@ export async function observeForegroundTurnRecoveryWithRetry(args: {
         resolve();
       }, delayMs);
     });
+  };
 
   let sawLifecycle = false;
   try {
@@ -289,6 +291,7 @@ export async function observeForegroundTurnRecoveryWithRetry(args: {
       if (ended || controller.signal.aborted) return;
 
       callbacks.onAttemptStart?.(attempt);
+      if (ended || controller.signal.aborted) return;
       attemptController = new AbortController();
       let attemptSawLifecycle = false;
       let attemptDropped = false;
@@ -340,6 +343,7 @@ export async function observeForegroundTurnRecoveryWithRetry(args: {
       if (attempt < FOREGROUND_RETRY_DELAYS_MS.length) {
         const delayMs = FOREGROUND_RETRY_DELAYS_MS[attempt];
         callbacks.onRetryScheduled?.(attempt + 1, delayMs);
+        if (ended || controller.signal.aborted) return;
         await waitForRetry(delayMs);
       } else {
         if (sawLifecycle) callbacks.onDropped?.();
@@ -348,6 +352,7 @@ export async function observeForegroundTurnRecoveryWithRetry(args: {
       }
     }
   } finally {
+    clearRetryTimer();
     controller.signal.removeEventListener("abort", onSessionAbort);
   }
 }

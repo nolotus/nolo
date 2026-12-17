@@ -115,17 +115,3 @@ function subscribe(listener: () => void): () => void {
 export function subscribeWorkbenchPreference(listener: () => void): () => void {
   return subscribe(listener);
 }
-
-export function resetWorkbenchLayoutPreferenceForTests(): void {
-  cached = { ...DEFAULT_STATE };
-  hydrated = false;
-  version = 0;
-  if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
-  }
-  commit();
-}

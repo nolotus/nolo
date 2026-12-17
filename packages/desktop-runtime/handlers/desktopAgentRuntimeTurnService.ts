@@ -1,4 +1,14 @@
 import { assertPaidPlatformAgentApproval } from "../../ai/agent/platformPaidCall";
+import "../../agent-runtime/redLineScope.node";
+import { workspaceChildEnv } from "../../agent-runtime/workspaceShell";
+import {
+  getActiveRedLineTargets,
+  getDialogRedLineTargets,
+  matchesDeniedAgentPattern,
+  mergeDeniedExecutionTargets,
+  rememberDialogRedLineTargets,
+  withActiveRedLineTargets,
+} from "../../ai/context/redLineLedger";
 import { DYNAMIC_DISCOVER_TOOLS_NAME, executeDynamicDiscoverTools, extractColdCatalogDescriptions, getOpenAiToolName } from "../../agent-runtime/dynamicToolDiscovery";
 import { isHotEagerTool } from "../../agent-runtime/toolDiscovery";
 import type { PlanningCaller } from "../../ai/agent/agentDiscovery";
@@ -315,7 +325,7 @@ export type DesktopTextOnlyAgentRuntimeTurnInput = DesktopAgentRuntimeBaseTurnIn
 
 export type DesktopAgentRuntimeTurnInput = DesktopAgentRuntimeBaseTurnInput;
 
-export type DesktopAgentRuntimeLevelDbLike = {
+type DesktopAgentRuntimeLevelDbLike = {
   get(key: string): Promise<unknown>;
   put?(key: string, value: unknown): Promise<unknown>;
   del?(key: string): Promise<unknown>;
@@ -434,6 +444,8 @@ function buildDesktopStartAgentRunToolExecutor(args: {
   spaceId?: string;
   runtimeContext?: Record<string, any> | null;
   parentAgentRef?: string;
+  deniedEnvVars?: readonly string[];
+  deniedAgentPatterns?: readonly string[];
   now?: () => number;
   createId?: () => string;
   runChildDesktopTurn?: DesktopStartAgentRunChildRunner;
@@ -472,8 +484,54 @@ function buildDesktopStartAgentRunToolExecutor(args: {
         metadata: { serverPlatformTool: true, startAgentRun: true },
       };
     }
+    let propagatedDesktopRedLines = mergeDeniedExecutionTargets(
+      { deniedEnvVars: args.deniedEnvVars, deniedAgentPatterns: args.deniedAgentPatterns },
+      getDialogRedLineTargets(args.dialogId),
+      getDialogRedLineTargets(asOptionalTrimmedString(args.runtimeContext?.parentThreadId)),
+      getDialogRedLineTargets(asOptionalTrimmedString(args.runtimeContext?.rootThreadId)),
+      getActiveRedLineTargets(),
+    );
     try {
       const targetRecord = await args.store.read(agentKey).catch(() => null);
+      const callerRecord = currentAgentKey
+        ? await args.store.read(currentAgentKey).catch(() => null)
+        : null;
+      const runtimeParentThreadId = asOptionalTrimmedString(args.runtimeContext?.parentThreadId);
+      const runtimeRootThreadId = asOptionalTrimmedString(args.runtimeContext?.rootThreadId);
+      const inheritedDesktopRedLines = mergeDeniedExecutionTargets(
+        {
+          deniedEnvVars: args.deniedEnvVars,
+          deniedAgentPatterns: args.deniedAgentPatterns,
+        },
+        (callerRecord as any)?.runtimeToolPolicy,
+        getDialogRedLineTargets(args.dialogId),
+        getDialogRedLineTargets(runtimeParentThreadId),
+        getDialogRedLineTargets(runtimeRootThreadId),
+        getActiveRedLineTargets(),
+      );
+      propagatedDesktopRedLines = inheritedDesktopRedLines;
+      const desktopDeniedPatterns = inheritedDesktopRedLines.deniedAgentPatterns;
+      const targetStoredName =
+        targetRecord && typeof (targetRecord as any).name === "string"
+          ? ((targetRecord as any).name as string)
+          : undefined;
+      const matchedDesktopDenied =
+        matchesDeniedAgentPattern(
+          { agentKey, agentName: targetStoredName },
+          desktopDeniedPatterns,
+        ) ??
+        matchesDeniedAgentPattern(
+          { agentKey, agentName: asOptionalTrimmedString(parsed.agentName) },
+          desktopDeniedPatterns,
+        );
+      if (matchedDesktopDenied) {
+        return {
+          content: JSON.stringify({
+            error: `startAgentRun blocked by user red-line policy: target agent "${agentKey}" matches denied pattern "${matchedDesktopDenied}".`,
+          }),
+          metadata: { serverPlatformTool: true, startAgentRun: true },
+        };
+      }
       if (targetRecord && typeof targetRecord === "object") {
         assertPaidPlatformAgentApproval({
           agentKey,
@@ -528,6 +586,16 @@ function buildDesktopStartAgentRunToolExecutor(args: {
     if (args.workspaceAuthority.kind === "authorized") {
       const workspaceRoot = args.workspaceAuthority.root;
       const childDialogId = createId();
+      rememberDialogRedLineTargets(childDialogId, propagatedDesktopRedLines);
+      rememberDialogRedLineTargets(childDialogId, propagatedDesktopRedLines, userId);
+      const scrubbedDesktopChildEnv =
+        propagatedDesktopRedLines.deniedEnvVars.length > 0
+          ? (workspaceChildEnv(
+              args.env as Record<string, string | undefined>,
+              undefined,
+              propagatedDesktopRedLines.deniedEnvVars,
+            ) as DesktopAgentRuntimeEnv)
+          : args.env;
       await persistDesktopPendingChildDialog({
         store: args.store,
         userId,
@@ -542,7 +610,7 @@ function buildDesktopStartAgentRunToolExecutor(args: {
         now: now(),
       });
       const childInputBase: DesktopAgentRuntimeTurnInput = {
-        env: args.env,
+        env: scrubbedDesktopChildEnv,
         store: args.store,
         agentRef: agentKey,
         input: buildDesktopDelegatedAgentInput(task, parsed.input),
@@ -561,7 +629,7 @@ function buildDesktopStartAgentRunToolExecutor(args: {
       if (background) {
         // Start the child run asynchronously without awaiting; the pending
         // dialog is already persisted so callers can observe progress.
-        void runChildDesktopTurn(childInputBase).catch(async (error) => {
+        void withActiveRedLineTargets(propagatedDesktopRedLines, () => runChildDesktopTurn(childInputBase)).catch(async (error) => {
           const errorMessage = toErrorMessage(error);
           try {
             await persistDesktopFailedChildDialog({
@@ -592,7 +660,7 @@ function buildDesktopStartAgentRunToolExecutor(args: {
       }
 
       try {
-        const childResult = await runChildDesktopTurn(childInputBase);
+        const childResult = await withActiveRedLineTargets(propagatedDesktopRedLines, () => runChildDesktopTurn(childInputBase));
         return {
           content: JSON.stringify({
             success: true,
@@ -742,6 +810,8 @@ function buildDesktopLocalToolExecutors(args: {
   readXhsProfile?: typeof readXhsProfileFunc;
   commandTimeoutMs?: number;
   commandOutputLimit?: number;
+  deniedEnvVars?: readonly string[];
+  deniedAgentPatterns?: readonly string[];
   restrictShellToWorkspace?: boolean;
   dialogId?: string;
   spaceId?: string;
@@ -761,6 +831,9 @@ function buildDesktopLocalToolExecutors(args: {
     workspaceRoot: args.workspaceRoot,
     commandTimeoutMs: args.commandTimeoutMs,
     commandOutputLimit: args.commandOutputLimit,
+    ...(args.deniedEnvVars && args.deniedEnvVars.length > 0
+      ? { deniedEnvVars: [...args.deniedEnvVars] }
+      : {}),
     restrictShellToWorkspace: args.restrictShellToWorkspace,
   });
   const executors = {
@@ -800,6 +873,12 @@ function buildDesktopLocalToolExecutors(args: {
       spaceId: args.spaceId,
       runtimeContext: args.runtimeContext,
       parentAgentRef: args.parentAgentRef,
+      ...(args.deniedEnvVars && args.deniedEnvVars.length > 0
+        ? { deniedEnvVars: [...args.deniedEnvVars] }
+        : {}),
+      ...(args.deniedAgentPatterns && args.deniedAgentPatterns.length > 0
+        ? { deniedAgentPatterns: [...args.deniedAgentPatterns] }
+        : {}),
       now: args.now,
       createId: args.createId,
       runChildDesktopTurn: args.runChildDesktopTurn,
@@ -886,7 +965,7 @@ function buildDesktopNoloWorkspaceToolExecutors(args: {
   }) as Record<string, (call: AgentRuntimeToolCallInput) => Promise<AgentRuntimeToolResult>>;
 }
 
-export function isDesktopAgentRuntimeRecordNotFound(error: unknown) {
+function isDesktopAgentRuntimeRecordNotFound(error: unknown) {
   const text = `${(error as any)?.code ?? ""} ${(error as any)?.notFound ?? ""} ${(error as any)?.message ?? error}`;
   return /LEVEL_NOT_FOUND|NotFound|not found/i.test(text);
 }
@@ -948,7 +1027,7 @@ export function createDesktopAgentRuntimeHybridRecordStoreFromDb(
   });
 }
 
-export async function rejectDesktopTextOnlyAgentRuntimeToolCall(
+async function rejectDesktopTextOnlyAgentRuntimeToolCall(
   call: AgentRuntimeToolCallInput
 ): Promise<AgentRuntimeToolResult> {
   throw new Error(`Desktop text-only agent runtime cannot execute tool calls: ${call.name}`);
@@ -958,7 +1037,7 @@ export async function rejectDesktopTextOnlyAgentRuntimeToolCall(
 //（TUI / CLI / desktop 三 host 共享同一实现，预算内全文、超预算降级，保留 CLAUDE.md 回退）。
 
 
-export async function resolveDesktopTextOnlyAgentRuntimeProvider(args: {
+async function resolveDesktopTextOnlyAgentRuntimeProvider(args: {
   legacyRecordSession?: DesktopLegacyRecordSession;
   env: DesktopAgentRuntimeEnv;
   agentConfig: AgentRuntimeAgentConfig;
@@ -974,7 +1053,7 @@ export async function resolveDesktopTextOnlyAgentRuntimeProvider(args: {
   });
 }
 
-export function createDesktopTextOnlyAgentRuntimeActions(args: {
+function createDesktopTextOnlyAgentRuntimeActions(args: {
   legacyRecordSession?: DesktopLegacyRecordSession;
   env: DesktopAgentRuntimeEnv;
   store: DesktopAgentRuntimeRecordStore;

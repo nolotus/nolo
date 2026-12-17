@@ -202,21 +202,11 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     isLoggedIn &&
     ((contentKeyType === "page" && !!pageEntity) ||
       (contentKeyType === "dialog" && !!dialogEntity));
-  // Favorites feature retired; keep flags false for backward-compat return shape.
-  const showAgentFavoriteButton = false;
-  const showContentFavoriteButton = false;
-
   const objectAssistantLabels = useMemo(
     () =>
       getObjectAssistantLabels((key, fallback) => t(key, fallback as string), contentKeyType, isMac),
     [contentKeyType, isMac, t],
   );
-
-  const isAgentFavorited = false;
-  const toggleAgentFavorite = async (_event?: React.MouseEvent) => {};
-  const showFavoriteButton = false;
-  const isFavorited = false;
-  const toggleFavoriteOnPage = toggleAgentFavorite;
 
   const { open, close, isOpen, currentId } = useRightSidebar();
   const appAssistantId = routeAppKey
@@ -338,8 +328,6 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
   const hasMobileOverflowActions =
     !!(deleteContext && deleteKey) ||
     showShareButton ||
-    showAgentFavoriteButton ||
-    showContentFavoriteButton ||
     !!(canEditPageContent && pageKey) ||
     contentKeyType === "meta";
 
@@ -734,18 +722,11 @@ const handleOpenDeleteConfirm = useCallback(async () => {
     showAgentDeleteButton,
     objectAssistantKind,
     showObjectAssistantAction,
-    showAgentFavoriteButton,
-    showContentFavoriteButton,
-    showFavoriteButton,
     showShareButton,
     isFileContent,
     showFileDetailsButton,
     objectAssistantLabels,
     isObjectAssistantOpen,
-    isAgentFavorited,
-    toggleAgentFavorite,
-    isFavorited,
-    toggleFavoriteOnPage,
     currentDialog,
     isFileDetailsOpen,
     deleteContext,

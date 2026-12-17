@@ -741,9 +741,6 @@ export const messageInputStyles = stylex.create({
     animationDuration: "0.2s",
     animationTimingFunction: "ease",
   },
-  indicatorText: {
-    fontWeight: 500,
-  },
   counter: {
     position: "absolute",
     bottom: "12px",

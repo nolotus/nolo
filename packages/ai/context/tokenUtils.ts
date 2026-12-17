@@ -91,3 +91,33 @@ export const isTokenUsageWarning = (usedPercent: number): boolean => {
 export const isTokenUsageCritical = (usedPercent: number): boolean => {
     return usedPercent > 60; // 超过 60% 可能影响对话历史
 };
+
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * 按最大 UTF-16 码元数从头部截断，绝不在代理对中间切开（避免孤立高代理项破坏上游 UTF-8/JSON）。
+ */
+export const sliceUtf16SafeHead = (text: string, maxCodeUnits: number): string => {
+    if (!text || !Number.isFinite(maxCodeUnits) || maxCodeUnits <= 0) return "";
+    const end = Math.min(text.length, Math.floor(maxCodeUnits));
+    if (end <= 0) return "";
+    if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+        return text.slice(0, end - 1);
+    }
+    return text.slice(0, end);
+};
+
+/**
+ * 按最大 UTF-16 码元数从尾部截断，绝不在代理对中间切开（避免孤立低代理项破坏上游 UTF-8/JSON）。
+ */
+export const sliceUtf16SafeTail = (text: string, maxCodeUnits: number): string => {
+    if (!text || !Number.isFinite(maxCodeUnits) || maxCodeUnits <= 0) return "";
+    const keep = Math.min(text.length, Math.floor(maxCodeUnits));
+    if (keep <= 0) return "";
+    const start = text.length - keep;
+    if (start > 0 && isHighSurrogate(text.charCodeAt(start - 1)) && isLowSurrogate(text.charCodeAt(start))) {
+        return text.slice(start + 1);
+    }
+    return text.slice(start);
+};

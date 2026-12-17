@@ -3,13 +3,6 @@
 // web 的 redux 版 classifyQuickChatIntent 与 CLI 的 autoModelRouter
 // 都基于这里的纯函数实现自己的调用通道。
 
-/** 分类器使用的小模型（平台代理）。 */
-export const INTENT_MODEL = "deepseek-flash";
-export const INTENT_PROVIDER = "nolo";
-
-/** 分类器 LLM 调用超时（ms），超时后走 fallback。 */
-export const QUICK_CHAT_INTENT_TIMEOUT_MS = 4000;
-
 /** 短问候/闲聊的最大字符数。超过则走 LLM 分类。 */
 const SHORT_GREETING_MAX_LENGTH = 20;
 

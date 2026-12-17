@@ -1,10 +1,31 @@
 import type { XhsParsedProfileUrl, XhsParsedNoteUrl } from "./types";
 
 const PROFILE_RE =
-  /(?:(?:https?:\/\/)?(?:www\.)?xiaohongshu\.com)?\/user\/profile\/([a-f0-9]{24})(?:\?[^#]*)?/i;
+  /^(?:(?:https?:\/\/)?(?:www\.)?xiaohongshu\.com)?\/user\/profile\/([a-f0-9]{24})\/?(?:\?[^#]*)?(?:#.*)?$/i;
 
 const NOTE_RE =
-  /(?:(?:https?:\/\/)?(?:www\.)?xiaohongshu\.com)?\/(?:explore|discovery\/item)\/([a-f0-9]{24})(?:\?[^#]*)?/i;
+  /^(?:(?:https?:\/\/)?(?:www\.)?xiaohongshu\.com)?\/(?:explore|discovery\/item)\/([a-f0-9]{24})\/?(?:\?[^#]*)?(?:#.*)?$/i;
+
+function extractXhsQueryParams(trimmedInput: string): {
+  xsecToken?: string;
+  xsecSource?: string;
+} {
+  try {
+    const normalized = /^https?:\/\//i.test(trimmedInput)
+      ? trimmedInput
+      : trimmedInput.startsWith("/")
+        ? `https://www.xiaohongshu.com${trimmedInput}`
+        : `https://${trimmedInput}`;
+    const urlObj = new URL(normalized);
+    return {
+      xsecToken: urlObj.searchParams.get("xsec_token") ?? undefined,
+      xsecSource: urlObj.searchParams.get("xsec_source") ?? undefined,
+    };
+  } catch {
+    // The anchored regex already accepted path-like input; keep canonical navigation.
+    return {};
+  }
+}
 
 /**
  * Parse a XHS profile URL and return userId + canonical URL.
@@ -12,22 +33,14 @@ const NOTE_RE =
  * The xsecToken query param is preserved in the result for internal navigation only.
  */
 export function parseXhsProfileUrl(input: string): XhsParsedProfileUrl {
-  const match = input.match(PROFILE_RE);
+  const trimmed = input.trim();
+  const match = trimmed.match(PROFILE_RE);
   if (!match) {
     throw new Error(`Invalid XHS profile URL: ${input}`);
   }
   const userId = match[1];
   const canonicalUrl = `https://www.xiaohongshu.com/user/profile/${userId}`;
-
-  let xsecToken: string | undefined;
-  let xsecSource: string | undefined;
-  try {
-    const urlObj = new URL(input.startsWith("http") ? input : `https://www.xiaohongshu.com${input}`);
-    xsecToken = urlObj.searchParams.get("xsec_token") ?? undefined;
-    xsecSource = urlObj.searchParams.get("xsec_source") ?? undefined;
-  } catch {
-    // The regex validation above already accepted path-like input; keep canonical navigation.
-  }
+  const { xsecToken, xsecSource } = extractXhsQueryParams(trimmed);
 
   const navigationUrl = new URL(canonicalUrl);
   if (xsecToken) navigationUrl.searchParams.set("xsec_token", xsecToken);
@@ -47,22 +60,13 @@ export function parseXhsProfileUrl(input: string): XhsParsedProfileUrl {
  * The xsecToken query param is preserved in the result for internal use only.
  */
 export function parseXhsNoteUrl(input: string): XhsParsedNoteUrl {
-  const match = input.match(NOTE_RE);
+  const trimmed = input.trim();
+  const match = trimmed.match(NOTE_RE);
   if (!match) {
     throw new Error(`Invalid XHS note URL: ${input}`);
   }
   const noteId = match[1];
-
-  // Extract xsec_token if present (internal use only)
-  let xsecToken: string | undefined;
-  let xsecSource: string | undefined;
-  try {
-    const urlObj = new URL(input.startsWith("http") ? input : `https://www.xiaohongshu.com${input}`);
-    xsecToken = urlObj.searchParams.get("xsec_token") ?? undefined;
-    xsecSource = urlObj.searchParams.get("xsec_source") ?? undefined;
-  } catch {
-    // ignore parse errors
-  }
+  const { xsecToken, xsecSource } = extractXhsQueryParams(trimmed);
 
   return {
     noteId,

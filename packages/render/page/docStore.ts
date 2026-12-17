@@ -630,18 +630,10 @@ export function getSnapshot(): number {
   return version;
 }
 
-/**
- * Subscribe to the whole doc state. Prefer `useDocField` for scoped reads to
- * avoid re-rendering on unrelated field changes.
- */
+/** Subscribe to the doc state. */
 export function useDocState(): DocState {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return getDocState();
-}
-
-export function useDocField<T>(selector: (s: DocState) => T): T {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return selector(state);
 }
 
 export function resetDocStoreForTests(): void {

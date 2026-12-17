@@ -285,15 +285,6 @@ export const hasImageInMessages = (messages: any[]): boolean => {
     });
 };
 
-/**
- * 图片输入 + 无视觉能力的拒绝判断。server/web 端 streamAgentChatTurn 有两处
- * 相同的 if 块（quick-chat 请求构造前 + 正常 turn 请求构造前），抽成共享判断。
- *
- * 返回值：需要拒绝时返回拒绝文案；不需要时返回 null。调用方负责 setLoopStopReason
- * + rejectWithValue（redux thunk 上下文留在调用方）。
- */
-export const REJECT_NO_VISION_MESSAGE = "当前 Agent 不支持图片输入，请改用文本或文档。";
-
 /** 根据 pendingFiles 和 currentInputMap 构造“当前输入上下文”字符串 */
 export const formatCurrentInputContext = (
     pendingFiles: PendingFile[],

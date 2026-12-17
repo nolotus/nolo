@@ -20,7 +20,7 @@ export const createEmptyParagraph = () => ({
   children: [{ text: "" }],
 });
 
-export const ensureEditorContent = (
+const ensureEditorContent = (
   slateData: EditorContent | null | undefined
 ): EditorContent =>
   Array.isArray(slateData) && slateData.length > 0

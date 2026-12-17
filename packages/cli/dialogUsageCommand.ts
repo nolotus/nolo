@@ -384,7 +384,9 @@ export async function runDialogUsageCommand(
     output.write("[nolo] dialog usage requires login. Run `nolo login`.\n");
     return 1;
   }
-  const dialogId = dialogKey.startsWith("dialog-") ? extractCustomId(dialogKey) : dialogKey;
+  const dialogId =
+    parseDialogKey(dialogKey)?.dialogId ??
+    (dialogKey.startsWith("dialog-") ? extractCustomId(dialogKey) : dialogKey);
   const collected = await collectDialogUsageRecords(args, deps, { dialogKey, dialogId });
   collected.records.sort(
     (a, b) =>

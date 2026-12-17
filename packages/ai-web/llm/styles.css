@@ -58,11 +58,6 @@
             background-color: var(--backgroundSelected);
           }
 
-          /* 可编辑状态特别标识（可选） */
-          .agent-chip-wrapper.editable {
-            /* 可以加一点特别的样式，比如边框色不同，但目前统一处理更简洁 */
-          }
-
           .agent-chip-label {
             display: inline-flex;
             align-items: center;

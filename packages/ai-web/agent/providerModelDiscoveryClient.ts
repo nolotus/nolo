@@ -108,9 +108,9 @@ export async function fetchDiscoveredModels(
     const onExternalAbort = () => controller.abort();
     args.signal?.addEventListener("abort", onExternalAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), 20_000);
-    let res: Response;
+    let body: Record<string, unknown>;
     try {
-      res = await fetchImpl(`${base}/api/agents/providers/discover-models`, {
+      const res = await fetchImpl(`${base}/api/agents/providers/discover-models`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -119,12 +119,12 @@ export async function fetchDiscoveredModels(
         body: JSON.stringify({ presetId: args.presetId }),
         signal: controller.signal,
       });
+      if (!res.ok) return null;
+      body = (await res.json()) as Record<string, unknown>;
     } finally {
       clearTimeout(timer);
       args.signal?.removeEventListener("abort", onExternalAbort);
     }
-    if (!res.ok) return null;
-    const body = (await res.json()) as Record<string, unknown>;
     if (body.ok !== true) return null;
     const models = Array.isArray(body.models)
       ? body.models.flatMap((raw): DiscoveredModelOption[] => {
@@ -141,7 +141,7 @@ export async function fetchDiscoveredModels(
     return {
       source: body.source === "live" ? "live" : "static",
       models,
-      ...(body.source === "live" && typeof body.observedAt === "number"
+      ...(body.source === "live" && typeof body.observedAt === "number" && Number.isFinite(body.observedAt)
         ? { observedAt: body.observedAt }
         : {}),
       ...(body.truncated === true ? { truncated: true } : {}),

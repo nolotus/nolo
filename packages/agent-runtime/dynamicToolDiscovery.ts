@@ -76,7 +76,7 @@ export function buildDynamicDiscoverToolsSchema(coldTools: readonly unknown[]) {
     function: {
       name: DYNAMIC_DISCOVER_TOOLS_NAME,
       description:
-        `加载未预装工具 schema（调用后下轮可用，禁猜参或用 execShell 绕道）：${catalogLines.join("、")}`,
+        `加载未预装工具 schema（已在当前可调用列表中的工具直接调用；仅未加载工具才调用本工具，调用后下轮可用，禁猜参或用 execShell 绕道）：${catalogLines.join("、")}`,
       parameters: {
         type: "object",
         properties: {

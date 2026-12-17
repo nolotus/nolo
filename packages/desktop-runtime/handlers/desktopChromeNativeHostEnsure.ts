@@ -1,3 +1,4 @@
+import { toErrorMessage } from "core/errorMessage";
 import { connectorRootFromHere } from "./desktopConnectorRoot";
 import {
   NATIVE_HOST_SUPPORTED_PLATFORMS,
@@ -21,10 +22,6 @@ export type NativeHostAutoInstallResult = {
   installs: Array<{ browser: string } & Record<string, unknown>>;
   errors: Array<{ browser: string; message: string }>;
 };
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Decides whether start-up may register the native host, and where the connector tree is. Kept pure so
@@ -57,7 +54,7 @@ export function planNativeHostAutoInstall({
   try {
     root = connectorRoot ?? connectorRootFromHere();
   } catch (error) {
-    return { run: false, reason: errorMessage(error) };
+    return { run: false, reason: toErrorMessage(error) };
   }
   const throwaway = isThrowawayCheckout(root);
   if (throwaway) {

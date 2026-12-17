@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { RESOURCE_KINDS, ResourceKindSchema, type ResourceKind } from "./resourceRef";
+import { ResourceKindSchema, type ResourceKind } from "./resourceRef";
 
 export const SSR_INITIAL_PATH_HYDRATION = "initialPath";
 export const NOLO_REACT_UI_RUNTIMES = ["react", "preact-compat"] as const;
@@ -30,15 +30,9 @@ export const RESOURCE_KIND_OPERATIONS = {
   agent: ["read", "invoke"],
   dialog: ["read", "append"],
   automation: ["read", "trigger"],
-  /** Read-only document collection: `query` lists page entries, `read` fetches one page body. */
-  space: ["read", "query"],
+  /** Space collection: defaults to read-only (`read`, `query`), with explicit opt-in `write` for file uploads. */
+  space: ["read", "query", "write"],
 } as const satisfies Record<ResourceKind, readonly string[]>;
-
-export type ResourceOperationForKind<K extends ResourceKind> =
-  (typeof RESOURCE_KIND_OPERATIONS)[K][number];
-
-export type ResourceOperation =
-  (typeof RESOURCE_KIND_OPERATIONS)[ResourceKind][number];
 
 export function isValidOperationForKind(kind: ResourceKind, operation: string): boolean {
   const allowed = RESOURCE_KIND_OPERATIONS[kind] as readonly string[];
@@ -116,8 +110,18 @@ export const ResourceTemplateSchema = v.pipe(
         v.array(v.record(v.string(), v.unknown())),
         v.maxLength(APP_MANIFEST_TEMPLATE_MAX_SEED_ROWS),
         v.check(
-          (rows) => new TextEncoder().encode(JSON.stringify(rows)).byteLength <= APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES,
-          `template seedRows cannot exceed ${APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES} bytes`,
+          (rows) => {
+            try {
+              const serialized = JSON.stringify(rows);
+              return (
+                typeof serialized === "string" &&
+                new TextEncoder().encode(serialized).byteLength <= APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES
+              );
+            } catch {
+              return false;
+            }
+          },
+          `template seedRows must be JSON-serializable and cannot exceed ${APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES} bytes`,
         ),
       ),
     ),
@@ -180,12 +184,23 @@ const NoloAppRouteLocaleSchema = v.strictObject({
   image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
 });
 
+const SafeAppRoutePathSchema = v.pipe(
+  v.string(),
+  v.minLength(1),
+  v.maxLength(256),
+  v.startsWith("/"),
+  v.check(
+    (p) => !p.startsWith("//") && !/[\\\x00-\x1f\x7f]/.test(p),
+    "Route path must be a safe same-origin path without protocol-relative prefix or control characters",
+  ),
+);
+
 const NoloAppRouteSchema = v.strictObject({
-  path: v.pipe(v.string(), v.minLength(1), v.maxLength(256), v.startsWith("/")),
+  path: SafeAppRoutePathSchema,
   title: v.optional(v.pipe(v.string(), v.maxLength(256))),
   description: v.optional(v.pipe(v.string(), v.maxLength(512))),
   image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
-  canonicalPath: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256), v.startsWith("/"))),
+  canonicalPath: v.optional(SafeAppRoutePathSchema),
   locales: v.optional(
     v.pipe(
       v.record(v.pipe(v.string(), v.minLength(2), v.maxLength(32)), NoloAppRouteLocaleSchema),
@@ -231,8 +246,6 @@ export const AppAnalyticsManifestSchema = v.union([
     ),
   }),
 ]);
-
-export type AppAnalyticsManifest = v.InferOutput<typeof AppAnalyticsManifestSchema>;
 
 export function resolveManifestAnalyticsConfig(manifest?: Pick<AppResourceManifest, "analytics"> | null): {
   enabled: boolean;

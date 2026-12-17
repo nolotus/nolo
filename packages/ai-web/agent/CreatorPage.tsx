@@ -100,7 +100,6 @@ const CreatorPage: React.FC = () => {
         userId: cleanUserId,
         limit: 100,
         sortBy: "newest",
-        reloadMode: "catalog",
     });
 
     // 确定展示名称：优先从用户资料中提取，再从智能体元数据中提取，最后用 ID 兜底

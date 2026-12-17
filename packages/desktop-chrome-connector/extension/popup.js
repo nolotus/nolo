@@ -5,7 +5,8 @@
  * Every string comes from `_locales` so the popup follows the browser language; the literals here are
  * only fallbacks for a missing key. The popup reads no page data and performs no actions.
  */
-const t = (key, fallback) => chrome?.i18n?.getMessage?.(key) || fallback;
+const t = (key, fallback, substitutions) =>
+  chrome?.i18n?.getMessage?.(key, substitutions) || fallback;
 
 const dot = document.getElementById("dot");
 const state = document.getElementById("state");
@@ -48,7 +49,7 @@ async function render() {
     }
     renderDisconnected();
   } catch (error) {
-    renderDisconnected(chrome?.i18n?.getMessage?.("popupStatusError", [String(error?.message ?? error)]) || `Could not read connection status: ${String(error?.message ?? error)}`);
+    renderDisconnected(t("popupStatusError", `Could not read connection status: ${String(error?.message ?? error)}`, [String(error?.message ?? error)]));
   }
 }
 
@@ -73,10 +74,25 @@ async function renderSessionTrust() {
     box.hidden = false;
     if (label) label.textContent = t("popupSessionTrust", `Session trust active for ${live.length} site control(s). They will not ask again until the browser closes.`, [String(live.length)]);
     if (revoke) {
+      revoke.disabled = false;
       revoke.textContent = t("popupRevokeTrust", "Revoke session trust");
       revoke.onclick = async () => {
-        try { await chrome.runtime.sendMessage({ type: "revoke_session_trust" }); } catch {}
-        box.hidden = true;
+        if (revoke.disabled) return;
+        revoke.disabled = true;
+        try {
+          const result = await chrome.runtime.sendMessage({ type: "revoke_session_trust" });
+          if (result && result.ok === false) {
+            throw new Error(String(result.error || "revoke_failed"));
+          }
+          box.hidden = true;
+        } catch (error) {
+          revoke.disabled = false;
+          hint.textContent = t(
+            "popupStatusError",
+            `Could not revoke session trust: ${String(error?.message ?? error)}`,
+            [String(error?.message ?? error)],
+          );
+        }
       };
     }
   } catch {}

@@ -70,6 +70,10 @@ export interface RememberMemoryInput {
    * 未传或空串时保持独立记录行为。
    */
   topicKey?: string | null;
+  /** Optional retrieval scope (e.g. "global", "project:bun-nolo", "machine:fedora"). */
+  retrievalScope?: string | null;
+  /** Optional ISO-8601 expiration timestamp; expired items are excluded from recall. */
+  expiresAt?: string | null;
   /**
    * Optional metadata from an external Portable Memory Exchange import.
    * Preserved on State/Evidence for round-trip fidelity without elevating
@@ -218,6 +222,12 @@ const resolveResidentGate = (input: {
   return { applied: true };
 };
 
+const ISO_8601_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/;
+
+export const isValidIso8601Timestamp = (raw: string): boolean =>
+  ISO_8601_TIMESTAMP_RE.test(raw) && Number.isFinite(Date.parse(raw));
+
 export const rememberMemory = async (
   input: RememberMemoryInput
 ): Promise<RememberMemoryResult> => {
@@ -226,6 +236,32 @@ export const rememberMemory = async (
     throw new Error("rememberMemory: content is required");
   }
   const topicKey = normalizeTopicKey(input.topicKey);
+  if (
+    input.retrievalScope !== undefined &&
+    input.retrievalScope !== null &&
+    typeof input.retrievalScope !== "string"
+  ) {
+    throw new Error("rememberMemory: retrievalScope must be a string");
+  }
+  const retrievalScope =
+    typeof input.retrievalScope === "string" && input.retrievalScope.trim().length > 0
+      ? input.retrievalScope.trim().toLowerCase()
+      : undefined;
+  if (
+    input.expiresAt !== undefined &&
+    input.expiresAt !== null &&
+    typeof input.expiresAt !== "string"
+  ) {
+    throw new Error("rememberMemory: expiresAt must be a valid ISO-8601 timestamp");
+  }
+  const rawExpiresAt =
+    typeof input.expiresAt === "string" && input.expiresAt.trim().length > 0
+      ? input.expiresAt.trim()
+      : undefined;
+  if (rawExpiresAt !== undefined && !isValidIso8601Timestamp(rawExpiresAt)) {
+    throw new Error("rememberMemory: expiresAt must be a valid ISO-8601 timestamp");
+  }
+  const expiresAt = rawExpiresAt;
 
   const scope = input.scope ?? "auto";
   let targets: ReturnType<typeof resolveScopedMemoryTargets>;
@@ -310,6 +346,8 @@ export const rememberMemory = async (
         sourceKind: explicitUserDirective ? "explicit-user-directive" : "agent-tool",
         sourceDialogId: input.dialogId ?? undefined,
         ...(topicKey ? { topicKey } : {}),
+        ...(retrievalScope ? { scope: retrievalScope } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
         ...(input.externalImport
           ? {
               externalImport: {

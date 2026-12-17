@@ -567,6 +567,9 @@ export class ReadOnlySandboxExecutor {
       if (rootHandle && rootHandle.fd >= 0) {
         try { closeSync(rootHandle.fd); } catch { /* already closed */ }
       }
+      if (targetProof && targetProof.fd >= 0) {
+        try { closeSync(targetProof.fd); } catch { /* already closed */ }
+      }
       releaseAdmission();
       // A missing leaf is a normal "no such file", not a containment failure.
       const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";

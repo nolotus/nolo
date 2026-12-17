@@ -1,124 +1,4 @@
-/* Modals — BaseModal, ConfirmModal, Dialog, ActionModal, Previews */
-
-/* ── BaseActionModal ─────────────────────────────────── */
-
-.action-modal-container {
-          display: flex;
-          flex-direction: column;
-          background-color: var(--backgroundGhost);
-          backdrop-filter: blur(8px);
-          -webkit-backdrop-filter: blur(8px);
-          border-radius: var(--radius-md);
-          box-shadow:
-            0 0 0 1px var(--borderLight),
-            0 24px 48px -12px rgba(0, 0, 0, 0.18),
-            inset 0 1px 0 rgba(255, 255, 255, 0.6);
-          border: none;
-          max-height: 90vh;
-          max-width: 90vw;
-          overflow: hidden;
-        }
-
-        :global(.base-action-modal-root.status-error) .action-modal-container {
-          box-shadow:
-            0 0 0 1px color-mix(in srgb, var(--error) 16%, var(--borderLight)),
-            0 28px 56px -18px rgba(0, 0, 0, 0.22),
-            inset 0 1px 0 rgba(255, 255, 255, 0.48);
-        }
-
-        [data-theme="dark"] .action-modal-container {
-            box-shadow:
-              0 0 0 1px var(--border),
-              0 24px 48px -12px rgba(0, 0, 0, 0.4),
-              inset 0 1px 0 rgba(255, 255, 255, 0.08);
-          }
-
-.action-modal-header {
-          padding: var(--space-6) var(--space-6) var(--space-2);
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: var(--space-4);
-          flex-shrink: 0;
-        }
-
-.title-wrapper {
-          display: flex;
-          align-items: center;
-          gap: var(--space-3);
-          color: var(--text);
-        }
-
-        .title-icon {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 28px;
-          height: 28px;
-          border-radius: 999px;
-          background: color-mix(in srgb, currentColor 10%, transparent);
-          box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
-          flex-shrink: 0;
-        }
-
-        :global(.base-action-modal-root.status-error) .title-wrapper {
-          color: var(--error);
-        }
-        :global(.base-action-modal-root.status-warning) .title-wrapper {
-          color: var(--warning);
-        }
-        :global(.base-action-modal-root.status-success) .title-wrapper {
-          color: var(--success);
-        }
-        :global(.base-action-modal-root.status-info) .title-wrapper {
-          color: var(--info);
-        }
-
-        .modal-title {
-          margin: 0;
-          font-size: var(--fontSize-lg);
-          font-weight: 600;
-          line-height: var(--leading-normal);
-          letter-spacing: -0.01em;
-        }
-
-.action-modal-body {
-          padding: var(--space-2) var(--space-6) var(--space-6);
-          flex: 1;
-          overflow-y: auto;
-          color: var(--textSecondary);
-          font-size: var(--fontSize-base);
-          line-height: var(--leading-relaxed);
-        }
-
-.action-modal-actions {
-          padding: 0 var(--space-6) var(--space-6);
-          display: flex;
-          justify-content: flex-end;
-          align-items: center;
-          gap: var(--space-3);
-          flex-shrink: 0;
-          flex-wrap: wrap;
-        }
-
-        @media (max-width: 640px) {
-          .action-modal-container {
-            width: 92vw !important;
-            border-radius: var(--radius-md);
-          }
-
-          .action-modal-header {
-            padding: var(--space-5) var(--space-5) var(--space-2);
-          }
-
-          .action-modal-body {
-            padding: var(--space-2) var(--space-5) var(--space-5);
-          }
-
-          .action-modal-actions {
-            padding: 0 var(--space-5) var(--space-5);
-          }
-        }
+/* Modals — BaseModal, ConfirmModal, Dialog, Previews */
 
 /* ── BaseModal ───────────────────────────────────────── */
 
@@ -184,29 +64,11 @@
         /* When a consumer paints its own background / border-radius /
            border / box-shadow, the outer .modal__content must stay
            visually transparent so the two layers don't double-paint
-           corners. Dialog and BaseActionModal both qualify. */
-        .modal__content.c-dialogRoot,
-        .modal__content.base-action-modal-root {
+           corners. */
+        .modal__content.c-dialogRoot {
           background: transparent;
           border-radius: 0;
           box-shadow: none;
-        }
-
-        /* BaseActionModal owns its own (tighter) enter/exit animation,
-           and its wrapper does not carry a border-radius. */
-        .modal__content.base-action-modal-root {
-          transform: translateY(10px) scale(0.985);
-          transition:
-            opacity 140ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-            transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-        }
-
-        .modal--open .modal__content.base-action-modal-root {
-          transform: translateY(0) scale(1);
-          transition:
-            opacity 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-            transform 200ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-          transition-delay: 0ms;
         }
 
         /* ========= 响应式与交互细节 ========= */

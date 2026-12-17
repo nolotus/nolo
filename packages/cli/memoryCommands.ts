@@ -14,12 +14,14 @@ const VALUE_FLAGS = new Set([
   "--content",
   "--cursor",
   "--dialog-id",
+  "--expires-at",
   "--facet",
   "--id",
   "--ids",
   "--kind",
   "--limit",
   "--pattern-prefix",
+  "--retrieval-scope",
   "--scope",
   "--server",
   "--server-url",
@@ -404,9 +406,11 @@ Options:
   --content <text>         The memory text to store (required).
   --kind <kind>            episodic / semantic / procedural (required).
   --scope <scope>          auto / user / space (default auto).
+  --retrieval-scope <tag>  Retrieval scope filter (e.g. global, project:bun-nolo, machine:fedora).
+  --expires-at <iso>       Optional ISO-8601 expiration timestamp.
   --dialog-id <id>         Attach to a dialog.
   --space <spaceId>        Store under a space (requires space membership).
-  --resident               Mark as a resident user preference (always injected into overlay; hard gate: user subject + explicit directive + ≤240 chars).
+  --resident               Mark as a resident user preference (sets source=user-directive; hard gate: user subject + ≤240 chars).
   --json                    Print machine-readable JSON.
   --server <url>            Prefer this server and include known Nolo peers.
   --token <jwt>             Override AUTH_TOKEN.
@@ -417,10 +421,12 @@ function buildRememberBody(args: string[]) {
   const content = readOption(args, "--content")?.trim();
   const kind = readOption(args, "--kind")?.trim();
   const scope = readOption(args, "--scope")?.trim();
+  const retrievalScope = readOption(args, "--retrieval-scope")?.trim();
+  const expiresAt = readOption(args, "--expires-at")?.trim();
   const dialogId = readOption(args, "--dialog-id")?.trim();
   const spaceIdRaw = readOption(args, "--space")?.trim();
   const resident = hasFlag(args, "--resident");
-  return { content, kind, scope, dialogId, spaceIdRaw, resident };
+  return { content, kind, scope, retrievalScope, expiresAt, dialogId, spaceIdRaw, resident };
 }
 
 const REMEMBER_KINDS = new Set(["episodic", "semantic", "procedural"]);
@@ -445,7 +451,7 @@ export async function runMemoryRememberCommand(
       return 1;
     }
 
-    const { content, kind, scope, dialogId, spaceIdRaw, resident } = buildRememberBody(args);
+    const { content, kind, scope, retrievalScope, expiresAt, dialogId, spaceIdRaw, resident } = buildRememberBody(args);
     if (!content) {
       output.write("[nolo] memory remember requires --content <text>; use --help for examples.\n");
       return 1;
@@ -469,10 +475,22 @@ export async function runMemoryRememberCommand(
       }
     }
 
+    const iso8601Re =
+      /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/;
+    if (expiresAt && (!iso8601Re.test(expiresAt) || !Number.isFinite(Date.parse(expiresAt)))) {
+      output.write(`[nolo] memory remember invalid --expires-at: ${expiresAt}\n`);
+      return 1;
+    }
+
     const body: Record<string, unknown> = { content, kind, scope: normalizedScope };
+    if (retrievalScope) body.retrievalScope = retrievalScope.toLowerCase();
+    if (expiresAt) body.expiresAt = expiresAt;
     if (dialogId) body.dialogId = dialogId;
     if (spaceId) body.spaceId = spaceId;
-    if (resident) body.resident = true;
+    if (resident) {
+      body.resident = true;
+      body.source = "user-directive";
+    }
 
     const wantJson = hasFlag(args, "--json");
     const fetchImpl = deps.fetchImpl ?? fetch;

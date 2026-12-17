@@ -108,9 +108,10 @@ export const updateDialogSummaryAction = async (
         }
 
         const agentId = getActiveDialogAgentId(dialogConfig);
-        const currentAgent = agentId ? applyBuiltinAgentRuntimeOverride(
-            agentId, (selectById(state, agentId) as Agent | undefined) ?? { dbKey: agentId },
-        ) as Agent : undefined;
+        const storedAgent = agentId ? (selectById(state, agentId) as Agent | undefined) : undefined;
+        const currentAgent = agentId
+            ? (applyBuiltinAgentRuntimeOverride(agentId, storedAgent ?? { dbKey: agentId }) as Agent)
+            : undefined;
         const session = thunkApi.extra?.accountSession?.getSnapshot();
         const account = session?.accounts?.find((entry: { userId: string }) => entry.userId === session.activeAccountId);
         const eligibility = { userId: session?.activeAccountId,
@@ -118,32 +119,16 @@ export const updateDialogSummaryAction = async (
             credits: account?.balance };
         const route = selectSummaryRoute(eligibility);
         const currentAvailable = !!currentAgent?.model && !!currentAgent?.provider && currentAgent.apiSource !== "cli";
-        let contextWindow = DEFAULT_CONTEXT_WINDOW;
-        {
-            // 选人必须与展示侧同一入口：activeAgentKey → primaryAgentKey → agentKeys[0]
-            //（历史数据里 primaryAgentKey 可能不等于 agentKeys[0]，硬编码 agentKeys[0] 会让
-            //   chip 算出的 ≥70% 与真正的压缩阈值用了两个 agent 的窗口）。
-            const agentId = getActiveDialogAgentId(dialogConfig);
-            const agent = agentId
-                ? (selectById(state, agentId) as Agent | undefined)
-                : undefined;
-            // agent 记录可能尚未进 entity adapter（内置 key 场景），override 对 undefined
-            // record 会抛 TypeError，所以必须先用 agent && 收口——旧代码的 agent?.model
-            // 就是这个防御，改窗口解析时不能丢。
-            const resolvedAgent =
-                agent && agentId
-                    ? applyBuiltinAgentRuntimeOverride(agentId, agent)
-                    : agent;
-            // 执行侧保守兜底；展示层不套默认值，未知窗口保持 unknown。
-            contextWindow = resolveAgentContextWindow({
-                model: resolvedAgent?.model,
-                provider: resolvedAgent?.provider,
-                agentKey: agentId,
-                agentName: resolvedAgent?.name,
-            }) ?? DEFAULT_CONTEXT_WINDOW;
-        }
-
-        contextWindow = args.contextWindow ?? contextWindow;
+        // 复用上方按 activeAgentKey → primaryAgentKey → agentKeys[0] 解析的 currentAgent；
+        // entity 记录未就绪时保持保守兜底，避免未入库 builtin key 静默抬高压缩阈值。
+        const windowAgent = storedAgent ? currentAgent : undefined;
+        const contextWindow = args.contextWindow ?? resolveAgentContextWindow({
+            model: windowAgent?.model,
+            provider: windowAgent?.provider,
+            apiKeyRef: windowAgent?.apiKeyRef,
+            agentKey: agentId ?? undefined,
+            agentName: windowAgent?.name,
+        }) ?? DEFAULT_CONTEXT_WINDOW;
 
         // 2. 获取消息
         const allMsgs =

@@ -1,12 +1,14 @@
-import type {
-  AuthorityBatchGetItem,
-  AuthorityBatchOperation,
-  AuthorityBatchWriter,
-  AuthorityIteratorOptions,
-  AuthorityStore,
+import {
+  authorityBacking,
+  type AuthorityBatchGetItem,
+  type AuthorityBatchOperation,
+  type AuthorityBatchWriter,
+  type AuthorityIteratorOptions,
+  type AuthorityStore,
 } from "./authorityStoreTypes";
 
 export type LegacyServerDb = {
+  readonly [authorityBacking]?: object;
   readonly location?: string;
   readonly status?: string;
   open(): Promise<void>;
@@ -33,6 +35,7 @@ export function createLegacyServerDb(store: AuthorityStore): LegacyServerDb {
   };
 
   return {
+    [authorityBacking]: store[authorityBacking] ?? store,
     [Symbol.for("nolo.authorityStore.backing")]: store,
     get location() {
       return store.location;

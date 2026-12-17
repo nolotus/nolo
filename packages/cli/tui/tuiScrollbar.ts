@@ -94,14 +94,22 @@ export function computeScrollbarGeometry(
   totalLines: number,
   scrollTop: number,
 ): ScrollbarGeometry | null {
-  if (visibleHeight <= 0 || totalLines <= visibleHeight) return null;
+  if (
+    !Number.isFinite(visibleHeight) ||
+    !Number.isFinite(totalLines) ||
+    visibleHeight <= 0 ||
+    totalLines <= visibleHeight
+  ) {
+    return null;
+  }
   const trackHeight = visibleHeight;
   const thumbSize = Math.max(
     1,
     Math.floor((visibleHeight * visibleHeight) / totalLines),
   );
   const maxScrollTop = totalLines - visibleHeight;
-  const clampedScrollTop = Math.max(0, Math.min(maxScrollTop, scrollTop));
+  const safeScrollTop = Number.isFinite(scrollTop) ? scrollTop : 0;
+  const clampedScrollTop = Math.max(0, Math.min(maxScrollTop, safeScrollTop));
   const thumbTop = Math.floor(
     (clampedScrollTop / maxScrollTop) * (trackHeight - thumbSize),
   );
@@ -138,6 +146,7 @@ export function scrollTopFromScrollbarDrag(
   visibleHeight: number,
   totalLines: number,
 ): number {
+  if (!Number.isFinite(rowIndex) || !Number.isFinite(grabOffset)) return 0;
   const geom = computeScrollbarGeometry(visibleHeight, totalLines, 0);
   if (!geom) return 0;
   const movableTrack = geom.trackHeight - geom.thumbSize;

@@ -158,7 +158,6 @@ export const WHITELISTED_APP_REDUX_CONSUMER_FILES: readonly string[] = [
   "packages/create/editor/LinkEditorPopover.tsx",
   "packages/create/editor/MentionList.tsx",
   "packages/create/editor/imageUpload.ts",
-  "packages/create/hooks/category.ts",
   "packages/create/space/CreateSpaceForm.tsx",
   "packages/create/space/SidebarAppDeleteDialog.tsx",
   "packages/create/space/SidebarItemMoreMenu.tsx",

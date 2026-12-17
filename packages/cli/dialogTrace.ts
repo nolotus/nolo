@@ -18,6 +18,7 @@ import { parseDialogKey } from "database/dialogKey";
 import { scrubSecrets } from "../agent-runtime/secretScrubber";
 import { sanitizeToolOutputText } from "../agent-runtime/toolOutputSanitizer";
 import { resolveModelTier } from "../ai/agent/dispatchSelectionPolicy";
+import { readCacheReadInputTokensOrNull } from "../ai/token/cacheTokenFields";
 
 /** 报告格式版本：字段增删都靠它区分，消费方（jq / Agent）据此兼容。 */
 export const DIALOG_TRACE_SCHEMA_VERSION = 1;
@@ -386,11 +387,17 @@ const emptyAggregate = (): UsageAggregate => ({
 
 const readUsageRecordCached = (
   record: Record<string, unknown>,
-): number | undefined =>
-  asCount(record.cache_read_input_tokens) ??
-  asCount(record.cached_tokens) ??
-  asCount(record.prompt_cache_hit_tokens) ??
-  asCount(asRecord(record.input_tokens_details)?.cached_tokens);
+): number | undefined => {
+  // 统一复用 ai/token/cacheTokenFields 单一真相源（覆盖 cache_read_input_tokens、
+  // prompt_cache_hit_tokens、input_tokens_details.cached_tokens 与
+  // prompt_tokens_details.cached_tokens，且非 0 优先），并保留顶层 cached_tokens 兼容。
+  const shared = readCacheReadInputTokensOrNull(record);
+  const topCached = asCount(record.cached_tokens);
+  if (shared !== null && shared > 0) return shared;
+  if (topCached !== undefined && topCached > 0) return topCached;
+  if (shared !== null) return shared;
+  return topCached;
+};
 
 const usageRecordModelOf = (record: Record<string, unknown>): string =>
   asString(record.model) ?? asString(record.billing_model) ?? "(unknown)";

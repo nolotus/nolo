@@ -27,6 +27,10 @@ import { cacheMergedUserDataThunk } from "database/actions/cacheMergedUserData";
 import { remove } from "database/dbSlice";
 import { isTombstoneRecord } from "database/tombstones";
 import { isAbortError } from "core/abortError";
+import {
+  getSSRPublicAgents,
+  setSSRPublicAgents,
+} from "ai/agent/publicAgentsSSRStore";
 
 /* -------------------------------------------------------------------------- */
 /* 类型定义                                                                   */
@@ -39,11 +43,11 @@ export interface UsePublicAgentsOptions
   /** Return list-card metadata only from remote public-agent APIs. */
   summary?: boolean;
   initialData?: Agent[];
-  reloadMode?: "preview" | "catalog";
 }
 
 interface PublicAgentsState {
   loading: boolean;
+  isRefreshing: boolean;
   error: Error | null;
   data: Agent[];
 }
@@ -52,8 +56,8 @@ interface PublicAgentsState {
 /* 删除策略：最低投入档——误删抑制开关                                          */
 /* -------------------------------------------------------------------------- */
 
-const PRUNE_LIMIT_MULTIPLIER = 5;
-const PRUNE_LIMIT_CAP = 500;
+// 对齐服务端 fetchPublicAgents 的 MAX_LIMIT=100，避免不同入口拼出 limit=500/100/30 打碎 HTTP/CDN 缓存键
+const REMOTE_CATALOG_LIMIT_CAP = 100;
 
 export function shouldPruneStalePublicAgentCache({
   searchName,
@@ -70,11 +74,28 @@ export function shouldPruneStalePublicAgentCache({
 // 远程请求超时：避免单次请求挂起到浏览器默认超时（数十秒）。
 const REMOTE_FETCH_TIMEOUT_MS = 8_000;
 
+function buildPublicAgentsQueryString(options: UsePublicAgentsOptions): string {
+  const params = new URLSearchParams();
+  if (options.imageOutputOnly) params.set("imageOutputOnly", "1");
+  if (typeof options.limit === "number") params.set("limit", String(options.limit));
+  if (typeof options.offset === "number" && options.offset > 0) {
+    params.set("offset", String(options.offset));
+  }
+  if (options.searchName) params.set("searchName", options.searchName);
+  if (options.sortBy) params.set("sortBy", options.sortBy);
+  if (typeof options.summary === "boolean") {
+    params.set("summary", options.summary ? "1" : "0");
+  }
+  if (options.toolName) params.set("toolName", options.toolName);
+  if (options.userId) params.set("userId", options.userId);
+  return params.toString();
+}
+
 async function fetchRemoteAgents(
   serverUrl: string,
   options: UsePublicAgentsOptions,
   signal?: AbortSignal
-): Promise<{ data: Agent[] }> {
+): Promise<{ data: Agent[]; hasMore?: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS);
   const onOuterAbort = () => controller.abort();
@@ -84,20 +105,31 @@ async function fetchRemoteAgents(
   } else {
     signal?.addEventListener("abort", onOuterAbort, { once: true });
   }
+  const baseUrl = serverUrl.replace(/\/+$/, "");
+  const queryString = buildPublicAgentsQueryString(options);
+  const getUrl = `${baseUrl}/api/v1/public/agents${queryString ? `?${queryString}` : ""}`;
   try {
-    const response = await fetch(`${serverUrl}/rpc/getPublicAgents`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(options),
+    let response = await fetch(getUrl, {
+      method: "GET",
       signal: controller.signal,
     });
+
+    // 兼容未升级到 GET /api/v1/public/agents 的旧版远端节点：仅 404 时回退 POST RPC
+    if (response.status === 404) {
+      response = await fetch(`${baseUrl}/rpc/getPublicAgents`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(options),
+        signal: controller.signal,
+      });
+    }
 
     if (!response.ok) {
       throw new Error(`Remote fetch failed with status ${response.status}`);
     }
 
     const data = await response.json();
-    return data as { data: Agent[] };
+    return data as { data: Agent[]; hasMore?: boolean };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onOuterAbort);
@@ -117,7 +149,6 @@ export function usePublicAgents({
   toolName,
   summary = false,
   initialData = [],
-  reloadMode = "catalog",
 }: UsePublicAgentsOptions = {}) {
   // Public-agent discovery queries the single authoritative server
   // (configured currentServer first, falling back to runtimeOrigin).
@@ -128,6 +159,7 @@ export function usePublicAgents({
 
   const [state, setState] = useState<PublicAgentsState>({
     loading: initialData.length === 0,
+    isRefreshing: initialData.length > 0,
     error: null,
     data: initialData,
   });
@@ -148,10 +180,11 @@ export function usePublicAgents({
     };
     const myReqId = ++requestIdRef.current;
 
-    // 进入 loading，但保留现有数据；已有数据时不强制 loading，避免 SSR 首屏抖动
+    // 保留已有数据（如首页 SSR 预载的 9 条），同时用 isRefreshing 告知 UI 后台正在补拉全量
     setState((prev) => ({
       ...prev,
       loading: prev.data.length === 0,
+      isRefreshing: prev.data.length > 0,
       error: null,
     }));
 
@@ -169,9 +202,8 @@ export function usePublicAgents({
       (typeof currentServer === "string" && currentServer.trim().length > 0
         ? currentServer.trim()
         : undefined) ?? runtimeOrigin;
-    const hasRemoteServer = Boolean(targetServer);
 
-    /* -------------------------- 1) 本地优先渲染 -------------------------- */
+    /* -------------------------- 1) 无远程时仅走本地 ----------------------- */
 
     let localResult: { data: Agent[]; tombstones: Array<Record<string, any>> } = {
       data: [],
@@ -180,16 +212,26 @@ export function usePublicAgents({
     let localDataForUi: Agent[] = [];
     let localSortedForFallback: Agent[] = [];
 
-    try {
-      localResult = await fetchLocal(uiOptions);
+    const readLocalSafe = async () => {
+      try {
+        return await fetchLocal(uiOptions);
+      } catch {
+        // 本地失败不阻塞远程
+        return { data: [] as Agent[], tombstones: [] as Array<Record<string, any>> };
+      }
+    };
+
+    // 若没有任何可用远程（离线或未配置），则只读本地并结束
+    if (!targetServer) {
+      localResult = await readLocalSafe();
+      if (myReqId !== requestIdRef.current) return;
+
       localDataForUi =
         excludedIds.size > 0
           ? localResult.data.filter(
               (agent) => !matchesPublicAgentIdentifiers(agent, excludedIds)
             )
           : localResult.data;
-
-      if (myReqId !== requestIdRef.current) return;
 
       localSortedForFallback = planPublicAgentCatalogView({
         localAgents: localDataForUi,
@@ -199,17 +241,6 @@ export function usePublicAgents({
         options: uiOptions,
       }).localFallbackAgents;
 
-      if (!hasRemoteServer) {
-        setState((prev) => ({ ...prev, data: localSortedForFallback }));
-      }
-    } catch {
-      // 本地失败不阻塞远程
-    }
-
-    /* -------------------------- 2) 构造远程服务器列表 --------------------- */
-
-    // 若没有任何可用远程（离线或未配置），则结束（只保留本地）
-    if (!targetServer) {
       if (excludedIds.size > 0) {
         const stillPending = new Set(
           Array.from(excludedIds).filter((identifier) =>
@@ -220,50 +251,112 @@ export function usePublicAgents({
         );
         pendingExcludedIdsRef.current = stillPending;
       }
-      setState((prev) => ({ ...prev, loading: false }));
+      setState((prev) => ({
+        ...prev,
+        data: localSortedForFallback,
+        loading: false,
+        isRefreshing: false,
+      }));
       return;
     }
 
-    /* -------------------------- 3) 远程请求 + 合并 ------------------------ */
+    /* -------------------------- 2) 远程优先渲染 + 本地异步对账 ------------- */
 
     try {
       abortRef.current?.abort();
       abortRef.current = new AbortController();
 
-      const pruneLimit = Math.min(
-        PRUNE_LIMIT_CAP,
-        Math.max(limit, limit * PRUNE_LIMIT_MULTIPLIER)
-      );
+      const remoteLimit = Math.min(REMOTE_CATALOG_LIMIT_CAP, Math.max(limit, 1));
+      // 列表卡片只读摘要字段：登录态也保持 summary=true，避免 3x 体积膨胀；
+      // 本地写入已在下方 `if (!summary)` 守卫，且 Redux 预填不会覆盖完整记录。
       const remoteOptions: UsePublicAgentsOptions = {
         ...uiOptions,
-        limit: pruneLimit,
-        summary: summary && !currentUserId,
+        limit: remoteLimit,
+        summary: Boolean(summary),
       };
 
-      let remotePayload: { data: Agent[] } | null = null;
+      let localSettled = false;
+      const localPromise = readLocalSafe().then((res) => {
+        localSettled = true;
+        return res;
+      });
+      const remotePromise = fetchRemoteAgents(
+        targetServer,
+        remoteOptions,
+        abortRef.current.signal
+      );
+
+      let remotePayload: { data: Agent[]; hasMore?: boolean } | null = null;
       let hasAuthoritativeRemoteResult = false;
       try {
-        remotePayload = await fetchRemoteAgents(
-          targetServer,
-          remoteOptions,
-          abortRef.current!.signal
-        );
+        remotePayload = await remotePromise;
         hasAuthoritativeRemoteResult = true;
       } catch (fetchErr) {
-        if (abortRef.current?.signal.aborted && isAbortError(fetchErr)) return;
+        if (abortRef.current?.signal.aborted && isAbortError(fetchErr)) {
+          return;
+        }
       }
 
       if (myReqId !== requestIdRef.current) return;
 
+      const rawRemoteData = dedupeRemotePublicAgents(
+        (remotePayload?.data ?? [])
+          .filter((agent: Agent) => !isTombstoneRecord(agent))
+          .map((agent: Agent) => ({
+            ...agent,
+            originServer: targetServer,
+          }))
+      );
+
+      // 远程先回且本地 IndexedDB 尚未扫完时，先立刻渲染远程权威列表，避免慢本地库阻塞首屏
+      let paintedImmediateKey: string | null = null;
+      if (hasAuthoritativeRemoteResult && !localSettled) {
+        const immediateRemoteForUi =
+          excludedIds.size > 0
+            ? rawRemoteData.filter(
+                (agent) => !matchesPublicAgentIdentifiers(agent, excludedIds)
+              )
+            : rawRemoteData;
+        const immediatePlan = planPublicAgentCatalogView({
+          localAgents: [],
+          remoteAgents: immediateRemoteForUi,
+          hasAuthoritativeRemoteResult: true,
+          currentUserId,
+          options: uiOptions,
+        });
+        paintedImmediateKey = immediatePlan.visibleAgents
+          .map((agent) => getPublicAgentId(agent) ?? agent.id ?? "")
+          .join(",");
+        setState({
+          loading: false,
+          isRefreshing: false,
+          error: null,
+          data: immediatePlan.visibleAgents,
+        });
+      }
+
+      localResult = await localPromise;
+      if (myReqId !== requestIdRef.current) return;
+
+      localDataForUi =
+        excludedIds.size > 0
+          ? localResult.data.filter(
+              (agent) => !matchesPublicAgentIdentifiers(agent, excludedIds)
+            )
+          : localResult.data;
+
+      if (!hasAuthoritativeRemoteResult) {
+        localSortedForFallback = planPublicAgentCatalogView({
+          localAgents: localDataForUi,
+          remoteAgents: [],
+          hasAuthoritativeRemoteResult: false,
+          currentUserId,
+          options: uiOptions,
+        }).localFallbackAgents;
+      }
+
       const remoteData = maskRemoteAgentsByLocalTombstones(
-        dedupeRemotePublicAgents(
-          (remotePayload?.data ?? [])
-            .filter((agent: Agent) => !isTombstoneRecord(agent))
-            .map((agent: Agent) => ({
-              ...agent,
-              originServer: targetServer,
-            }))
-        ),
+        rawRemoteData,
         localResult.tombstones ?? [],
         { currentUserId }
       );
@@ -292,11 +385,12 @@ export function usePublicAgents({
         options: uiOptions,
       });
 
-      /* -------------------------- 5) 条件化删除本地缓存 -------------------- */
+      /* -------------------------- 3) 条件化删除本地缓存 -------------------- */
 
-      const canPruneScene = shouldPruneStalePublicAgentCache({
-        searchName,
-      });
+      const canPruneScene =
+        shouldPruneStalePublicAgentCache({
+          searchName,
+        }) && remotePayload?.hasMore !== true;
 
       if (
         canPruneScene &&
@@ -340,15 +434,38 @@ export function usePublicAgents({
         pendingExcludedIdsRef.current = stillPending;
       }
 
-      setState({
-        loading: false,
-        // 远程失败时（hasAuthoritative=false）必须显式标记 error，
-        // 否则 error UI 永远无法覆盖「远程失败」场景。
-        error: hasAuthoritativeRemoteResult
-          ? null
-          : new Error("public agents remote fetch failed"),
-        data: viewPlan.visibleAgents,
-      });
+      // 默认推荐全量目录拉取成功后，同步回浏览器端共享 SSR store，
+      // 避免首页（9 条）与 /explore 往返切页时再次闪回 9 条。
+      const isDefaultRecommendedCatalog =
+        hasAuthoritativeRemoteResult &&
+        typeof window !== "undefined" &&
+        !searchName &&
+        !userId &&
+        !imageOutputOnly &&
+        !toolName &&
+        sortBy === "recommended";
+      if (
+        isDefaultRecommendedCatalog &&
+        viewPlan.visibleAgents.length > getSSRPublicAgents().length
+      ) {
+        setSSRPublicAgents(viewPlan.visibleAgents);
+      }
+
+      const finalKey = viewPlan.visibleAgents
+        .map((agent) => getPublicAgentId(agent) ?? agent.id ?? "")
+        .join(",");
+      if (paintedImmediateKey === null || !hasAuthoritativeRemoteResult || localDataForUi.length > 0 || finalKey !== paintedImmediateKey) {
+        setState({
+          loading: false,
+          isRefreshing: false,
+          // 远程失败时（hasAuthoritative=false）必须显式标记 error，
+          // 否则 error UI 永远无法覆盖「远程失败」场景。
+          error: hasAuthoritativeRemoteResult
+            ? null
+            : new Error("public agents remote fetch failed"),
+          data: viewPlan.visibleAgents,
+        });
+      }
     } catch (err: any) {
       if (isAbortError(err)) return;
       if (myReqId !== requestIdRef.current) return;
@@ -360,6 +477,7 @@ export function usePublicAgents({
         ...prev,
         data: prev.data.length > 0 ? prev.data : localSortedForFallback,
         loading: false,
+        isRefreshing: false,
         error: new Error("public agents remote fetch failed"),
       }));
     }
@@ -379,13 +497,12 @@ export function usePublicAgents({
   useEffect(() => {
     fetchData();
     return () => {
+      requestIdRef.current += 1;
       abortRef.current?.abort();
     };
   }, [
     fetchData,
     imageOutputOnly,
-    initialData.length,
-    reloadMode,
     searchName,
     sortBy,
     toolName,
@@ -416,15 +533,15 @@ export function usePublicAgents({
         ...prev,
         data: nextData,
         loading:
-          reloadMode === "catalog" &&
           excludedAgentIds.length === 0 &&
           nextData.length === 0,
+        isRefreshing:
+          excludedAgentIds.length === 0 &&
+          nextData.length > 0,
         error: null,
       };
     });
-    if (reloadMode === "catalog") {
-      fetchData();
-    }
+    fetchData();
   }, [fetchData]);
 
   return { ...state, retry };

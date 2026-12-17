@@ -13,11 +13,20 @@ import {
 } from "./appCommandShared";
 import { buildCliClientVersionHeaders } from "./cliApiClient";
 import { parseCliInput } from "./cliParseArgs";
-const nonEmpty = v.pipe(v.string(), v.minLength(1));
+const nonEmpty = v.pipe(v.string(), v.trim(), v.minLength(1));
+const positiveInt = (max?: number) =>
+  max !== undefined
+    ? v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max))
+    : v.pipe(v.number(), v.integer(), v.minValue(1));
+
+export type ParityCommandDeps = AppCommandDeps & {
+  fetchImpl?: typeof fetch;
+  output?: { write(chunk: string): unknown };
+};
 
 // ─── Table parity: create / schema / upsert-rows ───
 
-export async function runTableCreateCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runTableCreateCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write(
       "Usage: nolo table create --title <title> --space <spaceId> --columns <json-array> [--description <d>] [--purpose <p>] [--tags <csv>] [--indexes <json>] [--json]\n",
@@ -53,6 +62,7 @@ export async function runTableCreateCommand(args: string[], deps: AppCommandDeps
       path: "/api/table/create",
       method: "POST",
       body: { ...body, attachToSpace: true },
+      fetchImpl: deps.fetchImpl,
     });
     const meta = (data.rawData as Record<string, unknown>) ?? data;
     outputResult(data, hasFlag(args, "--json"), () => {
@@ -71,7 +81,7 @@ export async function runTableCreateCommand(args: string[], deps: AppCommandDeps
   }
 }
 
-export async function runTableSchemaCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runTableSchemaCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write("Usage: nolo table schema --table <tableId|metaKey> [--json]\n");
     return 0;
@@ -85,6 +95,7 @@ export async function runTableSchemaCommand(args: string[], deps: AppCommandDeps
       path: "/api/table/query-rows",
       method: "POST",
       body: { envelope: "table-read-v1", tableRef: tableId, schemaOnly: true },
+      fetchImpl: deps.fetchImpl,
     });
     const rawData = (data.rawData as Record<string, unknown>) ?? data;
     const meta = (rawData.tableMeta as Record<string, unknown>) ?? rawData;
@@ -102,9 +113,10 @@ export async function runTableSchemaCommand(args: string[], deps: AppCommandDeps
   }
 }
 
-export async function runTableUpsertRowsCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runTableUpsertRowsCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
+  const out = deps.output ?? process.stdout;
   if (hasHelpArg(args)) {
-    process.stdout.write(
+    out.write(
       "Usage: nolo table upsert-rows --table <tableId> --unique-by <col1,col2> --rows <json-array> [--no-update-existing] [--json]\n",
     );
     return 0;
@@ -114,8 +126,13 @@ export async function runTableUpsertRowsCommand(args: string[], deps: AppCommand
       args,
       v.object({
         tableId: nonEmpty,
-        uniqueBy: v.pipe(v.array(nonEmpty), v.minLength(1)),
-        rows: v.pipe(v.array(v.record(v.string(), v.unknown())), v.minLength(1)),
+        uniqueBy: v.pipe(
+          v.array(nonEmpty),
+          v.minLength(1),
+          v.maxLength(8),
+          v.check((cols) => new Set(cols).size === cols.length, "uniqueBy columns must be distinct"),
+        ),
+        rows: v.pipe(v.array(v.record(v.string(), v.unknown())), v.minLength(1), v.maxLength(100)),
         noUpdateExisting: v.optional(v.boolean()),
       }),
       {
@@ -125,17 +142,23 @@ export async function runTableUpsertRowsCommand(args: string[], deps: AppCommand
         noUpdateExisting: { flag: "--no-update-existing", type: "boolean" },
       },
     );
-    const { serverUrl, authToken } = resolveCliContext(args, deps.env);
+    const { serverUrl, authToken, userId } = resolveCliContext(args, deps.env);
     const data = await cliApiRequest({
       serverUrl,
       authToken,
       path: "/api/table/upsert-rows",
       method: "POST",
-      body: { ...rest, updateExisting: !noUpdateExisting },
+      body: { ...rest, tenantId: userId, updateExisting: !noUpdateExisting },
+      fetchImpl: deps.fetchImpl,
     });
-    outputResult(data, hasFlag(args, "--json"), () => {
-      process.stdout.write(`Upserted ${rest.rows.length} row(s) into table ${rest.tableId}\n`);
-    });
+    outputResult(
+      data,
+      hasFlag(args, "--json"),
+      () => {
+        out.write(`Upserted ${rest.rows.length} row(s) into table ${rest.tableId}\n`);
+      },
+      out,
+    );
     return 0;
   } catch (err) {
     printCliError(err);
@@ -145,9 +168,10 @@ export async function runTableUpsertRowsCommand(args: string[], deps: AppCommand
 
 // ─── Memory parity: query / export / import ───
 
-export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runMemoryQueryCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
+  const out = deps.output ?? process.stdout;
   if (hasHelpArg(args)) {
-    process.stdout.write("Usage: nolo memory query --query <text> [--agent <agentKey>] [--space <spaceId>] [--source archive] [--limit <n>] [--cursor <c>] [--json]\n");
+    out.write("Usage: nolo memory query --query <text> [--agent <agentKey>] [--space <spaceId>] [--source archive] [--limit <n>] [--cursor <c>] [--json]\n");
     return 0;
   }
   try {
@@ -158,7 +182,7 @@ export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps
         agentKey: v.optional(nonEmpty),
         spaceId: v.optional(nonEmpty),
         source: v.optional(v.picklist(["archive"])),
-        limit: v.optional(v.number()),
+        limit: v.optional(positiveInt(100)),
         cursor: v.optional(nonEmpty),
       }),
       {
@@ -170,6 +194,9 @@ export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps
         cursor: { flag: "--cursor", type: "string" },
       },
     );
+    if (parsed.source !== "archive" && (parsed.limit !== undefined || parsed.cursor !== undefined)) {
+      throw new Error("--limit and --cursor require --source archive");
+    }
     const body: Record<string, unknown> = {
       agentKey: parsed.agentKey ?? "cli-memory-query",
       userInput: parsed.query,
@@ -179,15 +206,21 @@ export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps
       ...(parsed.source === "archive" && parsed.cursor ? { cursor: parsed.cursor } : {}),
     };
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
-    const response = await fetch(`${serverUrl.replace(/\/$/, "")}/api/memory/query`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`,
-        ...buildCliClientVersionHeaders(),
-      },
-      body: JSON.stringify(body),
-    });
+    const fetchFn = deps.fetchImpl ?? fetch;
+    let response: Response;
+    try {
+      response = await fetchFn(`${serverUrl.replace(/\/+$/, "")}/api/memory/query`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+          ...buildCliClientVersionHeaders(),
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      throw new CliApiError(`Request failed: ${(error as Error).message}`, "NETWORK_ERROR", 0);
+    }
     let data: Record<string, unknown>;
     try {
       const parsedJson = await response.json();
@@ -206,18 +239,23 @@ export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps
         response.status,
       );
     }
-    outputResult(data, hasFlag(args, "--json"), () => {
-      const items = Array.isArray(data.selectedItems)
-        ? (data.selectedItems as any[])
-        : Array.isArray(data.items)
-          ? (data.items as any[])
-          : [];
-      if (items.length === 0) {
-        process.stdout.write("No matching memories.\n");
-        return;
-      }
-      for (const m of items) process.stdout.write(`- [${m.id ?? "-"}] ${m.content ?? ""}\n`);
-    });
+    outputResult(
+      data,
+      hasFlag(args, "--json"),
+      () => {
+        const items = Array.isArray(data.selectedItems)
+          ? (data.selectedItems as any[])
+          : Array.isArray(data.items)
+            ? (data.items as any[])
+            : [];
+        if (items.length === 0) {
+          out.write("No matching memories.\n");
+          return;
+        }
+        for (const m of items) out.write(`- [${m.id ?? "-"}] ${m.content ?? ""}\n`);
+      },
+      out,
+    );
     return 0;
   } catch (err) {
     printCliError(err);
@@ -225,7 +263,7 @@ export async function runMemoryQueryCommand(args: string[], deps: AppCommandDeps
   }
 }
 
-export async function runMemoryExportCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runMemoryExportCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write(
       "Usage: nolo memory export [--category fact|preference|decision|goal|work-context] [--topic <t>] [--status current|historical|all] [--since <iso>] [--until <iso>] [--limit <n>] [--cursor <c>] [--json]\n",
@@ -242,7 +280,7 @@ export async function runMemoryExportCommand(args: string[], deps: AppCommandDep
         since: v.optional(nonEmpty),
         until: v.optional(nonEmpty),
         cursor: v.optional(nonEmpty),
-        limit: v.optional(v.number()),
+        limit: v.optional(positiveInt(200)),
       }),
       {
         category: { flag: "--category", type: "string" },
@@ -255,9 +293,9 @@ export async function runMemoryExportCommand(args: string[], deps: AppCommandDep
       },
     );
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
-    const data = await cliApiRequest({ serverUrl, authToken, path: "/api/memory/export", method: "POST", body });
+    const data = await cliApiRequest({ serverUrl, authToken, path: "/api/memory/export", method: "POST", body, fetchImpl: deps.fetchImpl });
     const { ok: _ok, ...exchange } = data;
-    outputResult(exchange, true, () => {});
+    outputResult(exchange, true, () => {}, deps.output ?? process.stdout);
     return 0;
   } catch (err) {
     printCliError(err);
@@ -265,7 +303,7 @@ export async function runMemoryExportCommand(args: string[], deps: AppCommandDep
   }
 }
 
-export async function runMemoryImportCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runMemoryImportCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write("Usage: nolo memory import (--file <path> | --items <json>) [--apply --preview-digest <sha256>] [--json]\n");
     return 0;
@@ -286,28 +324,41 @@ export async function runMemoryImportCommand(args: string[], deps: AppCommandDep
         previewDigest: { flag: "--preview-digest", type: "string" },
       },
     );
+    if (file && items) throw new Error("Provide either --file <path> or --items <json>, not both");
     const itemsJson = file ? readFileSync(file, "utf8") : items;
     if (!itemsJson) throw new Error("Provide --file <path> or --items <json>");
+    try {
+      JSON.parse(itemsJson);
+    } catch {
+      throw new Error("Invalid JSON in memory import payload");
+    }
     if (apply && !previewDigest) throw new Error("--apply requires --preview-digest <sha256> from preview");
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
+    const out = deps.output ?? process.stdout;
     const data = await cliApiRequest({
       serverUrl,
       authToken,
       path: "/api/memory/import",
       method: "POST",
       body: { itemsJson, mode: apply ? "apply" : "preview", ...(previewDigest ? { previewDigest } : {}) },
+      fetchImpl: deps.fetchImpl,
     });
-    outputResult(data, hasFlag(args, "--json"), () => {
-      if (data.mode === "apply") {
-        process.stdout.write(
-          `Applied memory import (batch=${String(data.importBatchId ?? "-")}): saved=${String(data.saved ?? 0)}, duplicates=${String(data.duplicates ?? 0)}, reviewRequired=${String(data.skippedReviewRequired ?? 0)}\n`,
-        );
-      } else {
-        process.stdout.write(
-          `Memory import preview: previewDigest=${String(data.previewDigest ?? "-")}\nRe-run with --apply --preview-digest ${String(data.previewDigest ?? "")} to commit.\n`,
-        );
-      }
-    });
+    outputResult(
+      data,
+      hasFlag(args, "--json"),
+      () => {
+        if (data.mode === "apply") {
+          out.write(
+            `Applied memory import (batch=${String(data.importBatchId ?? "-")}): saved=${String(data.saved ?? 0)}, duplicates=${String(data.duplicates ?? 0)}, reviewRequired=${String(data.skippedReviewRequired ?? 0)}\n`,
+          );
+        } else {
+          out.write(
+            `Memory import preview: previewDigest=${String(data.previewDigest ?? "-")}\nRe-run with --apply --preview-digest ${String(data.previewDigest ?? "")} to commit.\n`,
+          );
+        }
+      },
+      out,
+    );
     return 0;
   } catch (err) {
     printCliError(err);
@@ -317,10 +368,7 @@ export async function runMemoryImportCommand(args: string[], deps: AppCommandDep
 
 // ─── Space parity: list / search ───
 
-export type SpaceListCommandDeps = AppCommandDeps & {
-  fetchImpl?: typeof fetch;
-  output?: { write(chunk: string): unknown };
-};
+export type SpaceListCommandDeps = ParityCommandDeps;
 
 async function fetchUserSpaceMembershipsRpc(args: {
   serverUrl: string;
@@ -476,7 +524,7 @@ export async function runSpaceListCommand(
     return 0;
   }
   try {
-    const { limit } = parseCliInput(args, v.object({ limit: v.optional(v.number()) }), {
+    const { limit } = parseCliInput(args, v.object({ limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))) }), {
       limit: { flag: "--limit", type: "number" },
     });
     const { serverUrl, authToken, userId } = resolveCliContext(args, deps.env);
@@ -513,7 +561,7 @@ export async function runSpaceListCommand(
   }
 }
 
-export async function runSpaceSearchCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runSpaceSearchCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write("Usage: nolo space search --query <q> [--space <spaceId>] [--limit <n>] [--json]\n");
     return 0;
@@ -521,7 +569,7 @@ export async function runSpaceSearchCommand(args: string[], deps: AppCommandDeps
   try {
     const body = parseCliInput(
       args,
-      v.object({ query: nonEmpty, spaceId: v.optional(nonEmpty), limit: v.optional(v.number()) }),
+      v.object({ query: nonEmpty, spaceId: v.optional(nonEmpty), limit: v.optional(positiveInt(50)) }),
       {
         query: { flag: "--query", type: "string", positionalFallback: true },
         spaceId: { flag: "--space", type: "string" },
@@ -529,15 +577,28 @@ export async function runSpaceSearchCommand(args: string[], deps: AppCommandDeps
       },
     );
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
-    const data = await cliApiRequest({ serverUrl, authToken, path: "/api/spaces/search", method: "POST", body });
-    outputResult(data, hasFlag(args, "--json"), () => {
-      const results = Array.isArray(data.results) ? (data.results as any[]) : [];
-      if (results.length === 0) {
-        process.stdout.write("No results found.\n");
-        return;
-      }
-      for (const r of results) process.stdout.write(`- [${r.id}] ${r.title} (${r.url})\n`);
+    const out = deps.output ?? process.stdout;
+    const data = await cliApiRequest({
+      serverUrl,
+      authToken,
+      path: "/api/spaces/search",
+      method: "POST",
+      body,
+      fetchImpl: deps.fetchImpl,
     });
+    outputResult(
+      data,
+      hasFlag(args, "--json"),
+      () => {
+        const results = Array.isArray(data.results) ? (data.results as any[]) : [];
+        if (results.length === 0) {
+          out.write("No results found.\n");
+          return;
+        }
+        for (const r of results) out.write(`- [${r.id}] ${r.title} (${r.url})\n`);
+      },
+      out,
+    );
     return 0;
   } catch (err) {
     printCliError(err);
@@ -547,7 +608,7 @@ export async function runSpaceSearchCommand(args: string[], deps: AppCommandDeps
 
 // ─── Remote Agent Run parity: run-status / run-append (via /api/agent/runs/control) ───
 
-export async function runAgentRemoteRunStatusCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runAgentRemoteRunStatusCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write("Usage: nolo agent run-status --run <runId> [--dialog-key <k>] [--json]\n");
     return 0;
@@ -565,6 +626,7 @@ export async function runAgentRemoteRunStatusCommand(args: string[], deps: AppCo
       path: "/api/agent/runs/control",
       method: "POST",
       body: { action: "status", runId, ...(dialogKey ? { dialogKey } : {}) },
+      fetchImpl: deps.fetchImpl,
     });
     outputResult(data, hasFlag(args, "--json"), () => {
       const run = (data.run as Record<string, unknown>) ?? data;
@@ -584,7 +646,7 @@ export async function runAgentRemoteRunStatusCommand(args: string[], deps: AppCo
   }
 }
 
-export async function runAgentRemoteRunAppendCommand(args: string[], deps: AppCommandDeps): Promise<number> {
+export async function runAgentRemoteRunAppendCommand(args: string[], deps: ParityCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write("Usage: nolo agent run-append --run <runId> --input <text> [--command-id <id>] [--dialog-key <k>] [--json]\n");
     return 0;
@@ -614,6 +676,7 @@ export async function runAgentRemoteRunAppendCommand(args: string[], deps: AppCo
         path: "/api/agent/runs/control",
         method: "POST",
         body: { action: "status", runId },
+        fetchImpl: deps.fetchImpl,
       });
       const run = (statusData.run as Record<string, unknown>) ?? statusData;
       dialogKey = typeof run.dialogKey === "string" ? run.dialogKey : typeof statusData.dialogKey === "string" ? statusData.dialogKey : undefined;
@@ -631,6 +694,7 @@ export async function runAgentRemoteRunAppendCommand(args: string[], deps: AppCo
         userInput: input,
         commandId: commandId ?? crypto.randomUUID(),
       },
+      fetchImpl: deps.fetchImpl,
     });
     outputResult(data, hasFlag(args, "--json"), () => {
       process.stdout.write(`Appended instruction to run ${runId} (dialogKey=${dialogKey})\n`);

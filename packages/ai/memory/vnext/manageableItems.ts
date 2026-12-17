@@ -8,6 +8,7 @@ import type {
   MemorySubjectType,
   MemoryVisibility,
 } from "../types";
+import { resolveStateExpiresAt, resolveStateScope } from "./localRecall";
 import { deriveStateResident } from "./pureVNextRuntime";
 import { getMemoryEvidenceVNext, loadMemoryVNextCatalog } from "./store";
 import type { MemoryEvidenceVNext, MemoryStateVNext } from "./types";
@@ -211,6 +212,8 @@ export async function loadManageableMemoryItems(
       (v.externalImport && typeof v.externalImport === "object"
         ? (v.externalImport as ExternalMemoryImportMetadata)
         : undefined);
+    const scope = resolveStateScope(state);
+    const expiresAt = resolveStateExpiresAt(state);
 
     return [
       {
@@ -230,6 +233,8 @@ export async function loadManageableMemoryItems(
         importance,
         confidence,
         ...(resident ? { resident: true } : {}),
+        scope,
+        ...(expiresAt ? { expiresAt } : {}),
         ...(Array.isArray(v.tags) ? { tags: asStringArray(v.tags) } : {}),
         ...(typeof v.patternKey === "string" ? { patternKey: v.patternKey } : {}),
         ...(externalImport ? { externalImport } : {}),

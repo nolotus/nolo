@@ -2,6 +2,11 @@ import { asOptionalTrimmedString } from "core/optionalString";
 import { buildDialogAgentListIndexDeleteOps } from "core/db/keys";
 import { dialogMessagePrefix, parseDialogKey } from "core/db/dialogKey";
 import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
+import {
+  deleteColdDialogArchiveSegments,
+  sanitizeDialogIdForArchive,
+} from "./coldDialogArchive";
+import { deleteDialogMessageFts5ByScope } from "./dialogMessageFts5";
 
 export type DeleteDialogCascadeDb = {
   batch: {
@@ -29,7 +34,23 @@ export type DeleteDialogCascadeOptions = {
   deletePrimary?: boolean;
   /** Optional injected message deleter (e.g. chat/messages/deleteMessages) for immediate write path. */
   deleteMessages?: DeleteDialogMessagesFn;
+  /** Optional override for Carrier 5 cold archive root directory. */
+  coldArchiveRootDir?: string;
 };
+
+function cleanupColdDialogArchiveAfterCommit(
+  dialogId: string,
+  options: DeleteDialogCascadeOptions,
+): void {
+  try {
+    sanitizeDialogIdForArchive(dialogId);
+  } catch {
+    return;
+  }
+  deleteColdDialogArchiveSegments(dialogId, {
+    archiveRootDir: options.coldArchiveRootDir,
+  });
+}
 
 async function collectDialogMessageKeys(
   db: DeleteDialogCascadeDb,
@@ -99,6 +120,8 @@ export async function deleteDialogCascade(
       if (options.deletePrimary) batch.del(dialogKey);
       await batch.write();
     }
+    cleanupColdDialogArchiveAfterCommit(dialogId, options);
+    await deleteDialogMessageFts5ByScope(db, dialogId);
     return { parsed, messageKeys, agentListIndexKeys };
   }
 
@@ -112,6 +135,8 @@ export async function deleteDialogCascade(
     if (options.deletePrimary) batch.del(dialogKey);
     await batch.write();
   }
+  cleanupColdDialogArchiveAfterCommit(dialogId, options);
+  await deleteDialogMessageFts5ByScope(db, dialogId);
 
   return { parsed, messageKeys, agentListIndexKeys };
 }

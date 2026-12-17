@@ -4109,6 +4109,10 @@ export async function runAgentRecoverPreparedWriterCommand(
   args: string[],
   deps: AgentRunControlDeps & { output: OutputLike },
 ): Promise<number> {
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+    deps.output.write("Usage: nolo agent recover-prepared-writer <runId> --attempt-id <attemptId>\n");
+    return 0;
+  }
   if (args.length !== 3 || args[1] !== "--attempt-id" ||
       !/^[A-Za-z0-9_-]+$/.test(args[0] ?? "") || !args[2] || args[2].startsWith("-")) {
     deps.output.write("Usage: nolo agent recover-prepared-writer <runId> --attempt-id <attemptId>\n");

@@ -11,6 +11,23 @@
 import { toast } from "app-contracts/toast";
 import i18n from "app/i18n/runtime";
 
+function extractFailureDescription(error: unknown): string | undefined {
+  if (error instanceof Error) {
+    return error.message ? error.message.slice(0, 200) : undefined;
+  }
+  // Structured SummaryFailure objects ({ category, message, stage, ... })
+  // from classifySummaryError / runSummaryWithContract are plain objects, not Error instances.
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as { message?: unknown }).message === "string"
+  ) {
+    const trimmed = (error as { message: string }).message.trim();
+    return trimmed ? trimmed.slice(0, 200) : undefined;
+  }
+  return undefined;
+}
+
 export function notifyCompressionSuccess(): void {
   try {
     toast.success(
@@ -24,10 +41,7 @@ export function notifyCompressionSuccess(): void {
 export function notifyCompressionFailure(error: unknown): void {
   try {
     toast.error(i18n.t("chat:contextAutoCompressFailed", "上下文自动压缩失败"), {
-      description:
-        error instanceof Error && error.message
-          ? error.message.slice(0, 200)
-          : undefined,
+      description: extractFailureDescription(error),
     });
   } catch {
     // 无 UI 层运行环境：跳过通知

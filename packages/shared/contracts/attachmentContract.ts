@@ -12,7 +12,6 @@ import * as v from "valibot";
 const NonEmptyString = v.pipe(v.string(), v.trim(), v.minLength(1));
 
 export const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024; // 50 MiB
-export const ATTACHMENT_INLINE_PREVIEW_MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
 export const ATTACHMENT_FILENAME_MAX_LENGTH = 180;
 
 /**

@@ -205,17 +205,6 @@ export const messageLayoutStyles = stylex.create({
   msgContent: {
     minWidth: 0,
   },
-  emptyContent: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 0,
-    paddingRight: 0,
-    width: "100%",
-    maxWidth: 320,
-  },
   messageText: {
     wordBreak: "break-word",
     overflowWrap: "anywhere",

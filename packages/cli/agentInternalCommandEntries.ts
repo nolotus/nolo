@@ -97,6 +97,14 @@ export function getAgentInternalCommandEntries(): CommandEntry[] {
       const { runAgentUpdateCommand } = await import("./agentRecordCommands");
       return runAgentUpdateCommand(args, deps);
     }),
+    createEnvCommand(
+      ["agent", "sync-credential"],
+      "Sync local custom agent API key(s) to encrypted cloud storage (--all, --revoke, --dry-run, --json)",
+      async (args, deps) => {
+        const { runAgentSyncCredentialCommand } = await import("./agentSyncCredentialCommand");
+        return runAgentSyncCredentialCommand(args, deps);
+      },
+    ),
     createEnvCommand(["agent", "email", "provision"], "Provision a controlled inbox for an agent", async (args, deps) => {
       const { runAgentEmailProvisionCommand } = await import("./agentEmailCommands");
       return runAgentEmailProvisionCommand(args, deps);

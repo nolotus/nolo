@@ -320,31 +320,6 @@
           border-color: var(--primaryAlpha);
         }
 
-        .MyContentCollection__avatar-wrapper {
-          width: 40px;
-          height: 40px;
-          border-radius: var(--radius-lg);
-          overflow: hidden;
-          flex-shrink: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border: 1px solid var(--borderSubtle);
-          background: var(--backgroundTertiary);
-          transition: border-color 180ms ease, background-color 180ms ease;
-        }
-
-        .MyContentCollection__card:hover .MyContentCollection__avatar-wrapper {
-          border-color: var(--primaryAlpha);
-        }
-
-        .MyContentCollection__agent-avatar {
-          width: 100% !important;
-          height: 100% !important;
-          object-fit: cover;
-          border-radius: var(--radius-lg) !important;
-        }
-
         .MyContentCollection__space {
           max-width: 100%;
           font-size: 0.8125rem;

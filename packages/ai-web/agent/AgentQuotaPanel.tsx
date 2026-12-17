@@ -19,6 +19,7 @@ import { agentPageStyles as styles } from "./agentPageStyles";
 import { describeQuotaProvenance, formatProbeAge } from "./quotaProvenance";
 import { QUOTA_RESET_TICK_MS, formatResetLine } from "./quotaResetLabels";
 import { computeQuotaRemainingPercent, pickDisplayWindows } from "./quotaDisplay";
+import { fetchAgentQuotaRefresh } from "./quotaRefreshClient";
 
 type Props = {
   agentKey: string;
@@ -55,32 +56,22 @@ export function AgentQuotaPanel({
   useEffect(() => {
     if (snapshotOnly) return;
     const ctrl = new AbortController();
-    (async () => {
-      try {
-        const res = await fetch(`${serverOrigin}/api/agents/quota/refresh`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({ agentKeys: [agentKey] }),
-          signal: ctrl.signal,
-        });
-        if (!res.ok || ctrl.signal.aborted) return;
-        const data = (await res.json()) as { quotas?: Record<string, AgentQuota> };
-        if (ctrl.signal.aborted) return;
-        const next = data?.quotas?.[agentKey];
-        if (next) {
-          setQuota(next);
-          // 探测到的快照是"此刻"的，倒计时的基准也一起对齐。
-          setNow(Date.now());
-        }
-      } catch {
-        // 额度是展示增强：失败静默，保留已有快照。
+    void (async () => {
+      const outcome = await fetchAgentQuotaRefresh({
+        agentKey,
+        serverOrigin,
+        authToken,
+        initialQuota,
+        signal: ctrl.signal,
+      });
+      if (ctrl.signal.aborted) return;
+      if (outcome.status === "fetched" || outcome.status === "cached") {
+        setQuota(outcome.quota);
+        setNow(outcome.fetchedAt);
       }
     })();
     return () => ctrl.abort();
-  }, [agentKey, serverOrigin, authToken, snapshotOnly]);
+  }, [agentKey, serverOrigin, authToken, snapshotOnly, initialQuota]);
 
   const rows = pickDisplayWindows(quota, now, model, t);
   // 只有「尚未到期」的复位时刻才需要走表：已过期的 resetAt 不该让定时器一直空转

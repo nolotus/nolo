@@ -166,7 +166,6 @@ export function useAgentPickerCandidates({
   const { data: publicAgents = [], loading: publicLoading } = usePublicAgents({
     limit: fetchLimit,
     sortBy: "recommended",
-    reloadMode: "catalog",
     summary: true,
   });
 

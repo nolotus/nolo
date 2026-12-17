@@ -48,7 +48,7 @@ let version = 0;
 
 const notify = (): void => {
   version += 1;
-  for (const listener of listeners) {
+  for (const listener of [...listeners]) {
     try {
       listener();
     } catch {
@@ -92,11 +92,13 @@ export function setViewMode(mode: SpaceViewMode): void {
 }
 
 export function setCurrentSpaceId(spaceId: string | null): void {
+  if (state.currentSpaceId === spaceId) return;
   state = { ...state, currentSpaceId: spaceId };
   notify();
 }
 
 export function setCurrentSpace(space: SpaceData | null): void {
+  if (state.currentSpace === space) return;
   state = { ...state, currentSpace: space };
   notify();
 }
@@ -105,6 +107,7 @@ export function setCurrentSpaceBoth(
   spaceId: string | null,
   space: SpaceData | null,
 ): void {
+  if (state.currentSpaceId === spaceId && state.currentSpace === space) return;
   state = { ...state, currentSpaceId: spaceId, currentSpace: space };
   notify();
 }

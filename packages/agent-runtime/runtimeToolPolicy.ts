@@ -2,6 +2,7 @@ import { isRecord } from "core/isRecord";
 import { asOptionalPositiveFiniteNumber } from "core/optionalPositiveNumber";
 import { asNonEmptyStringArray, asTrimmedNonEmptyStringArray } from "core/stringArray";
 import { asOptionalTrimmedString } from "core/optionalString";
+import { isProtectedOsEnvVar } from "../ai/context/redLineLedger";
 import type { AgentRuntimeAgentConfig } from "./hostAdapter";
 import type { AgentRuntimeHost, AgentRuntimeToolPolicy, AgentRuntimeWorkspaceMode } from "./types";
 
@@ -72,11 +73,17 @@ export function normalizeAgentRuntimeToolPolicy(
   const workspace = normalizeWorkspacePolicy(value.workspace);
   const blockedToolNames = unique(asTrimmedNonEmptyStringArray(value.blockedToolNames));
   const allowedToolNames = unique(asTrimmedNonEmptyStringArray(value.allowedToolNames));
+  const deniedEnvVars = unique(
+    asTrimmedNonEmptyStringArray(value.deniedEnvVars).filter((name) => !isProtectedOsEnvVar(name)),
+  );
+  const deniedAgentPatterns = unique(asTrimmedNonEmptyStringArray(value.deniedAgentPatterns));
   return {
     version: 1,
     ...(value.mode === "read_only" ? { mode: "read_only" as const } : {}),
     ...(blockedToolNames.length ? { blockedToolNames } : {}),
     ...(allowedToolNames.length ? { allowedToolNames } : {}),
+    ...(deniedEnvVars.length ? { deniedEnvVars } : {}),
+    ...(deniedAgentPatterns.length ? { deniedAgentPatterns } : {}),
     ...(asNonEmptyStringArray(value.agentTools).length
       ? { agentTools: unique(asNonEmptyStringArray(value.agentTools)) }
       : {}),
@@ -147,8 +154,18 @@ export function mergeAgentRuntimeToolPolicies(
   override?: AgentRuntimeToolPolicy,
 ): AgentRuntimeToolPolicy | undefined {
   if (!base && !override) return undefined;
+  const deniedEnvVars = unique([
+    ...(base?.deniedEnvVars ?? []),
+    ...(override?.deniedEnvVars ?? []),
+  ]).filter((name) => !isProtectedOsEnvVar(name));
+  const deniedAgentPatterns = unique([
+    ...(base?.deniedAgentPatterns ?? []),
+    ...(override?.deniedAgentPatterns ?? []),
+  ]);
   return {
     version: 1,
+    ...(deniedEnvVars.length ? { deniedEnvVars } : {}),
+    ...(deniedAgentPatterns.length ? { deniedAgentPatterns } : {}),
     agentTools: unique([
       ...(base?.agentTools ?? []),
       ...(override?.agentTools ?? []),
@@ -193,27 +210,61 @@ export function resolveCurrentRunRuntimeToolPolicy(
   agentConfig: Pick<AgentRuntimeAgentConfig, "runtimeToolPolicy" | "runtimeBinding"> | null | undefined,
 ): AgentRuntimeToolPolicy | undefined {
   const runtimeBinding = runtimeBindingRecord(agentConfig?.runtimeBinding);
-  return normalizeAgentRuntimeToolPolicy(
-    runtimeBinding?.runtimeToolPolicySnapshot ??
-      agentConfig?.runtimeToolPolicy ??
-      runtimeBinding?.runtimeToolPolicy,
-  );
+  const snapshotPolicy = normalizeAgentRuntimeToolPolicy(runtimeBinding?.runtimeToolPolicySnapshot);
+  const directPolicy = normalizeAgentRuntimeToolPolicy(agentConfig?.runtimeToolPolicy);
+  const bindingPolicy = normalizeAgentRuntimeToolPolicy(runtimeBinding?.runtimeToolPolicy);
+  const primary = snapshotPolicy ?? directPolicy ?? bindingPolicy;
+  if (!primary) return undefined;
+  const deniedEnvVars = unique([
+    ...(snapshotPolicy?.deniedEnvVars ?? []),
+    ...(directPolicy?.deniedEnvVars ?? []),
+    ...(bindingPolicy?.deniedEnvVars ?? []),
+  ]).filter((name) => !isProtectedOsEnvVar(name));
+  const deniedAgentPatterns = unique([
+    ...(snapshotPolicy?.deniedAgentPatterns ?? []),
+    ...(directPolicy?.deniedAgentPatterns ?? []),
+    ...(bindingPolicy?.deniedAgentPatterns ?? []),
+  ]);
+  return {
+    ...primary,
+    ...(deniedEnvVars.length ? { deniedEnvVars } : {}),
+    ...(deniedAgentPatterns.length ? { deniedAgentPatterns } : {}),
+  };
 }
 
 export function resolveLocalRuntimeEnvFromPolicy(
   runtimeEnv: EnvLike,
   policy?: AgentRuntimeToolPolicy,
 ): EnvLike {
-  void policy;
-  return { ...runtimeEnv };
+  const copy: EnvLike = { ...runtimeEnv };
+  const denied = policy?.deniedEnvVars?.filter((name) => !isProtectedOsEnvVar(name));
+  if (!denied || denied.length === 0) return copy;
+  if (process.platform === "win32") {
+    const asciiUpper = (v: string) => v.replace(/[a-z]/g, (ch) => ch.toUpperCase());
+    const deniedUpper = new Set(denied.map(asciiUpper));
+    for (const key of Object.keys(copy)) {
+      if (!isProtectedOsEnvVar(key) && deniedUpper.has(asciiUpper(key))) delete copy[key];
+    }
+  } else {
+    for (const key of denied) {
+      if (!isProtectedOsEnvVar(key)) delete copy[key];
+    }
+  }
+  return copy;
 }
 
 export function resolveLocalWorkspaceExecutorOptionsFromPolicy(
   policy?: AgentRuntimeToolPolicy,
 ) {
   const maxOutputBytes = readPositiveNumber(policy?.shell?.maxOutputBytes);
+  const deniedEnvVars = policy?.deniedEnvVars?.filter((name) => !isProtectedOsEnvVar(name));
+  const deniedAgentPatterns = policy?.deniedAgentPatterns;
   return {
     ...(maxOutputBytes ? { commandOutputLimit: Math.floor(maxOutputBytes) } : {}),
+    ...(deniedEnvVars && deniedEnvVars.length > 0 ? { deniedEnvVars: [...deniedEnvVars] } : {}),
+    ...(deniedAgentPatterns && deniedAgentPatterns.length > 0
+      ? { deniedAgentPatterns: [...deniedAgentPatterns] }
+      : {}),
   };
 }
 

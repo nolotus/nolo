@@ -1,3 +1,4 @@
+import { isRecord } from "core/isRecord";
 import { asOptionalPositiveFiniteNumber } from "core/optionalPositiveNumber";
 
 type TimestampRecord = Record<string, unknown> & {
@@ -5,9 +6,6 @@ type TimestampRecord = Record<string, unknown> & {
 };
 
 export const TOMBSTONE_DETAIL_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object";
 
 const readRecord = (value: unknown): TimestampRecord | null =>
   isRecord(value) ? value : null;

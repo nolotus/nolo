@@ -18,9 +18,17 @@ export function isMemoryVNextPureReadEnabled(
 
 import type { MemoryItem, MemoryOwnerRef } from "../types";
 import { loadMemoryVNextCatalogCached } from "./store";
-import { recallMemoryVNextLocal, VNEXT_CORRECTION_SUPPRESS_THRESHOLD } from "./localRecall";
+import {
+  isLowSignalMemoryQuery,
+  isStateAllowedInScopes,
+  isStateExpired,
+  recallMemoryVNextLocal,
+  resolveStateScope,
+  VNEXT_CORRECTION_SUPPRESS_THRESHOLD,
+} from "./localRecall";
+import { deriveRuntimeAllowedMemoryScopes } from "./allowedScopes";
 import { recordVNextRecalledStates } from "./correction";
-import { buildMemoryOverlay, DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET } from "../overlay";
+import { buildMemoryOverlay, DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET, RESIDENT_MEMORY_RUNTIME_LIMIT } from "../overlay";
 import { RESIDENT_MAX_CONTENT_CHARS } from "../remember";
 import type { MemoryStateVNext } from "./types";
 import { isWorkContextState } from "./workContext";
@@ -30,6 +38,8 @@ export interface PureVNextRuntimeInput {
   owners: MemoryOwnerRef[];
   userInput: string;
   maxTokens?: number;
+  allowedScopes?: readonly string[];
+  nowMs?: number;
   injectionEmit?: import("../overlay").BuildMemoryOverlayOptions["injectionEmit"];
 }
 
@@ -108,23 +118,50 @@ export async function resolvePureVNextRuntime(
   // M2 fix: deduplicate by (ownerId, stateId) composite key to respect multi-owner isolation
   const seenStateKeys = new Set<string>();
 
+  const nowMs =
+    typeof input.nowMs === "number" && Number.isFinite(input.nowMs)
+      ? input.nowMs
+      : Date.now();
+  const skipLexicalRecall = isLowSignalMemoryQuery(userInput);
+
   for (let i = 0; i < owners.length; i++) {
     const owner = owners[i];
     const catalog = catalogs[i];
+    const knownScopes = skipLexicalRecall
+      ? []
+      : [...new Set(
+          catalog.states
+            .filter((state) => !state.retiredAt)
+            .map((state) => resolveStateScope(state))
+            .filter((scope) => scope !== "global")
+        )];
+    const effectiveAllowedScopes = deriveRuntimeAllowedMemoryScopes({
+      explicitScopes: input.allowedScopes,
+      userInput: skipLexicalRecall ? null : userInput,
+      knownScopes,
+    });
+    const allowedScopeSet =
+      effectiveAllowedScopes.length > 0 ? new Set(effectiveAllowedScopes) : null;
     // 工作接续（facet = work-context）不在语义召回里出现：它由
     // `workContextRecall` 走独立的有界块注入，混进语义候选会既绕过它自己的
     // 预算、又被当成普通长期记忆。直接传 catalog.states + excludeWorkContext 以复用倒排索引。
-    const hits = recallMemoryVNextLocal({
-      query: userInput,
-      entities: catalog.entities,
-      states: catalog.states,
-      excludeWorkContext: true,
-    });
+    const hits = skipLexicalRecall
+      ? []
+      : recallMemoryVNextLocal({
+          query: userInput,
+          entities: catalog.entities,
+          states: catalog.states,
+          excludeWorkContext: true,
+          allowedScopes: effectiveAllowedScopes,
+          nowMs,
+        });
     // Keep lexical scoring exactly as before; add only source-backed residents
     // to the existing overlay budget, not to the lexical recall candidate limit.
     const residents = owner.ownerType === "user" ? catalog.states.filter(state => {
       if (
         state.retiredAt ||
+        isStateExpired(state, nowMs) ||
+        !isStateAllowedInScopes(state, allowedScopeSet) ||
         (state.correctionCount ?? 0) >= VNEXT_CORRECTION_SUPPRESS_THRESHOLD ||
         !state.text.trim() ||
         isWorkContextState(state) ||
@@ -151,7 +188,9 @@ export async function resolvePureVNextRuntime(
         state.text.trim().length <= RESIDENT_MAX_CONTENT_CHARS &&
         state.evidenceIds.length > 0
       );
-    }) : [];
+    })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+      .slice(0, RESIDENT_MEMORY_RUNTIME_LIMIT) : [];
     const residentIds = new Set(residents.map(state => state.id));
     for (const state of [...residents, ...hits.map(hit => hit.state)]) {
       const stateKey = `${state.ownerId}\0${state.id}`;

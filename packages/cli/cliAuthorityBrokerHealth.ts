@@ -32,11 +32,16 @@ const defaultCliAuthorityBrokerHealthDeps: CliAuthorityBrokerHealthDeps = {
     }
   },
   async openEndpoint(endpoint, metadataPath) {
-    const client = createCliAuthorityBrokerClient({
+    const invoke = createCliAuthorityBrokerSocketInvoker({
       endpoint,
-      invoke: createCliAuthorityBrokerSocketInvoker({ endpoint, tls: await loadCliAuthorityBrokerTls(metadataPath) }),
+      tls: await loadCliAuthorityBrokerTls(metadataPath),
     });
-    await client.open();
+    const client = createCliAuthorityBrokerClient({ endpoint, invoke });
+    try {
+      await client.open();
+    } finally {
+      invoke.close?.();
+    }
   },
 };
 

@@ -1,4 +1,4 @@
-import { createHash, randomUUID, X509Certificate } from "node:crypto";
+import { createHash, createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
 import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,9 +9,15 @@ type Identity = { cert: string; key: string };
 const CERT_VALIDITY_DAYS = 365;
 const CERT_ROTATE_BEFORE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
-function isIdentityReusable(identity: Identity, nowMs = Date.now()): boolean {
+function isIdentityReusable(identity: unknown, nowMs = Date.now()): identity is Identity {
+  if (!identity || typeof identity !== "object") return false;
+  const { cert, key } = identity as Partial<Identity>;
+  if (typeof cert !== "string" || typeof key !== "string" || key.trim().length === 0) {
+    return false;
+  }
   try {
-    const x509 = new X509Certificate(identity.cert);
+    const x509 = new X509Certificate(cert);
+    createPrivateKey(key);
     const validToMs = Date.parse(x509.validTo);
     if (!Number.isFinite(validToMs)) return false;
     return validToMs - nowMs > CERT_ROTATE_BEFORE_EXPIRY_MS;
@@ -86,14 +92,20 @@ export async function loadCliAuthorityBrokerTls(metadataPath: string): Promise<S
   let identity: Identity | null = null;
   let needsRotation = false;
   try {
-    const existing = await readIdentity();
+    const existing = await readIdentityWithRetry();
     if (isIdentityReusable(existing)) {
       identity = existing;
     } else {
       needsRotation = true;
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (error instanceof SyntaxError) {
+      // Truncated/corrupt identity.json on disk (e.g. crash mid-write): atomically rotate
+      // after readIdentity() has already verified ownership & 0600 permissions.
+      needsRotation = true;
+    } else if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
   }
 
   if (!identity) {

@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { authorityBacking, MAX_AUTHORITY_BATCH_GET_KEYS } from "./authorityStoreTypes";
@@ -23,13 +23,65 @@ type StoredValue = string | Uint8Array;
 
 const DEFAULT_COMPRESS_MIN_BYTES = DEFAULT_NLZ1_MIN_BYTES;
 
-type SqliteStatement<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]> = {
+export type SqliteStatement<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]> = {
   get(...params: Params): Row | null | undefined;
   run(...params: Params): unknown;
   all(...params: Params): Row[];
   iterate(...params: Params): IterableIterator<Row>;
   finalize?(): void;
 };
+
+export interface SqliteProjectionHandle {
+  exec(sql: string): void;
+  query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(
+    sql: string,
+  ): SqliteStatement<Row, Params>;
+  prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(
+    sql: string,
+  ): SqliteStatement<Row, Params>;
+}
+
+export interface SqliteWriteDeleteOptions {
+  /**
+   * When true, FTS5 full-text projections retain their indexed document on key
+   * deletion (used exclusively when pruning archived cold dialog messages from
+   * hot `kv_store` so historical messages remain searchable via FTS5).
+   * Non-FTS5 projections still receive `onDel` normally.
+   */
+  preserveFts5Index?: boolean;
+}
+
+export type SqliteBatchDeleteOperation = {
+  type: "del";
+  key: string;
+  preserveFts5Index?: boolean;
+};
+
+export type SqliteAuthorityBatchOperation =
+  | AuthorityBatchOperation
+  | SqliteBatchDeleteOperation;
+
+export interface SqliteWriteProjection {
+  readonly name: string;
+  ensureSchema(db: SqliteProjectionHandle): void;
+  onPut(db: SqliteProjectionHandle, key: string, value: unknown): void;
+  onDel(
+    db: SqliteProjectionHandle,
+    key: string,
+    options?: SqliteWriteDeleteOptions,
+  ): void;
+  deleteByScope?(db: SqliteProjectionHandle, scope: string): void;
+}
+
+export interface SqliteAuthorityStore extends AuthorityStore {
+  del(key: string, options?: SqliteWriteDeleteOptions): Promise<void>;
+  batchWrite(ops: readonly SqliteAuthorityBatchOperation[]): Promise<void>;
+  registerWriteProjection(projection: SqliteWriteProjection): void;
+  deleteProjectionScope?(scope: string): Promise<void>;
+  runReadOnlyQuery<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T>;
+  runWriteTransaction<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T>;
+  vacuumInto(targetPath: string): Promise<void>;
+}
 
 type SqliteDbAdapter = {
   exec(sql: string): void;
@@ -183,6 +235,8 @@ export type SqliteAuthorityStoreOptions = {
   exclusiveLock?: boolean;
   /** 可选 Zstd 运行时后端覆盖（用于跨运行时 Node `node:zlib` 回退测试，零全局污染）。 */
   zstdRuntimeOptions?: ZstdCodecRuntimeOptions;
+  /** 可选同事务写投影（如 FTS5 全文检索索引），与 kv_store 在同一 SQLite 事务内原子提交或回滚。 */
+  projections?: readonly SqliteWriteProjection[];
 };
 
 const activeExclusiveLockPaths = new Set<string>();
@@ -439,8 +493,9 @@ function parseWalCheckpointRow(row: unknown): {
 export function createSqliteAuthorityStore(
   dbPath: string,
   options: SqliteAuthorityStoreOptions = {},
-): AuthorityStore {
+): SqliteAuthorityStore {
   let db: SqliteDbAdapter | undefined;
+  let projectionHandle: SqliteProjectionHandle | undefined;
   let isOpen = false;
   let heldLockPath: string | undefined;
   let walCheckpointTimer: ReturnType<typeof setInterval> | undefined;
@@ -449,6 +504,9 @@ export function createSqliteAuthorityStore(
   let deleteStmt: SqliteStatement<unknown, [string]> | undefined;
   const activeFinalizers = new Set<() => void>();
   const backingIdentity = {};
+  const projections: SqliteWriteProjection[] = options.projections
+    ? [...options.projections]
+    : [];
 
   const isReadonly = options.readonly === true;
   const isBulkLoad = !isReadonly && options.bulkLoadMode === true;
@@ -558,6 +616,23 @@ export function createSqliteAuthorityStore(
       insertStmt = db!.query("INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)");
       deleteStmt = db!.query("DELETE FROM kv_store WHERE key = ?");
     }
+    const adapter = db!;
+    projectionHandle = {
+      exec(sql: string) {
+        adapter.exec(sql);
+      },
+      query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+        return adapter.query<Row, Params>(sql);
+      },
+      prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+        return adapter.prepare<Row, Params>(sql);
+      },
+    };
+    if (!isReadonly) {
+      for (const projection of projections) {
+        projection.ensureSchema(projectionHandle);
+      }
+    }
     selectValueStmt = db!.query("SELECT value FROM kv_store WHERE key = ?");
   };
 
@@ -595,12 +670,26 @@ export function createSqliteAuthorityStore(
     }
     return json;
   };
-  const applyOps = (ops: AuthorityBatchOperation[]) => {
+  const applyOps = (ops: readonly SqliteAuthorityBatchOperation[]) => {
     const insert = insertStmt!;
     const remove = deleteStmt!;
+    const handle = projectionHandle!;
     for (const op of ops) {
-      if (op.type === "put") insert.run(op.key, encodeValue(op.value));
-      else remove.run(op.key);
+      if (op.type === "put") {
+        insert.run(op.key, encodeValue(op.value));
+        for (const projection of projections) {
+          projection.onPut(handle, op.key, op.value);
+        }
+      } else {
+        remove.run(op.key);
+        const delOpts =
+          (op as SqliteBatchDeleteOperation).preserveFts5Index === true
+            ? { preserveFts5Index: true }
+            : undefined;
+        for (const projection of projections) {
+          projection.onDel(handle, op.key, delOpts);
+        }
+      }
     }
   };
 
@@ -684,6 +773,7 @@ export function createSqliteAuthorityStore(
           }
           db = undefined;
         }
+        projectionHandle = undefined;
         releaseExclusiveLock(heldLockPath);
         heldLockPath = undefined;
         throw err;
@@ -702,6 +792,7 @@ export function createSqliteAuthorityStore(
       selectValueStmt = undefined;
       insertStmt = undefined;
       deleteStmt = undefined;
+      projectionHandle = undefined;
       // Release any still-active iterator statements before WAL checkpoint & close
       // so stale read cursors cannot block TRUNCATE or fail db.close(false) with SQLITE_BUSY.
       for (const finalize of Array.from(activeFinalizers)) {
@@ -714,8 +805,10 @@ export function createSqliteAuthorityStore(
       activeFinalizers.clear();
       try {
         if (db) {
-          if (!isReadonly && !isBulkLoad) {
+          if (!isReadonly && !isBulkLoad && !isEphemeralPath) {
             try {
+              // Avoid stalling shutdown for busyTimeoutMs when a readonly reader pins WAL.
+              if (busyTimeoutMs > 0) db.exec("PRAGMA busy_timeout = 0;");
               db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
             } catch {
               // Best-effort flush on close; never block shutdown.
@@ -789,11 +882,88 @@ export function createSqliteAuthorityStore(
     },
     async put(key: string, value: unknown) {
       assertWritable();
-      await runWithBusyRetry(() => insertStmt!.run(key, encodeValue(value)));
+      const encoded = encodeValue(value);
+      if (projections.length === 0) {
+        await runWithBusyRetry(() => insertStmt!.run(key, encoded));
+        return;
+      }
+      const handle = projectionHandle!;
+      await runWithBusyRetry(() =>
+        db!.transaction(() => {
+          insertStmt!.run(key, encoded);
+          for (const projection of projections) {
+            projection.onPut(handle, key, value);
+          }
+        }, true),
+      );
     },
-    async del(key: string) {
+    async del(key: string, delOptions?: SqliteWriteDeleteOptions) {
       assertWritable();
-      await runWithBusyRetry(() => deleteStmt!.run(key));
+      if (projections.length === 0) {
+        await runWithBusyRetry(() => deleteStmt!.run(key));
+        return;
+      }
+      const handle = projectionHandle!;
+      const normalizedOpts =
+        delOptions?.preserveFts5Index === true ? { preserveFts5Index: true } : undefined;
+      await runWithBusyRetry(() =>
+        db!.transaction(() => {
+          deleteStmt!.run(key);
+          for (const projection of projections) {
+            projection.onDel(handle, key, normalizedOpts);
+          }
+        }, true),
+      );
+    },
+    registerWriteProjection(projection: SqliteWriteProjection): void {
+      if (projections.some((existing) => existing === projection || existing.name === projection.name)) {
+        return;
+      }
+      projections.push(projection);
+      if (isOpen && !isReadonly && projectionHandle) {
+        projection.ensureSchema(projectionHandle);
+      }
+    },
+    async runReadOnlyQuery<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T> {
+      assertOpen();
+      const handle = projectionHandle!;
+      return runWithBusyRetry(() => fn(handle));
+    },
+    async runWriteTransaction<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T> {
+      assertWritable();
+      const handle = projectionHandle!;
+      return runWithBusyRetry(() => db!.transaction(() => fn(handle), true));
+    },
+    async deleteProjectionScope(scope: string): Promise<void> {
+      assertWritable();
+      if (!scope || projections.length === 0) return;
+      const handle = projectionHandle!;
+      await runWithBusyRetry(() =>
+        db!.transaction(() => {
+          for (const projection of projections) {
+            projection.deleteByScope?.(handle, scope);
+          }
+        }, true),
+      );
+    },
+    async vacuumInto(targetPath: string): Promise<void> {
+      assertOpen();
+      if (typeof targetPath !== "string" || targetPath.trim().length === 0 || targetPath.includes("\0")) {
+        throw new Error("SQLite vacuumInto targetPath must be a non-empty string");
+      }
+      const resolvedTarget = resolve(targetPath.trim());
+      if (existsSync(resolvedTarget)) {
+        throw new Error(`SQLite vacuumInto target already exists: ${resolvedTarget}`);
+      }
+      mkdirSync(dirname(resolvedTarget), { recursive: true });
+      await runWithBusyRetry(() => {
+        const stmt = db!.prepare("VACUUM INTO ?");
+        try {
+          stmt.run(resolvedTarget);
+        } finally {
+          stmt.finalize?.();
+        }
+      });
     },
     async compareAndBatch(checks, ops) {
       assertWritable();
@@ -809,7 +979,7 @@ export function createSqliteAuthorityStore(
         }, true),
       );
     },
-    async batchWrite(ops: AuthorityBatchOperation[]) {
+    async batchWrite(ops: readonly SqliteAuthorityBatchOperation[]) {
       assertWritable();
       await runWithBusyRetry(() => db!.transaction(() => applyOps(ops), true));
     },

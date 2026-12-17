@@ -2,6 +2,7 @@ import {
   APP_RUNTIME_DEFAULT_TIMEOUT_MS,
   APP_RUNTIME_MAX_CONCURRENT_REQUESTS,
   APP_RUNTIME_MAX_PAYLOAD_BYTES,
+  APP_RUNTIME_MAX_UPLOAD_BYTES,
   APP_RUNTIME_PROTOCOL_VERSION,
   safeParseAppRuntimeRequest,
   utf8ByteLength,
@@ -121,7 +122,48 @@ export function createAppRuntimeHostBridge(
         ? (raw as any).requestId
         : "";
 
-    if (utf8ByteLength(raw) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+    const isBinarySpaceUpload =
+      Boolean(raw && typeof raw === "object") &&
+      (raw as Record<string, unknown>).resourceKind === "space" &&
+      (raw as Record<string, unknown>).operation === "upload";
+
+    if (isBinarySpaceUpload) {
+      const rawRecord = raw as Record<string, unknown>;
+      const rawPayload =
+        rawRecord.payload && typeof rawRecord.payload === "object" && !Array.isArray(rawRecord.payload)
+          ? (rawRecord.payload as Record<string, unknown>)
+          : {};
+      const { bytes: rawBytes, ...metaPayload } = rawPayload;
+      const metaCheckEnvelope = { ...rawRecord, payload: metaPayload };
+      if (utf8ByteLength(metaCheckEnvelope) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+        if (fallbackRequestId) {
+          sendResponse(targetPort, fallbackRequestId, {
+            ok: false,
+            code: "PAYLOAD_TOO_LARGE",
+            message: "Upload metadata exceeds 64KB limit",
+            status: 413,
+          });
+        }
+        return;
+      }
+      const byteLength =
+        rawBytes instanceof ArrayBuffer
+          ? rawBytes.byteLength
+          : ArrayBuffer.isView(rawBytes)
+            ? rawBytes.byteLength
+            : -1;
+      if (byteLength > APP_RUNTIME_MAX_UPLOAD_BYTES) {
+        if (fallbackRequestId) {
+          sendResponse(targetPort, fallbackRequestId, {
+            ok: false,
+            code: "PAYLOAD_TOO_LARGE",
+            message: `Uploaded file exceeds maximum allowed size (${APP_RUNTIME_MAX_UPLOAD_BYTES} bytes)`,
+            status: 413,
+          });
+        }
+        return;
+      }
+    } else if (utf8ByteLength(raw) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
       if (fallbackRequestId) {
         sendResponse(targetPort, fallbackRequestId, {
           ok: false,
@@ -159,7 +201,11 @@ export function createAppRuntimeHostBridge(
 
     const controller = new AbortController();
     inFlight.add(controller);
-    let timer = setTimeout(() => controller.abort(), timeoutMs);
+    const effectiveTimeoutMs =
+      req.resourceKind === "space" && req.operation === "upload"
+        ? Math.max(timeoutMs, 60_000)
+        : timeoutMs;
+    let timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
 
     const normalizeErrorPayload = (
       status: number,
@@ -218,6 +264,50 @@ export function createAppRuntimeHostBridge(
       const authHeaders = await options.getAuthHeaders();
       const kind: AppRuntimeResourceKind = req.resourceKind ?? "table";
       const url = `${baseUrl}/api/apps/${encodeURIComponent(options.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(req.alias)}/${encodeURIComponent(req.operation as AppSdkOperation)}`;
+      if (kind === "space" && req.operation === "upload") {
+        const payload = (req.payload ?? {}) as Record<string, unknown>;
+        const rawBytes = payload.bytes;
+        let blobPart: BlobPart;
+        if (rawBytes instanceof ArrayBuffer) {
+          blobPart = rawBytes;
+        } else if (ArrayBuffer.isView(rawBytes)) {
+          const copy = new Uint8Array(rawBytes.byteLength);
+          copy.set(new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength));
+          blobPart = copy.buffer;
+        } else {
+          blobPart = new Uint8Array(0);
+        }
+        const fileName = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : "";
+        const mimeType =
+          typeof payload.mimeType === "string" && payload.mimeType.trim()
+            ? payload.mimeType.trim()
+            : "application/octet-stream";
+        const form = new FormData();
+        form.append("file", new Blob([blobPart], { type: mimeType }), fileName || "upload");
+        form.append("name", fileName);
+        form.append("mimeType", mimeType);
+        if (typeof payload.categoryId === "string" && payload.categoryId.trim()) {
+          form.append("categoryId", payload.categoryId.trim());
+        }
+        if (Array.isArray(payload.tags) && payload.tags.length > 0) {
+          form.append("tags", JSON.stringify(payload.tags));
+        }
+        if (payload.metadata && typeof payload.metadata === "object" && !Array.isArray(payload.metadata)) {
+          form.append("metadata", JSON.stringify(payload.metadata));
+        }
+        return fetchImpl(url, {
+          method: "POST",
+          ...(options.credentials ? { credentials: options.credentials } : {}),
+          headers: {
+            "X-Nolo-App-Runtime": "1",
+            ...(trimmedDeploymentId ? { "X-Nolo-Deployment-Id": trimmedDeploymentId } : {}),
+            ...(trimmedPreviewToken ? { "X-Nolo-Preview-Token": trimmedPreviewToken } : {}),
+            ...authHeaders,
+          },
+          body: form,
+          signal: controller.signal,
+        });
+      }
       return fetchImpl(url, {
         method: "POST",
         ...(options.credentials ? { credentials: options.credentials } : {}),

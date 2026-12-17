@@ -22,7 +22,25 @@ export const fetchWeatherData = async ({
     throw new Error("WEATHER_API_KEY is not configured");
   }
 
-  const paramString = params.join(",");
+  if (
+    typeof lat !== "number" ||
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
+    typeof lng !== "number" ||
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    throw new Error("Invalid weather coordinates");
+  }
+  const normalizedParams = Array.isArray(params)
+    ? params.map((item) => String(item).trim()).filter(Boolean)
+    : [];
+  if (normalizedParams.length === 0) {
+    throw new Error("At least one weather parameter is required");
+  }
+  const paramString = normalizedParams.join(",");
   const query = new URLSearchParams({
     lat: lat.toString(),
     lng: lng.toString(),
@@ -58,7 +76,11 @@ export const fetchWeatherData = async ({
       response,
       WEATHER_MAX_RESPONSE_BYTES,
     );
-    return JSON.parse(bodyText) as WeatherApiResponse;
+    try {
+      return JSON.parse(bodyText) as WeatherApiResponse;
+    } catch {
+      throw new Error("Weather API returned invalid JSON");
+    }
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
     throw new Error(sanitizeErrorMessage(raw, [key]));

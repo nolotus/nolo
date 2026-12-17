@@ -312,6 +312,8 @@ interface QuickChatProps {
   spaceId?: string;
   /** `/chat?launch=<slug>` 直达专职 agent（如用户菜单里的「我想反馈」）。 */
   launch?: string | null;
+  /** `/chat?prompt=<text>` 预填输入框但不自动发送（如从自动化总控台桥接调整）。 */
+  initialPrompt?: string;
 }
 
 const QuickChat: React.FC<QuickChatProps> = ({
@@ -319,13 +321,13 @@ const QuickChat: React.FC<QuickChatProps> = ({
   isEmptyState = false,
   spaceId,
   launch = null,
+  initialPrompt,
   projectAgentId = null,
   beforeComposer,
 }) => {
   useRouteStylesheet("quick-chat.css");
   const { t, i18n } = useTranslation();
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
   const defaultAgentPreference = useUserPreference((value) => value.defaultAgentId);
   const preferredAgentName = useAppSelector((state) => {
@@ -377,7 +379,9 @@ const QuickChat: React.FC<QuickChatProps> = ({
   const handleChipClick = useCallback(
     (chip: QuickChatChipAction) => {
       if (chip.action === "download") {
-        navigate(AppRoutePaths.CLIENT_DOWNLOADS);
+        if (typeof window !== "undefined") {
+          window.location.assign(AppRoutePaths.CLIENT_DOWNLOADS);
+        }
         return;
       }
       if (chip.action === "mcp") {
@@ -407,7 +411,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
       prewarmPageLoader();
       activateRuntime();
     },
-    [activateRuntime, navigate]
+    [activateRuntime]
   );
 
   /** 未登录暂存草稿时一并带回来的专职技能（登录往返恢复，消费一次）。 */
@@ -422,15 +426,35 @@ const QuickChat: React.FC<QuickChatProps> = ({
     [launch]
   );
   const hasLaunchedRef = useRef(false);
+  const restoredPendingDraftRef = useRef(false);
   // 登录回跳后恢复草稿；放在 effect 而非 state 初始化，避免 StrictMode 双调用时读取即清除导致丢失。
   useEffect(() => {
     const pending = takePendingQuickChatDraft();
     if (!pending) return;
-    if (pending.text) setDraft(pending.text);
+    if (pending.text) {
+      restoredPendingDraftRef.current = true;
+      setDraft(pending.text);
+    }
     if (pending.specialistSkillSlug) {
       setPendingSpecialistSkillSlug(pending.specialistSkillSlug);
     }
   }, []);
+  const appliedInitialPromptRef = useRef<string | null>(null);
+  useEffect(() => {
+    const trimmed = initialPrompt?.trim();
+    if (
+      !trimmed ||
+      launchSpecialist ||
+      restoredPendingDraftRef.current ||
+      appliedInitialPromptRef.current === trimmed
+    ) {
+      return;
+    }
+    appliedInitialPromptRef.current = trimmed;
+    prefillSeqRef.current += 1;
+    setDraft(trimmed);
+    setPrefillRequest({ id: prefillSeqRef.current, text: trimmed });
+  }, [initialPrompt, launchSpecialist]);
   useEffect(() => {
     if (!launchSpecialist || hasLaunchedRef.current) return;
     hasLaunchedRef.current = true;

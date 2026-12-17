@@ -14,42 +14,42 @@
 // 3. Bounded outputs: text, HTML, options, console entries, and eval results are
 //    always capped inside the page before crossing the host-message bridge.
 
-export type PageAgentReadPageArgs = {
+type PageAgentReadPageArgs = {
   selector?: string;
   viewportOnly?: boolean;
   includeHtml?: boolean;
   snapshotToken: string;
 };
 
-export type PageAgentTargetArgs = {
+type PageAgentTargetArgs = {
   elementIndex?: number;
   snapshotToken?: string;
   selector?: string;
 };
 
-export type PageAgentClickArgs = PageAgentTargetArgs & {
+type PageAgentClickArgs = PageAgentTargetArgs & {
   probeOnly?: boolean;
 };
 
-export type PageAgentTypeArgs = PageAgentTargetArgs & {
+type PageAgentTypeArgs = PageAgentTargetArgs & {
   text: string;
   clearFirst?: boolean;
   pressEnter?: boolean;
   probeOnly?: boolean;
 };
 
-export type PageAgentSetSelectValueArgs = PageAgentTargetArgs & {
+type PageAgentSetSelectValueArgs = PageAgentTargetArgs & {
   value?: string;
   label?: string;
   probeOnly?: boolean;
 };
 
-export type PageAgentReadSelectOptionsArgs = PageAgentTargetArgs & {
+type PageAgentReadSelectOptionsArgs = PageAgentTargetArgs & {
   offset?: number;
   limit?: number;
 };
 
-export type PageAgentPressArgs = {
+type PageAgentPressArgs = {
   key: string;
   selector?: string;
   elementIndex?: number;
@@ -57,19 +57,19 @@ export type PageAgentPressArgs = {
   probeOnly?: boolean;
 };
 
-export type PageAgentScrollArgs = {
+type PageAgentScrollArgs = {
   selector?: string;
   deltaX?: number;
   deltaY?: number;
   to?: "top" | "bottom";
 };
 
-export type PageAgentReadConsoleArgs = {
+type PageAgentReadConsoleArgs = {
   limit?: number;
   clear?: boolean;
 };
 
-export type PageAgentEvalArgs = {
+type PageAgentEvalArgs = {
   expression: string;
   awaitPromise?: boolean;
   timeoutMs?: number;

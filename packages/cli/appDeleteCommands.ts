@@ -51,8 +51,8 @@ export async function runAppDeleteCommand(args: string[], deps: AppCommandDeps):
     return 0;
   }
 
-  const name = readOption(args, "--name");
-  const appId = readOption(args, "--app-id");
+  const name = readOption(args, "--name")?.trim() || undefined;
+  const appId = (readOption(args, "--app-id") ?? readOption(args, "--app"))?.trim() || undefined;
   const skipConfirm = hasFlag(args, "--yes");
   const shouldOutputJson = hasFlag(args, "--json");
 

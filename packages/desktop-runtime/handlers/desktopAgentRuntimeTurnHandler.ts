@@ -110,7 +110,12 @@ function extractDesktopRequestAuthToken(req: Request) {
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${WEB_AUTH_TOKEN_COOKIE}=`))
     ?.slice(`${WEB_AUTH_TOKEN_COOKIE}=`.length);
-  return cookieToken ? decodeURIComponent(cookieToken) : "";
+  if (!cookieToken) return "";
+  try {
+    return decodeURIComponent(cookieToken);
+  } catch {
+    return "";
+  }
 }
 
 // The request must present the same bearer as a profile that explicitly pairs it
@@ -481,7 +486,12 @@ function readActionGateId(req: Request): string | null {
   const pathname = new URL(req.url).pathname;
   const match = pathname.match(/\/api\/desktop\/agent-runtime\/action-gate\/([^/?#]+)/);
   const id = match?.[1];
-  return id ? decodeURIComponent(id) : null;
+  if (!id) return null;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return null;
+  }
 }
 
 function completedGateResult(gateId: string, content: string, extraMetadata?: Record<string, unknown>): AgentRuntimeToolResult {
@@ -575,7 +585,17 @@ export async function handleDesktopAgentRuntimeActionGatePost(
       );
     }
     const setSecretFn = deps.setSecretImpl ?? setSecret;
-    setSecretFn(name, value);
+    try {
+      setSecretFn(name, value);
+    } catch {
+      outcome.complete(
+        failedGateResult(gateId, `凭据保存失败：无法写入凭据 ${name}。`),
+      );
+      return jsonDesktopAgentRuntimeTurnResponse(
+        { error: "secret_store_write_failed", gateId },
+        500,
+      );
+    }
     outcome.complete(
       completedGateResult(gateId, `已保存凭据 ${name}`, { stored: true, name }),
     );

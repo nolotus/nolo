@@ -21,13 +21,43 @@ import {
   createSqliteAuthorityStore,
   type SqliteAuthorityStoreOptions,
 } from "./sqliteAuthorityStore";
+import {
+  attachDialogMessageFts5Projection,
+  bindDialogMessageFts5Handle,
+} from "./dialogMessageFts5";
+import {
+  attachMemoryVNextFts5Projection,
+  bindMemoryVNextFts5Handle,
+} from "./memoryVNextFts5";
+import {
+  attachDialogUnreadProjection,
+  bindDialogUnreadProjectionHandle,
+} from "./dialogUnreadProjection";
+import {
+  attachTokenUsageProjection,
+  bindTokenUsageProjectionHandle,
+} from "./tokenUsageProjection";
+import {
+  attachNotificationsProjection,
+  bindNotificationsProjectionHandle,
+} from "./notificationsProjection";
+import {
+  attachDialogOwnerProjection,
+  bindDialogOwnerProjectionHandle,
+} from "./dialogOwnerProjection";
+import {
+  attachAgentThreadProjection,
+  bindAgentThreadProjectionHandle,
+} from "./agentThreadProjection";
 import { shouldOpenDatabase } from "core/runtimeRole";
 import { isShadowModeEnabled } from "core/shadowModeGuard";
 import { createOverlayAuthorityStore } from "./overlayAuthorityStore";
 import {
   createRoutedAuthorityStore,
+  isRoutedAuthorityStore,
   resolveSysDbMode,
   resolveSysDbPath,
+  type SysDbMode,
 } from "./routedAuthorityStore";
 import {
   resolveDiskSpaceFuseThresholds,
@@ -45,10 +75,12 @@ export type ServerStoreFactoryEnv = AdaptiveLevelDbTuningEnv & {
   NOLO_SERVER_OVERLAY_BASE_PATH?: string | undefined;
   NOLO_SHADOW_MODE?: string | undefined;
   NOLO_SYS_DB_MODE?: string | undefined;
+  NOLO_SQLITE_EXCLUSIVE_LOCK?: string | undefined;
   NOLO_SYS_DB_PATH?: string | undefined;
 };
 
 export { safeJsonEncoding };
+export type { SysDbMode };
 
 export type ServerStoreRuntime = {
   authorityStore: AuthorityStore;
@@ -60,6 +92,53 @@ export type ServerStoreFactoryOptions = {
   env?: ServerStoreFactoryEnv;
   globalScope?: Record<string, unknown>;
 };
+
+function hasNonEmptyFile(filePath: string): boolean {
+  try {
+    return fs.statSync(filePath).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 磁盘真值优先的 Type 1 sys.sqlite 路由模式判定：
+ * - 未显式配置 NOLO_SYS_DB_MODE 且磁盘存在非空 sys-leveldb.sqlite 时，自动启用 cutover；
+ * - 显式配置关闭（off/false/0）但磁盘存在非空 sys-leveldb.sqlite 且非 shadow 模式时，Fail-Closed 拒绝启动。
+ */
+export function resolveEffectiveSysDbMode(
+  dbPath: string,
+  env: ServerStoreFactoryEnv | NodeJS.ProcessEnv = process.env,
+): SysDbMode {
+  const sysDbPath = resolveSqliteFilePath(resolveSysDbPath(dbPath, env));
+  const hasNonEmptySysDb = hasNonEmptyFile(sysDbPath);
+  const rawMode = env.NOLO_SYS_DB_MODE?.trim();
+  const parsedMode = resolveSysDbMode(env);
+
+  if (!rawMode && hasNonEmptySysDb) {
+    return "cutover";
+  }
+  if (parsedMode === "off" && hasNonEmptySysDb && !isShadowModeEnabled(env)) {
+    throw new Error(
+      `SYS_DB_FAIL_CLOSED: 磁盘存在非空 sys.sqlite (${sysDbPath})，但 NOLO_SYS_DB_MODE=${rawMode} 显式关闭了 Type 1 路由；拒绝以孤立主库启动（如确需离线演练请设置 NOLO_SHADOW_MODE=1）`,
+    );
+  }
+  return parsedMode;
+}
+
+export function getMountedServerSysDbMode(
+  globalScope: Record<string, unknown> = globalThis as Record<string, unknown>,
+): SysDbMode | null {
+  const mode = globalScope.__serverAuthoritySysDbMode;
+  if (mode === "off" || mode === "dual-write" || mode === "cutover") {
+    return mode;
+  }
+  const store = globalScope.__serverAuthorityStore;
+  if (isRoutedAuthorityStore(store)) {
+    return store.routingMode;
+  }
+  return null;
+}
 
 export function ensureServerDbDirectory(dbPath: string) {
   const dir = path.dirname(dbPath);
@@ -103,30 +182,94 @@ export function resolveSqliteFilePath(dbPath: string): string {
   return `${trimmed}.sqlite`;
 }
 
-export function createSqliteBackedAuthorityStore(
+function createSqliteBackedAuthorityStoreInternal(
   dbPath: string,
-  options?: SqliteAuthorityStoreOptions,
+  options: SqliteAuthorityStoreOptions | undefined,
+  attachStateFts5Projections: boolean,
 ): AuthorityStore {
   const sqliteFilePath = resolveSqliteFilePath(dbPath);
+  const trimmedDbPath = dbPath.replace(/\/+$/, "");
+  try {
+    if (
+      sqliteFilePath !== trimmedDbPath &&
+      !fs.existsSync(sqliteFilePath) &&
+      fs.existsSync(path.join(trimmedDbPath, "CURRENT"))
+    ) {
+      process.stderr.write(
+        `⚠️ 检测到遗留 LevelDB 目录 (${trimmedDbPath}/CURRENT) 但尚未生成 ${sqliteFilePath}；` +
+          `当前将以空 SQLite 启动。如需迁移旧数据请运行 bun scripts/migrate/migrateLevelDbToSqlite.ts，` +
+          `或设置 NOLO_SERVER_AUTHORITY_DRIVER=level 临时回退。\n`,
+      );
+    }
+  } catch {
+    // Non-fatal diagnostic probe; never block store creation.
+  }
   ensureServerDbDirectory(sqliteFilePath);
   const store = createSqliteAuthorityStore(sqliteFilePath, options);
+  if (attachStateFts5Projections && typeof store.registerWriteProjection === "function") {
+    attachDialogMessageFts5Projection(store);
+    attachMemoryVNextFts5Projection(store);
+    attachDialogUnreadProjection(store);
+    attachTokenUsageProjection(store);
+    attachNotificationsProjection(store);
+    attachDialogOwnerProjection(store);
+    attachAgentThreadProjection(store);
+  }
   const fuse = resolveDiskSpaceFuseThresholds();
-  return withDiskSpaceWriteFuse(store, {
+  const wrapped = withDiskSpaceWriteFuse(store, {
     targetPath: sqliteFilePath,
     minFreeBytes: fuse.minFreeBytes,
     minFreeRatio: fuse.minFreeRatio,
     disabled: fuse.disabled,
   });
+  if (attachStateFts5Projections) {
+    bindDialogMessageFts5Handle(wrapped, store);
+    bindMemoryVNextFts5Handle(wrapped, store);
+    bindDialogUnreadProjectionHandle(wrapped, store);
+    bindTokenUsageProjectionHandle(wrapped, store);
+    bindNotificationsProjectionHandle(wrapped, store);
+    bindDialogOwnerProjectionHandle(wrapped, store);
+    bindAgentThreadProjectionHandle(wrapped, store);
+  }
+  return wrapped;
+}
+
+export function createSqliteBackedAuthorityStore(
+  dbPath: string,
+  options?: SqliteAuthorityStoreOptions,
+): AuthorityStore {
+  return createSqliteBackedAuthorityStoreInternal(dbPath, options, false);
+}
+
+/**
+ * Whether SQLite authority stores enforce a single-writer `.lock` file (default `true`).
+ * Set `NOLO_SQLITE_EXCLUSIVE_LOCK=0` only for controlled blue-green dual-slot WAL overlap
+ * paired with `NOLO_WORKER_MODE=standby` and `NOLO_WORKER_LEADER_LOCK_PATH`.
+ * Fail-closed on unknown values.
+ */
+export function resolveSqliteExclusiveLock(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = env.NOLO_SQLITE_EXCLUSIVE_LOCK?.trim().toLowerCase();
+  if (!raw || raw === "1" || raw === "true") {
+    return true;
+  }
+  if (raw === "0" || raw === "false") {
+    return false;
+  }
+  throw new Error(
+    `Invalid NOLO_SQLITE_EXCLUSIVE_LOCK="${env.NOLO_SQLITE_EXCLUSIVE_LOCK}" (expected "1"/"true" or "0"/"false")`,
+  );
 }
 
 export function resolveServerStoreDriver(
   env: ServerStoreFactoryEnv | NodeJS.ProcessEnv = process.env
 ): ServerStoreDriver {
   const rawDriver = asTrimmedLowercaseString(env.NOLO_SERVER_AUTHORITY_DRIVER);
-  if (!rawDriver) return "level";
+  if (!rawDriver) return "sqlite";
+  if (rawDriver === "sqlite") return "sqlite";
   if (rawDriver === "level") return "level";
   if (rawDriver === "memory") return "memory";
-  if (rawDriver === "sqlite") return "sqlite";
   throw new Error(`Unsupported server authority store driver: ${rawDriver}`);
 }
 
@@ -239,17 +382,24 @@ export function createAuthorityStoreForDriver(
         return createOverlayAuthorityStore(readOnlyBase, deltaStore);
       }
 
-      const stateStore = createSqliteBackedAuthorityStore(dbPath, {
-        synchronous: "NORMAL",
-        pageSize: 8192,
-      });
-      const sysDbMode = resolveSysDbMode(env);
+      const sysDbPath = resolveSqliteFilePath(resolveSysDbPath(dbPath, env));
+      const sysDbMode = resolveEffectiveSysDbMode(dbPath, env);
+      const exclusiveLock = resolveSqliteExclusiveLock(env);
+      const stateStore = createSqliteBackedAuthorityStoreInternal(
+        dbPath,
+        {
+          synchronous: "NORMAL",
+          pageSize: 8192,
+          exclusiveLock,
+        },
+        true,
+      );
       if (sysDbMode !== "off") {
-        const sysDbPath = resolveSqliteFilePath(resolveSysDbPath(dbPath, env));
         ensureServerDbDirectory(sysDbPath);
         const sysStore = createSqliteBackedAuthorityStore(sysDbPath, {
           synchronous: "FULL",
           pageSize: 4096,
+          exclusiveLock,
         });
         process.stderr.write(
           `- Type 1 sys.sqlite 物理路由已启用 (mode=${sysDbMode}, path=${sysDbPath})\n`,
@@ -343,12 +493,16 @@ export function getOrCreateServerStoreRuntime(
   }
 
   if (!globalScope.__serverAuthorityStore) {
-    globalScope.__serverAuthorityStore = withPublicationBatch(createAuthorityStoreForDriver(
+    const rawStore = createAuthorityStoreForDriver(
       driver,
       dbPath,
       options.env ?? process.env
-    ));
+    );
+    globalScope.__serverAuthorityStore = withPublicationBatch(rawStore);
     globalScope.__serverAuthorityStoreDriver = driver;
+    globalScope.__serverAuthoritySysDbMode = isRoutedAuthorityStore(rawStore)
+      ? rawStore.routingMode
+      : "off";
   } else if (!cachedDriver) {
     globalScope.__serverAuthorityStoreDriver = driver;
   }

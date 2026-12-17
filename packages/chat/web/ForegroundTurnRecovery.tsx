@@ -148,14 +148,15 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
     }
 
     const controller = new AbortController();
+    let disposed = false;
     let refreshSettled = false;
-    const attachHintTimer = setTimeout(
-      () => setAttachHintElapsed(true),
-      FOREGROUND_ATTACH_HINT_DELAY_MS,
-    );
+    const isInactive = () => disposed || controller.signal.aborted;
+    const attachHintTimer = setTimeout(() => {
+      if (!isInactive()) setAttachHintElapsed(true);
+    }, FOREGROUND_ATTACH_HINT_DELAY_MS);
 
     const refreshPersistedMessages = async () => {
-      if (refreshSettled) return;
+      if (refreshSettled || isInactive()) return;
       refreshSettled = true;
       setAttachSettled(true);
       setRecoveredForegroundTurn({
@@ -180,26 +181,37 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
       token,
       retryAfterLifecycleDrop: true,
       callbacks: {
-        onForegroundEvent: (event) => observeForegroundExecutionPayload(event),
-        onLifecycle: () => setSawForegroundLifecycle(true),
-        onRunning: () =>
+        onForegroundEvent: (event) => {
+          if (isInactive()) return;
+          observeForegroundExecutionPayload(event);
+        },
+        onLifecycle: () => {
+          if (isInactive()) return;
+          setSawForegroundLifecycle(true);
+        },
+        onRunning: () => {
+          if (isInactive()) return;
           setRecoveredForegroundTurn({
             dialogKey: runtimeDialogKey,
             status: "running",
-          }),
+          });
+        },
         onTerminal: refreshPersistedMessages,
         onAttemptStart: () => {
+          if (isInactive()) return;
           // Per-attempt facts: a previous attempt's silence/drop must not leak
           // into the new attempt's display state.
           setStreamDropped(false);
           setSawForegroundLifecycle(false);
         },
         onRetryScheduled: () => {
+          if (isInactive()) return;
           setStreamDropped(false);
           setSawForegroundLifecycle(false);
           rereadPersistedMessages();
         },
         onAuthError: () => {
+          if (isInactive()) return;
           setAuthErrorBlocked(true);
           setAttachSettled(true);
           setStreamDropped(false);
@@ -210,6 +222,7 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
           clearForegroundExecutionClientState(dialogId);
         },
         onDropped: () => {
+          if (isInactive()) return;
           // observeForegroundTurnRecoveryWithRetry only invokes onDropped when
           // lifecycle evidence was observed in this session; restore the flag
           // (which intermediate retryAfterLifecycleDrop attempts reset) so the
@@ -218,6 +231,7 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
           setStreamDropped(true);
         },
         onExhausted: () => {
+          if (isInactive()) return;
           // Final persisted check to catch replies that landed near the end of the retry window.
           rereadPersistedMessages();
           // Bounded window ended with zero lifecycle evidence: the turn state
@@ -233,16 +247,13 @@ export const ForegroundTurnRecovery: React.FC<{ dialogId: string }> = ({
     });
 
     return () => {
+      disposed = true;
       clearTimeout(attachHintTimer);
       controller.abort();
       setRecoveredForegroundTurn({
         dialogKey: runtimeDialogKey,
         status: null,
       });
-      setAttachHintElapsed(false);
-      setSawForegroundLifecycle(false);
-      setStreamDropped(false);
-      setAttachSettled(false);
       // Do NOT clear the execution-id cache here. This cleanup also runs when a
       // recovered observer hands ownership back to a local live controller;
       // clearing here could erase the live stream's freshly observed identity.

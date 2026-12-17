@@ -30,7 +30,7 @@ import {
 import { withIdentitySessionReader } from "identity/sessionSource";
 import { selectIdentityUserBalance, selectIdentityUserId, selectIdentityToken } from "identity";
 import type { TokenManager } from "identity/authTypes";
-import type { Level } from "level";
+import type { ClientKvStore } from "database/client/indexedDbKvStore";
 
 export type RootState = ReduxShellState;
 
@@ -38,7 +38,7 @@ export type RootState = ReduxShellState;
 export type AppPreloadedState = { db?: DbEntitySnapshot; settings?: Partial<SettingState> };
 
 export type AppExtra = {
-  db: Level<string, any> | null;
+  db: ClientKvStore<any> | null;
   tokenManager: TokenManager | null;
   /**
    * Session orchestration owner (Phase 2). Populated by `createAppStore` when a
@@ -100,7 +100,7 @@ export type AppThunkApi = {
 };
 
 interface CreateStoreOptions {
-  dbInstance?: Level<string, any>;
+  dbInstance?: ClientKvStore<any>;
   tokenManager?: TokenManager;
   preloadedState?: AppPreloadedState;
   preloadedRuntimeServer?: Partial<RuntimeServerSnapshot>;

@@ -343,7 +343,12 @@ export function interpolateContractPath(
   let missingParam: string | undefined;
 
   const resolvedPath = path.replace(PATH_PARAM_RE, (_full, key: string) => {
-    const raw = record?.[key];
+    const hasOwn = record !== undefined && Object.prototype.hasOwnProperty.call(record, key);
+    const raw = hasOwn ? record[key] : undefined;
+    if (typeof raw === "number" && !Number.isFinite(raw)) {
+      missingParam ??= key;
+      return "";
+    }
     const str = raw === undefined || raw === null ? "" : String(raw);
     if (str.length === 0 || str === "." || str === "..") {
       missingParam ??= key;

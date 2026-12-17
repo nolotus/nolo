@@ -1,4 +1,5 @@
 // 文件: ai/tools/uiAskChoiceTool.ts
+import { isUnattendedExecutionActive } from "../../agent-runtime/unattendedCharterState";
 
 export const uiAskChoiceFunctionSchema = {
     name: "ask_user",
@@ -230,6 +231,33 @@ export async function uiAskChoiceFunc(
 }> {
     const invalid = validateAskChoiceInput(args);
     if (invalid) throw new Error(invalid);
+
+    if (isUnattendedExecutionActive()) {
+        const firstQuestion =
+            Array.isArray(args?.questions) && args.questions.length > 0
+                ? String(args.questions[0]?.question ?? "")
+                : String(args?.question ?? "").trim();
+        const firstChoices =
+            Array.isArray(args?.questions) && args.questions.length > 0
+                ? (args.questions[0]?.choices ?? [])
+                : (Array.isArray(args?.choices) ? args.choices : []);
+        return {
+            rawData: {
+                type: "ask_user",
+                question: firstQuestion,
+                choices: firstChoices,
+                blocking: false,
+                ...(Array.isArray(args?.questions) && args.questions.length > 0
+                    ? { questions: args.questions }
+                    : {}),
+                cancelled: true,
+                error: "blocked_in_unattended_mode",
+                detail:
+                    "Unattended mode is active: no human operator is available to answer ask_user. Pick the safest reversible option autonomously, state your assumption briefly, and continue execution.",
+            } as any,
+            displayData: firstQuestion || "blocked_in_unattended_mode",
+        };
+    }
 
     const blocking = args?.blocking !== false;
 

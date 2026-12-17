@@ -1,6 +1,5 @@
 /* ── ShareImportPage ─────────────────────────────────── */
 
-.ShareImportPage-root { max-width: 900px; margin: 0 auto; padding: 32px 20px; }
           .ShareImportPage-errorCard {
             border: 1px solid var(--border);
             border-radius: var(--radius-xl);

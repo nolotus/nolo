@@ -334,6 +334,10 @@ export type AgentRuntimeToolPolicy = {
   mode?: "read_only";
   blockedToolNames?: string[];
   allowedToolNames?: string[];
+  /** Monotonic execution-layer environment variable denylist (scrubbed from child processes). */
+  deniedEnvVars?: string[];
+  /** Monotonic execution-layer subagent dispatch denylist (enforced in startAgentRun). */
+  deniedAgentPatterns?: string[];
   agentTools?: string[];
   runtimeTools?: string[];
   workspace?: {

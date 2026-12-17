@@ -106,7 +106,7 @@ export function addDesktopDefaultWebTools(
 export const DESKTOP_SERVER_START_AGENT_RUN_TOOL_NAME = "startAgentRun" as const;
 export const DESKTOP_CHROME_CONNECTOR_TOOL_NAME_SET = new Set<string>(CHROME_CONNECTOR_ACCEPTED_TOOL_NAMES);
 export const BUILTIN_NOLO_AGENT_ID = "01NOLOAPPBLD000000019KCKT0";
-export const QUICK_CHAT_DEFAULT_AGENT_KEYS = new Set<string>([PUBLIC_DEEPSEEK_V4_FLASH_AGENT_KEY]);
+const QUICK_CHAT_DEFAULT_AGENT_KEYS = new Set<string>([PUBLIC_DEEPSEEK_V4_FLASH_AGENT_KEY]);
 
 export function collectAgentIdentityValues(agentConfig?: AgentRuntimeAgentConfig | null): string[] {
   return [

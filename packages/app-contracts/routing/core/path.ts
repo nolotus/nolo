@@ -115,7 +115,9 @@ export function parsePath(urlOrPath: string | URL): {
 /** Convert a `To` target (string or partial path object) to an href string. */
 export function toHref(to: To): string {
   if (typeof to === "string") return to;
-  return `${to.pathname || "/"}${to.search || ""}${to.hash || ""}`;
+  const search = to.search ? (to.search.startsWith("?") ? to.search : `?${to.search}`) : "";
+  const hash = to.hash ? (to.hash.startsWith("#") ? to.hash : `#${to.hash}`) : "";
+  return `${to.pathname || "/"}${search}${hash}`;
 }
 
 /** Detect external URLs (scheme: or protocol-relative //). */

@@ -20,11 +20,8 @@ import { useTranslation } from "app-contracts/i18n/react";
 import {
   Clipboard as LuClipboard,
   Ellipsis as LuEllipsis,
-  Link as LuLink,
   Share2 as LuShare2,
-  Star as LuStar,
   Trash2 as LuTrash2,
-  Users as LuUsers,
 } from "lucide-react";
 import { Popover } from "render/web/ui/Popover";
 import { Menu, MenuItem, Separator } from "render/web/ui/Menu";

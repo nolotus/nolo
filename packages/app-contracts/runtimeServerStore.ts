@@ -13,28 +13,52 @@ export const DEFAULT_RUNTIME_SERVERS: RuntimeServerSnapshot = Object.freeze({
   currentServer: SERVERS.MAIN,
 });
 
+const EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
+const HOST_PORT_RE = /^[a-zA-Z0-9.-]+:\d+(?:[/?#]|$)/;
+
 export function resolveHostToCurrentServer(raw: string): string | undefined {
   if (typeof raw !== "string" || !raw.trim()) return;
   const trimmed = raw.trim();
   if (/^https?:\/\//i.test(trimmed)) {
-    try { return new URL(trimmed).origin; } catch { return; }
+    try {
+      const parsed = new URL(trimmed);
+      if (!parsed.hostname || parsed.username || parsed.password) return;
+      return parsed.origin;
+    } catch {
+      return;
+    }
+  }
+  if (
+    trimmed.includes("://") ||
+    (EXPLICIT_SCHEME_RE.test(trimmed) && !HOST_PORT_RE.test(trimmed))
+  ) {
+    return;
   }
   const host = trimmed.replace(/^\/+|\/+$/g, "");
-  if (!host) return;
-  const hostname = host.startsWith("[")
-    ? host.slice(0, host.indexOf("]") + 1).toLowerCase()
-    : (host.split(":")[0] ?? "").toLowerCase();
-  if (!hostname) return;
+  if (!host || /\s/.test(host) || host.includes("@")) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(`https://${host}`);
+  } catch {
+    return;
+  }
+  if (!parsed.hostname || parsed.username || parsed.password) return;
+  const hostname = parsed.hostname.toLowerCase();
   const local =
     hostname === "nolotus.local" ||
     hostname === "localhost" ||
     hostname === "[::1]" ||
     /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
-  return `${local ? "http" : "https"}://${host}`;
+  try {
+    return new URL(`${local ? "http" : "https"}://${host}`).origin;
+  } catch {
+    return;
+  }
 }
 
 export function resolveDesktopSafeServer(server?: string): string {
-  return !server || (getIsDesktopApp() && isLocalServerUrl(server)) ? SERVERS.MAIN : server;
+  const trimmed = typeof server === "string" ? server.trim() : "";
+  return !trimmed || (getIsDesktopApp() && isLocalServerUrl(trimmed)) ? SERVERS.MAIN : trimmed;
 }
 
 export function createRuntimeServerStore(initial: Partial<RuntimeServerSnapshot> = DEFAULT_RUNTIME_SERVERS) {
@@ -65,16 +89,17 @@ export function createRuntimeServerStore(initial: Partial<RuntimeServerSnapshot>
     setAuthorityHomeServer: (userId: string, server: string | null) => {
       const currentRegistry = $snapshot.get().userAuthorityRegistry;
       const hasExisting = currentRegistry !== undefined && Object.prototype.hasOwnProperty.call(currentRegistry, userId);
-      if (server) {
-        if (hasExisting && currentRegistry[userId] === server) return;
+      const normalizedServer = typeof server === "string" ? server.trim() : "";
+      if (normalizedServer) {
+        if (hasExisting && currentRegistry[userId] === normalizedServer) return;
         const registry = { ...currentRegistry };
-        Object.defineProperty(registry, userId, { value: server, enumerable: true, configurable: true });
+        Object.defineProperty(registry, userId, { value: normalizedServer, enumerable: true, configurable: true });
         update({ userAuthorityRegistry: registry });
       } else {
         if (!hasExisting) return;
         const registry = { ...currentRegistry };
         delete registry[userId];
-        update({ userAuthorityRegistry: registry });
+        update({ userAuthorityRegistry: Object.keys(registry).length > 0 ? registry : undefined });
       }
     },
     clearAuthorityHomes: () => {

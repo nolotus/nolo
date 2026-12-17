@@ -44,7 +44,6 @@ type InternalJob = {
   label?: string;
   startedAt: number;
   controller: AbortController;
-  ownsController: boolean;
   onAbort: () => void;
 };
 
@@ -99,7 +98,6 @@ export function createSyncJobRegistry(options?: {
         throw new Error(`sync job already registered: ${id}`);
       }
 
-      const ownsController = !input.controller;
       const controller = input.controller ?? new AbortController();
       const accountUserId = normalizeId(input.accountUserId) || undefined;
       const label = normalizeId(input.label) || undefined;
@@ -110,7 +108,6 @@ export function createSyncJobRegistry(options?: {
         label,
         startedAt: now(),
         controller,
-        ownsController,
         onAbort: () => {
           // Keep aborted jobs out of the active set so logout is idempotent.
           drop(id);
@@ -203,34 +200,11 @@ export function registerSyncJob(input?: RegisterSyncJobInput): RegisteredSyncJob
   return defaultSyncJobRegistry.register(input);
 }
 
-export function getSyncJob(id: string): RegisteredSyncJob | null {
-  return defaultSyncJobRegistry.get(id);
-}
-
-export function listSyncJobs(filter?: { accountUserId?: string }): SyncJobRegistration[] {
-  return defaultSyncJobRegistry.list(filter);
-}
-
-export function cancelSyncJob(id: string, reason?: unknown): boolean {
-  return defaultSyncJobRegistry.cancel(id, reason);
-}
-
-export function cancelSyncJobsByAccountUserId(
-  accountUserId: string,
-  reason?: unknown
-): number {
-  return defaultSyncJobRegistry.cancelByAccountUserId(accountUserId, reason);
-}
-
 /** Cancel every in-flight sync job (logout / account switch). */
 export function cancelAllSyncJobs(reason?: unknown): number {
   return defaultSyncJobRegistry.cancelAll(
     reason ?? new Error("auth-scoped sync cancelled")
   );
-}
-
-export function unregisterSyncJob(id: string): boolean {
-  return defaultSyncJobRegistry.unregister(id);
 }
 
 export function getDefaultSyncJobRegistry(): SyncJobRegistry {

@@ -1,5 +1,5 @@
 import { toErrorMessage } from "core/errorMessage";
-import { cancelResponseBody } from "../../httpUtils";
+import { cancelResponseBody, readBoundedResponseText } from "../../httpUtils";
 import {
   createXReadFailure,
   type XPost,
@@ -10,6 +10,8 @@ import { parseVisibleXPostText } from "../visibleTextParser";
 import type { LocalBrowserReader } from "./localBrowser";
 
 const DEFAULT_CDP_TIMEOUT_MS = 15_000;
+const MAX_CDP_VERSION_RESPONSE_BYTES = 256 * 1024;
+const CDP_CLOSE_TIMEOUT_MS = 2_000;
 
 type CdpResponse = {
   id?: number;
@@ -37,8 +39,21 @@ export async function getBrowserWebSocketUrl(
     throw new Error(`CDP version endpoint returned ${response.status}`);
   }
 
-  const data = (await response.json()) as { webSocketDebuggerUrl?: string };
-  if (!data.webSocketDebuggerUrl) {
+  const rawText = await readBoundedResponseText(
+    response,
+    MAX_CDP_VERSION_RESPONSE_BYTES,
+  );
+  let data: { webSocketDebuggerUrl?: unknown } | null;
+  try {
+    data = JSON.parse(rawText) as { webSocketDebuggerUrl?: unknown } | null;
+  } catch {
+    throw new Error("CDP version endpoint returned invalid JSON");
+  }
+  if (
+    !data ||
+    typeof data.webSocketDebuggerUrl !== "string" ||
+    !data.webSocketDebuggerUrl.trim()
+  ) {
     throw new Error("CDP version endpoint did not include webSocketDebuggerUrl");
   }
 
@@ -145,14 +160,15 @@ export async function readVisibleTextOverRawCdp(args: {
     method: string,
     params: Record<string, unknown> = {},
     sessionId?: string,
+    commandTimeoutMs: number = timeoutMs,
   ): Promise<CdpResponse> {
     const id = nextId++;
     ws.send(JSON.stringify({ id, method, params, sessionId }));
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`${method} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
+        reject(new Error(`${method} timed out after ${commandTimeoutMs}ms`));
+      }, commandTimeoutMs);
 
       pending.set(id, {
         resolve(value) {
@@ -167,9 +183,11 @@ export async function readVisibleTextOverRawCdp(args: {
     });
   }
 
+  let createdTargetId: string | null = null;
   try {
     const target = await send("Target.createTarget", { url: "about:blank" });
     const targetId = String(target.result?.targetId ?? "");
+    createdTargetId = targetId || null;
     const attached = await send("Target.attachToTarget", {
       targetId,
       flatten: true,
@@ -213,8 +231,24 @@ export async function readVisibleTextOverRawCdp(args: {
 
     return lastText;
   } finally {
+    if (createdTargetId && ws.readyState === WebSocket.OPEN) {
+      try {
+        await send(
+          "Target.closeTarget",
+          { targetId: createdTargetId },
+          undefined,
+          Math.min(timeoutMs, CDP_CLOSE_TIMEOUT_MS),
+        );
+      } catch {
+        // Ignore synchronous ws.send() or async close failures so cleanup never masks primary errors.
+      }
+    }
     rejectAllPending(new Error("CDP session closed"));
-    ws.close();
+    try {
+      ws.close();
+    } catch {
+      // Ignore close failures on already-closed sockets.
+    }
   }
 }
 

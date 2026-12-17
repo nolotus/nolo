@@ -2,6 +2,7 @@ import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import "./ShareCommunityPreview.css";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
+import { NavLink } from "app/routing";
 import type { ShareSummary } from "share/types";
 import { DataType } from "create/types";
 import { createWebSharePath, shareApi } from "share/link";
@@ -160,7 +161,15 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
         </div>
       )}
 
-      
+      <div className="ShareCommunityPreview__footer">
+        <NavLink
+          to="/share/community"
+          className="ShareCommunityPreview__moreLink"
+          data-hook="explore-community-link"
+        >
+          {t("myShares.browseCommunity", "浏览全部社区分享")} →
+        </NavLink>
+      </div>
     </div>
   );
 };

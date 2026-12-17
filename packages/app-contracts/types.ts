@@ -27,7 +27,7 @@ export interface DialogNotificationPolicy {
 export interface DialogRuntimeTargetSelection {
   kind: "local" | "server" | "machine";
   machineId?: string;
-  source: "user";
+  source: "user" | "auto-single-machine";
   selectedAt: number;
 }
 

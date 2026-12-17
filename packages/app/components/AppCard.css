@@ -73,7 +73,6 @@
           color: var(--textSecondary);
           white-space: nowrap;
         }
-        .AppCard__deploy,
         .AppCard__vis {
           display: inline-flex;
           align-items: center;
@@ -83,16 +82,6 @@
           border-radius: 999px;
           border: 1px solid transparent;
           white-space: nowrap;
-        }
-        .AppCard__deploy--platform {
-          background: #eff6ff;
-          color: #1d4ed8;
-          border-color: #bfdbfe;
-        }
-        [data-theme="dark"] .AppCard__deploy--platform {
-          background: rgba(29,78,216,0.12);
-          color: #93c5fd;
-          border-color: rgba(29,78,216,0.3);
         }
         /* 可见性徽标只读：切换入口在 app 页面，卡片不再提供点击改值。 */
         .AppCard__vis {

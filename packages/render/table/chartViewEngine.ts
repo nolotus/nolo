@@ -69,10 +69,22 @@ function aggregateValues(
       return values.length > 0
         ? values.reduce((acc, v) => acc + v, 0) / values.length
         : 0;
-    case "min":
-      return values.length > 0 ? Math.min(...values) : 0;
-    case "max":
-      return values.length > 0 ? Math.max(...values) : 0;
+    case "min": {
+      if (values.length === 0) return 0;
+      let min = values[0];
+      for (let i = 1; i < values.length; i += 1) {
+        if (values[i] < min) min = values[i];
+      }
+      return min;
+    }
+    case "max": {
+      if (values.length === 0) return 0;
+      let max = values[0];
+      for (let i = 1; i < values.length; i += 1) {
+        if (values[i] > max) max = values[i];
+      }
+      return max;
+    }
   }
 }
 
@@ -232,7 +244,13 @@ export function buildChartViewData(
   const ranked = Array.from(buckets, ([category, bucket]) => ({ category, value: valueOf(bucket), bucket }));
   if (config.sortByValue === "asc") ranked.sort((a, b) => a.value - b.value);
   else if (config.sortByValue === "desc") ranked.sort((a, b) => b.value - a.value);
-  const visible = ranked.slice(0, config.maxCategories ?? ranked.length);
+  const maxCategories =
+    typeof config.maxCategories === "number" &&
+    Number.isFinite(config.maxCategories) &&
+    config.maxCategories > 0
+      ? Math.floor(config.maxCategories)
+      : ranked.length;
+  const visible = ranked.slice(0, maxCategories);
   const categoryTruncation = visible.length < ranked.length ? { displayed: visible.length, total: ranked.length } : null;
   if (categoryTruncation) {
     warnings.push(`仅展示 ${categoryTruncation.displayed} / ${categoryTruncation.total} 个类别。`);

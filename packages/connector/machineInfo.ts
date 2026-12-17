@@ -55,6 +55,15 @@ export function readExistingMachineId(
   }
 }
 
+export function sanitizeFallbackMachineId(rawHostname: string): string {
+  const slug = rawHostname
+    .toLowerCase()
+    .replace(/[^a-z0-9._:@+#-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const candidate = `machine-${slug || "unknown"}`.slice(0, 128);
+  return MACHINE_ID_PATTERN.test(candidate) ? candidate : "machine-unknown";
+}
+
 export function resolveMachineId(path = machineIdPath()) {
   try {
     if (existsSync(path)) {
@@ -66,7 +75,7 @@ export function resolveMachineId(path = machineIdPath()) {
     writeFileSync(path, `${next}\n`, "utf8");
     return next;
   } catch {
-    return `machine-${hostname().toLowerCase()}`;
+    return sanitizeFallbackMachineId(hostname());
   }
 }
 
@@ -152,7 +161,7 @@ export function sampleMachineResourceTelemetry(
   try {
     const total = getTotalmem();
     const free = getFreemem();
-    if (memoryCurrentBytes === undefined && Number.isFinite(total) && Number.isFinite(free) && total >= free) {
+    if (memoryCurrentBytes === undefined && Number.isFinite(total) && Number.isFinite(free) && free >= 0 && total >= free) {
       const used = Math.floor(total - free);
       if (Number.isSafeInteger(used) && used >= 0) memoryCurrentBytes = used;
     }

@@ -769,8 +769,19 @@ export async function runSpaceUpdateCommand(args: string[], deps: SpaceCommandDe
     }
     body.visibility = visibility;
   }
-  if (name !== undefined) body.name = name;
+  if (name !== undefined) {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      writeOutput(deps, "[nolo] --name must not be empty.\n");
+      return 1;
+    }
+    body.name = trimmedName;
+  }
   if (description !== undefined) body.description = description;
+  if (Object.keys(body).length === 0) {
+    writeOutput(deps, "[nolo] space update requires at least one of --name, --description, or --visibility.\n");
+    return 1;
+  }
 
   const res = await callSpaceCrudApi(args, deps, "PATCH", `/api/v1/spaces/${encodeURIComponent(spaceId)}`, body);
   if (!res.ok) return res.exitCode;
@@ -835,10 +846,27 @@ export async function runSpaceMergeCommand(args: string[], deps: SpaceCommandDep
     writeOutput(deps, SPACE_MERGE_USAGE);
     return 1;
   }
-  const sourceSpaceIds = fromRaw.split(",").map((s) => normalizeSpaceIdInput(s)).filter(Boolean);
+  const rawSegments = fromRaw.split(",").map((segment) => segment.trim()).filter(Boolean);
+  const sourceSpaceIds: string[] = [];
+  const seenSources = new Set<string>();
+  for (const segment of rawSegments) {
+    const normalized = normalizeSpaceIdInput(segment);
+    if (!normalized) {
+      writeOutput(deps, `[nolo] Invalid --from space id: ${segment}\n`);
+      return 1;
+    }
+    if (!seenSources.has(normalized)) {
+      seenSources.add(normalized);
+      sourceSpaceIds.push(normalized);
+    }
+  }
   const targetSpaceId = normalizeSpaceIdInput(toRaw);
   if (sourceSpaceIds.length === 0 || !targetSpaceId) {
     writeOutput(deps, SPACE_MERGE_USAGE);
+    return 1;
+  }
+  if (seenSources.has(targetSpaceId)) {
+    writeOutput(deps, `[nolo] Source spaces cannot include target space: ${targetSpaceId}\n`);
     return 1;
   }
   const dryRun = hasFlag(args, "--dry-run");

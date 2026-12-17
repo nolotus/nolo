@@ -219,10 +219,17 @@ export function CanvasRenderer({
     }
 
     case "Chart": {
-      const values = Array.isArray(node.props?.values)
-        ? (node.props?.values as number[])
+      const rawValues = Array.isArray(node.props?.values)
+        ? node.props.values
         : [24, 38, 34, 48, 44, 58, 62];
-      const max = Math.max(...values, 1);
+      const values = rawValues.map((raw) => {
+        const parsed = typeof raw === "number" ? raw : Number(raw);
+        return Number.isFinite(parsed) ? parsed : 0;
+      });
+      let max = 1;
+      for (const v of values) {
+        if (v > max) max = v;
+      }
       const tone = getTone(node.props?.tone);
       const barBackground = String(
         node.props?.barColor ?? node.style?.color ?? tone.solid
@@ -239,7 +246,7 @@ export function CanvasRenderer({
                 key={`${index}-${value}`}
                 style={{
                   background: barBackground,
-                  height: `${Math.max(12, (value / max) * 100)}%`,
+                  height: `${Math.min(100, Math.max(12, (value / max) * 100))}%`,
                 }}
               >
                 <span>{value}</span>

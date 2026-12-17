@@ -12,6 +12,8 @@
  * 不存 token、不存 checkoutUrl 之外的服务端数据。
  */
 
+import { isProPassSku, type ProPassSku } from "./rechargeViewModel";
+
 export type RechargeOrderPhase =
   | "idle"
   | "creating"
@@ -28,6 +30,8 @@ export interface RechargeOrderSnapshot {
   phase: RechargeOrderPhase;
   credits: number;
   method: string;
+  /** Pro 会员订阅 SKU；存在时表示本次订单是会员通行证而非纯积分充值 */
+  sku?: ProPassSku;
   /** 下单时刻（ms epoch）；confirming 轮询以此为起点 */
   createdAt: number;
   checkoutUrl?: string;
@@ -120,6 +124,7 @@ export function parseRechargeReturnStatus(
 export function createOrderSnapshot(input: {
   credits: number;
   method: string;
+  sku?: ProPassSku;
   checkoutUrl?: string;
   checkoutExpiresAt?: number;
   balanceBaseline?: number;
@@ -129,6 +134,7 @@ export function createOrderSnapshot(input: {
     phase: "awaiting_payment",
     credits: input.credits,
     method: input.method,
+    ...(input.sku ? { sku: input.sku } : {}),
     createdAt: input.now ?? Date.now(),
     checkoutUrl: input.checkoutUrl,
     checkoutExpiresAt: input.checkoutExpiresAt,
@@ -298,6 +304,9 @@ export const isValidOrderSnapshot = (
   if (typeof s.createdAt !== "number" || !Number.isFinite(s.createdAt)) {
     return false;
   }
+  if (s.sku !== undefined && !isProPassSku(s.sku)) {
+    return false;
+  }
   if (s.checkoutUrl !== undefined && typeof s.checkoutUrl !== "string") {
     return false;
   }
@@ -413,16 +422,6 @@ export function readTransferWaiting(
     return parsed as TransferWaitingSnapshot;
   } catch {
     return null;
-  }
-}
-
-export function clearTransferWaiting(storage?: StorageLike | null): void {
-  const target = resolveBrowserStorage("localStorage", storage);
-  if (!target) return;
-  try {
-    target.removeItem(TRANSFER_WAITING_STORAGE_KEY);
-  } catch {
-    /* noop */
   }
 }
 

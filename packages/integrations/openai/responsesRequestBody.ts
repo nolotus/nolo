@@ -2,7 +2,7 @@ import { REASONING_REPLAY_PLACEHOLDER } from "../../agent-runtime/openAiCompatib
 import { projectStaticToolDiscoveryBody } from "../../agent-runtime/toolDiscovery";
 import { convertMessagesToResponsesInput, toResponsesTools } from "./responsesHelpers";
 
-export function isMuseEmberModel(model: string | undefined): boolean {
+function isMuseEmberModel(model: string | undefined): boolean {
   const normalized = (model ?? "").trim().toLowerCase();
   return (
     normalized === "muse-ember-1.1" || normalized.endsWith("/muse-ember-1.1")

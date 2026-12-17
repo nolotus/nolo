@@ -36,7 +36,12 @@ export async function getWorldBankIndicator(
       response,
       WORLD_BANK_MAX_RESPONSE_BYTES,
     );
-    const data = JSON.parse(raw);
+    let data: any;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error("World Bank API returned invalid JSON");
+    }
 
     if (
       Array.isArray(data) &&
@@ -53,7 +58,13 @@ export async function getWorldBankIndicator(
 
     if (Array.isArray(data) && data.length > 1 && Array.isArray(data[1])) {
       return data[1]
-        .filter((item: any) => item.value !== null)
+        .filter(
+          (item: any) =>
+            item &&
+            typeof item === "object" &&
+            item.value !== null &&
+            item.value !== undefined,
+        )
         .map((item: any) => ({
           date: item.date,
           value: item.value,
@@ -70,7 +81,7 @@ export async function getWorldBankIndicator(
   }
 }
 
-export const GetWorldBankIndicatorParamsSchema = v.object({
+const GetWorldBankIndicatorParamsSchema = v.object({
   countryCode: v.pipe(
     v.string(),
     v.description(

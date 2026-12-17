@@ -64,35 +64,50 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [publishError, setPublishError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
-  useEffect(() => {
-    if (!isOpen && copyTimerRef.current !== null) {
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-  }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
   }, []);
 
-  useEffect(() => {
-    if (isOpen) {
-      setPublishError(null);
-      if (initialCopied) {
-        setCopied(true);
-        const timer = setTimeout(() => setCopied(false), 2000);
-        return () => clearTimeout(timer);
-      } else {
+  const scheduleCopiedReset = useCallback(() => {
+    clearCopyTimer();
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      if (isMountedRef.current) {
         setCopied(false);
       }
+    }, 2000);
+  }, [clearCopyTimer]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearCopyTimer();
+    };
+  }, [clearCopyTimer]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      clearCopyTimer();
+      return;
     }
-  }, [isOpen, initialCopied]);
+    setPublishError(null);
+    if (initialCopied) {
+      setCopied(true);
+      scheduleCopiedReset();
+    } else {
+      clearCopyTimer();
+      setCopied(false);
+    }
+    return clearCopyTimer;
+  }, [isOpen, initialCopied, clearCopyTimer, scheduleCopiedReset]);
 
   useEffect(() => {
     if (isOpen) {
@@ -110,22 +125,17 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (!webLink) return;
     try {
       await copyTextToClipboard(webLink);
+      if (!isMountedRef.current || !isOpenRef.current) return;
       setCopied(true);
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 2000);
+      scheduleCopiedReset();
     } catch (err) {
       console.error("Copy failed:", err);
       // 降级：全选 input 让用户自己按快捷键复制
-      if (inputRef.current) {
+      if (isMountedRef.current && isOpenRef.current && inputRef.current) {
         inputRef.current.select();
       }
     }
-  }, [webLink]);
+  }, [webLink, scheduleCopiedReset]);
 
   const handlePublish = async () => {
     if (!onPublishCommunity || isPublishing) return;

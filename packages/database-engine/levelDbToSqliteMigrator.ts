@@ -945,6 +945,90 @@ export async function repackLegacyRowidSqliteIfNeeded(
  *   atomically renames into `<sqliteDbPath>`, and cleans stale `-wal`/`-shm` sidecars post-rename.
  * - Leaves `<dataDir>/leveldb` untouched as a read-only backup.
  */
+function isExistingRegularFile(filePath: string): boolean {
+  try {
+    return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function tryMigrateLegacySqliteSiblingUnderHeldLock(args: {
+  legacySqlitePath: string;
+  sqliteDbPath: string;
+  hasLegacyLevelDir: boolean;
+}): Promise<LevelDbMigrationResult | null> {
+  const { legacySqlitePath, sqliteDbPath, hasLegacyLevelDir } = args;
+  assertLegacyLevelDbNotHeldByLiveOwner(legacySqlitePath);
+  const legacyLockPath = acquireExclusiveLock(legacySqlitePath);
+  let reader: SourceSqliteReader | undefined;
+  let readerClosed = false;
+  let writer: TempSqliteWriter | undefined;
+  let writerClosed = false;
+  const tempPath = createTempSqlitePath(sqliteDbPath, "migrating");
+  try {
+    reader = await openSourceSqliteReader(legacySqlitePath);
+    const tableSql = reader.getTableSql("kv_store");
+    if (!tableSql) {
+      reader.close();
+      readerClosed = true;
+      return null;
+    }
+
+    writer = await openTempSqliteWriter(tempPath);
+    const batch: Array<[string, StoredSqliteValue]> = [];
+    let entryCount = 0;
+    reader.forEachKvRow((row) => {
+      batch.push([row.key, encodeMigratedSqliteValue(row.value)]);
+      entryCount += 1;
+      if (batch.length >= MIGRATION_BATCH_SIZE) {
+        writer!.insertBatch(batch);
+        batch.length = 0;
+      }
+    });
+    if (batch.length > 0) {
+      writer.insertBatch(batch);
+      batch.length = 0;
+    }
+
+    writer.close();
+    writerClosed = true;
+    reader.checkpointTruncate();
+    reader.close();
+    readerClosed = true;
+
+    // Never let an empty legacy `leveldb.sqlite` shadow a populated `leveldb/CURRENT` directory.
+    if (entryCount === 0 && hasLegacyLevelDir) {
+      cleanupTempSqliteFiles(tempPath);
+      return null;
+    }
+
+    // Atomically move temp SQLite file into place FIRST; clear stale sidecars ONLY AFTER rename succeeds.
+    fs.renameSync(tempPath, sqliteDbPath);
+    removeStaleSqliteSidecars(sqliteDbPath);
+    return { migrated: true, entryCount };
+  } catch (error) {
+    if (writer && !writerClosed) {
+      try {
+        writer.close();
+      } catch {
+        // Ignore close error on rollback.
+      }
+    }
+    if (reader && !readerClosed) {
+      try {
+        reader.close();
+      } catch {
+        // Ignore close error on rollback.
+      }
+    }
+    cleanupTempSqliteFiles(tempPath);
+    throw error;
+  } finally {
+    releaseExclusiveLock(legacyLockPath);
+  }
+}
+
 export async function migrateLegacyLevelDbToSqliteIfNeeded(args: {
   sqliteDbPath: string;
   legacyLevelDbDir?: string;
@@ -964,11 +1048,20 @@ export async function migrateLegacyLevelDbToSqliteIfNeeded(args: {
   }
 
   const legacyDir = args.legacyLevelDbDir ?? path.join(path.dirname(sqliteDbPath), "leveldb");
-  if (!fs.existsSync(path.join(legacyDir, "CURRENT"))) {
+  const legacySqlitePath = `${legacyDir}.sqlite`;
+  const hasLegacySqlite =
+    path.resolve(legacySqlitePath) !== path.resolve(sqliteDbPath) &&
+    isExistingRegularFile(legacySqlitePath);
+  const hasLegacyLevelDir = fs.existsSync(path.join(legacyDir, "CURRENT"));
+  if (!hasLegacySqlite && !hasLegacyLevelDir) {
     return { migrated: false, entryCount: 0, skippedReason: "no-legacy-leveldb" };
   }
 
-  assertLegacyLevelDbNotHeldByLiveOwner(legacyDir);
+  if (hasLegacySqlite) {
+    assertLegacyLevelDbNotHeldByLiveOwner(legacySqlitePath);
+  } else if (hasLegacyLevelDir) {
+    assertLegacyLevelDbNotHeldByLiveOwner(legacyDir);
+  }
 
   fs.mkdirSync(path.dirname(sqliteDbPath), { recursive: true });
   const heldLockPath = acquireExclusiveLock(sqliteDbPath);
@@ -989,6 +1082,21 @@ export async function migrateLegacyLevelDbToSqliteIfNeeded(args: {
         };
       }
       return { migrated: false, entryCount: 0, skippedReason: "sqlite-already-exists" };
+    }
+
+    if (hasLegacySqlite) {
+      const sqliteMigrated = await tryMigrateLegacySqliteSiblingUnderHeldLock({
+        legacySqlitePath,
+        sqliteDbPath,
+        hasLegacyLevelDir,
+      });
+      if (sqliteMigrated) {
+        return sqliteMigrated;
+      }
+    }
+
+    if (!hasLegacyLevelDir) {
+      return { migrated: false, entryCount: 0, skippedReason: "no-legacy-leveldb" };
     }
 
     assertLegacyLevelDbNotHeldByLiveOwner(legacyDir);

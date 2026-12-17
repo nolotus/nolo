@@ -6,6 +6,7 @@
 // 依赖：desktopTurnSegments（DesktopAssistantSegment）、projectDesktopToolUiContent、
 // resolveRuntimeToolSurfaceForAgent、identity selectors、getIsDesktopApp。
 
+import { formatMachinePlatformLabel } from "core/machinePlatformLabel";
 import { isRecord } from "core/isRecord";
 import { isSystemBuiltinTrustedAgentKey } from "core/builtinAgents";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -216,6 +217,29 @@ export const formatMachineAgentRunError = async (response: Response): Promise<st
         }
         if (reason === "missing_capability") {
             return "这台电脑没有对应的 CLI 能力。请安装对应 CLI，或把 Agent 绑定到另一台电脑。";
+        }
+        if (reason === "machine_selection_required") {
+            const candidates = Array.isArray(payload?.candidateMachines)
+                ? payload.candidateMachines
+                      .map((c: any) => {
+                          const id = asOptionalTrimmedString(c?.machineId);
+                          if (!id) return null;
+                          const name = asOptionalTrimmedString(c?.name);
+                          const osLabel =
+                              asOptionalTrimmedString(c?.osLabel) ??
+                              formatMachinePlatformLabel(c?.platform);
+                          const title = name && name !== id ? `${name} (${id})` : id;
+                          return osLabel ? `${title} [${osLabel}]` : title;
+                      })
+                      .filter((item: string | null): item is string => Boolean(item))
+                : [];
+            if (candidates.length > 0) {
+                return `当前有多台在线电脑可运行此 CLI Agent（${candidates.join("、")}），请在输入框执行位置（Host Pill）中选择目标电脑后再发送。`;
+            }
+            return (
+                asOptionalTrimmedString(payload?.message) ??
+                "当前有多台在线电脑可运行此 CLI Agent，请在输入框执行位置（Host Pill）中选择目标电脑后再发送。"
+            );
         }
     }
 

@@ -1,4 +1,5 @@
 import { spillToolOutput, countLines } from "./toolSpillStore";
+import { sliceUtf16SafeHead, sliceUtf16SafeTail } from "../ai/context/tokenUtils";
 
 export const TOOL_OUTPUT_SPILL_BYTES = 30 * 1024;
 export const TOOL_OUTPUT_SPILL_LINES = 800;
@@ -25,8 +26,8 @@ export function formatSpilledToolOutput(args: {
       PREVIEW_CHARS,
       Math.max(1, Math.floor(Math.min(args.head.length, args.tail.length) / 3)),
     );
-    const head = args.head.slice(0, halfChars);
-    const tail = args.tail.slice(-halfChars);
+    const head = sliceUtf16SafeHead(args.head, halfChars);
+    const tail = sliceUtf16SafeTail(args.tail, halfChars);
     const omittedBytes = Math.max(
       0,
       args.byteLength - Buffer.byteLength(head) - Buffer.byteLength(tail),
@@ -35,8 +36,8 @@ export function formatSpilledToolOutput(args: {
   }
   const headLines = args.head.split("\n").slice(0, HEAD_LINES);
   const tailLines = args.tail.split("\n").slice(-TAIL_LINES);
-  const head = headLines.join("\n").slice(0, PREVIEW_CHARS);
-  const tail = tailLines.join("\n").slice(-PREVIEW_CHARS);
+  const head = sliceUtf16SafeHead(headLines.join("\n"), PREVIEW_CHARS);
+  const tail = sliceUtf16SafeTail(tailLines.join("\n"), PREVIEW_CHARS);
   const omitted = Math.max(0, args.totalLines - headLines.length - tailLines.length);
   return `${head}\n\n[Omitted ${omitted} lines (${sizeKb} KB). Full output saved to ${args.displayPath}]\n\n${tail}`;
 }

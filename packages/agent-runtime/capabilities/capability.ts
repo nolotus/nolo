@@ -29,6 +29,8 @@ export interface CapabilityExecutionContext {
   maxCommandTimeoutMs?: number;
   commandOutputLimit?: number;
   commandPrefix?: string[];
+  /** Environment variables prohibited by user red-line ledger / runtimeToolPolicy. */
+  deniedEnvVars?: readonly string[];
   restrictToWorkspace?: boolean;
   abortSignal?: AbortSignal;
   detachMs?: number;

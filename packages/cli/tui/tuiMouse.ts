@@ -37,16 +37,19 @@ export const SGR_MOUSE_REGEX = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
  * - 前缀合法但尚不完整 → undefined（等更多字节）
  * - 确定不是鼠标序列 → null
  */
+const MAX_SGR_MOUSE_BODY_LENGTH = 32;
+
 export function consumeSgrMouseSequence(
   buffer: string,
 ): string | null | undefined {
-  if (!buffer.startsWith("\x1b[")) return null;
   if (!buffer.startsWith("\x1b[<")) return null;
 
   // 报告体 = buffer 去掉 `\x1b[<`（3 字节）后的部分，形如 `64;10;5M...`。
   // 开头第一个报告的终止符是第一个 `M`/`m`。在此之前 body 只能由数字和 `;`
-  // 组成；一旦出现其它字符则确定不是鼠标序列。
+  // 组成，且最多 2 个分号、不允许空字段或超长未终止数字串，避免畸形字节卡死输入解析。
   const body = buffer.slice(3);
+  let semicolons = 0;
+  let fieldHasDigits = false;
   for (let index = 0; index < body.length; index += 1) {
     const character = body[index];
     if (character === "M" || character === "m") {
@@ -55,7 +58,18 @@ export function consumeSgrMouseSequence(
       const report = buffer.slice(0, 3 + index + 1);
       return SGR_MOUSE_REGEX.test(report) ? report : null;
     }
-    if ((character < "0" || character > "9") && character !== ";") {
+    if (index >= MAX_SGR_MOUSE_BODY_LENGTH) {
+      return null;
+    }
+    if (character === ";") {
+      if (!fieldHasDigits || semicolons >= 2) {
+        return null;
+      }
+      semicolons += 1;
+      fieldHasDigits = false;
+    } else if (character >= "0" && character <= "9") {
+      fieldHasDigits = true;
+    } else {
       return null;
     }
   }

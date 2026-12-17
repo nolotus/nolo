@@ -20,26 +20,56 @@ import {
 
 /** §7.2-b：回前台 / 可见性恢复重拉的最小节流（≥2s，禁止假设缓存新鲜）。 */
 export const AGENT_RUN_HYDRATE_THROTTLE_MS = 2_000;
+/** 弱网兜底超时（ms）：防止单次列表刷新永久悬挂占满连接池。 */
+export const AGENT_RUN_HYDRATE_TIMEOUT_MS = 15_000;
 
 /** `controlAgentRun { action:"list" }` 的传输缝（测试注入，避免真网络）。 */
-export type AgentRunListFetcher = (body: { action: "list" }) => Promise<unknown>;
+export type AgentRunListFetcher = (
+  body: { action: "list" },
+  options?: { signal?: AbortSignal },
+) => Promise<unknown>;
 
 export const CONTROL_AGENT_RUN_ENDPOINT = "/api/agent/runs/control";
 
 /** 生产默认实现：POST `controlAgentRun { action:"list" }`（当前 userId 域）。 */
-export const defaultAgentRunListFetcher: AgentRunListFetcher = async (body) => {
-  const response = await fetch(CONTROL_AGENT_RUN_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const err = new Error(`agent run list failed: ${response.status}`) as Error & { status?: number };
-    err.status = response.status;
-    throw err;
+export const defaultAgentRunListFetcher: AgentRunListFetcher = async (body, options) => {
+  const externalSignal = options?.signal;
+  if (externalSignal?.aborted) {
+    throw Object.assign(new Error("Aborted"), { name: "AbortError" });
   }
-  return response.json();
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AGENT_RUN_HYDRATE_TIMEOUT_MS);
+  try {
+    const response = await fetch(CONTROL_AGENT_RUN_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const err = new Error(`agent run list failed: ${response.status}`) as Error & { status?: number };
+      err.status = response.status;
+      throw err;
+    }
+    return await response.json();
+  } catch (error) {
+    if (timedOut) {
+      throw Object.assign(new Error(`agent run list timed out after ${AGENT_RUN_HYDRATE_TIMEOUT_MS}ms`), {
+        name: "TimeoutError",
+      });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
 };
 
 export type HydrationTarget = {
@@ -92,6 +122,7 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   let disposed = false;
   let endpointUnavailable = false;
   let latestRequest = 0;
+  let activeController: AbortController | null = null;
   let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
   const hydrate = (force: boolean) => {
@@ -100,16 +131,22 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
     if (!force && timestamp - lastHydrateAt < throttleMs) return;
     lastHydrateAt = timestamp;
     const requestId = ++latestRequest;
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
     void Promise.resolve()
-      .then(() => fetchList({ action: "list" }))
+      .then(() => fetchList({ action: "list" }, { signal: controller.signal }))
       .then((payload) => {
-        if (disposed) return;
+        if (activeController === controller) activeController = null;
+        if (disposed || controller.signal.aborted) return;
         // A slower old list must never roll back a newer hydration result.
         if (requestId !== latestRequest) return;
         hydrateFromServer(payload, scope);
         options.onListResult?.(payload);
       })
       .catch((error) => {
+        if (activeController === controller) activeController = null;
+        if (disposed || controller.signal.aborted || requestId !== latestRequest) return;
         const status =
           typeof error === "object" && error !== null && "status" in error
             ? (error as { status?: unknown }).status
@@ -117,18 +154,16 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
         if (status === 404) {
           // Embedded runtimes (e.g. desktop local server) may not mount
           // /api/agent/runs/control; stop repeating 404 polls on focus/visibility/timer.
-          if (!disposed && requestId === latestRequest) {
-            endpointUnavailable = true;
-            if (refreshTimer !== undefined) {
-              clearInterval(refreshTimer);
-              refreshTimer = undefined;
-            }
-            options.onListError?.(error);
+          endpointUnavailable = true;
+          if (refreshTimer !== undefined) {
+            clearInterval(refreshTimer);
+            refreshTimer = undefined;
           }
+          options.onListError?.(error);
           return;
         }
-        if (!disposed && requestId === latestRequest) options.onListError?.(error);
-        if (!disposed && requestId === latestRequest) console.warn("[agent-runs] hydrate from server failed:", error);
+        options.onListError?.(error);
+        console.warn("[agent-runs] hydrate from server failed:", error);
       });
   };
 
@@ -152,6 +187,8 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   return () => {
     disposed = true;
     latestRequest += 1;
+    activeController?.abort();
+    activeController = null;
     if (refreshTimer) clearInterval(refreshTimer);
     target?.removeEventListener("visibilitychange", onVisibilityChange);
     target?.removeEventListener("focus", onFocus);

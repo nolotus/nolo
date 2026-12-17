@@ -24,16 +24,13 @@ export const PageKeySchema = v.pipe(
     'Page key must start with "page-" and contain no whitespace or NUL bytes.',
   ),
 );
-export type PageKey = v.InferOutput<typeof PageKeySchema>;
 
 export const PageAuthorityRefSchema = v.object({
   authorityServer: NonEmptyString,
   authorityEpoch: NonEmptyString,
 });
-export type PageAuthorityRef = v.InferOutput<typeof PageAuthorityRefSchema>;
 
 export const PageReadFormatSchema = v.picklist(["markdown", "structured"]);
-export type PageReadFormat = v.InferOutput<typeof PageReadFormatSchema>;
 
 export const PageReadInputSchema = v.object({
   pageKey: PageKeySchema,
@@ -84,7 +81,6 @@ export const PageDescribeOutputSchema = v.object({
 export type PageDescribeOutput = v.InferOutput<typeof PageDescribeOutputSchema>;
 
 export const PageWriteModeSchema = v.picklist(["append", "replace"]);
-export type PageWriteMode = v.InferOutput<typeof PageWriteModeSchema>;
 
 export const PageWriteInputSchema = v.object({
   pageKey: PageKeySchema,
@@ -120,18 +116,12 @@ export const PageEmbedResourceTypeSchema = v.picklist([
   "attachment",
   "app",
 ]);
-export type PageEmbedResourceType = v.InferOutput<
-  typeof PageEmbedResourceTypeSchema
->;
 
 export const PageEmbedDisplayModeSchema = v.picklist([
   "inline",
   "card",
   "embed",
 ]);
-export type PageEmbedDisplayMode = v.InferOutput<
-  typeof PageEmbedDisplayModeSchema
->;
 
 export const PageEmbedResourceRefSchema = v.object({
   resourceType: PageEmbedResourceTypeSchema,
@@ -172,7 +162,6 @@ export const PageEmbedBudgetSchema = v.object({
     PAGE_EMBED_MAX_NODES,
   ),
 });
-export type PageEmbedBudget = v.InferOutput<typeof PageEmbedBudgetSchema>;
 
 export const PageEmbedResolutionContextSchema = v.object({
   ancestorKeys: v.array(NonEmptyString),
@@ -197,9 +186,6 @@ export const PageEmbedResolutionContextSchema = v.object({
     PAGE_EMBED_MAX_RESOURCES,
   ),
 });
-export type PageEmbedResolutionContext = v.InferOutput<
-  typeof PageEmbedResolutionContextSchema
->;
 
 export type PageEmbedGuardErrorCode =
   | "EMBED_CYCLE_DETECTED"
@@ -232,6 +218,7 @@ export const validatePageEmbedExpansion = (input: {
   maxResources?: number;
 }): PageEmbedExpansionDecision => {
   const targetKey = input.targetKey.trim();
+  const normalizedAncestors = input.ancestorKeys.map((key) => key.trim());
   const rawMaxDepth = Number.isFinite(input.maxDepth) ? input.maxDepth! : PAGE_EMBED_MAX_DEPTH;
   const maxDepth = Math.min(Math.max(1, Math.floor(rawMaxDepth)), PAGE_EMBED_HARD_MAX_DEPTH);
   const rawMaxResources = Number.isFinite(input.maxResources)
@@ -240,16 +227,16 @@ export const validatePageEmbedExpansion = (input: {
   const maxResources = Math.min(Math.max(1, Math.floor(rawMaxResources)), PAGE_EMBED_MAX_RESOURCES);
   const rawDepth = Number.isFinite(input.depth)
     ? input.depth!
-    : Math.max(0, input.ancestorKeys.length - 1);
+    : Math.max(0, normalizedAncestors.length - 1);
   const currentDepth = Math.max(0, Math.floor(rawDepth));
   const rawResolvedCount = Number.isFinite(input.resolvedCount) ? input.resolvedCount! : 0;
   const currentResolvedCount = Math.max(0, Math.floor(rawResolvedCount));
 
-  if (input.ancestorKeys.includes(targetKey)) {
+  if (normalizedAncestors.includes(targetKey)) {
     return {
       allowed: false,
       code: "EMBED_CYCLE_DETECTED",
-      message: `Embed cycle detected for resource "${targetKey}" (ancestors: ${input.ancestorKeys.join(" -> ")}).`,
+      message: `Embed cycle detected for resource "${targetKey}" (ancestors: ${normalizedAncestors.join(" -> ")}).`,
     };
   }
 
@@ -274,7 +261,7 @@ export const validatePageEmbedExpansion = (input: {
   return {
     allowed: true,
     nextDepth,
-    nextAncestorKeys: [...input.ancestorKeys, targetKey],
+    nextAncestorKeys: [...normalizedAncestors, targetKey],
     nextResolvedCount,
   };
 };

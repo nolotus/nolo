@@ -61,7 +61,8 @@ export const readAppRuntimeErrorText = (raw: unknown, limit = 4000): string => {
       // 不是 JSON：原样保留
     }
   }
-  return resolved.length > limit ? `${resolved.slice(0, limit)}…` : resolved;
+  const maxLen = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 4000;
+  return resolved.length > maxLen ? `${resolved.slice(0, maxLen)}…` : resolved;
 };
 
 /** 「产物不合法」的原文特征：沙箱约定是入口模块导出 default 的 fetch 处理函数。 */

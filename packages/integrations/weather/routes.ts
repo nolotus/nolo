@@ -39,7 +39,7 @@ export async function weatherRouteHandler(
       lng >= -180 &&
       lng <= 180;
 
-    if (hasValidCoords) {
+    if (hasValidCoords && params.length > 0) {
       const queryParams = {
         lat,
         lng,

@@ -78,7 +78,10 @@ function isValidPolygonRings(rings: unknown): rings is GeoJsonPosition[][] {
   );
 }
 
-export function isValidGeoJsonGeometry(value: unknown): value is GeoJsonGeometry {
+const MAX_GEOJSON_NESTING_DEPTH = 32;
+
+export function isValidGeoJsonGeometry(value: unknown, depth = 0): value is GeoJsonGeometry {
+  if (depth > MAX_GEOJSON_NESTING_DEPTH) return false;
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const g = value as Record<string, unknown>;
   switch (g.type) {
@@ -106,7 +109,7 @@ export function isValidGeoJsonGeometry(value: unknown): value is GeoJsonGeometry
       return (
         Array.isArray(g.geometries) &&
         g.geometries.length > 0 &&
-        g.geometries.every(isValidGeoJsonGeometry)
+        g.geometries.every((child) => isValidGeoJsonGeometry(child, depth + 1))
       );
     default:
       return false;
@@ -174,9 +177,10 @@ export function parseGeoJsonCell(raw: unknown): ParseGeoJsonResult {
   return { ok: false, reason: "invalid_geojson", error: "不支持或格式错误的 GeoJSON 几何对象" };
 }
 
-function flattenGeometries(geom: GeoJsonGeometry): GeoJsonGeometry[] {
+function flattenGeometries(geom: GeoJsonGeometry, depth = 0): GeoJsonGeometry[] {
+  if (depth > MAX_GEOJSON_NESTING_DEPTH) return [];
   if (geom.type === "GeometryCollection") {
-    return geom.geometries.flatMap(flattenGeometries);
+    return geom.geometries.flatMap((child) => flattenGeometries(child, depth + 1));
   }
   return [geom];
 }
@@ -271,8 +275,12 @@ function resolveColorMapper(
     const nums = rows
       .map((r) => Number(r[colorColumn.name]))
       .filter((n) => Number.isFinite(n));
-    const min = nums.length > 0 ? Math.min(...nums) : 0;
-    const max = nums.length > 0 ? Math.max(...nums) : 1;
+    let min = nums.length > 0 ? nums[0] : 0;
+    let max = nums.length > 0 ? nums[0] : 1;
+    for (let i = 1; i < nums.length; i++) {
+      if (nums[i] < min) min = nums[i];
+      if (nums[i] > max) max = nums[i];
+    }
     const span = max - min;
 
     const legend: MapLegendEntry[] =
@@ -414,6 +422,8 @@ export function buildMapViewProjection(
     ...config.tileSource,
   };
 
+  const safeWidth = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : 640;
+  const safeHeight = Number.isFinite(viewport.height) && viewport.height > 0 ? viewport.height : 360;
   const coverageResult = computeViewCompleteness({ ...coverage, sampledRowCount: rows.length });
   const warnings = coverageResult.truncationWarning ? [coverageResult.truncationWarning] : [];
   if (!geoCol) {
@@ -421,7 +431,7 @@ export function buildMapViewProjection(
     return {
       features: [],
       bounds: null,
-      viewport: { width: viewport.width, height: viewport.height },
+      viewport: { width: safeWidth, height: safeHeight },
       legend: [],
       tileSource,
       completeness: coverageResult,
@@ -499,7 +509,7 @@ export function buildMapViewProjection(
     return {
       features: [],
       bounds: null,
-      viewport: { width: viewport.width, height: viewport.height },
+      viewport: { width: safeWidth, height: safeHeight },
       legend,
       tileSource,
       completeness: coverageResult,
@@ -526,9 +536,10 @@ export function buildMapViewProjection(
   }
 
   const bounds: MapBoundingBox = { minLon, minLat, maxLon, maxLat };
-  const padding = viewport.padding ?? 28;
-  const innerW = Math.max(1, viewport.width - padding * 2);
-  const innerH = Math.max(1, viewport.height - padding * 2);
+  const rawPadding = viewport.padding ?? 28;
+  const padding = Number.isFinite(rawPadding) && rawPadding >= 0 ? rawPadding : 28;
+  const innerW = Math.max(1, safeWidth - padding * 2);
+  const innerH = Math.max(1, safeHeight - padding * 2);
   const lonSpan = maxLon - minLon;
   const latSpan = maxLat - minLat;
 
@@ -548,8 +559,8 @@ export function buildMapViewProjection(
   const offsetY = padding + (innerH - projectedH) / 2;
 
   const project = ([lon, lat]: GeoJsonPosition): { x: number; y: number } => {
-    const x = lonSpan === 0 ? viewport.width / 2 : offsetX + (lon - minLon) * scale;
-    const y = latSpan === 0 ? viewport.height / 2 : offsetY + (maxLat - lat) * scale;
+    const x = lonSpan === 0 ? safeWidth / 2 : offsetX + (lon - minLon) * scale;
+    const y = latSpan === 0 ? safeHeight / 2 : offsetY + (maxLat - lat) * scale;
     return {
       x: Math.round(x * 100) / 100,
       y: Math.round(y * 100) / 100,
@@ -611,7 +622,7 @@ export function buildMapViewProjection(
   return {
     features,
     bounds,
-    viewport: { width: viewport.width, height: viewport.height },
+    viewport: { width: safeWidth, height: safeHeight },
     legend,
     tileSource,
     completeness: truncatedFeatureCount > 0

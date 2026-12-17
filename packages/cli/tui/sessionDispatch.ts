@@ -1,3 +1,5 @@
+import { toErrorMessage } from "core/errorMessage";
+import { validateUnattendedCharterPreflight } from "../../agent-runtime/unattendedCharter";
 import { isSupportedDialogId } from "core/dialogKeyIdentity";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
@@ -575,12 +577,16 @@ export function handleTuiInput(
       const words = asTrimmedLowercaseString(argText).split(/\s+/).filter(Boolean);
       const grants: { local?: boolean; remote?: boolean } =
         state.permissionGrants ?? {};
-      const stateLine = () =>
-        t(
+      const stateLine = () => {
+        const base = t(
           "autoStateLine",
           grants.local === true ? t("autoStateOnPersisted") : t("autoStateOff"),
           grants.remote === true ? t("autoStateOnPersisted") : t("autoStateOff"),
         );
+        return state.unattendedMode === true
+          ? `${base}\nUnattended charter: on (/auto unattended off)`
+          : base;
+      };
       // 两桶独立：off 用 delete 保持「缺省即 ask」的形状，写盘层据此删键。
       const applyKinds = (kinds: ("local" | "remote")[], on: boolean) => {
         const next: { local?: boolean; remote?: boolean } = { ...grants };
@@ -595,15 +601,45 @@ export function handleTuiInput(
       }
       const [scope, action] = words;
       if (scope === "reset") {
+        const cleared = applyKinds(["local", "remote"], false);
+        delete cleared.unattendedMode;
         return {
-          nextState: applyKinds(["local", "remote"], false),
+          nextState: cleared,
           output: t("autoReset"),
+        };
+      }
+      if (scope === "unattended" && (action === undefined || action === "on" || action === "off")) {
+        const enable = action !== "off";
+        if (enable) {
+          try {
+            validateUnattendedCharterPreflight({
+              workspaceRoot: state.cwd || process.cwd(),
+            });
+          } catch (error) {
+            return {
+              nextState: state,
+              output: toErrorMessage(error),
+            };
+          }
+        }
+        const nextState = { ...state };
+        if (enable) nextState.unattendedMode = true;
+        else delete nextState.unattendedMode;
+        return {
+          nextState,
+          output: enable
+            ? "Unattended charter enabled: interactive modals disabled (workspace writes/cleanup auto-approved; cross-boundary actions soft-denied in <50ms). Disable with `/auto unattended off`."
+            : "Unattended charter disabled.",
         };
       }
       if (scope === "on" || scope === "off") {
         const on = scope === "on";
+        const nextBoth = applyKinds(["local", "remote"], on);
+        if (!on) {
+          delete nextBoth.unattendedMode;
+        }
         return {
-          nextState: applyKinds(["local", "remote"], on),
+          nextState: nextBoth,
           output: t(
             on ? "autoGrantOn" : "autoGrantOff",
             `${t("autoKindLocal")} + ${t("autoKindRemote")}`,

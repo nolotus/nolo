@@ -124,7 +124,6 @@ function PublicAgentsWarmup({
   const { data: publicAgents = [], loading } = usePublicAgents({
     limit: SIDEBAR_PALETTE_LIMITS.publicAgents,
     sortBy: "recommended",
-    reloadMode: "catalog",
     summary: true,
   });
 

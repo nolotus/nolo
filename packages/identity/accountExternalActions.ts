@@ -82,7 +82,10 @@ export function openDesktopAuthorizationPage(url: unknown): boolean {
     if (typeof window === "undefined" || typeof window.open !== "function") {
       return false;
     }
-    return Boolean(window.open(url, "_blank", "noopener,noreferrer"));
+    // HTML spec: window.open(..., "noopener,noreferrer") always returns null even
+    // when the tab opens; treat a non-throwing call with canonical message.url as issued.
+    window.open(message.url, "_blank", "noopener,noreferrer");
+    return true;
   } catch {
     return false;
   }

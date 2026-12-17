@@ -9,6 +9,7 @@ import type {
 import {
   CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
   MAX_BROKER_ITERATE_PAGE_LIMIT,
+  resolveCliAuthorityBrokerTarget,
   type CliAuthorityBrokerBatchGetItem,
   type CliAuthorityBrokerRequest,
   type CliAuthorityBrokerResponse,
@@ -163,25 +164,6 @@ export type CliAuthorityBrokerClientOptions = BrokerInvokeOptions & {
   verifyLocation?: (location?: string) => void;
 };
 
-type BrokerSocketTarget =
-  | { kind: "unix"; path: string }
-  | { kind: "tcp"; host: string; port: number };
-
-function resolveBrokerSocketTarget(endpoint: string): BrokerSocketTarget {
-  if (endpoint.startsWith("unix://")) {
-    return { kind: "unix", path: endpoint.slice("unix://".length) };
-  }
-  if (endpoint.startsWith("tcp://")) {
-    const url = new URL(endpoint);
-    return {
-      kind: "tcp",
-      host: url.hostname,
-      port: Number(url.port),
-    };
-  }
-  throw new Error(`Unsupported CLI authority broker endpoint: ${endpoint}`);
-}
-
 function isRetryableReadRequest(request: CliAuthorityBrokerRequest): boolean {
   return (
     request.type === "get" ||
@@ -263,7 +245,7 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
   timeoutMs?: number;
   idleTimeoutMs?: number;
 }): CliAuthorityBrokerSocketInvoker {
-  const target = resolveBrokerSocketTarget(options.endpoint);
+  const target = resolveCliAuthorityBrokerTarget(options.endpoint);
   const connectedEvent = options.tls ? "secureConnect" : "connect";
   const connect = (): Socket => target.kind === "unix"
     ? createConnection(target.path)
@@ -394,12 +376,14 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       socket.on("data", (chunk) => {
         if (settled) return;
         buffer += chunk;
-        const newlineIndex = buffer.indexOf("\n");
-        if (newlineIndex === -1) return;
-        const line = buffer.slice(0, newlineIndex).trim();
-        buffer = buffer.slice(newlineIndex + 1);
-        if (!line) return;
-        handleLine(line);
+        let newlineIndex: number;
+        while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, newlineIndex).trim();
+          buffer = buffer.slice(newlineIndex + 1);
+          if (!line) continue;
+          handleLine(line);
+          return;
+        }
       });
 
       socket.on("end", () => {
@@ -460,7 +444,24 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       "response" in parsed &&
       (typeof (parsed as any).id === "number" || typeof (parsed as any).id === "string")
     ) {
-      const id = Number((parsed as any).id);
+      const rawId = (parsed as any).id;
+      const validId =
+        typeof rawId === "number"
+          ? Number.isSafeInteger(rawId) && rawId > 0
+          : /^[1-9]\d*$/.test(rawId.trim()) && Number.isSafeInteger(Number(rawId));
+      if (!validId) {
+        const protocolError = new CliAuthorityBrokerProtocolError({
+          code: "MALFORMED_RESPONSE",
+          message: `CLI authority broker returned invalid envelope id at ${options.endpoint}`,
+        });
+        const pendingRequests = [...conn.pending.values()];
+        destroyConnection(conn);
+        for (const req of pendingRequests) {
+          settlePending(conn, req, () => req.reject(protocolError));
+        }
+        return false;
+      }
+      const id = Number(rawId);
       const req = conn.pending.get(id);
       if (!req) return true; // Late response after timeout: ignore safely.
       conn.reused = true;
@@ -531,7 +532,8 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
         if (
           !explicitlyClosed &&
           !req.retried &&
-          (!req.written || (canRetryOnDrop && isRetryableReadRequest(req.request)))
+          ((!req.written && (conn.connected || conn.reused)) ||
+            (canRetryOnDrop && isRetryableReadRequest(req.request)))
         ) {
           void sendWithRetry(req.request, true).then(req.resolve, req.reject);
           return;

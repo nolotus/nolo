@@ -37,6 +37,15 @@ import {
 import type { ContextBlockScope } from "../agent-runtime/contextBlockScope";
 import { buildSkillDiscoveryContextLayer } from "../agent-runtime/skillDiscovery";
 import { buildHostEnvironmentLayer } from "../agent-runtime/hostEnvironment";
+import {
+  isUnattendedEnvEnabled,
+  UNATTENDED_AUTONOMOUS_GUIDANCE,
+  UNATTENDED_ENV_FLAG,
+  UNATTENDED_INTERACTIVE_TOOL_NAMES,
+  validateUnattendedCharterPreflight,
+  withUnattendedCharter,
+  type UnattendedCharter,
+} from "../agent-runtime/unattendedCharter";
 import { readAgentsMdLayerFromDisk } from "../agent-runtime/agentsMd";
 import { CliProviderQuotaError } from "ai/agent/cliExecutor";
 import type { AgentRuntimeHostAdapter } from "./agentRuntimeLocal";
@@ -338,7 +347,7 @@ export async function runAgentRunCommand(args: string[], deps: AgentRunCommandDe
 }
 
 async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps) {
-  const env = deps.env ?? process.env;
+  let env = deps.env ?? process.env;
   const __perfEnabled = env.NOLO_CLI_PERF === "1";
   const __perfBootMs = __perfEnabled ? performance.now() : 0;
   let __perfPrevMs = __perfBootMs;
@@ -371,6 +380,26 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
     return 1;
   }
 
+  let activeUnattendedCharter: UnattendedCharter | null = null;
+  if (parsed.unattended === true || isUnattendedEnvEnabled(env)) {
+    try {
+      activeUnattendedCharter = validateUnattendedCharterPreflight({
+        workspaceRoot: parsed.cwd ?? process.cwd(),
+        readOnly: args.includes("--read-only"),
+      });
+    } catch (error) {
+      output.write(`[nolo] ${toErrorMessage(error)}\n`);
+      return 1;
+    }
+    env = { ...env, [UNATTENDED_ENV_FLAG]: "1" };
+    parsed.blockedToolNames = [
+      ...new Set([
+        ...(parsed.blockedToolNames ?? []),
+        ...UNATTENDED_INTERACTIVE_TOOL_NAMES,
+      ]),
+    ];
+  }
+
   const rawRunner = deps.runner ?? runAgentTurn;
   let modelPhaseRecorded = false;
   const watchdogAbort = new AbortController();
@@ -381,7 +410,11 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         await recordRunStartup(env.NOLO_AGENT_RUN_ID, "model", { env, homedir: deps.homedir, fs: deps.fs, now: deps.now });
         modelPhaseRecorded = true;
       }
-      return rawRunner({...options, abortSignal: watchdogAbort.signal});
+      return activeUnattendedCharter
+        ? withUnattendedCharter(activeUnattendedCharter, () =>
+            rawRunner({ ...options, abortSignal: watchdogAbort.signal }),
+          )
+        : rawRunner({ ...options, abortSignal: watchdogAbort.signal });
     }).then(result => {
       // A cooperative stop must not resume fallback/queue/settlement work.
       watchdogAbort.signal.throwIfAborted();
@@ -935,7 +968,9 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
   }
 
   const extraContextBlocks: string[] = [];
-  const contextBlockScopes: ContextBlockScope[] = [];
+  const contextBlockScopes: ContextBlockScope[] = activeUnattendedCharter
+    ? [{ cacheScope: "session", content: UNATTENDED_AUTONOMOUS_GUIDANCE }]
+    : [];
   const recallVerifiedLocalWork = (dialogId: string) => resolveCliWorkContext({
     env,
     dialogId,
@@ -1088,9 +1123,9 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
           : []),
       ]),
     );
-    // Legacy string-block fallback for runners that don't take scoped blocks.
-    extraContextBlocks.push(...contextBlockScopes.map((block) => block.content));
   }
+  // Legacy string-block fallback for runners that don't take scoped blocks.
+  extraContextBlocks.push(...contextBlockScopes.map((block) => block.content));
   const buildRunOptions = (
     targetAgentKey: string,
     turnMessage: string = effectiveMessage,
@@ -1153,6 +1188,7 @@ async function runAgentRunCommandImpl(args: string[], deps: AgentRunCommandDeps)
         ? { allowedToolNames: parsed.allowedToolNames }
         : {}),
     ...(parsed.blockedToolNames?.length ? { blockedToolNames: parsed.blockedToolNames } : {}),
+    ...(activeUnattendedCharter ? { unattended: true } : {}),
     ...(machineShellOverride ? { runtimeToolPolicyOverride: machineShellOverride } : {}),
     onLoopEvent: (event: Parameters<NonNullable<RunAgentTurnOptions["onLoopEvent"]>>[0]) => {
       if (event.kind === "tool-start") {

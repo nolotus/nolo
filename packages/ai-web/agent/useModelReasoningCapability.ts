@@ -73,6 +73,7 @@ export function useModelReasoningCapability(
     );
 
     return () => {
+      generationRef.current += 1;
       clearTimeout(timer);
     };
   }, [p, trimmedModel, isOpenRouter]);
@@ -127,25 +128,6 @@ export function getReasoningEffortProviderHint(
     return "Cursor 推理强度由模型名称后缀决定（如 -high）";
   }
   return "此服务商不支持推理强度设置";
-}
-
-/**
- * 档位自动校准：模型级真值返回后，当前值不在真实支持列表时吸附到默认/首档。
- * 创建面板自定义来源与订阅来源共用。
- */
-export function useReasoningEffortCalibration(
-  info: ModelReasoningCapability | null,
-  value: ReasoningEffort,
-  setValue: (v: ReasoningEffort) => void,
-): void {
-  useEffect(() => {
-    if (!info?.found || !info.supportsReasoning || info.efforts.length === 0) {
-      return;
-    }
-    if (!info.efforts.includes(value)) {
-      setValue(info.defaultEffort ?? info.efforts[0]!);
-    }
-  }, [info, value, setValue]);
 }
 
 export type CliModelOption = {

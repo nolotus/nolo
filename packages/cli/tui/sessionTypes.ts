@@ -189,6 +189,8 @@ export type TuiState = {
    * `/new`、切换对话都不清除。
    */
   permissionGrants?: PermissionGrants;
+  /** Session-scoped zero-modal unattended execution charter (`/auto unattended [on|off]`). */
+  unattendedMode?: boolean;
   /**
    * 当前激活的主动工作模式（`/grill` / `/plan` / `/boost` / `/goal` 或模型调用
    * `loadSkill` 进入工作模式时更新），用于状态栏紧凑模式胶囊与 `/goal off` / Esc 控制。

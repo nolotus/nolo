@@ -60,9 +60,10 @@ export function buildSpaceLookup(rawInput: string) {
 export function getSpaceContentKeys(spaceRecord: any): Set<string> {
   const keys = new Set<string>();
   const contents = spaceRecord?.contents;
-  if (!contents || typeof contents !== "object") return keys;
+  if (!isRecord(contents)) return keys;
 
   for (const [entryKey, value] of Object.entries(contents)) {
+    if (value === null || value === undefined || value === false) continue;
     const trimmedEntryKey = asOptionalTrimmedString(entryKey);
     if (trimmedEntryKey) {
       keys.add(trimmedEntryKey);

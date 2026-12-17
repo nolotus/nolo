@@ -65,9 +65,12 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
     };
   }
 
+  // 与 readOptionalOutputTokens 保持同一口径：主字段为 null/undefined 时允许
+  // 回退到 Chat Completions 别名，避免混合 schema 载荷把真实 token 静默归零；
+  // 非 nullish 的非法主字段仍保持安全归零，不信任冲突别名。
   const inputTokens =
     finiteTokenCount(
-      "input_tokens" in usage
+      "input_tokens" in usage && usage.input_tokens != null
         ? usage.input_tokens
         : "prompt_tokens" in usage
           ? usage.prompt_tokens
@@ -76,7 +79,7 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
 
   const outputTokens =
     finiteTokenCount(
-      "output_tokens" in usage
+      "output_tokens" in usage && usage.output_tokens != null
         ? usage.output_tokens
         : "completion_tokens" in usage
           ? usage.completion_tokens

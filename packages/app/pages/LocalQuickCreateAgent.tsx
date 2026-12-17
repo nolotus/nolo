@@ -53,6 +53,7 @@ import {
 import { getIsDesktopApp } from "app/utils/env";
 import { writeLocalFirstOnboardingDismissed } from "app/localFirst/onboardingDismissed";
 import { createAgentKey } from "database/keys";
+import { selectOptionalEntities } from "database/dbSlice";
 import { useCreateDialog } from "chat/dialog/useCreateDialog";
 import { markRecentlyCreated } from "chat/web/sidebar/recentlyCreatedStore";
 import { localFirstLog } from "app/localFirst/localFirstLog";
@@ -138,6 +139,31 @@ function iconForDescriptor(d: AgentSourceDescriptor) {
     default:
       return LuKey;
   }
+}
+
+/** Read active (non-deleted) agent records from the domain db entity store. */
+export function collectExistingAgentsFromState(
+  state: unknown,
+): Record<string, unknown>[] {
+  const entities = selectOptionalEntities(state);
+  if (!entities) return [];
+  return Object.values(entities).filter(
+    (entry): entry is Record<string, unknown> =>
+      Boolean(
+        entry &&
+          typeof entry === "object" &&
+          !(entry as Record<string, unknown>).deletedAt &&
+          (entry as Record<string, unknown>).isDeleted !== true &&
+          (entry as Record<string, unknown>)._deleted !== true &&
+          ((entry as Record<string, unknown>).type === "agent" ||
+            (entry as Record<string, unknown>).apiSource === "cli" ||
+            String(
+              (entry as Record<string, unknown>).dbKey ??
+                (entry as Record<string, unknown>).key ??
+                "",
+            ).startsWith("agent-")),
+      ),
+  );
 }
 
 /** Detected CLIs first; keep relative order within each group. */
@@ -516,24 +542,7 @@ const LocalQuickCreateAgent = () => {
     setAdoptingAll(true);
     setError(null);
     try {
-      const state = store.getState() as any;
-      const rawAgents = [
-        ...Object.values(state?.agent?.entities ?? {}),
-        ...Object.values(state?.db?.entities ?? {}),
-      ];
-      const existingAgents = rawAgents.filter(
-        (entry): entry is Record<string, unknown> =>
-          Boolean(
-            entry &&
-              typeof entry === "object" &&
-              !(entry as any).deletedAt &&
-              (entry as any).isDeleted !== true &&
-              (entry as any)._deleted !== true &&
-              ((entry as any).type === "agent" ||
-                (entry as any).apiSource === "cli" ||
-                String((entry as any).dbKey ?? (entry as any).key ?? "").startsWith("agent-")),
-          ),
-      );
+      const existingAgents = collectExistingAgentsFromState(store.getState());
       const plan = planLocalCliAdoption({
         installedProviders: installedClis,
         existingAgents,

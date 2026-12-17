@@ -761,11 +761,14 @@ export async function executeChromeConnectorTool(args: {
         : args.client ??
           createVerifiedChromeConnectorClient({ client: createChromeConnectorClient() }));
     const result = await client.request(action, payload);
-    return {
-      ...(action === "screenshot"
+    const toolResult =
+      action === "screenshot"
         ? await screenshotResult(result)
-        : { content: JSON.stringify({ ok: true, result }) }),
+        : { content: JSON.stringify({ ok: true, result }) };
+    return {
+      ...toolResult,
       metadata: {
+        ...(toolResult.metadata ?? {}),
         chromeConnector: true,
         action,
       },

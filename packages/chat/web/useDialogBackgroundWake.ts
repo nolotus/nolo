@@ -137,6 +137,7 @@ export function useDialogBackgroundWake({
     // **频率**——若每轮在途期间都收到明确事件，补读会按请求完成速度连续发起，
     // 这一点已知并接受（读请求可被降载策略覆盖，但不能靠这里保证）。
     const runCatchup = (immediate: boolean) => {
+      const clearsTerminal = terminalSeen;
       pendingCatchup = PENDING_NONE;
       clearThrottleTimer();
       lastReloadAt = latest.current.now();
@@ -146,6 +147,7 @@ export function useDialogBackgroundWake({
         .catch(() => {})
         .finally(() => {
           catchupInFlight = false;
+          if (clearsTerminal) terminalSeen = false;
           if (disposed || latest.current.foregroundActive) return;
           if (pendingCatchup === PENDING_NONE) return;
           // 用**待处理信号**决定下一轮，而不是刚结束那轮的 immediate：
@@ -246,16 +248,10 @@ export function useDialogBackgroundWake({
           setFollowingDialog(null);
           if (terminalSeen) return;
           terminalSeen = true;
-          pendingCatchup = PENDING_NONE;
           clearThrottleTimer();
-          lastReloadAt = latest.current.now();
-          // The normal dialog bootstrap/error surface remains authoritative.
-          void latest.current
-            .reloadMessages()
-            .catch(() => {})
-            .finally(() => {
-              terminalSeen = false;
-            });
+          // Route through the same single-flight catch-up queue so terminal
+          // frames never overlap with an in-flight visibility/online reload.
+          triggerCatchup(true);
         }
       },
     });

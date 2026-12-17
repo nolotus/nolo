@@ -14,6 +14,8 @@ import { t } from "./tui/i18n";
 const TERMINAL_DEPLOY_STATUSES = new Set([
   "done",
   "completed",
+  "succeeded",
+  "success",
   "failed",
   "error",
   "cancelled",
@@ -137,7 +139,7 @@ export async function runAppDeployStatusCommand(args: string[], deps: AppCommand
       if (Array.isArray(data.steps)) {
         process.stdout.write("\n  steps:\n");
         for (const step of data.steps as Array<Record<string, unknown>>) {
-          process.stdout.write(`    - ${step.name ?? "?"}: ${step.status ?? "?"}\n`);
+          process.stdout.write(`    - ${step.label ?? step.name ?? step.id ?? "?"}: ${step.status ?? "?"}\n`);
         }
       } else {
         process.stdout.write("\n");

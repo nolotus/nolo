@@ -247,7 +247,11 @@ async function fetchTableRowsFromServer(
     try {
       payload = text ? JSON.parse(text) : {};
     } catch {
-      return { serverUrl, ok: response.ok, error: text || response.statusText };
+      return {
+        serverUrl,
+        ok: false,
+        error: response.ok ? `Invalid JSON response: ${text.slice(0, 120)}` : (text || response.statusText),
+      };
     }
     const payloadError = extractPayloadError(payload);
     if (!response.ok || payloadError) {
@@ -608,7 +612,16 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
     ? UNBOUNDED_CLIENT_CAP
     : Math.max(1, resultLimit.limit ?? defaultQueryLimit);
   const sortBy = readOption(args, "--sort-by") || "updatedAt";
-  const sortOrder = readOption(args, "--sort-order") === "asc" ? "asc" : "desc";
+  const sortOrderRaw = readOption(args, "--sort-order").trim().toLowerCase();
+  if (sortOrderRaw && sortOrderRaw !== "asc" && sortOrderRaw !== "desc") {
+    output.write(`[nolo] table query failed: --sort-order must be asc or desc; got ${readOption(args, "--sort-order")}\n`);
+    return 1;
+  }
+  if (!sortOrderRaw && hasFlag(args, "--sort-order")) {
+    output.write("[nolo] table query failed: --sort-order must be asc or desc.\n");
+    return 1;
+  }
+  const sortOrder = sortOrderRaw === "asc" ? "asc" : "desc";
 
   const requestBody: Record<string, unknown> = {
     tenantId,
@@ -1026,8 +1039,14 @@ async function runExactTableMaintenanceCommand(input: {
   }
 
   const tableDbKey = readOption(input.args, "--table").trim();
-  if (!tableDbKey || !tableDbKey.startsWith("meta-")) {
+  const parsedMaintTable = parseTableArg(tableDbKey);
+  if (!tableDbKey || !tableDbKey.startsWith("meta-") || !parsedMaintTable.tenantId || !parsedMaintTable.tableId) {
     output.write(`[nolo] table ${input.action} failed: --table must be an exact table dbKey beginning with "meta-".\n${input.usage}`);
+    return 1;
+  }
+  const outputOpt = readOption(input.args, "--output").trim();
+  if (outputOpt && outputOpt !== "json" && outputOpt !== "text") {
+    output.write(`[nolo] table ${input.action} failed: --output must be json or text; got ${outputOpt}\n${input.usage}`);
     return 1;
   }
   const authToken = resolveAuthToken(input.args, env);

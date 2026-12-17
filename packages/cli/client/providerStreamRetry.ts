@@ -75,6 +75,38 @@ export function isBusyProviderStreamError(error: unknown): boolean {
   return BUSY_STREAM_ERROR_RE.test(toErrorMessage(error));
 }
 
+/**
+ * True only when the platform chat proxy explicitly attested that zero billable
+ * usage was recorded before the upstream stream broke (detail: "unbilled" on
+ * UPSTREAM_STREAM_INTERRUPTED). Ambiguous interruptions without the "unbilled"
+ * attestation remain non-retryable on platform proxy so billed responses are never
+ * double-charged (C1).
+ */
+export function isUnbilledUpstreamStreamInterruptedError(error: unknown): boolean {
+  const message = toErrorMessage(error);
+  const code =
+    error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+      ? ((error as { code: string }).code)
+      : "";
+  const isInterrupted =
+    UPSTREAM_STREAM_INTERRUPTED_RE.test(code) ||
+    UPSTREAM_STREAM_INTERRUPTED_RE.test(message);
+  if (!isInterrupted) return false;
+  const detail =
+    error && typeof error === "object" && typeof (error as { detail?: unknown }).detail === "string"
+      ? (error as { detail: string }).detail.trim().toLowerCase()
+      : "";
+  if (detail === "unbilled") return true;
+  return /"detail"\s*:\s*"unbilled"/i.test(message);
+}
+
+export function isPlatformProxySafeRetryStreamError(error: unknown): boolean {
+  return (
+    isBusyProviderStreamError(error) ||
+    isUnbilledUpstreamStreamInterruptedError(error)
+  );
+}
+
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.resolve();
   return new Promise<void>((resolve) => {

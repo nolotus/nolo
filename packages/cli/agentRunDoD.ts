@@ -35,10 +35,10 @@ export function extractTailLines(
   text: string | undefined | null,
   count: number
 ): string[] {
-  if (!text) return [];
-  const lines = String(text).split("\n");
+  if (!text || !Number.isFinite(count) || count <= 0) return [];
+  const lines = String(text).split(/\r?\n/);
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
-  return lines.slice(-count);
+  return lines.slice(-Math.floor(count));
 }
 
 export function executeDoDCommand(
@@ -46,6 +46,14 @@ export function executeDoDCommand(
   cwd: string | undefined,
   deps: DoDDeps = {}
 ): DoDCommandResult {
+  if (!cmd.trim()) {
+    return {
+      command: cmd,
+      exitCode: "error",
+      stdoutTail: [],
+      stderrTail: ["Empty DoD command"],
+    };
+  }
   const spawnSync = deps.spawnSync ?? nodeSpawnSync;
   try {
     const res = spawnSync(cmd, {
@@ -104,4 +112,3 @@ export function runDoDCommands(
   if (!commands || commands.length === 0) return undefined;
   return commands.map((cmd) => executeDoDCommand(cmd, cwd, deps));
 }
-

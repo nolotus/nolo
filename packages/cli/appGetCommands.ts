@@ -33,9 +33,9 @@ export async function runAppGetCommand(args: string[], deps: AppCommandDeps): Pr
     return 0;
   }
 
-  const name = readOption(args, "--name");
-  const appId = readOption(args, "--app-id");
-  const appKey = readOption(args, "--app-key");
+  const name = readOption(args, "--name")?.trim() || undefined;
+  const appId = (readOption(args, "--app-id") ?? readOption(args, "--app"))?.trim() || undefined;
+  const appKey = readOption(args, "--app-key")?.trim() || undefined;
 
   if (!name && !appId && !appKey) {
     printAppGetUsage();

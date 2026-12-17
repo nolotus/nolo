@@ -4,7 +4,7 @@ import { useAccountSession } from "identity/useAccountSession";
 import { googleSessionServer } from "core/googleSessionScope";
 import { createRuntimeServerStore, DEFAULT_RUNTIME_SERVERS, resolveDesktopSafeServer, type RuntimeServerSnapshot, type RuntimeServerStore } from "./runtimeServerStore";
 
-export type SessionSource = {
+type SessionSource = {
   getSnapshot: () => { activeAccountId?: string | null; sessionGeneration?: number; transition?: string };
   subscribe?: (listener: () => void) => () => void;
 };

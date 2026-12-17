@@ -365,13 +365,20 @@ export class ClientBlobCache {
 
   async wipeAllLocal(): Promise<number> {
     return this.serialize(async () => {
-      const count = this.entries.size;
-      for (const sha of this.entries.keys()) {
-        await this.binaryStore.deleteLocal(sha);
+      let deletedCount = 0;
+      const shas = Array.from(this.entries.keys());
+      try {
+        for (const sha of shas) {
+          await this.binaryStore.deleteLocal(sha);
+          this.entries.delete(sha);
+          deletedCount += 1;
+        }
+      } finally {
+        if (deletedCount > 0) {
+          await this.persistIndex();
+        }
       }
-      this.entries.clear();
-      await this.persistIndex();
-      return count;
+      return deletedCount;
     });
   }
 }

@@ -290,6 +290,7 @@ export function buildCliDoctorText(info: DoctorInfo) {
     t("updateDoctorProfile", info.profileName),
     workdirLine,
     t("updateDoctorCommand"),
+    t("updateDoctorMachines"),
     "",
     t("updateDoctorDiff"),
     t("updateDoctorOlder"),
@@ -415,7 +416,7 @@ LINK="$ENTRY.new.$$"
 if [ -e "$LINK" ] || [ -L "$LINK" ]; then exit 1; fi
 ln -s "$PACKAGE/index.js" "$LINK"
 mv -f "$LINK" "$ENTRY"
-echo "nolo updated to $ENTRY"
+echo "nolo version $ACTUAL_VERSION updated to $ENTRY"
 `;
 }
 
@@ -647,7 +648,7 @@ if (Test-Path $StaleExe) {
   Move-Item -Force -ErrorAction SilentlyContinue $StaleExe (Join-Path $BinDir "nolo.exe.old.$PidTag")
 }
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $BinDir 'nolo.exe.old.*')
-Write-Host "nolo updated to $(Join-Path $BinDir 'nolo.cmd')"
+Write-Host "nolo version $Version updated to $(Join-Path $BinDir 'nolo.cmd')"
 `;
 }
 
@@ -789,7 +790,7 @@ fi
 # The staged path becomes permanent. Never rename the running bundle.
 ln -s "$STAGING/nolo" "$LINK"
 mv -f "$LINK" "$ENTRY"
-echo "nolo updated to $ENTRY"
+echo "nolo version $VERSION updated to $ENTRY"
 `;
 }
 

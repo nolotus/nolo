@@ -9,6 +9,7 @@ import { isValidManifestAlias } from "./appResourceManifest";
  */
 export const APP_RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const APP_RUNTIME_MAX_PAYLOAD_BYTES = 64 * 1024;
+export const APP_RUNTIME_MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 export const APP_RUNTIME_MAX_CONCURRENT_REQUESTS = 8;
 export const APP_RUNTIME_DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -31,7 +32,7 @@ export type AppPageSdkOperation = (typeof APP_PAGE_SDK_OPERATIONS)[number];
 export const APP_ATTACHMENT_SDK_OPERATIONS = ["describe", "read"] as const;
 export type AppAttachmentSdkOperation = (typeof APP_ATTACHMENT_SDK_OPERATIONS)[number];
 
-export const APP_SPACE_SDK_OPERATIONS = ["query", "get"] as const;
+export const APP_SPACE_SDK_OPERATIONS = ["query", "get", "upload"] as const;
 export type AppSpaceSdkOperation = (typeof APP_SPACE_SDK_OPERATIONS)[number];
 
 export const APP_AGENT_SDK_OPERATIONS = ["run", "get", "cancel", "stream"] as const;
@@ -74,12 +75,14 @@ export const APP_ATTACHMENT_SDK_TO_MANIFEST_OP: Readonly<Record<AppAttachmentSdk
 export const APP_SPACE_SDK_TO_MANIFEST_OP: Readonly<Record<AppSpaceSdkOperation, string>> = {
   query: "query",
   get: "read",
+  upload: "write",
 };
 
 const ALL_SDK_OPERATIONS = [
   ...APP_TABLE_SDK_OPERATIONS,
   ...APP_PAGE_SDK_OPERATIONS,
   ...APP_ATTACHMENT_SDK_OPERATIONS,
+  ...APP_SPACE_SDK_OPERATIONS,
   ...APP_AGENT_SDK_OPERATIONS,
   ...APP_AUTH_SDK_OPERATIONS,
   ...APP_AI_SDK_OPERATIONS,
@@ -147,10 +150,12 @@ export function safeParseAppRuntimeStreamChunk(input: unknown) {
 }
 
 
+const sharedTextEncoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+
 export function utf8ByteLength(value: unknown): number {
-  const serialized = JSON.stringify(value ?? null);
-  if (typeof TextEncoder !== "undefined") {
-    return new TextEncoder().encode(serialized).byteLength;
+  const serialized = JSON.stringify(value ?? null) ?? "null";
+  if (sharedTextEncoder) {
+    return sharedTextEncoder.encode(serialized).byteLength;
   }
   return serialized.length;
 }

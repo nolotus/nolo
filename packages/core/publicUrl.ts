@@ -21,9 +21,14 @@ export function normalizePublicUrl(url: string): string {
 }
 
 export function joinPublicUrl(baseUrl: string, path: string): string {
-  if (!baseUrl) return "";
+  const normalizedBase = normalizePublicUrl(baseUrl);
+  if (!normalizedBase) return "";
   try {
-    return new URL(path, baseUrl).toString();
+    const base = new URL(normalizedBase);
+    const resolved = new URL(path, base);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return "";
+    if (resolved.origin !== base.origin) return "";
+    return resolved.toString();
   } catch {
     return "";
   }

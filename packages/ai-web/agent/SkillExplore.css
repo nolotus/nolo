@@ -578,29 +578,6 @@
 
 /* ── 详情弹窗面板（Modal / Dialog） ───────────────────────── */
 
-/* 已废弃：详情弹窗改用共享 BaseModal（.modal 遮罩），此规则不再被引用 */
-.skill-detail-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  animation: skill-overlay-fade 0.15s ease-out;
-}
-
-@keyframes skill-overlay-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 .skill-detail-modal {
   background: var(--surfaceCard, var(--surface, #ffffff));
   border: 1px solid var(--borderSubtle, var(--border, #e4e4e7));

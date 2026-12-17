@@ -133,6 +133,11 @@ import {
   resolveCompressionTriggerRatio,
   truncateToolOutputForContext,
 } from "../ai/context/toolOutputCap";
+import {
+  createFoldWatermarkState,
+  foldOldToolOutputsForBudgetRescue,
+  replayFoldWatermark,
+} from "./deterministicToolFold";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // NOLO_LOOP_TIMING instrumentation lives in ./loopTiming (per-turn instance,
@@ -1806,6 +1811,7 @@ export async function runLocalAgentTurn(
       if (resetExploration) consecutiveReadOnlyRounds = 0;
       else if (explorationRound) consecutiveReadOnlyRounds++;
     };
+    const localFoldWatermark = createFoldWatermarkState();
     while (true) {
       partialContent = "";
       throwIfAborted(input);
@@ -1893,6 +1899,30 @@ export async function runLocalAgentTurn(
       // Enforce the same full projected request bound after every tool round,
       // not only on history load. A failed compaction must never permit an
       // oversized request to escape to the provider.
+      const lastCompactionOutcome = compaction.getLastCompactionOutcome();
+      const lastCompactionDecision = lastCompactionOutcome?.result?.decision;
+      if (lastCompactionOutcome?.result?.summaryGenerated === true) {
+        localFoldWatermark.segments = [];
+      }
+      const isHostMissingSummaryMethods =
+        lastCompactionDecision?.outcome === "skipped" &&
+        lastCompactionDecision.skipReason === "adapter-missing-summary-methods";
+      const unfoldedRequestMessages = requestMessages;
+      if (!isHostMissingSummaryMethods && localFoldWatermark.segments.length > 0) {
+        const replayed = replayFoldWatermark(unfoldedRequestMessages, localFoldWatermark);
+        if (replayed.foldedCount > 0) {
+          requestMessages = replayed.messages;
+        }
+      }
+      if (requestOverBudget(requestMessages) && !isHostMissingSummaryMethods) {
+        const rescued = foldOldToolOutputsForBudgetRescue(unfoldedRequestMessages, {
+          watermarkState: localFoldWatermark,
+          isStillOverBudget: requestOverBudget,
+        });
+        if (rescued.foldedCount > 0 && !requestOverBudget(rescued.messages)) {
+          requestMessages = rescued.messages;
+        }
+      }
       if (requestOverBudget(requestMessages)) {
         const budget = evaluateLocalRequestBudget({ messages: requestMessages, contextWindow,
           descriptor: admissionProvider.requestBudget, calibrationRatio: requestCalibrationRatio });
@@ -2001,6 +2031,7 @@ export async function runLocalAgentTurn(
         const nextRequestMessages = projectRequest(transcript.working());
         const afterTokens = estimateLocalRequestInput(nextRequestMessages);
         if (afterTokens >= beforeTokens || requestOverBudget(nextRequestMessages)) return false;
+        localFoldWatermark.segments = [];
         requestMessages = nextRequestMessages;
         contextMetrics = {
           ...nextPrepared.metrics,

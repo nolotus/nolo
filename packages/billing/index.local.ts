@@ -37,9 +37,21 @@ export const chargeTokenUsageWithLedger = async (opts: {
     };
   }
 
+  if (typeof opts.userId !== "string" || !opts.userId.trim()) {
+    return {
+      success: false,
+      status: "user_not_found",
+      userId: typeof opts.userId === "string" ? opts.userId : "",
+      tokenKey: opts.tokenKey,
+      txId,
+      error: "Invalid billed user",
+    };
+  }
+
   if (
-    typeof record.userId === "string" &&
-    record.userId.length > 0 &&
+    record.userId !== undefined &&
+    record.userId !== null &&
+    record.userId !== "" &&
     record.userId !== opts.userId
   ) {
     return {

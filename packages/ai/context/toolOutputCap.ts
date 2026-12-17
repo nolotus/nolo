@@ -7,7 +7,7 @@
  * 救援失败且原历史仍装不下时须拒发，不得等到软线或静默丢弃历史。
  */
 
-import { estimateTokenCount } from "./tokenUtils";
+import { estimateTokenCount, sliceUtf16SafeHead, sliceUtf16SafeTail } from "./tokenUtils";
 
 /** 工具输出上限占窗口的比例。 */
 const TOOL_OUTPUT_CAP_WINDOW_RATIO = 0.12;
@@ -58,15 +58,20 @@ export const truncateToolOutputForContext = (
   if (estimateTokenCount(text) <= capTokens) return text;
 
   const build = (keepChars: number): string => {
-    const headChars = Math.floor(keepChars * 0.6);
-    const tailChars = keepChars - headChars;
+    const headBudget = Math.floor(keepChars * 0.6);
+    const tailBudget = keepChars - headBudget;
+    const head = sliceUtf16SafeHead(text, headBudget);
+    const tail = sliceUtf16SafeTail(
+      text,
+      Math.min(tailBudget, Math.max(0, text.length - head.length)),
+    );
     const omittedTokens = estimateTokenCount(
-      text.slice(headChars, text.length - tailChars),
+      text.slice(head.length, text.length - tail.length),
     );
     return (
-      text.slice(0, headChars) +
+      head +
       `\n...[tool output truncated: ~${omittedTokens} tokens omitted]...\n` +
-      text.slice(text.length - tailChars)
+      tail
     );
   };
 

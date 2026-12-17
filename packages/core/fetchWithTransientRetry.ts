@@ -284,6 +284,7 @@ export async function fetchWithTransientRetry(
           : maxAttempts;
         if (attempt < attemptBudget) {
           const delayMs = await resolveRetryAfterMs(response, attempt);
+          void response.body?.cancel?.().catch(() => {});
           options.onRetry?.({
             attempt: attempt + 1,
             maxAttempts: attemptBudget,
@@ -294,6 +295,7 @@ export async function fetchWithTransientRetry(
         }
         // retry 预算耗尽：core_draining 换成用户可读提示，不暴露 raw JSON。
         if (coreDraining) {
+          void response.body?.cancel?.().catch(() => {});
           return createDrainExhaustedResponse(response);
         }
       }

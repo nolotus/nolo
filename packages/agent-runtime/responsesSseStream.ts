@@ -457,26 +457,6 @@ export function createResponsesStreamCollector(callbacks?: {
   };
 }
 
-export function aggregateResponsesStream(
-  events: Record<string, unknown>[],
-  options?: { fallbackPrefix?: string; onMeaningfulDelta?: () => void },
-) {
-  const collector = createResponsesStreamCollector({
-    fallbackPrefix: options?.fallbackPrefix ?? "Codex",
-    ...(options?.onMeaningfulDelta ? { onMeaningfulDelta: options.onMeaningfulDelta } : {}),
-  });
-  for (const ev of events) {
-    collector.processEvent(ev);
-  }
-  const finalized = collector.finalize();
-  return {
-    text: finalized.content,
-    toolCalls: finalized.tool_calls ?? [],
-    usage: finalized.usage,
-    failure: finalized.failure,
-  };
-}
-
 export async function readResponsesSseCompletion(args: {
   response: Response;
   signal?: AbortSignal;

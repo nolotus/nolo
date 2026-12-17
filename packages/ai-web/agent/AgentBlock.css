@@ -189,15 +189,6 @@
           font-weight: 600;
         }
 
-        .agent__tags {
-          display: flex;
-          gap: var(--space-1);
-          flex-wrap: nowrap;
-          margin-top: 4px;
-          overflow: hidden;
-          min-height: 22px;
-        }
-
         .agent__tag {
           font-size: var(--fontSize-sm);
           padding: var(--space-1) var(--space-2);
@@ -260,10 +251,6 @@
           max-width: 220px;
           overflow: hidden;
           text-overflow: ellipsis;
-        }
-
-        .agent__tag--more {
-          color: var(--textTertiary);
         }
 
         /* 顶部操作区：与 more 按钮同宽（--control-md），保证桌面热区 ≥32px */

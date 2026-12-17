@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { buildCliProcessEnv } from "./cliProcessEnv";
 import { resolveLaunchableCodexCommand } from "./codexBinary";
@@ -36,11 +36,22 @@ const COMMAND_CAPABILITIES: Array<[probes: CommandProbe[], capabilities: string[
   [[{ command: "grok", args: ["--version"] }], ["grok-cli"]],
 ];
 
+function isExistingRegularFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function defaultCommandExists(command: string, processEnv: Record<string, string>) {
-  const pathEntries = (processEnv.PATH ?? "").split(process.platform === "win32" ? ";" : ":");
+  const pathEntries = (processEnv.PATH ?? "")
+    .split(process.platform === "win32" ? ";" : ":")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   const extensions = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   return pathEntries.some((entry) =>
-    extensions.some((extension) => existsSync(join(entry, `${command}${extension}`)))
+    extensions.some((extension) => isExistingRegularFile(join(entry, `${command}${extension}`)))
   );
 }
 
@@ -78,7 +89,7 @@ export function detectRuntimeCapabilities(
     capabilities.push(...detectedCapabilities);
   }
 
-  if (env.NOLO_LOCAL_LLM_ENDPOINT || env.LLAMA_SERVER_URL) {
+  if (env.NOLO_LOCAL_LLM_ENDPOINT?.trim() || env.LLAMA_SERVER_URL?.trim()) {
     capabilities.push("local-llm");
   }
 

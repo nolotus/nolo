@@ -448,12 +448,14 @@ export function fitAnsiLine(text: string, width: number, ellipsis = "…"): stri
 }
 
 export function countPhysicalLines(text: string, columns: number): number {
+  const safeColumns =
+    Number.isFinite(columns) && columns > 0 ? Math.floor(columns) : 1;
   const lines = text.split("\n");
   let total = 0;
   for (const line of lines) {
     // Same defence as truncateAnsi: measure the visible label, not the hidden url.
     const width = visibleWidth(stripOsc8Hyperlinks(line));
-    total += Math.max(1, Math.ceil(width / columns));
+    total += Math.max(1, Math.ceil(width / safeColumns));
   }
   return Math.max(total, 1);
 }
@@ -474,11 +476,13 @@ export function takeDisplayWidth(
 }
 
 export function padOrTruncateToWidth(text: string, width: number): string {
+  if (!Number.isFinite(width) || width <= 0) return "";
+  const safeWidth = Math.floor(width);
   const textWidth = visibleWidth(text);
-  if (textWidth > width) {
-    return truncateAnsi(text, width);
+  if (textWidth > safeWidth) {
+    return truncateAnsi(text, safeWidth);
   }
-  return `${text}${" ".repeat(width - textWidth)}`;
+  return `${text}${" ".repeat(safeWidth - textWidth)}`;
 }
 
 const SGR_RESET_REGEX = /^\x1b\[0?m$/;

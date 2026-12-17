@@ -34,6 +34,7 @@ export const updateStrings = {
   updateDoctorWorkdirInvalid: {"en": "workdir  warn ({0} is not a valid directory; set NOLO_CONNECTOR_WORKDIR to an authorized root directory)", "zh": "工作目录 警告（{0} 不是有效目录，请将 NOLO_CONNECTOR_WORKDIR 设为存在的授权根目录）"},
   updateDoctorWorkdirUnset: {"en": "workdir  info (NOLO_CONNECTOR_WORKDIR not set; set it to an authorized root directory when continuing cross-device/mobile sessions with a workspace path)", "zh": "工作目录 提示（未配置 NOLO_CONNECTOR_WORKDIR；跨端/手机指定工作目录续聊时需设置该授权根目录）"},
   updateDoctorCommand: {"en": "update   nolo update", "zh": "更新     nolo update"},
+  updateDoctorMachines: {"en": "machines nolo machine status (list connected machines for this profile)", "zh": "机器     nolo machine status（列出当前配置已连接的机器）"},
   updateDoctorDiff: {"en": "If direct `nolo` differs from repo-local `bun ./packages/cli/index.ts`,", "zh": "如果直接运行 `nolo` 与仓库内的 `bun ./packages/cli/index.ts` 输出不同，"},
   updateDoctorOlder: {"en": "the global install is older than this checkout.", "zh": "说明全局安装版本比当前仓库版本旧。"},
   updateDoctorManual: {"en": "Manual update: {0}", "zh": "手动更新：{0}"},

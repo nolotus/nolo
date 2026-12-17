@@ -73,24 +73,17 @@ export const GuestUserChrome: React.FC<{ floating?: boolean }> = ({
           className="topbar__nav-group"
           aria-label={t("common.actions", "常用入口")}
         >
-          <NavLink
-            to="/pricing"
-            className={({ isActive }) =>
-              `topbar__nav-link ${isActive ? "is-active" : ""}`
-            }
-          >
+          <a href="/pricing" className="topbar__nav-link">
             <LuBadgeDollarSign
               className="topbar__nav-icon"
               size={16}
               aria-hidden="true"
             />
             {t("topbar.pricing", "价格")}
-          </NavLink>
-          <NavLink
-            to={AppRoutePaths.CLIENT_DOWNLOADS}
-            className={({ isActive }) =>
-              `topbar__nav-link topbar__nav-link--download-cta ${isActive ? "is-active" : ""}`
-            }
+          </a>
+          <a
+            href={AppRoutePaths.CLIENT_DOWNLOADS}
+            className="topbar__nav-link topbar__nav-link--download-cta"
           >
             <LuDownload
               className="topbar__nav-icon"
@@ -98,7 +91,7 @@ export const GuestUserChrome: React.FC<{ floating?: boolean }> = ({
               aria-hidden="true"
             />
             {t("downloadClient", "下载客户端")}
-          </NavLink>
+          </a>
         </nav>
       )}
       <ThemeToggleButton className="topbar__theme-toggle" />

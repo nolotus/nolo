@@ -23,6 +23,11 @@ interface Prices {
 
 const MAX_OUTPUT_TOKENS = 8192; // 单次返回最大 token 数
 
+const asNonNegativeFiniteNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+
 export const getModelPricing = (
   provider: string,
   modelName: string,
@@ -65,15 +70,22 @@ export const getModelPricingForModel = (
   // DeepSeek 系用 inputCacheHit。只读后者会把前者的缓存价显示成 0——
   // 2026-09-24 实测因此误判过「Gemini 缓存漏账」（真实计费路径 calculatePrice
   // 是正确处理 cachingRead 的，错的是这个展示/探针口径）。
+  const inputPrice = asNonNegativeFiniteNumber(model.price.input);
+  const outputPrice = asNonNegativeFiniteNumber(model.price.output);
+  if (inputPrice === undefined || outputPrice === undefined) return null;
+
   const rawCacheHit =
-    typeof (model.price as { inputCacheHit?: number }).inputCacheHit === "number"
-      ? (model.price as { inputCacheHit?: number }).inputCacheHit
-      : (model.price as { cachingRead?: number }).cachingRead;
+    asNonNegativeFiniteNumber(
+      (model.price as { inputCacheHit?: number }).inputCacheHit
+    ) ??
+    asNonNegativeFiniteNumber(
+      (model.price as { cachingRead?: number }).cachingRead
+    );
 
   return {
-    inputPrice: model.price.input,
-    inputCacheHitPrice: typeof rawCacheHit === "number" ? rawCacheHit : 0,
-    outputPrice: model.price.output,
+    inputPrice,
+    inputCacheHitPrice: rawCacheHit ?? 0,
+    outputPrice,
   };
 };
 
@@ -133,23 +145,19 @@ export const resolveAgentTokenPriceBreakdown = (
           }
         | null
         | undefined;
-      if (
-        price &&
-        typeof price.input === "number" &&
-        typeof price.output === "number"
-      ) {
+      const catalogInput = asNonNegativeFiniteNumber(price?.input);
+      const catalogOutput = asNonNegativeFiniteNumber(price?.output);
+      if (catalogInput !== undefined && catalogOutput !== undefined) {
         // 缓存命中价有两个字段名（见 getModelPricingForModel 的同款说明）。
         const rawCacheHit =
-          typeof price.inputCacheHit === "number"
-            ? price.inputCacheHit
-            : price.cachingRead;
+          asNonNegativeFiniteNumber(price?.inputCacheHit) ??
+          asNonNegativeFiniteNumber(price?.cachingRead);
+        const rawCacheWrite = asNonNegativeFiniteNumber(price?.cachingWrite);
         catalog = {
-          input: price.input,
-          output: price.output,
-          ...(typeof rawCacheHit === "number" ? { cacheRead: rawCacheHit } : {}),
-          ...(typeof price.cachingWrite === "number"
-            ? { cacheWrite: price.cachingWrite }
-            : {}),
+          input: catalogInput,
+          output: catalogOutput,
+          ...(rawCacheHit !== undefined ? { cacheRead: rawCacheHit } : {}),
+          ...(rawCacheWrite !== undefined ? { cacheWrite: rawCacheWrite } : {}),
         };
       }
     } catch {
@@ -222,10 +230,10 @@ export const getFinalPrice = (prices: Prices): number => {
   // 1. 取出所有价格字段
   const rawValues = Object.values(prices);
 
-  // 2. 过滤出合法数字（去掉 NaN、Infinity、null/undefined 等）
+  // 2. 过滤出合法非负数字（去掉 NaN、Infinity、负数、null/undefined 等）
   const validValues = rawValues.flatMap((value) => {
     const finite = asOptionalFiniteNumber(value);
-    return finite === undefined ? [] : [finite];
+    return finite === undefined || finite < 0 ? [] : [finite];
   });
 
   // 3. 没有合法值时返回 0，避免 Math.max(...[]) 抛错
@@ -325,8 +333,8 @@ export const getAgentPriceHint = (
     }
   }
 
-  const inputPrice = agent.inputPrice ?? 0;
-  const outputPrice = agent.outputPrice ?? 0;
+  const inputPrice = asNonNegativeFiniteNumber(agent.inputPrice) ?? 0;
+  const outputPrice = asNonNegativeFiniteNumber(agent.outputPrice) ?? 0;
   if (inputPrice === 0 && outputPrice === 0) return null;
 
   const amount =
@@ -337,6 +345,7 @@ export const getAgentPriceHint = (
 
 /** 将金额格式化为用户可读字符串（2 位有效数字，不使用科学计数法）*/
 export const formatPriceAmount = (amount: number): string => {
+  if (!Number.isFinite(amount) || amount <= 0) return "0.00";
   if (amount >= 0.1) return amount.toFixed(2);
   if (amount >= 0.01) return amount.toFixed(3);
   if (amount >= 0.001) return amount.toFixed(4);
@@ -362,7 +371,7 @@ export const formatModelCostPerMillion = (
 export const formatCompactTurnPrice = (
   amount: number
 ): CompactTurnPriceDisplay => {
-  if (amount <= 0) {
+  if (!Number.isFinite(amount) || amount <= 0) {
     return { amountText: "0", unitCount: 1 };
   }
 

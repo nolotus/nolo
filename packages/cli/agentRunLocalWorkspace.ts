@@ -6,7 +6,7 @@ import type { LocalAgentToolEvent } from "../agent-runtime/localLoopContract";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { readPipeText, spawnProcess } from "./processSpawn";
 
 type ParsedAgentRunArgsLike = {
@@ -297,11 +297,23 @@ async function captureBoundedWorkspace(
   commit?: { hash: string; subject: string } } | null> {
   if (options.signal?.aborted || activeCommandWorkspaceSamples >= COMMAND_WORKSPACE_SAMPLE_LIMITS.concurrentSamples) return null;
   activeCommandWorkspaceSamples++;
-  const limits = { ...COMMAND_WORKSPACE_SAMPLE_LIMITS, ...options.limits };
+  let workStarted = false;
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      activeCommandWorkspaceSamples = Math.max(0, activeCommandWorkspaceSamples - 1);
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
   const abort = () => controller.abort();
+  let onAbort: (() => void) | undefined;
+  try {
+  const limits = { ...COMMAND_WORKSPACE_SAMPLE_LIMITS, ...options.limits };
+  if (!Number.isFinite(limits.timeoutMs) || limits.timeoutMs <= 0) return null;
   options.signal?.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, limits.timeoutMs);
+  timer = setTimeout(abort, limits.timeoutMs);
   let outputBytes = 0;
   let fileBytes = 0;
   const check = () => { if (controller.signal.aborted) throw new Error("sample cancelled"); };
@@ -360,6 +372,10 @@ async function captureBoundedWorkspace(
     for (const name of names) {
       check();
       const path = resolve(root, name);
+      const rel = relative(root, path);
+      if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
+        throw new Error("path escapes workspace root");
+      }
       const stat = await lstat(path);
       check();
       // Symlinks/special files are unknown here rather than following targets.
@@ -404,10 +420,9 @@ async function captureBoundedWorkspace(
       ...(hash ? { commit: { hash, subject: subject ?? "" } } : {}),
     };
   };
-  let onAbort: (() => void) | undefined;
-  try {
     // Abort wins even if an OS filesystem operation or faulty child never settles.
-    const pending = work().finally(() => { activeCommandWorkspaceSamples--; });
+    workStarted = true;
+    const pending = work().finally(release);
     return await Promise.race([pending, new Promise<null>((resolve) => {
       onAbort = () => resolve(null);
       controller.signal.addEventListener("abort", onAbort, { once: true });
@@ -416,9 +431,10 @@ async function captureBoundedWorkspace(
   } catch { return null; }
   finally {
     controller.abort();
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
     if (onAbort) controller.signal.removeEventListener("abort", onAbort);
+    if (!workStarted) release();
     // Admission remains held until underlying OS work settles, even when the
     // deadline wins, so a stuck filesystem cannot multiply abandoned scans.
   }
@@ -435,14 +451,18 @@ export function wrapLocalCommandWorkspaceObservation(
   capture: (cwd: string, options?: CommandSampleOptions) => Promise<string | null> = captureCommandWorkspaceFingerprint,
   signal?: AbortSignal,
 ): AgentRuntimeHostAdapter {
-  const safeCapture = (callSignal?: AbortSignal) => capture(cwd, { signal: signal ?? callSignal }).catch(() => null);
+  const safeCapture = (callSignal?: AbortSignal) => {
+    const combinedSignal =
+      signal && callSignal ? AbortSignal.any([signal, callSignal]) : (signal ?? callSignal);
+    return capture(cwd, { signal: combinedSignal }).catch(() => null);
+  };
   return {
     ...adapter,
     async executeTool(call, options) {
       if (call.name !== "execShell") return adapter.executeTool.call(adapter, call, options);
       // Explicit background launches have no synchronous checked version.
       try {
-        if (JSON.parse(call.arguments).background === true) return adapter.executeTool.call(adapter, call, options);
+        if (JSON.parse(call.arguments)?.background === true) return adapter.executeTool.call(adapter, call, options);
       } catch { /* Executor owns argument validation; invalid input cannot create evidence. */ }
       const before = await safeCapture(options?.abortSignal);
       const result = await adapter.executeTool.call(adapter, call, options);

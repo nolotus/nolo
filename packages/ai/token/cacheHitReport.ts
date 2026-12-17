@@ -85,7 +85,7 @@ export const recordMissTokens = (record: TokenRecordLike): number => {
   return Math.max(0, input - hit);
 };
 
-export const recordHitTokens = (record: TokenRecordLike): number =>
+const recordHitTokens = (record: TokenRecordLike): number =>
   Math.max(0, toNumber(record.cache_read_input_tokens));
 
 const recordTime = (record: TokenRecordLike): number => {
@@ -145,7 +145,7 @@ const addToBucket = (bucket: MutableBucket, record: TokenRecordLike) => {
   bucket.calls += 1;
   bucket.hitTokens += recordHitTokens(record);
   bucket.missTokens += recordMissTokens(record);
-  bucket.cost += toNumber(record.cost);
+  bucket.cost += Math.max(0, toNumber(record.cost));
   bucket.missCost += estimateMissAttributedCost(record);
 };
 
@@ -160,7 +160,6 @@ const addNamedBucket = (
 };
 
 const agentKey = (record: TokenRecordLike): string | undefined =>
-  asOptionalTrimmedString(record.agentId) ??
   asOptionalTrimmedString(record.agentId);
 
 const finalizeBuckets = (

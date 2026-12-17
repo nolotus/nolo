@@ -13,16 +13,11 @@ import {
   type ApiProcedure,
 } from "./apiContract";
 
+import { CORS_HEADERS, CORS_MAX_AGE } from "./sharedCors";
+
 const JSON_HEADERS: Record<string, string> = {
   "Content-Type": "application/json",
 };
-
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
-};
-
-const CORS_MAX_AGE = "86400";
 
 const json = (payload: unknown, status: number, enableCors: boolean) =>
   new Response(JSON.stringify(payload), {
@@ -414,8 +409,8 @@ const withCorsResponseHeaders = (
   handler: ApiLegacyRouteHandler,
   corsHeaders: Record<string, string>
 ): ApiLegacyRouteHandler => {
-  return async (req: Request) => {
-    const response = await handler(req);
+  return async (req: Request, params?: Record<string, string>) => {
+    const response = await handler(req, params);
     const headers = new Headers(response.headers);
     for (const [key, value] of Object.entries(corsHeaders)) {
       if (!headers.has(key)) {
@@ -434,9 +429,9 @@ const withCorsResponseHeaders = (
 const withAuthorityErrorHandling = (
   handler: ApiLegacyRouteHandler
 ): ApiLegacyRouteHandler => {
-  return async (req: Request) => {
+  return async (req: Request, params?: Record<string, string>) => {
     try {
-      return await handler(req);
+      return await handler(req, params);
     } catch (error) {
       const authorityResponse = authorityRequestErrorResponse(error);
       if (authorityResponse) return authorityResponse;

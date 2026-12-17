@@ -210,9 +210,6 @@ export const MCP_CONNECTION_WRITE_SCHEMA: ContractSchema = {
      placement: { type: "object", properties: { kind: { const: "local" } } }, auth: { type: "object", properties: { kind: { const: "none" } } } } },
  ],
 };
-export const MCP_CONNECTION_UPDATE_SCHEMA = freezeSchema(objectSchema({
-  connectionId: idSchema, expectedRevision: revisionSchema, connection: MCP_CONNECTION_WRITE_SCHEMA,
-}));
 export const MCP_LIST_TOOLS_INPUT_SCHEMA = freezeSchema(objectSchema({
   connectionId: idSchema, expectedRevision: revisionSchema, cursor: text(2048), query: text(1024),
 }, ["connectionId", "expectedRevision"]));

@@ -633,8 +633,10 @@ const SidebarUserSection: React.FC<{ railCompact?: boolean }> = ({ railCompact =
                 type="button"
                 className="topbar-user-menu__item"
                 onClick={() => {
-                  navigate(link.to);
                   setMenuOpen(false);
+                  if (typeof window !== "undefined") {
+                    window.location.assign(link.to);
+                  }
                 }}
               >
                 <LuScale size={14} aria-hidden="true" />

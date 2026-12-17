@@ -187,12 +187,6 @@ async function rememberStandingGrant(origin, action, targetName) {
   await persistApprovalGrants();
 }
 
-async function revokeStandingGrant(origin, action, targetName) {
-  const key = approvalGrantKey(origin, action, targetName);
-  if (!key) return;
-  approvalGrantKeysInMemory.delete(key);
-  await persistApprovalGrants();
-}
 const APPROVAL_PENDING_CODE = "USER_APPROVAL_PENDING";
 const APPROVAL_DENIED_CODE = "USER_APPROVAL_DENIED";
 const APPROVAL_EXPIRED_CODE = "USER_APPROVAL_EXPIRED";

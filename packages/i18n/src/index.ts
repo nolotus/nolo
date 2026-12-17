@@ -20,10 +20,8 @@ export {
   type i18n,
 } from "./core";
 export type {
-  MessageAt,
   MessageDictionary,
   MessageKey,
-  NamespaceKey,
   RichNodeWrapper,
   RichTagFn,
   RichValues,

@@ -22,18 +22,22 @@ const hasEstimateForSize = (
   size: ImageSizeKey
 ): boolean => typeof tokenEstimates[size] !== "undefined";
 
+const isNonNegativeFinite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
 const resolveTokenEstimate = (
   estimate: ImageTokenEstimate,
   requestedQuality?: ImageQualityKey
 ): number | undefined => {
-  if (typeof estimate === "number") return estimate;
-  if (!estimate) return undefined;
+  if (isNonNegativeFinite(estimate)) return estimate;
+  if (!estimate || typeof estimate === "number") return undefined;
 
   const quality =
-    requestedQuality && typeof estimate[requestedQuality] === "number"
+    requestedQuality && isNonNegativeFinite(estimate[requestedQuality])
       ? requestedQuality
       : DEFAULT_IMAGE_QUALITY;
-  return estimate[quality];
+  const resolved = estimate[quality];
+  return isNonNegativeFinite(resolved) ? resolved : undefined;
 };
 
 export const getApproxPricePerImage = (
@@ -43,11 +47,11 @@ export const getApproxPricePerImage = (
 ): number | undefined => {
   if (!model) return undefined;
 
-  if (typeof model.pricePerImage === "number") {
+  if (isNonNegativeFinite(model.pricePerImage)) {
     return model.pricePerImage;
   }
 
-  if (typeof model.imageTokenPricePerMillion !== "number") {
+  if (!isNonNegativeFinite(model.imageTokenPricePerMillion)) {
     return undefined;
   }
 
@@ -63,7 +67,7 @@ export const getApproxPricePerImage = (
     requestedQuality
   );
 
-  if (typeof outputTokens !== "number") {
+  if (!isNonNegativeFinite(outputTokens)) {
     return undefined;
   }
 

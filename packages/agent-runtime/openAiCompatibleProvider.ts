@@ -330,28 +330,7 @@ export function parseOpenAiCompatibleResponsesResponse(args: {
   const content = extractTextFromResponseOutput(args.data);
   const reasoning = extractReasoningFromResponseOutput(args.data);
   const tool_calls = extractToolCallsFromResponseOutput(args.data, { strictSnapshot: args.strictToolSnapshot });
-  const u = args.data?.usage;
-  const usage =
-    u && typeof u === "object"
-      ? {
-          prompt_tokens:
-            typeof u.input_tokens === "number"
-              ? u.input_tokens
-              : typeof u.prompt_tokens === "number"
-                ? u.prompt_tokens
-                : 0,
-          completion_tokens:
-            typeof u.output_tokens === "number"
-              ? u.output_tokens
-              : typeof u.completion_tokens === "number"
-                ? u.completion_tokens
-                : 0,
-          total_tokens:
-            typeof u.total_tokens === "number"
-              ? u.total_tokens
-              : (u.input_tokens ?? 0) + (u.output_tokens ?? 0),
-        }
-      : undefined;
+  const usage = projectChatUsage(args.data?.usage) ?? undefined;
 
   return {
     content,

@@ -30,6 +30,7 @@ import {
 } from "./authorityStoreTypes";
 import { isRoutedAuthorityStore, isSysDbKey } from "./routedAuthorityStore";
 import { iterateIteratorBatched, type NextvCapableIterator } from "./batchedIterator";
+import { prefixRange } from "core/db/keys";
 import { hasForbiddenKeyChars, isValidCanonicalSegment } from "./prefixCapabilityGuard";
 
 export type StoragePlane = "sys" | "state";
@@ -151,6 +152,33 @@ function assertValidSubKey(subKey: string, allowEmpty = false): void {
   }
 }
 
+function buildDomainScanRange(domainPrefix: string, subPrefix: string): { gte: string; lt: string } {
+  const rangePrefix = `${domainPrefix}${subPrefix}`;
+  const lastCodeUnit = rangePrefix.charCodeAt(rangePrefix.length - 1);
+  if (lastCodeUnit < 0xd7ff) {
+    return prefixRange(rangePrefix);
+  }
+  if (rangePrefix.length >= 2) {
+    const cp = rangePrefix.codePointAt(rangePrefix.length - 2);
+    if (cp !== undefined && cp >= 0x10000 && cp < 0x10ffff) {
+      return {
+        gte: rangePrefix,
+        lt: `${rangePrefix.slice(0, -2)}${String.fromCodePoint(cp + 1)}`,
+      };
+    }
+  }
+  if (lastCodeUnit >= 0xe000 && lastCodeUnit < 0xffff) {
+    return {
+      gte: rangePrefix,
+      lt: `${rangePrefix.slice(0, -1)}${String.fromCharCode(lastCodeUnit + 1)}`,
+    };
+  }
+  return {
+    gte: rangePrefix,
+    lt: prefixRange(domainPrefix).lt,
+  };
+}
+
 export function openDomainStore<T = unknown>(
   options: OpenDomainStoreOptions,
 ): DomainStore<T> {
@@ -229,8 +257,7 @@ export function openDomainStore<T = unknown>(
       }
       const rangePrefix = `${prefix}${subPrefix}`;
       const iterOpts: AuthorityIteratorOptions = {
-        gte: rangePrefix,
-        lte: `${rangePrefix}\uffff`,
+        ...buildDomainScanRange(prefix, subPrefix),
         ...(scanOptions?.reverse !== undefined ? { reverse: scanOptions.reverse } : {}),
         ...(scanOptions?.limit !== undefined ? { limit: scanOptions.limit } : {}),
         ...(scanOptions?.values !== undefined ? { values: scanOptions.values } : {}),
@@ -244,7 +271,7 @@ export function openDomainStore<T = unknown>(
         backing.iterator(iterOpts) as NextvCapableIterator,
         batchSize,
       )) {
-        if (!fullKey.startsWith(prefix)) continue;
+        if (!fullKey.startsWith(rangePrefix)) continue;
         yield [fullKey.slice(prefix.length), value as V];
       }
     },

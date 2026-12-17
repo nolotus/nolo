@@ -210,6 +210,7 @@ const MessageInputContainer = forwardRef<
 
   const isProBlocked = useMemo(() => {
     if (!resolvedActiveAgent) return false;
+    const u = currentUser as any;
     return shouldBlockForGptPro({
       premium: isGptProModel(
         (resolvedActiveAgent as any).provider,
@@ -220,6 +221,12 @@ const MessageInputContainer = forwardRef<
         callerUserId: currentUserId,
       }),
       gptProStatus: currentUser?.gptProAccess?.status,
+      gptProExpiresAt: currentUser?.gptProAccess?.expiresAt,
+      ultraExpiresAt: currentUser?.ultraExpiresAt,
+      subscriptionTier: u?.subscription?.tier ?? u?.subscriptionTier,
+      subscriptionStatus: u?.subscription?.status ?? u?.subscriptionStatus,
+      subscriptionExpiresAt: u?.subscription?.expiresAt ?? u?.subscriptionExpiresAt,
+      isAdmin: Boolean(u?.adminPermissions?.all),
     }).blocked;
   }, [resolvedActiveAgent, currentUser, currentUserId]);
 
@@ -230,7 +237,7 @@ const MessageInputContainer = forwardRef<
       <ErrorMessage
         message={GPT_PRO_BLOCKED_MESSAGE}
         showRecharge={true}
-        onRecharge={() => navigate("/recharge")}
+        onRecharge={() => navigate("/recharge?sku=ultra_monthly")}
         agentPicker={resolvedAgentPicker}
       />
     );

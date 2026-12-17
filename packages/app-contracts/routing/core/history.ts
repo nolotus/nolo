@@ -167,7 +167,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       location: currentLocation,
       ...(preventScrollReset !== undefined ? { preventScrollReset } : {}),
     };
-    for (const listener of listeners) {
+    for (const listener of [...listeners]) {
       listener(update);
     }
   };
@@ -285,6 +285,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       win.history.go(1);
     },
     listen(listener) {
+      if (disposed) return () => {};
       attach();
       listeners.add(listener);
       return () => {
@@ -355,7 +356,7 @@ export function createMemoryHistory(options: MemoryHistoryOptions = {}): RouterH
       location: entries[index],
       ...(preventScrollReset !== undefined ? { preventScrollReset } : {}),
     };
-    for (const listener of listeners) {
+    for (const listener of [...listeners]) {
       listener(update);
     }
   };

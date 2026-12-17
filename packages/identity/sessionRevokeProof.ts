@@ -117,10 +117,13 @@ export function verifyRevokeSessionProofPayload(
     nowSec <= 0 ||
     typeof payload.iat !== "number" ||
     !Number.isSafeInteger(payload.iat) ||
+    payload.iat <= 0 ||
     typeof payload.exp !== "number" ||
     !Number.isSafeInteger(payload.exp) ||
+    payload.exp <= 0 ||
     typeof payload.nbf !== "number" ||
-    !Number.isSafeInteger(payload.nbf)
+    !Number.isSafeInteger(payload.nbf) ||
+    payload.nbf <= 0
   ) {
     return { ok: false, reason: "invalid_timestamps" };
   }

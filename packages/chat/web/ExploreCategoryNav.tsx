@@ -13,7 +13,6 @@ const FALLBACK: Record<ExploreCategory, string> = {
   app: "应用",
   plugin: "插件",
   skill: "Skill",
-  "my-shares": "我的分享",
 };
 
 /**

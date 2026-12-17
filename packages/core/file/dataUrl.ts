@@ -15,25 +15,28 @@ const sleep = (ms: number): Promise<void> =>
 /**
  * 解析 dataURL，提取 mime 和 base64 数据部分。
  */
+const DATA_URL_BASE64_HEADER_RE = /^data:([^;,]+)(?:;[^;,]*)*;base64$/i;
+
 const parseDataUrl = (
   dataUrl: string
 ): { mime: string; base64: string } | null => {
+  if (typeof dataUrl !== "string") return null;
   const trimmed = dataUrl.trim();
-  const parts = trimmed.split(",");
+  const commaIdx = trimmed.indexOf(",");
 
-  if (parts.length < 2 || !parts[0] || !parts[1]) {
+  if (commaIdx <= 0 || commaIdx === trimmed.length - 1) {
     console.warn("[imageUtils] parseDataUrl: invalid data URL", {
-      hasHeader: !!parts[0],
-      hasBody: !!parts[1],
+      hasHeader: commaIdx > 0,
+      hasBody: commaIdx >= 0 && commaIdx < trimmed.length - 1,
     });
     return null;
   }
 
-  const header = parts[0];
-  const base64 = parts[1];
+  const header = trimmed.slice(0, commaIdx);
+  const base64 = trimmed.slice(commaIdx + 1);
 
-  const mimeMatch = header.match(/:(.*?);/);
-  const mime = mimeMatch?.[1];
+  const mimeMatch = header.match(DATA_URL_BASE64_HEADER_RE);
+  const mime = mimeMatch?.[1]?.trim();
 
   if (!mime) {
     console.warn("[imageUtils] parseDataUrl: cannot extract mime from", header);

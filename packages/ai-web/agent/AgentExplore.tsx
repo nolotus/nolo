@@ -3,17 +3,19 @@ import "./AgentExplore.css";
 import React, { lazy, Suspense } from "react";
 import PageLoading from "render/web/ui/PageLoading";
 import { useTranslation } from "app-contracts/i18n/react";
-import { useLocation } from "app-contracts/routing";
+import { Navigate, useLocation } from "app-contracts/routing";
 import { usePageMeta, useStaticPageMeta } from "app/hooks/usePageMeta";
 import PublicAgents from "ai-web/agent/PublicAgents";
 import { useSSRPublicAgents } from "ai/agent/publicAgentsSSRStore";
-import { resolveExploreCategory } from "app/navigation/exploreCategory";
+import {
+  isLegacyMySharesExploreSearch,
+  resolveExploreCategory,
+} from "app/navigation/exploreCategory";
 import { ExploreCategoryNav } from "chat/web/ExploreCategoryNav";
 import SkillExplore from "./SkillExplore";
 
 // Keep the default catalog eager for SSR. Keep Skill eager for fast category switching.
 const ShareCommunityPreview = lazy(() => import("app/pages/ShareCommunityPreview"));
-const MySharesPage = lazy(() => import("app/pages/MySharesPage"));
 const PluginExplore = lazy(() => import("./PluginExplore"));
 
 /**
@@ -28,11 +30,16 @@ const AgentExplore: React.FC = () => {
   useRouteStylesheet("explore.css");
   const { t } = useTranslation();
   const location = useLocation();
-  const category = resolveExploreCategory(location.search);
   const pageMeta = useStaticPageMeta("explore");
   usePageMeta(pageMeta);
   // SSR 预载的公开 agents（explore 数据公开）：hydration 后首屏即渲染，无需等 RPC
   const ssrAgents = useSSRPublicAgents();
+
+  if (isLegacyMySharesExploreSearch(location.search)) {
+    return <Navigate to="/life/shares" replace />;
+  }
+
+  const category = resolveExploreCategory(location.search);
 
   return (
     <div className="agent-explore">
@@ -50,12 +57,10 @@ const AgentExplore: React.FC = () => {
 
         <div className="agent-explore-content">
           {category === "agent" ? (
-            <PublicAgents limit={200} reloadMode="catalog" summary initialData={ssrAgents} />
+            <PublicAgents limit={200} summary initialData={ssrAgents} />
           ) : (
             <Suspense fallback={<PageLoading fullHeight={false} />}>
-              {category === "my-shares" ? (
-                <MySharesPage />
-              ) : category === "app" ? (
+              {category === "app" ? (
                 <ShareCommunityPreview key={category} contentCategory={category} />
               ) : category === "plugin" ? (
                 <PluginExplore />

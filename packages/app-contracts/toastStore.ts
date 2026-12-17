@@ -35,6 +35,8 @@ type Listener = () => void;
 // Must match the CSS transition duration (.toast-root transition) so exits
 // finish before the node is removed.
 const EXIT_MS = 320;
+// 32-bit signed max for setTimeout; larger values overflow to ~1ms in JS runtimes.
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 // requestAnimationFrame 在裸 bun（CLI / run worker）里不存在；这些环境下
 // toast 永远不会被渲染，用 setTimeout 兜底保证调用方不崩。
@@ -114,11 +116,16 @@ export class ToastStore {
       }),
     );
 
-    if (item.timeout && item.timeout > 0) {
+    if (
+      typeof item.timeout === "number" &&
+      Number.isFinite(item.timeout) &&
+      item.timeout > 0
+    ) {
+      const delay = Math.min(item.timeout, MAX_TIMEOUT_MS);
       const timer = setTimeout(() => {
         this.autoDismissTimers.delete(id);
         this.close(id);
-      }, item.timeout);
+      }, delay);
       this.autoDismissTimers.set(id, timer);
     }
 
@@ -128,7 +135,8 @@ export class ToastStore {
   close(id?: string) {
     const current = this.$toasts.get();
     if (id) {
-      if (!current.some((t) => t.id === id)) return;
+      const target = current.find((t) => t.id === id);
+      if (!target || target.phase === "exiting") return;
       this.clearTimer(this.autoDismissTimers, id);
       this.$toasts.set(
         current.map((t) => (t.id === id ? { ...t, phase: "exiting" } : t)),
@@ -137,9 +145,12 @@ export class ToastStore {
       return;
     }
 
-    if (current.length === 0) return;
-    const closingIds = current.map((t) => t.id);
-    this.$toasts.set(current.map((t) => ({ ...t, phase: "exiting" })));
+    const active = current.filter((t) => t.phase !== "exiting");
+    if (active.length === 0) return;
+    const closingIds = active.map((t) => t.id);
+    this.$toasts.set(
+      current.map((t) => (t.phase === "exiting" ? t : { ...t, phase: "exiting" })),
+    );
     for (const closingId of closingIds) {
       this.clearTimer(this.autoDismissTimers, closingId);
       this.scheduleRemoval(closingId);

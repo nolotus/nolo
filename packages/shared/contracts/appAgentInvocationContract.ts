@@ -30,7 +30,11 @@ export const APP_AGENT_FORBIDDEN_INPUT_KEYS = [
   "bypassUserApproval",
 ] as const;
 
-const FORBIDDEN_INPUT_KEY_SET = new Set<string>(APP_AGENT_FORBIDDEN_INPUT_KEYS);
+const FORBIDDEN_PROTOTYPE_KEYS = new Set<string>(["__proto__", "constructor", "prototype"]);
+const FORBIDDEN_INPUT_KEY_SET = new Set<string>([
+  ...APP_AGENT_FORBIDDEN_INPUT_KEYS,
+  ...FORBIDDEN_PROTOTYPE_KEYS,
+]);
 
 export const AppAgentAliasSchema = v.pipe(
   v.string(),
@@ -38,6 +42,10 @@ export const AppAgentAliasSchema = v.pipe(
   v.minLength(1),
   v.maxLength(64),
   v.regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/, "Alias must be an alphanumeric identifier"),
+  v.check(
+    (alias) => !FORBIDDEN_PROTOTYPE_KEYS.has(alias.toLowerCase()),
+    "Alias cannot be a reserved property name",
+  ),
 );
 
 export const AppAgentSubjectRefSchema = v.strictObject({
@@ -189,7 +197,7 @@ export function assertNoForbiddenAppAgentInputFields(raw: unknown): void {
     throw new AppAgentInvocationError("INVALID_INPUT", "App agent run input must be a JSON object.", 400);
   }
   const record = raw as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
+  for (const key of Object.getOwnPropertyNames(record)) {
     if (FORBIDDEN_INPUT_KEY_SET.has(key)) {
       throw new AppAgentInvocationError(
         "FORBIDDEN_FIELD",
@@ -211,7 +219,8 @@ export function assertNoForbiddenAppAgentInputFields(raw: unknown): void {
         }
         return;
       }
-      for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      const obj = value as Record<string, unknown>;
+      for (const key of Object.getOwnPropertyNames(obj)) {
         const fieldPath = `${pathPrefix}.${key}`;
         if (FORBIDDEN_INPUT_KEY_SET.has(key)) {
           throw new AppAgentInvocationError(
@@ -221,7 +230,7 @@ export function assertNoForbiddenAppAgentInputFields(raw: unknown): void {
             { field: fieldPath },
           );
         }
-        scanStructured(nested, fieldPath);
+        scanStructured(obj[key], fieldPath);
       }
     };
     scanStructured(record.structuredInput, "structuredInput");

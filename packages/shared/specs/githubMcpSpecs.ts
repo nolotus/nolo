@@ -58,8 +58,8 @@ export function maskGitHubLogin(login: string): string {
 }
 
 export const GITHUB_SAFE_SLUG = /^(?!\.{1,2}$)(?!.*\.\.)[A-Za-z0-9._-]{1,100}$/;
-export const GITHUB_SAFE_REPO_PATH = /^(?!\/)(?!.*\/\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\x00-\x1f\x7f\\]{1,500}$/;
-export const GITHUB_SAFE_GIT_REF = /^(?![/-])(?!.*\.\.)(?!.*\/\/)[^\x00-\x1f\x7f\s\\~^:?*\[]{1,256}$/;
+export const GITHUB_SAFE_REPO_PATH = /^(?!\/)(?!.*\/\/)(?!.*\.\.)(?!.*(?:^|\/)\.(?:\/|$))[^\x00-\x1f\x7f\\]{1,500}$/;
+export const GITHUB_SAFE_GIT_REF = /^(?![/-])(?!.*\.\.)(?!.*\/\/)(?!.*\/$)(?!.*\.lock$)[^\x00-\x1f\x7f\s\\~^:?*\[]{1,256}$/;
 
 export function isSafeGitHubSlug(value: unknown): value is string {
   return typeof value === "string" && GITHUB_SAFE_SLUG.test(value);

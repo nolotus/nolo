@@ -17,11 +17,9 @@ import {
   type TabProps,
   Tab as RACTab,
   type TabsProps as RACTabsProps,
-  TabPanels as RACTabPanels,
   type TabPanelProps as RACTabPanelProps,
   TabPanel as RACTabPanel,
   SelectionIndicator,
-  type TabPanelsProps
 } from 'react-aria-components/Tabs';
 import { composeRenderProps } from 'react-aria-components/composeRenderProps';
 import { prefersReducedMotion, sanitizeViewTransitionKey } from 'app/viewTransitions';
@@ -398,10 +396,6 @@ export function Tab(props: AppTabProps) {
       ))}
     </RACTab>
   );
-}
-
-export function TabPanels<T>(props: TabPanelsProps<T>) {
-  return <RACTabPanels {...props} />;
 }
 
 export function TabPanel(props: TabPanelProps) {

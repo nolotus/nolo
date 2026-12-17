@@ -261,14 +261,16 @@ export function createNoloBrowserController(options: {
    * per-webview 而不是 per-window：壳页窗口的 webview 只承载壳页本身，
    * 远程网页在各自的 <electrobun-webview> 里。
    */
-  const injectIntoTab = (win: BrowserWindowLike, tabId: string, js: string) => {
-    if (!tabId || !js) return;
+  const injectIntoTab = (win: BrowserWindowLike, tabId: string, js: string): boolean => {
+    if (!tabId || !js) return false;
     try {
       win.webview.executeJavascript(
         `window.__noloBrowserShell && window.__noloBrowserShell.injectInto(${JSON.stringify(tabId)}, ${JSON.stringify(js)})`,
       );
+      return true;
     } catch (error) {
       console.error("[desktop] browser tab injection failed", error);
+      return false;
     }
   };
 
@@ -933,6 +935,11 @@ export function createNoloBrowserController(options: {
         err.code = "WINDOW_CLOSED";
         throw err;
       }
+      if (!tabsState.tabs.some((entry) => entry.id === tabId)) {
+        const err = new Error(`Nolo Browser tab "${tabId}" was not found.`) as Error & { code?: string };
+        err.code = "TAB_NOT_FOUND";
+        throw err;
+      }
       const match = /const __requestId = ("[^"]+")/.exec(script);
       const requestId = match ? JSON.parse(match[1]) : "";
       if (!requestId) {
@@ -949,7 +956,15 @@ export function createNoloBrowserController(options: {
           reject(err);
         }, timeoutMs);
         pendingRpcRequests.set(requestId, { tabId, resolve, reject, timer });
-        injectIntoTab(win, tabId, script);
+        if (!injectIntoTab(win, tabId, script)) {
+          clearTimeout(timer);
+          pendingRpcRequests.delete(requestId);
+          const err = new Error(`Failed to inject RPC script into Nolo Browser tab "${tabId}".`) as Error & {
+            code?: string;
+          };
+          err.code = "PAGE_INJECTION_FAILED";
+          reject(err);
+        }
       });
     },
   };

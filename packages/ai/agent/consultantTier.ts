@@ -62,7 +62,7 @@ export const PLATFORM_CONSULTANT_BILLING_SOURCE: ConsultantBillingSource =
  */
 export const CONSULTANT_TIER_MODEL_IDS = [
   "anthropic/claude-fable-5-2",
-  "gpt-6-astra",
+  "gpt-6.3-astra",
   "anthropic/claude-opus-5-5",
   "kimi-k3.1-pro",
   "gpt-6.2-sol",

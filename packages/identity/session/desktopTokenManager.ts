@@ -84,6 +84,10 @@ export const desktopTokenManager: TokenManager = {
     let tokens = readStoredTokens();
     if (!tokens.length) {
       const imported = await readDesktopSessionTokens();
+      const current = readStoredTokens();
+      if (current.length) {
+        return current;
+      }
       if (imported.length) {
         writeStoredTokens(imported);
         tokens = imported;

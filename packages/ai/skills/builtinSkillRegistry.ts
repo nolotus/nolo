@@ -166,6 +166,13 @@ import {
   buildCavemanSkillPageKey,
 } from "./cavemanSkill";
 import {
+  ACADEMIC_WRITING_SKILL_SLUGS,
+  buildAcademicWritingSkillConfig,
+  buildAcademicWritingSkillContentBySlug,
+  buildAcademicWritingSkillId,
+  buildAcademicWritingSkillPageKey,
+} from "./academicWritingSkills";
+import {
   SKILL_CREATOR_SKILL_SLUGS,
   buildSkillCreatorSkillConfig,
   buildSkillCreatorSkillContentBySlug,
@@ -413,6 +420,13 @@ const SOURCES: BuiltinSkillSource[] = [
     buildPageKey: buildCavemanSkillPageKey,
     buildConfig: buildCavemanSkillConfig,
     buildContent: buildCavemanSkillContentBySlug,
+  },
+  {
+    slugs: ACADEMIC_WRITING_SKILL_SLUGS,
+    buildSkillId: buildAcademicWritingSkillId,
+    buildPageKey: buildAcademicWritingSkillPageKey,
+    buildConfig: buildAcademicWritingSkillConfig,
+    buildContent: buildAcademicWritingSkillContentBySlug,
   },
   {
     slugs: SKILL_CREATOR_SKILL_SLUGS,

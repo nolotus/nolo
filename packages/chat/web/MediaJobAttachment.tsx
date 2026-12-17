@@ -3,6 +3,7 @@ import { useTranslation } from "app-contracts/i18n/react";
 import { X as LuX } from "lucide-react";
 import type { MediaJob } from "ai/lecture/types";
 import { ATTACHMENT_ITEM_KEY_ATTRIBUTE } from "./attachmentViewTransitions";
+import { normalizeMediaJobResponse } from "./mediaJobs";
 
 /** 附件条入参：jobId（随草稿发送）与文件名；语言/主题等由后续报价流程（W2）处理。 */
 export interface MediaJobAttachmentProps {
@@ -99,9 +100,9 @@ export function MediaJobAttachment({
           return;
         }
         if (!response.ok) return schedule();
-        const data = (await response.json()) as { job?: MediaJob };
-        const job = data.job;
-        if (!job || !active) return schedule();
+        const { job } = normalizeMediaJobResponse(await response.json());
+        if (!active) return;
+        if (!job) return schedule();
         setDurationSec(job.durationSec);
         setKind(job.kind);
         if (job.status === "cancelled") {

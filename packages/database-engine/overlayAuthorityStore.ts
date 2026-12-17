@@ -310,8 +310,7 @@ export function createOverlayAuthorityStore(
           }
         }
       } finally {
-        await baseIter.return?.();
-        await deltaIter.return?.();
+        await Promise.allSettled([baseIter.return?.(), deltaIter.return?.()]);
       }
     },
   };

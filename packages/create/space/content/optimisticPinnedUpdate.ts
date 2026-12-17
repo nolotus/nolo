@@ -105,7 +105,10 @@ export function runPinnedToggleWithTransition(input: PinnedToggleTransitionInput
     ? notePendingPinnedOverride(contentKey, pinned)
     : undefined;
 
+  let settled = false;
   const syncOnceSettled = () => {
+    if (settled) return;
+    settled = true;
     Promise.resolve()
       .then(() => syncRemote())
       .then((result: any) =>
@@ -118,7 +121,13 @@ export function runPinnedToggleWithTransition(input: PinnedToggleTransitionInput
   };
 
   if (typeof runTransition === "function") {
-    runTransition(applyOptimistic, { onSettled: syncOnceSettled });
+    try {
+      runTransition(applyOptimistic, { onSettled: syncOnceSettled });
+    } catch (err) {
+      rollback();
+      if (contentKey) clearPendingPinnedOverride(contentKey, overrideToken);
+      throw err;
+    }
   } else {
     applyOptimistic();
     syncOnceSettled();

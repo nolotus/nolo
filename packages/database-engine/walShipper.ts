@@ -188,7 +188,17 @@ export class WalManifestConflictError extends Error {
 }
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+function decodeWalUtf8(raw: Buffer, objectKey: string): string {
+  try {
+    return textDecoder.decode(raw);
+  } catch (err) {
+    throw new WalIntegrityError(
+      `Invalid UTF-8 payload in WAL object ${objectKey}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -590,7 +600,12 @@ async function buildBaseCheckpointFromSegments(
   const { objectPrefix, kind, id, priorCheckpoint, segmentsToFold, nodeId, now } = params;
   const merged = new Map<string, { record: Record<string, unknown>; epoch: number; seq: number; op: ChangeLogOp; ts: number }>();
 
-  const ingestObject = async (objectKey: string, expectedSize: number, expectedSha: string) => {
+  const ingestObject = async (
+    objectKey: string,
+    expectedSize: number,
+    expectedSha: string,
+    expectedRecordCount: number,
+  ) => {
     const gz = await objectStore.read(objectKey);
     if (gz.byteLength > MAX_WAL_SEGMENT_COMPRESSED_BYTES || gz.byteLength !== expectedSize) {
       throw new WalIntegrityError(`Checkpoint source size mismatch for ${objectKey}`);
@@ -606,9 +621,11 @@ async function buildBaseCheckpointFromSegments(
         `Checkpoint source decompression failed for ${objectKey}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    for (const rawLine of textDecoder.decode(raw).split("\n")) {
+    let parsedLineCount = 0;
+    for (const rawLine of decodeWalUtf8(raw, objectKey).split("\n")) {
       const trimmed = rawLine.trim();
       if (!trimmed) continue;
+      parsedLineCount += 1;
       let parsed: unknown;
       try {
         parsed = JSON.parse(trimmed);
@@ -641,6 +658,11 @@ async function buildBaseCheckpointFromSegments(
         });
       }
     }
+    if (parsedLineCount !== expectedRecordCount) {
+      throw new WalIntegrityError(
+        `Checkpoint source recordCount mismatch for ${objectKey}: expected ${expectedRecordCount}, got ${parsedLineCount}`,
+      );
+    }
   };
 
   let maxEpoch = 0;
@@ -648,7 +670,7 @@ async function buildBaseCheckpointFromSegments(
 
   if (priorCheckpoint) {
     const validCp = validateCheckpointDescriptor(priorCheckpoint, objectPrefix, kind, id);
-    await ingestObject(validCp.objectKey, validCp.byteSize, validCp.sha256);
+    await ingestObject(validCp.objectKey, validCp.byteSize, validCp.sha256, validCp.recordCount);
     maxEpoch = validCp.epoch;
     maxSeq = validCp.upToSeq;
   }
@@ -658,7 +680,7 @@ async function buildBaseCheckpointFromSegments(
   );
   for (const seg of ordered) {
     const validSeg = validateSegmentDescriptor(seg, objectPrefix, kind, id);
-    await ingestObject(validSeg.objectKey, validSeg.byteSize, validSeg.sha256);
+    await ingestObject(validSeg.objectKey, validSeg.byteSize, validSeg.sha256, validSeg.recordCount);
     if (validSeg.epoch > maxEpoch || (validSeg.epoch === maxEpoch && validSeg.toSeq > maxSeq)) {
       maxEpoch = validSeg.epoch;
       maxSeq = validSeg.toSeq;
@@ -1061,6 +1083,13 @@ function validateSegmentDescriptor(
   ) {
     throw new WalIntegrityError(`Invalid WAL segment byteSize for ${seg.objectKey}`);
   }
+  if (
+    typeof seg.recordCount !== "number" ||
+    !Number.isSafeInteger(seg.recordCount) ||
+    seg.recordCount < 0
+  ) {
+    throw new WalIntegrityError(`Invalid WAL segment recordCount for ${seg.objectKey}`);
+  }
   if (typeof seg.sha256 !== "string" || !BLOB_SHA256_HEX.test(seg.sha256)) {
     throw new WalIntegrityError(`Invalid WAL segment sha256 metadata for ${seg.objectKey}`);
   }
@@ -1182,7 +1211,7 @@ export async function replayStreamWalFromStore(
       );
     }
 
-    const text = textDecoder.decode(rawBytes);
+    const text = decodeWalUtf8(rawBytes, seg.objectKey);
     const staged = new Map<string, Record<string, unknown>>();
     const persistedBaseline = new Map<string, unknown>();
     let skippedInSegment = 0;
@@ -1191,9 +1220,11 @@ export async function replayStreamWalFromStore(
     // collecting unique keys that need a baseline lookup from LevelDB.
     const validEntries: Array<{ key: string; value: Record<string, unknown> }> = [];
     const keysToFetchSet = new Set<string>();
+    let parsedLineCount = 0;
     for (const rawLine of text.split("\n")) {
       const trimmed = rawLine.trim();
       if (!trimmed) continue;
+      parsedLineCount += 1;
       let parsed: unknown;
       try {
         parsed = JSON.parse(trimmed);
@@ -1222,6 +1253,11 @@ export async function replayStreamWalFromStore(
       if (!runningStaged.has(parsed.key)) {
         keysToFetchSet.add(parsed.key);
       }
+    }
+    if (parsedLineCount !== seg.recordCount) {
+      throw new WalIntegrityError(
+        `WAL segment recordCount mismatch for ${seg.objectKey}: expected ${seg.recordCount}, got ${parsedLineCount}`,
+      );
     }
 
     // Batch-fetch all missing baselines for this segment in one native LevelDB getMany() call.
@@ -1377,11 +1413,17 @@ export async function replayStreamWalFromStore(
             }
           }
           if (maxLocalSeq > 0 && maxLocalEpoch > 0) {
-            extraShipCursorOps.push({
-              type: "put",
-              key: shippedCursorKey,
-              value: { epoch: maxLocalEpoch, seq: maxLocalSeq, updatedAt: now },
-            });
+            const existingShipped = await readOptionalWalCursor(store, shippedCursorKey);
+            if (
+              maxLocalEpoch > existingShipped.epoch ||
+              (maxLocalEpoch === existingShipped.epoch && maxLocalSeq > existingShipped.seq)
+            ) {
+              extraShipCursorOps.push({
+                type: "put",
+                key: shippedCursorKey,
+                value: { epoch: maxLocalEpoch, seq: maxLocalSeq, updatedAt: now },
+              });
+            }
           }
 
           // Wave 19C cutover/dual-write safety: RoutedAuthorityStore forbids mixing

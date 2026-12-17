@@ -337,6 +337,9 @@ function mergeEventsIntoState(
     status: ExecutionStatus;
   },
 ): AttachedExecutionStreamState {
+  if (state.leaseEpoch > 0 && page.leaseEpoch < state.leaseEpoch) {
+    return state;
+  }
   const epochChanged = state.leaseEpoch > 0 && page.leaseEpoch !== state.leaseEpoch;
   const baseEvents = epochChanged ? [] : [...state.events];
   const seen = new Set(baseEvents.map((e) => e.seq));

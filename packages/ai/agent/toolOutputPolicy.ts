@@ -1,4 +1,5 @@
 import { sanitizeToolOutputText } from "../../agent-runtime/toolOutputSanitizer";
+import { sliceUtf16SafeHead, sliceUtf16SafeTail } from "../context/tokenUtils";
 import { scrubSecrets } from "../../agent-runtime/secretScrubber";
 /** Bounded executor-attested payload; safety processing precedes projection.
  * Payload bytes are capped separately from formatted-message characters.
@@ -132,12 +133,16 @@ export function clipToolText(
   marker: string = "\n\n[... tool output middle omitted; head/tail preserved ...]\n\n",
 ): string {
   const normalized = content.replace(/\r\n/g, "\n").trim();
-  if (normalized.length <= maxChars) return normalized;
-  if (maxChars <= marker.length + 2) return normalized.slice(0, maxChars);
-  const available = maxChars - marker.length;
-  const headChars = Math.max(1, Math.floor(available * headRatio));
+  if (Number.isNaN(maxChars) || maxChars <= 0) return "";
+  if (maxChars === Number.POSITIVE_INFINITY) return normalized;
+  const limit = Math.floor(maxChars);
+  if (normalized.length <= limit) return normalized;
+  if (limit <= marker.length + 2) return sliceUtf16SafeHead(normalized, limit);
+  const ratio = Number.isFinite(headRatio) ? Math.min(1, Math.max(0, headRatio)) : 0.5;
+  const available = limit - marker.length;
+  const headChars = Math.min(available - 1, Math.max(1, Math.floor(available * ratio)));
   const tailChars = Math.max(1, available - headChars);
-  return `${normalized.slice(0, headChars)}${marker}${normalized.slice(-tailChars)}`;
+  return `${sliceUtf16SafeHead(normalized, headChars)}${marker}${sliceUtf16SafeTail(normalized, tailChars)}`;
 }
 
 const SHELL_DIAGNOSTIC_TOOLS: ReadonlySet<string> = new Set([
@@ -204,7 +209,7 @@ export function clipToolOutputForTool(args: {
 }): string {
   const headRatio = args.headRatio ?? resolveToolOutputProfile(args.toolName).headRatio;
   const marker = args.marker ?? "\n\n[... tool output middle omitted; head/tail preserved ...]\n\n";
-  if (!isShellDiagnosticTool(args.toolName) || args.maxChars < MIN_DIAGNOSTIC_CLIP_BUDGET) {
+  if (!isShellDiagnosticTool(args.toolName) || !Number.isFinite(args.maxChars) || args.maxChars < MIN_DIAGNOSTIC_CLIP_BUDGET) {
     return clipToolText(args.content, args.maxChars, headRatio, marker);
   }
   const crlfNormalized = args.content.replace(/\r\n/g, "\n");
@@ -305,7 +310,7 @@ export function clipToolOutputForTool(args: {
       const maxLineChars = Math.min(MAX_SINGLE_DIAGNOSTIC_LINE_CHARS, remainingForLine);
       const clampedLine =
         rawLine.length > maxLineChars
-          ? `${rawLine.slice(0, Math.max(1, maxLineChars - 1))}…`
+          ? `${sliceUtf16SafeHead(rawLine, Math.max(1, maxLineChars - 1))}…`
           : rawLine;
       const formatted = `${linePrefix}${clampedLine}`;
       usedDiagChars += sepLen + formatted.length;
@@ -328,8 +333,8 @@ export function clipToolOutputForTool(args: {
   const maxAllowedTailBudget = Math.max(1, available - headBudget - diagText.length);
   const nonOverlappingTailCap = Math.max(1, normalized.length - lastDiagEndOffset);
   const finalTailBudget = Math.min(maxAllowedTailBudget, nonOverlappingTailCap);
-  const headText = normalized.slice(0, headBudget);
-  const tailText = normalized.slice(-finalTailBudget);
+  const headText = sliceUtf16SafeHead(normalized, headBudget);
+  const tailText = sliceUtf16SafeTail(normalized, finalTailBudget);
   const combined = `${headText}${headMarker}${diagText}${tailMarker}${tailText}`;
-  return combined.length <= args.maxChars ? combined : combined.slice(0, args.maxChars);
+  return combined.length <= args.maxChars ? combined : sliceUtf16SafeHead(combined, args.maxChars);
 }

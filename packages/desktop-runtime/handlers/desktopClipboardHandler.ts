@@ -5,9 +5,12 @@ const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
 };
 
+const DEFAULT_CLIPBOARD_TIMEOUT_MS = 5_000;
+
 type HandlerDeps = {
   env?: Record<string, string | undefined>;
   writeClipboard?: (text: string) => Promise<void>;
+  timeoutMs?: number;
 };
 
 const json = (data: unknown, status = 200) =>
@@ -36,11 +39,12 @@ async function writeProcessInput(proc: any, input: string) {
   }
 }
 
-const runClipboardCommand = async (
+export const runClipboardCommand = async (
   command: string[],
   text: string,
-  options: { ignoreOutput?: boolean } = {},
+  options: { ignoreOutput?: boolean; timeoutMs?: number } = {},
 ) => {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CLIPBOARD_TIMEOUT_MS;
   const proc = Bun.spawn(command, {
     stdin: "pipe",
     // xclip / wl-copy fork a background daemon that inherits open stdout/stderr pipes
@@ -48,26 +52,60 @@ const runClipboardCommand = async (
     stdout: options.ignoreOutput ? "ignore" : "pipe",
     stderr: options.ignoreOutput ? "ignore" : "pipe",
   });
-  await writeProcessInput(proc, text);
-  if (options.ignoreOutput) {
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-      throw new Error(`Clipboard command failed: ${command[0]} (exit ${exitCode})`);
+
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise =
+    timeoutMs > 0
+      ? new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            try {
+              proc.kill();
+            } catch {
+              // Best-effort cleanup if process already exited.
+            }
+            reject(new Error(`Clipboard command timed out: ${command[0]} (${timeoutMs}ms)`));
+          }, timeoutMs);
+        })
+      : null;
+
+  const execPromise = (async () => {
+    await writeProcessInput(proc, text);
+    if (options.ignoreOutput) {
+      const exitCode = await proc.exited;
+      if (exitCode !== 0) {
+        throw new Error(`Clipboard command failed: ${command[0]} (exit ${exitCode})`);
+      }
+      return;
     }
-    return;
-  }
-  const [stderr, exitCode] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) {
-    throw new Error(stderr.trim() || `Clipboard command failed: ${command[0]}`);
+    const [stderr, exitCode] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (exitCode !== 0) {
+      throw new Error(stderr.trim() || `Clipboard command failed: ${command[0]}`);
+    }
+  })();
+
+  try {
+    if (timeoutPromise) {
+      await Promise.race([execPromise, timeoutPromise]);
+    } else {
+      await execPromise;
+    }
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (timedOut) {
+      // Prevent unhandled rejection from the killed process's execPromise.
+      execPromise.catch(() => {});
+    }
   }
 };
 
-export const writeNativeClipboard = async (text: string) => {
+const writeNativeClipboard = async (text: string, timeoutMs = DEFAULT_CLIPBOARD_TIMEOUT_MS) => {
   if (process.platform === "darwin") {
-    await runClipboardCommand(["pbcopy"], text);
+    await runClipboardCommand(["pbcopy"], text, { timeoutMs });
     return;
   }
   if (process.platform === "win32") {
@@ -81,29 +119,30 @@ export const writeNativeClipboard = async (text: string) => {
         "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
       ],
       text,
+      { timeoutMs },
     );
     return;
   }
   if (process.env.WAYLAND_DISPLAY) {
     const wlCopy = Bun.which("wl-copy");
     if (wlCopy) {
-      await runClipboardCommand([wlCopy], text, { ignoreOutput: true });
+      await runClipboardCommand([wlCopy], text, { ignoreOutput: true, timeoutMs });
       return;
     }
   }
   const xsel = Bun.which("xsel");
   if (xsel) {
-    await runClipboardCommand([xsel, "--clipboard", "--input"], text);
+    await runClipboardCommand([xsel, "--clipboard", "--input"], text, { timeoutMs });
     return;
   }
   const xclip = Bun.which("xclip");
   if (xclip) {
-    await runClipboardCommand([xclip, "-selection", "clipboard"], text, { ignoreOutput: true });
+    await runClipboardCommand([xclip, "-selection", "clipboard"], text, { ignoreOutput: true, timeoutMs });
     return;
   }
   const wlCopyFallback = Bun.which("wl-copy");
   if (wlCopyFallback) {
-    await runClipboardCommand([wlCopyFallback], text, { ignoreOutput: true });
+    await runClipboardCommand([wlCopyFallback], text, { ignoreOutput: true, timeoutMs });
     return;
   }
   throw new Error("No native clipboard command is available.");
@@ -134,7 +173,7 @@ export async function handleDesktopClipboardPost(
   }
 
   try {
-    await (deps.writeClipboard ?? writeNativeClipboard)(text);
+    await (deps.writeClipboard ?? ((value: string) => writeNativeClipboard(value, deps.timeoutMs)))(text);
     return json({ ok: true });
   } catch (error) {
     return json(

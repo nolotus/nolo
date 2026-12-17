@@ -600,12 +600,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   100% { background-position: 0% 50%; }
 }
 
-.topbar--scrolled {
-  border-bottom-color: var(--borderSubtle);
-  /* 减轻了原有的厚重长阴影，避免在 Windows 下视觉上严重遮挡下方内容 */
-  box-shadow: 0 1px 2px var(--shadowLight);
-}
-
 .topbar__user-area {
   display: flex;
   align-items: center;
@@ -1316,34 +1310,7 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   }
 }
 
-/* 统一弹窗体系 - quartile.out 曲线赋予内容“生命感” */
-.topbar-dropdown {
-  position: absolute; top: calc(100% + 10px); right: 0; min-width: 215px;
-  padding: var(--popover-pad); border-radius: var(--popover-radius);
-  background: var(--popover-bg);
-  backdrop-filter: blur(var(--popover-blur)) saturate(1.8); -webkit-backdrop-filter: blur(var(--popover-blur)) saturate(1.8);
-  border: 1px solid var(--popover-border);
-  box-shadow: var(--popover-shadow);
-  transform-origin: top right;
-  opacity: 0; visibility: hidden; transform: translateY(calc(var(--popover-travel) * -1)) scale(0.97);
-  transition:
-    opacity var(--popover-duration) var(--popover-ease),
-    transform var(--popover-duration) var(--popover-ease),
-    visibility var(--popover-duration);
-  z-index: var(--z-dropdown, 1000); pointer-events: none;
-}
-.topbar-dropdown--open,
-.topbar-dropdown[data-open] { opacity: 1; visibility: visible; transform: translateY(0) scale(1); pointer-events: auto; }
-.topbar-dropdown[data-closed] { opacity: 0; visibility: hidden; transform: translateY(calc(var(--popover-travel) * -1)) scale(0.97); pointer-events: none; }
-
 @media (prefers-reduced-motion: reduce) {
-  .topbar-dropdown {
-    transition: opacity 0.1s linear, visibility 0.1s linear;
-  }
-  .topbar-dropdown,
-  .topbar-dropdown[data-closed] {
-    transform: none;
-  }
   .topbar__more-panel,
   .topbar__app-info-panel,
   .topbar__app-menu {
@@ -1375,18 +1342,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.topbar-user-menu__username--link {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.topbar-user-menu__username--link:hover {
-  color: var(--primary);
 }
 .topbar-user-menu__email {
   max-width: 100%;
@@ -1560,18 +1515,7 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   max-width: 156px;
 }
 
-.topbar-user-menu__item--subtle {
-  justify-content: space-between;
-}
-
-.topbar-user-menu__item--subtle svg {
-  flex-shrink: 0;
-  color: var(--textTertiary);
-}
-
 @media (max-width: 768px) {
-  .topbar-dropdown { right: -6px; min-width: 195px; }
-
   .topbar-notification__mark-all {
     margin-left: 0;
     width: 100%;
@@ -1894,31 +1838,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
     padding: 6px 8px;
   }
 
-  .topbar__app-btn--open {
-    color: var(--primary);
-  }
-
-  .topbar__app-btn--open:hover {
-    background: color-mix(in srgb, var(--primary) 10%, transparent);
-    color: var(--primary);
-  }
-
-  .topbar__app-btn--delete {
-    color: var(--textTertiary);
-  }
-
-  .topbar__app-btn--delete:hover {
-    color: var(--error, #ef4444);
-    background: color-mix(in srgb, var(--error, #ef4444) 10%, transparent);
-  }
-
-  .topbar__app-btn--delete.is-confirm {
-    color: var(--error, #ef4444);
-    background: color-mix(in srgb, var(--error, #ef4444) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--error, #ef4444) 40%, transparent);
-    gap: 5px;
-  }
-
   /* 信息浮层 */
   .topbar__app-info-wrap {
     position: relative;
@@ -2238,86 +2157,8 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   background: var(--hl-paper);
 }
 
-.topbar--guest-nature,
-.topbar--guest-nature.topbar--scrolled {
-  border-bottom-color: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  /* First frame before the tone hook measures; then overridden inline. */
-  background: var(--hl-sky-top);
-  transition: background-color 240ms ease;
-}
-
-.topbar--guest-nature .TopBar__home {
-  width: auto;
-  height: auto;
-  gap: 8px;
-  padding: 4px 8px 4px 4px;
-  color: var(--hl-blue);
-  background: transparent;
-}
-
-.topbar--guest-nature .TopBar__home.is-active,
-.topbar--guest-nature .TopBar__home:hover {
-  color: var(--hl-blue);
-  background: transparent;
-}
-
-.topbar--guest-nature .TopBar__brand-name {
-  color: var(--hl-ink);
-  font-family: var(--font-sans);
-  font-weight: 600;
-  font-size: 18px;
-  letter-spacing: -0.02em;
-}
-
-.topbar--guest-nature .topbar__nav-link,
-.topbar--guest-nature .topbar__nav-link--download-cta {
-  color: var(--hl-nav);
-  background: transparent;
-  border-color: transparent;
-  font-weight: 500;
-}
-
-.topbar--guest-nature .topbar__nav-link:hover {
-  color: var(--hl-ink);
-  background: var(--hl-ghost);
-}
-
-.topbar--guest-nature .topbar__nav-icon {
-  display: none;
-}
-
-/* Login link: NavListItem's active state is the app's primary blue (that
- * was the lone bright pill on /login). On guest nature pages it reads like
- * the other nav links in landing ink; the current page gets only a quiet
- * ghost wash. !important is needed because StyleX boosts its atomic rules
- * with :not(#\#) x3 — scoped to this one hook, nothing else. */
 .topbar__guest-login {
   display: contents;
-}
-
-.topbar--guest-nature .topbar__guest-login > a {
-  color: var(--hl-nav) !important;
-  background: transparent !important;
-  border-radius: 999px !important;
-  font-weight: 500 !important;
-}
-
-.topbar--guest-nature .topbar__guest-login > a > span {
-  color: var(--hl-nav) !important;
-}
-
-.topbar--guest-nature .topbar__guest-login > a:hover,
-.topbar--guest-nature .topbar__guest-login.is-current > a {
-  color: var(--hl-ink) !important;
-  background: var(--hl-ghost) !important;
-}
-
-.topbar--guest-nature .topbar__guest-login > a:hover > span,
-.topbar--guest-nature .topbar__guest-login.is-current > a > span {
-  color: var(--hl-ink) !important;
 }
 
 /* Under the landing the scroll area shows paper, not the app canvas color. */
@@ -2519,6 +2360,37 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
 }
 
 .shell-sidebar-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* 无侧栏聚焦路由（如 /recharge）登录态左上角返回首页入口 */
+.shell-home-escape {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--borderSubtle);
+  background: var(--surfaceCanvas, var(--background));
+  color: var(--textSecondary);
+  font-size: var(--fontSize-sm, 13px);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.shell-home-escape:hover {
+  background: var(--backgroundHover);
+  color: var(--text);
+}
+
+.shell-home-escape:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }

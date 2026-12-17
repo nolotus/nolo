@@ -312,7 +312,7 @@ const AgentCreatePlatformPanel: React.FC<{
           </Select>
         </div>
         {/* 平台模型的积分单价随模型不同，选完就地可查，避免为看价格跳出创建流程。 */}
-        <Button as={Link} to="/pricing" variant="ghost" size="small">
+        <Button type="button" variant="ghost" size="small" onClick={() => { if (typeof window !== "undefined") window.location.assign("/pricing"); }}>
           {t("createAgent.quickCreate.viewPricing", "查看价格")}
         </Button>
       </div>
@@ -750,7 +750,7 @@ const AgentCreateSubscriptionPanel: React.FC<{
                 disabled={oauth.connection.kind === "loading" || oauth.connection.kind === "connecting"}
                 onClick={() => {
                   if (oauth.isDesktop) void oauth.startLogin();
-                  else navigate("/downloads");
+                  else if (typeof window !== "undefined") window.location.assign("/downloads");
                 }}
               >
                 {oauth.isDesktop
@@ -1015,7 +1015,7 @@ export const AgentCreateCliPanel: React.FC<{
             <button
               type="button"
               {...stylex.props(afs.createSourceStepMoreLink)}
-              onClick={() => navigate("/downloads")}
+              onClick={() => { if (typeof window !== "undefined") window.location.assign("/downloads"); }}
             >
               {t("createAgent.quickCreate.openDownloads", "打开桌面端下载")}
             </button>
@@ -1259,7 +1259,7 @@ const AgentCreateSourceStep: React.FC<AgentCreateSourceStepProps> = ({
           <button
             type="button"
             {...stylex.props(afs.createSourceStepMoreLink)}
-            onClick={() => navigate("/downloads")}
+            onClick={() => { if (typeof window !== "undefined") window.location.assign("/downloads"); }}
           >
             {t("createAgent.quickCreate.openDownloads", "打开桌面端下载")}
           </button>

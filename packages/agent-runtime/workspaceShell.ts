@@ -14,6 +14,9 @@ const shellChildEnvironment = new AsyncLocalStorage<Record<string, string>>();
 export function withShellChildEnvironment<T>(env: Record<string, string>, run: () => T): T {
   return shellChildEnvironment.run(env, run);
 }
+export function getShellChildEnvironment(): Record<string, string> | undefined {
+  return shellChildEnvironment.getStore();
+}
 const STRIPPED_WORKSPACE_CHILD_ENV_KEYS = [
   "NOLO_AGENT_RUN_ID",
   "NOLO_AGENT_RUN_PROTOCOL",
@@ -27,8 +30,13 @@ const STRIPPED_WORKSPACE_CHILD_ENV_UPPER = new Set<string>(STRIPPED_WORKSPACE_CH
 export function workspaceChildEnv(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  deniedEnvVars?: readonly string[],
 ): NodeJS.ProcessEnv {
   const child = { ...env };
+  const extraDenied =
+    deniedEnvVars?.filter(
+      (k) => typeof k === "string" && k.trim().length > 0 && !isProtectedOsEnvVar(k),
+    ) ?? [];
   if (platform === "win32") {
     // Windows environment variable names are case-insensitive; spreading process.env
     // into a plain object loses its case-insensitive proxy, so filter by uppercase key.
@@ -37,14 +45,19 @@ export function workspaceChildEnv(
     // unrelated name and be deleted by mistake. Env keys are ASCII in practice;
     // folding only ASCII keeps Windows' case-insensitivity without that risk.
     const asciiUpper = (value: string) => value.replace(/[a-z]/g, (ch) => ch.toUpperCase());
+    const deniedUpper = new Set<string>(STRIPPED_WORKSPACE_CHILD_ENV_UPPER);
+    for (const extra of extraDenied) deniedUpper.add(asciiUpper(extra.trim()));
     for (const key of Object.keys(child)) {
-      if (STRIPPED_WORKSPACE_CHILD_ENV_UPPER.has(asciiUpper(key))) {
+      if (deniedUpper.has(asciiUpper(key))) {
         delete child[key];
       }
     }
   } else {
     for (const key of STRIPPED_WORKSPACE_CHILD_ENV_KEYS) {
       delete child[key];
+    }
+    for (const extra of extraDenied) {
+      delete child[extra.trim()];
     }
   }
   return child;
@@ -78,6 +91,12 @@ import { getProcessRegistry } from "./processRegistry";
 import type { ProcessOwner } from "./processOwnership";
 import { buildProcessTaskResultCapsule, type ProcessTaskResultCapsule } from "./processTaskResult";
 import { formatSpilledToolOutput, TOOL_OUTPUT_SPILL_BYTES, TOOL_OUTPUT_SPILL_LINES, isSpilledToolOutput } from "./toolOutputSpillProjection";
+import {
+  getActiveRedLineTargets,
+  getDialogRedLineTargets,
+  isProtectedOsEnvVar,
+} from "../ai/context/redLineLedger";
+import "./redLineScope.node";
 import { promoteToolSpillFile, spillToolOutput } from "./toolSpillStore";
 
 export const EXEC_SHELL_TIMEOUT_ENV = "NOLO_EXEC_SHELL_TIMEOUT_MS";
@@ -1020,10 +1039,29 @@ export function waitForNodeProcessExit(proc: ReturnType<typeof spawnChildProcess
 export function deriveLabel(command: string): string {
   const trimmed = command.trim();
   if (!trimmed) return "process";
-  const tokens = trimmed.split(/\s+/);
-  const lastToken = tokens[tokens.length - 1] ?? trimmed;
-  const labelCandidate = lastToken.split(/[/\\]/).pop() || lastToken;
-  return labelCandidate || trimmed;
+  // Label from the first command segment ("nolo machine status …" → "nolo machine"),
+  // never the last token ("--help", "-25", "30") which reads meaningless in task
+  // lists and completion notices. Explicit labels still win upstream; this is
+  // only the fallback. A bare-word second token is kept as a subcommand hint
+  // ("nolo machine", "git status"); flags, numbers and paths are skipped.
+  const segment = trimmed.split(/\|{1,2}|&&|;|>>?/)[0] ?? trimmed;
+  const tokens = segment.trim().split(/\s+/).filter(Boolean);
+  const words = tokens.filter(
+    (token) => !token.startsWith("-") && !/^\d+$/.test(token) && !token.includes("="),
+  );
+  const firstRaw = words[0] ?? tokens[0] ?? trimmed;
+  const first = firstRaw.split(/[/\\]/).pop() || firstRaw;
+  const second = words[1];
+  if (
+    second &&
+    /^[A-Za-z]/.test(second) &&
+    !second.includes("/") &&
+    !second.includes("\\") &&
+    second.length <= 32
+  ) {
+    return `${first} ${second}`;
+  }
+  return first || trimmed;
 }
 
 export function isSpawnFailureError(error: unknown): boolean {
@@ -1123,10 +1161,13 @@ export async function runWorkspaceCommand(args: {
    */
   owner?: ProcessOwner | null;
   /**
-   * Explicit task label. Falls back to deriveLabel(command) — its last token —
-   * which reads badly for piped commands (`... | tail -25` → "-25").
+   * Explicit task label. Falls back to deriveLabel(command) — the first
+   * command word (plus a bare subcommand word) — which stays readable for
+   * piped commands (`... | tail -25` → first command).
    */
   label?: string;
+  /** User/policy red-line environment variables scrubbed from the spawned child process. */
+  deniedEnvVars?: readonly string[];
 }): Promise<WorkspaceExecResult> {
   const timeoutMs = asOptionalPositiveFiniteNumber(args.timeoutMs);
   const detached = process.platform !== "win32";
@@ -1138,7 +1179,15 @@ export async function runWorkspaceCommand(args: {
   const confidential = confidentialShell.getStore();
   const proc = spawnChildProcess(command[0] ?? "", command.slice(1), {
     cwd: resolve(args.workspaceRoot),
-    env: workspaceChildEnv({ ...process.env, ...shellChildEnvironment.getStore() }),
+    env: workspaceChildEnv(
+      { ...process.env, ...shellChildEnvironment.getStore() },
+      process.platform,
+      [
+        ...(args.deniedEnvVars ?? []),
+        ...(getActiveRedLineTargets()?.deniedEnvVars ?? []),
+        ...(getDialogRedLineTargets(args.owner?.dialogId)?.deniedEnvVars ?? []),
+      ],
+    ),
     stdio: [
       args.stdin === undefined ? "ignore" : "pipe",
       "pipe",

@@ -8,6 +8,7 @@ import { selectAdmittedMessages } from "chat/messages/pendingUserMessages";
 // 文件路径: packages/ai/agent/streamAgentChatTurn.ts
 import { isAbortError } from "core/abortError";
 import { isRecord } from "core/isRecord";
+import { isLoopbackUrl } from "core/localOrigins";
 import { extractCustomId } from "core/prefix";
 import { toErrorMessage } from "core/errorMessage";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -29,7 +30,7 @@ import {
 
 import type { RootState } from "app/store";
 import type { ReferenceItem } from "app/types";
-import { patch, read, selectById, write } from "database/dbSlice";
+import { patch, read, readAndWait, selectById, write } from "database/dbSlice";
 import { generateRequestBody } from "ai/llm/generateRequestBody";
 import {
     selectCurrentDialogConfig,
@@ -694,16 +695,23 @@ export const streamAgentChatTurnHandler = async (
             source: agentConfigSource,
         });
 
-        // 199 档位门槛的「谁出钱」判据与服务端同源（见 ai/agent/platformPaidCall）：
+        // Ultra 旗舰档位门槛的「谁出钱」判据与服务端同源（见 ai/agent/platformPaidCall）：
         // 记录自声明的 isOwned / isOAuth / billingSource 不构成通道归属证明。
         const identityState = getState() as RootState;
+        const identityUser = selectIdentityUser(identityState) as any;
         const gptProCheck = shouldBlockForGptPro({
             premium: isGptProModel(agentConfig.provider, agentConfig.model),
             platformPaid: isPlatformPaidAgentCall({
                 agentConfig,
                 callerUserId: selectIdentityUserId(identityState),
             }),
-            gptProStatus: selectIdentityUser(identityState)?.gptProAccess?.status,
+            gptProStatus: identityUser?.gptProAccess?.status,
+            gptProExpiresAt: identityUser?.gptProAccess?.expiresAt,
+            ultraExpiresAt: identityUser?.ultraExpiresAt,
+            subscriptionTier: identityUser?.subscription?.tier ?? identityUser?.subscriptionTier,
+            subscriptionStatus: identityUser?.subscription?.status ?? identityUser?.subscriptionStatus,
+            subscriptionExpiresAt: identityUser?.subscription?.expiresAt ?? identityUser?.subscriptionExpiresAt,
+            isAdmin: Boolean(identityUser?.adminPermissions?.all),
         });
         if (gptProCheck.blocked) {
             return rejectWithValue(gptProCheck.message);
@@ -767,7 +775,14 @@ export const streamAgentChatTurnHandler = async (
 
             const { key: msgKey, messageId } = createDialogMessageKeyAndId(dialogId);
             const cliMessageMetadata = buildMessageMetadata(agentConfig);
-            if (boundMachineId) {
+            const isRemoteUnboundCliTurn =
+                isCliAgent &&
+                !explicitTarget &&
+                !boundMachineId &&
+                !getIsDesktopApp() &&
+                Boolean(currentServer.trim()) &&
+                !isLoopbackUrl(currentServer);
+            if (boundMachineId || isRemoteUnboundCliTurn) {
                 const token = selectIdentityToken(currentState);
                 const authHeader = token ? `Bearer ${token}` : "";
                 const rawMessages = selectAdmittedMessages(selectAllMsgs(currentState, dialogId));
@@ -858,6 +873,28 @@ export const streamAgentChatTurnHandler = async (
                         await formatMachineAgentRunError(machineResponse),
                     );
                 }
+
+                const refreshAutoLockedDialogRecord = async () => {
+                    if (!isRemoteUnboundCliTurn) return;
+                    try {
+                        const refreshResult = dispatch(
+                            readAndWait({
+                                dbKey: dialogKey,
+                                preferredServerOrigin: currentServer,
+                            }),
+                        ) as any;
+                        if (typeof refreshResult?.unwrap === "function") {
+                            await refreshResult.unwrap();
+                        } else {
+                            await refreshResult;
+                        }
+                    } catch {
+                        // Best-effort client cache hydration for DialogRuntimeTargetBadge.
+                    }
+                };
+                const earlyDialogRefresh = isRemoteUnboundCliTurn
+                    ? refreshAutoLockedDialogRecord()
+                    : null;
 
                 const reader = machineResponse.body?.getReader();
                 if (!reader) {
@@ -960,6 +997,16 @@ export const streamAgentChatTurnHandler = async (
                             remoteToolHandlers.activeToolMessages,
                         );
                         remoteTransientMessageFinalized = true;
+                        if (earlyDialogRefresh) {
+                            await earlyDialogRefresh;
+                        }
+                        if (
+                            isRemoteUnboundCliTurn &&
+                            !(selectDialogConfigByKey(getState() as RootState, dialogKey) as any)
+                                ?.runtimeBinding?.target
+                        ) {
+                            await refreshAutoLockedDialogRecord();
+                        }
                     }
                 } finally {
                     try {

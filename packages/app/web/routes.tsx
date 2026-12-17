@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect } from "react";
+import React, { Suspense, lazy } from "react";
 import { Navigate } from "app/routing";
 import Home from "app/pages/Home";
 import MainLayout from "render/layout/MainLayout";
@@ -28,6 +28,7 @@ const NewChatPage = lazy(() => import("app/pages/NewChatPage"));
 
 import PageLoading from "render/web/ui/PageLoading";
 import { getIsDesktopApp } from "app/utils/env";
+import PublicStatusPage from "render/web/ui/PublicStatusPage";
 
 // Non-shell pages: route-level lazy so dialog/home first paint does not sync-pull lab/create/pricing.
 const Lab = lazy(() => import("app/pages/Lab"));
@@ -65,17 +66,13 @@ const ADMIN_EMAIL_PATH = isCloudEdition ? "/life/users/email" : "/";
  * - message 会根据传入的 pageName 生成「在加载什么」
  */
 
-/** First-party marketing/policy/download routes are owned by standalone nolo-site (NOLO_SITE_APP_ID). */
-const FirstPartySiteHandoff = () => {
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.location.replace(
-        `${window.location.pathname}${window.location.search}${window.location.hash}`,
-      );
-    }
-  }, []);
-  return null;
-};
+/**
+ * First-party marketing/policy/download routes are owned by standalone nolo-site (NOLO_SITE_APP_ID)
+ * and navigated via native document links (<a href> / window.location.assign).
+ * If the main SPA ever renders one of these paths (e.g. NOLO_SITE_APP_ID unset, desktop, or fallback),
+ * render a static status page with zero reload effects so self-reload loops are structurally impossible.
+ */
+const RETIRED_FIRST_PARTY_SITE_FALLBACK = <PublicStatusPage kind="unavailable" />;
 
 const withSuspense = (element: React.ReactNode, pageName?: string) => {
   const message = pageName ? `${pageName}加载中...` : "内容加载中，请稍候...";
@@ -188,7 +185,7 @@ export const routes = () => [
       { path: "lab", element: withSuspense(<Lab />, "实验室页面") },
       {
         path: "pricing",
-        element: <FirstPartySiteHandoff />,
+        element: RETIRED_FIRST_PARTY_SITE_FALLBACK,
       },
       {
         path: "recharge",
@@ -200,23 +197,23 @@ export const routes = () => [
       },
       {
         path: AppRoutePaths.GUIDE.slice(1),
-        element: <FirstPartySiteHandoff />,
+        element: RETIRED_FIRST_PARTY_SITE_FALLBACK,
       },
       {
         path: "privacy",
-        element: <FirstPartySiteHandoff />,
+        element: RETIRED_FIRST_PARTY_SITE_FALLBACK,
       },
       {
         path: "terms",
-        element: <FirstPartySiteHandoff />,
+        element: RETIRED_FIRST_PARTY_SITE_FALLBACK,
       },
       {
         path: "aup",
-        element: <FirstPartySiteHandoff />,
+        element: RETIRED_FIRST_PARTY_SITE_FALLBACK,
       },
       {
         path: AppRoutePaths.CLIENT_DOWNLOADS.slice(1),
-        element: <FirstPartySiteHandoff />,
+        element: RETIRED_FIRST_PARTY_SITE_FALLBACK,
       },
       {
         // 单数 /download 曾是导航与外部链接里的常见手误，落进 SPA 兜底后只渲染

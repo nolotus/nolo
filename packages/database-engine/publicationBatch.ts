@@ -12,6 +12,11 @@ import {
   type AuthorityStore,
   type PublicationBatchOptions,
 } from "./authorityStoreTypes";
+import { bindDialogUnreadProjectionHandle } from "./dialogUnreadProjection";
+import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
+import { bindNotificationsProjectionHandle } from "./notificationsProjection";
+import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
+import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
 
 /** Fixed power-of-2 stripe count for per-backing fine-grained write locking. */
 export const PUBLICATION_LOCK_STRIPES = 64;
@@ -319,6 +324,11 @@ export function withPublicationBatch(store: AuthorityStore): AuthorityStore {
       ? { compactRange: (start: string, end: string) => store.compactRange!(start, end) }
       : {}),
   };
+  bindDialogUnreadProjectionHandle(wrapped, store);
+  bindTokenUsageProjectionHandle(wrapped, store);
+  bindNotificationsProjectionHandle(wrapped, store);
+  bindDialogOwnerProjectionHandle(wrapped, store);
+  bindAgentThreadProjectionHandle(wrapped, store);
   wrappers.add(wrapped);
   return wrapped;
 }

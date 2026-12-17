@@ -50,7 +50,7 @@ type DispatchProviderRequestInput = {
   store: ProviderGatewayStore;
   call: ProviderRequestCall;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  connectTimeoutMs?: number;
+  connectTimeoutMs?: number | null;
   now?: () => Date;
   ids?: ProviderGatewayIds;
   writers?: ProviderGatewayWriters;
@@ -135,8 +135,11 @@ export async function fetchWithConnectTimeout(
   fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   url: string,
   init: RequestInit | undefined,
-  connectTimeoutMs: number = CONNECT_TIMEOUT_MS
+  connectTimeoutMs: number | null = CONNECT_TIMEOUT_MS
 ): Promise<Response> {
+  if (connectTimeoutMs === null) {
+    return fetchImpl(url, init);
+  }
   const controller = new AbortController();
   const existingSignal = init?.signal as AbortSignal | undefined;
   const signal = existingSignal

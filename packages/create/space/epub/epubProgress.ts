@@ -34,9 +34,12 @@ const clamp = (value: number, min: number, max: number): number =>
 export const normalizeEpubProgress = (
   progress: EpubProgress,
   spineLength: number
-): EpubProgress => ({
-  chapterIndex: clamp(Math.trunc(progress.chapterIndex) || 0, 0, Math.max(0, spineLength - 1)),
-});
+): EpubProgress => {
+  const safeSpineLength = Number.isFinite(spineLength) ? Math.trunc(spineLength) : 0;
+  const maxIndex = Math.max(0, safeSpineLength - 1);
+  const rawIndex = Number.isFinite(progress.chapterIndex) ? Math.trunc(progress.chapterIndex) : 0;
+  return { chapterIndex: clamp(rawIndex, 0, maxIndex) };
+};
 
 export const buildEpubProgressRecord = ({
   userId,

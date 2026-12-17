@@ -5,7 +5,8 @@ export type ManagedAppErrorCode =
   | "APPROVAL_REQUIRED" | "APPROVAL_EXPIRED" | "BUILD_ISOLATION_UNAVAILABLE" | "LOG_CURSOR_EXPIRED"
   | "MANIFEST_INVALID" | "ALIAS_NOT_DECLARED" | "UNSUPPORTED_RESOURCE_KIND"
   | "RESOURCE_KIND_MISMATCH" | "RESOURCE_UNAVAILABLE" | "PERMISSION_DENIED" | "UNTRUSTED_AUTHORITY"
-  | "QUOTA_EXCEEDED";
+  | "QUOTA_EXCEEDED"
+  | "PAYLOAD_TOO_LARGE";
 
 export class ManagedAppError extends Error {
   constructor(readonly code: ManagedAppErrorCode, message: string, readonly details?: Readonly<Record<string, unknown>>) {

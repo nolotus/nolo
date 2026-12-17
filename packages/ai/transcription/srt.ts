@@ -5,7 +5,7 @@ import type { Cue } from "./types";
  * 例如：3723.456 -> "01:02:03,456"
  */
 export function formatSrtTime(seconds: number): string {
-  if (isNaN(seconds) || seconds < 0) {
+  if (!Number.isFinite(seconds) || seconds < 0) {
     seconds = 0;
   }
   const totalMillis = Math.round(seconds * 1000);

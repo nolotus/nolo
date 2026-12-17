@@ -320,7 +320,7 @@ export const buildDialogDiagnosticsPayload = (
     pendingToolRuns: pendingToolRuns.length ? pendingToolRuns : undefined,
     latestError: sanitizeErrorDiagnostics(source.latestError),
     compressionCount:
-      typeof dialog?.compressionCount === "number"
+      typeof dialog?.compressionCount === "number" && Number.isFinite(dialog.compressionCount)
         ? dialog.compressionCount
         : undefined,
   };

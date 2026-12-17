@@ -28,9 +28,6 @@ export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
 
 export const CLAUDE_CODE_VERSION = resolveClaudeCodeVersion();
-export const CLAUDE_CODE_USER_AGENT = getClaudeCodeUserAgent();
-export const ANTHROPIC_OAUTH_BETA_HEADER =
-  `claude-code-20250219,${ANTHROPIC_OAUTH_BETA}`;
 
 /**
  * Anthropic OAuth beta 请求头分层。

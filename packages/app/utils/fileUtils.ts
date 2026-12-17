@@ -26,7 +26,7 @@ export const formatFileSize = (bytes: number): string => {
   if (bytes === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const unitIndex = Math.min(
-    Math.floor(Math.log(bytes) / Math.log(1024)),
+    Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))),
     units.length - 1
   );
   const value = bytes / Math.pow(1024, unitIndex);
@@ -64,10 +64,12 @@ export const resolveFileFormatLabel = ({
   mimeType?: unknown;
 }): string | null => {
   if (typeof fileName === "string") {
-    const normalizedName = fileName.trim();
-    const ext = normalizedName.includes(".")
-      ? normalizedName.split(".").pop()?.trim().toUpperCase()
-      : "";
+    const baseName = fileName.trim().split(/[\\/]/).pop() ?? "";
+    const lastDot = baseName.lastIndexOf(".");
+    const ext =
+      lastDot > 0 && lastDot < baseName.length - 1
+        ? baseName.slice(lastDot + 1).trim().toUpperCase()
+        : "";
     if (ext) return ext;
   }
 
@@ -97,7 +99,7 @@ export const getCompactFileMetaLabel = ({
   const formatLabel = resolveFileFormatLabel({ fileName, mimeType });
   const finiteSize = asOptionalFiniteNumber(fileSize);
   const sizeLabel =
-    finiteSize !== undefined ? formatFileSize(finiteSize) : null;
+    finiteSize !== undefined ? formatFileSize(finiteSize) || null : null;
 
   if (formatLabel && sizeLabel) return `${formatLabel} · ${sizeLabel}`;
   return formatLabel ?? sizeLabel;

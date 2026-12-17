@@ -613,7 +613,8 @@ export function getThemeBootstrapScript(
     "try{m=localStorage.getItem(k);}catch(_){}",
     "m=typeof m==='string'?m.trim().toLowerCase():'';",
     "if(m!=='light'&&m!=='dark'&&m!=='system')m=d;",
-    "var t=m==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):m;",
+    "var mq;try{mq=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)');}catch(_){}",
+    "var t=m==='system'?(mq&&mq.matches?'dark':'light'):m;",
     "r.setAttribute(a,t);",
   ];
 

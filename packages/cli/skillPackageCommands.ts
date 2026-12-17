@@ -14,12 +14,14 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import * as v from "valibot";
 import {
   SKILL_DESCRIPTION_MAX_CHARS,
   SKILL_PACKAGE_ENTRY_PATH,
   SkillPackageValidationError,
   buildSkillPackageManifest,
   computeSkillBundleHash,
+  validateSkillSlug,
   type SkillPackageManifest,
 } from "ai/skills/skillPackageManifest";
 import { parseExternalSkillMarkdown } from "ai/skills/skillDocProtocol";
@@ -36,7 +38,7 @@ import {
   skillPackageListContract,
   skillPackagePutContract,
 } from "shared/contracts/skillPackageApi";
-import { CliApiError, cliCallProcedure, resolveCliContext } from "./cliApiClient";
+import { CliApiError, buildCliClientVersionHeaders, resolveCliContext } from "./cliApiClient";
 import {
   PULL_BASELINE_DIR,
   isInsideRoot,
@@ -104,6 +106,88 @@ export interface SkillPackageRemotePort {
   }): Promise<SkillPackageRemoteSummary>;
 }
 
+async function postRawSkillContract<TInput, TOutput>(
+  contract: { path: string; output: v.GenericSchema<unknown, TOutput> },
+  input: TInput,
+  args: { serverUrl: string; authToken: string; fetchImpl?: typeof fetch },
+): Promise<TOutput> {
+  const fetchFn = args.fetchImpl ?? fetch;
+  const url = `${args.serverUrl.replace(/\/$/, "")}${contract.path}`;
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${args.authToken}`,
+        ...buildCliClientVersionHeaders(),
+      },
+      body: JSON.stringify(input),
+    });
+  } catch (error) {
+    throw new CliApiError(
+      error instanceof Error ? error.message : String(error),
+      "NETWORK_ERROR",
+      0,
+    );
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new CliApiError(
+      `Non-JSON response (HTTP ${response.status})`,
+      "INVALID_RESPONSE",
+      response.status,
+    );
+  }
+
+  if (!response.ok) {
+    const rec =
+      payload && typeof payload === "object" && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : {};
+    const errorObj =
+      rec.error && typeof rec.error === "object" && !Array.isArray(rec.error)
+        ? (rec.error as Record<string, unknown>)
+        : null;
+    const detailsObj =
+      errorObj?.details && typeof errorObj.details === "object" && !Array.isArray(errorObj.details)
+        ? (errorObj.details as Record<string, unknown>)
+        : null;
+    const rawCode = errorObj?.code ?? rec.error;
+    const code =
+      typeof rawCode === "string" && rawCode.trim()
+        ? rawCode.trim()
+        : `HTTP_${response.status}`;
+    const rawMessage = errorObj?.message ?? rec.message;
+    const message =
+      typeof rawMessage === "string" && rawMessage.trim()
+        ? rawMessage.trim()
+        : code;
+    if (response.status === 409 && code === "conflict") {
+      const rawRemoteHash = detailsObj?.remoteBundleHash ?? rec.remoteBundleHash;
+      const remoteHash =
+        typeof rawRemoteHash === "string" && rawRemoteHash.trim()
+          ? rawRemoteHash.trim()
+          : null;
+      throw new SkillPackageConflictError(message, remoteHash);
+    }
+    throw new CliApiError(message, code, response.status);
+  }
+
+  const parsed = v.safeParse(contract.output, payload);
+  if (!parsed.success) {
+    throw new CliApiError(
+      "Server response failed skill package contract validation",
+      "invalid_output",
+      response.status,
+    );
+  }
+  return parsed.output;
+}
+
 export function createHttpSkillPackageRemote(args: {
   serverUrl: string;
   authToken: string;
@@ -112,23 +196,16 @@ export function createHttpSkillPackageRemote(args: {
   const call = { serverUrl: args.serverUrl, authToken: args.authToken, ...(args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}) };
   return {
     async list() {
-      const result = await cliCallProcedure(skillPackageListContract, {}, call);
+      const result = await postRawSkillContract(skillPackageListContract, {}, call);
       return result.packages;
     },
     async get(slug: string) {
-      const result = await cliCallProcedure(skillPackageGetContract, { slug }, call);
+      const result = await postRawSkillContract(skillPackageGetContract, { slug }, call);
       return result.package as SkillPackageRemotePackage | null;
     },
     async put(payload) {
-      try {
-        const result = await cliCallProcedure(skillPackagePutContract, payload as any, call);
-        return result.package;
-      } catch (error) {
-        if (error instanceof CliApiError && error.code === "conflict") {
-          throw new SkillPackageConflictError(error.message, null);
-        }
-        throw error;
-      }
+      const result = await postRawSkillContract(skillPackagePutContract, payload, call);
+      return result.package;
     },
   };
 }
@@ -483,6 +560,7 @@ export async function runSkillPullCommand(
   const slug = positionals[0]?.trim();
   if (!slug) return fail(deps, "用法: nolo skill pull <id>");
   if (positionals.length > 1) return fail(deps, `未知参数: ${positionals[1]}`);
+  if (!validateSkillSlug(slug)) return fail(deps, `非法技能 ID: ${slug}`);
 
   const skillsRoot = resolveSkillsRootFor(deps, flags);
   const remoteResolved = resolveRemoteFor(args, deps);
@@ -610,6 +688,7 @@ export async function runSkillPushCommand(
   const slug = positionals[0]?.trim();
   if (!slug) return fail(deps, "用法: nolo skill push <id> [--dir <path>] [--force]");
   if (positionals.length > 1) return fail(deps, `未知参数: ${positionals[1]}`);
+  if (!validateSkillSlug(slug)) return fail(deps, `非法技能 ID: ${slug}`);
 
   const skillsRoot = resolveSkillsRootFor(deps, flags);
   const explicitDir = flagString(flags, "dir");
@@ -743,6 +822,7 @@ export async function runSkillTrustCommand(
   const slug = positionals[0]?.trim();
   if (!slug) return fail(deps, "用法: nolo skill trust <id>");
   if (positionals.length > 1) return fail(deps, `未知参数: ${positionals[1]}`);
+  if (!validateSkillSlug(slug)) return fail(deps, `非法技能 ID: ${slug}`);
 
   const skillsRoot = resolveSkillsRootFor(deps, flags);
   const scan = scanLocalSkillDir(join(skillsRoot, slug));
@@ -803,6 +883,7 @@ export async function runSkillUntrustCommand(
   const slug = positionals[0]?.trim();
   if (!slug) return fail(deps, "用法: nolo skill untrust <id>");
   if (positionals.length > 1) return fail(deps, `未知参数: ${positionals[1]}`);
+  if (!validateSkillSlug(slug)) return fail(deps, `非法技能 ID: ${slug}`);
 
   const skillsRoot = resolveSkillsRootFor(deps, flags);
   const lockPath = resolveSkillsTrustLockPath(skillsRoot);
@@ -861,6 +942,7 @@ export async function runSkillDoctorCommand(
   }
   const onlySlug = positionals[0]?.trim();
   if (positionals.length > 1) return fail(deps, `未知参数: ${positionals[1]}`);
+  if (onlySlug && !validateSkillSlug(onlySlug)) return fail(deps, `非法技能 ID: ${onlySlug}`);
 
   const skillsRoot = resolveSkillsRootFor(deps, flags);
   const lockPath = resolveSkillsTrustLockPath(skillsRoot);

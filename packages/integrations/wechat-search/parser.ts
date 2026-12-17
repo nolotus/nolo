@@ -40,8 +40,6 @@ export type WechatSearchParseResult = {
 
 export const SOGOU_WEIXIN_ORIGIN = "https://weixin.sogou.com";
 
-/** 反爬验证页的结构标记：必须命中「验证表单」本身，而不是页面里偶然出现的字样。 */
-const BLOCKED_FORM_SELECTOR = "#seccodeForm, form#seccodeForm";
 /** 无结果页的容器 id（真实页面：`<div id="noresult_part1_container">`）。 */
 const NO_RESULT_CONTAINER_ID = "noresult_part1_container";
 /** 无结果页必须出现的确认文案。 */

@@ -31,6 +31,7 @@ import {
   PLATFORM_HOSTED_GROK_4_6_MODEL,
   PLATFORM_HOSTED_GPT_6_ASTRA_MODEL,
   PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL,
+  PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL,
   PLATFORM_HOSTED_GPT_6_2_SOL_MODEL,
   PLATFORM_HOSTED_GPT_6_LUNA_MODEL,
   PLATFORM_HOSTED_GPT_6_1_SOL_MODEL,
@@ -317,6 +318,25 @@ export const PLATFORM_HOSTED_GPT_6_2_ASTRA_PRICE = {
 } as const;
 
 export const PLATFORM_HOSTED_GPT_6_2_ASTRA_LONG_CONTEXT_PRICE = {
+  input: toPlatformCredits(16),
+  inputCacheHit: toPlatformCredits(0.8),
+  cachingRead: toPlatformCredits(0.8),
+  cachingWrite: toPlatformCredits(20),
+  output: toPlatformCredits(60),
+} as const;
+
+/**
+ * GPT-6.3 Astra（2026-12-11 发布，Global Standard）：
+ */
+export const PLATFORM_HOSTED_GPT_6_3_ASTRA_PRICE = {
+  input: toPlatformCredits(8),
+  inputCacheHit: toPlatformCredits(0.4),
+  cachingRead: toPlatformCredits(0.4),
+  cachingWrite: toPlatformCredits(10),
+  output: toPlatformCredits(40),
+} as const;
+
+export const PLATFORM_HOSTED_GPT_6_3_ASTRA_LONG_CONTEXT_PRICE = {
   input: toPlatformCredits(16),
   inputCacheHit: toPlatformCredits(0.8),
   cachingRead: toPlatformCredits(0.8),
@@ -1134,7 +1154,27 @@ export const platformHostedModels: Model[] = [
     contextWindow: 1_000_000,
     supportsTool: false,
   },
-  // GPT-6 / GPT-5.6 系：OpenAI 官方 chat.completions，平台价按短上下文价目。
+  // GPT-6 / GPT-6.1 / GPT-6.2 / GPT-6.3 系：Cloudflare AI Responses 线，平台价按短上下文价目（>272K 按长档浮动）。
+  {
+    name: PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL,
+    displayName: "GPT-6.3 Astra",
+    hasVision: true,
+    price: { ...PLATFORM_HOSTED_GPT_6_3_ASTRA_PRICE },
+    pricingStrategy: {
+      type: "tiered_context",
+      tiers: [
+        {
+          minContext: PLATFORM_HOSTED_GPT_LONG_CONTEXT_MIN_TOKENS,
+          price: { ...PLATFORM_HOSTED_GPT_6_3_ASTRA_LONG_CONTEXT_PRICE },
+        },
+      ],
+    },
+    releasedAtMs: catalogReleasedAt(2026, 12, 11),
+    maxOutputTokens: 128_000,
+    contextWindow: 1_050_000,
+    supportsTool: true,
+    supportsReasoningEffort: true,
+  },
   {
     name: PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL,
     displayName: "GPT-6.2 Astra",

@@ -12,7 +12,7 @@ import React, {
   useState,
   lazy,
 } from "react";
-import { Outlet, useLocation } from "app-contracts/routing";
+import { NavLink, Outlet, useLocation } from "app-contracts/routing";
 import { zIndex } from "render/styles/zIndex";
 import { setSidebarWidth, useSidebarWidth } from "app/settings/localDevicePreferences";
 import { DEFAULT_SIDEBAR_WIDTH } from "app/settings/layoutConstants";
@@ -42,7 +42,9 @@ import { useIsMobile } from "app/hooks/useIsMobile";
 import { RechargeCreditWatcher } from "app/pages/RechargeCreditWatcher";
 import { useHasMounted } from "app/hooks/useHasMounted";
 import {
+  resolveRouteShellMode,
   shouldRenderChatSidebar,
+  shouldShowTopbarHomeButton,
   shouldFoldExploreContextColumn,
   EXPLORE_COMPACT_CATEGORY_BAR_MAX_WIDTH,
 } from "./mainLayoutSidebar";
@@ -57,7 +59,7 @@ import { getIsDesktopUiPreview } from "app-contracts/env";
 import { getGuestNaturePage } from "./guestNaturePages";
 import { SidebarToggleContext } from "./SidebarToggleContext";
 import { useTranslation } from "app-contracts/i18n/react";
-import { PanelLeftClose as LuPanelLeftClose, PanelLeftOpen as LuPanelLeftOpen } from "lucide-react";
+import { ArrowLeft as LuArrowLeft, PanelLeftClose as LuPanelLeftClose, PanelLeftOpen as LuPanelLeftOpen } from "lucide-react";
 import "./layout.css";
 import "./sidebarContextToggle.css";
 
@@ -288,7 +290,8 @@ const MainLayout: React.FC = () => {
 
   const useAllViewSidebar = isAllViewRoutePath(location.pathname);
   const isSpaceRoute = isSpaceRoutePath(location.pathname);
-  const isLifeRoute = location.pathname.startsWith("/life");
+  const shellMode = resolveRouteShellMode(location.pathname);
+  const isLifeRoute = shellMode === "account";
   // 纯渲染/布局判据：真桌面壳与 `?desktop=1` 外观预览都要呈现桌面骨架。
   // 这里只决定 guest 页样式与侧栏是否渲染，不授予任何原生能力。
   const isDesktopApp = getIsDesktopUiPreview();
@@ -351,10 +354,15 @@ const MainLayout: React.FC = () => {
   const exploreContextFolded = false;
   const effectiveSidebarWidth = sidebarWidth;
   const railOnly = false;
-  // 侧边栏开关是 shell 级控件：单栏 ChatSidebar 展开态由自身顶栏提供收起按钮，
-  // 收起到 0px（或非 ChatSidebar）时由 shell-sidebar-toggle 接管展开入口。
-  const showShellSidebarToggle =
-    hasSidebar && (!isOpen || !renderChatSidebar);
+  // 侧边栏开关是 shell 级控件：ChatSidebar 与 AccountSidebar 展开态均由自身顶栏提供收起按钮，
+  // 收起到 0px（或移动端抽屉关闭态）时由 shell-sidebar-toggle 接管展开入口。
+  const showShellSidebarToggle = hasSidebar && !isOpen;
+  // 无侧栏聚焦路由（如 /recharge）在登录态或桌面端没有 GuestPageChrome，
+  // 通过 shell-home-escape 提供返回首页入口。
+  const showFocusedHomeEscape =
+    !hasSidebar &&
+    (isLoggedIn || isDesktopApp) &&
+    shouldShowTopbarHomeButton({ pathname: location.pathname, hasMounted });
   const sidebarToggleLabel = isOpen
     ? t("collapseSidebar", "收起侧边栏")
     : t("expandSidebar", "展开侧边栏");
@@ -806,6 +814,21 @@ const MainLayout: React.FC = () => {
                 <LuPanelLeftOpen size={16} aria-hidden="true" />
               )}
             </button>
+          )}
+
+          {/* 无侧栏聚焦页（如 /recharge）登录态回首页入口 */}
+          {showFocusedHomeEscape && (
+            <NavLink
+              to="/"
+              end
+              className="shell-home-escape"
+              data-hook="shell-home-escape"
+              aria-label={t("home", "返回首页")}
+              title={t("home", "返回首页")}
+            >
+              <LuArrowLeft size={15} aria-hidden="true" />
+              <span>{t("home", "返回首页")}</span>
+            </NavLink>
           )}
 
           {/* 游客页（首页 / 登录 / 定价 / 下载 / 法务）没有内容页头部，

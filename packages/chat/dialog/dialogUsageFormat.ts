@@ -1,6 +1,9 @@
+const safeNonNegativeFinite = (value: number): number =>
+  Number.isFinite(value) && value > 0 ? value : 0;
+
 /** Compact token counts for usage UI (1.2k / 1.5M). */
 export const formatCompactTokenCount = (count: number): string => {
-  const safe = Math.max(0, count);
+  const safe = safeNonNegativeFinite(count);
   if (safe < 1000) return String(safe);
   if (safe < 1_000_000) {
     const val = safe / 1000;
@@ -11,12 +14,14 @@ export const formatCompactTokenCount = (count: number): string => {
 };
 
 export const getDialogTokenTotal = (inputTokens: number, outputTokens: number): number =>
-  Math.max(0, inputTokens) + Math.max(0, outputTokens);
+  safeNonNegativeFinite(inputTokens) + safeNonNegativeFinite(outputTokens);
 
 export const getContextWindowUsagePercent = (
   usedTokens: number,
   contextWindow: number
 ): number => {
   if (!Number.isFinite(contextWindow) || contextWindow <= 0) return 0;
-  return Math.min(100, Math.round((usedTokens / contextWindow) * 100));
+  const safeUsed = safeNonNegativeFinite(usedTokens);
+  if (safeUsed === 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((safeUsed / contextWindow) * 100)));
 };

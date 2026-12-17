@@ -94,6 +94,12 @@ import {
   WORKFLOW_CONFIRM_ACTIONS,
   type PermissionRequest,
 } from "../../agent-runtime/actionGate";
+import { isAutoBypassableByLocalPermissionGrant } from "../../agent-runtime/capabilities/capabilityPolicy";
+import {
+  UNATTENDED_AUTONOMOUS_GUIDANCE,
+  UNATTENDED_INTERACTIVE_TOOL_NAMES,
+  withUnattendedCharter,
+} from "../../agent-runtime/unattendedCharter";
 import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 import type { AgentRuntimeToolResult } from "../agentRuntimeLocal";
 import type { OriginShellGrant } from "../client/originShellGrant";
@@ -585,6 +591,9 @@ async function runAgentChat(
       : [];
 
   const contextBlockScopes: ContextBlockScope[] = partitionScopedBlocks([
+    ...(state.unattendedMode === true
+      ? [{ content: UNATTENDED_AUTONOMOUS_GUIDANCE, cacheScope: "session" as const }]
+      : []),
     ...renderTurnContextBlocksWithScope(layers),
     ...renderTurnContextBlocksWithScope([memoryUseGuidanceLayer]),
     // Attached skill bodies are already self-contained sections built by
@@ -607,8 +616,15 @@ async function runAgentChat(
   // auto-review 续跑状态机已移除：不再为每个 turn 注入 host task 工作区证据
   // 与 hostTaskRef（2026-11-15 owner 决定）。原先这两项只在
   // currentAutoReviewTask 有值时才有内容，而那套状态机从未真正运行过。
-  const result: RunAgentTurnResult = await agentRunner({
-    interactiveHost: true,
+  const invokeRunner = () =>
+    agentRunner({
+      interactiveHost: state.unattendedMode !== true,
+      ...(state.unattendedMode === true
+        ? {
+            unattended: true,
+            blockedToolNames: [...UNATTENDED_INTERACTIVE_TOOL_NAMES],
+          }
+        : {}),
     agentName: effectiveAgentName,
     agentKey: effectiveAgentKey,
     serverUrl: state.serverUrl,
@@ -751,6 +767,18 @@ async function runAgentChat(
       : {}),
     ...(options.dialogTurnLease ? { dialogTurnLease: options.dialogTurnLease } : {}),
   });
+  const result: RunAgentTurnResult =
+    state.unattendedMode === true
+      ? await withUnattendedCharter(
+          {
+            enabled: true,
+            workspaceRoot: state.cwd || process.cwd(),
+            allowWorkspaceWrites: true,
+            allowWorkspaceCleanup: true,
+          },
+          invokeRunner,
+        )
+      : await invokeRunner();
   // 回填本轮失归属的后台 run：纯数据修复（读-改-写 registry JSON，带记录锁），
   // 不碰 UI 锁，abort/force-stop 路径同样安全。单条失败不带走 turn。
   if (result.dialogId && spawnedRunsMissingParent.length > 0) {
@@ -1125,6 +1153,7 @@ export function isAutoConfirmableFileWriteGate(gate: LocalAgentActionGate): bool
  */
 export const NON_PERSISTING_APPROVAL_GATE_ACTIONS: ReadonlySet<string> = new Set([
   "credential_unwrap_tool_use",
+  "shell_command_credential_use",
   ...WORKFLOW_CONFIRM_ACTIONS,
 ]);
 
@@ -1703,7 +1732,10 @@ export async function runOneAgentTurn(
     // readlineWorkspace 的 actionGateHandler 短路同源（`state` 是可变绑定，
     // 这里读到的永远是最新值，busy 期间 /auto 也生效）；权限决定仍由 handler
     // 自己做，这里只决定报不报 blocked。
-    if (ctx.state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)) {
+    if (
+      ctx.state.unattendedMode === true ||
+      (ctx.state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate))
+    ) {
       return await actionGateHandler(gate);
     }
     emitStatusUnlessForceStopped({
@@ -1730,7 +1762,13 @@ export async function runOneAgentTurn(
       ? async (
           request: PermissionRequest,
         ): Promise<boolean | { approved: boolean; hostResult?: AgentRuntimeToolResult }> => {
-          if (ctx.state.permissionGrants?.local === true) return await confirmDestructiveAction(request);
+          if (
+            ctx.state.unattendedMode === true ||
+            (ctx.state.permissionGrants?.local === true &&
+              isAutoBypassableByLocalPermissionGrant(request))
+          ) {
+            return await confirmDestructiveAction(request);
+          }
           emitStatusUnlessForceStopped({ state: "blocked", kind: "permission" });
           try {
             const approved = await confirmDestructiveAction(request);
@@ -1898,6 +1936,9 @@ export async function runOneAgentTurn(
   const requestUserChoice =
     isInteractiveInput(ctx.input) && ctx.dialogHost
       ? async (choiceReq: UserChoiceRequest): Promise<UserChoiceResult> => {
+          if (ctx.state.unattendedMode === true) {
+            return { kind: "cancelled" };
+          }
           const signals = [choiceReq.signal, ctx.activeTurnAbort?.signal].filter((signal): signal is AbortSignal => !!signal);
           const signal = signals.length ? AbortSignal.any(signals) : undefined;
           // ask_user 把 Agent 从自主运行切成等用户选择：立即提醒（BEL +

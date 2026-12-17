@@ -12,8 +12,10 @@ import { defaultQuotaLabelTranslator, type QuotaLabelTranslator } from "./quotaL
 /** 倒计时刷新间隔：展示到分钟，30s 一跳足够平滑，也不必让每个面板每秒重渲染。 */
 export const QUOTA_RESET_TICK_MS = 30_000;
 
-function isValidResetAt(resetAt: number | undefined): resetAt is number {
-  return typeof resetAt === "number" && Number.isFinite(resetAt);
+const MAX_JS_DATE_MS = 8.64e15;
+
+function isValidTimestamp(ts: number | undefined): ts is number {
+  return typeof ts === "number" && Number.isFinite(ts) && Math.abs(ts) <= MAX_JS_DATE_MS;
 }
 
 function localDayKey(d: Date): string {
@@ -34,7 +36,7 @@ export function formatResetClock(
   now: number,
   t: QuotaLabelTranslator = defaultQuotaLabelTranslator,
 ): string {
-  if (!isValidResetAt(resetAt) || !Number.isFinite(now) || resetAt <= now) return "";
+  if (!isValidTimestamp(resetAt) || !isValidTimestamp(now) || resetAt <= now) return "";
   const at = new Date(resetAt);
   const text = clockText(at);
   if (localDayKey(at) === localDayKey(new Date(now))) return t("quota.reset.today", "今天 {{time}}", { time: text });
@@ -53,7 +55,7 @@ export function formatResetRemaining(
   now: number,
   t: QuotaLabelTranslator = defaultQuotaLabelTranslator,
 ): string {
-  if (!isValidResetAt(resetAt) || !Number.isFinite(now) || resetAt <= now) return "";
+  if (!isValidTimestamp(resetAt) || !isValidTimestamp(now) || resetAt <= now) return "";
   const totalMin = Math.floor((resetAt - now) / 60_000);
   if (totalMin < 1) return t("quota.reset.soon", "即将重置");
   const days = Math.floor(totalMin / 1440);

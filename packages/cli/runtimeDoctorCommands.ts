@@ -48,7 +48,7 @@ function detectProviderLabel(env: EnvLike) {
 }
 
 type DefaultLocalRuntimeProbeDeps = {
-  getDb?: () => Promise<{ get(key: string): Promise<unknown> }>;
+  getDb?: () => Promise<{ get(key: string): Promise<unknown>; close?: () => Promise<unknown> }>;
   probeAuthorityHealth?: typeof probeCliAuthorityBrokerHealth;
 };
 
@@ -63,12 +63,14 @@ export async function defaultLocalRuntimeProbe(
   const authorityMetadataPath = resolveCliAuthorityBrokerMetadataPath({ transport: "tcp", env });
   const authorityHealthPath = resolveCliAuthorityBrokerHealthPath({ transport: "tcp", env });
   const agentKey = readLocalAgentKey(env);
+  let db: { get(key: string): Promise<unknown>; close?: () => Promise<unknown> } | undefined;
   try {
-    const db = deps.getDb
+    const openedDb = deps.getDb
       ? await deps.getDb()
       : await import("./localRuntimeDb").then(({ getDefaultCliLocalRuntimeDb }) =>
           getDefaultCliLocalRuntimeDb({ env })
         );
+    db = openedDb;
     const authorityHealth = await (
       deps.probeAuthorityHealth ?? probeCliAuthorityBrokerHealth
     )({
@@ -103,7 +105,7 @@ export async function defaultLocalRuntimeProbe(
       };
     }
     try {
-      const record = await db.get(agentKey);
+      const record = await openedDb.get(agentKey);
       return {
         ok: true,
         dbPath,
@@ -143,6 +145,8 @@ export async function defaultLocalRuntimeProbe(
       ...(agentKey ? { agentKey } : {}),
       error: errorMessage,
     };
+  } finally {
+    await db?.close?.().catch(() => {});
   }
 }
 

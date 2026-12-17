@@ -1,4 +1,12 @@
 import { assertPaidPlatformAgentApproval } from "../../ai/agent/platformPaidCall";
+import "../../agent-runtime/redLineScope.node";
+import { workspaceChildEnv } from "../../agent-runtime/workspaceShell";
+import {
+  getActiveRedLineTargets,
+  getDialogRedLineTargets,
+  matchesDeniedAgentPattern,
+  mergeDeniedExecutionTargets,
+} from "../../ai/context/redLineLedger";
 import { prepareWorkspaceIsolation, rollbackWorkspaceIsolation, type WorkspaceIsolation } from "./workspaceIsolation";
 import { type McpApprovalHost } from "../mcp/mcpApprovalTransport";
 import { validateChildImagePaths, validateChildImages } from "./childRunImages";
@@ -163,6 +171,9 @@ export type CliAgentRunToolExecutorDeps = {
   currentAgentKey?: string | null;
   /** Host-provided coordination origin; never taken from tool arguments. */
   source?: { parentDialogId?: string; agentKey?: string | null };
+  /** Optional monotonic env var & subagent denylists from runtimeToolPolicy / red-line ledger. */
+  deniedEnvVars?: readonly string[];
+  deniedAgentPatterns?: readonly string[];
   /**
    * 解析候选 agent 的 `runtimeBinding.machineId`（F3：binding 参与派发判定）。
    * 缺省 / 返回空 = 绑定信息未知（不等于"无绑定"）。
@@ -677,6 +688,45 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
       if (!imageSupport) throw new Error("image_model_unsupported: child model image capability is unsupported or unknown");
       await validateChildImages(imagePaths);
     }
+    const runtimeDialogId =
+      typeof call?.runtimeContext?.dialogId === "string" && call.runtimeContext.dialogId.trim()
+        ? call.runtimeContext.dialogId.trim()
+        : undefined;
+    const runtimeParentThreadId =
+      typeof call?.runtimeContext?.parentThreadId === "string" &&
+      call.runtimeContext.parentThreadId.trim()
+        ? call.runtimeContext.parentThreadId.trim()
+        : undefined;
+    // Never look up untrusted model-supplied `args.parentDialogId` for red-line policy;
+    // only host-injected `deps.source.parentDialogId`, `call.runtimeContext`, and active turn scope apply.
+    const inheritedCliRedLines = mergeDeniedExecutionTargets(
+      { deniedEnvVars: deps.deniedEnvVars, deniedAgentPatterns: deps.deniedAgentPatterns },
+      getDialogRedLineTargets(deps.source?.parentDialogId),
+      getDialogRedLineTargets(runtimeDialogId),
+      getDialogRedLineTargets(runtimeParentThreadId),
+      getActiveRedLineTargets(),
+    );
+    const cliDeniedPatterns = inheritedCliRedLines.deniedAgentPatterns;
+    const matchedCliDenied =
+      matchesDeniedAgentPattern(
+        {
+          agentKey,
+          agentName: resolvedConfigAgentName,
+        },
+        cliDeniedPatterns,
+      ) ??
+      matchesDeniedAgentPattern(
+        {
+          agentKey,
+          agentName: typeof args.agentName === "string" ? args.agentName : undefined,
+        },
+        cliDeniedPatterns,
+      );
+    if (matchedCliDenied) {
+      throw new Error(
+        `startAgentRun blocked by user red-line policy: target agent "${agentKey}" matches denied pattern "${matchedCliDenied}".`,
+      );
+    }
     let requiresPaidApproval: boolean | undefined;
     try { requiresPaidApproval = await deps.resolveAgentRequiresPaidApproval?.(agentKey); } catch { /* 解析失败不阻断已知免费路径 */ }
     assertPaidPlatformAgentApproval({
@@ -873,7 +923,25 @@ export function createCliStartAgentRunExecutor(deps: CliAgentRunToolExecutorDeps
         ...(args.ephemeral === true ? { ephemeral: true } : {}),
         output: noopOutput,
       },
-      { ...deps, ...(isolationRunId !== undefined ? { generateRunId: () => isolationRunId } : {}), mcpApprovalHost: deps.mcpApprovalHostForAgent ? await deps.mcpApprovalHostForAgent(agentKey) : deps.mcpApprovalHost, shellApprovalHost: deps.shellApprovalHostForAgent ? await deps.shellApprovalHostForAgent(agentKey) : deps.shellApprovalHost },
+      {
+        ...deps,
+        ...(inheritedCliRedLines.deniedEnvVars.length > 0
+          ? {
+              env: workspaceChildEnv(
+                (deps.env ?? process.env) as NodeJS.ProcessEnv,
+                process.platform,
+                inheritedCliRedLines.deniedEnvVars,
+              ),
+            }
+          : {}),
+        ...(isolationRunId !== undefined ? { generateRunId: () => isolationRunId } : {}),
+        mcpApprovalHost: deps.mcpApprovalHostForAgent
+          ? await deps.mcpApprovalHostForAgent(agentKey)
+          : deps.mcpApprovalHost,
+        shellApprovalHost: deps.shellApprovalHostForAgent
+          ? await deps.shellApprovalHostForAgent(agentKey)
+          : deps.shellApprovalHost,
+      },
     );
 
     // hostReviewDispatch 绑定已移除（2026-11-15）：typed review 派发整体下线。

@@ -20,6 +20,25 @@ import {
 
 export { normalizeTopicKey };
 
+export const EXPLICIT_ENTITY_NAME_MAX_CHARS = 80;
+
+/**
+ * Derive a concise, index-friendly entity name when no explicit topicKey is given,
+ * preventing full 200-600 char memory bodies from being duplicated into entity.name / subject.
+ */
+export const buildConciseExplicitEntityName = (content: string): string => {
+  const firstLine = content.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+  const chars = Array.from(firstLine);
+  if (chars.length <= EXPLICIT_ENTITY_NAME_MAX_CHARS) return firstLine;
+  return `${chars.slice(0, EXPLICIT_ENTITY_NAME_MAX_CHARS - 3).join("").trimEnd()}...`;
+};
+
+const normalizeOptionalTrimmed = (raw?: unknown): string | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 const resolveExplicitEvidenceSourceRef = (
   item: MemoryItem,
   fallbackRef: string,
@@ -57,6 +76,7 @@ export async function rememberExplicitVNext(
   item: MemoryItem,
 ): Promise<MemoryItem> {
   const ownerId = `${item.ownerType}:${encodeURIComponent(item.ownerId)}`;
+  const { scope: _rawScope, expiresAt: _rawExpiresAt, ...itemBase } = item;
   const topicKey = normalizeTopicKey(item.topicKey);
 
   if (!topicKey) {
@@ -84,6 +104,14 @@ export async function rememberExplicitVNext(
         item.externalImport ??
         existing?.externalImport ??
         (oldValue.externalImport as MemoryItem["externalImport"] | undefined);
+      const resolvedScope =
+        normalizeOptionalTrimmed(item.scope)?.toLowerCase() ??
+        normalizeOptionalTrimmed(existing?.scope)?.toLowerCase() ??
+        normalizeOptionalTrimmed(oldValue.scope)?.toLowerCase();
+      const resolvedExpiresAt =
+        normalizeOptionalTrimmed(item.expiresAt) ??
+        normalizeOptionalTrimmed(existing?.expiresAt) ??
+        normalizeOptionalTrimmed(oldValue.expiresAt);
       const evidenceId = `explicit-${digest}-${computeExplicitEvidenceHash(item)}`;
       const evidence = await getMemoryEvidenceVNextStrict(
         db,
@@ -91,11 +119,13 @@ export async function rememberExplicitVNext(
         evidenceId,
       );
       saved = {
-        ...item,
+        ...itemBase,
         id: `vnext-state-${stateId}`,
         createdAt,
         confidence,
         ...(resident ? { resident: true } : {}),
+        ...(resolvedScope ? { scope: resolvedScope } : {}),
+        ...(resolvedExpiresAt ? { expiresAt: resolvedExpiresAt } : {}),
       };
       return {
         action: existing ? "update" : "create",
@@ -107,7 +137,7 @@ export async function rememberExplicitVNext(
                 id: entityId,
                 ownerId,
                 type: "concept",
-                name: item.content,
+                name: buildConciseExplicitEntityName(item.content),
                 createdAt,
                 updatedAt: createdAt,
               },
@@ -148,8 +178,12 @@ export async function rememberExplicitVNext(
               provenance: item.provenance,
               sourceKind: item.sourceKind,
               sourceDialogId: item.sourceDialogId,
+              ...(resolvedScope ? { scope: resolvedScope } : {}),
+              ...(resolvedExpiresAt ? { expiresAt: resolvedExpiresAt } : {}),
               ...(externalImport ? { externalImport } : {}),
             },
+            ...(resolvedScope ? { scope: resolvedScope } : {}),
+            ...(resolvedExpiresAt ? { expiresAt: resolvedExpiresAt } : {}),
             ...(externalImport ? { externalImport } : {}),
             evidenceIds: [
               ...new Set([...(existing?.evidenceIds ?? []), evidenceId]),
@@ -197,6 +231,14 @@ export async function rememberExplicitVNext(
         item.externalImport ??
         matchingCurrent.externalImport ??
         (oldValue.externalImport as MemoryItem["externalImport"] | undefined);
+      const resolvedScope =
+        normalizeOptionalTrimmed(item.scope)?.toLowerCase() ??
+        normalizeOptionalTrimmed(matchingCurrent.scope)?.toLowerCase() ??
+        normalizeOptionalTrimmed(oldValue.scope)?.toLowerCase();
+      const resolvedExpiresAt =
+        normalizeOptionalTrimmed(item.expiresAt) ??
+        normalizeOptionalTrimmed(matchingCurrent.expiresAt) ??
+        normalizeOptionalTrimmed(oldValue.expiresAt);
       const evidenceId = `${stateId}-${computeExplicitEvidenceHash(item)}`;
       const evidence = await getMemoryEvidenceVNextStrict(
         db,
@@ -204,7 +246,7 @@ export async function rememberExplicitVNext(
         evidenceId,
       );
       saved = {
-        ...item,
+        ...itemBase,
         topicKey,
         ...(existingSupersedes?.length
           ? { supersedesStateIds: existingSupersedes }
@@ -213,6 +255,8 @@ export async function rememberExplicitVNext(
         createdAt,
         confidence,
         ...(resident ? { resident: true } : {}),
+        ...(resolvedScope ? { scope: resolvedScope } : {}),
+        ...(resolvedExpiresAt ? { expiresAt: resolvedExpiresAt } : {}),
       };
       return {
         action: "update",
@@ -267,11 +311,15 @@ export async function rememberExplicitVNext(
               sourceKind: item.sourceKind,
               sourceDialogId: item.sourceDialogId,
               topicKey,
+              ...(resolvedScope ? { scope: resolvedScope } : {}),
+              ...(resolvedExpiresAt ? { expiresAt: resolvedExpiresAt } : {}),
               ...(externalImport ? { externalImport } : {}),
               ...(existingSupersedes?.length
                 ? { supersedesStateIds: existingSupersedes }
                 : {}),
             },
+            ...(resolvedScope ? { scope: resolvedScope } : {}),
+            ...(resolvedExpiresAt ? { expiresAt: resolvedExpiresAt } : {}),
             ...(externalImport ? { externalImport } : {}),
             evidenceIds: [
               ...new Set([...matchingCurrent.evidenceIds, evidenceId]),
@@ -291,6 +339,8 @@ export async function rememberExplicitVNext(
     const confidence = item.confidence ?? 0;
     const resident = item.resident === true;
     const externalImport = item.externalImport;
+    const newScope = normalizeOptionalTrimmed(item.scope)?.toLowerCase();
+    const newExpiresAt = normalizeOptionalTrimmed(item.expiresAt);
     const evidenceId = `${stateId}-${computeExplicitEvidenceHash(item)}`;
     const evidence = await getMemoryEvidenceVNextStrict(
       db,
@@ -308,13 +358,15 @@ export async function rememberExplicitVNext(
       }),
     );
     saved = {
-      ...item,
+      ...itemBase,
       topicKey,
       ...(isSupersede ? { supersedesStateIds: supersededIds } : {}),
       id: `vnext-state-${stateId}`,
       createdAt,
       confidence,
       ...(resident ? { resident: true } : {}),
+      ...(newScope ? { scope: newScope } : {}),
+      ...(newExpiresAt ? { expiresAt: newExpiresAt } : {}),
     };
     return {
       action: isSupersede ? "supersede" : "create",
@@ -370,9 +422,13 @@ export async function rememberExplicitVNext(
             sourceKind: item.sourceKind,
             sourceDialogId: item.sourceDialogId,
             topicKey,
+            ...(newScope ? { scope: newScope } : {}),
+            ...(newExpiresAt ? { expiresAt: newExpiresAt } : {}),
             ...(externalImport ? { externalImport } : {}),
             ...(isSupersede ? { supersedesStateIds: supersededIds } : {}),
           },
+          ...(newScope ? { scope: newScope } : {}),
+          ...(newExpiresAt ? { expiresAt: newExpiresAt } : {}),
           ...(externalImport ? { externalImport } : {}),
           evidenceIds: [evidenceId],
           createdAt,

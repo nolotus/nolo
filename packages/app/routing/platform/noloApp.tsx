@@ -65,9 +65,6 @@ export type NoloAppManifest = {
 
 export type NoloAppInitialData = Record<string, { items: unknown[]; nextCursor?: string }>;
 
-export type NoloAppLocation = Location;
-export type NoloAppNavigateOptions = NavigateOptions;
-
 export type NoloAppRenderResult = {
   element: React.ReactElement;
   status: number;

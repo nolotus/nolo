@@ -30,13 +30,6 @@ export const ACTIVE_SUMMARY_TAIL_KEEP_COUNT = 2;
 /** 压缩后近期原文默认目标；不含摘要，不是整请求上限。 */
 export const RECENT_ORIGINAL_TOKEN_BUDGET = 20_000;
 
-/**
- * manual / cold_resume 的实际触发门槛：折叠数（pending - 保留尾部）还要过
- * MIN_COMPRESS_COUNT，所以 pending 至少要 5 + 2 = 7 条才不会空转。
- */
-export const MIN_TRIGGER_PENDING_COUNT =
-  MIN_COMPRESS_COUNT + ACTIVE_SUMMARY_TAIL_KEEP_COUNT;
-
 // --- 类型 ---
 
 export type CompressionReason =
@@ -144,9 +137,17 @@ export const getMessageTokenCount = (msg: TokenCountableMessage): number => {
       if (fn?.name) tokens += estimateTokenCount(fn.name);
       const args = fn?.arguments;
       if (args) {
-        tokens += estimateTokenCount(
-          typeof args === "string" ? args : JSON.stringify(args),
-        );
+        let serialized = "";
+        if (typeof args === "string") {
+          serialized = args;
+        } else {
+          try {
+            serialized = JSON.stringify(args) ?? "";
+          } catch {
+            serialized = String(args);
+          }
+        }
+        tokens += estimateTokenCount(serialized);
       }
     }
   }
@@ -167,6 +168,11 @@ const normalizeContextUsageRatio = (value: number | undefined): number | undefin
   const ratio = value > 1 ? value / 100 : value;
   return ratio >= 0 && ratio <= 1 ? ratio : undefined;
 };
+
+const sanitizeNonNegativeInt = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : undefined;
 
 const emptyPlan = (
   startIndex: number,
@@ -211,25 +217,24 @@ function shouldTriggerCompaction(args: {
   triggerRatio: number;
   force: boolean;
   reason?: CompressionReason;
-  realContextUsagePercent?: number;
+  realUsageRatio?: number;
 }): {
   trigger: boolean;
   triggeredByRealUsage: boolean;
+  triggeredByEstimate: boolean;
   shouldRunActiveSummary: boolean;
   triggeredByColdResume: boolean;
 } {
   const {
     totalUsed, historyBudget, triggerRatio,
-    force, reason, realContextUsagePercent,
+    force, reason, realUsageRatio,
   } = args;
 
-  const usageRatio = normalizeContextUsageRatio(realContextUsagePercent);
-
   const triggeredByRealUsage =
-    usageRatio !== undefined && usageRatio >= triggerRatio;
+    realUsageRatio !== undefined && realUsageRatio >= triggerRatio;
   // 遥测缺失时的兜底：估算总量超预算。
   const triggeredByEstimate =
-    usageRatio === undefined && totalUsed >= historyBudget;
+    realUsageRatio === undefined && historyBudget > 0 && totalUsed >= historyBudget;
 
   const shouldRunActiveSummary = force && (reason === "manual" || reason === "budget_rescue");
 
@@ -242,6 +247,7 @@ function shouldTriggerCompaction(args: {
       shouldRunActiveSummary ||
       triggeredByColdResume,
     triggeredByRealUsage,
+    triggeredByEstimate,
     shouldRunActiveSummary,
     triggeredByColdResume,
   };
@@ -279,17 +285,17 @@ export function resolveEffectiveCompactionBudgets(args: {
   effectiveHistoryBudget: number;
   effectiveRawMessageBudget: number;
 } {
-  const effectiveHistoryBudget = Math.max(0, Math.min(
-    Math.floor(args.contextWindow), Math.floor(args.historyBudget),
-  ));
+  const safeWindow = sanitizeNonNegativeInt(args.contextWindow) ?? 0;
+  const safeHistoryBudget = sanitizeNonNegativeInt(args.historyBudget) ?? 0;
+  const effectiveHistoryBudget = Math.min(safeWindow, safeHistoryBudget);
   // Same default output allowance as the bounded summary request; no model/input changes.
-  const newSummaryTokenReserve = args.newSummaryTokenReserve ??
-    Math.min(8192, Math.max(1, Math.floor(args.contextWindow / 4)));
+  const defaultReserve = safeWindow > 0 ? Math.min(8192, Math.max(1, Math.floor(safeWindow / 4))) : 0;
+  const newSummaryTokenReserve = sanitizeNonNegativeInt(args.newSummaryTokenReserve) ?? defaultReserve;
   return {
     effectiveHistoryBudget,
     effectiveRawMessageBudget: Math.max(0, Math.min(
       RECENT_ORIGINAL_TOKEN_BUDGET,
-      effectiveHistoryBudget - Math.max(0, newSummaryTokenReserve),
+      effectiveHistoryBudget - newSummaryTokenReserve,
     )),
   };
 }
@@ -365,19 +371,39 @@ export function planCompression(input: CompressionInput): CompressionPlan {
     itemCount >= maxInputItems * INPUT_ITEM_TRIGGER_RATIO;
   const totalUsed = summaryTokens + coveredUserTokens + pendingTokens;
   const triggerRatio = resolveCompressionTriggerRatio(contextWindow);
+  const realUsageRatio = normalizeContextUsageRatio(realContextUsagePercent);
+  const validContextWindow =
+    typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0;
   // 压缩专用预算不改变 retention 的其他调用者。
-  const historyBudget = Math.floor(contextWindow * triggerRatio);
+  const historyBudget = validContextWindow ? Math.floor(contextWindow * triggerRatio) : 0;
   const rawMessageBudget = Math.max(0, historyBudget - summaryTokens);
+
+  if (!validContextWindow) {
+    return emptyPlan(startIndex, {
+      pendingMsgCount: pendingMsgs.length,
+      ...(maxInputItems !== undefined ? { itemCount, maxInputItems, triggeredByItemLimit: false } : {}),
+      totalUsed,
+      historyBudget: 0,
+      triggerRatio,
+      realUsageRatio,
+      triggeredByRealUsage: false,
+      triggeredByEstimate: false,
+      triggeredByColdResume: false,
+      shouldRunActiveSummary: false,
+      emptyReason: "not-triggered",
+    });
+  }
 
   // 3. 判断是否触发
   const {
     trigger,
     triggeredByRealUsage,
+    triggeredByEstimate,
     shouldRunActiveSummary,
     triggeredByColdResume,
   } = shouldTriggerCompaction({
     totalUsed, historyBudget, triggerRatio,
-    force, reason, realContextUsagePercent,
+    force, reason, realUsageRatio,
   });
   const diagnostics: CompressionPlanDiagnostics = {
     pendingMsgCount: pendingMsgs.length,
@@ -385,11 +411,9 @@ export function planCompression(input: CompressionInput): CompressionPlan {
     totalUsed,
     historyBudget,
     triggerRatio,
-    realUsageRatio: normalizeContextUsageRatio(realContextUsagePercent),
+    realUsageRatio,
     triggeredByRealUsage,
-    triggeredByEstimate:
-      normalizeContextUsageRatio(realContextUsagePercent) === undefined &&
-      totalUsed >= historyBudget,
+    triggeredByEstimate,
     triggeredByColdResume,
     shouldRunActiveSummary,
   };
@@ -402,9 +426,11 @@ export function planCompression(input: CompressionInput): CompressionPlan {
 
   // 所有触发共用 token 尾部预算；预算内也留出有意义的前缀，
   // 以支持手动触发及真实占用高于本地估算的场景。
+  const availableHistory = sanitizeNonNegativeInt(input.availableHistoryTokens);
   const { effectiveRawMessageBudget } = resolveEffectiveCompactionBudgets({
     contextWindow, triggerRatio,
-    historyBudget: Math.min(historyBudget, input.availableHistoryTokens ?? historyBudget), rawMessageBudget,
+    historyBudget: availableHistory !== undefined ? Math.min(historyBudget, availableHistory) : historyBudget,
+    rawMessageBudget,
     summaryTokens, newSummaryTokenReserve: input.newSummaryTokenReserve,
   });
   const minimumPrefixTokens = Math.min(1000, Math.floor(contextWindow * 0.1));

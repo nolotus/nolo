@@ -42,7 +42,7 @@ function statusLabel(view: AutomationZohoReadGrantStatusView): string {
       return "授权已撤销";
     case "ineligible":
       return view.reason === "agent_ineligible"
-        ? "仅私人 Agent 支持 Zoho 无人值守授权（默认 Nolo 不可用）"
+        ? "仅本人私人 Agent 或默认 Nolo 支持 Zoho 无人值守授权"
         : "当前任务类型不支持 Zoho 无人值守授权";
     default:
       return "尚未授权无人值守读取";

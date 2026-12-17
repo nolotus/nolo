@@ -117,11 +117,13 @@ export function collectStablePromptPrefix(
         .join("\n");
     }
     if (rawText) {
-      const boundary = Number(message.stable_prefix_chars);
-      const text =
-        Number.isFinite(boundary) && boundary > 0
-          ? rawText.slice(0, boundary)
-          : rawText;
+      const hasBoundary =
+        typeof message.stable_prefix_chars === "number" &&
+        Number.isFinite(message.stable_prefix_chars) &&
+        message.stable_prefix_chars >= 0;
+      const text = hasBoundary
+        ? rawText.slice(0, Math.floor(message.stable_prefix_chars as number))
+        : rawText;
       if (text.trim()) systemTexts.push(text.trim());
     }
   }
@@ -206,7 +208,7 @@ export function serializeToolsForCacheKey(tools: unknown): string {
 
 /** FNV-1a：与 contextCompiler 的前缀指纹同族，稳定且无依赖。 */
 export function stablePromptCacheKey(parts: unknown[], namespace: string): string {
-  const value = JSON.stringify(parts);
+  const value = JSON.stringify(canonicalizeJsonValue(parts)) ?? "[]";
   let hash = 0x811c9dc5;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);

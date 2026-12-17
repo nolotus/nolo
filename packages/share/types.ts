@@ -87,7 +87,7 @@ export const isShareType = (type: unknown): type is ShareType =>
   type === DataType.APP ||
   type === DataType.TABLE;
 
-export const SHARE_TYPE_LABELS: Record<ShareType, string> = {
+const SHARE_TYPE_LABELS: Record<ShareType, string> = {
   [DataType.DOC]: "文章",
   [DataType.DIALOG]: "对话",
   [DataType.APP]: "应用",

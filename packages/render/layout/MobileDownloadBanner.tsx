@@ -1,7 +1,7 @@
 // 文件路径: render/layout/MobileDownloadBanner.tsx
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
-import { useNavigate, useLocation } from "app-contracts/routing";
+import { useLocation } from "app-contracts/routing";
 import { Download as LuDownload, X as LuX } from "lucide-react";
 import { useIsMobile } from "app/hooks/useIsMobile";
 import { isDesktopApp } from "app-contracts/env";
@@ -9,7 +9,6 @@ import "./MobileDownloadBanner.css";
 
 export const MobileDownloadBanner: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile(768);
 
@@ -60,7 +59,9 @@ export const MobileDownloadBanner: React.FC = () => {
   };
 
   const handleNavigate = () => {
-    navigate("/downloads");
+    if (typeof window !== "undefined") {
+      window.location.assign("/downloads");
+    }
   };
 
   if (!visible) return null;

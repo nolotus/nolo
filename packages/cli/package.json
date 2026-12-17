@@ -26,6 +26,7 @@
     "agentPullCommand.ts",
     "agentRecordCommands.ts",
     "agentRecordHelpers.ts",
+    "agentSyncCredentialCommand.ts",
     "agentRunCommand.ts",
     "agentRunArgs.ts",
     "agentRunControl.ts",

@@ -75,6 +75,15 @@ export const isChunkLoadError = (error: unknown): boolean => {
  * Build a same-path URL with a one-shot cache-bust query so the next load
  * fetches fresh HTML/entry after a deploy (old tab → new hashed chunks 404).
  */
+const normalizeSameOriginPathname = (pathname: string): string => {
+  if (!pathname) return "/";
+  // Collapse leading repeated slashes (`//evil.com/x` -> `/evil.com/x`) so
+  // `location.assign` / `history.replaceState` can never interpret the path as a
+  // protocol-relative cross-origin URL.
+  const collapsed = pathname.replace(/^\/{2,}/, "/");
+  return collapsed.startsWith("/") ? collapsed : `/${collapsed}`;
+};
+
 export const buildChunkRecoveryHref = (
   location: Pick<Location, "pathname" | "search" | "hash">,
   nowMs: number = Date.now()
@@ -82,9 +91,11 @@ export const buildChunkRecoveryHref = (
   const params = new URLSearchParams(
     location.search.startsWith("?") ? location.search.slice(1) : location.search
   );
-  params.set(CHUNK_LOAD_CACHE_BUST_PARAM, String(nowMs));
+  const safeNowMs = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
+  params.set(CHUNK_LOAD_CACHE_BUST_PARAM, String(safeNowMs));
   const query = params.toString();
-  return `${location.pathname}${query ? `?${query}` : ""}${location.hash || ""}`;
+  const safePathname = normalizeSameOriginPathname(location.pathname);
+  return `${safePathname}${query ? `?${query}` : ""}${location.hash || ""}`;
 };
 
 /**
@@ -106,7 +117,8 @@ export const stripChunkRecoveryParam = (
     if (!params.has(CHUNK_LOAD_CACHE_BUST_PARAM)) return false;
     params.delete(CHUNK_LOAD_CACHE_BUST_PARAM);
     const nextSearch = params.toString();
-    const nextUrl = `${loc.pathname}${nextSearch ? `?${nextSearch}` : ""}${loc.hash || ""}`;
+    const safePathname = normalizeSameOriginPathname(loc.pathname);
+    const nextUrl = `${safePathname}${nextSearch ? `?${nextSearch}` : ""}${loc.hash || ""}`;
     win.history?.replaceState?.(win.history.state, "", nextUrl);
     return true;
   } catch {

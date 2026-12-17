@@ -70,15 +70,15 @@ export function lazyHandler<
 >(
   loader: () => Promise<T>,
   handlerKey: K,
-): (req: Request) => Promise<Response> {
-  return async (req: Request) => {
+): (req: Request, params?: Record<string, string>) => Promise<Response> {
+  return async (req: Request, params?: Record<string, string>) => {
     const mod = await loader();
     const handler = mod[handlerKey] as
-      | ((req: Request) => Promise<Response> | Response)
+      | ((req: Request, params?: Record<string, string>) => Promise<Response> | Response)
       | undefined;
     if (!handler) {
       throw new Error(`lazyHandler: handler '${String(handlerKey)}' not found in module`);
     }
-    return handler(req);
+    return handler(req, params);
   };
 }

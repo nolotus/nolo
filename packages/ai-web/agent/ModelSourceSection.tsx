@@ -89,6 +89,7 @@ const COPILOT_CLI_MODELS = [
   { value: "gemini-3.6-flash", label: "Gemini 3.6 Flash" },
   { value: "gemini-3.1-pro", label: "Gemini 3.1 Pro" },
   { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+  { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
   { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
   { value: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
@@ -117,6 +118,7 @@ const GEMINI_CLI_MODELS = [
 
 const CODEX_CLI_MODELS = [
   { value: "", label: "默认" },
+  { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
   { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
   { value: "gpt-6-astra", label: "GPT-6 Astra" },

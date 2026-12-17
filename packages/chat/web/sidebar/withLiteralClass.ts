@@ -1,1 +1,0 @@
-export { withLiteralClass } from "../withLiteralClass";

@@ -13,7 +13,7 @@ export type MessagePart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
 
-export interface ToolCallFunction {
+interface ToolCallFunction {
   name: string;
   arguments: string;
 }
@@ -62,7 +62,7 @@ export function serializeAgentRunMessages(messages: OpenAIMessage[]): OpenAIMess
   });
 }
 
-export const isValidMessagePart = (part: any): part is MessagePart => {
+const isValidMessagePart = (part: any): part is MessagePart => {
   if (!part || typeof part !== "object") return false;
   if (part.type === "text") return typeof part.text === "string";
   if (part.type === "image_url") {

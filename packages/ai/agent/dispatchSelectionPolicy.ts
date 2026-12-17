@@ -52,8 +52,8 @@ const MODEL_TIERS: ReadonlyArray<{
 }> = [
   {
     tier: "extreme",
-    models: ["Claude Fable 5.1/5.2、Opus 5.5", "GPT-6/6.2 Astra", "Gemini 4 Neon/Carbon"],
-    pattern: /^(?:gpt-6(?:[.-]2)?-astra|claude-(?:fable-5[.-][12]|opus-5[.-]5)|gemini-4-(?:neon|carbon))(?:$|[-@])/,
+    models: ["Claude Fable 5.1/5.2、Opus 5.5", "GPT-6/6.2/6.3 Astra", "Gemini 4 Neon/Carbon"],
+    pattern: /^(?:gpt-6(?:[.-][23])?-astra|claude-(?:fable-5[.-][12]|opus-5[.-]5)|gemini-4-(?:neon|carbon))(?:$|[-@])/,
   },
   {
     tier: "complex",

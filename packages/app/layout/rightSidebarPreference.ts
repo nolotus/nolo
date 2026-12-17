@@ -45,6 +45,7 @@ const commit = (): void => {
 
 export function setRightSidebarPreferredWidth(width: number): void {
   if (!Number.isFinite(width)) return;
+  hydrate();
   const clamped = clampPreferredWidth(width);
   if (cachedWidth === clamped) return;
   cachedWidth = clamped;
@@ -81,9 +82,9 @@ export function useRightSidebarPreferredWidth(): number {
   );
 }
 
-export function resetRightSidebarPreferenceForTests(): void {
+export function resetRightSidebarPreferenceForTests(options?: { resetHydrated?: boolean }): void {
   cachedWidth = DEFAULT_RIGHT_SIDEBAR_WIDTH;
-  hydrated = true;
+  hydrated = !options?.resetHydrated;
   if (typeof localStorage !== "undefined") {
     try {
       localStorage.removeItem(STORAGE_KEY);

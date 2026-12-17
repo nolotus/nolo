@@ -7,7 +7,7 @@ import type {
 export const CLI_AUTHORITY_BROKER_PROTOCOL_VERSION = 2;
 export const MAX_BROKER_ITERATE_PAGE_LIMIT = 1000;
 
-export const dialogTurnBrokerMethods = {
+const dialogTurnBrokerMethods = {
   dialogTurnGetState: "getDialogTurnState",
   dialogTurnBegin: "beginDialogTurn",
   dialogTurnHeartbeat: "heartbeatDialogTurn",
@@ -72,3 +72,22 @@ export type CliAuthorityBrokerErrorResponse = {
 export type CliAuthorityBrokerResponse =
   | CliAuthorityBrokerSuccessResponse
   | CliAuthorityBrokerErrorResponse;
+
+export type CliAuthorityBrokerEndpointTarget =
+  | { kind: "unix"; path: string }
+  | { kind: "tcp"; host: string; port: number };
+
+export function resolveCliAuthorityBrokerTarget(endpoint: string): CliAuthorityBrokerEndpointTarget {
+  if (endpoint.startsWith("unix://")) {
+    return { kind: "unix", path: endpoint.slice("unix://".length) };
+  }
+  if (endpoint.startsWith("tcp://")) {
+    const url = new URL(endpoint);
+    return {
+      kind: "tcp",
+      host: url.hostname,
+      port: Number(url.port),
+    };
+  }
+  throw new Error(`Unsupported CLI authority broker endpoint: ${endpoint}`);
+}

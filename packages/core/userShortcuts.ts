@@ -7,7 +7,6 @@ export const USER_SHORTCUTS_PATH = "/api/v1/users/me/shortcuts";
 export const USER_SHORTCUTS_MAX_ITEMS = 12;
 export const USER_SHORTCUTS_DB_KEY_PREFIX = "user-shortcuts:";
 
-export const USER_SHORTCUT_TYPES = ["agent", "page", "table", "app", "dialog"] as const;
 
 export interface UserShortcutIcon {
   kind: "emoji" | "lucide";

@@ -92,12 +92,6 @@ export const searchGoogleWebInputSchema = v.object({
   ),
 });
 
-export type SearchGoogleScholarInput = v.InferOutput<
-  typeof searchGoogleScholarInputSchema
->;
-export type SearchGoogleWebInput = v.InferOutput<
-  typeof searchGoogleWebInputSchema
->;
 
 export const SERPAPI_TOOLS_SCHEMA = [
   buildFunctionToolSchema({

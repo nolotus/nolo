@@ -14,6 +14,7 @@
  */
 
 import { authRoutes } from "core/authRoutes";
+import { isRecord } from "core/isRecord";
 
 /** Only the non-token-derived profile fields the server returns here. */
 export interface AccountProfileUpdate {
@@ -30,6 +31,7 @@ export interface AccountProfileGptProAccess {
   source?: string;
   sourceTxId?: string;
   grantedAt?: number;
+  expiresAt?: number;
   updatedAt?: number;
 }
 
@@ -49,7 +51,7 @@ export interface FetchAccountProfileInput {
 export async function fetchAccountProfile(
   input: FetchAccountProfileInput
 ): Promise<AccountProfileUpdate> {
-  const serverUrl = input.serverUrl?.trim();
+  const serverUrl = input.serverUrl?.trim().replace(/\/+$/, "");
   const token = input.token?.trim();
   const userId = input.userId?.trim();
   if (!serverUrl || !token || !userId) {
@@ -70,16 +72,20 @@ export async function fetchAccountProfile(
     throw new Error(`profile_fetch_failed: ${response.status} ${errorText}`);
   }
 
-  const profileData: {
-    balance?: number;
-    gptProAccess?: AccountProfileGptProAccess;
-    adminPermissions?: Record<string, unknown>;
-  } = await response.json().catch(() => ({}));
+  const rawPayload: unknown = await response.json().catch(() => ({}));
+  const profileData = isRecord(rawPayload) ? rawPayload : {};
 
   return {
     userId,
-    balance: profileData.balance,
-    gptProAccess: profileData.gptProAccess,
-    adminPermissions: profileData.adminPermissions,
+    balance:
+      typeof profileData.balance === "number" && Number.isFinite(profileData.balance)
+        ? profileData.balance
+        : undefined,
+    gptProAccess: isRecord(profileData.gptProAccess)
+      ? (profileData.gptProAccess as AccountProfileGptProAccess)
+      : undefined,
+    adminPermissions: isRecord(profileData.adminPermissions)
+      ? profileData.adminPermissions
+      : undefined,
   };
 }

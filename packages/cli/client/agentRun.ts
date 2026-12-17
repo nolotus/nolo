@@ -1836,9 +1836,16 @@ export function describeLocalRunFailure(
       message.replace(/\s*\(PLATFORM_LLM_BUSY\)\s*$/, ""),
     );
     const cleanedBusyDetail = busyDetail ? stripDebugNoise(busyDetail) : undefined;
+    const alreadyOnPlatformProxy =
+      PLATFORM_TRANSPORT_RE.test(message) ||
+      (cleanedBusyDetail !== undefined &&
+        /^(?:cloudflare|runinfra|nolo|fireworks)\b/i.test(cleanedBusyDetail));
+    const retryActionHint = alreadyOnPlatformProxy
+      ? "Retry shortly or switch to another model."
+      : `Retry shortly, ${SERVER_FALLBACK_HINT}`;
     return (
       `${RUN_UNAVAILABLE_PREFIX} 服务器紧张${shown !== "服务器紧张" ? ` (${shown})` : ""} (PLATFORM_LLM_BUSY)${cleanedBusyDetail ? `: ${cleanedBusyDetail}` : ""}. ${NO_FALLBACK} ` +
-      `平台模型上游繁忙，稍后重试或换个模型。Retry shortly, ${SERVER_FALLBACK_HINT}\n`
+      `平台模型上游繁忙，稍后重试或换个模型。${retryActionHint}\n`
     );
   }
 
@@ -2199,6 +2206,7 @@ async function runHttpAgentTurn(
           : {}),
         ...(subjectRefs ? { subjectRefs } : {}),
         ...(blockedToolNames !== undefined ? { blockedToolNames } : {}),
+        ...(options.unattended ? { unattended: true } : {}),
         ...(allowedToolNames !== undefined ? { allowedToolNames } : {}),
         ...(options.runtimeToolPolicyOverride
           ? { runtimeToolPolicyOverride: options.runtimeToolPolicyOverride }
@@ -2539,6 +2547,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
     blockedToolNames !== undefined ||
     options.runtimeToolPolicyOverride ||
     options.parentWakeOnTerminal ||
+    options.unattended ||
     options.dialogAgentMode
       ? {
           ...(subjectRefs ? { subjectRefs } : {}),
@@ -2547,6 +2556,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
             : {}),
           ...(allowedToolNames !== undefined ? { allowedToolNames } : {}),
           ...(blockedToolNames !== undefined ? { blockedToolNames } : {}),
+          ...(options.unattended ? { unattended: true } : {}),
           ...(options.runtimeToolPolicyOverride
             ? { runtimeToolPolicyOverride: options.runtimeToolPolicyOverride }
             : {}),

@@ -36,6 +36,9 @@ export type OccupancyBaseline = {
   generated: number;
 };
 
+const safeNonNegative = (value: number): number =>
+  Number.isFinite(value) && value > 0 ? value : 0;
+
 /** Provider input precedes its answer; retain that answer and subsequent content as increments. */
 export function advanceContextOccupancy(previous: OccupancyBaseline | undefined, input: {
   key: string | null | undefined;
@@ -44,25 +47,26 @@ export function advanceContextOccupancy(previous: OccupancyBaseline | undefined,
   messages: readonly { role?: string; content?: unknown }[];
   systemAndTools: string;
 }) {
+  const safeHistory = safeNonNegative(input.history);
   const changed = !previous || previous.key !== input.key ||
     previous.authority?.observedAt !== input.authority?.observedAt ||
     previous.authority?.inputTokens !== input.authority?.inputTokens;
   const baselineHistory = changed && input.authority
-    ? historyTokensBeforeLatestAssistant(input.messages)
-    : input.history;
+    ? safeNonNegative(historyTokensBeforeLatestAssistant(input.messages))
+    : safeHistory;
   const baseline: OccupancyBaseline = changed
     ? {
       key: input.key,
       authority: input.authority,
       history: baselineHistory,
-      generated: Math.max(0, input.history - baselineHistory),
+      generated: Math.max(0, safeHistory - baselineHistory),
     }
-    : { ...previous, generated: Math.max(previous.generated, input.history - previous.history) };
+    : { ...previous, generated: Math.max(previous.generated, safeHistory - previous.history) };
   return {
     baseline,
     occupancy: resolveOccupancy({
       authoritativeInput: input.authority?.inputTokens,
-      baselineEstimate: estimateTokenCount(input.systemAndTools) + input.history,
+      baselineEstimate: estimateTokenCount(input.systemAndTools) + safeHistory,
       generatedSinceAuthority: baseline.generated,
     }),
   };

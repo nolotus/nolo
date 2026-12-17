@@ -18,6 +18,9 @@ export const CORE_API_PATHS = Object.freeze({
   internalInlineFile: "/api/v1/internal/file/inline-content/:id",
   internalChatCallPlan: "/api/internal/chat/call-plan",
   internalChatAvailability: "/api/internal/chat/availability",
+  internalWorkersPromote: "/api/internal/workers/promote",
+  internalWorkersDemote: "/api/internal/workers/demote",
+  internalDrain: "/api/internal/drain",
   ciDeployAlert: "/api/ci/deploy-alert",
 } as const);
 
@@ -159,6 +162,30 @@ export const internalChatAvailabilityContract = defineApiContract({
   output: LooseRecord,
 });
 
+export const internalWorkersPromoteContract = defineApiContract({
+  method: "POST",
+  path: CORE_API_PATHS.internalWorkersPromote,
+  auth: "required",
+  input: OptionalRecord,
+  output: LooseRecord,
+});
+
+export const internalWorkersDemoteContract = defineApiContract({
+  method: "POST",
+  path: CORE_API_PATHS.internalWorkersDemote,
+  auth: "required",
+  input: OptionalRecord,
+  output: LooseRecord,
+});
+
+export const internalDrainContract = defineApiContract({
+  method: "POST",
+  path: CORE_API_PATHS.internalDrain,
+  auth: "required",
+  input: OptionalRecord,
+  output: LooseRecord,
+});
+
 export const ciDeployAlertContract = defineApiContract({
   method: "POST",
   path: CORE_API_PATHS.ciDeployAlert,
@@ -181,5 +208,8 @@ export const CORE_API_CONTRACTS = Object.freeze([
   internalInlineFileContract,
   internalChatCallPlanContract,
   internalChatAvailabilityContract,
+  internalWorkersPromoteContract,
+  internalWorkersDemoteContract,
+  internalDrainContract,
   ciDeployAlertContract,
 ] as const);

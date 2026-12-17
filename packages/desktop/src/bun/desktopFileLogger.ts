@@ -8,16 +8,16 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 
-export const DEFAULT_DESKTOP_LOG_MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
-export const DEFAULT_DESKTOP_LOG_MAX_BACKUPS = 2;
+const DEFAULT_DESKTOP_LOG_MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
+const DEFAULT_DESKTOP_LOG_MAX_BACKUPS = 2;
 
-export type DesktopFileLogWriterOptions = {
+type DesktopFileLogWriterOptions = {
   logPath: string;
   maxBytes?: number;
   maxBackups?: number;
 };
 
-export function rotateDesktopLogFile(logPath: string, maxBackups: number): void {
+function rotateDesktopLogFile(logPath: string, maxBackups: number): void {
   if (maxBackups <= 0) {
     rmSync(logPath, { force: true });
     return;

@@ -52,11 +52,12 @@ export function redactXhsSensitiveValue(value: unknown): unknown {
  * Useful for assertions in tests.
  */
 export function containsSensitiveValue(text: string): boolean {
+  XHS_COOKIE_PATTERN.lastIndex = 0;
   if (XHS_COOKIE_PATTERN.test(text)) {
-    // Reset regex state for subsequent calls
     XHS_COOKIE_PATTERN.lastIndex = 0;
     return true;
   }
+  XHS_URL_TOKEN_PATTERN.lastIndex = 0;
   if (XHS_URL_TOKEN_PATTERN.test(text)) {
     XHS_URL_TOKEN_PATTERN.lastIndex = 0;
     return true;

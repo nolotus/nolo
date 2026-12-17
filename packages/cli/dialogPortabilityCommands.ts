@@ -147,6 +147,7 @@ export async function runDialogImportCommand(
   };
 
   let batchId: string | null = null;
+  let batchFinished = false;
   let imported = 0;
   let updated = 0;
   let messages = 0;
@@ -206,6 +207,7 @@ export async function runDialogImportCommand(
       if (!finishRes.ok) {
         throw new Error(`Import finish failed (HTTP ${finishRes.status})`);
       }
+      batchFinished = true;
     }
 
     if (parsed.memories.length > 0) {
@@ -243,7 +245,7 @@ export async function runDialogImportCommand(
     );
     return 0;
   } catch (err) {
-    if (batchId) {
+    if (batchId && !batchFinished) {
       await fetchFn(`${conn.serverUrl}${CHAT_PORTABILITY_API_PATHS.import}`, {
         method: "POST",
         headers,
