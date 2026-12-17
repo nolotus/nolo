@@ -13,7 +13,17 @@ export const APP_RUNTIME_MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 export const APP_RUNTIME_MAX_CONCURRENT_REQUESTS = 8;
 export const APP_RUNTIME_DEFAULT_TIMEOUT_MS = 15_000;
 
-export const APP_RUNTIME_RESOURCE_KINDS = ["table", "page", "attachment", "agent", "space", "auth", "ai"] as const;
+export const APP_RUNTIME_RESOURCE_KINDS = [
+  "table",
+  "page",
+  "attachment",
+  "agent",
+  "space",
+  "auth",
+  "ai",
+  "secret",
+  "egress",
+] as const;
 export type AppRuntimeResourceKind = (typeof APP_RUNTIME_RESOURCE_KINDS)[number];
 
 export const APP_TABLE_SDK_OPERATIONS = [
@@ -44,6 +54,12 @@ export type AppAuthSdkOperation = (typeof APP_AUTH_SDK_OPERATIONS)[number];
 export const APP_AI_SDK_OPERATIONS = ["complete", "stream"] as const;
 export type AppAiSdkOperation = (typeof APP_AI_SDK_OPERATIONS)[number];
 
+export const APP_SECRET_SDK_OPERATIONS = ["status", "set", "delete"] as const;
+export type AppSecretSdkOperation = (typeof APP_SECRET_SDK_OPERATIONS)[number];
+
+export const APP_EGRESS_SDK_OPERATIONS = ["fetch"] as const;
+export type AppEgressSdkOperation = (typeof APP_EGRESS_SDK_OPERATIONS)[number];
+
 export type AppSdkOperation =
   | AppTableSdkOperation
   | AppPageSdkOperation
@@ -51,7 +67,9 @@ export type AppSdkOperation =
   | AppSpaceSdkOperation
   | AppAgentSdkOperation
   | AppAuthSdkOperation
-  | AppAiSdkOperation;
+  | AppAiSdkOperation
+  | AppSecretSdkOperation
+  | AppEgressSdkOperation;
 
 export const APP_TABLE_SDK_TO_MANIFEST_OP: Readonly<Record<AppTableSdkOperation, string>> = {
   describe: "schema_read",
@@ -86,6 +104,8 @@ const ALL_SDK_OPERATIONS = [
   ...APP_AGENT_SDK_OPERATIONS,
   ...APP_AUTH_SDK_OPERATIONS,
   ...APP_AI_SDK_OPERATIONS,
+  ...APP_SECRET_SDK_OPERATIONS,
+  ...APP_EGRESS_SDK_OPERATIONS,
 ] as const;
 
 export const AppRuntimeRequestEnvelopeSchema = v.strictObject({

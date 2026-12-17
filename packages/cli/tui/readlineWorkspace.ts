@@ -4432,9 +4432,9 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       columns: () => (output as { columns?: number }).columns ?? 80,
     });
     const activeHostApprovalPrompt = hostApprovalPrompt;
-    unregisterHostApprovalRenderer = registerHostApprovalRenderer(async (card) => {
+    unregisterHostApprovalRenderer = registerHostApprovalRenderer(async (card, context) => {
       if (state.unattendedMode === true) return "deny";
-      return activeHostApprovalPrompt.awaitHostApproval(card);
+      return activeHostApprovalPrompt.awaitHostApproval(card, context);
     });
     try {
       onGraphicsData = createWorkspaceInputStream((text) => graphicsRuntime!.filterInput(text), onData);

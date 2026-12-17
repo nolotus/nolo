@@ -86,6 +86,8 @@ export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
   { mcpTool: "space_items_move", domain: "space", cli: ["space", "move"], exemptReason: "Atomic Space item move exposed via Space CRUD API, CLI, and MCP" },
   { mcpTool: "space_items_unlink", domain: "space", cli: ["space", "unlink"], exemptReason: "Atomic Space item unlink exposed via Space CRUD API, CLI, and MCP" },
   { mcpTool: "space_items_delete", domain: "space", cli: ["space", "delete-items"], exemptReason: "Atomic Space item delete exposed via Space CRUD API, CLI, and MCP" },
+  { mcpTool: "space_upload_file", domain: "space", cli: ["space", "upload"], exemptReason: "Web uploads files via Space/File upload UI; CLI parity is `nolo space upload`." },
+  { mcpTool: "space_create_upload_url", domain: "space", cli: ["space", "upload"], exemptReason: "Web uploads files via Space/File upload UI; CLI parity is `nolo space upload` (two-stage direct binary upload up to 128 MiB)." },
 
   // ─── Profile (1) ───
   {

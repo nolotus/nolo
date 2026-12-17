@@ -61,6 +61,8 @@ export const normalizeMemoryScope = (raw?: string | null): string => {
   return trimmed.length > 0 ? trimmed : GLOBAL_MEMORY_SCOPE;
 };
 
+const CANONICAL_RESTRICTED_SCOPE_RE = /^(project|machine):[a-z0-9][a-z0-9._-]{1,63}$/;
+
 export const resolveStateScope = (state: MemoryStateVNext): string => {
   if (typeof state.scope === "string" && state.scope.trim().length > 0) {
     return normalizeMemoryScope(state.scope);
@@ -68,7 +70,10 @@ export const resolveStateScope = (state: MemoryStateVNext): string => {
   if (state.value && typeof state.value === "object" && !Array.isArray(state.value)) {
     const valScope = (state.value as Record<string, unknown>).scope;
     if (typeof valScope === "string" && valScope.trim().length > 0) {
-      return normalizeMemoryScope(valScope);
+      const normalized = normalizeMemoryScope(valScope);
+      if (normalized === GLOBAL_MEMORY_SCOPE || CANONICAL_RESTRICTED_SCOPE_RE.test(normalized)) {
+        return normalized;
+      }
     }
   }
   return GLOBAL_MEMORY_SCOPE;

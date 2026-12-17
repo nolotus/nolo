@@ -124,6 +124,8 @@ function activatePort(port: MessagePort, runtimeMeta: NoloAppRuntimeMeta | null)
     auth: inner.auth,
     ai: inner.ai,
     assets: inner.assets,
+    secrets: inner.secrets,
+    egress: inner.egress,
     table: inner.table,
     page: inner.page,
     attachment: inner.attachment,

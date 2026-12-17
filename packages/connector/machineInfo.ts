@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { arch, freemem, hostname, homedir, loadavg, platform, totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
 
@@ -204,6 +204,68 @@ export function detectMachineNodeKind(
   return "server";
 }
 
+
+function isExistingDirectoryPath(dirPath: string): boolean {
+  try {
+    return statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function detectDefaultWorkspacePath(
+  env: Record<string, string | undefined> = process.env,
+  deps?: {
+    cwd?: () => string;
+    homedir?: () => string;
+    isDirectory?: (dirPath: string) => boolean;
+  },
+): string | undefined {
+  const checkDir = deps?.isDirectory ?? isExistingDirectoryPath;
+  // NOLO_CONNECTOR_WORKDIR is the host-configured boundary; never advertise an outside fallback if it is missing.
+  const hostConfigured = typeof env.NOLO_CONNECTOR_WORKDIR === "string"
+    ? env.NOLO_CONNECTOR_WORKDIR.trim()
+    : "";
+  if (hostConfigured) {
+    try {
+      const normalized = resolvePath(hostConfigured);
+      return checkDir(normalized) ? normalized : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const rawCandidates: Array<string | undefined> = [
+    env.NOLO_AGENT_WORKDIR,
+  ];
+  try {
+    rawCandidates.push((deps?.cwd ?? process.cwd)());
+  } catch {
+    // ignore deleted/inaccessible cwd
+  }
+  rawCandidates.push(env.HOME, env.USERPROFILE);
+  try {
+    rawCandidates.push((deps?.homedir ?? homedir)());
+  } catch {
+    // ignore homedir lookup errors
+  }
+  const seen = new Set<string>();
+  for (const raw of rawCandidates) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) continue;
+    let normalized: string;
+    try {
+      normalized = resolvePath(trimmed);
+    } catch {
+      continue;
+    }
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    if (checkDir(normalized)) return normalized;
+  }
+  return undefined;
+}
+
 export function detectMachineInfo(overrides?: {
   machineId?: string;
   name?: string;
@@ -211,6 +273,7 @@ export function detectMachineInfo(overrides?: {
   nodeKind?: MachineNodeKind;
   probeLaunchable?: boolean;
   includeTelemetry?: boolean;
+  defaultWorkspacePath?: string;
 }): MachineHeartbeat {
   return {
     machineId: overrides?.machineId ?? resolveMachineId(),
@@ -223,5 +286,9 @@ export function detectMachineInfo(overrides?: {
       probeLaunchable: overrides?.probeLaunchable,
     }),
     ...(overrides?.includeTelemetry === false ? {} : { telemetry: sampleMachineResourceTelemetry() }),
+    ...(() => {
+      const defaultWorkspacePath = overrides?.defaultWorkspacePath ?? detectDefaultWorkspacePath();
+      return defaultWorkspacePath ? { defaultWorkspacePath } : {};
+    })(),
   };
 }

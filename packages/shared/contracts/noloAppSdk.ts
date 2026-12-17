@@ -357,6 +357,58 @@ export interface NoloAuthClient {
   getUser(options?: NoloSdkCallOptions): Promise<NoloAppUser | null>;
 }
 
+export interface NoloSecretSlotStatus {
+  slot: string;
+  label?: string;
+  description?: string;
+  required: boolean;
+  configured: boolean;
+  maskedPreview?: string;
+  updatedAt?: number;
+}
+
+export interface NoloSecretsStatusResult {
+  slots: NoloSecretSlotStatus[];
+}
+
+export interface NoloSecretMutationResult {
+  slot: string;
+  configured: boolean;
+  maskedPreview?: string;
+  updatedAt?: number;
+  deleted?: boolean;
+}
+
+export interface NoloSecretsClient {
+  status(options?: NoloSdkCallOptions): Promise<NoloSecretsStatusResult>;
+  set(slot: string, value: string, options?: NoloSdkCallOptions): Promise<NoloSecretMutationResult>;
+  delete(slot: string, options?: NoloSdkCallOptions): Promise<NoloSecretMutationResult>;
+}
+
+export interface NoloEgressFetchParams {
+  path: string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+  body?: string | Record<string, unknown>;
+}
+
+export interface NoloEgressFetchResult<T = unknown> {
+  status: number;
+  ok: boolean;
+  headers: Record<string, string>;
+  body: string;
+  json?: T;
+}
+
+export interface NoloEgressClient {
+  fetch<T = unknown>(
+    endpointAlias: string,
+    params: NoloEgressFetchParams,
+    options?: NoloSdkCallOptions,
+  ): Promise<NoloEgressFetchResult<T>>;
+}
+
 export interface NoloAppRuntimeMeta {
   readonly appId: string;
   readonly deploymentId?: string;
@@ -379,6 +431,8 @@ export interface NoloAppSdk {
   auth: NoloAuthClient;
   ai: NoloAiClient;
   assets: NoloAssetsClient;
+  secrets: NoloSecretsClient;
+  egress: NoloEgressClient;
   table(alias: string): NoloTableClient;
   page(alias: string): NoloPageClient;
   attachment(alias: string): NoloAttachmentClient;
@@ -704,6 +758,27 @@ export function createNoloAppSdk(config: {
     auth: {
       getUser: (options) =>
         transport.invoke<NoloAppUser | null>("self", "getUser", {}, { ...options, resourceKind: "auth" }),
+    },
+    secrets: {
+      status: (options) =>
+        transport.invoke<NoloSecretsStatusResult>("all", "status", {}, { ...options, resourceKind: "secret" }),
+      set: (slot, value, options) =>
+        transport.invoke<NoloSecretMutationResult>(slot, "set", { value }, { ...options, resourceKind: "secret" }),
+      delete: (slot, options) =>
+        transport.invoke<NoloSecretMutationResult>(slot, "delete", {}, { ...options, resourceKind: "secret" }),
+    },
+    egress: {
+      fetch: <T = unknown>(
+        endpointAlias: string,
+        params: NoloEgressFetchParams,
+        options?: NoloSdkCallOptions,
+      ) =>
+        transport.invoke<NoloEgressFetchResult<T>>(
+          endpointAlias,
+          "fetch",
+          params as unknown as Record<string, unknown>,
+          { ...options, resourceKind: "egress" },
+        ),
     },
     ai: {
       complete: (params, options) => {

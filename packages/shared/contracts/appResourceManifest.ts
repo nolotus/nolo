@@ -9,6 +9,15 @@ export const APP_MANIFEST_FILENAME = "nolo.app.json";
 export const APP_MANIFEST_MAX_BYTES = 64 * 1024;
 export const APP_MANIFEST_MAX_RESOURCES = 32;
 export const APP_MANIFEST_MAX_SSR_PREFETCH = 8;
+export const APP_MANIFEST_MAX_SECRETS = 16;
+export const APP_MANIFEST_MAX_EGRESS = 16;
+export const APP_EGRESS_ALLOWED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+export type AppEgressMethod = (typeof APP_EGRESS_ALLOWED_METHODS)[number];
+export const APP_EGRESS_MAX_PATHS = 16;
+export const APP_EGRESS_MAX_SECRETS_PER_ENDPOINT = 8;
+export const APP_EGRESS_MAX_TIMEOUT_MS = 15_000;
+const EGRESS_PUBLIC_HOSTNAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const EGRESS_IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 export const APP_MANIFEST_DESCRIPTION_MAX_LENGTH = 512;
 export const APP_MANIFEST_ALIAS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 
@@ -311,6 +320,84 @@ export function sanitizeAppBranding(input?: {
   };
 }
 
+export function isValidHttpsEgressOrigin(raw: string): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed !== raw || /[\x00-\x1f\x7f\s]/.test(trimmed)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.pathname !== "/" || parsed.search || parsed.hash) return false;
+  if (trimmed.endsWith("/") || trimmed !== parsed.origin) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === "localhost" || host.includes("*") || host.includes(":") || EGRESS_IPV4_RE.test(host)) {
+    return false;
+  }
+  return EGRESS_PUBLIC_HOSTNAME_RE.test(host);
+}
+
+export function isValidEgressPathPattern(raw: string): boolean {
+  if (typeof raw !== "string") return false;
+  if (raw.length < 1 || raw.length > 256) return false;
+  if (!raw.startsWith("/")) return false;
+  if (/[\x00-\x1f\x7f\s?#\\]/.test(raw)) return false;
+  const segments = raw.split("/");
+  if (segments.some((seg) => seg === "." || seg === "..")) return false;
+  const starIdx = raw.indexOf("*");
+  if (starIdx !== -1 && (starIdx !== raw.length - 1 || !raw.endsWith("/*"))) {
+    return false;
+  }
+  return true;
+}
+
+export const AppSecretSlotManifestSchema = v.strictObject({
+  label: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(80))),
+  description: v.optional(v.pipe(v.string(), v.maxLength(256))),
+  required: v.optional(v.boolean()),
+});
+export type AppSecretSlotManifest = v.InferOutput<typeof AppSecretSlotManifestSchema>;
+
+export const AppEgressEndpointManifestSchema = v.strictObject({
+  origin: v.pipe(
+    v.string(),
+    v.check(
+      isValidHttpsEgressOrigin,
+      "egress origin must be a bare https:// public domain origin without path, query, credentials, or IP literal",
+    ),
+  ),
+  allowedPaths: v.pipe(
+    v.array(
+      v.pipe(
+        v.string(),
+        v.check(isValidEgressPathPattern, "allowedPaths entries must start with '/', contain no '..' or query, and only allow trailing '/*'"),
+      ),
+    ),
+    v.minLength(1),
+    v.maxLength(APP_EGRESS_MAX_PATHS),
+  ),
+  allowedMethods: v.pipe(
+    v.array(v.picklist(APP_EGRESS_ALLOWED_METHODS)),
+    v.minLength(1),
+    v.maxLength(APP_EGRESS_ALLOWED_METHODS.length),
+    v.check((methods) => new Set(methods).size === methods.length, "allowedMethods must not contain duplicates"),
+  ),
+  allowedSecrets: v.optional(
+    v.pipe(
+      v.array(ManifestAliasSchema),
+      v.maxLength(APP_EGRESS_MAX_SECRETS_PER_ENDPOINT),
+      v.check((slots) => new Set(slots).size === slots.length, "allowedSecrets must not contain duplicates"),
+    ),
+  ),
+  timeoutMs: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1000), v.maxValue(APP_EGRESS_MAX_TIMEOUT_MS))),
+  description: v.optional(v.pipe(v.string(), v.maxLength(256))),
+});
+export type AppEgressEndpointManifest = v.InferOutput<typeof AppEgressEndpointManifestSchema>;
+
 export const AppResourceManifestSchema = v.strictObject({
   version: v.literal(1),
   name: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256))),
@@ -348,6 +435,32 @@ export const AppResourceManifestSchema = v.strictObject({
     v.check(
       (resources) => Object.keys(resources).length <= APP_MANIFEST_MAX_RESOURCES,
       `resources cannot exceed ${APP_MANIFEST_MAX_RESOURCES} aliases`,
+    ),
+  ),
+  /**
+   * User-owned per-app secret slots stored encrypted in the platform vault.
+   * Plaintext values are never readable by the App frontend.
+   */
+  secrets: v.optional(
+    v.pipe(
+      v.record(ManifestAliasSchema, AppSecretSlotManifestSchema),
+      v.check(
+        (secrets) => Object.keys(secrets).length <= APP_MANIFEST_MAX_SECRETS,
+        `secrets cannot exceed ${APP_MANIFEST_MAX_SECRETS} slots`,
+      ),
+    ),
+  ),
+  /**
+   * Declarative HTTPS egress endpoints allowed through the platform controlled proxy.
+   * Secret placeholders (`{{secret:<slot>}}`) are injected strictly server-side for the signed-in caller.
+   */
+  egress: v.optional(
+    v.pipe(
+      v.record(ManifestAliasSchema, AppEgressEndpointManifestSchema),
+      v.check(
+        (egress) => Object.keys(egress).length <= APP_MANIFEST_MAX_EGRESS,
+        `egress cannot exceed ${APP_MANIFEST_MAX_EGRESS} endpoints`,
+      ),
     ),
   ),
 });
@@ -419,31 +532,55 @@ export function validateSsrPrefetchAliases(manifest: {
   return issues;
 }
 
+function validateEgressAllowedSecrets(manifest: {
+  secrets?: Record<string, unknown>;
+  egress?: Record<string, { allowedSecrets?: readonly string[] }>;
+}): ManifestValidationIssue[] {
+  const issues: ManifestValidationIssue[] = [];
+  const declaredSecrets = manifest.secrets ?? {};
+  for (const [endpointAlias, endpoint] of Object.entries(manifest.egress ?? {})) {
+    (endpoint.allowedSecrets ?? []).forEach((slot, index) => {
+      if (!Object.prototype.hasOwnProperty.call(declaredSecrets, slot)) {
+        issues.push({
+          path: `egress.${endpointAlias}.allowedSecrets.${index}`,
+          message: `egress.${endpointAlias} references undeclared secret slot "${slot}"`,
+        });
+      }
+    });
+  }
+  return issues;
+}
+
 export function validateAppResourceManifestObject(input: unknown): ParseAppResourceManifestResult {
   if (input && typeof input === "object" && !Array.isArray(input)) {
-    const rawResources = (input as Record<string, unknown>).resources;
-    if (rawResources && typeof rawResources === "object" && !Array.isArray(rawResources)) {
-      for (const key of Object.getOwnPropertyNames(rawResources)) {
-        if (FORBIDDEN_ALIASES.has(key)) {
-          return {
-            ok: false,
-            code: "MANIFEST_INVALID_SCHEMA",
-            message: `Forbidden resource alias "${key}"`,
-            issues: [{ path: `resources.${key}`, message: `Forbidden resource alias "${key}"` }],
-          };
+    for (const section of ["resources", "secrets", "egress"] as const) {
+      const rawMap = (input as Record<string, unknown>)[section];
+      if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
+        for (const key of Object.getOwnPropertyNames(rawMap)) {
+          if (FORBIDDEN_ALIASES.has(key)) {
+            return {
+              ok: false,
+              code: "MANIFEST_INVALID_SCHEMA",
+              message: `Forbidden ${section} alias "${key}"`,
+              issues: [{ path: `${section}.${key}`, message: `Forbidden ${section} alias "${key}"` }],
+            };
+          }
         }
       }
     }
   }
   const result = v.safeParse(AppResourceManifestSchema, input);
   if (result.success) {
-    const prefetchIssues = validateSsrPrefetchAliases(result.output);
-    if (prefetchIssues.length > 0) {
+    const crossIssues = [
+      ...validateSsrPrefetchAliases(result.output),
+      ...validateEgressAllowedSecrets(result.output),
+    ];
+    if (crossIssues.length > 0) {
       return {
         ok: false,
         code: "MANIFEST_INVALID_SCHEMA",
-        message: prefetchIssues[0]!.message,
-        issues: prefetchIssues,
+        message: crossIssues[0]!.message,
+        issues: crossIssues,
       };
     }
     return { ok: true, manifest: result.output };

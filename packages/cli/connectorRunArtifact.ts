@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { clipMultilineText } from "core/clipMultilineText";
 import { toErrorMessage } from "core/errorMessage";
@@ -27,21 +28,71 @@ function normalizePath(value: string) {
   return resolve(value.trim());
 }
 
+function isExistingDirectory(dirPath: string): boolean {
+  try {
+    return statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export function resolveConnectorRunCwd(args: {
   env?: EnvLike;
   policy: MachineRunPermissionPolicy;
   fallbackCwd?: string;
+  cwd?: () => string;
+  homedir?: () => string;
+  isDirectory?: (dirPath: string) => boolean;
 }) {
-  const explicit =
-    args.env?.NOLO_CONNECTOR_WORKDIR ||
-    args.env?.NOLO_AGENT_WORKDIR ||
-    "";
-  const candidate = explicit || args.policy.writableRoots[0] || args.fallbackCwd || process.cwd();
-  const cwd = normalizePath(candidate);
-  if (!existsSync(cwd)) {
-    throw new Error(`Connector run cwd does not exist: ${cwd}`);
+  const checkDir = args.isDirectory ?? isExistingDirectory;
+  // NOLO_CONNECTOR_WORKDIR is the host-configured boundary; fail closed if set and missing.
+  const hostConfigured = typeof args.env?.NOLO_CONNECTOR_WORKDIR === "string"
+    ? args.env.NOLO_CONNECTOR_WORKDIR.trim()
+    : "";
+  if (hostConfigured) {
+    const cwd = normalizePath(hostConfigured);
+    if (!checkDir(cwd)) {
+      throw new Error(`Connector run cwd does not exist: ${cwd}`);
+    }
+    return cwd;
   }
-  return cwd;
+
+  const rawCandidates: Array<string | undefined> = [
+    args.env?.NOLO_AGENT_WORKDIR,
+    ...(args.policy.writableRoots ?? []),
+    args.fallbackCwd,
+  ];
+  try {
+    rawCandidates.push((args.cwd ?? process.cwd)());
+  } catch {
+    // ignore inaccessible process cwd
+  }
+  rawCandidates.push(args.env?.HOME, args.env?.USERPROFILE);
+  try {
+    rawCandidates.push((args.homedir ?? homedir)());
+  } catch {
+    // ignore homedir lookup errors
+  }
+
+  const tried: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawCandidates) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) continue;
+    let candidate: string;
+    try {
+      candidate = normalizePath(trimmed);
+    } catch {
+      continue;
+    }
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    tried.push(candidate);
+    if (checkDir(candidate)) {
+      return candidate;
+    }
+  }
+  throw new Error(`Connector run cwd does not exist: ${tried.join(", ") || "(none)"}`);
 }
 
 /** runGit 探针的安全上限：超时即 kill 子进程并按「无数据」降级（collect 侧 catch 兜 artifactError）。 */

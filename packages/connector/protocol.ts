@@ -18,6 +18,7 @@ export type MachineHeartbeatInput = {
   capabilities?: unknown;
   nodeKind?: unknown;
   telemetry?: unknown;
+  defaultWorkspacePath?: unknown;
 };
 
 export type MachineHeartbeat = {
@@ -29,6 +30,7 @@ export type MachineHeartbeat = {
   capabilities: string[];
   nodeKind?: MachineNodeKind;
   telemetry?: MachineResourceTelemetry;
+  defaultWorkspacePath?: string;
 };
 
 function normalizeNonNegInt(value: unknown): number | undefined {
@@ -70,6 +72,20 @@ export function normalizeMachineNodeKind(value: unknown): MachineNodeKind | unde
   return undefined;
 }
 
+
+const MAX_DEFAULT_WORKSPACE_PATH_CHARS = 512;
+const WORKSPACE_PATH_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const ABSOLUTE_WORKSPACE_PATH_RE = /^(?:\/|\\{2}|[A-Za-z]:[\\/])/;
+
+export function normalizeDefaultWorkspacePath(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_DEFAULT_WORKSPACE_PATH_CHARS) return undefined;
+  if (WORKSPACE_PATH_CONTROL_RE.test(trimmed)) return undefined;
+  if (!ABSOLUTE_WORKSPACE_PATH_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 export function normalizeCapabilityList(value: unknown): string[] {
   return [...new Set(asTrimmedNonEmptyStringArray(value))];
 }
@@ -88,6 +104,8 @@ export function normalizeMachineHeartbeat(input: MachineHeartbeatInput): Machine
   if (nodeKind) heartbeat.nodeKind = nodeKind;
   const telemetry = normalizeMachineTelemetry(input.telemetry);
   if (telemetry) heartbeat.telemetry = telemetry;
+  const defaultWorkspacePath = normalizeDefaultWorkspacePath(input.defaultWorkspacePath);
+  if (defaultWorkspacePath) heartbeat.defaultWorkspacePath = defaultWorkspacePath;
   return heartbeat;
 }
 
