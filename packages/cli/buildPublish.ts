@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -46,6 +46,8 @@ export const CLI_PUBLISH_DEPENDENCY_DENYLIST = [
   /^react$/,
   /^react-dom$/,
   /^slate$/,
+  /^level$/,
+  /^classic-level$/,
 ];
 
 export const CLI_PUBLISH_DEPENDENCY_ALLOWLIST = [
@@ -54,7 +56,6 @@ export const CLI_PUBLISH_DEPENDENCY_ALLOWLIST = [
   "detect-libc",
   "diff",
   "ulid",
-  "level",
   "tweetnacl",
   "selfsigned",
   "js-yaml",
@@ -213,8 +214,8 @@ export async function buildPublishArtifactBundled(
     for (const dependency of extractExternalImports(content)) {
       emittedExternalDeps.add(dependency);
     }
-    // levelLazyShim uses createRequire so database code stays lazy on --help.
-    // esbuild emits that call as `_require("level")` in a split chunk.
+    // Scan createRequire calls emitted in split chunks so any real runtime
+    // external require is accounted for in emittedExternalDeps.
     const requirePattern = /\b(?:require|_require|require\d+)\(\s*["']([^"']+)["']\s*\)/g;
     let requireMatch: RegExpExecArray | null;
     while ((requireMatch = requirePattern.exec(content)) !== null) {
@@ -226,18 +227,32 @@ export async function buildPublishArtifactBundled(
   // 否则 Windows（没有 native 二进制、只能走 JS bundle）启动即崩。
   assertNodeResolvableBareImports(sourceDir, emittedArtifacts);
 
+  // Guard against static top-level imports of unshipped optional/legacy packages
+  // (e.g. `level` / `classic-level`): dynamic `import("level")` in legacy
+  // recovery paths stays lazy and unreachable for SQLite CLI, whereas a static
+  // `from "level"` would fail eagerly under Node with ERR_MODULE_NOT_FOUND.
+  const staticUnshippedImportPattern = /(?:import|export)\s+[^;]*?\bfrom\s*["'](level|classic-level)(?:\/[^"']*)?["']/;
+  for (const artifact of emittedArtifacts) {
+    const match = staticUnshippedImportPattern.exec(artifact.content);
+    if (match) {
+      throw new Error(
+        `Bundled CLI artifact ${artifact.path} contains a static import of unshipped dependency "${match[1]}". ` +
+          `CLI storage uses built-in SQLite; keep legacy LevelDB references lazy/dynamic.`
+      );
+    }
+  }
+
   const publishVersionMap = buildPublishVersionMap(sourceDir);
   const keptDeps: Record<string, string> = {};
-  for (const name of ["level", "ulid", "tweetnacl", "selfsigned", "pino", "clipboardy", "detect-libc", "sharp", "@modelcontextprotocol/client"]) {
+  for (const name of ["ulid", "tweetnacl", "selfsigned", "pino", "clipboardy", "detect-libc", "sharp", "@modelcontextprotocol/client"]) {
     if (!emittedExternalDeps.has(name)) continue;
     const declaredVersion = distPkg.dependencies?.[name] ?? publishVersionMap[name];
     if (declaredVersion) {
       keptDeps[name] = declaredVersion;
       continue;
     }
-    // crypto-js 声明在 packages/core（不在本文件的 version map 里）、detect-libc
-    // 是 sharp/lightningcss 的传递依赖（我们 manifest 里根本没有声明），两者都只能
-    // 按「已安装版本」pin（与下面 level 的做法一致，避免 tarball 依赖没测过的区间）。
+    // detect-libc 是 sharp/lightningcss 的传递依赖（我们 manifest 里根本没有声明），
+    // 只能按「已安装版本」pin，避免 tarball 依赖没测过的区间。
     // 读不到就必须失败：external 只是「不打进 bundle」，manifest 没版本的话安装侧
     // 直接 ERR_MODULE_NOT_FOUND —— 静默跳过等于把故障推给用户。
     const installedVersion = resolveInstalledPackageVersion(name);
@@ -255,8 +270,18 @@ export async function buildPublishArtifactBundled(
 
   // external 只负责「不打进 bundle」，运行时仍要靠安装者解析到它。产物里实际发出的
   // external import 必须在发布 manifest 里有版本，否则用户侧 ERR_MODULE_NOT_FOUND。
+  // Optional/legacy externals (`level`, `classic-level`, `react-native`) are
+  // intentionally unshipped because CLI uses built-in SQLite and pure-TS
+  // LevelDB-to-SQLite migration.
   for (const name of PUBLISH_EXTERNAL) {
-    if (name.includes("*") || name.startsWith("bun:") || name.startsWith("node:")) continue;
+    if (
+      name.includes("*") ||
+      name.startsWith("bun:") ||
+      name.startsWith("node:") ||
+      OPTIONAL_UNSHIPPED_PUBLISH_EXTERNAL.has(name)
+    ) {
+      continue;
+    }
     if (emittedExternalDeps.has(name) && !keptDeps[name]) {
       throw new Error(
         `Published manifest is missing an external dependency: "${name}" is imported by the ` +
@@ -269,44 +294,7 @@ export async function buildPublishArtifactBundled(
   distPkg.module = "index.js";
   delete distPkg.devDependencies;
   delete distPkg.peerDependencies;
-
-  // `level` is the only publish dependency that pulls a transitive package with
-  // an npm install script (level → classic-level → `install: node-gyp-build`).
-  // npm's allow-scripts policy is read from the *installing user's* config, so
-  // the package cannot self-approve that script and users installing `-g` see
-  // `npm warn install-scripts ... classic-level (install: node-gyp-build)`.
-  // The only durable fix is to ship `level` (and its whole transitive closure)
-  // inside the tarball as a bundled dependency so the installer never runs or
-  // even resolves that script. classic-level ships platform prebuilds inside
-  // the bundle, so the native binding still loads on every supported platform.
-  if (keptDeps.level) {
-    // Pin `level` to the exact version actually installed in the repo so the
-    // shipped node_modules tree is exactly what we tested — no semver drift.
-    const installedLevelVersion = readInstalledPackageVersion(
-      join(REAL_REPO_ROOT, "node_modules", "level")
-    );
-    if (installedLevelVersion) {
-      distPkg.dependencies.level = installedLevelVersion;
-    }
-    writeFileSync(distPkgPath, JSON.stringify(distPkg, null, 2) + "\n");
-
-    // Materialize dist/node_modules by copying the closure from the repo's
-    // installed node_modules. Fully offline and deterministic: the tarball
-    // ships byte-for-byte what this repo installed and tested (including
-    // classic-level's platform prebuilds), and no install script ever runs —
-    // not at pack time and not at install time.
-    materializeBundledClosure({
-      repoRoot: REAL_REPO_ROOT,
-      distDir,
-      roots: ["level"],
-    });
-
-    // npm requires a bundled dependency to stay listed in `dependencies`, and
-    // `bundledDependencies` tells npm to pack the materialized node_modules
-    // tree. ulid and tweetnacl stay as normal external deps — they are pure JS
-    // with no install script, so they never trigger the allow-scripts warning.
-    distPkg.bundledDependencies = ["level"];
-  }
+  delete distPkg.bundledDependencies;
 
   writeFileSync(distPkgPath, JSON.stringify(distPkg, null, 2) + "\n");
 }
@@ -339,63 +327,6 @@ function resolveInstalledPackageDir(
     }
   }
   return undefined;
-}
-
-/**
- * Copy the transitive runtime closure of `roots` from the repo's installed
- * node_modules into `distDir/node_modules`, laid out flat. This replaces an
- * `npm install` at pack time with a deterministic local copy: whatever
- * `bun install` resolved in this repo is exactly what ships.
- *
- * Resolution follows Node's rules: for each package we read its
- * `dependencies` (and `optionalDependencies` when present) and resolve each
- * dep first inside that package's own `node_modules` (nested copy wins), then
- * upward toward `repoRoot/node_modules`. A required dep that resolves nowhere
- * throws with a hint to run `bun install` at the repo root.
- *
- * Returns the copied `{ name, version }` list for tests/logging.
- */
-export function materializeBundledClosure(input: {
-  repoRoot: string;
-  distDir: string;
-  roots: string[];
-}): { name: string; version: string }[] {
-  const { repoRoot, distDir, roots } = input;
-  const distModulesDir = join(distDir, "node_modules");
-  const copied: { name: string; version: string }[] = [];
-  // Flat layout: one copy per package name, first (highest-priority)
-  // resolution wins — same result npm's flat install produces.
-  const visited = new Set<string>();
-  const queue: { name: string; fromDir: string; optional: boolean }[] = roots.map(
-    (name) => ({ name, fromDir: repoRoot, optional: false })
-  );
-
-  while (queue.length > 0) {
-    const { name, fromDir, optional } = queue.shift()!;
-    if (visited.has(name)) continue;
-    const srcDir = resolveInstalledPackageDir(fromDir, name, repoRoot);
-    if (!srcDir) {
-      if (optional) continue; // optional dep genuinely absent — fine to skip
-      throw new Error(
-        `Cannot resolve bundled dependency "${name}" required from ${fromDir}. ` +
-          `It is not installed under this repo — run \`bun install\` at the repository root first.`
-      );
-    }
-    visited.add(name);
-
-    const pkg = JSON.parse(readFileSync(join(srcDir, "package.json"), "utf8"));
-    cpSync(srcDir, join(distModulesDir, name), { recursive: true });
-    copied.push({ name, version: pkg.version });
-
-    for (const dep of Object.keys(pkg.dependencies || {})) {
-      queue.push({ name: dep, fromDir: srcDir, optional: false });
-    }
-    for (const dep of Object.keys(pkg.optionalDependencies || {})) {
-      queue.push({ name: dep, fromDir: srcDir, optional: true });
-    }
-  }
-
-  return copied;
 }
 
 /**
@@ -460,6 +391,7 @@ export async function buildPublishArtifactCompiled(
   }
 
   const external = [
+    "level",
     "classic-level",
     "node:sqlite",
     "react-native",
@@ -472,10 +404,6 @@ export async function buildPublishArtifactCompiled(
     "chromium-bidi/*",
   ];
 
-  // Alias level → levelLazyShim.mjs so compiled binaries use built-in
-  // bun:sqlite for CLI storage without bundling classic-level or eagerly
-  // requiring `level` at startup.
-  const levelShimAbsPath = join(BUILD_PUBLISH_DIR, "levelLazyShim.mjs");
   const compileRunnerPath = join(BUILD_PUBLISH_DIR, "compileRunner.ts");
   const tsconfigPath = join(REAL_REPO_ROOT, "tsconfig.json");
 
@@ -488,7 +416,6 @@ export async function buildPublishArtifactCompiled(
     NOLO_COMPILE_OUTFILE: binaryPath,
     NOLO_COMPILE_TARGET: target ?? "",
     NOLO_COMPILE_EXTERNAL: JSON.stringify(external),
-    NOLO_COMPILE_LEVEL_SHIM: levelShimAbsPath,
     NOLO_COMPILE_TSCONFIG: tsconfigPath,
   };
 
@@ -530,6 +457,7 @@ export async function buildPublishArtifactBunJs(
   }
 
   const external = [
+    "level",
     "classic-level",
     "node:sqlite",
     "react-native",
@@ -542,7 +470,6 @@ export async function buildPublishArtifactBunJs(
     "chromium-bidi/*",
   ];
 
-  const levelShimAbsPath = join(BUILD_PUBLISH_DIR, "levelLazyShim.mjs");
   const compileRunnerPath = join(BUILD_PUBLISH_DIR, "compileRunner.ts");
   const tsconfigPath = join(REAL_REPO_ROOT, "tsconfig.json");
 
@@ -555,7 +482,6 @@ export async function buildPublishArtifactBunJs(
       NOLO_COMPILE_ENTRY: sourceEntryPath,
       NOLO_COMPILE_OUTDIR: distDir,
       NOLO_COMPILE_EXTERNAL: JSON.stringify(external),
-      NOLO_COMPILE_LEVEL_SHIM: levelShimAbsPath,
       NOLO_COMPILE_TSCONFIG: tsconfigPath,
     },
   });
@@ -567,11 +493,17 @@ export async function buildPublishArtifactBunJs(
   }
 }
 
+const OPTIONAL_UNSHIPPED_PUBLISH_EXTERNAL = new Set([
+  "level",
+  "classic-level",
+  "react-native",
+]);
+
 const PUBLISH_EXTERNAL = [
   "bun:sqlite",      // Bun 内置 SQLite，供 bunx 运行时动态加载
   "node:sqlite",     // Node >= 22.13 内置 SQLite，供 Node 运行时动态加载
-  "level",           // → classic-level (native .node prebuild)
-  "classic-level",   // 直接依赖时也 external
+  "level",           // 可选/遗留路径（仅共享库懒加载），CLI 使用内置 SQLite，不打进产物也不随包发布
+  "classic-level",   // 同上，绝不打进产物也不随包发布
   "ulid",            // UMD 初始化需 require("crypto")，不能 inline 进 ESM chunk
   "tweetnacl",       // CJS 入口 require("crypto")，inline 进 ESM chunk 会触发 Dynamic require 崩溃
   "selfsigned",      // Its CommonJS entry loads crypto on first broker startup.
@@ -585,18 +517,6 @@ const PUBLISH_EXTERNAL = [
   "react-native/*",
 ];
 
-function createCliAliasPlugin(alias: Record<string, string>) {
-  return {
-    name: "cli-publish-alias",
-    setup(build: { onResolve: (opts: { filter: RegExp }, cb: (args: { path: string }) => { path: string } | undefined) => void }) {
-      build.onResolve({ filter: /^level$/ }, (args) => {
-        const target = alias[args.path];
-        return target ? { path: target } : undefined;
-      });
-    },
-  };
-}
-
 function cliPublishBundleConfig(sourceDir: string, distDir: string) {
   const absSourceDir = resolve(sourceDir);
   return {
@@ -606,9 +526,6 @@ function cliPublishBundleConfig(sourceDir: string, distDir: string) {
     target: "node" as const,
     format: "esm" as const,
     external: PUBLISH_EXTERNAL,
-    alias: {
-      level: join(absSourceDir, "levelLazyShim.mjs"),
-    },
     sourcemap: "none" as const,
   };
 }
@@ -618,18 +535,10 @@ export function cliPublishBundleInputs(repoRoot: string): string[] {
   const sourceDir = join(repoRoot, "packages/cli");
   const config = cliPublishBundleConfig(sourceDir, join(sourceDir, "dist"));
   const result = spawnSync(process.execPath, ["-e", `
-    const { alias, outdir: _outdir, ...rest } = JSON.parse(process.env.NOLO_CLI_BUILD_CONFIG);
+    const { outdir: _outdir, ...rest } = JSON.parse(process.env.NOLO_CLI_BUILD_CONFIG);
     const built = await Bun.build({
       ...rest,
       metafile: true,
-      plugins: [{
-        name: "cli-publish-alias",
-        setup(build) {
-          build.onResolve({ filter: /^level$/ }, (args) =>
-            alias[args.path] ? { path: alias[args.path] } : undefined
-          );
-        },
-      }],
     });
     if (!built.success) {
       console.error((built.logs ?? []).map((l) => l?.message ?? String(l)).join("\\n"));
@@ -659,11 +568,7 @@ async function bundleCliEntry(args: {
     throw new Error(`CLI entry not found: ${entryPath}`);
   }
 
-  const { alias, ...rest } = cliPublishBundleConfig(args.sourceDir, args.distDir);
-  const built = await Bun.build({
-    ...rest,
-    plugins: [createCliAliasPlugin(alias)],
-  });
+  const built = await Bun.build(cliPublishBundleConfig(args.sourceDir, args.distDir));
 
   if (!built.success) {
     const detail = (built.logs ?? []).map((l) => l?.message ?? String(l)).join("\n") || "no output";

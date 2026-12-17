@@ -1,4 +1,20 @@
 
+## 0.269.0-alpha.1 (2026-12-17)
+
+### Features
+
+* **database-engine:** auto-migrate legacy LevelDB on SQLite open and bind sysStore tokenUsageProjection (#1302) ([ca33c59](https://github.com/nolotus/bun-nolo/commit/ca33c59c7b42f1e8fb1c87b4837130002fddb6a2))
+* **managed-apps:** decouple app sourceAccess from public visibility (#1317) ([cab9a74](https://github.com/nolotus/bun-nolo/commit/cab9a74e93eb0000a0c95ed9e4a7f1a77904455b))
+* **shortcuts:** integrate TanStack Hotkeys 1.0 with layered scopes, recorder, and hint HUD (#1322) ([de931c7](https://github.com/nolotus/bun-nolo/commit/de931c7842340cb67d1dbe5a84299df8c42179b0))
+
+### Performance Improvements
+
+* **database-engine:** add dedicated WAL readonly reader connection in SqliteAuthorityStore (#1308) ([35a6f8b](https://github.com/nolotus/bun-nolo/commit/35a6f8b5b2790871dd53191d87dee38fcf31fad2))
+* **database-engine:** add WITHOUT ROWID ChangeLog SQLite projection (#1311) ([1ae8a2d](https://github.com/nolotus/bun-nolo/commit/1ae8a2db7db4c715932ff000e1ea6e72d08a6fb6))
+* **database-engine:** add WITHOUT ROWID TableRow SQLite composite projection (#1316) ([017c941](https://github.com/nolotus/bun-nolo/commit/017c9411d265a6cc44e3d5aaf384d4e722fedca9))
+* **database-engine:** add PRAGMA analysis_limit and non-blocking optimize() (#1320) ([276552c](https://github.com/nolotus/bun-nolo/commit/276552c1978b09dd68b63af50b570b32ac9a566d))
+
+
 ## 0.268.0-alpha.1 (2026-12-17)
 
 ### Features

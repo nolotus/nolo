@@ -1,5 +1,5 @@
 /** Static release/update compatibility gate. It never publishes or contacts npm/S3. */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getCliInstallChannel, buildNpmSelfUpdateCommand } from "../../packages/cli/updateCommands";
 import { checkCliDownloadsSource } from "../release/validateCliVersionSource";
@@ -79,19 +79,24 @@ export function validateReleaseUpdateCompatibility(input: ReleaseCompatibilityIn
   }
 }
 
+export function readReleaseDispatchWorkflow(root: string): string {
+  for (const rel of [".github/workflows/version-bump.yml", ".github/workflows/ci.yml"]) {
+    const abs = resolve(root, rel);
+    if (existsSync(abs)) return readFileSync(abs, "utf8");
+  }
+  fail("neither .github/workflows/version-bump.yml nor .github/workflows/ci.yml exists");
+}
+
 if (import.meta.main) {
   const root = resolve(import.meta.dir, "../..");
   const read = (path: string) => readFileSync(resolve(root, path), "utf8");
-  const readOrEmpty = (path: string) => {
-    try { return readFileSync(resolve(root, path), "utf8"); } catch { return ""; }
-  };
   const cliPackage = JSON.parse(read("packages/cli/package.json")) as { version?: string };
   const cliDownloads = read("packages/app/constants/cliDownloads.ts");
   validateReleaseUpdateCompatibility({
     cliVersion: cliPackage.version?.trim() ?? "",
     cliDownloads,
     cliUpdateCommands: read("packages/cli/updateCommands.ts"),
-    versionBump: read(".github/workflows/version-bump.yml"),
+    versionBump: readReleaseDispatchWorkflow(root),
   });
   console.log(`[release-compat] ok: CLI ${cliPackage.version}, alpha/latest CLI channels`);
 }

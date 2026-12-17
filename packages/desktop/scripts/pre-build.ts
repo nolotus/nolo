@@ -3,7 +3,6 @@ import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { validateWorkspacePackageLinks } from "../../../scripts/dev/workspaceLinkGuard";
 import { ensureBundledRipgrep } from "./ensure-bundled-ripgrep";
-import { pruneStagedClassicLevelForPackaging } from "./prune-native-prebuilds";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const desktopRoot = resolve(import.meta.dir, "..");
@@ -39,28 +38,16 @@ if (workspaceLinkErrors.length > 0) {
 
 // --- electrobun 2 staging -------------------------------------------------
 //
-// 1) Runtime node_modules trees (LevelDB stack). electrobun v1 copied these
-//    via build.copy entries pointing at the repo-root node_modules; v2
-//    rejects copy keys that escape the project root (UnsafeOutputPath), so
-//    stage them into .generated/vendor/<pkg> and copy from there. classic-
-//    level resolves its native .node prebuild via node-gyp-build at runtime,
-//    so the whole tree (not just JS) must be physically present inside the
-//    packaged app at Resources/app/node_modules/<name>.
-// 2) External dependency trees (playwright / playwright-core / chromium-bidi)
-//    are kept out of the desktop bundle by build.bun.external, which hutch
-//    passes straight through to Bun.build — the main-process bundle keeps
-//    them as runtime imports, so no stub package is needed and pre-build
-//    never writes into the repo-root node_modules.
-const stagedNodeModuleNames = [
-  "abstract-level",
-  "classic-level",
-  "is-buffer",
-  "level-supports",
-  "level-transcoder",
-  "maybe-combine-errors",
-  "module-error",
-  "node-gyp-build",
-] as const;
+// 1) Workspace integration packages: electrobun v2 rejects copy keys that
+//    escape the project root (UnsafeOutputPath), so stage workspace packages
+//    into .generated/vendor/packages/<destName> and copy from there.
+//    Desktop uses built-in bun:sqlite (with pure-TS LevelDB migration), so no
+//    native node_modules trees need to be staged into the packaged app.
+// 2) External dependency trees (playwright / playwright-core / chromium-bidi /
+//    optional legacy level & classic-level) are kept out of the desktop bundle
+//    by build.bun.external, which hutch passes straight through to Bun.build —
+//    so no stub package is needed and pre-build never writes into repo-root
+//    node_modules.
 const stagedWorkspacePackages = [
   {
     name: "desktop-chrome-connector",
@@ -76,15 +63,6 @@ const stagedWorkspacePackages = [
   { name: "integrations/x-reader", destName: "x-reader" },
   { name: "integrations/xhs-reader", destName: "xhs-reader" },
 ] as const;
-
-/**
- * 打包前从 staged node_modules 里剪掉的测试目录。`abstract-level/test/` 下
- * `iterator-explicit-snapshot-test.js` 这类文件名很长，会把 canary 前缀下的
- * 条目路径顶到 100 字符上下；依赖一升级就可能继续变长。
- * 测试代码本就不该进运行时载荷。
- */
-const STAGED_NODE_MODULES_PRUNE_DIRS = ["test", "tests"] as const;
-const STAGED_NODE_MODULES_PRUNE_PACKAGES = ["abstract-level"] as const;
 
 const collectTreeStamp = (rootDir: string, excludeTopLevel: readonly string[] = []): string[] => {
   const entries: string[] = [];
@@ -110,17 +88,6 @@ const collectTreeStamp = (rootDir: string, excludeTopLevel: readonly string[] = 
 const computeDevVendorStageStamp = (): string | null => {
   try {
     const entries: string[] = [];
-    const lockPath = join(repoRoot, "bun.lock");
-    if (existsSync(lockPath)) {
-      const s = statSync(lockPath);
-      entries.push(`lock:${s.size}:${Math.trunc(s.mtimeMs)}`);
-    }
-    for (const name of stagedNodeModuleNames) {
-      const pkgPath = join(repoRoot, "node_modules", name, "package.json");
-      if (!existsSync(pkgPath)) return null;
-      const s = statSync(pkgPath);
-      entries.push(`nm:${name}:${s.size}:${Math.trunc(s.mtimeMs)}`);
-    }
     for (const wp of stagedWorkspacePackages) {
       const srcDir = join(repoRoot, "packages", wp.name);
       if (!existsSync(srcDir)) return null;
@@ -145,7 +112,6 @@ const stageRuntimeTrees = async () => {
     isDevBuild &&
     nextStamp &&
     existsSync(stampPath) &&
-    existsSync(join(vendorDir, "node_modules", "classic-level")) &&
     existsSync(join(vendorDir, "packages", "desktop-chrome-connector"))
   ) {
     try {
@@ -158,36 +124,6 @@ const stageRuntimeTrees = async () => {
     }
   }
   await rm(vendorDir, { recursive: true, force: true });
-  for (const name of stagedNodeModuleNames) {
-    const source = join(repoRoot, "node_modules", name);
-    if (!existsSync(source)) {
-      throw new Error(
-        `Missing runtime dependency to stage: ${source}. Run "bun install" at the repo root first.`
-      );
-    }
-    const target = join(vendorDir, "node_modules", name);
-    await cp(source, target, { recursive: true });
-  }
-  // electrobun 自解压器不支持 GNU longname（'L'）tar 记录：>100 字符路径会在解包
-  // 时报 TarUnsupportedFileType（2026-09-16 实测，官方 Setup 安装器解到第 770 个
-  // 条目中止）。classic-level 的 C 源码/头文件与非本平台/musl prebuilds 会把路径
-  // 推到 103–116 字符，必须在打包前从 staged 副本剪掉（仓库 node_modules 不动）。
-  // 闸门：packages/desktop/scripts/verifyElectrobunPayloadCompat.ts（须与打包链同在
-  // desktop 包内，公开投影不含 scripts/verify/**）。
-  const pruned = await pruneStagedClassicLevelForPackaging(join(vendorDir, "node_modules"));
-  if (pruned.removed.length > 0) {
-    console.log(`[pre-build] pruned classic-level payload entries: ${pruned.removed.join(", ")}`);
-  }
-  // 剪掉 node_modules 里打包后会越界的测试目录（见 STAGED_NODE_MODULES_PRUNE_DIRS）。
-  for (const pkg of STAGED_NODE_MODULES_PRUNE_PACKAGES) {
-    for (const dir of STAGED_NODE_MODULES_PRUNE_DIRS) {
-      const target = join(vendorDir, "node_modules", pkg, dir);
-      if (existsSync(target)) {
-        await rm(target, { recursive: true, force: true });
-        console.log(`[pre-build] pruned staged node_modules: ${pkg}/${dir}`);
-      }
-    }
-  }
   for (const workspacePackage of stagedWorkspacePackages) {
     const { name, destName } = workspacePackage;
     const exclude = "exclude" in workspacePackage ? workspacePackage.exclude : undefined;

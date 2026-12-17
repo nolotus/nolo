@@ -14,7 +14,10 @@ import React, {
 } from "react";
 import { NavLink, Outlet, useLocation } from "app-contracts/routing";
 import { zIndex } from "render/styles/zIndex";
-import { setSidebarWidth, useSidebarWidth } from "app/settings/localDevicePreferences";
+import {
+  setSidebarWidth,
+  useSidebarWidth,
+} from "app/settings/localDevicePreferences";
 import { DEFAULT_SIDEBAR_WIDTH } from "app/settings/layoutConstants";
 import { useViewMode, setViewMode } from "create/space/spaceCurrentStore";
 import PageContentErrorBoundary from "./PageContentErrorBoundary";
@@ -59,7 +62,12 @@ import { getIsDesktopUiPreview } from "app-contracts/env";
 import { getGuestNaturePage } from "./guestNaturePages";
 import { SidebarToggleContext } from "./SidebarToggleContext";
 import { useTranslation } from "app-contracts/i18n/react";
-import { ArrowLeft as LuArrowLeft, PanelLeftClose as LuPanelLeftClose, PanelLeftOpen as LuPanelLeftOpen } from "lucide-react";
+import { useRegisterAppHotkeyAction } from "app/settings/hotkeyRuntimeBridge";
+import {
+  ArrowLeft as LuArrowLeft,
+  PanelLeftClose as LuPanelLeftClose,
+  PanelLeftOpen as LuPanelLeftOpen,
+} from "lucide-react";
 import "./layout.css";
 import "./sidebarContextToggle.css";
 
@@ -67,16 +75,19 @@ import "./sidebarContextToggle.css";
 // GuestPageChrome stays lazy-only: eager import races layout unit tests (mock.restore timing)
 // 引游客 chrome 模块（不含创建入口），访客首页因此不必下载登录态菜单依赖。
 const GuestPageChrome = lazy(() =>
-  import("./GuestPageChrome").then((module) => ({ default: module.GuestPageChrome })),
+  import("./GuestPageChrome").then((module) => ({
+    default: module.GuestPageChrome,
+  })),
 );
 const SiteFooter = lazy(() => import("./SiteFooter"));
+const GlobalHotkeysRuntime = lazy(() => import("./GlobalHotkeysRuntime"));
 const chatSidebarImport = () => import("chat/web/ChatSidebar");
 const ChatSidebar = lazy(chatSidebarImport);
 // life 包在公开集不存在；cloudLazy 用变量路径绕过 esbuild static resolution。
 const LifeSidebar = cloudLazy("account/AccountSidebar", () => null);
 // Desktop shell only: bell + avatar live in the sidebar footer instead of the topbar.
 const SidebarUserSection = lazy(
-  () => import("chat/web/sidebar/SidebarUserSection")
+  () => import("chat/web/sidebar/SidebarUserSection"),
 );
 
 // ChatSidebar 只在真正渲染时才加载（下方 lazy + 渲染条件）。
@@ -110,7 +121,9 @@ const MainLayout: React.FC = () => {
   const isOpen = shouldRenderMobileLayout ? mobileDrawerOpen : sidebarWidth > 0;
 
   // Explore 窄视口：分类入口挪到内容区顶部横条，Context 列折叠成 Rail。
-  const isCompactExploreViewport = useIsMobile(EXPLORE_COMPACT_CATEGORY_BAR_MAX_WIDTH);
+  const isCompactExploreViewport = useIsMobile(
+    EXPLORE_COMPACT_CATEGORY_BAR_MAX_WIDTH,
+  );
   const shouldFoldExploreContext = shouldFoldExploreContextColumn({
     pathname: location.pathname,
     isCompactViewport: isCompactExploreViewport,
@@ -128,11 +141,13 @@ const MainLayout: React.FC = () => {
   const hasRestoredAllViewSidebar = useRef(false);
   const bodyOverflowRef = useRef<string | null>(null);
 
-  const [rightSidebarSlots, setRightSidebarSlots] = useState<RightSidebarSlotItem[]>([]);
+  const [rightSidebarSlots, setRightSidebarSlots] = useState<
+    RightSidebarSlotItem[]
+  >([]);
 
   const contentRowRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(() =>
-    typeof window !== "undefined" ? window.innerWidth : 1200
+    typeof window !== "undefined" ? window.innerWidth : 1200,
   );
   const isSidebarTransitioningRef = useRef(false);
   // The marker must live in React state: the same render that flips
@@ -146,7 +161,9 @@ const MainLayout: React.FC = () => {
   const transitionTargetWidthRef = useRef<number | null>(null);
   const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitWidthRafRef = useRef<number | null>(null);
-  const commitWidthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commitWidthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const rightResizeRafRef = useRef<number | null>(null);
   const rightDragWidthRef = useRef<number | null>(null);
 
@@ -205,14 +222,15 @@ const MainLayout: React.FC = () => {
     content !== "";
 
   const visibleRightSidebarSlots = useMemo(
-    () => rightSidebarSlots.filter((slot) => isRenderableSlotContent(slot.content)),
-    [rightSidebarSlots]
+    () =>
+      rightSidebarSlots.filter((slot) => isRenderableSlotContent(slot.content)),
+    [rightSidebarSlots],
   );
 
   const activeRequestedWidth = useMemo(() => {
     // 宽度只从「可见」槽位取，否则一个空槽位的 width 会覆盖真正有内容的那一格。
     const defaultSlot = visibleRightSidebarSlots.find(
-      (s) => s.isDefault && s.requestedWidth != null
+      (s) => s.isDefault && s.requestedWidth != null,
     );
     if (defaultSlot?.requestedWidth != null) return defaultSlot.requestedWidth;
     for (const slot of visibleRightSidebarSlots) {
@@ -377,7 +395,8 @@ const MainLayout: React.FC = () => {
     // ② store 宽度本来就是 0（用户此前自己收起过）—— 派生折叠此时不成立，必须同时
     //    写回宽度；漏掉本地覆盖会立刻被下一次渲染派生折叠回去，表现为要点两次。
     const currentWidth =
-      pendingSidebarWidthRef.current ?? (exploreContextFolded ? 0 : sidebarWidth);
+      pendingSidebarWidthRef.current ??
+      (exploreContextFolded ? 0 : sidebarWidth);
     const isOpening = currentWidth <= 0;
     if (shouldFoldExploreContext) {
       setExploreContextExpanded(isOpening);
@@ -385,7 +404,9 @@ const MainLayout: React.FC = () => {
     if (exploreContextFolded) {
       return;
     }
-    const newWidth = isOpening ? lastWidthRef.current || DEFAULT_SIDEBAR_WIDTH : 0;
+    const newWidth = isOpening
+      ? lastWidthRef.current || DEFAULT_SIDEBAR_WIDTH
+      : 0;
     userCollapsedRef.current = !isOpening;
 
     const prefersReducedMotion =
@@ -442,7 +463,14 @@ const MainLayout: React.FC = () => {
     }
 
     setSidebarWidth(newWidth);
-  }, [isMobile, hasRail, sidebarWidth, finishSidebarTransition, shouldFoldExploreContext, exploreContextFolded]);
+  }, [
+    isMobile,
+    hasRail,
+    sidebarWidth,
+    finishSidebarTransition,
+    shouldFoldExploreContext,
+    exploreContextFolded,
+  ]);
 
   const openRightSidebar = useCallback(
     (content: React.ReactNode, options?: RightSidebarOptions) => {
@@ -464,7 +492,7 @@ const MainLayout: React.FC = () => {
         return [nextSlot, ...prev];
       });
     },
-    []
+    [],
   );
 
   const closeRightSidebar = useCallback(() => {
@@ -505,13 +533,13 @@ const MainLayout: React.FC = () => {
         ];
       });
     },
-    []
+    [],
   );
 
   const closeSlot = useCallback((id: string) => {
     setRightSidebarSlots((prev) =>
       // 同样要求幂等：不存在的槽位不产生新数组，避免无意义的 context 更新。
-      prev.some((s) => s.id === id) ? prev.filter((s) => s.id !== id) : prev
+      prev.some((s) => s.id === id) ? prev.filter((s) => s.id !== id) : prev,
     );
   }, []);
 
@@ -544,11 +572,17 @@ const MainLayout: React.FC = () => {
         containerRect: rect,
         placement: navigationPlacement,
       });
-      const newWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(rawWidth)));
+      const newWidth = Math.min(
+        MAX_WIDTH,
+        Math.max(MIN_WIDTH, Math.round(rawWidth)),
+      );
       currentDragWidthRef.current = newWidth;
       if (sidebarRef.current) {
         sidebarRef.current.style.width = `${newWidth}px`;
-        sidebarRef.current.style.setProperty("--sidebar-shell-width", `${newWidth}px`);
+        sidebarRef.current.style.setProperty(
+          "--sidebar-shell-width",
+          `${newWidth}px`,
+        );
         rootEl?.style.setProperty("--sidebar-shell-width", `${newWidth}px`);
       }
     },
@@ -614,14 +648,16 @@ const MainLayout: React.FC = () => {
       }
       if (rightSidebarRef.current) {
         const parsedWidth = parseInt(rightSidebarRef.current.style.width, 10);
-        const finalWidth = rightDragWidthRef.current ?? (isNaN(parsedWidth) ? null : parsedWidth);
+        const finalWidth =
+          rightDragWidthRef.current ??
+          (isNaN(parsedWidth) ? null : parsedWidth);
         rightDragWidthRef.current = null;
         rightSidebarRef.current.style.width = "";
         if (finalWidth !== null && !isNaN(finalWidth)) {
           setRightSidebarPreferredWidth(finalWidth);
           // 手动调整宽度后取消各槽位的显式宽度，避免继续压过用户偏好。
           setRightSidebarSlots((prev) =>
-            prev.map((slot) => ({ ...slot, requestedWidth: null }))
+            prev.map((slot) => ({ ...slot, requestedWidth: null })),
           );
         }
       } else {
@@ -652,33 +688,38 @@ const MainLayout: React.FC = () => {
         } else if (e.key === "End") {
           next = geometry.maxWidth;
         }
-        const { effectiveWidth: finalClamped } = resolveCompanionEffectiveWidth({
-          preferredWidth: next,
-          containerWidth,
-        });
+        const { effectiveWidth: finalClamped } = resolveCompanionEffectiveWidth(
+          {
+            preferredWidth: next,
+            containerWidth,
+          },
+        );
         setRightSidebarPreferredWidth(finalClamped);
         setRightSidebarSlots((prev) =>
-          prev.map((slot) => ({ ...slot, requestedWidth: null }))
+          prev.map((slot) => ({ ...slot, requestedWidth: null })),
         );
       }
     },
-    [companionPlacement, containerWidth, geometry.maxWidth, targetPreferred]
+    [companionPlacement, containerWidth, geometry.maxWidth, targetPreferred],
   );
 
-  // 快捷键：Ctrl/Cmd + B 切换左侧栏
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "b" && hasSidebar) {
-        e.preventDefault();
-        toggleSidebar();
-      }
-    };
+  // 快捷键：Mod + B 切换左侧栏（通过全局快捷键中心注册，自动避让编辑器加粗与 macOS Ctrl+B）
+  useRegisterAppHotkeyAction("nav.toggleSidebar", toggleSidebar, {
+    enabled: hasSidebar,
+  });
 
-    document.addEventListener("keydown", handleKeyDown);
+  const [hotkeysRuntimeReady, setHotkeysRuntimeReady] = useState(false);
+  useEffect(() => {
+    if (!hasMounted || typeof window === "undefined") return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!cancelled) setHotkeysRuntimeReady(true);
+    }, 0);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [toggleSidebar, hasSidebar]);
+  }, [hasMounted]);
 
   // A mobile drawer is transient. Never save its state over the desktop width.
   useEffect(() => {
@@ -696,7 +737,7 @@ const MainLayout: React.FC = () => {
       finishSidebarTransition();
     }
     setRightSidebarSlots((prev) =>
-      prev.filter((slot) => slot.closeOnRouteChange === false)
+      prev.filter((slot) => slot.closeOnRouteChange === false),
     );
   }, [location.pathname, finishSidebarTransition]);
 
@@ -744,7 +785,15 @@ const MainLayout: React.FC = () => {
       hasRail,
       showShellToggle: showShellSidebarToggle,
     }),
-    [toggleSidebar, hasSidebar, isOpen, isDesktop, hasRail, exploreContextFolded, showShellSidebarToggle]
+    [
+      toggleSidebar,
+      hasSidebar,
+      isOpen,
+      isDesktop,
+      hasRail,
+      exploreContextFolded,
+      showShellSidebarToggle,
+    ],
   );
 
   const rightSidebarValue = useMemo(
@@ -756,7 +805,14 @@ const MainLayout: React.FC = () => {
       isOpen: isRightOpen,
       currentId: currentSlotId,
     }),
-    [openRightSidebar, closeRightSidebar, openSlot, closeSlot, isRightOpen, currentSlotId]
+    [
+      openRightSidebar,
+      closeRightSidebar,
+      openSlot,
+      closeSlot,
+      isRightOpen,
+      currentSlotId,
+    ],
   );
 
   return (
@@ -766,161 +822,171 @@ const MainLayout: React.FC = () => {
           ref={mainLayoutRef}
           className={`MainLayout ${placementClass} ${isResizing ? "is-resizing" : ""} ${guestNaturePage ? `MainLayout--guest-nature MainLayout--guest-${guestNaturePage}` : ""}`.trim()}
         >
-        {/* 左侧常驻侧边栏 */}
-        {hasSidebar && (
-          <aside
-            ref={sidebarRef}
-            className={`MainLayout__sidebar ${isOpen ? "is-open" : ""} ${isSidebarTransitioning ? "is-transitioning" : ""}`}
-            style={
-              shouldRenderMobileLayout
-                ? undefined
-                : {
-                    width: effectiveSidebarWidth,
-                    ["--sidebar-shell-width" as any]: `${effectiveSidebarWidth || DEFAULT_SIDEBAR_WIDTH}px`,
-                  }
-            }
-          >
-            <div className="MainLayout__sidebarContent">{sidebarContent}</div>
-            {isLoggedIn && (
-              <Suspense fallback={null}>
-                <SidebarUserSection />
-              </Suspense>
-            )}
-            {!shouldRenderMobileLayout && isOpen && (
-              <div
-                className="MainLayout__resizeHandle"
-                data-hook="sidebar-resize-handle"
-                onPointerDown={startResizing}
-              />
-            )}
-          </aside>
-        )}
-
-        {/* 中心区域：(Outlet 内容 + 右侧栏)；全局顶栏已删除 */}
-        <div className="MainLayout__center">
-          {/* shell 级侧边栏开关：内容区左上角，对所有路由生效 */}
-          {showShellSidebarToggle && (
-            <button
-              type="button"
-              className="shell-sidebar-toggle"
-              data-hook="shell-sidebar-toggle"
-              onClick={toggleSidebar}
-              aria-label={sidebarToggleLabel}
-              aria-pressed={isOpen}
-            >
-              {isOpen ? (
-                <LuPanelLeftClose size={16} aria-hidden="true" />
-              ) : (
-                <LuPanelLeftOpen size={16} aria-hidden="true" />
-              )}
-            </button>
-          )}
-
-          {/* 无侧栏聚焦页（如 /recharge）登录态回首页入口 */}
-          {showFocusedHomeEscape && (
-            <NavLink
-              to="/"
-              end
-              className="shell-home-escape"
-              data-hook="shell-home-escape"
-              aria-label={t("home", "返回首页")}
-              title={t("home", "返回首页")}
-            >
-              <LuArrowLeft size={15} aria-hidden="true" />
-              <span>{t("home", "返回首页")}</span>
-            </NavLink>
-          )}
-
-          {/* 游客页（首页 / 登录 / 定价 / 下载 / 法务）没有内容页头部，
-              主题·语言·登录等全局入口由这里承载。 */}
-          <Suspense fallback={null}>
-            <GuestPageChrome />
-          </Suspense>
-
-          <div
-            ref={contentRowRef}
-            className={`MainLayout__contentRow ${companionPlacement === "start" ? "MainLayout__contentRow--companion-start" : ""}`.trim()}
-          >
-            {/* 中间主内容：这里滚动 */}
-            <main className="MainLayout__main">
-              <PageContentErrorBoundary>
-                <Suspense fallback={<PageLoading />}>
-                  <Outlet />
-                </Suspense>
-              </PageContentErrorBoundary>
-              {renderSiteFooter && (
-                <Suspense fallback={null}>
-                  <SiteFooter />
-                </Suspense>
-              )}
-            </main>
-
-            {/* 右侧临时侧边栏：只挤压 Outlet */}
+          {/* 左侧常驻侧边栏 */}
+          {hasSidebar && (
             <aside
-              ref={rightSidebarRef}
-              className={`MainLayout__rightSidebar ${isRightOpen ? "is-open" : ""} ${isRightResizing ? "is-right-resizing" : ""}`}
+              ref={sidebarRef}
+              className={`MainLayout__sidebar ${isOpen ? "is-open" : ""} ${isSidebarTransitioning ? "is-transitioning" : ""}`}
               style={
                 shouldRenderMobileLayout
                   ? undefined
                   : {
-                    width: isRightOpen ? effectiveWidth : 0,
-                  }
+                      width: effectiveSidebarWidth,
+                      ["--sidebar-shell-width" as any]: `${effectiveSidebarWidth || DEFAULT_SIDEBAR_WIDTH}px`,
+                    }
               }
-              aria-hidden={!isRightOpen}
             >
-              {!shouldRenderMobileLayout && isRightOpen && (
+              <div className="MainLayout__sidebarContent">{sidebarContent}</div>
+              {isLoggedIn && (
+                <Suspense fallback={null}>
+                  <SidebarUserSection />
+                </Suspense>
+              )}
+              {!shouldRenderMobileLayout && isOpen && (
                 <div
-                  className="MainLayout__rightResizeHandle"
-                  role="separator"
-                  tabIndex={0}
-                  aria-orientation="vertical"
-                  aria-valuenow={effectiveWidth}
-                  aria-valuemin={geometry.minWidth}
-                  aria-valuemax={geometry.maxWidth}
-                  aria-label="调整侧边栏宽度"
-                  onPointerDown={startRightResizing}
-                  onKeyDown={handleRightResizeKeyDown}
+                  className="MainLayout__resizeHandle"
+                  data-hook="sidebar-resize-handle"
+                  onPointerDown={startResizing}
                 />
               )}
-              {visibleRightSidebarSlots.length > 0 && (
-                <div className="MainLayout__sidebarContent MainLayout__sidebarContent--right">
-                  {visibleRightSidebarSlots.map((slot) => {
-                    if (!slot.content) return null;
-                    return (
-                      <div
-                        key={slot.id}
-                        className="MainLayout__sidebarSlot"
-                        data-slot-id={slot.id}
-                      >
-                        <Suspense fallback={<div className="MainLayout__sidebar-loading" />}>
-                          {slot.content}
-                        </Suspense>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </aside>
+          )}
+
+          {/* 中心区域：(Outlet 内容 + 右侧栏)；全局顶栏已删除 */}
+          <div className="MainLayout__center">
+            {/* shell 级侧边栏开关：内容区左上角，对所有路由生效 */}
+            {showShellSidebarToggle && (
+              <button
+                type="button"
+                className="shell-sidebar-toggle"
+                data-hook="shell-sidebar-toggle"
+                onClick={toggleSidebar}
+                aria-label={sidebarToggleLabel}
+                aria-pressed={isOpen}
+              >
+                {isOpen ? (
+                  <LuPanelLeftClose size={16} aria-hidden="true" />
+                ) : (
+                  <LuPanelLeftOpen size={16} aria-hidden="true" />
+                )}
+              </button>
+            )}
+
+            {/* 无侧栏聚焦页（如 /recharge）登录态回首页入口 */}
+            {showFocusedHomeEscape && (
+              <NavLink
+                to="/"
+                end
+                className="shell-home-escape"
+                data-hook="shell-home-escape"
+                aria-label={t("home", "返回首页")}
+                title={t("home", "返回首页")}
+              >
+                <LuArrowLeft size={15} aria-hidden="true" />
+                <span>{t("home", "返回首页")}</span>
+              </NavLink>
+            )}
+
+            {/* 游客页（首页 / 登录 / 定价 / 下载 / 法务）没有内容页头部，
+              主题·语言·登录等全局入口由这里承载。 */}
+            <Suspense fallback={null}>
+              <GuestPageChrome />
+            </Suspense>
+
+            <div
+              ref={contentRowRef}
+              className={`MainLayout__contentRow ${companionPlacement === "start" ? "MainLayout__contentRow--companion-start" : ""}`.trim()}
+            >
+              {/* 中间主内容：这里滚动 */}
+              <main className="MainLayout__main">
+                <PageContentErrorBoundary>
+                  <Suspense fallback={<PageLoading />}>
+                    <Outlet />
+                  </Suspense>
+                </PageContentErrorBoundary>
+                {renderSiteFooter && (
+                  <Suspense fallback={null}>
+                    <SiteFooter />
+                  </Suspense>
+                )}
+              </main>
+
+              {/* 右侧临时侧边栏：只挤压 Outlet */}
+              <aside
+                ref={rightSidebarRef}
+                className={`MainLayout__rightSidebar ${isRightOpen ? "is-open" : ""} ${isRightResizing ? "is-right-resizing" : ""}`}
+                style={
+                  shouldRenderMobileLayout
+                    ? undefined
+                    : {
+                        width: isRightOpen ? effectiveWidth : 0,
+                      }
+                }
+                aria-hidden={!isRightOpen}
+              >
+                {!shouldRenderMobileLayout && isRightOpen && (
+                  <div
+                    className="MainLayout__rightResizeHandle"
+                    role="separator"
+                    tabIndex={0}
+                    aria-orientation="vertical"
+                    aria-valuenow={effectiveWidth}
+                    aria-valuemin={geometry.minWidth}
+                    aria-valuemax={geometry.maxWidth}
+                    aria-label="调整侧边栏宽度"
+                    onPointerDown={startRightResizing}
+                    onKeyDown={handleRightResizeKeyDown}
+                  />
+                )}
+                {visibleRightSidebarSlots.length > 0 && (
+                  <div className="MainLayout__sidebarContent MainLayout__sidebarContent--right">
+                    {visibleRightSidebarSlots.map((slot) => {
+                      if (!slot.content) return null;
+                      return (
+                        <div
+                          key={slot.id}
+                          className="MainLayout__sidebarSlot"
+                          data-slot-id={slot.id}
+                        >
+                          <Suspense
+                            fallback={
+                              <div className="MainLayout__sidebar-loading" />
+                            }
+                          >
+                            {slot.content}
+                          </Suspense>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </aside>
+            </div>
           </div>
-        </div>
 
-        {/* 移动端遮罩：任一侧栏打开就显示 */}
-        {shouldRenderMobileLayout && ((hasSidebar && isOpen) || isRightOpen) && (
-          <button
-            type="button"
-            className="MainLayout__backdrop"
-            aria-label="关闭侧栏"
-            onClick={() => {
-              if (hasSidebar && isOpen) toggleSidebar();
-              if (isRightOpen) closeRightSidebar();
-            }}
-          />
-        )}
+          {/* 移动端遮罩：任一侧栏打开就显示 */}
+          {shouldRenderMobileLayout &&
+            ((hasSidebar && isOpen) || isRightOpen) && (
+              <button
+                type="button"
+                className="MainLayout__backdrop"
+                aria-label="关闭侧栏"
+                onClick={() => {
+                  if (hasSidebar && isOpen) toggleSidebar();
+                  if (isRightOpen) closeRightSidebar();
+                }}
+              />
+            )}
 
-        {/* 移动端悬浮客户端下载提示条 */}
-        <MobileDownloadBanner />
-        {/* E2：到账反馈全局化——支付后回到任意页面都能收到「+N 积分已到账」 */}
-        <RechargeCreditWatcher />
+          {/* 移动端悬浮客户端下载提示条 */}
+          <MobileDownloadBanner />
+          {/* E2：到账反馈全局化——支付后回到任意页面都能收到「+N 积分已到账」 */}
+          <RechargeCreditWatcher />
+          {hotkeysRuntimeReady ? (
+            <Suspense fallback={null}>
+              <GlobalHotkeysRuntime />
+            </Suspense>
+          ) : null}
         </div>
       </RightSidebarContext.Provider>
     </SidebarToggleContext.Provider>

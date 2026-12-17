@@ -1,4 +1,32 @@
 
+## 0.285.0-alpha.1 (2026-12-17)
+
+### Features
+
+* **automation:** add sessionMode reuse_thread/headless, sidebar de-noising & output summary (#1282) ([2ea6349](https://github.com/nolotus/bun-nolo/commit/2ea63492c98d04971ac22a93d956216e999e8f2a))
+* **growth:** add sys:growth-digests store, publishGrowthDigest tool & AI daily digest tab (#1285) ([5203e00](https://github.com/nolotus/bun-nolo/commit/5203e0095a287cb2f0e1d3a80fd35e887d57bbdf))
+* **apps:** add user secret vault and controlled egress proxy (#1281) ([f3fee6b](https://github.com/nolotus/bun-nolo/commit/f3fee6bd14b5e4a00e488b784422a2edfab207d4))
+* **mcp-outbound:** add space_upload_file tool for inline Space and personal uploads (#1287) ([8d1c66f](https://github.com/nolotus/bun-nolo/commit/8d1c66fc407704143a3e01b2963a187feff79544))
+* **mcp-outbound:** add space_create_upload_url two-stage direct upload (#1291) ([3c91a0e](https://github.com/nolotus/bun-nolo/commit/3c91a0e387adec98c562cdef1a68e12dbc7e13d9))
+* **database-engine:** auto-migrate legacy LevelDB on SQLite open and bind sysStore tokenUsageProjection (#1302) ([ca33c59](https://github.com/nolotus/bun-nolo/commit/ca33c59c7b42f1e8fb1c87b4837130002fddb6a2))
+* **managed-apps:** decouple app sourceAccess from public visibility (#1317) ([cab9a74](https://github.com/nolotus/bun-nolo/commit/cab9a74e93eb0000a0c95ed9e4a7f1a77904455b))
+* **shortcuts:** integrate TanStack Hotkeys 1.0 with layered scopes, recorder, and hint HUD (#1322) ([de931c7](https://github.com/nolotus/bun-nolo/commit/de931c7842340cb67d1dbe5a84299df8c42179b0))
+
+### Bug Fixes
+
+* **ai:** add client-side Valibot pre-flight validation to parityTools (#1289) ([63dc037](https://github.com/nolotus/bun-nolo/commit/63dc037ea7e6ed8fbd30011566429ba6f0350ed6))
+* **connector,mcp-outbound:** expose defaultWorkspacePath and fall back when default cwd is missing (#1293) ([c46e791](https://github.com/nolotus/bun-nolo/commit/c46e7918baa078e041fbdaadace4487b5ad39946))
+* **cli:** narrow cli-release-gate scope and fix CLI publish & test regressions ([946e8e0](https://github.com/nolotus/bun-nolo/commit/946e8e0201909ce278318dc8b95d032b7e791f46))
+* **cli:** keep cli-release-gate CLI-only and fix tool icon & summary routing tests ([cde8a2d](https://github.com/nolotus/bun-nolo/commit/cde8a2d71059d974f65e17dfe0ceb4207fc59ade))
+
+### Performance Improvements
+
+* **database-engine:** add dedicated WAL readonly reader connection in SqliteAuthorityStore (#1308) ([35a6f8b](https://github.com/nolotus/bun-nolo/commit/35a6f8b5b2790871dd53191d87dee38fcf31fad2))
+* **database-engine:** add WITHOUT ROWID ChangeLog SQLite projection (#1311) ([1ae8a2d](https://github.com/nolotus/bun-nolo/commit/1ae8a2db7db4c715932ff000e1ea6e72d08a6fb6))
+* **database-engine:** add WITHOUT ROWID TableRow SQLite composite projection (#1316) ([017c941](https://github.com/nolotus/bun-nolo/commit/017c9411d265a6cc44e3d5aaf384d4e722fedca9))
+* **database-engine:** add PRAGMA analysis_limit and non-blocking optimize() (#1320) ([276552c](https://github.com/nolotus/bun-nolo/commit/276552c1978b09dd68b63af50b570b32ac9a566d))
+
+
 ## 0.284.0-alpha.1 (2026-12-17)
 
 ### Features

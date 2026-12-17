@@ -7,10 +7,15 @@
     "bun-types": "latest"
   },
   "peerDependencies": {
+    "level": "*",
     "typescript": "^7.0.2"
   },
+  "peerDependenciesMeta": {
+    "level": {
+      "optional": true
+    }
+  },
   "dependencies": {
-    "ulid": "*",
-    "level": "*"
+    "ulid": "*"
   }
 }

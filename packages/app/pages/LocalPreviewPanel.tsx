@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useExclusiveEscapeOverlay } from "app/settings/hotkeyRuntimeBridge";
 import type { PointerEvent } from "react";
 import {
   Check as LuCheck,
@@ -42,7 +43,9 @@ import { useCurrentDialogKey } from "chat/dialog/dialogRuntimeStore";
 import { getIsDesktopApp } from "app/utils/env";
 import { useLocalPreviewRoot } from "render/layout/TopbarLocalPreviewToggle";
 
-export function resolvePreviewOrigin(previewUrl: string | null | undefined): string | null {
+export function resolvePreviewOrigin(
+  previewUrl: string | null | undefined,
+): string | null {
   if (!previewUrl) return null;
   try {
     return new URL(previewUrl).origin;
@@ -73,7 +76,9 @@ export default function LocalPreviewPanel() {
   // 持久化与状态管理
   const [artifactsList, setArtifactsList] = useState<HtmlArtifact[]>([]);
   const [saving, setSaving] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<"unsaved" | "saved" | "unreleased">("unreleased");
+  const [saveStatus, setSaveStatus] = useState<
+    "unsaved" | "saved" | "unreleased"
+  >("unreleased");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -85,7 +90,16 @@ export default function LocalPreviewPanel() {
   const [artifactPickerOpen, setArtifactPickerOpen] = useState(false);
   const artifactPickerContainerRef = useRef<HTMLDivElement>(null);
 
-  // 监听外点与 Escape 关闭下拉菜单
+  useExclusiveEscapeOverlay("local-preview-more-menu", moreMenuOpen, () =>
+    setMoreMenuOpen(false),
+  );
+  useExclusiveEscapeOverlay(
+    "local-preview-artifact-picker",
+    artifactPickerOpen,
+    () => setArtifactPickerOpen(false),
+  );
+
+  // 监听外点关闭下拉菜单
   useEffect(() => {
     if (!moreMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
@@ -96,16 +110,9 @@ export default function LocalPreviewPanel() {
         setMoreMenuOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMoreMenuOpen(false);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [moreMenuOpen]);
 
@@ -119,16 +126,9 @@ export default function LocalPreviewPanel() {
         setArtifactPickerOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setArtifactPickerOpen(false);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [artifactPickerOpen]);
 
@@ -165,8 +165,10 @@ export default function LocalPreviewPanel() {
   }, [dialogKey, isArtifact]);
 
   // 判别联合收窄 target 字段，保证依赖类型安全且不被绕过 (LOW7)
-  const targetArtifactId = previewTarget?.kind === "artifact" ? previewTarget.artifactId : undefined;
-  const targetHtml = previewTarget?.kind === "artifact" ? previewTarget.html : null;
+  const targetArtifactId =
+    previewTarget?.kind === "artifact" ? previewTarget.artifactId : undefined;
+  const targetHtml =
+    previewTarget?.kind === "artifact" ? previewTarget.html : null;
 
   // 同步 target 的保存状态
   useEffect(() => {
@@ -182,7 +184,9 @@ export default function LocalPreviewPanel() {
     setSaveError(null);
   }, [previewTarget?.kind, targetArtifactId, targetHtml]);
 
-  const [artifactHostedUrl, setArtifactHostedUrl] = useState<string | null>(null);
+  const [artifactHostedUrl, setArtifactHostedUrl] = useState<string | null>(
+    null,
+  );
   const [artifactRetry, setArtifactRetry] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -266,7 +270,10 @@ export default function LocalPreviewPanel() {
           dialogKey: created.dialogKey,
         });
         setSaveStatus("saved");
-        setArtifactsList((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
+        setArtifactsList((prev) => [
+          created,
+          ...prev.filter((i) => i.id !== created.id),
+        ]);
       }
     } catch (err: unknown) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -302,7 +309,8 @@ export default function LocalPreviewPanel() {
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (image && typeof Image !== "undefined") {
       const restored = new Image();
-      restored.onload = () => context.drawImage(restored, 0, 0, rect.width, rect.height);
+      restored.onload = () =>
+        context.drawImage(restored, 0, 0, rect.width, rect.height);
       restored.src = image;
     }
   }, []);
@@ -359,14 +367,17 @@ export default function LocalPreviewPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ previewId, root }),
       });
-      const payload = (await response.json()) as { url?: string; error?: string };
+      const payload = (await response.json()) as {
+        url?: string;
+        error?: string;
+      };
       if (!response.ok || !payload.url) {
         throw new Error(payload.error || "启动预览失败");
       }
       setPreviewUrl(payload.url);
     } catch (startError) {
       setError(
-        startError instanceof Error ? startError.message : "启动本地预览失败"
+        startError instanceof Error ? startError.message : "启动本地预览失败",
       );
     } finally {
       setStarting(false);
@@ -374,7 +385,8 @@ export default function LocalPreviewPanel() {
   }, [previewId, root]);
 
   useEffect(() => {
-    if (!root || !previewId || previewUrl || storePreviewUrl || isArtifact) return;
+    if (!root || !previewId || previewUrl || storePreviewUrl || isArtifact)
+      return;
     void start();
   }, [previewId, previewUrl, root, start, storePreviewUrl, isArtifact]);
 
@@ -411,7 +423,7 @@ export default function LocalPreviewPanel() {
 
   const previewOrigin = useMemo(
     () => resolvePreviewOrigin(previewUrl),
-    [previewUrl]
+    [previewUrl],
   );
 
   useIframeInspectorBridge({
@@ -540,7 +552,10 @@ export default function LocalPreviewPanel() {
                 ) : null}
 
                 {/* 方案 5、6: 更多操作下拉菜单（含画笔与在新窗口打开） */}
-                <div ref={moreMenuContainerRef} className="LocalPreview__moreMenuContainer">
+                <div
+                  ref={moreMenuContainerRef}
+                  className="LocalPreview__moreMenuContainer"
+                >
                   <Button
                     size="small"
                     variant="ghost"
@@ -562,9 +577,14 @@ export default function LocalPreviewPanel() {
                             setInspecting(false);
                             setMoreMenuOpen(false);
                           }}
-                          disabled={!previewUrl && !(isArtifact && previewTarget?.html)}
+                          disabled={
+                            !previewUrl && !(isArtifact && previewTarget?.html)
+                          }
                         >
-                          <LuPen size={14} className="LocalPreview__menuItemIcon" />
+                          <LuPen
+                            size={14}
+                            className="LocalPreview__menuItemIcon"
+                          />
                           <span>画笔</span>
                         </button>
                       ) : null}
@@ -574,13 +594,20 @@ export default function LocalPreviewPanel() {
                         onClick={() => {
                           const targetUrl = previewUrl || artifactHostedUrl;
                           if (targetUrl) {
-                            window.open(targetUrl, "_blank", "noopener,noreferrer");
+                            window.open(
+                              targetUrl,
+                              "_blank",
+                              "noopener,noreferrer",
+                            );
                           }
                           setMoreMenuOpen(false);
                         }}
                         disabled={!previewUrl && !artifactHostedUrl}
                       >
-                        <LuExternalLink size={14} className="LocalPreview__menuItemIcon" />
+                        <LuExternalLink
+                          size={14}
+                          className="LocalPreview__menuItemIcon"
+                        />
                         <span>在新窗口打开</span>
                       </button>
                     </div>
@@ -601,7 +628,11 @@ export default function LocalPreviewPanel() {
                       : "未发布"
                 }
               >
-                {saveStatus === "saved" ? "已保存" : saveStatus === "unsaved" ? "未保存" : "未发布"}
+                {saveStatus === "saved"
+                  ? "已保存"
+                  : saveStatus === "unsaved"
+                    ? "未保存"
+                    : "未发布"}
               </span>
               {saveStatus === "unsaved" ? (
                 <Button
@@ -620,7 +651,10 @@ export default function LocalPreviewPanel() {
 
             {/* 方案 3: 标题兼任作品切换，多件才显下拉提示，单件普通标题 */}
             {artifactsList.length > 1 ? (
-              <div ref={artifactPickerContainerRef} className="LocalPreview__artifactPicker">
+              <div
+                ref={artifactPickerContainerRef}
+                className="LocalPreview__artifactPicker"
+              >
                 <button
                   type="button"
                   className="LocalPreview__titleBtn"
@@ -667,7 +701,9 @@ export default function LocalPreviewPanel() {
                             setArtifactPickerOpen(false);
                           }}
                         >
-                          <span className="LocalPreview__artifactItemTitle">{item.title}</span>
+                          <span className="LocalPreview__artifactItemTitle">
+                            {item.title}
+                          </span>
                           <span className="LocalPreview__artifactItemDate">
                             {new Date(item.updatedAt).toLocaleTimeString()}
                           </span>
@@ -693,7 +729,9 @@ export default function LocalPreviewPanel() {
               <Button
                 size="small"
                 variant="secondary"
-                className={drawing ? "LocalPreview__drawingActiveBtn" : undefined}
+                className={
+                  drawing ? "LocalPreview__drawingActiveBtn" : undefined
+                }
                 icon={<LuPen size={14} />}
                 onClick={() => {
                   setDrawing((value) => !value);
@@ -774,7 +812,8 @@ export default function LocalPreviewPanel() {
                 variant="ghost"
                 icon={<LuExternalLink size={14} />}
                 onClick={() => {
-                  if (previewUrl) window.open(previewUrl, "_blank", "noopener,noreferrer");
+                  if (previewUrl)
+                    window.open(previewUrl, "_blank", "noopener,noreferrer");
                 }}
                 title="在新窗口打开"
               />

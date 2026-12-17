@@ -63,6 +63,8 @@ export interface ManagedAppRecord {
   access?: "device" | "private" | "space" | "link" | "public";
   listedIn?: "none" | "space" | "explore";
   appStatus?: "draft" | "running" | "broken" | "archived";
+  /** Independent source-code visibility axis. Defaults and fails closed to "private" when omitted. */
+  sourceAccess?: "private" | "public";
   externalGitSource?: ExternalGitSource;
   gitRemote?: ManagedGitRemote;
   framework: AppFramework;

@@ -1,7 +1,12 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
-import { useParams, useSearchParams, useNavigate, useLocation } from "app-contracts/routing";
-import { toast } from "app-contracts/toast"
+import {
+  useParams,
+  useSearchParams,
+  useNavigate,
+  useLocation,
+} from "app-contracts/routing";
+import { toast } from "app-contracts/toast";
 import React from "react";
 
 import { useStore } from "core/plainStoreReact";
@@ -30,7 +35,11 @@ import {
 } from "./deleteBehavior";
 import { deleteDbKey, getDeleteErrorMessage } from "app/hooks/deleteDbKey";
 import { useRightSidebar } from "./RightSidebarContext";
-import { useShareWorkflow, type CreateShareLink, type SharePayload } from "./useShareWorkflow";
+import {
+  useShareWorkflow,
+  type CreateShareLink,
+  type SharePayload,
+} from "./useShareWorkflow";
 import {
   announceShareCreated,
   currentWindowOrigin,
@@ -43,10 +52,7 @@ import { resolvePreferredAppRuntimeUrl } from "app/utils/appRuntimeUrl";
 import { buildAppSharePayload } from "app/utils/appSharePayload";
 import { useAppDetail } from "app/hooks/useAppDetail";
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
-import {
-  getObjectAssistantLabels,
-  useIsMac,
-} from "./topbarUtils";
+import { getObjectAssistantLabels, useIsMac } from "./topbarUtils";
 import { getRouteDescriptor } from "./mainLayoutViewMode";
 import { openObjectAssistantSidebar } from "chat/dialog/objectAssistantSidebar";
 import { openAppEditorPanel } from "app/actions/openAppEditorPanel";
@@ -58,7 +64,16 @@ import {
   resolveObjectAssistantKind,
 } from "chat/dialog/objectAssistantRegistry";
 
-import { getDeleteShortcut, matchShortcut } from "app/settings/shortcutUtils";
+import {
+  formatCompactHotkeyBadge,
+  getDeleteShortcut,
+} from "app/settings/shortcutUtils";
+import { resolveEffectiveHotkeyBinding } from "app/settings/appHotkeysContract";
+import { useCustomHotkeysPreference } from "app/settings/userPreferencesStore";
+import {
+  useExclusiveEscapeOverlay,
+  useRegisterAppHotkeyAction,
+} from "app/settings/hotkeyRuntimeBridge";
 import type { TableMeta } from "render/table/types";
 import { useTableShareActions } from "render/table/useTableShareActions";
 
@@ -75,7 +90,10 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     spaceId: rawRouteSpaceId,
   } = useParams<"pageKey" | "appKey" | "spaceId">();
   const location = useLocation();
-  const descriptor = useMemo(() => getRouteDescriptor(location.pathname), [location.pathname]);
+  const descriptor = useMemo(
+    () => getRouteDescriptor(location.pathname),
+    [location.pathname],
+  );
 
   const pageKey = descriptor.contentKey || rawPageKey;
   const routeSpaceId = descriptor.spaceId || rawRouteSpaceId;
@@ -192,18 +210,31 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
   const isFileContent = contentKeyType === "file" || contentKeyType === "image";
   const showFileDeleteButton = showEdit && isFileContent;
   const showFileDetailsButton = isFileContent && !!token?.trim();
-  const showAgentDeleteButton =
-    showEdit && contentKeyType === "agent";
+  const showAgentDeleteButton = showEdit && contentKeyType === "agent";
   const objectAssistantKind = resolveObjectAssistantKind(contentKeyType);
   const showObjectAssistantAction = objectAssistantKind !== null;
   const showShareButton =
     isLoggedIn &&
     ((contentKeyType === "page" && !!pageEntity) ||
       (contentKeyType === "dialog" && !!dialogEntity));
+  const customHotkeys = useCustomHotkeysPreference();
+  const objectAssistantShortcutHint = useMemo(() => {
+    const binding = resolveEffectiveHotkeyBinding(
+      "chat.toggleObjectAssistant",
+      customHotkeys,
+    );
+    if (binding === null) return null;
+    return formatCompactHotkeyBadge(binding, isMac);
+  }, [customHotkeys, isMac]);
   const objectAssistantLabels = useMemo(
     () =>
-      getObjectAssistantLabels((key, fallback) => t(key, fallback as string), contentKeyType, isMac),
-    [contentKeyType, isMac, t],
+      getObjectAssistantLabels(
+        (key, fallback) => t(key, fallback as string),
+        contentKeyType,
+        isMac,
+        objectAssistantShortcutHint,
+      ),
+    [contentKeyType, isMac, objectAssistantShortcutHint, t],
   );
 
   const { open, close, isOpen, currentId } = useRightSidebar();
@@ -236,16 +267,17 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
+  useExclusiveEscapeOverlay(
+    "topbar-mobile-overflow",
+    isMobileOverflowOpen,
+    () => setIsMobileOverflowOpen(false),
+  );
+
   useEffect(() => {
     if (!isMobileOverflowOpen) return;
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsMobileOverflowOpen(false);
-    };
     const handleResize = () => setIsMobileOverflowOpen(false);
-    window.addEventListener("keydown", handleEscape);
     window.addEventListener("resize", handleResize);
     return () => {
-      window.removeEventListener("keydown", handleEscape);
       window.removeEventListener("resize", handleResize);
     };
   }, [isMobileOverflowOpen]);
@@ -343,7 +375,10 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
   const handleSave = useCallback(async () => {
     try {
       await saveDocState(
-        { pageKey: page.pageKey ?? pageKey!, triggerSource: "topbar-save-button" } as any,
+        {
+          pageKey: page.pageKey ?? pageKey!,
+          triggerSource: "topbar-save-button",
+        } as any,
         { dispatch, getState: store.getState },
       );
       toast.success(t("saveSuccess"));
@@ -395,7 +430,9 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
             );
           });
         if (hasRunningDialogMessages) {
-          toast.error(t("shareDialogStillRunning", "对话仍在运行，完成后再分享"));
+          toast.error(
+            t("shareDialogStillRunning", "对话仍在运行，完成后再分享"),
+          );
           return null;
         }
 
@@ -446,7 +483,7 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
       pageEntity,
       store,
       t,
-    ]
+    ],
   );
 
   // 分享命令：private 的 page / dialog 优先签发 Phase 3 A2 实时 SharePass
@@ -457,7 +494,9 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
       const origin = currentWindowOrigin();
       if (
         visibility === "private" &&
-        (contentKeyType === "page" || contentKeyType === "dialog" || contentKeyType === "meta") &&
+        (contentKeyType === "page" ||
+          contentKeyType === "dialog" ||
+          contentKeyType === "meta") &&
         pageKey &&
         token &&
         (server || origin)
@@ -486,7 +525,7 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
         windowOrigin: origin,
       });
     },
-    [contentKeyType, dispatch, pageKey, server, token]
+    [contentKeyType, dispatch, pageKey, server, token],
   );
 
   const {
@@ -550,9 +589,8 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
     });
   }, [pageKey, showFileDetailsButton, isFileDetailsOpen, open, close]);
 
-
   // ponytail: topbar 删除按钮直接走删除 + 回收站 toast，不再弹确认。
-const handleOpenDeleteConfirm = useCallback(async () => {
+  const handleOpenDeleteConfirm = useCallback(async () => {
     if (!deleteKey) {
       toast.error(t("deleteFailedInfoMissing"));
       return;
@@ -578,7 +616,9 @@ const handleOpenDeleteConfirm = useCallback(async () => {
           deleteSpaceId,
         ),
       );
-      toast.success(t("deleteMovedToTrash", { title: finalDeleteTitle || deleteKey }));
+      toast.success(
+        t("deleteMovedToTrash", { title: finalDeleteTitle || deleteKey }),
+      );
 
       if (deleteRedirectTo) {
         navigate(deleteRedirectTo, { replace: true });
@@ -623,62 +663,19 @@ const handleOpenDeleteConfirm = useCallback(async () => {
     }
   }, [routeAppKey, dispatch, navigate]);
 
-  // 键盘快捷键监听：删除当前会话
-  useEffect(() => {
-    if (!deleteShortcut) return;
+  // 键盘快捷键监听：删除当前会话（ignoreInputs: true 保护输入框与富文本内编辑）
+  useRegisterAppHotkeyAction("chat.deleteCurrent", handleOpenDeleteConfirm, {
+    enabled: Boolean(deleteShortcut && deleteKey && deleteContext),
+  });
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!deleteKey || !deleteContext) return;
-
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-
-      if (matchShortcut(e, deleteShortcut)) {
-        e.preventDefault();
-        handleOpenDeleteConfirm();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [deleteShortcut, deleteKey, deleteContext, handleOpenDeleteConfirm]);
-
-  useEffect(() => {
-    if (!showObjectAssistantAction || typeof window === "undefined") {
-      return;
-    }
-
-    const handleObjectAssistantShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) {
-        return;
-      }
-      const hasPrimaryMod = isMac
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey;
-      if (!hasPrimaryMod || event.key.toLowerCase() !== "j") {
-        return;
-      }
-      if (document.querySelector('[role="dialog"][aria-modal="true"], [aria-modal="true"]')) {
-        return;
-      }
-      event.preventDefault();
-      handleToggleObjectAssistant();
-    };
-
-    window.addEventListener("keydown", handleObjectAssistantShortcut);
-    return () => {
-      window.removeEventListener("keydown", handleObjectAssistantShortcut);
-    };
-  }, [showObjectAssistantAction, isMac, handleToggleObjectAssistant]);
+  // 键盘快捷键监听：切换页面对象助手（默认 Mod+J，支持用户自定义并避让模态框）
+  useRegisterAppHotkeyAction(
+    "chat.toggleObjectAssistant",
+    handleToggleObjectAssistant,
+    {
+      enabled: Boolean(showObjectAssistantAction),
+    },
+  );
 
   return {
     t,

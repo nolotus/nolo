@@ -52,24 +52,26 @@ export async function runAppMetadataCommand(args: string[], deps: AppCommandDeps
 export async function runAppVisibilityCommand(args: string[], deps: AppCommandDeps): Promise<number> {
   if (hasHelpArg(args)) {
     process.stdout.write(
-      "Usage: nolo app visibility --app <appId> [--access device|private|space|link|public] [--listed-in none|space|explore] [--status draft|running|broken|archived] [--json]\n",
+      "Usage: nolo app visibility --app <appId> [--access device|private|space|link|public] [--listed-in none|space|explore] [--status draft|running|broken|archived] [--source-access private|public] [--json]\n",
     );
     return 0;
   }
   try {
-    const { appId, access, listedIn, appStatus } = parseCliInput(
+    const { appId, access, listedIn, appStatus, sourceAccess } = parseCliInput(
       args,
       v.object({
         appId: nonEmpty,
         access: v.optional(v.picklist(["device", "private", "space", "link", "public"])),
         listedIn: v.optional(v.picklist(["none", "space", "explore"])),
         appStatus: v.optional(v.picklist(["draft", "running", "broken", "archived"])),
+        sourceAccess: v.optional(v.picklist(["private", "public"])),
       }),
       {
         appId: { flag: "--app", type: "string" },
         access: { flag: "--access", type: "string" },
         listedIn: { flag: "--listed-in", type: "string" },
         appStatus: { flag: "--status", type: "string" },
+        sourceAccess: { flag: "--source-access", type: "string" },
       },
     );
     const { serverUrl, authToken } = resolveCliContext(args, deps.env);
@@ -77,7 +79,7 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
     // the publish-check fallback below so a managed PATCH success followed
     // by an unrelated publish-check 404 never fabricates a legacy report.
     let usedLegacyFallback = false;
-    if (access !== undefined || listedIn !== undefined || appStatus !== undefined) {
+    if (access !== undefined || listedIn !== undefined || appStatus !== undefined || sourceAccess !== undefined) {
       try {
         await cliApiRequest({
           serverUrl,
@@ -88,6 +90,7 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
             ...(access !== undefined ? { access } : {}),
             ...(listedIn !== undefined ? { listedIn } : {}),
             ...(appStatus !== undefined ? { appStatus } : {}),
+            ...(sourceAccess !== undefined ? { sourceAccess } : {}),
           },
         });
       } catch (err) {
@@ -100,6 +103,9 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
         }
         if (listedIn !== undefined) {
           throw new Error("Legacy apps do not support --listed-in; drop the flag or migrate the app to Managed Git.");
+        }
+        if (sourceAccess !== undefined) {
+          throw new Error("Legacy apps do not support --source-access; drop the flag or migrate the app to Managed Git.");
         }
         if (access === undefined) {
           // No --access given: must not guess a visibility. (Defensive; the
@@ -118,7 +124,7 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
       }
     }
     let data: Record<string, unknown>;
-    if (access === undefined && listedIn === undefined && appStatus === undefined) {
+    if (access === undefined && listedIn === undefined && appStatus === undefined && sourceAccess === undefined) {
       // Read-only query: the visibility GET covers both managed and legacy
       // apps (legacy returns { legacy: true, ... } server-side). On a 404
       // (genuinely unknown app), fall through to publish-check so the
@@ -143,6 +149,7 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
             access: vis === "public" ? "public" : vis === "unlisted" ? "link" : "private",
             listedIn: "none",
             status: "running",
+            sourceAccess: "private",
           },
           summary: "Legacy app visibility updated via /api/app/share; publish-check is managed-only.",
           legacy: true,
@@ -161,6 +168,7 @@ export async function runAppVisibilityCommand(args: string[], deps: AppCommandDe
           ["access", vis.access],
           ["listedIn", vis.listedIn],
           ["status", vis.appStatus ?? vis.status],
+          ["sourceAccess", vis.sourceAccess],
           ["ready", data.ready],
           ["summary", data.summary],
         ])}\n`,

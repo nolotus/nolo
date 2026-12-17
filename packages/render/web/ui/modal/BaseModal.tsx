@@ -99,7 +99,11 @@ export const BaseModal: React.FC<BaseModalProps> = ({
   const contentClassName = ["modal__content", className].join(" ").trim();
 
   return ReactDOM.createPortal(
-    <div className={rootClassName} onClick={handleBackdropClick}>
+    <div
+      className={rootClassName}
+      data-modal-closing={!isOpen ? "true" : undefined}
+      onClick={handleBackdropClick}
+    >
       <div
         ref={contentRef}
         className={contentClassName}

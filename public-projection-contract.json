@@ -68,10 +68,6 @@
       "role": "release"
     },
     {
-      "path": ".github/workflows/version-bump.yml",
-      "role": "release"
-    },
-    {
       "path": "projection-release-metadata.json",
       "role": "release"
     },
@@ -218,12 +214,15 @@
     {
       "path": "scripts/public-audit/desktop/verifyDesktopPackageCapability.ts",
       "role": "audit"
+    },
+    {
+      "path": "scripts/public-audit/desktop/verifyDesktopPublicDownloads.ts",
+      "role": "audit"
     }
   ],
   "workflows": [
     "ci.yml",
     "cli-publish.yml",
-    "desktop-build.yml",
-    "version-bump.yml"
+    "desktop-build.yml"
   ]
 }

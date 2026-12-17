@@ -7,12 +7,20 @@ import {
   Brain as LuBrain,
   Clock as LuClock,
   Compass as LuCompass,
+  Keyboard as LuKeyboard,
   LoaderCircle as LuLoaderCircle,
   MessageSquarePlus as LuMessageSquarePlus,
   Plug as LuPlug,
 } from "lucide-react";
 import { useNavigate } from "app-contracts/routing";
-import { matchShortcut } from "app/settings/shortcutUtils";
+import { resolveEffectiveHotkeyBinding } from "app/settings/appHotkeysContract";
+import { formatCompactHotkeyBadge } from "app/settings/shortcutUtils";
+import { useCustomHotkeysPreference } from "app/settings/userPreferencesStore";
+import {
+  setCheatSheetOpen,
+  useExclusiveEscapeOverlay,
+  useRegisterAppHotkeyAction,
+} from "app/settings/hotkeyRuntimeBridge";
 import {
   enableNextStackNavViewTransition,
   isDialogDetailPath,
@@ -24,15 +32,12 @@ import { usePublicAgents } from "ai/agent/hooks/usePublicAgents";
 import { getSpaceContentTypeLabel } from "create/space/contentLabels";
 import { changeSpace } from "create/space/spaceThunks";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
-import {
-  ITEM_ICONS,
-  type ItemType,
-} from "create/space/sidebarItemShared";
+import { ITEM_ICONS, type ItemType } from "create/space/sidebarItemShared";
 import { Header, MenuItem, MenuSection } from "render/web/ui/Menu";
 import Kbd from "render/web/ui/Kbd";
 import * as stylex from "@stylexjs/stylex";
 import { commandPaletteStyles as cpStyles } from "./commandPaletteStyles";
-import { COMMAND_PALETTE_SHORTCUT, CommandPalette } from "./CommandPalette";
+import { CommandPalette } from "./CommandPalette";
 import {
   buildContentPaletteEntries,
   buildPaletteEntryPath,
@@ -45,7 +50,9 @@ import {
 
 const EMPTY_EXCLUDED_KEYS: ReadonlySet<string> = new Set();
 
-const resolveContentIcon = (entry: Extract<SidebarPaletteEntry, { kind: "content" }>) => {
+const resolveContentIcon = (
+  entry: Extract<SidebarPaletteEntry, { kind: "content" }>,
+) => {
   const type = (entry.contentType || "").toLowerCase() as ItemType;
   if (type in ITEM_ICONS) return ITEM_ICONS[type];
   if (entry.contentKey.startsWith("dialog-")) return ITEM_ICONS.dialog;
@@ -62,7 +69,11 @@ const resolveContentIcon = (entry: Extract<SidebarPaletteEntry, { kind: "content
 const PaletteEntryItem = ({ entry }: { entry: SidebarPaletteEntry }) => {
   if (entry.kind === "space") {
     return (
-      <MenuItem id={entry.id} textValue={entry.textValue} data-hook="chat-esc-cp-item">
+      <MenuItem
+        id={entry.id}
+        textValue={entry.textValue}
+        data-hook="chat-esc-cp-item"
+      >
         <LuBoxes size={16} aria-hidden="true" />
         <span slot="label" {...stylex.props(cpStyles.itemLabel)}>
           {entry.title}
@@ -74,7 +85,11 @@ const PaletteEntryItem = ({ entry }: { entry: SidebarPaletteEntry }) => {
 
   if (entry.kind === "public-agent") {
     return (
-      <MenuItem id={entry.id} textValue={entry.textValue} data-hook="chat-esc-cp-item">
+      <MenuItem
+        id={entry.id}
+        textValue={entry.textValue}
+        data-hook="chat-esc-cp-item"
+      >
         <LuBot size={16} aria-hidden="true" />
         <span slot="label" {...stylex.props(cpStyles.itemLabel)}>
           {entry.title}
@@ -86,7 +101,11 @@ const PaletteEntryItem = ({ entry }: { entry: SidebarPaletteEntry }) => {
 
   const Icon = resolveContentIcon(entry);
   return (
-    <MenuItem id={entry.id} textValue={entry.textValue} data-hook="chat-esc-cp-item">
+    <MenuItem
+      id={entry.id}
+      textValue={entry.textValue}
+      data-hook="chat-esc-cp-item"
+    >
       <Icon size={16} aria-hidden="true" />
       <span slot="label" {...stylex.props(cpStyles.itemLabel)}>
         {entry.title}
@@ -142,19 +161,19 @@ export type SidebarCommandPaletteProps = {
 export function SidebarCommandPalette(props: SidebarCommandPaletteProps) {
   const { isOpen, onOpenChange } = props;
 
-  // 全局 Cmd/Ctrl+K 始终常驻外层，确保关闭态也能呼出；同时保持内部数据订阅
-  // （useMyContentItems / useAllMemberSpaces / usePublicAgents）在关闭态完全不挂载。
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!matchShortcut(event, COMMAND_PALETTE_SHORTCUT)) return;
-      if (event.isComposing) return;
-      event.preventDefault();
-      onOpenChange(!isOpen);
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onOpenChange]);
+  // 全局搜索快捷键（默认 Mod+K，随用户改键实时生效）始终常驻外层，
+  // 同时在打开态挂入 LIFO 独占浮层栈，防止 Esc 穿透打断后台流式输出。
+  useRegisterAppHotkeyAction("nav.commandPalette", () => {
+    onOpenChange(!isOpen);
+  });
+  useExclusiveEscapeOverlay(
+    "sidebar-command-palette",
+    isOpen,
+    () => {
+      onOpenChange(false);
+    },
+    { allowAppHotkeys: ["nav.commandPalette"] },
+  );
 
   if (!isOpen) return null;
   return <SidebarCommandPaletteOpen {...props} />;
@@ -168,6 +187,14 @@ function SidebarCommandPaletteOpen({
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const currentUserId = useUserId();
+  const customHotkeys = useCustomHotkeysPreference();
+  const cheatSheetBadge = useMemo(() => {
+    const binding = resolveEffectiveHotkeyBinding(
+      "help.cheatSheet",
+      customHotkeys,
+    );
+    return binding ? formatCompactHotkeyBadge(binding) : "";
+  }, [customHotkeys]);
   const memberSpaces = useAllMemberSpaces();
   const { items: recentItems } = useMyContentItems();
   const [query, setQuery] = useState("");
@@ -176,9 +203,12 @@ function SidebarCommandPaletteOpen({
     snapshot: publicAgentsSnapshot,
     setSnapshot: setPublicAgentsSnapshot,
   } = useLazyPublicAgents(isOpen);
-  const handlePublicAgentsSnapshot = useCallback((snapshot: PublicAgentsSnapshot) => {
-    setPublicAgentsSnapshot(snapshot);
-  }, [setPublicAgentsSnapshot]);
+  const handlePublicAgentsSnapshot = useCallback(
+    (snapshot: PublicAgentsSnapshot) => {
+      setPublicAgentsSnapshot(snapshot);
+    },
+    [setPublicAgentsSnapshot],
+  );
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -276,6 +306,11 @@ function SidebarCommandPaletteOpen({
         handleOpenChange(false);
         return;
       }
+      if (keyStr === "quick:shortcuts") {
+        handleOpenChange(false);
+        setCheatSheetOpen(true);
+        return;
+      }
       const entry = entryById.get(keyStr);
       if (!entry) return;
 
@@ -339,16 +374,25 @@ function SidebarCommandPaletteOpen({
         aria-label={t("common:search", "搜索")}
         footer={
           <>
-            <span {...stylex.props(cpStyles.footerHint)} data-hook="chat-esc-cp-footer-hint">
+            <span
+              {...stylex.props(cpStyles.footerHint)}
+              data-hook="chat-esc-cp-footer-hint"
+            >
               <Kbd>↑</Kbd>
               <Kbd>↓</Kbd>
               {t("command_palette_hint_navigate", "导航")}
             </span>
-            <span {...stylex.props(cpStyles.footerHint)} data-hook="chat-esc-cp-footer-hint">
+            <span
+              {...stylex.props(cpStyles.footerHint)}
+              data-hook="chat-esc-cp-footer-hint"
+            >
               <Kbd>Enter</Kbd>
               {t("command_palette_hint_open", "打开")}
             </span>
-            <span {...stylex.props(cpStyles.footerHint)} data-hook="chat-esc-cp-footer-hint">
+            <span
+              {...stylex.props(cpStyles.footerHint)}
+              data-hook="chat-esc-cp-footer-hint"
+            >
               <Kbd>Esc</Kbd>
               {t("command_palette_hint_close", "关闭")}
             </span>
@@ -357,7 +401,10 @@ function SidebarCommandPaletteOpen({
       >
         {sections.map((section) => {
           const isPublicSection = section.id === "publicAgents";
-          if (section.entries.length === 0 && !(isPublicSection && showPublicLoading)) {
+          if (
+            section.entries.length === 0 &&
+            !(isPublicSection && showPublicLoading)
+          ) {
             return null;
           }
 
@@ -376,7 +423,10 @@ function SidebarCommandPaletteOpen({
               {isPublicSection && showPublicLoading ? (
                 <MenuItem
                   id="public-agents-loading"
-                  textValue={t("command_palette_loading_plaza", "正在加载 AI 广场")}
+                  textValue={t(
+                    "command_palette_loading_plaza",
+                    "正在加载 AI 广场",
+                  )}
                   isDisabled
                   data-hook="chat-esc-cp-item chat-esc-cp-item-status"
                 >
@@ -452,6 +502,21 @@ function SidebarCommandPaletteOpen({
               {t("common:automations", "自动化")}
             </span>
             <span {...stylex.props(cpStyles.itemMeta)}>/automations</span>
+          </MenuItem>
+          <MenuItem
+            id="quick:shortcuts"
+            textValue={`${t("settings.productivity.shortcuts.title", "键盘快捷键")} keyboard shortcuts hotkeys ?`}
+            data-hook="chat-esc-cp-item"
+          >
+            <LuKeyboard size={16} aria-hidden="true" />
+            <span slot="label" {...stylex.props(cpStyles.itemLabel)}>
+              {t("settings.productivity.shortcuts.title", "键盘快捷键")}
+            </span>
+            {cheatSheetBadge ? (
+              <span {...stylex.props(cpStyles.itemMeta)}>
+                {cheatSheetBadge}
+              </span>
+            ) : null}
           </MenuItem>
         </MenuSection>
       </CommandPalette>

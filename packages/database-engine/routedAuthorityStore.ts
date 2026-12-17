@@ -37,6 +37,8 @@ import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
 import { bindNotificationsProjectionHandle } from "./notificationsProjection";
 import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
 import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
+import { bindChangeLogProjectionHandle } from "./changeLogProjection";
+import { bindTableRowProjectionHandle } from "./tableRowProjection";
 
 export const SYS_DB_PREFIXES = [
   "user:",
@@ -473,7 +475,11 @@ export function createRoutedAuthorityStore(options: {
   bindNotificationsProjectionHandle(store, stateStore);
   bindDialogOwnerProjectionHandle(store, stateStore);
   bindAgentThreadProjectionHandle(store, stateStore);
-  if (mode !== "cutover") {
+  bindChangeLogProjectionHandle(store, stateStore);
+  bindTableRowProjectionHandle(store, stateStore);
+  if (mode === "cutover") {
+    bindTokenUsageProjectionHandle(store, sysStore);
+  } else {
     bindTokenUsageProjectionHandle(store, stateStore);
   }
   return store;

@@ -110,18 +110,20 @@ const SPECS: readonly ParityToolSpec[] = [
   {
     name: "appVisibilityConfigure",
     category: "应用部署",
-    description: "查看或更新应用可见性与发布预检报告。省略修改项即只读体检；传入任意项则更新并返回最新体检报告。",
+    description: "查看或更新应用可见性（含源码公开 sourceAccess）与发布预检报告。省略修改项即只读体检；传入任意项则更新并返回最新体检报告。",
     schema: v.object({
       appId: str("应用 ID"),
       access: v.optional(v.picklist(["device", "private", "space", "link", "public"])),
       listedIn: v.optional(v.picklist(["none", "space", "explore"])),
       status: v.optional(v.picklist(["draft", "running", "broken", "archived"])),
+      sourceAccess: v.optional(v.picklist(["private", "public"])),
     }),
     format: (a, d) => {
-      const mut = a.access !== undefined || a.listedIn !== undefined || a.status !== undefined;
+      const mut = a.access !== undefined || a.listedIn !== undefined || a.status !== undefined || a.sourceAccess !== undefined;
       const vis = d.visibility;
       const ready = typeof d.ready === "boolean" ? `，publishReady=${d.ready}` : "";
-      return { rawData: d, displayData: `🔐 应用 \`${a.appId}\` ${mut ? "可见性已更新" : "发布预检完成"}${vis ? `（access=${vis.access}, listedIn=${vis.listedIn}${ready}）` : ""}` };
+      const src = vis?.sourceAccess ? `, sourceAccess=${vis.sourceAccess}` : "";
+      return { rawData: d, displayData: `🔐 应用 \`${a.appId}\` ${mut ? "可见性已更新" : "发布预检完成"}${vis ? `（access=${vis.access}, listedIn=${vis.listedIn}${src}${ready}）` : ""}` };
     },
   },
   {

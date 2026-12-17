@@ -12,7 +12,7 @@ import React, {
 import { useSearchParams } from "app-contracts/routing";
 import { useAppDispatch } from "app/store";
 import { useTranslation } from "app-contracts/i18n/react";
-import { toast } from "app-contracts/toast"
+import { toast } from "app-contracts/toast";
 import { useCouldEdit } from "identity";
 import { asOptionalTrimmedString } from "core/optionalString";
 
@@ -32,6 +32,7 @@ import type { ContentIcon as ContentIconValue } from "render/contentIcon/types";
 import { FileText as LuFileText, Pencil as LuPencil } from "lucide-react";
 
 import { useEditorWordCountEnabled } from "app/settings/userPreferencesStore";
+import { useRegisterAppHotkeyAction } from "app/settings/hotkeyRuntimeBridge";
 import { useTopBarStateContext } from "render/layout/TopBarStateContext";
 import ContentActionBar from "render/layout/ContentActionBar";
 import {
@@ -83,16 +84,20 @@ const formatPageMetaTime = (iso: string | null | undefined): string | null => {
   }
 };
 
-function useAutoSave(onSave: (triggerSource?: string) => void, readOnly: boolean) {
+function useAutoSave(
+  onSave: (triggerSource?: string) => void,
+  readOnly: boolean,
+) {
+  useRegisterAppHotkeyAction(
+    "doc.save",
+    () => {
+      onSave("keydown-ctrl-s");
+    },
+    { enabled: !readOnly },
+  );
+
   useEffect(() => {
     if (readOnly) return;
-
-    const handleKeydown = (e: any) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-        e.preventDefault();
-        onSave("keydown-ctrl-s");
-      }
-    };
 
     const handleVisibilityChange = () => {
       if ((document as any).visibilityState === "hidden") {
@@ -104,13 +109,17 @@ function useAutoSave(onSave: (triggerSource?: string) => void, readOnly: boolean
       onSave("beforeunload");
     };
 
-    (window as any).addEventListener("keydown", handleKeydown);
-    (document as any).addEventListener("visibilitychange", handleVisibilityChange);
+    (document as any).addEventListener(
+      "visibilitychange",
+      handleVisibilityChange,
+    );
     (window as any).addEventListener("beforeunload", handleBeforeUnload);
 
     return () => {
-      (window as any).removeEventListener("keydown", handleKeydown);
-      (document as any).removeEventListener("visibilitychange", handleVisibilityChange);
+      (document as any).removeEventListener(
+        "visibilitychange",
+        handleVisibilityChange,
+      );
       (window as any).removeEventListener("beforeunload", handleBeforeUnload);
     };
   }, [onSave, readOnly]);
@@ -135,7 +144,7 @@ function useDocData(pageKey: string, editMode: boolean) {
     if (!pageKey) return;
     void initDocState(
       { pageKey, isReadOnly: !editMode },
-      { dispatch, getState: () => ({ doc: getDocState() }) }
+      { dispatch, getState: () => ({ doc: getDocState() }) },
     );
 
     const handleUserDataUpdated = (e: Event) => {
@@ -146,7 +155,7 @@ function useDocData(pageKey: string, editMode: boolean) {
       if (!targetDbKey || targetDbKey === pageKey) {
         void initDocState(
           { pageKey, isReadOnly: !editMode },
-          { dispatch, getState: () => ({ doc: getDocState() }) }
+          { dispatch, getState: () => ({ doc: getDocState() }) },
         );
       }
     };
@@ -156,7 +165,10 @@ function useDocData(pageKey: string, editMode: boolean) {
     }
     return () => {
       if (typeof window !== "undefined") {
-        window.removeEventListener("nolo-user-data-updated", handleUserDataUpdated);
+        window.removeEventListener(
+          "nolo-user-data-updated",
+          handleUserDataUpdated,
+        );
       }
     };
   }, [dispatch, pageKey, editMode]);
@@ -172,7 +184,7 @@ function useDocData(pageKey: string, editMode: boolean) {
     if (isDocStateForPage(live, pageKey)) return;
     void initDocState(
       { pageKey, isReadOnly: !editMode },
-      { dispatch, getState: () => ({ doc: getDocState() }) }
+      { dispatch, getState: () => ({ doc: getDocState() }) },
     );
   }, [doc, pageKey, editMode, dispatch]);
 
@@ -217,7 +229,8 @@ function useInitialValue(doc: any, ready: boolean): EditorContent {
       try {
         const value = markdownToSlate(doc.content);
         if (value && value.length) {
-          return splitSlateTitleAndBody(value as EditorContent, doc?.title).body;
+          return splitSlateTitleAndBody(value as EditorContent, doc?.title)
+            .body;
         }
       } catch {
         return [
@@ -249,10 +262,7 @@ function PageSaveStatus() {
   // “已保存” 状态短暂展示后自动复位
   useEffect(() => {
     if (!justSaved) return;
-    const t = setTimeout(
-      () => resetJustSavedStatus(),
-      STATUS_RESET_DELAY_MS
-    );
+    const t = setTimeout(() => resetJustSavedStatus(), STATUS_RESET_DELAY_MS);
     return () => clearTimeout(t);
   }, [justSaved]);
 
@@ -296,7 +306,7 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
 
   const { isLoading, isInitialized, doc, isReadOnly } = useDocData(
     pageKey,
-    effectiveEditMode
+    effectiveEditMode,
   );
 
   const slateData = doc.slateData;
@@ -310,12 +320,12 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
   const hasPendingChanges = getDocHasPendingChanges();
   const metaTimeLabel = useMemo(
     () => formatPageMetaTime(createdAt) || formatPageMetaTime(lastSavedAt),
-    [createdAt, lastSavedAt]
+    [createdAt, lastSavedAt],
   );
   const initialValue = useInitialValue(doc, isInitialized);
   const initialTitle = useMemo(
     () => splitSlateTitleAndBody(doc?.slateData, doc?.title).title,
-    [doc?.slateData, doc?.title]
+    [doc?.slateData, doc?.title],
   );
   const readOnlyMarkdown = useMemo(() => {
     if (!isReadOnly) return null;
@@ -343,13 +353,16 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
   // Title stays clickable; Enter in the title still jumps into the body.
   const shouldFocusEditor = !isReadOnly;
 
-  const saveNow = useCallback((triggerSource: string = "manual") => {
-    if (isComposing) return;
-    void saveDocState(
-      { pageKey, triggerSource } as any,
-      { dispatch, getState: () => ({ doc: getDocState() }) },
-    );
-  }, [dispatch, isComposing, pageKey]);
+  const saveNow = useCallback(
+    (triggerSource: string = "manual") => {
+      if (isComposing) return;
+      void saveDocState({ pageKey, triggerSource } as any, {
+        dispatch,
+        getState: () => ({ doc: getDocState() }),
+      });
+    },
+    [dispatch, isComposing, pageKey],
+  );
 
   // 保持对最新 saveNow 的引用，用于组件卸载时兜底保存
   const saveNowRef = useRef(saveNow);
@@ -382,12 +395,9 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
     };
   }, [isReadOnly, isComposing, hasPendingChanges, saveNow, slateData, title]);
 
-  const handleEditorChange = useCallback(
-    (value: any) => {
-      updateSlateDoc(value as EditorContent);
-    },
-    []
-  );
+  const handleEditorChange = useCallback((value: any) => {
+    updateSlateDoc(value as EditorContent);
+  }, []);
 
   const handleEditorBlur = useCallback(() => {
     if (!isReadOnly) {
@@ -405,21 +415,24 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
     };
   }, [pageKey]);
 
-  const handleIconSelect = useCallback((nextIcon: ContentIconValue | null) => {
-    updateIconDoc(nextIcon);
-    setIsIconPickerOpen(false);
-    if (iconSaveTimerRef.current !== null) {
-      clearTimeout(iconSaveTimerRef.current);
-    }
-    iconSaveTimerRef.current = setTimeout(() => {
-      iconSaveTimerRef.current = null;
-      saveNow("icon-select");
-    }, 0);
-  }, [saveNow]);
+  const handleIconSelect = useCallback(
+    (nextIcon: ContentIconValue | null) => {
+      updateIconDoc(nextIcon);
+      setIsIconPickerOpen(false);
+      if (iconSaveTimerRef.current !== null) {
+        clearTimeout(iconSaveTimerRef.current);
+      }
+      iconSaveTimerRef.current = setTimeout(() => {
+        iconSaveTimerRef.current = null;
+        saveNow("icon-select");
+      }, 0);
+    },
+    [saveNow],
+  );
 
   const focusEditorBody = useCallback(() => {
     const editorElement = editorRegionRef.current?.querySelector(
-      '[data-slate-editor="true"]'
+      '[data-slate-editor="true"]',
     ) as HTMLElement | null;
     if (!editorElement) return false;
     editorElement.focus({ preventScroll: true });
@@ -457,11 +470,13 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
   }
 
   return (
-    <Suspense
-      fallback={<PageLoading message="正在为你准备编辑体验…" />}
-    >
+    <Suspense fallback={<PageLoading message="正在为你准备编辑体验…" />}>
       <div className="RenderPage-container">
-        <div className="RenderPage-editor-wrapper" key={`${pageKey}:${lastSavedAtKey}`} ref={editorRegionRef}>
+        <div
+          className="RenderPage-editor-wrapper"
+          key={`${pageKey}:${lastSavedAtKey}`}
+          ref={editorRegionRef}
+        >
           <div className="RenderPage-title-shell">
             <div className="RenderPage-icon-anchor">
               {isReadOnly ? (
@@ -490,7 +505,9 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
             </div>
             <div className="RenderPage-title-stack">
               {isReadOnly ? (
-                <h1 className={`RenderPage-title${!resolvedTitle.trim() ? " is-placeholder" : ""}`}>
+                <h1
+                  className={`RenderPage-title${!resolvedTitle.trim() ? " is-placeholder" : ""}`}
+                >
                   {resolvedTitle.trim() || "未命名页面"}
                 </h1>
               ) : (
@@ -511,19 +528,23 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
                 />
               )}
               {metaTimeLabel || (wordCountEnabled && wordCount > 0) ? (
-                <time className="RenderPage-title-meta" dateTime={createdAt || lastSavedAt || undefined}>
-                  {[metaTimeLabel, wordCountEnabled && wordCount > 0 ? `${wordCount} 字` : ""]
+                <time
+                  className="RenderPage-title-meta"
+                  dateTime={createdAt || lastSavedAt || undefined}
+                >
+                  {[
+                    metaTimeLabel,
+                    wordCountEnabled && wordCount > 0 ? `${wordCount} 字` : "",
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </time>
               ) : null}
             </div>
           </div>
-            <div className="RenderPage-title-actions">
-              {topBarState ? (
-                <ContentActionBar state={topBarState} />
-              ) : null}
-            </div>
+          <div className="RenderPage-title-actions">
+            {topBarState ? <ContentActionBar state={topBarState} /> : null}
+          </div>
           {isReadOnly && readOnlyMarkdown ? (
             <ReadOnlyMarkdownContent
               markdown={readOnlyMarkdown}
@@ -554,7 +575,6 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
           )}
           {!isReadOnly && <PageSaveStatus />}
         </div>
-        
       </div>
     </Suspense>
   );

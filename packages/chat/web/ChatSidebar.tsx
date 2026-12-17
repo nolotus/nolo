@@ -7,7 +7,12 @@ import React, {
   useRef,
   useEffect,
 } from "react";
-import { NavLink, useLocation, useNavigate, useSearchParams } from "app-contracts/routing";
+import {
+  NavLink,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "app-contracts/routing";
 import { useAppSelector } from "app/store";
 import { useSpaceEvents } from "create/space/hooks/useSpaceEvents";
 import { useTranslation } from "app-contracts/i18n/react";
@@ -45,6 +50,9 @@ import { projectHomeItems, type HomeScope } from "./homeScopeProjection";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import { extractActiveRouteKey } from "create/space/contentKeyUtils";
 import { useMyContentItems } from "app/hooks/useMyContentItems";
+import { resolveEffectiveHotkeyBinding } from "app/settings/appHotkeysContract";
+import { formatCompactHotkeyBadge } from "app/settings/shortcutUtils";
+import { useCustomHotkeysPreference } from "app/settings/userPreferencesStore";
 import { SidebarCommandPalette } from "./sidebar/SidebarCommandPalette";
 import { useCurrentSpaceFromEntity } from "create/space/useCurrentSpaceFromEntity";
 import { useAgentUnreadSummaryLifecycle } from "./sidebar/useAgentUnreadSummary";
@@ -82,6 +90,10 @@ const ChatSidebar: React.FC = () => {
     [identityUserId, setSearchParams],
   );
 
+  const customHotkeys = useCustomHotkeysPreference();
+  const commandPaletteBadge = formatCompactHotkeyBadge(
+    resolveEffectiveHotkeyBinding("nav.commandPalette", customHotkeys),
+  );
   const [isCommandPaletteOpen, setCommandPaletteOpen] = useState(false);
   useEffect(() => {
     const openPalette = () => setCommandPaletteOpen(true);
@@ -151,8 +163,8 @@ const ChatSidebar: React.FC = () => {
 
   const isSpaceRoute = Boolean(
     space?.id ||
-      searchParams.get("spaceId") ||
-      location.pathname.startsWith("/space"),
+    searchParams.get("spaceId") ||
+    location.pathname.startsWith("/space"),
   );
   useEffect(() => {
     if (homeScope.kind !== "noSpace") return;
@@ -176,9 +188,12 @@ const ChatSidebar: React.FC = () => {
       </button>
     ) : null;
 
-  const isExploreActive = location.pathname === "/explore" || location.pathname.startsWith("/explore/");
+  const isExploreActive =
+    location.pathname === "/explore" ||
+    location.pathname.startsWith("/explore/");
   const isAutomationsActive =
-    location.pathname === "/automations" || location.pathname.startsWith("/automations/");
+    location.pathname === "/automations" ||
+    location.pathname.startsWith("/automations/");
 
   return (
     <div
@@ -240,7 +255,9 @@ const ChatSidebar: React.FC = () => {
           <span className="ChatSidebar__search-placeholder">
             {t("common:searchOrJump", "搜索或跳转…")}
           </span>
-          <kbd className="ChatSidebar__search-kbd">⌘K</kbd>
+          {commandPaletteBadge ? (
+            <kbd className="ChatSidebar__search-kbd">{commandPaletteBadge}</kbd>
+          ) : null}
         </button>
       </div>
 
@@ -278,7 +295,10 @@ const ChatSidebar: React.FC = () => {
       {/* Always-visible 1-click type filter bar (All / App / Table / Page / Agent / Dialog / Attachment) */}
       <div
         data-hook="sidebar-type-filter-bar"
-        {...withLiteralClass("ChatSidebar__type-filter-bar", sidebarStyles.sidebarTypeFilterShell)}
+        {...withLiteralClass(
+          "ChatSidebar__type-filter-bar",
+          sidebarStyles.sidebarTypeFilterShell,
+        )}
       >
         <SidebarTypeFilter
           activeFilter={typeFilter}
