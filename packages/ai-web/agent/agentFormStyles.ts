@@ -187,12 +187,6 @@ export const agentFormStyles = stylex.create({
     fontWeight: 600,
     color: "var(--text)",
   },
-  createSourceStepSub: {
-    margin: 0,
-    fontSize: "var(--fontSize-sm)",
-    color: "var(--textSecondary)",
-    lineHeight: 1.5,
-  },
   createSourceModeChoices: {
     display: "flex",
     flexDirection: "column",

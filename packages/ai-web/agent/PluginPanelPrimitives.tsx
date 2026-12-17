@@ -2,8 +2,6 @@ import React from "react";
 import Button from "render/web/ui/Button";
 import "./PluginPanelPrimitives.css";
 
-export type PluginBadgeTone = "success" | "warning" | "error" | "neutral";
-
 interface PluginSectionCardProps {
   title: string;
   headerRight?: React.ReactNode;
@@ -25,22 +23,6 @@ export function PluginSectionCard({
       </div>
       {children}
     </div>
-  );
-}
-
-interface PluginStatusBadgeProps {
-  tone?: PluginBadgeTone;
-  children: React.ReactNode;
-}
-
-export function PluginStatusBadge({
-  tone = "neutral",
-  children,
-}: PluginStatusBadgeProps) {
-  return (
-    <span className={`plugin-panel-badge plugin-panel-badge--${tone}`}>
-      {children}
-    </span>
   );
 }
 

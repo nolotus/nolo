@@ -166,6 +166,13 @@ import {
   buildCavemanSkillPageKey,
 } from "./cavemanSkill";
 import {
+  ACADEMIC_WRITING_SKILL_SLUGS,
+  buildAcademicWritingSkillConfig,
+  buildAcademicWritingSkillContentBySlug,
+  buildAcademicWritingSkillId,
+  buildAcademicWritingSkillPageKey,
+} from "./academicWritingSkills";
+import {
   SKILL_CREATOR_SKILL_SLUGS,
   buildSkillCreatorSkillConfig,
   buildSkillCreatorSkillContentBySlug,
@@ -208,6 +215,13 @@ import {
   buildWorkflowGuidanceSkillConfig,
   buildWorkflowGuidanceSkillContentBySlug,
 } from "./workflowGuidanceSkills";
+import {
+  WORKING_MODE_SKILL_SLUGS,
+  buildWorkingModeSkillId,
+  buildWorkingModeSkillPageKey,
+  buildWorkingModeSkillConfig,
+  buildWorkingModeSkillContentBySlug,
+} from "./workingModeSkills";
 
 export type BuiltinSkillEntry = {
   slug: string;
@@ -300,6 +314,13 @@ const SOURCES: BuiltinSkillSource[] = [
     buildPageKey: buildWorkflowGuidanceSkillPageKey,
     buildConfig: buildWorkflowGuidanceSkillConfig,
     buildContent: buildWorkflowGuidanceSkillContentBySlug,
+  },
+  {
+    slugs: WORKING_MODE_SKILL_SLUGS,
+    buildSkillId: buildWorkingModeSkillId,
+    buildPageKey: buildWorkingModeSkillPageKey,
+    buildConfig: buildWorkingModeSkillConfig,
+    buildContent: buildWorkingModeSkillContentBySlug,
   },
   {
     slugs: OBJECT_SKILL_KINDS,
@@ -399,6 +420,13 @@ const SOURCES: BuiltinSkillSource[] = [
     buildPageKey: buildCavemanSkillPageKey,
     buildConfig: buildCavemanSkillConfig,
     buildContent: buildCavemanSkillContentBySlug,
+  },
+  {
+    slugs: ACADEMIC_WRITING_SKILL_SLUGS,
+    buildSkillId: buildAcademicWritingSkillId,
+    buildPageKey: buildAcademicWritingSkillPageKey,
+    buildConfig: buildAcademicWritingSkillConfig,
+    buildContent: buildAcademicWritingSkillContentBySlug,
   },
   {
     slugs: SKILL_CREATOR_SKILL_SLUGS,

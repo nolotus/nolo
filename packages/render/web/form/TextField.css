@@ -207,8 +207,7 @@
   transition: color 120ms ease;
 }
 
-.textarea-wrapper .input-icon,
-.input-icon.textarea-icon {
+.textarea-wrapper .input-icon {
   top: var(--space-3);
   transform: none;
 }

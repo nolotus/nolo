@@ -1,19 +1,5 @@
 /* input.css */
 
-
-.font-hei {
-	font-family: var(--font-ui-hei);
-}
-.font-kai {
-	font-family: var(--font-ui-kai);
-}
-.font-song {
-	font-family: var(--font-ui-song);
-}
-.font-fang-song {
-	font-family: var(--font-ui-fang-song);
-}
-
 :root {
 	--font-ui-system: -apple-system, BlinkMacSystemFont, "SF Pro Text",
 		"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC",

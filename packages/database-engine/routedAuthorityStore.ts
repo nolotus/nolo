@@ -20,6 +20,7 @@
  */
 
 import path from "node:path";
+import { batchGetViaSingleGet } from "./batchedIterator";
 import { compareUtf8Keys } from "./compareUtf8Keys";
 import {
   authorityBacking,
@@ -29,6 +30,13 @@ import {
   AuthorityIteratorOptions,
   AuthorityStore,
 } from "./authorityStoreTypes";
+import { bindDialogMessageFts5Handle } from "./dialogMessageFts5";
+import { bindMemoryVNextFts5Handle } from "./memoryVNextFts5";
+import { bindDialogUnreadProjectionHandle } from "./dialogUnreadProjection";
+import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
+import { bindNotificationsProjectionHandle } from "./notificationsProjection";
+import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
+import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
 
 export const SYS_DB_PREFIXES = [
   "user:",
@@ -301,28 +309,13 @@ export function createRoutedAuthorityStore(options: {
 
     async batchGet(keys: string[]): Promise<AuthorityBatchGetItem[]> {
       if (keys.length === 0) return [];
-      const fallbackBatchGet = async (
+      const fallbackBatchGet = (
         target: AuthorityStore,
         subKeys: string[],
-      ): Promise<AuthorityBatchGetItem[]> => {
-        if (typeof target.batchGet === "function") {
-          return target.batchGet(subKeys);
-        }
-        return Promise.all(
-          subKeys.map(async (k): Promise<AuthorityBatchGetItem> => {
-            try {
-              const value = await target.get(k);
-              return { ok: true, value };
-            } catch (err) {
-              const e = err as { code?: string; message?: string };
-              return {
-                ok: false,
-                error: { code: e?.code || "NOT_FOUND", message: e?.message || String(err) },
-              };
-            }
-          }),
-        );
-      };
+      ): Promise<AuthorityBatchGetItem[]> =>
+        typeof target.batchGet === "function"
+          ? target.batchGet(subKeys)
+          : batchGetViaSingleGet((k) => target.get(k), subKeys);
 
       if (mode === "dual-write") {
         return fallbackBatchGet(stateStore, keys);
@@ -409,9 +402,6 @@ export function createRoutedAuthorityStore(options: {
         ? { ...iterOptions, limit: undefined }
         : undefined;
 
-      const sysIter = sysStore.iterator(childOptions);
-      const stateIter = stateStore.iterator(childOptions);
-
       async function nextFiltered(
         iter: AsyncIterableIterator<[string, unknown]>,
         wantSys: boolean,
@@ -425,10 +415,14 @@ export function createRoutedAuthorityStore(options: {
       }
 
       async function* merged(): AsyncIterableIterator<[string, unknown]> {
-        let emitted = 0;
-        let nextSys = await nextFiltered(sysIter, true);
-        let nextState = await nextFiltered(stateIter, false);
+        if (limit !== undefined && (Number.isNaN(limit) || limit <= 0)) return;
+        const sysIter = sysStore.iterator(childOptions);
+        let stateIter: AsyncIterableIterator<[string, unknown]> | undefined;
         try {
+          stateIter = stateStore.iterator(childOptions);
+          let emitted = 0;
+          let nextSys = await nextFiltered(sysIter, true);
+          let nextState = await nextFiltered(stateIter, false);
           while (nextSys !== null || nextState !== null) {
             if (limit !== undefined && emitted >= limit) break;
             let pickSys: boolean;
@@ -452,7 +446,7 @@ export function createRoutedAuthorityStore(options: {
             }
           }
         } finally {
-          await Promise.allSettled([sysIter.return?.(), stateIter.return?.()]);
+          await Promise.allSettled([sysIter.return?.(), stateIter?.return?.()]);
         }
       }
 
@@ -471,5 +465,16 @@ export function createRoutedAuthorityStore(options: {
     },
   };
 
+  bindDialogMessageFts5Handle(store, stateStore);
+  bindMemoryVNextFts5Handle(store, stateStore);
+  bindDialogUnreadProjectionHandle(store, stateStore);
+  // Neither `notification-` nor `dialog-` is in `SYS_DB_PREFIXES`, so both
+  // projections stay bound to `stateStore` across both dual-write and cutover.
+  bindNotificationsProjectionHandle(store, stateStore);
+  bindDialogOwnerProjectionHandle(store, stateStore);
+  bindAgentThreadProjectionHandle(store, stateStore);
+  if (mode !== "cutover") {
+    bindTokenUsageProjectionHandle(store, stateStore);
+  }
   return store;
 }

@@ -75,8 +75,52 @@ export function isBusyProviderStreamError(error: unknown): boolean {
   return BUSY_STREAM_ERROR_RE.test(toErrorMessage(error));
 }
 
-async function defaultSleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * True only when the platform chat proxy explicitly attested that zero billable
+ * usage was recorded before the upstream stream broke (detail: "unbilled" on
+ * UPSTREAM_STREAM_INTERRUPTED). Ambiguous interruptions without the "unbilled"
+ * attestation remain non-retryable on platform proxy so billed responses are never
+ * double-charged (C1).
+ */
+export function isUnbilledUpstreamStreamInterruptedError(error: unknown): boolean {
+  const message = toErrorMessage(error);
+  const code =
+    error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+      ? ((error as { code: string }).code)
+      : "";
+  const isInterrupted =
+    UPSTREAM_STREAM_INTERRUPTED_RE.test(code) ||
+    UPSTREAM_STREAM_INTERRUPTED_RE.test(message);
+  if (!isInterrupted) return false;
+  const detail =
+    error && typeof error === "object" && typeof (error as { detail?: unknown }).detail === "string"
+      ? (error as { detail: string }).detail.trim().toLowerCase()
+      : "";
+  if (detail === "unbilled") return true;
+  return /"detail"\s*:\s*"unbilled"/i.test(message);
+}
+
+export function isPlatformProxySafeRetryStreamError(error: unknown): boolean {
+  return (
+    isBusyProviderStreamError(error) ||
+    isUnbilledUpstreamStreamInterruptedError(error)
+  );
+}
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export function isRetryableProviderStreamError(error: unknown): boolean {
@@ -155,7 +199,12 @@ export function withProviderStreamRetry(
           // 尚未恢复的上游。流中断/瞬时网络错误保持立即重试，不进这里。
           if (isBusyProviderStreamError(error)) {
             deps.activityReporter?.("服务器紧张 · 稍候自动重试");
-            await (deps.sleep ?? defaultSleep)(BUSY_STREAM_RETRY_DELAY_MS);
+            if (deps.sleep) {
+              await deps.sleep(BUSY_STREAM_RETRY_DELAY_MS);
+            } else {
+              await defaultSleep(BUSY_STREAM_RETRY_DELAY_MS, options?.signal);
+            }
+            if (options?.signal?.aborted) throw error;
           } else {
             deps.activityReporter?.("上游流中断 · 自动重试");
           }

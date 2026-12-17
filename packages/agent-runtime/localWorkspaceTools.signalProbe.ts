@@ -32,7 +32,7 @@ async function run() {
   // 6s is long enough to outlive the SIGHUP + settle window below.
   const cmd = process.platform === "win32"
     ? `Start-Sleep -Seconds 6; Set-Content -Path ${proofFile} -Value survived`
-    : `sleep 6; echo survived > ${proofFile}`;
+    : `sleep 6; bun --version; echo survived > ${proofFile}`;
 
   // Fire execShell without awaiting — we simulate the host dying mid-run.
   const runPromise = executors.execShell({

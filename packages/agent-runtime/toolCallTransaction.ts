@@ -2,6 +2,15 @@ import { scrubSecrets } from "./secretScrubber";
 import { stripForgedConfirmationArgs } from "./envelopeExecutionGate";
 import type { LocalEnvelopeGateRunner } from "./assembleLocalTurnSurface";
 import { parseNoloWorkspaceToolArguments } from "./noloWorkspaceTools";
+import "./redLineScope.node";
+import {
+  applyRedLineMessagesOverBaseTargets,
+  getActiveRedLineTargets,
+  getDialogRedLineTargets,
+  getTurnBoundaryRedLineTargets,
+  mergeDeniedExecutionTargets,
+  withActiveRedLineTargets,
+} from "../ai/context/redLineLedger";
 /**
  * 单个工具调用事务（localLoop 拆分第二批）。
  *
@@ -704,13 +713,70 @@ export async function executeToolCall(args: {
             ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
             ...(runtimeContext ? { runtimeContext } : {}),
           });
-        const executePromise = args.envelopeGateRunner
-          ? args.envelopeGateRunner({
-              toolName,
-              rawArgumentsJson: unwrappedArguments,
-              invoke: invokeAdapter,
-            })
-          : invokeAdapter(stripForgedConfirmationFlagsFromJson(unwrappedArguments));
+        const turnDialogId =
+          input.continueDialogId ??
+          (typeof runtimeContext?.dialogId === "string" && runtimeContext.dialogId.trim()
+            ? runtimeContext.dialogId.trim()
+            : undefined);
+        const parentThreadId =
+          typeof (input as { parentDialogId?: unknown }).parentDialogId === "string" &&
+          (input as { parentDialogId: string }).parentDialogId.trim()
+            ? (input as { parentDialogId: string }).parentDialogId.trim()
+            : typeof runtimeContext?.parentThreadId === "string" &&
+                runtimeContext.parentThreadId.trim()
+              ? runtimeContext.parentThreadId.trim()
+              : typeof runtimeContext?.parentDialogId === "string" &&
+                  runtimeContext.parentDialogId.trim()
+                ? runtimeContext.parentDialogId.trim()
+                : undefined;
+        const rootThreadId =
+          typeof runtimeContext?.rootThreadId === "string" && runtimeContext.rootThreadId.trim()
+            ? runtimeContext.rootThreadId.trim()
+            : undefined;
+        // Prefer canonical per-round history targets computed by `TurnCompactionController.prepareRequest`
+        // (which reflects `persistedInput`, `userMessages`, AND mid-turn `drainInjections` in exact order).
+        const boundaryTargets = getTurnBoundaryRedLineTargets(boundary);
+        const ownTurnTargets =
+          boundaryTargets ??
+          (() => {
+            const inlineInputHistory = Array.isArray((input as { history?: unknown }).history)
+              ? ((input as unknown as { history: Array<{ role?: string; content?: unknown }> }).history)
+              : [];
+            const effectiveUserInput =
+              (input as { persistedInput?: unknown }).persistedInput ?? input.input;
+            const batchedUsers = Array.isArray((input as { userMessages?: unknown }).userMessages)
+              ? ((input as unknown as { userMessages: Array<{ content?: unknown }> }).userMessages).map(
+                  (m) => ({ role: "user", content: m?.content }),
+                )
+              : [];
+            return applyRedLineMessagesOverBaseTargets(
+              getDialogRedLineTargets(turnDialogId),
+              [
+                ...inlineInputHistory,
+                ...batchedUsers,
+                ...(effectiveUserInput !== undefined
+                  ? [{ role: "user", content: effectiveUserInput }]
+                  : []),
+              ],
+            );
+          })();
+        // C8 monotonic inheritance: outer active red lines and parent/root dialog red lines
+        // always flow downward into child turns and cannot be cleared by a child subagent.
+        const turnRedLineTargets = mergeDeniedExecutionTargets(
+          getActiveRedLineTargets(),
+          getDialogRedLineTargets(parentThreadId),
+          getDialogRedLineTargets(rootThreadId),
+          ownTurnTargets,
+        );
+        const executePromise = withActiveRedLineTargets(turnRedLineTargets, () =>
+          args.envelopeGateRunner
+            ? args.envelopeGateRunner({
+                toolName,
+                rawArgumentsJson: unwrappedArguments,
+                invoke: invokeAdapter,
+              })
+            : invokeAdapter(stripForgedConfirmationFlagsFromJson(unwrappedArguments)),
+        );
         const execStartedAtMs = Date.now();
         toolResult = await runAbortableToolTask(input, executePromise, toolName);
         toolExecMs = Date.now() - execStartedAtMs;

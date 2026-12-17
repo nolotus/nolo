@@ -17,11 +17,9 @@ import {
   type TabProps,
   Tab as RACTab,
   type TabsProps as RACTabsProps,
-  TabPanels as RACTabPanels,
   type TabPanelProps as RACTabPanelProps,
   TabPanel as RACTabPanel,
   SelectionIndicator,
-  type TabPanelsProps
 } from 'react-aria-components/Tabs';
 import { composeRenderProps } from 'react-aria-components/composeRenderProps';
 import { prefersReducedMotion, sanitizeViewTransitionKey } from 'app/viewTransitions';
@@ -383,7 +381,11 @@ export function TabList<T>(props: TabListProps<T>) {
   return <RACTabList {...props} />;
 }
 
-export function Tab(props: TabProps) {
+export interface AppTabProps extends TabProps {
+  ref?: React.Ref<HTMLDivElement>;
+}
+
+export function Tab(props: AppTabProps) {
   return (
     <RACTab {...props}>
       {composeRenderProps(props.children, (children) => (
@@ -394,10 +396,6 @@ export function Tab(props: TabProps) {
       ))}
     </RACTab>
   );
-}
-
-export function TabPanels<T>(props: TabPanelsProps<T>) {
-  return <RACTabPanels {...props} />;
 }
 
 export function TabPanel(props: TabPanelProps) {

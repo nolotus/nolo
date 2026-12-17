@@ -69,14 +69,21 @@ export async function dispatchStreamEndBilling(
         ? billingUsageRecords
         : [{ callId: fallbackCallId, usage: billedUsage }];
       for (const usageRecord of usageRecords) {
-        await dispatch(
-          updateTokensAction({
-            dialogId,
-            dialogKey,
-            usageRecord,
-            agentConfig,
-          }),
-        ).unwrap();
+        try {
+          await dispatch(
+            updateTokensAction({
+              dialogId,
+              dialogKey,
+              usageRecord,
+              agentConfig,
+            }),
+          ).unwrap();
+        } catch (recordError) {
+          console.error(
+            "[billing] updateTokens failed for usageRecord (best-effort, continuing):",
+            recordError,
+          );
+        }
       }
     } else if (billingMode === "estimated") {
       await dispatch(
@@ -93,9 +100,9 @@ export async function dispatchStreamEndBilling(
         {
           dialogId,
           dialogKey,
-          provider: agentConfig.provider,
-          model: agentConfig.model,
-          endpointKey: agentConfig.endpointKey,
+          provider: agentConfig?.provider,
+          model: agentConfig?.model,
+          endpointKey: agentConfig?.endpointKey,
         },
       );
     }

@@ -121,24 +121,52 @@ export const toolStrings = {
     zh: "[nolo] 工具执行位置：未知",
   },
   runGroupHeader: {
-    en: "{0} commands (✓ {0}{1})",
-    zh: "连续执行 {0} 条命令（✓ {0}{1}）",
+    en: "{0} commands{1}",
+    zh: "连续执行 {0} 条命令{1}",
   },
   runGroupCollapsed: {
-    en: "{0} earlier collapsed (/tools for details)",
-    zh: "已折叠前 {0} 条（/tools 查看完整命令）",
+    en: "{0} earlier collapsed (Ctrl+O to expand)",
+    zh: "已折叠前 {0} 条（Ctrl+O 展开）",
   },
   runGroupFinal: {
-    en: "{0} commands (✓ {0}{1} · /tools for details)",
-    zh: "本轮执行 {0} 条命令（✓ {0}{1} · /tools 查看详情）",
+    en: "{0} commands{1} (Ctrl+O to expand)",
+    zh: "本轮执行 {0} 条命令{1}（Ctrl+O 展开）",
   },
   runGroupTiming: {
-    en: ", {0}",
-    zh: "，耗时 {0}",
+    en: " · {0}",
+    zh: " · {0}",
+  },
+  toolStatLines: {
+    en: "{0} lines",
+    zh: "{0} 行",
+  },
+  toolStatTruncated: {
+    en: "truncated",
+    zh: "已截断",
+  },
+  toolStatEdits: {
+    en: "{0} edits",
+    zh: "{0} 处",
+  },
+  toolStatMatches: {
+    en: "{0} matches",
+    zh: "{0} 处匹配",
+  },
+  toolDetailsExpandHint: {
+    en: "(Ctrl+O to expand)",
+    zh: "(Ctrl+O 展开)",
+  },
+  toolDetailsCollapseHint: {
+    en: "(Ctrl+O to collapse)",
+    zh: "(Ctrl+O 收起)",
+  },
+  exploreVerb: {
+    en: "Explored",
+    zh: "探查",
   },
   exploreSummary: {
     en: "Explored {0} · {1}",
-    zh: "已探查 {0} 项 · {1}",
+    zh: "探查 {0} 项 · {1}",
   },
   explorePartRead: {
     en: "read {0}",

@@ -1,4 +1,5 @@
 // create/space/pages/SpaceContent.tsx
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./SpaceContent.css";
 import React, { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { useParams, useNavigate, useSearchParams, useLocation } from "app-contracts/routing";
@@ -49,6 +50,8 @@ import {
   shouldSyncContentQuery,
 } from "create/space/contentSearchQuery";
 import { Tabs, TabList, Tab } from "render/web/ui/Tabs";
+import { Menu, MenuItem } from "render/web/ui/Menu";
+import { MenuPopover } from "render/web/ui/MenuPopover";
 import {
   ChevronDown as LuChevronDown,
   FolderOpen as LuFolderOpen,
@@ -98,6 +101,7 @@ const isTaskContent = (item: SpaceContentType) =>
   item.type?.toLowerCase() === ContentType.TASK || item.contentKey.startsWith("task-");
 
 const SpaceContent: React.FC = () => {
+  useRouteStylesheet("space-pages.css");
   const { spaceId } = useParams<"spaceId">();
   const { t } = useTranslation(["space", "common"]);
   const navigate = useNavigate();
@@ -410,15 +414,12 @@ const SpaceContent: React.FC = () => {
       ? selectedVisibleTypes[0]
       : null;
 
-  const [showAttachmentTabs, setShowAttachmentTabs] = useState(
-    () => isFilesRoute || isAttachmentFilterActive
-  );
-
-  useEffect(() => {
-    if (isAttachmentFilterActive || isFilesRoute) {
-      setShowAttachmentTabs(true);
-    }
-  }, [isAttachmentFilterActive, isFilesRoute]);
+  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
+  const attachmentTabRef = useRef<HTMLDivElement | null>(null);
+  const activeAttachmentLabel = useMemo(() => {
+    if (!activeAttachmentSubType) return null;
+    return attachmentTabs.find((tab) => tab.id === activeAttachmentSubType)?.label ?? null;
+  }, [activeAttachmentSubType, attachmentTabs]);
 
   const activePrimaryTabKey = useMemo(() => {
     if (isAttachmentFilterActive) return ATTACHMENT_TOGGLE_ID;
@@ -430,7 +431,7 @@ const SpaceContent: React.FC = () => {
     (type: SidebarVisibleType) => {
       handleToggleRouteVisibleType(type);
       if (!SPACE_ATTACHMENT_SUB_TYPES.includes(type)) {
-        setShowAttachmentTabs(false);
+        setIsAttachmentMenuOpen(false);
       }
     },
     [handleToggleRouteVisibleType]
@@ -439,10 +440,10 @@ const SpaceContent: React.FC = () => {
   const handleAttachmentToggle = useCallback(() => {
     if (!isAttachmentFilterActive) {
       applyVisibleTypes(SPACE_ATTACHMENT_SUB_TYPES, defaultVisibleTypes);
-      setShowAttachmentTabs(true);
+      setIsAttachmentMenuOpen(true);
       return;
     }
-    setShowAttachmentTabs((prev) => !prev);
+    setIsAttachmentMenuOpen((prev) => !prev);
   }, [applyVisibleTypes, defaultVisibleTypes, isAttachmentFilterActive]);
 
   const handleDataTabChange = useCallback(
@@ -454,7 +455,7 @@ const SpaceContent: React.FC = () => {
           navigate(`/space/${spaceId}/contents`);
         }
         applyVisibleTypes(SPACE_ALL_CONTENT_TYPES, SPACE_ALL_CONTENT_TYPES);
-        setShowAttachmentTabs(false);
+        setIsAttachmentMenuOpen(false);
         return;
       }
       if (id === ATTACHMENT_TOGGLE_ID) {
@@ -474,9 +475,13 @@ const SpaceContent: React.FC = () => {
   );
 
   const handleAttachmentSubTab = useCallback(
-    (type: SidebarVisibleType) => {
-      applyVisibleTypes([type], defaultVisibleTypes);
-      setShowAttachmentTabs(true);
+    (type: SidebarVisibleType | "all_attachments") => {
+      if (type === "all_attachments") {
+        applyVisibleTypes(SPACE_ATTACHMENT_SUB_TYPES, defaultVisibleTypes);
+      } else {
+        applyVisibleTypes([type], defaultVisibleTypes);
+      }
+      setIsAttachmentMenuOpen(false);
     },
     [applyVisibleTypes, defaultVisibleTypes]
   );
@@ -903,7 +908,36 @@ const SpaceContent: React.FC = () => {
                 onSelectionChange={(key) => handleDataTabChange(key as string)}
                 className="space-data-tabs react-aria-Tabs"
               >
-                <div className="space-data-tabs-wrapper">
+                <div
+                  className="space-data-tabs-wrapper"
+                  onClickCapture={(event) => {
+                    if (
+                      !isAttachmentFilterActive ||
+                      !attachmentTabRef.current?.contains(event.target as Node)
+                    ) {
+                      return;
+                    }
+                    setIsAttachmentMenuOpen((prev) => !prev);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      !isAttachmentFilterActive ||
+                      !attachmentTabRef.current?.contains(event.target as Node)
+                    ) {
+                      return;
+                    }
+                    if (
+                      event.key === "ArrowDown" ||
+                      event.key === "Enter" ||
+                      event.key === " "
+                    ) {
+                      event.preventDefault();
+                      setIsAttachmentMenuOpen((prev) =>
+                        event.key === "ArrowDown" ? true : !prev,
+                      );
+                    }
+                  }}
+                >
                   <TabList
                     aria-label={t("spaceData", "空间的数据")}
                     className="react-aria-TabList space-data-tabs__list"
@@ -926,39 +960,60 @@ const SpaceContent: React.FC = () => {
                       </Tab>
                     ))}
                     <Tab
+                      ref={attachmentTabRef}
                       id={ATTACHMENT_TOGGLE_ID}
-                      className={`react-aria-Tab space-data-tab space-data-tab--attachment${isAttachmentFilterActive ? " is-active" : ""}${showAttachmentTabs ? " is-expanded" : ""}`}
+                      className={`react-aria-Tab space-data-tab space-data-tab--attachment${isAttachmentFilterActive ? " is-active" : ""}${isAttachmentMenuOpen ? " is-expanded" : ""}`}
                     >
                       <LuPaperclip size={14} aria-hidden="true" />
-                      <span>{t("attachments_toggle", "附件")}</span>
+                      <span>
+                        {activeAttachmentLabel
+                          ? `${t("attachments_toggle", "附件")} · ${activeAttachmentLabel}`
+                          : t("attachments_toggle", "附件")}
+                      </span>
                       <LuChevronDown
                         size={12}
-                        className={`space-data-tab__chevron${showAttachmentTabs ? " is-open" : ""}`}
+                        className={`space-data-tab__chevron${isAttachmentMenuOpen ? " is-open" : ""}`}
                         aria-hidden="true"
                       />
                     </Tab>
                   </TabList>
-                  <div
-                    className={`space-data-sub-tabs${showAttachmentTabs ? " is-open" : ""}`}
-                    aria-hidden={!showAttachmentTabs}
-                  >
-                    {attachmentTabs.map(({ id, icon: Icon, label }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`space-data-sub-tab${activeAttachmentSubType === id ? " is-active" : ""}`}
-                        onClick={() =>
-                          handleAttachmentSubTab(id as SidebarVisibleType)
-                        }
-                        aria-pressed={activeAttachmentSubType === id}
-                      >
-                        <Icon size={12} aria-hidden="true" />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
                 </div>
               </Tabs>
+              <MenuPopover
+                triggerRef={attachmentTabRef}
+                isOpen={isAttachmentMenuOpen}
+                onOpenChange={setIsAttachmentMenuOpen}
+                placement="bottom start"
+              >
+                <Menu
+                  aria-label={t("attachments_toggle", "附件")}
+                  selectionMode="single"
+                  selectedKeys={
+                    isAttachmentFilterActive
+                      ? new Set([activeAttachmentSubType ?? "all_attachments"])
+                      : new Set()
+                  }
+                  onAction={(key) =>
+                    handleAttachmentSubTab(
+                      key as SidebarVisibleType | "all_attachments"
+                    )
+                  }
+                >
+                  <MenuItem
+                    id="all_attachments"
+                    textValue={t("allAttachments", "全部附件")}
+                  >
+                    <LuPaperclip size={14} aria-hidden="true" />
+                    <span>{t("allAttachments", "全部附件")}</span>
+                  </MenuItem>
+                  {attachmentTabs.map(({ id, icon: Icon, label }) => (
+                    <MenuItem key={id} id={id} textValue={label}>
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{label}</span>
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </MenuPopover>
             </section>
           )}
           <SpaceContentList

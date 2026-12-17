@@ -1,4 +1,5 @@
 import { lazy, type ComponentType } from "react";
+import { clampInteger } from "core/clampedInteger";
 
 /**
  * 带超时与重试的 `React.lazy`。
@@ -18,7 +19,12 @@ export const lazyWithTimeout = <T extends ComponentType<any>>(
   // 直接 reject、不再发请求），pending 的条目会挂到同一个永不 settle 的请求上。
   // 也就是说重试既拉不到 chunk，在「永不 settle」这个唯一目标场景里只是让用户
   // 多等一个 timeout。真要重试必须换 URL（cache-bust），静态 import() 做不到。
-  const { timeoutMs = 15_000, retries = 0 } = options;
+  const rawTimeout = options.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? rawTimeout
+      : 15_000;
+  const retries = clampInteger(options.retries, 0, 0, 5);
 
   return lazy(async () => {
     let lastError: unknown = null;

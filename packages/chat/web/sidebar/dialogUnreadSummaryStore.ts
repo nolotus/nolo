@@ -73,10 +73,6 @@ export function subscribeDialogUnreadSummary(listener: () => void): () => void {
   };
 }
 
-export function getDialogUnreadSummarySnapshot(): number {
-  return version;
-}
-
 export function getDialogUnreadSummaryState(): Readonly<DialogUnreadSummaryState> {
   return state;
 }

@@ -613,8 +613,10 @@ export const MediaJobToolCard: React.FC<MediaJobToolCardProps> = ({
     if (isPendingStart && !hasStarted) return;
 
     let active = true;
+    let inFlight = false;
     const interval = setInterval(async () => {
-      if (!active) return;
+      if (!active || inFlight) return;
+      inFlight = true;
       try {
         const res = await getMediaJob(targetId);
         if (active && res?.job) {
@@ -625,6 +627,8 @@ export const MediaJobToolCard: React.FC<MediaJobToolCardProps> = ({
         }
       } catch {
         // 网络异常静默忽略，下次轮询重试
+      } finally {
+        inFlight = false;
       }
     }, 3000);
 

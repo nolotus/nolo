@@ -21,6 +21,7 @@ export class BoundedLruMap<K, V> {
   private readonly maxEntries: number;
   private readonly ttlMs: number;
   private readonly now: () => number;
+  private expiringCount = 0;
 
   constructor(options: BoundedLruMapOptions) {
     if (!Number.isInteger(options.maxEntries) || options.maxEntries <= 0) {
@@ -35,11 +36,16 @@ export class BoundedLruMap<K, V> {
     return this.store.size;
   }
 
+  private removeEntry(key: K, entry: LruEntry<V>): void {
+    if (entry.expiresAt > 0) this.expiringCount -= 1;
+    this.store.delete(key);
+  }
+
   has(key: K): boolean {
     const entry = this.store.get(key);
     if (!entry) return false;
     if (entry.expiresAt > 0 && this.now() > entry.expiresAt) {
-      this.store.delete(key);
+      this.removeEntry(key, entry);
       return false;
     }
     return true;
@@ -49,7 +55,7 @@ export class BoundedLruMap<K, V> {
     const entry = this.store.get(key);
     if (!entry) return undefined;
     if (entry.expiresAt > 0 && this.now() > entry.expiresAt) {
-      this.store.delete(key);
+      this.removeEntry(key, entry);
       return undefined;
     }
     // Refresh LRU recency in O(1) using Map insertion order.
@@ -61,33 +67,39 @@ export class BoundedLruMap<K, V> {
   set(key: K, value: V, ttlMsOverride?: number): this {
     const effectiveTtl = ttlMsOverride ?? this.ttlMs;
     const expiresAt = effectiveTtl > 0 ? this.now() + effectiveTtl : 0;
-    if (this.store.has(key)) {
-      this.store.delete(key);
+    const existing = this.store.get(key);
+    if (existing) {
+      this.removeEntry(key, existing);
     } else if (this.store.size >= this.maxEntries) {
-      const oldestKey = this.store.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.store.delete(oldestKey);
+      const oldest = this.store.entries().next();
+      if (!oldest.done) {
+        this.removeEntry(oldest.value[0], oldest.value[1]);
       }
     }
+    if (expiresAt > 0) this.expiringCount += 1;
     this.store.set(key, { value, expiresAt });
     return this;
   }
 
   delete(key: K): boolean {
-    return this.store.delete(key);
+    const existing = this.store.get(key);
+    if (!existing) return false;
+    this.removeEntry(key, existing);
+    return true;
   }
 
   clear(): void {
     this.store.clear();
+    this.expiringCount = 0;
   }
 
   evictExpired(): number {
-    if (this.ttlMs <= 0) return 0;
+    if (this.expiringCount <= 0) return 0;
     const now = this.now();
     let evicted = 0;
     for (const [k, entry] of this.store) {
       if (entry.expiresAt > 0 && now > entry.expiresAt) {
-        this.store.delete(k);
+        this.removeEntry(k, entry);
         evicted += 1;
       }
     }

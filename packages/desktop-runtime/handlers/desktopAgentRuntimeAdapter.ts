@@ -249,7 +249,7 @@ export async function loadDesktopAgentRuntimeDialogHistoryFromRecordStore(args: 
  * Apply desktop tool-surface gating + optional Chrome connector pack after a
  * config is loaded from the record store or a request-scoped snapshot.
  */
-export function finalizeDesktopAgentRuntimeLoadedConfig(args: {
+function finalizeDesktopAgentRuntimeLoadedConfig(args: {
   agentConfig: AgentRuntimeAgentConfig;
   userId: string;
   env: DesktopAgentRuntimeEnv;

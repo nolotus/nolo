@@ -285,7 +285,7 @@
       border-radius: var(--radius-xs);
       border: 1px solid transparent;
       cursor: pointer;
-      transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+      transition: background-color 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), border-color 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), color 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
     }
     .btn-secondary {
       background-color: var(--backgroundSecondary);
@@ -370,6 +370,10 @@
       <p id="status" role="status" aria-live="polite"></p>
     </div>
     <div class="action-modal-actions">
+      <label id="trust-row" hidden style="display:flex;gap:8px;align-items:center;margin:12px 0;font-size:13px;">
+        <input type="checkbox" id="trust-session" />
+        <span id="trust-label"></span>
+      </label>
       <button type="button" id="allow" class="btn btn-secondary">Allow once</button>
       <button type="button" id="deny" class="btn btn-primary" autofocus>Cancel</button>
     </div>

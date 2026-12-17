@@ -8,7 +8,8 @@
 // Electrobun browser window with zero extension installation.
 
 import { createServer, type Server } from "node:http";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { constantTimeTokenEquals } from "./singleInstanceLock";
 import {
   CONNECTOR_PROTOCOL_VERSION,
   buildCompactObservation,
@@ -39,6 +40,8 @@ import {
 
 export const NOLO_DESKTOP_BROWSER_CONNECTOR_ID = "nolo-desktop-browser@nolo.chat";
 export const NOLO_DESKTOP_BROWSER_DEFAULT_PORT = 38949;
+/** Must exceed eval_script max execution timeout (60_000ms + 2_000ms host buffer). */
+export const NOLO_BROWSER_RPC_REQUEST_TIMEOUT_MS = 70_000;
 
 export const NOLO_DESKTOP_BROWSER_FEATURES: readonly string[] = Object.freeze([
   "tabs",
@@ -79,6 +82,7 @@ type ApprovalRecord = {
 };
 
 const APPROVAL_TTL_MS = 5 * 60 * 1000;
+const MAX_PENDING_APPROVALS = 256;
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
 
 function rpcError(code: string, message: string, details?: unknown): ChromeConnectorError {
@@ -101,13 +105,6 @@ function clampTimeout(raw: unknown, fallback = 15000, min = 500, max = 30000): n
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.trunc(n)));
-}
-
-function constantTimeEquals(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
 }
 
 export function createNoloBrowserRpc(options: {
@@ -193,6 +190,13 @@ export function createNoloBrowserRpc(options: {
       );
     }
 
+    if (approvals.size >= MAX_PENDING_APPROVALS) {
+      throw rpcError(
+        "APPROVAL_QUEUE_FULL",
+        `Pending browser approval queue reached limit (${MAX_PENDING_APPROVALS}).`,
+      );
+    }
+
     const approvalId = `appr-${createId()}`;
     const createdAt = now();
     approvals.set(approvalId, {
@@ -258,6 +262,41 @@ export function createNoloBrowserRpc(options: {
           ? payload.selector.trim()
           : "";
     return { selector };
+  };
+
+  const resolveAndGateActionTarget = async (
+    action: "click" | "type" | "set_select_value",
+    tabId: string,
+    payload: ChromeConnectorRequestPayload,
+    buildProbeScript: (target: ReturnType<typeof resolvePageTarget>) => string,
+  ) => {
+    const target = resolvePageTarget(action, tabId, payload);
+    let targetName = target.knownMeta?.name ?? "";
+    let targetTag = target.knownMeta?.tag;
+    let targetUrl: string | undefined = target.knownMeta?.url;
+    if (!target.knownMeta) {
+      const probe = (await options.host.executeInTab(
+        tabId,
+        buildProbeScript(target),
+        10000,
+      )) as { target?: { name?: string; tag?: string }; url?: string };
+      targetName = String(probe?.target?.name ?? "");
+      targetTag = probe?.target?.tag;
+      targetUrl = probe?.url;
+    }
+    const gate = decideIrreversibleAction({ action, name: targetName, tag: targetTag });
+    if (gate) {
+      consumeOrRequireApproval({
+        action,
+        tabId,
+        targetName,
+        targetTag,
+        url: targetUrl,
+        approvalId: payload.approvalId,
+        message: gate.message,
+      });
+    }
+    return target;
   };
 
   const request = async (
@@ -402,42 +441,15 @@ export function createNoloBrowserRpc(options: {
 
       case "click": {
         const tabId = resolveTabId(payload.tabId);
-        const target = resolvePageTarget(action, tabId, payload);
-        let targetName = target.knownMeta?.name ?? "";
-        let targetTag = target.knownMeta?.tag;
-        let targetUrl: string | undefined = target.knownMeta?.url;
-        if (!target.knownMeta) {
-          const probe = (await options.host.executeInTab(
-            tabId,
-            buildClickScript(createId(), {
-              elementIndex: target.elementIndex,
-              snapshotToken: target.snapshotToken,
-              selector: target.selector,
-              probeOnly: true,
-            }),
-            10000,
-          )) as { target?: { name?: string; tag?: string }; url?: string };
-          targetName = String(probe?.target?.name ?? "");
-          targetTag = probe?.target?.tag;
-          targetUrl = probe?.url;
-        }
-        const gate = decideIrreversibleAction({
-          action: "click",
-          name: targetName,
-          tag: targetTag,
-        });
-        if (gate) {
-          consumeOrRequireApproval({
-            action: "click",
-            tabId,
-            targetName,
-            targetTag,
-            url: targetUrl,
-            approvalId: payload.approvalId,
-            message: gate.message,
-          });
-        }
-        const result = await options.host.executeInTab(
+        const target = await resolveAndGateActionTarget("click", tabId, payload, (t) =>
+          buildClickScript(createId(), {
+            elementIndex: t.elementIndex,
+            snapshotToken: t.snapshotToken,
+            selector: t.selector,
+            probeOnly: true,
+          }),
+        );
+        return await options.host.executeInTab(
           tabId,
           buildClickScript(createId(), {
             elementIndex: target.elementIndex,
@@ -446,48 +458,20 @@ export function createNoloBrowserRpc(options: {
           }),
           15000,
         );
-        return result;
       }
 
       case "type": {
         const tabId = resolveTabId(payload.tabId);
-        const target = resolvePageTarget(action, tabId, payload);
         const text = typeof payload.text === "string" ? payload.text : "";
-        let targetName = target.knownMeta?.name ?? "";
-        let targetTag = target.knownMeta?.tag;
-        let targetUrl: string | undefined = target.knownMeta?.url;
-        if (!target.knownMeta) {
-          const probe = (await options.host.executeInTab(
-            tabId,
-            buildTypeScript(createId(), {
-              elementIndex: target.elementIndex,
-              snapshotToken: target.snapshotToken,
-              selector: target.selector,
-              text,
-              probeOnly: true,
-            }),
-            10000,
-          )) as { target?: { name?: string; tag?: string }; url?: string };
-          targetName = String(probe?.target?.name ?? "");
-          targetTag = probe?.target?.tag;
-          targetUrl = probe?.url;
-        }
-        const gate = decideIrreversibleAction({
-          action: "type",
-          name: targetName,
-          tag: targetTag,
-        });
-        if (gate) {
-          consumeOrRequireApproval({
-            action: "type",
-            tabId,
-            targetName,
-            targetTag,
-            url: targetUrl,
-            approvalId: payload.approvalId,
-            message: gate.message,
-          });
-        }
+        const target = await resolveAndGateActionTarget("type", tabId, payload, (t) =>
+          buildTypeScript(createId(), {
+            elementIndex: t.elementIndex,
+            snapshotToken: t.snapshotToken,
+            selector: t.selector,
+            text,
+            probeOnly: true,
+          }),
+        );
         return await options.host.executeInTab(
           tabId,
           buildTypeScript(createId(), {
@@ -504,51 +488,26 @@ export function createNoloBrowserRpc(options: {
 
       case "set_select_value": {
         const tabId = resolveTabId(payload.tabId);
-        const target = resolvePageTarget(action, tabId, payload);
-        let targetName = target.knownMeta?.name ?? "";
-        let targetTag = target.knownMeta?.tag;
-        let targetUrl: string | undefined = target.knownMeta?.url;
-        if (!target.knownMeta) {
-          const probe = (await options.host.executeInTab(
-            tabId,
-            buildSetSelectValueScript(createId(), {
-              elementIndex: target.elementIndex,
-              snapshotToken: target.snapshotToken,
-              selector: target.selector,
-              value: typeof payload.value === "string" ? payload.value : undefined,
-              label: typeof payload.label === "string" ? payload.label : undefined,
-              probeOnly: true,
-            }),
-            10000,
-          )) as { target?: { name?: string; tag?: string }; url?: string };
-          targetName = String(probe?.target?.name ?? "");
-          targetTag = probe?.target?.tag;
-          targetUrl = probe?.url;
-        }
-        const gate = decideIrreversibleAction({
-          action: "set_select_value",
-          name: targetName,
-          tag: targetTag,
-        });
-        if (gate) {
-          consumeOrRequireApproval({
-            action: "set_select_value",
-            tabId,
-            targetName,
-            targetTag,
-            url: targetUrl,
-            approvalId: payload.approvalId,
-            message: gate.message,
-          });
-        }
+        const value = typeof payload.value === "string" ? payload.value : undefined;
+        const label = typeof payload.label === "string" ? payload.label : undefined;
+        const target = await resolveAndGateActionTarget("set_select_value", tabId, payload, (t) =>
+          buildSetSelectValueScript(createId(), {
+            elementIndex: t.elementIndex,
+            snapshotToken: t.snapshotToken,
+            selector: t.selector,
+            value,
+            label,
+            probeOnly: true,
+          }),
+        );
         return await options.host.executeInTab(
           tabId,
           buildSetSelectValueScript(createId(), {
             elementIndex: target.elementIndex,
             snapshotToken: target.snapshotToken,
             selector: target.selector,
-            value: typeof payload.value === "string" ? payload.value : undefined,
-            label: typeof payload.label === "string" ? payload.label : undefined,
+            value,
+            label,
           }),
           15000,
         );
@@ -769,6 +728,9 @@ export async function startNoloBrowserRpcServer(options: {
   allowUnauthenticated?: boolean;
 }): Promise<NoloBrowserRpcServerHandle> {
   const port = options.port ?? NOLO_DESKTOP_BROWSER_DEFAULT_PORT;
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    throw new Error(`startNoloBrowserRpcServer requires an integer port between 0 and 65535, got ${port}.`);
+  }
   const expectedToken = typeof options.token === "string" ? options.token.trim() : "";
   if (!expectedToken && !options.allowUnauthenticated) {
     throw new Error("startNoloBrowserRpcServer requires a non-empty token.");
@@ -776,6 +738,7 @@ export async function startNoloBrowserRpcServer(options: {
 
   const server: Server = createServer((req, res) => {
     const sendJson = (status: number, body: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(body));
     };
@@ -787,7 +750,7 @@ export async function startNoloBrowserRpcServer(options: {
 
     if (expectedToken) {
       const provided = String(req.headers["x-nolo-chrome-connector-token"] ?? "");
-      if (!provided || !constantTimeEquals(provided, expectedToken)) {
+      if (!provided || !constantTimeTokenEquals(provided, expectedToken)) {
         sendJson(401, {
           ok: false,
           error: { code: "UNAUTHORIZED", message: "Invalid Nolo browser connector token." },
@@ -799,6 +762,14 @@ export async function startNoloBrowserRpcServer(options: {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let aborted = false;
+
+    req.on("error", () => {
+      aborted = true;
+    });
+
+    req.on("aborted", () => {
+      aborted = true;
+    });
 
     req.on("data", (chunk: Buffer) => {
       if (aborted) return;
@@ -817,9 +788,9 @@ export async function startNoloBrowserRpcServer(options: {
 
     req.on("end", () => {
       if (aborted) return;
-      let parsed: { action?: unknown; payload?: unknown };
+      let rawParsed: unknown;
       try {
-        parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        rawParsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       } catch {
         sendJson(400, {
           ok: false,
@@ -827,11 +798,24 @@ export async function startNoloBrowserRpcServer(options: {
         });
         return;
       }
+      if (!rawParsed || typeof rawParsed !== "object" || Array.isArray(rawParsed)) {
+        sendJson(400, {
+          ok: false,
+          error: { code: "INVALID_JSON", message: "Request body must be a JSON object." },
+        });
+        return;
+      }
+      const parsed = rawParsed as { action?: unknown; payload?: unknown };
       const action = typeof parsed.action === "string" ? parsed.action : "";
-      const payload =
+      const rawPayload =
         parsed.payload && typeof parsed.payload === "object" && !Array.isArray(parsed.payload)
-          ? (parsed.payload as ChromeConnectorRequestPayload)
+          ? (parsed.payload as Record<string, unknown>)
           : {};
+      const payload: ChromeConnectorRequestPayload = {};
+      for (const key of Object.keys(rawPayload)) {
+        if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        payload[key] = rawPayload[key];
+      }
       if (!action) {
         sendJson(400, {
           ok: false,
@@ -855,6 +839,10 @@ export async function startNoloBrowserRpcServer(options: {
         });
     });
   });
+
+  server.headersTimeout = 10_000;
+  server.requestTimeout = NOLO_BROWSER_RPC_REQUEST_TIMEOUT_MS;
+  server.keepAliveTimeout = 5_000;
 
   await new Promise<void>((resolveListen, rejectListen) => {
     const onError = (err: Error) => rejectListen(err);

@@ -86,7 +86,7 @@ export async function callSpaceApi<T = Record<string, any>>(
   body?: Record<string, unknown>,
   options?: SpaceApiCallOptions,
 ): Promise<T> {
-  if (!path.startsWith("/") || path.startsWith("//")) {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) {
     throw new SpaceApiError(400, "invalid_path", `Invalid Space API path "${path}".`);
   }
 
@@ -97,7 +97,11 @@ export async function callSpaceApi<T = Record<string, any>>(
 
   const requestUrl = `${target.serverOrigin}${path}`;
   const doFetch = options?.fetchImpl ?? fetch;
-  const timeoutMs = options?.timeoutMs ?? SPACE_API_TIMEOUT_MS;
+  const rawTimeoutMs = options?.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+      ? rawTimeoutMs
+      : SPACE_API_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -120,17 +124,27 @@ export async function callSpaceApi<T = Record<string, any>>(
       const payload = await response.json().catch(() => null);
       const errObj =
         payload && typeof payload === "object"
-          ? (payload as { code?: string; error?: string; message?: string })
+          ? (payload as { code?: unknown; error?: unknown; message?: unknown })
           : null;
-      throw new SpaceApiError(
-        response.status,
-        typeof errObj?.code === "string" ? errObj.code : `http_${response.status}`,
+      const nestedErr =
+        errObj?.error && typeof errObj.error === "object"
+          ? (errObj.error as { code?: unknown; message?: unknown })
+          : null;
+      const code =
+        typeof errObj?.code === "string"
+          ? errObj.code
+          : typeof nestedErr?.code === "string"
+            ? nestedErr.code
+            : `http_${response.status}`;
+      const message =
         typeof errObj?.error === "string"
           ? errObj.error
-          : typeof errObj?.message === "string"
-            ? errObj.message
-            : `Space API request failed with HTTP ${response.status}`,
-      );
+          : typeof nestedErr?.message === "string"
+            ? nestedErr.message
+            : typeof errObj?.message === "string"
+              ? errObj.message
+              : `Space API request failed with HTTP ${response.status}`;
+      throw new SpaceApiError(response.status, code, message);
     }
 
     if (response.status === 204 || response.headers.get("content-length") === "0") {
@@ -140,7 +154,10 @@ export async function callSpaceApi<T = Record<string, any>>(
     let payload: unknown;
     try {
       payload = await response.json();
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") {
+        throw err;
+      }
       throw new SpaceApiError(
         response.status,
         "invalid_response",

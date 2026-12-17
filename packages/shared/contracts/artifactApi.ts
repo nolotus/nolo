@@ -66,5 +66,3 @@ export const ARTIFACT_API_CONTRACTS = Object.freeze([
   htmlArtifactsContract,
 ] as const);
 
-export type ArtifactHtmlRegisterInput = v.InferOutput<typeof ArtifactHtmlRegisterInputSchema>;
-export type HtmlArtifactActionInput = v.InferOutput<typeof HtmlArtifactActionInputSchema>;

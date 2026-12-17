@@ -2,16 +2,21 @@ import { createArgsCommand, createEnvCommand } from "./cliCommandFactories";
 import type { CommandEntry } from "./cliCommandTypes";
 import { t } from "./i18n";
 
-export function renderTableHelpText() {
+function renderTableHelpText() {
   return [
     "nolo table — table metadata and row commands",
     "",
     "Usage:",
     "  nolo table list [--limit <n>] [--all] [--output items|json|jsonl]",
+    "  nolo table create --title <title> --space <spaceId> --columns <json-array> [--json]",
+    "  nolo table schema --table <tableId|metaKey> [--json]",
     "  nolo table query --table <tableId|metaKey> [--row <rowId|rowDbKey>] [--limit <n>] [--offset <n>] [--all] [--output items|json|jsonl]",
     "    Defaults: list --limit 50, query --limit 20. Full dump: --all or --limit 0 (prefer --output jsonl).",
     "  nolo table meta --name <name> [--table <tableId|metaKey>] [--columns <json-array>]",
+    "  nolo table add-column --table <tableId|metaKey> --name <name> [--type <type>] [--options <json-array>]",
     "  nolo table add-row --table <tableId|metaKey> --values <json-object>",
+    "  nolo table add-rows --table <tableId|metaKey> --rows <json-array>",
+    "  nolo table upsert-rows --table <tableId> --unique-by <col1,col2> --rows <json-array> [--no-update-existing] [--json]",
     "  nolo table update-row --table <tableId|metaKey> --row <rowId|rowDbKey> --changes <json-object>",
     "  nolo table update-rows --table <tableId|metaKey> --updates <json-array>",
     "  nolo table delete-row --table <tableId|metaKey> --row <rowId|rowDbKey>",

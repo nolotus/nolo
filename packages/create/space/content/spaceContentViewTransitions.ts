@@ -13,7 +13,7 @@ type ViewTransitionDocument = Document & {
   startViewTransition?: (update: () => void) => ViewTransition | undefined;
 };
 
-export const spaceContentViewTransitionName = (key: string): string => {
+const spaceContentViewTransitionName = (key: string): string => {
   const safe = sanitizeViewTransitionKey(key);
   return safe ? `space-content-${safe}` : "";
 };

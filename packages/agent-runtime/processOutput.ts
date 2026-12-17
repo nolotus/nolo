@@ -538,11 +538,13 @@ export function createOverflowControlStripper(): OverflowControlStripper {
           return "";
         }
         if (code === STRIPPER_ESC) {
-          // 落在上限**最后一个槽位**上的 `ESC` 还不能判定去留：`ESC \` 双字符 ST
-          // 仍算合法终止，所以要先进 `st_esc` 只等下一个码元（超限回放留到那里）。
-          // 与 `toolOutputSanitizer.ts` 的 `skipControlStringBody` 逐字节一致：
-          // 该实现在 `i === limit - 1` 处仍会检查后一个字节是否为 `\`。
           seqBody += ch;
+          // 与 `toolOutputSanitizer.ts` 的 `skipControlStringBody`（`i + 1 < limit`）逐字节一致：
+          // 当 `ESC` 落在上限最后一个槽位时，`ESC \` 双字符 ST 的 `\` 已越过上限，
+          // 按未终止回放序列体（含此 `ESC`），避免把跨界 `ESC \` 劈成残留 `\`。
+          if (seqLen >= MAX_CONTROL_SEQUENCE_CHARS) {
+            return replayBody();
+          }
           state = "st_esc";
           return "";
         }
@@ -552,37 +554,25 @@ export function createOverflowControlStripper(): OverflowControlStripper {
 
       case "st_esc": {
         seqLen += 1;
-        // 上限判定与 `sanitizeToolOutputText` 一致：**每个**消费掉的码元都要先记长度。
-        const exceedsLimit = seqLen > MAX_CONTROL_SEQUENCE_CHARS;
         if (code === 0x5c /* \ ST */) {
-          // `ESC \` 双字符 ST：即便 `ESC` 恰好落在上限最后一个槽位上，终止依然成立，
-          // 整段控制序列（含合成 PEM END）全部删除。唯一例外是这颗 `\` 本身已经越过
-          // 上限（`seqLen === MAX + 1`）——清洗器把终止位置 `min(i + 2, limit)`
-          // clamp 回 `limit`，那颗 `\` 会被下一轮当普通文本扫描输出，这里同样回放它
-          // 才能逐字节一致。
-          const strayBackslash = exceedsLimit ? ch : "";
+          // `ESC \` 双字符 ST 完整落在上限内（`st_str` 已保证进入 `st_esc` 时 `seqLen < MAX`），
+          // 整段控制序列全部删除。
           reset();
-          return strayBackslash;
-        }
-        if (exceedsLimit) {
-          // 越过上限后 ST 已不可能成立（清洗器的 `limit` 已耗尽 → `UNTERMINATED`）：
-          // 只丢引入控制器，回放已确认的序列体（含引入 ST 的 `ESC`），当前码元按
-          // 普通文本重新判定——`BEL` / C1 ST / 连续 `ESC` / 普通字符一律走这条，
-          // 绝不因为「看起来像终止」就把超限的控制串整段吃掉（可见文本凭空消失）。
-          return `${replayBody()}${ch}`;
+          return "";
         }
         if (code === STRIPPER_BEL || code === STRIPPER_C1_ST) {
           reset();
           return "";
         }
         if (code === STRIPPER_ESC) {
-          // `ESC ESC`：前一个 ESC 属于序列体，后一个重新开启 ST 判定。
+          // `ESC ESC`：前一个 ESC 属于序列体，后一个重新开启 ST 判定；
+          // 若后一个 ESC 已占满上限最后一槽，后续 `\` 会越界，直接回放。
           seqBody += "\x1b";
-          return "";
+          return seqLen >= MAX_CONTROL_SEQUENCE_CHARS ? replayBody() : "";
         }
         seqBody += ch;
         state = "st_str";
-        return "";
+        return seqLen >= MAX_CONTROL_SEQUENCE_CHARS ? replayBody() : "";
       }
     }
 
@@ -1418,6 +1408,7 @@ async function waitForLivePattern(args: {
     });
     abortSignal?.addEventListener("abort", onAbort, { once: true });
     timer = setTimeout(onTimeout, timeoutMs);
+    timer.unref?.();
 
     // Close the window between pre-check and subscription.
     check();

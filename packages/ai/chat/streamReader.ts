@@ -2,7 +2,6 @@
 // Web 版流式读取器 - 使用 fetch Response + ReadableStream
 
 import { isAbortError } from "core/abortError";
-import type { SSEClientOptions } from './sseClient';
 
 export interface StreamReaderOptions {
     response: Response;
@@ -16,6 +15,32 @@ export function createAbortError(
   message = "The operation was aborted.",
 ): DOMException {
   return new DOMException(message, "AbortError");
+}
+
+/**
+ * Create a child AbortController linked to an optional parent AbortSignal.
+ * - If the parent is already aborted, aborts the child immediately (preserving reason).
+ * - Otherwise registers a `{ once: true }` abort listener and returns `dispose()`
+ *   so callers can detach it in `finally` without retaining closures.
+ */
+export function linkAbortController(parentSignal?: AbortSignal): {
+  controller: AbortController;
+  dispose: () => void;
+} {
+  const controller = new AbortController();
+  if (!parentSignal) {
+    return { controller, dispose: () => {} };
+  }
+  if (parentSignal.aborted) {
+    controller.abort(parentSignal.reason);
+    return { controller, dispose: () => {} };
+  }
+  const onParentAbort = () => controller.abort(parentSignal.reason);
+  parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  return {
+    controller,
+    dispose: () => parentSignal.removeEventListener("abort", onParentAbort),
+  };
 }
 
 /** Matches reader.read()'s result regardless of which TS stream lib is active. */
@@ -44,8 +69,12 @@ export async function readStreamChunk(
     throw createAbortError();
   }
 
-  const timeoutMs = options?.timeoutMs;
-  if (!signal && !(timeoutMs && timeoutMs > 0)) {
+  const rawTimeoutMs = options?.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+      ? Math.min(rawTimeoutMs, 2_147_483_647)
+      : 0;
+  if (!signal && timeoutMs === 0) {
     return reader.read();
   }
 
@@ -68,8 +97,9 @@ export async function readStreamChunk(
     };
     signal?.addEventListener("abort", onAbort);
 
-    if (timeoutMs && timeoutMs > 0) {
+    if (timeoutMs > 0) {
       timeoutId = setTimeout(() => {
+        void reader.cancel().catch(() => {});
         finish(() =>
           reject(
             new Error(
@@ -108,12 +138,14 @@ export async function readStream(options: StreamReaderOptions): Promise<void> {
             const { done, value } = await readStreamChunk(reader, { signal });
 
             if (done) {
+                const tail = decoder.decode();
+                if (tail) onChunk(tail);
                 onComplete();
                 break;
             }
 
             const chunk = decoder.decode(value, { stream: true });
-            onChunk(chunk);
+            if (chunk) onChunk(chunk);
         }
     } catch (error: any) {
         if (isAbortError(error)) {
@@ -124,6 +156,11 @@ export async function readStream(options: StreamReaderOptions): Promise<void> {
     } finally {
         try {
             await reader.cancel();
+        } catch (_e) {
+            // ignore
+        }
+        try {
+            reader.releaseLock();
         } catch (_e) {
             // ignore
         }

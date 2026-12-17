@@ -84,7 +84,9 @@ export function describeDesktopUpdaterStatus(
     if (normalizedStatus === "no-update" && DEV_CHANNEL_NO_UPDATE_RE.test(normalizedMessage)) {
       return "开发通道不检查更新";
     }
-    const label = DESKTOP_UPDATER_STATUS_LABELS[normalizedStatus];
+    const label = Object.hasOwn(DESKTOP_UPDATER_STATUS_LABELS, normalizedStatus)
+      ? DESKTOP_UPDATER_STATUS_LABELS[normalizedStatus]
+      : undefined;
     if (label) return label;
   }
   const byMessage = describeByMessage(normalizedMessage);

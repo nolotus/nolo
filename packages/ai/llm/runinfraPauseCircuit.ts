@@ -24,6 +24,7 @@ type PauseEntry = {
  * （例如时钟漂移或错误的 ISO 串）把模型长期锁死。
  */
 export const MAX_PAUSE_MS = 60_000;
+const MAX_PAUSE_ENTRIES = 256;
 
 const pauseByModel = new Map<string, PauseEntry>();
 
@@ -48,7 +49,8 @@ export function recordRuninfraPause(opts: {
   const key = normalizeModel(opts.model);
   if (!key) return null;
 
-  const nowMs = opts.nowMs ?? Date.now();
+  const nowMs =
+    typeof opts.nowMs === "number" && Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
 
   let resumeAtMs: number | null = null;
   const parsed = opts.pausedUntil ? Date.parse(opts.pausedUntil) : Number.NaN;
@@ -68,6 +70,15 @@ export function recordRuninfraPause(opts: {
   if (resumeAtMs <= nowMs) return null;
   const capped = Math.min(resumeAtMs, nowMs + MAX_PAUSE_MS);
 
+  if (!pauseByModel.has(key) && pauseByModel.size >= MAX_PAUSE_ENTRIES) {
+    for (const [entryKey, entry] of pauseByModel) {
+      if (entry.resumeAtMs <= nowMs) pauseByModel.delete(entryKey);
+    }
+    if (pauseByModel.size >= MAX_PAUSE_ENTRIES) {
+      const oldestKey = pauseByModel.keys().next().value;
+      if (oldestKey !== undefined) pauseByModel.delete(oldestKey);
+    }
+  }
   pauseByModel.set(key, { resumeAtMs: capped });
   return capped;
 }
@@ -87,7 +98,8 @@ export function getRuninfraPauseRemainingMs(
   const entry = pauseByModel.get(key);
   if (!entry) return null;
 
-  const remaining = entry.resumeAtMs - nowMs;
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const remaining = entry.resumeAtMs - safeNowMs;
   if (remaining <= 0) {
     // TTL 到期：惰性清理，避免长期驻留。
     pauseByModel.delete(key);

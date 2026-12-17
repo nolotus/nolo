@@ -1,7 +1,6 @@
 import { LIST_AGENTS_OUTPUT_BUDGET } from "ai/agent/toolOutputPolicy";
 // packages/integrations/openai/filterAndCleanMessages.ts
 
-import { isRecord } from "core/isRecord";
 import { asTrimmedString } from "core/trimmedString";
 import { clipHeadAndTail } from "core/clipHeadAndTail";
 import { sanitizeToolOutputText } from "agent-runtime/toolOutputSanitizer";
@@ -13,7 +12,7 @@ export type MessagePart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
 
-export interface ToolCallFunction {
+interface ToolCallFunction {
   name: string;
   arguments: string;
 }
@@ -62,7 +61,7 @@ export function serializeAgentRunMessages(messages: OpenAIMessage[]): OpenAIMess
   });
 }
 
-export const isValidMessagePart = (part: any): part is MessagePart => {
+const isValidMessagePart = (part: any): part is MessagePart => {
   if (!part || typeof part !== "object") return false;
   if (part.type === "text") return typeof part.text === "string";
   if (part.type === "image_url") {
@@ -124,16 +123,6 @@ const extractName = (msg: InternalMessage): string | undefined => {
 
 const getToolName = (msg: any): string | undefined =>
   msg?.toolName ?? msg?.toolPayload?.toolName;
-
-const parseJsonObject = (value: unknown): Record<string, any> | undefined => {
-  if (typeof value !== "string") return undefined;
-  try {
-    const parsed = JSON.parse(value);
-    return isRecord(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-};
 
 const isHandoffToolMessage = (msg: any): boolean => {
   const toolName = getToolName(msg);

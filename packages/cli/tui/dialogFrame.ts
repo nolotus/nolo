@@ -1,7 +1,7 @@
 import { resolveCliColorEnabled } from "../client/terminalStyles";
 import { surfaceBackgroundSequence, themeColorSequence, themeText } from "./theme";
 import { boxGlyphs, fitAnsiLine, resolveBoxCharset, visibleWidth } from "./tuiAnsi";
-import { resolveSurfacePaintWidth } from "./tuiLayout";
+import { resolveHistoryLayoutGeometry } from "./tuiLayout";
 import { t } from "./i18n";
 
 /**
@@ -30,11 +30,12 @@ export function renderDialogRule(
 ): string {
   const safeCols =
     Number.isFinite(width) && width > 0 ? Math.floor(width) : DEFAULT_DIALOG_WIDTH;
-  const paintWidth = resolveSurfacePaintWidth(safeCols);
-  if (paintWidth <= 0) return "";
-  const rule = boxGlyphs(resolveBoxCharset()).h.repeat(paintWidth);
-  if (!colorEnabled) return rule;
-  return `${themeColorSequence("chrome")}${rule}\x1b[0m`;
+  const { contentWidth, marginLeft } = resolveHistoryLayoutGeometry(safeCols);
+  if (contentWidth <= 0) return "";
+  const leftPad = marginLeft > 0 ? " ".repeat(marginLeft) : "";
+  const rule = boxGlyphs(resolveBoxCharset()).h.repeat(contentWidth);
+  if (!colorEnabled) return `${leftPad}${rule}`;
+  return `${leftPad}${themeColorSequence("chrome")}${rule}\x1b[0m`;
 }
 
 export function renderDialogTitle(
@@ -76,20 +77,21 @@ export function renderDialogHeaderLine(
     Number.isFinite(args.width) && args.width > 0
       ? Math.floor(args.width)
       : DEFAULT_DIALOG_WIDTH;
-  const budget = resolveSurfacePaintWidth(safeCols);
+  const { contentWidth: budget, marginLeft } = resolveHistoryLayoutGeometry(safeCols);
   if (budget <= 0) return "";
+  const leftPad = marginLeft > 0 ? " ".repeat(marginLeft) : "";
 
   const titleWidth = visibleWidth(args.title);
   const hintWidth = hint ? visibleWidth(hint) : 0;
 
   if (hint && titleWidth + HEADER_MIN_GAP + hintWidth <= budget) {
     const gap = " ".repeat(budget - titleWidth - hintWidth);
-    return `${renderDialogTitle(args.title, colorEnabled)}${gap}${themeText(hint, "muted", colorEnabled)}`;
+    return `${leftPad}${renderDialogTitle(args.title, colorEnabled)}${gap}${themeText(hint, "muted", colorEnabled)}`;
   }
 
   const fittedTitle =
     titleWidth > budget ? fitAnsiLine(args.title, budget, "…") : args.title;
-  return renderDialogTitle(fittedTitle, colorEnabled);
+  return `${leftPad}${renderDialogTitle(fittedTitle, colorEnabled)}`;
 }
 
 /**

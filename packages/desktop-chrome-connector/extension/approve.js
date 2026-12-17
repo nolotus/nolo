@@ -280,12 +280,16 @@ async function decide(decision) {
   }
 
   try {
+    const trustBox = document.getElementById("trust-session");
     const response = await chrome.runtime.sendMessage({
       type: "browser_consent_decision",
       approvalId,
       nonce,
       decision,
       windowId,
+      ...(decision === "approve" && trustBox?.checked === true
+        ? { trustSiteSession: true }
+        : {}),
     });
     if (!response?.ok) {
       setStatus(t("approveExpired", "This approval is no longer valid (expired, used, or source mismatch). Request again in Nolo."));
@@ -294,6 +298,19 @@ async function decide(decision) {
     setStatus(t("approveFailed", "Cannot reach the extension background. This approval did not take effect."));
   }
 }
+
+// Standing session grant (opt-in): checking this box on an approve makes
+// later approvals for the same site+action+target auto-allow this browser
+// session. Never shown for eval_script (arbitrary code is always asked).
+try {
+  const trustRow = document.getElementById("trust-row");
+  const trustBox = document.getElementById("trust-session");
+  const trustLabel = document.getElementById("trust-label");
+  if (trustRow && action !== "eval_script") {
+    trustRow.hidden = false;
+    if (trustLabel) trustLabel.textContent = t("approveTrustSession", "Trust this site for this session (same control won't ask again)");
+  }
+} catch {}
 
 allowButton?.addEventListener("click", () => void decide("approve"));
 denyButton?.addEventListener("click", () => void decide("deny"));

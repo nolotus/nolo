@@ -36,7 +36,10 @@ export function resolveLocalDialogDbCandidates(
   options: ResolveServerDbPathOptions = {}
 ): string[] {
   const candidates = [resolveServerDbPath(options)];
-  const noloHomeDb = path.join(resolveNoloHome(options), "data", "leveldb");
-  if (!candidates.includes(noloHomeDb)) candidates.push(noloHomeDb);
+  const noloHomeDataDir = path.join(resolveNoloHome(options), "data");
+  const noloHomeSqlite = path.join(noloHomeDataDir, "authority.sqlite");
+  const noloHomeLevelDb = path.join(noloHomeDataDir, "leveldb");
+  if (!candidates.includes(noloHomeSqlite)) candidates.push(noloHomeSqlite);
+  if (!candidates.includes(noloHomeLevelDb)) candidates.push(noloHomeLevelDb);
   return candidates;
 }

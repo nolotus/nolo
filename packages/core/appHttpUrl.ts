@@ -45,40 +45,25 @@ export const normalizeAppHttpOrigin = (value?: string | null): string | undefine
   parseHttpUrl(value)?.origin;
 
 /**
- * 从「应用运行地址」里取 appId：只认 `<origin>/apps/<appId>` 这一层。
- *
- * 用途（review HIGH-1）：服务端要能判断「分享里带的 url 是否真的指向同一个 app」，
- * 否则可以用自己的 appId 配一条指向他人应用的 url，让社区卡片的主按钮跑别人的应用。
- * 不是这个形状就返回 null（调用方拒绝或按无地址处理）。
- */
-export const appRuntimePathAppId = (value?: string | null): string | null => {
-  const parsed = parseHttpUrl(value);
-  if (!parsed) return null;
-  const match = parsed.pathname.match(/^\/apps\/([^/]+)(?:\/.*)?$/);
-  const appId = match?.[1]?.trim();
-  return appId ? decodeURIComponent(appId) : null;
-};
-
-/** 判断 url 是否指向给定 appId 的运行入口。 */
-export const isAppRuntimeUrlFor = (
-  value: string | null | undefined,
-  appId: string | null | undefined
-): boolean => {
-  const target = typeof appId === "string" ? appId.trim() : "";
-  if (!target) return false;
-  return appRuntimePathAppId(value) === target;
-};
-
-/**
  * 由 appId + origin 重建运行地址（服务端/前端共用）：
  * `${origin}/apps/${appId}/`。origin 不合法的 http(s) 地址就返回 undefined。
  */
+const UNSAFE_APP_ID_SEGMENT_RE = /[/?#\\\s]/;
+
 export const buildAppRuntimeUrl = (
   appId?: string | null,
   origin?: string | null
 ): string | undefined => {
   const id = typeof appId === "string" ? appId.trim() : "";
   const normalizedOrigin = normalizeAppHttpOrigin(origin);
-  if (!id || !normalizedOrigin) return undefined;
+  if (
+    !id ||
+    id === "." ||
+    id === ".." ||
+    UNSAFE_APP_ID_SEGMENT_RE.test(id) ||
+    !normalizedOrigin
+  ) {
+    return undefined;
+  }
   return `${normalizedOrigin}/apps/${id}/`;
 };

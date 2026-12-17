@@ -14,9 +14,7 @@
   flex-shrink: 0;
 }
 
-.CategoryHeader:not(.CategoryHeader--selection-mode):hover:not(
-    .CategoryHeader--editing
-  ) {
+.CategoryHeader:hover:not(.CategoryHeader--editing) {
   background-color: var(--backgroundHover);
 }
 
@@ -118,13 +116,6 @@
 
 .CategoryHeader__action-btn.is-danger:hover {
   color: var(--error);
-}
-
-.CategoryHeader__checkbox {
-  width: 16px;
-  height: 16px;
-  margin: 4px;
-  cursor: pointer;
 }
 
 /* 折叠时的条目计数 badge */

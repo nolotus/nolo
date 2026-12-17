@@ -79,11 +79,12 @@ function isLocalhostHostname(hostname: string): boolean {
 }
 
 function isBlockedSsrfHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/\.$/, "");
+  const lower = hostname.toLowerCase().replace(/\.+$/, "");
   if (!lower) return true;
   if (BLOCKED_AUTHORITY_HOSTNAMES.has(lower)) return true;
 
-  // Reject link-local / cloud metadata IPv4 (169.254.0.0/16) and CGNAT/Alibaba metadata (100.64.0.0/10)
+  // Reject 0.0.0.0/8 ("this host"), link-local / cloud metadata IPv4 (169.254.0.0/16), and CGNAT/Alibaba metadata (100.64.0.0/10)
+  if (/^0\./.test(lower)) return true;
   if (/^169\.254\./.test(lower)) return true;
   const cgnat = /^100\.(\d{1,3})\./.exec(lower);
   if (cgnat) {
@@ -91,12 +92,19 @@ function isBlockedSsrfHost(hostname: string): boolean {
     if (second >= 64 && second <= 127) return true;
   }
 
-  // Reject IPv6 link-local (fe80::/10) and IPv4-mapped metadata addresses
+  // Reject IPv6 link-local (fe80::/10), unique-local (fc00::/7), and IPv4-mapped metadata addresses
   const stripped = lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
   if (/^fe[89ab][0-9a-f]:/i.test(stripped)) return true;
+  if (/^f[cd][0-9a-f]{2}:/i.test(stripped)) return true;
   if (stripped.startsWith("::ffff:")) {
     const mapped = stripped.slice("::ffff:".length);
-    if (mapped === "0.0.0.0" || mapped.startsWith("169.254.") || mapped.startsWith("100.100.100.")) {
+    const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(mapped);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1]!, 16);
+      const lo = parseInt(hexMatch[2]!, 16);
+      const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      if (isBlockedSsrfHost(ipv4)) return true;
+    } else if (isBlockedSsrfHost(mapped)) {
       return true;
     }
   }

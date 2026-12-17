@@ -224,9 +224,12 @@ export const ShareCard: React.FC<ShareCardProps> = ({ share, className = "" }) =
             <button
               type="button"
               className="ShareCard__openShare"
-              onClick={() =>
-                window.open(share.url ?? share.path, "_blank", "noopener,noreferrer")
-              }
+              onClick={() => {
+                const targetUrl = resolveSafeShareOpenUrl(share.url, share.path);
+                if (targetUrl) {
+                  window.open(targetUrl, "_blank", "noopener,noreferrer");
+                }
+              }}
             >
               {t("appShare_openApp", "打开应用")}
             </button>
@@ -239,3 +242,29 @@ export const ShareCard: React.FC<ShareCardProps> = ({ share, className = "" }) =
     </article>
   );
 };
+
+const SHARE_URL_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+const sanitizeShareOpenUrl = (raw?: string | null): string | null => {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || SHARE_URL_CONTROL_CHAR_RE.test(trimmed)) return null;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return null;
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+export const resolveSafeShareOpenUrl = (
+  url?: string | null,
+  fallbackPath?: string | null,
+): string | null => sanitizeShareOpenUrl(url) ?? sanitizeShareOpenUrl(fallbackPath);

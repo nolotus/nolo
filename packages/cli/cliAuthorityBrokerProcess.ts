@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { getHostRuntimeExecutable } from "./agentRunProtocol";
@@ -104,25 +105,91 @@ async function launchBroker(options: BrokerProcessOptions, detached: boolean): P
   }
 }
 
-export async function superviseCliAuthorityBrokerProcess(args: string[]): Promise<void> {
+const MAX_CONSECUTIVE_RESTART_LAUNCH_FAILURES = 5;
+const RESTART_LAUNCH_BASE_DELAY_MS = 500;
+const RESTART_LAUNCH_MAX_DELAY_MS = 5_000;
+
+export type SuperviseBrokerHooks = {
+  launchBroker?: (options: BrokerProcessOptions, detached: boolean) => Promise<ChildProcess>;
+  loadTls?: typeof loadCliAuthorityBrokerTls;
+  createInvoker?: typeof createCliAuthorityBrokerSocketInvoker;
+  signal?: AbortSignal;
+  probeIntervalMs?: number;
+  restartDelayMs?: number;
+  restartBackoffBaseMs?: number;
+  restartBackoffMaxMs?: number;
+  maxRestartLaunchFailures?: number;
+  writeStdout?: (chunk: string) => void;
+};
+
+export async function superviseCliAuthorityBrokerProcess(
+  args: string[],
+  hooks?: SuperviseBrokerHooks,
+): Promise<void> {
   const [endpoint, dbPath, metadataPath, healthPath] = args;
   const options = { endpoint: endpoint ?? "", dbPath, metadataPath, healthPath };
   const logger = getLogger("cli.authorityBroker");
   const stop = new AbortController();
   const requestStop = () => stop.abort();
-  process.once("SIGTERM", requestStop);
-  process.once("SIGINT", requestStop);
-  if (testOwnedBroker()) stopOnParentExit(requestStop);
-  process.stdout.on("error", () => {});
+  const externalSignal = hooks?.signal;
+  if (externalSignal?.aborted) {
+    stop.abort();
+  } else {
+    externalSignal?.addEventListener("abort", requestStop, { once: true });
+  }
+  const attachProcessSignals = !hooks;
+  if (attachProcessSignals) {
+    process.once("SIGTERM", requestStop);
+    process.once("SIGINT", requestStop);
+    if (testOwnedBroker()) stopOnParentExit(requestStop);
+    process.stdout.on("error", () => {});
+  }
+  const launch = hooks?.launchBroker ?? launchBroker;
+  const loadTls = hooks?.loadTls ?? loadCliAuthorityBrokerTls;
+  const createInvoker = hooks?.createInvoker ?? createCliAuthorityBrokerSocketInvoker;
+  const writeStdout = hooks?.writeStdout ?? ((chunk: string) => { process.stdout.write(chunk); });
+  const probeIntervalMs = hooks?.probeIntervalMs ?? 5_000;
+  const restartDelayMs = hooks?.restartDelayMs ?? 1_000;
+  const restartBackoffBaseMs = hooks?.restartBackoffBaseMs ?? RESTART_LAUNCH_BASE_DELAY_MS;
+  const restartBackoffMaxMs = hooks?.restartBackoffMaxMs ?? RESTART_LAUNCH_MAX_DELAY_MS;
+  const maxRestartLaunchFailures = hooks?.maxRestartLaunchFailures ?? MAX_CONSECUTIVE_RESTART_LAUNCH_FAILURES;
   let ready = false;
+  let consecutiveLaunchFailures = 0;
   try {
     if (!metadataPath) throw new Error("Missing authority broker metadata path");
-    const tls = await loadCliAuthorityBrokerTls(metadataPath);
+    const tls = await loadTls(metadataPath);
     while (!stop.signal.aborted) {
-      const child = await launchBroker(options, false);
+      let child: ChildProcess;
+      try {
+        child = await launch(options, false);
+        consecutiveLaunchFailures = 0;
+      } catch (launchError) {
+        if (!ready || stop.signal.aborted) throw launchError;
+        consecutiveLaunchFailures += 1;
+        if (consecutiveLaunchFailures >= maxRestartLaunchFailures) {
+          logger.error("Authority broker worker restart exceeded retry budget", launchError, {
+            endpoint,
+            consecutiveLaunchFailures,
+            maxRestartLaunchFailures,
+          });
+          throw launchError;
+        }
+        const backoffMs = Math.min(
+          restartBackoffMaxMs,
+          restartBackoffBaseMs * (2 ** (consecutiveLaunchFailures - 1)),
+        );
+        logger.warn("Authority broker worker restart failed; retrying after backoff", launchError, {
+          endpoint,
+          consecutiveLaunchFailures,
+          maxRestartLaunchFailures,
+          backoffMs,
+        });
+        await delay(backoffMs, undefined, { signal: stop.signal }).catch(() => {});
+        continue;
+      }
       logger.info("Authority broker worker ready", { endpoint, workerPid: child.pid, supervisorPid: process.pid });
       if (!ready) {
-        process.stdout.write('{"ok":true}\n');
+        writeStdout('{"ok":true}\n');
         ready = true;
       }
       const workerExit = new AbortController();
@@ -133,14 +200,14 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
           resolve();
         }));
       const workerRunning = AbortSignal.any([workerExit.signal, stop.signal]);
-      const invoke = createCliAuthorityBrokerSocketInvoker({ endpoint: options.endpoint, timeoutMs: 2_000, tls });
+      const invoke = createInvoker({ endpoint: options.endpoint, timeoutMs: 2_000, tls });
       let failures = 0;
       while (!workerRunning.aborted && failures < 3) {
-        await delay(5_000, undefined, { signal: workerRunning }).catch(() => {});
+        await delay(probeIntervalMs, undefined, { signal: workerRunning }).catch(() => {});
         if (workerRunning.aborted) break;
         try {
-          const health = await invoke({ type: "get", key: "cli-authority-broker-health" });
-          failures = health.ok && health.result.type === "get" ? 0 : failures + 1;
+          const health = await invoke({ type: "status" });
+          failures = health.ok && health.result.type === "status" ? 0 : failures + 1;
         } catch (error) {
           failures += 1;
           logger.warn("Authority broker storage probe failed", error, { endpoint, workerPid: child.pid, failures });
@@ -159,17 +226,20 @@ export async function superviseCliAuthorityBrokerProcess(args: string[]): Promis
       }
       // Only this supervisor's own worker is ever signalled. Wait for it to
       // exit before the next worker attempts to acquire database ownership.
-      if (!stop.signal.aborted) await delay(1_000);
+      if (!stop.signal.aborted) await delay(restartDelayMs, undefined, { signal: stop.signal }).catch(() => {});
     }
   } catch (error) {
     process.exitCode = 1;
     const failure = JSON.stringify({ ok: false, error: describeFailure(error) });
-    if (!ready) process.stdout.write(`${failure}\n`);
+    if (!ready) writeStdout(`${failure}\n`);
     logger.error("Authority broker supervisor stopped", error, { endpoint, ready });
   } finally {
-    process.off("SIGTERM", requestStop);
-    process.off("SIGINT", requestStop);
-    if (testOwnedBroker()) process.stdin.destroy();
+    externalSignal?.removeEventListener("abort", requestStop);
+    if (attachProcessSignals) {
+      process.off("SIGTERM", requestStop);
+      process.off("SIGINT", requestStop);
+      if (testOwnedBroker()) process.stdin.destroy();
+    }
   }
 }
 
@@ -187,19 +257,56 @@ export async function runCliAuthorityBrokerProcess(
     if (!/^tcp:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint!)) {
       throw new Error("Authority broker must listen on IPv4 loopback");
     }
-    const [{ getOrCreateCliAuthorityBrokerServer }, { createAuthorityStoreForDriver, resolveServerStoreDriver }] = await Promise.all([
+    const [
+      { getOrCreateCliAuthorityBrokerServer },
+      { createSqliteAuthorityStore },
+      { migrateLegacyLevelDbToSqliteIfNeeded },
+    ] = await Promise.all([
       import("../database-engine/cliAuthorityBrokerServer"),
-      import("../database-engine/serverStoreFactory"),
+      import("../database-engine/sqliteAuthorityStore"),
+      import("../database-engine/levelDbToSqliteMigrator"),
     ]);
-    const driver = resolveServerStoreDriver();
-    if (driver === "memory" && !testOwnedBroker()) {
-      throw new Error("Authority broker does not allow non-durable memory driver outside tests");
-    }
+    let requestClose: (() => void) | undefined;
     const broker = await getOrCreateCliAuthorityBrokerServer({
       endpoint: endpoint!, dbPath: dbPath!, metadataPath, healthPath, keepProcessAlive: true,
       tls: await loadCliAuthorityBrokerTls(metadataPath!),
       ...(supervisor === String(process.ppid) ? { supervisorPid: process.ppid } : {}),
-      createStore: () => createAuthorityStoreForDriver(driver, dbPath!),
+      onShutdown: () => requestClose?.(),
+      createStore: async () => {
+        const hadExistingSqlite = existsSync(dbPath!);
+        try {
+          const migration = await migrateLegacyLevelDbToSqliteIfNeeded({ sqliteDbPath: dbPath! });
+          if (migration.migrated) {
+            getLogger("cli.authorityBroker").info("Migrated legacy LevelDB to SQLite", {
+              dbPath,
+              entryCount: migration.entryCount,
+            });
+          } else if (migration.repacked) {
+            getLogger("cli.authorityBroker").info("Repacked legacy ROWID SQLite to WITHOUT ROWID + NLZ1", {
+              dbPath,
+              entryCount: migration.entryCount,
+            });
+          }
+        } catch (error) {
+          if ((error as { code?: unknown })?.code === "LEVEL_LOCKED") {
+            throw error;
+          }
+          if (hadExistingSqlite || existsSync(dbPath!)) {
+            getLogger("cli.authorityBroker").warn(
+              "Legacy SQLite repack failed; skipping repack and opening existing SQLite database in place",
+              error,
+              { dbPath },
+            );
+          } else {
+            getLogger("cli.authorityBroker").warn(
+              "Legacy LevelDB migration failed; preserving data/leveldb untouched and opening fresh SQLite database",
+              error,
+              { dbPath },
+            );
+          }
+        }
+        return createSqliteAuthorityStore(dbPath!);
+      },
     });
     let resolveClosed: (() => void) | undefined;
     const closed = options?.waitForClose
@@ -221,6 +328,7 @@ export async function runCliAuthorityBrokerProcess(
           process.exit(1);
         });
     };
+    requestClose = close;
     process.once("SIGTERM", close);
     process.once("SIGINT", close);
     if (testOwnedBroker()) stopOnParentExit(close);

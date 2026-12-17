@@ -8,7 +8,6 @@
 import * as v from "valibot";
 import { defineApiContract } from "./apiContract";
 import {
-  EXECUTION_ATTACHMENT_LIMITS,
   isContractId,
   validateExecutionAttachmentFrame,
   type ExecutionCommandReceipt,

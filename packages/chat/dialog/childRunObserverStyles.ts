@@ -306,14 +306,6 @@ export const croStyles = stylex.create({
     backgroundColor: "var(--backgroundSecondary, #f3f4f6)",
     color: "var(--textSecondary, #6b7280)",
   },
-  agent: {
-    color: "var(--textSecondary, #6b7280)",
-    fontSize: "11px",
-    fontWeight: 500,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
   evidence: {
     color: "var(--textSecondary, #4b5563)",
     fontSize: "11px",

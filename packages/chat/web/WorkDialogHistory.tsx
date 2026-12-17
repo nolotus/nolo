@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import type { MyContentListItem } from "app/utils/myContentItems";
-import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
+import { normalizeSpaceId } from "./sidebar/normalizeSpaceId";
 import { mergeOwnedHistoryItems } from "./mergeOwnedHistoryItems";
 import { useOwnedDialogPages } from "database/hooks/useOwnedDialogPages";
 import { WorkDialogGroupsPreview } from "./WorkDialogGroupsPreview";

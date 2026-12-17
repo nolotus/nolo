@@ -10,5 +10,3 @@ export type CliFetchImpl = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-/** RequestInit without the optional-parameter `| undefined` from Parameters. */
-export type CliFetchInit = RequestInit;

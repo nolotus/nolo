@@ -73,6 +73,11 @@ export const DEFAULT_RECOMMENDED_SKILL_SLUGS: readonly string[] = [
   // `.agents/skills`，内置的 secrets-manager 不会出现在"可用技能"里。放进默认
   // 提示名单让它至少以一行提示出现（不授工具、不放宽权限）。
   "secrets-manager",
+  // 主动工作模式（grill-me / plan / boost / goal）：纯方法论文档，按需 loadSkill。
+  "grill-me",
+  "plan",
+  "boost",
+  "goal",
 ];
 
 const asMode = (value: unknown): AgentSkillMode | null =>

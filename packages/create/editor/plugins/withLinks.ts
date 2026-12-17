@@ -1,5 +1,5 @@
 // create/editor/withLinks.ts
-import { Editor, Element as SlateElement, Range, Transforms } from "slate";
+import type { Editor } from "slate";
 import { isCustomElement } from "../types";
 
 export const withLinks = (editor: Editor) => {

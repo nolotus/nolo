@@ -232,27 +232,6 @@ export type XhsParsedNoteUrl = {
   xsecSource?: string; // preserved internally only
 };
 
-// --- Redaction ---
-
-export type XhsConnectorOptions = {
-  profileUrl: string;
-  maxScrollPages?: number; // default 0
-  enrichDetails?: boolean; // default false
-  includeComments?: boolean; // default false
-  maxCommentPagesPerNote?: number; // default 1
-  headless?: boolean; // default false
-  cookieDir?: string;
-  fetchImpl?: typeof fetch;
-  /** Assisted mode: "conservative" (default) or "assisted" */
-  collectionMode?: XhsCollectionMode;
-  /** Which action to perform in assisted mode */
-  assistedAction?: XhsAssistedAction;
-  /** Max assisted steps (1..3), bounds scroll/comment pages */
-  maxAssistedSteps?: number;
-  /** Public note URLs discovered from an external search index. */
-  indexedNoteUrls?: string[];
-};
-
 // Helper to create failure
 export function createXhsFailure(args: {
   code: XhsFailureCode;

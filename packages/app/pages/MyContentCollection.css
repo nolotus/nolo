@@ -122,68 +122,6 @@
           background: var(--primary);
         }
 
-        /* Compact chips under tabs — no dashed box / no "island" */
-        .MyContentCollection__sub-tabs {
-          display: flex;
-          gap: 6px;
-          overflow-x: auto;
-          scrollbar-width: none;
-          max-height: 0;
-          opacity: 0;
-          transition: max-height 0.2s ease, opacity 0.2s ease, padding 0.2s ease;
-          padding: 0;
-          margin: 0;
-          pointer-events: none;
-          background: transparent;
-          border: none;
-        }
-
-        .MyContentCollection__sub-tabs::-webkit-scrollbar {
-          display: none;
-        }
-
-        .MyContentCollection__sub-tabs.is-open {
-          max-height: 44px;
-          opacity: 1;
-          padding: 8px 0 0;
-          pointer-events: auto;
-        }
-
-        .MyContentCollection__sub-tab {
-          appearance: none;
-          border-radius: 999px;
-          font-size: 0.75rem;
-          font-weight: 500;
-          padding: 5px 11px;
-          height: auto;
-          background: transparent;
-          color: var(--textSecondary);
-          border: 1px solid transparent;
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-          cursor: pointer;
-          white-space: nowrap;
-          font-family: inherit;
-        }
-
-        .MyContentCollection__sub-tab:hover {
-          background: var(--backgroundSecondary);
-          color: var(--text);
-        }
-
-        .MyContentCollection__sub-tab.is-active {
-          background: var(--primaryGhost, rgba(var(--primary-rgb, 59, 130, 246), 0.12));
-          color: var(--primary);
-          border-color: var(--primaryAlpha, var(--primaryGhost));
-          font-weight: 600;
-        }
-
-        .MyContentCollection__sub-tab.is-active svg {
-          color: var(--primary);
-        }
-
         .MyContentCollection__chevron {
           transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
           margin-left: 2px;
@@ -380,31 +318,6 @@
           background: var(--primaryGhost);
           color: var(--primary);
           border-color: var(--primaryAlpha);
-        }
-
-        .MyContentCollection__avatar-wrapper {
-          width: 40px;
-          height: 40px;
-          border-radius: var(--radius-lg);
-          overflow: hidden;
-          flex-shrink: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border: 1px solid var(--borderSubtle);
-          background: var(--backgroundTertiary);
-          transition: border-color 180ms ease, background-color 180ms ease;
-        }
-
-        .MyContentCollection__card:hover .MyContentCollection__avatar-wrapper {
-          border-color: var(--primaryAlpha);
-        }
-
-        .MyContentCollection__agent-avatar {
-          width: 100% !important;
-          height: 100% !important;
-          object-fit: cover;
-          border-radius: var(--radius-lg) !important;
         }
 
         .MyContentCollection__space {

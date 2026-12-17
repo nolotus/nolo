@@ -37,6 +37,18 @@ export interface NativeCaptureDependencies {
 export const nativeCaptureEvidenceId = (ownerId: string, sourceRef: string): string =>
   `capture-${createHash("sha256").update(JSON.stringify([ownerId, sourceRef])).digest("hex")}`;
 
+/**
+ * Deterministic guard (independent of LLM judgement): one-off work orders and
+ * single-operation authorizations are not long-term semantic memory.
+ */
+const ONE_OFF_INSTRUCTION_FACETS = new Set([
+  "work_authorization", "task_dispatch", "task_authorization", "operation_authorization",
+  "one_off_instruction", "one_time_instruction", "deployment_dispatch", "code_review_request",
+  "engineering_task", "debug_request",
+]);
+export const isOneOffInstructionFacet = (facet: unknown): boolean =>
+  typeof facet === "string" && ONE_OFF_INSTRUCTION_FACETS.has(facet.trim().toLowerCase().replace(/[\s-]+/g, "_"));
+
 const emptyMutation = (): MemoryInterpreterMutation => ({ action: "no_op", reason: "native capture has no new mutation" });
 
 /**
@@ -101,7 +113,7 @@ For completed-turn capture only: use facet "response_style_preference" for durab
         }) },
       ] }));
       if (!parsed.ok) throw new Error(parsed.error);
-      const wire = parsed.value;
+      let wire = parsed.value;
       // Evidence is captured verbatim, not generated or summarized by the model.
       if (wire.evidence?.length) throw new Error("native capture cannot replace original Evidence");
       const hasChanges = !!(wire.entities?.length || wire.states?.length || wire.relations?.length);
@@ -114,6 +126,12 @@ For completed-turn capture only: use facet "response_style_preference" for durab
       if (wire.action !== "no_op" && !wire.states?.length) throw new Error("formation requires a State");
       if (wire.states?.some(state => !state.evidenceRefs.includes(evidenceId))) {
         throw new Error("formed State must cite captured Evidence");
+      }
+      if (wire.states?.some(state => isOneOffInstructionFacet(state.facet))) {
+        const states = wire.states.filter(state => !isOneOffInstructionFacet(state.facet));
+        wire = states.length === 0 && !(wire.entities?.length) && !(wire.relations?.length)
+          ? { ...wire, action: "no_op", states: [], entities: [], relations: [] }
+          : { ...wire, states };
       }
       const mutation = materializeMemoryInterpreterMutation({
         ownerId: input.ownerId, wire, existingStates: existing.states,

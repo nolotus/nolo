@@ -1,3 +1,4 @@
+import { escapeHtml } from "core/escapeHtml";
 import {
   createAppRuntimeHostBridge,
   type AppRuntimeHostErrorEvent,
@@ -65,15 +66,6 @@ declare global {
   interface Window {
     __NOLO_HOST_CONFIG__?: NoloHostBootstrapConfig;
   }
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }
 
 function isSafeHostReturnPath(path: string): boolean {

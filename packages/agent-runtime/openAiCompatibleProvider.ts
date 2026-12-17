@@ -43,6 +43,8 @@ import {
 import { buildProviderAuthHeaders } from "./providerResolution";
 import {
   collectStablePromptPrefix,
+  serializeToolsForCacheKey,
+  shouldInjectPromptCacheKey,
   stablePromptCacheKey,
 } from "./promptCacheKey";
 import { parseSseDataLineJson } from "./sseDataLine";
@@ -137,27 +139,6 @@ export function usesNativeToolDiscovery(config: OpenAiCompatibleProviderConfig):
   return !!resolveResponsesDiscoveryProtocol(config);
 }
 
-const PROMPT_CACHE_KEY_PROVIDERS = new Set([
-  "opendesign",
-  "opencode",
-  "opencode-go",
-  "runinfra",
-  "deepseek",
-  "openai",
-]);
-
-function shouldInjectDirectPromptCacheKey(provider: string, endpoint?: string): boolean {
-  const p = (provider || "").toLowerCase().trim();
-  if (PROMPT_CACHE_KEY_PROVIDERS.has(p)) return true;
-  if (typeof endpoint === "string") {
-    const ep = endpoint.toLowerCase();
-    if (ep.includes("open-design.ai") || ep.includes("opencode.ai") || ep.includes("deepseek.com")) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function buildOpenAiCompatibleChatCompletionRequest(args: {
   providerConfig: OpenAiCompatibleProviderConfig;
   messages: AgentRuntimeChatMessage[];
@@ -237,6 +218,10 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
       shouldStripReasoning,
     ),
   });
+  const { prompt_cache_key: rawPromptCacheKey, ...restRequestOptions } =
+    args.providerConfig.requestOptions ?? {};
+  const explicitPromptCacheKey =
+    typeof rawPromptCacheKey === "string" ? rawPromptCacheKey.trim() : "";
   const rawBody: Record<string, any> = {
     model: args.providerConfig.model,
     messages: requiresBareImageUrl({
@@ -247,7 +232,7 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
       ? toBareImageUrlMessages(messages)
       : messages,
     stream: args.stream ?? false,
-    ...args.providerConfig.requestOptions,
+    ...restRequestOptions,
     ...(args.tools && args.tools.length > 0 ? { tools: args.tools } : {}),
     ...(!isResponses && args.stream
       // usage 白名单必须按真实上游名查询（platformChatProvider 同理）：平台
@@ -259,23 +244,24 @@ export function buildOpenAiCompatibleChatCompletionRequest(args: {
           endpoint: args.providerConfig.endpoint,
         })
       : {}),
-    ...(!isResponses &&
-    !args.providerConfig.requestOptions?.prompt_cache_key &&
-    shouldInjectDirectPromptCacheKey(args.providerConfig.provider, args.providerConfig.endpoint)
-      ? {
-          // 直连通道缓存路由亲和：第三方聚合网关（OpenDesign、OpenCode、RunInfra 等）
-          // 后端是多副本集群，前缀缓存是单节点本地的。键取跨轮稳定的部分（model + system 稳定前缀 + 工具定义），
-          // 确保同任务多轮工具循环始终打到同一后端缓存节点，避免缓存漂移击穿。
-          prompt_cache_key: stablePromptCacheKey(
-            [
-              args.providerConfig.model,
-              collectStablePromptPrefix(sanitizedMessages as unknown[]),
-              args.tools ?? [],
-            ],
-            "nolo-direct",
-          ),
-        }
-      : {}),
+    ...(explicitPromptCacheKey
+      ? { prompt_cache_key: explicitPromptCacheKey }
+      : shouldInjectPromptCacheKey({ provider: args.providerConfig.provider, endpoint: args.providerConfig.endpoint })
+        ? {
+            // 直连通道缓存路由亲和：第三方聚合网关（OpenDesign、OpenCode、RunInfra 等）
+            // 与直连 OpenAI / DeepSeek 后端是多副本集群，前缀缓存是单节点本地的。
+            // 无论 chat.completions 还是 responses 线，键都取跨轮稳定的部分（model + system 稳定前缀 + 工具定义），
+            // 确保同任务多轮工具循环始终打到同一后端缓存节点，避免缓存漂移击穿。
+            prompt_cache_key: stablePromptCacheKey(
+              [
+                args.providerConfig.model,
+                collectStablePromptPrefix(sanitizedMessages as unknown[]),
+                serializeToolsForCacheKey(args.tools),
+              ],
+              "nolo-direct",
+            ),
+          }
+        : {}),
   };
 
   // chat.completions wire 必须过共享 per-provider body quirk 判定，与 server
@@ -344,28 +330,7 @@ export function parseOpenAiCompatibleResponsesResponse(args: {
   const content = extractTextFromResponseOutput(args.data);
   const reasoning = extractReasoningFromResponseOutput(args.data);
   const tool_calls = extractToolCallsFromResponseOutput(args.data, { strictSnapshot: args.strictToolSnapshot });
-  const u = args.data?.usage;
-  const usage =
-    u && typeof u === "object"
-      ? {
-          prompt_tokens:
-            typeof u.input_tokens === "number"
-              ? u.input_tokens
-              : typeof u.prompt_tokens === "number"
-                ? u.prompt_tokens
-                : 0,
-          completion_tokens:
-            typeof u.output_tokens === "number"
-              ? u.output_tokens
-              : typeof u.completion_tokens === "number"
-                ? u.completion_tokens
-                : 0,
-          total_tokens:
-            typeof u.total_tokens === "number"
-              ? u.total_tokens
-              : (u.input_tokens ?? 0) + (u.output_tokens ?? 0),
-        }
-      : undefined;
+  const usage = projectChatUsage(args.data?.usage) ?? undefined;
 
   return {
     content,

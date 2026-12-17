@@ -29,7 +29,6 @@ import { resolveClientHydrateServer } from "app/settings/serverBootstrap";
 import { isCloudEdition } from "identity";
 import { toast } from "app/utils/toast";
 import { registerDatabaseActionToast } from "database/actions/actionToast";
-import { installLinkPreviewInterceptor } from "app/layout/linkPreviewInterceptor";
 
 registerDatabaseActionToast({
   success: (message) => toast.success(message),
@@ -38,14 +37,6 @@ registerDatabaseActionToast({
 import { setSSRCommunityShares } from "share/shareStore";
 import { setSSRPublicAgents } from "ai/agent/publicAgentsSSRStore";
 import { installChunkLoadRecovery } from "./chunkLoadRecovery";
-import {
-  DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE,
-  resolveDesktopWindowCommand,
-  resolveDesktopWindowPlatform,
-  shouldInstallDesktopWindowCommands,
-} from "./desktopWindowCommands";
-// 与 EPUB 阅读器共用「焦点在可编辑区」判定，避免两处各写一份字符级重复实现。
-import { isEditableTarget } from "create/space/epub/epubKeyboard";
 // 样式清单单一真值（Bun 拆分壳 packages/web/bun/entry.tsx 共用同一份）。
 import "./entryStyles";
 
@@ -135,12 +126,15 @@ function consumeDevLoginParams() {
   let normalizedDevCurrentServer: string | undefined;
   if (devCurrentServer) {
     try {
-      normalizedDevCurrentServer = new URL(devCurrentServer).origin;
-      params.delete("devCurrentServer");
-      changed = true;
+      const parsed = new URL(devCurrentServer);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        normalizedDevCurrentServer = parsed.origin;
+      }
     } catch {
       // Ignore malformed dev server hints.
     }
+    params.delete("devCurrentServer");
+    changed = true;
   }
 
   // 本地开发环境：如果没有显式指定 devCurrentServer，自动使用当前 origin。
@@ -162,29 +156,47 @@ function consumeDevLoginParams() {
   return { currentServer: normalizedDevCurrentServer };
 }
 
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 const devLoginSettings = consumeDevLoginParams();
-const bootstrappedAuthState = readBootstrappedAuthState(window.localStorage);
+const safeLocalStorage = getSafeLocalStorage();
+let bootstrappedAuthState: ReturnType<typeof readBootstrappedAuthState> = null;
+if (safeLocalStorage) {
+  try {
+    bootstrappedAuthState = readBootstrappedAuthState(safeLocalStorage);
+  } catch {
+    bootstrappedAuthState = null;
+  }
+}
 syncWebAuthTokenCookie(
   bootstrappedAuthState?.currentToken ? [bootstrappedAuthState.currentToken] : []
 );
 
 // 同步读主题 mode，消除 hydration 覆盖首屏主题的闪烁
 const themeModePreload = resolveThemeModePreload({
-  storage: window.localStorage,
-  systemPrefersDark: window.matchMedia(SYSTEM_DARK_MEDIA_QUERY).matches,
+  storage: safeLocalStorage,
+  systemPrefersDark: window.matchMedia?.(SYSTEM_DARK_MEDIA_QUERY)?.matches ?? false,
 });
 
 // 同步读主题名，但仅尊重显式选择或非旧默认值，避免历史 neutral 持续覆盖新默认主题。
-const storedThemeName = readStoredThemeName(window.localStorage);
+const storedThemeName = readStoredThemeName(safeLocalStorage);
 
-try {
-  const rawStoredThemeName = window.localStorage.getItem("nolo-theme-name");
-  const themeExplicit = window.localStorage.getItem("nolo-theme-name-explicit") === "1";
-  if (!storedThemeName && rawStoredThemeName === "neutral" && !themeExplicit) {
-    window.localStorage.removeItem("nolo-theme-name");
+if (safeLocalStorage) {
+  try {
+    const rawStoredThemeName = safeLocalStorage.getItem("nolo-theme-name");
+    const themeExplicit = safeLocalStorage.getItem("nolo-theme-name-explicit") === "1";
+    if (!storedThemeName && rawStoredThemeName === "neutral" && !themeExplicit) {
+      safeLocalStorage.removeItem("nolo-theme-name");
+    }
+  } catch {
+    // ignore localStorage access failures
   }
-} catch {
-  // ignore localStorage access failures
 }
 
 // 提前同步 HTML 根节点的 StyleX 主题 class，保证 pre-React 零闪烁
@@ -217,7 +229,7 @@ const hostname = window.location.hostname;
 // inject one would reintroduce a hydration mismatch.
 const requestedLng =
   window.__SSR_LANG__ ||
-  readStoredLanguage(window.localStorage) ||
+  readStoredLanguage(safeLocalStorage) ||
   window.navigator.language;
 const desktopSearchParams = new URLSearchParams(window.location.search);
 // Desktop mode must survive location.reload(): the ?noloDesktop=1 query param
@@ -258,20 +270,26 @@ if (isDesktopShell) {
   // Desktop bridge for server-side handlers (e.g. /api/desktop/preview/open)
   // to open the LOCAL PREVIEW SPLIT's iframe at a given URL inside this window.
   // Assigned here so packages/desktop/src/bun can reach it via webview.executeJavascript.
-  try {
-    void import("app/appInspector/appInspectorStore").then((m) => {
+  void import("app/appInspector/appInspectorStore")
+    .then((m) => {
       (window as any).__noloSetDesktopPreview = (open: boolean, url?: string | null) => {
         m.setPreview(open, typeof url === "string" ? url : url ?? undefined);
       };
+    })
+    .catch(() => {
+      // non-fatal at boot
     });
-  } catch {
-    // non-fatal at boot
-  }
 
   // Desktop "click-to-preview": clicking any cross-origin http(s) link opens it
   // in the LocalPreviewSplit iframe instead of navigating away or launching an
   // external browser.
-  installLinkPreviewInterceptor();
+  void import("app/layout/linkPreviewInterceptor")
+    .then((m) => {
+      m.installLinkPreviewInterceptor();
+    })
+    .catch(() => {
+      // non-fatal at boot
+    });
 
   // 劫持 console 桥接到 Electrobun 主进程
   const sendToHost = (window as any).__electrobunSendToHost;
@@ -357,26 +375,32 @@ if (isDesktopShell) {
   // 刻意不注册任何系统级热键：只在页面聚焦时生效，不抢其它应用的按键。
   // macOS 由原生菜单的 accelerator 承担，这里不安装（避免重复执行，见
   // shouldInstallDesktopWindowCommands）。命令名由宿主侧白名单校验。
-  {
-    const platform = resolveDesktopWindowPlatform();
-    if (shouldInstallDesktopWindowCommands(platform)) {
+  void Promise.all([
+    import("./desktopWindowCommands"),
+    import("create/space/epub/epubKeyboard"),
+  ])
+    .then(([windowCommands, epubKeyboard]) => {
+      const platform = windowCommands.resolveDesktopWindowPlatform();
+      if (!windowCommands.shouldInstallDesktopWindowCommands(platform)) return;
       window.addEventListener("keydown", (event) => {
-        const action = resolveDesktopWindowCommand(event, {
+        const action = windowCommands.resolveDesktopWindowCommand(event, {
           platform,
-          editableTarget: isEditableTarget(event.target),
+          editableTarget: epubKeyboard.isEditableTarget(event.target),
         });
         if (!action) return;
         if (typeof sendToHost !== "function") return;
         // 只有真的能交给宿主才吞键，避免预览态里白吃掉原生行为。
         event.preventDefault();
         try {
-          sendToHost({ type: DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE, action });
+          sendToHost({ type: windowCommands.DESKTOP_WINDOW_COMMAND_MESSAGE_TYPE, action });
         } catch {
           // ignore send error
         }
       });
-    }
-  }
+    })
+    .catch(() => {
+      // non-fatal at boot
+    });
 
   if (typeof sendToHost === "function") {
     const originalConsole = {
@@ -391,6 +415,7 @@ if (isDesktopShell) {
     // the number of native ScriptMessage round-trips.
     let pending: { level: string; args: any[] }[] = [];
     let flushScheduled = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const MAX_ARG_CHARS = 2000;
     const serializeArg = (arg: unknown): unknown => {
       if (arg instanceof Error) {
@@ -414,6 +439,10 @@ if (isDesktopShell) {
     };
     const flush = () => {
       flushScheduled = false;
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       if (pending.length === 0) return;
       const batch = pending;
       pending = [];
@@ -430,15 +459,16 @@ if (isDesktopShell) {
       if (flushScheduled) return;
       flushScheduled = true;
       // Flush on next macrotask so many console calls within one tick coalesce.
-      setTimeout(flush, 50);
+      flushTimer = setTimeout(flush, 50);
     };
+    window.addEventListener("pagehide", flush);
     const wrapConsole = (level: string) => {
       return (...args: any[]) => {
         (originalConsole as any)[level].apply(console, args);
-        if (level === "debug" && localStorage.getItem("debugDesktopConsole") !== "1") {
-          return;
-        }
         try {
+          if (level === "debug" && safeLocalStorage?.getItem("debugDesktopConsole") !== "1") {
+            return;
+          }
           if (pending.length < 50) {
             pending.push({ level, args: args.map(serializeArg) });
             scheduleFlush();
@@ -465,19 +495,28 @@ if (isDesktopShell) {
       // ignore sessionStorage access failures
     }
   }
+  let strippedDesktopParams = false;
   if (titlebarMode) {
     document.documentElement.dataset.noloDesktopTitlebar = titlebarMode;
-    desktopSearchParams.delete("noloDesktopTitlebar");
+    if (desktopSearchParams.has("noloDesktopTitlebar")) {
+      desktopSearchParams.delete("noloDesktopTitlebar");
+      strippedDesktopParams = true;
+    }
     try {
       window.sessionStorage.setItem("noloDesktopTitlebar", titlebarMode);
     } catch {
       // ignore sessionStorage access failures
     }
   }
-  desktopSearchParams.delete("noloDesktop");
-  const nextSearch = desktopSearchParams.toString();
-  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
-  window.history.replaceState(window.history.state, "", nextUrl);
+  if (desktopSearchParams.has("noloDesktop")) {
+    desktopSearchParams.delete("noloDesktop");
+    strippedDesktopParams = true;
+  }
+  if (strippedDesktopParams) {
+    const nextSearch = desktopSearchParams.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }
 }
 
 // 创建浏览器端 store

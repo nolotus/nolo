@@ -54,7 +54,11 @@ export const membershipBelongsToUser = (
 // in-flight 去重 + 短期缓存：页面加载时多个空间权限检查组件会并发调用本函数
 // （实测 getUserSpaceMemberships ×3），同一 server+userId 只发一次请求。
 // 只读数据 + 30s TTL，副作用低。
-const membershipFetchCache = new Map<string, Promise<RemoteMembershipFetchResult>>();
+type MembershipFetchCacheEntry = {
+  promise: Promise<RemoteMembershipFetchResult>;
+  expiresAt: number | null;
+};
+const membershipFetchCache = new Map<string, MembershipFetchCacheEntry>();
 
 /** 测试隔离用：清空 membership 远程拉取缓存（30s TTL 跨测试会污染断言）。 */
 export const clearMembershipFetchCache = (): void => {
@@ -171,26 +175,28 @@ export const fetchRemoteUserSpaceMemberships = (
     return Promise.resolve({ ok: false, memberships: [] });
   }
   const cacheKey = `${server}|${userId}`;
+  const now = Date.now();
   const cached = membershipFetchCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    if (cached.expiresAt === null || cached.expiresAt > now) {
+      return cached.promise;
+    }
+    membershipFetchCache.delete(cacheKey);
+  }
   const promise = fetchMembershipsFromServer(server, token, userId, timeoutMs);
-  membershipFetchCache.set(cacheKey, promise);
+  const entry: MembershipFetchCacheEntry = { promise, expiresAt: null };
+  membershipFetchCache.set(cacheKey, entry);
   promise.then(
     (result) => {
+      if (membershipFetchCache.get(cacheKey) !== entry) return;
       if (!result.ok) {
-        if (membershipFetchCache.get(cacheKey) === promise) {
-          membershipFetchCache.delete(cacheKey);
-        }
+        membershipFetchCache.delete(cacheKey);
         return;
       }
-      setTimeout(() => {
-        if (membershipFetchCache.get(cacheKey) === promise) {
-          membershipFetchCache.delete(cacheKey);
-        }
-      }, MEMBERSHIP_FETCH_CACHE_TTL_MS);
+      entry.expiresAt = Date.now() + MEMBERSHIP_FETCH_CACHE_TTL_MS;
     },
     () => {
-      if (membershipFetchCache.get(cacheKey) === promise) {
+      if (membershipFetchCache.get(cacheKey) === entry) {
         membershipFetchCache.delete(cacheKey);
       }
     },
@@ -215,7 +221,7 @@ export const fetchRemoteSpace = async (
   }
 };
 
-export const hasActiveRemoteMembership = async (
+const hasActiveRemoteMembership = async (
   server: string,
   token: string,
   userId: string,

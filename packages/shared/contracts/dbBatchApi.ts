@@ -10,8 +10,8 @@ import * as v from "valibot";
 import { defineApiContract } from "./apiContract";
 import { isContractId } from "./executionAttachment";
 
-export const DB_BATCH_PATH = "/api/v1/db/batch" as const;
-export const DB_BATCH_MAX_OPERATIONS = 100;
+const DB_BATCH_PATH = "/api/v1/db/batch" as const;
+const DB_BATCH_MAX_OPERATIONS = 100;
 
 const SafeIdSchema = v.pipe(
   v.string(),

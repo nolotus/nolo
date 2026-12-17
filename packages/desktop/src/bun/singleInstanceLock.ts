@@ -56,19 +56,30 @@ type LockOptions = {
 };
 
 const noop = () => {};
+const DEFAULT_FOCUS_REQUEST_TIMEOUT_MS = 800;
+const MIN_FOCUS_REQUEST_TIMEOUT_MS = 50;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function normalizeFocusTimeoutMs(timeoutMs: number | undefined): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return DEFAULT_FOCUS_REQUEST_TIMEOUT_MS;
+  }
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_FOCUS_REQUEST_TIMEOUT_MS, Math.trunc(timeoutMs)));
+}
 
 export function generateDesktopFocusToken(): string {
   return randomBytes(16).toString("hex");
 }
 
-function defaultPidAlive(pid: number) {
+function defaultPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     // Signal 0: existence check only; does not kill.
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // EPERM means the process exists under another UID or privilege context.
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
   }
 }
 
@@ -263,7 +274,7 @@ export type DesktopFocusServer = {
   close: () => void;
 };
 
-function tokensMatch(expected: string, actual: string): boolean {
+export function constantTimeTokenEquals(expected: string, actual: string): boolean {
   const a = Buffer.from(expected, "utf8");
   const b = Buffer.from(actual, "utf8");
   if (a.length !== b.length) return false;
@@ -282,6 +293,11 @@ export async function startDesktopFocusServer({
   token: string;
   onFocus: () => void;
 }): Promise<DesktopFocusServer> {
+  const expectedToken = token.trim();
+  if (!expectedToken) {
+    throw new Error("Desktop focus server requires a non-empty token");
+  }
+
   const server: Server = createServer((socket) => {
     let buffer = "";
     let handled = false;
@@ -301,7 +317,7 @@ export async function startDesktopFocusServer({
       if (newlineIndex === -1) return;
       handled = true;
       const received = buffer.slice(0, newlineIndex).trim();
-      if (tokensMatch(token, received)) {
+      if (received.length > 0 && constantTimeTokenEquals(expectedToken, received)) {
         try {
           onFocus();
         } catch {
@@ -351,13 +367,14 @@ export async function startDesktopFocusServer({
 export async function requestDesktopInstanceFocus({
   port,
   token,
-  timeoutMs = 800,
+  timeoutMs = DEFAULT_FOCUS_REQUEST_TIMEOUT_MS,
 }: {
   port?: number;
   token?: string;
   timeoutMs?: number;
 }): Promise<boolean> {
   if (!normalizePort(port) || !normalizeToken(token)) return false;
+  const effectiveTimeoutMs = normalizeFocusTimeoutMs(timeoutMs);
 
   return new Promise<boolean>((resolveResult) => {
     let settled = false;
@@ -373,7 +390,7 @@ export async function requestDesktopInstanceFocus({
       socket.write(`${token}\n`);
     });
 
-    const timer = setTimeout(() => finish(false), Math.max(50, timeoutMs));
+    const timer = setTimeout(() => finish(false), effectiveTimeoutMs);
     let response = "";
     socket.on("data", (chunk) => {
       response += chunk.toString("utf8");

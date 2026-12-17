@@ -2,7 +2,7 @@
 // 原生表单视图组件：字段与校验直接派生自 TableMeta + tableJsonSchema.ts，
 // 通过既有 Table Mutation（addRow / onSubmitRow）提交，支持 Public Intake 范围约束提示。
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Button from "render/web/ui/Button";
 import type { TableFormViewConfig, TableMeta } from "./types";
 import {
@@ -43,9 +43,24 @@ export const TableFormView: React.FC<TableFormViewProps> = ({
     [descriptor.fields],
   );
 
+  const mountedRef = useRef(true);
+  const submitGenerationRef = useRef(0);
+  const submittingRef = useRef(false);
+
   useEffect(() => {
+    mountedRef.current = true;
+    submitGenerationRef.current += 1;
+    submittingRef.current = false;
     setValues(buildInitialFormValues(descriptor.fields));
     setFieldErrors({});
+    setSubmitError(null);
+    setSubmitSuccess(null);
+    setIsSubmitting(false);
+    return () => {
+      mountedRef.current = false;
+      submitGenerationRef.current += 1;
+      submittingRef.current = false;
+    };
   }, [fieldSignature]);
 
   const handleFieldChange = (name: string, nextValue: unknown) => {
@@ -60,6 +75,7 @@ export const TableFormView: React.FC<TableFormViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setSubmitError(null);
     setSubmitSuccess(null);
 
@@ -71,18 +87,25 @@ export const TableFormView: React.FC<TableFormViewProps> = ({
       return;
     }
 
+    const submitGeneration = submitGenerationRef.current;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       await onSubmitRow(validation.values);
+      if (!mountedRef.current || submitGeneration !== submitGenerationRef.current) return;
       setFieldErrors({});
       setSubmitSuccess(config?.successMessage || "已提交并写入数据表");
       if (config?.resetAfterSubmit !== false) {
         setValues(buildInitialFormValues(descriptor.fields));
       }
     } catch (err: any) {
+      if (!mountedRef.current || submitGeneration !== submitGenerationRef.current) return;
       setSubmitError(err?.message || "提交失败，请重试");
     } finally {
-      setIsSubmitting(false);
+      if (mountedRef.current && submitGeneration === submitGenerationRef.current) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
     }
   };
 

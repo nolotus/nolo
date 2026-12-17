@@ -4,10 +4,11 @@
 // 从 streamAgentChatTurn.ts 提取——把 machine-bound / CLI / remote 三处
 // 几乎一样的 "read chunk → 解析 → 处理 payload → 检查 abort" 循环收敛到一处。
 //
-// 关键修复点:当 reader.read() 返回 done:true 时,只有真正收到过完成信号
-// (done 事件) 才算"正常结束";否则视为连接被静默中断。
+// 关键修复点:当 reader.read() 返回 done:true 时,先刷出 TextDecoder 与解析器尾缓冲,
+// 只有真正收到过完成信号 (done 事件) 才算"正常结束";否则视为连接被静默中断。
 
 import type { ForegroundSseReader } from "ai/chat/foregroundSseTransport";
+import { createAbortError, readStreamChunk } from "ai/chat/streamReader";
 import { isAbortError } from "core/abortError";
 import {
     clearForegroundExecutionClientState,
@@ -24,8 +25,10 @@ export interface AgentRunStreamHandlers {
     /** A disconnected server-owned stream can still be running. */
     retainExecutionOnDisconnect?: boolean;
     decoder: TextDecoder;
-    /** 解码后的原始 chunk → 一组 payload(machine/remote 用 parseSSE,CLI 用手工行解析)。 */
+    /** 解码后的原始 chunk → 一组 payload。 */
     parseChunk: (raw: string) => any[];
+    /** 流结束（done: true）时刷出解析器缓冲区中尚未以空行结尾的残余事件。 */
+    flush?: () => any[];
     /** 处理单条 payload 的副作用;返回值用于控制流。可以是 async(允许 await 副作用)。 */
     onPayload: (
         payload: any,
@@ -54,32 +57,12 @@ export async function readAgentRunStreamChunk(
 ): Promise<Awaited<ReturnType<ForegroundSseReader["read"]>>> {
     if (isAborted() || signal?.aborted) {
         void reader.cancel().catch(() => {});
-        throw new DOMException("The operation was aborted.", "AbortError");
+        throw createAbortError();
     }
-    if (!signal) {
-        return reader.read();
-    }
-
-    let settled = false;
-    return new Promise((resolve, reject) => {
-        const finish = (cb: () => void) => {
-            if (settled) return;
-            settled = true;
-            signal.removeEventListener("abort", onAbort);
-            cb();
-        };
-        const onAbort = () => {
-            void reader.cancel().catch(() => {});
-            finish(() =>
-                reject(new DOMException("The operation was aborted.", "AbortError")),
-            );
-        };
-        signal.addEventListener("abort", onAbort);
-        reader.read().then(
-            (result) => finish(() => resolve(result)),
-            (err) => finish(() => reject(err)),
-        );
-    });
+    return readStreamChunk(
+        reader as ReadableStreamDefaultReader<Uint8Array>,
+        signal ? { signal } : undefined,
+    );
 }
 
 export async function consumeAgentRunStream(
@@ -89,6 +72,7 @@ export async function consumeAgentRunStream(
         reader,
         decoder,
         parseChunk,
+        flush,
         onPayload,
         isDoneEvent,
         isAborted,
@@ -109,6 +93,47 @@ export async function consumeAgentRunStream(
             observedDialogId,
             observedExecutionId,
         );
+    };
+
+    const dispatchPayloads = async (
+        payloads: any[],
+    ): Promise<AgentRunStreamConsumeOutcome | null> => {
+        for (const payload of payloads) {
+            if (isAborted() || signal?.aborted) {
+                clearObservedExecution();
+                await onAbort();
+                return { outcome: "aborted" };
+            }
+
+            if (payload && typeof payload === "object") {
+                if (
+                    payload.type === "dialog" &&
+                    typeof payload.dialogId === "string"
+                ) {
+                    observedDialogId = payload.dialogId.trim();
+                    observedExecutionId =
+                        typeof payload.executionId === "string"
+                            ? payload.executionId.trim()
+                            : "";
+                }
+                observeForegroundExecutionPayload(payload);
+            }
+
+            const directive = await onPayload(payload);
+            if (directive?.reject !== undefined) {
+                clearObservedExecution();
+                return { outcome: "rejected", message: directive.reject };
+            }
+            if (directive?.abort) {
+                clearObservedExecution();
+                await onAbort();
+                return { outcome: "aborted" };
+            }
+            if (isDoneEvent(payload)) {
+                sawDone = true;
+            }
+        }
+        return null;
     };
 
     try {
@@ -137,6 +162,18 @@ export async function consumeAgentRunStream(
                 return { outcome: "aborted" };
             }
             if (done) {
+                const decodedTail = decoder.decode();
+                const tailPayloads: any[] = [];
+                if (decodedTail) {
+                    tailPayloads.push(...parseChunk(decodedTail));
+                }
+                if (flush) {
+                    tailPayloads.push(...flush());
+                }
+                if (tailPayloads.length > 0) {
+                    const earlyOutcome = await dispatchPayloads(tailPayloads);
+                    if (earlyOutcome) return earlyOutcome;
+                }
                 if (sawDone || !handlers.retainExecutionOnDisconnect) clearObservedExecution();
                 return { outcome: "streamEnded", sawDone };
             }
@@ -144,41 +181,8 @@ export async function consumeAgentRunStream(
             const payloads = parseChunk(
                 decoder.decode(value as Uint8Array, { stream: true }),
             );
-            for (const payload of payloads) {
-                if (isAborted() || signal?.aborted) {
-                    clearObservedExecution();
-                    await onAbort();
-                    return { outcome: "aborted" };
-                }
-
-                if (payload && typeof payload === "object") {
-                    if (
-                        payload.type === "dialog" &&
-                        typeof payload.dialogId === "string"
-                    ) {
-                        observedDialogId = payload.dialogId.trim();
-                        observedExecutionId =
-                            typeof payload.executionId === "string"
-                                ? payload.executionId.trim()
-                                : "";
-                    }
-                    observeForegroundExecutionPayload(payload);
-                }
-
-                const directive = await onPayload(payload);
-                if (directive?.reject !== undefined) {
-                    clearObservedExecution();
-                    return { outcome: "rejected", message: directive.reject };
-                }
-                if (directive?.abort) {
-                    clearObservedExecution();
-                    await onAbort();
-                    return { outcome: "aborted" };
-                }
-                if (isDoneEvent(payload)) {
-                    sawDone = true;
-                }
-            }
+            const earlyOutcome = await dispatchPayloads(payloads);
+            if (earlyOutcome) return earlyOutcome;
         }
     } catch (error) {
         if (sawDone || !handlers.retainExecutionOnDisconnect || isAborted() || signal?.aborted) clearObservedExecution();

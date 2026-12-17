@@ -1,6 +1,5 @@
-import { Database, type Statement } from "bun:sqlite";
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
-import { resolve } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { authorityBacking, MAX_AUTHORITY_BATCH_GET_KEYS } from "./authorityStoreTypes";
 import type {
@@ -10,18 +9,204 @@ import type {
   AuthorityIteratorOptions,
   AuthorityStore,
 } from "./authorityStoreTypes";
+import {
+  compressNlz1IfBeneficial,
+  decompressNlz1,
+  DEFAULT_NLZ1_MIN_BYTES,
+  isNlz1Blob,
+  isZstdRuntimeUnavailableError,
+  type ZstdCodecRuntimeOptions,
+} from "./zstdCodec";
 
 type IteratorResult = [string, unknown];
 type StoredValue = string | Uint8Array;
 
-// 4-byte magic prefix "NLZ1" (Nolo Zstd v1) for transparently compressed BLOB values.
-const ZSTD_MAGIC_0 = 0x4e; // 'N'
-const ZSTD_MAGIC_1 = 0x4c; // 'L'
-const ZSTD_MAGIC_2 = 0x5a; // 'Z'
-const ZSTD_MAGIC_3 = 0x31; // '1'
-const ZSTD_HEADER_BYTES = 4;
-const DEFAULT_COMPRESS_MIN_BYTES = 512;
-const DEFAULT_ZSTD_LEVEL = 3;
+const DEFAULT_COMPRESS_MIN_BYTES = DEFAULT_NLZ1_MIN_BYTES;
+
+export type SqliteStatement<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]> = {
+  get(...params: Params): Row | null | undefined;
+  run(...params: Params): unknown;
+  all(...params: Params): Row[];
+  iterate(...params: Params): IterableIterator<Row>;
+  finalize?(): void;
+};
+
+export interface SqliteProjectionHandle {
+  exec(sql: string): void;
+  query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(
+    sql: string,
+  ): SqliteStatement<Row, Params>;
+  prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(
+    sql: string,
+  ): SqliteStatement<Row, Params>;
+}
+
+export interface SqliteWriteDeleteOptions {
+  /**
+   * When true, FTS5 full-text projections retain their indexed document on key
+   * deletion (used exclusively when pruning archived cold dialog messages from
+   * hot `kv_store` so historical messages remain searchable via FTS5).
+   * Non-FTS5 projections still receive `onDel` normally.
+   */
+  preserveFts5Index?: boolean;
+}
+
+export type SqliteBatchDeleteOperation = {
+  type: "del";
+  key: string;
+  preserveFts5Index?: boolean;
+};
+
+export type SqliteAuthorityBatchOperation =
+  | AuthorityBatchOperation
+  | SqliteBatchDeleteOperation;
+
+export interface SqliteWriteProjection {
+  readonly name: string;
+  ensureSchema(db: SqliteProjectionHandle): void;
+  onPut(db: SqliteProjectionHandle, key: string, value: unknown): void;
+  onDel(
+    db: SqliteProjectionHandle,
+    key: string,
+    options?: SqliteWriteDeleteOptions,
+  ): void;
+  deleteByScope?(db: SqliteProjectionHandle, scope: string): void;
+}
+
+export interface SqliteAuthorityStore extends AuthorityStore {
+  del(key: string, options?: SqliteWriteDeleteOptions): Promise<void>;
+  batchWrite(ops: readonly SqliteAuthorityBatchOperation[]): Promise<void>;
+  registerWriteProjection(projection: SqliteWriteProjection): void;
+  deleteProjectionScope?(scope: string): Promise<void>;
+  runReadOnlyQuery<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T>;
+  runWriteTransaction<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T>;
+  vacuumInto(targetPath: string): Promise<void>;
+}
+
+export type SqliteDbAdapter = {
+  exec(sql: string): void;
+  query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string): SqliteStatement<Row, Params>;
+  prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string): SqliteStatement<Row, Params>;
+  transaction<T>(fn: () => T, immediate?: boolean): T;
+  close(throwOnError?: boolean): void;
+};
+
+type NodeSqliteDatabaseLike = {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+};
+
+export function createNodeSqliteAdapter(db: NodeSqliteDatabaseLike): SqliteDbAdapter {
+  let txDepth = 0;
+  return {
+    exec(sql) {
+      db.exec(sql);
+    },
+    query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+      return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
+    },
+    prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+      return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
+    },
+    transaction<T>(fn: () => T, immediate = false): T {
+      if (txDepth === 0) {
+        db.exec(immediate ? "BEGIN IMMEDIATE" : "BEGIN");
+        txDepth = 1;
+        try {
+          const result = fn();
+          db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {
+            // Ignore rollback failure when transaction is already aborted.
+          }
+          throw error;
+        } finally {
+          txDepth = 0;
+        }
+      }
+      const savepoint = `sp_${txDepth}`;
+      db.exec(`SAVEPOINT ${savepoint}`);
+      txDepth += 1;
+      try {
+        const result = fn();
+        db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        return result;
+      } catch (error) {
+        try {
+          db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        } catch {
+          // Ignore rollback failure when transaction is already aborted.
+        }
+        throw error;
+      } finally {
+        txDepth -= 1;
+      }
+    },
+    close() {
+      db.close();
+    },
+  };
+}
+
+async function openSqliteAdapter(
+  dbPath: string,
+  options: { readonly?: boolean } = {},
+): Promise<SqliteDbAdapter> {
+  const isEphemeral =
+    dbPath === ":memory:" ||
+    dbPath === "" ||
+    /^file:(?::memory:|.*[?&]mode=memory(?:&|$))/i.test(dbPath);
+  if (!options.readonly && !isEphemeral) {
+    mkdirSync(dirname(dbPath), { recursive: true });
+  }
+  if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {
+    const { Database } = await import("bun:sqlite");
+    const db = options.readonly
+      ? new Database(dbPath, { readonly: true })
+      : new Database(dbPath, { create: true });
+    return {
+      exec(sql) {
+        db.exec(sql);
+      },
+      query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+        return db.query(sql) as unknown as SqliteStatement<Row, Params>;
+      },
+      prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+        return db.prepare(sql) as unknown as SqliteStatement<Row, Params>;
+      },
+      transaction<T>(fn: () => T, immediate = false): T {
+        const tx = db.transaction(fn);
+        return immediate ? tx.immediate() : tx();
+      },
+      close(throwOnError = false) {
+        db.close(throwOnError);
+      },
+    };
+  }
+  const nodeSqliteModule = "node:sqlite";
+  let DatabaseSync: new (location: string, opts?: { readOnly?: boolean }) => {
+    exec(sql: string): void;
+    prepare(sql: string): SqliteStatement;
+    close(): void;
+  };
+  try {
+    ({ DatabaseSync } = (await import(nodeSqliteModule)) as {
+      DatabaseSync: typeof DatabaseSync;
+    });
+  } catch (error) {
+    throw new Error(
+      `Failed to load built-in "node:sqlite" (Node.js >= 22.13.0 or Bun is required; current runtime: ${process.version}): ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  const db = new DatabaseSync(dbPath, options.readonly ? { readOnly: true } : undefined);
+  return createNodeSqliteAdapter(db);
+}
 
 const CREATE_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS kv_store (
@@ -29,16 +214,6 @@ const CREATE_TABLE_SQL = `
     value BLOB NOT NULL
   ) WITHOUT ROWID
 `;
-
-function isZstdBlob(value: Uint8Array): boolean {
-  return (
-    value.byteLength >= ZSTD_HEADER_BYTES &&
-    value[0] === ZSTD_MAGIC_0 &&
-    value[1] === ZSTD_MAGIC_1 &&
-    value[2] === ZSTD_MAGIC_2 &&
-    value[3] === ZSTD_MAGIC_3
-  );
-}
 
 const textDecoder = new TextDecoder();
 
@@ -59,15 +234,21 @@ export type SqliteAuthorityStoreOptions = {
   bulkLoadMode?: boolean;
   /** SQLite 页大小（仅新建库时生效）：state 库推荐 8192（避免 WITHOUT ROWID 1KB+ 记录溢出），sys 库推荐 4096。 */
   pageSize?: 4096 | 8192 | 16384 | 32768;
-  /** 后台定期执行 PRAGMA wal_checkpoint(PASSIVE) 的周期（毫秒），默认 5 分钟；设为 0 关闭。 */
+  /** 后台定期执行 WAL checkpoint 维护的周期（毫秒），默认 5 分钟；设为 0 关闭。 */
   walCheckpointIntervalMs?: number;
-  /** -wal 文件超过该字节数时触发告警并尝试 PASSIVE checkpoint（默认 256MB）。 */
+  /** -wal 文件达到该字节数时触发告警并执行 TRUNCATE checkpoint 回收磁盘空间（默认 256MB）；低于阈值时执行 PASSIVE checkpoint。 */
   walWarnBytes?: number;
   /**
    * 非只读模式下是否启用单进程独占写锁（`${dbPath}.lock`，默认 true）。
    * 保护账本/媒体任务恢复/ChangeLog seq 等依赖单写者契约的业务，防止双进程脑裂。
    */
   exclusiveLock?: boolean;
+  /** 可选 Zstd 运行时后端覆盖（用于跨运行时 Node `node:zlib` 回退测试，零全局污染）。 */
+  zstdRuntimeOptions?: ZstdCodecRuntimeOptions;
+  /** 可选同事务写投影（如 FTS5 全文检索索引），与 kv_store 在同一 SQLite 事务内原子提交或回滚。 */
+  projections?: readonly SqliteWriteProjection[];
+  /** 可选底层 SQLite 适配器工厂覆盖（用于故障注入测试，零全局污染）。 */
+  openAdapter?: (dbPath: string, opts: { readonly?: boolean }) => Promise<SqliteDbAdapter>;
 };
 
 const activeExclusiveLockPaths = new Set<string>();
@@ -99,65 +280,144 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-function createLevelLockedError(dbPath: string, ownerPid?: number): Error & { code: string } {
+function createLevelLockedError(
+  dbPath: string,
+  ownerPid?: number,
+): Error & { code: "LEVEL_LOCKED"; ownerPid?: number } {
   const detail = ownerPid ? ` (held by pid ${ownerPid})` : "";
   const err = new Error(
     `SQLite authority store is locked by another writer${detail}: ${dbPath}`,
-  ) as Error & { code: string };
+  ) as Error & { code: "LEVEL_LOCKED"; ownerPid?: number };
   err.code = "LEVEL_LOCKED";
+  if (ownerPid !== undefined) {
+    err.ownerPid = ownerPid;
+  }
   return err;
 }
 
-function acquireExclusiveLock(dbPath: string): string {
+const UNWRITTEN_LOCK_GRACE_MS = 5_000;
+
+export function acquireExclusiveLock(dbPath: string): string {
   const lockPath = resolve(`${dbPath}.lock`);
   if (activeExclusiveLockPaths.has(lockPath)) {
     throw createLevelLockedError(dbPath, process.pid);
   }
+  mkdirSync(dirname(lockPath), { recursive: true });
   const tryCreate = (): boolean => {
     const fd = openSync(lockPath, "wx", 0o600);
     try {
       writeSync(fd, `${process.pid}\n${Date.now()}\n`);
-    } finally {
-      closeSync(fd);
+    } catch (writeErr) {
+      try {
+        closeSync(fd);
+      } catch {}
+      try {
+        unlinkSync(lockPath);
+      } catch {}
+      throw writeErr;
     }
+    closeSync(fd);
     activeExclusiveLockPaths.add(lockPath);
     registerExitLockCleanup();
     return true;
   };
-  try {
-    tryCreate();
-    return lockPath;
-  } catch (err: any) {
-    if (err?.code !== "EEXIST") throw err;
+  const inspectLockOwner = (): "missing" | "stale" => {
     let ownerPid = 0;
     try {
       const content = readFileSync(lockPath, "utf8");
       ownerPid = Number.parseInt(content.split(/\r?\n/)[0] ?? "", 10);
-    } catch {
-      ownerPid = 0;
+    } catch (readErr: any) {
+      if (readErr?.code === "ENOENT") return "missing";
+      throw createLevelLockedError(dbPath);
     }
-    if (ownerPid > 0 && isProcessAlive(ownerPid)) {
+    if (Number.isSafeInteger(ownerPid) && ownerPid > 0 && isProcessAlive(ownerPid)) {
       throw createLevelLockedError(dbPath, ownerPid);
     }
-    // Stale lock left by a dead process — reclaim once.
-    try {
-      unlinkSync(lockPath);
-    } catch {
-      // Another process may have already unlinked/replaced it.
+    if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0) {
+      let mtimeMs = Date.now();
+      try {
+        mtimeMs = statSync(lockPath).mtimeMs;
+      } catch (statErr: any) {
+        if (statErr?.code === "ENOENT") return "missing";
+        throw createLevelLockedError(dbPath);
+      }
+      // Newly created lock file whose PID has not been written yet: do not steal.
+      if (Date.now() - mtimeMs < UNWRITTEN_LOCK_GRACE_MS) {
+        throw createLevelLockedError(dbPath);
+      }
     }
+    return "stale";
+  };
+
+  const reclaimLockPath = `${lockPath}.reclaim`;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       tryCreate();
       return lockPath;
-    } catch (retryErr: any) {
-      if (retryErr?.code === "EEXIST") {
-        throw createLevelLockedError(dbPath);
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err;
+      if (inspectLockOwner() === "missing") continue;
+
+      // Serialize stale-lock re-inspection, quarantine, and replacement behind an exclusive
+      // reclaim lock so two concurrent reclaimers can never delete a winner's fresh live lock.
+      let reclaimFd: number | null = null;
+      try {
+        try {
+          reclaimFd = openSync(reclaimLockPath, "wx", 0o600);
+        } catch (reclaimErr: any) {
+          if (reclaimErr?.code !== "EEXIST") throw createLevelLockedError(dbPath);
+          let reclaimMtimeMs = Date.now();
+          try {
+            reclaimMtimeMs = statSync(reclaimLockPath).mtimeMs;
+          } catch (statErr: any) {
+            if (statErr?.code === "ENOENT") continue;
+            throw createLevelLockedError(dbPath);
+          }
+          if (Date.now() - reclaimMtimeMs < UNWRITTEN_LOCK_GRACE_MS) {
+            throw createLevelLockedError(dbPath);
+          }
+          try {
+            rmSync(reclaimLockPath, { force: true });
+            reclaimFd = openSync(reclaimLockPath, "wx", 0o600);
+          } catch {
+            throw createLevelLockedError(dbPath);
+          }
+        }
+
+        const recheck = inspectLockOwner();
+        if (recheck === "stale") {
+          const quarantine = `${lockPath}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          try {
+            renameSync(lockPath, quarantine);
+            rmSync(quarantine, { force: true });
+          } catch (renameErr: any) {
+            if (renameErr?.code !== "ENOENT") {
+              throw createLevelLockedError(dbPath);
+            }
+          }
+        }
+        try {
+          tryCreate();
+          return lockPath;
+        } catch (createErr: any) {
+          if (createErr?.code !== "EEXIST") throw createErr;
+        }
+      } finally {
+        if (reclaimFd !== null) {
+          try {
+            closeSync(reclaimFd);
+          } catch {}
+          try {
+            unlinkSync(reclaimLockPath);
+          } catch {}
+        }
       }
-      throw retryErr;
     }
   }
+  throw createLevelLockedError(dbPath);
 }
 
-function releaseExclusiveLock(lockPath: string | undefined) {
+export function releaseExclusiveLock(lockPath: string | undefined) {
   if (!lockPath) return;
   activeExclusiveLockPaths.delete(lockPath);
   try {
@@ -195,19 +455,71 @@ async function runWithBusyRetry<T>(fn: () => T): Promise<T> {
   return fn();
 }
 
+export type SqliteValueCorruptedError = Error & {
+  code: "SQLITE_VALUE_CORRUPTED";
+  key: string;
+};
+
+function createValueCorruptedError(
+  key: string,
+  stage: "zstd" | "json",
+  cause: unknown,
+): SqliteValueCorruptedError {
+  const err = new Error(
+    `Corrupted SQLite value for key "${key}" (${stage} decode failed)`,
+  ) as SqliteValueCorruptedError;
+  err.code = "SQLITE_VALUE_CORRUPTED";
+  err.key = key;
+  (err as Error & { cause?: unknown }).cause = cause;
+  return err;
+}
+
+function isValueCorruptedError(error: unknown): error is SqliteValueCorruptedError {
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === "SQLITE_VALUE_CORRUPTED"
+  );
+}
+
+function parseWalCheckpointRow(row: unknown): {
+  busy: number;
+  log: number;
+  checkpointed: number;
+} {
+  const r = (row ?? {}) as {
+    busy?: unknown;
+    log?: unknown;
+    checkpointed?: unknown;
+  };
+  const toInt = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+  return {
+    busy: toInt(r.busy),
+    log: toInt(r.log),
+    checkpointed: toInt(r.checkpointed),
+  };
+}
+
 export function createSqliteAuthorityStore(
   dbPath: string,
   options: SqliteAuthorityStoreOptions = {},
-): AuthorityStore {
-  let db: Database | undefined;
+): SqliteAuthorityStore {
+  let db: SqliteDbAdapter | undefined;
+  let projectionHandle: SqliteProjectionHandle | undefined;
   let isOpen = false;
+  let openingPromise: Promise<void> | undefined;
   let heldLockPath: string | undefined;
   let walCheckpointTimer: ReturnType<typeof setInterval> | undefined;
-  let selectValueStmt: Statement<{ value: StoredValue }, [string]> | undefined;
-  let insertStmt: Statement<unknown, [string, StoredValue]> | undefined;
-  let deleteStmt: Statement<unknown, [string]> | undefined;
+  let selectValueStmt: SqliteStatement<{ value: StoredValue }, [string]> | undefined;
+  let insertStmt: SqliteStatement<unknown, [string, StoredValue]> | undefined;
+  let deleteStmt: SqliteStatement<unknown, [string]> | undefined;
   const activeFinalizers = new Set<() => void>();
   const backingIdentity = {};
+  const projections: SqliteWriteProjection[] = options.projections
+    ? [...options.projections]
+    : [];
 
   const isReadonly = options.readonly === true;
   const isBulkLoad = !isReadonly && options.bulkLoadMode === true;
@@ -251,7 +563,7 @@ export function createSqliteAuthorityStore(
       : DEFAULT_WAL_WARN_BYTES;
 
   const runWalMaintenance = () => {
-    if (!isOpen || !db || isReadonly || isBulkLoad) return;
+    if (!isOpen || !db || isReadonly || isBulkLoad || isEphemeralPath) return;
     try {
       let walBytes = 0;
       try {
@@ -259,16 +571,39 @@ export function createSqliteAuthorityStore(
       } catch {
         walBytes = 0;
       }
-      if (walBytes >= walWarnBytes) {
+      if (walBytes <= 0) return;
+
+      const walMiB = (walBytes / (1024 * 1024)).toFixed(1);
+      const mode = walBytes >= walWarnBytes ? "TRUNCATE" : "PASSIVE";
+      if (mode === "TRUNCATE") {
         console.warn(
-          `[SQLite] WAL size ${(walBytes / (1024 * 1024)).toFixed(1)} MiB exceeded threshold on ${dbPath}; running PASSIVE checkpoint`
+          `[SQLite] WAL size ${walMiB} MiB exceeded threshold on ${dbPath}; running TRUNCATE checkpoint`,
         );
-        db.exec("PRAGMA wal_checkpoint(PASSIVE);");
-      } else if (walBytes > 0) {
-        db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+      }
+      let rawResult: unknown;
+      if (mode === "TRUNCATE" && busyTimeoutMs > 0) {
+        // TRUNCATE invokes SQLite's busy handler; temporarily set busy_timeout=0 so
+        // periodic background maintenance never blocks the event loop when a reader pins WAL.
+        db.exec("PRAGMA busy_timeout = 0;");
+        try {
+          rawResult = db.query("PRAGMA wal_checkpoint(TRUNCATE);").get();
+        } finally {
+          db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+        }
+      } else {
+        rawResult = db.query(`PRAGMA wal_checkpoint(${mode});`).get();
+      }
+      const result = parseWalCheckpointRow(rawResult);
+      if (result.busy === 1 && (mode === "TRUNCATE" || (result.log > 0 && result.checkpointed < result.log))) {
+        console.warn(
+          `[SQLite] WAL checkpoint stalled by active reader on ${dbPath} (mode=${mode}, busy=${result.busy}, checkpointed=${result.checkpointed}, log=${result.log}, walMiB=${walMiB})`,
+        );
       }
     } catch (error) {
-      console.warn("[SQLite] Periodic WAL checkpoint skipped:", error instanceof Error ? error.message : String(error));
+      console.warn(
+        "[SQLite] Periodic WAL checkpoint skipped:",
+        error instanceof Error ? error.message : String(error),
+      );
     }
   };
 
@@ -293,6 +628,23 @@ export function createSqliteAuthorityStore(
       db!.exec(CREATE_TABLE_SQL);
       insertStmt = db!.query("INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)");
       deleteStmt = db!.query("DELETE FROM kv_store WHERE key = ?");
+    }
+    const adapter = db!;
+    projectionHandle = {
+      exec(sql: string) {
+        adapter.exec(sql);
+      },
+      query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+        return adapter.query<Row, Params>(sql);
+      },
+      prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+        return adapter.prepare<Row, Params>(sql);
+      },
+    };
+    if (!isReadonly) {
+      for (const projection of projections) {
+        projection.ensureSchema(projectionHandle);
+      }
     }
     selectValueStmt = db!.query("SELECT value FROM kv_store WHERE key = ?");
   };
@@ -324,27 +676,33 @@ export function createSqliteAuthorityStore(
     }
     if (compressMinBytes > 0 && json.length * 3 >= compressMinBytes) {
       const raw = Buffer.from(json, "utf8");
-      if (raw.byteLength >= compressMinBytes) {
-        const compressed = Bun.zstdCompressSync(raw, { level: DEFAULT_ZSTD_LEVEL });
-        if (compressed.byteLength + ZSTD_HEADER_BYTES < raw.byteLength) {
-          const out = new Uint8Array(ZSTD_HEADER_BYTES + compressed.byteLength);
-          out[0] = ZSTD_MAGIC_0;
-          out[1] = ZSTD_MAGIC_1;
-          out[2] = ZSTD_MAGIC_2;
-          out[3] = ZSTD_MAGIC_3;
-          out.set(compressed, ZSTD_HEADER_BYTES);
-          return out;
-        }
+      const compressed = compressNlz1IfBeneficial(raw, compressMinBytes, options.zstdRuntimeOptions);
+      if (compressed !== null) {
+        return compressed;
       }
     }
     return json;
   };
-  const applyOps = (ops: AuthorityBatchOperation[]) => {
+  const applyOps = (ops: readonly SqliteAuthorityBatchOperation[]) => {
     const insert = insertStmt!;
     const remove = deleteStmt!;
+    const handle = projectionHandle!;
     for (const op of ops) {
-      if (op.type === "put") insert.run(op.key, encodeValue(op.value));
-      else remove.run(op.key);
+      if (op.type === "put") {
+        insert.run(op.key, encodeValue(op.value));
+        for (const projection of projections) {
+          projection.onPut(handle, op.key, op.value);
+        }
+      } else {
+        remove.run(op.key);
+        const delOpts =
+          (op as SqliteBatchDeleteOperation).preserveFts5Index === true
+            ? { preserveFts5Index: true }
+            : undefined;
+        for (const projection of projections) {
+          projection.onDel(handle, op.key, delOpts);
+        }
+      }
     }
   };
 
@@ -352,21 +710,27 @@ export function createSqliteAuthorityStore(
     if (typeof stored === "string") {
       return stored;
     }
-    if (isZstdBlob(stored)) {
-      const decompressed = Bun.zstdDecompressSync(stored.subarray(ZSTD_HEADER_BYTES));
+    if (isNlz1Blob(stored)) {
+      const decompressed = decompressNlz1(stored, options.zstdRuntimeOptions);
       return textDecoder.decode(decompressed);
     }
     return textDecoder.decode(stored);
   };
 
-  const decodeValue = (stored: StoredValue): unknown => {
-    let jsonStr = "";
+  const decodeValue = (stored: StoredValue, key: string): unknown => {
+    let jsonStr: string;
     try {
       jsonStr = decodeToJsonString(stored);
+    } catch (cause) {
+      if (isZstdRuntimeUnavailableError(cause)) {
+        throw cause;
+      }
+      throw createValueCorruptedError(key, "zstd", cause);
+    }
+    try {
       return JSON.parse(jsonStr);
-    } catch {
-      console.warn("[SQLite] Corrupted value:", jsonStr?.substring?.(0, 60));
-      return null;
+    } catch (cause) {
+      throw createValueCorruptedError(key, "json", cause);
     }
   };
 
@@ -380,7 +744,10 @@ export function createSqliteAuthorityStore(
       const storedJson = decodeToJsonString(stored);
       if (storedJson === JSON.stringify(expected)) return true;
       return isDeepStrictEqual(JSON.parse(storedJson), expected);
-    } catch {
+    } catch (cause) {
+      if (isZstdRuntimeUnavailableError(cause)) {
+        throw cause;
+      }
       return false;
     }
   };
@@ -396,34 +763,50 @@ export function createSqliteAuthorityStore(
     },
     async open() {
       if (isOpen) return;
-      if (useExclusiveLock) {
-        heldLockPath = acquireExclusiveLock(dbPath);
-      }
-      try {
-        db = isReadonly
-          ? new Database(dbPath, { readonly: true })
-          : new Database(dbPath, { create: true });
-        ensureTable();
-        isOpen = true;
-        if (!isReadonly && !isBulkLoad && walCheckpointIntervalMs > 0) {
-          walCheckpointTimer = setInterval(runWalMaintenance, walCheckpointIntervalMs);
-          walCheckpointTimer.unref?.();
+      if (openingPromise) return openingPromise;
+      const pending = (async () => {
+        if (!isReadonly && !isEphemeralPath) {
+          mkdirSync(dirname(dbPath), { recursive: true });
         }
-      } catch (err) {
-        if (db) {
-          try {
-            db.close(false);
-          } catch {
-            // ignore close error on failed open
+        if (useExclusiveLock) {
+          heldLockPath = acquireExclusiveLock(dbPath);
+        }
+        try {
+          db = await (options.openAdapter ?? openSqliteAdapter)(dbPath, { readonly: isReadonly });
+          ensureTable();
+          isOpen = true;
+          if (!isReadonly && !isBulkLoad && walCheckpointIntervalMs > 0) {
+            walCheckpointTimer = setInterval(runWalMaintenance, walCheckpointIntervalMs);
+            walCheckpointTimer.unref?.();
           }
-          db = undefined;
+        } catch (err) {
+          if (db) {
+            try {
+              db.close(false);
+            } catch {
+              // ignore close error on failed open
+            }
+            db = undefined;
+          }
+          projectionHandle = undefined;
+          releaseExclusiveLock(heldLockPath);
+          heldLockPath = undefined;
+          throw err;
         }
-        releaseExclusiveLock(heldLockPath);
-        heldLockPath = undefined;
-        throw err;
+      })();
+      openingPromise = pending;
+      try {
+        await pending;
+      } finally {
+        if (openingPromise === pending) {
+          openingPromise = undefined;
+        }
       }
     },
     async close() {
+      if (openingPromise) {
+        await openingPromise.catch(() => {});
+      }
       if (!isOpen) {
         releaseExclusiveLock(heldLockPath);
         heldLockPath = undefined;
@@ -436,6 +819,7 @@ export function createSqliteAuthorityStore(
       selectValueStmt = undefined;
       insertStmt = undefined;
       deleteStmt = undefined;
+      projectionHandle = undefined;
       // Release any still-active iterator statements before WAL checkpoint & close
       // so stale read cursors cannot block TRUNCATE or fail db.close(false) with SQLITE_BUSY.
       for (const finalize of Array.from(activeFinalizers)) {
@@ -448,8 +832,10 @@ export function createSqliteAuthorityStore(
       activeFinalizers.clear();
       try {
         if (db) {
-          if (!isReadonly && !isBulkLoad) {
+          if (!isReadonly && !isBulkLoad && !isEphemeralPath) {
             try {
+              // Avoid stalling shutdown for busyTimeoutMs when a readonly reader pins WAL.
+              if (busyTimeoutMs > 0) db.exec("PRAGMA busy_timeout = 0;");
               db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
             } catch {
               // Best-effort flush on close; never block shutdown.
@@ -472,7 +858,7 @@ export function createSqliteAuthorityStore(
         // 未包裹 try/catch 的只读查询在切换驱动后意外抛出 500 NotFound。
         return undefined;
       }
-      return decodeValue(row.value);
+      return decodeValue(row.value, key);
     },
     async batchGet(keys: string[]): Promise<AuthorityBatchGetItem[]> {
       assertOpen();
@@ -504,20 +890,107 @@ export function createSqliteAuthorityStore(
             if (!row) {
               return { ok: false, error: { code: "NOT_FOUND", message: "Key not found" } };
             }
-            return { ok: true, value: decodeValue(row.value) };
+            try {
+              return { ok: true, value: decodeValue(row.value, key) };
+            } catch (error) {
+              if (isValueCorruptedError(error)) {
+                return {
+                  ok: false,
+                  error: { code: error.code, message: error.message },
+                };
+              }
+              throw error;
+            }
           }),
-        )(),
+        ),
       );
 
       return keys.map((k) => uniqueItems[keyToIdx.get(k)!]!);
     },
     async put(key: string, value: unknown) {
       assertWritable();
-      await runWithBusyRetry(() => insertStmt!.run(key, encodeValue(value)));
+      const encoded = encodeValue(value);
+      if (projections.length === 0) {
+        await runWithBusyRetry(() => insertStmt!.run(key, encoded));
+        return;
+      }
+      const handle = projectionHandle!;
+      await runWithBusyRetry(() =>
+        db!.transaction(() => {
+          insertStmt!.run(key, encoded);
+          for (const projection of projections) {
+            projection.onPut(handle, key, value);
+          }
+        }, true),
+      );
     },
-    async del(key: string) {
+    async del(key: string, delOptions?: SqliteWriteDeleteOptions) {
       assertWritable();
-      await runWithBusyRetry(() => deleteStmt!.run(key));
+      if (projections.length === 0) {
+        await runWithBusyRetry(() => deleteStmt!.run(key));
+        return;
+      }
+      const handle = projectionHandle!;
+      const normalizedOpts =
+        delOptions?.preserveFts5Index === true ? { preserveFts5Index: true } : undefined;
+      await runWithBusyRetry(() =>
+        db!.transaction(() => {
+          deleteStmt!.run(key);
+          for (const projection of projections) {
+            projection.onDel(handle, key, normalizedOpts);
+          }
+        }, true),
+      );
+    },
+    registerWriteProjection(projection: SqliteWriteProjection): void {
+      if (projections.some((existing) => existing === projection || existing.name === projection.name)) {
+        return;
+      }
+      projections.push(projection);
+      if (isOpen && !isReadonly && projectionHandle) {
+        projection.ensureSchema(projectionHandle);
+      }
+    },
+    async runReadOnlyQuery<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T> {
+      assertOpen();
+      const handle = projectionHandle!;
+      return runWithBusyRetry(() => fn(handle));
+    },
+    async runWriteTransaction<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T> {
+      assertWritable();
+      const handle = projectionHandle!;
+      return runWithBusyRetry(() => db!.transaction(() => fn(handle), true));
+    },
+    async deleteProjectionScope(scope: string): Promise<void> {
+      assertWritable();
+      if (!scope || projections.length === 0) return;
+      const handle = projectionHandle!;
+      await runWithBusyRetry(() =>
+        db!.transaction(() => {
+          for (const projection of projections) {
+            projection.deleteByScope?.(handle, scope);
+          }
+        }, true),
+      );
+    },
+    async vacuumInto(targetPath: string): Promise<void> {
+      assertOpen();
+      if (typeof targetPath !== "string" || targetPath.trim().length === 0 || targetPath.includes("\0")) {
+        throw new Error("SQLite vacuumInto targetPath must be a non-empty string");
+      }
+      const resolvedTarget = resolve(targetPath.trim());
+      if (existsSync(resolvedTarget)) {
+        throw new Error(`SQLite vacuumInto target already exists: ${resolvedTarget}`);
+      }
+      mkdirSync(dirname(resolvedTarget), { recursive: true });
+      await runWithBusyRetry(() => {
+        const stmt = db!.prepare("VACUUM INTO ?");
+        try {
+          stmt.run(resolvedTarget);
+        } finally {
+          stmt.finalize?.();
+        }
+      });
     },
     async compareAndBatch(checks, ops) {
       assertWritable();
@@ -530,12 +1003,12 @@ export function createSqliteAuthorityStore(
           }
           applyOps(ops);
           return true;
-        }).immediate(),
+        }, true),
       );
     },
-    async batchWrite(ops: AuthorityBatchOperation[]) {
+    async batchWrite(ops: readonly SqliteAuthorityBatchOperation[]) {
       assertWritable();
-      await runWithBusyRetry(() => db!.transaction(() => applyOps(ops)).immediate());
+      await runWithBusyRetry(() => db!.transaction(() => applyOps(ops), true));
     },
     createBatch(): AuthorityBatchWriter {
       const buffered: AuthorityBatchOperation[] = [];
@@ -545,7 +1018,7 @@ export function createSqliteAuthorityStore(
         async write() {
           assertWritable();
           const ops = buffered.splice(0, buffered.length);
-          await runWithBusyRetry(() => db!.transaction(() => applyOps(ops)).immediate());
+          await runWithBusyRetry(() => db!.transaction(() => applyOps(ops), true));
         },
       };
     },
@@ -582,33 +1055,49 @@ export function createSqliteAuthorityStore(
       // 必须使用 db.prepare() 而非 db.query()：db.query() 会缓存 Statement，若在 finally 中
       // finalize() 会污染缓存导致下一次同形 SQL 的 iterator() 抛出 "Statement has finalized"；
       // prepare() 每次分配独立游标，支持嵌套/并发迭代且 finalize() 可安全立即释放读快照。
-      const stmt = db!.prepare(`${selectClause} ${whereClause} ${orderClause}${limited ? " LIMIT ?" : ""}`);
+      // 延迟到生成器首次执行时才 prepare，避免调用方构造迭代器后直接 return() 或弃用时泄漏 Statement 与 activeFinalizers。
+      const sql = `${selectClause} ${whereClause} ${orderClause}${limited ? " LIMIT ?" : ""}`;
+      let stmt: SqliteStatement | undefined;
+      let activeCursor: IterableIterator<Record<string, unknown>> | undefined;
       let finalized = false;
       const finalizeStmt = () => {
         if (finalized) return;
         finalized = true;
         activeFinalizers.delete(finalizeStmt);
-        stmt.finalize();
+        try {
+          activeCursor?.return?.();
+        } catch {
+          // Ignore cursor close error during teardown
+        }
+        activeCursor = undefined;
+        stmt?.finalize?.();
+        stmt = undefined;
       };
-      activeFinalizers.add(finalizeStmt);
 
       const YIELD_EVERY_ROWS = 64;
       const yieldEventLoop = () =>
         new Promise<void>((resolveYield) => setImmediate(resolveYield));
 
       const gen = (async function* (): AsyncIterableIterator<IteratorResult> {
+        if (finalized) return;
+        assertOpen();
+        stmt = db!.prepare(sql);
+        activeFinalizers.add(finalizeStmt);
+
         // 有界分页（<= 1000 条）先一次性读出并释放读游标，防止调用方在 for-await 循环体内
         // 执行写操作或提前 break 时长时间占住读快照阻塞 WAL checkpoint。
         if (limited && options.limit! <= 1_000) {
           let rows: Array<{ key: string; value?: StoredValue }>;
           try {
-            rows = stmt.all(...params) as Array<{ key: string; value?: StoredValue }>;
+            rows = await runWithBusyRetry(
+              () => stmt!.all(...params) as Array<{ key: string; value?: StoredValue }>,
+            );
           } finally {
             finalizeStmt();
           }
           let yielded = 0;
           for (const row of rows) {
-            const value = options.values === false ? undefined : decodeValue(row.value!);
+            const value = options.values === false ? undefined : decodeValue(row.value!, row.key);
             yield [row.key, value];
             yielded += 1;
             if (yielded % YIELD_EVERY_ROWS === 0) {
@@ -619,13 +1108,29 @@ export function createSqliteAuthorityStore(
         }
         try {
           let yielded = 0;
-          for (const row of stmt.iterate(...params)) {
-            const value = options.values === false ? undefined : decodeValue((row as any).value);
-            yield [(row as any).key, value];
+          const cursor = await runWithBusyRetry(() => {
+            const iter = stmt!.iterate(...params)[Symbol.iterator]();
+            try {
+              const first = iter.next();
+              return { iter, first };
+            } catch (err) {
+              try {
+                iter.return?.();
+              } catch {}
+              throw err;
+            }
+          });
+          activeCursor = cursor.iter;
+          let step = cursor.first;
+          while (!step.done) {
+            const rowTyped = step.value as { key: string; value?: StoredValue };
+            const value = options.values === false ? undefined : decodeValue(rowTyped.value!, rowTyped.key);
+            yield [rowTyped.key, value];
             yielded += 1;
             if (yielded % YIELD_EVERY_ROWS === 0) {
               await yieldEventLoop();
             }
+            step = cursor.iter.next();
           }
         } finally {
           finalizeStmt();

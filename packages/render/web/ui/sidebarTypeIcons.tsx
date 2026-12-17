@@ -97,25 +97,3 @@ export const SIDEBAR_TYPE_OUTLINE_ICONS: Record<SidebarTypeIconId, IconType> = {
   attachment: PiPaperclip,
   app: PiAppWindow,
 };
-
-export type SidebarTypeIconProps = {
-  id: SidebarTypeIconId;
-  size?: number;
-  active?: boolean;
-  className?: string;
-};
-
-/** Renders the identity icon of one sidebar type. */
-export const SidebarTypeIcon: React.FC<SidebarTypeIconProps> = ({
-  id,
-  size = 16,
-  active = false,
-  className,
-}) => {
-  const spec = SIDEBAR_TYPE_ICONS[id];
-  if (!spec.Icon) {
-    return <NoloHeadMarkIcon size={size} className={className} aria-hidden="true" />;
-  }
-  const Icon = active && spec.ActiveIcon ? spec.ActiveIcon : spec.Icon;
-  return <Icon size={size} className={className} aria-hidden="true" />;
-};

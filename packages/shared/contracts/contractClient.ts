@@ -19,6 +19,14 @@ import {
 } from "./apiContract";
 
 const DEFAULT_IN_PROCESS_BASE_URL = "http://nolo.internal";
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const FORBIDDEN_CONTRACT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function normalizeTimeoutMs(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.min(value, MAX_TIMEOUT_MS)
+    : undefined;
+}
 
 export type ContractMap = Record<string, ApiProcedureContract<any, any>>;
 
@@ -82,6 +90,9 @@ export function createContractClient<TContracts extends ContractMap>(
     (options.dispatch ? createInProcessFetch(options.dispatch) : undefined);
 
   const entries = Object.entries(contracts).map(([name, contract]) => {
+    if (FORBIDDEN_CONTRACT_KEYS.has(name)) {
+      throw new Error(`createContractClient: forbidden contract key "${name}"`);
+    }
     const call = async (input?: unknown, overrides?: ContractCallOverrides) => {
       const baseUrl =
         typeof options.baseUrl === "function"
@@ -96,7 +107,8 @@ export function createContractClient<TContracts extends ContractMap>(
           ? { ...(options.headers ?? {}), ...(overrides?.headers ?? {}) }
           : undefined;
 
-      const timeoutMs = overrides?.timeoutMs ?? options.timeoutMs;
+      const timeoutMs =
+        normalizeTimeoutMs(overrides?.timeoutMs) ?? normalizeTimeoutMs(options.timeoutMs);
 
       return callApiProcedure(contract, input, {
         baseUrl,

@@ -20,6 +20,116 @@ import { isWorkContextState } from "./workContext";
 export const MIN_SHARED_TOKENS = 2;
 export const MAX_LOCAL_RECALL_STATES = 8;
 export const VNEXT_CORRECTION_SUPPRESS_THRESHOLD = 2;
+export const GLOBAL_MEMORY_SCOPE = "global";
+
+const MS_PER_DAY = 86_400_000;
+const SCOPED_HALF_LIFE_DAYS = 45;
+const GLOBAL_HALF_LIFE_DAYS = 180;
+
+const LOW_SIGNAL_EXACT_PHRASES = new Set([
+  "hi", "hey", "hello", "yo", "sup", "ok", "okay", "kk", "yes", "no", "yep", "nope",
+  "thanks", "thx", "ty", "gm", "gn", "ping",
+  "你好", "您好", "嗨", "哈喽", "在吗", "在么", "好的", "好", "可", "可以", "行",
+  "嗯", "嗯嗯", "谢谢", "收到", "明白", "早", "早安", "晚安",
+]);
+
+const PREFERENCE_FACETS = new Set([
+  "preference",
+  "style",
+  "response_style_preference",
+]);
+
+/**
+ * Pure deterministic gate for phatic / greeting-only turns (e.g. "hi", "你好", "在吗").
+ * Skips non-resident lexical recall so stray rare-token matches cannot hijack trivial turns.
+ */
+export const isLowSignalMemoryQuery = (query: string): boolean => {
+  const cleaned = query
+    .trim()
+    .toLowerCase()
+    .replace(/[\s~`!@#$%^&*()_+\-=[\]{};:'",.<>/?\|，。！？、：；~·…—]+/gu, " ")
+    .trim();
+  if (!cleaned) return true;
+  if (LOW_SIGNAL_EXACT_PHRASES.has(cleaned)) return true;
+  const parts = cleaned.split(/\s+/);
+  return parts.length <= 2 && parts.every((part) => LOW_SIGNAL_EXACT_PHRASES.has(part));
+};
+
+export const normalizeMemoryScope = (raw?: string | null): string => {
+  if (typeof raw !== "string") return GLOBAL_MEMORY_SCOPE;
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : GLOBAL_MEMORY_SCOPE;
+};
+
+const CANONICAL_RESTRICTED_SCOPE_RE = /^(project|machine):[a-z0-9][a-z0-9._-]{1,63}$/;
+
+export const resolveStateScope = (state: MemoryStateVNext): string => {
+  if (typeof state.scope === "string" && state.scope.trim().length > 0) {
+    return normalizeMemoryScope(state.scope);
+  }
+  if (state.value && typeof state.value === "object" && !Array.isArray(state.value)) {
+    const valScope = (state.value as Record<string, unknown>).scope;
+    if (typeof valScope === "string" && valScope.trim().length > 0) {
+      const normalized = normalizeMemoryScope(valScope);
+      if (normalized === GLOBAL_MEMORY_SCOPE || CANONICAL_RESTRICTED_SCOPE_RE.test(normalized)) {
+        return normalized;
+      }
+    }
+  }
+  return GLOBAL_MEMORY_SCOPE;
+};
+
+export const resolveStateExpiresAt = (state: MemoryStateVNext): string | undefined => {
+  if (typeof state.expiresAt === "string" && state.expiresAt.trim().length > 0) {
+    return state.expiresAt.trim();
+  }
+  if (state.value && typeof state.value === "object" && !Array.isArray(state.value)) {
+    const valExp = (state.value as Record<string, unknown>).expiresAt;
+    if (typeof valExp === "string" && valExp.trim().length > 0) {
+      return valExp.trim();
+    }
+  }
+  return undefined;
+};
+
+export const isStateExpired = (state: MemoryStateVNext, nowMs: number): boolean => {
+  const expiresAt = resolveStateExpiresAt(state);
+  if (!expiresAt) return false;
+  const expMs = Date.parse(expiresAt);
+  return Number.isFinite(expMs) && expMs <= nowMs;
+};
+
+export const isStateAllowedInScopes = (
+  state: MemoryStateVNext,
+  allowedScopes?: ReadonlySet<string> | null
+): boolean => {
+  const scope = resolveStateScope(state);
+  if (scope === GLOBAL_MEMORY_SCOPE) return true;
+  if (!allowedScopes || allowedScopes.size === 0) return false;
+  return allowedScopes.has(scope);
+};
+
+/**
+ * Coarse day-bucketed decay factor in [0.5, 1.0].
+ * Preferences never decay; scoped project/machine pitfalls decay faster (45d half-life);
+ * general global memories decay gently (180d half-life, floor 0.75).
+ */
+export const computeStateDecayFactor = (
+  state: MemoryStateVNext,
+  nowMs: number
+): number => {
+  if (PREFERENCE_FACETS.has(state.facet)) return 1;
+  const refIso = state.updatedAt || state.createdAt;
+  const refMs = Date.parse(refIso);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(refMs) || nowMs <= refMs) return 1;
+  const ageDays = Math.floor((nowMs - refMs) / MS_PER_DAY);
+  if (ageDays <= 0) return 1;
+  const scope = resolveStateScope(state);
+  if (scope !== GLOBAL_MEMORY_SCOPE) {
+    return 0.5 + 0.5 * Math.pow(0.5, ageDays / SCOPED_HALF_LIFE_DAYS);
+  }
+  return 0.75 + 0.25 * Math.pow(0.5, ageDays / GLOBAL_HALF_LIFE_DAYS);
+};
 
 /**
  * IDF 门控：小语料下统计量没有意义，且会让既有小样本断言变得脆弱，
@@ -286,16 +396,35 @@ const ensureScratch = (needed: number): number => {
  * Execute foreground lexical + IDF-gated recall against a pre-compiled index.
  * Visits only states present in the posting lists of `query` tokens.
  */
+export interface LocalRecallFilterOptions {
+  /** Allowed non-global scopes (e.g. ["project:bun-nolo", "machine:fedora"]). Global is always allowed. */
+  allowedScopes?: readonly string[];
+  /** Reference timestamp in ms for TTL and day-bucketed decay (defaults to Date.now()). */
+  nowMs?: number;
+}
+
 export const recallMemoryVNextFromIndex = (
   index: CompiledMemoryVNextRecallIndex,
   query: string,
-  limit = MAX_LOCAL_RECALL_STATES
+  limit = MAX_LOCAL_RECALL_STATES,
+  options?: LocalRecallFilterOptions
 ): MemoryVNextLocalRecallHit[] => {
   const activeCount = index.states.length;
-  if (activeCount === 0 || limit <= 0) return [];
+  const maxResults = Number.isFinite(limit) ? Math.floor(limit) : MAX_LOCAL_RECALL_STATES;
+  if (activeCount === 0 || maxResults <= 0) return [];
+  if (isLowSignalMemoryQuery(query)) return [];
 
   const queryTokens = buildQueryTokens(query);
   if (queryTokens.size === 0) return [];
+
+  const nowMs =
+    typeof options?.nowMs === "number" && Number.isFinite(options.nowMs)
+      ? options.nowMs
+      : Date.now();
+  const allowedScopeSet =
+    options?.allowedScopes && options.allowedScopes.length > 0
+      ? new Set(options.allowedScopes.map((s) => normalizeMemoryScope(s)))
+      : null;
 
   // IDF 门控：为每个 query token 算文档频率，泛词降权。
   // 语料太小（< IDF_MIN_CORPUS）时统计无意义，跳过门控，行为与旧版一致。
@@ -345,19 +474,23 @@ export const recallMemoryVNextFromIndex = (
     if (useIdf && rareTokenCount > 0 && rareShared === 0) continue;
 
     const state = index.states[stateIdx]!;
+    if (isStateExpired(state, nowMs)) continue;
+    if (!isStateAllowedInScopes(state, allowedScopeSet)) continue;
+
     const baseScore = useIdf ? rareShared * 10 + sharedTokens : sharedTokens;
+    const decayFactor = computeStateDecayFactor(state, nowMs);
     const correctionPenalty = (state.correctionCount ?? 0) > 0 ? 0.5 : 0;
     scored.push({
       state,
       sharedTokens,
-      score: baseScore - correctionPenalty,
+      score: baseScore * decayFactor - correctionPenalty,
     });
   }
 
   if (scored.length === 0) return [];
   scored.sort((a, b) => b.score - a.score || a.state.id.localeCompare(b.state.id));
 
-  const outLen = Math.min(limit, scored.length);
+  const outLen = Math.min(maxResults, scored.length);
   const result = new Array<MemoryVNextLocalRecallHit>(outLen);
   for (let i = 0; i < outLen; i += 1) {
     const hit = scored[i]!;
@@ -372,6 +505,8 @@ export const recallMemoryVNextLocal = (input: {
   states: readonly MemoryStateVNext[];
   limit?: number;
   excludeWorkContext?: boolean;
+  allowedScopes?: readonly string[];
+  nowMs?: number;
 }): MemoryVNextLocalRecallHit[] => {
   if (input.states.length === 0) return [];
   const index = getOrCompileIndex(
@@ -382,6 +517,10 @@ export const recallMemoryVNextLocal = (input: {
   return recallMemoryVNextFromIndex(
     index,
     input.query,
-    input.limit ?? MAX_LOCAL_RECALL_STATES
+    input.limit ?? MAX_LOCAL_RECALL_STATES,
+    {
+      allowedScopes: input.allowedScopes,
+      nowMs: input.nowMs,
+    }
   );
 };

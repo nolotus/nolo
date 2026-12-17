@@ -24,10 +24,40 @@ const MEDIUM_BACKLOG_GRAPHEMES = 24;
 const LARGE_BACKLOG_GRAPHEMES = 80;
 const HUGE_BURST_TAIL_GRAPHEMES = 24;
 
-export function splitVisibleCharacters(content: string): string[] {
+let cachedSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedGraphemeSegmenter: Intl.Segmenter | null = null;
+
+function getGraphemeSegmenter(): Intl.Segmenter | null {
   const Segmenter = Intl.Segmenter;
-  if (typeof Segmenter === "function") {
-    const segmenter = new Segmenter(undefined, { granularity: "grapheme" });
+  if (typeof Segmenter !== "function") return null;
+  if (cachedSegmenterCtor !== Segmenter || cachedGraphemeSegmenter === null) {
+    cachedSegmenterCtor = Segmenter;
+    cachedGraphemeSegmenter = new Segmenter(undefined, { granularity: "grapheme" });
+  }
+  return cachedGraphemeSegmenter;
+}
+
+/**
+ * True for UTF-16 code units that are guaranteed by UAX #29 to have a grapheme
+ * cluster break between them when both sides of a boundary belong to this set
+ * (ASCII printable 0x20..0x7E, LF 0x0A, or CJK Unified Ideographs 0x4E00..0x9FFF).
+ * Never matches CR, combining marks, ZWJ, variation selectors, Hangul Jamo,
+ * regional indicators, or surrogate pairs.
+ */
+function isGuaranteedBoundaryUnit(code: number): boolean {
+  return (
+    code === 0x0a ||
+    (code >= 0x20 && code <= 0x7e) ||
+    code === 0x3001 ||
+    code === 0x3002 ||
+    (code >= 0x4e00 && code <= 0x9fff) ||
+    (code >= 0xff01 && code <= 0xff5e)
+  );
+}
+
+export function splitVisibleCharacters(content: string): string[] {
+  const segmenter = getGraphemeSegmenter();
+  if (segmenter) {
     return Array.from(segmenter.segment(content), (part) => part.segment);
   }
   return Array.from(content);
@@ -38,7 +68,7 @@ export function splitVisibleCharacters(content: string): string[] {
  * Pure and deterministic so tests can step it without wall-clock timers.
  */
 export function computeRevealStep(behind: number): number {
-  if (behind <= 0) return 0;
+  if (!Number.isFinite(behind) || behind <= 0) return 0;
   if (behind <= SMALL_BACKLOG_GRAPHEMES) return 1;
   if (behind <= MEDIUM_BACKLOG_GRAPHEMES) return 3;
   if (behind <= LARGE_BACKLOG_GRAPHEMES) return 8;
@@ -70,6 +100,24 @@ export function nextRevealContent(target: string, visible: string): string {
   // A core segment never infers lifecycle boundaries: all non-prefix updates
   // freeze until the hook explicitly starts a new segment.
   if (relation === "replace" || relation === "transient-shrink") return visible;
+
+  if (target === visible) return visible;
+
+  // Fast O(backlog) path: when the boundary between `visible` and the appended
+  // suffix is a guaranteed UAX #29 grapheme break, segment only the unrevealed
+  // suffix instead of re-segmenting the entire message on every 12ms tick.
+  if (
+    visible.length > 0 &&
+    isGuaranteedBoundaryUnit(visible.charCodeAt(visible.length - 1)) &&
+    isGuaranteedBoundaryUnit(target.charCodeAt(visible.length))
+  ) {
+    const suffixGraphemes = splitVisibleCharacters(target.slice(visible.length));
+    const behind = suffixGraphemes.length;
+    if (behind <= 0) return visible;
+    const step = computeRevealStep(behind);
+    if (step >= behind) return target;
+    return visible + suffixGraphemes.slice(0, step).join("");
+  }
 
   const targetGraphemes = splitVisibleCharacters(target);
   const visibleCount = visible.length === 0 ? 0 : splitVisibleCharacters(visible).length;

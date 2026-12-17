@@ -1,16 +1,19 @@
 import { createSpaceKey } from "../create/space/spaceKeys";
 import { readDbRecord, writeAgentRecord } from "./agentRecordHelpers";
 
-export async function ensurePageAttachedToSpace(params: {
+type SpaceDocParams = {
   baseUrl: string;
   userId: string;
   authToken: string;
   spaceId: string;
   contentKey: string;
-  title: string;
-  skillSummary?: Record<string, any> | null;
-}) {
-  const { baseUrl, userId, authToken, spaceId, contentKey, title, skillSummary } = params;
+};
+
+async function updateSpaceContents(
+  params: SpaceDocParams,
+  mutate: (contents: Record<string, any>, now: number) => Record<string, any>,
+) {
+  const { baseUrl, userId, authToken, spaceId } = params;
   const spaceKey = createSpaceKey.space(spaceId);
   const spaceRecord = await readDbRecord({
     dbKey: spaceKey,
@@ -18,50 +21,11 @@ export async function ensurePageAttachedToSpace(params: {
     fetchImpl: fetch,
     serverUrl: baseUrl,
   });
+  if (!spaceRecord || typeof spaceRecord !== "object") {
+    throw new Error(`Space not found: ${spaceId}`);
+  }
   const now = Date.now();
-
-  await writeAgentRecord({
-    agentKey: spaceKey,
-    authToken,
-    fetchImpl: fetch,
-    serverUrl: baseUrl,
-    userId,
-    record: {
-      ...spaceRecord,
-      contents: {
-        ...(spaceRecord.contents ?? {}),
-        [contentKey]: {
-          ...(spaceRecord.contents?.[contentKey] ?? {}),
-          title,
-          type: "page",
-          contentKey,
-          ...(skillSummary !== undefined ? { skillSummary } : {}),
-          updatedAt: now,
-          createdAt: spaceRecord.contents?.[contentKey]?.createdAt ?? now,
-        },
-      },
-      updatedAt: now,
-    },
-  });
-}
-
-export async function removePageFromSpace(params: {
-  baseUrl: string;
-  userId: string;
-  authToken: string;
-  spaceId: string;
-  contentKey: string;
-}) {
-  const { baseUrl, userId, authToken, spaceId, contentKey } = params;
-  const spaceKey = createSpaceKey.space(spaceId);
-  const spaceRecord = await readDbRecord({
-    dbKey: spaceKey,
-    authToken,
-    fetchImpl: fetch,
-    serverUrl: baseUrl,
-  });
-  const nextContents = { ...(spaceRecord.contents ?? {}) } as Record<string, any>;
-  delete nextContents[contentKey];
+  const nextContents = mutate({ ...(spaceRecord.contents ?? {}) }, now);
 
   await writeAgentRecord({
     agentKey: spaceKey,
@@ -72,7 +36,35 @@ export async function removePageFromSpace(params: {
     record: {
       ...spaceRecord,
       contents: nextContents,
-      updatedAt: Date.now(),
+      updatedAt: now,
     },
+  });
+}
+
+export async function ensurePageAttachedToSpace(
+  params: SpaceDocParams & {
+    title: string;
+    skillSummary?: Record<string, any> | null;
+  },
+) {
+  const { contentKey, title, skillSummary } = params;
+  await updateSpaceContents(params, (contents, now) => ({
+    ...contents,
+    [contentKey]: {
+      ...(contents[contentKey] ?? {}),
+      title,
+      type: "page",
+      contentKey,
+      ...(skillSummary !== undefined ? { skillSummary } : {}),
+      updatedAt: now,
+      createdAt: contents[contentKey]?.createdAt ?? now,
+    },
+  }));
+}
+
+export async function removePageFromSpace(params: SpaceDocParams) {
+  await updateSpaceContents(params, (contents) => {
+    delete contents[params.contentKey];
+    return contents;
   });
 }

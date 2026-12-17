@@ -42,6 +42,15 @@ import { useCurrentDialogKey } from "chat/dialog/dialogRuntimeStore";
 import { getIsDesktopApp } from "app/utils/env";
 import { useLocalPreviewRoot } from "render/layout/TopbarLocalPreviewToggle";
 
+export function resolvePreviewOrigin(previewUrl: string | null | undefined): string | null {
+  if (!previewUrl) return null;
+  try {
+    return new URL(previewUrl).origin;
+  } catch {
+    return null;
+  }
+}
+
 export default function LocalPreviewPanel() {
   const space = useCurrentSpaceFromEntity();
   const spaceId = space?.id;
@@ -373,7 +382,10 @@ export default function LocalPreviewPanel() {
     if (!previewUrl || !previewId || storePreviewUrl || isArtifact) return;
 
     let cancelled = false;
+    let inFlight = false;
     const timer = setInterval(async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         const response = await fetch("/api/local-preview/status", {
           method: "POST",
@@ -386,6 +398,8 @@ export default function LocalPreviewPanel() {
         if (!cancelled) setNonce((prev) => prev + 1);
       } catch {
         /* 宿主自己也可能正在重启，下一轮再试 */
+      } finally {
+        inFlight = false;
       }
     }, 5000);
 
@@ -396,7 +410,7 @@ export default function LocalPreviewPanel() {
   }, [previewId, previewUrl, start, storePreviewUrl, isArtifact]);
 
   const previewOrigin = useMemo(
-    () => (previewUrl ? new URL(previewUrl).origin : null),
+    () => resolvePreviewOrigin(previewUrl),
     [previewUrl]
   );
 

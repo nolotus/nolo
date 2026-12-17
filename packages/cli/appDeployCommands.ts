@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   hasFlag,
   hasHelpArg,
+  readAppIdOption,
   readOption,
   cliApiRequest,
   printCliError,
@@ -12,6 +13,8 @@ import {
   type AppCommandDeps,
 } from "./appCommandShared";
 import { t } from "./tui/i18n";
+
+const VALID_FRAMEWORKS = new Set(["worker", "react-spa", "nolo-react"]);
 
 function printAppDeployUsage() {
   process.stdout.write(`Usage:
@@ -46,18 +49,24 @@ export function parseDeployArgs(args: string[]): {
   body: Record<string, unknown>;
   error?: string;
 } {
-  const name = readOption(args, "--name");
-  const appId = readOption(args, "--app-id");
+  const name = readOption(args, "--name")?.trim() || undefined;
+  const appId = readAppIdOption(args);
   const codeFlag = readOption(args, "--code");
-  const codeFile = readOption(args, "--code-file");
+  const codeFile = readOption(args, "--code-file")?.trim() || undefined;
   const filesFlag = readOption(args, "--files");
-  const framework = readOption(args, "--framework");
-  const spaceId = readOption(args, "--space-id");
-  const target = readOption(args, "--target");
+  const framework = readOption(args, "--framework")?.trim() || undefined;
+  if (framework && !VALID_FRAMEWORKS.has(framework)) {
+    return {
+      body: {},
+      error: `Invalid --framework "${framework}". Expected "worker", "react-spa", or "nolo-react".`,
+    };
+  }
+  const spaceId = readOption(args, "--space-id")?.trim() || undefined;
+  const target = readOption(args, "--target")?.trim() || undefined;
   if (target && target !== "production" && target !== "preview") {
     return { body: {}, error: `Invalid --target "${target}". Expected "production" or "preview".` };
   }
-  const deployTarget = readOption(args, "--deploy-target");
+  const deployTarget = readOption(args, "--deploy-target")?.trim() || undefined;
 
   if (!name && !appId) {
     return { body: {}, error: t("app.deploy.error.nameOrAppIdRequired") };
@@ -70,9 +79,9 @@ export function parseDeployArgs(args: string[]): {
       code = readFileSync(codeFile, "utf-8");
     } catch (error) {
       return {
-      body: {},
-      error: t("app.deploy.error.codeFileUnreadable", (error as Error).message),
-    };
+        body: {},
+        error: t("app.deploy.error.codeFileUnreadable", (error as Error).message),
+      };
     }
   }
 
@@ -83,15 +92,27 @@ export function parseDeployArgs(args: string[]): {
       if (!Array.isArray(parsed)) {
         return { body: {}, error: t("app.deploy.error.filesMustBeArray") };
       }
-      files = parsed.map((f: Record<string, unknown>) => ({
-        name: String(f.name ?? ""),
-        code: String(f.code ?? ""),
-      }));
+      const normalizedFiles: Array<{ name: string; code: string }> = [];
+      for (let i = 0; i < parsed.length; i += 1) {
+        const entry = parsed[i];
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          return { body: {}, error: `Invalid --files entry at index ${i}: expected { name, code } object.` };
+        }
+        const record = entry as Record<string, unknown>;
+        if (typeof record.name !== "string" || record.name.trim().length === 0) {
+          return { body: {}, error: `Invalid --files entry at index ${i}: "name" must be a non-empty string.` };
+        }
+        if (typeof record.code !== "string") {
+          return { body: {}, error: `Invalid --files entry at index ${i}: "code" must be a string.` };
+        }
+        normalizedFiles.push({ name: record.name.trim(), code: record.code });
+      }
+      files = normalizedFiles;
     } catch (error) {
       return {
-      body: {},
-      error: t("app.deploy.error.filesParseFailed", (error as Error).message),
-    };
+        body: {},
+        error: t("app.deploy.error.filesParseFailed", (error as Error).message),
+      };
     }
   }
 

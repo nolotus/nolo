@@ -1,7 +1,7 @@
 import { hasLiveShellApprovalHosts } from "../client/originShellApprovalTransport";
 import { runBelongsToDialog } from "./runDialogScope";
 import { getProcessRegistry } from "../../agent-runtime/processRegistry";
-import { getRestartBlocker, hasRestartBlockingRuns } from "./tuiRestart";
+import { getRestartBlocker, hasRestartBlockingRuns, isRestartSupported } from "./tuiRestart";
 import { listRunRecords } from "../agentRunControl";
 // ── S5 迁移：runSubmittedLine 的 slash 命令 bus 分发已从 readlineWorkspace.ts
 // 原样迁入本模块。handleTuiInput（解析 + 路由，产出 action）仍在
@@ -337,7 +337,7 @@ export async function runSubmittedSlashLine(
   if (result.action?.type === "exit") {
     if (result.action.restart) {
       const blocker = getRestartBlocker(host.state, {
-        supported: !!options.requestRestart && typeof process.execve === "function",
+        supported: !!options.requestRestart && isRestartSupported(),
         // This registry belongs to the OS process, not the displayed dialog.
         // Even another dialog's child still depends on this TUI to drain pipes;
         // owner.dialogId controls notice attribution, not restart safety.
@@ -895,6 +895,7 @@ export async function runSubmittedSlashLine(
       const pickResult = await dialogHost.run((anchor) =>
         (options.dialogPickerRunner ?? runDialogPicker)({
           env: options.env ?? process.env,
+          cwd: host.state.cwd,
           input: input as NodeJS.ReadStream,
           output: output as NodeJS.WritableStream,
           interactive: interactivePicker,
@@ -914,7 +915,11 @@ export async function runSubmittedSlashLine(
         });
         const restored = loadedTurns.slice(-MAX_TUI_HISTORY_TURNS);
         history.turns.length = 0;
-        history.toolDetails = [];
+        history.toolDetails = restored.flatMap((turn) =>
+          (turn.blocks ?? [])
+            .filter((block) => block.kind === "tool")
+            .map((block) => block.expandedContent ?? block.content),
+        );
         history.lastTurnToolDetailStart = 0;
         history.turns.push(...restored);
         history.currentRole = null;

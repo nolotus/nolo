@@ -29,6 +29,7 @@ const REASONING_MODEL_NAMES = new Set([
   "gemini-3-pro-preview",
   "gemini-3.1-pro-preview",
   "gpt-5.5-pro",
+  "gpt-6.3-astra",
   "gpt-6.2-astra",
   "gpt-6.2-sol",
   "gpt-6-astra",

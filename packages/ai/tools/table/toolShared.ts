@@ -4,6 +4,17 @@ import { DataType } from "create/types";
 import { loadTableRows } from "render/table/tableStore";
 import type { TableMeta } from "render/table/types";
 
+export const toPreviewJson = (value: unknown, maxLength = 400): string => {
+  const limit = Number.isFinite(maxLength) && maxLength > 0 ? Math.floor(maxLength) : 400;
+  try {
+    const json = JSON.stringify(value, null, 2);
+    if (json === undefined) return "undefined";
+    return json.length <= limit ? json : `${json.slice(0, limit)}\n…(已截断)…`;
+  } catch {
+    return "[无法序列化为 JSON]";
+  }
+};
+
 export const resolveTableIdentity = (
   args: { tenantId?: string; tableId?: string },
   _state?: any

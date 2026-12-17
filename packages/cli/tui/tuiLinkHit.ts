@@ -24,11 +24,21 @@ import {
   type TurnLayoutRow,
   type TurnRole,
 } from "./tuiHistory";
-import { MAX_URL_LENGTH, normalizeHttpUrl, openExternalUrl } from "./tuiUrlOpener";
+import {
+  MAX_URL_LENGTH,
+  normalizeHttpUrl,
+  normalizeLocalTarget,
+  openExternalTarget,
+  type LocalFileTarget,
+} from "./tuiUrlOpener";
 
 export type UrlHit = {
-  /** 完整 URL（软换行已还原，绝不返回半截） */
+  /** 命中的打开目标种类：网址走浏览器，文件走系统默认应用。 */
+  kind: "url" | "file";
+  /** 完整 URL 或文件原文（软换行已还原，绝不返回半截）；文件时为路径原文。 */
   url: string;
+  /** kind=file 时归一后的本地目标（绝对化已由调用方 cwd 完成）。 */
+  file?: LocalFileTarget;
   /** 命中的物理行（全局行号，与 SelectionPoint.globalRow 同坐标系） */
   globalRow: number;
   /** 命中行内 URL 覆盖的列区间 [colStart, colEnd)，cell 列、包含行前缀宽度 */
@@ -62,6 +72,13 @@ type LogicalLineGroup = {
 // eslint-disable-next-line no-control-regex
 const OSC8_TOKEN_REGEX = /^\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)$/;
 const URL_PATTERN = /https?:\/\/[^\s<>"'`\\\u0000-\u001f\u007f]+/gi;
+/**
+ * 本地文件路径候选：绝对路径、~/、./、../、file:// URI。
+ * 相对裸文件名（如 `report.pdf`）不匹配——无分隔符的短词误伤率太高，
+ * 且没有目录锚点无法可靠解析。Windows 盘符路径单独一支。
+ */
+const FILE_PATH_PATTERN =
+  /(?:file:\/\/[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+|~\/[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+|\.{1,2}\/[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+|(?<![A-Za-z0-9._~+\-])\/(?!\d+(?:\/|$))(?:[A-Za-z0-9._~+\-]+\/)+[A-Za-z0-9._~+\-]*|[A-Za-z]:\\[^\s<>\"'`\[\]\u0000-\u001f\u007f-\u009f]+)/g;
 /**
  * 句末标点：ASCII 标点/引号与中文全角句末标点（。，、！？：；）无条件剥离。
  * 中文语境里 Agent 常输出「…/api。」，不剥离就会被当成路径的一部分
@@ -206,6 +223,7 @@ export function findUrlAtRowColumn(
   rows: readonly TurnLayoutRow[],
   globalRow: number,
   screenCol: number,
+  cwd?: string,
 ): UrlHit | null {
   if (screenCol < 0 || !Number.isFinite(screenCol)) return null;
 
@@ -228,8 +246,41 @@ export function findUrlAtRowColumn(
   const clickedChar = group.chars[clickIndex]!;
   if (clickedChar.oscUrl !== null && clickedChar.oscSpanId > 0) {
     if (clickedChar.oscUrl.length > MAX_URL_LENGTH) return null;
-    const url = normalizeHttpUrl(clickedChar.oscUrl);
-    if (url === null) return null;
+    const asUrl = normalizeHttpUrl(clickedChar.oscUrl);
+    const asFile =
+      asUrl === null
+        ? normalizeLocalTarget(clickedChar.oscUrl, { cwd })
+        : null;
+    if (asUrl === null && asFile === null) return null;
+    // OSC 8 opener terminated early by BEL/control (payload truncated):
+    // the span chars belong to plain text after the break, not a link.
+    // A well-formed span's visible chars never contain C0/C1 controls.
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(clickedChar.value)) return null;
+    // Opener terminated by BEL with trailing payload junk before ST is a
+    // broken/truncated span: the tokenizer assigned the prefix URI to the
+    // following plain chars. Reject when the raw logical line contains
+    // ESC]8;;<uri>BEL<non-ST junk>ST for this URI.
+    {
+      const uriNeedle = "\x1b]8;;" + clickedChar.oscUrl + "\x07";
+      // rows carry rendered text per physical row; check the clicked row's raw text.
+      const rawRow = rows[globalRow];
+      const rawText = rawRow ? String((rawRow as { rendered?: string }).rendered ?? "") : "";
+      const at = rawText.indexOf(uriNeedle);
+      if (at !== -1) {
+        const after = rawText.slice(at + uriNeedle.length);
+        // Well-formed BEL-terminated opener goes straight to label text then closer;
+        // broken one has extra payload chars then ST (\x1b\\) before label.
+        // Heuristic: another ESC]8;; closer appears before any ST-delimited label end is
+        // indistinguishable here, so use the stricter rule: BEL-terminated opener whose
+        // payload is immediately followed by printable junk then ST counts as broken
+        // ONLY when junk contains characters that would extend the URI (no whitespace).
+        const junk = after.split("\x1b\\")[0] ?? "";
+        if (junk.length > 0 && !/^\s/.test(junk) && !junk.includes(" ")) return null;
+      }
+    }
+    const oscKind: UrlHit["kind"] = asUrl !== null ? "url" : "file";
+    const hitTarget = asUrl !== null ? asUrl : clickedChar.oscUrl;
 
     let colStart = -1;
     let colEnd = -1;
@@ -246,7 +297,9 @@ export function findUrlAtRowColumn(
     }
     if (colStart < 0) return null;
     return {
-      url,
+      kind: oscKind,
+      url: hitTarget,
+      ...(asFile !== null ? { file: asFile } : {}),
       globalRow,
       colStart,
       colEnd,
@@ -283,7 +336,53 @@ export function findUrlAtRowColumn(
     if (colStart < 0) continue;
 
     return {
+      kind: "url",
       url,
+      globalRow,
+      colStart,
+      colEnd,
+      rowStart: group.rowStart,
+      rowEnd: group.rowEnd,
+    };
+  }
+
+  // 本地文件路径：URL 未命中才看。候选必须以路径分隔符锚定（绝对/~/./../
+  // 盘符/file://），且归一后仍然包含分隔符，避免把普通单词当文件打开。
+  FILE_PATH_PATTERN.lastIndex = 0;
+  // eslint-disable-next-line no-cond-assign
+  while ((match = FILE_PATH_PATTERN.exec(group.text)) !== null) {
+    if (match[0].length === 0) {
+      FILE_PATH_PATTERN.lastIndex += 1;
+      continue;
+    }
+    const start = match.index;
+    const candidate = trimTrailingUrlJunk(match[0]);
+    if (candidate.length === 0 || candidate.length > MAX_URL_LENGTH) continue;
+    const end = start + candidate.length;
+    if (clickIndex < start || clickIndex >= end) continue;
+    // 含 URL 协议前缀的命中归 URL 分支处理（上面已扫过），这里跳过。
+    if (/^https?:\/\//i.test(candidate)) continue;
+    // 非 http 协议尾巴（ftp://host/path 的 /host/path 部分）与 URL 内段落
+    // 不当本地文件：紧邻前一个字符为字母/数字/:/ 时跳过（与 /links 同守卫）。
+    const prevChar = start > 0 ? group.text[start - 1] : "";
+    if (prevChar && /[A-Za-z0-9:\/]/.test(prevChar)) continue;
+    const file = normalizeLocalTarget(candidate, { cwd });
+    if (file === null) continue;
+    if (!/[\\/]/.test(file.filePath)) continue;
+
+    let colStart = -1;
+    let colEnd = -1;
+    for (let i = start; i < end; i += 1) {
+      const char = group.chars[i]!;
+      if (!char.visible || char.globalRow !== globalRow) continue;
+      colStart = colStart < 0 ? char.col : Math.min(colStart, char.col);
+      colEnd = Math.max(colEnd, char.col + char.width);
+    }
+    if (colStart < 0) continue;
+    return {
+      kind: "file",
+      url: candidate,
+      file,
       globalRow,
       colStart,
       colEnd,
@@ -436,7 +535,8 @@ export function openVisibleUrlAtScreen(
   screenRow: number,
   screenCol: number,
   visibleHeight: number,
-  openUrl: (url: string) => boolean = (url) => openExternalUrl(url),
+  openUrl: (url: string) => boolean = (url) => openExternalTarget(url),
+  cwd?: string,
 ): boolean {
   if (screenRow < 0 || screenCol < 0) return false;
   // fail-closed：视口高度非法（NaN/0/负数）时没有任何屏幕行可命中。
@@ -444,7 +544,7 @@ export function openVisibleUrlAtScreen(
   if (screenRow >= visibleHeight) return false;
   const rows = buildHistoryLayoutRows(history, contentWidth);
   const globalRow = scrollTop + screenRow;
-  const hit = findUrlAtRowColumn(rows, globalRow, screenCol);
+  const hit = findUrlAtRowColumn(rows, globalRow, screenCol, cwd);
   if (hit) {
     openUrl(hit.url);
     return true;

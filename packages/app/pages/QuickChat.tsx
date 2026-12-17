@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useUserPreference } from "app/settings/userPreferencesStore";
 // file: packages/app/pages/QuickChat.tsx
 import React, { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +39,10 @@ import {
   type QuickChatMode,
   type QuickChatSpecialistSkillSlug,
 } from "./quickChatFlow";
-import type { QuickChatSubmission } from "./QuickChatRuntime";
+import type {
+  QuickChatPrefillRequest,
+  QuickChatSubmission,
+} from "./QuickChatRuntime";
 import { prewarmPageLoader } from "render/page/pageLoaderPreload";
 import { shouldDeferEnterForIme } from "app/utils/ime";
 import { useSmoothTextareaHeight } from "app/hooks/useSmoothTextareaHeight";
@@ -308,6 +312,8 @@ interface QuickChatProps {
   spaceId?: string;
   /** `/chat?launch=<slug>` 直达专职 agent（如用户菜单里的「我想反馈」）。 */
   launch?: string | null;
+  /** `/chat?prompt=<text>` 预填输入框但不自动发送（如从自动化总控台桥接调整）。 */
+  initialPrompt?: string;
 }
 
 const QuickChat: React.FC<QuickChatProps> = ({
@@ -315,12 +321,13 @@ const QuickChat: React.FC<QuickChatProps> = ({
   isEmptyState = false,
   spaceId,
   launch = null,
+  initialPrompt,
   projectAgentId = null,
   beforeComposer,
 }) => {
+  useRouteStylesheet("quick-chat.css");
   const { t, i18n } = useTranslation();
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
   const defaultAgentPreference = useUserPreference((value) => value.defaultAgentId);
   const preferredAgentName = useAppSelector((state) => {
@@ -344,6 +351,11 @@ const QuickChat: React.FC<QuickChatProps> = ({
   }, []);
   const [draft, setDraft] = useState("");
   const [submission, setSubmission] = useState<QuickChatSubmission>();
+  const prefillSeqRef = useRef(0);
+  const [prefillRequest, setPrefillRequest] = useState<QuickChatPrefillRequest | null>(null);
+  const handlePrefillConsumed = useCallback(() => {
+    setPrefillRequest(null);
+  }, []);
   // React.lazy 缓存首个 rejected import promise：chunk 404 后必须换一个新的
   // lazy 组件实例重试，否则同一组件永远重抛同一个 rejection。
   const [runtimeComponent, setRuntimeComponent] = useState(
@@ -367,7 +379,9 @@ const QuickChat: React.FC<QuickChatProps> = ({
   const handleChipClick = useCallback(
     (chip: QuickChatChipAction) => {
       if (chip.action === "download") {
-        navigate(AppRoutePaths.CLIENT_DOWNLOADS);
+        if (typeof window !== "undefined") {
+          window.location.assign(AppRoutePaths.CLIENT_DOWNLOADS);
+        }
         return;
       }
       if (chip.action === "mcp") {
@@ -376,6 +390,13 @@ const QuickChat: React.FC<QuickChatProps> = ({
         }
         return;
       }
+      if (chip.action === "prefill") {
+        prefillSeqRef.current += 1;
+        setDraft(chip.prompt);
+        setPrefillRequest({ id: prefillSeqRef.current, text: chip.prompt });
+        return;
+      }
+      setPrefillRequest(null);
       setDraft(chip.prompt);
       // 专职入口不再写死专用内置 Agent：沿用用户在输入框当前选中的 Agent
       // （无选中则由 runtime 走默认档 nolo 本体），只把「内置专职技能」作为
@@ -390,7 +411,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
       prewarmPageLoader();
       activateRuntime();
     },
-    [activateRuntime, navigate]
+    [activateRuntime]
   );
 
   /** 未登录暂存草稿时一并带回来的专职技能（登录往返恢复，消费一次）。 */
@@ -405,15 +426,35 @@ const QuickChat: React.FC<QuickChatProps> = ({
     [launch]
   );
   const hasLaunchedRef = useRef(false);
+  const restoredPendingDraftRef = useRef(false);
   // 登录回跳后恢复草稿；放在 effect 而非 state 初始化，避免 StrictMode 双调用时读取即清除导致丢失。
   useEffect(() => {
     const pending = takePendingQuickChatDraft();
     if (!pending) return;
-    if (pending.text) setDraft(pending.text);
+    if (pending.text) {
+      restoredPendingDraftRef.current = true;
+      setDraft(pending.text);
+    }
     if (pending.specialistSkillSlug) {
       setPendingSpecialistSkillSlug(pending.specialistSkillSlug);
     }
   }, []);
+  const appliedInitialPromptRef = useRef<string | null>(null);
+  useEffect(() => {
+    const trimmed = initialPrompt?.trim();
+    if (
+      !trimmed ||
+      launchSpecialist ||
+      restoredPendingDraftRef.current ||
+      appliedInitialPromptRef.current === trimmed
+    ) {
+      return;
+    }
+    appliedInitialPromptRef.current = trimmed;
+    prefillSeqRef.current += 1;
+    setDraft(trimmed);
+    setPrefillRequest({ id: prefillSeqRef.current, text: trimmed });
+  }, [initialPrompt, launchSpecialist]);
   useEffect(() => {
     if (!launchSpecialist || hasLaunchedRef.current) return;
     hasLaunchedRef.current = true;
@@ -477,6 +518,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
   const handleShellChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
     if (value.length) prewarmPageLoader();
+    setPrefillRequest(null);
     setDraft(value);
   }, []);
 
@@ -485,6 +527,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
     // 退回到当前草稿，避免 `value.trim is not a function`。
     const text = typeof value === "string" ? value : draft;
     if (!text.trim()) return;
+    setPrefillRequest(null);
     setDraft(text);
     setSubmission({ text, agentId: null });
     prewarmPageLoader();
@@ -555,6 +598,8 @@ const QuickChat: React.FC<QuickChatProps> = ({
         lastCompositionEndAtRef.current = Date.now();
       }}
       onBlur={() => { isComposingRef.current = false; }}
+      prefillRequest={prefillRequest}
+      onPrefillConsumed={handlePrefillConsumed}
       quickChatMode={quickChatMode}
       onModeChange={handleModeChange}
     />
@@ -581,6 +626,8 @@ const QuickChat: React.FC<QuickChatProps> = ({
               surface={surface}
               spaceId={spaceId}
               submission={submission}
+              prefillRequest={prefillRequest}
+              onPrefillConsumed={handlePrefillConsumed}
               pendingSpecialistSkillSlug={pendingSpecialistSkillSlug}
               isEmptyState={isEmptyState}
               pendingShellFiles={pendingShellFiles}
@@ -591,7 +638,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
           ) : shell}
         </Suspense>
       </QuickChatChunkErrorBoundary>
-      {!isCompact && <QuickChatChips onChipClick={handleChipClick} showDownload={!isDesktopApp} />}
+      {!isCompact && !isEmptyState && <QuickChatChips onChipClick={handleChipClick} showDownload={!isDesktopApp} />}
       {!isCompact && isEmptyState && <QuickChatStarterCards onSelect={handleChipClick} />}
     </div>
   );
@@ -617,6 +664,8 @@ interface QuickChatShellProps {
   onFilesSelected?: (files: File[]) => void;
   onChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  prefillRequest?: QuickChatPrefillRequest | null;
+  onPrefillConsumed?: () => void;
   quickChatMode: QuickChatMode;
   onModeChange: (mode: QuickChatMode) => void;
 }
@@ -637,6 +686,8 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
   onFilesSelected,
   onChange,
   onKeyDown,
+  prefillRequest = null,
+  onPrefillConsumed,
   quickChatMode,
   onModeChange,
 }) => {
@@ -647,6 +698,18 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
   // 占位壳与 runtime composer 共用同一套高度策略：field-sizing 自量 + wrapper 过渡。
   const { wrapRef: composerWrapRef, textareaRef: composerAreaRef } =
     useSmoothTextareaHeight({ value: draft });
+  const lastPrefillIdRef = useRef<number>(0);
+  useEffect(() => {
+    if (!prefillRequest || lastPrefillIdRef.current === prefillRequest.id) return;
+    lastPrefillIdRef.current = prefillRequest.id;
+    const el = composerAreaRef.current;
+    if (el) {
+      el.focus();
+      const end = prefillRequest.text.length;
+      el.setSelectionRange?.(end, end);
+    }
+    onPrefillConsumed?.();
+  }, [prefillRequest, onPrefillConsumed, composerAreaRef]);
 
   // 占位上传按钮：整个手势内同步触发真实 <input type=file>.click()，
   // 不依赖 runtime 异步挂载后的程序化 click。
@@ -755,6 +818,7 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
 
 type QuickChatChipAction =
   | { action: "prompt"; prompt: string }
+  | { action: "prefill"; prompt: string }
   | { action: "specialist"; skillSlug: SpecialistSkillSlug; prompt: string }
   | { action: "download" }
   | { action: "mcp" };
@@ -874,7 +938,7 @@ const QuickChatStarterCards: React.FC<{
         title: t("quickChat.starterMemoryTitle", "写下第一条长期记忆"),
         desc: t("quickChat.starterMemoryDesc", "记录你的职业、偏好与常用技术栈，以后无论换哪个模型都不用重头教。"),
         action: {
-          action: "prompt" as const,
+          action: "prefill" as const,
           prompt: t(
             "quickChat.starterMemoryPrompt",
             "请帮我把以下个人背景和沟通偏好存入长期记忆，以后跨对话和外部 AI 都按这个标准配合我："

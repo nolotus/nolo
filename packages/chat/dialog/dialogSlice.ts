@@ -349,4 +349,3 @@ export function selectCurrentDialogTokens(state: any, dialogKey?: string) {
   );
 }
 
-export const selectTotalDialogTokens = selectCurrentDialogTokens;

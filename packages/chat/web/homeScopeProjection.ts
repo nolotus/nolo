@@ -1,5 +1,5 @@
 import type { MyContentListItem } from "app/utils/myContentItems";
-import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
+import { normalizeSpaceId } from "./sidebar/normalizeSpaceId";
 import { dialogsForLocalProject } from "./homeLocalProjectDialogs";
 
 /** Home scope is a read-only list projection. Never change a Dialog's cwd here. */

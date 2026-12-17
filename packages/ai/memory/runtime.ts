@@ -2,6 +2,7 @@ import {
   buildMemoryOverlay,
   DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET,
   emptyMemoryInjectionObservation,
+  RESIDENT_MEMORY_RUNTIME_LIMIT as OVERLAY_RESIDENT_MEMORY_RUNTIME_LIMIT,
   type MemoryInjectionObservation,
 } from "./overlay";
 import { touchMemoryItemsInDb } from "./storeShared";
@@ -20,7 +21,7 @@ export const MEMORY_OVERLAY_TOKEN_BUDGET = DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
 export const DEFAULT_MEMORY_RUNTIME_OWNER_LIMIT = 20;
 export const QUERY_MEMORY_OWNER_LIMIT = 100;
 export const CORROBORATED_PROCEDURAL_RESERVE = 5;
-export const RESIDENT_MEMORY_RUNTIME_LIMIT = 10;
+export const RESIDENT_MEMORY_RUNTIME_LIMIT = OVERLAY_RESIDENT_MEMORY_RUNTIME_LIMIT;
 
 const normalizeSelectedContent = (text: string): string =>
   text
@@ -199,6 +200,8 @@ const resolveSemanticMemoryRuntime = async (input: {
   agentKey: string;
   memorySubjectId?: string | null;
   userInput: string;
+  allowedScopes?: readonly string[];
+  nowMs?: number;
   ownerLimit?: number;
   corroboratedProceduralReserve?: number;
   pureReadEmit?: (observation: MemoryVNextPureReadObservation) => void;
@@ -240,6 +243,8 @@ const resolveSemanticMemoryRuntime = async (input: {
           owners,
           userInput: input.userInput,
           maxTokens: MEMORY_OVERLAY_TOKEN_BUDGET,
+          ...(input.allowedScopes ? { allowedScopes: input.allowedScopes } : {}),
+          ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
           injectionEmit,
         });
       } catch (err) {
@@ -321,7 +326,7 @@ const resolveSemanticMemoryRuntime = async (input: {
     };
     const residentItems = candidates
       .filter((item) => item.resident === true)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
       .slice(0, RESIDENT_MEMORY_RUNTIME_LIMIT);
     const retrievalCandidates = candidates.filter((item) => item.resident !== true);
     const ranked = selectRuntimeMemoryItems(
@@ -370,29 +375,35 @@ export const resolveMemoryRuntime = async (
   input: Parameters<typeof resolveSemanticMemoryRuntime>[0] &
     MemoryRuntimeWorkContextOptions
 ): Promise<MemoryRuntimeResolution> => {
-  const resolution = await resolveSemanticMemoryRuntime(input);
-  if ((input.workContext ?? "scope") === "off") return resolution;
-  if (!input.db || !input.userId || !input.dialogId) return resolution;
+  const shouldRecallWorkContext =
+    (input.workContext ?? "scope") !== "off" &&
+    Boolean(input.db && input.userId && input.dialogId);
+  if (!shouldRecallWorkContext) {
+    return resolveSemanticMemoryRuntime(input);
+  }
 
   const trimmedUserInput = input.userInput?.trim().slice(0, 200);
-  const recall = await recallWorkContextBlock({
-    db: input.db,
-    owner: { ownerType: "user", ownerId: input.userId },
-    spaceId: input.workContextSpaceId ?? input.spaceId ?? null,
-    dialogId: input.dialogId,
-    ...(trimmedUserInput ? { relatedQuery: trimmedUserInput } : {}),
-    ...(input.workContextLimit ? { limit: input.workContextLimit } : {}),
-  }).catch((error: unknown) => ({
-    status: "error" as const,
-    block: null,
-    items: [],
-    totalActive: 0,
-    hasMore: false,
-    omittedCount: 0,
-    truncated: false,
-    tokens: 0,
-    error: error instanceof Error ? error.message : String(error),
-  }));
+  const [resolution, recall] = await Promise.all([
+    resolveSemanticMemoryRuntime(input),
+    recallWorkContextBlock({
+      db: input.db,
+      owner: { ownerType: "user", ownerId: input.userId! },
+      spaceId: input.workContextSpaceId ?? input.spaceId ?? null,
+      dialogId: input.dialogId!,
+      ...(trimmedUserInput ? { relatedQuery: trimmedUserInput } : {}),
+      ...(input.workContextLimit ? { limit: input.workContextLimit } : {}),
+    }).catch((error: unknown) => ({
+      status: "error" as const,
+      block: null,
+      items: [],
+      totalActive: 0,
+      hasMore: false,
+      omittedCount: 0,
+      truncated: false,
+      tokens: 0,
+      error: error instanceof Error ? error.message : String(error),
+    })),
+  ]);
   try {
     input.workContextEmit?.(recall);
   } catch {

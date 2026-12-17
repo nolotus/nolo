@@ -1,6 +1,5 @@
 /* ── ShareImportPage ─────────────────────────────────── */
 
-.ShareImportPage-root { max-width: 900px; margin: 0 auto; padding: 32px 20px; }
           .ShareImportPage-errorCard {
             border: 1px solid var(--border);
             border-radius: var(--radius-xl);
@@ -233,12 +232,6 @@
           cursor: not-allowed;
         }
 
-        .ShareImportPage-header p {
-          margin: 0 0 16px;
-          color: var(--textSecondary);
-          font-size: var(--fontSize-base);
-          line-height: var(--leading-relaxed);
-        }
         .ShareImportPage-dialog {
           max-width: 760px;
           margin: 0 auto;
@@ -314,14 +307,6 @@
           margin: 0;
           font-size: var(--fontSize-base);
           color: var(--textSecondary);
-        }
-        .ShareImportPage-imageContainer {
-          text-align: center;
-          padding: 24px 0;
-        }
-        .ShareImportPage-image {
-          max-width: 100%;
-          border-radius: var(--radius-lg);
         }
         @media (max-width: 768px) {
           .ShareImportPage-topBar--doc {

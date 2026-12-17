@@ -1,4 +1,5 @@
 import { UNCLASSIFIED_MCP_CALL_TOOL } from "./agentRunIsolation";
+import { UNATTENDED_INTERACTIVE_TOOL_NAMES } from "./unattendedCharterState";
 import { canonicalizeToolName } from "./toolNameAliases";
 import { isRecord } from "core/isRecord";
 import { isOwnedAgentKey } from "core/prefix";
@@ -131,6 +132,17 @@ export function resolveReadOnlyToolConstraints(
   return {
     blockedToolNames: [
       ...HIGH_RISK_MUTATION_TOOL_NAMES,
+      ...(additionalBlockedTools ?? []),
+    ],
+  };
+}
+
+export function resolveUnattendedToolConstraints(
+  additionalBlockedTools?: readonly string[],
+): ToolSurfaceConstraints {
+  return {
+    blockedToolNames: [
+      ...UNATTENDED_INTERACTIVE_TOOL_NAMES,
       ...(additionalBlockedTools ?? []),
     ],
   };

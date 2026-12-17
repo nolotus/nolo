@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "app-contracts/routing";
 import { useTranslation } from "app-contracts/i18n/react";
 import { toast } from "app-contracts/toast"
@@ -24,13 +24,24 @@ export const useCreateTable = (options?: UseCreateTableOptions) => {
     const { t } = useTranslation();
     const userId = useUserId();
     const [isCreating, setIsCreating] = useState(false);
+    const creatingRef = useRef(false);
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
     const createNewTable = useCallback(async ({ spaceId, categoryId, onCreated }: CreateNewTableParams = {}) => {
+        if (creatingRef.current) return;
         if (!userId) {
             toast.error(t("space:userNotFound", "未找到用户信息，无法创建表格"));
             return;
         }
 
+        creatingRef.current = true;
         setIsCreating(true);
         try {
             // 1. 创建表格 Meta
@@ -69,7 +80,10 @@ export const useCreateTable = (options?: UseCreateTableOptions) => {
             console.error("Failed to create table:", error);
             toast.error(t("space:createFailed", "创建表格失败"));
         } finally {
-            setIsCreating(false);
+            creatingRef.current = false;
+            if (mountedRef.current) {
+                setIsCreating(false);
+            }
         }
     }, [dispatch, navigate, userId, t, onSuccess]);
 

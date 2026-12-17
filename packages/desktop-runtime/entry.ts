@@ -17,7 +17,7 @@ export { ensureNativeHostForDetectedBrowsers } from "./handlers/desktopChromeNat
 
 const HTTP_PORT = Number(process.env.HTTP_PORT ?? 80);
 const HTTP_HOST = process.env.PLATFORM_SERVER_HOST ?? "127.0.0.1";
-const publicDir = process.env.NOLO_PUBLIC_DIR ?? join(process.cwd(), "public");
+const publicDir = resolve(process.env.NOLO_PUBLIC_DIR ?? join(process.cwd(), "public"));
 
 /**
  * esBuild 从不产出 index.html —— HTML 壳由服务端动态生成（与私有仓库 SSR 链路一致）。
@@ -197,7 +197,10 @@ export const bootstrapServer = async (): Promise<void> => {
       prewarmDesktopRuntimeRoutes();
     }, PREWARM_DELAY_MS);
     prewarmTimer.unref?.();
-  })();
+  })().catch((error) => {
+    bootPromise = null;
+    throw error;
+  });
 
   return bootPromise;
 };

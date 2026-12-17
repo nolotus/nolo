@@ -1,6 +1,7 @@
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CircleAlert as LuCircleAlert, CircleCheck as LuCircleCheck, LogIn as LuLogIn, UserPlus as LuUserPlus } from "lucide-react";
+import { isAbortError } from "core/abortError";
 import { authRoutes as authApiRoutes } from "core/authRoutes";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { useCurrentUser, useToken } from "identity";
@@ -88,6 +89,7 @@ export default function SpaceInvite() {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const loadInvite = async () => {
       if (!inviteToken) {
         setError("缺少空间邀请 token。");
@@ -104,6 +106,7 @@ export default function SpaceInvite() {
         const statusPath = `${authApiRoutes.users.spaceInviteStatus.createPath()}?token=${encodeURIComponent(inviteToken)}`;
         const response = await fetch(`${serverUrl}${statusPath}`, {
           method: authApiRoutes.users.spaceInviteStatus.method,
+          signal: controller.signal,
         });
         const payload = await readPayload(response);
         if (!response.ok) {
@@ -114,7 +117,8 @@ export default function SpaceInvite() {
           setError(null);
         }
       } catch (err: any) {
-        if (active) setError(err?.message || "读取邀请失败。");
+        if (!active || controller.signal.aborted || isAbortError(err)) return;
+        setError(err?.message || "读取邀请失败。");
       } finally {
         if (active) setLoading(false);
       }
@@ -123,6 +127,7 @@ export default function SpaceInvite() {
     loadInvite();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [inviteToken, serverUrl]);
 

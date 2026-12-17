@@ -29,6 +29,7 @@ const ModeToggle: React.FC<ModeToggleProps> = ({
     >
       {/* 滑块背景轨道（语义类名保留给 theme-ui.css 的 dark 覆盖） */}
       <div
+        aria-hidden="true"
         className={`mode-toggle__slider ${stylex.props(modeToggleStyles.slider, isEdit && modeToggleStyles.sliderEdit).className ?? ""}`}
       />
 
@@ -42,6 +43,7 @@ const ModeToggle: React.FC<ModeToggleProps> = ({
         onClick={() => onChange(false)}
         disabled={disabled}
         type="button"
+        aria-pressed={!isEdit}
         aria-label="阅读模式"
         title="阅读模式"
       >
@@ -58,6 +60,7 @@ const ModeToggle: React.FC<ModeToggleProps> = ({
         onClick={() => onChange(true)}
         disabled={disabled}
         type="button"
+        aria-pressed={isEdit}
         aria-label="编辑模式"
         title="编辑模式"
       >

@@ -8,6 +8,7 @@
 // need these selectors — including headless CLI/agent code paths — do not pull
 // React/Redux into their static module graph.
 
+import { toTimestampMs } from "core/timestamp";
 import { selectEntities } from "database/dbSlice";
 import { createSpaceKey } from "./spaceKeys";
 import {
@@ -17,8 +18,8 @@ import {
 } from "./spaceCurrentStore";
 import type { SpaceData } from "app-contracts/types";
 
-const getSpaceUpdatedAt = (space: any): number =>
-  space ? Number(space.updatedAt) || 0 : 0;
+export const getSpaceUpdatedAt = (space: SpaceData | null | undefined): number =>
+  space ? toTimestampMs((space as { updatedAt?: unknown }).updatedAt) : 0;
 
 /**
  * Resolve current space with entity fallback.

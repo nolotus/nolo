@@ -1,6 +1,7 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 import "./AgentInboxPage.css";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "app-contracts/routing";
 import { ArrowLeft as LuArrowLeft, Inbox as LuInbox, Mail as LuMail, RefreshCw as LuRefreshCw, Trash2 as LuTrash2, X as LuX } from "lucide-react";
 import { useAppSelector } from "app/store";
@@ -61,6 +62,7 @@ const isEmailRecord = (value: unknown): value is EmailRecord =>
   isRecord(value) && typeof value.subject === "string";
 
 const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
+  useRouteStylesheet("workspace-pages.css");
   const params = useParams() as Record<string, string | undefined>;
   const agentPageKey = params.agentPageKey;
   const agentKey =
@@ -92,6 +94,16 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
   const [selectedEmail, setSelectedEmail] = useState<EmailRecord | null>(null);
   const [adaptDarkEmail, setAdaptDarkEmail] = useState(true);
   const [themePalette, setThemePalette] = useState<EmailThemePalette>(() => readDocumentEmailPalette());
+  const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
@@ -112,6 +124,7 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
   );
 
   const loadInbox = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     if (!primaryMailbox) return;
     if (!agentAuthorityServer || !token) {
       setInboxError("请先登录后再查看收件箱。");
@@ -127,6 +140,7 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
         agentId: agentKey,
         limit: 50,
       });
+      if (!mountedRef.current || gen !== loadGenRef.current) return;
       const rows = Array.isArray(payload) ? payload.filter(isEmailRecord) : [];
       setEmails(rows);
       setSelectedEmail((prev) => {
@@ -136,10 +150,13 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
         return rows[0] ?? null;
       });
     } catch (error: unknown) {
+      if (!mountedRef.current || gen !== loadGenRef.current) return;
       setInboxError(toErrorMessage(error));
       setEmails([]);
     } finally {
-      setInboxLoading(false);
+      if (mountedRef.current && gen === loadGenRef.current) {
+        setInboxLoading(false);
+      }
     }
   }, [agentAuthorityServer, agentKey, primaryMailbox, token]);
 
@@ -154,6 +171,7 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
           token,
           dbKey: target.dbKey,
         });
+        if (!mountedRef.current) return;
         setEmails((prev) => {
           const idx = prev.findIndex((m) => m.dbKey === target.dbKey);
           const next = prev.filter((m) => m.dbKey !== target.dbKey);
@@ -164,9 +182,12 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
           return next;
         });
       } catch (error: unknown) {
+        if (!mountedRef.current) return;
         setActionError(`删除失败：${toErrorMessage(error)}`);
       } finally {
-        setDeletingKey(null);
+        if (mountedRef.current) {
+          setDeletingKey(null);
+        }
       }
     },
     [agentAuthorityServer, deletingKey, token]
@@ -176,6 +197,18 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
     if (!primaryMailbox) return;
     void loadInbox();
   }, [loadInbox, primaryMailbox]);
+
+  const selectedBody = useMemo(
+    () => (selectedEmail ? resolveEmailBody(selectedEmail) : null),
+    [selectedEmail]
+  );
+  const themedHtmlSrcDoc = useMemo(() => {
+    if (selectedBody?.kind !== "html") return null;
+    return buildThemedEmailSrcDoc(selectedBody.content, {
+      ...themePalette,
+      adaptDarkColors: adaptDarkEmail,
+    });
+  }, [adaptDarkEmail, selectedBody, themePalette]);
 
   if (!agentKey) {
     return (
@@ -196,14 +229,6 @@ const AgentInboxPage = ({ agentKey: agentKeyProp }: AgentInboxPageProps) => {
   }
 
   const agentName = asOptionalTrimmedString(item?.name) ?? agentKey;
-  const selectedBody = selectedEmail ? resolveEmailBody(selectedEmail) : null;
-  const themedHtmlSrcDoc = useMemo(() => {
-    if (selectedBody?.kind !== "html") return null;
-    return buildThemedEmailSrcDoc(selectedBody.content, {
-      ...themePalette,
-      adaptDarkColors: adaptDarkEmail,
-    });
-  }, [adaptDarkEmail, selectedBody, themePalette]);
 
   return (
     <div className="agent-inbox-page">

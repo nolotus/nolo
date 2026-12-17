@@ -1,9 +1,6 @@
-import { useEffect, useState } from "react";
-import { useLocation } from "app-contracts/routing";
 import { getIsDesktopApp } from "app-contracts/env";
 import {
   DESKTOP_FOLDER_PROJECTS_KEY,
-  DESKTOP_FOLDER_SELECTION_EVENT,
   readDesktopFolderProjects,
   readSelectedDesktopFolderProject,
   readDialogProjectId,
@@ -157,41 +154,4 @@ export function linkContentToProject(
   return updateDesktopProject(storage, projectId, {
     linkedContentKeys: [...existingKeys, contentKey],
   });
-}
-
-export function useActiveProjectScope(options?: {
-  projectScopeId?: string | null;
-  isDesktop?: boolean;
-}): DesktopFolderProject | null {
-  const location = useLocation();
-  const [activeProject, setActiveProject] = useState<DesktopFolderProject | null>(() => {
-    return resolveActiveProjectScope({
-      location,
-      projectScopeId: options?.projectScopeId,
-      isDesktop: options?.isDesktop,
-    });
-  });
-
-  useEffect(() => {
-    const update = () => {
-      setActiveProject(
-        resolveActiveProjectScope({
-          location,
-          projectScopeId: options?.projectScopeId,
-          isDesktop: options?.isDesktop,
-        }),
-      );
-    };
-    update();
-    if (typeof window !== "undefined") {
-      window.addEventListener(DESKTOP_FOLDER_SELECTION_EVENT, update);
-      window.addEventListener("storage", update);
-      return () => {
-        window.removeEventListener(DESKTOP_FOLDER_SELECTION_EVENT, update);
-        window.removeEventListener("storage", update);
-      };
-    }
-  }, [location.pathname, location.search, options?.projectScopeId, options?.isDesktop]);
-
-  return activeProject;
 }

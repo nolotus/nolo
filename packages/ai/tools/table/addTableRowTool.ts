@@ -3,7 +3,7 @@
 import { isRecord } from "core/isRecord";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { addRow } from "render/table/tableStore";
-import { resolveTableIdentity, loadTableMetaOrThrow } from "./toolShared";
+import { resolveTableIdentity, loadTableMetaOrThrow, toPreviewJson } from "./toolShared";
 
 /**
  * [Schema] addTableRow：在指定表中新增一行数据
@@ -59,16 +59,6 @@ type AddTableRowArgs = {
 type AddTableRowResult = {
     rawData: any;
     displayData: string;
-};
-
-const toPreviewJson = (value: unknown, maxLength = 400): string => {
-    try {
-        const json = JSON.stringify(value, null, 2);
-        if (json.length <= maxLength) return json;
-        return `${json.slice(0, maxLength)}\n…(已截断)…`;
-    } catch {
-        return "[无法序列化为 JSON]";
-    }
 };
 
 const RESERVED_ARG_KEYS = new Set(["tenantId", "tableId", "values"]);

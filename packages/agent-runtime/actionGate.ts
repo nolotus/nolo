@@ -110,3 +110,16 @@ function readTitleParams(
 export type HostConfirmDecision =
   | boolean
   | { approved: boolean; hostResult?: AgentRuntimeToolResult };
+
+/**
+ * Workflow-level confirm actions whose approval is strictly scoped to that
+ * specific workflow/charter and MUST NEVER persist permanent local permission
+ * grants (e.g. `/auto local`).
+ */
+export const WORKFLOW_CONFIRM_ACTIONS = [
+  "goal_charter",
+  "boost_budget_escalation",
+] as const;
+
+export type WorkflowConfirmAction = (typeof WORKFLOW_CONFIRM_ACTIONS)[number];
+

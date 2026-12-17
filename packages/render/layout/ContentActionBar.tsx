@@ -4,7 +4,6 @@ import {
   MessageCircle as LuMessageCircle,
   Ellipsis as LuEllipsis,
   History as LuHistory,
-  Star as LuStar,
   Share2 as LuShare2,
   Trash2 as LuTrash2,
   Info as LuInfo,
@@ -103,31 +102,6 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
               </button>
             )}
 
-            {s.showFavoriteButton && (
-              <button
-                type="button"
-                className={`topbar__more-item ${s.isFavorited ? "is-active" : ""}`}
-                onClick={(event) => {
-                  s.setIsMobileOverflowOpen(false);
-                  void s.toggleFavoriteOnPage(event);
-                }}
-                role="menuitem"
-              >
-                <LuStar
-                  size={16}
-                  style={{
-                    fill: s.isFavorited ? "currentColor" : "none",
-                  }}
-                  aria-hidden="true"
-                />
-                <span>
-                  {s.isFavorited
-                    ? t("unfavoriteContent", "取消收藏")
-                    : t("favoriteContent", "收藏")}
-                </span>
-              </button>
-            )}
-
             {s.showTableShareInOverflow ? (
               <TableTopbarOverflowContent
                 shareStatusText={s.tableShareActions.shareStatusText}
@@ -159,7 +133,7 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
 
             {s.deleteContext && s.deleteKey && (
               <>
-                {(s.canEditPageContent || s.showFavoriteButton || s.showTableShareInOverflow || s.showShareButton) && (
+                {(s.canEditPageContent || s.showTableShareInOverflow || s.showShareButton) && (
                   <div className="topbar__more-divider" />
                 )}
                 <button
@@ -221,7 +195,6 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
             currentDialog={s.currentDialog}
             showShareButton={s.showShareButton}
             canDelete={!!(s.deleteContext && s.deleteKey)}
-            showFavorite={s.showContentFavoriteButton}
             onShare={s.handleOpenShare}
             onDelete={s.handleOpenDeleteConfirm}
           />
@@ -294,8 +267,8 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
       <Tooltip
         content={
           s.isObjectAssistantOpen
-            ? s.objectAssistantLabels.hide
-            : s.objectAssistantLabels.open
+            ? s.objectAssistantLabels.hideTooltip
+            : s.objectAssistantLabels.openTooltip
         }
         placement="bottom"
       >
@@ -303,6 +276,7 @@ const ContentActionBar: React.FC<ContentActionBarProps> = ({
           type="button"
           className={`topbar__button topbar__button--sidechat ${s.isObjectAssistantOpen ? "is-active" : ""}`}
           onClick={s.handleToggleObjectAssistant}
+          aria-keyshortcuts={s.isMac ? "Meta+J" : "Control+J"}
           aria-label={
             s.isObjectAssistantOpen
               ? s.objectAssistantLabels.hide

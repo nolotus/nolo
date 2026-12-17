@@ -20,7 +20,10 @@
     "bindingHint": "Google mit dem aktuellen Konto verknüpfen. Konten werden niemals automatisch anhand der E-Mail-Adresse zusammengeführt.",
     "failed": "Die Google-Anmeldung konnte nicht abgeschlossen werden. Das aktuelle Konto wurde nicht gewechselt. Bitte erneut versuchen.",
     "back": "Zurück zum Konto",
-    "revokeDescription": "Mit Google ohne Passwort bestätigen. Bestehende Sitzungen werden widerrufen; Google bleibt verknüpft. Danach erneut anmelden."
+    "revokeDescription": "Mit Google ohne Passwort bestätigen. Bestehende Sitzungen werden widerrufen; Google bleibt verknüpft. Danach erneut anmelden.",
+    "existingEmailTitle": "Neues Google-Konto erstellt",
+    "existingEmailNotice": "Diese E-Mail-Adresse ist bereits mit einem anderen bestehenden Konto verknüpft. Durch die Anmeldung mit Google wurde ein separates neues Konto erstellt, ohne Daten oder Guthaben zusammenzuführen. Um Ihr bisheriges Konto zu nutzen, melden Sie sich ab, loggen Sie sich mit Ihrem ursprünglichen Benutzernamen und Passwort ein und verknüpfen Sie Google in den Sicherheitseinstellungen. Erinnerungs-E-Mails des alten Kontos können Sie ohne Anmeldung über den Link am Ende der E-Mail abbestellen.",
+    "existingEmailContinue": "Mit neuem Konto fortfahren"
   },
   "all_sources": "Alle Quellen",
   "source_platform": "Plattform-Abrechnung",

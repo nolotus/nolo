@@ -1,5 +1,5 @@
 /** Shared management contract only. No secrets, storage, transports or execution grants. */
-import { clonePlainValue } from "./clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 export const PLUGIN_MANAGEMENT_TOOL_NAMES = ["listPlugins", "setPluginEnabled", "configurePlugin", "diagnosePlugin"] as const;
 export type PluginManagementToolName = typeof PLUGIN_MANAGEMENT_TOOL_NAMES[number];
 export const PLUGIN_KINDS = ["data-source", "system-capability", "cloud", "mcp"] as const;

@@ -97,12 +97,6 @@ export function resolveDesktopManifestTruthBase(): string {
   return DESKTOP_RELEASE_MANIFEST_TRUTH_BASE;
 }
 
-export function resolveDesktopReleasePublicBase(
-  channel: DesktopReleaseChannel,
-): string {
-  return DESKTOP_RELEASE_PUBLIC_DOWNLOAD_BASES[channel];
-}
-
 export function resolveDesktopReleaseManifestRemoteUrl(
   channel: DesktopReleaseChannel,
 ): string {
@@ -124,8 +118,20 @@ export function isDesktopReleaseChannel(value: unknown): value is DesktopRelease
   return value === "alpha" || value === "stable";
 }
 
-export function isDesktopReleasePlatform(value: unknown): value is DesktopReleasePlatform {
-  return value === "windows" || value === "linux" || value === "macos";
+function isValidHttpArtifactUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function isNonNegativeFiniteSize(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 export function normalizeDesktopReleaseManifest(
@@ -144,15 +150,17 @@ export function normalizeDesktopReleaseManifest(
   for (const platform of ["windows", "linux", "macos"] as const) {
     const artifact = manifest.artifacts[platform];
     if (!artifact || typeof artifact !== "object") continue;
-    if (typeof artifact.url !== "string" || typeof artifact.size !== "number") continue;
+    if (!isValidHttpArtifactUrl(artifact.url) || !isNonNegativeFiniteSize(artifact.size)) {
+      continue;
+    }
     let updateMeta: DesktopReleaseUpdateMeta | undefined;
     const rawUpdateMeta = (artifact as Record<string, unknown>).updateMeta;
     if (
       rawUpdateMeta &&
       typeof rawUpdateMeta === "object" &&
-      typeof (rawUpdateMeta as Record<string, unknown>).url === "string" &&
+      isValidHttpArtifactUrl((rawUpdateMeta as Record<string, unknown>).url) &&
       typeof (rawUpdateMeta as Record<string, unknown>).sha256 === "string" &&
-      typeof (rawUpdateMeta as Record<string, unknown>).size === "number" &&
+      isNonNegativeFiniteSize((rawUpdateMeta as Record<string, unknown>).size) &&
       typeof (rawUpdateMeta as Record<string, unknown>).version === "string" &&
       typeof (rawUpdateMeta as Record<string, unknown>).hash === "string"
     ) {

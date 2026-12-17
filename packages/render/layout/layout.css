@@ -526,21 +526,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
    TopBar
    ============================================================================= */
 
-/* Scroll-driven topbar bottom fade: soft edge at top of page, solid edge when scrolled */
-@property --topbar-fade-stop {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 68%;
-}
-@keyframes topbar-fade-settle {
-  from { --topbar-fade-stop: 68%; }
-  to   { --topbar-fade-stop: 100%; }
-}
-:root {
-  --topbar-blur: 0px;
-  --topbar-bg-opacity: 100%;
-}
-
 .TopBar__home {
   display: flex;
   align-items: center;
@@ -598,12 +583,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
 @keyframes topbarAuthPlaceholderShimmer {
   0% { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
-}
-
-.topbar--scrolled {
-  border-bottom-color: var(--borderSubtle);
-  /* 减轻了原有的厚重长阴影，避免在 Windows 下视觉上严重遮挡下方内容 */
-  box-shadow: 0 1px 2px var(--shadowLight);
 }
 
 .topbar__user-area {
@@ -697,12 +676,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   background: var(--backgroundHover);
   color: var(--text);
   border-color: var(--borderHover, var(--border));
-}
-
-.topbar__space-filters {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: min(100%, 920px);
 }
 
 .topbar__dialog-slot {
@@ -962,9 +935,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
     display: none;
   }
 
-  .topbar__space-filters {
-    max-width: none;
-  }
   .topbar__actions { gap: var(--space-2); }
   .topbar__save-button { display: none; }
   .topbar__button--sidechat,
@@ -1316,34 +1286,7 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   }
 }
 
-/* 统一弹窗体系 - quartile.out 曲线赋予内容“生命感” */
-.topbar-dropdown {
-  position: absolute; top: calc(100% + 10px); right: 0; min-width: 215px;
-  padding: var(--popover-pad); border-radius: var(--popover-radius);
-  background: var(--popover-bg);
-  backdrop-filter: blur(var(--popover-blur)) saturate(1.8); -webkit-backdrop-filter: blur(var(--popover-blur)) saturate(1.8);
-  border: 1px solid var(--popover-border);
-  box-shadow: var(--popover-shadow);
-  transform-origin: top right;
-  opacity: 0; visibility: hidden; transform: translateY(calc(var(--popover-travel) * -1)) scale(0.97);
-  transition:
-    opacity var(--popover-duration) var(--popover-ease),
-    transform var(--popover-duration) var(--popover-ease),
-    visibility var(--popover-duration);
-  z-index: var(--z-dropdown, 1000); pointer-events: none;
-}
-.topbar-dropdown--open,
-.topbar-dropdown[data-open] { opacity: 1; visibility: visible; transform: translateY(0) scale(1); pointer-events: auto; }
-.topbar-dropdown[data-closed] { opacity: 0; visibility: hidden; transform: translateY(calc(var(--popover-travel) * -1)) scale(0.97); pointer-events: none; }
-
 @media (prefers-reduced-motion: reduce) {
-  .topbar-dropdown {
-    transition: opacity 0.1s linear, visibility 0.1s linear;
-  }
-  .topbar-dropdown,
-  .topbar-dropdown[data-closed] {
-    transform: none;
-  }
   .topbar__more-panel,
   .topbar__app-info-panel,
   .topbar__app-menu {
@@ -1375,18 +1318,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.topbar-user-menu__username--link {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.topbar-user-menu__username--link:hover {
-  color: var(--primary);
 }
 .topbar-user-menu__email {
   max-width: 100%;
@@ -1560,18 +1491,7 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
   max-width: 156px;
 }
 
-.topbar-user-menu__item--subtle {
-  justify-content: space-between;
-}
-
-.topbar-user-menu__item--subtle svg {
-  flex-shrink: 0;
-  color: var(--textTertiary);
-}
-
 @media (max-width: 768px) {
-  .topbar-dropdown { right: -6px; min-width: 195px; }
-
   .topbar-notification__mark-all {
     margin-left: 0;
     width: 100%;
@@ -1674,10 +1594,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
    CreateMenuButton
    ============================================================================= */
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes popIn {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
 
 .create-menu { position: relative; display: inline-flex; }
 .create-menu--sidebar-wide { width: 100%; }
@@ -1894,31 +1810,6 @@ html[data-nolo-desktop="1"] .MainLayout__sidebarContent::-webkit-scrollbar {
     padding: 6px 8px;
   }
 
-  .topbar__app-btn--open {
-    color: var(--primary);
-  }
-
-  .topbar__app-btn--open:hover {
-    background: color-mix(in srgb, var(--primary) 10%, transparent);
-    color: var(--primary);
-  }
-
-  .topbar__app-btn--delete {
-    color: var(--textTertiary);
-  }
-
-  .topbar__app-btn--delete:hover {
-    color: var(--error, #ef4444);
-    background: color-mix(in srgb, var(--error, #ef4444) 10%, transparent);
-  }
-
-  .topbar__app-btn--delete.is-confirm {
-    color: var(--error, #ef4444);
-    background: color-mix(in srgb, var(--error, #ef4444) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--error, #ef4444) 40%, transparent);
-    gap: 5px;
-  }
-
   /* 信息浮层 */
   .topbar__app-info-wrap {
     position: relative;
@@ -2114,9 +2005,43 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(*) {
   animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Home first-send composer only: center -> bottom in 280ms (global groups stay 340ms). */
+/* Home first-send composer: smooth ease-out morph without stretching inner text/icons. */
+@keyframes vt-composer-clip-radius {
+  from {
+    border-radius: var(--radius-md, 12px);
+  }
+  to {
+    border-radius: var(--radius-xl, 24px);
+  }
+}
+
 html[data-nolo-route-view-transition="1"]::view-transition-group(quick-chat-composer) {
-  animation-duration: 280ms;
+  animation-duration: 250ms;
+  animation-timing-function: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  overflow: clip;
+}
+
+html[data-nolo-route-view-transition="1"]::view-transition-image-pair(quick-chat-composer) {
+  overflow: clip;
+  animation: 250ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both vt-composer-clip-radius;
+}
+
+html[data-nolo-route-view-transition="1"]::view-transition-old(quick-chat-composer) {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: left top;
+  mix-blend-mode: normal;
+  animation: 110ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both vt-content-fade-out;
+}
+
+html[data-nolo-route-view-transition="1"]::view-transition-new(quick-chat-composer) {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: left top;
+  mix-blend-mode: normal;
+  animation: 250ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both vt-content-fade-in;
 }
 
 html[data-nolo-route-view-transition="1"]::view-transition-group(main-content) {
@@ -2204,86 +2129,8 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   background: var(--hl-paper);
 }
 
-.topbar--guest-nature,
-.topbar--guest-nature.topbar--scrolled {
-  border-bottom-color: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  /* First frame before the tone hook measures; then overridden inline. */
-  background: var(--hl-sky-top);
-  transition: background-color 240ms ease;
-}
-
-.topbar--guest-nature .TopBar__home {
-  width: auto;
-  height: auto;
-  gap: 8px;
-  padding: 4px 8px 4px 4px;
-  color: var(--hl-blue);
-  background: transparent;
-}
-
-.topbar--guest-nature .TopBar__home.is-active,
-.topbar--guest-nature .TopBar__home:hover {
-  color: var(--hl-blue);
-  background: transparent;
-}
-
-.topbar--guest-nature .TopBar__brand-name {
-  color: var(--hl-ink);
-  font-family: var(--font-sans);
-  font-weight: 600;
-  font-size: 18px;
-  letter-spacing: -0.02em;
-}
-
-.topbar--guest-nature .topbar__nav-link,
-.topbar--guest-nature .topbar__nav-link--download-cta {
-  color: var(--hl-nav);
-  background: transparent;
-  border-color: transparent;
-  font-weight: 500;
-}
-
-.topbar--guest-nature .topbar__nav-link:hover {
-  color: var(--hl-ink);
-  background: var(--hl-ghost);
-}
-
-.topbar--guest-nature .topbar__nav-icon {
-  display: none;
-}
-
-/* Login link: NavListItem's active state is the app's primary blue (that
- * was the lone bright pill on /login). On guest nature pages it reads like
- * the other nav links in landing ink; the current page gets only a quiet
- * ghost wash. !important is needed because StyleX boosts its atomic rules
- * with :not(#\#) x3 — scoped to this one hook, nothing else. */
 .topbar__guest-login {
   display: contents;
-}
-
-.topbar--guest-nature .topbar__guest-login > a {
-  color: var(--hl-nav) !important;
-  background: transparent !important;
-  border-radius: 999px !important;
-  font-weight: 500 !important;
-}
-
-.topbar--guest-nature .topbar__guest-login > a > span {
-  color: var(--hl-nav) !important;
-}
-
-.topbar--guest-nature .topbar__guest-login > a:hover,
-.topbar--guest-nature .topbar__guest-login.is-current > a {
-  color: var(--hl-ink) !important;
-  background: var(--hl-ghost) !important;
-}
-
-.topbar--guest-nature .topbar__guest-login > a:hover > span,
-.topbar--guest-nature .topbar__guest-login.is-current > a > span {
-  color: var(--hl-ink) !important;
 }
 
 /* Under the landing the scroll area shows paper, not the app canvas color. */
@@ -2377,20 +2224,6 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   padding: 3px 8px;
   outline: none;
   min-width: 140px;
-}
-
-/* Nav V2 desktop: sidebar toggle folds Context, not the persistent Rail. */
-@media (min-width: 769px) {
-  .MainLayout__sidebar--rail-only .MainLayout__sidebarContent {
-    min-width: 0;
-    /* 只锁横向：矮视口（小窗/放大缩放）下 Rail 列必须仍可纵向滚动，
-       否则底部的通知/设置/头像会被裁掉且无法到达。 */
-    overflow-x: hidden;
-    overflow-y: auto;
-  }
-  .MainLayout__sidebar--rail-only .navigation-v2-context { display: none; }
-  .MainLayout__sidebar--rail-only .navigation-v2-shell { width: var(--navigation-rail-width, 52px); min-width: 0; }
-  .MainLayout__sidebar--rail-only .navigation-v2-rail { width: var(--navigation-rail-width, 52px); flex: 0 0 var(--navigation-rail-width, 52px); }
 }
 
 /* =============================================================================
@@ -2503,6 +2336,37 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   outline-offset: 2px;
 }
 
+/* 无侧栏聚焦路由（如 /recharge）登录态左上角返回首页入口 */
+.shell-home-escape {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--borderSubtle);
+  background: var(--surfaceCanvas, var(--background));
+  color: var(--textSecondary);
+  font-size: var(--fontSize-sm, 13px);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.shell-home-escape:hover {
+  background: var(--backgroundHover);
+  color: var(--text);
+}
+
+.shell-home-escape:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 /* 内容页头部左侧为 shell 开关留出的等宽空位（仅非 Rail 布局出现） */
 .page-top-chrome__shell-toggle-gap {
   width: var(--space-8, 32px);
@@ -2535,9 +2399,11 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
 
 /* Home Work owns a finite column height. Stretch the loaded list through its
    wrappers; the workspace list scrolls inside the remaining space, not 60vh. */
-.ChatSidebar.navigation-v2-context--fixed .ChatSidebar__work-content {
+.ChatSidebar .ChatSidebar__work-content {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
 }
 .ChatSidebar__work-content [data-hook="work-dialog-groups"],
@@ -2588,11 +2454,10 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   padding-bottom: var(--space-3, 12px);
 }
 
-/* Match navigationRail.css's short-column degradation: once the context slot is
-   <= 460px tall, .navigation-v2-context--fixed becomes the sole scroll host and
-   these higher-specificity work-content wrappers must release their own scroll locks. */
-@container navigation-v2-context-slot (max-height: 460px) {
-  .ChatSidebar.navigation-v2-context--fixed .ChatSidebar__work-content,
+/* Short-viewport degradation: once viewport height is <= 460px, release nested
+   scroll locks so the outer .MainLayout__sidebarContent remains the sole scroll host. */
+@media (max-height: 460px) {
+  .ChatSidebar .ChatSidebar__work-content,
   .ChatSidebar__work-content [data-hook="work-dialog-groups"],
   .ChatSidebar__work-content .home-work-dialog-list,
   .ChatSidebar__work-content [data-hook="space-workspaces-scroll"],

@@ -127,6 +127,7 @@ export const beginWriteAck = (dbKey: string): PendingWriteAck => {
       resolveOutcome(status);
     },
   };
+  ackEntries.delete(dbKey);
   ackEntries.set(dbKey, entry);
   sweepAckEntries();
 
@@ -168,7 +169,10 @@ export const waitForWriteAck = async (
   dbKey: string,
   options: { timeoutMs?: number; targetServer?: string | null } = {}
 ): Promise<WriteAckWaitResult> => {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_WRITE_ACK_TIMEOUT_MS;
+  const timeoutMs =
+    typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      ? Math.min(300_000, Math.max(0, Math.floor(options.timeoutMs)))
+      : DEFAULT_WRITE_ACK_TIMEOUT_MS;
   const entry = ackEntries.get(dbKey);
   if (!entry) {
     return {
@@ -204,7 +208,7 @@ export const waitForWriteAck = async (
   const raced = await Promise.race<WriteAckOutcomeStatus | null>([
     ack,
     new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), Math.max(0, timeoutMs));
+      timer = setTimeout(() => resolve(null), timeoutMs);
     }),
   ]);
   if (timer !== undefined) clearTimeout(timer);

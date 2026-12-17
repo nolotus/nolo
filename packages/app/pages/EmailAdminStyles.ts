@@ -618,27 +618,6 @@ export const emailAdminStyles = stylex.create({
     borderLeftColor: "var(--border)",
   },
 
-  listItem: {
-    display: "grid",
-    gridTemplateColumns: "1fr auto",
-    paddingTop: "11px",
-    paddingRight: "16px",
-    paddingBottom: "11px",
-    paddingLeft: "16px",
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: "var(--border)",
-    alignItems: "center",
-    rowGap: "6px",
-    columnGap: "12px",
-    fontSize: "0.875rem",
-  },
-
-  listItemLast: {
-    borderBottomWidth: 0,
-    borderBottomStyle: "none",
-  },
-
   dayBlock: {
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
@@ -1033,6 +1012,17 @@ export const emailAdminStyles = stylex.create({
 
   previewMuted: {
     color: "var(--textSecondary)",
+  },
+
+  previewFrame: {
+    width: "100%",
+    minHeight: "320px",
+    borderTopWidth: 0,
+    borderRightWidth: 0,
+    borderBottomWidth: 0,
+    borderLeftWidth: 0,
+    display: "block",
+    backgroundColor: "var(--background)",
   },
 
   previewEmpty: {

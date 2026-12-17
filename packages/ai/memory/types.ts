@@ -99,6 +99,10 @@ export interface MemoryItem {
    * 旧记录迁移前可能缺失，读取时按 undefined 处理（不影响已有去重逻辑）。
    */
   contentKey?: string;
+  /** Optional visibility/retrieval scope (e.g. "global", "project:bun-nolo", "machine:fedora"). Defaults to "global". */
+  scope?: string;
+  /** Optional ISO-8601 expiration timestamp; expired items are excluded from active recall. */
+  expiresAt?: string;
   /** External exchange metadata preserved without granting Nolo host authority. */
   externalImport?: ExternalMemoryImportMetadata;
 }

@@ -275,12 +275,13 @@ export function useAgentCreateSourceState({
 
   useEffect(() => {
     if (selected !== "cli" || !cliServerBase) return;
-    let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       try {
         const response = await fetch(`${cliServerBase}/api/machines`, {
           method: "GET",
           cache: "no-store",
+          signal: controller.signal,
           headers: cliAuthToken
             ? { Authorization: `Bearer ${cliAuthToken}` }
             : {},
@@ -290,19 +291,19 @@ export function useAgentCreateSourceState({
           error?: string;
         };
         if (!response.ok) throw new Error(data.error || "Failed to load machines");
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setCliMachines(Array.isArray(data.machines) ? data.machines : []);
           setCliMachinesError(null);
         }
       } catch (error) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setCliMachines([]);
           setCliMachinesError(toErrorMessage(error));
         }
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [selected, cliServerBase, cliAuthToken]);
 

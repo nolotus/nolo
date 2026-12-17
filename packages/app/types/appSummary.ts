@@ -80,20 +80,19 @@ const buildAppUrl = (serverOrigin: string | undefined, appId?: string): string |
   return `${serverOrigin.replace(/\/+$/, "")}/apps/${appId}/`;
 };
 
-export function toAppSummary(
-  record: Partial<AppSummaryRecord> | null | undefined,
-  fallbackServerOrigin: string
-): AppSummary | null {
-  if (!record || typeof record !== "object") return null;
+export function readNonEmptyString(value: unknown, trim = false): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  return trim ? trimmed : value;
+}
 
-  const recordDbKey =
-    typeof record.dbKey === "string" && record.dbKey.trim().length > 0
-      ? record.dbKey
-      : undefined;
-  const explicitAppId =
-    typeof record.appId === "string" && record.appId.trim().length > 0
-      ? record.appId
-      : undefined;
+export function resolveAppRecordIdentity(
+  record: Pick<Partial<AppSummaryRecord>, "dbKey" | "appId" | "appKey" | "userId" | "name">,
+  fallbackUserId?: string
+): { appKey: string; appId: string | undefined; name: string } | null {
+  const recordDbKey = readNonEmptyString(record.dbKey);
+  const explicitAppId = readNonEmptyString(record.appId);
   const appKey = resolveAppRouteKey(
     typeof record.appKey === "string"
       ? record.appKey
@@ -103,23 +102,29 @@ export function toAppSummary(
     explicitAppId
   );
   if (!appKey) return null;
-  const appId = explicitAppId ?? deriveAppIdFromRouteKey(appKey, record.userId);
+  const appId =
+    explicitAppId ??
+    deriveAppIdFromRouteKey(appKey, readNonEmptyString(record.userId) ?? fallbackUserId);
+  return {
+    appKey,
+    appId,
+    name: readNonEmptyString(record.name) ?? appId ?? appKey,
+  };
+}
 
-  const name =
-    typeof record.name === "string" && record.name.trim().length > 0
-      ? record.name
-      : appId ?? appKey;
+export function toAppSummary(
+  record: Partial<AppSummaryRecord> | null | undefined,
+  fallbackServerOrigin: string
+): AppSummary | null {
+  if (!record || typeof record !== "object") return null;
+
+  const identity = resolveAppRecordIdentity(record);
+  if (!identity) return null;
+  const { appKey, appId, name } = identity;
 
   // 部署位置（真值）与承载来源（副本/读取来源）分开读，不能互相冒充。
-  const versionServerOrigin =
-    typeof record.versionServerOrigin === "string" &&
-    record.versionServerOrigin.trim().length > 0
-      ? record.versionServerOrigin.trim()
-      : undefined;
-  const hostServerOrigin =
-    typeof record.serverOrigin === "string" && record.serverOrigin.trim().length > 0
-      ? record.serverOrigin.trim()
-      : fallbackServerOrigin;
+  const versionServerOrigin = readNonEmptyString(record.versionServerOrigin, true);
+  const hostServerOrigin = readNonEmptyString(record.serverOrigin, true) ?? fallbackServerOrigin;
   // 服务端下发的 url 优先保留；缺 url 时按部署位置兜底，再退到承载来源。
   const recordedUrl = normalizeAppHttpUrl(record.url);
 
@@ -137,23 +142,14 @@ export function toAppSummary(
     appKey,
     serverOrigin: hostServerOrigin,
     versionServerOrigin,
-    spaceId:
-      typeof record.spaceId === "string" && record.spaceId.trim().length > 0
-        ? record.spaceId
-        : null,
-    customUrl:
-      typeof record.customUrl === "string" && record.customUrl.trim().length > 0
-        ? record.customUrl
-        : undefined,
+    spaceId: readNonEmptyString(record.spaceId) ?? null,
+    customUrl: readNonEmptyString(record.customUrl),
     modifiedOn: toIsoString(record.updatedAt ?? record.createdAt),
     visibility: record.visibility ?? "private",
     deployMode: record.deployMode ?? "platform",
     icon: record.icon ?? null,
     // 记录里的真实 owner（服务端记录字段，不是客户端推测）。卡片上的
     // 「发布到社区」用它门控：非 owner 不渲染，避免假按钮（review 假按钮）。
-    ownerUserId:
-      typeof record.userId === "string" && record.userId.trim().length > 0
-        ? record.userId.trim()
-        : undefined,
+    ownerUserId: readNonEmptyString(record.userId, true),
   };
 }

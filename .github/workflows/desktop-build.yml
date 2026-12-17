@@ -265,6 +265,9 @@ jobs:
           TMPDIR: ${{ runner.temp }}
           NOLO_DESKTOP_BUILD_RPM: "1"
           NOLO_DESKTOP_BUILD_DEB: "1"
+          # GitHub-hosted ubuntu-latest (4 vCPU / 16 GB RAM) handles Linux delta patches
+          # without the 1-core self-hosted runner OOM, shrinking Linux updates from ~226 MB to MB-scale.
+          NOLO_DESKTOP_FORCE_PATCH: "1"
           # 同上：按渠道选可达基座，绝不使用恒 404 的 releases/latest。
           ELECTROBUN_RELEASE_BASE_URL: ${{ needs.select-targets.outputs.channel == 'stable' && 'https://nolo.chat/public/downloads' || 'https://us.nolo.chat/public/downloads' }}
           ELECTROBUN_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}

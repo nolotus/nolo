@@ -58,7 +58,10 @@ export function inferColumnsFromRows(
   options: { generateId?: () => string; maxRows?: number } = {},
 ): TableColumn[] {
   const generateId = options.generateId ?? ulid;
-  const maxRows = options.maxRows ?? 600;
+  const maxRows =
+    typeof options.maxRows === "number" && Number.isFinite(options.maxRows) && options.maxRows >= 0
+      ? Math.floor(options.maxRows)
+      : 600;
   const fieldKinds = new Map<string, InferredKind | null>();
 
   const limit = Math.min(rows.length, maxRows);

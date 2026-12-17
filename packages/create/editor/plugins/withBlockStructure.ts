@@ -1,4 +1,5 @@
-import { Editor, Element as SlateElement, Node, Transforms } from "slate";
+import { Editor, Node, Transforms } from "slate";
+import { isListItem } from "../blockCommands";
 import { isCustomElement, type Element } from "../types";
 
 const HEADING_TYPES = new Set([
@@ -14,9 +15,6 @@ const HEADING_TYPES = new Set([
 
 const isList = (node: unknown): node is Element =>
   isCustomElement(node) && node.type === "list";
-
-const isListItem = (node: unknown): node is Element =>
-  isCustomElement(node) && node.type === "list-item";
 
 export const withBlockStructure = (editor: Editor) => {
   const { normalizeNode, isVoid } = editor;

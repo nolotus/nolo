@@ -49,15 +49,16 @@ export const CanvasSnapshotMessage = memo(({
       return;
     }
 
-    setVisibleEventCount((count) =>
-      Math.min(Math.max(count, 1), parsed.eventCount)
-    );
+    const nextInitialCount = Math.min(Math.max(countRef.current, 1), parsed.eventCount);
+    setVisibleEventCount(nextInitialCount);
+    if (nextInitialCount >= parsed.eventCount) return;
+
     const timer = window.setInterval(() => {
       if (countRef.current >= parsed.eventCount) {
         window.clearInterval(timer);
         return;
       }
-      setVisibleEventCount((count) => count + 1);
+      setVisibleEventCount((count) => Math.min(count + 1, parsed.eventCount));
     }, 140);
 
     return () => window.clearInterval(timer);

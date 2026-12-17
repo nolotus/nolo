@@ -9,7 +9,6 @@ import { RefreshCw as LuRefreshCw, LayoutGrid as LuLayoutGrid } from "lucide-rea
 import {
   GridList,
   GridListItem,
-  GridListLoadMoreItem,
 } from "react-aria-components/GridList";
 import { useAppDispatch, type RootState } from "app/store";
 import AgentBlock from "ai-web/agent/AgentBlock";
@@ -22,39 +21,46 @@ import {
 } from "./seedAgentPreview";
 
 const SKELETON_COUNT = 6;
+const TRAILING_SKELETON_COUNT = 3;
 
 interface PublicAgentsListProps {
   loading: boolean;
+  isRefreshing?: boolean;
   error?: Error | null;
   data?: Agent[];
   reload: () => void | Promise<void>;
   keepGridHeight?: boolean;
 }
 
-const PublicAgentsSkeleton = memo(() => {
-  const items = useMemo(() => Array.from({ length: SKELETON_COUNT }), []);
+const PublicAgentSkeletonCard = memo(() => (
+  <div className="public-agents__skeleton-card" aria-hidden="true">
+    <div className="public-agents__skeleton-header">
+      <div className="public-agents__skeleton-avatar public-agents__shimmer" />
+      <div className="public-agents__skeleton-header-text">
+        <div className="public-agents__skeleton-line public-agents__skeleton-line--title public-agents__shimmer" />
+        <div className="public-agents__skeleton-line public-agents__skeleton-line--subtitle public-agents__shimmer" />
+      </div>
+    </div>
+    <div className="public-agents__skeleton-body">
+      <div className="public-agents__skeleton-line public-agents__shimmer" />
+      <div className="public-agents__skeleton-line public-agents__shimmer" />
+      <div className="public-agents__skeleton-line public-agents__skeleton-line--short public-agents__shimmer" />
+    </div>
+    <div className="public-agents__skeleton-footer">
+      <div className="public-agents__skeleton-pill public-agents__shimmer" />
+      <div className="public-agents__skeleton-pill public-agents__skeleton-pill--small public-agents__shimmer" />
+    </div>
+  </div>
+));
+PublicAgentSkeletonCard.displayName = "PublicAgentSkeletonCard";
+
+const PublicAgentsSkeleton = memo(({ count = SKELETON_COUNT }: { count?: number }) => {
+  const items = useMemo(() => Array.from({ length: count }), [count]);
 
   return (
     <AgentGrid>
       {items.map((_, index) => (
-        <div key={index} className="public-agents__skeleton-card">
-          <div className="public-agents__skeleton-header">
-            <div className="public-agents__skeleton-avatar public-agents__shimmer" />
-            <div className="public-agents__skeleton-header-text">
-              <div className="public-agents__skeleton-line public-agents__skeleton-line--title public-agents__shimmer" />
-              <div className="public-agents__skeleton-line public-agents__skeleton-line--subtitle public-agents__shimmer" />
-            </div>
-          </div>
-          <div className="public-agents__skeleton-body">
-            <div className="public-agents__skeleton-line public-agents__shimmer" />
-            <div className="public-agents__skeleton-line public-agents__shimmer" />
-            <div className="public-agents__skeleton-line public-agents__skeleton-line--short public-agents__shimmer" />
-          </div>
-          <div className="public-agents__skeleton-footer">
-            <div className="public-agents__skeleton-pill public-agents__shimmer" />
-            <div className="public-agents__skeleton-pill public-agents__skeleton-pill--small public-agents__shimmer" />
-          </div>
-        </div>
+        <PublicAgentSkeletonCard key={index} />
       ))}
     </AgentGrid>
   );
@@ -64,6 +70,7 @@ PublicAgentsSkeleton.displayName = "PublicAgentsSkeleton";
 const PublicAgentsList = memo(
   ({
     loading,
+    isRefreshing = false,
     error = null,
     data,
     reload,
@@ -150,15 +157,19 @@ const PublicAgentsList = memo(
                 </GridListItem>
               );
             })}
-            {loading && (
-              <GridListLoadMoreItem>
-                <div className="public-agents__loading-more">
-                  <LuRefreshCw className="public-agents__icon--spin" size={16} aria-hidden="true" />
-                  <span>加载中...</span>
-                </div>
-              </GridListLoadMoreItem>
-            )}
           </GridList>
+        )}
+
+        {hasData && (loading || isRefreshing) && (
+          <div className="public-agents__load-more-row">
+            {isRefreshing && data.length <= 12 && (
+              <PublicAgentsSkeleton count={TRAILING_SKELETON_COUNT} />
+            )}
+            <div className="public-agents__loading-more" role="status" aria-live="polite">
+              <LuRefreshCw className="public-agents__icon--spin" size={16} aria-hidden="true" />
+              <span>{t("publicAgents.loadingMore", "加载更多中...")}</span>
+            </div>
+          </div>
         )}
 
         {!loading && !hasData && error && (

@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
 import type { OAuthCredential } from "./oauthTokenStore";
 
 export const DEVIN_SIGNIN_URL =
@@ -108,12 +107,19 @@ export function detectLocalDevinCredentials(options?: {
   const codeiumPath = join(baseHome, ".codeium", "config.json");
   if (existsSync(codeiumPath)) {
     try {
-      const parsed = JSON.parse(readFileSync(codeiumPath, "utf-8")) as {
-        apiKey?: string;
-        api_key?: string;
-      };
-      const token = parsed.apiKey || parsed.api_key;
-      if (token?.trim()) {
+      const parsed = JSON.parse(readFileSync(codeiumPath, "utf-8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { found: false };
+      }
+      const record = parsed as Record<string, unknown>;
+      const rawToken =
+        typeof record.apiKey === "string" && record.apiKey.trim()
+          ? record.apiKey
+          : typeof record.api_key === "string"
+            ? record.api_key
+            : "";
+      const token = rawToken.trim();
+      if (token) {
         return {
           found: true,
           token: token.trim(),

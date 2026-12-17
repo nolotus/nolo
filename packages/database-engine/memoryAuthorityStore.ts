@@ -104,6 +104,7 @@ class MemoryAuthorityBacking {
     options: AuthorityIteratorOptions = {}
   ): AsyncIterableIterator<[string, unknown]> {
     const { gt, gte, lte, lt, reverse, values, limit } = options;
+    if (limit === 0) return;
     const includeValues = values !== false;
     const entries: MemoryEntry[] = [];
 

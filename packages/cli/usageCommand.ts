@@ -99,21 +99,30 @@ const emptyBucket = (): UsageBucket => ({
   cost: 0,
 });
 
+const MAX_USAGE_DAYS = 3650;
+
+const finiteNonNegative = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
 const addBucket = (target: UsageBucket, source: ModelStats): void => {
   const s = normalizeStats(source);
-  target.calls += s.count;
-  target.failedCalls += s.failedCount;
-  target.input += s.tokens.input;
-  target.output += s.tokens.output;
-  target.cacheRead += s.tokens.cacheRead;
-  target.cacheCreation += s.tokens.cacheCreation;
-  target.cost += s.cost;
+  target.calls += finiteNonNegative(s.count);
+  target.failedCalls += finiteNonNegative(s.failedCount);
+  target.input += finiteNonNegative(s.tokens.input);
+  target.output += finiteNonNegative(s.tokens.output);
+  target.cacheRead += finiteNonNegative(s.tokens.cacheRead);
+  target.cacheCreation += finiteNonNegative(s.tokens.cacheCreation);
+  target.cost += finiteNonNegative(s.cost);
 };
 
 const readOption = (args: string[], flag: string): string | undefined => {
   const index = args.indexOf(flag);
   if (index === -1) return undefined;
-  return args[index + 1];
+  const next = args[index + 1];
+  if (next === undefined) {
+    throw new Error(`${flag} 缺少参数值`);
+  }
+  return next;
 };
 
 const hasFlag = (args: string[], flag: string): boolean => args.includes(flag);
@@ -129,9 +138,10 @@ export function parseUsageArgs(args: string[]): UsageCommandOptions {
 
   const daysRaw = readOption(args, "--days");
   if (daysRaw !== undefined) {
-    const parsed = Number.parseInt(daysRaw, 10);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      throw new Error(`--days 必须是正整数，收到 ${JSON.stringify(daysRaw)}`);
+    const trimmedDays = daysRaw.trim();
+    const parsed = /^\d+$/.test(trimmedDays) ? Number.parseInt(trimmedDays, 10) : Number.NaN;
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > MAX_USAGE_DAYS) {
+      throw new Error(`--days 必须是 1-${MAX_USAGE_DAYS} 的正整数，收到 ${JSON.stringify(daysRaw)}`);
     }
     options.days = parsed;
   }
@@ -196,10 +206,27 @@ export function parseUsageArgs(args: string[]): UsageCommandOptions {
   return options;
 }
 
+function parseLocalDateParts(dateKey: string): [number, number, number] | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(year, month - 1, day);
+  if (
+    check.getFullYear() !== year ||
+    check.getMonth() !== month - 1 ||
+    check.getDate() !== day
+  ) {
+    return null;
+  }
+  return [year, month, day];
+}
+
 function normalizeDateArg(value: string, flag: string): string {
   const trimmed = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    throw new Error(`${flag} 需要 YYYY-MM-DD，收到 ${JSON.stringify(value)}`);
+  if (!parseLocalDateParts(trimmed)) {
+    throw new Error(`${flag} 需要有效日期 YYYY-MM-DD，收到 ${JSON.stringify(value)}`);
   }
   return trimmed;
 }
@@ -210,7 +237,9 @@ export function resolveDateWindow(options: UsageCommandOptions, now = new Date()
   const to = options.to ?? today;
   if (options.from) return { from: options.from, to };
   const days = options.days ?? 30;
-  const start = new Date(now);
+  // 若显式给了 --to 而未给 --from，则以 --to 为终点向前推 days 天，避免历史 --to 导致 from > to。
+  const toParts = options.to ? parseLocalDateParts(options.to) : null;
+  const start = toParts ? new Date(toParts[0], toParts[1] - 1, toParts[2]) : new Date(now);
   start.setDate(start.getDate() - (days - 1));
   return { from: format(start, "yyyy-MM-dd"), to };
 }
@@ -247,7 +276,23 @@ export function summarizeUsage(
 ): UsageSummary {
   const groupBy: GroupBy = options.groupBy ?? "provider";
   const total = emptyBucket();
-  const groups: Record<string, UsageBucket> = {};
+  const groupMap = new Map<string, UsageBucket>();
+  const addGroupBucket = (key: string, source: ModelStats): void => {
+    let bucket = groupMap.get(key);
+    if (!bucket) {
+      bucket = emptyBucket();
+      groupMap.set(key, bucket);
+    }
+    addBucket(bucket, source);
+  };
+  const toGroupsRecord = (): Record<string, UsageBucket> => {
+    const out: Record<string, UsageBucket> = {};
+    for (const [key, bucket] of groupMap) {
+      if (key === "__proto__") continue;
+      Object.defineProperty(out, key, { value: bucket, enumerable: true, writable: true, configurable: true });
+    }
+    return out;
+  };
   // 数「有数据的天数」，不是记录条数：--all-users 时同一天可能有多个账号桶。
   const datesWithData = new Set<string>();
 
@@ -265,16 +310,16 @@ export function summarizeUsage(
     const canBreakdown = groupBy === "day" || groupBy === filterDimension;
     for (const record of records) {
       const buckets = groupKeyFor(record.stats, filterDimension, record.dateKey);
-      const matched = buckets[wanted];
+      const matched = Object.hasOwn(buckets, wanted) ? buckets[wanted] : undefined;
       if (!matched) continue;
       datesWithData.add(record.dateKey);
       addBucket(total, matched);
       if (!canBreakdown) continue;
       if (groupBy === "day") {
         // 一条记录就是一个日期：该日的过滤桶即精确切分。
-        addBucket((groups[record.dateKey] ??= emptyBucket()), matched);
+        addGroupBucket(record.dateKey, matched);
       } else {
-        addBucket((groups[wanted] ??= emptyBucket()), matched);
+        addGroupBucket(wanted, matched);
       }
     }
     return {
@@ -282,7 +327,7 @@ export function summarizeUsage(
       to: options.to ?? "",
       daysWithData: datesWithData.size,
       total,
-      groups,
+      groups: toGroupsRecord(),
       breakdownUnavailable: !canBreakdown,
       filterDimension,
       groupBy,
@@ -293,7 +338,7 @@ export function summarizeUsage(
     datesWithData.add(record.dateKey);
     addBucket(total, record.stats.total);
     for (const [name, bucket] of Object.entries(groupKeyFor(record.stats, groupBy, record.dateKey))) {
-      addBucket((groups[name] ??= emptyBucket()), bucket);
+      addGroupBucket(name, bucket);
     }
   }
   return {
@@ -301,13 +346,13 @@ export function summarizeUsage(
     to: options.to ?? "",
     daysWithData: datesWithData.size,
     total,
-    groups,
+    groups: toGroupsRecord(),
     groupBy,
   };
 }
 
 /** 统计本机有哪些账号桶（只用于提示，不参与计算）。 */
-export async function countUserBuckets(args: {
+async function countUserBuckets(args: {
   db: Awaited<ReturnType<typeof getDefaultCliLocalRuntimeDb>>;
 }): Promise<Set<string>> {
   const users = new Set<string>();
@@ -315,8 +360,9 @@ export async function countUserBuckets(args: {
   let seen = 0;
   for await (const [key] of args.db.iterator({ gte: prefix, lte: `${prefix}\uffff` })) {
     const rest = String(key).slice(prefix.length);
-    // 键尾是 10 位日期，前面是 userId（可能自身含 '-'）。
-    if (rest.length <= 11) continue;
+    // 键尾必须是 `-YYYY-MM-DD`（11 字符），跳过同前缀下的幂等标记等旁支键，避免冒充其它账号桶。
+    if (rest.length <= 11 || rest[rest.length - 11] !== "-") continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rest.slice(rest.length - 10))) continue;
     users.add(rest.slice(0, rest.length - 11));
     // 只需知道个数，扫到一定量即可停止，避免把整库拉进来。
     if (++seen >= 5000) break;
@@ -340,10 +386,14 @@ export async function readLocalDayStats(args: {
   const endKey = args.userId ? createTokenStatsKey(args.userId, args.to) : "token-stats-day-user-\uffff";
   for await (const [key, value] of args.db.iterator({ gte: startKey, lte: endKey })) {
     if (!value || typeof value !== "object") continue;
-    // 只认「用户日期」这条主键，跳过同前缀下的幂等标记等旁支记录。
-    if (typeof (value as DayStats).total !== "object") continue;
-    const dateKey = String(key).slice(String(key).length - 10);
+    const total = (value as DayStats).total;
+    // 只认「用户日期」这条主键，跳过同前缀下的幂等标记等旁支记录（含 total === null）。
+    if (!total || typeof total !== "object") continue;
+    const keyStr = String(key);
+    const dateKey = keyStr.slice(keyStr.length - 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+    // 单账号模式做精确键校验：防止 `alice-2026-02` 这类含日期段的 userId 落入 `alice` 的字典序区间。
+    if (args.userId && keyStr !== createTokenStatsKey(args.userId, dateKey)) continue;
     if (dateKey < args.from || dateKey > args.to) continue;
     out.push({ dateKey, stats: value as DayStats });
   }
@@ -538,7 +588,7 @@ export async function runUsageCommand(
   return 0;
 }
 
-async function resolveUsageUserId(env: EnvLike): Promise<string> {
+export async function resolveUsageUserId(env: EnvLike): Promise<string> {
   // 必须与写入侧共用同一个解析函数：写侧（localRuntimeAdapter → resolveLocalUserId）
   // 优先看 NOLO_LOCAL_USER_ID / NOLO_USER_ID，再看 auth token。读侧自建一条路径
   // 会导致「写进了 X 桶、却去读 local 桶」，静默输出「无用量记录」——数据在库里。

@@ -8,7 +8,6 @@ export const RIGHT_SIDEBAR_MAX_WIDTH = 1200;
 const STORAGE_KEY = "nolo.rightSidebarPreferredWidth.v1";
 
 const listeners = new Set<() => void>();
-let version = 0;
 let cachedWidth: number = DEFAULT_RIGHT_SIDEBAR_WIDTH;
 let hydrated = false;
 
@@ -35,7 +34,6 @@ const hydrate = (): void => {
 };
 
 const commit = (): void => {
-  version += 1;
   for (const listener of listeners) {
     try {
       listener();
@@ -47,6 +45,7 @@ const commit = (): void => {
 
 export function setRightSidebarPreferredWidth(width: number): void {
   if (!Number.isFinite(width)) return;
+  hydrate();
   const clamped = clampPreferredWidth(width);
   if (cachedWidth === clamped) return;
   cachedWidth = clamped;
@@ -63,11 +62,6 @@ function persist(): void {
   }
 }
 
-export function getRightSidebarPreferenceSnapshot(): number {
-  hydrate();
-  return version;
-}
-
 export function getRightSidebarPreferredWidth(): number {
   hydrate();
   return cachedWidth;
@@ -81,17 +75,16 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function useRightSidebarPreferredWidth(): number {
-  useSyncExternalStore(
+  return useSyncExternalStore(
     subscribe,
     getRightSidebarPreferredWidth,
     () => DEFAULT_RIGHT_SIDEBAR_WIDTH // SSR fallback
   );
-  return getRightSidebarPreferredWidth();
 }
 
-export function resetRightSidebarPreferenceForTests(): void {
+export function resetRightSidebarPreferenceForTests(options?: { resetHydrated?: boolean }): void {
   cachedWidth = DEFAULT_RIGHT_SIDEBAR_WIDTH;
-  hydrated = true;
+  hydrated = !options?.resetHydrated;
   if (typeof localStorage !== "undefined") {
     try {
       localStorage.removeItem(STORAGE_KEY);

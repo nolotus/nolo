@@ -1,3 +1,4 @@
+import { formatMachinePlatformLabel } from "core/machinePlatformLabel";
 import {
   dockerReadinessNotProbed,
   normalizeDockerReadiness,
@@ -9,6 +10,7 @@ export type RuntimeCatalogMachine = {
   ownerUserId: string;
   machineId: string;
   name: string;
+  platform?: string;
   status: "online" | "offline";
   lastSeenAt: number;
 };
@@ -41,6 +43,8 @@ export type RuntimeSummary = {
   runtimeKey: string;
   kind: RuntimeKind;
   name: string;
+  platform?: string;
+  osLabel?: string;
   status: "ready" | "offline" | "unavailable";
   selectable: boolean;
   reason?: RuntimeUnavailableReason;
@@ -49,8 +53,6 @@ export type RuntimeSummary = {
   quotaSnapshot?: RuntimeQuotaSnapshot;
 };
 export type RuntimeCatalog = { runtimes: RuntimeSummary[]; selectableCount: number };
-export const INSTABOX_DEFAULT_TEMPLATE_ID = "universal";
-
 export type InstaboxReadiness = {
   ready: boolean;
   reason?: RuntimeUnavailableReason;
@@ -137,6 +139,8 @@ export function buildRuntimeCatalog(deps: RuntimeCatalogDeps): RuntimeCatalog {
   for (const machine of deps.machineRegistry.listMachines(ctx.owner)) {
     if (machine.ownerUserId !== ctx.owner || !machine.machineId || seen.has(machine.machineId)) continue;
     seen.add(machine.machineId);
+    const rawPlatform = typeof machine.platform === "string" && machine.platform.trim() ? machine.platform.trim() : undefined;
+    const osLabel = formatMachinePlatformLabel(rawPlatform) ?? undefined;
     const reason: RuntimeUnavailableReason | undefined = machine.status !== "online" ? "offline"
       : !deps.connectorSurface.trim() ? "not-configured"
       : !deps.connectorConnections.hasConnection(ctx.owner, machine.machineId, deps.connectorSurface)
@@ -144,6 +148,8 @@ export function buildRuntimeCatalog(deps: RuntimeCatalogDeps): RuntimeCatalog {
     runtimes.push({
       runtimeKey: key(ctx.scope, ctx.owner, "machine", machine.machineId),
       kind: "machine", name: machine.name, selectable: !reason,
+      ...(rawPlatform ? { platform: rawPlatform } : {}),
+      ...(osLabel ? { osLabel } : {}),
       status: reason === "offline" || reason === "connector-disconnected" ? "offline" : reason ? "unavailable" : "ready",
       ...(reason ? { reason } : {}), lastSeenAt: machine.lastSeenAt,
     });

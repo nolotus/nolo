@@ -38,10 +38,8 @@ export type WechatSearchParseResult = {
   noResults: boolean;
 };
 
-export const SOGOU_WEIXIN_ORIGIN = "https://weixin.sogou.com";
+const SOGOU_WEIXIN_ORIGIN = "https://weixin.sogou.com";
 
-/** 反爬验证页的结构标记：必须命中「验证表单」本身，而不是页面里偶然出现的字样。 */
-const BLOCKED_FORM_SELECTOR = "#seccodeForm, form#seccodeForm";
 /** 无结果页的容器 id（真实页面：`<div id="noresult_part1_container">`）。 */
 const NO_RESULT_CONTAINER_ID = "noresult_part1_container";
 /** 无结果页必须出现的确认文案。 */
@@ -76,14 +74,14 @@ const ENTITY_MAP: Record<string, string> = {
 };
 
 /** 只解码 Sogou 页面里出现的几个实体；单趟替换，避免 `&amp;lt;` 被二次解码。 */
-export function decodeHtmlEntities(value: string): string {
+function decodeHtmlEntities(value: string): string {
   return value.replace(/&(amp|lt|gt|quot|apos|#39|#x27);/g, (match, name: string) =>
     ENTITY_MAP[name] ?? match,
   );
 }
 
 /** 把页面里的相对/绝对 href 归一成可直接打开的绝对 URL。 */
-export function normalizeArticleUrl(href: string): string {
+function normalizeArticleUrl(href: string): string {
   const decoded = decodeHtmlEntities(href.trim());
   if (!decoded) return "";
   if (decoded.startsWith("//")) return `https:${decoded}`;

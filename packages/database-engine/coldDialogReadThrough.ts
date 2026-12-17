@@ -22,6 +22,7 @@ import {
   resolveColdDialogArchiveRoot,
   sanitizeDialogIdForArchive,
 } from "./coldDialogArchive";
+import { registerColdDialogReadThroughRuntime } from "./coldDialogReadThroughBridge";
 
 export function isColdDialogReadThroughEnabled(
   env: Record<string, string | undefined> = process.env,
@@ -43,7 +44,7 @@ function isPositiveLimit(limit: number | null | undefined): limit is number {
   return typeof limit === "number" && Number.isFinite(limit) && limit > 0;
 }
 
-function safeReadColdDialogRecords(archiveRoot: string, dialogId: string) {
+export function safeReadColdDialogRecords(archiveRoot: string, dialogId: string) {
   try {
     sanitizeDialogIdForArchive(dialogId);
   } catch {
@@ -52,6 +53,23 @@ function safeReadColdDialogRecords(archiveRoot: string, dialogId: string) {
   const segments = listDialogColdArchiveSegments(archiveRoot, dialogId);
   if (segments.length === 0) return [];
   return readDialogColdArchiveMessages(archiveRoot, dialogId, { verifySha256: true });
+}
+
+export function readColdDialogArchiveRecordMap(
+  dialogId: string,
+  options: { enabled?: boolean; archiveRootDir?: string } = {},
+): Map<string, Record<string, unknown>> {
+  const result = new Map<string, Record<string, unknown>>();
+  const enabled = options.enabled ?? isColdDialogReadThroughEnabled();
+  if (!enabled) return result;
+  const archiveRoot = resolveColdDialogArchiveRoot(options.archiveRootDir);
+  const records = safeReadColdDialogRecords(archiveRoot, dialogId);
+  for (const rec of records) {
+    if (isRecord(rec.value)) {
+      result.set(rec.key, rec.value);
+    }
+  }
+  return result;
 }
 
 /**
@@ -66,18 +84,40 @@ export function mergeMessagesWithColdDialogArchive<T extends { _key: string }>(
   const enabled = options.enabled ?? isColdDialogReadThroughEnabled();
   if (!enabled) return hotMessages;
 
-  // If caller asked for a bounded newest-first page and hot DB already filled it,
-  // cold archive (strictly older keys) cannot displace any returned item.
-  const limit = isPositiveLimit(options.limit) ? Math.floor(options.limit) : null;
-  if (limit !== null && hotMessages.length >= limit) {
-    return hotMessages;
-  }
-
   const archiveRoot = resolveColdDialogArchiveRoot(options.archiveRootDir);
   const coldRecords = safeReadColdDialogRecords(archiveRoot, dialogId);
-  if (coldRecords.length === 0) return hotMessages;
+  const limit = isPositiveLimit(options.limit) ? Math.floor(options.limit) : null;
+  if (coldRecords.length === 0) {
+    return limit !== null && hotMessages.length > limit
+      ? hotMessages.slice(0, limit)
+      : hotMessages;
+  }
 
   const beforeKey = options.beforeKey ?? null;
+  let coldMaxKey: string | null = null;
+  for (let i = coldRecords.length - 1; i >= 0; i -= 1) {
+    const k = coldRecords[i]!.key;
+    if (beforeKey && k >= beforeKey) continue;
+    coldMaxKey = k;
+    break;
+  }
+  if (coldMaxKey === null) {
+    return limit !== null && hotMessages.length > limit
+      ? hotMessages.slice(0, limit)
+      : hotMessages;
+  }
+
+  // Only short-circuit when all top-`limit` hot keys are strictly newer than
+  // the newest cold record in `< beforeKey`. Edited cold messages written back
+  // to hot DB break key monotonicity and require merging.
+  if (
+    limit !== null &&
+    hotMessages.length >= limit &&
+    hotMessages[limit - 1]!._key > coldMaxKey
+  ) {
+    return hotMessages.length === limit ? hotMessages : hotMessages.slice(0, limit);
+  }
+
   const includeDeleted = options.includeDeleted === true;
   const hotTombstoneKeys = options.hotTombstoneKeys;
 
@@ -126,31 +166,59 @@ export async function* iterateDialogMessagesNewestFirstWithColdFallback(
     ...(beforeKey ? { lt: beforeKey } : { lte: end }),
   };
 
+  const enabled = options.enabled ?? isColdDialogReadThroughEnabled();
+  const coldRecords = enabled
+    ? safeReadColdDialogRecords(resolveColdDialogArchiveRoot(options.archiveRootDir), dialogId)
+    : [];
+
   let iterator = db.iterator(iteratorOptions);
   if (iterator && typeof iterator.then === "function") {
     iterator = await iterator;
   }
 
-  const seenKeys = new Set<string>();
-  const enabled = options.enabled ?? isColdDialogReadThroughEnabled();
-
-  for await (const [rawKey, value] of iterateIteratorBatched(iterator as NextvCapableIterator, 64)) {
-    const key = String(rawKey);
-    if (enabled) seenKeys.add(key);
-    yield [key, value];
+  if (coldRecords.length === 0) {
+    for await (const [rawKey, value] of iterateIteratorBatched(iterator as NextvCapableIterator, 64)) {
+      yield [String(rawKey), value];
+    }
+    return;
   }
 
-  if (!enabled) return;
+  let coldIdx = coldRecords.length - 1;
+  while (coldIdx >= 0 && beforeKey && coldRecords[coldIdx]!.key >= beforeKey) {
+    coldIdx -= 1;
+  }
 
-  const archiveRoot = resolveColdDialogArchiveRoot(options.archiveRootDir);
-  const coldRecords = safeReadColdDialogRecords(archiveRoot, dialogId);
-  if (coldRecords.length === 0) return;
+  const hotGen = iterateIteratorBatched(iterator as NextvCapableIterator, 64);
+  const readNextHot = async (): Promise<[string, unknown] | null> => {
+    const step = await hotGen.next();
+    if (step.done) return null;
+    return [String(step.value[0]), step.value[1]];
+  };
 
-  // coldRecords are sorted ascending by key; walk backwards for newest-first order
-  for (let i = coldRecords.length - 1; i >= 0; i--) {
-    const rec = coldRecords[i]!;
-    if (beforeKey && rec.key >= beforeKey) continue;
-    if (seenKeys.has(rec.key)) continue;
-    yield [rec.key, rec.value];
+  try {
+    let nextHot = await readNextHot();
+    while (nextHot !== null || coldIdx >= 0) {
+      const coldRec = coldIdx >= 0 ? coldRecords[coldIdx]! : null;
+      if (nextHot !== null && (coldRec === null || nextHot[0] > coldRec.key)) {
+        yield nextHot;
+        nextHot = await readNextHot();
+      } else if (nextHot !== null && coldRec !== null && nextHot[0] === coldRec.key) {
+        // Hot-wins: live hot edit or hot tombstone suppresses the archived copy.
+        yield nextHot;
+        nextHot = await readNextHot();
+        coldIdx -= 1;
+      } else if (coldRec !== null) {
+        yield [coldRec.key, coldRec.value];
+        coldIdx -= 1;
+      }
+    }
+  } finally {
+    await hotGen.return?.();
   }
 }
+
+registerColdDialogReadThroughRuntime({
+  isColdDialogReadThroughEnabled,
+  readColdDialogArchiveRecordMap,
+  iterateDialogMessagesNewestFirstWithColdFallback,
+});

@@ -462,18 +462,6 @@
   }
 }
 
-/* ── 移动端滚动条隐藏 ──
- * 保留原因：WebKit 专用伪元素 ::-webkit-scrollbar，StyleX 不支持。 */
-
-@media (max-width: 768px) {
-  [data-hook~="messages-esc-viewport"]::-webkit-scrollbar {
-    display: none;
-  }
-  [data-hook~="messages-esc-viewport"] {
-    scrollbar-width: none;
-  }
-}
-
 /* Tool message migration: selectors that require legacy hooks, pseudo-classes, or media queries. */
 [data-hook~="messages-esc-tr-header"]:hover { background-color: var(--surfaceInteractiveHover, var(--backgroundHover)); }
 [data-hook~="messages-esc-tr-header"]:hover [data-hook~="messages-esc-tr-summary"] { color: var(--textSecondary); opacity: 1; }
@@ -558,8 +546,7 @@ html[data-nolo-desktop="1"] [data-hook~="messages-esc-tr-body"]::-webkit-scrollb
   }
 }
 
-/* btn-tiny 后代规则（旧 978-983/1062-1067）：视频卡/推文卡小按钮 28×28 */
-[data-hook~="messages-esc-rvc-actions"] [data-hook~="messages-esc-btn-tiny"],
+/* btn-tiny 后代规则：推文卡小按钮 28×28 */
 [data-hook~="messages-esc-x-post-actions"] [data-hook~="messages-esc-btn-tiny"] {
   display: inline-flex;
   align-items: center;

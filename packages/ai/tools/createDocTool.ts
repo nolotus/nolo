@@ -132,9 +132,3 @@ export async function createDocFunc(
     throw new Error(`创建文档时出错: ${msg}`);
   }
 }
-
-// backward-compat aliases
-/** @deprecated use createDocFunctionSchema */
-export const createPageFunctionSchema = createDocFunctionSchema;
-/** @deprecated use createDocFunc */
-export { createDocFunc as createPageFunc };

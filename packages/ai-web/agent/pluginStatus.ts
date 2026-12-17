@@ -383,10 +383,14 @@ const settledWithDeadline = <T>(
       controller.abort();
       finish({ status: "rejected", reason: new Error("ABORTED") });
     };
+    const safeTimeoutMs =
+      typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.min(Math.round(timeoutMs), 2_147_483_647)
+        : 1;
     timer = setTimeout(() => {
       controller.abort();
       finish({ status: "rejected", reason: new Error("MANAGED_OAUTH_TIMEOUT") });
-    }, timeoutMs);
+    }, safeTimeoutMs);
     outer.addEventListener("abort", onAbort, { once: true });
     run(controller.signal).then(
       (value) => finish({ status: "fulfilled", value }),
@@ -662,100 +666,3 @@ export const usePluginExploreStatuses = (
   return snapshot.status;
 };
 
-/**
- * 广场卡的只读状态：6 个云厂商 + Instabox。
- *
- * 身份键绑定 + 代次守卫 + AbortController：render 时同步比对 { token, server }，
- * 并在切换时中止旧请求，绝不让旧身份数据在首次渲染或异步回写时泄漏。
- */
-export const usePluginCardStates = (
-  token: string,
-  server: string
-): Record<string, PluginCardState> => {
-  const [snapshot, setSnapshot] = useState<{
-    token: string;
-    server: string;
-    states: Record<string, PluginCardState>;
-  }>(() => ({
-    token,
-    server,
-    states: idleStates(),
-  }));
-  const generationRef = useRef(0);
-
-  useEffect(() => {
-    const generation = ++generationRef.current;
-    const controller = new AbortController();
-    setSnapshot({ token, server, states: idleStates() });
-
-    if (!token || !server) {
-      return () => {
-        controller.abort();
-      };
-    }
-
-    const alive = () => !controller.signal.aborted && generationRef.current === generation;
-
-    const readStates = async () => {
-      const next = idleStates();
-
-      // Instabox：沿用 /api/user-secrets，只看 key 是否存在。
-      try {
-        const res = await fetch(`${server}/api/user-secrets`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error(await unavailableReason(res));
-        const data = await res.json();
-        if (!alive()) return;
-        const secrets: SecretsMap = data?.secrets ?? {};
-        next.instabox = secrets[SECRET_KEY_API_KEY] ? "connected" : "unconfigured";
-      } catch {
-        if (!alive()) return;
-        next.instabox = "unavailable";
-      }
-
-      // 云厂商：沿用 /api/cloud-plugins/connections，逐 spec 算同一套状态。
-      try {
-        const res = await fetch(`${server}/api/cloud-plugins/connections`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error(await unavailableReason(res));
-        const rows = connectionSummary(await res.json());
-        if (!alive()) return;
-        for (const spec of CLOUD_PLUGIN_SPECS) {
-          const connection = rows.find(
-            (item) => item.platformId === spec.id && !item.spaceId
-          );
-          const presence = connection?.credentialPresent;
-          const present = (key: string) =>
-            typeof presence === "boolean" ? presence : presence?.[key] === true;
-          next[spec.id] = connection?.reasonCode
-            ? "unavailable"
-            : spec.configFields.some((field) => present(field.key))
-              ? "connected"
-              : "unconfigured";
-        }
-      } catch {
-        if (!alive()) return;
-        for (const id of CLOUD_IDS) next[id] = "unavailable";
-      }
-
-      if (!alive()) return;
-      setSnapshot({ token, server, states: next });
-    };
-
-    void readStates();
-
-    return () => {
-      ++generationRef.current;
-      controller.abort();
-    };
-  }, [token, server]);
-
-  if (!token || !server || snapshot.token !== token || snapshot.server !== server) {
-    return idleStates();
-  }
-  return snapshot.states;
-};

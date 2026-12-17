@@ -1,10 +1,6 @@
-import {
-  callApiProcedure,
-  type ApiProcedureContract,
-} from "desktop-runtime/apiContract";
+import type { ApiProcedureContract } from "desktop-runtime/apiContract";
 import packageInfo from "./package.json";
-import { resolveServerUrl } from "./cliEnvHelpers";
-import { requireTokenUser } from "./docCommandShared";
+import { requireTokenUser, resolveServerUrl } from "./cliEnvHelpers";
 import type { EnvLike } from "./cliEnvHelpers";
 import { t } from "./tui/i18n";
 
@@ -51,7 +47,7 @@ export function buildCliClientVersionHeaders(
 
 export async function cliApiRequest(args: CliApiRequestArgs): Promise<Record<string, unknown>> {
   const method = args.method ?? "POST";
-  let url = `${args.serverUrl.replace(/\/$/, "")}${args.path}`;
+  let url = `${args.serverUrl.replace(/\/+$/, "")}${args.path}`;
   if (args.query) {
     const params = new URLSearchParams(args.query);
     url += `?${params.toString()}`;
@@ -76,9 +72,9 @@ export async function cliApiRequest(args: CliApiRequestArgs): Promise<Record<str
     throw new CliApiError(t("api.requestFailed", (error as Error).message), "NETWORK_ERROR", 0);
   }
 
-  let data: Record<string, unknown>;
+  let parsedJson: unknown;
   try {
-    data = (await response.json()) as Record<string, unknown>;
+    parsedJson = await response.json();
   } catch {
     throw new CliApiError(
       t("api.nonJsonResponse", String(response.status)),
@@ -86,6 +82,14 @@ export async function cliApiRequest(args: CliApiRequestArgs): Promise<Record<str
       response.status,
     );
   }
+  if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+    throw new CliApiError(
+      t("api.nonJsonResponse", String(response.status)),
+      "INVALID_RESPONSE",
+      response.status,
+    );
+  }
+  const data = parsedJson as Record<string, unknown>;
 
   const isSuccessEnvelope = data.success === true || data.ok === true;
   if (!response.ok || !isSuccessEnvelope) {
@@ -94,11 +98,14 @@ export async function cliApiRequest(args: CliApiRequestArgs): Promise<Record<str
         ? (data.error as Record<string, unknown>)
         : {};
     const message =
-      (errorObj.message as string) ||
-      (typeof data.error === "string" ? data.error : "") ||
-      (data.message as string) ||
+      (typeof errorObj.message === "string" && errorObj.message) ||
+      (typeof data.error === "string" && data.error) ||
+      (typeof data.message === "string" && data.message) ||
       t("api.requestFailedHttp", String(response.status));
-    const code = (errorObj.code as string) || `HTTP_${response.status}`;
+    const code =
+      (typeof errorObj.code === "string" && errorObj.code) ||
+      (typeof data.code === "string" && data.code) ||
+      `HTTP_${response.status}`;
     throw new CliApiError(message, code, response.status);
   }
 
@@ -119,6 +126,7 @@ export async function cliCallProcedure<TInput, TOutput>(
     fetchImpl?: typeof fetch;
   },
 ): Promise<TOutput> {
+  const { callApiProcedure } = await import("desktop-runtime/apiContract");
   const result = await callApiProcedure(contract, input, {
     baseUrl: args.serverUrl,
     headers: buildCliClientVersionHeaders(),

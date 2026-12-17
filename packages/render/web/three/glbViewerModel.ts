@@ -131,8 +131,13 @@ export const resolveGlbSource = (input: {
 
   const ready = (): GlbSourceResolution => ({ state: "ready", url });
 
+  const unsupportedFormatReason = (key: string): string | undefined =>
+    key && Object.hasOwn(UNSUPPORTED_MODEL_FORMATS, key)
+      ? UNSUPPORTED_MODEL_FORMATS[key]
+      : undefined;
+
   const formatReason = (format: string): string =>
-    UNSUPPORTED_MODEL_FORMATS[format] ??
+    unsupportedFormatReason(format) ??
     `当前只支持 .glb 预览；这个文件是 ${format}，不在可预览格式内。`;
 
   // 1. 内容优先：有字节就以魔数为准（这正是「有效 GLB 被扩展名误判」的兜底）。
@@ -143,9 +148,9 @@ export const resolveGlbSource = (input: {
       state: "unsupported-format",
       url,
       format,
-      message: UNSUPPORTED_MODEL_FORMATS[ext]
-        ? UNSUPPORTED_MODEL_FORMATS[ext]
-        : "文件内容不是 GLB 二进制（缺少 glTF 头），无法用 3D 预览打开。",
+      message:
+        unsupportedFormatReason(ext) ??
+        "文件内容不是 GLB 二进制（缺少 glTF 头），无法用 3D 预览打开。",
     };
   }
 
@@ -156,7 +161,7 @@ export const resolveGlbSource = (input: {
   if (ext === "glb") return ready();
 
   // 4. 其它已知 3D 格式：仍进 viewer，失败时给真实原因。
-  if (ext && UNSUPPORTED_MODEL_FORMATS[ext]) {
+  if (unsupportedFormatReason(ext)) {
     return { state: "unsupported-format", url, format: ext, message: formatReason(ext) };
   }
 
@@ -304,6 +309,14 @@ const safeSpan = (min: number, max: number): number => {
 const safeAspect = (aspect: number): number =>
   Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
 
+const safeMargin = (margin: number | undefined): number =>
+  typeof margin === "number" && Number.isFinite(margin) && margin > 0
+    ? margin
+    : DEFAULT_FIT_MARGIN;
+
+const safeFovDeg = (fovDeg: number): number =>
+  Number.isFinite(fovDeg) && fovDeg > 0 && fovDeg < 180 ? fovDeg : 45;
+
 const maxAbs = (values: number[]): number =>
   values.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
 
@@ -316,12 +329,12 @@ const maxAbs = (values: number[]): number =>
  * 不会因为共用「包围球」而让非等轴视角里的模型缩成一小块。
  */
 export const fitPerspectiveCamera = (input: CameraFitInput): CameraFit => {
-  const margin = input.margin ?? DEFAULT_FIT_MARGIN;
+  const margin = safeMargin(input.margin);
   const aspect = safeAspect(input.aspect);
   const dir = normalizeVec3(input.direction ?? STANDARD_VIEWS.iso);
   const { center, points } = projectBoxToCameraSpace(input.box, dir);
 
-  const vFov = ((Number.isFinite(input.fovDeg) ? input.fovDeg : 45) * Math.PI) / 180;
+  const vFov = (safeFovDeg(input.fovDeg) * Math.PI) / 180;
   const halfTan = Math.tan(vFov / 2);
   const maxZ = Math.max(0, ...points.map((point) => point[2]));
 
@@ -387,7 +400,7 @@ export const fitOrthographicCamera = (input: {
   margin?: number;
   direction?: Vec3;
 }): OrthographicFit => {
-  const margin = input.margin ?? DEFAULT_FIT_MARGIN;
+  const margin = safeMargin(input.margin);
   const aspect = safeAspect(input.aspect);
   const dir = normalizeVec3(input.direction ?? STANDARD_VIEWS.iso);
   const { center, points } = projectBoxToCameraSpace(input.box, dir);

@@ -12,11 +12,9 @@ import {
   Editor,
   Element as SlateElement,
   Descendant,
-  Node,
   Range,
   Transforms,
 } from "slate";
-import { withHistory, History } from "slate-history";
 import {
   Editable,
   Slate,
@@ -24,7 +22,7 @@ import {
   RenderElementProps,
 } from "slate-react";
 import { createNoloEditor, type CustomEditor } from "./utils/editorFactory";
-import { SpaceContent, Category } from "app-contracts/types";
+import { SpaceContent } from "app-contracts/types";
 import { type Element } from "./types";
 
 import { useAppDispatch } from "app/store";
@@ -35,12 +33,6 @@ import { setDocFocusContext } from "render/page/docStore";
 import { useDecorate, SetNodeToDecorations } from "./syntaxHighlighting";
 import { toggleMark } from "./mark";
 import { useOnKeyDown } from "./useOnKeyDown";
-import { withLayout } from "./plugins/withLayout";
-import { withShortcuts } from "./plugins/withShortcuts";
-import { withLinks } from "./plugins/withLinks";
-import { withTables } from "./plugins/withTables";
-import { withChineseTypography } from "./plugins/withChineseTypography";
-import { withMentions } from "./plugins/withMentions";
 import { MentionList, MentionOption } from "./MentionList";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { getPrismThemeCss } from "./theme/prism";

@@ -11,7 +11,7 @@ export type ParsedCanvasSnapshotMessage = {
   eventCount: number;
 };
 
-export function hasCanvasSnapshotSignal(content: string): boolean {
+function hasCanvasSnapshotSignal(content: string): boolean {
   return content.includes("canvas_snapshot");
 }
 
@@ -44,7 +44,7 @@ function isCanvasEvent(value: unknown): value is CanvasEvent {
 export function parseCanvasSnapshotMessage(
   content: string
 ): ParsedCanvasSnapshotMessage | null {
-  if (!hasCanvasSnapshotSignal(content)) return null;
+  if (typeof content !== "string" || !hasCanvasSnapshotSignal(content)) return null;
 
   let document = createCanvasDocument("root");
   const events: CanvasEvent[] = [];

@@ -23,6 +23,22 @@ import {
 
 type UsageRecord = NonNullable<AgentRuntimeSaveTurnInput["usageRecords"]>[number];
 
+function readNonNegativeTokens(
+  usage: Record<string, unknown> | undefined,
+  ...keys: string[]
+): number {
+  if (!usage) return 0;
+  for (const key of keys) {
+    const raw = usage[key];
+    if (typeof raw !== "number" && (typeof raw !== "string" || raw.trim() === "")) {
+      continue;
+    }
+    const v = Number(raw);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return 0;
+}
+
 function mergeTurnUsage(
   current: Record<string, unknown> | undefined,
   next: Record<string, unknown> | undefined
@@ -31,19 +47,17 @@ function mergeTurnUsage(
   // 缓存字段走共享别名表：OpenAI Responses / chat.completions 只在嵌套的
   // *_tokens_details.cached_tokens 里给缓存命中，只认顶层字段会让本轮记账
   // 显示 0 缓存，而同一次调用的 DB token 记录（走 normalizeUsage）却有值。
-  const read = (usage: Record<string, unknown>) => ({
-    input: Number(usage.input_tokens ?? usage.prompt_tokens ?? 0),
-    output: Number(usage.output_tokens ?? usage.completion_tokens ?? 0),
-    cacheHit: readCacheReadInputTokens(usage),
-    cacheMiss: readCacheCreationInputTokens(usage),
-  });
-  const right = read(next);
-  const left = current ? read(current) : { input: 0, output: 0, cacheHit: 0, cacheMiss: 0 };
   return {
-    input_tokens: left.input + right.input,
-    output_tokens: left.output + right.output,
-    cache_read_input_tokens: left.cacheHit + right.cacheHit,
-    cache_creation_input_tokens: left.cacheMiss + right.cacheMiss,
+    input_tokens:
+      readNonNegativeTokens(current, "input_tokens", "prompt_tokens") +
+      readNonNegativeTokens(next, "input_tokens", "prompt_tokens"),
+    output_tokens:
+      readNonNegativeTokens(current, "output_tokens", "completion_tokens") +
+      readNonNegativeTokens(next, "output_tokens", "completion_tokens"),
+    cache_read_input_tokens:
+      readCacheReadInputTokens(current) + readCacheReadInputTokens(next),
+    cache_creation_input_tokens:
+      readCacheCreationInputTokens(current) + readCacheCreationInputTokens(next),
   };
 }
 
@@ -59,22 +73,14 @@ export function addOutOfBandUsage(
   extra: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (!extra) return turn;
-  const num = (u: Record<string, unknown> | undefined, ...keys: string[]) => {
-    if (!u) return 0;
-    for (const k of keys) {
-      const v = Number(u[k]);
-      if (Number.isFinite(v) && v !== 0) return v;
-    }
-    return 0;
-  };
   return {
     ...(turn ?? {}),
     input_tokens:
-      num(turn, "input_tokens", "prompt_tokens") +
-      num(extra, "input_tokens", "prompt_tokens"),
+      readNonNegativeTokens(turn, "input_tokens", "prompt_tokens") +
+      readNonNegativeTokens(extra, "input_tokens", "prompt_tokens"),
     output_tokens:
-      num(turn, "output_tokens", "completion_tokens") +
-      num(extra, "output_tokens", "completion_tokens"),
+      readNonNegativeTokens(turn, "output_tokens", "completion_tokens") +
+      readNonNegativeTokens(extra, "output_tokens", "completion_tokens"),
     cache_read_input_tokens:
       readCacheReadInputTokens(turn) + readCacheReadInputTokens(extra),
     cache_creation_input_tokens:

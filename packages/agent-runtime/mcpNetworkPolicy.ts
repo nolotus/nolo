@@ -48,9 +48,11 @@ function urlOf(value: string): URL {
 export function createMcpNetworkPolicy(options: McpNetworkPolicyOptions): McpNetworkPolicy {
   const saved = urlOf(options.savedEndpoint);
   const resolve = options.resolve ?? (async hostname => lookup(hostname, { all: true, verbatim: true }));
-  const maxResponse = options.maxResponseBytes ?? 2 * 1024 * 1024;
-  const maxRequest = options.maxRequestBytes ?? 256 * 1024;
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const positiveLimit = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+  const maxResponse = positiveLimit(options.maxResponseBytes, 2 * 1024 * 1024);
+  const maxRequest = positiveLimit(options.maxRequestBytes, 256 * 1024);
+  const timeoutMs = positiveLimit(options.timeoutMs, 30_000);
   const deadline = (signal?: AbortSignal | null) => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(timeoutMs)]);
   const hostname = (url: URL) => url.hostname.replace(/^\[|\]$/g, "");
   async function resolveAllowed(url: URL, signal: AbortSignal) {
@@ -116,7 +118,10 @@ export function createMcpNetworkPolicy(options: McpNetworkPolicyOptions): McpNet
       }, response => {
         const status = response.statusCode ?? 500;
         if (status >= 300 && status < 400) { response.destroy(); request.destroy(); cleanup(); reject(new Error("network_denied")); return; }
-        if (Number(response.headers["content-length"] ?? 0) > maxResponse || (response.headers["content-encoding"] && response.headers["content-encoding"] !== "identity")) { response.destroy(); cleanup(); reject(new Error("limit_exceeded")); return; }
+        const rawContentLength = response.headers["content-length"];
+        const contentLengthStr = Array.isArray(rawContentLength) ? rawContentLength.join(",") : rawContentLength;
+        const invalidContentLength = contentLengthStr !== undefined && (!/^\d+$/.test(contentLengthStr.trim()) || Number(contentLengthStr.trim()) > maxResponse);
+        if (invalidContentLength || (response.headers["content-encoding"] && response.headers["content-encoding"] !== "identity")) { response.destroy(); cleanup(); reject(new Error("limit_exceeded")); return; }
         const responseHeaders = new Headers();
         for (const [key, value] of Object.entries(response.headers)) if (value !== undefined) responseHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
         let total = 0;

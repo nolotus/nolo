@@ -51,7 +51,10 @@ export type AgentBadgeMeta = {
  * Pure badge/meta resolver shared by AgentCard, AgentBlock, and AgentPage.
  * Surfaces keep their own JSX; this consolidates detection flags only.
  */
-export function resolveAgentBadgeMeta(agent: AgentBadgeSource): AgentBadgeMeta {
+export function resolveAgentBadgeMeta(
+  agent: AgentBadgeSource,
+  now = Date.now(),
+): AgentBadgeMeta {
   const isCliAgent = agent?.apiSource === "cli";
   const customProviderUrl = agent?.customProviderUrl;
   const isMachineBoundLocalCustomAgent =
@@ -83,10 +86,9 @@ export function resolveAgentBadgeMeta(agent: AgentBadgeSource): AgentBadgeMeta {
   const showVisionBadge = !!agent?.hasVision;
   const showRuntimeBadge = isCliAgent || isMachineBoundLocalCustomAgent;
   const rawQuota = agent?.quota;
-  const quotaText = formatQuotaSummary(rawQuota, Date.now(), { model: (agent as { model?: string | null } | undefined)?.model });
-  const quotaTooltip = formatQuotaTooltip(rawQuota, Date.now(), {
-    model: (agent as { model?: string | null } | undefined)?.model,
-  });
+  const model = (agent as { model?: string | null } | undefined)?.model;
+  const quotaText = formatQuotaSummary(rawQuota, now, { model });
+  const quotaTooltip = formatQuotaTooltip(rawQuota, now, { model });
 
   return {
     isCliAgent,

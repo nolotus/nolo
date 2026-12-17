@@ -52,55 +52,6 @@
     padding-top: 0;
   }
 
-  .productivity-default-space {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .productivity-default-space__combo {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .productivity-default-space__clear {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: var(--control-md);
-    padding: 0 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--backgroundSecondary);
-    color: var(--textSecondary);
-    cursor: pointer;
-    transition: background .15s ease, color .15s ease, border-color .15s ease;
-    white-space: nowrap;
-  }
-
-  .productivity-default-space__clear:hover:not(:disabled) {
-    background: var(--backgroundHover);
-    color: var(--text);
-    border-color: var(--borderStrong, var(--border));
-  }
-
-  .productivity-default-space__clear:disabled {
-    opacity: .55;
-    cursor: not-allowed;
-  }
-
-  /* 占位盒子，用于后续放列表/表格等 */
-  .placeholder-box {
-    padding: var(--space-3);
-    background-color: var(--backgroundSecondary);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--borderLight);
-    color: var(--textSecondary);
-    font-size: var(--fontSize-base);
-    line-height: var(--leading-relaxed);
-  }
-
   /* 快捷键列表样式（与之前设计统一） */
   .shortcut-list {
     list-style: none;
@@ -454,13 +405,6 @@
   background: var(--backgroundSecondary);
 }
 
-.desktop-machine-connect__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
 .desktop-machine-connect__actions {
   display: flex;
   align-items: center;
@@ -611,45 +555,14 @@
   font-size: var(--fontSize-sm);
 }
 
-.desktop-machine__meta,
-.desktop-machine__connection,
-.desktop-machine__capabilities {
+.desktop-machine__meta {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.desktop-machine__meta {
   margin-top: 6px;
   color: var(--textTertiary);
   font-size: var(--fontSize-sm);
   font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
-}
-
-.desktop-machine__connection span,
-.desktop-machine__capability {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 4px 9px;
-  border: 1px solid var(--borderLight);
-  border-radius: var(--radius-sm);
-  color: var(--textSecondary);
-  background: var(--backgroundSecondary);
-  font-size: var(--fontSize-sm);
-}
-
-.desktop-machine__connection svg,
-.desktop-machine__capability svg {
-  width: 14px;
-  height: 14px;
-}
-
-.desktop-machine__capability--on {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
-  background: color-mix(in srgb, var(--primaryGhost) 45%, var(--background));
 }
 
 .desktop-machine__agents {
@@ -677,38 +590,6 @@
   opacity: .74;
 }
 
-.desktop-machine-agent__main {
-  min-width: 0;
-}
-
-.desktop-machine-agent__label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text);
-  font-weight: 600;
-}
-
-.desktop-machine-agent__label svg {
-  width: 16px;
-  height: 16px;
-}
-
-.desktop-machine-agent__main p {
-  margin: 5px 0 0;
-  color: var(--textSecondary);
-  font-size: var(--fontSize-sm);
-  line-height: var(--leading-normal);
-}
-
-.desktop-machine-agent__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
 .desktop-machine__hint {
   padding: var(--space-3);
   border: 1px solid var(--borderLight);
@@ -732,8 +613,7 @@
     width: 100%;
   }
 
-  .desktop-machines-header,
-  .desktop-machine-connect__header {
+  .desktop-machines-header {
     flex-direction: column;
   }
 
@@ -751,11 +631,6 @@
 
   .desktop-machine-agent {
     grid-template-columns: 1fr;
-  }
-
-  .desktop-machine-agent__actions,
-  .desktop-machine-agent__actions .btn {
-    width: 100%;
   }
 }
 
@@ -1163,12 +1038,6 @@
     border-color: var(--border);
   }
 
-  .profile-item--stacked {
-    align-items: stretch;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
   .profile-item-main {
     display: flex;
     align-items: center;
@@ -1194,10 +1063,6 @@
     flex-direction: column;
     min-width: 0;
     flex-grow: 1;
-  }
-
-  .profile-item-main--stacked {
-    width: 100%;
   }
 
   .profile-item-label {
@@ -1612,12 +1477,6 @@
           flex: 1;
         }
 
-        .ChatConfigSections__saveHint {
-          font-size: var(--fontSize-sm);
-          color: var(--textTertiary);
-          margin: 0;
-        }
-
         .ChatConfigSections__stack {
           display: flex;
           flex-direction: column;
@@ -1949,42 +1808,6 @@
             padding-top: 0;
           }
 
-          /* 分段控制器（目前没有用到，但可以保留给以后其它段选控件使用） */
-          .segmented-control {
-            display: flex;
-            background-color: var(--backgroundSecondary);
-            border-radius: var(--radius-md);
-            padding: var(--space-1);
-            border: 1px solid var(--border);
-            overflow: hidden;
-          }
-
-          .segment-button {
-            flex: 1;
-            text-align: center;
-            padding: var(--space-3) var(--space-4);
-            border: none;
-            background: none;
-            color: var(--textSecondary);
-            font-weight: 500;
-            font-size: var(--fontSize-base);
-            border-radius: var(--radius-md);
-            cursor: pointer;
-            transition: color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-            position: relative;
-          }
-
-          .segment-button:hover {
-            color: var(--text);
-            background-color: var(--backgroundHover);
-          }
-
-          .segment-button.active {
-            background-color: var(--background);
-            color: var(--text);
-            box-shadow: var(--shadow1);
-          }
-
           /* 快捷键列表 */
           .shortcut-list {
             display: flex;
@@ -2094,71 +1917,6 @@
               padding-bottom: var(--space-2);
             }
           }
-
-/* 快捷键自定义编辑 */
-.shortcut-edit-container {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.shortcut-kbd-btn {
-  background: var(--background);
-  border: 1px solid var(--border);
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  font-size: var(--fontSize-sm);
-  color: var(--text);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-  user-select: none;
-  outline: none;
-}
-
-.shortcut-kbd-btn:hover {
-  border-color: var(--primary);
-  background: var(--background-hover);
-}
-
-.shortcut-kbd-btn.is-recording {
-  border-color: var(--primary);
-  background: var(--primaryGhost);
-  box-shadow: 0 0 0 2px var(--primaryFocus);
-  animation: pulse-border 1.5s infinite;
-}
-
-.shortcut-reset-btn {
-  background: transparent;
-  border: none;
-  padding: var(--space-1);
-  border-radius: var(--radius-sm);
-  color: var(--textTertiary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color 160ms ease, background-color 160ms ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-}
-
-.shortcut-reset-btn:hover {
-  color: var(--text);
-  background: var(--background-hover);
-}
-
-@keyframes pulse-border {
-  0% {
-    border-color: rgba(var(--primary-rgb, 59, 130, 246), 0.4);
-  }
-  50% {
-    border-color: var(--primary);
-  }
-  100% {
-    border-color: rgba(var(--primary-rgb, 59, 130, 246), 0.4);
-  }
-}
-
 
 /* ── 媒体自动执行额度（设置页） ─────────────────────── */
 

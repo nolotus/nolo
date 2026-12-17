@@ -26,11 +26,13 @@ export class OAuthRefreshRateLimitedError extends Error {
   readonly retryAfterMs: number;
 
   constructor(provider: string, retryAfterMs: number) {
+    const safeRetryAfterMs =
+      Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : 0;
     super(
-      `OAuth refresh rate limited for "${provider}". Retry in ~${Math.ceil(retryAfterMs / 1000)}s.`,
+      `OAuth refresh rate limited for "${provider}". Retry in ~${Math.ceil(safeRetryAfterMs / 1000)}s.`,
     );
     this.name = "OAuthRefreshRateLimitedError";
-    this.retryAfterMs = retryAfterMs;
+    this.retryAfterMs = safeRetryAfterMs;
   }
 }
 
@@ -65,10 +67,18 @@ export function assertOAuthRefreshAllowed(
   provider: string,
   config: OAuthRefreshRateLimitConfig = {},
 ): void {
-  const maxStarts = config.maxStarts ?? 8;
-  const windowMs = config.windowMs ?? 60_000;
-  const maxKeys = Math.max(1, config.maxKeys ?? DEFAULT_MAX_OAUTH_RATE_LIMIT_KEYS);
-  const nowMs = config.now?.() ?? Date.now();
+  const rawMaxStarts = config.maxStarts ?? 8;
+  const maxStarts =
+    Number.isFinite(rawMaxStarts) && rawMaxStarts >= 1 ? Math.floor(rawMaxStarts) : 8;
+  const rawWindowMs = config.windowMs ?? 60_000;
+  const windowMs = Number.isFinite(rawWindowMs) && rawWindowMs > 0 ? rawWindowMs : 60_000;
+  const rawMaxKeys = config.maxKeys ?? DEFAULT_MAX_OAUTH_RATE_LIMIT_KEYS;
+  const maxKeys =
+    Number.isFinite(rawMaxKeys) && rawMaxKeys >= 1
+      ? Math.floor(rawMaxKeys)
+      : DEFAULT_MAX_OAUTH_RATE_LIMIT_KEYS;
+  const rawNowMs = config.now?.() ?? Date.now();
+  const nowMs = Number.isFinite(rawNowMs) ? rawNowMs : Date.now();
   const existing = windows.get(key);
   const state = existing ?? { starts: [] };
   const cutoff = nowMs - windowMs;

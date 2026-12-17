@@ -15,10 +15,10 @@
  */
 
 export const MAX_CANONICAL_STRING_LENGTH = 512 * 1024; // 512 KB
-export const MAX_CANONICAL_ARRAY_LENGTH = 1000;
-export const MAX_CANONICAL_OBJECT_KEYS = 500;
+const MAX_CANONICAL_ARRAY_LENGTH = 1000;
+const MAX_CANONICAL_OBJECT_KEYS = 500;
 export const MAX_CANONICAL_DEPTH = 16;
-export const MAX_FORM_FIELDS = 200;
+const MAX_FORM_FIELDS = 200;
 
 export class FingerprintValidationError extends Error {
   /**
@@ -324,7 +324,7 @@ export async function computeArgsDigest(argsInput, digestFn = null) {
  * }} params
  * @returns {string}
  */
-export function buildActionSummary(params) {
+function buildActionSummary(params) {
   const { action, target, url, tabId, fieldCount, formDigest, fingerprint } = params;
   const tagPart = target.tag ? `<${target.tag}>` : "element";
   const namePart = target.name ? `'${target.name}'` : `'${target.targetId}'`;

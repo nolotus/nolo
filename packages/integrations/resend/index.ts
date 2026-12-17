@@ -5,6 +5,7 @@ import { isRetryableHttpStatus } from "core/retryableHttpStatus";
 import { toTrimmedString } from "core/toTrimmedString";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { isTransientNetworkError } from "core/transientNetworkError";
+import { readBoundedResponseText, sanitizeErrorMessage } from "../httpUtils";
 
 export interface ResendEmailOptions {
   from?: string;
@@ -47,8 +48,12 @@ const RESEND_BATCH_API_URL = "https://api.resend.com/emails/batch";
 const RESEND_CONTACTS_API_URL = "https://api.resend.com/contacts";
 const RESEND_BROADCAST_API_URL = "https://api.resend.com/broadcasts";
 const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_MAX_RETRY_ATTEMPTS = 3;
+const MAX_RETRY_ATTEMPTS_CAP = 10;
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 30_000;
+const RESEND_MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_BATCH_SIZE = 100;
 const MAX_RECIPIENTS_PER_EMAIL = 50;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -79,7 +84,10 @@ const normalizeRecipients = (to: string | string[]) => {
 };
 
 const parseResponsePayload = async (response: Response) => {
-  const payloadText = await response.text();
+  const payloadText = await readBoundedResponseText(
+    response,
+    RESEND_MAX_RESPONSE_BYTES,
+  );
   if (!payloadText) return {};
   try {
     return JSON.parse(payloadText);
@@ -88,14 +96,23 @@ const parseResponsePayload = async (response: Response) => {
   }
 };
 
-const getResendErrorMessage = (result: any) =>
-  result?.error?.message || result?.message || "Unknown Resend error";
+const getResendErrorMessage = (result: any, apiKey: string) =>
+  sanitizeErrorMessage(
+    String(result?.error?.message || result?.message || "Unknown Resend error"),
+    [apiKey],
+  );
 
-const createTimeoutSignal = (timeoutMs: number) =>
-  typeof AbortSignal !== "undefined" &&
-  typeof (AbortSignal as any).timeout === "function"
-    ? (AbortSignal as any).timeout(timeoutMs)
-    : undefined;
+const createTimeoutSignal = (timeoutMs: number) => {
+  if (
+    typeof AbortSignal === "undefined" ||
+    typeof (AbortSignal as any).timeout !== "function" ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0
+  ) {
+    return undefined;
+  }
+  return (AbortSignal as any).timeout(Math.min(Math.floor(timeoutMs), MAX_TIMEOUT_MS));
+};
 
 const normalizeEmailAddress = (value: string) => {
   const normalized = asTrimmedLowercaseString(value);
@@ -112,44 +129,63 @@ const isResendConflictError = (error: unknown) =>
   isResendErrorStatus(error, 409) ||
   (error instanceof Error && /already exists/i.test(error.message));
 
-const requestResend = async (
+export const requestResend = async (
   url: string,
   body: unknown,
-  method: "POST" | "PATCH" | "DELETE" = "POST"
+  method: "GET" | "POST" | "PATCH" | "DELETE" = "POST",
+  extraHeaders?: Record<string, string>,
 ) => {
-  const apiKey = process.env.RESEND_API_KEY;
+  const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("RESEND_API_KEY is not defined");
   }
 
-  const timeoutMs = parseEnvNumber(
-    process.env.RESEND_TIMEOUT_MS,
-    DEFAULT_TIMEOUT_MS,
-    1_000
+  const timeoutMs = Math.min(
+    parseEnvNumber(process.env.RESEND_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 1_000),
+    MAX_TIMEOUT_MS,
   );
-  const maxRetryAttempts = parseEnvNumber(
-    process.env.RESEND_MAX_RETRY_ATTEMPTS,
-    DEFAULT_MAX_RETRY_ATTEMPTS,
-    1
+  const maxRetryAttempts = Math.min(
+    parseEnvNumber(
+      process.env.RESEND_MAX_RETRY_ATTEMPTS,
+      DEFAULT_MAX_RETRY_ATTEMPTS,
+      1,
+    ),
+    MAX_RETRY_ATTEMPTS_CAP,
   );
-  const retryBaseDelayMs = parseEnvNumber(
-    process.env.RESEND_RETRY_BASE_DELAY_MS,
-    DEFAULT_RETRY_BASE_DELAY_MS,
-    100
+  const retryBaseDelayMs = Math.min(
+    parseEnvNumber(
+      process.env.RESEND_RETRY_BASE_DELAY_MS,
+      DEFAULT_RETRY_BASE_DELAY_MS,
+      100,
+    ),
+    MAX_RETRY_DELAY_MS,
   );
+
+  const hasCallerIdempotencyKey =
+    extraHeaders !== undefined &&
+    Object.entries(extraHeaders).some(
+      ([key, value]) => key.toLowerCase() === "idempotency-key" && Boolean(value?.trim()),
+    );
+  const idempotencyKey =
+    method === "POST" && !hasCallerIdempotencyKey ? crypto.randomUUID() : undefined;
 
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= maxRetryAttempts; attempt += 1) {
     try {
       const payload =
-        body === undefined || method === "DELETE" ? undefined : JSON.stringify(body);
+        body === undefined || method === "GET" || method === "DELETE"
+          ? undefined
+          : JSON.stringify(body);
+      const headers: Record<string, string> = {
+        ...extraHeaders,
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      };
       const response = await fetch(url, {
         method,
         signal: createTimeoutSignal(timeoutMs),
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers,
         body: payload,
       });
 
@@ -158,15 +194,21 @@ const requestResend = async (
         return result;
       }
 
-      const errorMessage = getResendErrorMessage(result);
+      const errorMessage = getResendErrorMessage(result, apiKey);
+      const retryAfterMs = parseRetryAfterHeaderMs(
+        response.headers.get("retry-after"),
+      );
+      const retryAfterExceedsBudget =
+        retryAfterMs !== null && retryAfterMs > MAX_RETRY_DELAY_MS;
       const canRetry =
-        isRetryableHttpStatus(response.status) && attempt < maxRetryAttempts;
+        isRetryableHttpStatus(response.status) &&
+        attempt < maxRetryAttempts &&
+        !retryAfterExceedsBudget;
       if (canRetry) {
-        const retryAfterMs = parseRetryAfterHeaderMs(
-          response.headers.get("retry-after"),
+        const backoffMs = Math.min(
+          MAX_RETRY_DELAY_MS,
+          retryAfterMs ?? retryBaseDelayMs * Math.pow(2, attempt - 1),
         );
-        const backoffMs =
-          retryAfterMs ?? retryBaseDelayMs * Math.pow(2, attempt - 1);
         await sleep(backoffMs);
         continue;
       }
@@ -175,9 +217,18 @@ const requestResend = async (
     } catch (error: any) {
       lastError = error;
       if (isTransientNetworkError(error) && attempt < maxRetryAttempts) {
-        const backoffMs = retryBaseDelayMs * Math.pow(2, attempt - 1);
+        const backoffMs = Math.min(
+          MAX_RETRY_DELAY_MS,
+          retryBaseDelayMs * Math.pow(2, attempt - 1),
+        );
         await sleep(backoffMs);
         continue;
+      }
+      if (error instanceof Error) {
+        const sanitized = sanitizeErrorMessage(error.message, [apiKey]);
+        if (sanitized !== error.message) {
+          throw new Error(sanitized);
+        }
       }
       throw error;
     }

@@ -11,7 +11,11 @@ export const createCellPreview = (
   value: string,
   maxLength: number = MAX_CELL_PREVIEW_LENGTH
 ): string => {
+  const limit =
+    typeof maxLength === "number" && Number.isFinite(maxLength) && maxLength > 0
+      ? Math.floor(maxLength)
+      : MAX_CELL_PREVIEW_LENGTH;
   const normalized = compactWhitespace(value);
-  if (normalized.length <= maxLength) return normalized;
-  return `${normalized.slice(0, maxLength)}…`;
+  if (normalized.length <= limit) return normalized;
+  return `${normalized.slice(0, limit)}…`;
 };

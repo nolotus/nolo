@@ -7,11 +7,21 @@ export const useSystemTheme = (): void => {
   const { controller, snapshot } = useStoreDeviceAppearance();
   const themeMode = snapshot.themeMode;
   useEffect(() => {
-    if (themeMode !== "system" || typeof window === "undefined" || !window.matchMedia) return;
+    if (themeMode !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
     const mediaQuery = window.matchMedia(SYSTEM_DARK_MEDIA_QUERY);
-    controller.updateSystemPrefersDark(mediaQuery.matches);
-    const handleChange = (event: MediaQueryListEvent) => controller.updateSystemPrefersDark(event.matches);
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
+    if (!mediaQuery) return;
+    controller.updateSystemPrefersDark(Boolean(mediaQuery.matches));
+    const handleChange = (event: MediaQueryListEvent) =>
+      controller.updateSystemPrefersDark(Boolean(event.matches));
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", handleChange);
+      return () => mediaQuery.removeEventListener?.("change", handleChange);
+    }
+    if (typeof mediaQuery.addListener === "function") {
+      mediaQuery.addListener(handleChange);
+      return () => mediaQuery.removeListener?.(handleChange);
+    }
   }, [themeMode, controller]);
 };

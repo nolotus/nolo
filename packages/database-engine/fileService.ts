@@ -53,10 +53,6 @@ export const registerBlobStorageAdapter = (
     blobStorageRegistry.register(adapter, options);
 };
 
-export const setDefaultBlobStorageProfile = (profileId: string): void => {
-    blobStorageRegistry.setDefaultProfile(profileId);
-};
-
 export const resetBlobStorageRegistry = (): void => {
     blobStorageRegistry.resetToLocalDefault();
 };
@@ -843,16 +839,6 @@ const tombstoneLocks = new KeyedAsyncLock();
 // 不允许任何路径持有 blob 锁后再获取 fileId 锁，避免锁顺序反转死锁。
 // 与 tombstone 锁相同，进程内互斥依赖单实例部署。
 const blobLocks = new KeyedAsyncLock();
-
-export function getFileServiceLockCountsForTests(): {
-    tombstoneLocks: number;
-    blobLocks: number;
-} {
-    return {
-        tombstoneLocks: tombstoneLocks.activeKeyCount,
-        blobLocks: blobLocks.activeKeyCount,
-    };
-}
 
 /**
  * 按 fileId 将文件标记为已删除（tombstone）。

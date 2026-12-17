@@ -41,7 +41,7 @@ export function dispatchRealtimeSyncEvent(
   if (event.type === "sync_hint") {
     const hint = parseSyncHintEvent(event);
     if (!hint) return null;
-    for (const listener of syncHintListeners) {
+    for (const listener of Array.from(syncHintListeners)) {
       try {
         listener(hint);
       } catch (err) {
@@ -78,7 +78,10 @@ function isNewerHint(incoming: SyncHintEvent, current: SyncHintEvent): boolean {
 export function createDebouncedHintCatchUp(
   options: CreateDebouncedHintCatchUpOptions,
 ): { onHint: SyncHintListener; dispose: () => void } {
-  const debounceMs = Math.max(0, options.debounceMs ?? 120);
+  const debounceMs =
+    typeof options.debounceMs === "number" && Number.isFinite(options.debounceMs)
+      ? Math.min(60_000, Math.max(0, Math.floor(options.debounceMs)))
+      : 120;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pendingHint: SyncHintEvent | null = null;
   let inFlight = false;
@@ -103,7 +106,8 @@ export function createDebouncedHintCatchUp(
     if (!shouldTriggerSyncFromHint(hint, options.getLocalCursor())) return;
 
     inFlight = true;
-    void Promise.resolve(options.onCatchUp(hint))
+    void Promise.resolve()
+      .then(() => options.onCatchUp(hint))
       .catch((err) => {
         console.warn("[syncRealtimeBridge] catch-up error:", err);
       })
@@ -148,9 +152,12 @@ export async function handleDeviceRevokedForCurrentDevice(
   if (!options.currentDeviceId || event.deviceId !== options.currentDeviceId) {
     return false;
   }
-  if (event.wipeLocalCache && options.onWipeLocalCache) {
-    await options.onWipeLocalCache();
+  try {
+    if (event.wipeLocalCache && options.onWipeLocalCache) {
+      await options.onWipeLocalCache();
+    }
+  } finally {
+    await options.onSignOut();
   }
-  await options.onSignOut();
   return true;
 }

@@ -75,6 +75,8 @@ export type RemoteTaskSource = {
 export type HttpRemoteTaskSourceDeps = {
   getServerUrl: () => string;
   getAuthToken?: () => string;
+  /** Optional 401 recovery hook (e.g. reload updated token from profile/env). */
+  refreshAuthToken?: () => string | undefined | Promise<string | undefined>;
   fetchImpl?: typeof fetch;
 };
 
@@ -86,26 +88,53 @@ export function createHttpRemoteTaskSource(
   deps: HttpRemoteTaskSourceDeps
 ): RemoteTaskSource {
   const fetchFn = deps.fetchImpl ?? fetch;
+  const postList = (serverUrl: string, authToken: string) =>
+    fetchFn(
+      new URL("/api/agent/runs/control", serverUrl),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ action: "list" }),
+        signal: AbortSignal.timeout(5_000),
+      }
+    );
   return {
     async read(runIds: string[], options?: { strict?: boolean }): Promise<RemoteTaskSnapshot[]> {
       const serverUrl = deps.getServerUrl();
       if (!serverUrl) return [];
-      const authToken = deps.getAuthToken ? deps.getAuthToken() : "";
+      // Strict mode (/restart) only inspects the caller's docked runIds.
+      // When there are no runs to verify, skip the network call so an idle user
+      // is not blocked from restarting by offline/unauthenticated/401 state.
+      if (options?.strict && runIds.length === 0) return [];
+      let authToken = deps.getAuthToken ? deps.getAuthToken().trim() : "";
+      // When an auth getter is wired and returns empty, the session has no
+      // platform bearer token; calling /api/agent/runs/control would always 401.
+      if (deps.getAuthToken && !authToken) {
+        if (options?.strict && deps.refreshAuthToken) {
+          authToken = (await deps.refreshAuthToken())?.trim() ?? "";
+        }
+        if (!authToken) return [];
+      }
       try {
-        const response = await fetchFn(
-          new URL("/api/agent/runs/control", serverUrl),
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-            },
-            body: JSON.stringify({ action: "list" }),
-            signal: AbortSignal.timeout(5_000),
+        let response = await postList(serverUrl, authToken);
+        if (response.status === 401 && deps.refreshAuthToken) {
+          const refreshed = (await deps.refreshAuthToken())?.trim() ?? "";
+          if (refreshed && refreshed !== authToken) {
+            authToken = refreshed;
+            response = await postList(serverUrl, authToken);
           }
-        );
+        }
         if (!response.ok) {
-          if (options?.strict) throw new Error(`Remote task query failed: HTTP ${response.status}`);
+          if (options?.strict) {
+            const detail =
+              response.status === 401
+                ? "HTTP 401 (认证已失效，请运行 /login 后重试)"
+                : `HTTP ${response.status}`;
+            throw new Error(`Remote task query failed: ${detail}`);
+          }
           return [];
         }
         const payload = (await response.json()) as any;

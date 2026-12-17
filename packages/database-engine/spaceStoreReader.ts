@@ -9,9 +9,6 @@ import {
 
 export const LEGACY_SPACE_PREFIX = "space-";
 export const LEGACY_SPACE_MEMBER_PREFIX = "space-member-";
-export const SP_KEY_PREFIX = "sp:";
-export const USR_KEY_PREFIX = "usr:";
-
 export type SpaceRole = "owner" | "admin" | "member" | "guest";
 
 export type SpaceReadableStore = {

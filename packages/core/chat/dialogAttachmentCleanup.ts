@@ -36,21 +36,30 @@ export type DialogAttachmentPlan = {
 
 export function extractFileContentIds(value: unknown): string[] {
   const ids = new Set<string>();
+  const visited = new WeakSet<object>();
   const visit = (input: unknown) => {
     if (typeof input === "string") {
       for (const match of input.matchAll(FILE_CONTENT_RE)) {
-        const fileId = decodeURIComponent(match[1] ?? "").trim();
+        const raw = match[1] ?? "";
+        let decoded = raw;
+        try {
+          decoded = decodeURIComponent(raw);
+        } catch {
+          // Malformed percent-encoding: keep raw segment rather than crashing cleanup.
+        }
+        const fileId = decoded.trim();
         if (fileId) ids.add(fileId);
       }
       return;
     }
+    if (!input || typeof input !== "object") return;
+    if (visited.has(input)) return;
+    visited.add(input);
     if (Array.isArray(input)) {
       for (const item of input) visit(item);
       return;
     }
-    if (input && typeof input === "object") {
-      for (const item of Object.values(input as Record<string, unknown>)) visit(item);
-    }
+    for (const item of Object.values(input as Record<string, unknown>)) visit(item);
   };
   visit(value);
   return [...ids];
@@ -86,7 +95,9 @@ export function buildDialogAttachmentPlan(args: {
   ];
 
   const candidates = referencedFileIds.map<DialogAttachmentCandidate>((fileId) => {
-    const metadata = args.metadataByFileId[fileId];
+    const metadata = Object.prototype.hasOwnProperty.call(args.metadataByFileId, fileId)
+      ? args.metadataByFileId[fileId]
+      : undefined;
     const ownerType = asText(metadata?.ownerType);
     const ownerId = asText(metadata?.ownerId);
     const ownerDbKey = asText(metadata?.ownerDbKey);
@@ -131,7 +142,10 @@ export function buildDialogAttachmentPlan(args: {
     candidates,
     deleteCandidates,
     retainedCandidates,
-    bytesToDelete: deleteCandidates.reduce((sum, candidate) => sum + (candidate.size ?? 0), 0),
+    bytesToDelete: deleteCandidates.reduce(
+      (sum, candidate) => sum + (candidate.size !== null && candidate.size > 0 ? candidate.size : 0),
+      0,
+    ),
     metadataReadFailures: args.metadataReadFailures ?? [],
   };
 }

@@ -36,3 +36,24 @@
     gap: 12px;
   }
 }
+
+
+.ShareCommunityPreview__footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-4, 16px);
+}
+
+.ShareCommunityPreview__moreLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fontSize-sm, 14px);
+  font-weight: 500;
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.ShareCommunityPreview__moreLink:hover {
+  text-decoration: underline;
+}

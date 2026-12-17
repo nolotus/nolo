@@ -2,10 +2,7 @@ import { useCurrentServer } from "app/settings/storeRuntimeServer";
 import { useEffect } from "react";
 import { useToken } from "identity";
 import { getIsDesktopApp } from "app/utils/env";
-import {
-  startDesktopLocalConnectorFromSession,
-  type DesktopLocalConnectorStartResult,
-} from "app/utils/desktopLocalConnectorClient";
+import type { DesktopLocalConnectorStartResult } from "app/utils/desktopLocalConnectorClient";
 import { normalizeServerOrigin } from "core/serverOrigin";
 
 type UseDesktopLocalConnectorAutostartOptions = {
@@ -25,12 +22,20 @@ export function useDesktopLocalConnectorAutostart(
   useEffect(() => {
     if (!getIsDesktopApp() || !currentToken || !serverBase) return;
     let cancelled = false;
-    void startDesktopLocalConnectorFromSession({
-      serverUrl: serverBase,
-      authToken: currentToken,
-    }).then((result) => {
-      if (!cancelled) onResult?.(result);
-    });
+    void import("app/utils/desktopLocalConnectorClient")
+      .then(({ startDesktopLocalConnectorFromSession }) => {
+        if (cancelled) return;
+        return startDesktopLocalConnectorFromSession({
+          serverUrl: serverBase,
+          authToken: currentToken,
+        });
+      })
+      .then((result) => {
+        if (!cancelled && result) onResult?.(result);
+      })
+      .catch(() => {
+        // non-fatal desktop connector autostart failure
+      });
     return () => {
       cancelled = true;
     };

@@ -14,6 +14,7 @@
  * 3. persisted(...) 返回 raw 的持久化形态（首条 user 消息换成 paste 展开），
  *    不修改内部状态。
  */
+import { DYNAMIC_DISCOVER_TOOLS_NAME } from "./dynamicToolDiscovery";
 import { TOOL_DISCOVERY_CALL_NAME, TOOL_DISCOVERY_ID_PREFIX } from "./toolDiscovery";
 import { withoutToolImages } from "./toolImages";
 import type {
@@ -130,6 +131,7 @@ export function createTurnTranscript(args: {
         if (msg?.role !== "tool") break;
         if (
           msg.toolName === TOOL_DISCOVERY_CALL_NAME ||
+          msg.toolName === DYNAMIC_DISCOVER_TOOLS_NAME ||
           msg.tool_call_id?.startsWith(TOOL_DISCOVERY_ID_PREFIX)
         ) {
           continue;

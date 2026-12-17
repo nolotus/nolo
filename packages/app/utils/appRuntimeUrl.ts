@@ -1,20 +1,10 @@
 import {
   buildAppRuntimeUrl,
-  normalizeAppHttpOrigin,
   normalizeAppHttpUrl,
 } from "core/appHttpUrl";
 
 // 协议校验与运行地址构造只有一份实现（web/server 共用）；这里保持既有导入路径不变。
 export { buildAppRuntimeUrl, normalizeAppHttpUrl };
-
-const normalizeAbsoluteUrl = (value?: string | null): string | undefined => {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed || undefined;
-};
-
-const normalizeOrigin = (value?: string | null): string | undefined =>
-  normalizeAppHttpOrigin(value);
 
 /**
  * 解析应用的访问地址。

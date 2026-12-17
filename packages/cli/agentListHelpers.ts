@@ -276,7 +276,7 @@ export function sortListedAgentsWithShortcuts(
 function readArgValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
   if (index === -1) return undefined;
-  const value = index >= 0 ? args[index + 1] : undefined;
+  const value = args[index + 1];
   if (!value || value.startsWith("--")) {
     throw new Error(`Missing value for flag '${flag}'`);
   }
@@ -285,8 +285,16 @@ function readArgValue(args: string[], flag: string): string | undefined {
 
 export function parseAgentListArgs(args: string[]) {
   const encodedKeys = readArgValue(args, "--agent-keys");
+  let parsedKeys: unknown;
+  if (encodedKeys !== undefined) {
+    try {
+      parsedKeys = JSON.parse(encodedKeys);
+    } catch {
+      throw new Error("Invalid JSON for flag '--agent-keys'");
+    }
+  }
   return {
-    agentKeys: normalizeListAgentsKeys(encodedKeys === undefined ? undefined : JSON.parse(encodedKeys)),
+    agentKeys: normalizeListAgentsKeys(parsedKeys),
     wantJson: args.includes("--json"),
     wantSafe: args.includes("--safe"),
     publicOnly: args.includes("--public-only"),

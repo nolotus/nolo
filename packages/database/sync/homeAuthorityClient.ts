@@ -155,7 +155,10 @@ export async function probeHealthyFailoverTarget(params: {
     return { ok: false, tried: candidates };
   }
   const doFetch = params.fetchImpl ?? fetch;
-  const timeoutMs = Math.max(200, Math.floor(params.timeoutMs ?? 2500));
+  const timeoutMs =
+    typeof params.timeoutMs === "number" && Number.isFinite(params.timeoutMs)
+      ? Math.min(60_000, Math.max(200, Math.floor(params.timeoutMs)))
+      : 2500;
 
   type ProbeOutcome =
     | { kind: "redirect"; targetOrigin: string; authorityEpoch: string }

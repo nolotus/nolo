@@ -1,4 +1,5 @@
 import { useRemoteServer } from "app/settings/storeRuntimeServer";
+import { EditableSettingItem as EditableEmailItem } from "./EditableSettingItem";
 // packages/app/settings/web/EmailPreferences.tsx
 //
 // 邮件偏好独立设置页。首屏只放四样东西：
@@ -9,15 +10,12 @@ import { useRemoteServer } from "app/settings/storeRuntimeServer";
 // 它们没有可操作项，不改变任何决定；唯一会误导用户的是总控开关"覆盖全部邮件"
 // 的措辞，所以只在那个开关旁边给一句纠正。
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import {
   Wallet as LuWallet,
   Clipboard as LuClipboard,
   ChevronRight as LuChevronRight,
-  Pencil as LuPencil,
-  Check as LuCheck,
-  X as LuX,
 } from "lucide-react";
 
 import { useCurrentUser, useToken } from "identity";
@@ -118,159 +116,6 @@ const LOW_BALANCE_REMINDER_TAG = "low-balance-reminder";
 // tag → i18n key 前缀：signup-welcome → userProfile.emailTags.signup-welcome
 const emailTagKey = (tagId: string): string => "userProfile.emailTags." + tagId;
 
-// 可编辑行：与 UserProfile.tsx 的 EditableProfileItem 同构，本地保留副本，
-// 避免两个懒加载设置页互相静态依赖（见 UserProfile 顶部 chunk 事故注释）。
-const EditableEmailItem: React.FC<{
-  icon: React.ReactNode;
-  label: string;
-  value?: string;
-  onSave: (newValue: string) => Promise<void>;
-  placeholder?: string;
-  /** 只用于非编辑态的展示文案（如空值显示「默认 X」），不进入输入框 */
-  displayValue?: string;
-  /** 常显说明（解释留空/默认的含义），编辑态也显示 */
-  hint?: string;
-  /** 返回错误文案时不提交、保持编辑态，并把文案显示在输入框下方 */
-  validate?: (raw: string) => string | null;
-  /** 其它保存请求进行中时禁用本行，避免并发整份快照互覆盖 */
-  disabled?: boolean;
-}> = ({ icon, label, value, onSave, placeholder, displayValue, hint, validate, disabled = false }) => {
-  const { t } = useTranslation();
-  const fieldId = useId();
-  const errorId = `${fieldId}-error`;
-  const hintId = `${fieldId}-hint`;
-  const [isEditing, setIsEditing] = useState(false);
-  const [tempValue, setTempValue] = useState(value || "");
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // 错误与说明都挂到输入框上，读屏聚焦时能念出来；错误优先，两者并存时都念
-  const describedBy =
-    [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(" ") || undefined;
-
-  useEffect(() => {
-    setTempValue(value || "");
-  }, [value]);
-
-  const handleSave = async () => {
-    if (tempValue === (value || "")) {
-      setIsEditing(false);
-      setError(null);
-      return;
-    }
-    // 先校验再提交：非法输入保持编辑态并就地报错，不静默丢弃用户输入
-    const validationError = validate ? validate(tempValue) : null;
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-    setError(null);
-    setIsSaving(true);
-    try {
-      await onSave(tempValue);
-      setIsEditing(false);
-    } catch {
-      // onSave 内部已 toast 反馈；这里保持编辑态，避免用户输入被吞掉
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <div className="profile-item">
-      <div className="profile-item-main">
-        <div className="profile-item-icon">{icon}</div>
-        <div className="profile-item-content">
-          <span className="profile-item-label">{label}</span>
-          {isEditing ? (
-            <>
-              <input
-                autoFocus
-                id={fieldId}
-                className="profile-item-input"
-                value={tempValue}
-                onChange={(e) => {
-                  setTempValue(e.target.value);
-                  if (error) setError(null);
-                }}
-                onKeyDown={(e) => e.key === "Enter" && handleSave()}
-                placeholder={placeholder}
-                disabled={isSaving || disabled}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={describedBy}
-              />
-              {error && (
-                <span
-                  id={errorId}
-                  className="profile-item-subtext media-allowance-error"
-                  role="alert"
-                >
-                  {error}
-                </span>
-              )}
-              {hint && (
-                <span id={hintId} className="profile-item-subtext">
-                  {hint}
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="profile-item-value">
-                {displayValue ?? (value || placeholder || t("userProfile.profileItem.notSet", "未设置"))}
-              </span>
-              {hint && (
-                <span id={hintId} className="profile-item-subtext">
-                  {hint}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      <div className="profile-item-actions">
-        {isEditing ? (
-          <>
-            <button
-              type="button"
-              className="action-btn save"
-              onClick={handleSave}
-              disabled={isSaving || disabled}
-              title={t("userProfile.profileItem.save", "保存")}
-              aria-label={t("userProfile.profileItem.save", "保存")}
-            >
-              {isSaving ? (
-                <div className="spinner-small" aria-hidden="true" />
-              ) : (
-                <LuCheck size={18} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="action-btn cancel"
-              onClick={() => setIsEditing(false)}
-              disabled={isSaving || disabled}
-              title={t("userProfile.profileItem.cancel", "取消")}
-              aria-label={t("userProfile.profileItem.cancel", "取消")}
-            >
-              <LuX size={18} aria-hidden="true" />
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="action-btn"
-            onClick={() => setIsEditing(true)}
-            disabled={disabled}
-            title={t("userProfile.profileItem.edit", "编辑")}
-            aria-label={t("userProfile.profileItem.edit", "编辑")}
-          >
-            <LuPencil size={18} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-};
 
 // 开关：原生 button + role="switch"，键盘/读屏可用；样式内联，避免新增 CSS 文件
 const NotificationSwitch: React.FC<{

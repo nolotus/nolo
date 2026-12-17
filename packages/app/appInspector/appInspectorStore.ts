@@ -32,6 +32,7 @@ let closeGeneration = 0;
 export function isLocalDevUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
     const host = parsed.hostname;
     return (
       host === "localhost" ||

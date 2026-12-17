@@ -38,5 +38,4 @@ export const PublicModelsCatalogSchema = v.object({
   generatedAt: v.string(),
 });
 
-export type PublicModelCatalogEntry = v.InferOutput<typeof PublicModelCatalogEntrySchema>;
 export type PublicModelsCatalog = v.InferOutput<typeof PublicModelsCatalogSchema>;

@@ -7,7 +7,7 @@ import {
   sanitizeStandbyOrigins,
 } from "./homeAuthorityClient";
 
-export const MAX_OUTBOX_ENTRIES = 500;
+const MAX_OUTBOX_ENTRIES = 500;
 export const DEFAULT_OUTBOX_STORAGE_KEY = "nolo:sync:outbox:v1";
 
 export type OutboxOperation = "put" | "delete";
@@ -129,7 +129,7 @@ export async function loadClientOutbox(
   }
 }
 
-export async function saveClientOutbox(
+async function saveClientOutbox(
   storage: OutboxStorageAdapter,
   entries: ClientOutboxEntry[],
   storageKey: string = DEFAULT_OUTBOX_STORAGE_KEY,
@@ -155,7 +155,10 @@ export async function enqueueClientMutation(
   const storageKey = options.storageKey ?? DEFAULT_OUTBOX_STORAGE_KEY;
   return withLock(storageLocks, storageKey, async () => {
     const nowFn = options.now ?? Date.now;
-    const maxEntries = Math.max(1, options.maxEntries ?? MAX_OUTBOX_ENTRIES);
+    const maxEntries =
+      typeof options.maxEntries === "number" && Number.isFinite(options.maxEntries)
+        ? Math.max(1, Math.floor(options.maxEntries))
+        : MAX_OUTBOX_ENTRIES;
     const ts = nowFn();
 
     const entries = await loadClientOutbox(storage, storageKey);
@@ -169,7 +172,10 @@ export async function enqueueClientMutation(
       key: mutation.key,
       op: mutation.op,
       ...(mutation.op === "put" ? { value: mutation.value } : {}),
-      updatedAt: mutation.updatedAt ?? ts,
+      updatedAt:
+        typeof mutation.updatedAt === "number" && Number.isFinite(mutation.updatedAt)
+          ? mutation.updatedAt
+          : ts,
       createdAt: existingIdx >= 0 ? entries[existingIdx]!.createdAt : ts,
       attempts: 0,
     };
@@ -331,9 +337,35 @@ export async function flushClientOutbox(
         }
 
         if (res.ok) {
-          flushed += 1;
-          resolvedIds.add(entry.id);
-          continue;
+          let parsedOkBody: unknown = null;
+          try {
+            parsedOkBody = await res.json();
+          } catch {
+            parsedOkBody = null;
+          }
+          if (
+            parsedOkBody &&
+            typeof parsedOkBody === "object" &&
+            !Array.isArray(parsedOkBody) &&
+            (parsedOkBody as Record<string, unknown>).ok === true
+          ) {
+            flushed += 1;
+            resolvedIds.add(entry.id);
+            continue;
+          }
+          const okErr =
+            parsedOkBody &&
+            typeof parsedOkBody === "object" &&
+            !Array.isArray(parsedOkBody) &&
+            typeof (parsedOkBody as Record<string, unknown>).error === "string"
+              ? String((parsedOkBody as Record<string, unknown>).error)
+              : `Invalid sync response (HTTP ${res.status})`;
+          stoppedReason = "server_error";
+          failedMeta.set(entry.id, {
+            attempts: entry.attempts + 1,
+            lastError: okErr,
+          });
+          break;
         }
 
         if (parsedErrBody === undefined) {

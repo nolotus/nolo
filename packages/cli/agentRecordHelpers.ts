@@ -729,15 +729,6 @@ export function drainCredentialStorageWarnings(): string[] {
   return credentialStorageWarnings.splice(0, credentialStorageWarnings.length);
 }
 
-function pushCredentialStorageWarning(message: string): void {
-  credentialStorageWarnings.push(message);
-  try {
-    process.stderr.write(`[nolo] Warning: ${message}\n`);
-  } catch {
-    // stderr 不可写时至少保留内存告警，不影响主流程。
-  }
-}
-
 export const CREDENTIAL_STORE_SESSION_FALLBACK_WARNING =
   "系统安全区不可用，本次会话内有效，未持久化；重启后需重新提供该凭据。";
 

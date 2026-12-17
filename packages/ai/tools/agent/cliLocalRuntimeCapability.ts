@@ -77,14 +77,6 @@ export function isDockerRuntimeKey(runtimeKey: string): boolean {
   return key.slice("docker:".length).trim().length > 0;
 }
 
-/** 派生结论：该 key 是否正好是 docker 族（裸 docker 或合法 `docker:<id>`）。 */
-export function cliLocalDockerCapabilityOf(
-  runtimeKey: string,
-): Pick<CliLocalRuntimeKeyCapability, "kind" | "fulfillableByCliLocal" | "target" | "requiresDockerSandbox" | "acceptedByCliArgs" | "note"> | null {
-  const capability = resolveCliLocalRuntimeKeyCapability(runtimeKey);
-  return capability.kind === "docker" ? capability : null;
-}
-
 const HOST_DEFAULT_NOTE =
   "未指定 runtimeKey：沿用派发方给定的落点（交互式 run 默认本机宿主执行）。";
 

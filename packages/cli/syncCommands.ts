@@ -21,6 +21,17 @@ export interface SyncCommandDeps {
   fetchImpl?: typeof fetch;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
+  timeoutMs?: number;
+}
+
+const DEFAULT_SYNC_FETCH_TIMEOUT_MS = 30_000;
+const MAX_SYNC_FETCH_TIMEOUT_MS = 2_147_483_647;
+
+function resolveSyncTimeoutMs(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 1) {
+    return DEFAULT_SYNC_FETCH_TIMEOUT_MS;
+  }
+  return Math.min(Math.floor(raw), MAX_SYNC_FETCH_TIMEOUT_MS);
 }
 
 const VALUE_TAKING_FLAGS = new Set([
@@ -58,6 +69,47 @@ function hasBooleanFlag(args: string[], ...flags: string[]): boolean {
   return false;
 }
 
+function hasOptionFlag(args: string[], flag: string): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+    if (arg === flag || arg.startsWith(`${flag}=`)) return true;
+    if (!arg.includes("=") && VALUE_TAKING_FLAGS.has(arg)) {
+      i += 1;
+    }
+  }
+  return false;
+}
+
+async function parseSyncJsonResponse(res: Response): Promise<{
+  body: Record<string, unknown> | null;
+  errorDetail: string;
+}> {
+  const rawText = await res.text().catch(() => "");
+  const trimmed = rawText.trim();
+  let parsed: unknown = null;
+  if (trimmed.length > 0) {
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const record = parsed as Record<string, unknown>;
+    const errorDetail =
+      typeof record.error === "string" && record.error.trim()
+        ? record.error.trim()
+        : res.statusText || "unknown error";
+    return { body: record, errorDetail };
+  }
+  const snippet = trimmed.replace(/\s+/g, " ").slice(0, 120);
+  return {
+    body: null,
+    errorDetail: snippet || res.statusText || "invalid or non-JSON response",
+  };
+}
+
 function firstPositionalArg(args: string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -82,6 +134,7 @@ export async function runSyncCommand(
   deps: SyncCommandDeps = {},
 ): Promise<number> {
   const fetchFn = deps.fetchImpl ?? fetch;
+  const timeoutMs = resolveSyncTimeoutMs(deps.timeoutMs);
   const out = deps.stdout ?? ((line: string) => console.log(line));
   const errOut = deps.stderr ?? ((line: string) => console.error(line));
 
@@ -109,10 +162,15 @@ export async function runSyncCommand(
       const res = await fetchFn(`${serverUrl}/api/v1/auth/devices`, {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      const body = (await res.json().catch(() => null)) as any;
+      const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {
-        errOut(`Failed to list devices (HTTP ${res.status}): ${body?.error ?? "unknown error"}`);
+        errOut(`Failed to list devices (HTTP ${res.status}): ${errorDetail}`);
+        return 1;
+      }
+      if (!body || body.ok === false) {
+        errOut(`Failed to list devices (HTTP ${res.status}): ${body ? errorDetail : "invalid or non-JSON response"}`);
         return 1;
       }
       if (jsonOutput) {
@@ -143,11 +201,16 @@ export async function runSyncCommand(
         {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(timeoutMs),
         },
       );
-      const body = (await res.json().catch(() => null)) as any;
+      const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {
-        errOut(`Failed to revoke device (HTTP ${res.status}): ${body?.error ?? "unknown error"}`);
+        errOut(`Failed to revoke device (HTTP ${res.status}): ${errorDetail}`);
+        return 1;
+      }
+      if (!body || body.ok === false) {
+        errOut(`Failed to revoke device (HTTP ${res.status}): ${body ? errorDetail : "invalid or non-JSON response"}`);
         return 1;
       }
       if (jsonOutput) {
@@ -162,35 +225,61 @@ export async function runSyncCommand(
       const res = await fetchFn(`${serverUrl}/api/v1/sync/wal`, {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      const body = (await res.json().catch(() => null)) as any;
+      const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {
-        errOut(`Failed to fetch WAL status (HTTP ${res.status}): ${body?.error ?? "unknown error"}`);
+        errOut(`Failed to fetch WAL status (HTTP ${res.status}): ${errorDetail}`);
+        return 1;
+      }
+      if (!body || body.ok === false) {
+        errOut(`Failed to fetch WAL status (HTTP ${res.status}): ${body ? errorDetail : "invalid or non-JSON response"}`);
         return 1;
       }
       if (jsonOutput) {
         out(JSON.stringify(body, null, 2));
       } else {
-        out(`WAL enabled=${Boolean(body?.walEnabled)} origin=${body?.localOrigin ?? "unknown"}`);
+        out(`WAL enabled=${Boolean(body.walEnabled)} origin=${String(body.localOrigin ?? "unknown")}`);
       }
       return 0;
     }
 
     if (action === "wal-replay") {
-      const stream = (readOption(args, "--stream") ?? "user").trim();
+      const rawStream = readOption(args, "--stream")?.trim();
+      if (hasOptionFlag(args, "--stream") && !rawStream) {
+        errOut("Error: --stream requires a value: user | space | dialog-messages");
+        return 1;
+      }
+      const stream = rawStream ?? "user";
       if (stream !== "user" && stream !== "space" && stream !== "dialog-messages") {
         errOut("Error: --stream must be one of: user | space | dialog-messages");
         return 1;
       }
       const spaceId = readOption(args, "--space-id")?.trim();
+      if (hasOptionFlag(args, "--space-id") && !spaceId) {
+        errOut("Error: --space-id requires a non-empty value");
+        return 1;
+      }
       const dialogId = readOption(args, "--dialog-id")?.trim();
+      if (hasOptionFlag(args, "--dialog-id") && !dialogId) {
+        errOut("Error: --dialog-id requires a non-empty value");
+        return 1;
+      }
       const promoteHome = hasBooleanFlag(args, "--promote-home");
       if (stream === "space" && !spaceId) {
         errOut("Error: --space-id is required when --stream space");
         return 1;
       }
+      if (spaceId && stream !== "space") {
+        errOut("Error: --space-id is only supported with --stream space");
+        return 1;
+      }
       if (stream === "dialog-messages" && !dialogId) {
         errOut("Error: --dialog-id is required when --stream dialog-messages");
+        return 1;
+      }
+      if (dialogId && stream !== "dialog-messages") {
+        errOut("Error: --dialog-id is only supported with --stream dialog-messages");
         return 1;
       }
       if (promoteHome && stream !== "user") {
@@ -209,16 +298,21 @@ export async function runSyncCommand(
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      const body = (await res.json().catch(() => null)) as any;
+      const { body, errorDetail } = await parseSyncJsonResponse(res);
       if (!res.ok) {
-        errOut(`WAL replay failed (HTTP ${res.status}): ${body?.error ?? "unknown error"}`);
+        errOut(`WAL replay failed (HTTP ${res.status}): ${errorDetail}`);
+        return 1;
+      }
+      if (!body || body.ok === false) {
+        errOut(`WAL replay failed (HTTP ${res.status}): ${body ? errorDetail : "invalid or non-JSON response"}`);
         return 1;
       }
       if (jsonOutput) {
         out(JSON.stringify(body, null, 2));
       } else {
-        out(`WAL replay (${stream}) succeeded: imported=${body?.importedCount ?? 0}, promoted=${Boolean(body?.promotedAuthority)}.`);
+        out(`WAL replay (${stream}) succeeded: imported=${Number(body.importedCount ?? 0)}, promoted=${Boolean(body.promotedAuthority)}.`);
       }
       return 0;
     }

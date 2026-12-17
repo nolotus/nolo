@@ -45,6 +45,14 @@ import { read, selectById } from "database/dbSlice";
 import { deriveCredentialGroup } from "ai/agent/safeAgentSummary";
 import { callToolApi } from "../toolApiClient";
 import { AGENT_THREAD_ACTIVE_STATUSES, AGENT_THREAD_TERMINAL_STATUSES } from "agent-runtime/agentThread";
+import { resolveCurrentRunRuntimeToolPolicy } from "agent-runtime/runtimeToolPolicy";
+import { selectAllMsgs } from "chat/messages/messageSlice";
+import {
+    extractRedLineLedger,
+    getActiveRedLineTargets,
+    getDialogRedLineTargets,
+    matchesDeniedAgentPattern,
+} from "../../context/redLineLedger";
 import { resolveAgentRunName } from "./agentRunName";
 
 // Same-tab creation reservations only. Server admission remains authoritative across
@@ -466,6 +474,50 @@ export async function startAgentRunFunc(
     // model-supplied credentialGroup label. Missing config remains unknown.
     const state = thunkApi.getState();
     const config = state?.db ? selectById(state, effectiveAgentKey) : undefined;
+    const callerConfig =
+        currentAgentKey && state?.db ? selectById(state, currentAgentKey) : undefined;
+    const callerIdentityUserId = selectIdentityUserId(state) || undefined;
+    const contextDialogId =
+        typeof (context as { dialogId?: unknown } | undefined)?.dialogId === "string"
+            ? ((context as { dialogId: string }).dialogId.trim() || undefined)
+            : undefined;
+    const trustedLiveDialogId = attribution.dialogId ?? contextDialogId;
+    const liveReduxMessages = trustedLiveDialogId ? selectAllMsgs(state, trustedLiveDialogId) : [];
+    const liveReduxRedLines =
+        liveReduxMessages.length > 0 ? extractRedLineLedger(liveReduxMessages as any) : undefined;
+    // Never read untrusted `args.parentDialogId` for red-line policy lookup, and do not
+    // overwrite `dialogRedLineTargetsMap` from `liveReduxRedLines` so pre-seeded parent-inherited
+    // restrictions remain monotonic; evaluate live Redux messages alongside host-verified policy & scope.
+    const contextEffectivePolicy = resolveCurrentRunRuntimeToolPolicy(context?.agentConfig as any);
+    const callerEffectivePolicy = resolveCurrentRunRuntimeToolPolicy(callerConfig as any);
+    const policyDeniedAgents = [
+        ...(contextEffectivePolicy?.deniedAgentPatterns ?? []),
+        ...(callerEffectivePolicy?.deniedAgentPatterns ?? []),
+        ...(liveReduxRedLines?.deniedAgentPatterns ?? []),
+        ...(getDialogRedLineTargets(attribution.dialogId, callerIdentityUserId)?.deniedAgentPatterns ?? []),
+        ...(getDialogRedLineTargets(contextDialogId, callerIdentityUserId)?.deniedAgentPatterns ?? []),
+        ...(getActiveRedLineTargets()?.deniedAgentPatterns ?? []),
+    ];
+    const matchedDeniedPattern =
+        matchesDeniedAgentPattern(
+            {
+                agentKey: effectiveAgentKey,
+                agentName: config?.name,
+            },
+            policyDeniedAgents,
+        ) ??
+        matchesDeniedAgentPattern(
+            {
+                agentKey: effectiveAgentKey,
+                agentName: args.agentName,
+            },
+            policyDeniedAgents,
+        );
+    if (matchedDeniedPattern) {
+        throw new Error(
+            `startAgentRun blocked by user red-line policy: target agent "${effectiveAgentKey}" matches denied pattern "${matchedDeniedPattern}".`,
+        );
+    }
     const credentialGroup = deriveCredentialGroup(config?.apiKeyRef ?? config?.credentialRef)?.credentialGroup;
     // 准入闸门：已知跨档且没有 selectionReason → 在任何副作用（预约并发、起子 run、
     // 消耗 review 上下文）之前拒绝。档位按最终真实模型解析（本地 agent 记录的 model）；

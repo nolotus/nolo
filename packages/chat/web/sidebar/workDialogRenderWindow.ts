@@ -4,6 +4,12 @@ export const WORK_DIALOG_RENDER_WINDOW_INITIAL = 40;
 export const WORK_DIALOG_RENDER_WINDOW_STEP = 40;
 export const WORK_DIALOG_AUTO_LOAD_MAX_ROUNDS = 6;
 
+const normalizeWindowLimit = (limit: number): number => {
+  if (limit === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (Number.isFinite(limit)) return Math.max(0, Math.floor(limit));
+  return limit === Number.NEGATIVE_INFINITY ? 0 : WORK_DIALOG_RENDER_WINDOW_INITIAL;
+};
+
 type WindowTreeEntry = {
   row: { key: string };
   isChild?: boolean;
@@ -51,7 +57,7 @@ export function projectWindowedEntries<T extends WindowTreeEntry>(
   activeOutsideWindow: T | null;
   remainingCount: number;
 } {
-  const safeLimit = Math.max(0, limit);
+  const safeLimit = normalizeWindowLimit(limit);
   if (entries.length <= safeLimit) {
     return {
       visibleEntries: entries,
@@ -92,7 +98,7 @@ export function projectWindowedSections(
   } | null;
   remainingCount: number;
 } {
-  const safeLimit = Math.max(0, limit);
+  const safeLimit = normalizeWindowLimit(limit);
   let totalEntries = 0;
   for (const section of sections) totalEntries += section.rows.length;
   if (totalEntries <= safeLimit) {

@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { emitUserDataUpdated } from "database/userDataEvents";
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useRemoteServer } from "app/settings/storeRuntimeServer";
@@ -179,6 +180,7 @@ const VISIBILITY_OPTIONS: Array<{
  * 访客（未登录或非 owner）永远只 view 态，edit 态入口不渲染。
  */
 const AppDetailPage: React.FC = () => {
+  useRouteStylesheet("app-detail.css");
   const { t } = useTranslation();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();

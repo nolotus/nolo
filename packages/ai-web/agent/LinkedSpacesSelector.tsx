@@ -46,7 +46,7 @@ const styles = `
     background: var(--background);
     border: none;
     border-radius: var(--radius-sm);
-    transition: all 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: background-color 0.24s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.24s cubic-bezier(0.4, 0, 0.2, 1), color 0.24s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.24s cubic-bezier(0.4, 0, 0.2, 1), transform 0.24s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.24s cubic-bezier(0.4, 0, 0.2, 1);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
   }
 
@@ -92,7 +92,7 @@ const styles = `
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all 0.2s;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s, box-shadow 0.2s;
     flex-shrink: 0;
   }
   
@@ -114,7 +114,7 @@ const styles = `
     background: var(--backgroundTertiary, color-mix(in srgb, var(--background) 95%, black 2%));
     border-radius: var(--radius-sm);
     border: none;
-    transition: all 0.3s ease;
+    transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease, opacity 0.3s ease, transform 0.3s ease, box-shadow 0.3s ease;
   }
   
   .linked-spaces__add-section {

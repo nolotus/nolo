@@ -5,6 +5,7 @@ import { Category } from "app-contracts/types";
 import { Categories } from "app-contracts/types";
 import { SpaceContent, SpaceData } from "app-contracts/types";
 import { pinnedFirst } from "app/utils/myContentItems";
+import { isSafeCategoryKey } from "../spaceCollapsedState";
 
 interface ProcessedCategoryItem {
   id: string;
@@ -21,6 +22,17 @@ interface GroupedContentResult {
   sortedCategories: ProcessedCategoryItem[];
 }
 
+const toSortableTimestamp = (value: unknown): number => {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value === "string" || value instanceof Date) {
+    const ms = new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  return 0;
+};
+
 export function filterAndSortContentItems(
   contents: Contents | null | undefined
 ): SpaceContent[] {
@@ -29,9 +41,13 @@ export function filterAndSortContentItems(
     .filter((item): item is SpaceContent => item !== null)
     .sort((a, b) => {
       const pinDiff = pinnedFirst(a, b);
-      const timeA = new Date(a.updatedAt).getTime();
-      const timeB = new Date(b.updatedAt).getTime();
-      return pinDiff || timeB - timeA || a.contentKey.localeCompare(b.contentKey);
+      const timeA = toSortableTimestamp(a.updatedAt);
+      const timeB = toSortableTimestamp(b.updatedAt);
+      return (
+        pinDiff ||
+        timeB - timeA ||
+        (a.contentKey ?? "").localeCompare(b.contentKey ?? "")
+      );
     });
 }
 
@@ -42,6 +58,7 @@ function getValidCategoriesMap(
   if (!categories) return validCategoriesMap;
   for (const categoryId in categories) {
     if (
+      isSafeCategoryKey(categoryId) &&
       Object.prototype.hasOwnProperty.call(categories, categoryId) &&
       categories[categoryId] !== null
     ) {
@@ -56,10 +73,9 @@ function isItemCategorized(
   validCategoriesMap: Record<string, Category>
 ): boolean {
   return (
-    item.categoryId !== undefined &&
-    item.categoryId !== "" &&
-    item.categoryId != null &&
-    validCategoriesMap.hasOwnProperty(item.categoryId)
+    typeof item.categoryId === "string" &&
+    isSafeCategoryKey(item.categoryId) &&
+    Object.prototype.hasOwnProperty.call(validCategoriesMap, item.categoryId)
   );
 }
 
@@ -105,17 +121,19 @@ const DEFAULT_RESULT: GroupedContentResult = {
   sortedCategories: [],
 };
 
+export function groupSpaceContent(space: SpaceData | null): GroupedContentResult {
+  if (!space) return DEFAULT_RESULT;
+  const rawContents = space.contents;
+  const rawCategories = space.categories;
+  const sortedContent = filterAndSortContentItems(rawContents);
+  const validCategoriesMap = getValidCategoriesMap(rawCategories);
+  const groupedData = groupContentItems(sortedContent, validCategoriesMap);
+  const sortedCategories = sortValidCategories(validCategoriesMap);
+  return { groupedData, sortedCategories };
+}
+
 export const useGroupedContent = (
   space: SpaceData | null
 ): GroupedContentResult => {
-  return useMemo((): GroupedContentResult => {
-    if (!space) return DEFAULT_RESULT;
-    const rawContents = space.contents;
-    const rawCategories = space.categories;
-    const sortedContent = filterAndSortContentItems(rawContents);
-    const validCategoriesMap = getValidCategoriesMap(rawCategories);
-    const groupedData = groupContentItems(sortedContent, validCategoriesMap);
-    const sortedCategories = sortValidCategories(validCategoriesMap);
-    return { groupedData, sortedCategories };
-  }, [space]); // 依赖 space 对象
+  return useMemo((): GroupedContentResult => groupSpaceContent(space), [space]);
 };

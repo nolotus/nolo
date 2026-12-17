@@ -150,15 +150,40 @@ export async function registerCurrentClientDevice(options: {
   storageRole?: ClientDeviceStorageRole;
   fetchImpl?: typeof fetch;
 }): Promise<RegisterClientDeviceResult> {
-  const origin = options.serverOrigin.trim().replace(/\/+$/, "");
-  const token = options.token.trim();
-  if (!origin || !token || !AUTH_TOKEN_DEVICE_ID_RE.test(options.deviceId)) {
+  const rawOrigin = typeof options.serverOrigin === "string" ? options.serverOrigin : "";
+  const rawToken = typeof options.token === "string" ? options.token : "";
+  const rawDeviceId = typeof options.deviceId === "string" ? options.deviceId : "";
+  const origin = rawOrigin.trim().replace(/\/+$/, "");
+  const token = rawToken.trim();
+  if (
+    !origin ||
+    !token ||
+    /[\r\n\0]/.test(token) ||
+    !AUTH_TOKEN_DEVICE_ID_RE.test(rawDeviceId)
+  ) {
+    return { ok: false, error: "Invalid device registration parameters" };
+  }
+  let normalizedOrigin: string;
+  try {
+    const parsedOrigin = new URL(origin);
+    if (
+      (parsedOrigin.protocol !== "https:" && parsedOrigin.protocol !== "http:") ||
+      parsedOrigin.username ||
+      parsedOrigin.password ||
+      parsedOrigin.pathname !== "/" ||
+      parsedOrigin.search !== "" ||
+      parsedOrigin.hash !== ""
+    ) {
+      return { ok: false, error: "Invalid device registration parameters" };
+    }
+    normalizedOrigin = parsedOrigin.origin;
+  } catch {
     return { ok: false, error: "Invalid device registration parameters" };
   }
   const meta = detectClientDeviceMeta();
   const fetchFn = options.fetchImpl ?? fetch;
   try {
-    const res = await fetchFn(`${origin}/api/v1/auth/devices`, {
+    const res = await fetchFn(`${normalizedOrigin}/api/v1/auth/devices`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

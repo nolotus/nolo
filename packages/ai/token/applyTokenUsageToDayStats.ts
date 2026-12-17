@@ -7,7 +7,6 @@
 // 4. desktopAgentRuntimeAdapter.ts (Desktop local agent runtime token projection)
 // 5. localRuntimeDialog.ts (CLI local runtime dialog token projection)
 // 6. externalToolCost.ts (External tool cost charge and daily token-stats projection)
-import type { TokenUsageData } from "./types";
 
 export interface TokenCount {
   input: number;
@@ -45,12 +44,26 @@ export interface DayStats {
   modelCategories?: Record<string, ModelStats>;
 }
 
-const ZERO_STATS: ModelStats = {
+const createZeroStats = (): ModelStats => ({
   count: 0,
   tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 },
   cost: 0,
   failedCount: 0,
-};
+});
+
+const cloneModelStats = (s: ModelStats): ModelStats => ({
+  ...s,
+  tokens: { ...s.tokens },
+});
+
+const getOwnStat = (
+  map: Record<string, ModelStats> | undefined,
+  key: string
+): ModelStats | undefined =>
+  map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+
+const safeNonNegative = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 /**
  * Normalize a legacy ModelStats (pre-cache-fields) into the current shape.
@@ -58,18 +71,18 @@ const ZERO_STATS: ModelStats = {
  * on `tokens` and `agents` / `entryPaths` on the top-level object.
  */
 export function normalizeStats(s: ModelStats | undefined | null): ModelStats {
-  if (!s) return { ...ZERO_STATS };
+  if (!s) return createZeroStats();
   const t = s.tokens as any;
   return {
-    count: s.count ?? 0,
+    count: safeNonNegative(s.count),
     tokens: {
-      input: t?.input ?? 0,
-      output: t?.output ?? 0,
-      cacheRead: t?.cacheRead ?? t?.cache_read ?? 0,
-      cacheCreation: t?.cacheCreation ?? t?.cache_creation ?? 0,
+      input: safeNonNegative(t?.input),
+      output: safeNonNegative(t?.output),
+      cacheRead: safeNonNegative(t?.cacheRead ?? t?.cache_read),
+      cacheCreation: safeNonNegative(t?.cacheCreation ?? t?.cache_creation),
     },
-    cost: s.cost ?? 0,
-    failedCount: s.failedCount ?? 0,
+    cost: safeNonNegative(s.cost),
+    failedCount: safeNonNegative(s.failedCount),
   };
 }
 
@@ -79,7 +92,7 @@ export function normalizeDayStats(prev: DayStats | null, userId: string, timeKey
       userId,
       period: "day" as const,
       timeKey,
-      total: { ...ZERO_STATS },
+      total: createZeroStats(),
       models: {},
       providers: {},
       agents: {},
@@ -117,16 +130,18 @@ export function normalizeDayStats(prev: DayStats | null, userId: string, timeKey
       normalizedTotal.failedCount > 0 ||
       normalizedTotal.cost > 0 ||
       normalizedTotal.tokens.input > 0 ||
-      normalizedTotal.tokens.output > 0;
+      normalizedTotal.tokens.output > 0 ||
+      normalizedTotal.tokens.cacheRead > 0 ||
+      normalizedTotal.tokens.cacheCreation > 0;
     if (hasActivity) {
-      categories = { platform: { ...normalizedTotal } };
+      categories = { platform: cloneModelStats(normalizedTotal) };
     }
   }
 
   if (!hasModelCategories && Object.keys(normalizedModels).length > 0) {
     const legacyModelCats: Record<string, ModelStats> = {};
     for (const [modelKey, modelStat] of Object.entries(normalizedModels)) {
-      legacyModelCats[`${modelKey}:::platform`] = { ...modelStat };
+      legacyModelCats[`${modelKey}:::platform`] = cloneModelStats(modelStat);
     }
     modelCategories = legacyModelCats;
   }
@@ -178,8 +193,11 @@ export function applyTokenUsageToDayStats(
 
   const modelName = delta.model || "unknown";
   const providerName = delta.provider || "unknown";
-  const cacheRead = delta.cache_read_input_tokens ?? 0;
-  const cacheCreation = delta.cache_creation_input_tokens ?? 0;
+  const inputTokens = safeNonNegative(delta.input_tokens);
+  const outputTokens = safeNonNegative(delta.output_tokens);
+  const cacheRead = safeNonNegative(delta.cache_read_input_tokens);
+  const cacheCreation = safeNonNegative(delta.cache_creation_input_tokens);
+  const deltaCost = safeNonNegative(delta.cost);
   const isFailed = delta.status === "failed";
   const category: BillingCategory = delta.billingCategory || "platform";
   const modelCategoryKey = `${modelName}:::${category}`;
@@ -196,14 +214,14 @@ export function applyTokenUsageToDayStats(
     return {
       count: n.count + 1,
       tokens: {
-        input: n.tokens.input + delta.input_tokens,
-        output: n.tokens.output + delta.output_tokens,
+        input: n.tokens.input + inputTokens,
+        output: n.tokens.output + outputTokens,
         cacheRead: n.tokens.cacheRead + cacheRead,
         cacheCreation: n.tokens.cacheCreation + cacheCreation,
       },
       // 非计费记录（订阅/OAuth/CLI，billable=false）不向平台积分统计贡献 cost：
       // 订阅已付费、不按 token 计费，若不归零，图表「成本」视图会把订阅用量误显示为积分消耗。
-      cost: Number((n.cost + (category === "subscription" ? 0 : delta.cost)).toFixed(6)),
+      cost: Number((n.cost + (category === "subscription" ? 0 : deltaCost)).toFixed(6)),
       failedCount: n.failedCount,
     };
   };
@@ -213,19 +231,19 @@ export function applyTokenUsageToDayStats(
     total: inc(base.total),
     models: {
       ...base.models,
-      [modelName]: inc(base.models[modelName]),
+      [modelName]: inc(getOwnStat(base.models, modelName)),
     },
     providers: {
       ...base.providers,
-      [providerName]: inc(base.providers[providerName]),
+      [providerName]: inc(getOwnStat(base.providers, providerName)),
     },
     categories: {
       ...base.categories,
-      [category]: inc(base.categories?.[category]),
+      [category]: inc(getOwnStat(base.categories, category)),
     },
     modelCategories: {
       ...base.modelCategories,
-      [modelCategoryKey]: inc(base.modelCategories?.[modelCategoryKey]),
+      [modelCategoryKey]: inc(getOwnStat(base.modelCategories, modelCategoryKey)),
     },
   };
 
@@ -234,14 +252,14 @@ export function applyTokenUsageToDayStats(
     const agentKey = delta.agentId || "unknown";
     result.agents = {
       ...base.agents,
-      [agentKey]: inc(base.agents[agentKey]),
+      [agentKey]: inc(getOwnStat(base.agents, agentKey)),
     };
   }
   if (delta.entry_path !== undefined) {
     const entryKey = delta.entry_path || "unknown";
     result.entryPaths = {
       ...base.entryPaths,
-      [entryKey]: inc(base.entryPaths[entryKey]),
+      [entryKey]: inc(getOwnStat(base.entryPaths, entryKey)),
     };
   }
 

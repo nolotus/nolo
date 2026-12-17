@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { RESOURCE_KINDS, ResourceKindSchema, type ResourceKind } from "./resourceRef";
+import { ResourceKindSchema, type ResourceKind } from "./resourceRef";
 
 export const SSR_INITIAL_PATH_HYDRATION = "initialPath";
 export const NOLO_REACT_UI_RUNTIMES = ["react", "preact-compat"] as const;
@@ -9,8 +9,8 @@ export const APP_MANIFEST_FILENAME = "nolo.app.json";
 export const APP_MANIFEST_MAX_BYTES = 64 * 1024;
 export const APP_MANIFEST_MAX_RESOURCES = 32;
 export const APP_MANIFEST_MAX_SSR_PREFETCH = 8;
-export const APP_MANIFEST_DESCRIPTION_MAX_LENGTH = 512;
-export const APP_MANIFEST_ALIAS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
+const APP_MANIFEST_DESCRIPTION_MAX_LENGTH = 512;
+const APP_MANIFEST_ALIAS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 
 const FORBIDDEN_ALIASES = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -30,21 +30,14 @@ export const RESOURCE_KIND_OPERATIONS = {
   agent: ["read", "invoke"],
   dialog: ["read", "append"],
   automation: ["read", "trigger"],
-  /** Read-only document collection: `query` lists page entries, `read` fetches one page body. */
-  space: ["read", "query"],
+  /** Space collection: defaults to read-only (`read`, `query`), with explicit opt-in `write` for file uploads. */
+  space: ["read", "query", "write"],
 } as const satisfies Record<ResourceKind, readonly string[]>;
 
-export type ResourceOperationForKind<K extends ResourceKind> =
-  (typeof RESOURCE_KIND_OPERATIONS)[K][number];
-
-export type ResourceOperation =
-  (typeof RESOURCE_KIND_OPERATIONS)[ResourceKind][number];
-
-export const ALL_RESOURCE_OPERATIONS = Array.from(
-  new Set(RESOURCE_KINDS.flatMap((kind) => RESOURCE_KIND_OPERATIONS[kind])),
-) as readonly ResourceOperation[];
-
 export function isValidOperationForKind(kind: ResourceKind, operation: string): boolean {
+  if (typeof kind !== "string" || !Object.hasOwn(RESOURCE_KIND_OPERATIONS, kind)) {
+    return false;
+  }
   const allowed = RESOURCE_KIND_OPERATIONS[kind] as readonly string[];
   return allowed.includes(operation);
 }
@@ -83,9 +76,9 @@ export const TEMPLATE_COLUMN_TYPES = [
   "json",
 ] as const;
 
-export const APP_MANIFEST_TEMPLATE_MAX_COLUMNS = 32;
-export const APP_MANIFEST_TEMPLATE_MAX_SEED_ROWS = 20;
-export const APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES = 16 * 1024;
+const APP_MANIFEST_TEMPLATE_MAX_COLUMNS = 32;
+const APP_MANIFEST_TEMPLATE_MAX_SEED_ROWS = 20;
+const APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES = 16 * 1024;
 
 export const ResourceTemplateColumnSchema = v.strictObject({
   name: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
@@ -120,8 +113,18 @@ export const ResourceTemplateSchema = v.pipe(
         v.array(v.record(v.string(), v.unknown())),
         v.maxLength(APP_MANIFEST_TEMPLATE_MAX_SEED_ROWS),
         v.check(
-          (rows) => new TextEncoder().encode(JSON.stringify(rows)).byteLength <= APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES,
-          `template seedRows cannot exceed ${APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES} bytes`,
+          (rows) => {
+            try {
+              const serialized = JSON.stringify(rows);
+              return (
+                typeof serialized === "string" &&
+                new TextEncoder().encode(serialized).byteLength <= APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES
+              );
+            } catch {
+              return false;
+            }
+          },
+          `template seedRows must be JSON-serializable and cannot exceed ${APP_MANIFEST_TEMPLATE_MAX_SEED_BYTES} bytes`,
         ),
       ),
     ),
@@ -184,12 +187,23 @@ const NoloAppRouteLocaleSchema = v.strictObject({
   image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
 });
 
+const SafeAppRoutePathSchema = v.pipe(
+  v.string(),
+  v.minLength(1),
+  v.maxLength(256),
+  v.startsWith("/"),
+  v.check(
+    (p) => !p.startsWith("//") && !/[\\\x00-\x1f\x7f]/.test(p),
+    "Route path must be a safe same-origin path without protocol-relative prefix or control characters",
+  ),
+);
+
 const NoloAppRouteSchema = v.strictObject({
-  path: v.pipe(v.string(), v.minLength(1), v.maxLength(256), v.startsWith("/")),
+  path: SafeAppRoutePathSchema,
   title: v.optional(v.pipe(v.string(), v.maxLength(256))),
   description: v.optional(v.pipe(v.string(), v.maxLength(512))),
   image: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
-  canonicalPath: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256), v.startsWith("/"))),
+  canonicalPath: v.optional(SafeAppRoutePathSchema),
   locales: v.optional(
     v.pipe(
       v.record(v.pipe(v.string(), v.minLength(2), v.maxLength(32)), NoloAppRouteLocaleSchema),
@@ -208,7 +222,7 @@ export const NoloAppSeoSchema = v.strictObject({
   favicon: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
 });
 
-export const APP_MANIFEST_MAX_ANALYTICS_EVENTS = 16;
+const APP_MANIFEST_MAX_ANALYTICS_EVENTS = 16;
 const ANALYTICS_EVENT_NAME_PATTERN = /^[a-z][a-z0-9_.-]{0,31}$/;
 
 export const AppAnalyticsManifestSchema = v.union([
@@ -236,8 +250,6 @@ export const AppAnalyticsManifestSchema = v.union([
   }),
 ]);
 
-export type AppAnalyticsManifest = v.InferOutput<typeof AppAnalyticsManifestSchema>;
-
 export function resolveManifestAnalyticsConfig(manifest?: Pick<AppResourceManifest, "analytics"> | null): {
   enabled: boolean;
   events: readonly string[];
@@ -256,7 +268,7 @@ export function resolveManifestAnalyticsConfig(manifest?: Pick<AppResourceManife
  * compatible with existing `nolo-react` app manifest fields (`name`, `framework`,
  * `renderMode`, `routes`).
  */
-export const APP_BRAND_HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
+const APP_BRAND_HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 /**
  * Controlled branding whitelist for Trusted App Host login & gate cards.
@@ -328,6 +340,12 @@ export const AppResourceManifestSchema = v.strictObject({
    * and inject as `initialData`. Authorization is enforced server-side at render time.
    */
   ssrPrefetch: v.optional(v.pipe(v.array(ManifestAliasSchema), v.maxLength(APP_MANIFEST_MAX_SSR_PREFETCH))),
+  /**
+   * Explicit opt-in allowing bound custom domains to 302-redirect browser navigations to the
+   * platform Trusted App Host (`nolo.chat/apps/:appId/`) when the app uses `NoloAppSdk`.
+   * Defaults to false (fail-closed at deploy/domain-bind time so custom domains are never silently hijacked).
+   */
+  customDomainRedirectToTrustedHost: v.optional(v.boolean()),
   resources: v.pipe(
     v.record(ManifestAliasSchema, ResourceManifestEntrySchema),
     v.check(
@@ -386,7 +404,7 @@ export function parseAppResourceManifestJson(rawJson: string): ParseAppResourceM
 }
 
 /** `ssrPrefetch` aliases must be unique and declared in `resources`. */
-export function validateSsrPrefetchAliases(manifest: {
+function validateSsrPrefetchAliases(manifest: {
   ssrPrefetch?: readonly string[];
   resources: Record<string, unknown>;
 }): ManifestValidationIssue[] {

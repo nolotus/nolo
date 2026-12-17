@@ -74,7 +74,7 @@ type SchedulerDeps = {
   onError?: (error: unknown) => void;
 };
 
-export function resolveLocalAutomationIntervalMs(raw?: string) {
+function resolveLocalAutomationIntervalMs(raw?: string) {
   const value = raw?.trim() ? Number(raw) : NaN;
   return Number.isFinite(value) ? Math.max(1_000, Math.min(3_600_000, Math.floor(value))) : 30_000;
 }
@@ -184,6 +184,7 @@ export function createLocalAutomationScheduler(deps: SchedulerDeps) {
       if (signal.aborted || timer !== undefined) return;
       const tick = () => { void sweepOnce().catch(error => deps.onError?.(error)); };
       timer = setInterval(tick, resolveLocalAutomationIntervalMs(deps.env?.NOLO_LOCAL_AUTOMATION_INTERVAL_MS));
+      timer.unref?.();
       tick();
     },
     async stop() {

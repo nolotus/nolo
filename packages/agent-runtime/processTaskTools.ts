@@ -215,7 +215,11 @@ export type TasksResult = { tasks: TaskSummary[]; count: number };
 const TERMINAL_EVENT_TYPES = new Set(["exited", "killed"]);
 
 function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  const safeMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, safeMs);
+    timer.unref?.();
+  });
 }
 
 function defaultSignalSender(pid: number, signal: NodeJS.Signals | 0): void {

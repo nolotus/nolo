@@ -194,12 +194,6 @@ type MachineCommandDeps = {
   connectorHomeDir?: string;
 };
 
-function resolveServerUrl(env: EnvLike) {
-  return normalizeServerOrigin(
-    env.NOLO_SERVER || env.BASE_URL || DEFAULT_NOLO_SERVER_URL,
-  );
-}
-
 function resolveAuthToken(env: EnvLike) {
   return env.AUTH_TOKEN || env.AUTH || "";
 }
@@ -230,12 +224,34 @@ async function sleepWithAbort(ms: number, sleep: (ms: number) => Promise<void>, 
     return;
   }
   if (signal.aborted) return;
-  await Promise.race([
-    sleep(ms),
-    new Promise<void>((resolve) => {
-      signal.addEventListener("abort", () => resolve(), { once: true });
-    }),
-  ]);
+  if (sleep === defaultSleep) {
+    await new Promise<void>((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    return;
+  }
+  let onAbort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      sleep(ms),
+      new Promise<void>((resolve) => {
+        onAbort = () => resolve();
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
 }
 
 function resolveConnectorReconnectDelayMs(env: EnvLike) {
@@ -344,6 +360,40 @@ async function defaultExecuteAgyAcpOneShot(
 ) {
   const { executeAgyAcpOneShot } = await import("ai/agent/cliExecutor");
   return executeAgyAcpOneShot(userInput, options);
+}
+
+async function defaultExecuteClaudeStreamJson(
+  sessionKey: string,
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeClaudeStreamJson>[2],
+) {
+  const { executeClaudeStreamJson } = await import("ai/agent/cliExecutor");
+  return executeClaudeStreamJson(sessionKey, userInput, options);
+}
+
+async function defaultExecuteClaudeStreamJsonOneShot(
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeClaudeStreamJsonOneShot>[1],
+) {
+  const { executeClaudeStreamJsonOneShot } = await import("ai/agent/cliExecutor");
+  return executeClaudeStreamJsonOneShot(userInput, options);
+}
+
+async function defaultExecuteCodexAppServer(
+  sessionKey: string,
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeCodexAppServer>[2],
+) {
+  const { executeCodexAppServer } = await import("ai/agent/cliExecutor");
+  return executeCodexAppServer(sessionKey, userInput, options);
+}
+
+async function defaultExecuteCodexAppServerOneShot(
+  userInput: string,
+  options: Parameters<typeof import("ai/agent/cliExecutor").executeCodexAppServerOneShot>[1],
+) {
+  const { executeCodexAppServerOneShot } = await import("ai/agent/cliExecutor");
+  return executeCodexAppServerOneShot(userInput, options);
 }
 
 async function defaultExecuteCliStreaming(
@@ -553,6 +603,10 @@ export async function runMachineConnectCommand(
                     ? {
                         executeAgyAcp: defaultExecuteAgyAcp,
                         executeAgyAcpOneShot: defaultExecuteAgyAcpOneShot,
+                        executeClaudeStreamJson: defaultExecuteClaudeStreamJson,
+                        executeClaudeStreamJsonOneShot: defaultExecuteClaudeStreamJsonOneShot,
+                        executeCodexAppServer: defaultExecuteCodexAppServer,
+                        executeCodexAppServerOneShot: defaultExecuteCodexAppServerOneShot,
                         executeCliStreaming: defaultExecuteCliStreaming,
                       }
                     : {}),

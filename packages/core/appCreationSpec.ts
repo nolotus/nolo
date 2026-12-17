@@ -124,7 +124,7 @@ export const APP_CREATION_SPEC_MARKDOWN: string = [
   "  1. 在 `nolo.app.json` 中声明固定资源 `alias` 与最小权限 `operations`（`version` 固定为 `1`，`resources` 为对象映射，`operations` 可选 `\"read\"` / `\"query\"` / `\"write\"`），最小示例：",
   "     `{\"version\":1,\"resources\":{\"items\":{\"kind\":\"table\",\"operations\":[\"read\",\"query\",\"write\"],\"required\":true}}}`",
   "  2. 通过 `bind_app_resource` 将真实资源授权给该 `alias`（前端代码只引用 `alias`，绝不硬编码真实 `tableId` / `tenantId` / 用户 token）；若为已部署 App 新增未部署的 `alias`，传 `revisionScope: \"head\"` 再执行部署；",
-  "  3. 在页面中加载 `/api/apps/sdk/nolo-app-sdk.js`，通过 `const nolo = await window.NoloAppSdk.connect()` 调用 `nolo.table(alias)`（`describe` / `query` / `get` / `insert` / `update` / `upsert`）、`nolo.page(alias)`、`nolo.attachment(alias)`、`nolo.agent(alias)` 或 `nolo.auth.getUser()`。",
+  "  3. 在页面中加载 `/api/apps/sdk/nolo-app-sdk.js`，通过 `const nolo = await window.NoloAppSdk.connect()` 调用 `nolo.table(alias)`（`describe` / `query` / `get` / `insert` / `update` / `upsert`）、`nolo.page(alias)`、`nolo.space(alias)`（`query` / `get`，显式授权 `write` 后支持 `upload` 上传文件至绑定 Space）、`nolo.attachment(alias)`、`nolo.agent(alias)` 或 `nolo.auth.getUser()`。",
   "- 轻应用（`worker-html`）配图与静态资源：小图/图标优先内联 SVG 或 `data:image/webp;base64,...` 随 HTML 一起下发（避免私有 App 沙箱子路径 403 裂图）；大图走 `nolo.attachment(alias)` 资源绑定。",
   "- 公开网页收集表单（无需登录访客提交）走 `publicIntake` + `/api/table/public-submit`，不在公开代码中暴露私有凭据或内部 ID。",
   "- 使用 Runtime SDK 或 `nolo.app.json` 资源时，部署返回的 `deployment.url` 已由平台自动路由至 Trusted App Host，直接访问该 URL，不要手动拼接 `/host`。",

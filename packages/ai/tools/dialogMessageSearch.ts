@@ -78,6 +78,11 @@ export const buildDialogMessageSearchResults = (args: {
 }): DialogMessageSearchResult[] => {
   const matchesQuery = buildDialogSearchMatcher(args.query);
   const includeTools = args.includeTools !== false;
+  const limit = Number.isFinite(args.limit) ? Math.max(0, Math.floor(args.limit)) : 0;
+  const contextMessages = Number.isFinite(args.contextMessages)
+    ? Math.max(0, Math.floor(args.contextMessages))
+    : 0;
+  if (limit === 0) return [];
 
   return args.messages
     .map((message, index) => ({
@@ -90,10 +95,10 @@ export const buildDialogMessageSearchResults = (args: {
       if (args.role && message.role !== args.role) return false;
       return matchesQuery(text);
     })
-    .slice(0, args.limit)
+    .slice(0, limit)
     .map(({ message, index, text }) => {
-      const start = Math.max(0, index - args.contextMessages);
-      const end = Math.min(args.messages.length, index + args.contextMessages + 1);
+      const start = Math.max(0, index - contextMessages);
+      const end = Math.min(args.messages.length, index + contextMessages + 1);
       return {
         messageId: message.id ?? null,
         dbKey: message.dbKey ?? null,

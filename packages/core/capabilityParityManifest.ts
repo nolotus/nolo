@@ -10,7 +10,7 @@
 
 export type CapabilityParityEntry = {
   mcpTool: string;
-  domain: "app" | "automation" | "table" | "memory" | "agent" | "space" | "profile";
+  domain: "app" | "automation" | "table" | "memory" | "agent" | "space" | "profile" | "skill";
   cli: readonly string[];
   webTools?: readonly string[];
   webSkill?: string;
@@ -93,5 +93,30 @@ export const CAPABILITY_PARITY_MANIFEST: readonly CapabilityParityEntry[] = [
     domain: "profile",
     cli: ["whoami"],
     exemptReason: "OAuth multi-account identity inspection; Web runtime already carries authenticated user context.",
+  },
+
+  // ─── Skill Package (3) ───
+  // B3 Phase 3A：技能包外部面。Web 侧目前经 SkillExplore 页面读列表/详情，
+  // 尚无同义的 agent web tool，因此本组按 CLI + 页面（而非 web tool）对齐。
+  {
+    mcpTool: "list_skills",
+    domain: "skill",
+    cli: ["skill", "list"],
+    exemptReason:
+      "Web lists skill packages via the SkillExplore page (B3 Phase 2B), not an agent web tool; CLI parity is `nolo skill list`.",
+  },
+  {
+    mcpTool: "get_skill",
+    domain: "skill",
+    cli: ["skill", "pull"],
+    exemptReason:
+      "Full package content is fetched to the local machine by `nolo skill pull`; Web shows the same manifest/files in SkillExplore.",
+  },
+  {
+    mcpTool: "upsert_skill",
+    domain: "skill",
+    cli: ["skill", "push"],
+    exemptReason:
+      "Local dirs are uploaded by `nolo skill push` (no auto-trust); Web has no skill-package write surface yet.",
   },
 ];

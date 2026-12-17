@@ -172,7 +172,13 @@ export function createRunDock(deps: RunDockDeps): RunDock {
       return [];
     }
   };
-  const setIntervalFn = deps.setIntervalFn ?? ((cb, ms) => setInterval(cb, ms));
+  const setIntervalFn =
+    deps.setIntervalFn ??
+    ((cb, ms) => {
+      const handle = setInterval(cb, ms);
+      (handle as { unref?: () => void }).unref?.();
+      return handle;
+    });
   const clearIntervalFn =
     deps.clearIntervalFn ??
     ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));

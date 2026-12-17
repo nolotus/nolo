@@ -65,9 +65,12 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
     };
   }
 
+  // 与 readOptionalOutputTokens 保持同一口径：主字段为 null/undefined 时允许
+  // 回退到 Chat Completions 别名，避免混合 schema 载荷把真实 token 静默归零；
+  // 非 nullish 的非法主字段仍保持安全归零，不信任冲突别名。
   const inputTokens =
     finiteTokenCount(
-      "input_tokens" in usage
+      "input_tokens" in usage && usage.input_tokens != null
         ? usage.input_tokens
         : "prompt_tokens" in usage
           ? usage.prompt_tokens
@@ -76,7 +79,7 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
 
   const outputTokens =
     finiteTokenCount(
-      "output_tokens" in usage
+      "output_tokens" in usage && usage.output_tokens != null
         ? usage.output_tokens
         : "completion_tokens" in usage
           ? usage.completion_tokens
@@ -87,12 +90,12 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
 
   const cacheReadInputTokens = readCacheReadInputTokens(usage);
 
-  // ✅ 如果 provider 返回 usage.cost，则先原样透传；
+  // ✅ 如果 provider 返回 usage.cost，则先原样透传（钳位到 >= 0）；
   // 后续由 calculatePrice 按各 provider 的账单单位再做换算。
   let cost = 0;
   const providedCost = readFiniteNumberField(usage, "cost");
   if (providedCost !== undefined) {
-    cost = providedCost;
+    cost = Math.max(0, providedCost);
   }
 
   // xAI returns cost_in_usd_ticks (1 tick = 1e-10 USD). It reflects the
@@ -100,7 +103,8 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
   // discounts). Only apply it when the caller did not already supply a
   // `cost` value, to avoid silently overwriting a caller-converted value
   // in a different unit (e.g. credits).
-  const xaiTicks = readCostInUsdTicks(usage);
+  const rawXaiTicks = readCostInUsdTicks(usage);
+  const xaiTicks = rawXaiTicks !== undefined ? Math.max(0, rawXaiTicks) : undefined;
   if (xaiTicks !== undefined && providedCost === undefined) {
     cost = xaiTicks / 1e10;
   }
@@ -119,7 +123,7 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
   const providerCallId = asOptionalTrimmedString(usage.provider_call_id);
   const imageGenerationCount =
     "image_generation_count" in usage
-      ? asOptionalFiniteNumber(usage.image_generation_count)
+      ? finiteTokenCount(usage.image_generation_count)
       : undefined;
   const providerResponseIds = normalizeStringArray(
     (usage as any).provider_response_ids
@@ -139,12 +143,20 @@ export const normalizeUsage = (usage: RawUsage | null | undefined): NormalizedUs
       readFiniteNumberField(usage, "durationMs"),
   );
 
+  const reportedTotalTokens = finiteTokenCount(
+    (usage as Record<string, unknown>).total_tokens,
+  );
+  const summedTokens = inputTokens + outputTokens;
+  const totalTokens =
+    reportedTotalTokens !== undefined &&
+    (reportedTotalTokens > 0 || summedTokens === 0)
+      ? reportedTotalTokens
+      : summedTokens;
+
   return {
     input_tokens: inputTokens,
     output_tokens: outputTokens,
-    total_tokens:
-      finiteTokenCount((usage as Record<string, unknown>).total_tokens) ??
-      inputTokens + outputTokens,
+    total_tokens: totalTokens,
     cache_creation_input_tokens: cacheCreationInputTokens,
     cache_read_input_tokens: cacheReadInputTokens,
     cost,

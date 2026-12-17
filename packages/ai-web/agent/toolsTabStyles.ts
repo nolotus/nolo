@@ -222,16 +222,6 @@ export const toolsTabStyles = stylex.create({
     backgroundColor: "color-mix(in srgb, var(--primary) 15%, transparent)",
     color: "var(--primary)",
   },
-  skillCardDescription: {
-    margin: 0,
-    fontSize: "12px",
-    lineHeight: 1.5,
-    color: "var(--textSecondary)",
-    display: "-webkit-box",
-    WebkitLineClamp: 2,
-    WebkitBoxOrient: "vertical",
-    overflow: "hidden",
-  },
   skillDetail: {
     display: "flex",
     flexDirection: "column",

@@ -157,7 +157,11 @@ type CachedVNextCatalog = {
 const MAX_CACHED_CATALOG_OWNERS_PER_DB = 128;
 const catalogCacheByDb = new WeakMap<
   object,
-  { cache: BoundedLruMap<string, CachedVNextCatalog>; seq: Map<string, number> }
+  {
+    cache: BoundedLruMap<string, CachedVNextCatalog>;
+    seq: Map<string, number>;
+    inFlight: Map<string, { seq: number; promise: Promise<CachedVNextCatalog> }>;
+  }
 >();
 
 const AUTHORITY_STORE_BACKING_SYMBOL = Symbol.for("nolo.authorityStore.backing");
@@ -182,6 +186,7 @@ function getCatalogCacheState(db: any) {
         maxEntries: MAX_CACHED_CATALOG_OWNERS_PER_DB,
       }),
       seq: new Map<string, number>(),
+      inFlight: new Map<string, { seq: number; promise: Promise<CachedVNextCatalog> }>(),
     };
     catalogCacheByDb.set(key, state);
   }
@@ -198,6 +203,7 @@ export const invalidateMemoryVNextCatalogCache = (db: any, ownerId: string): voi
   if (!state || !ownerId) return;
   state.seq.set(ownerId, (state.seq.get(ownerId) ?? 0) + 1);
   state.cache.delete(ownerId);
+  state.inFlight.delete(ownerId);
 };
 
 export const loadMemoryVNextCatalog = async (
@@ -227,15 +233,33 @@ export const loadMemoryVNextCatalogCached = async (
   ownerId: string
 ): Promise<{ entities: MemoryEntityVNext[]; states: MemoryStateVNext[] }> => {
   const cacheState = getCatalogCacheState(db);
-  const cached = cacheState?.cache.get(ownerId);
+  if (!cacheState) return loadMemoryVNextCatalog(db, ownerId);
+
+  const cached = cacheState.cache.get(ownerId);
   if (cached) return cached;
 
-  const startSeq = cacheState?.seq.get(ownerId) ?? 0;
-  const result = await loadMemoryVNextCatalog(db, ownerId);
-  if (cacheState && (cacheState.seq.get(ownerId) ?? 0) === startSeq) {
-    cacheState.cache.set(ownerId, result);
+  const startSeq = cacheState.seq.get(ownerId) ?? 0;
+  const existing = cacheState.inFlight.get(ownerId);
+  if (existing && existing.seq === startSeq) {
+    return existing.promise;
   }
-  return result;
+
+  const promise = loadMemoryVNextCatalog(db, ownerId)
+    .then((result) => {
+      if ((cacheState.seq.get(ownerId) ?? 0) === startSeq) {
+        cacheState.cache.set(ownerId, result);
+      }
+      return result;
+    })
+    .finally(() => {
+      const current = cacheState.inFlight.get(ownerId);
+      if (current?.promise === promise) {
+        cacheState.inFlight.delete(ownerId);
+      }
+    });
+
+  cacheState.inFlight.set(ownerId, { seq: startSeq, promise });
+  return promise;
 };
 
 export const putMemoryStateVNext = async (db: any, state: MemoryStateVNext): Promise<void> => {
@@ -487,16 +511,18 @@ export const _appendRelationBatch = (batch: any, relation: MemoryRelationVNext):
 export const loadNativeCaptureEvidenceContext = async (
   db: any, ownerId: string, excludeId: string, limit = 40,
 ): Promise<{ evidence: MemoryEvidenceVNext[]; truncated: boolean }> => {
+  const safeLimit = Number.isFinite(limit) ? Math.floor(limit) : 0;
+  if (safeLimit <= 0) return { evidence: [], truncated: false };
   const evidence: MemoryEvidenceVNext[] = [];
   const prefix = `mem2-v-${enc(ownerId)}-`;
   let scanned = 0;
   let truncated = false;
   await readIteratorWindow(db.iterator({ ...rangeOf(prefix), reverse: false, fillCache: false }), {
-    batchSize: Math.min(limit + 1, MEMORY_SCAN_BATCH_SIZE),
-    maxEntries: limit + 1,
+    batchSize: Math.min(safeLimit + 1, MEMORY_SCAN_BATCH_SIZE),
+    maxEntries: safeLimit + 1,
     onBatch: (entries) => {
       for (let i = 0; i < entries.length; i++) {
-        if (++scanned > limit) {
+        if (++scanned > safeLimit) {
           truncated = true;
           return false;
         }

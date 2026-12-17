@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -165,17 +165,21 @@ function defaultSpawnDaemon(args: {
 }) {
   mkdirSync(dirname(args.logPath), { recursive: true });
   const out = openSync(args.logPath, "a");
-  const env = Object.fromEntries(
-    Object.entries(args.env).filter((entry): entry is [string, string] => typeof entry[1] === "string")
-  );
-  const proc = spawn(args.cmd[0], args.cmd.slice(1), {
-    cwd: args.cwd,
-    env,
-    detached: true,
-    stdio: ["ignore", out, out],
-  });
-  proc.unref();
-  return { pid: proc.pid };
+  try {
+    const env = Object.fromEntries(
+      Object.entries(args.env).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+    );
+    const proc = spawn(args.cmd[0], args.cmd.slice(1), {
+      cwd: args.cwd,
+      env,
+      detached: true,
+      stdio: ["ignore", out, out],
+    });
+    proc.unref();
+    return { pid: proc.pid };
+  } finally {
+    closeSync(out);
+  }
 }
 
 export type MachineDaemonCommandDeps = {

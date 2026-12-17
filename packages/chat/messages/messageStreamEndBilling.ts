@@ -57,6 +57,8 @@ export function resolveStreamEndBillingUsages(input: {
   // Presence of an explicit provider usage field is authoritative, including
   // an explicit zero. Only a metadata-only snapshot (for example
   // `{provider_call_id}`) may use the estimated fallback.
+  const isFiniteNonNegativeNumber = (value: unknown): boolean =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0;
   const hasReportedTokens = Boolean(
     totalUsage &&
       typeof totalUsage === "object" &&
@@ -66,9 +68,13 @@ export function resolveStreamEndBillingUsages(input: {
         "total_tokens",
         "input_tokens",
         "output_tokens",
-      ].some((field) => Object.prototype.hasOwnProperty.call(totalUsage, field)) ||
+      ].some(
+        (field) =>
+          Object.prototype.hasOwnProperty.call(totalUsage, field) &&
+          isFiniteNonNegativeNumber((totalUsage as Record<string, unknown>)[field]),
+      ) ||
         (Object.prototype.hasOwnProperty.call(totalUsage, "cost") &&
-          typeof totalUsage.cost === "number")),
+          isFiniteNonNegativeNumber(totalUsage.cost))),
   );
 
   return {

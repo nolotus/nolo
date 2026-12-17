@@ -48,7 +48,7 @@ const GPT_6_1_SOL_PATTERN = /(^|\/)gpt-6\.1[- ]sol(?![a-z])/;
 
 // GPT-6.1 / 6.2 家族（Sol / Terra / Astra）：目录不可用 / 尚未播种时的兜底基线 = 500000
 // （2026-11-03 实测，plan=prolite；目录优先，见 codexOAuthModelCatalog.ts）。
-const GPT_6_1_PINNED_PATTERN = /(^|\/)gpt-(?:6\.1[- ](sol|terra)|6\.2[- ](sol|astra))(?![a-z0-9])/;
+const GPT_6_1_PINNED_PATTERN = /(^|\/)gpt-(?:6\.1[- ](sol|terra)|6\.2[- ](sol|astra)|6\.3[- ]astra)(?![a-z0-9])/;
 
 // GPT-6 / GPT-5.6 家族（Astra / Luna / Sol / Terra）：兜底基线 = 272000
 // （2026-11-03 实测，plan=prolite；目录优先）。
@@ -542,11 +542,3 @@ export const getModelInfo = (modelName: string): ModelWithProvider | null => {
 // 输出上限的真值在 provider 手里。agent 没显式配 max_tokens 时就不要发这个参数，让 provider
 // 用自己的默认；需要控制的场景走 agent 高级设置里的显式 max_tokens。
 // 截断本身由 finish_reason === "length" 上报（见 packages/agent-runtime/types.ts）。
-
-/**
- * 获取模型是否支持视觉
- */
-export const getModelHasVision = (modelName: string): boolean => {
-  const model = getModelInfo(modelName);
-  return model?.hasVision ?? false;
-};

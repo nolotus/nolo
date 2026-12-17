@@ -1,5 +1,5 @@
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getIsDesktopApp } from "app-contracts/env";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { useToken } from "identity";
@@ -28,8 +28,25 @@ export function useSubscriptionOAuthConnection(provider: string | null) {
   const [connection, setConnection] = useState<SubscriptionOAuthConnection>({
     kind: provider ? "loading" : "idle",
   });
+  const mountedRef = useRef(true);
+  const requestGenRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestGenRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
+  }, []);
 
   const readStatus = useCallback(async () => {
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    const gen = ++requestGenRef.current;
+
     if (!provider) {
       setConnection({ kind: "idle" });
       return;
@@ -44,12 +61,18 @@ export function useSubscriptionOAuthConnection(provider: string | null) {
       setConnection({ kind: "not_connected" });
       return;
     }
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
     try {
       const response = await fetch(path, {
         cache: "no-store",
         headers: isDesktop ? undefined : { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       });
       const body = (await response.json().catch(() => ({}))) as StatusBody;
+      if (!mountedRef.current || gen !== requestGenRef.current || controller.signal.aborted) {
+        return;
+      }
       if (!response.ok) {
         setConnection({ kind: "error", message: body.error || `Status ${response.status}` });
         return;
@@ -66,23 +89,42 @@ export function useSubscriptionOAuthConnection(provider: string | null) {
           : { kind: "not_connected" },
       );
     } catch {
+      if (!mountedRef.current || gen !== requestGenRef.current || controller.signal.aborted) {
+        return;
+      }
       setConnection({ kind: "error", message: "无法查询 OAuth 登录状态" });
+    } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
     }
   }, [isDesktop, provider, serverOrigin, token]);
 
   useEffect(() => {
     void readStatus();
+    return () => {
+      requestGenRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
   }, [readStatus]);
 
   const startLogin = useCallback(async () => {
     if (!provider || !isDesktop) return;
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const gen = ++requestGenRef.current;
     setConnection({ kind: "connecting" });
     try {
       const response = await fetch(
         `/api/desktop/oauth/${encodeURIComponent(provider)}/start`,
-        { method: "POST" },
+        { method: "POST", signal: controller.signal },
       );
       const body = (await response.json().catch(() => ({}))) as StatusBody;
+      if (!mountedRef.current || gen !== requestGenRef.current || controller.signal.aborted) {
+        return;
+      }
       if (!response.ok || !body.connected) {
         setConnection({ kind: "error", message: body.error || "OAuth 登录失败" });
         return;
@@ -95,9 +137,16 @@ export function useSubscriptionOAuthConnection(provider: string | null) {
         expiresAt: body.expiresAt,
       });
     } catch {
+      if (!mountedRef.current || gen !== requestGenRef.current || controller.signal.aborted) {
+        return;
+      }
       setConnection({ kind: "error", message: "OAuth 登录失败" });
+    } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
     }
-  }, [isDesktop, provider, serverOrigin, token]);
+  }, [isDesktop, provider]);
 
   return { isDesktop, connection, refresh: readStatus, startLogin };
 }

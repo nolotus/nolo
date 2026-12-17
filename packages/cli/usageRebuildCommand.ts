@@ -45,7 +45,7 @@ import type { DayStats, ModelStats } from "ai/token/applyTokenUsageToDayStats";
 import { applyTokenUsageToDayStats, normalizeStats } from "ai/token/applyTokenUsageToDayStats";
 import { getDefaultCliLocalRuntimeDb } from "./localRuntimeDb";
 import type { EnvLike } from "./cliEnvHelpers";
-import { parseUsageArgs, resolveDateWindow, type UsageCommandOptions } from "./usageCommand";
+import { parseUsageArgs, resolveUsageUserId, type UsageCommandOptions } from "./usageCommand";
 
 /** rebuild 只写 put：一条原子批量写操作的形状。 */
 export type RebuildWriteOp = { type: "put"; key: string; value: unknown };
@@ -126,8 +126,11 @@ export function classifyDetailKey(key: string): DetailKeyVerdict {
   return { kind: "candidate" };
 }
 
-const asNumber = (value: unknown, fallback = 0): number =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+const asNonNegativeNumber = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+const asPositiveTimestamp = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
 const asNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
@@ -140,7 +143,7 @@ const asNonEmptyString = (value: unknown): string | undefined => {
  * 末段是 10–13 位时间戳的键，倒数第二段之前就是 userId。
  * `call-*` 这类键（callId 可含 `-`）解析不出 userId，返回 undefined——交给值里的 userId。
  */
-export function userIdFromDetailKey(key: string): string | undefined {
+function userIdFromDetailKey(key: string): string | undefined {
   if (!key.startsWith(TOKEN_PREFIX)) return undefined;
   const rest = key.slice(TOKEN_PREFIX.length);
   const match = /^(.*)-(\d{10,13})(?:-.*)?$/.exec(rest);
@@ -148,7 +151,7 @@ export function userIdFromDetailKey(key: string): string | undefined {
 }
 
 /** 键末段的时间戳（`token-<user>-<ts>` / `token-<user>-<ts>-<chargeId>`）。 */
-export function timestampFromDetailKey(key: string): number | undefined {
+function timestampFromDetailKey(key: string): number | undefined {
   const match = /-(\d{10,13})(?:-|$)/.exec(key);
   if (!match) return undefined;
   const parsed = Number.parseInt(match[1], 10);
@@ -176,10 +179,12 @@ export function normalizeDetailRecord(
   const userId = asNonEmptyString(v.userId) ?? userIdFromDetailKey(key);
   if (!userId) return null;
 
-  const timestamp = asNumber(v.timestamp, asNumber(v.createdAt, Number.NaN)) ||
-    asNumber(timestampFromDetailKey(key), Number.NaN);
+  const timestamp =
+    asPositiveTimestamp(v.timestamp) ??
+    asPositiveTimestamp(v.createdAt) ??
+    asPositiveTimestamp(timestampFromDetailKey(key));
   const dateKey =
-    Number.isFinite(timestamp) && timestamp > 0
+    timestamp !== undefined
       ? format(new Date(timestamp), "yyyy-MM-dd")
       : asNonEmptyString(v.dateKey);
   if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
@@ -190,11 +195,11 @@ export function normalizeDetailRecord(
   return {
     userId,
     dateKey,
-    input: asNumber(v.input_tokens),
-    output: asNumber(v.output_tokens),
-    cacheRead: asNumber(v.cache_read_input_tokens),
-    cacheCreation: asNumber(v.cache_creation_input_tokens),
-    cost: asNumber(v.cost),
+    input: asNonNegativeNumber(v.input_tokens),
+    output: asNonNegativeNumber(v.output_tokens),
+    cacheRead: asNonNegativeNumber(v.cache_read_input_tokens),
+    cacheCreation: asNonNegativeNumber(v.cache_creation_input_tokens),
+    cost: asNonNegativeNumber(v.cost),
     model: asNonEmptyString(v.model),
     provider: asNonEmptyString(v.provider),
     agentId: agentRaw,
@@ -232,56 +237,57 @@ export interface AggregateResult {
  * 复用 applyTokenUsageToDayStats 作为唯一聚合实现（cache / agents / entryPaths /
  * billingCategory 的口径都在那里，自己再写一份必然漂移）。
  */
+function createEmptyAggregateState(): AggregateResult {
+  return {
+    byDay: new Map<string, DayStats>(),
+    accepted: 0,
+    rejectedNonUsage: 0,
+    rejectedUnkeyed: 0,
+    missingAgent: 0,
+    unknownBillable: 0,
+    unknownBillableByDay: new Map<string, number>(),
+  };
+}
+
+function accumulateDetailRecord(state: AggregateResult, record: RebuildDetailRecord): void {
+  const key = detailGroupKey(record.userId, record.dateKey);
+  if (!record.agentId) state.missingAgent++;
+  if (record.billableUnknown && !record.failed) {
+    state.unknownBillable++;
+    state.unknownBillableByDay.set(key, (state.unknownBillableByDay.get(key) ?? 0) + 1);
+  }
+  state.byDay.set(
+    key,
+    applyTokenUsageToDayStats(state.byDay.get(key) ?? null, {
+      userId: record.userId,
+      timeKey: record.dateKey,
+      model: record.model,
+      provider: record.provider,
+      input_tokens: record.input,
+      output_tokens: record.output,
+      cost: record.cost,
+      cache_read_input_tokens: record.cacheRead,
+      cache_creation_input_tokens: record.cacheCreation,
+      // 明细里没有 agentId 时**不传**：传了会让 applyTokenUsageToDayStats 建一个
+      // "unknown" 桶，把「这一维没记录」伪装成「确实有这么多未知 agent 用量」。
+      ...(record.agentId ? { agentId: record.agentId } : {}),
+      ...(record.entryPath ? { entry_path: record.entryPath } : {}),
+      ...(record.failed ? { status: "failed" as const } : {}),
+      // 与 client/localRuntimeDialog.ts 同一口径：(billable ?? false) ? platform : subscription
+      billingCategory: record.billable ? "platform" : "subscription",
+    }),
+  );
+  state.accepted++;
+}
+
 export function aggregateDetailsByDay(
   records: Iterable<RebuildDetailRecord>,
 ): AggregateResult {
-  const byDay = new Map<string, DayStats>();
-  let accepted = 0;
-  let missingAgent = 0;
-  let unknownBillable = 0;
-  const unknownBillableByDay = new Map<string, number>();
-
+  const state = createEmptyAggregateState();
   for (const record of records) {
-    const key = detailGroupKey(record.userId, record.dateKey);
-    const prev = byDay.get(key) ?? null;
-    if (!record.agentId) missingAgent++;
-    if (record.billableUnknown && !record.failed) {
-      unknownBillable++;
-      unknownBillableByDay.set(key, (unknownBillableByDay.get(key) ?? 0) + 1);
-    }
-    byDay.set(
-      key,
-      applyTokenUsageToDayStats(prev, {
-        userId: record.userId,
-        timeKey: record.dateKey,
-        model: record.model,
-        provider: record.provider,
-        input_tokens: record.input,
-        output_tokens: record.output,
-        cost: record.cost,
-        cache_read_input_tokens: record.cacheRead,
-        cache_creation_input_tokens: record.cacheCreation,
-        // 明细里没有 agentId 时**不传**：传了会让 applyTokenUsageToDayStats 建一个
-        // "unknown" 桶，把「这一维没记录」伪装成「确实有这么多未知 agent 用量」。
-        ...(record.agentId ? { agentId: record.agentId } : {}),
-        ...(record.entryPath ? { entry_path: record.entryPath } : {}),
-        ...(record.failed ? { status: "failed" as const } : {}),
-        // 与 client/localRuntimeDialog.ts 同一口径：(billable ?? false) ? platform : subscription
-        billingCategory: record.billable ? "platform" : "subscription",
-      }),
-    );
-    accepted++;
+    accumulateDetailRecord(state, record);
   }
-
-  return {
-    byDay,
-    accepted,
-    rejectedNonUsage: 0,
-    rejectedUnkeyed: 0,
-    missingAgent,
-    unknownBillable,
-    unknownBillableByDay,
-  };
+  return state;
 }
 
 export interface RebuildPlanEntry {
@@ -342,7 +348,7 @@ const describeLoss = (before: ModelStats, after: ModelStats): string[] => {
  * 也**不做跨桶求和**：`A 桶少 3、B 桶多 3` 求和后总量一致，会把「桶消失」伪装成平账。
  * 只有逐项、逐桶比较才能说清「这次覆盖会动到什么」。
  */
-export function detectOverwriteRisks(existing: DayStats | null, rebuilt: DayStats): string[] {
+function detectOverwriteRisks(existing: DayStats | null, rebuilt: DayStats): string[] {
   if (existing === null) return [];
   const risks: string[] = [];
   const before = normalizeStats(existing.total);
@@ -354,11 +360,12 @@ export function detectOverwriteRisks(existing: DayStats | null, rebuilt: DayStat
     const beforeBucket = (existing[bucket] ?? {}) as Record<string, ModelStats>;
     const afterBucket = (rebuilt[bucket] ?? {}) as Record<string, ModelStats>;
     for (const [name, rawBefore] of Object.entries(beforeBucket)) {
-      const losses = describeLoss(normalizeStats(rawBefore), normalizeStats(afterBucket[name]));
+      const rawAfter = Object.hasOwn(afterBucket, name) ? afterBucket[name] : undefined;
+      const losses = describeLoss(normalizeStats(rawBefore), normalizeStats(rawAfter));
       if (losses.length === 0) continue;
       const label = `${bucket}/${name}`;
       risks.push(
-        afterBucket[name] === undefined
+        rawAfter === undefined
           ? `${label} 桶会整体消失（${losses.join(", ")}）`
           : `${label} 减少: ${losses.join(", ")}`,
       );
@@ -475,15 +482,9 @@ export async function scanDetails(args: {
     ? createTokenKey.rangeOfUser(args.userId)
     : { start: TOKEN_PREFIX, end: `${TOKEN_PREFIX}\uffff` };
 
-  const byDay = new Map<string, DayStats>();
+  const state = createEmptyAggregateState();
   let totalScanned = 0;
   let skippedKeys = 0;
-  let accepted = 0;
-  let rejectedNonUsage = 0;
-  let rejectedUnkeyed = 0;
-  let missingAgent = 0;
-  let unknownBillable = 0;
-  const unknownBillableByDay = new Map<string, number>();
 
   for await (const [rawKey, value] of args.db.iterator({ gte: range.start, lte: range.end })) {
     const key = String(rawKey);
@@ -497,63 +498,27 @@ export async function scanDetails(args: {
     const record = normalizeDetailRecord(key, value);
     if (!record) {
       // 值不是用量记录（幂等标记 / 索引等）——按「非用量」排除。
-      if (value && typeof value === "object" && (value as any).type === "token") rejectedUnkeyed++;
-      else rejectedNonUsage++;
+      if (value && typeof value === "object" && (value as any).type === "token") state.rejectedUnkeyed++;
+      else state.rejectedNonUsage++;
       continue;
     }
     // 单账号模式下 key 区间是粗筛（userId 段无边界编码），按值复核，防止把别人的用量算进来。
     if (args.userId && record.userId !== args.userId) {
-      rejectedUnkeyed++;
+      state.rejectedUnkeyed++;
       continue;
     }
     if (args.from && record.dateKey < args.from) continue;
     if (args.to && record.dateKey > args.to) continue;
 
-    if (!record.agentId) missingAgent++;
-    const groupKey = detailGroupKey(record.userId, record.dateKey);
-    if (record.billableUnknown && !record.failed) {
-      unknownBillable++;
-      unknownBillableByDay.set(groupKey, (unknownBillableByDay.get(groupKey) ?? 0) + 1);
-    }
-    byDay.set(
-      groupKey,
-      applyTokenUsageToDayStats(byDay.get(groupKey) ?? null, {
-        userId: record.userId,
-        timeKey: record.dateKey,
-        model: record.model,
-        provider: record.provider,
-        input_tokens: record.input,
-        output_tokens: record.output,
-        cost: record.cost,
-        cache_read_input_tokens: record.cacheRead,
-        cache_creation_input_tokens: record.cacheCreation,
-        ...(record.agentId ? { agentId: record.agentId } : {}),
-        ...(record.entryPath ? { entry_path: record.entryPath } : {}),
-        ...(record.failed ? { status: "failed" as const } : {}),
-        billingCategory: record.billable ? "platform" : "subscription",
-      }),
-    );
-    accepted++;
+    accumulateDetailRecord(state, record);
   }
 
   return {
-    byDay,
-    accepted,
-    rejectedNonUsage,
-    rejectedUnkeyed,
-    missingAgent,
-    unknownBillable,
-    unknownBillableByDay,
+    ...state,
     totalScanned,
     skippedKeys,
   };
 }
-
-const readOption = (args: string[], flag: string): string | undefined => {
-  const index = args.indexOf(flag);
-  if (index === -1) return undefined;
-  return args[index + 1];
-};
 
 const hasFlag = (args: string[], flag: string): boolean => args.includes(flag);
 
@@ -573,13 +538,6 @@ export function parseRebuildArgs(args: string[]): UsageRebuildOptions {
 }
 
 const formatInt = (value: number): string => value.toLocaleString("en-US");
-
-const summarizeBuckets = (map: Record<string, ModelStats> | undefined): string => {
-  const entries = Object.entries(map ?? {});
-  if (entries.length === 0) return "{}";
-  const shown = entries.slice(0, 4).map(([k, v]) => `${k}:${formatInt(normalizeStats(v).count)}`);
-  return `{${shown.join(", ")}${entries.length > 4 ? `, …+${entries.length - 4}` : ""}}`;
-};
 
 const REBUILD_TEXT = [
   "用法: nolo usage rebuild [选项]",
@@ -716,7 +674,7 @@ function formatRebuildReport(report: RebuildReport): string {
   );
   if (report.scanned.missingAgent > 0) {
     lines.push(
-      `注意: 有 ${formatInt(report.scanned.missingAgent)} 条明细没有 agentId/agentId，这些用量不会进 agents 维度。`,
+      `注意: 有 ${formatInt(report.scanned.missingAgent)} 条明细没有 agentId，这些用量不会进 agents 维度。`,
     );
   }
   if (report.scanned.unknownBillable > 0) {
@@ -796,12 +754,6 @@ export interface RebuildDeps {
   nowMs?: () => number;
 }
 
-async function resolveRebuildUserId(env: EnvLike): Promise<string> {
-  // 与写入侧/读侧共用同一个解析函数：自建路径会导致「重建到 A 桶、usage 读 B 桶」。
-  const { resolveLocalUserId } = await import("./client/cliAgentConfigHelpers");
-  return resolveLocalUserId(env);
-}
-
 /**
  * 命令入口。
  *
@@ -823,20 +775,17 @@ export async function runUsageRebuildCommand(
   const window: { from?: string; to?: string } = {};
   try {
     options = parseRebuildArgs(args);
-    // 有 from/to 才收窄窗口；都没给就是「全部历史」——重建的整个目的就是补历史，
-    // 默认 30 天窗口会让用户以为补完了、实际上昨天以前的都被静默忽略。
-    if (options.from !== undefined || options.to !== undefined) {
-      const resolved = resolveDateWindow(options);
-      window.from = resolved.from;
-      window.to = resolved.to;
-    }
+    // 有 from/to 才收窄对应边界；未给的边界保持开放（不套用 usage 的 30 天默认窗口，
+    // 否则仅传 `--to <历史日期>` 会算出 from > to 而静默跳过全部记录）。
+    if (options.from !== undefined) window.from = options.from;
+    if (options.to !== undefined) window.to = options.to;
   } catch (error) {
     errorOutput.write(`[nolo] ${error instanceof Error ? error.message : String(error)}\n`);
     errorOutput.write(`${REBUILD_TEXT}\n`);
     return 1;
   }
 
-  const userId = deps.userId?.trim() || (await resolveRebuildUserId(deps.env));
+  const userId = deps.userId?.trim() || (await resolveUsageUserId(deps.env));
   const allUsers = options.allUsers === true;
   const nowMs = deps.nowMs ?? (() => Date.now());
 
@@ -965,12 +914,3 @@ export async function runUsageRebuildCommand(
   return writeError;
 }
 
-/** 便于报告/调试：某个日聚合在重建后的维度摘要。 */
-export function describeDayStats(stats: DayStats): string {
-  const total = normalizeStats(stats.total);
-  return (
-    `calls=${total.count} failed=${total.failedCount} ` +
-    `cacheRead=${total.tokens.cacheRead} cacheCreation=${total.tokens.cacheCreation} ` +
-    `models=${summarizeBuckets(stats.models)} agents=${summarizeBuckets(stats.agents)}`
-  );
-}

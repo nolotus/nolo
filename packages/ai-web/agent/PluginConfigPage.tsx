@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useRemoteServer } from "app-contracts/storeRuntimeServer";
 // packages/ai-web/agent/PluginConfigPage.tsx
 //
@@ -129,6 +130,7 @@ const InstaboxConfigSection: React.FC = () => {
   const generationRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const readinessAbortRef = useRef<AbortController | null>(null);
+  const copyCommandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 当 token 或 server 切换时：立即清空旧 secrets 与输入明文，中止未完成的请求并重置就绪状态
   useEffect(() => {
@@ -141,6 +143,10 @@ const InstaboxConfigSection: React.FC = () => {
     if (readinessAbortRef.current) {
       readinessAbortRef.current.abort();
       readinessAbortRef.current = null;
+    }
+    if (copyCommandTimerRef.current !== null) {
+      clearTimeout(copyCommandTimerRef.current);
+      copyCommandTimerRef.current = null;
     }
 
     setSecrets({});
@@ -208,6 +214,10 @@ const InstaboxConfigSection: React.FC = () => {
       if (readinessAbortRef.current) {
         readinessAbortRef.current.abort();
         readinessAbortRef.current = null;
+      }
+      if (copyCommandTimerRef.current !== null) {
+        clearTimeout(copyCommandTimerRef.current);
+        copyCommandTimerRef.current = null;
       }
     };
   }, [currentToken, currentServer, t]);
@@ -307,7 +317,13 @@ const InstaboxConfigSection: React.FC = () => {
       if (typeof navigator !== "undefined" && navigator.clipboard) {
         await navigator.clipboard.writeText(text);
         setCopiedCommand(true);
-        setTimeout(() => setCopiedCommand(false), 2000);
+        if (copyCommandTimerRef.current !== null) {
+          clearTimeout(copyCommandTimerRef.current);
+        }
+        copyCommandTimerRef.current = setTimeout(() => {
+          copyCommandTimerRef.current = null;
+          setCopiedCommand(false);
+        }, 2000);
       }
     } catch {
       toast.error(t("explorePage.plugin.copyFailed", "复制失败"));
@@ -1132,6 +1148,7 @@ export const PluginConnectionRouteView: React.FC<{
 };
 
 const PluginConfigPage: React.FC = () => {
+  useRouteStylesheet("explore.css");
   const { t } = useTranslation();
   const params = useParams<"pluginId">();
   const pluginId = params.pluginId ?? "";

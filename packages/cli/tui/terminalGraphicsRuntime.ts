@@ -132,6 +132,7 @@ export function createTerminalGraphicsRuntime(options: TerminalGraphicsRuntimeOp
       overflowEsc = false;
       if (!disposed && forward) options.onForwardInput?.(forward);
     }, pending === "\x1b" ? Math.min(BARE_ESC_GRACE_MS, timeout) : timeout);
+    (inputTimer as { unref?: () => void }).unref?.();
   };
   const start = () => {
     if (disposed || started) return;
@@ -141,6 +142,7 @@ export function createTerminalGraphicsRuntime(options: TerminalGraphicsRuntimeOp
     probing = true;
     probeUntil = daUntil = Date.now() + timeout;
     probeTimer = setTimeout(() => { probeTimer = undefined; probing = false; }, timeout);
+    (probeTimer as { unref?: () => void }).unref?.();
     options.output.write(buildKittyProbe());
   };
   const filterInput = (input: string): string => {

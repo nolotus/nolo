@@ -124,8 +124,11 @@ export async function performLocalMemoryRekey(args: PerformLocalMemoryRekeyArgs)
   }
   if (items.length > 0) {
     const body = await uploadRekeyBatch(args, { items });
-    migrated = typeof body?.migratedCount === "number" ? body.migratedCount : 0;
-    merged = typeof body?.mergedCount === "number" ? body.mergedCount : 0;
+    if (body?.success !== true) {
+      throw new Error("server did not acknowledge legacy memory rekey; local copies kept");
+    }
+    migrated = typeof body.migratedCount === "number" ? body.migratedCount : 0;
+    merged = typeof body.mergedCount === "number" ? body.mergedCount : 0;
     await deleteLegacySnapshot(localDb, machineId, items);
   }
   return { migrated, merged, ...(conflicts > 0 ? { conflicts } : {}) };

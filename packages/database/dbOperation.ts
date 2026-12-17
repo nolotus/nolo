@@ -98,17 +98,22 @@ export function dbOperation<Arg, Result>(
         let action: Fulfilled | Rejected;
         try {
           if (signal.aborted) throw abortError();
+          dispatch(pending(requestId, arg));
+          if (signal.aborted) throw abortError();
           const cancellation = new Promise<never>((_, reject) => {
             onAbort = () => reject(abortError());
             signal.addEventListener("abort", onAbort, { once: true });
           });
-          dispatch(pending(requestId, arg));
-          action = await Promise.race([cancellation, Promise.resolve(
+          cancellation.catch(() => undefined);
+          const runPromise = Promise.resolve(
             run(arg, { dispatch, getState, extra, signal, requestId, rejectWithValue: value => new RejectedValue(value) }),
           ).then(payload => {
             if (payload instanceof RejectedValue) throw payload;
             return fulfilled(payload as Value, requestId, arg);
-          })]);
+          });
+          // Absorb late rejections from runPromise if cancellation wins Promise.race.
+          runPromise.catch(() => undefined);
+          action = await Promise.race([cancellation, runPromise]);
         } catch (error) {
           action = error instanceof RejectedValue
             ? rejected(undefined, requestId, arg, error.payload, undefined, true)

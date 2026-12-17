@@ -5,7 +5,6 @@ import {
   UsePublicAgentsOptions,
 } from "ai/agent/hooks/usePublicAgents";
 import type { Agent } from "app-contracts/types";
-import { toast } from "app-contracts/toast"
 import SearchInput from "render/web/ui/SearchInput";
 import { useSearchParams } from "app-contracts/routing";
 import PublicAgentsList from "./PublicAgentsList";
@@ -15,7 +14,6 @@ import "./PublicAgents.css";
 interface PublicAgentsProps {
   limit?: number;
   initialData?: Agent[];
-  reloadMode?: "preview" | "catalog";
   summary?: boolean;
 }
 
@@ -25,7 +23,6 @@ const PublicAgents = memo(
   ({
     limit = 20,
     initialData,
-    reloadMode = "catalog",
     summary = false,
   }: PublicAgentsProps) => {
   const { t } = useTranslation();
@@ -57,10 +54,14 @@ const PublicAgents = memo(
    * 搜索关键字防抖 + 同步到 URL (?q=xxx)
    */
   useEffect(() => {
+    if (searchTerm === urlSearch && debouncedSearchTerm === searchTerm) return;
+
     const timer = setTimeout(() => {
       setDebouncedSearchTerm(searchTerm);
 
       setSearchParams((prev) => {
+        const currentQuery = prev.get("q") || "";
+        if (currentQuery === searchTerm) return prev;
         const next = new URLSearchParams(prev);
         if (searchTerm) next.set("q", searchTerm);
         else next.delete("q");
@@ -69,16 +70,15 @@ const PublicAgents = memo(
     }, DEBOUNCE_DELAY);
 
     return () => clearTimeout(timer);
-  }, [searchTerm, setSearchParams]);
+  }, [debouncedSearchTerm, searchTerm, setSearchParams, urlSearch]);
 
-  const { loading, error, data, retry } = usePublicAgents({
+  const { loading, isRefreshing, error, data, retry } = usePublicAgents({
     limit,
     sortBy,
     searchName: debouncedSearchTerm,
     imageOutputOnly: visualOutputOnly,
     summary,
     initialData,
-    reloadMode,
   });
 
   /**
@@ -290,6 +290,7 @@ const PublicAgents = memo(
       {/* 列表区域 */}
       <PublicAgentsList
         loading={loading}
+        isRefreshing={isRefreshing}
         error={error}
         data={data}
         reload={retry}

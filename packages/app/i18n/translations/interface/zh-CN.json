@@ -20,7 +20,10 @@
     "bindingHint": "将 Google 绑定到当前账号。不会根据相同邮箱自动合并账号。",
     "failed": "未能完成 Google 登录。当前账号未被切换，请重试。",
     "back": "返回账号",
-    "revokeDescription": "通过 Google 验证，无需密码。现有会话会被撤销，Google 绑定保持不变，完成后需要重新登录。"
+    "revokeDescription": "通过 Google 验证，无需密码。现有会话会被撤销，Google 绑定保持不变，完成后需要重新登录。",
+    "existingEmailTitle": "已创建新的 Google 账号",
+    "existingEmailNotice": "检测到该邮箱已关联其他旧账号。本次通过 Google 登录为你创建了独立的新账号，不会自动合并旧账号的数据或余额。如需继续使用旧账号，可退出后用原用户名和密码登录，再在「安全设置」中绑定 Google；如想停止旧账号的邮件提醒，可直接点击提醒邮件底部的免登录退订链接。",
+    "existingEmailContinue": "继续使用新账号"
   },
   "all_sources": "全部来源",
   "source_platform": "平台计费",
@@ -1826,7 +1829,7 @@
   "command_palette_hint_navigate": "导航",
   "command_palette_hint_open": "打开",
   "command_palette_loading_plaza": "正在加载 AI 广场…",
-  "command_palette_placeholder": "搜索收藏、空间、最近内容、AI…",
+  "command_palette_placeholder": "搜索空间、最近内容、AI 或命令…",
   "copy": "复制",
   "search": "搜索",
   "communityShares": "社区分享",

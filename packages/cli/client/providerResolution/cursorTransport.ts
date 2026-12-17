@@ -60,6 +60,7 @@ export const resolveCursorTransport: ProviderResolver = async (ctx) => {
     const cursorExecuteTool = async (call: AgentRuntimeToolCallInput) => {
       const result = await executeLocalToolWithPolicy({
         env: deps.env,
+        workspaceRoot,
         agentToolNames: activeAgentToolNames,
         call,
         executors: localToolExecutors,

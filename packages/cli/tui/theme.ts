@@ -61,13 +61,13 @@ export type TuiThemeColors = Record<TuiThemeToken, PaletteEntry>;
 export const THEME_PALETTES: Record<string, Record<TuiBrightness, TuiThemeColors>> = {
   nature: {
     light: {
-      accent: { hex: "1A5FA4", ansiFallback: "\x1b[34m" }, // deep ocean ink (--hl-blue-text, 6.53:1 on #FFFFFF)
-      chrome: { hex: "78828E", ansiFallback: "\x1b[90m" }, // mist slate (3.90:1 on #FFFFFF — structural rules/comments recede cleanly)
-      success: { hex: "267347", ansiFallback: "\x1b[32m" }, // pine forest green (5.61:1 on #FFFFFF)
-      warning: { hex: "966014", ansiFallback: "\x1b[33m" }, // warm sand amber (5.38:1 on #FFFFFF, never muddy yellow)
-      info: { hex: "1B6F8A", ansiFallback: "\x1b[36m" }, // fjord cyan-blue (5.77:1 on #FFFFFF, distinct from accent)
-      danger: { hex: "BE3428", ansiFallback: "\x1b[31m" }, // terracotta red (5.68:1 on #FFFFFF)
-      muted: { hex: "525D6B", ansiFallback: "\x1b[90m" }, // mountain granite (6.73:1 on #FFFFFF — crisp secondary copy)
+      accent: { hex: "216FD4", ansiFallback: "\x1b[34m" }, // vibrant modern blue (>4.8:1 on #FFFFFF — crisp ▌, links, ✦, bullets)
+      chrome: { hex: "5C6570", ansiFallback: "\x1b[90m" }, // deeper slate (5.8:1 on #FFFFFF — crisp structural rules/borders)
+      success: { hex: "178A4C", ansiFallback: "\x1b[32m" }, // bright emerald green (fresh ●/✓ on #FFFFFF)
+      warning: { hex: "B86B0A", ansiFallback: "\x1b[33m" }, // clean warm amber (vibrant without muddy yellow)
+      info: { hex: "1B62B8", ansiFallback: "\x1b[34m" }, // crisp ocean blue (~6.1:1 on #FFFFFF — clear inline code contrast)
+      danger: { hex: "D93025", ansiFallback: "\x1b[31m" }, // crisp vermilion red (clean on #FFFFFF without muddy brown tint)
+      muted: { hex: "3B434D", ansiFallback: "\x1b[90m" }, // deep granite (9.8:1 on #FFFFFF — high-contrast tool lines & secondary copy)
     },
     dark: {
       accent: { hex: "6AA8EA", ansiFallback: "\x1b[94m" }, // moonlight ocean (--hl-blue dark, 6.89:1 on #1C1C1F)
@@ -81,13 +81,13 @@ export const THEME_PALETTES: Record<string, Record<TuiBrightness, TuiThemeColors
   },
   trail: {
     light: {
-      accent: { hex: "2E7DB5", ansiFallback: "\x1b[34m" }, // ocean blue
-      chrome: { hex: "768594", ansiFallback: "\x1b[90m" }, // slate — two steps below app placeholder A3B0BD (was 8A97A5); rules/tool markers on white need the extra notch
-      success: { hex: "3F8F5C", ansiFallback: "\x1b[32m" }, // moss green
-      warning: { hex: "9A6A1F", ansiFallback: "\x1b[33m" }, // deeper amber — B57F2E still read as yellow/washed on white (H2 headers like ## Plan floated); 9A6A1F raises contrast
-      info: { hex: "2376A6", ansiFallback: "\x1b[36m" }, // deepened sky blue (5.05:1 on white; 4A9FD4 was only 3.0:1)
-      danger: { hex: "C45C4A", ansiFallback: "\x1b[31m" }, // reddish
-      muted: { hex: "5E6A78", ansiFallback: "\x1b[90m" }, // denser slate — 687584 read too blue in dense prose (inline code/tool labels); 5E6A78 pulls blue down while staying darker than the old value
+      accent: { hex: "2474CC", ansiFallback: "\x1b[34m" }, // crisp bright ocean blue
+      chrome: { hex: "5C6773", ansiFallback: "\x1b[90m" }, // deeper slate — crisp rules/borders on white
+      success: { hex: "1F8E54", ansiFallback: "\x1b[32m" }, // fresh bright emerald green
+      warning: { hex: "B86B0A", ansiFallback: "\x1b[33m" }, // clean warm amber on white
+      info: { hex: "1B62B8", ansiFallback: "\x1b[34m" }, // crisp ocean blue (~6.1:1 on #FFFFFF — clear inline code contrast)
+      danger: { hex: "D93B2B", ansiFallback: "\x1b[31m" }, // crisp bright red
+      muted: { hex: "3F4854", ansiFallback: "\x1b[90m" }, // deeper granite — crisp tool labels and secondary copy on white
     },
     dark: {
       accent: { hex: "5BA3D9", ansiFallback: "\x1b[94m" }, // trail dark primary (was wrongly copied from catppuccin 89B4FA)
@@ -404,10 +404,6 @@ function hexToSgrParams(hex: string): string {
   const g = Number.parseInt(hex.slice(2, 4), 16);
   const b = Number.parseInt(hex.slice(4, 6), 16);
   return `38;2;${r};${g};${b}`;
-}
-
-function hexToSgr(hex: string): string {
-  return `\x1b[${hexToSgrParams(hex)}m`;
 }
 
 /** WCAG 2.1 sRGB relative luminance in [0, 1]. */
@@ -923,8 +919,14 @@ export function surfaceBackgroundSequence(
   env: Record<string, string | undefined> = process.env,
   brightness: TuiBrightness = resolveTuiBrightness(env),
 ): string {
-  if (resolveTuiThemeMode(env) === "terminal") return "";
   if (!supportsTruecolor(env)) return "";
+  if (resolveTuiThemeMode(env) === "terminal") {
+    const explicit = (env.NOLO_TUI_THEME ?? "").trim().toLowerCase();
+    if (explicit === "terminal" || explicit === "ansi" || terminalModeExplicit) {
+      return "";
+    }
+    if (!hasTrustedCanvasEvidence(env)) return "";
+  }
   return hexToBgSgr((SURFACE_HEX[activeThemeName] ?? SURFACE_HEX.trail)[brightness]);
 }
 
@@ -937,14 +939,16 @@ function resolveSurfaceWashFallback(
   // /theme dark|light command (activeThemeMode): the latter is the user's
   // direct, in-session choice, so it authorizes the assumption just like env.
   // Only when canvas evidence, an env choice, and an in-session choice are all
-  // absent do we use ANSI 100 instead of inventing an RGB canvas from OS
-  // appearance or the default dark palette. No truecolor uses ANSI 100 too.
+  // absent do we fall back instead of inventing an RGB canvas from OS
+  // appearance or the default dark palette. Never emit dark-gray ANSI 100 on
+  // a light brightness — return "" so light canvases aren't painted with dark
+  // bars.
   if (
     !supportsTruecolor(env) ||
     (!hasTrustedCanvasEvidence(env) &&
       resolveTuiThemeMode(env) === "terminal")
   ) {
-    return "\x1b[100m";
+    return resolveTuiBrightness(env) === "light" ? "" : "\x1b[100m";
   }
   return null;
 }

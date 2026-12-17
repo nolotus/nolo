@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import { applyMemoryInterpreterMutation } from "./applyMutation";
-import { getMemoryEvidenceVNextStrict, listMemoryStatesForEntityVNext, loadMemoryVNextCatalog } from "./store";
+import { getMemoryEvidenceVNextStrict, listMemoryStatesForEntityVNext, loadMemoryVNextCatalogCached } from "./store";
 import type { MemoryStateVNext } from "./types";
 
 export type WorkStatus = "active" | "paused" | "completed" | "cancelled";
@@ -18,6 +18,17 @@ export interface WorkContextResult { activityId: string; revision: number; outco
 export interface WorkContextQuery { activityId?: string; status?: WorkStatus | "all"; query?: string; limit?: number; discovery?: "dialog" | "scope" }
 export interface WorkContextItem { activityId: string; value: WorkContextValue; updatedAt: string }
 export interface WorkContextPage { items: WorkContextItem[]; hasMore: boolean }
+export interface WorkContextScopeRecallPage {
+  activeItems: WorkContextItem[];
+  activeHasMore: boolean;
+  closedScanItems: WorkContextItem[];
+  closedScanHasMore: boolean;
+}
+type DecoratedWorkContextItem = { item: WorkContextItem; inThisDialog: number };
+const byScopeOrder = (a: DecoratedWorkContextItem, b: DecoratedWorkContextItem) =>
+  b.inThisDialog - a.inThisDialog ||
+  b.item.updatedAt.localeCompare(a.item.updatedAt) ||
+  a.item.activityId.localeCompare(b.item.activityId);
 const facet = "work-context";
 const statuses: WorkStatus[] = ["active", "paused", "completed", "cancelled"];
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -105,9 +116,9 @@ export async function readWorkContexts(db: any, scope: WorkContextScope, query: 
   if (query.discovery !== undefined && query.discovery !== "dialog" && query.discovery !== "scope") throw new Error("invalid discovery");
   if (query.activityId !== undefined && !bounded(query.activityId, 256)) throw new Error("invalid activityId");
   if (query.query !== undefined && !bounded(query.query, 512)) throw new Error("invalid query text");
-  const states = query.activityId ? await listMemoryStatesForEntityVNext(db, scope.ownerId, query.activityId) : (await loadMemoryVNextCatalog(db, scope.ownerId)).states;
+  const states = query.activityId ? await listMemoryStatesForEntityVNext(db, scope.ownerId, query.activityId) : (await loadMemoryVNextCatalogCached(db, scope.ownerId)).states;
   const queryLower = query.query ? query.query.toLowerCase() : null;
-  const decorated: Array<{ item: WorkContextItem; inThisDialog: number }> = [];
+  const decorated: DecoratedWorkContextItem[] = [];
   for (let i = 0; i < states.length; i += 1) {
     const state = states[i]!;
     if (!isWorkContextState(state) || state.retiredAt) continue;
@@ -123,18 +134,75 @@ export async function readWorkContexts(db: any, scope: WorkContextScope, query: 
       inThisDialog: inDialog ? 1 : 0,
     });
   }
-  decorated.sort(
-    (a, b) =>
-      b.inThisDialog - a.inThisDialog ||
-      b.item.updatedAt.localeCompare(a.item.updatedAt) ||
-      a.item.activityId.localeCompare(b.item.activityId),
-  );
+  decorated.sort(byScopeOrder);
   const outLen = Math.min(limit, decorated.length);
   const items = new Array<WorkContextItem>(outLen);
   for (let i = 0; i < outLen; i += 1) {
     items[i] = decorated[i]!.item;
   }
   return { items, hasMore: decorated.length > limit };
+}
+
+/**
+ * Single-pass scope reader for foreground work-context recall: loads the owner's
+ * write-through cached catalog once and splits active items and bounded closed-scan
+ * candidates without scanning the catalog twice.
+ */
+export async function readWorkContextScopeForRecall(
+  db: any,
+  scope: WorkContextScope,
+  options: { activeLimit: number; closedScanLimit: number },
+): Promise<WorkContextScopeRecallPage> {
+  validScope(scope);
+  const { activeLimit, closedScanLimit } = options;
+  if (typeof activeLimit !== "number" || !Number.isInteger(activeLimit) || activeLimit < 1 || activeLimit > 100) {
+    throw new Error("limit must be 1..100");
+  }
+  if (typeof closedScanLimit !== "number" || !Number.isInteger(closedScanLimit) || closedScanLimit < 1 || closedScanLimit > 100) {
+    throw new Error("limit must be 1..100");
+  }
+  const { states } = await loadMemoryVNextCatalogCached(db, scope.ownerId);
+  const activeDecorated: DecoratedWorkContextItem[] = [];
+  const allDecorated: DecoratedWorkContextItem[] = [];
+  let hasClosedInScope = false;
+  for (let i = 0; i < states.length; i += 1) {
+    const state = states[i]!;
+    if (!isWorkContextState(state) || state.retiredAt) continue;
+    if (!validValue(state.value) || !bounded(state.entityId, 256) || !bounded(state.updatedAt, 128)) {
+      throw new Error("invalid work context state");
+    }
+    const value = state.value;
+    if (value.spaceId !== scope.spaceId) continue;
+    const entry: DecoratedWorkContextItem = {
+      item: { activityId: state.entityId, value, updatedAt: state.updatedAt },
+      inThisDialog: value.dialogIds.includes(scope.dialogId) ? 1 : 0,
+    };
+    allDecorated.push(entry);
+    if (value.status === "active") {
+      activeDecorated.push(entry);
+    } else if (isClosedWorkStatus(value.status)) {
+      hasClosedInScope = true;
+    }
+  }
+  activeDecorated.sort(byScopeOrder);
+  const activeLen = Math.min(activeLimit, activeDecorated.length);
+  const activeItems = new Array<WorkContextItem>(activeLen);
+  for (let i = 0; i < activeLen; i += 1) {
+    activeItems[i] = activeDecorated[i]!.item;
+  }
+  const activeHasMore = activeDecorated.length > activeLimit;
+  const closedScanHasMore = allDecorated.length > closedScanLimit;
+  if (!hasClosedInScope) {
+    return { activeItems, activeHasMore, closedScanItems: [], closedScanHasMore };
+  }
+  allDecorated.sort(byScopeOrder);
+  const scanLen = Math.min(closedScanLimit, allDecorated.length);
+  const closedScanItems: WorkContextItem[] = [];
+  for (let i = 0; i < scanLen; i += 1) {
+    const item = allDecorated[i]!.item;
+    if (isClosedWorkStatus(item.value.status)) closedScanItems.push(item);
+  }
+  return { activeItems, activeHasMore, closedScanItems, closedScanHasMore };
 }
 
 /** Keep recorded steps searchable and intact in storage, but not current in tool replies. */

@@ -1,6 +1,6 @@
-import { createServer, type Server } from "node:http";
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { toErrorMessage } from "core/errorMessage";
 import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
@@ -219,7 +219,9 @@ export async function buildDesktopChromeConnectorStatus(args: {
   };
   let connectorFeatures: string[] = [];
   try {
-    const requestChrome = args.requestChrome ?? createChromeConnectorClient().request;
+    const requestChrome =
+      args.requestChrome ??
+      createChromeConnectorClient({ tokenPath: paths.tokenPath }).request;
     const connectorInfo = await requestChrome("connector_info", {});
     if (!NOLO_CONNECTOR_EXTENSION_IDS.includes((connectorInfo as { extensionId?: string })?.extensionId ?? "")) {
       throw new Error(

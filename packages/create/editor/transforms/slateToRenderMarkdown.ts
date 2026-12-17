@@ -1,6 +1,19 @@
-type RenderMarkdownOptions = {
+export type RenderMarkdownOptions = {
   mentionResolver?: (node: any) => string;
 };
+
+const HEADING_PREFIX: Readonly<Record<string, string>> = {
+  "heading-one": "#",
+  "heading-two": "##",
+  "heading-three": "###",
+  "heading-four": "####",
+  "heading-five": "#####",
+  "heading-six": "######",
+};
+
+function childArray(node: any): any[] {
+  return Array.isArray(node?.children) ? node.children : [];
+}
 
 function renderTextNode(node: any): string {
   if (!node || typeof node.text !== "string") return "";
@@ -99,25 +112,17 @@ function renderNode(
 ): string {
   if (!node) return "";
 
-  switch (node.type) {
-    case "heading-one":
-      return `# ${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
-    case "heading-two":
-      return `## ${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
-    case "heading-three":
-      return `### ${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
-    case "heading-four":
-      return `#### ${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
-    case "heading-five":
-      return `##### ${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
-    case "heading-six":
-      return `###### ${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
+  const headingPrefix = typeof node.type === "string" && Object.hasOwn(HEADING_PREFIX, node.type) ? HEADING_PREFIX[node.type] : undefined;
+  if (headingPrefix) {
+    return `${headingPrefix} ${childArray(node).map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
+  }
 
+  switch (node.type) {
     case "paragraph":
-      return `${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
+      return `${childArray(node).map((n: any) => renderNode(n, listDepth, options)).join("")}\n\n`;
 
     case "list":
-      return node.children
+      return childArray(node)
         .map((item: any, index: number) =>
           renderListItem(item, listDepth, !!node.ordered, node.start || 1, index, options)
         )
@@ -127,7 +132,7 @@ function renderNode(
       return renderListItem(node, listDepth, false, 1, 0, options);
 
     case "quote": {
-      const content = node.children
+      const content = childArray(node)
         .map((n: any) => renderNode(n, listDepth, options))
         .join("")
         .trim();
@@ -135,26 +140,26 @@ function renderNode(
     }
 
     case "code-block": {
-      const code = node.children
+      const code = childArray(node)
         .map((line: any) =>
-          (line.children || []).map((text: any) => text.text).join("")
+          childArray(line).map((text: any) => text?.text ?? "").join("")
         )
         .join("\n");
       return "```" + (node.language || "") + "\n" + code + "\n```\n\n";
     }
 
     case "link": {
-      const linkText = node.children
+      const linkText = childArray(node)
         .map((n: any) => renderNode(n, listDepth, options))
         .join("");
-      return `[${linkText}](${node.url})`;
+      return `[${linkText}](${node.url || ""})`;
     }
 
     case "table":
       return renderTable(node, options);
 
     case "code-inline":
-      return `\`${node.children.map((n: any) => renderNode(n, listDepth, options)).join("")}\``;
+      return `\`${childArray(node).map((n: any) => renderNode(n, listDepth, options)).join("")}\``;
 
     case "mention": {
       if (options.mentionResolver) {

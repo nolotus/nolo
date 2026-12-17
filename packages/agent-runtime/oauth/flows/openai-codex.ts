@@ -382,6 +382,3 @@ export const openAiCodexFlowController: OAuthFlowController = {
   runBrowserPkce: (deps) => runOpenAiCodexBrowserPkce(deps),
 };
 
-export function resolveOpenAiCodexCredential(deps: OAuthFlowDeps = {}): OAuthCredential | null {
-  return createOAuthTokenStore().read("chatgpt");
-}

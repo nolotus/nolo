@@ -1,8 +1,10 @@
 import * as v from "valibot";
+import { cancelResponseBody, readBoundedResponseText } from "../httpUtils";
 import { buildFunctionToolSchema } from "../toolSchema";
 
 const YAHOO_CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
 const REQUEST_TIMEOUT_MS = 15_000;
+const YAHOO_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REQUEST_HEADERS = {
   Accept: "application/json",
   "User-Agent": "Mozilla/5.0 (compatible; NoloBot/1.0)",
@@ -59,10 +61,20 @@ function toUnixSeconds(input: string | Date, label: string): number {
   return Math.floor(ms / 1000);
 }
 
+function toIsoTimestampFromSeconds(seconds: unknown): string | undefined {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+  const date = new Date(seconds * 1000);
+  const ms = date.getTime();
+  return Number.isFinite(ms) ? date.toISOString() : undefined;
+}
+
 async function fetchYahooChart(symbol: string, params: URLSearchParams) {
-  const trimmed = symbol.trim();
+  const trimmed = typeof symbol === "string" ? symbol.trim() : "";
   if (!trimmed) {
     throw new Error("Stock symbol must not be empty");
+  }
+  if (trimmed === "." || trimmed === "..") {
+    throw new Error("Invalid stock symbol");
   }
   const url = `${YAHOO_CHART_BASE_URL}/${encodeURIComponent(trimmed)}?${params.toString()}`;
   const response = await fetch(url, {
@@ -70,9 +82,19 @@ async function fetchYahooChart(symbol: string, params: URLSearchParams) {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
+    cancelResponseBody(response);
     throw new Error(`Yahoo Finance HTTP ${response.status} ${response.statusText}`.trim());
   }
-  const payload = (await response.json()) as YahooChartResponse;
+  const rawText = await readBoundedResponseText(
+    response,
+    YAHOO_MAX_RESPONSE_BYTES,
+  );
+  let payload: YahooChartResponse;
+  try {
+    payload = JSON.parse(rawText) as YahooChartResponse;
+  } catch {
+    throw new Error("Yahoo Finance returned invalid JSON");
+  }
   const chartError = payload?.chart?.error;
   if (chartError) {
     throw new Error(chartError.description || chartError.code || "Yahoo Finance API error");
@@ -106,10 +128,7 @@ export async function getYahooFinanceQuote(symbol: string) {
       regularMarketVolume: meta.regularMarketVolume,
       fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh,
       fiftyTwoWeekLow: meta.fiftyTwoWeekLow,
-      regularMarketTime:
-        typeof meta.regularMarketTime === "number"
-          ? new Date(meta.regularMarketTime * 1000).toISOString()
-          : undefined,
+      regularMarketTime: toIsoTimestampFromSeconds(meta.regularMarketTime),
       timezone: meta.timezone,
     };
   } catch (error: any) {
@@ -125,7 +144,11 @@ export async function getYahooFinanceHistorical(
 ) {
   try {
     const startSec = toUnixSeconds(period1, "period1");
-    const endSec = period2 ? toUnixSeconds(period2, "period2") : Math.floor(Date.now() / 1000);
+    const normalizedPeriod2 =
+      typeof period2 === "string" ? period2.trim() || undefined : period2;
+    const endSec = normalizedPeriod2
+      ? toUnixSeconds(normalizedPeriod2, "period2")
+      : Math.floor(Date.now() / 1000);
     if (startSec > endSec) {
       throw new Error("period1 must be earlier than or equal to period2");
     }
@@ -150,8 +173,8 @@ export async function getYahooFinanceHistorical(
     }> = [];
 
     for (let i = 0; i < timestamps.length; i += 1) {
-      const ts = timestamps[i];
-      if (typeof ts !== "number") continue;
+      const dateIso = toIsoTimestampFromSeconds(timestamps[i]);
+      if (!dateIso) continue;
       const open = quote.open?.[i] ?? null;
       const high = quote.high?.[i] ?? null;
       const low = quote.low?.[i] ?? null;
@@ -160,7 +183,7 @@ export async function getYahooFinanceHistorical(
       const adjClose = adjclose[i] ?? close;
       if (open === null && high === null && low === null && close === null) continue;
       rows.push({
-        date: new Date(ts * 1000).toISOString(),
+        date: dateIso,
         open,
         high,
         low,
@@ -176,14 +199,14 @@ export async function getYahooFinanceHistorical(
 }
 
 // 3. 工具的 OpenAI Schema 定义
-export const GetYahooFinanceQuoteParamsSchema = v.object({
+const GetYahooFinanceQuoteParamsSchema = v.object({
   symbol: v.pipe(
     v.string(),
     v.description("The stock ticker symbol to look up."),
   ),
 });
 
-export const GetYahooFinanceHistoricalParamsSchema = v.object({
+const GetYahooFinanceHistoricalParamsSchema = v.object({
   symbol: v.pipe(
     v.string(),
     v.description("The stock ticker symbol."),

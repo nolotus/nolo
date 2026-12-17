@@ -7,20 +7,22 @@ interface FetchSpaceSidebarStateResponse {
 
 export const fetchSpaceSidebarStateAction = async (
   spaceId: string,
-  thunkAPI: any,
+  _thunkAPI?: unknown,
 ): Promise<FetchSpaceSidebarStateResponse> => {
-  const { dispatch, getState } = thunkAPI;
   const normalizedSpaceId = normalizeSpaceId(spaceId);
-  void dispatch;
-  void getState;
+
+  let storage: Storage | null = null;
+  if (typeof window !== "undefined") {
+    try {
+      storage = window.localStorage;
+    } catch {
+      storage = null;
+    }
+  }
 
   return {
-    collapsedCategories:
-      typeof window === "undefined"
-        ? {}
-        : readStoredCollapsedCategories(
-            normalizedSpaceId,
-            window.localStorage,
-          ),
+    collapsedCategories: storage
+      ? readStoredCollapsedCategories(normalizedSpaceId, storage)
+      : {},
   };
 };

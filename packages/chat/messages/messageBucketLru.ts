@@ -1,4 +1,3 @@
-import { selectPendingUserMessages } from "./pendingUserMessages";
 import { GLOBAL_MESSAGE_DIALOG_ID } from "./messageSessionCore";
 import type { Message } from "./types";
 
@@ -54,11 +53,8 @@ function isSaveFailedMessageContent(
 export function hasProtectedMessageInBucket(
   messages: readonly (Message | undefined)[],
 ): boolean {
-  const validMessages: Message[] = [];
-
   for (const msg of messages) {
     if (!msg) continue;
-    validMessages.push(msg);
 
     if (msg.isStreaming === true) return true;
     if (msg.imageGenerationState != null) return true;
@@ -97,7 +93,7 @@ export function hasProtectedMessageInBucket(
     }
   }
 
-  return selectPendingUserMessages(validMessages).length > 0;
+  return false;
 }
 
 /**
@@ -143,7 +139,7 @@ export function touchDialogBucketLru(
         existingId !== GLOBAL_MESSAGE_DIALOG_ID &&
         existingId !== dialogId &&
         !seen.has(existingId) &&
-        (!dialogStateById || existingId in dialogStateById)
+        (!dialogStateById || Object.prototype.hasOwnProperty.call(dialogStateById, existingId))
       ) {
         seen.add(existingId);
         next.push(existingId);
@@ -171,7 +167,9 @@ export function planColdMessageBucketEviction(
     isDialogProtected,
   } = input;
 
-  const cap = Math.max(0, Math.floor(maxCachedInactiveBuckets));
+  const cap = Number.isFinite(maxCachedInactiveBuckets)
+    ? Math.max(0, Math.floor(maxCachedInactiveBuckets))
+    : MAX_CACHED_INACTIVE_DIALOG_BUCKETS;
 
   const protectedSet = new Set<string>([GLOBAL_MESSAGE_DIALOG_ID]);
   if (typeof activeDialogId === "string" && activeDialogId.length > 0) {
@@ -191,7 +189,7 @@ export function planColdMessageBucketEviction(
   for (const id of lruOrder) {
     if (
       id !== GLOBAL_MESSAGE_DIALOG_ID &&
-      id in dialogStateById &&
+      Object.prototype.hasOwnProperty.call(dialogStateById, id) &&
       !trackedSet.has(id)
     ) {
       trackedSet.add(id);
@@ -207,20 +205,32 @@ export function planColdMessageBucketEviction(
   }
   orderedIds.push(...trackedOrdered);
 
-  const evictableIds: string[] = [];
+  const candidateIds: string[] = [];
   for (const dialogId of orderedIds) {
     if (protectedSet.has(dialogId)) continue;
+    if (!dialogStateById[dialogId]) continue;
+    candidateIds.push(dialogId);
+  }
 
+  // O(1) short-circuit: if total non-protected buckets do not exceed cap,
+  // eviction is mathematically impossible — skip scanning thousands of messages.
+  if (candidateIds.length <= cap) {
+    return [];
+  }
+
+  const evictableIds: string[] = [];
+  for (const dialogId of candidateIds) {
     const bucket = dialogStateById[dialogId];
     if (!bucket) continue;
 
     const entities = bucket.msgs?.entities ?? {};
-    const messages = Object.values(entities).filter((msg): msg is Message =>
-      Boolean(msg),
-    );
+    const rawValues = Object.values(entities);
 
-    if (hasProtectedMessageInBucket(messages)) continue;
-    if (isDialogProtected?.(dialogId, messages)) continue;
+    if (hasProtectedMessageInBucket(rawValues)) continue;
+    if (isDialogProtected) {
+      const messages = rawValues.filter((msg): msg is Message => Boolean(msg));
+      if (isDialogProtected(dialogId, messages)) continue;
+    }
 
     evictableIds.push(dialogId);
   }

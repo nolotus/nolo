@@ -17,7 +17,7 @@ export interface ResourceEventRecord {
   ancestors: string[];
 }
 
-export const APP_AUTOMATION_CAPABILITIES = ["run", "status"] as const;
+const APP_AUTOMATION_CAPABILITIES = ["run", "status"] as const;
 export type AppAutomationCapability = (typeof APP_AUTOMATION_CAPABILITIES)[number];
 
 /**

@@ -78,7 +78,6 @@ export const MediaImageInputSchema = v.variant("provider", [
   OpenAIImageInputSchema,
   ChatgptWebImageInputSchema,
 ]);
-export type MediaImageInput = v.InferOutput<typeof MediaImageInputSchema>;
 
 export const RenderMarkdownInputSchema = v.object({
   markdown: v.string(),

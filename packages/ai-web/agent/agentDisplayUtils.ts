@@ -134,13 +134,16 @@ export const buildAgentThreadOverviewFromApi = ({
   };
 
   for (const thread of threads) {
+    const section: AgentThreadListSection = Object.hasOwn(groups, thread.section)
+      ? thread.section
+      : "recent";
     const entry: AgentThreadOverviewEntry = {
       agentKey: thread.primaryAgentKey,
       dbKey:
         toNonEmptyString(thread.dialogKey) ||
         toNonEmptyString(thread.dialogId) ||
         thread.threadId,
-      listSection: thread.section,
+      listSection: section,
       spaceId: null,
       spaceName: null,
       status: thread.status,
@@ -149,7 +152,7 @@ export const buildAgentThreadOverviewFromApi = ({
       title: toNonEmptyString(thread.title) || untitledDialogLabel,
       updatedAt: thread.updatedAt,
     };
-    groups[thread.section].push(entry);
+    groups[section].push(entry);
   }
 
   return groups;
@@ -177,9 +180,13 @@ export const toNonEmptyString = (value: unknown): string | null =>
 
 export const toTimestamp = toTimestampMs;
 
+const MAX_JS_DATE_MS = 8.64e15;
+
 export const formatDateValue = (value: unknown, pattern: string): string => {
   const timestamp = toTimestamp(value);
-  return timestamp > 0 ? formatLocalDate(new Date(timestamp), pattern) : "--";
+  return Number.isFinite(timestamp) && timestamp > 0 && timestamp <= MAX_JS_DATE_MS
+    ? formatLocalDate(new Date(timestamp), pattern)
+    : "--";
 };
 
 export const shouldShowAgentTokenCost = (
@@ -192,10 +199,30 @@ export const shouldShowAgentTokenCost = (
   (asOptionalFiniteNumber(agent.inputPrice) !== undefined ||
     asOptionalFiniteNumber(agent.outputPrice) !== undefined);
 
-export const formatAgentOutputPrice = (outputPrice?: number, creditsUnit = "积分") =>
-  outputPrice === 0
-    ? formatModelCostPerMillion(outputPrice, creditsUnit)
-    : `1M / ${formatModelCostPerMillion(outputPrice, creditsUnit)}`;
+export const formatAgentOutputPrice = (outputPrice?: number, creditsUnit = "积分") => {
+  const finite = asOptionalFiniteNumber(outputPrice);
+  if (finite === undefined || finite === 0) {
+    return formatModelCostPerMillion(finite, creditsUnit);
+  }
+  return `1M / ${formatModelCostPerMillion(finite, creditsUnit)}`;
+};
+
+/**
+ * 计算缓存命中相对无缓存输入的节省百分比（四舍五入整数）。
+ * 输入非法、负价、无折扣或四舍五入后 <= 0% 时返回 null，避免展示「约省 0%」或 >100% 失真值。
+ */
+export const computeCacheHitSavingsPercent = (
+  inputPrice?: number,
+  cacheReadPrice?: number,
+): number | null => {
+  const input = asOptionalFiniteNumber(inputPrice);
+  const cacheRead = asOptionalFiniteNumber(cacheReadPrice);
+  if (input === undefined || cacheRead === undefined || input <= 0 || cacheRead < 0 || cacheRead >= input) {
+    return null;
+  }
+  const savings = Math.round((1 - cacheRead / input) * 100);
+  return savings > 0 ? savings : null;
+};
 
 const isAutomationRunDialog = (dialog: DialogConfig): boolean =>
   dialog.triggerType === "automation_run" ||

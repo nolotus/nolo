@@ -19,11 +19,26 @@ type Options = {
 };
 const dependencies = new Set(["node_modules", ".venv"]);
 const refuse = (reason: string): never => { throw new WorkspaceIsolationError(`${reason}；请缩小到具体子文件夹后重试 workspaceIsolation:auto`); };
+function safeRealpath(target: string): string | null {
+  try { return fs.realpathSync(target); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+function assertNotSymlinkIfExists(target: string, reason: string): void {
+  try {
+    if (fs.lstatSync(target).isSymbolicLink()) refuse(reason);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
 
 /** No fs/command calls on the default/read-only path. Isolation is not a security sandbox. */
 export function prepareWorkspaceIsolation(options: Options): WorkspaceIsolation {
   const { baseCwd, runId, mode = "none", readOnly, platform = process.platform } = options;
   if (mode !== "auto" || readOnly === true) return { mode, kind: "none", effectiveCwd: baseCwd };
+  if (typeof baseCwd !== "string" || !baseCwd.trim() || baseCwd.includes("\0")) refuse("不安全的 baseCwd");
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(runId)) refuse("不安全的 runId");
   const exec = options.execFile ?? execFileSync;
   const command = (file: string, args: string[]) => String(exec(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, env: { ...process.env, LC_ALL: "C", LANG: "C" } }));
@@ -71,7 +86,8 @@ export function prepareWorkspaceIsolation(options: Options): WorkspaceIsolation 
     if (worktreeHostRoot !== repoRoot) linkDependencies(worktreeHostRoot, root);
     return { mode, kind: "git-worktree", effectiveCwd: join(root, subRel), root, sourceRoot: repoRoot, branch };
   }
-  if (source === dirname(source) || source === fs.realpathSync(homedir())) refuse("不能隔离文件系统根目录或用户主目录");
+  const realHome = safeRealpath(homedir());
+  if (source === dirname(source) || (realHome !== null && source === realHome)) refuse("不能隔离文件系统根目录或用户主目录");
   let files = 0, bytes = 0, entries = 0;
   const scan = (dir: string, top: boolean, depth = 0) => {
     if (depth > 64) refuse("目录嵌套超过 64 层上限");
@@ -89,10 +105,17 @@ export function prepareWorkspaceIsolation(options: Options): WorkspaceIsolation 
     } finally { handle.closeSync(); }
   };
   scan(source, true);
-  const root = resolve(options.noloHome ?? join(homedir(), ".nolo"), "workspaces", runId);
+  if (options.noloHome !== undefined && (typeof options.noloHome !== "string" || !options.noloHome.trim() || options.noloHome.includes("\0"))) {
+    refuse("不安全的 noloHome");
+  }
+  const noloHomeDir = resolve(options.noloHome ?? join(homedir(), ".nolo"));
+  const workspacesDir = join(noloHomeDir, "workspaces");
+  assertNotSymlinkIfExists(noloHomeDir, "快照根目录不能是符号链接");
+  assertNotSymlinkIfExists(workspacesDir, "快照父目录不能是符号链接");
+  const root = join(workspacesDir, runId);
   const rel = relative(source, root);
   if (!rel || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel))) refuse("快照目标不能位于源目录内");
-  fs.mkdirSync(dirname(root), { recursive: true });
+  fs.mkdirSync(workspacesDir, { recursive: true });
   fs.mkdirSync(root); // exclusive ownership: never merge into an existing snapshot
   try {
   for (const entry of fs.readdirSync(source)) {
@@ -138,8 +161,9 @@ export function rollbackWorkspaceIsolation(workspace: WorkspaceIsolation): void 
         const target = join(path, entry), original = join(sourceRoot, relative(root, target));
         const stat = fs.lstatSync(target);
         if (path === root && dependencies.has(entry) && stat.isSymbolicLink() && fs.realpathSync(target) === fs.realpathSync(original)) continue;
-        if (stat.isDirectory() && fs.statSync(original).isDirectory()) verify(target);
-        else if (!stat.isFile() || !fs.statSync(original).isFile() || !fs.readFileSync(target).equals(fs.readFileSync(original))) throw new Error(`隔离副本有唯一内容，保留 ${root}`);
+        const origStat = fs.lstatSync(original);
+        if (stat.isDirectory() && origStat.isDirectory()) verify(target);
+        else if (!stat.isFile() || !origStat.isFile() || !fs.readFileSync(target).equals(fs.readFileSync(original))) throw new Error(`隔离副本有唯一内容，保留 ${root}`);
       }
     };
     verify(root);

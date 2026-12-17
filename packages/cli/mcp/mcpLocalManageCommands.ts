@@ -1,10 +1,21 @@
 import { createInterface } from "node:readline/promises";
 import type { McpConnectionWrite, McpResult } from "../../agent-runtime/mcpConnectionSpecs";
 import { resolveLocalUserId } from "../client/cliAgentConfigHelpers";
-import { openMcpLocalManagement, createMcpLocalDiscoveryAdapter } from "./mcpLocalRuntimeAdapter";
+import { openMcpLocalManagement, openMcpLocalRuntimeManagement, createMcpLocalDiscoveryAdapter } from "./mcpLocalRuntimeAdapter";
 
 type Repository = Awaited<ReturnType<typeof openMcpLocalManagement>>;
 const COLAB = "git+https://github.com/googlecolab/colab-mcp";
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_TEST_TOOL_PAGES = 32;
+
+function isHelpRequested(action: string, args: string[]): boolean {
+  if (action === "--help" || action === "-h" || action === "help") return true;
+  for (const arg of args) {
+    if (arg === "--") break;
+    if (arg === "--help" || arg === "-h") return true;
+  }
+  return false;
+}
 const usage = `Usage: nolo mcp local list [--json]
        nolo mcp local add [--disabled] --preset colab-mcp
        nolo mcp local add --label LABEL [--cwd DIR] [--dynamic-confirmed | --allow-tool NAME ...] [--disabled] (--stdio CMD [--arg ARG]... | -- CMD [ARG]...)
@@ -54,6 +65,10 @@ export async function runMcpLocalManageCommand(action: string, args: string[], e
     if (result.ok) { print(result.value); return 0; }
     stderr(`${result.error.code}\n`); return 1;
   };
+  if (isHelpRequested(action, args)) {
+    stdout(`${usage}\n`);
+    return 0;
+  }
   const authenticatedUserId = resolveLocalUserId(env);
   const connection = action === "add" ? parseAdd(args) : undefined;
   const [id, rev] = args;
@@ -61,10 +76,10 @@ export async function runMcpLocalManageCommand(action: string, args: string[], e
   const valid = action === "list" ? args.length === 0 || (args.length === 1 && id === "--json")
     : action === "add" ? !!connection
     : ["enable", "disable", "remove", "test"].includes(action) && args.length === 2 &&
-      /^[0-9a-f-]{36}$/i.test(id!) && /^[1-9][0-9]*$/.test(rev!) && Number.isSafeInteger(expectedRevision);
+      UUID_V4_RE.test(id!) && /^[1-9][0-9]*$/.test(rev!) && Number.isSafeInteger(expectedRevision);
   if (!valid) { stderr(`${usage}\n`); return 1; }
   try {
-    const repository = deps.repository ?? await openMcpLocalManagement({ authenticatedUserId, env });
+    const repository = deps.repository ?? await openMcpLocalRuntimeManagement({ authenticatedUserId, env });
     if (action === "list") {
       const rows = (await repository.summary()).map(({ id, revision, label, enabled, transportKind, toolAccessMode }) =>
         ({ id, revision, label, enabled, transportKind, toolAccessMode: toolAccessMode ?? "allowlist" }));
@@ -93,12 +108,19 @@ export async function runMcpLocalManageCommand(action: string, args: string[], e
     try {
       const context = { authenticatedUserId, agentKey: "local-mcp-test", dialogId: "local-mcp-test", connection: loaded.value, signal: controller.signal };
       const names: string[] = [];
+      const seenCursors = new Set<string>();
       let cursor: string | undefined;
+      let pages = 0;
       do {
+        if (++pages > MAX_TEST_TOOL_PAGES) return report({ ok: false, error: { code: "limit_exceeded" } });
         const result = await adapter.listTools(context, { connectionId: id!, expectedRevision, ...(cursor ? { cursor } : {}) });
         if (!result.ok) return report(result);
         names.push(...result.value.tools.map(tool => tool.name));
         cursor = result.value.nextCursor;
+        if (cursor) {
+          if (seenCursors.has(cursor)) return report({ ok: false, error: { code: "limit_exceeded" } });
+          seenCursors.add(cursor);
+        }
       } while (cursor);
       print({ toolCount: names.length, toolNames: names });
       return 0;

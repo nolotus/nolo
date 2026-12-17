@@ -41,7 +41,7 @@ const defaultIsPidAlive = (pid: number): boolean => {
   }
 };
 
-export function sanitizeProcessQueryTaskIds(requested: unknown): string[] {
+function sanitizeProcessQueryTaskIds(requested: unknown): string[] {
   const rawRequested = Array.isArray(requested)
     ? requested.slice(0, MAX_PROCESS_QUERY_RAW_ENTRIES)
     : [];

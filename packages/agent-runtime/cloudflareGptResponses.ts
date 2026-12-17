@@ -24,9 +24,15 @@ import { isRecord } from "core/isRecord";
 import {
   CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
   CLOUDFLARE_GPT_6_1_TERRA_UPSTREAM_MODEL_ID,
+  CLOUDFLARE_GPT_6_2_ASTRA_UPSTREAM_MODEL_ID,
+  CLOUDFLARE_GPT_6_2_SOL_UPSTREAM_MODEL_ID,
+  CLOUDFLARE_GPT_6_3_ASTRA_UPSTREAM_MODEL_ID,
   CLOUDFLARE_GPT_6_ASTRA_UPSTREAM_MODEL_ID,
   CLOUDFLARE_GPT_6_LUNA_UPSTREAM_MODEL_ID,
   PLATFORM_HOSTED_GPT_6_1_TERRA_MODEL,
+  PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL,
+  PLATFORM_HOSTED_GPT_6_2_SOL_MODEL,
+  PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL,
   PLATFORM_HOSTED_GPT_6_ASTRA_MODEL,
   PLATFORM_HOSTED_GPT_6_LUNA_MODEL,
 } from "../ai/llm/platformHostedRoutingTable";
@@ -37,18 +43,22 @@ import { buildResponsesRequestBody } from "../integrations/openai/responsesReque
 // 不再本地复制一份常量——否则会立刻长出第二份会腐化的真值表。
 
 /**
- * 走 Cloudflare Responses 的平台 GPT 模型（gpt-6-astra、gpt-6-luna、gpt-6.1-terra）。
- * 注：gpt-6.1-sol 及其别名已切到官方 OpenAI 直连，不在此列。
+ * 走 Cloudflare Responses 的平台 GPT 文本模型（全量 6 个在架型号；旧代别名如
+ * gpt-6.1-sol / gpt-6-sol / gpt-5.6-* 经 resolvePlatformEffectiveModel 自动落到此列）。
  */
 export const CLOUDFLARE_GPT_PLATFORM_MODEL_IDS = [
   PLATFORM_HOSTED_GPT_6_ASTRA_MODEL,
+  PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL,
+  PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL,
+  PLATFORM_HOSTED_GPT_6_2_SOL_MODEL,
   PLATFORM_HOSTED_GPT_6_LUNA_MODEL,
   PLATFORM_HOSTED_GPT_6_1_TERRA_MODEL,
 ] as const;
 
 /**
  * 可上架（新建 / 选择器可选项）的 CF GPT 平台目录：排除兼容别名 id。
- * 3 个可路由且可选的 CF GPT 模型（gpt-6-astra / gpt-6-luna / gpt-6.1-terra）。
+ * 6 个可路由且可选的 CF GPT 文本模型（gpt-6-astra / gpt-6.2-astra / gpt-6.3-astra /
+ * gpt-6.2-sol / gpt-6-luna / gpt-6.1-terra）。
  */
 export const CLOUDFLARE_GPT_ACTIVE_PLATFORM_MODEL_IDS =
   CLOUDFLARE_GPT_PLATFORM_MODEL_IDS.filter(
@@ -66,6 +76,9 @@ const CLOUDFLARE_GPT_UPSTREAM_MODEL_IDS: Readonly<
   Record<CloudflareGptPlatformModelId, string>
 > = {
   [PLATFORM_HOSTED_GPT_6_ASTRA_MODEL]: CLOUDFLARE_GPT_6_ASTRA_UPSTREAM_MODEL_ID,
+  [PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL]: CLOUDFLARE_GPT_6_2_ASTRA_UPSTREAM_MODEL_ID,
+  [PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL]: CLOUDFLARE_GPT_6_3_ASTRA_UPSTREAM_MODEL_ID,
+  [PLATFORM_HOSTED_GPT_6_2_SOL_MODEL]: CLOUDFLARE_GPT_6_2_SOL_UPSTREAM_MODEL_ID,
   [PLATFORM_HOSTED_GPT_6_LUNA_MODEL]: CLOUDFLARE_GPT_6_LUNA_UPSTREAM_MODEL_ID,
   [PLATFORM_HOSTED_GPT_6_1_TERRA_MODEL]: CLOUDFLARE_GPT_6_1_TERRA_UPSTREAM_MODEL_ID,
 };

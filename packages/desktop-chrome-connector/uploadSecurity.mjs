@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const DEFAULT_MAX_FILES = 10;
@@ -19,10 +19,10 @@ export function createUploadSecurityError(code, message) {
 
 function isSubpath(parent, child) {
   const rel = relative(parent, child);
-  return !rel.startsWith("..") && !isAbsolute(rel);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-export const DEFAULT_UPLOAD_ROOT_SUFFIX = join(".nolo", "uploads");
+const DEFAULT_UPLOAD_ROOT_SUFFIX = join(".nolo", "uploads");
 
 export function resolveDefaultUploadRoot(env = process.env) {
   let home;

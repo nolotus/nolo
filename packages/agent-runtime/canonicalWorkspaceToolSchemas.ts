@@ -48,11 +48,6 @@ export const canonicalExecShellInputSchema = v.object({
   timeout_s: v.optional(v.pipe(v.number(), v.minValue(1), v.description("Optional timeout in seconds (host-capped)."))),
 });
 
-export type CanonicalReadFileInput = v.InferOutput<typeof canonicalReadFileInputSchema>;
-export type CanonicalWriteFileInput = v.InferOutput<typeof canonicalWriteFileInputSchema>;
-export type CanonicalEditFileInput = v.InferOutput<typeof canonicalEditFileInputSchema>;
-export type CanonicalExecShellInput = v.InferOutput<typeof canonicalExecShellInputSchema>;
-
 // ── OpenAI Tool Declarations (Single Source of Truth) ───────────────────────
 
 export function buildCanonicalWorkspaceOpenAiTools() {

@@ -9,7 +9,10 @@
 import { useSyncExternalStore } from "react";
 
 import { UNCATEGORIZED_ID } from "./constants";
+import { createVersionedSignal } from "./createVersionedSignal";
 import {
+  isSafeCategoryKey,
+  normalizeCollapsedCategories,
   readStoredCollapsedCategories,
   writeStoredCollapsedCategories,
 } from "./spaceCollapsedState";
@@ -36,34 +39,7 @@ const createInitialState = (): SpaceUiState => ({
 });
 
 let state: SpaceUiState = createInitialState();
-const listeners = new Set<() => void>();
-let version = 0;
-
-const notify = (): void => {
-  version += 1;
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      /* subscriber errors must not break mutators */
-    }
-  }
-};
-
-// ===== subscribe / getSnapshot (for useSyncExternalStore) =====
-
-// Internal-only — not exported to avoid Knip unused-export warnings.
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function getSnapshot(): number {
-  return version;
-}
+const { notify, subscribe, getSnapshot } = createVersionedSignal();
 
 // ===== getters (non-React callers) =====
 
@@ -72,10 +48,14 @@ export function getCollapsedCategories(): Readonly<Record<string, boolean>> {
 }
 
 export function getIsCategoryCollapsed(categoryId: string): boolean {
-  return (
-    state.collapsedCategories[categoryId] ??
-    (DEFAULT_COLLAPSED_CATEGORIES[categoryId] ?? true)
-  );
+  if (!isSafeCategoryKey(categoryId)) return true;
+  if (Object.hasOwn(state.collapsedCategories, categoryId)) {
+    return state.collapsedCategories[categoryId];
+  }
+  if (Object.hasOwn(DEFAULT_COLLAPSED_CATEGORIES, categoryId)) {
+    return DEFAULT_COLLAPSED_CATEGORIES[categoryId];
+  }
+  return true;
 }
 
 // ===== mutators =====
@@ -86,15 +66,15 @@ export function setCollapsedCategories(
 ): void {
   state = {
     ...state,
-    collapsedCategories: categories,
+    collapsedCategories: normalizeCollapsedCategories(categories),
     collapsedCategoriesSpaceId: spaceId,
   };
   notify();
 }
 
 export function toggleCategoryCollapse(categoryId: string): void {
-  const current = state.collapsedCategories[categoryId] ??
-    (DEFAULT_COLLAPSED_CATEGORIES[categoryId] ?? true);
+  if (!isSafeCategoryKey(categoryId)) return;
+  const current = getIsCategoryCollapsed(categoryId);
   state = {
     ...state,
     collapsedCategories: {
@@ -113,7 +93,21 @@ export function expandCategoryInCollapsed(
   categoryId: string,
   spaceId: string,
 ): void {
-  if (!categoryId || categoryId === UNCATEGORIZED_ID) return;
+  if (!isSafeCategoryKey(categoryId) || categoryId === UNCATEGORIZED_ID) return;
+  if (
+    state.collapsedCategoriesSpaceId !== null &&
+    state.collapsedCategoriesSpaceId !== spaceId
+  ) {
+    if (typeof window !== "undefined" && spaceId) {
+      const targetStored = readStoredCollapsedCategories(spaceId, window.localStorage);
+      writeStoredCollapsedCategories(
+        spaceId,
+        { ...targetStored, [categoryId]: false },
+        window.localStorage,
+      );
+    }
+    return;
+  }
   state = {
     ...state,
     collapsedCategories: {

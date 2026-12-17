@@ -8,40 +8,54 @@ export interface UsageCsvOptions {
   timeZone?: string;
 }
 
+const FORMULA_PREFIX_RE = /^(?:[=+\-@\t\r]|[\s\u00A0]+[=+\-@])/;
+const MAX_VALID_DATE_MS = 8.64e15;
+
 const csvCell = (value: unknown): string => {
-  const s = value === null || value === undefined ? "" : String(value);
+  if (value === null || value === undefined) return "";
+  let s: string;
+  if (typeof value === "number") {
+    s = Number.isFinite(value) ? String(value) : "0";
+  } else {
+    s = String(value);
+    if (FORMULA_PREFIX_RE.test(s)) {
+      s = `'${s}`;
+    }
+  }
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+const finiteOrZero = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+
 const tsOf = (r: TokenRecord): number => {
   const raw: unknown = r.createdAt ?? (r as any).timestamp;
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (
+    typeof raw === "number" &&
+    Number.isFinite(raw) &&
+    Math.abs(raw) <= MAX_VALID_DATE_MS
+  ) {
+    return raw;
+  }
   const parsed = typeof raw === "string" ? Date.parse(raw) : NaN;
-  return Number.isFinite(parsed) ? parsed : 0;
+  return Number.isFinite(parsed) && Math.abs(parsed) <= MAX_VALID_DATE_MS
+    ? parsed
+    : 0;
 };
 
-const formatParts = (
+const formatDateTimeParts = (
   ts: number,
-  timeZone: string,
-  dateTimeFormat: "date" | "time"
-): string => {
-  if (!ts) return dateTimeFormat === "date" ? "" : "";
-  const fmt = new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
+  fmt: Intl.DateTimeFormat
+): [string, string] => {
+  if (!ts || !Number.isFinite(ts) || Math.abs(ts) > MAX_VALID_DATE_MS) {
+    return ["", ""];
+  }
   const parts = fmt.formatToParts(ts);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  if (dateTimeFormat === "date") {
-    return `${get("year")}-${get("month")}-${get("day")}`;
-  }
-  return `${get("hour")}:${get("minute")}:${get("second")}`;
+  return [
+    `${get("year")}-${get("month")}-${get("day")}`,
+    `${get("hour")}:${get("minute")}:${get("second")}`,
+  ];
 };
 
 const HEADERS = [
@@ -62,22 +76,38 @@ export function buildUsageCsv(
   records: TokenRecord[],
   options: UsageCsvOptions = {}
 ): string {
-  const timeZone = options.timeZone ?? "UTC";
+  const makeFormatter = (tz: string) =>
+    new Intl.DateTimeFormat("zh-CN", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = makeFormatter(options.timeZone ?? "UTC");
+  } catch {
+    fmt = makeFormatter("UTC");
+  }
   const rows = records.map((r) => {
-    const ts = tsOf(r);
+    const [date, time] = formatDateTimeParts(tsOf(r), fmt);
     const served =
       r.billing_provider || r.provider || "";
     return [
-      csvCell(formatParts(ts, timeZone, "date")),
-      csvCell(formatParts(ts, timeZone, "time")),
+      csvCell(date),
+      csvCell(time),
       csvCell(r.agentId ?? ""),
       csvCell(r.model ?? ""),
       csvCell(served),
-      csvCell(r.input_tokens ?? 0),
-      csvCell(r.cache_read_input_tokens ?? 0),
-      csvCell(r.cache_creation_input_tokens ?? 0),
-      csvCell(r.output_tokens ?? 0),
-      csvCell(r.cost ?? 0),
+      csvCell(finiteOrZero(r.input_tokens)),
+      csvCell(finiteOrZero(r.cache_read_input_tokens)),
+      csvCell(finiteOrZero(r.cache_creation_input_tokens)),
+      csvCell(finiteOrZero(r.output_tokens)),
+      csvCell(finiteOrZero(r.cost)),
     ].join(",");
   });
 

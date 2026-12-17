@@ -28,9 +28,6 @@ export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
 
 export const CLAUDE_CODE_VERSION = resolveClaudeCodeVersion();
-export const CLAUDE_CODE_USER_AGENT = getClaudeCodeUserAgent();
-export const ANTHROPIC_OAUTH_BETA_HEADER =
-  `claude-code-20250219,${ANTHROPIC_OAUTH_BETA}`;
 
 /**
  * Anthropic OAuth beta 请求头分层。
@@ -798,11 +795,24 @@ export async function fetchAnthropicMessagesCompletion(args: {
     signal: args.signal,
   });
 
+  const readJsonResponse = async (res: Response): Promise<JsonRecord> => {
+    const raw = await res.text().catch(() => "");
+    if (raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as JsonRecord;
+        }
+      } catch {
+        // Fall through to structured error body carrying the raw text.
+      }
+    }
+    return { error: { message: raw.trim() || res.statusText } };
+  };
+
   let payload: JsonRecord;
   if (response.status === 400) {
-    const errorBody = (await response.json().catch(async () => ({
-      error: { message: await response.text().catch(() => response.statusText) },
-    }))) as JsonRecord;
+    const errorBody = await readJsonResponse(response);
     if (!args.noRetries && adoptRequiredClaudeCodeVersion(errorBody)) {
       response = await (args.fetchImpl ?? fetch)(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
@@ -841,9 +851,7 @@ export async function fetchAnthropicMessagesCompletion(args: {
     }
     payload = aggregated.payload;
   } else {
-    payload = (await response.json().catch(async () => ({
-      error: { message: await response.text().catch(() => response.statusText) },
-    }))) as JsonRecord;
+    payload = await readJsonResponse(response);
     if (!response.ok) return { status: response.status, body: payload, headers: response.headers };
   }
   const mapped = mapAnthropicMessageToOpenAi(payload);

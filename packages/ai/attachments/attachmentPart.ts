@@ -92,16 +92,6 @@ const nonEmptyString = (value: unknown): string | null =>
 export const isAttachmentCandidate = (part: unknown): part is AttachmentCandidate =>
   isRecord(part) && part.type === ATTACHMENT_PART_TYPE;
 
-/**
- * @deprecated 兼容旧调用点的候选判定（只判 `type`），窄化结果是 `AttachmentCandidate` 而不是完整附件。
- * 新代码请用 `isAttachmentCandidate` + `normalizeAttachmentPart`。
- */
-export const isAttachmentPart: (part: unknown) => part is AttachmentCandidate =
-  isAttachmentCandidate;
-
-/** 兼容旧调用点：能否被当前 reader 完整理解（含旧草稿顶层 fileKey 的只读归一化结果）。不是类型守卫。 */
-export const isReadableAttachmentPart = (part: unknown): boolean =>
-  normalizeAttachmentPart(part).status === "valid";
 
 const readSource = (
   part: AttachmentCandidate,

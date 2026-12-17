@@ -15,6 +15,9 @@
  *     before [DONE].
  *   - Responses SSE: the `response.completed` event carries
  *     `response.usage` (`input_tokens` / `output_tokens` …).
+ *   - Anthropic Messages SSE: `message_start` carries `message.usage`
+ *     (`input_tokens`, `output_tokens: 0`, …) and `message_delta` carries
+ *     top-level `usage` (`output_tokens`, …).
  *   - Billing metadata frames MUST NOT occupy the top-level `usage` key —
  *     they are emitted as a separate `billing` object (see
  *     chatBillingSse.formatBillingUsageEvent). A frame whose top-level
@@ -35,11 +38,14 @@ export function hasUsageTokens(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
   // 语义对齐旧 accumulator（asOptionalFiniteNumber !== undefined）：只要存在
-  // 至少一个 token 字段且为有限数（>= 0 即可，不要求 > 0）就算真实 usage 帧。
+  // 至少一个 token 字段且为有限非负数（>= 0 即可，不要求 > 0）就算真实 usage 帧。
   // 全零帧 {prompt_tokens:0,...} 是合法 usage，不能被误判成 billing 元数据；
   // legacy billing 帧不含任何 token 字段，天然被排除。
   return TOKEN_FIELDS.some(
-    (field) => typeof record[field] === "number" && Number.isFinite(record[field]),
+    (field) =>
+      typeof record[field] === "number" &&
+      Number.isFinite(record[field]) &&
+      (record[field] as number) >= 0,
   );
 }
 
@@ -47,12 +53,13 @@ export function hasUsageTokens(value: unknown): boolean {
  * Extract the real token usage from one parsed SSE data payload, or undefined
  * when the frame carries none (content delta, billing metadata, [DONE] …).
  *
- * Handles both wire shapes:
- *   - top-level `usage` (chat.completions; also the Responses terminal chunk
- *     when a proxy re-emits it top-level) — only when it holds token fields,
- *     so billing-only `usage` lookalikes are ignored;
+ * Handles all wire shapes:
+ *   - top-level `usage` (chat.completions, Anthropic `message_delta`; also
+ *     the Responses terminal chunk when a proxy re-emits it top-level) — only
+ *     when it holds token fields, so billing-only `usage` lookalikes are ignored;
  *   - `response.*.response.usage` (Responses SSE), including failed and
- *     incomplete terminal events whose usage is audit-only.
+ *     incomplete terminal events whose usage is audit-only;
+ *   - `message_start.message.usage` (Anthropic Messages SSE).
  */
 export function extractUsageFromSsePayload(parsed: unknown): Record<string, unknown> | undefined {
   if (!parsed || typeof parsed !== "object") return undefined;
@@ -67,6 +74,16 @@ export function extractUsageFromSsePayload(parsed: unknown): Record<string, unkn
     const response = payload.response;
     if (response && typeof response === "object") {
       const nested = (response as Record<string, unknown>).usage;
+      if (nested && typeof nested === "object" && hasUsageTokens(nested)) {
+        return nested as Record<string, unknown>;
+      }
+    }
+  }
+
+  if (payload.type === "message_start") {
+    const message = payload.message;
+    if (message && typeof message === "object") {
+      const nested = (message as Record<string, unknown>).usage;
       if (nested && typeof nested === "object" && hasUsageTokens(nested)) {
         return nested as Record<string, unknown>;
       }

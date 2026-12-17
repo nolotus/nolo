@@ -28,8 +28,9 @@ export const PageNavChrome: React.FC = () => {
   const toggleSidebar = sidebarToggle?.toggleSidebar;
   const hasRail = sidebarToggle?.hasRail ?? false;
 
-  // 侧边栏开关已归位到 MainLayout（shell 级）；这里只判断是否需要让位。
-  const showShellSidebarToggle = !!toggleSidebar && !hasRail;
+  // 侧边栏开关已归位到 MainLayout（shell 级）；仅在 shell-sidebar-toggle 实际挂载时让位。
+  const showShellSidebarToggle =
+    sidebarToggle?.showShellToggle ?? (!!toggleSidebar && !hasRail);
   // 真壳判据：只认宿主注入的 data-nolo-desktop（entry.tsx 在 `__NOLO_DESKTOP__`
   // 或 `?noloDesktop=1` 时写入），不跟随 `?desktop=1` 外观预览。
   const isDesktopShell = useMemo(

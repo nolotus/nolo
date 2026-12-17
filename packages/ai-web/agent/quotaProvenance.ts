@@ -37,7 +37,12 @@ export function describeQuotaProvenance(source: unknown, t: QuotaLabelTranslator
 
 /** 探测时刻的相对时间：让"多久以前的数据"可见，而不是假装实时。 */
 export function formatProbeAge(observedAt: number | undefined, now: number, t: QuotaLabelTranslator = defaultQuotaLabelTranslator): string {
-  if (typeof observedAt !== "number" || !Number.isFinite(observedAt) || observedAt <= 0) {
+  if (
+    typeof observedAt !== "number" ||
+    !Number.isFinite(observedAt) ||
+    observedAt <= 0 ||
+    !Number.isFinite(now)
+  ) {
     return t("quota.age.unknown", "探测时间未知");
   }
   const diffMs = Math.max(0, now - observedAt);

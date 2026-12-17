@@ -35,10 +35,10 @@ export function extractTailLines(
   text: string | undefined | null,
   count: number
 ): string[] {
-  if (!text) return [];
-  const lines = String(text).split("\n");
+  if (!text || !Number.isFinite(count) || count <= 0) return [];
+  const lines = String(text).split(/\r?\n/);
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
-  return lines.slice(-count);
+  return lines.slice(-Math.floor(count));
 }
 
 export function executeDoDCommand(
@@ -46,6 +46,14 @@ export function executeDoDCommand(
   cwd: string | undefined,
   deps: DoDDeps = {}
 ): DoDCommandResult {
+  if (!cmd.trim()) {
+    return {
+      command: cmd,
+      exitCode: "error",
+      stdoutTail: [],
+      stderrTail: ["Empty DoD command"],
+    };
+  }
   const spawnSync = deps.spawnSync ?? nodeSpawnSync;
   try {
     const res = spawnSync(cmd, {
@@ -103,16 +111,4 @@ export function runDoDCommands(
 ): DoDCommandResult[] | undefined {
   if (!commands || commands.length === 0) return undefined;
   return commands.map((cmd) => executeDoDCommand(cmd, cwd, deps));
-}
-
-/** `3/3 passed` / `2/3 passed (1 failed)`——给唤醒消息用的一行摘要。 */
-export function summarizeDoDResults(
-  results: readonly DoDCommandResult[] | undefined
-): string | undefined {
-  if (!results || results.length === 0) return undefined;
-  const passed = results.filter((r) => r.exitCode === 0).length;
-  const failed = results.length - passed;
-  return failed === 0
-    ? `${passed}/${results.length} passed`
-    : `${passed}/${results.length} passed (${failed} failed)`;
 }

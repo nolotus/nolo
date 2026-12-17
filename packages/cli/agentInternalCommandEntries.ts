@@ -28,6 +28,14 @@ export function getAgentInternalCommandEntries(): CommandEntry[] {
       const { runAgentCreateCommand } = await import("./agentRecordCommands");
       return runAgentCreateCommand(args, deps);
     }),
+    createEnvCommand(
+      ["agent", "adopt-local"],
+      "Scan installed local CLIs and idempotently adopt them as Nolo agents (--dry-run, --auth, --include-fast-tier, --json)",
+      async (args, deps) => {
+        const { runAgentAdoptLocalCommand } = await import("./agentAdoptLocalCommand");
+        return runAgentAdoptLocalCommand(args, deps);
+      },
+    ),
     createEnvCommand(["agent", "models"], "List models: --preset <id> (server discovery, exit 1 on static fallback) or --url <base> --api-key <key> (OpenAI-compatible /models)", async (args, deps) => {
       const { runAgentModelsCommand } = await import("./agentProviderCommands");
       return runAgentModelsCommand(args, deps);
@@ -89,6 +97,14 @@ export function getAgentInternalCommandEntries(): CommandEntry[] {
       const { runAgentUpdateCommand } = await import("./agentRecordCommands");
       return runAgentUpdateCommand(args, deps);
     }),
+    createEnvCommand(
+      ["agent", "sync-credential"],
+      "Sync local custom agent API key(s) to encrypted cloud storage (--all, --revoke, --dry-run, --json)",
+      async (args, deps) => {
+        const { runAgentSyncCredentialCommand } = await import("./agentSyncCredentialCommand");
+        return runAgentSyncCredentialCommand(args, deps);
+      },
+    ),
     createEnvCommand(["agent", "email", "provision"], "Provision a controlled inbox for an agent", async (args, deps) => {
       const { runAgentEmailProvisionCommand } = await import("./agentEmailCommands");
       return runAgentEmailProvisionCommand(args, deps);

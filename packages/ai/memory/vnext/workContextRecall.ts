@@ -1,7 +1,7 @@
 import { estimateMemoryBlockTokens } from "../overlay";
 import {
   isClosedWorkStatus,
-  readWorkContexts,
+  readWorkContextScopeForRecall,
   type WorkContextItem,
   type WorkContextScope,
   type WorkStatus,
@@ -145,8 +145,15 @@ const emptyResult = (
   ...(error ? { error } : {}),
 });
 
-const clamp = (value: number, min: number, max: number): number =>
-  Math.min(max, Math.max(min, value));
+const clampInt = (
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  const safe = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
+  return Math.min(max, Math.max(min, safe));
+};
 
 const toRecallItem = (
   item: WorkContextItem,
@@ -164,8 +171,22 @@ const toRecallItem = (
   inThisDialog,
 });
 
+const safeHeadEnd = (text: string, end: number): number => {
+  if (end <= 0) return 0;
+  if (end >= text.length) return text.length;
+  const prev = text.charCodeAt(end - 1);
+  return prev >= 0xd800 && prev <= 0xdbff ? end - 1 : end;
+};
+
+const safeTailStart = (text: string, start: number): number => {
+  if (start <= 0) return 0;
+  if (start >= text.length) return text.length;
+  const code = text.charCodeAt(start);
+  return code >= 0xdc00 && code <= 0xdfff ? start + 1 : start;
+};
+
 const clip = (text: string, max: number): string =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  text.length <= max ? text : `${text.slice(0, safeHeadEnd(text, max - 1))}…`;
 
 /** 单条来源引用的字符上限：够定位（前缀含 dialog/message 段），又不至于吃掉整行。 */
 export const WORK_CONTEXT_SOURCE_MAX_CHARS = 60;
@@ -175,9 +196,10 @@ const MIN_GOAL_CHARS = 24;
 /** 中间省略：长来源引用保留首尾（首部定位 dialog，尾部定位 message）。 */
 const clipMiddle = (text: string, max: number): string => {
   if (text.length <= max) return text;
-  const head = Math.ceil((max - 1) / 2);
-  const tail = max - 1 - head;
-  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+  const head = safeHeadEnd(text, Math.ceil((max - 1) / 2));
+  const tail = max - 1 - Math.ceil((max - 1) / 2);
+  const tailStart = safeTailStart(text, text.length - tail);
+  return `${text.slice(0, head)}…${text.slice(tailStart)}`;
 };
 
 const renderItemLine = (item: WorkContextRecallItem): string => {
@@ -231,55 +253,27 @@ export const recallWorkContextBlock = async (
   const dialogId = input?.dialogId ?? null;
   const ownerId = input?.owner?.ownerId ?? "";
   if (!dialogId || !ownerId) return emptyResult("skipped", "no authorized dialog scope");
-  const limit = clamp(input.limit ?? WORK_CONTEXT_RECALL_LIMIT, 1, 10);
-  const maxTokens = clamp(input.maxTokens ?? WORK_CONTEXT_RECALL_TOKEN_BUDGET, 40, 2_000);
+  const limit = clampInt(input.limit, WORK_CONTEXT_RECALL_LIMIT, 1, 10);
+  const maxTokens = clampInt(input.maxTokens, WORK_CONTEXT_RECALL_TOKEN_BUDGET, 40, 2_000);
   const primaryOwnerKey = workContextOwnerKey(input.owner);
   const baseScope: WorkContextScope = {
     ownerId: primaryOwnerKey,
     spaceId: input.spaceId ?? null,
     dialogId,
   };
-  const now = input.now ?? Date.now();
+  const now =
+    typeof input.now === "number" && Number.isFinite(input.now)
+      ? input.now
+      : Date.now();
   const relatedQuery = input.relatedQuery?.trim();
   const relatedQueryLower = relatedQuery ? relatedQuery.toLowerCase() : "";
   const relatedQueryHasNewline = relatedQueryLower.includes("\n");
 
-  let page: { items: WorkContextItem[]; hasMore: boolean };
-  let activeScope = baseScope;
-  try {
-    page = await readWorkContexts(input.db, baseScope, {
-      status: "active",
-      discovery: "scope",
-      limit,
-    });
-    if (page.items.length === 0 && !input.canonicalOwnerOnly && primaryOwnerKey !== ownerId) {
-      // 兼容：若写入方把 scope.ownerId 直接记成裸 owner id，同一 owner 的
-      // 工作接续会落在另一个键空间。只在主键空间完全没有命中时补读一次
-      // （正常路径仍只有一次 catalog 读），避免「写进去了但永远召回不到」。
-      activeScope = { ...baseScope, ownerId };
-      page = await readWorkContexts(input.db, activeScope, {
-        status: "active",
-        discovery: "scope",
-        limit,
-      });
-    }
-  } catch (error) {
-    return emptyResult(
-      "error",
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-
-  const activeItems = page.items
-    .map((item) => toRecallItem(item, dialogId))
-    .sort(byRecency);
-  const totalActive = activeItems.length;
-
-  // 近期关闭项：一页有界读取后本地过滤（不给 core 加索引/缓存，也不灌历史）。
+  // 近期关闭项：从同一单次扫描的有界快照里本地过滤（不新增索引，也不灌历史）。
   // 相关性口径（**顺序敏感**）：绑定当前对话的近期关闭项始终可回看（哪怕本轮
   // 输入与它无关，误标 completed 才不会永久消失）；其它对话的关闭项只有命中
   // `relatedQuery` 才纳入。所以**不能**把 query 放进 core 读取里预过滤——那样
-  // 同 dialog 但不匹配的条目会被一起滤掉。这里读一页后在本地做同一套子串匹配。
+  // 同 dialog 但不匹配的条目会被一起滤掉。这里在本地做同一套子串匹配。
   const closedCutoff = now - WORK_CONTEXT_CLOSED_WINDOW_MS;
   const matchesRelatedQueryRaw = (item: WorkContextItem): boolean => {
     if (!relatedQueryLower) return false;
@@ -307,17 +301,13 @@ export const recallWorkContextBlock = async (
     }
     return false;
   };
-  const loadClosed = async (
-    readScope: WorkContextScope,
-  ): Promise<{ items: WorkContextRecallItem[]; hasMore: boolean }> => {
-    const closedPage = await readWorkContexts(input.db, readScope, {
-      status: "all",
-      discovery: "scope",
-      limit: WORK_CONTEXT_CLOSED_SCAN_LIMIT,
-    });
+  const selectClosedItems = (
+    closedScanItems: WorkContextItem[],
+    closedScanHasMore: boolean,
+  ): { items: WorkContextRecallItem[]; hasMore: boolean } => {
     const candidates: WorkContextRecallItem[] = [];
-    for (let i = 0; i < closedPage.items.length; i += 1) {
-      const raw = closedPage.items[i]!;
+    for (let i = 0; i < closedScanItems.length; i += 1) {
+      const raw = closedScanItems[i]!;
       if (!isClosedWorkStatus(raw.value.status)) continue;
       const updatedAt = Date.parse(raw.updatedAt);
       if (!Number.isFinite(updatedAt) || updatedAt < closedCutoff) continue;
@@ -329,34 +319,90 @@ export const recallWorkContextBlock = async (
     const items = candidates.slice(0, WORK_CONTEXT_CLOSED_RECALL_LIMIT);
     // WCR-1：条数上限裁掉的候选也要算「还有未展开的记录」，否则消费者会把有界
     // 子集当成完整结果。剩余数量未知时只报事实（hasMore），不伪造精确计数。
-    return { items, hasMore: closedPage.hasMore || candidates.length > items.length };
+    return { items, hasMore: closedScanHasMore || candidates.length > items.length };
   };
-  let closedItems: WorkContextRecallItem[] = [];
-  let closedHasMore = false;
+
+  const scanOptions = {
+    activeLimit: limit,
+    closedScanLimit: WORK_CONTEXT_CLOSED_SCAN_LIMIT,
+  };
+  const allowBareOwnerFallback = !input.canonicalOwnerOnly && primaryOwnerKey !== ownerId;
+
+  let activeRaw: WorkContextItem[];
+  let activeHasMore: boolean;
+  let closedItems: WorkContextRecallItem[];
+  let closedHasMore: boolean;
   // 关闭项读取失败不等于「没有关闭项」：留轻量诊断，不伪造 0、不注入错误文本。
   let closedReadError: string | undefined;
+
   try {
-    // 与 active 读同样的键空间兜底：先主键空间，再裸 owner id 键空间。
-    const primaryClosed = await loadClosed(baseScope);
+    // 单次读取主键空间的 cached catalog，同时拆分 active 与近期关闭项候选。
+    const primary = await readWorkContextScopeForRecall(input.db, baseScope, scanOptions);
+    activeRaw = primary.activeItems;
+    activeHasMore = primary.activeHasMore;
+    const primaryClosed = selectClosedItems(primary.closedScanItems, primary.closedScanHasMore);
     closedItems = primaryClosed.items;
     closedHasMore = primaryClosed.hasMore;
-    if (closedItems.length === 0 && !closedHasMore && !input.canonicalOwnerOnly && primaryOwnerKey !== ownerId) {
-      const fallbackClosed = await loadClosed({ ...baseScope, ownerId });
-      closedItems = fallbackClosed.items;
-      closedHasMore = fallbackClosed.hasMore;
+
+    const needActiveFallback = activeRaw.length === 0;
+    const needClosedFallback = closedItems.length === 0 && !closedHasMore;
+    if (allowBareOwnerFallback && needActiveFallback) {
+      // 兼容：若写入方把 scope.ownerId 直接记成裸 owner id，同一 owner 的
+      // 工作接续会落在另一个键空间。只在主键空间没有 active 时补读一次
+      // （同一次扫描同时覆盖 active 与缺失的 closed）。
+      const fallback = await readWorkContextScopeForRecall(
+        input.db,
+        { ...baseScope, ownerId },
+        scanOptions,
+      );
+      activeRaw = fallback.activeItems;
+      activeHasMore = fallback.activeHasMore;
+      if (needClosedFallback) {
+        const fallbackClosed = selectClosedItems(
+          fallback.closedScanItems,
+          fallback.closedScanHasMore,
+        );
+        closedItems = fallbackClosed.items;
+        closedHasMore = fallbackClosed.hasMore;
+      }
+    } else if (allowBareOwnerFallback && needClosedFallback) {
+      // 主键空间已有 active，但没有命中关闭项：仅补读裸 owner 键空间的关闭项，
+      // 失败不阻断 active，也不伪装成「没有关闭项」。
+      try {
+        const fallback = await readWorkContextScopeForRecall(
+          input.db,
+          { ...baseScope, ownerId },
+          scanOptions,
+        );
+        const fallbackClosed = selectClosedItems(
+          fallback.closedScanItems,
+          fallback.closedScanHasMore,
+        );
+        closedItems = fallbackClosed.items;
+        closedHasMore = fallbackClosed.hasMore;
+      } catch {
+        closedItems = [];
+        closedHasMore = false;
+        closedReadError = "closed_read_failed";
+      }
     }
-  } catch {
-    // 附加召回失败不阻断 active，也不谎称「没有进行中的工作」。
-    closedItems = [];
-    closedHasMore = false;
-    closedReadError = "closed_read_failed";
+  } catch (error) {
+    return emptyResult(
+      "error",
+      error instanceof Error ? error.message : String(error),
+    );
   }
+
+  const activeItems = activeRaw
+    .map((item) => toRecallItem(item, dialogId))
+    .sort(byRecency);
+  const totalActive = activeItems.length;
 
   const items = [...activeItems, ...closedItems];
   if (items.length === 0) {
     return {
       ...emptyResult("ok"),
-      hasMore: page.hasMore || closedHasMore,
+      hasMore: activeHasMore || closedHasMore,
       ...(closedReadError
         ? { closedCount: undefined, closedReadError }
         : { closedCount: 0 }),
@@ -385,7 +431,7 @@ export const recallWorkContextBlock = async (
     // token 数，换行与 footer 漏计，block 实际超出声明的独立上限（W2：maxTokens
     // 135 → 实际 166）。放不下就整条回退（不截半句），并保留 hasMore 的诚实提示。
     const moreAfterThis =
-      page.hasMore || closedHasMore || index < items.length - 1;
+      activeHasMore || closedHasMore || index < items.length - 1;
     const projected = [
       ...baseLines,
       ...keptLines,
@@ -407,7 +453,7 @@ export const recallWorkContextBlock = async (
       ...emptyResult("ok"),
       items: [],
       totalActive,
-      hasMore: page.hasMore || closedHasMore || items.length > 0,
+      hasMore: activeHasMore || closedHasMore || items.length > 0,
       omittedCount: items.length,
       truncated: true,
       ...(closedReadError
@@ -417,7 +463,7 @@ export const recallWorkContextBlock = async (
   }
 
   const omittedCount = Math.max(0, items.length - kept.length);
-  const hasMore = page.hasMore || closedHasMore || omittedCount > 0;
+  const hasMore = activeHasMore || closedHasMore || omittedCount > 0;
   const closedCount = closedReadError
     ? undefined
     : kept.filter((item) => isClosedWorkStatus(item.status)).length;

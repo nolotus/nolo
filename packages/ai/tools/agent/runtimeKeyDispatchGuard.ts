@@ -360,11 +360,6 @@ export function assertExplicitCwdHonoredByDispatchTarget(input: {
     );
 }
 
-/** F11 不变式 3：允许完全不出现 `--runtime-key` 的正当理由（默认写型会显式转发 local）。 */
-export const CLI_LOCAL_HOST_ONLY_DISPATCH_REASONS = [
-    "read-only-host",
-] as const;
-
 /**
  * 机械断言 spawn argv 的派发不变式（F11）。成对/极性错误在这里就炸，
  * 不靠注释和人工 review：

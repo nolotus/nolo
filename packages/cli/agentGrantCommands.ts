@@ -28,14 +28,30 @@ function wantsJson(args: string[]) {
   return args.includes("--json");
 }
 
+const GRANT_FLAGS_WITH_VALUE = new Set([
+  "--to",
+  "--grantee",
+  "--from",
+  "--server",
+  "--server-url",
+  "--token",
+  "--auth-token",
+]);
+
 function positionalArgs(args: string[]) {
   const values: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (!arg) continue;
-    if (arg.startsWith("--")) {
+    if (arg.startsWith("-")) {
       if (arg.includes("=")) continue;
-      if (args[index + 1] && !args[index + 1]!.startsWith("--")) index += 1;
+      if (
+        GRANT_FLAGS_WITH_VALUE.has(arg) &&
+        args[index + 1] &&
+        !args[index + 1]!.startsWith("-")
+      ) {
+        index += 1;
+      }
       continue;
     }
     values.push(arg);
@@ -103,11 +119,13 @@ async function callGrantApi(args: {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(
+    const errMessage =
       typeof body?.error === "string"
         ? body.error
-        : `HTTP ${res.status} ${JSON.stringify(body)}`,
-    );
+        : typeof body?.error?.message === "string"
+          ? body.error.message
+          : `HTTP ${res.status} ${JSON.stringify(body)}`;
+    throw new Error(errMessage);
   }
   return body;
 }

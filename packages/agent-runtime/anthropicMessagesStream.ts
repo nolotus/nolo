@@ -34,10 +34,17 @@ const ANTHROPIC_STREAM_ERROR_STATUS: Record<string, number> = {
   request_too_large: 413,
 };
 
+const isJsonRecord = (value: unknown): value is JsonRecord =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const isBlockIndex = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 const mergeUsage = (target: JsonRecord, source: unknown): JsonRecord => {
-  if (!source || typeof source !== "object") return target;
+  if (!isJsonRecord(source)) return target;
   const next = { ...target };
-  for (const [key, value] of Object.entries(source as JsonRecord)) {
+  for (const [key, value] of Object.entries(source)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
     // message_delta.usage 里的 null 表示「本帧未给」，不能覆盖 message_start 的值。
     if (value === null || value === undefined) continue;
     next[key] = value;
@@ -50,7 +57,7 @@ const parseSseDataJson = (data: string): JsonRecord | null => {
   if (!data || data === "[DONE]") return null;
   try {
     const parsed = JSON.parse(data);
-    return parsed && typeof parsed === "object" ? (parsed as JsonRecord) : null;
+    return isJsonRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -65,7 +72,7 @@ export async function aggregateAnthropicMessageStream(
 ): Promise<AnthropicStreamAggregateResult> {
   let payload: JsonRecord | null = null;
   let usage: JsonRecord = {};
-  const blocks: JsonRecord[] = [];
+  const blocks = new Map<number, JsonRecord>();
   const partialJson = new Map<number, string>();
   let stopped = false;
   const incompleteTools = new Set<number>();
@@ -73,19 +80,19 @@ export async function aggregateAnthropicMessageStream(
   let streamError: AnthropicStreamAggregateResult | null = null;
 
   const blockAt = (index: unknown): JsonRecord | undefined =>
-    typeof index === "number" ? blocks[index] : undefined;
+    isBlockIndex(index) ? blocks.get(index) : undefined;
 
   const handleEvent = (event: JsonRecord): void => {
     switch (event.type) {
       case "message_start": {
-        const message = (event.message as JsonRecord | undefined) ?? {};
+        const message = isJsonRecord(event.message) ? event.message : {};
         payload = { ...message, content: [] };
         usage = mergeUsage({}, message.usage);
         return;
       }
       case "content_block_start": {
-        if (typeof event.index !== "number") return;
-        const start = { ...((event.content_block as JsonRecord | undefined) ?? {}) };
+        if (!isBlockIndex(event.index)) return;
+        const start = isJsonRecord(event.content_block) ? { ...event.content_block } : {};
         if (start.type === "tool_use" || start.type === "server_tool_use" && start.name === "tool_search_tool_bm25") {
           start.input ??= {};
           partialJson.set(event.index, "");
@@ -96,12 +103,12 @@ export async function aggregateAnthropicMessageStream(
         if (start.type === "thinking" && typeof start.thinking === "string" && start.thinking) {
           onMeaningfulOutput();
         }
-        blocks[event.index] = start;
+        blocks.set(event.index, start);
         return;
       }
       case "content_block_delta": {
         const block = blockAt(event.index);
-        const delta = (event.delta as JsonRecord | undefined) ?? {};
+        const delta = isJsonRecord(event.delta) ? event.delta : {};
         if (!block) return;
         if (delta.type === "text_delta" && typeof delta.text === "string") {
           block.text = `${typeof block.text === "string" ? block.text : ""}${delta.text}`;
@@ -134,7 +141,7 @@ export async function aggregateAnthropicMessageStream(
         return;
       }
       case "message_delta": {
-        const delta = (event.delta as JsonRecord | undefined) ?? {};
+        const delta = isJsonRecord(event.delta) ? event.delta : {};
         if (payload) {
           if (delta.stop_reason !== undefined) payload.stop_reason = delta.stop_reason;
           if (delta.stop_sequence !== undefined) payload.stop_sequence = delta.stop_sequence;
@@ -146,11 +153,13 @@ export async function aggregateAnthropicMessageStream(
         stopped = true;
         return;
       case "error": {
-        const error = (event.error as JsonRecord | undefined) ?? { message: "Anthropic stream error" };
+        const error = isJsonRecord(event.error) ? event.error : { message: "Anthropic stream error" };
         const errorType = typeof error.type === "string" ? error.type : "";
         streamError = {
           ok: false,
-          status: ANTHROPIC_STREAM_ERROR_STATUS[errorType] ?? 500,
+          status: Object.prototype.hasOwnProperty.call(ANTHROPIC_STREAM_ERROR_STATUS, errorType)
+            ? ANTHROPIC_STREAM_ERROR_STATUS[errorType]!
+            : 500,
           body: { type: "error", error },
         };
         return;
@@ -185,8 +194,11 @@ export async function aggregateAnthropicMessageStream(
     };
   }
   const finalPayload = payload as JsonRecord;
+  const orderedBlocks = [...blocks.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, block]) => block);
   return {
     ok: true,
-    payload: { ...finalPayload, content: blocks.filter(Boolean), usage },
+    payload: { ...finalPayload, content: orderedBlocks, usage },
   };
 }

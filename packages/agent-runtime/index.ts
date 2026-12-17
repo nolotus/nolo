@@ -366,6 +366,22 @@ export {
   buildNoloWorkspaceCliToolExecutors,
   runNoloWorkspaceCliTool,
 } from "./noloWorkspaceTools.node";
+export {
+  REMOTE_SKILL_LAYER_PATH,
+  buildRemoteSkillLayerResolvers,
+  parseRemoteSkillLayerHit,
+} from "./remoteSkillLayerClient";
+export type {
+  RemoteSkillLayerName,
+  RemoteSkillLayerPost,
+  RemoteSkillLayerResolvers,
+} from "./remoteSkillLayerClient";
+export type {
+  RemoteSkillLayerResolver,
+  RemoteSkillLayers,
+  RemoteSkillPreciseRef,
+  RemoteSkillPreciseResolver,
+} from "./noloWorkspaceTools.node";
 export type {
   AgentRuntimeAgentConfig,
   AgentRuntimeDialogHistoryLoadResult,
@@ -418,6 +434,7 @@ export type {
   AgentThreadListSection,
   AgentThreadPresentationIntent,
   AgentThreadRuntimeCheckpoint,
+  PinnedSkillRef,
   AgentThreadSchedule,
   AgentThreadStatus,
   AgentThreadSubjectRef,

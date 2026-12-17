@@ -197,9 +197,6 @@ export const TOOL_FAMILIES = {
   default: family("default", "◊", "Tool", "工具"),
 } as const;
 
-/** 无映射时的兜底图标：未知工具也要有一眼可辨的类型位。 */
-export const DEFAULT_TOOL_ICON: string = TOOL_FAMILIES.default.icon;
-
 /**
  * 第一层：高频工具的精确映射。
  *
@@ -364,6 +361,43 @@ export function toolIcon(name: string): string {
   return toolFamilyOf(name)[getCliLocale()];
 }
 
+const TOOL_DISPLAY_VERB_OVERRIDES: Record<string, Record<CliLocale, string>> = {
+  editFile: { en: "Edit", zh: "修改" },
+  writeFile: { en: "Write", zh: "写入" },
+  materializeWorkspaceFile: { en: "Write", zh: "写入" },
+  commitSandboxArtifact: { en: "Write", zh: "写入" },
+  readFile: { en: "Read", zh: "读取" },
+  read_image: { en: "Image", zh: "看图" },
+  readImage: { en: "Image", zh: "看图" },
+  execShell: { en: "Run", zh: "命令" },
+  exec_shell: { en: "Run", zh: "命令" },
+  runCommand: { en: "Run", zh: "命令" },
+  run_command: { en: "Run", zh: "命令" },
+  codeSearch: { en: "Search", zh: "搜索" },
+  globFiles: { en: "Search", zh: "搜索" },
+  searchFiles: { en: "Search", zh: "搜索" },
+  searchText: { en: "Search", zh: "搜索" },
+  exa_search: { en: "Search", zh: "搜索" },
+  fetchWebpage: { en: "Fetch", zh: "网页" },
+  loadSkill: { en: "Skill", zh: "技能" },
+  listAgents: { en: "🤖 Agents", zh: "🤖 智能体" },
+  readAgent: { en: "🤖 Read agent", zh: "🤖 读取智能体" },
+  startAgentRun: { en: "🤖 Start agent", zh: "🤖 启动智能体" },
+  controlAgentRun: { en: "🤖 Agent", zh: "🤖 智能体" },
+};
+
+/**
+ * Specific localized display verb for a tool row (`● <Verb> <target>`).
+ * Keeps `🤖` for agent tools and distinguishes `Edit`/`修改` from `Write`/`写入`.
+ */
+export function toolDisplayVerb(name: string, locale: CliLocale = getCliLocale()): string {
+  const override = TOOL_DISPLAY_VERB_OVERRIDES[name];
+  if (override) return override[locale];
+  const fam = toolFamilyOf(name);
+  if (fam.id === "agent") return `🤖 ${fam[locale]}`;
+  return fam[locale];
+}
+
 /** 图标或动作标签对应的族；未识别词返回 null（用于「只转换已知图标」的详情层）。 */
 export function toolFamilyOfIcon(icon: string): ToolFamily | null {
   return TOOL_FAMILY_BY_ICON[icon] ?? null;
@@ -517,6 +551,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Update agent fields",
     zh: "更新智能体字段",
   },
+  "agent sync-credential": {
+    en: "Sync local custom agent API key(s) to encrypted cloud storage (--all, --revoke, --dry-run, --json)",
+    zh: "将本地自定义智能体的 API Key 同步到云端加密存储（--all、--revoke、--dry-run、--json）",
+  },
   "agent email provision": {
     en: "Provision a controlled inbox for an agent",
     zh: "为智能体分配受控收件箱",
@@ -560,6 +598,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "agent runtime-doctor": {
     en: "Diagnose current machine runtime compatibility",
     zh: "诊断当前机器的运行时兼容性",
+  },
+  "agent adopt-local": {
+    en: "Scan installed local CLIs and idempotently adopt them as Nolo agents (--dry-run, --auth, --include-fast-tier, --json)",
+    zh: "扫描本机已安装的 CLI 并幂等纳管为 Nolo 智能体（--dry-run、--auth、--include-fast-tier、--json）",
   },
   "agent chat": {
     en: "Chat with an agent",
@@ -625,6 +667,30 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "skill create-doc": {
     en: "Create a skill-backed doc",
     zh: "创建 skill 文档",
+  },
+  "skill list": {
+    en: "List skill packages (local + cloud)",
+    zh: "列出技能包（本机 + 云端）",
+  },
+  "skill pull": {
+    en: "Pull a skill package from the cloud (no auto-trust)",
+    zh: "从云端拉取技能包（不自动授信）",
+  },
+  "skill push": {
+    en: "Push a local skill package to the cloud",
+    zh: "上传本机技能包到云端",
+  },
+  "skill trust": {
+    en: "Trust the local bundleHash of a skill (local only)",
+    zh: "授信本机技能包的 bundleHash（仅本机）",
+  },
+  "skill untrust": {
+    en: "Revoke local trust of a skill (local only)",
+    zh: "撤销本机技能包授信（仅本机）",
+  },
+  "skill doctor": {
+    en: "Diagnose local skill packages and trust lock",
+    zh: "诊断本机技能包与信任锁",
   },
   "skill-doc read": {
     en: "Read a skill doc",
@@ -778,6 +844,14 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
     en: "Check publish readiness or update app visibility",
     zh: "检查发布就绪状态或更新应用可见性",
   },
+  "app share-links": {
+    en: "List, create, or revoke app share links",
+    zh: "列出、创建或撤销应用分享链接",
+  },
+  "app assets push": {
+    en: "Upload a static binary asset for an app (reusing fileService)",
+    zh: "为应用上传静态二进制资源（复用 fileService）",
+  },
   "app bindings list": {
     en: "Manage app resource bindings (list)",
     zh: "管理应用资源绑定（列出）",
@@ -805,6 +879,10 @@ export const COMMAND_DESCRIPTIONS: Record<string, Record<CliLocale, string>> = {
   "app deploy promote": {
     en: "Promote or roll back a deployment to live (0ms)",
     zh: "将部署提升或回滚为正式版本（0ms）",
+  },
+  "app screenshot": {
+    en: "Capture a live screenshot of an owned app",
+    zh: "为自有应用截取实时页面截图",
   },
   "app delete": {
     en: "Delete an app",

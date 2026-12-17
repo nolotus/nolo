@@ -18,6 +18,7 @@
 //   1. 空间侧补齐 attachments/images/videos/audios/tables 的 E2E 覆盖；
 //   2. 或确认这批 E2E 要随页面一并废弃（届时是「放弃能力覆盖」的明确决定，需 owner 批）。
 //
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./MyContentPage.css";
 import React, { useState } from "react";
 import { useTranslation } from "app/i18n/react";
@@ -42,6 +43,7 @@ interface MyContentPageProps {
 }
 
 const MyContentPage: React.FC<MyContentPageProps> = ({ sectionId = "all" }) => {
+  useRouteStylesheet("my-content.css");
   const { t } = useTranslation();
   const navigate = useNavigate();
   const section = getMyRouteSection(sectionId);

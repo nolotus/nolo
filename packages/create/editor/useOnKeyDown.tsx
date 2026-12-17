@@ -8,7 +8,8 @@ import {
   Range,
 } from "slate";
 import { ReactEditor } from "slate-react";
-import { toggleMark } from "./mark"; // 确保文件名是 marks.ts
+import { toggleMark } from "./mark";
+import { isEditorHotkey, MARK_HOTKEYS } from "./plugins/withShortcuts";
 import { isCustomElement, type Element, type ListItemElement } from "./types";
 
 // 1. 从我们的命令文件中导入所有需要的函数
@@ -22,12 +23,6 @@ import {
   moveToRightCell,
 } from "./tableCommands";
 
-const HOTKEYS = {
-  "mod+b": "bold",
-  "mod+i": "italic",
-  "mod+u": "underline",
-};
-
 const HEADING_TYPES = new Set([
   "heading-one",
   "heading-two",
@@ -36,18 +31,6 @@ const HEADING_TYPES = new Set([
   "heading-five",
   "heading-six",
 ]);
-
-// 假设您的 isHotkey 函数已正确实现
-const isHotkey = (hotkey: string, event: React.KeyboardEvent): boolean => {
-  // 这是一个更健壮的实现
-  const hotkeyParts = hotkey.split("+");
-  const key = hotkeyParts.pop();
-  const isMod = hotkeyParts.includes("mod") && (event.metaKey || event.ctrlKey);
-  const isShift = hotkeyParts.includes("shift") && event.shiftKey;
-
-  // 简化的示例，仅支持 mod
-  return isMod && event.key.toLowerCase() === key;
-};
 
 export const useOnKeyDown = (editor: Editor) => {
   return useCallback(
@@ -239,12 +222,11 @@ export const useOnKeyDown = (editor: Editor) => {
       }
       // --- 表格逻辑结束 ---
 
-      // 格式化快捷键逻辑
-      for (const hotkey in HOTKEYS) {
-        if (isHotkey(hotkey, e)) {
+      for (const hotkey in MARK_HOTKEYS) {
+        if (isEditorHotkey(hotkey, e)) {
           e.preventDefault();
-          toggleMark(editor, (HOTKEYS as Record<string, string>)[hotkey]);
-          return; // 添加 return 避免冲突
+          toggleMark(editor, MARK_HOTKEYS[hotkey]!);
+          return;
         }
       }
 

@@ -57,7 +57,7 @@ const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
  * 校验请求的 Host 头（以及 URL hostname）必须为本机 loopback 主机名，
  * 阻止攻击者通过 DNS Rebinding（evil.com -> 127.0.0.1）伪造同源请求访问桌面本地接口。
  */
-export const isLoopbackHostRequest = (req: Request): boolean => {
+const isLoopbackHostRequest = (req: Request): boolean => {
   const hostHeader = req.headers.get("host")?.trim();
   if (hostHeader) {
     // 形如 [::1]:3000 / localhost:3000 / 127.0.0.1:3000
@@ -65,10 +65,15 @@ export const isLoopbackHostRequest = (req: Request): boolean => {
     if (hostname.startsWith("[")) {
       const closing = hostname.indexOf("]");
       if (closing < 0) return false;
+      const rest = hostname.slice(closing + 1);
+      if (rest && !/^:\d+$/.test(rest)) return false;
       hostname = hostname.slice(0, closing + 1);
     } else {
       const colon = hostname.indexOf(":");
-      if (colon >= 0) hostname = hostname.slice(0, colon);
+      if (colon >= 0) {
+        if (!/^\d+$/.test(hostname.slice(colon + 1))) return false;
+        hostname = hostname.slice(0, colon);
+      }
     }
     if (!LOOPBACK_HOSTNAMES.has(hostname)) return false;
   }

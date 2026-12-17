@@ -2,6 +2,7 @@ import { ulid } from "ulid";
 import {
   hasFlag,
   hasHelpArg,
+  readAppIdOption,
   readOption,
   cliApiRequest,
   printCliError,
@@ -34,7 +35,7 @@ export async function runAppMigrateCommand(args: string[], deps: AppCommandDeps)
     return 0;
   }
 
-  const appId = readOption(args, "--app-id");
+  const appId = readAppIdOption(args);
   if (!appId) {
     printAppMigrateUsage();
     process.stderr.write(t("app.errorAppIdRequired"));
@@ -49,8 +50,8 @@ export async function runAppMigrateCommand(args: string[], deps: AppCommandDeps)
   }
 
   const execute = hasFlag(args, "--execute");
-  const expectedSourceRevision = readOption(args, "--expected-revision");
-  const idempotencyKey = execute ? (readOption(args, "--idempotency-key") ?? ulid()) : undefined;
+  const expectedSourceRevision = readOption(args, "--expected-revision")?.trim() || undefined;
+  const idempotencyKey = execute ? (readOption(args, "--idempotency-key")?.trim() || ulid()) : undefined;
   const shouldOutputJson = hasFlag(args, "--json");
 
   try {

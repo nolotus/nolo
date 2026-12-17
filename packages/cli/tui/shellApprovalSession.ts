@@ -19,6 +19,7 @@ export function createShellApprovalSession(
         if (isAutoConfirm()) return true;
         const timeout = new AbortController();
         const timer = setTimeout(() => timeout.abort(), Math.max(0, request.expiresAt - Date.now()));
+        (timer as { unref?: () => void }).unref?.();
         const scoped = AbortSignal.any([combined, timeout.signal]);
         try { return await confirm(request, scoped) === true && !scoped.aborted && request.expiresAt > Date.now(); }
         finally { clearTimeout(timer); }

@@ -17,10 +17,20 @@ export function isPqcKeyAlgorithm(value: unknown): value is PqcKeyAlgorithm {
   return value === "mldsa65" || value === "mldsa87";
 }
 
+function resolveMlDsaScheme(alg: unknown) {
+  if (!isPqcKeyAlgorithm(alg)) {
+    throw new Error(`Unsupported PQC key algorithm: ${String(alg)}`);
+  }
+  return ML_DSA_SCHEMES[alg];
+}
+
 export function validatePqcPublicKey(
   publicKeyBase64: string,
   alg: PqcKeyAlgorithm
 ): boolean {
+  if (!isPqcKeyAlgorithm(alg)) {
+    return false;
+  }
   if (typeof publicKeyBase64 !== "string" || !publicKeyBase64.trim()) {
     return false;
   }
@@ -36,9 +46,10 @@ export function generateKeyPairFromSeedV2(
   seedData: string,
   alg: PqcKeyAlgorithm = DEFAULT_PQC_KEY_ALG
 ): { alg: PqcKeyAlgorithm; publicKey: string; secretKey: string } {
+  const scheme = resolveMlDsaScheme(alg);
   const domainInput = utf8ToBytes(`nolo-pqc-v2:${alg}:${seedData}`);
   const seed32 = sha512(domainInput).slice(0, 32);
-  const { publicKey, secretKey } = ML_DSA_SCHEMES[alg].impl.keygen(seed32);
+  const { publicKey, secretKey } = scheme.impl.keygen(seed32);
   return {
     alg,
     publicKey: Base64.fromUint8Array(publicKey, true),
@@ -51,9 +62,10 @@ export function signPqcDetached(
   secretKeyBase64: string,
   alg: PqcKeyAlgorithm = DEFAULT_PQC_KEY_ALG
 ): string {
+  const scheme = resolveMlDsaScheme(alg);
   const msgBytes = utf8ToBytes(message);
   const secretKey = Base64.toUint8Array(secretKeyBase64);
-  const sig = ML_DSA_SCHEMES[alg].impl.sign(msgBytes, secretKey);
+  const sig = scheme.impl.sign(msgBytes, secretKey);
   return Base64.fromUint8Array(sig, true);
 }
 
@@ -63,6 +75,9 @@ export function verifyPqcDetached(
   publicKeyBase64: string,
   alg: PqcKeyAlgorithm
 ): boolean {
+  if (!isPqcKeyAlgorithm(alg)) {
+    return false;
+  }
   try {
     const msgBytes = utf8ToBytes(message);
     const sig = Base64.toUint8Array(signatureBase64);

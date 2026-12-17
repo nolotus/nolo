@@ -17,23 +17,12 @@
  */
 import { toErrorMessage } from "core/errorMessage";
 import type { AgentCommandDeps } from "./agentCommandSupport";
-import { listRunRecords } from "./agentRunControl";
-import {
-  isExplicitDialogReadBaseSource,
-  readDialogSnapshot,
-  resolveDialogReadTarget,
-} from "./dialogCommands";
-import {
+import type { readDialogSnapshot } from "./dialogCommands";
+import type {
   collectDialogUsageRecords,
-  type DialogUsageCollection,
+  DialogUsageCollection,
 } from "./dialogUsageCommand";
-import {
-  buildDialogTraceReport,
-  formatDialogTraceReport,
-  scrubTextForTrace,
-  type DialogTraceRunLike,
-} from "./dialogTrace";
-import { resolveAuthToken } from "./cliEnvHelpers";
+import type { DialogTraceRunLike } from "./dialogTrace";
 
 const TRACE_USAGE =
   "Usage: nolo dialog trace <dialogKey|dialogId> [--json] [--server-url <url>]\n" +
@@ -80,6 +69,7 @@ export async function runDialogTraceCommand(
     return 1;
   };
 
+  const { resolveAuthToken } = await import("./cliEnvHelpers");
   const authToken = resolveAuthToken(args, env);
   if (!authToken) {
     return fail(
@@ -87,6 +77,18 @@ export async function runDialogTraceCommand(
       "dialog trace requires an auth token. Run `nolo login` or set AUTH_TOKEN.",
     );
   }
+
+  const [
+    {
+      isExplicitDialogReadBaseSource,
+      readDialogSnapshot: defaultReadDialogSnapshot,
+      resolveDialogReadTarget,
+    },
+    { buildDialogTraceReport, formatDialogTraceReport, scrubTextForTrace },
+  ] = await Promise.all([
+    import("./dialogCommands"),
+    import("./dialogTrace"),
+  ]);
 
   let target: ReturnType<typeof resolveDialogReadTarget>;
   try {
@@ -116,7 +118,7 @@ export async function runDialogTraceCommand(
   // 本地存储命中或快照失败时回退到首选地址 target.base。
   let usageServerBase = target.base;
   try {
-    const snapshot = (await (deps.readSnapshot ?? readDialogSnapshot)({
+    const snapshot = (await (deps.readSnapshot ?? defaultReadDialogSnapshot)({
       authToken,
       base: target.base,
       dialogId: target.dialogId,
@@ -167,7 +169,10 @@ export async function runDialogTraceCommand(
   let usageFailure: string | undefined;
   try {
     // 显式传已解析的服务器地址：消息快照与用量查询必须命中同一台服务器。
-    usage = await (deps.collectUsage ?? collectDialogUsageRecords)(
+    const collectUsage =
+      deps.collectUsage ??
+      (await import("./dialogUsageCommand")).collectDialogUsageRecords;
+    usage = await collectUsage(
       args,
       deps,
       {
@@ -192,7 +197,7 @@ export async function runDialogTraceCommand(
   try {
     runs = deps.listRuns
       ? deps.listRuns(env)
-      : listRunRecords({ env });
+      : (await import("./agentRunControl")).listRunRecords({ env });
   } catch (error) {
     notes.push(
       `读取 ~/.nolo/runs 失败（子 run 列表按空处理）：${scrubTextForTrace(toErrorMessage(error))}`,

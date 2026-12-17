@@ -32,13 +32,14 @@ import { resolveCreationSpaceId } from "create/space/resolveCreationSpaceId";
  *
  * 注意：这里的规则可以按你实际的 ID 生成规则调整。
  */
-const normalizeCategoryId = (raw?: string): string | undefined => {
-  const trimmed = raw?.trim();
+export const normalizeCategoryId = (raw?: string): string | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
   if (!trimmed) return undefined;
 
   // 1) 过滤掉包含空格或非 ASCII 字符的情况
   //    比如 “读书笔记分类” 会被直接判为无效
-  const asciiNoSpace = /^[\x20-\x7E]+$/; // 可见 ASCII 字符
+  const asciiNoSpace = /^[\x21-\x7E]+$/; // 可见非空白 ASCII 字符
   if (!asciiNoSpace.test(trimmed)) return undefined;
 
   // 2) 简单做个长度下限，避免 "1"、"abc" 这种明显不是 ID 的值
@@ -106,11 +107,9 @@ export const createPageAction = async (
     const parsedProtocol = parseSkillDocProtocol(content);
     const normalizedContent = parsedProtocol.content;
     pageMeta = parsedProtocol.meta;
-    console.log("content", content);
     // 2. 如果有 markdown content，优先尝试用 markdownToSlate 转成结构化 Slate
     try {
       const parsed = markdownToSlate(normalizedContent);
-      console.log("parsed", parsed);
 
       if (Array.isArray(parsed) && parsed.length > 0) {
         const split = splitSlateTitleAndBody(parsed, initialTitle);

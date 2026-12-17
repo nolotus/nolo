@@ -154,13 +154,17 @@ export type DivergeTracker = {
 };
 
 export function createDivergeTracker(max = DIVERGE_TRACKER_MAX_DIALOGS): DivergeTracker {
+  const capacity =
+    Number.isFinite(max) && max >= 1
+      ? Math.floor(max)
+      : DIVERGE_TRACKER_MAX_DIALOGS;
   const map = new Map<string, string[]>();
   return {
     observe(dialogKey, hashes) {
       const prev = map.get(dialogKey);
       map.delete(dialogKey);
       map.set(dialogKey, hashes); // 重新插入 = 最近使用
-      while (map.size > max) {
+      while (map.size > capacity) {
         const oldest = map.keys().next().value;
         if (oldest === undefined) break;
         map.delete(oldest);
@@ -211,11 +215,3 @@ export function buildRequestTelemetry(args: {
   }
 }
 
-/** 工具定义（name+schema）的短哈希；失败返回 undefined。 */
-export function hashToolDefinitions(tools: unknown[]): string | undefined {
-  try {
-    return shortHash(JSON.stringify(tools));
-  } catch {
-    return undefined;
-  }
-}

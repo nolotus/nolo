@@ -81,12 +81,18 @@ export function extractFullErrorText(error: unknown): string {
     let current: any = (error as any).cause;
     while (current && !seen.has(current)) {
       seen.add(current);
-      const causeMsg =
-        current instanceof Error
-          ? current.message || String(current)
-          : typeof current === "string"
-          ? current
-          : JSON.stringify(current);
+      let causeMsg: string;
+      if (current instanceof Error) {
+        causeMsg = current.message || String(current);
+      } else if (typeof current === "string") {
+        causeMsg = current;
+      } else {
+        try {
+          causeMsg = JSON.stringify(current);
+        } catch {
+          causeMsg = String(current);
+        }
+      }
       if (causeMsg && !msg.includes(causeMsg)) {
         msg = `${msg}\n[cause]: ${causeMsg}`;
       }
@@ -95,11 +101,6 @@ export function extractFullErrorText(error: unknown): string {
     return msg;
   }
   return (error as any)?.message || (error as any)?.error || String(error);
-}
-
-/** 从 Google ErrorInfo details[].metadata 里收集验证链接（与 CLI/TUI 共用同一份解析） */
-function collectValidationFromDetails(details: unknown): { url?: string; text?: string; learnMoreUrl?: string } {
-  return scanValidationDetails(details);
 }
 
 /** 判定故障发生阶段（stage） */
@@ -160,7 +161,14 @@ export function parseSendError(errorInput: unknown): ParsedSendError {
     let candidate = fullErrorText.slice(jsonStart);
     for (let depth = 0; depth < 3; depth += 1) {
       try {
-        const parsed = JSON.parse(candidate);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(candidate);
+        } catch {
+          const lastBrace = candidate.lastIndexOf("}");
+          if (lastBrace <= 0) break;
+          parsed = JSON.parse(candidate.slice(0, lastBrace + 1));
+        }
         payload = parsed;
         const message = asString(
           (parsed as Record<string, any>)?.error?.message ??
@@ -181,7 +189,7 @@ export function parseSendError(errorInput: unknown): ParsedSendError {
   const innerMessage = errorRec ? asString(errorRec.message) : undefined;
   const statusFromBody = errorRec ? asString(errorRec.status) : undefined;
   const details = errorRec?.details;
-  const { url, text, learnMoreUrl } = collectValidationFromDetails(details);
+  const { url, text, learnMoreUrl } = scanValidationDetails(details);
 
   // reason/domain 在 details[0]（google.rpc.ErrorInfo）里，而非 error 顶层
   let reason = errorRec ? asString(errorRec.reason) : undefined;

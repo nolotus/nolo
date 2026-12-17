@@ -22,7 +22,7 @@ const isCodeBlockActive = (editor: Editor) => {
   return !!match;
 };
 
-export const toggleCodeBlock = (editor: Editor) => {
+const toggleCodeBlock = (editor: Editor) => {
   const isActive = isCodeBlockActive(editor);
 
   // 1. 可转换的块类型

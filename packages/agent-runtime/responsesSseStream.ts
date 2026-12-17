@@ -102,12 +102,39 @@ export function extractOutputTextFromItem(item: Record<string, unknown>): string
     .join("");
 }
 
-function hasNumericTokenCount(u: Record<string, unknown>): boolean {
-  return (
-    ["input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens"].some(
-      (key) => typeof u[key] === "number" && Number.isFinite(u[key] as number),
-    )
-  );
+function finiteTokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * 归一化 Responses wire 的 usage 负载。
+ * 空/畸形 usage 不补 0（未知就是未知）；单个字段为 NaN/Infinity 时回退而不污染汇总；
+ * input_tokens_details / output_tokens_details 原样带出以保留 cached_tokens。
+ */
+function normalizeResponsesUsage(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const u = raw as Record<string, unknown>;
+  const input = finiteTokenCount(u.input_tokens) ?? finiteTokenCount(u.prompt_tokens);
+  const output = finiteTokenCount(u.output_tokens) ?? finiteTokenCount(u.completion_tokens);
+  const explicitTotal = finiteTokenCount(u.total_tokens);
+  if (input === undefined && output === undefined && explicitTotal === undefined) {
+    return undefined;
+  }
+  const prompt = input ?? 0;
+  const completion = output ?? 0;
+  const inputDetails = u.input_tokens_details;
+  const outputDetails = u.output_tokens_details;
+  return {
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: explicitTotal ?? prompt + completion,
+    ...(inputDetails && typeof inputDetails === "object" && !Array.isArray(inputDetails)
+      ? { input_tokens_details: inputDetails }
+      : {}),
+    ...(outputDetails && typeof outputDetails === "object" && !Array.isArray(outputDetails)
+      ? { output_tokens_details: outputDetails }
+      : {}),
+  };
 }
 
 export function createResponsesStreamCollector(callbacks?: {
@@ -196,25 +223,8 @@ export function createResponsesStreamCollector(callbacks?: {
         };
       // 终局失败/incomplete 时上游仍可能带部分 usage：原样带出，供调用方的
       // 既有「估计失败」对账路径使用；未知保持未知，绝不补 0。
-      {
-        const u = response?.usage as Record<string, unknown> | undefined;
-        if (u && hasNumericTokenCount(u)) {
-          const prompt = typeof u.input_tokens === "number" ? u.input_tokens : (typeof u.prompt_tokens === "number" ? u.prompt_tokens : 0);
-          const completion = typeof u.output_tokens === "number" ? u.output_tokens : (typeof u.completion_tokens === "number" ? u.completion_tokens : 0);
-          usage = {
-            prompt_tokens: prompt,
-            completion_tokens: completion,
-            total_tokens:
-              typeof u.total_tokens === "number" ? u.total_tokens : prompt + completion,
-            ...(u.input_tokens_details && typeof u.input_tokens_details === "object"
-              ? { input_tokens_details: u.input_tokens_details }
-              : {}),
-            ...(u.output_tokens_details && typeof u.output_tokens_details === "object"
-              ? { output_tokens_details: u.output_tokens_details }
-              : {}),
-          };
-        }
-      }
+      const normalizedFailureUsage = normalizeResponsesUsage(response?.usage);
+      if (normalizedFailureUsage) usage = normalizedFailureUsage;
       return;
     }
     if (type === "response.output_text.delta" && typeof ev.delta === "string") {
@@ -280,31 +290,8 @@ export function createResponsesStreamCollector(callbacks?: {
       sawTerminalSuccess = true;
       if (response) {
         completedResponse = response;
-        const u = response.usage as Record<string, unknown> | undefined;
-        // 空/畸形 usage 不补 0：未知就是未知（补 0 会把失败调用落成 0 计费）。
-        if (u && hasNumericTokenCount(u)) {
-          const prompt = typeof u.input_tokens === "number" ? u.input_tokens : (typeof u.prompt_tokens === "number" ? u.prompt_tokens : 0);
-          const completion = typeof u.output_tokens === "number" ? u.output_tokens : (typeof u.completion_tokens === "number" ? u.completion_tokens : 0);
-          const total =
-            typeof u.total_tokens === "number" ? u.total_tokens : prompt + completion;
-          // 细分字段必须原样带出：Responses wire 的缓存命中只在
-          // input_tokens_details.cached_tokens 里，重建成三个标量会把它丢掉，
-          // 于是 token 记录里 cache_read_input_tokens 恒为 0 —— 缓存率不可观测，
-          // 且 calculatePrice 把已缓存的 prompt 按全价计。
-          const inputDetails = u.input_tokens_details;
-          const outputDetails = u.output_tokens_details;
-          usage = {
-            prompt_tokens: prompt,
-            completion_tokens: completion,
-            total_tokens: total,
-            ...(inputDetails && typeof inputDetails === "object"
-              ? { input_tokens_details: inputDetails }
-              : {}),
-            ...(outputDetails && typeof outputDetails === "object"
-              ? { output_tokens_details: outputDetails }
-              : {}),
-          };
-        }
+        const normalizedCompletedUsage = normalizeResponsesUsage(response.usage);
+        if (normalizedCompletedUsage) usage = normalizedCompletedUsage;
       }
     }
   };
@@ -467,26 +454,6 @@ export function createResponsesStreamCollector(callbacks?: {
       }
       sawTerminalSuccess = true;
     },
-  };
-}
-
-export function aggregateResponsesStream(
-  events: Record<string, unknown>[],
-  options?: { fallbackPrefix?: string; onMeaningfulDelta?: () => void },
-) {
-  const collector = createResponsesStreamCollector({
-    fallbackPrefix: options?.fallbackPrefix ?? "Codex",
-    ...(options?.onMeaningfulDelta ? { onMeaningfulDelta: options.onMeaningfulDelta } : {}),
-  });
-  for (const ev of events) {
-    collector.processEvent(ev);
-  }
-  const finalized = collector.finalize();
-  return {
-    text: finalized.content,
-    toolCalls: finalized.tool_calls ?? [],
-    usage: finalized.usage,
-    failure: finalized.failure,
   };
 }
 

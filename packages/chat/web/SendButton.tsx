@@ -8,7 +8,7 @@ import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { useHasStreamingMessage } from "chat/messages/messageSlice";
 import { useTranslation } from "app-contracts/i18n/react";
 import { toast } from "app-contracts/toast";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import { useStopCurrentForegroundTurn } from "./useStopCurrentForegroundTurn";
 
@@ -43,6 +43,16 @@ const SendButton: React.FC<SendButtonProps> = ({
   const stopCurrentForegroundTurn = useStopCurrentForegroundTurn();
 
   const [isAnimating, setIsAnimating] = useState(false);
+  const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (animTimerRef.current !== null) {
+        clearTimeout(animTimerRef.current);
+        animTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleAbortAllMessages = useCallback(() => {
     stopCurrentForegroundTurn();
@@ -83,7 +93,11 @@ const SendButton: React.FC<SendButtonProps> = ({
     if (isLoading) return;
     onClick();
     setIsAnimating(true);
-    setTimeout(() => setIsAnimating(false), 500);
+    if (animTimerRef.current !== null) clearTimeout(animTimerRef.current);
+    animTimerRef.current = setTimeout(() => {
+      animTimerRef.current = null;
+      setIsAnimating(false);
+    }, 500);
   }, [canAbort, isLoading, handleAbortAllMessages, onClick]);
 
   const handleMouseDown = useCallback<

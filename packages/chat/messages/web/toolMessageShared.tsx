@@ -17,26 +17,8 @@ import {
   TOOL_OUTPUT_PREVIEW_LINES,
 } from "../toolPresentation";
 
-/**
- * 保留字面 className 作 DOM/测试锚点，同时叠加 StyleX 原子类。
- *
- * 为什么必须用这个助手而不是直接写 ` {...withLiteralClass("x", s)}`：
- * JSX 展开属性位于 className 之后时，返回对象里的 className 键会**整体覆盖**
- * 字面 className（对象展开同名键后者胜），原类名从 DOM 消失——样式生效但
- * 所有断言 DOM 类名的测试与遗留选择器全部失效（2026-08-31 实测）。
- */
-export const withLiteralClass = (
-  literal: string,
-  ...styles: Array<stylex.StyleXStyles | false | null | undefined>
-): { className: string; style?: React.CSSProperties } => {
-  const active = styles.filter(Boolean) as stylex.StyleXStyles[];
-  if (active.length === 0) return { className: literal };
-  const props = stylex.props(...active) as { className?: string; style?: React.CSSProperties };
-  return {
-    className: props.className ? `${literal} ${props.className}` : literal,
-    ...(props.style ? { style: props.style } : {}),
-  };
-};
+import { withLiteralClass } from "../../web/withLiteralClass";
+export { withLiteralClass };
 
 
 export const safeParse = (content: any) => {

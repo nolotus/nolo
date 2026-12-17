@@ -62,7 +62,7 @@ export const memoryContentKeyInput = (
 /**
  * Legacy storage names: the `activationCount` / `lastActivatedAt` fields on
  * MemoryItem actually record **retrieval/exposure**, not use. See types.ts.
- * Use `retrievalCountOf(item)` / `lastRetrievedAtOf(item)` for reads.
+ * Use `retrievalCountOf(item)` for reads.
  */
 export const createMemoryItem = (
   input: Omit<MemoryItem, "id" | "createdAt" | "lastActivatedAt" | "activationCount" | "contentKey">
@@ -83,14 +83,9 @@ export const createMemoryItem = (
  * `.activationCount` / `.lastActivatedAt` reads so call sites express
  * retrieval semantics instead of "activation".
  */
-export const retrievalCountOf = (item: {
+const retrievalCountOf = (item: {
   activationCount?: number;
 }): number => item.activationCount ?? 0;
-
-export const lastRetrievedAtOf = (item: {
-  lastActivatedAt?: string;
-  createdAt: string;
-}): string => item.lastActivatedAt || item.createdAt;
 
 export const writeMemoryItemWithIndexesToDb = async (
   db: any,

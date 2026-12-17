@@ -20,7 +20,10 @@
     "bindingHint": "Vincula Google a la cuenta actual. Las cuentas nunca se fusionan automáticamente por correo electrónico.",
     "failed": "No se pudo completar el acceso con Google. No se ha cambiado la cuenta actual. Inténtalo de nuevo.",
     "back": "Volver a la cuenta",
-    "revokeDescription": "Verifica con Google sin contraseña. Las sesiones existentes se revocarán; Google seguirá vinculado. Inicia sesión de nuevo después."
+    "revokeDescription": "Verifica con Google sin contraseña. Las sesiones existentes se revocarán; Google seguirá vinculado. Inicia sesión de nuevo después.",
+    "existingEmailTitle": "Nueva cuenta de Google creada",
+    "existingEmailNotice": "Detectamos que otro usuario ya utiliza este correo electrónico. Al iniciar sesión con Google se creó una nueva cuenta independiente sin fusionar los datos ni el saldo de la cuenta anterior. Para usar tu cuenta anterior, cierra sesión, entra con tu nombre de usuario y contraseña originales y vincula Google en Configuración de seguridad. También puedes cancelar los correos de recordatorio de la cuenta anterior sin iniciar sesión desde el enlace al pie del correo.",
+    "existingEmailContinue": "Continuar con la nueva cuenta"
   },
   "all_sources": "Todas las fuentes",
   "source_platform": "Facturación de plataforma",

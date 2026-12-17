@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { arch, freemem, hostname, homedir, loadavg, platform, totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
 
@@ -18,10 +18,6 @@ function machineIdPath(env: MachineIdEnv = process.env) {
   return noloHome
     ? join(noloHome, "machine-id")
     : join(homedir(), ".nolo", "machine-id");
-}
-
-function defaultMachineIdPath() {
-  return machineIdPath();
 }
 
 /**
@@ -59,18 +55,27 @@ export function readExistingMachineId(
   }
 }
 
-export function resolveMachineId(path = defaultMachineIdPath()) {
+export function sanitizeFallbackMachineId(rawHostname: string): string {
+  const slug = rawHostname
+    .toLowerCase()
+    .replace(/[^a-z0-9._:@+#-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const candidate = `machine-${slug || "unknown"}`.slice(0, 128);
+  return MACHINE_ID_PATTERN.test(candidate) ? candidate : "machine-unknown";
+}
+
+export function resolveMachineId(path = machineIdPath()) {
   try {
     if (existsSync(path)) {
       const existing = readFileSync(path, "utf8").trim();
-      if (existing) return existing;
+      if (MACHINE_ID_PATTERN.test(existing)) return existing;
     }
     const next = `machine-${randomUUID()}`;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${next}\n`, "utf8");
     return next;
   } catch {
-    return `machine-${hostname().toLowerCase()}`;
+    return sanitizeFallbackMachineId(hostname());
   }
 }
 
@@ -118,7 +123,10 @@ export function sampleMachineResourceTelemetry(
       const cgroupLine = readText("/proc/self/cgroup")
         .split(/\r?\n/)
         .find((line) => line.startsWith("0::"));
-      const relPath = cgroupLine ? cgroupLine.slice(3).trim() : "";
+      const rawRelPath = cgroupLine ? cgroupLine.slice(3).trim() : "";
+      const hasTraversal = rawRelPath.split("/").some((segment) => segment === "..");
+      const relPath =
+        rawRelPath.startsWith("/") && !hasTraversal ? posix.normalize(rawRelPath) : "";
       if (relPath && relPath.startsWith("/")) {
         const cgroupCurrent = readPositiveCgroupBytes(
           join("/sys/fs/cgroup", relPath, "memory.current"),
@@ -156,7 +164,7 @@ export function sampleMachineResourceTelemetry(
   try {
     const total = getTotalmem();
     const free = getFreemem();
-    if (memoryCurrentBytes === undefined && Number.isFinite(total) && Number.isFinite(free) && total >= free) {
+    if (memoryCurrentBytes === undefined && Number.isFinite(total) && Number.isFinite(free) && free >= 0 && total >= free) {
       const used = Math.floor(total - free);
       if (Number.isSafeInteger(used) && used >= 0) memoryCurrentBytes = used;
     }

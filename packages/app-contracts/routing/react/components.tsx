@@ -111,8 +111,15 @@ export function Router({
   onBeforeCommit,
   children,
 }: RouterProps): React.JSX.Element {
+  const [trackedHistory, setTrackedHistory] = useState<RouterHistory>(history);
   const [location, setLocation] = useState<Location>(() => history.location);
   const [navigationType, setNavigationType] = useState<NavigationType>(() => history.action);
+
+  if (trackedHistory !== history) {
+    setTrackedHistory(history);
+    setLocation(history.location);
+    setNavigationType(history.action);
+  }
 
   const locationRef = useRef(location);
   locationRef.current = location;
@@ -472,6 +479,7 @@ export function NavLink({
   const matches = useContext(RouteMatchContext);
   const routeBase = matches?.at(-1)?.pathnameBase ?? "/";
   const resolved = resolveTo(to, routeBase);
+  const external = isExternalHref(resolved);
 
   const linkPathname = normalizePath(getPathnameFromTo(resolved));
   const currentPathname = caseSensitive
@@ -479,12 +487,14 @@ export function NavLink({
     : normalizePath(location.pathname).toLowerCase();
   const targetPathname = caseSensitive ? linkPathname : linkPathname.toLowerCase();
 
-  const isActive = end
-    ? currentPathname === targetPathname
-    : targetPathname === "/"
-      ? currentPathname === "/"
-      : currentPathname === targetPathname ||
-        currentPathname.startsWith(`${targetPathname}/`);
+  const isActive =
+    !external &&
+    (end
+      ? currentPathname === targetPathname
+      : targetPathname === "/"
+        ? currentPathname === "/"
+        : currentPathname === targetPathname ||
+          currentPathname.startsWith(`${targetPathname}/`));
 
   const resolvedClassName =
     typeof className === "function" ? className({ isActive }) : className;

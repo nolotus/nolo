@@ -1,7 +1,18 @@
 import {
   getExecutionStoppedPromise,
+  isAcpCliProvider,
   isAgyAcpEnabled,
   isAgyAcpSharedDaemonEnabled,
+  isClaudeStreamJsonEnabled,
+  isCodexAppServerEnabled,
+  isGeminiAcpEnabled,
+  isProviderAcpEnabled,
+  materializeAcpAgentSkillsDir,
+  type AcpCliProvider,
+  type AcpPermissionChoice,
+  type AcpPermissionHandler,
+  type AcpPermissionRequest,
+  type AcpToolFencePolicy,
 } from "ai/agent/cliExecutor";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -124,6 +135,49 @@ type EnvLike = Record<string, string | undefined>;
 // the run, with an identity check against the controller so a later run
 // reusing the same requestId is never accidentally deregistered.
 const activeRunAbortControllers = new Map<string, { controller: AbortController; sessionSignal?: AbortSignal }>();
+const pendingWsPermissionGates = new Map<
+  string,
+  {
+    sessionSignal?: AbortSignal;
+    gates: Map<string, (decision: "approve" | "cancel") => void>;
+  }
+>();
+
+export function resolveMachineWsPermissionGate(
+  requestId: string,
+  gateId: string,
+  decision: "approve" | "cancel",
+): boolean {
+  const entry = pendingWsPermissionGates.get(requestId);
+  const resolver = entry?.gates.get(gateId);
+  if (!resolver) return false;
+  entry!.gates.delete(gateId);
+  resolver(decision);
+  return true;
+}
+
+function buildToolFenceFromPermissionPolicy(
+  policy: PermissionPolicy,
+): AcpToolFencePolicy | undefined {
+  if (
+    policy.allowFilesystemRead === false &&
+    policy.allowFilesystemWrite === false &&
+    policy.allowShell === false
+  ) {
+    return { disallowAllTools: true };
+  }
+  const blockedToolNames: string[] = [];
+  if (policy.allowFilesystemWrite === false) {
+    blockedToolNames.push("writeFile", "editFile", "deleteFile");
+  }
+  if (policy.allowShell === false) {
+    blockedToolNames.push("runCommand", "execShell", "launchProcess", "manageProcess");
+  }
+  if (policy.allowFilesystemRead === false) {
+    blockedToolNames.push("readFile", "searchFiles", "globFiles");
+  }
+  return blockedToolNames.length > 0 ? { blockedToolNames } : undefined;
+}
 
 // Bounded fast path if persistence is temporarily unavailable.
 const pendingLeaseReleases = new Map<string, Set<string>>();
@@ -226,6 +280,19 @@ export async function handleConnectorRunMessage(
     }
     return;
   }
+  if (parsed.type === "agent.run.permission_response") {
+    const gateId = asOptionalTrimmedString(parsed.gateId);
+    const decision = parsed.decision === "approve" ? "approve" : "cancel";
+    const entry = pendingWsPermissionGates.get(requestId);
+    if (gateId && entry && entry.sessionSignal === sessionSignal) {
+      const resolver = entry.gates.get(gateId);
+      if (resolver) {
+        entry.gates.delete(gateId);
+        resolver(decision);
+      }
+    }
+    return;
+  }
   const strictFrame = parsed.type === "agent.run.strict-workspace";
   if (parsed.type !== "agent.run" && !strictFrame) return;
   const payload = asRecordOrEmpty(parsed.payload);
@@ -265,6 +332,7 @@ export async function handleConnectorRunMessage(
   let connectorTurnLease: DialogTurnLease | undefined;
   let connectorTurnHeartbeat: { stop: () => void } | undefined;
   let terminalMessage: string | undefined;
+  let cleanupPermissionGates: (() => void) | undefined;
   const stageTerminalResult = (body: Record<string, unknown>) => {
     terminalMessage = JSON.stringify({ type: "agent.run.result", requestId, ...body });
   };
@@ -341,6 +409,7 @@ export async function handleConnectorRunMessage(
     const extractedInput = extractMultimodalUserInput(payload.userInput);
     const userInput = extractedInput.text;
     const connectorImageUrls = extractedInput.imageUrls;
+    const connectorResourceInputs = extractedInput.resourceInputs;
     const timeout = normalizeConnectorRunTimeoutMs(payload.timeoutMs);
     // NOLO_CONNECTOR_WORKDIR is the connector's host-configured boundary. If
     // absent, use the existing per-agent machine policy roots; never process.cwd
@@ -482,6 +551,9 @@ export async function handleConnectorRunMessage(
         return;
       }
       runAbortController.signal.throwIfAborted();
+      if (payload.stream === true && connectorTurnLease) {
+        send(JSON.stringify({ type: "agent.run.accepted", requestId, dialogId: connectorTurnLease.dialogRef.dialogId }));
+      }
       baseSha = await readConnectorGitHead(artifactCwd);
       runAbortController.signal.throwIfAborted();
       const providerRaw = readField(agentConfig, "cliProvider");
@@ -580,33 +652,135 @@ export async function handleConnectorRunMessage(
       const connectorDialogId =
         asOptionalTrimmedString(payload.continueDialogId) ??
         asOptionalTrimmedString(payload.dialogId);
+      const userMcpToken =
+        forwardedUserAuthToken(parsed) ||
+        effectiveRuntimeEnv.AUTH_TOKEN ||
+        effectiveRuntimeEnv.AUTH;
+      const connectorAgentKeyStr = asOptionalTrimmedString(payloadAgentKey) || finalProvider;
+      const connectorSkillsDir = materializeAcpAgentSkillsDir({
+        agentKey: connectorAgentKeyStr,
+        agentConfig,
+        workspaceRoot: cwd,
+        env: effectiveRuntimeEnv,
+      });
+      const toolFence = buildToolFenceFromPermissionPolicy(effectivePermissionPolicy);
+      const interactiveApprovalEnabled =
+        payload.stream === true &&
+        (readField(payload, "interactiveApproval") === true ||
+          readField(agentConfig, "interactiveApproval") === true);
+      let onPermissionRequest: AcpPermissionHandler | undefined;
+      if (interactiveApprovalEnabled) {
+        const runPermissionGates = new Map<string, (decision: "approve" | "cancel") => void>();
+        const entry = { sessionSignal, gates: runPermissionGates };
+        pendingWsPermissionGates.set(requestId, entry);
+        const cancelPendingGates = () => {
+          for (const [gid, resolver] of runPermissionGates.entries()) {
+            runPermissionGates.delete(gid);
+            resolver("cancel");
+          }
+          if (pendingWsPermissionGates.get(requestId) === entry) {
+            pendingWsPermissionGates.delete(requestId);
+          }
+        };
+        runAbortController.signal.addEventListener("abort", cancelPendingGates, { once: true });
+        cleanupPermissionGates = () => {
+          runAbortController.signal.removeEventListener("abort", cancelPendingGates);
+          cancelPendingGates();
+        };
+        onPermissionRequest = async (permReq: AcpPermissionRequest): Promise<AcpPermissionChoice> => {
+          if (runAbortController.signal.aborted) return "cancel";
+          const gateId = `ws-perm-${randomUUID()}`;
+          const decision = await new Promise<"approve" | "cancel">((resolve) => {
+            runPermissionGates.set(gateId, resolve);
+            try {
+              send(JSON.stringify({
+                type: "agent.run.permission_request",
+                requestId,
+                gate: {
+                  id: gateId,
+                  title: permReq.title || `允许执行工具 ${permReq.toolName}`,
+                  body: permReq.command || permReq.path || permReq.toolName,
+                  toolName: permReq.toolName,
+                },
+              }));
+            } catch {
+              runPermissionGates.delete(gateId);
+              resolve("cancel");
+            }
+          });
+          return decision === "approve" ? "allow_once" : "cancel";
+        };
+      }
       const baseCliOptions = {
         signal: runAbortController.signal,
         model: typeof modelValue === "string" ? modelValue : undefined,
         timeout,
         cwd,
-        yolo: true,
+        yolo: interactiveApprovalEnabled ? false : true,
+        ...(interactiveApprovalEnabled ? { interactiveApproval: true } : {}),
+        ...(onPermissionRequest ? { onPermissionRequest } : {}),
+        ...(toolFence ? { toolFence } : {}),
+        ...(connectorSkillsDir ? { addDirs: [connectorSkillsDir] } : {}),
         ...(reasoningEffort ? { reasoningEffort: reasoningEffort as "low" | "medium" | "high" | "xhigh" | "max" | "ultra" } : {}),
         env: cliEnv,
+        ...(cliEnv.NOLO_SERVER_URL && userMcpToken
+          ? { autoNoloMcp: { serverUrl: cliEnv.NOLO_SERVER_URL, authToken: userMcpToken } }
+          : {}),
         ...(connectorImageUrls.length > 0
           ? { imageInputs: connectorImageUrls.map((url) => ({ source: url })) }
           : {}),
+        ...(connectorResourceInputs.length > 0
+          ? { resourceInputs: connectorResourceInputs }
+          : {}),
       };
 
+      const isConnectorAcpCapable =
+        isAcpCliProvider(finalProvider) &&
+        (finalProvider === "agy"
+          ? isAgyAcpEnabled(effectiveRuntimeEnv)
+          : finalProvider === "gemini"
+            ? isGeminiAcpEnabled(effectiveRuntimeEnv)
+            : isProviderAcpEnabled(finalProvider, effectiveRuntimeEnv));
+      const acpProvider: AcpCliProvider | undefined =
+        isAcpCliProvider(finalProvider) ? finalProvider : undefined;
+
       const useConnectorAgyAcp =
-        finalProvider === "agy" &&
+        isConnectorAcpCapable &&
         Boolean(deps.executeAgyAcp) &&
-        Boolean(connectorDialogId) &&
-        isAgyAcpEnabled(effectiveRuntimeEnv);
+        Boolean(connectorDialogId);
       const useConnectorAgyOneShot =
         !useConnectorAgyAcp &&
-        finalProvider === "agy" &&
+        isConnectorAcpCapable &&
         Boolean(deps.executeAgyAcpOneShot) &&
-        isAgyAcpSharedDaemonEnabled(effectiveRuntimeEnv);
+        isAgyAcpSharedDaemonEnabled(effectiveRuntimeEnv, acpProvider);
+      const isConnectorClaudeCapable =
+        finalProvider === "claude" && isClaudeStreamJsonEnabled(effectiveRuntimeEnv);
+      const useConnectorClaudeStreamJson =
+        isConnectorClaudeCapable &&
+        Boolean(deps.executeClaudeStreamJson) &&
+        Boolean(connectorDialogId);
+      const useConnectorClaudeOneShot =
+        !useConnectorClaudeStreamJson &&
+        isConnectorClaudeCapable &&
+        Boolean(deps.executeClaudeStreamJsonOneShot);
+      const isConnectorCodexCapable =
+        finalProvider === "codex" && isCodexAppServerEnabled(effectiveRuntimeEnv);
+      const useConnectorCodexAppServer =
+        isConnectorCodexCapable &&
+        Boolean(deps.executeCodexAppServer) &&
+        Boolean(connectorDialogId);
+      const useConnectorCodexOneShot =
+        !useConnectorCodexAppServer &&
+        isConnectorCodexCapable &&
+        Boolean(deps.executeCodexAppServerOneShot);
       const useConnectorAgyStreaming =
         !useConnectorAgyAcp &&
         !useConnectorAgyOneShot &&
-        finalProvider === "agy" &&
+        !useConnectorClaudeStreamJson &&
+        !useConnectorClaudeOneShot &&
+        !useConnectorCodexAppServer &&
+        !useConnectorCodexOneShot &&
+        (isAcpCliProvider(finalProvider) || finalProvider === "claude" || finalProvider === "codex") &&
         Boolean(deps.executeCliStreaming);
 
       let cliToolCallCount = 0;
@@ -635,28 +809,68 @@ export async function handleConnectorRunMessage(
         }
       };
 
+      const connectorBidirectionalInput =
+        asOptionalTrimmedString(userInput) ?? materializedPrompt.prompt;
+      const connectorSystemPrompt = asOptionalTrimmedString(readField(agentConfig, "prompt"));
+      const connectorBidirectionalCallbacks = {
+        systemPrompt: connectorSystemPrompt,
+        onChunk: (content: string) => emitCliDelta({ type: "text", content }),
+        onThoughtChunk: (content: string) => emitCliDelta({ type: "reasoning", content }),
+        onToolEvent: onAgyToolEvent,
+      };
+
       const result = await (
         useConnectorAgyAcp && deps.executeAgyAcp && connectorDialogId
           ? deps.executeAgyAcp(
-              `connector-acp:${connectorDialogId}:${payloadAgentKey || "agy"}:${cwd}`,
-              asOptionalTrimmedString(payload.userInput) ?? materializedPrompt.prompt,
+              `connector-acp:${connectorDialogId}:${connectorAgentKeyStr}:${cwd}`,
+              connectorBidirectionalInput,
               {
                 ...baseCliOptions,
-                systemPrompt: asOptionalTrimmedString(readField(agentConfig, "prompt")),
-                onChunk: (content) => emitCliDelta({ type: "text", content }),
-                onThoughtChunk: (content) => emitCliDelta({ type: "reasoning", content }),
-                onToolEvent: onAgyToolEvent,
+                ...(acpProvider ? { acpProvider } : {}),
+                ...connectorBidirectionalCallbacks,
               },
             )
           : useConnectorAgyOneShot && deps.executeAgyAcpOneShot
             ? deps.executeAgyAcpOneShot(
-                asOptionalTrimmedString(payload.userInput) ?? materializedPrompt.prompt,
+                connectorBidirectionalInput,
                 {
                   ...baseCliOptions,
-                  systemPrompt: asOptionalTrimmedString(readField(agentConfig, "prompt")),
-                  onChunk: (content) => emitCliDelta({ type: "text", content }),
-                  onThoughtChunk: (content) => emitCliDelta({ type: "reasoning", content }),
-                  onToolEvent: onAgyToolEvent,
+                  ...(acpProvider ? { acpProvider } : {}),
+                  ...connectorBidirectionalCallbacks,
+                },
+              )
+          : useConnectorClaudeStreamJson && deps.executeClaudeStreamJson && connectorDialogId
+            ? deps.executeClaudeStreamJson(
+                `connector-claude:${connectorDialogId}:${connectorAgentKeyStr}:${cwd}`,
+                connectorBidirectionalInput,
+                {
+                  ...baseCliOptions,
+                  ...connectorBidirectionalCallbacks,
+                },
+              )
+          : useConnectorClaudeOneShot && deps.executeClaudeStreamJsonOneShot
+            ? deps.executeClaudeStreamJsonOneShot(
+                connectorBidirectionalInput,
+                {
+                  ...baseCliOptions,
+                  ...connectorBidirectionalCallbacks,
+                },
+              )
+          : useConnectorCodexAppServer && deps.executeCodexAppServer && connectorDialogId
+            ? deps.executeCodexAppServer(
+                `connector-codex:${connectorDialogId}:${connectorAgentKeyStr}:${cwd}`,
+                connectorBidirectionalInput,
+                {
+                  ...baseCliOptions,
+                  ...connectorBidirectionalCallbacks,
+                },
+              )
+          : useConnectorCodexOneShot && deps.executeCodexAppServerOneShot
+            ? deps.executeCodexAppServerOneShot(
+                connectorBidirectionalInput,
+                {
+                  ...baseCliOptions,
+                  ...connectorBidirectionalCallbacks,
                 },
               )
           : useConnectorAgyStreaming && deps.executeCliStreaming
@@ -676,7 +890,15 @@ export async function handleConnectorRunMessage(
       runContent = result.text;
       const explicitModel = readField(agentConfig, "model");
       runModel = asOptionalTrimmedString(explicitModel) ?? finalProvider;
-      runTrace = [{ role: "assistant", content: result.text }];
+      runTrace = [
+        {
+          role: "assistant",
+          content: result.text,
+          ...("reasoningText" in result && typeof result.reasoningText === "string" && result.reasoningText
+            ? { reasoning_content: result.reasoningText }
+            : {}),
+        },
+      ];
       const artifacts = await collectConnectorRunArtifact({
         cwd: artifactCwd,
         baseSha,
@@ -842,6 +1064,7 @@ export async function handleConnectorRunMessage(
       }
       if (terminalMessage !== undefined) send(terminalMessage);
     } finally {
+      cleanupPermissionGates?.();
       sessionSignal?.removeEventListener("abort", abortRunOnDisconnect);
       // A later run may already have reused this requestId.
       if (activeRunAbortControllers.get(requestId) === activeRun) {

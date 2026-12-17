@@ -21,7 +21,11 @@ export interface SpaceFileVersion {
 export type VersionedSpaceContent = SpaceContent & {
   versions?: SpaceFileVersion[];
   currentVersionKey?: string;
+  restoredFromVersionKey?: string;
 };
+
+const safeTimestamp = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
 
 export const normalizeFileName = (name: unknown): string =>
   typeof name === "string" ? name.trim().normalize("NFC") : "";
@@ -31,15 +35,18 @@ export const versionsOf = (
   entry: VersionedSpaceContent,
 ): SpaceFileVersion[] => {
   if (Array.isArray(entry.versions) && entry.versions.length > 0) {
-    return entry.versions.filter((v) => v && typeof v.fileKey === "string");
+    const valid = entry.versions.filter(
+      (v) => v && typeof v.fileKey === "string" && v.fileKey.trim().length > 0,
+    );
+    if (valid.length > 0) return valid;
   }
-  // 旧条目（无版本信息）：自身视为唯一版本。sha256 未知时为空串。
+  // 旧条目（或损坏的空版本数组）：自身视为唯一版本。sha256 未知时为空串。
   return [
     {
       fileKey: entry.contentKey || entryKey,
       sha256: (entry as any).sha256 || "",
-      size: typeof entry.fileSize === "number" ? entry.fileSize : 0,
-      uploadedAt: typeof entry.createdAt === "number" ? entry.createdAt : 0,
+      size: typeof entry.fileSize === "number" && Number.isFinite(entry.fileSize) ? entry.fileSize : 0,
+      uploadedAt: safeTimestamp(entry.createdAt),
     },
   ];
 };
@@ -63,7 +70,9 @@ export const findSameNameFileEntries = (
 
 const sortVersions = (versions: SpaceFileVersion[]) =>
   [...versions].sort(
-    (a, b) => a.uploadedAt - b.uploadedAt || a.fileKey.localeCompare(b.fileKey),
+    (a, b) =>
+      safeTimestamp(a.uploadedAt) - safeTimestamp(b.uploadedAt) ||
+      a.fileKey.localeCompare(b.fileKey),
   );
 
 /**
@@ -111,13 +120,19 @@ export const planSpaceFileUpload = (
   return { kind: "new_version", entryKey: primary.entryKey };
 };
 
+const latestUploadedAt = (entryKey: string, entry: VersionedSpaceContent): number =>
+  versionsOf(entryKey, entry).reduce(
+    (max, v) => Math.max(max, safeTimestamp(v.uploadedAt)),
+    0,
+  );
+
 /** 多个同名条目时取当前版本最新的那个作为主条目。 */
 export const pickPrimary = (
   same: Array<{ entryKey: string; entry: VersionedSpaceContent }>,
 ) =>
   [...same].sort((a, b) => {
-    const at = Math.max(...versionsOf(a.entryKey, a.entry).map((v) => v.uploadedAt));
-    const bt = Math.max(...versionsOf(b.entryKey, b.entry).map((v) => v.uploadedAt));
+    const at = latestUploadedAt(a.entryKey, a.entry);
+    const bt = latestUploadedAt(b.entryKey, b.entry);
     return bt - at || b.entryKey.localeCompare(a.entryKey);
   })[0];
 
@@ -138,10 +153,14 @@ export const buildVersionedEntryPatch = (input: {
       ? [...same, { entryKey: extraVersion.fileKey, entry: { versions: [extraVersion] } as any }]
       : same,
   );
-  const currentKey = input.currentKey ?? versions[versions.length - 1].fileKey;
+  if (versions.length === 0) {
+    throw new Error("No valid file versions available to build patch.");
+  }
+  const currentKey = input.currentKey ?? versions[versions.length - 1]!.fileKey;
   const current = versions.find((v) => v.fileKey === currentKey);
   if (!current) throw new Error(`Version ${currentKey} not found for this file.`);
-  const template = same.length > 0 ? pickPrimary(same).entry : ({} as VersionedSpaceContent);
+  const rawTemplate = same.length > 0 ? pickPrimary(same).entry : ({} as VersionedSpaceContent);
+  const { restoredFromVersionKey: _staleRestoredFrom, ...template } = rawTemplate;
   const patch: Record<string, VersionedSpaceContent | null> = {};
   for (const { entryKey } of same) {
     if (entryKey !== currentKey) patch[entryKey] = null;

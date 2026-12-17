@@ -21,17 +21,39 @@ export const useBrowseContext = (): BrowseContextInfo => {
   useEffect(() => {
     if (!isDesktopContext()) return;
     let cancelled = false;
+    let inFlight = false;
+    let activeController: AbortController | null = null;
+    let timer: ReturnType<typeof setInterval> | undefined;
+
+    const stopPolling = () => {
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
 
     const check = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof fetch !== "function") return;
+      inFlight = true;
+      const controller = new AbortController();
+      activeController = controller;
       try {
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-        if (typeof fetch !== "function") return;
+        const signal =
+          typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function"
+            ? AbortSignal.any([controller.signal, AbortSignal.timeout(2000)])
+            : controller.signal;
         const response = await fetch("/api/desktop/browse-context", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: "" }),
-          signal: AbortSignal.timeout(2000),
+          signal,
         });
+        if (response.status === 404) {
+          stopPolling();
+          return;
+        }
         if (!response.ok || cancelled) return;
         const payload = (await response.json()) as {
           context: { url: string; title: string } | null;
@@ -43,15 +65,19 @@ export const useBrowseContext = (): BrowseContextInfo => {
         );
       } catch {
         // 静默失败：非桌面或浏览器窗口未开
+      } finally {
+        inFlight = false;
+        if (activeController === controller) activeController = null;
       }
     };
 
     void check();
     // 每 3 秒轮询一次，保持指示器与当前页面同步
-    const timer = setInterval(check, 3000);
+    timer = setInterval(check, 3000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      activeController?.abort();
+      stopPolling();
     };
   }, []);
 

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { toErrorMessage } from "core/errorMessage";
-import { Level } from "level";
 
 export type LevelDbCorruptionRecoveryOptions = {
   dbPath: string;
@@ -36,7 +35,7 @@ const CORRUPTION_MESSAGE = /Corruption:|missing files/i;
  *
  * 静态方法在 `level` 的类型声明里没有，用最小结构类型收口。
  */
-const levelClassWithRepair = Level as unknown as {
+type LevelClassWithRepair = {
   repair(location: string): Promise<void>;
 };
 
@@ -59,7 +58,8 @@ export function isLevelCorruptionError(error: unknown): boolean {
 
 function formatUtcStamp(now: number): string {
   // 2026-11-01T09:08:07.123Z -> 20261101-090807
-  return new Date(now)
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  return new Date(safeNow)
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}Z$/, "")
@@ -77,7 +77,8 @@ function resolveBackupPath(dbPath: string, now: number): string {
 }
 
 async function repairLevelDatabase(dbPath: string): Promise<void> {
-  await levelClassWithRepair.repair(dbPath);
+  const { Level } = await import("level");
+  await (Level as unknown as LevelClassWithRepair).repair(dbPath);
 }
 
 /**
@@ -94,7 +95,7 @@ async function repairLevelDatabase(dbPath: string): Promise<void> {
 export async function recoverCorruptedLevelDb(
   options: LevelDbCorruptionRecoveryOptions
 ): Promise<LevelDbCorruptionRecoveryResult> {
-  const { dbPath } = options;
+  const dbPath = path.resolve(options.dbPath);
   const log = options.log ?? ((message: string) => console.warn(message));
   const repair = options.repair ?? repairLevelDatabase;
   const backupPath = resolveBackupPath(dbPath, (options.now ?? Date.now)());

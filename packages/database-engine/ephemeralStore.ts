@@ -50,8 +50,14 @@ export interface EphemeralStore<T> {
 export function createEphemeralStore<T>(
   options: EphemeralStoreOptions,
 ): EphemeralStore<T> {
-  const maxEntries = Math.max(1, Math.floor(options.maxEntries ?? 1024));
-  const defaultTtlMs = Math.max(1, Math.floor(options.defaultTtlMs));
+  const maxEntries =
+    typeof options.maxEntries === "number" && Number.isFinite(options.maxEntries)
+      ? Math.max(1, Math.floor(options.maxEntries))
+      : 1024;
+  const defaultTtlMs =
+    typeof options.defaultTtlMs === "number" && Number.isFinite(options.defaultTtlMs)
+      ? Math.max(1, Math.floor(options.defaultTtlMs))
+      : 60_000;
   const nowFn = options.now ?? (() => Date.now());
 
   const map = new Map<string, StoredEntry<T>>();

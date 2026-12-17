@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isValidWindowFrame, type DesktopWindowFrame } from "./desktopWindowState";
 
-export const DESKTOP_BROWSER_STATE_FILE = "browser-state.json";
+const DESKTOP_BROWSER_STATE_FILE = "browser-state.json";
 export const DEFAULT_NOLO_BROWSER_URL = "https://www.douyin.com/";
 export const DEFAULT_NOLO_BROWSER_FRAME: DesktopWindowFrame = {
   x: 120,
@@ -11,7 +11,7 @@ export const DEFAULT_NOLO_BROWSER_FRAME: DesktopWindowFrame = {
   height: 820,
 };
 
-export type PersistedBrowserState = {
+type PersistedBrowserState = {
   lastUrl?: string;
   frame?: DesktopWindowFrame;
 };
@@ -28,7 +28,7 @@ export function isPersistableBrowserUrl(url: unknown): url is string {
   }
 }
 
-export function readPersistedBrowserState(channelDir: string): PersistedBrowserState {
+function readPersistedBrowserState(channelDir: string): PersistedBrowserState {
   try {
     const statePath = join(channelDir, DESKTOP_BROWSER_STATE_FILE);
     if (!existsSync(statePath)) return {};

@@ -498,11 +498,3 @@ export function getTokenPlanTemplate(): ApiKeyTemplateConfig {
     "Token Plan provider configuration is unavailable (missing providerRegistry entry: token-plan).",
   );
 }
-
-export function isOAuthAgentSource(sourceKey: string): boolean {
-  return getAgentSourceDescriptor(sourceKey)?.accessVariant === "oauth";
-}
-
-export function isCliAgentSource(sourceKey: string): boolean {
-  return getAgentSourceDescriptor(sourceKey)?.accessVariant === "cli_session";
-}

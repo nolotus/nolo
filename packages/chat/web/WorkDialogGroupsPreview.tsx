@@ -29,7 +29,7 @@ import { runSidebarViewTransition } from "./sidebar/sidebarViewTransitions";
 import { SidebarAppDeleteDialog } from "create/space/SidebarAppDeleteDialog";
 import { UnlinkContentFromSpaceDialog } from "create/space/UnlinkContentFromSpaceDialog";
 import type { HomeScope } from "./homeScopeProjection";
-import { normalizeSpaceId } from "database-engine/spaceLinkAccess";
+import { normalizeSpaceId } from "./sidebar/normalizeSpaceId";
 import { selectOptionalEntities } from "database/dbSlice";
 import { isDeviceLocalSpaceBody, isDeviceLocalOwnerId } from "database/authority/deviceLocal";
 import { createSpaceKey } from "create/space/spaceKeys";
@@ -194,7 +194,6 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   const loading = ownedBusy && !ownedHealthyPending;
   const canLoadMore = ownedHealthyPending || loading;
   const [autoLoadCapReached, setAutoLoadCapReached] = useState(false);
-  const controlLabel = loading ? "正在加载对话…" : "加载更多对话";
   const controlDisabled = loading || !ownedHealthyPending;
   const autoLoadActive = typeof IntersectionObserver !== "undefined" && !autoLoadCapReached && ownedHealthyPending;
   const autoLoadIdentityKey = ownedPages?.identityKey ?? "";
@@ -218,7 +217,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       ? ownedPages.idlePendingSourceCount > 0
       : !ownedBusy
   );
-  const autoLoadSentinelRef = useRef<HTMLDivElement | null>(null);
+  const [autoLoadSentinelEl, setAutoLoadSentinelEl] = useState<HTMLDivElement | null>(null);
   const autoLoadVisibleRef = useRef(false);
   const autoLoadTriggerRef = useRef(loadMoreOwned);
   const autoLoadLastTriggerAtRef = useRef(0);
@@ -229,9 +228,8 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   autoLoadCanLoadMoreRef.current = canLoadMore;
   autoLoadHasIdlePendingRef.current = hasIdlePendingSource;
   useEffect(() => {
-    if (!autoLoadActive) return;
-    const node = autoLoadSentinelRef.current;
-    if (!node) return;
+    if (!autoLoadActive || !autoLoadSentinelEl) return;
+    const node = autoLoadSentinelEl;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     const flush = () => {
@@ -253,11 +251,27 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       timer = setTimeout(() => { flush(); }, wait);
     };
     autoLoadWakeRef.current = schedule;
+    const findScrollRoot = (el: HTMLElement): Element | null => {
+      if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+        return null;
+      }
+      let parent = el.parentElement;
+      while (parent) {
+        const overflowY = window.getComputedStyle(parent).overflowY;
+        if (overflowY === "auto" || overflowY === "scroll") return parent;
+        parent = parent.parentElement;
+      }
+      return null;
+    };
     const observer = new IntersectionObserver((entries) => {
       const visible = entries.some((entry) => entry.isIntersecting);
       autoLoadVisibleRef.current = visible;
-      if (visible) schedule();
-    }, { rootMargin: "240px 0px" });
+      if (visible) {
+        schedule();
+      } else {
+        autoLoadRoundsRef.current = 0;
+      }
+    }, { root: findScrollRoot(node), rootMargin: "240px 0px" });
     observer.observe(node);
     return () => {
       disposed = true;
@@ -266,7 +280,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       if (timer !== undefined) clearTimeout(timer);
       observer.disconnect();
     };
-  }, [autoLoadActive, total]);
+  }, [autoLoadActive, total, autoLoadSentinelEl]);
   useEffect(() => {
     if (autoLoadActive && hasIdlePendingSource && autoLoadVisibleRef.current) {
       autoLoadWakeRef.current?.();
@@ -1064,6 +1078,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
   const renderHierarchy = (
     view: ReturnType<typeof buildWorkDialogHierarchyView>,
     windowKey = "project",
+    footer?: React.ReactNode,
   ) => {
     const runningKeySet = new Set(view.runningRows.map((entry) => entry.row.key));
     const { visibleSections, activeOutsideWindow, remainingCount } = projectWindowedSections(
@@ -1133,6 +1148,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           })}
           </button>
         )}
+        {footer}
       </div>
     );
   };
@@ -1189,6 +1205,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     groupRows: readonly WorkDialogFlatRow[],
     groupSpaceKey?: string | null,
     windowKey = "flat",
+    footer?: React.ReactNode,
   ) => {
     let view = flatHierarchyCache.get(groupRows);
     if (!view) {
@@ -1238,10 +1255,14 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
           })}
         </button>
       )}
+      {footer}
     </div>;
   };
 
-  const renderSpace = (group: (typeof spaceGroups)[number]) => {
+  const renderSpace = (
+    group: (typeof spaceGroups)[number],
+    footer?: React.ReactNode,
+  ) => {
     const groupSpaceKey = normalizeSpaceId(group.spaceId) ?? null;
     const groupWindowKey = `space:${group.spaceId ?? "__unassociated__"}`;
     const fallbackCats =
@@ -1251,9 +1272,10 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
     const record =
       (group.spaceId ? records?.get(group.spaceId) : undefined) ??
       (fallbackCats ? { categories: fallbackCats } : undefined);
-    if (group.directoryUnavailable) return <><p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>{renderFlatHierarchy(group.rows, groupSpaceKey, groupWindowKey)}</>;
+    // 空间目录只是分类元数据；远端暂未返回时静默降级为平铺列表，不在侧边栏刷无样式状态段落。
+    if (group.directoryUnavailable) return renderFlatHierarchy(group.rows, groupSpaceKey, groupWindowKey, footer);
     const hasCategories = Object.values(record?.categories ?? {}).some(category => category?.name?.trim());
-    if (!hasCategories) return renderFlatHierarchy(group.rows, groupSpaceKey, groupWindowKey);
+    if (!hasCategories) return renderFlatHierarchy(group.rows, groupSpaceKey, groupWindowKey, footer);
     const dropEmpty = typeFilter !== "all";
     const activePendingForSpace =
       group.spaceId && pendingCategories?.scope === nameScope
@@ -1267,7 +1289,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       groupWorkDialogsByCategory(group.rows, record, { dropEmpty, keepCategoryIds });
     // 特定类型筛选下，若所有具名分类均为空被隐去、仅剩「未分类」桶，省去多余的一层「未分类」壳直接平铺。
     if (dropEmpty && categories.every(category => category.id === null)) {
-      return renderFlatHierarchy(group.rows, groupSpaceKey, groupWindowKey);
+      return renderFlatHierarchy(group.rows, groupSpaceKey, groupWindowKey, footer);
     }
     const canManage = canManageSpaceCategories({ spaceId: group.spaceId, userId, memberSpaces, record });
     const isInsideThisSpace =
@@ -1284,6 +1306,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
         canEdit={allowCategoryHeaderEdit}
         onCategoryRenamed={handleCategoryRenamed}
         onCategoryDeleted={handleCategoryDeleted}
+        footer={footer}
       >
         {(rows, categoryId) => renderFlatHierarchy(rows, groupSpaceKey, `${groupWindowKey}:cat:${categoryId ?? "__uncat__"}`)}
       </WorkDialogCategoryGroups>
@@ -1345,10 +1368,45 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       ? "暂无已加载的内容。"
       : "暂无已加载的对话。";
 
+  const paginationFooter = canLoadMore ? (
+    autoLoadActive ? (
+      <div
+        ref={setAutoLoadSentinelEl}
+        data-hook="work-dialog-autoload-sentinel"
+        aria-hidden="true"
+      />
+    ) : loading ? (
+      <div
+        data-hook="work-dialog-loading-more"
+        aria-live="polite"
+        style={{
+          padding: "6px 10px",
+          marginTop: 2,
+          color: "var(--textTertiary, rgba(128,128,128,0.75))",
+          fontSize: 11.5,
+          textAlign: "center",
+          userSelect: "none",
+        }}
+      >
+        加载中…
+      </div>
+    ) : (
+      <button
+        type="button"
+        data-hook="work-dialog-load-more"
+        disabled={controlDisabled}
+        onClick={() => loadMoreOwned(true)}
+        className="WorkDialogGroups__loadMoreFallback"
+      >
+        加载更多对话
+      </button>
+    )
+  ) : null;
+
   return <div ref={containerRef} {...containerProps} data-hook="home-work-dialog-list" className="home-work-dialog-list">
     {(homeScope.kind === "all" || isNoSpace) && (
       !showSpaceGroups && !isNoSpace
-        ? (spaceGroups[0] ? renderSpace(spaceGroups[0]) : renderFlatHierarchy([]))
+        ? (spaceGroups[0] ? renderSpace(spaceGroups[0], paginationFooter) : renderFlatHierarchy([], undefined, "flat", paginationFooter))
         : (
           <WorkDialogSpaceGroups
             groups={spaceGroups}
@@ -1359,21 +1417,18 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
             onSelectHomeScope={onSelectHomeScope}
             onSpaceRecordUpdate={handleSpaceRecordUpdate}
             activeRowKey={activeRowKey}
+            footer={paginationFooter}
           >
-            {renderSpace}
+            {(group) => renderSpace(group)}
           </WorkDialogSpaceGroups>
         )
     )}
-    {(homeScope.kind === "all" ? spaceGroups.every(group => group.rows.length === 0) : total === 0) ? <p>{emptyMessage}</p> : homeScope.kind === "project" ? renderHierarchy(hierarchyView, `project:${homeScope.projectId}`) : null}
-    {remoteDirectoryEnabled && remoteRecords && memberSpaces.some(member => { const id = normalizeSpaceId(member.spaceId); if (!id || deviceLocalRecords.has(id)) return false; return !remoteRecords.get(id)?.contents; }) && <p role="status">{t("workspace_directory_unavailable", "空间目录暂不可用，保留已加载内容")}</p>}
+    {(homeScope.kind === "all" ? spaceGroups.every(group => group.rows.length === 0) : total === 0) ? <p>{emptyMessage}</p> : homeScope.kind === "project" ? renderHierarchy(hierarchyView, `project:${homeScope.projectId}`, paginationFooter) : null}
+    {homeScope.kind === "project" && total === 0 && paginationFooter}
     {ownershipFailedKeys.size > 0 && <p role="status" data-hook="work-dialog-ownership-unverified">
       {`有 ${ownershipFailedKeys.size} 条内容的归属未能核实（暂时按不可删除处理，内容不受影响）。`}
       <button type="button" onClick={retryOwnershipEvidence}>重新核实</button>
     </p>}
-    {canLoadMore && <>
-      {autoLoadActive && <div ref={autoLoadSentinelRef} data-hook="work-dialog-autoload-sentinel" aria-hidden="true" />}
-      {!autoLoadActive && <button type="button" disabled={controlDisabled} onClick={() => loadMoreOwned(true)} style={{ width: "100%", padding: "6px 10px", marginTop: 4, borderRadius: 8, border: "1px solid var(--borderLight, rgba(255,255,255,0.12))", background: "transparent", color: "var(--textSecondary, inherit)", fontSize: 12, cursor: controlDisabled ? "default" : "pointer", opacity: controlDisabled ? 0.5 : 0.85 }}>{controlLabel}</button>}
-    </>}
     {activeMenuKey && !activeIsReadOnly && menuAnchorEl && <MenuPopover triggerRef={{ current: menuAnchorEl }} isOpen onOpenChange={(open) => { if (!open) closeMenu(); }} placement="bottom end">
       <SidebarItemMoreMenu
         contentKey={activeMenuKey}

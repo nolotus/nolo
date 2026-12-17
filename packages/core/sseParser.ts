@@ -65,19 +65,23 @@ export async function readSseStream(
 
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  let completedNormally = false;
   try {
     while (!shouldStop?.()) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        completedNormally = true;
+        break;
+      }
       parser.feed(decoder.decode(value, { stream: true }));
     }
-    if (!shouldStop?.()) {
+    if (completedNormally && !shouldStop?.()) {
       const tail = decoder.decode();
       if (tail) parser.feed(tail);
       if (flushTrailing) parser.feed("\n\n");
     }
   } finally {
-    if (shouldStop?.()) await reader.cancel().catch(() => {});
+    if (!completedNormally) await reader.cancel().catch(() => {});
     reader.releaseLock?.();
   }
 }

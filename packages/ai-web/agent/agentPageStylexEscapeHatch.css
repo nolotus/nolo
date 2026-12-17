@@ -24,15 +24,6 @@
   display: none;
 }
 
-/* .manual-agent-create .create-agent-container —— GuidedAgentCreatePage.tsx
- * 保留原因：重置嵌套 AgentForm 容器的最大宽度与边距，跨组件后代选择器 */
-.manual-agent-create .create-agent-container {
-  max-width: 840px;
-  margin: 0 auto;
-  padding: 0;
-  background: transparent;
-}
-
 /* ── 跨组件 / Dialog 内部覆盖：AgentPublishDialog.tsx ── */
 
 /* .agent-publish-dialog .c-dialog —— AgentPublishDialog.tsx
@@ -57,23 +48,6 @@
   }
 }
 
-/* .agent-publish-dialog__price-grid .react-aria-Group, .react-aria-Input —— AgentPublishDialog.tsx
- * 保留原因：react-aria 组件库挂载类名内部布局调整 */
-.agent-publish-dialog__price-grid .react-aria-Group {
-  width: 100%;
-}
-
-.agent-publish-dialog__price-grid .react-aria-Input {
-  min-width: 0;
-  flex: 1;
-}
-
-@media (max-width: 520px) {
-  .agent-publish-dialog__status-card .react-aria-SwitchField {
-    grid-column: 1 / -1;
-  }
-}
-
 /* ── react-aria-Tab 导航与计数选择器：AgentPage.tsx ── */
 
 /* .agent-page__creator-avatar.avatar —— AgentPage.tsx
@@ -90,8 +64,7 @@
     height: 18px;
   }
 
-  .agent-page__avatar,
-.agent-page__avatar-image {
+  .agent-page__avatar-image {
     width: 56px;
     height: 56px;
   }
@@ -157,7 +130,7 @@
   color: var(--primary, #3b82f6) !important;
   border: 1px solid var(--borderAccent, var(--borderLight)) !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease !important;
 }
 
 .agent-page__primary-action:hover:not(:disabled) {
@@ -179,7 +152,7 @@
   background: var(--backgroundHover) !important;
   border: 1px solid var(--borderLight, var(--border)) !important;
   color: var(--textSecondary) !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease !important;
 }
 
 .agent-page__admin-btn:hover:not(:disabled) {
@@ -199,10 +172,6 @@
   .agent-page__primary-action {
     width: 100%;
     min-width: 0;
-  }
-
-  .agent-page__admin-actions button {
-    width: 100% !important;
   }
 }
 
@@ -255,29 +224,7 @@
 
 /* ── 通用类名（外部文件依赖保持）：原 AgentPage ── */
 
-/* .status-badge 系列 —— 被 KanbanBoard.tsx 等引用
- * 保留原因：通用状态徽章类名，外部组件依赖 */
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-full);
-  font-size: var(--fontSize-xs);
-  font-weight: 600;
-}
-
-.status-badge--public {
-  background-color: rgba(16, 185, 129, 0.1);
-  color: var(--success, #10b981);
-}
-
-.status-badge--private {
-  background-color: rgba(107, 114, 128, 0.1);
-  color: var(--textTertiary);
-}
-
-/* .form-group / .form-label / .form-control / .text-area / .form-row-grid —— 被 RechargeModal.tsx / InviteModal.tsx / SpaceSettings.tsx 引用
+/* .form-group / .form-label —— 被 RechargeModal.tsx / InviteModal.tsx 引用
  * 保留原因：通用表单控制类名，外部组件依赖 */
 .form-group {
   display: flex;
@@ -289,99 +236,4 @@
   font-size: var(--fontSize-xs);
   font-weight: 500;
   color: var(--textSecondary);
-}
-
-.form-control {
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--borderSubtle);
-  background-color: var(--backgroundPrimary);
-  color: var(--textPrimary);
-  font-size: var(--fontSize-sm);
-  outline: none;
-  transition: border-color 0.15s ease;
-}
-
-.form-control:focus {
-  border-color: var(--primary);
-}
-
-.text-area {
-  resize: vertical;
-  min-height: 70px;
-}
-
-.form-row-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-3);
-}
-
-/* .settings-section-title / .gate-* / .check-* —— 原 AgentPage 旧弹窗/门禁类名
- * 保留原因：防止历史或外部依赖断裂 */
-.settings-section-title {
-  margin: 0 0 var(--space-1) 0;
-  font-size: var(--fontSize-base);
-  font-weight: 600;
-  color: var(--textPrimary);
-}
-
-.gate-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-weight: 600;
-  font-size: var(--fontSize-base);
-  color: var(--textPrimary);
-}
-
-.gate-summary--success {
-  background-color: rgba(16, 185, 129, 0.08);
-  color: var(--success, #10b981);
-  border: 1px solid rgba(16, 185, 129, 0.2);
-}
-
-.gate-summary--warning {
-  background-color: rgba(245, 158, 11, 0.08);
-  color: var(--warning, #f59e0b);
-  border: 1px solid rgba(245, 158, 11, 0.2);
-}
-
-.check-item-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-1);
-}
-
-.check-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-full);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.check-badge--ok {
-  background-color: rgba(16, 185, 129, 0.1);
-  color: var(--success, #10b981);
-}
-
-.check-badge--fail {
-  background-color: rgba(245, 158, 11, 0.1);
-  color: var(--warning, #f59e0b);
-}
-
-.check-label {
-  font-size: var(--fontSize-sm);
-  color: var(--textPrimary);
-}
-
-.check-detail {
-  font-size: var(--fontSize-xs);
-  color: var(--textTertiary);
-  margin: 0;
 }

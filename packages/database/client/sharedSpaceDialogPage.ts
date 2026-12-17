@@ -36,7 +36,6 @@ const validRecord = (value: unknown): value is SharedSpaceDialogSummary => {
 
 /** 服务端 sharedSpaceDialogPage 的两种 400 用响应体 `error` 字段区分，客户端必须把码带出来供上游分流。 */
 export const SERVICE_ERROR_INVALID_SPACE_ID = "Invalid spaceId";
-export const SERVICE_ERROR_INVALID_PAGE_REQUEST = "Invalid dialog page request";
 
 /**
  * 把 HTTP 失败响应变成带 `status` 与 `code`（响应体 `error` 字段）的错误。

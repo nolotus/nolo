@@ -24,10 +24,6 @@ export const setCachedNetworkState = (state: boolean | null) => {
   cachedNetworkState = state;
 };
 
-export const getCachedNetworkState = (): boolean | null => {
-  return cachedNetworkState;
-};
-
 // 检测是否为 React Native 环境
 const isReactNative = (): boolean => {
   return typeof navigator !== 'undefined' && (navigator as any).product === 'ReactNative';

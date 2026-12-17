@@ -39,24 +39,3 @@ export function hasPlainCodeBlock(nodes: readonly Descendant[]): boolean {
   }
   return false;
 }
-
-/**
- * 收集需要高亮的 code block 所使用的语言（小写）。
- * 后续按需加载 Prism 语言包会用到。
- */
-export function collectCodeBlockLanguages(nodes: readonly Descendant[]): Set<string> {
-  const langs = new Set<string>();
-  const walk = (nodeList: readonly Descendant[]) => {
-    for (let i = 0; i < nodeList.length; i++) {
-      const node = nodeList[i]!;
-      if (!isCustomElement(node)) continue;
-      if (node.type === CodeBlockType && (node as any).preview !== "true") {
-        langs.add(((node as any).language || "plain").toLowerCase());
-      }
-      const children = node.children as Descendant[] | undefined;
-      if (Array.isArray(children)) walk(children);
-    }
-  };
-  walk(nodes);
-  return langs;
-}

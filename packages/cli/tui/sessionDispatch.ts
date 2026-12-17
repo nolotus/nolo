@@ -1,3 +1,6 @@
+import { toErrorMessage } from "core/errorMessage";
+import { validateUnattendedCharterPreflight } from "../../agent-runtime/unattendedCharter";
+import { isSupportedDialogId } from "core/dialogKeyIdentity";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { extractConversationLinks, renderConversationLinks } from "./conversationLinks";
@@ -39,6 +42,9 @@ import { listRunRecords } from "../agentRunControl";
 import { ulid } from "ulid";
 import { renderContextPanel, renderCreditsDebug, renderCreditsSummary, renderKnownAgents, renderTuiHelp } from "./sessionRender";
 import { isLikelySlashCommand, SLASH_COMMANDS, stripImageTokens } from "./sessionInput";
+import { resolveBuiltinSkillEntry } from "ai/skills/builtinSkillRegistry";
+import { formatSkillSlashReference } from "../../agent-runtime/skillSlashReference";
+import type { WorkingModeSkillSlug } from "ai/skills/workingModeSkills";
 import { resolveCliColorEnabled } from "../client/terminalStyles";
 import { resolveAuthGuidanceState } from "../client/authGuidance";
 import type { TuiState, TuiInputResult, ThinkingDisplayMode } from "./sessionTypes";
@@ -81,9 +87,16 @@ export function createInitialTuiState(env: EnvLike = process.env): TuiState {
     asOptionalTrimmedString(env.NOLO_DIALOG_KEY) ??
     (dialogEnvValue?.startsWith("dialog-") ? dialogEnvValue : undefined);
 
+  const resolvedIdentity = resolveAgentModelIdentity({
+    agentKey,
+    agentName,
+    model: asOptionalTrimmedString(env.NOLO_AGENT_MODEL),
+  });
+
   return {
     agentKey,
     agentName,
+    ...(resolvedIdentity.model ? { agentModel: resolvedIdentity.model } : {}),
     dialogId,
     // TUI 会话身份：进程启动 mint 一次，跨轮稳定；owner-required 契约的
     // origin.sessionId 权威来源（dialogId 会随 /new、续聊、picker 变化）。
@@ -162,11 +175,18 @@ function applyAgentSwitch(
     agentName: target.name,
     model: target.model,
   });
+  const resolvedModel =
+    target.model ??
+    resolveAgentModelIdentity({
+      agentKey: target.key,
+      agentName: target.name,
+    }).model;
   return {
     nextState: {
       ...state,
       agentName: target.name,
       agentKey: target.key,
+      agentModel: resolvedModel,
       contextWindow,
       estimatedContextTokens: estimateDefaultCliContextTokens({
         cwd: state.cwd,
@@ -538,7 +558,7 @@ export function handleTuiInput(
       // a local turn (history) in interactive mode and writes it straight out
       // in pipe mode. Returning it here — rather than writing to the stream in
       // the workspace — is what makes /links work while idle.
-      const extracted = extractConversationLinks(historyTurns ?? []);
+      const extracted = extractConversationLinks(historyTurns ?? [], { cwd: state.cwd });
       return {
         nextState: state,
         output: `${renderConversationLinks(extracted, t as never, deps?.linksTarget)}\n`,
@@ -571,12 +591,16 @@ export function handleTuiInput(
       const words = asTrimmedLowercaseString(argText).split(/\s+/).filter(Boolean);
       const grants: { local?: boolean; remote?: boolean } =
         state.permissionGrants ?? {};
-      const stateLine = () =>
-        t(
+      const stateLine = () => {
+        const base = t(
           "autoStateLine",
           grants.local === true ? t("autoStateOnPersisted") : t("autoStateOff"),
           grants.remote === true ? t("autoStateOnPersisted") : t("autoStateOff"),
         );
+        return state.unattendedMode === true
+          ? `${base}\nUnattended charter: on (/auto unattended off)`
+          : base;
+      };
       // 两桶独立：off 用 delete 保持「缺省即 ask」的形状，写盘层据此删键。
       const applyKinds = (kinds: ("local" | "remote")[], on: boolean) => {
         const next: { local?: boolean; remote?: boolean } = { ...grants };
@@ -591,15 +615,45 @@ export function handleTuiInput(
       }
       const [scope, action] = words;
       if (scope === "reset") {
+        const cleared = applyKinds(["local", "remote"], false);
+        delete cleared.unattendedMode;
         return {
-          nextState: applyKinds(["local", "remote"], false),
+          nextState: cleared,
           output: t("autoReset"),
+        };
+      }
+      if (scope === "unattended" && (action === undefined || action === "on" || action === "off")) {
+        const enable = action !== "off";
+        if (enable) {
+          try {
+            validateUnattendedCharterPreflight({
+              workspaceRoot: state.cwd || process.cwd(),
+            });
+          } catch (error) {
+            return {
+              nextState: state,
+              output: toErrorMessage(error),
+            };
+          }
+        }
+        const nextState = { ...state };
+        if (enable) nextState.unattendedMode = true;
+        else delete nextState.unattendedMode;
+        return {
+          nextState,
+          output: enable
+            ? "Unattended charter enabled: interactive modals disabled (workspace writes/cleanup auto-approved; cross-boundary actions soft-denied in <50ms). Disable with `/auto unattended off`."
+            : "Unattended charter disabled.",
         };
       }
       if (scope === "on" || scope === "off") {
         const on = scope === "on";
+        const nextBoth = applyKinds(["local", "remote"], on);
+        if (!on) {
+          delete nextBoth.unattendedMode;
+        }
         return {
-          nextState: applyKinds(["local", "remote"], on),
+          nextState: nextBoth,
           output: t(
             on ? "autoGrantOn" : "autoGrantOff",
             `${t("autoKindLocal")} + ${t("autoKindRemote")}`,
@@ -698,6 +752,7 @@ export function handleTuiInput(
           attachedSkills: [],
           attachedImages: [],
           turnTokens: undefined,
+          activeWorkingMode: undefined,
         },
         output: t("clearingDialog"),
         action: { type: "clear", dialogId: state.dialogId },
@@ -713,6 +768,7 @@ export function handleTuiInput(
           attachedSkills: [],
           attachedImages: [],
           turnTokens: undefined,
+          activeWorkingMode: undefined,
         },
         output: t("startedFreshDialog"),
         action: { type: "clear" },
@@ -856,7 +912,7 @@ export function handleTuiInput(
           action: { type: "pick-dialog" },
         };
       }
-      if (!/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(argText)) {
+      if (!isSupportedDialogId(argText)) {
         return {
           nextState: state,
           output: `"${argText}" ${t("resumeInvalidId")}`,
@@ -1006,6 +1062,61 @@ export function handleTuiInput(
       return {
         nextState: state,
         output: `${t("updateTuiUnknownArg", argText.trim())}\n${t("updateTuiUsage")}`,
+      };
+    }
+    case "/grill":
+    case "/plan":
+    case "/boost":
+    case "/goal": {
+      const modeSlugByCommand: Record<"/grill" | "/plan" | "/boost" | "/goal", WorkingModeSkillSlug> = {
+        "/grill": "grill-me",
+        "/plan": "plan",
+        "/boost": "boost",
+        "/goal": "goal",
+      };
+      const slug = modeSlugByCommand[command];
+      if (command === "/goal" && asTrimmedLowercaseString(argText) === "off") {
+        return {
+          nextState: {
+            ...state,
+            activeWorkingMode: undefined,
+          },
+          output:
+            state.activeWorkingMode?.mode === "goal"
+              ? "已退出目标自治模式（goal）。"
+              : "当前未处于目标自治模式。",
+        };
+      }
+      if (!argText) {
+        const entry = resolveBuiltinSkillEntry(slug);
+        const title = entry?.title ?? slug;
+        const desc = entry?.config.description ?? "";
+        return {
+          nextState: state,
+          output: [
+            `${command} — ${title}`,
+            ...(desc ? [desc] : []),
+            `Usage: ${command} <task>  (or /skill attach ${slug})`,
+          ].join("\n"),
+        };
+      }
+      return {
+        nextState: {
+          ...state,
+          activeWorkingMode: {
+            mode: slug,
+            auto: false,
+            startedAtMs: Date.now(),
+          },
+        },
+        output: "",
+        action: {
+          type: "chat",
+          message: `${formatSkillSlashReference({ source: "builtin", id: slug })} ${argText}`,
+          agentKey: state.agentKey,
+          runtimeMode: state.runtimeMode,
+          ...(state.dialogId ? { continueDialogId: state.dialogId } : {}),
+        },
       };
     }
     case "/transcribe": {

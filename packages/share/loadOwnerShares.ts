@@ -3,6 +3,7 @@ import { shareApi } from "./link";
 import type { ShareSummary } from "./types";
 
 const DEFAULT_OWNER_SHARES_PAGE_SIZE = 200;
+const MAX_OWNER_SHARES_PAGES = 100;
 
 interface OwnerSharesPage {
   data: ShareSummary[];
@@ -57,11 +58,11 @@ const fetchOwnerSharesPage = async ({
     throw new Error(`[owner shares] ${server} responded ${res.status}`);
   }
 
-  const json = await res.json();
+  const json: any = await res.json().catch(() => null);
   return {
-    data: Array.isArray(json.data) ? (json.data as ShareSummary[]) : [],
+    data: Array.isArray(json?.data) ? (json.data as ShareSummary[]) : [],
     nextCursor:
-      typeof json.nextCursor === "string" && json.nextCursor.trim().length > 0
+      typeof json?.nextCursor === "string" && json.nextCursor.trim().length > 0
         ? json.nextCursor
         : undefined,
   };
@@ -81,9 +82,10 @@ const fetchAllOwnerSharesFromServer = async ({
   includeCoverImage: boolean;
 }): Promise<ShareSummary[]> => {
   const collected: ShareSummary[] = [];
+  const seenCursors = new Set<string>();
   let cursor: string | undefined;
 
-  for (;;) {
+  for (let pageCount = 0; pageCount < MAX_OWNER_SHARES_PAGES; pageCount += 1) {
     const page = await fetchOwnerSharesPage({
       server,
       userId,
@@ -93,11 +95,13 @@ const fetchAllOwnerSharesFromServer = async ({
       includeCoverImage,
     });
     collected.push(...page.data);
-    if (!page.nextCursor || page.data.length === 0) {
+    if (!page.nextCursor || page.data.length === 0 || seenCursors.has(page.nextCursor)) {
       return collected;
     }
+    seenCursors.add(page.nextCursor);
     cursor = page.nextCursor;
   }
+  return collected;
 };
 
 export const loadOwnerShares = async ({

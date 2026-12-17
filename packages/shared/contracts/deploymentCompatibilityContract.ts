@@ -16,20 +16,6 @@ const NonEmptyTrimmedString = v.pipe(
   v.minLength(1),
 );
 
-/**
- * Honest compatibility maturity classification.
- * Never collapse contract-only or unimplemented capabilities into "tested".
- */
-export const CompatibilityMaturitySchema = v.picklist([
-  "implemented_and_run",
-  "tested",
-  "contract_only",
-  "not_implemented",
-  "unsupported",
-  "requires_user_config",
-]);
-export type CompatibilityMaturity = v.InferOutput<typeof CompatibilityMaturitySchema>;
-
 export const DeploymentProfileSchema = v.picklist([
   "default_nolo",
   "local_first",
@@ -45,7 +31,6 @@ export const SourceProviderKindSchema = v.picklist([
   "local_workspace",
   "inline_bundle",
 ]);
-export type SourceProviderKind = v.InferOutput<typeof SourceProviderKindSchema>;
 
 export const SourceProviderDescriptorSchema = v.object({
   kind: SourceProviderKindSchema,
@@ -53,7 +38,6 @@ export const SourceProviderDescriptorSchema = v.object({
   /** Optional external remote identifier (never used as logical resource identity). */
   remoteRef: v.optional(NonEmptyTrimmedString),
 });
-export type SourceProviderDescriptor = v.InferOutput<typeof SourceProviderDescriptorSchema>;
 
 /** Dimension 2: Deployment Target */
 export const DeploymentTargetKindSchema = v.picklist([
@@ -65,7 +49,6 @@ export const DeploymentTargetKindSchema = v.picklist([
   "external_ssr",
   "external_worker",
 ]);
-export type DeploymentTargetKind = v.InferOutput<typeof DeploymentTargetKindSchema>;
 
 export const DeploymentTargetDescriptorSchema = v.object({
   kind: DeploymentTargetKindSchema,
@@ -74,7 +57,6 @@ export const DeploymentTargetDescriptorSchema = v.object({
   /** Whether the target can receive scoped capability tokens (never full user session tokens). */
   scopedTokenOnly: v.optional(v.boolean()),
 });
-export type DeploymentTargetDescriptor = v.InferOutput<typeof DeploymentTargetDescriptorSchema>;
 
 /** Dimension 3: Resource Authority */
 export const ResourceAuthorityModeSchema = v.picklist([
@@ -82,7 +64,6 @@ export const ResourceAuthorityModeSchema = v.picklist([
   "nolo_cluster_authority",
   "self_hosted_authority",
 ]);
-export type ResourceAuthorityMode = v.InferOutput<typeof ResourceAuthorityModeSchema>;
 
 export const ResourceAuthoritySchema = v.object({
   /** Canonical http(s) origin of the Authority Server owning the logical resource. */
@@ -101,7 +82,6 @@ export const DeploymentVersionSchema = v.object({
   artifactId: v.optional(NonEmptyTrimmedString),
   deployedAt: v.optional(NonEmptyTrimmedString),
 });
-export type DeploymentVersion = v.InferOutput<typeof DeploymentVersionSchema>;
 
 /**
  * Complete 4-dimension deployment descriptor.
@@ -114,7 +94,6 @@ export const SiteAccessBindingSchema = v.object({
   customDomain: v.optional(NonEmptyTrimmedString),
   isPlatformHost: v.boolean(),
 });
-export type SiteAccessBinding = v.InferOutput<typeof SiteAccessBindingSchema>;
 
 export const DeploymentCompatibilityRecordSchema = v.object({
   appId: NonEmptyTrimmedString,

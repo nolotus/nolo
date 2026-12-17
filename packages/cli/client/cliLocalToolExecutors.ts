@@ -51,6 +51,7 @@ import type {
 } from "./localRuntimeAdapterTypes";
 import type { HybridRecordStore } from "./hybridRecordStore";
 import { buildServerPlatformToolExecutors } from "./cliServerPlatformToolExecutors";
+import { buildCliRemoteSkillLayers } from "./remoteSkillLayers";
 import {
   createCliControlAgentRunExecutor,
   createCliStartAgentRunExecutor,
@@ -316,6 +317,8 @@ export function buildLocalToolExecutors(args: {
   readXhsProfile?: ReadToolFn;
   commandTimeoutMs?: number;
   commandOutputLimit?: number;
+  deniedEnvVars?: readonly string[];
+  deniedAgentPatterns?: readonly string[];
   /** Reused for external-file-access prompts (same PermissionRequest shape). */
   confirmDestructiveAction?: (request: PermissionRequest) => Promise<import("../../agent-runtime/actionGate").HostConfirmDecision>;
   /** Interactive choice dialog for ask_user; absent in headless/CI mode. */
@@ -372,6 +375,9 @@ export function buildLocalToolExecutors(args: {
       workspaceRoot: args.workspaceRoot,
       commandTimeoutMs: args.commandTimeoutMs,
       commandOutputLimit: args.commandOutputLimit,
+      ...(args.deniedEnvVars && args.deniedEnvVars.length > 0
+        ? { deniedEnvVars: [...args.deniedEnvVars] }
+        : {}),
       ...(args.confirmDestructiveAction
         ? {
             // 边界换算：文件访问确认只关心「批没批」，宿主代执行（hostResult）
@@ -409,7 +415,17 @@ export function buildLocalToolExecutors(args: {
     // loadSkill resolves SKILL.md from the agent's workspace root (local-fs,
     // no `nolo` CLI subcommand), so it is wired here instead of inside
     // buildCliWorkspaceToolExecutors.
-    loadSkill: buildLoadSkillExecutor({ cwd: args.workspaceRoot, agentSkillSource: args.agentSkillSource, resolveAgentSkillSource: args.resolveAgentSkillSource }),
+    // REV-001：有服务端身份时注入真实的 Space / Personal 远端层；
+    // 无 serverUrl/authToken（本地模式、未登录）时为空对象 → 只用 Project + Builtin。
+    loadSkill: buildLoadSkillExecutor({
+      cwd: args.workspaceRoot,
+      agentSkillSource: args.agentSkillSource,
+      resolveAgentSkillSource: args.resolveAgentSkillSource,
+      remoteSkillLayers: buildCliRemoteSkillLayers({
+        env: args.env,
+        fetchImpl: args.fetchImpl,
+      }),
+    }),
     read_x_post: async (call: any) => {
       const parsedArgs = (() => {
         try {
@@ -564,6 +580,13 @@ export function buildLocalToolExecutors(args: {
     // agent-orchestration 能力包：startAgentRun / controlAgentRun 本地 --bg 执行器
     // （复用 ~/.nolo/runs/ 注册表，MED-1 修复）。
     startAgentRun: createCliStartAgentRunExecutor({
+      source: { parentDialogId: args.sourceParentDialogId, agentKey: args.agentKey },
+      ...(args.deniedEnvVars && args.deniedEnvVars.length > 0
+        ? { deniedEnvVars: [...args.deniedEnvVars] }
+        : {}),
+      ...(args.deniedAgentPatterns && args.deniedAgentPatterns.length > 0
+        ? { deniedAgentPatterns: [...args.deniedAgentPatterns] }
+        : {}),
       shellApprovalHostForAgent: args.shellApprovalHostForAgent,
       mcpApprovalHostForAgent: args.mcpApprovalHostForAgent,
       ...pickAgentRunResolverDeps(args),

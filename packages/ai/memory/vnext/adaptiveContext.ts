@@ -180,9 +180,15 @@ export const buildAdaptiveMemoryContext = async (input: {
       "An empty inspectRefs array means stop at the recalled State/Entity layer.",
     ].join("\n"),
   });
+  const normalizedTimeoutMs =
+    typeof input.timeoutMs === "number" &&
+    Number.isFinite(input.timeoutMs) &&
+    input.timeoutMs > 0
+      ? Math.min(2_147_483_647, Math.floor(input.timeoutMs))
+      : undefined;
   const planningResult = await input.provider.complete(
     request.messages,
-    input.timeoutMs ? { timeoutMs: input.timeoutMs } : undefined,
+    normalizedTimeoutMs !== undefined ? { timeoutMs: normalizedTimeoutMs } : undefined,
   );
 
   const plan = parseInspectPlan(planningResult.content);

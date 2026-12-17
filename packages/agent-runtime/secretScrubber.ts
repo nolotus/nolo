@@ -136,26 +136,51 @@ export function scrubSecrets(text: string): {
 /**
  * 递归清洗任意结构（如 Tool Metadata、JSON 字典、嵌套列表）中的敏感信息。
  */
-export function scrubObjectSecrets<T>(val: T): T {
+function scrubObjectSecretsInternal<T>(val: T, seen: WeakMap<object, unknown>): T {
   if (val === null || val === undefined) return val;
 
   if (typeof val === "string") {
     return scrubSecrets(val).cleaned as unknown as T;
   }
 
+  if (typeof val !== "object") return val;
+
+  // 不清洗 Blob、Buffer/TypedArray、Date、RegExp 等特殊实例
+  if (
+    val instanceof Date ||
+    val instanceof RegExp ||
+    ArrayBuffer.isView(val) ||
+    (typeof Blob !== "undefined" && val instanceof Blob)
+  ) {
+    return val;
+  }
+
+  if (seen.has(val as object)) {
+    return seen.get(val as object) as T;
+  }
+
   if (Array.isArray(val)) {
-    return val.map((item) => scrubObjectSecrets(item)) as unknown as T;
-  }
-
-  if (typeof val === "object") {
-    // 不清洗 Blob、Buffer、Date 等特殊实例
-    if (val instanceof Date || val instanceof RegExp) return val;
-    const result: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      result[k] = scrubObjectSecrets(v);
+    const out: unknown[] = [];
+    seen.set(val, out);
+    for (const item of val) {
+      out.push(scrubObjectSecretsInternal(item, seen));
     }
-    return result as unknown as T;
+    return out as unknown as T;
   }
 
-  return val;
+  const result: Record<string, unknown> = {};
+  seen.set(val as object, result);
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    Object.defineProperty(result, k, {
+      value: scrubObjectSecretsInternal(v, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return result as unknown as T;
+}
+
+export function scrubObjectSecrets<T>(val: T): T {
+  return scrubObjectSecretsInternal(val, new WeakMap<object, unknown>());
 }

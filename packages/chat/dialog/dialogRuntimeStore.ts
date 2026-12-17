@@ -11,6 +11,8 @@
 
 import { useSyncExternalStore } from "react";
 
+import { safeNonNegativeFinite } from "./dialogNumberUtils";
+
 import {
   GLOBAL_DIALOG_RUNTIME_KEY,
   type DialogTurnPhase,
@@ -422,7 +424,10 @@ export function removeActiveController(
 ) {
   const normalized =
     typeof payload === "string" ? { messageId: payload } : payload;
-  const runtime = ensureDialogRuntimeState(normalized.dialogKey);
+  const runtime = runtimeByKey[resolveDialogRuntimeKey(normalized.dialogKey)];
+  if (!runtime || !(normalized.messageId in runtime.activeControllers)) {
+    return action("dialogRuntime/removeActiveController", normalized);
+  }
   delete runtime.activeControllers[normalized.messageId];
   notify();
   return action("dialogRuntime/removeActiveController", normalized);
@@ -450,14 +455,17 @@ export function enqueueUserInput(
   const normalized =
     typeof payload === "string" ? { text: payload } : payload;
   const runtime = ensureDialogRuntimeState(normalized.dialogKey);
-  runtime.pendingUserInputQueue.push(normalized.text);
+  runtime.pendingUserInputQueue = [...runtime.pendingUserInputQueue, normalized.text];
   notify();
   return action("dialogRuntime/enqueueUserInput", normalized);
 }
 
 export function dequeueUserInput(payload?: { dialogKey?: string }) {
-  const runtime = ensureDialogRuntimeState(payload?.dialogKey);
-  runtime.pendingUserInputQueue.shift();
+  const runtime = runtimeByKey[resolveDialogRuntimeKey(payload?.dialogKey)];
+  if (!runtime || runtime.pendingUserInputQueue.length === 0) {
+    return action("dialogRuntime/dequeueUserInput", payload);
+  }
+  runtime.pendingUserInputQueue = runtime.pendingUserInputQueue.slice(1);
   notify();
   return action("dialogRuntime/dequeueUserInput", payload);
 }
@@ -480,12 +488,15 @@ export function clearPendingUserInputQueue(
 
 export function tokenUsageLiveUpdate(payload: LiveTokenUsagePayload) {
   const runtime = ensureDialogRuntimeState(payload.dialogKey);
-  if (payload.input_tokens > 0) {
-    runtime.lastProviderInput = { inputTokens: payload.input_tokens, observedAt: Date.now() };
+  const inputTokens = safeNonNegativeFinite(payload.input_tokens);
+  const outputTokens = safeNonNegativeFinite(payload.output_tokens);
+  const cost = safeNonNegativeFinite(payload.cost);
+  if (inputTokens > 0) {
+    runtime.lastProviderInput = { inputTokens, observedAt: Date.now() };
   }
-  runtime.tokens.inputTokens += payload.input_tokens;
-  runtime.tokens.outputTokens += payload.output_tokens;
-  runtime.tokens.totalCost += payload.cost ?? 0;
+  runtime.tokens.inputTokens += inputTokens;
+  runtime.tokens.outputTokens += outputTokens;
+  runtime.tokens.totalCost += cost;
   notify();
   return action("dialogRuntime/tokenUsageLiveUpdate", payload);
 }
@@ -518,22 +529,25 @@ export function applyUpdateTokensFulfilled(payload: {
   const observedAt = payload.observedAt ?? Date.now();
   // Billing fulfillment may replay earlier calls after the latest live usage.
   // Compare per-call timestamps, not whether this dialog ever had live usage.
+  const inputTokens = safeNonNegativeFinite(payload.input_tokens);
+  const outputTokens = safeNonNegativeFinite(payload.output_tokens);
+  const cost = safeNonNegativeFinite(payload.cost);
   if (payload.authoritative !== false &&
-      typeof payload.input_tokens === "number" && payload.input_tokens > 0 &&
+      inputTokens > 0 &&
       (!runtime.lastProviderInput || observedAt > runtime.lastProviderInput.observedAt)) {
-    runtime.lastProviderInput = { inputTokens: payload.input_tokens, observedAt };
+    runtime.lastProviderInput = { inputTokens, observedAt };
   }
   runtime.tokens.inputTokens = Math.max(
     0,
-    runtime.tokens.inputTokens - (payload.input_tokens ?? 0)
+    runtime.tokens.inputTokens - inputTokens
   );
   runtime.tokens.outputTokens = Math.max(
     0,
-    runtime.tokens.outputTokens - (payload.output_tokens ?? 0)
+    runtime.tokens.outputTokens - outputTokens
   );
   runtime.tokens.totalCost = Math.max(
     0,
-    runtime.tokens.totalCost - (payload.cost ?? 0)
+    runtime.tokens.totalCost - cost
   );
   notify();
 }
@@ -573,9 +587,12 @@ export function abortActiveControllers(args?: {
   dialogKey?: string;
   all?: boolean;
 }): void {
+  const target = runtimeByKey[resolveDialogRuntimeKey(args?.dialogKey)];
   const runtimes: DialogRuntimeState[] = args?.all
     ? Object.values(runtimeByKey)
-    : [ensureDialogRuntimeState(args?.dialogKey)];
+    : target
+      ? [target]
+      : [];
   runtimes.forEach((runtime) => {
     Object.values(runtime.activeControllers).forEach((controller) =>
       controller.abort()
@@ -760,7 +777,7 @@ export function resetDialogRuntimeStoreForTests(): void {
 }
 
 export function getDialogProviderInput(dialogKey?: string | null) {
-  return ensureDialogRuntimeState(dialogKey).lastProviderInput;
+  return getDialogRuntimeState(dialogKey).lastProviderInput;
 }
 
 export function useDialogProviderInput(dialogKey?: string | null) {

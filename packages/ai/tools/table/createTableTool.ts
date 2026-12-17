@@ -7,6 +7,7 @@ import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedNonEmptyStringArray } from "core/stringArray";
 import { createTable } from "render/table/tableStore";
 import { SEPARATOR } from "database/keys";
+import { toPreviewJson } from "./toolShared";
 
 type ColumnType =
     | "text"
@@ -65,16 +66,6 @@ const parseMetaKey = (dbKey: string): { tenantId: string; tableId: string } => {
     const tenantId = parts[1];
     const tableId = parts.slice(2).join(SEPARATOR);
     return { tenantId, tableId };
-};
-
-const toPreviewJson = (value: unknown, maxLength = 400): string => {
-    try {
-        const json = JSON.stringify(value, null, 2);
-        if (json.length <= maxLength) return json;
-        return `${json.slice(0, maxLength)}\n…(已截断)…`;
-    } catch {
-        return "[无法序列化为 JSON]";
-    }
 };
 
 /**

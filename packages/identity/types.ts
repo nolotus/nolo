@@ -9,6 +9,8 @@ export interface IdentityUser {
   publicKey?: string;
   tokenVersion?: number;
   balance?: number;
+  proExpiresAt?: number;
+  ultraExpiresAt?: number;
   gptProAccess?: {
     status?: string;
     requiredRechargeAmount?: number;
@@ -16,6 +18,7 @@ export interface IdentityUser {
     source?: string;
     sourceTxId?: string;
     grantedAt?: number;
+    expiresAt?: number;
     updatedAt?: number;
   };
 }

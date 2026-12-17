@@ -29,6 +29,7 @@ export const fetchMessages = async (
     beforeKey?: string | null;
     throwOnError?: boolean;
     includeDeleted?: boolean;
+    tombstoneKeys?: Set<string>;
   } = {}
 ): Promise<MessageWithKey[]> => {
   const {
@@ -36,6 +37,7 @@ export const fetchMessages = async (
     beforeKey = null,
     throwOnError = false,
     includeDeleted = false,
+    tombstoneKeys,
   } = options;
 
   // --- 输入验证 ---
@@ -50,13 +52,15 @@ export const fetchMessages = async (
   // --- 准备查询 ---
   const messages: MessageWithKey[] = [];
   const { start, end } = dialogMessageRange(dialogId);
+  const boundedLimit = isUnboundedMessageLimit(limit) ? null : Math.floor(limit!);
 
   const iteratorOptions: any = {
     // TODO: 替换为具体的迭代器选项类型
     gte: start,
     reverse: true, // 总是从新到旧获取
-    // 默认不限条数；仅在显式正数 limit 时分页（load older）。
-    ...(isUnboundedMessageLimit(limit) ? {} : { limit: Math.floor(limit!) }),
+    // 不把 limit 下推给底层迭代器：热库里可能存在 tombstone（例如删除冷消息后写入的墓碑），
+    // 若下推给迭代器会导致 tombstone 占满 limit 配额并提前截断，漏掉更早的活消息或冷消息。
+    // 改为在循环内按有效返回条数达到 boundedLimit 后 break。
   };
 
   if (beforeKey) {
@@ -89,13 +93,19 @@ export const fetchMessages = async (
           }
         });
       }
-      if (!includeDeleted && isTombstoneRecord(value)) {
-        continue;
+      if (isTombstoneRecord(value)) {
+        tombstoneKeys?.add(String(key));
+        if (!includeDeleted) {
+          continue;
+        }
       }
       // 基本数据校验
       if (isRecord(value) && value.id && value.createdAt) {
         // **关键: 将数据库 key 作为 _key 附加到消息对象上**
         messages.push({ ...(value as unknown as Message), _key: key });
+        if (boundedLimit !== null && messages.length >= boundedLimit) {
+          break;
+        }
       }
     }
 

@@ -6,11 +6,16 @@ import {
   chmodSync,
   writeFileSync,
   openSync,
+  writeSync,
   closeSync,
   unlinkSync,
+  statSync,
+  fstatSync,
 } from "fs";
 import { dirname, join, resolve } from "path";
 import { homedir } from "os";
+
+const STALE_LOCK_MS = 30_000;
 
 /**
  * Canonical credential location: `$NOLO_HOME/credentials` when NOLO_HOME is set
@@ -24,7 +29,7 @@ export function resolveCredentialsDir(env: NodeJS.ProcessEnv = process.env): str
 
 export function getSecretsFilePath(): string {
   const override = process.env.NOLO_SECRETS_FILE;
-  if (override && override.trim()) return override;
+  if (override && override.trim()) return override.trim();
   return join(resolveCredentialsDir(), "secrets.json");
 }
 
@@ -50,7 +55,7 @@ export class SecretHasNoEnvMappingError extends Error {
 }
 
 /** Creates the directory when missing and secures only directories this module created. */
-function ensureDirectorySecured(dirPath: string): void {
+export function ensureDirectorySecured(dirPath: string): void {
   if (existsSync(dirPath)) return;
   mkdirSync(dirPath, { recursive: true, mode: 0o700 });
   try {
@@ -101,19 +106,46 @@ export function readSecretsForRead(): SecretsReadResult {
   }
 }
 
-function writeSecretsData(data: Record<string, unknown>): void {
-  const filePath = getSecretsFilePath();
+export function writeJsonFileAtomically(
+  filePath: string,
+  tempPrefix: string,
+  data: unknown,
+): void {
   const dir = dirname(filePath);
   ensureDirectorySecured(dir);
 
-  const tempPath = join(dir, `.secrets-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
-  writeFileSync(tempPath, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+  const tempPath = join(
+    dir,
+    `${tempPrefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
+  );
+  let renamed = false;
   try {
-    chmodSync(tempPath, 0o600);
-  } catch {
-    // best-effort
+    writeFileSync(tempPath, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+    try {
+      chmodSync(tempPath, 0o600);
+    } catch {
+      // best-effort
+    }
+    renameSync(tempPath, filePath);
+    renamed = true;
+    try {
+      chmodSync(filePath, 0o600);
+    } catch {
+      // best-effort
+    }
+  } finally {
+    if (!renamed) {
+      try {
+        unlinkSync(tempPath);
+      } catch {
+        // temp file may not have been created or was already removed
+      }
+    }
   }
-  renameSync(tempPath, filePath);
+}
+
+function writeSecretsData(data: Record<string, unknown>): void {
+  writeJsonFileAtomically(getSecretsFilePath(), ".secrets", data);
 }
 
 /**
@@ -131,19 +163,124 @@ function sleepSync(ms: number): void {
   }
 }
 
-function withSecretsLock<T>(fn: () => T): T {
-  const lockPath = `${getSecretsFilePath()}.lock`;
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // EPERM means the process exists under a different user; treat it as alive.
+    return code === "EPERM";
+  }
+}
+
+function parseLockPid(raw: string): number | null {
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as { pid?: unknown };
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.pid === "number" &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0
+    ) {
+      return parsed.pid;
+    }
+  } catch {
+    // lock file may still be mid-write or legacy empty format
+  }
+  return null;
+}
+
+/**
+ * Attempts to reclaim a stale lock file left behind by a crashed process (dead PID
+ * or mtime older than `staleThresholdMs`). Re-verifies inode/dev/mtime and contents
+ * right before unlinking so a freshly replaced lock owned by another writer is not deleted.
+ */
+function tryReclaimStaleLock(lockPath: string, staleThresholdMs: number): boolean {
+  let initialStat;
+  try {
+    initialStat = statSync(lockPath);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+
+  let raw: string;
+  try {
+    raw = readFileSync(lockPath, "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+
+  const pid = parseLockPid(raw);
+  const pidDead = pid !== null && !isProcessAlive(pid);
+  const mtimeExpired = Date.now() - initialStat.mtimeMs >= staleThresholdMs;
+
+  if (!pidDead && !mtimeExpired) {
+    return false;
+  }
+
+  try {
+    const currentStat = statSync(lockPath);
+    if (
+      currentStat.ino !== initialStat.ino ||
+      currentStat.dev !== initialStat.dev ||
+      currentStat.mtimeMs !== initialStat.mtimeMs
+    ) {
+      return false;
+    }
+    if (readFileSync(lockPath, "utf8") !== raw) {
+      return false;
+    }
+    unlinkSync(lockPath);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+export function withExclusiveFileLock<T>(
+  options: { lockPath: string; label: string; timeoutMs?: number },
+  fn: () => T,
+): T {
+  const { lockPath, label, timeoutMs = 1000 } = options;
   ensureDirectorySecured(dirname(lockPath));
-  const deadline = Date.now() + 1000;
+  const deadline = Date.now() + timeoutMs;
   let fd: number | null = null;
+  let ownStat: { dev: number; ino: number } | null = null;
   for (;;) {
     try {
       fd = openSync(lockPath, "wx", 0o600);
+      try {
+        writeSync(
+          fd,
+          JSON.stringify({ pid: process.pid, createdAt: Date.now() }),
+        );
+        ownStat = fstatSync(fd);
+      } catch (writeErr) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore
+        }
+        fd = null;
+        try {
+          unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+        throw writeErr;
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (tryReclaimStaleLock(lockPath, STALE_LOCK_MS) && Date.now() <= deadline) {
+        continue;
+      }
       if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for the secrets lock: ${lockPath}`);
+        throw new Error(`timed out waiting for the ${label} lock: ${lockPath}`);
       }
       sleepSync(20);
     }
@@ -152,14 +289,32 @@ function withSecretsLock<T>(fn: () => T): T {
     return fn();
   } finally {
     if (fd !== null) {
-      closeSync(fd);
       try {
-        unlinkSync(lockPath);
+        if (ownStat) {
+          const currentStat = statSync(lockPath);
+          if (currentStat.ino === ownStat.ino && currentStat.dev === ownStat.dev) {
+            unlinkSync(lockPath);
+          }
+        } else {
+          unlinkSync(lockPath);
+        }
       } catch {
-        // another writer already removed it
+        // another writer already removed or replaced it
+      }
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
       }
     }
   }
+}
+
+function withSecretsLock<T>(fn: () => T): T {
+  return withExclusiveFileLock(
+    { lockPath: `${getSecretsFilePath()}.lock`, label: "secrets", timeoutMs: 1000 },
+    fn,
+  );
 }
 
 export function listSecretNames(): string[] {

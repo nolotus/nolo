@@ -116,12 +116,6 @@ export const agentPickerControlStyles = stylex.create({
     backgroundColor: "color-mix(in srgb, var(--primary) 8%, transparent)",
     color: "var(--primary)",
   },
-  /* 存量规则：当前 TSX 未渲染 .agent-picker__item-icon 元素，1:1 保留 */
-  itemIcon: {
-    display: "inline-flex",
-    flexShrink: 0,
-    color: "var(--textSecondary)",
-  },
   /* 来源层 badge：收藏★ / 我的 user / 广场 bot / 默认 zap */
   badge: {
     display: "inline-flex",

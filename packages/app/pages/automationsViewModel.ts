@@ -2,6 +2,7 @@ import { describeAutomationTrigger } from "ai-web/agent/agentDisplayUtils";
 
 export const AUTOMATION_FILTER_TABS = [
   "all",
+  "active",
   "scheduled",
   "email",
   "paused",
@@ -48,6 +49,7 @@ export interface GlobalAutomationItem {
   executorMode?: "specified_agent" | "default_nolo" | string;
   fallbackToDefault?: boolean;
   instruction?: string;
+  requiredToolNames?: string[];
   trigger?: AutomationTriggerSummary;
   timezone?: string;
   executionTarget?: AutomationExecutionTargetSummary;
@@ -112,6 +114,10 @@ export function isAutomationFailed(item: GlobalAutomationItem): boolean {
   return item.runStatus === "failed" || Boolean(extractAutomationErrorText(item.lastRunError));
 }
 
+export function isAutomationActive(item: GlobalAutomationItem): boolean {
+  return item.status === "active";
+}
+
 export function isAutomationScheduled(item: GlobalAutomationItem): boolean {
   return item.trigger?.type === "cron" || item.trigger?.type === "once";
 }
@@ -122,6 +128,13 @@ export function isAutomationEmail(item: GlobalAutomationItem): boolean {
 
 export function isAutomationPaused(item: GlobalAutomationItem): boolean {
   return item.status === "paused";
+}
+
+export function isAutomationInactiveHistory(item: GlobalAutomationItem): boolean {
+  return (
+    !isAutomationFailed(item) &&
+    (item.status === "paused" || item.status === "completed" || item.status === "cancelled")
+  );
 }
 
 export function resolveNextWakeAt(item: GlobalAutomationItem): number | undefined {
@@ -158,6 +171,8 @@ export function matchesAutomationFilter(
   switch (filter) {
     case "all":
       return true;
+    case "active":
+      return isAutomationActive(item);
     case "scheduled":
       return isAutomationScheduled(item);
     case "email":
@@ -169,23 +184,65 @@ export function matchesAutomationFilter(
   }
 }
 
+export function matchesAutomationSearch(
+  item: GlobalAutomationItem,
+  query: string,
+  agentLabel?: string,
+): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  const haystacks = [item.name, item.instruction, agentLabel, item.agentKey];
+  return haystacks.some(
+    (value) => typeof value === "string" && value.toLowerCase().includes(normalized),
+  );
+}
+
 export function countAutomationsByFilter(
   items: readonly GlobalAutomationItem[],
 ): Record<AutomationFilterTab, number> {
   const counts: Record<AutomationFilterTab, number> = {
     all: items.length,
+    active: 0,
     scheduled: 0,
     email: 0,
     paused: 0,
     failed: 0,
   };
   for (const item of items) {
+    if (isAutomationActive(item)) counts.active += 1;
     if (isAutomationScheduled(item)) counts.scheduled += 1;
     if (isAutomationEmail(item)) counts.email += 1;
     if (isAutomationPaused(item)) counts.paused += 1;
     if (isAutomationFailed(item)) counts.failed += 1;
   }
   return counts;
+}
+
+/**
+ * Partition sorted automations for the default "all" overview into three clear
+ * user-facing tiers:
+ * - attention: failed automations that need user action
+ * - running: active healthy automations currently working for the user
+ * - inactive: paused/completed/cancelled history collapsed out of the way
+ */
+export function partitionAutomationsForOverview(items: readonly GlobalAutomationItem[]): {
+  attention: GlobalAutomationItem[];
+  running: GlobalAutomationItem[];
+  inactive: GlobalAutomationItem[];
+} {
+  const attention: GlobalAutomationItem[] = [];
+  const running: GlobalAutomationItem[] = [];
+  const inactive: GlobalAutomationItem[] = [];
+  for (const item of items) {
+    if (isAutomationFailed(item)) {
+      attention.push(item);
+    } else if (isAutomationInactiveHistory(item)) {
+      inactive.push(item);
+    } else {
+      running.push(item);
+    }
+  }
+  return { attention, running, inactive };
 }
 
 /**
@@ -240,10 +297,131 @@ export function formatTriggerKind(
   return "unknown";
 }
 
+const WEEKDAY_LABELS: Record<number, string> = {
+  0: "日",
+  1: "一",
+  2: "二",
+  3: "三",
+  4: "四",
+  5: "五",
+  6: "六",
+  7: "日",
+};
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function parseIntInRange(raw: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+function parseClockTimes(minuteField: string, hourField: string): string | null {
+  const minute = parseIntInRange(minuteField, 0, 59);
+  if (minute === null) return null;
+  const hourParts = hourField.split(",");
+  const hours: number[] = [];
+  for (const part of hourParts) {
+    const h = parseIntInRange(part.trim(), 0, 23);
+    if (h === null) return null;
+    hours.push(h);
+  }
+  if (hours.length === 0) return null;
+  return hours.map((h) => `${pad2(h)}:${pad2(minute)}`).join("、");
+}
+
+/**
+ * Format common 5-field cron expressions into concise Chinese natural language,
+ * falling back to `定时 <expression>` for uncommon schedules.
+ */
+export function formatHumanCron(expression: string): string {
+  const trimmed = expression.trim();
+  const fields = trimmed.split(/\s+/);
+  if (fields.length !== 5) return `定时 ${trimmed}`;
+  const [minF, hourF, domF, monF, dowF] = fields;
+
+  if (monF === "*") {
+    // */N * * * * -> 每 N 分钟
+    if (domF === "*" && dowF === "*" && hourF === "*" && minF.startsWith("*/")) {
+      const step = parseIntInRange(minF.slice(2), 1, 59);
+      if (step !== null) return step === 1 ? "每分钟" : `每 ${step} 分钟`;
+    }
+    // 0 */N * * * -> 每 N 小时
+    if (domF === "*" && dowF === "*" && minF === "0" && hourF.startsWith("*/")) {
+      const step = parseIntInRange(hourF.slice(2), 1, 23);
+      if (step !== null) return step === 1 ? "每小时" : `每 ${step} 小时`;
+    }
+    const clockTimes = parseClockTimes(minF, hourF);
+    if (clockTimes) {
+      // M H * * * -> 每天 HH:MM
+      if (domF === "*" && dowF === "*") {
+        return `每天 ${clockTimes}`;
+      }
+      // M H * * 1-5 -> 工作日 HH:MM
+      if (domF === "*" && dowF === "1-5") {
+        return `工作日 ${clockTimes}`;
+      }
+      // M H * * 1,3,5 -> 每周一、三、五 HH:MM
+      if (domF === "*" && dowF !== "*") {
+        const dowParts = dowF.split(",");
+        const labels: string[] = [];
+        let ok = true;
+        for (const p of dowParts) {
+          const d = parseIntInRange(p.trim(), 0, 7);
+          if (d === null || !WEEKDAY_LABELS[d]) {
+            ok = false;
+            break;
+          }
+          const lbl = WEEKDAY_LABELS[d];
+          if (!labels.includes(lbl)) labels.push(lbl);
+        }
+        if (ok && labels.length > 0) {
+          return `每周${labels.join("、")} ${clockTimes}`;
+        }
+      }
+      // M H D * * -> 每月 D 日 HH:MM
+      if (dowF === "*" && domF !== "*") {
+        const day = parseIntInRange(domF, 1, 31);
+        if (day !== null) {
+          return `每月 ${day} 日 ${clockTimes}`;
+        }
+      }
+    }
+  }
+  return `定时 ${trimmed}`;
+}
+
 export function describeGlobalAutomationTrigger(
   trigger?: AutomationTriggerSummary,
 ): string {
+  if (trigger?.type === "cron" && typeof trigger.expression === "string" && trigger.expression.trim()) {
+    return formatHumanCron(trigger.expression);
+  }
   return describeAutomationTrigger(trigger);
+}
+
+export function formatTriggerTechnicalTitle(
+  trigger?: AutomationTriggerSummary,
+): string | undefined {
+  if (trigger?.type === "cron" && typeof trigger.expression === "string" && trigger.expression.trim()) {
+    const tz = typeof trigger.timezone === "string" && trigger.timezone.trim()
+      ? ` (${trigger.timezone.trim()})`
+      : "";
+    return `cron ${trigger.expression.trim()}${tz}`;
+  }
+  return undefined;
+}
+
+export function buildAutomationAdjustChatPath(
+  item: Pick<GlobalAutomationItem, "name" | "trigger">,
+  agentLabel: string,
+): string {
+  const name = item.name?.trim() || "未命名自动化";
+  const triggerText = describeGlobalAutomationTrigger(item.trigger);
+  const prompt = `请帮我调整自动化「${name}」（当前执行者：${agentLabel}，触发：${triggerText}）：`;
+  return `/chat?prompt=${encodeURIComponent(prompt)}`;
 }
 
 export function canToggleAutomationStatus(item: GlobalAutomationItem): boolean {
@@ -258,18 +436,27 @@ export function canRunAutomationNow(item: GlobalAutomationItem): boolean {
   );
 }
 
+function isSafeRelativeAppPath(path: string): boolean {
+  return path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\");
+}
+
 export function resolveAppRelativePath(
   urlOrPath: string | undefined | null,
   fallbackPath?: string,
 ): string | undefined {
   if (urlOrPath && urlOrPath.trim()) {
     const trimmed = urlOrPath.trim();
-    if (trimmed.startsWith("/")) return trimmed;
-    try {
-      const parsed = new URL(trimmed);
-      return `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
-    } catch {
-      // fall through to fallback
+    if (isSafeRelativeAppPath(trimmed)) return trimmed;
+    if (!trimmed.startsWith("/")) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          const relative = `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
+          if (isSafeRelativeAppPath(relative)) return relative;
+        }
+      } catch {
+        // fall through to fallback
+      }
     }
   }
   return fallbackPath;

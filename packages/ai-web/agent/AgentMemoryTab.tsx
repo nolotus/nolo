@@ -4,7 +4,7 @@ import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 // "这个 Agent 记得你什么"：按 agent subject 列出当前用户的记忆，
 // 支持单条删除和全部清除。隐私入口：用户可见、可删。
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import { Brain as LuBrain, Plus as LuPlus, RefreshCw as LuRefreshCw, Trash2 as LuTrash2 } from "lucide-react";
 import { toast } from "app-contracts/toast";
@@ -90,10 +90,25 @@ const AgentMemoryTab: React.FC<AgentMemoryTabProps> = ({ agentId, agentKey }) =>
 
   const canManage = Boolean(token && serverBase && subjectKeys.length > 0);
 
+  const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
+  }, []);
+
   const postJson = useCallback(
-    async (path: string, body: Record<string, unknown>) => {
+    async (path: string, body: Record<string, unknown>, signal?: AbortSignal) => {
       const res = await fetch(`${serverBase}${path}`, {
         method: "POST",
+        signal,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
@@ -107,19 +122,35 @@ const AgentMemoryTab: React.FC<AgentMemoryTabProps> = ({ agentId, agentKey }) =>
   );
 
   const loadItems = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    const gen = ++loadGenRef.current;
     setTruncated(false);
-    if (!canManage) return;
+    if (!canManage) {
+      setItems([]);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     try {
       const responses = await Promise.all(
         subjectKeys.map((subjectId) =>
-          postJson("/api/memory/list", {
-            limit: AGENT_MEMORY_PAGE_LIMIT,
-            subjectType: "agent",
-            subjectId,
-          }).catch(() => ({ items: [] }))
+          postJson(
+            "/api/memory/list",
+            {
+              limit: AGENT_MEMORY_PAGE_LIMIT,
+              subjectType: "agent",
+              subjectId,
+            },
+            controller.signal,
+          ).catch(() => ({ items: [] }))
         )
       );
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
       const merged = new Map<string, AgentMemoryItem>();
       let anyTruncated = false;
       for (const data of responses) {
@@ -138,14 +169,27 @@ const AgentMemoryTab: React.FC<AgentMemoryTabProps> = ({ agentId, agentKey }) =>
         )
       );
     } catch {
+      if (!mountedRef.current || gen !== loadGenRef.current || controller.signal.aborted) {
+        return;
+      }
       toast.error(t("agentMemory.loadError", "记忆加载失败"));
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
+      if (mountedRef.current && gen === loadGenRef.current) {
+        setLoading(false);
+      }
     }
   }, [canManage, subjectKeys, postJson, t]);
 
   useEffect(() => {
-    loadItems();
+    void loadItems();
+    return () => {
+      loadGenRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
   }, [loadItems]);
 
   const handleDelete = async (id: string) => {

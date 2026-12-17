@@ -35,6 +35,7 @@ import {
 import { sanitizeForOutbound } from "./outboundHistorySanitize";
 import {
   collectStablePromptPrefix,
+  serializeToolsForCacheKey,
   stablePromptCacheKey,
 } from "./promptCacheKey";
 import {
@@ -428,7 +429,7 @@ export function buildPlatformChatCompletionRequest(args: {
         // agent prompt 早已由 localLoop 的 buildMessages 拼进 system 稳定前缀，
         // 所以 sanitizedMessages 里的 system 就是完整取材，无需 fallback。
         collectStablePromptPrefix(sanitizedMessages as unknown[]),
-        args.tools ?? [],
+        serializeToolsForCacheKey(args.tools),
       ],
       "nolo-chat",
     ),

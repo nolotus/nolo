@@ -13,7 +13,6 @@ import { selectAllMsgs } from "chat/messages/messageSlice";
 // （setViewMode Redux action 会同步写 module store，两者一致）。
 import { getViewMode, getCurrentSpaceIdRaw } from "create/space/spaceCurrentStore";
 import {
-    type TurnContextSource,
 } from "agent-runtime/turnContext";
 import { resolveAgentProviderMode } from "agent-runtime/providerResolution";
 import {
@@ -50,7 +49,6 @@ import { TOOL_PACKS, applyDisabledTools, expandEnabledPacks, resolveEffectiveEna
 import { resolveAgentRecommendedSkillNames, resolveAgentRequiredPackIds } from "ai/tools/agentSkillConfig";
 import { dedupeSkillPromptPatches, type ResolvedSkillGraph, type SkillPromptPatch } from "ai/skills/referenceRuntime";
 import { canonicalizeToolNames, prioritizeToolNames } from "ai/tools/toolNameAliases";
-import { resolveAgentImageInputSupport } from "ai/llm/agentCapabilities";
 import {
     getAllToolRuns,
 } from "ai/tools/toolRunStore";
@@ -263,24 +261,6 @@ export const readSafe = async <T>(
     }
 };
 
-/**
- * 渲染层 TurnContextSource 适配器：把共享 builder 的抽象读取接口接到
- * dbSlice 的 `read` action 上。space 真值来自 dialog 记录的 spaceId，
- * 这里只负责按 dbKey 取记录，不做任何 Redux currentSpace/viewMode 判断。
- *
- * 失败可见：`read` reject 时把错误抛给共享 builder，由 builder 决定是
- * 输出显式失败 layer（spaceContext）还是 `[无法访问]` 标记（linkedSpaces），
- * 绝不静默丢块。
- */
-export const createDbSliceTurnContextSource = (
-    dispatch: any,
-): TurnContextSource => ({
-    readRecord: async (dbKey: string) => {
-        const result = await dispatch(read({ dbKey })).unwrap();
-        return (result as Record<string, unknown> | null) ?? null;
-    },
-});
-
 /** 将 Map 的所有 value 拼接为一个字符串 */
 export const joinMapValues = (map: Map<string, string>): string =>
     Array.from(map.values()).join("");
@@ -304,26 +284,6 @@ export const hasImageInMessages = (messages: any[]): boolean => {
         );
     });
 };
-
-/**
- * 图片输入 + 无视觉能力的拒绝判断。server/web 端 streamAgentChatTurn 有两处
- * 相同的 if 块（quick-chat 请求构造前 + 正常 turn 请求构造前），抽成共享判断。
- *
- * 返回值：需要拒绝时返回拒绝文案；不需要时返回 null。调用方负责 setLoopStopReason
- * + rejectWithValue（redux thunk 上下文留在调用方）。
- */
-export const REJECT_NO_VISION_MESSAGE = "当前 Agent 不支持图片输入，请改用文本或文档。";
-
-export function shouldRejectImageInputForAgent(
-    agentConfig: any,
-    messages: any[],
-): string | null {
-    const agentHasVision = resolveAgentImageInputSupport(agentConfig);
-    if (!agentHasVision && hasImageInMessages(messages)) {
-        return REJECT_NO_VISION_MESSAGE;
-    }
-    return null;
-}
 
 /** 根据 pendingFiles 和 currentInputMap 构造“当前输入上下文”字符串 */
 export const formatCurrentInputContext = (

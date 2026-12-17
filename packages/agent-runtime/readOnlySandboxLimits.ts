@@ -65,7 +65,7 @@ export function resolveReadOnlySandboxLimits(
   for (const key of Object.keys(overrides) as Array<keyof ReadOnlySandboxLimits>) {
     const raw = overrides[key];
     if (raw === undefined) continue;
-    if (!(key in READ_ONLY_SANDBOX_LIMITS)) {
+    if (!Object.prototype.hasOwnProperty.call(READ_ONLY_SANDBOX_LIMITS, key)) {
       throw new Error(`Unknown sandbox limit: ${String(key)}`);
     }
     if (!positiveInt(raw)) {
@@ -105,9 +105,8 @@ export function buildPrlimitArgs(limits: ReadOnlySandboxLimits): string[] {
   ];
 }
 
-/** Exit status the kernel produces for SIGXCPU (128 + 24) or SIGKILL (128 + 9). */
+/** Exit status the kernel produces for SIGXCPU (128 + 24). */
 export const SIGXCPU_EXIT_CODE = 152;
-export const SIGKILL_EXIT_CODE = 137;
 
 /** Only CPU exhaustion is attributable from the exit status. */
 export function attributeLimitFromExit(

@@ -12,13 +12,17 @@ import type {
   AgentRuntimeChatMessage,
 } from "../../agent-runtime";
 import { buildCliPrompt } from "../../ai/agent/cliPrompt";
+import { computeCliTurnDeltaInput } from "../../ai/agent/cliTurnDeltaBridge";
 import { estimateTokenCount } from "../../ai/context/tokenUtils";
 import type { DelegatedPayloadMetrics } from "../../agent-runtime/executionObservation";
 import { asRecordOrEmpty } from "core/recordOrEmpty";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { isCliProviderAgentConfig } from "./agentRunTypes";
 import { CLI_PROVIDER_VALUES, isCliProvider, type CliProvider } from "../../ai/agent/cliProviders";
+import { extractResourceInputsFromMessages } from "../../ai/agent/cliResourceInputs";
+import { resolveModelTier } from "../../ai/agent/dispatchSelectionPolicy";
 
+export { resolveModelTier };
 export type { DelegatedPayloadMetrics };
 
 /**
@@ -267,10 +271,25 @@ export function buildAgyAcpSessionKey(params: {
 }
 
 /**
+ * 为高档（complex / extreme）ACP 主座挂载 Nolo `/mcp` 时注入的精简指派与成本纪律（零动态熵，保护前缀缓存）。
+ */
+export const ACP_DISPATCH_ECONOMICS_GUIDANCE = [
+  "【Nolo 单核热缓存与多核指派盈亏纪律】",
+  "1. 默认单核直通（禁无效拆单）：强依赖当前已热上下文、预计 <=3 步工具调用且中间读取 <10k tokens、无并行收益的顺手任务，直接由你原地完成（吃满热缓存且零传话损耗，盲目外派反而白付冷启动税）。",
+  "2. 仅在越过以下 4 条物理盈亏线之一时调用已挂载的 `nolo` MCP（`list_agents` + `start_agent_run`）外派：",
+  "   - 高噪读取隔离：大范围代码/文档/日志扫描（中间读取 >15k tokens 但结论 <1.5k），派 `tierHints.easy` / `tierHints.normal` 低价快模型用完即弃，防污染主会话缓存；",
+  "   - 冻结契约并行：接口或大纲已定、>=2 个无共享写冲突的独立切片并发卸载；",
+  "   - 窄输入异构盲审：关键交付且确定性检查（typecheck/test/脚本退出码）全绿后，派只读异构模型盲审，仅传验收契约与 git diff/产物路径，严禁复制整段聊天历史；",
+  "   - 额度或模态接力：当前通道限流或需跨模态专长互补。",
+  "3. 扣费硬门：`requiresPaidApproval=true` 的平台积分候选未经用户当次明确批准不得派发。",
+].join("\n");
+
+/**
  * 为 `agy acp` 提取本轮增量输入与干净的 agent 系统提示词：
  * - 优先使用 `agentSystemPrompt`（用户在 Nolo 中为该 agent 写的角色设定），不把 Nolo 本地
  *   tool-call 协议说明塞进 agy（减少首轮 prefill token，且符合 Antigravity 原生 Agent 边界）。
- * - 若常驻 ACP 会话已有历史（`hasExistingHistory === true`），只发最新一条 user 消息；
+ * - 若常驻 ACP 会话已有历史（`hasExistingHistory === true`）且未发生跨模型换人，只发最新一条 user 消息；
+ * - 若同一对话中切换过其他模型后切回（`syncedNonSystemCount < lastUserIndex`），仅桥接换人期间的差额轮次；
  * - 若常驻会话为冷启动（首轮或重启后恢复旧 dialog），若仅有一条 user 消息直接发送，
  *   若有多轮历史则做一次性上下文引导，后续轮次自动转为纯增量。
  */
@@ -279,8 +298,15 @@ export function extractAgyAcpTurnInput(
   options: {
     hasExistingHistory: boolean;
     agentSystemPrompt?: string;
+    injectDispatchEconomics?: boolean;
+    syncedNonSystemCount?: number;
   },
-): { systemPrompt?: string; input: string } {
+): {
+  systemPrompt?: string;
+  input: string;
+  bridgedCount: number;
+  nextSyncedNonSystemCount: number;
+} {
   const nonSystem: Array<{ role: string; content: string }> = [];
   for (const message of messages) {
     if (message.role === "system") continue;
@@ -288,32 +314,19 @@ export function extractAgyAcpTurnInput(
     if (content) nonSystem.push({ role: message.role, content });
   }
 
-  const systemPrompt = options.agentSystemPrompt?.trim() || undefined;
+  const baseSystemPrompt = options.agentSystemPrompt?.trim() || undefined;
+  const systemPrompt =
+    options.injectDispatchEconomics === true
+      ? baseSystemPrompt
+        ? `${baseSystemPrompt}\n\n${ACP_DISPATCH_ECONOMICS_GUIDANCE}`
+        : ACP_DISPATCH_ECONOMICS_GUIDANCE
+      : baseSystemPrompt;
 
-  // 找最后一条 user 消息（正常对话最后一帧就是它）
-  let lastUserIndex = -1;
-  for (let i = nonSystem.length - 1; i >= 0; i--) {
-    if (nonSystem[i].role === "user") {
-      lastUserIndex = i;
-      break;
-    }
-  }
-
-  if (options.hasExistingHistory && lastUserIndex >= 0) {
-    return { systemPrompt, input: nonSystem[lastUserIndex].content };
-  }
-
-  if (nonSystem.length === 1 && lastUserIndex === 0) {
-    return { systemPrompt, input: nonSystem[0].content };
-  }
-
-  if (nonSystem.length === 0) {
-    return { systemPrompt, input: "" };
-  }
-
-  // 冷启动且恢复历史对话：一次性把历史拼作前导，下一轮即走纯增量。
-  const input = nonSystem.map((entry) => `[${entry.role}]\n${entry.content}`).join("\n\n");
-  return { systemPrompt, input };
+  const delta = computeCliTurnDeltaInput(nonSystem, {
+    hasExistingHistory: options.hasExistingHistory,
+    syncedNonSystemCount: options.syncedNonSystemCount,
+  });
+  return { systemPrompt, ...delta };
 }
 
 export function collectCliProviderImageInputs(messages: AgentRuntimeChatMessage[]) {
@@ -333,4 +346,8 @@ export function collectCliProviderImageInputs(messages: AgentRuntimeChatMessage[
     }
   }
   return urls;
+}
+
+export function collectCliProviderResourceInputs(messages: AgentRuntimeChatMessage[]) {
+  return extractResourceInputsFromMessages(messages);
 }

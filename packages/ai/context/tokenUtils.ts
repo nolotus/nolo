@@ -33,23 +33,13 @@ export const estimateTokenCount = (text: string): number => {
     return Math.ceil(chineseChars * 1.5 + otherChars * 0.25);
 };
 
-/**
- * 估算多个文本的 Token 总数
- */
-export const estimateTotalTokens = (texts: (string | undefined | null)[]): number => {
-    let sum = 0;
-    for (let i = 0; i < texts.length; i++) {
-        const text = texts[i];
-        if (text) sum += estimateTokenCount(text);
-    }
-    return sum;
-};
 
 /**
  * 格式化 Token 数量为可读字符串
  * 例如：1500 -> "1.5k", 150000 -> "150k"
  */
 export const formatTokenCount = (count: number): string => {
+    if (!Number.isFinite(count) || count <= 0) return "0";
     if (count < 1000) return String(count);
     if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
     return `${Math.round(count / 1000)}k`;
@@ -59,7 +49,7 @@ export const formatTokenCount = (count: number): string => {
  * 计算 Token 使用百分比
  */
 export const calcTokenUsagePercent = (used: number, total: number): number => {
-    if (total <= 0) return 0;
+    if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0 || used <= 0) return 0;
     return Math.min(100, Math.round((used / total) * 100));
 };
 
@@ -89,4 +79,34 @@ export const isTokenUsageWarning = (usedPercent: number): boolean => {
  */
 export const isTokenUsageCritical = (usedPercent: number): boolean => {
     return usedPercent > 60; // 超过 60% 可能影响对话历史
+};
+
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * 按最大 UTF-16 码元数从头部截断，绝不在代理对中间切开（避免孤立高代理项破坏上游 UTF-8/JSON）。
+ */
+export const sliceUtf16SafeHead = (text: string, maxCodeUnits: number): string => {
+    if (!text || !Number.isFinite(maxCodeUnits) || maxCodeUnits <= 0) return "";
+    const end = Math.min(text.length, Math.floor(maxCodeUnits));
+    if (end <= 0) return "";
+    if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+        return text.slice(0, end - 1);
+    }
+    return text.slice(0, end);
+};
+
+/**
+ * 按最大 UTF-16 码元数从尾部截断，绝不在代理对中间切开（避免孤立低代理项破坏上游 UTF-8/JSON）。
+ */
+export const sliceUtf16SafeTail = (text: string, maxCodeUnits: number): string => {
+    if (!text || !Number.isFinite(maxCodeUnits) || maxCodeUnits <= 0) return "";
+    const keep = Math.min(text.length, Math.floor(maxCodeUnits));
+    if (keep <= 0) return "";
+    const start = text.length - keep;
+    if (start > 0 && isHighSurrogate(text.charCodeAt(start - 1)) && isLowSurrogate(text.charCodeAt(start))) {
+        return text.slice(start + 1);
+    }
+    return text.slice(start);
 };

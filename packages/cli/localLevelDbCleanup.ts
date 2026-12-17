@@ -6,13 +6,17 @@ import { resolveNoloHome } from "../database-engine/dbPath";
 export async function clearAgentKeysFromLocalLevelDbs(args: {
   keys: string[];
 }): Promise<string[]> {
-  const cliDb = path.join(resolveNoloHome(), "data", "leveldb");
+  const cliDb = path.join(resolveNoloHome(), "data", "authority.sqlite");
   const serverDbPath = process.env.NOLO_SERVER_DB_PATH?.trim();
   const dbPaths = [cliDb, ...(serverDbPath ? [serverDbPath] : [])];
   const cleaned: string[] = [];
   const seen = new Set<string>();
   for (const dbPath of dbPaths) {
-    if (!fs.existsSync(path.join(dbPath, "CURRENT"))) continue;
+    const isCliPath = path.resolve(dbPath) === path.resolve(cliDb);
+    const exists = isCliPath
+      ? fs.existsSync(dbPath)
+      : fs.existsSync(path.join(dbPath, "CURRENT"));
+    if (!exists) continue;
     const canonicalPath = fs.realpathSync(dbPath);
     if (seen.has(canonicalPath)) continue;
     seen.add(canonicalPath);
@@ -24,7 +28,7 @@ export async function clearAgentKeysFromLocalLevelDbs(args: {
       ? await (await import("./localRuntimeAuthority")).getDefaultCliLocalRuntimeDb()
       : (await import("../database-engine/serverStoreFactory")).getOrCreateServerStoreRuntime(dbPath).serverDb;
     // The server runtime is process-wide. Never delete from a different cached store
-    // or construct a second Level handle if that singleton belongs to another path.
+    // or construct a second handle if that singleton belongs to another path.
     if (!isCliHome && (!db.location || fs.realpathSync(db.location) !== canonicalPath)) {
       throw new Error(`Server database singleton does not own requested cleanup path: ${dbPath}`);
     }

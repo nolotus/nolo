@@ -101,11 +101,18 @@ export const formatNumberForFlip = (
       : undefined;
 
   if (locale) {
-    return getCachedNumberFormatter(
-      locale,
-      fixedDigits ?? 0,
-      fixedDigits ?? 3
-    ).format(safeValue);
+    // ECMA-402 caps Intl.NumberFormat fraction digits at 20.
+    const intlDigits =
+      fixedDigits === undefined ? undefined : Math.min(fixedDigits, 20);
+    try {
+      return getCachedNumberFormatter(
+        locale,
+        intlDigits ?? 0,
+        intlDigits ?? 3
+      ).format(safeValue);
+    } catch {
+      // Invalid BCP-47 locale tag or Intl RangeError: fall back safely.
+    }
   }
 
   return fixedDigits === undefined ? String(safeValue) : safeValue.toFixed(fixedDigits);

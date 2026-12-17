@@ -71,7 +71,7 @@ import {
   inlineImageUrlsForCustomProvider,
   shouldInlineImageUrlsForAgent,
 } from "./inlineImageUrlsForCustomProvider";
-import { readStreamChunk } from "./streamReader";
+import { linkAbortController, readStreamChunk } from "./streamReader";
 
 import { getModelInfo } from "ai/llm/getModelContextWindow";
 import { supportsImageGeneration } from "ai/agent/utils/imageOutput";
@@ -1068,8 +1068,7 @@ export const sendOpenAICompletionsRequest = async ({
   // 解析不出身份时保留旧切法，不新增抛错路径。
   const dialogId =
     splitDialogKeyIdentity(dialogKey)?.dialogId ?? extractCustomId(dialogKey);
-  const controller = new AbortController();
-  thunkSignal.addEventListener("abort", () => controller.abort());
+  const { controller, dispose: disposeAbortLink } = linkAbortController(thunkSignal);
   const signal = controller.signal;
   const streamSpaceId = getCurrentSpaceId() || undefined;
 
@@ -1356,12 +1355,30 @@ export const sendOpenAICompletionsRequest = async ({
     }
 
     let decoder = new TextDecoder();
+    let streamExhausted = false;
     let loggedFirstStreamChunk = false;
     let loggedFirstParsedEvent = false;
     let loggedFirstVisibleDelta = false;
 
     while (true) {
-      const { done, value } = await readStreamChunkWithTimeout(reader, signal);
+      let parsedResults: any[] | null = null;
+      let done = streamExhausted;
+      let value: Uint8Array | undefined;
+      if (!streamExhausted) {
+        ({ done, value } = await readStreamChunkWithTimeout(reader, signal));
+        if (done) {
+          streamExhausted = true;
+          const tail = decoder.decode();
+          const flushed = [
+            ...(tail ? parseSSE(tail) : []),
+            ...parseSSE.flush(),
+          ];
+          if (flushed.length > 0) {
+            parsedResults = flushed;
+            done = false;
+          }
+        }
+      }
 
       if (done) {
         throttler.flush();
@@ -1411,6 +1428,7 @@ export const sendOpenAICompletionsRequest = async ({
             streamState = createInitialStreamState();
             parseSSE = createSSEParser();
             decoder = new TextDecoder();
+            streamExhausted = false;
             reader = retryResponse.body.getReader();
             continue;
           }
@@ -1447,7 +1465,7 @@ export const sendOpenAICompletionsRequest = async ({
         break;
       }
 
-      if (!loggedFirstStreamChunk) {
+      if (value && !loggedFirstStreamChunk) {
         loggedFirstStreamChunk = true;
         logQuickChatPerfStage(
           quickChatPerfStartedAt,
@@ -1456,8 +1474,10 @@ export const sendOpenAICompletionsRequest = async ({
         );
       }
 
-      const chunk = decoder.decode(value, { stream: true });
-      const parsedResults = parseSSE(chunk);
+      if (!parsedResults) {
+        const chunk = decoder.decode(value, { stream: true });
+        parsedResults = parseSSE(chunk);
+      }
       if (parsedResults.length > 0 && !loggedFirstParsedEvent) {
         loggedFirstParsedEvent = true;
         logQuickChatPerfStage(
@@ -1612,6 +1632,7 @@ export const sendOpenAICompletionsRequest = async ({
     logQuickChatPerfStage(quickChatPerfStartedAt, "openai-completions-stream-finished", {
       dialogKey,
     });
+    disposeAbortLink();
     dispatch(removeActiveController({ messageId, dialogKey }));
     try {
       await reader?.cancel();

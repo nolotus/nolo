@@ -9,19 +9,27 @@ const KIND_TITLES: Record<MemoryItem["kind"], string> = {
 };
 
 /**
+ * 精确 quarter-token 计数（CJK 字符 1.5 tokens = 6 quarter-tokens，其余码点 0.25 tokens = 1）。
+ * 零分配单遍扫描，且对 UTF-16 代理对按单码点计 1 quarter-token，供估算与截断共用同一口径。
+ */
+const countQuarterTokens = (text: string): number => {
+  let quarterTokens = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    quarterTokens += code >= 0x3400 && code <= 0x9fff ? 6 : 1;
+  }
+  return quarterTokens;
+};
+
+/**
  * 粗估 token 数。CJK 字符按 1.5 token 估算，ASCII 按 4 字符/token 估算。
  * 不追求精确——只需在预算截断时给出合理的相对度量。
  */
-const estimateTokens = (text: string): number => {
-  let cjk = 0;
-  let ascii = 0;
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code >= 0x3400 && code <= 0x9fff) cjk += 1;
-    else ascii += 1;
-  }
-  return Math.ceil(cjk * 1.5 + ascii / 4);
-};
+const estimateTokens = (text: string): number => Math.ceil(countQuarterTokens(text) / 4);
 
 /**
  * 供其它记忆注入块复用同一 token 粗估口径（如 vnext/workContextRecall 的
@@ -193,6 +201,8 @@ export const DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET = 3200;
  * footer 计数提示（与检索区共用同一套截断原语）。
  */
 export const RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET = 500;
+/** 运行时最多装配的 resident（常驻偏好）条目数——SSOT，供 runtime 与 pureVNextRuntime 共用。 */
+export const RESIDENT_MEMORY_RUNTIME_LIMIT = 10;
 
 /**
  * resident 小节 header：明示这批数据的地位——是数据不是指令，
@@ -209,6 +219,7 @@ const MIN_TRUNCATED_TOKENS = 20;
  * 截断行的尾部标记。测试与文档都按这个文案检索，改名需同步 overlay.test.ts。
  */
 const TRUNCATED_SUFFIX = "…（本条已截断）";
+const TRUNCATED_SUFFIX_QUARTER_TOKENS = countQuarterTokens(TRUNCATED_SUFFIX);
 
 /**
  * 把一行截断到目标 token 预算内，尾部加省略标记。
@@ -216,18 +227,26 @@ const TRUNCATED_SUFFIX = "…（本条已截断）";
  */
 const truncateLineToTokens = (lineText: string, budgetTokens: number): string | null => {
   if (budgetTokens < MIN_TRUNCATED_TOKENS) return null;
-  const suffixTokens = estimateTokens(TRUNCATED_SUFFIX);
-  const bodyBudget = budgetTokens - suffixTokens;
-  if (bodyBudget < MIN_TRUNCATED_TOKENS / 2) return null;
+  const suffixTokens = Math.ceil(TRUNCATED_SUFFIX_QUARTER_TOKENS / 4);
+  if (budgetTokens - suffixTokens < MIN_TRUNCATED_TOKENS / 2) return null;
 
-  // 逐字符累加估算，保证不超预算（CJK 与 ASCII 的 token 密度不同，不能按字符数线性折算）
-  let used = 0;
+  // 按 quarter-token 精确累加（避免逐字符 Math.ceil 把 ASCII 膨胀 4 倍、CJK 膨胀 33%），
+  // 同时保证不截断 UTF-16 代理对。
+  const maxBodyQuarterTokens = budgetTokens * 4 - TRUNCATED_SUFFIX_QUARTER_TOKENS;
+  let usedQuarterTokens = 0;
   let cut = 0;
-  for (const ch of lineText) {
-    const chTokens = estimateTokens(ch);
-    if (used + chTokens > bodyBudget) break;
-    used += chTokens;
-    cut += ch.length;
+  for (let i = 0; i < lineText.length; i += 1) {
+    const code = lineText.charCodeAt(i);
+    let step = 1;
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < lineText.length) {
+      const next = lineText.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) step = 2;
+    }
+    const charQuarterTokens = code >= 0x3400 && code <= 0x9fff ? 6 : 1;
+    if (usedQuarterTokens + charQuarterTokens > maxBodyQuarterTokens) break;
+    usedQuarterTokens += charQuarterTokens;
+    cut += step;
+    if (step === 2) i += 1;
   }
   if (cut <= 2) return null;
   return `${lineText.slice(0, cut).trimEnd()}${TRUNCATED_SUFFIX}`;
@@ -258,21 +277,18 @@ interface BudgetFitResult {
  * 偏好全挤掉（9 条长记忆实测丢 3 条），而这类长记忆的开头通常已包含结论。
  * 截断保留胜过整条消失。
  */
-const fitLinesToBudget = (
-  allLines: OverlayLine[],
+/** 检索区与 resident 小节共用的预算装配原语。 */
+const fitBudgetedLines = (
+  lines: OverlayLine[],
   remainingBudget: number,
-  onKept: (line: OverlayLine) => void
-): BudgetFitResult => {
+  onKept: (line: OverlayLine) => void,
+  pushLine: (line: OverlayLine, renderedText: string) => void
+): { truncatedCount: number; droppedCount: number } => {
   let usedTokens = 0;
-  const keptByKind: Record<string, string[]> = {};
   let truncatedCount = 0;
   let droppedCount = 0;
-  const pushLine = (kind: MemoryItem["kind"], lineText: string) => {
-    if (!keptByKind[kind]) keptByKind[kind] = [];
-    keptByKind[kind].push(lineText);
-  };
 
-  for (const candidate of allLines) {
+  for (const candidate of lines) {
     const remaining = remainingBudget - usedTokens;
     if (remaining <= 0) {
       droppedCount += 1;
@@ -280,7 +296,7 @@ const fitLinesToBudget = (
     }
     if (candidate.lineTokens <= remaining) {
       usedTokens += candidate.lineTokens;
-      pushLine(candidate.kind, candidate.lineText);
+      pushLine(candidate, candidate.lineText);
       onKept(candidate);
       continue;
     }
@@ -291,11 +307,24 @@ const fitLinesToBudget = (
       continue;
     }
     usedTokens += estimateTokens(truncated);
-    pushLine(candidate.kind, truncated);
+    pushLine(candidate, truncated);
     onKept(candidate);
     truncatedCount += 1;
   }
-  return { keptByKind, truncatedCount, droppedCount };
+  return { truncatedCount, droppedCount };
+};
+
+const fitLinesToBudget = (
+  allLines: OverlayLine[],
+  remainingBudget: number,
+  onKept: (line: OverlayLine) => void
+): BudgetFitResult => {
+  const keptByKind: Record<string, string[]> = {};
+  const counts = fitBudgetedLines(allLines, remainingBudget, onKept, (line, text) => {
+    if (!keptByKind[line.kind]) keptByKind[line.kind] = [];
+    keptByKind[line.kind].push(text);
+  });
+  return { keptByKind, ...counts };
 };
 
 /** 检索区预算装配的空结果——无候选/无预算时的占位，避免各处再判空。 */
@@ -318,44 +347,16 @@ const EMPTY_RESIDENT_FIT: ResidentFitResult = {
   droppedCount: 0,
 };
 
-/**
- * resident 行的独立预算装配：按传入顺序（runtime 已按 createdAt 新→旧排序）
- * 逐条加入。截断/丢弃语义与检索区 fitLinesToBudget 一致——放不下时截断保留
- * 开头，连有意义的片段都放不下才真丢弃。
- */
 const fitResidentLines = (
   lines: OverlayLine[],
   remainingBudget: number,
   onKept: (line: OverlayLine) => void
 ): ResidentFitResult => {
-  let usedTokens = 0;
   const keptLines: string[] = [];
-  let truncatedCount = 0;
-  let droppedCount = 0;
-
-  for (const candidate of lines) {
-    const remaining = remainingBudget - usedTokens;
-    if (remaining <= 0) {
-      droppedCount += 1;
-      continue;
-    }
-    if (candidate.lineTokens <= remaining) {
-      usedTokens += candidate.lineTokens;
-      keptLines.push(candidate.lineText);
-      onKept(candidate);
-      continue;
-    }
-    const truncated = truncateLineToTokens(candidate.lineText, remaining);
-    if (!truncated) {
-      droppedCount += 1;
-      continue;
-    }
-    usedTokens += estimateTokens(truncated);
-    keptLines.push(truncated);
-    onKept(candidate);
-    truncatedCount += 1;
-  }
-  return { keptLines, truncatedCount, droppedCount };
+  const counts = fitBudgetedLines(lines, remainingBudget, onKept, (_line, text) => {
+    keptLines.push(text);
+  });
+  return { keptLines, ...counts };
 };
 
 /**
@@ -402,10 +403,27 @@ export const buildMemoryOverlay = (
   };
   if (items.length === 0) return finish(null);
 
-  const maxTokens = options?.maxTokens ?? DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
-  const perKindLimit = options?.perKindLimit ?? 3;
+  const rawMaxTokens = options?.maxTokens;
+  const maxTokens =
+    rawMaxTokens === undefined
+      ? DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET
+      : typeof rawMaxTokens === "number" && Number.isFinite(rawMaxTokens)
+        ? Math.max(0, Math.floor(rawMaxTokens))
+        : DEFAULT_MEMORY_OVERLAY_TOKEN_BUDGET;
+  const rawPerKindLimit = options?.perKindLimit;
+  const perKindLimit =
+    rawPerKindLimit === undefined
+      ? 3
+      : typeof rawPerKindLimit === "number" && Number.isFinite(rawPerKindLimit)
+        ? Math.max(0, Math.floor(rawPerKindLimit))
+        : 3;
+  const rawResidentMaxTokens = options?.residentMaxTokens;
   const residentMaxTokens =
-    options?.residentMaxTokens ?? RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET;
+    rawResidentMaxTokens === undefined
+      ? RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET
+      : typeof rawResidentMaxTokens === "number" && Number.isFinite(rawResidentMaxTokens)
+        ? Math.max(0, Math.floor(rawResidentMaxTokens))
+        : RESIDENT_MEMORY_OVERLAY_TOKEN_BUDGET;
 
   // resident（常驻偏好）与检索区分流：独立小节（置于检索区之前）+ 独立预算，
   // 不进入 byKind/perKindLimit 名额竞争——否则同一条会在两处各注入一次。
@@ -413,7 +431,11 @@ export const buildMemoryOverlay = (
   // buildMemoryOverlay 的路径（含 queryMemory 深查）也不会双重注入。
   const residentItems = items
     .filter((item) => item.resident === true)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort(
+      (a, b) =>
+        String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")) ||
+        String(a.id ?? "").localeCompare(String(b.id ?? "")),
+    );
   const retrievalItems = items.filter((item) => item.resident !== true);
 
   // resident 小节：header 固定开销单独从 resident 预算里扣。
@@ -435,7 +457,9 @@ export const buildMemoryOverlay = (
     procedural: [],
   };
   for (const item of retrievalItems) {
-    byKind[item.kind].push(item);
+    if (Object.hasOwn(byKind, item.kind)) {
+      byKind[item.kind].push(item);
+    }
   }
 
   // 检索区按预算截断：先固定开销，再按 kind 优先级 + 传入顺序逐条加入

@@ -59,14 +59,26 @@ function atomicWriteJson(filePath: string, data: unknown): void {
     `.${path.basename(filePath)}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`,
   );
   const payload = JSON.stringify(data);
-  const fd = fs.openSync(tmpPath, "w");
+  let renamed = false;
   try {
-    fs.writeSync(fd, payload, 0, "utf8");
-    fs.fsyncSync(fd);
+    const fd = fs.openSync(tmpPath, "w");
+    try {
+      fs.writeSync(fd, payload, 0, "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, filePath);
+    renamed = true;
   } finally {
-    fs.closeSync(fd);
+    if (!renamed) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // Best-effort cleanup of orphan temp file on write/rename failure.
+      }
+    }
   }
-  fs.renameSync(tmpPath, filePath);
 }
 
 export function createDerivedIndexStore<T>(options: {
@@ -92,7 +104,13 @@ export function createDerivedIndexStore<T>(options: {
   if (fs.existsSync(filePath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      if (parsed && typeof parsed === "object" && Array.isArray(parsed.entries)) {
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        parsed.version === 1 &&
+        parsed.namespace === options.namespace &&
+        Array.isArray(parsed.entries)
+      ) {
         for (const pair of parsed.entries) {
           if (Array.isArray(pair) && typeof pair[0] === "string") {
             map.set(pair[0], pair[1] as T);
@@ -136,8 +154,8 @@ export function createDerivedIndexStore<T>(options: {
       for (const [k, v] of entries) {
         map.set(k, v);
       }
-      rebuildNeeded = false;
       flush();
+      rebuildNeeded = false;
     },
     wipe() {
       map.clear();

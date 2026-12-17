@@ -28,7 +28,8 @@
  *   5. 引用 > 0 且不在 import ∪ 声明 ∪ export ∪ 全局白名单 → 悬空候选
  */
 
-import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";import { join } from "node:path";
+import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
+import { join } from "node:path";
 
 const GLOBALS = new Set(`
 window document navigator console Object Array String Number Boolean JSON Math Date RegExp
@@ -203,7 +204,14 @@ export function readBuildManifest(manifestPath) {
   if (!files.length) {
     return { ok: false, reason: `清单未列出任何 .js 产物: ${manifestPath}` };
   }
-  const missing = files.filter((file) => !existsSync(file));
+  const isExistingFile = (file) => {
+    try {
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const missing = files.filter((file) => !isExistingFile(file));
   if (missing.length) {
     return {
       ok: false,
@@ -213,38 +221,60 @@ export function readBuildManifest(manifestPath) {
   return { ok: true, files };
 }
 
+const USAGE =
+  "用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]";
+
 function main() {
   const args = process.argv.slice(2);
-  const warnOnly = args.includes("--warn");
+  let warnOnly = false;
   const positional = [];
   let manifestPath = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === "-h" || arg === "--help") {
+      console.log(USAGE);
+      process.exit(0);
+    }
+    if (arg === "--warn") {
+      warnOnly = true;
+      continue;
+    }
     if (arg === "--manifest") {
-      manifestPath = args[i + 1] && !args[i + 1].startsWith("--") ? args[++i] : null;
+      manifestPath = args[i + 1] && !args[i + 1].startsWith("-") ? args[++i] : null;
       if (!manifestPath) {
-        console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]");
+        console.error(USAGE);
         process.exit(2);
       }
       continue;
     }
     if (arg.startsWith("--manifest=")) {
-      manifestPath = arg.slice("--manifest=".length) || null;
+      manifestPath = arg.slice("--manifest=".length).trim() || null;
       if (!manifestPath) {
-        console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]");
+        console.error(USAGE);
         process.exit(2);
       }
       continue;
     }
-    if (arg.startsWith("--")) continue;
+    if (arg.startsWith("-")) {
+      console.error(`[checkDangling] 未知选项: ${arg}
+${USAGE}`);
+      process.exit(2);
+    }
     positional.push(arg);
   }
   if (!positional.length) {
-    console.error("用法: bun scripts/dev/checkDangling.mjs <dir|file> [--warn] [--manifest <build-manifest.json>]");
+    console.error(USAGE);
     process.exit(2);
   }
   const target = positional[0];
-  const isDirectory = statSync(target).isDirectory();
+  let targetStat;
+  try {
+    targetStat = statSync(target);
+  } catch {
+    console.error(`[checkDangling] 目标路径不存在: ${target}`);
+    process.exit(2);
+  }
+  const isDirectory = targetStat.isDirectory();
   let hits;
   let scope = "目录";
   if (isDirectory) {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { MachineHeartbeat } from "connector/protocol";
 import { isTrustedDesktopSameOriginRequest } from "../desktopRequestTrust";
 import { detectMachineInfo } from "connector/machineInfo";
@@ -31,7 +32,10 @@ type StartDeps = {
   machineInfo?: () => Pick<MachineHeartbeat, "machineId">;
 };
 
+const MAX_CONNECTOR_LOG_CHARS = 16_384;
+
 let lastStartedKey = "";
+let pendingStartKey = "";
 let lastStartedMachineId = "";
 let activeConnectorAbort: AbortController | null = null;
 let activeConnectorPromise: Promise<number> | null = null;
@@ -40,7 +44,24 @@ function buildStartKey(serverUrl: string, authToken: string): string {
   const normalizedOrigin = normalizeServerOrigin(serverUrl);
   const trimmedToken = asTrimmedString(authToken);
   if (!normalizedOrigin || !trimmedToken) return "";
-  return `${normalizedOrigin}:${trimmedToken.slice(-16)}`;
+  const tokenHash = createHash("sha256").update(trimmedToken).digest("hex");
+  return `${normalizedOrigin}:${tokenHash}`;
+}
+
+function createBoundedLogBuffer(maxChars = MAX_CONNECTOR_LOG_CHARS) {
+  let text = "";
+  return {
+    write(chunk: string) {
+      if (!chunk) return;
+      text += chunk;
+      if (text.length > maxChars) {
+        text = text.slice(text.length - maxChars);
+      }
+    },
+    read(): string {
+      return text.trim();
+    },
+  };
 }
 
 export function registerActiveDesktopLocalConnector(params: {
@@ -57,12 +78,14 @@ export function registerActiveDesktopLocalConnector(params: {
   }
   activeConnectorAbort = params.abortController;
   activeConnectorPromise = params.connectorPromise;
+  pendingStartKey = "";
   lastStartedKey = startKey;
   lastStartedMachineId = asTrimmedString(params.machineId);
   void params.connectorPromise.finally(() => {
     if (activeConnectorPromise === params.connectorPromise) {
       activeConnectorPromise = null;
       activeConnectorAbort = null;
+      pendingStartKey = "";
       lastStartedKey = "";
       lastStartedMachineId = "";
     }
@@ -124,7 +147,7 @@ export async function handleDesktopLocalConnectorStart(
   };
 
   const startKey = buildStartKey(serverUrl, authToken);
-  if (startKey === lastStartedKey) {
+  if (startKey === lastStartedKey || startKey === pendingStartKey) {
     if (!lastStartedMachineId) {
       lastStartedMachineId = resolveMachineId();
     }
@@ -152,11 +175,14 @@ export async function handleDesktopLocalConnectorStart(
       },
     );
   }
-  const chunks: string[] = [];
+  const logBuffer = createBoundedLogBuffer();
   const machineId = resolveMachineId();
   activeConnectorAbort?.abort("desktop-local-connector-replaced");
   const abortController = new AbortController();
   activeConnectorAbort = abortController;
+  pendingStartKey = startKey;
+  lastStartedKey = "";
+  lastStartedMachineId = machineId;
   const connectorPromise = runConnect(["--ws"], {
     env: {
       ...process.env,
@@ -166,19 +192,20 @@ export async function handleDesktopLocalConnectorStart(
     signal: abortController.signal,
     output: {
       write(chunk) {
-        chunks.push(chunk);
+        logBuffer.write(chunk);
       },
     },
   }).then((exitCode) => {
     if (activeConnectorPromise === connectorPromise) {
       activeConnectorPromise = null;
       activeConnectorAbort = null;
+      pendingStartKey = "";
       lastStartedKey = "";
       lastStartedMachineId = "";
     }
     if (exitCode !== 0) {
       console.warn(
-        `[desktop local connector] exited with code ${exitCode}: ${chunks.join("").trim()}`
+        `[desktop local connector] exited with code ${exitCode}: ${logBuffer.read()}`
       );
     }
     return exitCode;
@@ -186,6 +213,7 @@ export async function handleDesktopLocalConnectorStart(
     if (activeConnectorPromise === connectorPromise) {
       activeConnectorPromise = null;
       activeConnectorAbort = null;
+      pendingStartKey = "";
       lastStartedKey = "";
       lastStartedMachineId = "";
     }
@@ -197,23 +225,41 @@ export async function handleDesktopLocalConnectorStart(
 
   activeConnectorPromise = connectorPromise;
 
+  let startupTimer: ReturnType<typeof setTimeout> | null = null;
   const startupResult = await Promise.race([
     connectorPromise.then((exitCode) => ({ settled: true as const, exitCode })),
-    new Promise<{ settled: false }>((resolve) =>
-      setTimeout(() => resolve({ settled: false }), 250)
-    ),
-  ]);
+    new Promise<{ settled: false }>((resolve) => {
+      startupTimer = setTimeout(() => resolve({ settled: false }), 250);
+    }),
+  ]).finally(() => {
+    if (startupTimer) {
+      clearTimeout(startupTimer);
+      startupTimer = null;
+    }
+  });
 
   if (startupResult.settled) {
     return new Response(JSON.stringify({
       ok: false,
-      error: chunks.join("").trim() || `Connector exited before staying online with code ${startupResult.exitCode}`,
+      error: logBuffer.read() || `Connector exited before staying online with code ${startupResult.exitCode}`,
     }), {
       status: 500,
       headers: { "Content-Type": "application/json" },
     });
   }
 
+  // Only promote this start to active state if it was not superseded during the 250ms window.
+  if (activeConnectorPromise !== connectorPromise) {
+    return new Response(JSON.stringify({
+      ok: false,
+      error: "Connector start was superseded by a newer session",
+    }), {
+      status: 409,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  pendingStartKey = "";
   lastStartedKey = startKey;
   lastStartedMachineId = machineId;
   return new Response(JSON.stringify({
@@ -230,6 +276,7 @@ export function __resetDesktopLocalConnectorStartForTest() {
   activeConnectorAbort?.abort("test-reset");
   activeConnectorAbort = null;
   activeConnectorPromise = null;
+  pendingStartKey = "";
   lastStartedKey = "";
   lastStartedMachineId = "";
 }

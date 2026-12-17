@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useRemoteServer } from "app-contracts/storeRuntimeServer";
 // packages/ai-web/agent/PluginExplore.tsx
 //
@@ -166,7 +167,7 @@ const OVERVIEW_VISIBLE_STATES: readonly PluginBadgeState[] = [
   "needs_reauth",
 ];
 
-export function buildConnectedOverviewChips(input: {
+function buildConnectedOverviewChips(input: {
   overview: PluginOverviewStatus;
 }): ConnectedOverviewChip[] {
   const { overview } = input;
@@ -292,7 +293,7 @@ export function buildConnectedOverviewChips(input: {
   return chips;
 }
 
-export function buildPluginCatalogItems(input: {
+function buildPluginCatalogItems(input: {
   overview: PluginOverviewStatus;
   t: (key: string, fallback: string) => string;
 }): PluginCatalogItem[] {
@@ -422,7 +423,7 @@ export function buildPluginCatalogItems(input: {
   ].sort((a, b) => a.sortWeight - b.sortWeight);
 }
 
-export function filterPluginCatalogItems(
+function filterPluginCatalogItems(
   items: readonly PluginCatalogItem[],
   category: PluginExploreCategoryId,
   query: string
@@ -769,6 +770,7 @@ export const PluginExploreView: React.FC<{
 };
 
 export const PluginExplore: React.FC = () => {
+  useRouteStylesheet("explore.css");
   const currentToken = useToken();
   const configuredServer = useRemoteServer();
   const currentServer =

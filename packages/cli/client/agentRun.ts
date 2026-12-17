@@ -1836,9 +1836,16 @@ export function describeLocalRunFailure(
       message.replace(/\s*\(PLATFORM_LLM_BUSY\)\s*$/, ""),
     );
     const cleanedBusyDetail = busyDetail ? stripDebugNoise(busyDetail) : undefined;
+    const alreadyOnPlatformProxy =
+      PLATFORM_TRANSPORT_RE.test(message) ||
+      (cleanedBusyDetail !== undefined &&
+        /^(?:cloudflare|runinfra|nolo|fireworks)\b/i.test(cleanedBusyDetail));
+    const retryActionHint = alreadyOnPlatformProxy
+      ? "Retry shortly or switch to another model."
+      : `Retry shortly, ${SERVER_FALLBACK_HINT}`;
     return (
       `${RUN_UNAVAILABLE_PREFIX} 服务器紧张${shown !== "服务器紧张" ? ` (${shown})` : ""} (PLATFORM_LLM_BUSY)${cleanedBusyDetail ? `: ${cleanedBusyDetail}` : ""}. ${NO_FALLBACK} ` +
-      `平台模型上游繁忙，稍后重试或换个模型。Retry shortly, ${SERVER_FALLBACK_HINT}\n`
+      `平台模型上游繁忙，稍后重试或换个模型。${retryActionHint}\n`
     );
   }
 
@@ -2199,6 +2206,7 @@ async function runHttpAgentTurn(
           : {}),
         ...(subjectRefs ? { subjectRefs } : {}),
         ...(blockedToolNames !== undefined ? { blockedToolNames } : {}),
+        ...(options.unattended ? { unattended: true } : {}),
         ...(allowedToolNames !== undefined ? { allowedToolNames } : {}),
         ...(options.runtimeToolPolicyOverride
           ? { runtimeToolPolicyOverride: options.runtimeToolPolicyOverride }
@@ -2259,9 +2267,11 @@ async function runHttpAgentTurn(
       message: toErrorMessage(error),
       body: error,
     });
+    const transportError = toErrorMessage(error);
     options.output.write(buildTransportErrorHint(options.serverUrl, error));
     return {
       exitCode: 1,
+      error: transportError,
       ...(failureSubclass && failureSubclass !== "unknown" ? { failureSubclass } : {}),
     };
   }
@@ -2282,9 +2292,11 @@ async function runHttpAgentTurn(
           message: toErrorMessage(error),
           body: error,
         });
+        const transportError = toErrorMessage(error);
         options.output.write(buildTransportErrorHint(options.serverUrl, error));
         return {
           exitCode: 1,
+          error: transportError,
           ...(failureSubclass && failureSubclass !== "unknown" ? { failureSubclass } : {}),
         };
       }
@@ -2340,8 +2352,17 @@ async function runHttpAgentTurn(
       message: `${errorText || messageText} ${reasonText || ""} ${codeText || ""}`.trim(),
       body: data,
     });
+    const httpError = [
+      errorText || messageText || `HTTP ${res.status}`,
+      messageText && errorText && messageText !== errorText ? messageText : "",
+      codeText && codeText !== errorText && codeText !== messageText ? `code=${codeText}` : "",
+      reasonText && reasonText !== errorText && reasonText !== messageText ? `reason=${reasonText}` : "",
+    ]
+      .filter(Boolean)
+      .join(": ");
     return {
       exitCode: 1,
+      error: httpError,
       ...(dialogIdText ? { dialogId: dialogIdText } : {}),
       ...(failureSubclass && failureSubclass !== "unknown" ? { failureSubclass } : {}),
     };
@@ -2523,7 +2544,10 @@ async function executeLocalAgentTurnForCliWithAdapter(
     options.output.write(
       "[nolo] Local runtime was requested but no local runtime adapter is available.\n",
     );
-    return { exitCode: 1 };
+    return {
+      exitCode: 1,
+      error: "Local runtime was requested but no local runtime adapter is available.",
+    };
   }
 
   const subjectRefs = buildSubjectRefs(options);
@@ -2539,6 +2563,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
     blockedToolNames !== undefined ||
     options.runtimeToolPolicyOverride ||
     options.parentWakeOnTerminal ||
+    options.unattended ||
     options.dialogAgentMode
       ? {
           ...(subjectRefs ? { subjectRefs } : {}),
@@ -2547,6 +2572,7 @@ async function executeLocalAgentTurnForCliWithAdapter(
             : {}),
           ...(allowedToolNames !== undefined ? { allowedToolNames } : {}),
           ...(blockedToolNames !== undefined ? { blockedToolNames } : {}),
+          ...(options.unattended ? { unattended: true } : {}),
           ...(options.runtimeToolPolicyOverride
             ? { runtimeToolPolicyOverride: options.runtimeToolPolicyOverride }
             : {}),
@@ -2894,6 +2920,9 @@ async function executeLocalAgentTurnForCliWithAdapter(
         : {}),
       ...(options.actionGateHandler
         ? { onActionGate: options.actionGateHandler }
+        : {}),
+      ...(options.onWorkingModeChange
+        ? { onWorkingModeChange: options.onWorkingModeChange }
         : {}),
       ...(options.onPartialText ? { onObservationEvent: (event: import("../../agent-runtime/observationStream").LocalLoopObservationEvent) => {
         if (event.kind === "text-delta") options.onPartialText?.(event.chunk);
@@ -3409,7 +3438,10 @@ export async function runAgentTurn(options: RunAgentTurnOptions): Promise<RunAge
       "[nolo] This install needs an auth token before it can talk to agents.\n" +
         "Run `nolo login`, or set AUTH_TOKEN / NOLO_SERVER for non-interactive runs.\n",
     );
-    return { exitCode: 1 };
+    return {
+      exitCode: 1,
+      error: "Authentication required: run `nolo login` or set AUTH_TOKEN / NOLO_SERVER.",
+    };
   }
 
   // HTTP/server path 同样支持 ephemeral（请求体透传 ephemeral: true，

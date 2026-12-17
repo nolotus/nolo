@@ -69,6 +69,18 @@ const GPT_6_ASTRA_LONG_CONTEXT_PRICE: ModelPrice = {
   inputCacheHit: 16,
 };
 
+const GPT_6_3_ASTRA_STANDARD_PRICE: ModelPrice = {
+  input: 64,
+  output: 320,
+  inputCacheHit: 3.2,
+};
+
+const GPT_6_3_ASTRA_LONG_CONTEXT_PRICE: ModelPrice = {
+  input: 128,
+  output: 480,
+  inputCacheHit: 6.4,
+};
+
 const GPT_6_2_ASTRA_STANDARD_PRICE: ModelPrice = {
   input: 64,
   output: 320,
@@ -163,6 +175,25 @@ export const openAIModels: Model[] = [
     maxOutputTokens: 128_000,
     supportsReasoningEffort: true,
     price: GPT_5_6_LUNA_PRICE,
+  },
+  {
+    name: "gpt-6.3-astra",
+    displayName: "GPT-6.3 Astra",
+    endpointKey: "responses",
+    hasVision: true,
+    contextWindow: 1_050_000,
+    maxOutputTokens: 128_000,
+    supportsReasoningEffort: true,
+    price: GPT_6_3_ASTRA_STANDARD_PRICE,
+    pricingStrategy: {
+      type: "tiered_context",
+      tiers: [
+        {
+          minContext: 272_001,
+          price: GPT_6_3_ASTRA_LONG_CONTEXT_PRICE,
+        },
+      ],
+    },
   },
   {
     name: "gpt-6.2-astra",

@@ -1,9 +1,15 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { mkdir, open, rename } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { createLocalArtifactStore, type ArtifactRef } from "../../agent-runtime/artifactStore";
 import type { ExecutionRequest } from "../../agent-runtime/executionBackend";
-import { SNAPSHOT_LIMITS, type InstaboxWorkspaceDelivery, type SnapshotFile } from "./localInstaboxWorkspaceDelivery";
+import {
+  classifyInstaboxWorkspacePath,
+  hasSensitiveInstaboxContent,
+  SNAPSHOT_LIMITS,
+  type InstaboxWorkspaceDelivery,
+  type SnapshotFile,
+} from "./localInstaboxWorkspaceDelivery";
 import { getInstaboxProbeFileName } from "./localInstaboxFileBridge";
 
 /** Trusted caller supplies an existing artifact root and exact approved output paths.
@@ -14,23 +20,17 @@ export type InstaboxRecoveryPolicy = { artifactRoot: string; approvalId: string;
 export type InstaboxRecoveryReceipt = { artifact: ArtifactRef; sha256: string; files: SnapshotFile[]; deletedPaths: string[] };
 const sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 function fail(code: string): never { throw Object.assign(new Error(`instabox_workspace_recovery:${code}; cleanup_pending`), { code: "instabox_cleanup_pending", cleanupPending: true }); }
-function safePath(p: string): boolean {
-  return typeof p === "string" && p.length <= 1024 && /^[A-Za-z0-9_.@+ /-]+$/.test(p)
-    && !p.split("/").some(x => !x || x === "." || x === ".." || /^(?:\.git|\.ssh|\.aws|\.azure|\.gnupg|\.nolo|nolo|data|artifacts|logs?|node_modules|\.docker|\.config|\.npmrc|\.pypirc|\.netrc)$/i.test(x)
-      || /^\.env(?:\.|$)|secret|credential|token|password|^id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:pem|key|p12|pfx|jks|sqlite3?|db|wal|log|bundle)$/i.test(x));
-}
-function sensitive(b: Buffer): boolean {
-  return /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_-]?key|access[_-]?token|password)\s*[:=]\s*["']?[A-Za-z0-9_+\/-]{12,}/i.test(b.toString("utf8"));
-}
+const safePath = (p: string) => classifyInstaboxWorkspacePath(p) === "ok";
+
 /** Remote protocol is read-only. Every reply is bounded, including directory metadata.
  * Linux /proc fd traversal pins directories and rejects symlinks at every component. */
-export const INSTABOX_RECOVERY_READER = String.raw`
+const INSTABOX_RECOVERY_READER = String.raw`
 (async()=>{
 const fs=require('node:fs'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8')),c=fs.constants,crypto=require('node:crypto');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 let root=fs.openSync('/',c.O_RDONLY|c.O_DIRECTORY|c.O_NOFOLLOW);
 try{
-if(typeof p.root!=='string'||!p.root.startsWith('/')||p.root.split('/').some(x=>x==='..'))throw 0;
+if(typeof p.root!=='string'||p.root.includes('\0')||!p.root.startsWith('/')||p.root.split('/').some(x=>x==='..'))throw 0;
 for(const part of p.root.split('/').filter(Boolean)){const n=fs.openSync('/proc/self/fd/'+root+'/'+part,c.O_RDONLY|c.O_DIRECTORY|c.O_NOFOLLOW);fs.closeSync(root);root=n;}
 const entries=[],skipped=[];let total=0,nodes=0;
 function walk(fd,prefix,depth){if(depth>32)throw 0;const dir=fs.opendirSync('/proc/self/fd/'+fd);try{let e;while((e=dir.readSync())){if(++nodes>1024)throw 0;const name=prefix+e.name;if(name.length>1024)throw 0;let f;try{f=fs.openSync('/proc/self/fd/'+fd+'/'+e.name,c.O_RDONLY|c.O_NOFOLLOW|c.O_NONBLOCK);}catch(err){const code=String(err?.code||'');if(code==='ELOOP'||code==='ENOTDIR'||code==='EACCES'||code==='EPERM'){if(skipped.length<256)skipped.push(name);continue;}throw err;}try{const s=fs.fstatSync(f);if(s.isDirectory())walk(f,name+'/',depth+1);else{if(!s.isFile()||s.nlink!==1||s.size>8388608||entries.length>=256||(total+=s.size)>33554432)throw 0;const b=Buffer.alloc(s.size);let o=0;while(o<b.length){const n=fs.readSync(f,b,o,b.length-o,o);if(!n)throw 0;o+=n;}const a=fs.fstatSync(f);if(a.size!==s.size||a.mtimeMs!==s.mtimeMs||a.ctimeMs!==s.ctimeMs)throw 0;entries.push({path:name,sizeBytes:b.length,sha256:hash(b)});}}finally{fs.closeSync(f);}}}finally{dir.closeSync();}}
@@ -45,9 +45,49 @@ const f=fs.openSync('/proc/self/fd/'+fd+'/'+parts.at(-1),c.O_RDONLY|c.O_NOFOLLOW
 
 export type InstaboxWorkspaceBaseline = { files: SnapshotFile[]; digest: string; skipped: string[] };
 
+async function scanInstaboxWorkspace(args: {
+  call: (input: object) => Promise<any>;
+  codes: { page: string; entry: string; digest: string };
+  allowedPaths?: string[];
+}): Promise<InstaboxWorkspaceBaseline> {
+  let digest = "", count = -1;
+  const files: SnapshotFile[] = [];
+  const skipped: string[] = [];
+  do {
+    const r = await args.call({ op: "scan", offset: files.length });
+    if (!r || typeof r !== "object"
+      || !/^[a-f0-9]{64}$/.test(r.manifestSha256) || !Number.isInteger(r.total) || r.total < 0 || r.total > SNAPSHOT_LIMITS.files
+      || !Array.isArray(r.files) || r.files.length !== Math.min(8, r.total - files.length)
+      || (r.skipped !== undefined && (!Array.isArray(r.skipped) || r.skipped.length > SNAPSHOT_LIMITS.files))
+      || (count !== -1 && (count !== r.total || digest !== r.manifestSha256))) fail(args.codes.page);
+    count = r.total; digest = r.manifestSha256; files.push(...r.files);
+    if (Array.isArray(r.skipped)) {
+      for (const s of r.skipped) {
+        if (typeof s === "string" && !skipped.includes(s)) skipped.push(s);
+      }
+    }
+  } while (files.length < count);
+  let total = 0;
+  const seen = new Set<string>();
+  for (const f of files) {
+    if (!f || typeof f !== "object" || !safePath(f.path) || seen.has(f.path)
+      || !Number.isSafeInteger(f.sizeBytes) || f.sizeBytes < 0 || f.sizeBytes > SNAPSHOT_LIMITS.fileBytes
+      || !/^[a-f0-9]{64}$/.test(f.sha256)) fail(args.codes.entry);
+    seen.add(f.path); total += f.sizeBytes;
+  }
+  if (total > SNAPSHOT_LIMITS.totalBytes || sha(JSON.stringify(files)) !== digest) fail(args.codes.digest);
+  if (args.allowedPaths) {
+    for (const s of skipped) {
+      if (args.allowedPaths.includes(s)) fail("allowed_path_unreadable");
+    }
+  }
+  return { files, digest, skipped };
+}
+
 export async function captureInstaboxBaseline(args: {
   root: string; runtime: "node" | "bun"; exec: (request: ExecutionRequest) => Promise<string>;
 }): Promise<InstaboxWorkspaceBaseline> {
+  if (typeof args.root !== "string" || !args.root.startsWith("/") || args.root.includes("\0")) fail("baseline_failed");
   const call = async (input: object): Promise<any> => {
     let out: string;
     try {
@@ -58,28 +98,10 @@ export async function captureInstaboxBaseline(args: {
     if (Buffer.byteLength(out) > 80 * 1024) fail("baseline_failed");
     try { return JSON.parse(out); } catch { return fail("baseline_failed"); }
   };
-  let digest = "", count = -1; const files: SnapshotFile[] = []; const skipped: string[] = [];
-  do {
-    const r = await call({ op: "scan", offset: files.length });
-    if (!/^[a-f0-9]{64}$/.test(r.manifestSha256) || !Number.isInteger(r.total) || r.total < 0 || r.total > SNAPSHOT_LIMITS.files
-      || !Array.isArray(r.files) || r.files.length !== Math.min(8, r.total - files.length)
-      || (r.skipped !== undefined && (!Array.isArray(r.skipped) || r.skipped.length > SNAPSHOT_LIMITS.files))
-      || (count !== -1 && (count !== r.total || digest !== r.manifestSha256))) fail("baseline_failed");
-    count = r.total; digest = r.manifestSha256; files.push(...r.files);
-    if (Array.isArray(r.skipped)) {
-      for (const s of r.skipped) {
-        if (typeof s === "string" && !skipped.includes(s)) skipped.push(s);
-      }
-    }
-  } while (files.length < count);
-  let total = 0; const seen = new Set<string>();
-  for (const f of files) {
-    if (!safePath(f.path) || seen.has(f.path) || !Number.isSafeInteger(f.sizeBytes) || f.sizeBytes < 0 || f.sizeBytes > SNAPSHOT_LIMITS.fileBytes
-      || !/^[a-f0-9]{64}$/.test(f.sha256)) fail("baseline_failed");
-    seen.add(f.path); total += f.sizeBytes;
-  }
-  if (total > SNAPSHOT_LIMITS.totalBytes || sha(JSON.stringify(files)) !== digest) fail("baseline_failed");
-  return { files, digest, skipped };
+  return scanInstaboxWorkspace({
+    call,
+    codes: { page: "baseline_failed", entry: "baseline_failed", digest: "baseline_failed" },
+  });
 }
 
 export async function recoverInstaboxWorkspace(args: {
@@ -90,40 +112,21 @@ export async function recoverInstaboxWorkspace(args: {
   probeId?: string;
 }): Promise<InstaboxRecoveryReceipt> {
   const policy = args.policy;
-  if (!policy || typeof policy.quiesce !== "function" || !policy.approvalId?.trim() || !policy.artifactRoot.startsWith("/") || !Array.isArray(policy.allowedPaths)
+  if (!policy || typeof policy.quiesce !== "function" || !policy.approvalId?.trim()
+    || typeof policy.artifactRoot !== "string" || !policy.artifactRoot.startsWith("/") || policy.artifactRoot.includes("\0")
+    || typeof args.root !== "string" || !args.root.startsWith("/") || args.root.includes("\0")
+    || !Array.isArray(policy.allowedPaths)
     || policy.allowedPaths.length > SNAPSHOT_LIMITS.files || policy.allowedPaths.some(p => !safePath(p))) fail("approved_destination_required");
   const call = async (input: object): Promise<any> => {
     const out = await args.exec({ kind: "command", argv: [args.runtime, "-e", INSTABOX_RECOVERY_READER], stdin: JSON.stringify({ root: args.root, ...input }) });
     if (Buffer.byteLength(out) > 80 * 1024) fail("output_limit");
     try { return JSON.parse(out); } catch { return fail("invalid_reply"); }
   };
-  const scan = async () => {
-    let digest = "", count = -1; const files: SnapshotFile[] = []; const skipped: string[] = [];
-    do {
-      const r = await call({ op: "scan", offset: files.length });
-      if (!/^[a-f0-9]{64}$/.test(r.manifestSha256) || !Number.isInteger(r.total) || r.total < 0 || r.total > SNAPSHOT_LIMITS.files
-        || !Array.isArray(r.files) || r.files.length !== Math.min(8, r.total - files.length)
-        || (r.skipped !== undefined && (!Array.isArray(r.skipped) || r.skipped.length > SNAPSHOT_LIMITS.files))
-        || (count !== -1 && (count !== r.total || digest !== r.manifestSha256))) fail("manifest_changed");
-      count = r.total; digest = r.manifestSha256; files.push(...r.files);
-      if (Array.isArray(r.skipped)) {
-        for (const s of r.skipped) {
-          if (typeof s === "string" && !skipped.includes(s)) skipped.push(s);
-        }
-      }
-    } while (files.length < count);
-    let total = 0; const seen = new Set<string>();
-    for (const f of files) {
-      if (!safePath(f.path) || seen.has(f.path) || !Number.isSafeInteger(f.sizeBytes) || f.sizeBytes < 0 || f.sizeBytes > SNAPSHOT_LIMITS.fileBytes
-        || !/^[a-f0-9]{64}$/.test(f.sha256)) fail("unsafe_manifest");
-      seen.add(f.path); total += f.sizeBytes;
-    }
-    if (total > SNAPSHOT_LIMITS.totalBytes || sha(JSON.stringify(files)) !== digest) fail("manifest_mismatch");
-    for (const s of skipped) {
-      if (policy.allowedPaths.includes(s)) fail("allowed_path_unreadable");
-    }
-    return { files, digest, skipped };
-  };
+  const scan = () => scanInstaboxWorkspace({
+    call,
+    codes: { page: "manifest_changed", entry: "unsafe_manifest", digest: "manifest_mismatch" },
+    allowedPaths: policy.allowedPaths,
+  });
   // Must remain quiescent until backend release. Tool admission is already closed by workload.
   await policy.quiesce();
   const initial = await scan();
@@ -140,13 +143,13 @@ export async function recoverInstaboxWorkspace(args: {
     const chunks: Buffer[] = []; let offset = 0;
     while (offset < f.sizeBytes) {
       const r = await call({ op: "read", path: f.path, offset, manifestSha256: initial.digest });
-      if (typeof r.data !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(r.data)) fail("invalid_chunk");
+      if (!r || typeof r !== "object" || typeof r.data !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(r.data)) fail("invalid_chunk");
       const b = Buffer.from(r.data, "base64");
       if (b.length !== Math.min(49152, f.sizeBytes - offset) || sha(b) !== r.sha256) fail("chunk_mismatch");
       chunks.push(b); offset += b.length;
     }
     const bytes = Buffer.concat(chunks);
-    if (sha(bytes) !== f.sha256 || sensitive(bytes)) fail("unsafe_content");
+    if (sha(bytes) !== f.sha256 || hasSensitiveInstaboxContent(bytes)) fail("unsafe_content");
     output.push({ path: f.path, data: bytes.toString("base64") });
   }
   if ((await scan()).digest !== initial.digest) fail("workspace_changed");
@@ -162,7 +165,6 @@ export async function recoverInstaboxWorkspace(args: {
       const next = await open(`/proc/self/fd/${root.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       await root.close(); root = next;
     }
-    const { mkdir, rename } = await import("node:fs/promises");
     const id = `instabox-${randomUUID()}`;
     const namespace = `/proc/self/fd/${root.fd}/${id}`;
     await mkdir(namespace, { mode: 0o700 });

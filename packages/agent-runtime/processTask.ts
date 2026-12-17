@@ -167,8 +167,16 @@ export class ProcessTaskEventLog {
   private activeOverflowCount = 0;
 
   constructor(options?: ProcessTaskEventLogOptions) {
-    this.retentionMs = options?.retentionMs ?? DEFAULT_TASK_EVENT_RETENTION_MS;
-    this.maxTasks = options?.maxTasks ?? DEFAULT_MAX_TASK_EVENTS_TASKS;
+    const rawRetention = options?.retentionMs;
+    this.retentionMs =
+      typeof rawRetention === "number" && Number.isFinite(rawRetention) && rawRetention >= 0
+        ? rawRetention
+        : DEFAULT_TASK_EVENT_RETENTION_MS;
+    const rawMaxTasks = options?.maxTasks;
+    this.maxTasks =
+      typeof rawMaxTasks === "number" && Number.isFinite(rawMaxTasks) && rawMaxTasks >= 1
+        ? Math.floor(rawMaxTasks)
+        : DEFAULT_MAX_TASK_EVENTS_TASKS;
     this.now = options?.now ?? Date.now;
   }
 
@@ -214,8 +222,9 @@ export class ProcessTaskEventLog {
    * terminal event plus the retention delay, so a live task is always readable.
    */
   read(taskId: string, cursor = 0): ProcessTaskEvent[] {
+    const safeCursor = typeof cursor === "number" && Number.isFinite(cursor) ? cursor : 0;
     return (this.events.get(taskId) ?? [])
-      .filter((event) => event.seq > cursor)
+      .filter((event) => event.seq > safeCursor)
       .map((event) => ({ ...event }));
   }
 

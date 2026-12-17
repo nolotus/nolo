@@ -6,16 +6,10 @@ import { getModelConfig, getProviderByModelName, type Provider } from "ai/llm/pr
 import type { Model } from "ai/llm/types";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
-import { asTrimmedString } from "core/trimmedString";
 
 export interface FavoriteAgentSummary {
   agentKey: string;
   name: string;
-}
-
-export interface FavoriteAgentSource {
-  agentKey: string;
-  agent: Pick<Agent, "name"> | null | undefined;
 }
 
 export interface ImageUiConfig {
@@ -54,26 +48,6 @@ const formatImageWaitHint = (
   return `通常需要 ${range.min}-${range.max} 秒`;
 };
 
-export function normalizeFavoriteAgentSummary(
-  agentKey: string,
-  agent: Pick<Agent, "name"> | null | undefined
-): FavoriteAgentSummary {
-  const rawName = asTrimmedString(agent?.name);
-  return {
-    agentKey,
-    name: rawName || agentKey,
-  };
-}
-
-export function resolveFavoriteAgentSummaries(
-  sources: FavoriteAgentSource[]
-): FavoriteAgentSummary[] {
-  return sources.flatMap((source) =>
-    source.agent
-      ? [normalizeFavoriteAgentSummary(source.agentKey, source.agent)]
-      : []
-  );
-}
 
 export function filterFavoriteAgentsByQuery(input: {
   favoriteAgents: FavoriteAgentSummary[];

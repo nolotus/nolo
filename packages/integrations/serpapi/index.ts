@@ -1,9 +1,29 @@
 import * as v from "valibot";
+import {
+  clampPositiveInt,
+  readBoundedResponseText,
+  sanitizeErrorMessage,
+} from "../httpUtils";
 import { buildFunctionToolSchema } from "../toolSchema";
+
 const SERPAPI_TIMEOUT_MS = 30_000;
+const SERPAPI_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+function prepareSerpApiRequest(query: string, num: number) {
+  if (!query || typeof query !== "string" || !query.trim()) {
+    throw new Error("Search query cannot be empty.");
+  }
+  const safeNum = clampPositiveInt(num, 5, 1, 10);
+  const apiKey = process.env.SERPAPI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("SERPAPI_API_KEY is not configured.");
+  }
+  return { query: query.trim(), safeNum, apiKey };
+}
 
 async function fetchSerpApiJson(
   params: Record<string, string | number | undefined | null>,
+  apiKey: string,
 ): Promise<any> {
   const url = new URL("https://serpapi.com/search.json");
   for (const [key, value] of Object.entries(params)) {
@@ -11,20 +31,35 @@ async function fetchSerpApiJson(
       url.searchParams.set(key, String(value));
     }
   }
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(SERPAPI_TIMEOUT_MS),
-  });
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      signal: AbortSignal.timeout(SERPAPI_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    throw new Error(sanitizeErrorMessage(raw, [apiKey]));
+  }
+
   let json: any;
   try {
-    json = await response.json();
-  } catch {
+    const rawText = await readBoundedResponseText(
+      response,
+      SERPAPI_MAX_RESPONSE_BYTES,
+    );
+    json = JSON.parse(rawText);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("maximum size")) {
+      throw error;
+    }
     if (!response.ok) {
       throw new Error(`SerpApi HTTP error: ${response.status}`);
     }
     throw new Error("SerpApi returned invalid JSON.");
   }
   if (json?.error) {
-    throw new Error(String(json.error));
+    throw new Error(sanitizeErrorMessage(String(json.error), [apiKey]));
   }
   if (!response.ok) {
     throw new Error(`SerpApi HTTP error: ${response.status}`);
@@ -57,12 +92,6 @@ export const searchGoogleWebInputSchema = v.object({
   ),
 });
 
-export type SearchGoogleScholarInput = v.InferOutput<
-  typeof searchGoogleScholarInputSchema
->;
-export type SearchGoogleWebInput = v.InferOutput<
-  typeof searchGoogleWebInputSchema
->;
 
 export const SERPAPI_TOOLS_SCHEMA = [
   buildFunctionToolSchema({
@@ -80,54 +109,44 @@ export const SERPAPI_TOOLS_SCHEMA = [
 ];
 
 export async function searchGoogleScholar(query: string, num: number = 5) {
-  if (!query || typeof query !== "string" || !query.trim()) {
-    throw new Error("Search query cannot be empty.");
-  }
-  const safeNum = Math.max(1, Math.min(10, Number(num) || 5));
-  
-  const apiKey = process.env.SERPAPI_API_KEY;
-  if (!apiKey) {
-    throw new Error("SERPAPI_API_KEY is not configured.");
-  }
-  
-  const json = await fetchSerpApiJson({
-    engine: "google_scholar",
-    q: query,
-    num: safeNum,
-    api_key: apiKey,
-  });
-  const results = json.organic_results?.map((res: any) => ({
-    title: res.title,
-    link: res.link,
-    snippet: res.snippet,
-    publication_info: res.publication_info?.summary,
-    cited_by: res.inline_links?.cited_by?.total,
-  })) || [];
+  const { query: trimmed, safeNum, apiKey } = prepareSerpApiRequest(query, num);
+  const json = await fetchSerpApiJson(
+    {
+      engine: "google_scholar",
+      q: trimmed,
+      num: safeNum,
+      api_key: apiKey,
+    },
+    apiKey,
+  );
+  const results =
+    json.organic_results?.map((res: any) => ({
+      title: res.title,
+      link: res.link,
+      snippet: res.snippet,
+      publication_info: res.publication_info?.summary,
+      cited_by: res.inline_links?.cited_by?.total,
+    })) || [];
   return { results };
 }
 
 export async function searchGoogleWeb(query: string, num: number = 5) {
-  if (!query || typeof query !== "string" || !query.trim()) {
-    throw new Error("Search query cannot be empty.");
-  }
-  const safeNum = Math.max(1, Math.min(10, Number(num) || 5));
-  
-  const apiKey = process.env.SERPAPI_API_KEY;
-  if (!apiKey) {
-    throw new Error("SERPAPI_API_KEY is not configured.");
-  }
-  
-  const json = await fetchSerpApiJson({
-    engine: "google",
-    q: query,
-    num: safeNum,
-    api_key: apiKey,
-  });
-  const results = json.organic_results?.map((res: any) => ({
-    title: res.title,
-    link: res.link,
-    snippet: res.snippet,
-    source: res.source,
-  })) || [];
+  const { query: trimmed, safeNum, apiKey } = prepareSerpApiRequest(query, num);
+  const json = await fetchSerpApiJson(
+    {
+      engine: "google",
+      q: trimmed,
+      num: safeNum,
+      api_key: apiKey,
+    },
+    apiKey,
+  );
+  const results =
+    json.organic_results?.map((res: any) => ({
+      title: res.title,
+      link: res.link,
+      snippet: res.snippet,
+      source: res.source,
+    })) || [];
   return { results };
 }

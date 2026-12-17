@@ -1,4 +1,4 @@
-import { toolDescriptions } from "ai/tools";
+import { toolDescriptions } from "ai/tools/toolCatalogMeta";
 import { isToolVisibleInUi } from "ai/tools/toolVisibility";
 import type { MentionOption } from "./MentionList";
 

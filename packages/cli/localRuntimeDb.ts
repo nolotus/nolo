@@ -10,7 +10,7 @@ type CliLocalRuntimeDbPathOptions = {
 };
 
 export function resolveCliLocalRuntimeDbPath(options: CliLocalRuntimeDbPathOptions = {}) {
-  return path.join(resolveNoloHome(options), "data", "leveldb");
+  return path.join(resolveNoloHome(options), "data", "authority.sqlite");
 }
 
 export function buildCliLocalRuntimeDbEnv(env: EnvLike = process.env) {

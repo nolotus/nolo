@@ -58,7 +58,8 @@ export function getSpaceRouteContext(pathname: string): SpaceRouteContext {
     };
   }
 
-  const [, encodedSpaceId, descendantPath] = match;
+  const [, encodedSpaceId, rawDescendantPath] = match;
+  const descendantPath = rawDescendantPath ? rawDescendantPath.replace(/\/+$/, "") : "";
 
   let spaceId = encodedSpaceId;
   try {
@@ -107,7 +108,7 @@ export function getRouteDescriptor(pathname: string): RouteDescriptor {
     const section = spaceRoute.routeSection;
     if (section === "content") {
       const match = pathname.match(SPACE_ROUTE_PATTERN);
-      const descendantPath = match ? match[2] : null;
+      const descendantPath = match?.[2] ? match[2].replace(/\/+$/, "") : "";
       const contentKey = descendantPath || null;
       const contentKeyType = getContentKeyType(contentKey ?? undefined);
       return {
@@ -138,7 +139,7 @@ export function getRouteDescriptor(pathname: string): RouteDescriptor {
   }
 
   // 3. Top-level content routes, matching PageLoader's pageKey dispatch.
-  const key = pathname.startsWith("/") ? pathname.slice(1) : pathname;
+  const key = (pathname.startsWith("/") ? pathname.slice(1) : pathname).replace(/\/+$/, "");
   if (key) {
     const contentKeyType = getContentKeyType(key);
     if (contentKeyType !== "unknown" && contentKeyType !== "other") {

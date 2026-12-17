@@ -98,6 +98,7 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
   };
 
   const inflightRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const threadsRef = useRef<ClientAgentThread[]>([]);
   useEffect(() => {
     threadsRef.current = threads;
@@ -119,6 +120,9 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
       if (!parentId || !token) return;
 
       const requestId = ++inflightRef.current;
+      fetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
       if (!opts?.silent) {
         setIsLoading(true);
       }
@@ -126,9 +130,10 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
       try {
         const response = await fetch(buildChildThreadsQueryUrl({ serverOrigin, parentThreadId: parentId }), {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
         const parsed = parseChildThreadsResponse(await response.json().catch(() => null), parentId);
-        if (requestId !== inflightRef.current) return;
+        if (requestId !== inflightRef.current || controller.signal.aborted) return;
         if (!response.ok || !parsed.ok) {
           setErrorMessage(parsed.ok ? `HTTP ${response.status}` : parsed.error);
         } else {
@@ -137,7 +142,7 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
         }
         setHasLoadedOnce(true);
       } catch (error) {
-        if (requestId !== inflightRef.current) return;
+        if (requestId !== inflightRef.current || controller.signal.aborted) return;
         setErrorMessage(
           error instanceof Error
             ? error.message
@@ -161,8 +166,14 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
     setSelectedThread(null);
     setIsDetailOpen(false);
     void fetchChildRuns();
-    return () => { ++inflightRef.current; };
+    return () => {
+      ++inflightRef.current;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+    };
   }, [fetchChildRuns]);
+
+  const shouldPoll = shouldPollChildRuns(threads);
 
   // Light refresh while children are active; visibility-triggered refresh.
   useEffect(() => {
@@ -176,7 +187,7 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
     document.addEventListener("visibilitychange", onVisibility);
 
     let intervalId: ReturnType<typeof setInterval> | null = null;
-    if (shouldPollChildRuns(threads)) {
+    if (shouldPoll) {
       intervalId = setInterval(() => {
         if (document.visibilityState === "hidden") return;
         if (!shouldPollChildRuns(threadsRef.current)) return;
@@ -188,7 +199,7 @@ export const ChildRunObserverPanel: React.FC<ChildRunObserverPanelProps> = ({
       document.removeEventListener("visibilitychange", onVisibility);
       if (intervalId) clearInterval(intervalId);
     };
-  }, [fetchChildRuns, parentId, threads, token]);
+  }, [fetchChildRuns, parentId, shouldPoll, token]);
 
   const openChild = (thread: ClientAgentThread) => {
     setPersistedDetail(false);

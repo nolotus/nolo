@@ -23,7 +23,8 @@ const sources = ["chatgpt","claude","deepseek","grok","gemini","nolo","other"];
 const categories = ["fact","preference","decision","goal","work-context"];
 const provenances = ["user-stated","assistant-summary","unknown"];
 const statuses = ["current","historical","unknown"];
-const MAX_BYTES = 1024 * 1024;
+export const MAX_MEMORY_EXCHANGE_BYTES = 1024 * 1024;
+const MAX_BYTES = MAX_MEMORY_EXCHANGE_BYTES;
 const MAX_ENTRIES = 1000;
 const textEncoder = new TextEncoder();
 function utf8Bytes(value: string): number {

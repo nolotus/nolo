@@ -18,17 +18,6 @@ const canUseNotification = () =>
     typeof window !== "undefined" &&
     typeof Notification !== "undefined";
 
-/**
- * 主动去请求一次权限，在用户点击某个“开启通知”开关时调用
- */
-export const requestNotificationPermission = async () => {
-    if (!canUseNotification()) return "unsupported" as const;
-    if (Notification.permission === "granted") return "granted" as const;
-    if (Notification.permission === "denied") return "denied" as const;
-    const result = await Notification.requestPermission();
-    return result;
-};
-
 const readVisibilityState = (): string | undefined =>
     typeof document !== "undefined" ? document.visibilityState : undefined;
 
@@ -92,9 +81,15 @@ export const useNewMessageNotification = () => {
             return;
         }
 
-        new Notification(NOTIFICATION_TITLE, {
-            body,
-            tag: lastAssistant.id, // 相同 tag 的通知会合并
-        });
+        // Android Chrome / 部分移动 WebView 中直接构造 Notification 会抛 TypeError
+        // (Illegal constructor, 要求走 ServiceWorkerRegistration.showNotification)。
+        try {
+            new Notification(NOTIFICATION_TITLE, {
+                body,
+                tag: lastAssistant.id, // 相同 tag 的通知会合并
+            });
+        } catch {
+            // non-fatal notification failure
+        }
     }, [lastAssistant]);
 };

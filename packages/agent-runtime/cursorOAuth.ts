@@ -65,7 +65,13 @@ export function normalizeCursorTokenPayload(args: {
   now: number;
 }): OAuthCredential {
   const { payload, baseCredential, now } = args;
-  if (typeof payload.accessToken !== "string" || !payload.accessToken.trim()) {
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload) ||
+    typeof payload.accessToken !== "string" ||
+    !payload.accessToken.trim()
+  ) {
     throw new Error("Cursor token refresh response missing accessToken");
   }
   const accessToken = payload.accessToken.trim();
@@ -115,7 +121,7 @@ export async function refreshCursorToken(
   if (!response.ok) {
     let detail = "";
     try {
-      detail = (await response.text()).trim();
+      detail = (await response.text()).trim().slice(0, 300);
     } catch {
       // ignore body-read failures
     }

@@ -49,19 +49,23 @@ export async function readStreamingAgentRun(
     options.output.write(
       "[nolo] Agent stream response did not include a readable body.\n",
     );
-    return { exitCode: 1 };
+    return {
+      exitCode: 1,
+      error: "Agent stream response did not include a readable body.",
+    };
   }
 
   // Esc-to-stop 的即时兜底：abortSignal 触发后立刻 cancel reader，
   // 让下面 reader.read() 循环不用等下一个 SSE chunk 到达就返回/抛错。
   // 否则用户按 Esc 后仍要等到上游推送下一条事件才会退出"等一会"。
-  options.abortSignal?.addEventListener(
-    "abort",
-    () => {
-      reader.cancel("user-stop").catch(() => {});
-    },
-    { once: true },
-  );
+  const onAbort = () => {
+    reader.cancel("user-stop").catch(() => {});
+  };
+  if (options.abortSignal?.aborted) {
+    onAbort();
+  } else {
+    options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+  }
 
   const decoder = new TextDecoder();
   const turnOutput = createCliTurnOutput({
@@ -81,12 +85,18 @@ export async function readStreamingAgentRun(
   // The server's `done` frame is the protocol terminator: once it lands the
   // answer is complete, so a late abort must not be read as "discard in flight".
   let sawDone = false;
+  // Distinguish explicit server SSE error frames (upstream LLM 429/500/4xx or
+  // business errors where the server has already terminated the run) from real
+  // transport drops (reader.read() throwing mid-stream while the server may
+  // still finish the dialog).
+  let sawServerErrorFrame = false;
 
   const handlePayload = (payload: any) => {
     if (typeof payload?.dialogId === "string" && payload.dialogId.trim()) {
       dialogId = payload.dialogId;
     }
     if (payload?.error || payload?.type === "error") {
+      sawServerErrorFrame = true;
       // 结构化字段透传（三层贯通第 2→3 层）：server 的版本闸门拒绝帧带
       // code + detail，挂到 Error 上供 describeClientVersionTooOldFailure /
       // describeLocalRunFailure 渲染可操作提示。其余错误帧不带这些字段，
@@ -146,7 +156,7 @@ export async function readStreamingAgentRun(
   };
 
   try {
-    while (true) {
+    while (!options.abortSignal?.aborted) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -163,7 +173,7 @@ export async function readStreamingAgentRun(
         }
       }
     }
-    if (buffer.trim()) {
+    if (!options.abortSignal?.aborted && buffer.trim()) {
       const raw = buffer
         .split("\n")
         .find((line) => line.startsWith("data:"))
@@ -196,32 +206,30 @@ export async function readStreamingAgentRun(
     const rawDetail = shouldAppendStreamRawErrorDetail(options.env)
       ? t("agentRunStream.rawErrorDetail", message)
       : null;
-    if (dialogId) {
-      if (malformedToolCall) {
-        // 前导 \n 与其余 catch 文案一致：非 TTY 下不与上一段输出粘成一行。
-        options.output.write(`\n${t("agentRunStream.malformedToolCallRejected", dialogId)}\n`);
-        if (rawDetail) options.output.write(rawDetail);
-        return { exitCode: 0, dialogId, streamInterrupted: true };
-      }
+    if (!sawServerErrorFrame && dialogId) {
       options.output.write(t("agentRunStream.interruptedAfterDialog", dialogId, message));
       options.output.write(t("agentRunStream.mayStillFinishOnServer"));
       return { exitCode: 0, dialogId, streamInterrupted: true };
     }
     if (isClientVersionTooOldFailure(message, error)) {
-      // 版本闸门拒绝：渲染含升级指引的可操作文案，而不是裸的
-      // "Agent stream failed"。dialog 已建时仍走下方保留现场分支（闸门拒绝
-      // 理论上发生在 dialog 创建前，这里只是防御）。
       options.output.write(`\n${describeClientVersionTooOldFailure(message, error)}`);
-      return { exitCode: 1 };
+      return { exitCode: 1, ...(dialogId ? { dialogId } : {}), error: message };
     }
     if (malformedToolCall) {
-      options.output.write(`\n${t("agentRunStream.malformedToolCallRejectedNoDialog")}\n`);
+      options.output.write(
+        `\n${dialogId ? t("agentRunStream.malformedToolCallRejected", dialogId) : t("agentRunStream.malformedToolCallRejectedNoDialog")}\n`,
+      );
       if (rawDetail) options.output.write(rawDetail);
-      return { exitCode: 1 };
+      return { exitCode: 1, ...(dialogId ? { dialogId } : {}), error: message };
     }
-    // 未知错误：友好包裹 + 本地化，但保留原 message 便于排查。
+    // 明确的上游/服务端错误帧或建对话前的传输失败：必须返回非 0 退出码且不打印误导性的 mayStillFinishOnServer。
     options.output.write(t("agentRunStream.failed", message));
-    return { exitCode: 1 };
+    return { exitCode: 1, ...(dialogId ? { dialogId } : {}), error: message };
+  } finally {
+    options.abortSignal?.removeEventListener("abort", onAbort);
+    try {
+      reader.releaseLock?.();
+    } catch {}
   }
 
   // Esc-to-stop cancels the reader, and a Web stream resolves the *pending*

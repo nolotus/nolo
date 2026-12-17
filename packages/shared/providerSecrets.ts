@@ -38,12 +38,18 @@ export const PROVIDER_KEY_PRESET_IDS = new Set([
 ]);
 
 export function providerSecretKey(presetId: string): string {
-  const normalized = presetId.trim().replace(/[^a-zA-Z0-9]+/g, "_").toUpperCase();
-  return `${normalized}_KEY`;
+  if (typeof presetId !== "string") return "";
+  const normalized = presetId
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toUpperCase();
+  return normalized ? `${normalized}_KEY` : "";
 }
 
 export function providerCredentialRef(presetId: string): string {
-  return `provider-key:${presetId.trim()}`;
+  const trimmed = typeof presetId === "string" ? presetId.trim() : "";
+  return trimmed ? `provider-key:${trimmed}` : "";
 }
 
 /** An opaque reference is a lookup identifier, never consent to read the cloud copy. */

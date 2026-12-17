@@ -82,7 +82,7 @@ export type IncrementalUserChangesResult<TItem extends Record<string, any> = Rec
  * DataType.APP is intentionally excluded in Phase 1B because `query.ts` merges
  * `listManagedCatalogUserDataRecords` (managed/git app authority keys).
  */
-export const CHANGE_LOG_USER_STREAM_TYPES: ReadonlySet<string> = new Set([
+const CHANGE_LOG_USER_STREAM_TYPES: ReadonlySet<string> = new Set([
   DataType.DIALOG,
   DataType.DOC,
   DataType.IMAGE,
@@ -200,7 +200,7 @@ export function resetUnsupportedSyncOriginsForTest(): void {
   unsupportedOrigins.clear();
 }
 
-export function normalizeSyncOrigin(serverOrigin: string): string {
+function normalizeSyncOrigin(serverOrigin: string): string {
   return String(serverOrigin ?? "").trim().replace(/\/+$/, "");
 }
 
@@ -235,7 +235,7 @@ export function hasChangeLogCursorStorage(
   return storage !== null;
 }
 
-export function buildChangeLogCursorKey(params: {
+function buildChangeLogCursorKey(params: {
   serverOrigin: string;
   stream: "user" | "space";
   streamId: string;
@@ -467,11 +467,22 @@ export async function fetchIncrementalUserChanges<
   if (unsupportedOrigins.has(origin)) return { status: "unsupported" };
 
   const typeSet = new Set(params.types);
-  const limit = Math.max(1, Math.min(500, Math.floor(params.limit ?? DEFAULT_PAGE_LIMIT)));
-  const maxPages = Math.max(1, Math.floor(params.maxPages ?? DEFAULT_MAX_PAGES));
+  const rawLimit =
+    typeof params.limit === "number" && Number.isFinite(params.limit)
+      ? params.limit
+      : DEFAULT_PAGE_LIMIT;
+  const limit = Math.max(1, Math.min(500, Math.floor(rawLimit)));
+  const rawMaxPages =
+    typeof params.maxPages === "number" && Number.isFinite(params.maxPages)
+      ? params.maxPages
+      : DEFAULT_MAX_PAGES;
+  const maxPages = Math.max(1, Math.min(100, Math.floor(rawMaxPages)));
   const doFetch = params.fetchImpl ?? fetch;
 
-  let cursorSeq = Math.max(0, Math.floor(params.afterSeq));
+  let cursorSeq =
+    typeof params.afterSeq === "number" && Number.isFinite(params.afterSeq)
+      ? Math.max(0, Math.floor(params.afterSeq))
+      : 0;
   let latestEpoch = params.expectedEpoch ?? 1;
   let pagesFetched = 0;
   const dedupByKey = new Map<string, TItem>();
@@ -483,12 +494,16 @@ export async function fetchIncrementalUserChanges<
       limit: String(limit),
       includeValues: "1",
     });
+    const signal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(15_000)
+        : undefined;
     let res: Response;
     try {
       res = await doFetch(`${origin}/api/v1/sync/changes?${qs.toString()}`, {
         method: "GET",
         headers: buildSyncAuthHeaders(params.authToken),
-        signal: AbortSignal.timeout(15_000),
+        ...(signal ? { signal } : {}),
       });
     } catch {
       return { status: "error" };
@@ -518,7 +533,13 @@ export async function fetchIncrementalUserChanges<
       return { status: "error" };
     }
 
-    if (!body?.ok || typeof body.latestSeq !== "number" || !Array.isArray(body.entries)) {
+    if (
+      !body?.ok ||
+      typeof body.latestSeq !== "number" ||
+      !Number.isSafeInteger(body.latestSeq) ||
+      body.latestSeq < 0 ||
+      !Array.isArray(body.entries)
+    ) {
       return { status: "error" };
     }
     if (Array.isArray(body.standbyServers)) {

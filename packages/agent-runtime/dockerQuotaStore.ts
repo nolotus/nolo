@@ -83,13 +83,13 @@ export class FileDockerQuotaKvStore implements DockerQuotaKvStore {
       }
       const raw = readFileSync(this.filePath, "utf-8");
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object") {
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return null;
       }
       if (parsed.key === key) {
         return parsed as DockerQuotaRecord;
       }
-      if (key in parsed) {
+      if (Object.prototype.hasOwnProperty.call(parsed, key)) {
         return (parsed as Record<string, DockerQuotaRecord>)[key] ?? null;
       }
       return null;
@@ -111,7 +111,11 @@ export class FileDockerQuotaKvStore implements DockerQuotaKvStore {
         const raw = readFileSync(this.filePath, "utf-8");
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          if (parsed.key && typeof parsed.key === "string" && !parsed[parsed.key]) {
+          if (
+            parsed.key &&
+            typeof parsed.key === "string" &&
+            !Object.prototype.hasOwnProperty.call(parsed, parsed.key)
+          ) {
             data[parsed.key] = parsed;
           } else {
             data = parsed;

@@ -9,6 +9,7 @@ import type {
 import {
   CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
   MAX_BROKER_ITERATE_PAGE_LIMIT,
+  resolveCliAuthorityBrokerTarget,
   type CliAuthorityBrokerBatchGetItem,
   type CliAuthorityBrokerRequest,
   type CliAuthorityBrokerResponse,
@@ -17,6 +18,7 @@ import { createConnection, type Socket } from "node:net";
 import { connect as connectTls, type SecureContextOptions } from "node:tls";
 
 const DEFAULT_ITERATOR_PAGE_SIZE = 200;
+export const MAX_BROKER_CLIENT_FRAME_CHARS = 64 * 1024 * 1024;
 
 export class CliAuthorityBrokerUnavailableError extends Error {
   readonly reason = "cli_authority_broker_unavailable";
@@ -163,25 +165,6 @@ export type CliAuthorityBrokerClientOptions = BrokerInvokeOptions & {
   verifyLocation?: (location?: string) => void;
 };
 
-type BrokerSocketTarget =
-  | { kind: "unix"; path: string }
-  | { kind: "tcp"; host: string; port: number };
-
-function resolveBrokerSocketTarget(endpoint: string): BrokerSocketTarget {
-  if (endpoint.startsWith("unix://")) {
-    return { kind: "unix", path: endpoint.slice("unix://".length) };
-  }
-  if (endpoint.startsWith("tcp://")) {
-    const url = new URL(endpoint);
-    return {
-      kind: "tcp",
-      host: url.hostname,
-      port: Number(url.port),
-    };
-  }
-  throw new Error(`Unsupported CLI authority broker endpoint: ${endpoint}`);
-}
-
 function isRetryableReadRequest(request: CliAuthorityBrokerRequest): boolean {
   return (
     request.type === "get" ||
@@ -195,6 +178,7 @@ function isRetryableReadRequest(request: CliAuthorityBrokerRequest): boolean {
 type PendingSocketRequest = {
   id: number;
   request: CliAuthorityBrokerRequest;
+  serialized: string;
   resolve: (response: CliAuthorityBrokerResponse) => void;
   reject: (error: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -261,16 +245,19 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
   tls?: SecureContextOptions;
   timeoutMs?: number;
   idleTimeoutMs?: number;
+  maxFrameChars?: number;
+  connect?: () => Socket;
 }): CliAuthorityBrokerSocketInvoker {
-  const target = resolveBrokerSocketTarget(options.endpoint);
+  const target = resolveCliAuthorityBrokerTarget(options.endpoint);
   const connectedEvent = options.tls ? "secureConnect" : "connect";
-  const connect = (): Socket => target.kind === "unix"
+  const connect = options.connect ?? ((): Socket => target.kind === "unix"
     ? createConnection(target.path)
     : options.tls
       ? connectTls({ host: target.host, port: target.port, servername: "localhost", ...options.tls, rejectUnauthorized: true })
-      : createConnection({ host: target.host, port: target.port });
+      : createConnection({ host: target.host, port: target.port }));
   const timeoutMs = options.timeoutMs ?? 5000;
   const idleTimeoutMs = options.idleTimeoutMs ?? 5000;
+  const maxFrameChars = options.maxFrameChars ?? MAX_BROKER_CLIENT_FRAME_CHARS;
   let nextRequestId = 1;
   let activeConn: PersistentBrokerConnection | null = null;
   let legacyBareMode = false;
@@ -374,7 +361,15 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       socket.setEncoding("utf8");
       socket.on(connectedEvent, () => {
         if (settled || explicitlyClosed) return;
-        socket.write(`${JSON.stringify(request)}\n`);
+        try {
+          socket.write(`${JSON.stringify(request)}\n`);
+        } catch (writeError) {
+          finishReject(
+            isBrokerUnavailableCause(writeError)
+              ? new CliAuthorityBrokerUnavailableError(options.endpoint, writeError)
+              : writeError
+          );
+        }
       });
 
       const handleLine = (line: string) => {
@@ -393,12 +388,24 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       socket.on("data", (chunk) => {
         if (settled) return;
         buffer += chunk;
-        const newlineIndex = buffer.indexOf("\n");
-        if (newlineIndex === -1) return;
-        const line = buffer.slice(0, newlineIndex).trim();
-        buffer = buffer.slice(newlineIndex + 1);
-        if (!line) return;
-        handleLine(line);
+        if (buffer.length > maxFrameChars) {
+          buffer = "";
+          finishReject(
+            new CliAuthorityBrokerProtocolError({
+              code: "MALFORMED_RESPONSE",
+              message: `CLI authority broker at ${options.endpoint} exceeded max frame size (${maxFrameChars} chars)`,
+            })
+          );
+          return;
+        }
+        let newlineIndex: number;
+        while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, newlineIndex).trim();
+          buffer = buffer.slice(newlineIndex + 1);
+          if (!line) continue;
+          handleLine(line);
+          return;
+        }
       });
 
       socket.on("end", () => {
@@ -459,7 +466,24 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       "response" in parsed &&
       (typeof (parsed as any).id === "number" || typeof (parsed as any).id === "string")
     ) {
-      const id = Number((parsed as any).id);
+      const rawId = (parsed as any).id;
+      const validId =
+        typeof rawId === "number"
+          ? Number.isSafeInteger(rawId) && rawId > 0
+          : /^[1-9]\d*$/.test(rawId.trim()) && Number.isSafeInteger(Number(rawId));
+      if (!validId) {
+        const protocolError = new CliAuthorityBrokerProtocolError({
+          code: "MALFORMED_RESPONSE",
+          message: `CLI authority broker returned invalid envelope id at ${options.endpoint}`,
+        });
+        const pendingRequests = [...conn.pending.values()];
+        destroyConnection(conn);
+        for (const req of pendingRequests) {
+          settlePending(conn, req, () => req.reject(protocolError));
+        }
+        return false;
+      }
+      const id = Number(rawId);
       const req = conn.pending.get(id);
       if (!req) return true; // Late response after timeout: ignore safely.
       conn.reused = true;
@@ -530,7 +554,8 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
         if (
           !explicitlyClosed &&
           !req.retried &&
-          (!req.written || (canRetryOnDrop && isRetryableReadRequest(req.request)))
+          ((!req.written && (conn.connected || conn.reused)) ||
+            (canRetryOnDrop && isRetryableReadRequest(req.request)))
         ) {
           void sendWithRetry(req.request, true).then(req.resolve, req.reject);
           return;
@@ -573,15 +598,38 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       conn.connected = true;
       const queued = conn.writeQueue.splice(0, conn.writeQueue.length);
       for (const req of queued) {
-        if (req.settled) continue;
+        if (req.settled || conn.closed) continue;
         req.written = true;
-        socket.write(`${JSON.stringify({ id: req.id, request: req.request })}\n`);
+        try {
+          socket.write(req.serialized);
+        } catch (writeError) {
+          const err = isBrokerUnavailableCause(writeError)
+            ? new CliAuthorityBrokerUnavailableError(options.endpoint, writeError)
+            : writeError;
+          destroyConnection(conn);
+          settlePending(conn, req, () => req.reject(err));
+          failRemainingPending(conn, () => err);
+          return;
+        }
       }
     });
 
     socket.on("data", (chunk) => {
       if (conn.closed) return;
       conn.buffer += chunk;
+      if (conn.buffer.length > maxFrameChars) {
+        conn.buffer = "";
+        const protocolError = new CliAuthorityBrokerProtocolError({
+          code: "MALFORMED_RESPONSE",
+          message: `CLI authority broker at ${options.endpoint} exceeded max frame size (${maxFrameChars} chars)`,
+        });
+        const pendingRequests = [...conn.pending.values()];
+        destroyConnection(conn);
+        for (const req of pendingRequests) {
+          settlePending(conn, req, () => req.reject(protocolError));
+        }
+        return;
+      }
       let newlineIndex: number;
       while ((newlineIndex = conn.buffer.indexOf("\n")) !== -1) {
         const line = conn.buffer.slice(0, newlineIndex).trim();
@@ -649,12 +697,19 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
     if (legacyBareMode) {
       return sendLegacyBare(request);
     }
+    const id = nextRequestId++;
+    let serialized: string;
+    try {
+      serialized = `${JSON.stringify({ id, request })}\n`;
+    } catch (error) {
+      return Promise.reject(error);
+    }
     return new Promise<CliAuthorityBrokerResponse>((resolve, reject) => {
       const conn = getOrOpenConnection();
-      const id = nextRequestId++;
       const req: PendingSocketRequest = {
         id,
         request,
+        serialized,
         resolve,
         reject,
         timer: undefined as unknown as ReturnType<typeof setTimeout>,
@@ -676,7 +731,16 @@ export function createCliAuthorityBrokerSocketInvoker(options: {
       conn.pending.set(id, req);
       if (conn.connected) {
         req.written = true;
-        conn.socket.write(`${JSON.stringify({ id: req.id, request: req.request })}\n`);
+        try {
+          conn.socket.write(req.serialized);
+        } catch (writeError) {
+          const err = isBrokerUnavailableCause(writeError)
+            ? new CliAuthorityBrokerUnavailableError(options.endpoint, writeError)
+            : writeError;
+          destroyConnection(conn);
+          settlePending(conn, req, () => req.reject(err));
+          failRemainingPending(conn, () => err);
+        }
       } else {
         conn.writeQueue.push(req);
       }
@@ -785,6 +849,15 @@ export function createCliAuthorityBrokerClient(
           if (result.type !== "get") {
             throw new Error(`CLI authority broker protocol mismatch for get at ${options.endpoint}`);
           }
+          if (result.value === undefined) {
+            return {
+              ok: false,
+              error: {
+                code: "NOT_FOUND",
+                message: "Key not found",
+              },
+            };
+          }
           return { ok: true, value: result.value };
         } catch (error) {
           if (isNotFoundBrokerError(error)) {
@@ -838,7 +911,9 @@ export function createCliAuthorityBrokerClient(
       }
       options.verifyLocation?.(result.location);
     },
-    async close() {},
+    async close() {
+      (options.invoke as CliAuthorityBrokerSocketInvoker | undefined)?.close?.();
+    },
     async get(key: string): Promise<any> {
       const result = await invokeBrokerRequest(options, { type: "get", key });
       if (result.type !== "get") {

@@ -421,24 +421,6 @@ export type RunRecord = {
   ephemeral?: boolean;
 };
 
-/**
- * Terminal run statuses. `orphaned` is a terminal status reached when a run
- * record still claims `running` but its pid no longer exists (process was
- * killed / OOM'd / crashed without writing back a terminal status).
- *
- * 跨模块一致性：此集合与共享层 `agentRunDisplayHelpers.AGENT_RUN_TERMINAL_STATUSES`
- * 是同一份真值（B/D1/T 三方均从共享层 `isAgentRunTerminalStatus` 派生）。
- * 本集合保留为 CLI RunStatus 类型的编译期约束；运行时判定委托共享层，
- * 避免两份集合漂移（reviewer 指出的"同一概念两个名字"根因）。
- */
-export const RUN_TERMINAL_STATUSES = new Set<RunStatus>([
-  "done",
-  "failed",
-  "timeout",
-  "killed",
-  "orphaned",
-]);
-
 export function isRunTerminalStatus(status: string | undefined): boolean {
   return sharedIsAgentRunTerminalStatus(status);
 }
@@ -581,7 +563,6 @@ export function _parseQueueLines(content: string): RunQueueEntry[] {
   return entries;
 }
 
-export const parseQueueLines = _parseQueueLines;
 
 export function _serializeQueueEntries(entries: RunQueueEntry[]): string {
   if (entries.length === 0) return "";
@@ -884,17 +865,6 @@ export async function readQueueMessages(
   });
 }
 
-export async function readQueueEntries(
-  queuePath: string,
-  depsOrFs: AgentRunControlDeps | FsLike = {}
-): Promise<RunQueueEntry[]> {
-  const deps = normalizeQueueDeps(depsOrFs);
-  const fs = deps.fs ?? nodeFs;
-  if (!fs.existsSync(queuePath)) return [];
-  return await withQueueLock(queuePath, deps, async () => {
-    return _readQueueEntriesLocked(queuePath, fs);
-  });
-}
 
 export async function popAllQueueEntries(
   queuePath: string,
@@ -2082,20 +2052,6 @@ export function buildAgentRunChildCommand(
     return { execPath, childArgs: [...commandParts, ...strippedArgs] };
   }
   return { execPath, childArgs: [entrypoint, ...commandParts, ...strippedArgs] };
-}
-
-/**
- * 读一次本机内存；任何失败都退化为 null。
- * 存在的唯一目的是保证「读内存」永远不会成为派发失败的原因。
- */
-function safeReadHostMemory(
-  reader: () => HostMemorySnapshot | null
-): HostMemorySnapshot | null {
-  try {
-    return reader();
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -4139,6 +4095,10 @@ export async function runAgentRecoverPreparedWriterCommand(
   args: string[],
   deps: AgentRunControlDeps & { output: OutputLike },
 ): Promise<number> {
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+    deps.output.write("Usage: nolo agent recover-prepared-writer <runId> --attempt-id <attemptId>\n");
+    return 0;
+  }
   if (args.length !== 3 || args[1] !== "--attempt-id" ||
       !/^[A-Za-z0-9_-]+$/.test(args[0] ?? "") || !args[2] || args[2].startsWith("-")) {
     deps.output.write("Usage: nolo agent recover-prepared-writer <runId> --attempt-id <attemptId>\n");

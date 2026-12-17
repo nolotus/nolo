@@ -17,8 +17,14 @@ export type DialogAttachmentDeleteResult = {
   deleteResults: GlobalDeleteResult[];
 };
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
 function asText(value: unknown) {
   return asOptionalTrimmedString(value) ?? null;
+}
+
+function normalizeServerBaseUrl(serverUrl: string) {
+  return serverUrl.replace(/\/+$/, "");
 }
 
 async function readDialogMessages(args: {
@@ -27,7 +33,8 @@ async function readDialogMessages(args: {
   fetchImpl: CliFetchImpl;
   serverUrl: string;
 }) {
-  const response = await args.fetchImpl(`${args.serverUrl}/rpc/getConvMsgs`, {
+  const baseUrl = normalizeServerBaseUrl(args.serverUrl);
+  const response = await args.fetchImpl(`${baseUrl}/rpc/getConvMsgs`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${args.authToken}`,
@@ -59,10 +66,17 @@ export async function planDialogAttachmentCleanup(args: {
     serverUrl: args.serverUrl,
   });
   const fileIds = [...new Set(messages.flatMap((message) => extractFileContentIds(message)))];
-  const metadataByFileId: Record<string, any> = {};
+  const metadataByFileId: Record<string, any> = Object.create(null);
   const metadataReadFailures: Array<{ fileId: string; error: string }> = [];
 
   for (const fileId of fileIds) {
+    if (CONTROL_CHAR_PATTERN.test(fileId)) {
+      metadataReadFailures.push({
+        fileId,
+        error: "invalid fileId containing control characters",
+      });
+      continue;
+    }
     try {
       const result = await readDbRecordFromServers({
         authToken: args.authToken,

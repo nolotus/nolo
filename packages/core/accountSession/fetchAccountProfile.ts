@@ -14,6 +14,7 @@
  */
 
 import { authRoutes } from "core/authRoutes";
+import { isRecord } from "core/isRecord";
 
 /** Only the non-token-derived profile fields the server returns here. */
 export interface AccountProfileUpdate {
@@ -30,12 +31,16 @@ export interface AccountProfileGptProAccess {
   source?: string;
   sourceTxId?: string;
   grantedAt?: number;
+  expiresAt?: number;
   updatedAt?: number;
 }
 
+const DEFAULT_PROFILE_TIMEOUT_MS = 15_000;
+const MAX_PROFILE_ERROR_BODY_CHARS = 512;
+
 export type AccountProfileFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string> }
+  init: { method: string; headers: Record<string, string>; signal?: AbortSignal }
 ) => Promise<Response>;
 
 export interface FetchAccountProfileInput {
@@ -44,17 +49,25 @@ export interface FetchAccountProfileInput {
   userId: string;
   /** Defaults to global `fetch`; inject a retrying/stub fetch as needed. */
   fetchImpl?: AccountProfileFetch;
+  /** Request timeout in ms (defaults to 15_000). */
+  timeoutMs?: number;
 }
 
 export async function fetchAccountProfile(
   input: FetchAccountProfileInput
 ): Promise<AccountProfileUpdate> {
-  const serverUrl = input.serverUrl?.trim();
+  const serverUrl = input.serverUrl?.trim().replace(/\/+$/, "");
   const token = input.token?.trim();
   const userId = input.userId?.trim();
   if (!serverUrl || !token || !userId) {
     throw new Error("missing_profile_request_params");
   }
+
+  const rawTimeout = input.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout >= 1
+      ? Math.min(Math.floor(rawTimeout), 120_000)
+      : DEFAULT_PROFILE_TIMEOUT_MS;
 
   const path = authRoutes.users.detail.createPath({ userId });
   const fetchImpl = input.fetchImpl ?? ((url, init) => fetch(url, init));
@@ -63,23 +76,31 @@ export async function fetchAccountProfile(
     headers: {
       Authorization: `Bearer ${token}`,
     },
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
+    const errorText = (await response.text().catch(() => "")).slice(
+      0,
+      MAX_PROFILE_ERROR_BODY_CHARS,
+    );
     throw new Error(`profile_fetch_failed: ${response.status} ${errorText}`);
   }
 
-  const profileData: {
-    balance?: number;
-    gptProAccess?: AccountProfileGptProAccess;
-    adminPermissions?: Record<string, unknown>;
-  } = await response.json().catch(() => ({}));
+  const rawPayload: unknown = await response.json().catch(() => ({}));
+  const profileData = isRecord(rawPayload) ? rawPayload : {};
 
   return {
     userId,
-    balance: profileData.balance,
-    gptProAccess: profileData.gptProAccess,
-    adminPermissions: profileData.adminPermissions,
+    balance:
+      typeof profileData.balance === "number" && Number.isFinite(profileData.balance)
+        ? profileData.balance
+        : undefined,
+    gptProAccess: isRecord(profileData.gptProAccess)
+      ? (profileData.gptProAccess as AccountProfileGptProAccess)
+      : undefined,
+    adminPermissions: isRecord(profileData.adminPermissions)
+      ? profileData.adminPermissions
+      : undefined,
   };
 }

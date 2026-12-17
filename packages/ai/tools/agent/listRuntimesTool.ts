@@ -46,7 +46,8 @@ export function formatRuntimeSummaryCard(runtimes: RuntimeSummary[]): string {
     const quota = r.selectable && r.quotaSnapshot
       ? ` [quota: ${r.quotaSnapshot.remaining ?? "unknown"} ${r.quotaSnapshot.unit ?? ""} @ ${r.quotaSnapshot.source}]`
       : "";
-    return `- [${statusIcon}] ${r.name} (${r.kind}) - ${r.status}${reason}${quota} [key: ${r.runtimeKey}]`;
+    const kindLabel = r.osLabel ? `${r.kind} · ${r.osLabel}` : r.kind;
+    return `- [${statusIcon}] ${r.name} (${kindLabel}) - ${r.status}${reason}${quota} [key: ${r.runtimeKey}]`;
   });
   return `Available Runtimes:\n${lines.join("\n")}`;
 }
@@ -83,10 +84,6 @@ export function registerListRuntimesServerHooks(
   hooks: ListRuntimesServerHooks | undefined,
 ): void {
   serverHooks = hooks;
-}
-
-export function getRegisteredListRuntimesServerHooks(): ListRuntimesServerHooks | undefined {
-  return serverHooks;
 }
 
 /**

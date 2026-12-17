@@ -7,7 +7,7 @@
  * 救援失败且原历史仍装不下时须拒发，不得等到软线或静默丢弃历史。
  */
 
-import { estimateTokenCount } from "./tokenUtils";
+import { estimateTokenCount, sliceUtf16SafeHead, sliceUtf16SafeTail } from "./tokenUtils";
 
 /** 工具输出上限占窗口的比例。 */
 const TOOL_OUTPUT_CAP_WINDOW_RATIO = 0.12;
@@ -23,12 +23,16 @@ const clamp = (v: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, v));
 
 /** 单条工具输出允许进入对话上下文的最大估算 token 数。 */
-export const capToolOutputTokens = (contextWindow: number): number =>
-  clamp(
+export const capToolOutputTokens = (contextWindow: number): number => {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
+    return TOOL_OUTPUT_CAP_MIN_TOKENS;
+  }
+  return clamp(
     Math.floor(contextWindow * TOOL_OUTPUT_CAP_WINDOW_RATIO),
     TOOL_OUTPUT_CAP_MIN_TOKENS,
     TOOL_OUTPUT_CAP_MAX_TOKENS,
   );
+};
 
 /** 真实占用与无遥测时估算占用共用 90% 软线，与窗口大小无关。 */
 export const resolveCompressionTriggerRatio = (
@@ -51,28 +55,50 @@ export const truncateToolOutputForContext = (
 ): string => {
   if (!text) return text;
   const capTokens = capToolOutputTokens(contextWindow);
-  if (estimateTokenCount(text) <= capTokens) return text;
+  const totalTokens = estimateTokenCount(text);
+  if (totalTokens <= capTokens) return text;
 
-  const build = (keepChars: number): string => {
-    const headChars = Math.floor(keepChars * 0.6);
-    const tailChars = keepChars - headChars;
-    const omittedTokens = estimateTokenCount(
-      text.slice(headChars, text.length - tailChars),
+  const slicePair = (keepChars: number): { head: string; tail: string } => {
+    const headBudget = Math.floor(keepChars * 0.6);
+    const tailBudget = keepChars - headBudget;
+    const head = sliceUtf16SafeHead(text, headBudget);
+    const tail = sliceUtf16SafeTail(
+      text,
+      Math.min(tailBudget, Math.max(0, text.length - head.length)),
     );
-    return (
-      text.slice(0, headChars) +
-      `\n...[tool output truncated: ~${omittedTokens} tokens omitted]...\n` +
-      text.slice(text.length - tailChars)
-    );
+    return { head, tail };
   };
 
-  // 二分最大保留字符数：估算为 O(n)，~log2(n) 次，截断是一次性事件，可接受。
+  const markerForOmitted = (omittedTokens: number): string =>
+    `\n...[tool output truncated: ~${omittedTokens} tokens omitted]...\n`;
+
+  const build = (keepChars: number): string => {
+    const { head, tail } = slicePair(keepChars);
+    const omittedTokens = Math.max(
+      1,
+      totalTokens - estimateTokenCount(head) - estimateTokenCount(tail),
+    );
+    return head + markerForOmitted(omittedTokens) + tail;
+  };
+
+  // 任何字符最少计 0.25 token，因此保留字符数上界不超过 capTokens * 4；
+  // 二分期间只估算 head + tail + marker，避免每次迭代重扫数 MB 被省略中段。
+  const worstCaseMarkerTokens = estimateTokenCount(markerForOmitted(totalTokens));
   let lo = 0;
-  let hi = text.length;
+  let hi = Math.min(text.length, capTokens * 4);
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (estimateTokenCount(build(mid)) <= capTokens) lo = mid;
+    const { head, tail } = slicePair(mid);
+    const approxTotal =
+      estimateTokenCount(head) + estimateTokenCount(tail) + worstCaseMarkerTokens;
+    if (approxTotal <= capTokens) lo = mid;
     else hi = mid - 1;
   }
-  return build(lo);
+
+  let result = build(lo);
+  while (lo > 0 && estimateTokenCount(result) > capTokens) {
+    lo -= 1;
+    result = build(lo);
+  }
+  return result;
 };

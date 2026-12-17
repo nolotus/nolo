@@ -118,7 +118,7 @@ export interface DeleteMemoryResult {
   deletionToken?: string;
 }
 
-export function hasExplicitDeleteFilters(filters: DeleteMemoryFilters): boolean {
+function hasExplicitDeleteFilters(filters: DeleteMemoryFilters): boolean {
   return Boolean(
     (filters.ids && filters.ids.length > 0) ||
     (typeof filters.contentSubstring === "string" && filters.contentSubstring.trim().length > 0) ||
@@ -130,7 +130,7 @@ export function hasExplicitDeleteFilters(filters: DeleteMemoryFilters): boolean 
   );
 }
 
-export function generateMemoryDeletionToken(ownerId: string, itemIds: string[]): string {
+function generateMemoryDeletionToken(ownerId: string, itemIds: string[]): string {
   const sorted = [...itemIds].sort().join(",");
   const seed = `${ownerId}:${sorted}`;
   let hash = 0;

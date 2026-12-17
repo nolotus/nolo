@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { SpaceData } from "app-contracts/types";
+import { createVersionedSignal } from "./createVersionedSignal";
 import { normalizeSpaceId } from "./spaceKeys";
 import type { SpaceViewMode } from "./types";
 
@@ -43,28 +44,7 @@ const createInitialState = (): SpaceCurrentState => ({
 });
 
 let state: SpaceCurrentState = createInitialState();
-const listeners = new Set<() => void>();
-let version = 0;
-
-const notify = (): void => {
-  version += 1;
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      /* Subscriber errors must not break mutators. */
-    }
-  }
-};
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function getSnapshot(): number {
-  return version;
-}
+const { notify, subscribe, getSnapshot } = createVersionedSignal();
 
 /** The visible space is hidden while the sidebar is in all-spaces mode. */
 export function getCurrentSpaceId(): string | null {
@@ -92,11 +72,13 @@ export function setViewMode(mode: SpaceViewMode): void {
 }
 
 export function setCurrentSpaceId(spaceId: string | null): void {
+  if (state.currentSpaceId === spaceId) return;
   state = { ...state, currentSpaceId: spaceId };
   notify();
 }
 
 export function setCurrentSpace(space: SpaceData | null): void {
+  if (state.currentSpace === space) return;
   state = { ...state, currentSpace: space };
   notify();
 }
@@ -105,6 +87,7 @@ export function setCurrentSpaceBoth(
   spaceId: string | null,
   space: SpaceData | null,
 ): void {
+  if (state.currentSpaceId === spaceId && state.currentSpace === space) return;
   state = { ...state, currentSpaceId: spaceId, currentSpace: space };
   notify();
 }

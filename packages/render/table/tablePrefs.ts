@@ -133,7 +133,7 @@ export const applyManualOrder = <T extends Record<string, any>>(
   const seen = new Set<string>();
   for (const key of manualOrder) {
     const row = rowByKey.get(key);
-    if (!row) continue;
+    if (!row || seen.has(key)) continue;
     ordered.push(row);
     seen.add(key);
   }

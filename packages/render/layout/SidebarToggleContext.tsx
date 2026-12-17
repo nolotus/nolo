@@ -5,6 +5,7 @@ export interface SidebarToggleContextValue {
   isOpen: boolean;
   isDesktop: boolean;
   hasRail: boolean;
+  showShellToggle?: boolean;
 }
 
 export const SidebarToggleContext = createContext<SidebarToggleContextValue | null>(null);

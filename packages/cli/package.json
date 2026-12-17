@@ -3,6 +3,9 @@
   "version": "0.267.0-alpha.1",
   "type": "module",
   "description": "Agent-first terminal workspace for Nolo",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "bin": {
     "nolo": "index.js"
   },
@@ -23,6 +26,7 @@
     "agentPullCommand.ts",
     "agentRecordCommands.ts",
     "agentRecordHelpers.ts",
+    "agentSyncCredentialCommand.ts",
     "agentRunCommand.ts",
     "agentRunArgs.ts",
     "agentRunControl.ts",

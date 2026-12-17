@@ -46,6 +46,12 @@ Examples:
 Preserve ambiguity. Do not ask the user merely to clean memory. A later task may ask only if the unresolved state materially changes the answer.
 `.trim();
 
+export const MEMORY_VNEXT_ONE_OFF_INSTRUCTION_CONTRACT = `
+One-off work orders are never long-term memory:
+- One-time engineering troubleshooting, code review, deployment or task-dispatch instructions, and single-operation authorizations (for example "read-only investigation allowed", "do not push", "do not touch directory X") describe a task, not the user's enduring world. Return no_op for them.
+- Never create a State with a facet such as work-authorization or task-dispatch from such text. Only a durable, cross-task personal fact or preference stated by the user may form State.
+`.trim();
+
 export const buildMemoryVNextInterpreterPrompt = (persistedEvidenceId?: string): string =>
   [
     "You maintain long-lived adaptive relationship memory backed by evidence.",
@@ -54,5 +60,6 @@ export const buildMemoryVNextInterpreterPrompt = (persistedEvidenceId?: string):
     MEMORY_VNEXT_ENTITY_CREATION_CONTRACT,
     MEMORY_VNEXT_THIRD_PARTY_RELEVANCE_CONTRACT,
     MEMORY_VNEXT_RECONCILIATION_CONTRACT,
+    MEMORY_VNEXT_ONE_OFF_INSTRUCTION_CONTRACT,
     buildMemoryInterpreterWireContract(persistedEvidenceId),
   ].join("\n\n");

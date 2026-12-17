@@ -142,7 +142,10 @@ const normalizeRuntimeToolPolicy = (value: unknown) => {
   const policy = normalizeAgentRuntimeToolPolicy(value);
   if (!policy) return undefined;
   const hasPolicyContent = Boolean(
-    policy.agentTools?.length ||
+    policy.mode === "read_only" ||
+      policy.blockedToolNames?.length ||
+      policy.allowedToolNames?.length ||
+      policy.agentTools?.length ||
       policy.runtimeTools?.length ||
       policy.workspace ||
       policy.shell ||
@@ -263,6 +266,16 @@ const processAgentUpdateChanges = (
   // 简单标志位
   if (data.enableThinking !== undefined) {
     changes.enableThinking = data.enableThinking;
+  }
+  if ("yolo" in data) {
+    changes.yolo =
+      data.yolo === null || data.yolo === undefined ? null : Boolean(data.yolo);
+  }
+  if ("interactiveApproval" in data) {
+    changes.interactiveApproval =
+      data.interactiveApproval === null || data.interactiveApproval === undefined
+        ? null
+        : Boolean(data.interactiveApproval);
   }
   if ("hasVision" in data && data.hasVision !== undefined) {
     changes.hasVision = !!data.hasVision;

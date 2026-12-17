@@ -10,6 +10,7 @@
 // 状态，失败则把列表回滚到点击前并 toast，成功后用服务端返回的列表覆盖本地
 // （服务端是权威）。界面绝不能显示「已开」而服务端没开。
 
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
 import { Database as LuDatabase, RefreshCw as LuRefreshCw } from "lucide-react";
@@ -27,6 +28,7 @@ import "./DataSourcePluginsConfig.css";
 type LoadState = "loading" | "ready" | "error";
 
 export default function DataSourcePluginsConfig() {
+  useRouteStylesheet("settings.css");
   const { t } = useTranslation();
   const currentToken = useToken();
   const { currentServer: configuredServer } = useAuthTargetServer();

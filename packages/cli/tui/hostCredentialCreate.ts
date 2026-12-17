@@ -99,9 +99,6 @@ export function parseHostCredentialCreateRequest(
   return { agentName, model, providerUrl, vaultId, command };
 }
 
-export type HostCredentialCreateOutcome =
-  | { handled: false }
-  | { handled: true; ok: boolean; exitCode: number; summary: string };
 /**
  * 在用户真实批准之后，由宿主进程内执行受限 create + verify。
  *
@@ -194,19 +191,6 @@ export async function runApprovedCredentialCommand(args: {
         ...(args.db ? { db: args.db } : {}),
       }),
   });
-}
-
-/**
- * 执行前确认点用：确认框给的是命令**字符串**（`PermissionRequest.command`）。
- * 与 `runApprovedCredentialCommand` 同一个去重入口（不再直调底层执行）。
- */
-export async function executeApprovedCredentialCreateFromCommandText(args: {
-  commandText: string;
-  approvalEventId: string;
-  env: Record<string, string | undefined>;
-  db?: unknown;
-}): Promise<AgentRuntimeToolResult | null> {
-  return await runApprovedCredentialCommand(args);
 }
 
 /**

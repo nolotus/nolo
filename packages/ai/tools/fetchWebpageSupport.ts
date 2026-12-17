@@ -111,9 +111,14 @@ function collectEntryTokens(entry: DocsIndexEntry) {
   };
 }
 
+function isHttpProtocol(protocol: string) {
+  return protocol === "http:" || protocol === "https:";
+}
+
 function normalizeCandidateUrl(rawUrl: string, baseUrl: string) {
   try {
     const parsed = new URL(rawUrl, baseUrl);
+    if (!isHttpProtocol(parsed.protocol)) return null;
     return parsed.toString();
   } catch {
     return null;
@@ -123,7 +128,7 @@ function normalizeCandidateUrl(rawUrl: string, baseUrl: string) {
 export function isDocsHost(rawUrl: string) {
   try {
     const parsed = new URL(rawUrl);
-    return DOCS_HOST_RE.test(parsed.hostname);
+    return isHttpProtocol(parsed.protocol) && DOCS_HOST_RE.test(parsed.hostname);
   } catch {
     return false;
   }
@@ -203,7 +208,15 @@ export function resolveDocsUrlFromEntries(
   rawUrl: string,
   entries: DocsIndexEntry[]
 ): DocsResolution {
-  const requestedUrl = new URL(rawUrl);
+  let requestedUrl: URL;
+  try {
+    requestedUrl = new URL(rawUrl);
+  } catch {
+    return { resolvedUrl: rawUrl, source: "original" };
+  }
+  if (!isHttpProtocol(requestedUrl.protocol)) {
+    return { resolvedUrl: rawUrl, source: "original" };
+  }
   const sameOriginEntries = entries.filter((entry) => {
     try {
       return new URL(entry.url).origin === requestedUrl.origin;

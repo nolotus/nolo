@@ -17,7 +17,7 @@
             color: var(--textSecondary);
             font-size: 13px;
             user-select: none;
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1);
             
             /* 细微的拟物光泽 */
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
@@ -58,11 +58,6 @@
             background-color: var(--backgroundSelected);
           }
 
-          /* 可编辑状态特别标识（可选） */
-          .agent-chip-wrapper.editable {
-            /* 可以加一点特别的样式，比如边框色不同，但目前统一处理更简洁 */
-          }
-
           .agent-chip-label {
             display: inline-flex;
             align-items: center;
@@ -89,7 +84,7 @@
             border: none;
             color: var(--textTertiary);
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
             
             opacity: 0.7;
           }
@@ -104,10 +99,3 @@
           [data-theme="dark"] .agent-chip-remove-button:hover {
                background-color: rgba(255, 255, 255, 0.1);
             }
-
-          /* 在列表中全宽展示 */
-          .agent-dialog-list .agent-chip-wrapper {
-            width: 100%;
-            box-sizing: border-box;
-            justify-content: space-between;
-          }

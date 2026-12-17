@@ -6,6 +6,7 @@
 // 依赖：desktopTurnSegments（DesktopAssistantSegment）、projectDesktopToolUiContent、
 // resolveRuntimeToolSurfaceForAgent、identity selectors、getIsDesktopApp。
 
+import { formatMachinePlatformLabel } from "core/machinePlatformLabel";
 import { isRecord } from "core/isRecord";
 import { isSystemBuiltinTrustedAgentKey } from "core/builtinAgents";
 import { asOptionalTrimmedString } from "core/optionalString";
@@ -19,6 +20,10 @@ import {
 import { resolveRuntimeToolSurfaceForAgent } from "../../agent-runtime/runtimeToolSurface";
 import { getIsDesktopApp } from "app/utils/env";
 import { patch } from "database/dbSlice";
+// 配额文本识别是浏览器安全的纯函数；不要从 "./cliExecutor" 值导入（那会静态拉入
+// child_process / node:fs，Bun 浏览器打包直接 fail）。
+import { detectCliProviderQuotaLimit } from "./cliProviderQuota";
+import { CLI_PROVIDER_DISPLAY_LABELS, isCliProvider } from "./cliProviders";
 import type { Agent } from "app/types";
 import type { RootState } from "app/store";
 
@@ -213,6 +218,29 @@ export const formatMachineAgentRunError = async (response: Response): Promise<st
         if (reason === "missing_capability") {
             return "这台电脑没有对应的 CLI 能力。请安装对应 CLI，或把 Agent 绑定到另一台电脑。";
         }
+        if (reason === "machine_selection_required") {
+            const candidates = Array.isArray(payload?.candidateMachines)
+                ? payload.candidateMachines
+                      .map((c: any) => {
+                          const id = asOptionalTrimmedString(c?.machineId);
+                          if (!id) return null;
+                          const name = asOptionalTrimmedString(c?.name);
+                          const osLabel =
+                              asOptionalTrimmedString(c?.osLabel) ??
+                              formatMachinePlatformLabel(c?.platform);
+                          const title = name && name !== id ? `${name} (${id})` : id;
+                          return osLabel ? `${title} [${osLabel}]` : title;
+                      })
+                      .filter((item: string | null): item is string => Boolean(item))
+                : [];
+            if (candidates.length > 0) {
+                return `当前有多台在线电脑可运行此 CLI Agent（${candidates.join("、")}），请在输入框执行位置（Host Pill）中选择目标电脑后再发送。`;
+            }
+            return (
+                asOptionalTrimmedString(payload?.message) ??
+                "当前有多台在线电脑可运行此 CLI Agent，请在输入框执行位置（Host Pill）中选择目标电脑后再发送。"
+            );
+        }
     }
 
     const message =
@@ -272,4 +300,24 @@ export function appendCliCapabilityWarnings(content: string, warnings: string[])
     if (!warnings.length) return content;
     const warningBlock = `\n\n[CLI 能力提示]\n${warnings.map((warning) => `- ${warning}`).join("\n")}`;
     return `${content}${warningBlock}`;
+}
+
+export function formatCliQuotaRelayMessage(cliProvider: string, rawMessage: string): string {
+    if (!rawMessage || rawMessage.includes("接力")) {
+        return rawMessage;
+    }
+    if (
+        detectCliProviderQuotaLimit(
+            isCliProvider(cliProvider) ? cliProvider : "codex",
+            "",
+            rawMessage,
+            null,
+        ).limited
+    ) {
+        const label = isCliProvider(cliProvider)
+            ? CLI_PROVIDER_DISPLAY_LABELS[cliProvider]
+            : cliProvider;
+        return `${rawMessage}\n提示：当前 ${label} 额度或频率已达上限，可直接在当前对话 @ 或切换其他可用 AI 接力，已聊上下文会自动增量同步。`;
+    }
+    return rawMessage;
 }

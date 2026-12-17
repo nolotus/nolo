@@ -302,8 +302,8 @@ export default function WorkbenchSplit({
 
   const handleSeparatorPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      // closed 态分隔符 disabled：不进 drag state，不产生任何交互。
-      if (!secondaryOpen) return;
+      // closed 态或已有活跃 drag 时忽略重入，避免覆盖 previousUserSelect/listeners 导致泄漏。
+      if (!secondaryOpen || dragStateRef.current.active) return;
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);

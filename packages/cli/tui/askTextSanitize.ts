@@ -29,9 +29,8 @@ function toText(value: unknown): string {
 }
 
 /** 第 1–3 步：剥转义、折叠空白、删控制字符。 */
-export function cleanAskText(value: unknown): string {
+function cleanAskText(value: unknown): string {
   return stripAnsi(toText(value))
-    .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")
     .replace(C0_C1_CONTROL_REGEX, "")
     .replace(/\s+/g, " ")

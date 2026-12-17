@@ -3,6 +3,74 @@
 import { CompletionUsage } from "chat/messages/types";
 import { asOptionalTrimmedString } from "core/optionalString";
 
+const isValidNonNegativeNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+const TOKEN_FIELDS = [
+  "prompt_tokens",
+  "completion_tokens",
+  "total_tokens",
+  "input_tokens",
+  "output_tokens",
+] as const;
+
+const CACHE_TOKEN_FIELDS = [
+  "cache_read_input_tokens",
+  "cache_creation_input_tokens",
+  "prompt_cache_hit_tokens",
+  "prompt_cache_miss_tokens",
+] as const;
+
+const DETAILS_FIELDS = [
+  "prompt_tokens_details",
+  "completion_tokens_details",
+  "input_tokens_details",
+  "output_tokens_details",
+] as const;
+
+const mergeTokenDetails = (
+  existing: Record<string, unknown> | undefined,
+  incoming: Record<string, unknown> | undefined,
+): Record<string, any> | undefined => {
+  if (!existing && !incoming) return undefined;
+  const merged: Record<string, unknown> = {};
+  for (const source of [existing, incoming]) {
+    if (!source || typeof source !== "object") continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (value === undefined) continue;
+      if (key.endsWith("_tokens") || typeof merged[key] === "number") {
+        if (!isValidNonNegativeNumber(value)) continue;
+      } else if (typeof value === "number" && !isValidNonNegativeNumber(value)) {
+        continue;
+      }
+      merged[key] = value;
+    }
+  }
+  return merged;
+};
+
+const sanitizeInitialChunk = (
+  chunk: Partial<CompletionUsage>,
+): Partial<CompletionUsage> => {
+  const cleaned: Record<string, unknown> = { ...chunk };
+  for (const field of [...TOKEN_FIELDS, ...CACHE_TOKEN_FIELDS, "cost"] as const) {
+    if (field in cleaned && !isValidNonNegativeNumber(cleaned[field])) {
+      delete cleaned[field];
+    }
+  }
+  for (const field of DETAILS_FIELDS) {
+    if (field in cleaned) {
+      const value = cleaned[field];
+      if (value && typeof value === "object") {
+        cleaned[field] = mergeTokenDetails(undefined, value as Record<string, unknown>);
+      } else {
+        delete cleaned[field];
+      }
+    }
+  }
+  return cleaned as Partial<CompletionUsage>;
+};
+
 /**
  * ✨ 新增辅助函数 ✨
  * 根据新的数据块更新累积的 token 使用量。
@@ -18,15 +86,12 @@ export function updateTotalUsage(
     return currentUsage;
   }
 
-  // 如果是第一次接收，直接克隆新数据块
+  // 如果是第一次接收，先过滤非法 NaN/负数/Infinity 字段再克隆
   if (!currentUsage) {
-    const hasExplicitTokenField = [
-      "prompt_tokens",
-      "completion_tokens",
-      "total_tokens",
-      "input_tokens",
-      "output_tokens",
-    ].some((field) => Object.prototype.hasOwnProperty.call(newUsageChunk, field));
+    const sanitized = sanitizeInitialChunk(newUsageChunk);
+    const hasExplicitTokenField = TOKEN_FIELDS.some((field) =>
+      isValidNonNegativeNumber((sanitized as Record<string, unknown>)[field]),
+    );
     const first: CompletionUsage = {
       // Do not synthesize zero token fields for metadata-only events such as
       // `{provider_call_id}`. Explicit provider zeros remain real reported
@@ -34,49 +99,55 @@ export function updateTotalUsage(
       ...(hasExplicitTokenField
         ? { completion_tokens: 0, prompt_tokens: 0, total_tokens: 0 }
         : {}),
-      ...newUsageChunk,
+      ...sanitized,
     } as CompletionUsage;
-    applyResponsesUsageFields(first, newUsageChunk);
+    applyResponsesUsageFields(first, sanitized);
     return first;
   }
 
   // 否则，在现有基础上进行累加或更新
   const updatedUsage: CompletionUsage = { ...currentUsage };
 
-  // === token 相关 ===
-  // 这里假设 usage 是累积的还是单次的？
-  // 如果是 OpenAI 流式 output，usage 通常只在最后一次 chunk 发送完整的统计值 (除了 Azure 等可能变体)。
-  // 如果是这种情况，我们直接覆盖即可。
-  // 但如果服务端分片发送增量（比较少见但有可能），则需要累加。
-  // 原代码逻辑是：
-  // updatedUsage.completion_tokens = newUsageChunk.completion_tokens ?? updatedUsage.completion_tokens;
-  // 这意味着如果有新值就覆盖，没新值保持原样。这适合 "最后一次发送完整值" 的场景。
+  // 保持原逻辑：覆盖（仅接受有限非负数，避免 NaN/负数/Infinity 污染已有统计）
+  if (isValidNonNegativeNumber(newUsageChunk.completion_tokens)) {
+    updatedUsage.completion_tokens = newUsageChunk.completion_tokens;
+  }
+  if (isValidNonNegativeNumber(newUsageChunk.prompt_tokens)) {
+    updatedUsage.prompt_tokens = newUsageChunk.prompt_tokens;
+  }
+  if (isValidNonNegativeNumber(newUsageChunk.total_tokens)) {
+    updatedUsage.total_tokens = newUsageChunk.total_tokens;
+  }
 
-  // 保持原逻辑：覆盖
-  if (newUsageChunk.completion_tokens !== undefined) updatedUsage.completion_tokens = newUsageChunk.completion_tokens;
-  if (newUsageChunk.prompt_tokens !== undefined) updatedUsage.prompt_tokens = newUsageChunk.prompt_tokens;
-  if (newUsageChunk.total_tokens !== undefined) updatedUsage.total_tokens = newUsageChunk.total_tokens;
+  // 保留 Anthropic / DeepSeek 顶层 cache token 字段（避免首包为 provider_call_id 时后续流包静默丢失缓存统计）
+  const chunkRecord = newUsageChunk as Record<string, unknown>;
+  const updatedRecord = updatedUsage as unknown as Record<string, unknown>;
+  for (const field of CACHE_TOKEN_FIELDS) {
+    const value = chunkRecord[field];
+    if (isValidNonNegativeNumber(value)) {
+      updatedRecord[field] = value;
+    }
+  }
 
   // Responses API（OpenAI / DeepSeek 官方 /v1/responses）使用 input_tokens /
   // output_tokens 命名，归一化到内部 prompt_tokens / completion_tokens，
   // 否则 token 用量会显示为 0/0（消费点的 `??` fallback 不会救 0）。
   applyResponsesUsageFields(updatedUsage, newUsageChunk);
 
-
   if (newUsageChunk.prompt_tokens_details) {
-    updatedUsage.prompt_tokens_details = {
-      ...(updatedUsage.prompt_tokens_details || {}),
-      ...newUsageChunk.prompt_tokens_details,
-    };
+    updatedUsage.prompt_tokens_details = mergeTokenDetails(
+      updatedUsage.prompt_tokens_details,
+      newUsageChunk.prompt_tokens_details,
+    );
   }
   if (newUsageChunk.completion_tokens_details) {
-    updatedUsage.completion_tokens_details = {
-      ...(updatedUsage.completion_tokens_details || {}),
-      ...newUsageChunk.completion_tokens_details,
-    };
+    updatedUsage.completion_tokens_details = mergeTokenDetails(
+      updatedUsage.completion_tokens_details,
+      newUsageChunk.completion_tokens_details,
+    );
   }
 
-  if (typeof newUsageChunk.cost === "number") {
+  if (isValidNonNegativeNumber(newUsageChunk.cost)) {
     updatedUsage.cost = newUsageChunk.cost;
   }
 
@@ -115,22 +186,22 @@ function applyResponsesUsageFields(
   target: CompletionUsage,
   chunk: Partial<CompletionUsage>,
 ): void {
-  if (chunk.input_tokens !== undefined) {
+  if (isValidNonNegativeNumber(chunk.input_tokens)) {
     target.prompt_tokens = chunk.input_tokens;
   }
-  if (chunk.output_tokens !== undefined) {
+  if (isValidNonNegativeNumber(chunk.output_tokens)) {
     target.completion_tokens = chunk.output_tokens;
   }
   if (chunk.input_tokens_details) {
-    target.prompt_tokens_details = {
-      ...(target.prompt_tokens_details || {}),
-      ...chunk.input_tokens_details,
-    };
+    target.prompt_tokens_details = mergeTokenDetails(
+      target.prompt_tokens_details,
+      chunk.input_tokens_details,
+    );
   }
   if (chunk.output_tokens_details) {
-    target.completion_tokens_details = {
-      ...(target.completion_tokens_details || {}),
-      ...chunk.output_tokens_details,
-    };
+    target.completion_tokens_details = mergeTokenDetails(
+      target.completion_tokens_details,
+      chunk.output_tokens_details,
+    );
   }
 }

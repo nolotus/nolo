@@ -70,6 +70,7 @@ export function createDesktopBrowserAuthorization(options: DesktopBrowserAuthori
     if (!attempt || state.status === 'committing') return;
     const previous = attempt;
     attempt = undefined;
+    running = undefined;
     previous.abort.abort();
     publish({ status: 'cancelled' });
   };
@@ -83,7 +84,7 @@ export function createDesktopBrowserAuthorization(options: DesktopBrowserAuthori
       const current = { abort: new AbortController(), deadline: Date.now() + 600000, permit: { username: '', password: '', locale: '' } };
       attempt = current;
       // Defer notifications and signIn so a reentrant subscriber sees running.
-      running = Promise.resolve().then(async () => {
+      const task = Promise.resolve().then(async () => {
         try {
           check(current);
           publish({ status: 'starting' });
@@ -96,10 +97,11 @@ export function createDesktopBrowserAuthorization(options: DesktopBrowserAuthori
           publish(code === 'expired' ? { status: 'expired' } : code === 'cancelled' ? { status: 'cancelled' } : { status: 'failed', error: allowed.includes(code) ? code : 'authorization_failed' });
         } finally {
           if (attempt === current) attempt = undefined;
-          running = undefined;
+          if (running === task) running = undefined;
         }
       });
-      return running;
+      running = task;
+      return task;
     },
     cancel,
     reopen(): boolean {

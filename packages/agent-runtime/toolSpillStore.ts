@@ -142,17 +142,14 @@ async function hashFileStreaming(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-/**
- * 把已经写完的流输出文件从系统临时目录搬进 managed spill store。
- *
- * 契约（与 cleanupExpiredSpills 的识别规则绑定，不要另立命名）：
- * - 正式文件名固定 `spill-execshell-${uuid}.log`：同时满足 startsWith("spill-") 与 endsWith(".log")
- * - 跨设备 staging 用 `.spill-execshell-${uuid}.${attempt}.copying`：**不能**用 `.spill-*.tmp`，
- *   因为清理器对 `.tmp` 是无条件删除，另一个进程可能删掉正在复制的文件
- * - 只有校验通过的完整文件才会出现在正式路径
- * - 发布顺序：写完整 → 校验 → 刷新 mtime → 原子 rename → 清理一次（不节流）→ 返回指针
- * - 发布失败时尽力把内容退回 source，绝不静默丢弃唯一完整副本
- */
+function resolveSpillDisplayPath(spillPath: string, workspaceRoot?: string): string {
+  if (!workspaceRoot || !isAbsolute(workspaceRoot)) return spillPath;
+  const rel = relative(workspaceRoot, spillPath);
+  return rel !== ".." && !rel.startsWith(".." + "/") && !rel.startsWith(".." + "\\") && !isAbsolute(rel)
+    ? rel
+    : spillPath;
+}
+
 export type PromoteSpillOutcome =
   | { ok: true; spillPath: string; displayPath: string }
   | {
@@ -291,16 +288,7 @@ export async function promoteToolSpillFile(
         // 清理是 best-effort：不能因为回收失败就让调用方失去可用指针
       }
 
-      const displayPath =
-        workspaceRoot && isAbsolute(workspaceRoot)
-          ? (() => {
-              const rel = relative(workspaceRoot, final);
-              return rel !== ".." && !rel.startsWith(".." + "/") && !rel.startsWith(".." + "\\") && !isAbsolute(rel)
-                ? rel
-                : final;
-            })()
-          : final;
-      return { ok: true, spillPath: final, displayPath };
+      return { ok: true, spillPath: final, displayPath: resolveSpillDisplayPath(final, workspaceRoot) };
     } catch {
       if (stageOwnedByCopy) {
         // source 完好：只清理本次复制出来的 staging，绝不碰 source
@@ -339,7 +327,11 @@ export function cleanupExpiredSpills(
   if (!existsSync(spillDir)) return;
   // 节流：距上次清理不足 throttleMs 直接跳过（默认 0 = 不节流，保持原语义，
   // 直接调用方/测试不受影响；仅 spillToolOutput 内部传 60s 节流）。
-  const throttleMs = options?.throttleMs ?? 0;
+  const rawThrottle = options?.throttleMs;
+  const throttleMs =
+    typeof rawThrottle === "number" && Number.isFinite(rawThrottle) && rawThrottle > 0
+      ? rawThrottle
+      : 0;
   if (throttleMs > 0) {
     const now = Date.now();
     const last = lastSpillCleanupAtMsByDir.get(spillDir);
@@ -350,8 +342,16 @@ export function cleanupExpiredSpills(
     lastSpillCleanupAtMsByDir.set(spillDir, now);
   }
   const envDefaults = resolveSpillRetentionDefaults();
-  const maxAge = options?.maxAgeMs ?? envDefaults.maxAgeMs;
-  const maxBytes = options?.maxTotalBytes ?? envDefaults.maxTotalBytes;
+  const rawMaxAge = options?.maxAgeMs;
+  const maxAge =
+    typeof rawMaxAge === "number" && Number.isFinite(rawMaxAge)
+      ? rawMaxAge
+      : envDefaults.maxAgeMs;
+  const rawMaxBytes = options?.maxTotalBytes;
+  const maxBytes =
+    typeof rawMaxBytes === "number" && Number.isFinite(rawMaxBytes) && rawMaxBytes >= 0
+      ? rawMaxBytes
+      : envDefaults.maxTotalBytes;
   const now = Date.now();
 
   try {
@@ -458,17 +458,20 @@ export function spillToolOutput(options: SpillToolOutputOptions): ToolSpillResul
       // Ignore utimes failures; a stale mtime only affects eviction ordering.
     }
   } else {
-    writeFileSync(tmpPath, content, "utf-8");
-    renameSync(tmpPath, spillPath);
-  }
-
-  let displayPath = spillPath;
-  if (workspaceRoot && isAbsolute(workspaceRoot)) {
-    const rel = relative(workspaceRoot, spillPath);
-    if (!rel.startsWith("..") && !isAbsolute(rel)) {
-      displayPath = rel;
+    try {
+      writeFileSync(tmpPath, content, "utf-8");
+      renameSync(tmpPath, spillPath);
+    } catch (error) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort cleanup of orphan staging temp file
+      }
+      throw error;
     }
   }
+
+  const displayPath = resolveSpillDisplayPath(spillPath, workspaceRoot);
 
   return {
     spillPath,

@@ -108,11 +108,6 @@
   color: var(--primary);
 }
 
-.ShareCard__icon--image {
-  background: color-mix(in srgb, var(--orange-500, #f97316) 10%, transparent);
-  color: var(--orange-500, #f97316);
-}
-
 .ShareCard__icon--app {
   background: color-mix(in srgb, #0ea5e9 12%, transparent);
   color: #0ea5e9;

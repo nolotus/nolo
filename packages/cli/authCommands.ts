@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readCliOptionOptional } from "./cliParseArgs";
+import { hasCliFlag, readCliOptionOptional } from "./cliParseArgs";
 import { createDeviceAuthorizationProtocol, deviceAuthorizationOrigin } from 'core/deviceAuthorization';
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -14,6 +14,7 @@ import {
   loadProfileConfig,
   saveDefaultProfile,
 } from "./client/profileConfig";
+import { parseAuthTokenUserId } from "core/authToken";
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { resolveAuthTokenFromEnv } from "./cliEnvHelpers";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
@@ -25,7 +26,7 @@ import { resolveMachineId } from "../connector/machineInfo";
 export const LOGIN_HELP_TEXT = `Log in to Nolo and save a local profile.
 
 Usage:
-  nolo login [--server <url>] [--no-browser] [--token <jwt>] [--manual]
+  nolo login [--server, --server-url <url>] [--no-browser] [--token <jwt>] [--manual]
 
 Options:
   --server <url>   Nolo server URL (default: ${DEFAULT_NOLO_SERVER_URL})
@@ -59,11 +60,11 @@ Does not unset AUTH_TOKEN or other auth-related environment variables.
 export const WHOAMI_HELP_TEXT = `Show the current login state.
 
 Usage:
-  nolo whoami
+  nolo whoami [--json]
 `;
 
 function wantsHelp(args: string[]) {
-  return args.includes("--help") || args.includes("-h");
+  return hasCliFlag(args, "--help") || hasCliFlag(args, "-h");
 }
 
 function formatDuration(ms: number) {
@@ -77,11 +78,43 @@ function formatDuration(ms: number) {
 function formatTokenPreview(token: string) {
   const trimmed = token.trim();
   if (!trimmed) return "";
+  if (trimmed.length <= 4) return "***";
+  if (trimmed.length <= 8) return `${trimmed.slice(0, 2)}...`;
   return `${trimmed.slice(0, 8)}...`;
 }
 
-function getArg(args: string[], flag: string) {
-  return readCliOptionOptional(args, flag);
+function isValidEnvAuthTokenFormat(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("nolo_mk_") && trimmed.length > "nolo_mk_".length) {
+    return true;
+  }
+  const parts = trimmed.split(".");
+  if (parts.length < 2 || parts.some((part) => !part)) {
+    return false;
+  }
+  return Boolean(parseAuthTokenUserId(trimmed, { allowSub: true }));
+}
+
+function parseLoginServerUrl(args: string[]): { ok: true; serverUrl: string } | { ok: false; error: string } {
+  const hasServerFlag = hasCliFlag(args, "--server") || hasCliFlag(args, "--server-url");
+  const raw = readCliOptionOptional(args, "--server") ?? readCliOptionOptional(args, "--server-url");
+  if (!hasServerFlag) {
+    return { ok: true, serverUrl: normalizeServerOrigin(DEFAULT_NOLO_SERVER_URL) };
+  }
+  const normalized = normalizeServerOrigin(raw);
+  if (!normalized) {
+    return { ok: false, error: "Invalid --server URL: value is required." };
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, error: `Invalid --server URL (must use http or https): ${raw}` };
+    }
+    return { ok: true, serverUrl: normalized };
+  } catch {
+    return { ok: false, error: `Invalid --server URL: ${raw}` };
+  }
 }
 
 export type LoopbackAuthCallbackHandle = {
@@ -106,9 +139,10 @@ export async function handleLoopbackAuthRequest(
     state: string;
     codeVerifier: string;
     onHandshake: () => void;
+    isConsumed?: () => boolean;
   },
 ): Promise<Response> {
-  const { expectedOrigin, state, codeVerifier, onHandshake } = options;
+  const { expectedOrigin, state, codeVerifier, onHandshake, isConsumed } = options;
   const corsHeaders = (origin: string, allowPrivateNetwork: boolean) => ({
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -140,7 +174,7 @@ export async function handleLoopbackAuthRequest(
   }
   try {
     const raw = await req.text();
-    if (raw.length > 4096) {
+    if (Buffer.byteLength(raw, "utf8") > 4096) {
       return new Response("Payload Too Large", {
         status: 413,
         headers: corsHeaders(origin, false),
@@ -152,6 +186,12 @@ export async function handleLoopbackAuthRequest(
       return Response.json(
         { ok: false, error: "invalid_state" },
         { status: 400, headers: corsHeaders(origin, false) },
+      );
+    }
+    if (isConsumed?.()) {
+      return Response.json(
+        { ok: false, error: "already_used" },
+        { status: 409, headers: corsHeaders(origin, false) },
       );
     }
     onHandshake();
@@ -170,8 +210,8 @@ export async function handleLoopbackAuthRequest(
 /**
  * Starts an ephemeral 127.0.0.1 HTTP server for PKCE-bound zero-click browser
  * authorization. Never receives the user's raw JWT: only validates Origin +
- * per-login state and returns the PKCE `codeVerifier` so the browser can prove
- * local possession to `/api/v1/users/cli-login/authorize`.
+ * per-login state and returns the PKCE `codeVerifier` once so the browser can
+ * prove local possession to `/api/v1/users/cli-login/authorize`.
  * Returns null if loopback binding is unavailable (e.g. restricted sandbox).
  */
 export function startLoopbackAuthCallback(options: {
@@ -203,6 +243,7 @@ export function startLoopbackAuthCallback(options: {
           expectedOrigin,
           state,
           codeVerifier,
+          isConsumed: () => handshaked,
           onHandshake: () => {
             if (!handshaked) {
               handshaked = true;
@@ -254,22 +295,23 @@ const defaultSleep = (ms: number) =>
 
 export { defaultOpenBrowser, saveTokenLogin };
 
-
 async function saveTokenLogin(args: {
   configPath: string;
   serverUrl: string;
   authToken: string;
   output: Pick<Console, "log">;
   error: Pick<Console, "error">;
+  fetchImpl?: CliFetchImpl;
 }) {
-  if (!args.authToken.trim()) {
+  const trimmedToken = args.authToken.trim();
+  if (!trimmedToken) {
     args.error.error("No auth token provided.");
     return 1;
   }
 
   saveDefaultProfile(args.configPath, {
     serverUrl: args.serverUrl,
-    authToken: args.authToken.trim(),
+    authToken: trimmedToken,
   });
   args.output.log(`Saved profile default -> ${args.serverUrl}`);
 
@@ -281,9 +323,10 @@ async function saveTokenLogin(args: {
     const machineId = resolveMachineId();
     const result = await performLocalMemoryRekey({
       localDb,
-      authToken: args.authToken.trim(),
+      authToken: trimmedToken,
       serverUrl: args.serverUrl,
       machineId,
+      ...(args.fetchImpl ? { fetchImpl: args.fetchImpl as unknown as typeof fetch } : {}),
     });
     if (result.conflicts) {
       args.output.log(`[nolo] Kept ${result.conflicts} explicit memory item(s) locally because they conflict with account memories.`);
@@ -365,8 +408,9 @@ async function runWebLogin(args: {
       loopback ? { codeChallenge: loopback.codeChallenge } : undefined,
     );
 
+    const sep = start.verificationUriComplete.includes("?") ? "&" : "?";
     const browserUrl = loopback
-      ? `${start.verificationUriComplete}&port=${loopback.port}&state=${encodeURIComponent(loopback.state)}`
+      ? `${start.verificationUriComplete}${sep}port=${loopback.port}&state=${encodeURIComponent(loopback.state)}`
       : start.verificationUriComplete;
 
     args.output.log("Open this URL to authorize nolo-cli:");
@@ -419,6 +463,7 @@ async function runWebLogin(args: {
           authToken: poll.token,
           output: args.output,
           error: args.error,
+          fetchImpl: args.fetchImpl,
         });
       }
     }
@@ -443,25 +488,31 @@ export async function runLoginCommand(args: string[], deps: LoginCommandDeps = {
     return 0;
   }
 
+  const parsedServer = parseLoginServerUrl(args);
+  if (!parsedServer.ok) {
+    errorTarget.error(parsedServer.error);
+    return 1;
+  }
+  const serverUrl = parsedServer.serverUrl;
   const configPath = deps.configPath ?? getDefaultProfileConfigPath();
-  const serverArg = getArg(args, "--server");
-  const tokenArg = getArg(args, "--token");
-  const noBrowser = args.includes("--no-browser");
-  const serverUrl = (serverArg || DEFAULT_NOLO_SERVER_URL).replace(/\/+$/, "");
+  const hasTokenFlag = hasCliFlag(args, "--token");
+  const tokenArg = readCliOptionOptional(args, "--token");
+  const noBrowser = hasCliFlag(args, "--no-browser");
 
-  if (tokenArg) {
+  if (hasTokenFlag) {
     return saveTokenLogin({
       configPath,
       serverUrl,
-      authToken: tokenArg,
+      authToken: tokenArg ?? "",
       output: outputTarget,
       error: errorTarget,
+      fetchImpl: deps.fetchImpl,
     });
   }
 
-  if (args.includes("--manual")) {
-    const rl = createInterface({ input, output });
-    const question = deps.question ?? ((prompt: string) => rl.question(prompt));
+  if (hasCliFlag(args, "--manual")) {
+    const rl = deps.question ? null : createInterface({ input, output });
+    const question = deps.question ?? ((prompt: string) => rl!.question(prompt));
     try {
       const authToken = await question("paste auth token: ");
       return saveTokenLogin({
@@ -470,9 +521,10 @@ export async function runLoginCommand(args: string[], deps: LoginCommandDeps = {
         authToken,
         output: outputTarget,
         error: errorTarget,
+        fetchImpl: deps.fetchImpl,
       });
     } finally {
-      rl.close();
+      rl?.close();
     }
   }
 
@@ -499,7 +551,8 @@ export function runWhoamiCommand(
   } = {}
 ) {
   const output = deps.output ?? console;
-  if (wantsHelp(deps.args ?? [])) {
+  const args = deps.args ?? [];
+  if (wantsHelp(args)) {
     output.log(WHOAMI_HELP_TEXT);
     return 0;
   }
@@ -508,9 +561,30 @@ export function runWhoamiCommand(
   const config = loadProfileConfig(deps.configPath);
   const profile = getCurrentProfile(config);
   const profileToken = getProfileTokens(config)[0]?.trim() ?? "";
-  const envToken = resolveAuthTokenFromEnv(env);
+  const envToken = resolveAuthTokenFromEnv(env, ["NOLO_AUTH_TOKEN"]).trim();
+
+  const jsonMode = hasCliFlag(args, "--json");
+
+  const runtimeEnv = buildCliRuntimeEnv(env, config);
+  const explicitServer = normalizeServerOrigin(
+    env.NOLO_SERVER?.trim() || env.NOLO_SERVER_URL?.trim() || env.BASE_URL?.trim() || ""
+  );
+  const profileServer = profile?.serverUrl?.trim() || null;
+  const effectiveServer =
+    explicitServer || runtimeEnv.NOLO_SERVER?.trim() || resolveServerUrlFallback(profile);
+  const serverSource = explicitServer ? "env" : profileServer ? "profile" : "default";
 
   if (!profileToken && !envToken) {
+    if (jsonMode) {
+      output.log(
+        JSON.stringify(
+          { loggedIn: false, profile: null, effectiveServer, serverSource },
+          null,
+          2,
+        ),
+      );
+      return 1;
+    }
     output.log("Not logged in. Run: nolo login");
     output.log(
       'Or skip login entirely: nolo run "<task>" (local Codex) | nolo auth <provider> (your own subscription)'
@@ -518,29 +592,126 @@ export function runWhoamiCommand(
     return 1;
   }
 
-  const runtimeEnv = buildCliRuntimeEnv(env, config);
-  const explicitServer = env.NOLO_SERVER || env.NOLO_SERVER_URL || env.BASE_URL;
-
   if (!profileToken && envToken) {
-    output.log("profile: not logged in (no saved token)");
-    if (profile?.serverUrl) {
-      output.log(`profile server: ${profile.serverUrl}`);
+    const envTokenValid = isValidEnvAuthTokenFormat(envToken);
+    if (jsonMode) {
+      if (!envTokenValid) {
+        output.log(
+          JSON.stringify(
+            {
+              loggedIn: false,
+              profile: null,
+              profileServer,
+              effectiveServer,
+              serverSource,
+              tokenSource: "environment",
+              tokenValid: false,
+              tokenPreview: formatTokenPreview(envToken),
+              error: "Environment auth token is malformed or missing user identity.",
+            },
+            null,
+            2,
+          ),
+        );
+        return 1;
+      }
+      output.log(
+        JSON.stringify(
+          {
+            loggedIn: true,
+            profile: null,
+            profileServer,
+            effectiveServer,
+            serverSource,
+            tokenSource: "environment",
+            tokenValid: true,
+            tokenPreview: formatTokenPreview(envToken),
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
     }
-    output.log(`effective server: ${runtimeEnv.NOLO_SERVER ?? resolveServerUrlFallback(profile)}`);
-    output.log(`server source: ${explicitServer ? "env" : profile?.serverUrl ? "profile" : "default"}`);
+    output.log("profile: not logged in (no saved token)");
+    if (profileServer) {
+      output.log(`profile server: ${profileServer}`);
+    }
+    output.log(`effective server: ${effectiveServer}`);
+    output.log(`server source: ${serverSource}`);
+    if (!envTokenValid) {
+      output.log(
+        `env token: ${formatTokenPreview(envToken)} (source: environment, invalid: malformed or missing user identity)`,
+      );
+      return 1;
+    }
     output.log(`env token: ${formatTokenPreview(envToken)} (source: environment)`);
     return 0;
   }
 
-  const effectiveServer = runtimeEnv.NOLO_SERVER ?? profile!.serverUrl;
-  const effectiveToken = runtimeEnv.AUTH_TOKEN ?? profileToken;
+  const envOverridesProfile = Boolean(envToken && envToken !== profileToken);
+  const effectiveToken = envOverridesProfile
+    ? envToken
+    : runtimeEnv.AUTH_TOKEN?.trim() || profileToken;
+  const tokenSource = envOverridesProfile ? "environment" : "profile";
 
-  output.log(`profile: ${config!.currentProfile}`);
-  output.log(`profile server: ${profile!.serverUrl}`);
+  if (envOverridesProfile && !isValidEnvAuthTokenFormat(envToken)) {
+    if (jsonMode) {
+      output.log(
+        JSON.stringify(
+          {
+            loggedIn: false,
+            profile: config?.currentProfile ?? null,
+            profileServer,
+            effectiveServer,
+            serverSource,
+            tokenSource: "environment",
+            tokenValid: false,
+            tokenPreview: formatTokenPreview(effectiveToken),
+            error: "Environment auth token is malformed or missing user identity.",
+          },
+          null,
+          2,
+        ),
+      );
+      return 1;
+    }
+    output.log(`profile: ${config?.currentProfile ?? "default"}`);
+    if (profileServer) {
+      output.log(`profile server: ${profileServer}`);
+    }
+    output.log(`effective server: ${effectiveServer}`);
+    output.log(`server source: ${serverSource}`);
+    output.log(
+      `token: ${formatTokenPreview(effectiveToken)} (source: environment, invalid: malformed or missing user identity)`,
+    );
+    output.log(
+      `profile token: ${formatTokenPreview(profileToken)} (source: profile, overridden by environment)`,
+    );
+    return 1;
+  }
+
+  if (jsonMode) {
+    output.log(JSON.stringify({
+      loggedIn: true,
+      profile: config?.currentProfile ?? null,
+      profileServer,
+      effectiveServer,
+      serverSource,
+      tokenSource,
+      tokenPreview: formatTokenPreview(effectiveToken),
+    }, null, 2));
+    return 0;
+  }
+
+  output.log(`profile: ${config?.currentProfile ?? "default"}`);
+  if (profileServer) {
+    output.log(`profile server: ${profileServer}`);
+  }
   output.log(`effective server: ${effectiveServer}`);
-  output.log(`server source: ${explicitServer ? "env" : "profile"}`);
-  output.log(`token: ${formatTokenPreview(effectiveToken)} (source: ${envToken && envToken !== profileToken ? "environment" : "profile"})`);
-  if (envToken && envToken !== profileToken) {
+  output.log(`server source: ${serverSource}`);
+  output.log(`token: ${formatTokenPreview(effectiveToken)} (source: ${tokenSource})`);
+  if (envOverridesProfile) {
     output.log(`profile token: ${formatTokenPreview(profileToken)} (source: profile, overridden by environment)`);
   }
   return 0;

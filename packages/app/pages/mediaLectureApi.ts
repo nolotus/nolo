@@ -111,7 +111,16 @@ export async function fetchExport(id: string, format: string, lang?: ExportLang,
   }
   const cd = r.headers.get("content-disposition") ?? "";
   const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-  return { blob, filename: m ? decodeURIComponent(m[1]) : `lecture.${format}` };
+  const fallback = `lecture.${format}`;
+  if (!m) return { blob, filename: fallback };
+  const raw = m[1].trim().replace(/^"+|"+$/g, "");
+  if (!raw) return { blob, filename: fallback };
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+    return { blob, filename: decoded || fallback };
+  } catch {
+    return { blob, filename: fallback };
+  }
 }
 
 /** 导出整段（含读 blob）的超时上限；超时即 abort，避免请求挂死让调用方按钮永久禁用。 */

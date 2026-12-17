@@ -29,7 +29,7 @@ export const LECTURE_OVERVIEW_ARTIFACT_CODE = `function Example() {
     <h3>时间轴</h3>
     {segments.length === 0 ? <p data-testid="lecture-timeline-empty" style={placeholder}>暂无时间轴数据</p> :
     <div data-testid="lecture-timeline" style={{display:"flex",height:32,position:"relative",borderRadius:8,overflow:"hidden"}}>
-      {segments.map(segment => <button key={segment.id} aria-label={segment.label + " " + segment.startSec} onClick={() => seek(segment.startSec)} style={{flex:Math.max(.01,segment.endSec-segment.startSec),background:segment.label === "lecture" ? "#4f7cff" : "#aab2c0",border:trims.some(trim => trim.fromSec < segment.endSec && trim.toSec > segment.startSec) ? "2px dashed #d97706" : 0,cursor:"pointer"}} />)}
+      {segments.map(segment => <button key={segment.id} aria-label={segment.label + " " + segment.startSec} onClick={() => seek(segment.startSec)} style={{flex:Number.isFinite(segment.endSec-segment.startSec)?Math.max(.01,segment.endSec-segment.startSec):.01,background:segment.label === "lecture" ? "#4f7cff" : "#aab2c0",border:trims.some(trim => trim.fromSec < segment.endSec && trim.toSec > segment.startSec) ? "2px dashed #d97706" : 0,cursor:"pointer"}} />)}
     </div>}
     <h3>课程大纲</h3>
     {outline.length === 0 ? <p data-testid="lecture-outline-empty" style={placeholder}>本档位未生成大纲（选择含大纲的档位可补充）</p> :

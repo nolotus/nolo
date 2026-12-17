@@ -415,18 +415,20 @@ export const CLAUDE_SONNET_5_5_DEF = defineAgentSeed({
 // 公开档的工具面由运行时按 agent 类型注入，seed 里固化工具白名单会另造一份会漂移
 // 的真相，且顾问子 run 本就不该带写文件/删改类高危工具。
 export const GPT_6_ASTRA_DEF = defineAgentSeed({
+  // presetKey / id / deterministicId 保持不变（硬 key 引用：收藏、Space contentKey、
+  // consultant 档位）；2026-12-15 起模型换代为 GPT-6.3 Astra。
   id: PUBLIC_GPT_6_ASTRA_AGENT_ID,
   presetKey: "gpt-6-astra",
-  name: "GPT-6 Astra",
+  name: "GPT-6.3 Astra",
   provider: "nolo",
-  model: "gpt-6-astra",
+  model: "gpt-6.3-astra",
   isPublic: true,
-  // 出自平台模型目录：gpt-6-astra hasVision: true、supportsTool: true。
+  // 出自平台模型目录：gpt-6.3-astra hasVision: true、supportsTool: true、128K 输出。
   hasVision: true,
   introduction:
-    "GPT-6 Astra 公开助手，OpenAI 重算力旗舰档，适合最难的推理、长链路分析、代码攻关和图片理解。单价高于常规档，适合真正卡住的问题。需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。",
+    "GPT-6.3 Astra 公开助手，OpenAI 重算力旗舰档，适合最难的推理、长链路分析、代码攻关和图片理解。单价高于常规档，适合真正卡住的问题。需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。",
   greeting:
-    "你好，我是 GPT-6 Astra。适合最难的推理、复杂代码和多模态分析；我会先确认目标与约束，再给结论和依据。需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。",
+    "你好，我是 GPT-6.3 Astra。适合最难的推理、复杂代码和多模态分析；我会先确认目标与约束，再给结论和依据。需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。",
   prompt:
     "定位：重算力旗舰档，用来解决非常规难度的任务。\n" +
     "使用前提：需开通 199 积分档位或账户保持有效余额（≥ 19 积分）。\n" +

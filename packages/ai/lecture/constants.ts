@@ -9,6 +9,3 @@ export const MEDIA_JOB_TIER_LABELS: Record<MediaJobDepth, string> = {
 
 /** 档位文案别名 */
 export const TIER_LABELS = MEDIA_JOB_TIER_LABELS;
-
-/** 报价超时预算（毫秒） */
-export const MEDIA_JOB_QUOTE_TIMEOUT_MS = 5_000;

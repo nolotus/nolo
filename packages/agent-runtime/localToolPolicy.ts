@@ -7,6 +7,10 @@ import type {
 import type { PermissionRequest } from "./actionGate";
 import { canonicalizeToolName } from "../ai/tools/toolNameAliases";
 import { evaluateExecShellDestructiveGuard } from "./capabilities/capabilityPolicy";
+import {
+  evaluateUnattendedWorkspaceWriteCall,
+  resolveActiveUnattendedCharter,
+} from "./unattendedCharter";
 import { validateToolArguments } from "./toolArgumentGate";
 
 /** Host-registered lifecycle wrappers; never read from model arguments or executor properties. */
@@ -128,17 +132,6 @@ function isRestrictedLocalToolMode(env: EnvLike) {
   return env.NOLO_LOCAL_TOOL_MODE === "restricted";
 }
 
-function isToolDeclaredOrExplicitlyFree(args: {
-  env: EnvLike;
-  agentToolNames?: string[];
-  toolName: string;
-}) {
-  return (
-    new Set(args.agentToolNames ?? []).has(args.toolName) ||
-    args.env.NOLO_LOCAL_ALLOW_UNDECLARED_TOOLS === "1"
-  );
-}
-
 export function resolveLocalToolPolicy(args: {
   env: EnvLike;
   agentToolNames?: string[];
@@ -214,6 +207,7 @@ export type ExecShellGateOutcome =
  * - 非 execShell：只返回装配好的 opts（`pass`），不跑 guard。
  */
 export async function runExecShellGates(args: {
+  env?: EnvLike;
   toolName: string;
   callArguments: unknown;
   shellLifecycle?: LocalShellLifecycle;
@@ -227,7 +221,9 @@ export async function runExecShellGates(args: {
   confirmDestructiveAction?: (request: PermissionRequest) => Promise<import("./actionGate").HostConfirmDecision>;
   blockDestructiveWithoutConfirmation?: boolean;
 }): Promise<ExecShellGateOutcome> {
+  const activeCharter = resolveActiveUnattendedCharter(args.env);
   const opts: Record<string, unknown> = {
+    ...(args.workspaceRoot ? { workspaceRoot: args.workspaceRoot } : {}),
     ...(args.abortSignal ? { abortSignal: args.abortSignal } : {}),
     ...(args.detachMs !== undefined ? { detachMs: args.detachMs } : {}),
     ...(args.confirmed !== undefined ? { confirmed: args.confirmed } : {}),
@@ -241,6 +237,10 @@ export async function runExecShellGates(args: {
       ? { blockDestructiveWithoutConfirmation: args.blockDestructiveWithoutConfirmation }
       : {}),
   };
+  const guardOpts: Record<string, unknown> =
+    args.env !== undefined || activeCharter !== null
+      ? { ...opts, unattendedCharter: activeCharter }
+      : opts;
 
   const normalizedTool = normalizeLocalToolName(args.toolName);
   if (normalizedTool === "manageProcess") {
@@ -258,12 +258,28 @@ export async function runExecShellGates(args: {
         : {};
     const mpAction = typeof mpRecord.action === "string" ? mpRecord.action.trim().toLowerCase() : "";
     if (mpAction === "launch") {
-      const hostExecutedResult = await evaluateExecShellDestructiveGuard(mpRecord, opts as any);
+      const hostExecutedResult = await evaluateExecShellDestructiveGuard(mpRecord, guardOpts as any);
       if (hostExecutedResult) {
         return { kind: "handled", result: hostExecutedResult };
       }
       opts.confirmed = true;
     }
+    return { kind: "pass", opts };
+  }
+  if (normalizedTool === "launchProcess") {
+    let parsedLp: unknown = args.callArguments;
+    if (typeof parsedLp === "string") {
+      try {
+        parsedLp = JSON.parse(parsedLp);
+      } catch {
+        parsedLp = { command: parsedLp };
+      }
+    }
+    const hostExecutedResult = await evaluateExecShellDestructiveGuard(parsedLp, guardOpts as any);
+    if (hostExecutedResult) {
+      return { kind: "handled", result: hostExecutedResult };
+    }
+    opts.confirmed = true;
     return { kind: "pass", opts };
   }
   if (normalizedTool !== "execShell") {
@@ -273,7 +289,7 @@ export async function runExecShellGates(args: {
   if (args.execShellApproval) {
     // Authority-bearing calls never enter an unverified custom executor.
     const execute = () => invokeCapability("execShell", args.callArguments, {
-      ...opts, workspaceRoot: args.workspaceRoot, commandOutputLimit: args.commandOutputLimit,
+      ...guardOpts, workspaceRoot: args.workspaceRoot, commandOutputLimit: args.commandOutputLimit,
       execShellApproval: args.execShellApproval,
     });
     const result = await (args.shellLifecycle ? args.shellLifecycle(execute, args.abortSignal) : execute());
@@ -289,7 +305,7 @@ export async function runExecShellGates(args: {
     }
   }
   // 宿主可能在确认阶段代为执行（hostResult）：非空即返回 handled，原命令不再 spawn。
-  const hostExecutedResult = await evaluateExecShellDestructiveGuard(parsedInput, opts as any);
+  const hostExecutedResult = await evaluateExecShellDestructiveGuard(parsedInput, guardOpts as any);
   if (hostExecutedResult) {
     return { kind: "handled", result: hostExecutedResult };
   }
@@ -387,6 +403,7 @@ export async function executeLocalToolWithPolicy(args: {
   }
   // 两道门的唯一实现在 runExecShellGates（沙盒路径共用同一份，不复制判定）。
   const gate = await runExecShellGates({
+    env: args.env,
     toolName: decision.toolName,
     callArguments: args.call.arguments,
     shellLifecycle: getLocalShellLifecycle(executor),
@@ -401,6 +418,17 @@ export async function executeLocalToolWithPolicy(args: {
     blockDestructiveWithoutConfirmation: args.blockDestructiveWithoutConfirmation,
   });
   if (gate.kind === "handled") return gate.result;
+
+  const activeCharter = resolveActiveUnattendedCharter(args.env);
+  if (activeCharter) {
+    const writeBlocked = evaluateUnattendedWorkspaceWriteCall({
+      toolName: decision.toolName,
+      rawArguments: args.call.arguments,
+      workspaceRoot: args.workspaceRoot,
+      charter: activeCharter,
+    });
+    if (writeBlocked) return writeBlocked;
+  }
 
   return executor(
     {

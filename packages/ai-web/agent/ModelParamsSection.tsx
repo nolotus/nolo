@@ -10,7 +10,6 @@ import React, { useState, useCallback } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
 import { FormField } from "render/web/form/FormField";
 import { Slider } from "render/web/form/Slider";
-import RadioGroup from "render/web/form/RadioGroup";
 import Button from "render/web/ui/Button";
 import { Input } from "render/web/form/Input";
 import { RefreshCw as LuRefreshCw, ChevronDown as LuChevronDown } from "lucide-react";
@@ -31,8 +30,7 @@ type ParamConfig = {
   min?: number;
   max?: number;
   step?: number;
-  options?: string[];
-  default: number | string;
+  default: number;
 };
 
 const PARAM_CONFIGS: ParamConfig[] = [
@@ -134,7 +132,10 @@ const ModelParamsSection: React.FC<ModelParamsSectionProps> = ({
                         const rawValue = fieldValue;
                         const isUnset = rawValue === null || rawValue === undefined;
                         const isExpanded = maxTokensExpanded || !isUnset;
-                        const sliderValue = (rawValue ?? c.default) as number;
+                        const sliderValue =
+                          typeof rawValue === "number" && Number.isFinite(rawValue)
+                            ? rawValue
+                            : c.default;
                         const inputValue = isUnset ? "" : String(rawValue);
                         return (
                           <div className="adv-settings__max-tokens">
@@ -178,7 +179,7 @@ const ModelParamsSection: React.FC<ModelParamsSectionProps> = ({
                                       return;
                                     }
                                     const n = Number(raw);
-                                    if (!Number.isNaN(n)) {
+                                    if (Number.isFinite(n)) {
                                       setField(n);
                                     }
                                   }}
@@ -224,22 +225,17 @@ const ModelParamsSection: React.FC<ModelParamsSectionProps> = ({
                     helperText={t(`help.${c.key}`)}
                     horizontal={false}
                   >
-                    {c.options ? (
-                      <RadioGroup
-                        value={(fieldValue ?? c.default) as any}
-                        onChange={setField}
-                        options={c.options.map((o) => ({ label: o, value: o }))}
-                      />
-                    ) : (
-                      <Slider
-                        value={(fieldValue ?? c.default) as any}
-                        onChange={setField}
-                        min={c.min}
-                        max={c.max}
-                        step={c.step}
-                        showValue
-                      />
-                    )}
+                    <Slider
+                      value={(() => {
+                        const v = Number(fieldValue ?? c.default);
+                        return Number.isFinite(v) ? v : c.default;
+                      })()}
+                      onChange={setField}
+                      min={c.min}
+                      max={c.max}
+                      step={c.step}
+                      showValue
+                    />
                   </FormField>
                 </div>
               );

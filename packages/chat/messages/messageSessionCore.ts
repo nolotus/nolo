@@ -1,6 +1,7 @@
 import type { RemoteHistoryFailure } from "./fetchAndCacheMessages";
 
 export const GLOBAL_MESSAGE_DIALOG_ID = "__global__";
+export const MAX_MESSAGE_SESSIONS = 128;
 
 export type InitialHistoryRead =
   | { status: "pending" }
@@ -107,11 +108,38 @@ export function createMessageSessionStore() {
   const resolveDialogId = (dialogId?: string | null): string =>
     dialogId ?? activeDialogId ?? GLOBAL_MESSAGE_DIALOG_ID;
 
+  function evictColdSessionsIfNeeded(protectedKey: string): void {
+    const keys = Object.keys(sessionByDialogId);
+    if (keys.length < MAX_MESSAGE_SESSIONS) return;
+    let remaining = keys.length;
+    for (const candidateKey of keys) {
+      if (remaining < MAX_MESSAGE_SESSIONS) break;
+      if (
+        candidateKey === GLOBAL_MESSAGE_DIALOG_ID ||
+        candidateKey === activeDialogId ||
+        candidateKey === protectedKey
+      ) {
+        continue;
+      }
+      const s = sessionByDialogId[candidateKey];
+      if (!s) continue;
+      const hasLiveGuard =
+        s.canonicalHandoffTransient !== null &&
+        Date.now() < s.canonicalHandoffTransient.expiresAt;
+      if (s.streamingMessageId || s.isLoadingInitial || s.isLoadingOlder || hasLiveGuard) {
+        continue;
+      }
+      delete sessionByDialogId[candidateKey];
+      remaining -= 1;
+    }
+  }
+
   function ensureMessageSession(
     dialogId?: string | null
   ): MessageSessionState {
     const key = resolveDialogId(dialogId);
     if (!sessionByDialogId[key]) {
+      evictColdSessionsIfNeeded(key);
       sessionByDialogId[key] = createEmptyMessageSessionState();
     }
     return sessionByDialogId[key];
@@ -217,8 +245,10 @@ export function createMessageSessionStore() {
     messageId: string,
     ttlMs: number
   ): void {
+    const safeTtlMs =
+      typeof ttlMs === "number" && Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : 0;
     patchMessageSession(dialogId, { canonicalHandoffTransient: {
-      id: messageId, expiresAt: Date.now() + Math.max(0, ttlMs),
+      id: messageId, expiresAt: Date.now() + safeTtlMs,
     } });
   }
 

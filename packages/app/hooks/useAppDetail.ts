@@ -156,12 +156,17 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
   // 请求代号：每次发起请求自增，旧请求（切换 appKey / 并发 refetch）的应答一律丢弃，
   // 不允许它覆盖当前 appKey 的状态。
   const requestSeqRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
   const requestedAppKey = appKey ?? null;
 
   const fetchApp = useCallback(async () => {
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
     const requestAppKey = appKey ?? null;
     const requestSeq = ++requestSeqRef.current;
-    const isCurrentRequest = () => requestSeq === requestSeqRef.current;
+    const controller = new AbortController();
+    const isCurrentRequest = () =>
+      requestSeq === requestSeqRef.current && !controller.signal.aborted;
 
     if (!requestAppKey || !token) {
       setDetail({ appKey: requestAppKey, app: null, error: null });
@@ -169,6 +174,7 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
       return;
     }
 
+    activeAbortRef.current = controller;
     setLoading(true);
     // 同一个 appKey 的 refetch 保留已加载内容，只把上一次的错误清掉。
     setDetail((current) =>
@@ -186,6 +192,7 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
         const targetServer = candidateServers[index];
         const requestDetail = (path: string) => fetch(`${targetServer}${path}`, {
           method: "POST",
+          signal: controller.signal,
           headers: {
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
@@ -268,12 +275,20 @@ export function useAppDetail(appKey?: string, options: UseAppDetailOptions = {})
         error: err?.message ?? "加载应用失败",
       });
     } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
       if (isCurrentRequest()) setLoading(false);
     }
   }, [appKey, currentUserId, dispatch, options.prepareEdit, options.serverOrigin, server, token]);
 
   useEffect(() => {
     void fetchApp();
+    return () => {
+      requestSeqRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
   }, [fetchApp]);
 
   const detailForRequestedAppKey = detail.appKey === requestedAppKey ? detail : null;

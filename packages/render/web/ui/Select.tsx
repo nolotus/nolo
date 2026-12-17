@@ -28,14 +28,6 @@ import "./Select.css";
 const joinClass = (base: string, extra?: string): string =>
   extra ? `${base} ${extra}` : base;
 
-// ── Shared option shape (helpers for call sites) ────────────────────────────
-
-export interface SelectOption {
-  value: string | number;
-  label: string;
-  disabled?: boolean;
-}
-
 // ── Composition pieces ──────────────────────────────────────────────────────
 
 /**
@@ -100,9 +92,6 @@ export interface SelectProps<T extends object = object>
   /** Trigger button class. */
   triggerClassName?: string;
 }
-
-/** @deprecated Use SelectProps */
-export type CompositionSelectProps<T extends object = object> = SelectProps<T>;
 
 export function Select<T extends object = object>({
   label,

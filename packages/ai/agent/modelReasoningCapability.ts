@@ -162,6 +162,13 @@ const MODEL_REASONING_OVERRIDES: ModelReasoningOverride[] = [
   },
   // Platform GPT models accept medium even though the nolo provider fallback
   // describes DeepSeek's narrower low/high/max scale.
+  {
+    providers: ["openai"],
+    prefix: "gpt-6.3-astra",
+    exact: true,
+    efforts: ["low", "medium", "high", "xhigh", "max"] as ReasoningEffort[],
+    note: "GPT-6.3 Astra 官方推理档位（low/medium/high/xhigh/max，不含 none，developers.openai.com/api/docs/models/gpt-6.3-astra）",
+  },
   ...["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"].map((prefix) => ({
     providers: ["openai"], prefix, exact: true,
     efforts: ["none", "low", "medium", "high", "xhigh", "max"] as ReasoningEffort[],

@@ -116,8 +116,13 @@ export function exitCliFromWatchdog(code: number, exit: (code: number) => unknow
 }
 
 /** Production command exit boundary; one drain shared by normal, throw and watchdog paths. */
+const MAX_SYNC_DRAIN_TIMEOUT_MS = 2_147_483_647;
+
 export async function runCliCommandWithSyncDrain(command: () => Promise<number>, options: {exit: (code: number) => unknown; output: {write(text: string): unknown}; timeoutMs?: number}): Promise<void> {
-  const timeoutMs = Number.isFinite(options.timeoutMs) && (options.timeoutMs ?? 0) > 0 ? options.timeoutMs! : 15_000;
+  const timeoutMs =
+    Number.isFinite(options.timeoutMs) && (options.timeoutMs ?? 0) > 0
+      ? Math.min(options.timeoutMs!, MAX_SYNC_DRAIN_TIMEOUT_MS)
+      : 15_000;
   await scopes.run({entries: [], closed: false, output: options.output, timeoutMs}, async () => {
     const scope = scopes.getStore()!;
     let code = 70; let commandError: unknown; let commandThrew = false;

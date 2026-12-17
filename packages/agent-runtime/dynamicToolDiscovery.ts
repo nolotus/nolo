@@ -34,6 +34,7 @@ const COLD_TOOL_HINTS: Record<string, string> = {
   queryModelUsage: "查询模型用量与费用",
   createAgentAutomation: "创建定时/事件自动化",
   updateAgentAutomation: "更新自动化规则",
+  ask_user: "结构化澄清提问与多方案拍板",
   show_interaction: "展示交互式卡片/选择",
   applyEdit: "按精确片段局部编辑文件",
   materializeWorkspaceFile: "物化Space/Artifact文件到沙箱input/",
@@ -75,7 +76,7 @@ export function buildDynamicDiscoverToolsSchema(coldTools: readonly unknown[]) {
     function: {
       name: DYNAMIC_DISCOVER_TOOLS_NAME,
       description:
-        `加载未预装工具 schema（调用后下轮可用，禁猜参或用 execShell 绕道）：${catalogLines.join("、")}`,
+        `加载未预装工具 schema（已在当前可调用列表中的工具直接调用；仅未加载工具才调用本工具，调用后下轮可用，禁猜参或用 execShell 绕道）：${catalogLines.join("、")}`,
       parameters: {
         type: "object",
         properties: {

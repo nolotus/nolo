@@ -27,9 +27,19 @@ export function updateDesktopProject(
   patch: Partial<Pick<DesktopFolderProject, "name" | "localPath" | "spaceId" | "linkedContentKeys" | "linkedContentLabels" | "archiveKey" | "outcomeKeys" | "groups" | "instructions">>,
 ): DesktopFolderProject {
   const raw = storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY);
-  if (raw && !Array.isArray(JSON.parse(raw))) throw new Error("项目记录无法读取");
+  let parsedRawLength = 0;
+  if (raw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("项目记录无法读取");
+    }
+    if (!Array.isArray(parsed)) throw new Error("项目记录无法读取");
+    parsedRawLength = parsed.length;
+  }
   const projects = readDesktopFolderProjects(raw);
-  if (raw && JSON.parse(raw).length !== projects.length) throw new Error("项目记录包含无效或重复项，未覆盖原记录");
+  if (raw && parsedRawLength !== projects.length) throw new Error("项目记录包含无效或重复项，未覆盖原记录");
   const current = projects.find((p) => p.id === projectId);
   if (!current) throw new Error("项目不存在");
   if (patch.instructions !== undefined && typeof patch.instructions !== "string") {
@@ -40,13 +50,6 @@ export function updateDesktopProject(
   storage.setItem(DESKTOP_FOLDER_PROJECTS_KEY, JSON.stringify(projects.map((p) => p.id === projectId ? updated : p)));
   if (typeof window !== "undefined") window.dispatchEvent(new Event(DESKTOP_FOLDER_SELECTION_EVENT));
   return updated;
-}
-
-export function selectDesktopProject(storage: Pick<Storage, "getItem" | "setItem" | "removeItem">, projectId: string | null): void {
-  if (projectId && !readDesktopFolderProjects(storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY)).some((p) => p.id === projectId)) throw new Error("项目不存在");
-  if (projectId) storage.setItem(DESKTOP_SELECTED_FOLDER_PROJECT_KEY, projectId);
-  else storage.removeItem(DESKTOP_SELECTED_FOLDER_PROJECT_KEY);
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(DESKTOP_FOLDER_SELECTION_EVENT));
 }
 
 export function readDesktopFolderProjects(raw: string | null): DesktopFolderProject[] {
@@ -88,72 +91,11 @@ export function readDesktopFolderProjects(raw: string | null): DesktopFolderProj
   }
 }
 
-export function createDesktopProjectGroup(
-  storage: Pick<Storage, "getItem" | "setItem">,
-  projectId: string,
-  name: string,
-): DesktopFolderProject {
-  const trimmed = name.trim();
-  if (!trimmed) throw new Error("请填写分组名称");
-  const raw = storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY);
-  const projects = readDesktopFolderProjects(raw);
-  const current = projects.find((p) => p.id === projectId);
-  if (!current) throw new Error("项目不存在");
-  const existingGroups = current.groups ?? [];
-  const newGroup: DesktopFolderProjectGroup = {
-    id: `group-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    name: trimmed,
-    contentKeys: [],
-  };
-  return updateDesktopProject(storage, projectId, {
-    groups: [...existingGroups, newGroup],
-  });
-}
-
-export function assignDesktopProjectContentGroup(
-  storage: Pick<Storage, "getItem" | "setItem">,
-  projectId: string,
-  contentKey: string,
-  groupId: string | null,
-): DesktopFolderProject {
-  const raw = storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY);
-  const projects = readDesktopFolderProjects(raw);
-  const current = projects.find((p) => p.id === projectId);
-  if (!current) throw new Error("项目不存在");
-  const groups = current.groups ?? [];
-  if (groupId !== null && !groups.some((g) => g.id === groupId)) {
-    throw new Error("分组不存在");
-  }
-  const nextGroups = groups.map((g) => {
-    const filteredKeys = g.contentKeys.filter((k) => k !== contentKey);
-    if (g.id === groupId) {
-      return { ...g, contentKeys: [...filteredKeys, contentKey] };
-    }
-    return { ...g, contentKeys: filteredKeys };
-  });
-  return updateDesktopProject(storage, projectId, { groups: nextGroups });
-}
-
-/** Duplicate folder selection is idempotent; never replace IDs used by existing dialogs. */
-export function addDesktopFolderProject(
-  current: readonly DesktopFolderProject[], next: DesktopFolderProject,
-): DesktopFolderProject[] {
-  if (!next.id.trim() || !next.name.trim()) return [...current];
-  if (current.some((p) => (!!next.localPath.trim() && p.localPath === next.localPath) || p.id === next.id)) return [...current];
-  return [...current, next];
-}
-
-export function removeDesktopFolderProject(
-  current: readonly DesktopFolderProject[], projectId: string,
-): DesktopFolderProject[] {
-  return current.filter((project) => project.id !== projectId);
-}
-
 /** A selection is a composer preference, never a mutation of an existing Run. */
 export const DESKTOP_SELECTED_FOLDER_PROJECT_KEY = "nolo:desktop-selected-folder-project:v1";
 export const DESKTOP_FOLDER_SELECTION_EVENT = "nolo:desktop-folder-selection";
 
-export function resolveSelectedDesktopFolder(
+function resolveSelectedDesktopFolder(
   projects: readonly DesktopFolderProject[], selectedId: string | null,
 ): DesktopFolderProject | null {
   return projects.find((project) => project.id === selectedId) ?? null;
@@ -181,6 +123,7 @@ export function readDialogProjectId(storage: Pick<Storage, "getItem">, dialogKey
     const raw = storage.getItem(DESKTOP_DIALOG_PROJECTS_KEY);
     const records: unknown = raw ? JSON.parse(raw) : {};
     if (!records || typeof records !== "object" || Array.isArray(records)) return null;
+    if (!Object.hasOwn(records, dialogKey)) return null;
     const id = (records as Record<string, unknown>)[dialogKey];
     return typeof id === "string" && id.trim() ? id : null;
   } catch { return null; }
@@ -199,36 +142,8 @@ export function bindDialogToProject(
   } catch { /* Keep the new binding if old JSON is malformed. */ }
   storage.setItem(DESKTOP_DIALOG_PROJECTS_KEY, JSON.stringify({ ...records, [dialogKey]: projectId }));
 }
-export function readDialogFolderPath(storage: Pick<Storage, "getItem">, dialogKey: string): string | null {
-  const id = readDialogProjectId(storage, dialogKey);
-  return resolveSelectedDesktopFolder(
-    readDesktopFolderProjects(storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY)), id,
-  )?.localPath ?? null;
-}
 
-/**
- * Bind a freshly created Dialog to the composer's selected Project.
- * Reads the selection in one snapshot, so the persisted binding and the cwd sent with
- * the first turn cannot disagree. Returns the bound Project, or null when nothing valid
- * is selected — an unselected/removed Project must not create a binding to a stale id.
- */
-export function bindSelectedProjectToDialog(
-  storage: Pick<Storage, "getItem" | "setItem">, dialogKey: string,
-): DesktopFolderProject | null {
-  if (!dialogKey.trim()) return null;
-  const project = readSelectedDesktopFolderProject(storage);
-  if (!project) return null;
-  bindDialogToProject(storage, dialogKey, project.id);
-  return project;
-}
-
-/**
- * The desktop shell's designated default workspace: `NOLO_DESKTOP_CWD` override,
- * else the user home dir (see packages/desktop/src/bun/index.ts). It is the same
- * fallback the first message of a /chat composer uses, so a Dialog must resolve to
- * it too — otherwise the first turn and every later turn would run in different roots.
- */
-export function readDesktopDefaultWorkspacePath(): string | null {
+function readDesktopDefaultWorkspacePath(): string | null {
   if (typeof window === "undefined") return null;
   return window.__NOLO_DESKTOP_CWD__?.trim() || null;
 }
@@ -244,15 +159,10 @@ export function resolveDialogWorkspaceFolder(
   storage: Pick<Storage, "getItem">, dialogKey: string, spaceId?: string | null, userId?: string | null,
 ): { cwd: string | null; projectId: string | null; missing: boolean } {
   const projectId = readDialogProjectId(storage, dialogKey);
-  const projectPath = projectId
-    ? resolveSelectedDesktopFolder(
-        readDesktopFolderProjects(storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY)),
-        projectId,
-      )?.localPath ?? null
-    : null;
   if (projectId) {
-    const exists = readDesktopFolderProjects(storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY)).some((p) => p.id === projectId);
-    return { cwd: projectPath || null, projectId, missing: !exists };
+    const projects = readDesktopFolderProjects(storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY));
+    const project = resolveSelectedDesktopFolder(projects, projectId);
+    return { cwd: project?.localPath || null, projectId, missing: !project };
   }
   return { cwd: readSpaceWorkspaceFolder(storage, spaceId, userId) ?? readDesktopDefaultWorkspacePath(), projectId: null, missing: false };
 }

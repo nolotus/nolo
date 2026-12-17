@@ -793,16 +793,6 @@
     font-weight: 500;
   }
 
-  /* 分割线 */
-  .text-thematic-break {
-    width: 100%;
-    height: 1px;
-    border: none;
-    background-color: var(--border);
-    margin: var(--space-6) 0;
-    background-image: linear-gradient(90deg, transparent, var(--border), transparent);
-  }
-
   /* 对齐 (作为独立类，与 .text-block 组合使用) */
   .align-left { text-align: left; }
   .align-center { text-align: center; }

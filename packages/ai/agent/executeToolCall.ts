@@ -3,7 +3,6 @@
 // 提取自 runAgentClientLoop：非流式多轮循环中执行单次 tool_call 的公共逻辑。
 // streamAgentChatTurn 走 sendOpenAICompletionsRequest → toolThunks，不使用此函数。
 
-import { findToolExecutor } from "ai/tools";
 import { getToolResultErrorData } from "ai/tools/toolResultError";
 import { stripModelToolArgs } from "ai/tools/stripModelConfirmationFlags";
 import { reportToolExecutionErrorInBackground } from "./toolErrorReport";
@@ -63,6 +62,7 @@ export async function executeToolCall(
   let reportedToolName = toolName;
 
   try {
+    const { findToolExecutor } = await import("ai/tools");
     const toolDefinition = findToolExecutor(toolName);
     if (!toolDefinition) {
       return `[工具 "${toolName}" 未找到]`;

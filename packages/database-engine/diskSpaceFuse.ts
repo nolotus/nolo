@@ -18,6 +18,13 @@ import {
   type AuthorityBatchOperation,
   type AuthorityStore,
 } from "./authorityStoreTypes";
+import { bindDialogMessageFts5Handle } from "./dialogMessageFts5";
+import { bindMemoryVNextFts5Handle } from "./memoryVNextFts5";
+import { bindDialogUnreadProjectionHandle } from "./dialogUnreadProjection";
+import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
+import { bindNotificationsProjectionHandle } from "./notificationsProjection";
+import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
+import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
 
 export const DEFAULT_MIN_FREE_BYTES = 512 * 1024 * 1024; // 512 MiB
 export const DEFAULT_MIN_FREE_RATIO = 0.05; // 5%
@@ -63,10 +70,12 @@ export function resolveDiskSpaceFuseThresholds(
   env: Record<string, string | undefined> = process.env,
 ): { minFreeBytes: number; minFreeRatio: number; disabled: boolean } {
   const disabled = env.NOLO_DB_DISABLE_DISK_FUSE === "1";
-  const rawBytes = Number(env.NOLO_DB_MIN_FREE_BYTES);
+  const rawBytesText = env.NOLO_DB_MIN_FREE_BYTES?.trim() ?? "";
+  const rawBytes = rawBytesText.length > 0 ? Number(rawBytesText) : Number.NaN;
   const minFreeBytes =
     Number.isFinite(rawBytes) && rawBytes >= 0 ? rawBytes : DEFAULT_MIN_FREE_BYTES;
-  const rawRatio = Number(env.NOLO_DB_MIN_FREE_RATIO);
+  const rawRatioText = env.NOLO_DB_MIN_FREE_RATIO?.trim() ?? "";
+  const rawRatio = rawRatioText.length > 0 ? Number(rawRatioText) : Number.NaN;
   const minFreeRatio =
     Number.isFinite(rawRatio) && rawRatio >= 0 && rawRatio < 1
       ? rawRatio
@@ -74,8 +83,18 @@ export function resolveDiskSpaceFuseThresholds(
   return { minFreeBytes, minFreeRatio, disabled };
 }
 
+function resolveExistingProbeAncestor(dirPath: string): string {
+  let current = path.resolve(dirPath);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return current;
+}
+
 function defaultStatfs(dirPath: string): { bavail: number; blocks: number; bsize: number } {
-  const probeTarget = fs.existsSync(dirPath) ? dirPath : path.dirname(dirPath);
+  const probeTarget = resolveExistingProbeAncestor(dirPath);
   const stat = fs.statfsSync(probeTarget);
   return {
     bavail: Number(stat.bavail),
@@ -108,9 +127,25 @@ export function withDiskSpaceWriteFuse(
 ): AuthorityStore {
   if (options.disabled) return store;
 
-  const minFreeBytes = options.minFreeBytes ?? DEFAULT_MIN_FREE_BYTES;
-  const minFreeRatio = options.minFreeRatio ?? DEFAULT_MIN_FREE_RATIO;
-  const checkIntervalMs = Math.max(0, options.checkIntervalMs ?? DEFAULT_DISK_CHECK_INTERVAL_MS);
+  const minFreeBytes =
+    typeof options.minFreeBytes === "number" &&
+    Number.isFinite(options.minFreeBytes) &&
+    options.minFreeBytes >= 0
+      ? options.minFreeBytes
+      : DEFAULT_MIN_FREE_BYTES;
+  const minFreeRatio =
+    typeof options.minFreeRatio === "number" &&
+    Number.isFinite(options.minFreeRatio) &&
+    options.minFreeRatio >= 0 &&
+    options.minFreeRatio < 1
+      ? options.minFreeRatio
+      : DEFAULT_MIN_FREE_RATIO;
+  const checkIntervalMs =
+    typeof options.checkIntervalMs === "number" &&
+    Number.isFinite(options.checkIntervalMs) &&
+    options.checkIntervalMs >= 0
+      ? options.checkIntervalMs
+      : DEFAULT_DISK_CHECK_INTERVAL_MS;
   const statfsFn = options.statfsFn ?? defaultStatfs;
   const nowFn = options.now ?? (() => Date.now());
 
@@ -141,7 +176,7 @@ export function withDiskSpaceWriteFuse(
     cachedTrippedError = null;
   };
 
-  return {
+  const wrapped: AuthorityStore = {
     [authorityBacking]: store[authorityBacking] ?? store,
     get capabilities() {
       return store.capabilities;
@@ -207,4 +242,12 @@ export function withDiskSpaceWriteFuse(
       };
     },
   };
+  bindDialogMessageFts5Handle(wrapped, store);
+  bindMemoryVNextFts5Handle(wrapped, store);
+  bindDialogUnreadProjectionHandle(wrapped, store);
+  bindTokenUsageProjectionHandle(wrapped, store);
+  bindNotificationsProjectionHandle(wrapped, store);
+  bindDialogOwnerProjectionHandle(wrapped, store);
+  bindAgentThreadProjectionHandle(wrapped, store);
+  return wrapped;
 }

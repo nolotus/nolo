@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Globe as LuGlobe,
@@ -130,6 +131,7 @@ export const DomainBindingPanel: React.FC<DomainBindingPanelProps> = ({
   cloudflareConnections,
   onConfigureCloudflareDns,
 }) => {
+  useRouteStylesheet("app-detail.css");
   const { t } = useTranslation();
   const [domains, setDomains] = useState<CustomDomain[]>([]);
   const [loading, setLoading] = useState(false);

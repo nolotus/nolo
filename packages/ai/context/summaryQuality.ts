@@ -16,6 +16,7 @@ export const COMPACTION_REQUIRED_SECTIONS = [
 export const COMPACTION_REQUIRED_SLOTS = [
   "原始目标",
   "目标演化",
+  "用户禁令与禁用资源",
   "已证伪的假设",
   "卡点与需用户决定",
   "输入未覆盖",
@@ -25,7 +26,7 @@ export type CompactionSummaryQuality = {
   /** 命中的必填章节数（0..3）：关键事实档案 / 对话进展与待办 / 文件操作清单。 */
   sectionsPresent: number;
   sectionsComplete: boolean;
-  /** 命中的关键槽位数（0..5）：原始目标 / 目标演化 / 已证伪的假设 / 卡点与需用户决定 / 输入未覆盖。 */
+  /** 命中的关键槽位数（0..6）：原始目标 / 目标演化 / 用户禁令与禁用资源 / 已证伪的假设 / 卡点与需用户决定 / 输入未覆盖。 */
   requiredSlotsPresent: number;
   hasOriginalGoal: boolean;
   /**

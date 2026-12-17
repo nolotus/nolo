@@ -6,7 +6,7 @@
 // that need external state (env, cwd) pass it in.
 
 import { readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 
 import { normalizeServerOrigin } from "core/serverOrigin";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
@@ -19,6 +19,7 @@ import {
 import type { TaskEvidenceInput } from "./client/agentRun";
 import type { AgentRuntimeRequestedMode } from "./agentRuntimeLocal";
 import { HIGH_RISK_MUTATION_TOOL_NAMES } from "../agent-runtime/runtimeToolSurface";
+import { UNATTENDED_INTERACTIVE_TOOL_NAMES } from "../agent-runtime/unattendedCharterState";
 // 唯一能力表：CLI 参数校验与派发守卫、localDockerWorkload 共用同一份真值，
 // 避免「两处各写一份 runtimeKey 合法性」再分叉。
 import { resolveCliLocalRuntimeKeyCapability } from "../ai/tools/agent/cliLocalRuntimeCapability";
@@ -71,6 +72,7 @@ export type ParsedAgentRunArgs = {
    * 要求 agent 记录有 runtimeBinding.machineId，否则命令直接报错退出。
    */
   machineShell: boolean;
+  unattended?: boolean;
   background: boolean;
   noStream: boolean;
   /**
@@ -115,7 +117,7 @@ export function readFlagValue(args: string[], flag: string) {
   return args[index + 1];
 }
 
-export function readRepeatedFlagValues(args: string[], flag: string) {
+function readRepeatedFlagValues(args: string[], flag: string) {
   const values: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === flag && args[index + 1]) {
@@ -126,7 +128,7 @@ export function readRepeatedFlagValues(args: string[], flag: string) {
   return values;
 }
 
-export function runtimeModeFromArgs(args: string[]): AgentRuntimeRequestedMode | undefined {
+function runtimeModeFromArgs(args: string[]): AgentRuntimeRequestedMode | undefined {
   if (args.includes("--local")) return "local";
   if (args.includes("--server")) return "server";
   if (args.includes("--auto")) return "auto";
@@ -145,11 +147,15 @@ export function isFullstackCodingAgentRef(raw: string | undefined, resolved: str
   );
 }
 
+/** 32-bit signed integer upper bound enforced by Node/Bun setTimeout. */
+export const MAX_AGENT_RUN_TIMEOUT_MS = 2_147_483_647;
+
 export function parsePositiveInteger(value: string | undefined) {
-  if (!value) return undefined;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return Math.floor(parsed);
+  const trimmed = value?.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return undefined;
+  return parsed;
 }
 
 export function parseSubjectRef(raw: string): { kind: string; id: string; role?: string } | null {
@@ -185,6 +191,7 @@ const VALUELESS_FLAGS: Record<string, true> = {
   "--read-only": true,
   "--require-tool-call": true,
   "--machine-shell": true,
+  "--unattended": true,
   "--instabox-allow-remote-release": true,
   "--instabox-allow-paid": true,
   // 只出现在 `--reasoning-effort <level>` 之后（由解析器消费），单独登记为无值选项，
@@ -194,6 +201,23 @@ const VALUELESS_FLAGS: Record<string, true> = {
 
 function isValuelessFlag(arg: string): boolean {
   return Object.prototype.hasOwnProperty.call(VALUELESS_FLAGS, arg);
+}
+
+function findOptionFlagValues(args: string[], flag: string): Array<string | undefined> {
+  const hits: Array<string | undefined> = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (isValuelessFlag(arg)) continue;
+    if (arg === flag) {
+      hits.push(args[index + 1]);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      index += 1;
+    }
+  }
+  return hits;
 }
 
 export function positionalArgs(args: string[]) {
@@ -218,7 +242,7 @@ export function resolveRawAgentInput(args: string[], commandPath?: string[]) {
   return readFlagValue(args, "--agent") ?? (isNoLogin ? LOCAL_CODEX_AGENT_KEY : positional[0]);
 }
 
-export function parseDialogReference(rawInput: string) {
+function parseDialogReference(rawInput: string) {
   const normalized = rawInput.trim();
   if (normalized.startsWith("dialog-")) {
     const parts = normalized.split("-");
@@ -239,13 +263,6 @@ export function parseDialogReference(rawInput: string) {
   };
 }
 
-export function mimeTypeForPath(path: string) {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".gif")) return "image/gif";
-  return "image/png";
-}
 
 export function resolveServerUrl(env: EnvLike) {
   return normalizeServerOrigin(
@@ -303,7 +320,7 @@ export function writeUsage(
   }
   output.write(
     "Usage: nolo agent run <agent> <message> [--local|--server|--auto] [--runtime-key <key>] [--docker-workspace-mode git|empty] [--instabox-workspace empty|snapshot] [--instabox-manifest <path>] [--instabox-artifact-dir <path>] [--instabox-allow-remote-release] [--instabox-allow-paid] [--ephemeral|--memory-only] [--continue <dialogId>] [--cwd <path>]\n" +
-      "       nolo agent run --agent <agent> (--msg <message>|--msg-file <path>) [--image <url-or-path>] [--space <spaceId>] [--category <name>] [--inherit-from-dialog <dialog>] [--parent-dialog <dialog>] [--subject-dialog <dialog>] [--subject-ref <kind:id[:role]>] [--task-row-dbkey <key>] [--fallback-agent <agent>] (suggestions for agent to decide on quota) [--allowed-tool <tool>] [--blocked-tool <tool>] [--read-only] [--require-tool-call] [--runtime-key <key>] [--docker-workspace-mode git|empty] [--instabox-workspace empty|snapshot] [--instabox-manifest <path>] [--instabox-artifact-dir <path>] [--instabox-allow-remote-release] [--instabox-allow-paid] [--machine-shell] [--dod <cmd>] [--bg] [--timeout-ms <n>] [--events jsonl] [--output-format text|json] [--no-stream] [--skill <dbKey-or-md-path>]\n"
+      "       nolo agent run --agent <agent> (--msg <message>|--msg-file <path>) [--image <url-or-path>] [--space <spaceId>] [--category <name>] [--inherit-from-dialog <dialog>] [--parent-dialog <dialog>] [--subject-dialog <dialog>] [--subject-ref <kind:id[:role]>] [--task-row-dbkey <key>] [--fallback-agent <agent>] (suggestions for agent to decide on quota) [--allowed-tool <tool>] [--blocked-tool <tool>] [--read-only] [--unattended] [--require-tool-call] [--runtime-key <key>] [--docker-workspace-mode git|empty] [--instabox-workspace empty|snapshot] [--instabox-manifest <path>] [--instabox-artifact-dir <path>] [--instabox-allow-remote-release] [--instabox-allow-paid] [--machine-shell] [--dod <cmd>] [--bg] [--timeout-ms <n>] [--events jsonl] [--output-format text|json] [--no-stream] [--skill <dbKey-or-md-path>]\n"
   );
 }
 
@@ -455,7 +472,25 @@ export function parseAgentRunArgs(
     .map((value) => value.trim())
     .filter(Boolean);
   const cwd = readFlagValue(args, "--cwd");
-  const timeoutMs = parsePositiveInteger(readFlagValue(args, "--timeout-ms"));
+  const timeoutMsHits = findOptionFlagValues(args, "--timeout-ms");
+  if (timeoutMsHits.length > 1) {
+    throw new Error("--timeout-ms 只能出现一次");
+  }
+  let timeoutMs: number | undefined;
+  if (timeoutMsHits.length === 1) {
+    const rawTimeoutMs = timeoutMsHits[0];
+    const parsedTimeoutMs =
+      rawTimeoutMs !== undefined && !rawTimeoutMs.startsWith("--")
+        ? parsePositiveInteger(rawTimeoutMs)
+        : undefined;
+    if (parsedTimeoutMs === undefined) {
+      throw new Error("--timeout-ms 必须是正整数（毫秒）");
+    }
+    if (parsedTimeoutMs > MAX_AGENT_RUN_TIMEOUT_MS) {
+      throw new Error(`--timeout-ms 不能超过 ${MAX_AGENT_RUN_TIMEOUT_MS}（32 位有符号整数上限，毫秒）`);
+    }
+    timeoutMs = parsedTimeoutMs;
+  }
   // 推理档只作用于本次 run：解析期就校验枚举，非法值明确报错而不是静默丢弃
   // （静默丢弃会让调用方以为降过档，实际仍烧高档成本）。重复参数同样拒绝：
   // 只取第一个 `readFlagValue` 会让第二个（可能带非法值或缺值）被静默吞掉。
@@ -497,9 +532,18 @@ export function parseAgentRunArgs(
     : undefined;
   // 标记只在与合法值相邻时才会被收集（标记+非法值在上面已抛错），所以这里无需再兜底。
   const reasoningEffortExplicit = reasoningEffortHits[0]?.explicit === true;
-  const rawEventsMode = readFlagValue(args, "--events");
-  const eventsMode: ParsedAgentRunArgs["eventsMode"] =
-    rawEventsMode === "jsonl" ? "jsonl" : undefined;
+  const eventsHits = findOptionFlagValues(args, "--events");
+  if (eventsHits.length > 1) {
+    throw new Error("--events 只能出现一次");
+  }
+  let eventsMode: ParsedAgentRunArgs["eventsMode"];
+  if (eventsHits.length === 1) {
+    const rawEventsMode = eventsHits[0]?.trim().toLowerCase();
+    if (rawEventsMode !== "jsonl") {
+      throw new Error("--events 必须是 jsonl");
+    }
+    eventsMode = "jsonl";
+  }
   const rawOutputFormat = readFlagValue(args, "--output-format")?.trim().toLowerCase();
   if (
     args.includes("--output-format") &&
@@ -529,11 +573,13 @@ export function parseAgentRunArgs(
     ? parseDialogReference(explicitParentDialog)
     : undefined;
   const explicitReadOnly = args.includes("--read-only");
+  const explicitUnattended = args.includes("--unattended");
   const blockedToolNames = [
     ...readRepeatedFlagValues(args, "--blocked-tool")
       .map((value) => value.trim())
       .filter(Boolean),
     ...(explicitReadOnly ? HIGH_RISK_MUTATION_TOOL_NAMES : []),
+    ...(explicitUnattended ? UNATTENDED_INTERACTIVE_TOOL_NAMES : []),
   ];
   const imageUrls = [
     ...readRepeatedFlagValues(args, "--image"),
@@ -592,6 +638,7 @@ export function parseAgentRunArgs(
     background: args.includes("--bg"),
     noStream: args.includes("--no-stream") || outputFormat === "json",
     machineShell: args.includes("--machine-shell"),
+    ...(explicitUnattended ? { unattended: true } : {}),
     ...(continueDialogId ? { continueDialogId } : {}),
     ...(strictContinueHistory ? { strictContinueHistory: true } : {}),
     ...(freshDialog ? { freshDialog: true } : {}),

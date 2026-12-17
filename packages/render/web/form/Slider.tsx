@@ -1,7 +1,7 @@
 // 路径: render/web/form/Slider.tsx
 import "../form.css";
 import type React from "react";
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 export interface SliderProps
   extends Omit<
@@ -26,6 +26,24 @@ export interface SliderProps
   ref?: React.Ref<HTMLInputElement>;
 }
 
+export function computeSliderProgress(value: number, min: number, max: number): number {
+  if (
+    !Number.isFinite(value) ||
+    !Number.isFinite(min) ||
+    !Number.isFinite(max) ||
+    max <= min
+  ) {
+    return 0;
+  }
+  const raw = ((value - min) / (max - min)) * 100;
+  return Math.min(100, Math.max(0, raw));
+}
+
+export function normalizeSliderValue(raw: string | number, fallback: number): number {
+  const parsed = typeof raw === "number" ? raw : parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export const Slider = ({
   value,
   onChange,
@@ -43,25 +61,35 @@ export const Slider = ({
   id,
   ...inputProps
 }: SliderProps) => {
+  const safeMin = Number.isFinite(min) ? min : 0;
+  const safeValue = normalizeSliderValue(value, safeMin);
   // local value + drag flag share one update (input/change handlers)
-  const [dragState, setDragState] = useState({ value, dragging: false });
+  const [dragState, setDragState] = useState({ value: safeValue, dragging: false });
   const localValue = dragState.value;
   const isDragging = dragState.dragging;
   const [isHovered, setIsHovered] = useState(false);
 
-  const inputId = id || `slider-${Math.random().toString(36).substr(2, 9)}`;
+  const generatedId = useId();
+  const inputId = id || `slider-${generatedId}`;
   const helperTextId = helperText ? `${inputId}-helper` : undefined;
 
-  const progress = ((localValue - min) / (max - min)) * 100;
+  const progress = computeSliderProgress(localValue, min, max);
 
   const handleInput = useCallback((e: React.FormEvent<HTMLInputElement>) => {
     const val = parseFloat((e.target as HTMLInputElement).value);
+    if (!Number.isFinite(val)) return;
     setDragState({ value: val, dragging: true });
   }, []);
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const val = parseFloat(e.target.value);
+      if (!Number.isFinite(val)) {
+        setDragState((current) =>
+          current.dragging ? { ...current, dragging: false } : current
+        );
+        return;
+      }
       setDragState({ value: val, dragging: false });
       onChange(val);
     },
@@ -71,10 +99,10 @@ export const Slider = ({
   useEffect(() => {
     if (!isDragging) {
       setDragState((current) =>
-        current.value === value ? current : { ...current, value }
+        current.value === safeValue ? current : { ...current, value: safeValue }
       );
     }
-  }, [value, isDragging]);
+  }, [safeValue, isDragging]);
 
   const displayValue =
     step < 1 ? localValue.toFixed(1) : Math.round(localValue).toString();

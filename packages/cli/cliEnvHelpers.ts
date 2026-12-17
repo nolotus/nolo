@@ -5,7 +5,7 @@ import { normalizeServerOrigin } from "core/serverOrigin";
 import { DEFAULT_NOLO_SERVER_URL } from "./defaultServer";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readCliOptionOptional } from "./cliParseArgs";
 
 export type EnvLike = Record<string, string | undefined>;
@@ -150,6 +150,21 @@ export function parseUserIdFromAuthToken(token: string) {
   return parseAuthTokenUserId(token);
 }
 
+export function requireTokenUser(args: string[], env: EnvLike, dryRun: boolean) {
+  const authToken = resolveAuthToken(args, env);
+  const userId = parseUserIdFromAuthToken(authToken) || env.USER_ID || "";
+  if (!authToken && !dryRun) {
+    throw new Error("doc command requires an auth token. Pass --token or set AUTH_TOKEN.");
+  }
+  if (!userId && !dryRun) {
+    throw new Error("auth token does not contain userId. Pass a user-scoped token.");
+  }
+  return {
+    authToken,
+    userId: userId || "dry-run",
+  };
+}
+
 export function readOption(args: string[], flag: string) {
   return readCliOptionOptional(args, flag);
 }
@@ -165,8 +180,8 @@ export function isBunfsModuleUrl(url: string): boolean {
   return (
     url.startsWith("file:///$bunfs/root/") ||
     url.startsWith("/$bunfs/root/") ||
-    /^file:\/\/\/[A-Za-z]:\/~BUN\/root\//i.test(url) ||
-    /^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/i.test(url)
+    /^file:\/\/\/[A-Za-z]:\/(?:~|%7E)BUN\/root\//i.test(url) ||
+    /^[A-Za-z]:[\\/](?:~|%7E)BUN[\\/]root[\\/]/i.test(url)
   );
 }
 
@@ -176,6 +191,33 @@ export function isCompiledBinary(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Detect whether we are running from a standalone pre-bundled JS package installed
+ * alongside a pinned signed `bun.exe` (Windows cold-start fix).
+ *
+ * The bundle's sibling `package.json` carries `"noloBundleFormat": "bun-js"` (or
+ * legacy `"bun-js-split"`). Unlike `isCompiledBinary()`, `import.meta.url` is a real
+ * on-disk `.js` file, so child process spawning via `resolveCliEntrypointPath()`
+ * naturally runs `bun.exe <dir>/index.js`.
+ */
+export function isStandaloneJsBundle(fromModuleUrl = import.meta.url): boolean {
+  if (isCompiledBinary()) return false;
+  try {
+    const modulePath = fileURLToPath(fromModuleUrl);
+    const dir = dirname(existsSync(modulePath) ? realpathSync(modulePath) : modulePath);
+    const pkgPath = join(dir, "package.json");
+    if (!existsSync(pkgPath)) return false;
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { noloBundleFormat?: unknown };
+    return parsed.noloBundleFormat === "bun-js" || parsed.noloBundleFormat === "bun-js-split";
+  } catch {
+    return false;
+  }
+}
+
+export function isStandaloneBundleInstall(fromModuleUrl = import.meta.url): boolean {
+  return isCompiledBinary() || isStandaloneJsBundle(fromModuleUrl);
 }
 
 /**

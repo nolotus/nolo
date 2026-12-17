@@ -23,10 +23,16 @@
 import { isGptProModel } from "core/gptProTier";
 import { isOAuthApiKeyRef } from "agent-runtime/serverProxyPolicy";
 import { resolveBillingSource } from "./agentBilling";
+import { isCliProvider } from "./cliProviders";
 import { isOwnedAgentRecord } from "./safeAgentSummary";
 
 const asTrimmed = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
+
+const hasCliProviderShape = (cfg: Record<string, any>): boolean =>
+  !asTrimmed(cfg?.customProviderUrl) &&
+  (asTrimmed(cfg?.apiSource).toLowerCase() === "cli" ||
+    isCliProvider(asTrimmed(cfg?.cliProvider).toLowerCase()));
 
 /**
  * OAuth 通道的**形态证明**：不接受记录自声明的 `isOAuth` 布尔（客户端可自declare），
@@ -66,8 +72,8 @@ export function isPlatformPaidAgentCall(probe: PlatformPaidCallProbe): boolean {
   if (authKind) return authKind === "platform-key";
 
   // cli：密钥来自用户本机环境（agentSourceDescriptors 的 cli 通道），不是平台凭据。
-  // resolveBillingSource 的 local 分支覆盖不到 apiSource === "cli"，故显式短路。
-  if (asTrimmed(agentConfig.apiSource) === "cli") return false;
+  // resolveBillingSource 的 local 分支覆盖不到 apiSource === "cli" 或仅写 cliProvider 的记录，故显式短路。
+  if (hasCliProviderShape(agentConfig)) return false;
 
   return (
     resolveBillingSource({
@@ -160,7 +166,8 @@ export function assertPaidPlatformAgentApproval(input: {
         asTrimmed(normalizedConfig.credentialRef) ||
         asTrimmed(normalizedConfig.customProviderUrl) ||
         asTrimmed(normalizedConfig.apiSource) === "custom" ||
-        asTrimmed(normalizedConfig.billingSource) === "user_api",
+        asTrimmed(normalizedConfig.billingSource) === "user_api" ||
+        hasCliProviderShape(normalizedConfig),
       );
       const hasBillingOrProviderSignal = Boolean(
         asTrimmed(normalizedConfig.provider) ||

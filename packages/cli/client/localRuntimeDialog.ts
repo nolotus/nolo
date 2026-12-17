@@ -55,6 +55,7 @@ import { localTurnHasSubjectRefs } from "./cliAgentConfigHelpers";
 import { buildLocalDialogWritePlan, buildCliBatchCompletionOp } from "./localDialogRecords";
 import { readExistingMachineId } from "connector/machineInfo";
 import {
+  buildRemoteDialogSyncTurn,
   patchRemoteDialogMetadata,
   syncLocalDialogEvidenceToRemote,
   type RemoteDialogSyncResult,
@@ -753,8 +754,9 @@ export async function writeDialog(args: {
     diagLog.info(`perf writeDialog C:store-batch (cumulative): ${ms}ms`);
   }
 
+  let tokenOps: Array<{ type: "put"; key: string; value: any }> = [];
   try {
-    await writeLocalTokenRecord({
+    tokenOps = await writeLocalTokenRecord({
       store: args.store,
       input: args.input,
       userId: args.userId,
@@ -789,7 +791,14 @@ export async function writeDialog(args: {
       : args.store.read(key, { remote: false }),
   }).catch(() => []);
   let remoteSyncResult: RemoteDialogSyncResult = { attempted: false };
-  const syncAndCapture = async (fetchImpl: CliFetchImpl) => {
+  const structuredTurn = buildRemoteDialogSyncTurn({
+    dialogId: plan.dialogId,
+    userId: args.userId,
+    planOps: plan.ops,
+    captureSources,
+    ...(tokenOps.length > 0 ? { extraOps: tokenOps } : {}),
+  });
+  const syncToRemoteOnly = async (fetchImpl: CliFetchImpl): Promise<RemoteDialogSyncResult> => {
     try {
       const targetServerUrl = resolveRuntimeServerUrl(args.env);
       const remoteBaseRevision =
@@ -800,35 +809,20 @@ export async function writeDialog(args: {
         typeof existingDialog?.dialogRevision === "number"
           ? existingDialog.dialogRevision
           : undefined;
-      const dialogKey = `dialog-${args.userId}-${plan.dialogId}`;
-      const msgPrefix = `dialog-${plan.dialogId}-msg-`;
-      const dialogOp = plan.ops.find((op) => op.key === dialogKey);
-      const planMsgOps = plan.ops.filter((op) => op.key.startsWith(msgPrefix));
-      const seenMsgKeys = new Set(planMsgOps.map((op) => op.key));
-      const missingCaptureMsgOps = captureSources.filter(
-        (op) => op.key.startsWith(msgPrefix) && !seenMsgKeys.has(op.key),
-      );
-      const extraOps = plan.ops.filter((op) => op !== dialogOp && !op.key.startsWith(msgPrefix));
       const syncResult = args.userId === "local" ? { attempted: false as const } :
         await syncLocalDialogEvidenceToRemote({
-          env: args.env, fetchImpl,
+          env: args.env,
+          fetchImpl,
           input: args.input,
-          ...(dialogOp
-            ? {
-                turn: {
-                  dialogId: plan.dialogId,
-                  dialogOp,
-                  messageOps: [...planMsgOps, ...missingCaptureMsgOps],
-                  ...(extraOps.length > 0 ? { extraOps } : {}),
-                },
-              }
-            : { ops: [...plan.ops, ...missingCaptureMsgOps] }),
+          turn: structuredTurn,
           localStore: args.store,
-          output: args.output, userId: args.userId,
+          output: args.output,
+          userId: args.userId,
           commandId: turnCommandId,
           ...(remoteBaseRevision !== undefined ? { remoteBaseRevision } : {}),
         });
       remoteSyncResult = syncResult;
+      if (__perfEnabled) diagLog.info(`perf writeDialog E:remote-commit (proc=${performance.now().toFixed(1)}ms)`);
       if (!syncResult.attempted) {
         if (hasSubjectRefs) args.output?.write(
           "[nolo] Local dialog evidence is local-only; set NOLO_SERVER and AUTH_TOKEN to make subjectRefs remotely queryable.\n");
@@ -855,26 +849,39 @@ export async function writeDialog(args: {
         reportCapture([{ status: "deferred", reason: syncResult.reason }]);
         return syncResult;
       }
-      reportCapture(await captureCliCompletedTurn({ input: args.input, dialogId: plan.dialogId,
-        sources: captureSources, env: args.env, fetchImpl }));
       return syncResult;
     } catch (error) {
       reportCapture([{ status: "deferred", reason: "remote_sync_failed" }]);
       throw error;
     }
   };
-  // One-shot subjectRef writes surface remote failure to the caller. Kept leases
-  // instead report failure to the command drain without invalidating the local commit.
-  // The exit-owned task includes both upload and capture.
+  const captureAfterSync = async (syncResult: RemoteDialogSyncResult): Promise<void> => {
+    if (!syncResult.attempted || !syncResult.synced) return;
+    const __capT0 = __perfEnabled ? performance.now() : 0;
+    reportCapture(
+      await captureCliCompletedTurn({
+        input: args.input,
+        dialogId: plan.dialogId,
+        sources: captureSources,
+        env: args.env,
+        fetchImpl: args.fetchImpl,
+      }),
+    );
+    if (__perfEnabled) diagLog.info(`perf writeDialog F:memory-capture: +${(performance.now() - __capT0).toFixed(1)}ms (proc=${performance.now().toFixed(1)}ms)`);
+  };
+  // Exit-owned sync drains ONLY durable dialog evidence commit (`/dialogs/turn/commit`),
+  // never blocking process exit or failing exit code on non-critical memory capture.
+  // Callers awaiting `remoteSyncPromise` (TUI / background capture tests) still observe capture completion.
   const syncPromise = hasSubjectRefs && !keptLease
-    ? syncAndCapture(args.fetchImpl).then(result => {
+    ? syncToRemoteOnly(args.fetchImpl).then(async (result) => {
         if (result.attempted && !result.synced) {
           throw new Error(`remote dialog evidence write failed: ${result.reason}`);
         }
+        await captureAfterSync(result);
       })
-    : startOwnedDialogSync(args.fetchImpl, syncAndCapture, result =>
+    : startOwnedDialogSync(args.fetchImpl, syncToRemoteOnly, (result) =>
         result.attempted && !result.synced ? result.reason : undefined,
-      );
+      ).then((result) => captureAfterSync(result));
   // Once a kept lease has committed locally, a failed upload must not make
   // callers retry that history write as a fresh command. Report it separately.
   const syncCompletion = syncPromise.then(() => undefined);

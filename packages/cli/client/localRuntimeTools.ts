@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { MCP_TOOL_NAMES } from "../../agent-runtime/mcpConnectionSpecs";
 import { buildManageProcessTool } from "../../agent-runtime/localWorkspaceToolDefs";
 import {
@@ -20,7 +22,7 @@ import {
   buildLocalWorkspaceOpenAiTools,
   collapseLegacyProcessToolNames,
   buildLocalWorkspaceToolset,
-} from "../agentRuntimeLocal";
+} from "../../agent-runtime/localWorkspaceTools";
 import {
   LOCAL_SERVER_TABLE_TOOL_NAME_SET,
   LOCAL_SERVER_WEB_TOOL_NAME_SET,
@@ -37,9 +39,6 @@ import {
 } from "../../ai/tools/toolPacks";
 import { resolveAgentRequiredPackIds } from "../../ai/tools/agentSkillConfig";
 import { prepareTools } from "../../ai/tools/prepareTools";
-import {
-  canonicalizeChromeConnectorToolNames,
-} from "../../ai/tools/chromeConnectorTools";
 import {
   filterToolNamesForRunKind,
   hasRunWakeChannel,
@@ -64,12 +63,6 @@ import {
   buildDelegatedTaskContent,
 } from "./cliProviderHelpers";
 import { resolveRequestedRuntimeToolNames } from "../agentRuntimeLocal";
-
-/** Declared `chrome_*` names (agent manifest / run surface), order-preserving. */
-export function filterCliChromeConnectorToolNames(toolNames?: string[]) {
-  // Declared legacy `chrome_*` names project to canonical `browser_*`.
-  return canonicalizeChromeConnectorToolNames(toolNames);
-}
 
 /**
  * CLI projection of the Nolo Browser Connector (`chrome_*`) schemas.
@@ -250,14 +243,12 @@ function buildOrchestrationOpenAiTools(args: {
 const CLI_DEFAULT_TOOLS = [
   "exa_search",
   "fetchWebpage",
-  // ask_user 不在默认面：它只在 agent 显式声明（direct tool 或 enabledPacks
-  // 展开）时才暴露。默认常驻白占 schema/菜单指令上下文，而多轮里真正需要向
-  // 用户提问的比例很低；TUI 的 AskChoice dialog、headless 的编号菜单降级、
-  // executor 与 policy 通道全部照旧，只是不再「未声明也可见」。
+  // ask_user 回到 CLI/TUI 默认面，但在 toolDiscovery 中归入冷工具（COLD_TOOL_HINTS），
+  // 平时折叠在 discoverTools 目录里（0 闲置 schema token），进入 grill-me/plan/boost/goal
+  // 或需要向用户拍板时按需加载。
+  "ask_user",
   // 凭据请求面板（Block 1a）：抬 kind:"input" gate，宿主面板输入后在宿主进程内写 store。
   "secret-request",
-  // 非阻塞展示型交互（与 ask_user 的阻塞提问区分）
-  "show_interaction",
 ] as const;
 
 function addDefaultCliCoreTools(
@@ -265,12 +256,10 @@ function addDefaultCliCoreTools(
   env?: EnvLike,
   args?: { skipHostDefaults?: boolean },
 ): string[] {
-  // FORCED_TOOLS 当前为空。CLI 默认只注入 LIGHT_WEB（exa_search/fetchWebpage）
-  // 与 secret-request/show_interaction；ask_user 需 agent 显式声明才注入（TUI 有
-  // AskChoice dialog 交互通道，但不再默认常驻）。headless/declared-only 模式
-  // 既不注入 ask_user，也没有 requestUserChoice 通道（调用时走编号菜单降级）。
-  // subtask（skipHostDefaults）同样跳过——exa_search/fetchWebpage 是交互便利
-  // 默认，叶子任务只保留显式声明（见 agentRunIsolation.ts 裁剪契约）。
+  // FORCED_TOOLS 当前为空。CLI 默认注入 LIGHT_WEB（exa_search/fetchWebpage）、
+  // ask_user（冷发现，0 闲置 token）与 secret-request；不再包含 CLI 侧未兑现 schema
+  // 的 show_interaction。headless/declared-only 与 subtask（skipHostDefaults）
+  // 跳过交互便利默认，叶子任务只保留显式声明（见 agentRunIsolation.ts 裁剪契约）。
   const declaredOnly =
     args?.skipHostDefaults === true ||
     (env ? shouldUseDeclaredOnlyLocalWorkspaceTools(env) : false);
@@ -333,15 +322,51 @@ export function withRuntimeEnabledPacksAndPrompt(
  *  1. **Agent 显式声明**（`agent.tools` 里写了名字）：声明即意图，且只有声明过的
  *     名字才会进到这一层的候选列表里；
  *  2. **宿主显式开启** `NOLO_EXPOSE_MCP_TOOLS=1`：宿主已经知道这个账号/这台机器
- *     上有可用连接（它才拿得到异步的 LevelDB 连接仓库），替模型把三个 schema 补上。
+ *     上有可用连接（它才拿得到异步的 LevelDB 连接仓库），替模型把三个 schema 补上；
+ *  3. **本机已有连接存储**（`hostHasLocalMcpConnections`）：调用方 env 给出
+ *     `NOLO_HOME`（或 `HOME`）且其 `data/` 下存在 LevelDB/SQLite 时也暴露——
+ *     用户配过连接后无需再记 env 开关，对话里直接可用。接受的取舍：交互 TUI 传的
+ *     env 就是完整进程环境（含 `HOME`），共用库由任意本地使用创建，因此凡给过
+ *     本机库的机器上这三个 schema 常驻（约 385 token），探针测「库存在」而非
+ *     「确有连接」；探针刻意只认 env 里显式的 home、不回退进程 `homedir()`，使得
+ *     curated env（测试/消融的 `env:{}`）仍严格表示「没开」。declared-only 面不吃
+ *     本条自动暴露（见 `resolveCliRequestedToolNames` 内的门控）。
  *
- * 两者都在**会话开始时**按 env + agent 记录算一次，落到 tool-NAME 层，于是
+ * 三条来路都在**会话开始时**按 env + agent 记录算一次，落到 tool-NAME 层，于是
  * prepareTools 的缓存键在同一会话内保持稳定——按需暴露不会击穿 provider 前缀缓存。
  */
 export const MCP_EXPOSURE_ENV = "NOLO_EXPOSE_MCP_TOOLS";
 
 function hostExposesMcpTools(env: EnvLike): boolean {
   return String(env[MCP_EXPOSURE_ENV] ?? "").trim() === "1";
+}
+
+/**
+ * 宿主已知的本地 MCP 连接是否存在（同步探针，仅存在性）。
+ *
+ * `resolveCliRequestedToolNames` 是同步纯函数、没有 authority 读取能力，因此
+ * 探针只做文件系统存在性判断：本地 MCP 连接的权威存储是 LevelDB/SQLite，
+ * `<NOLO_HOME>/data/`（或注入 `HOME` 的 `<HOME>/.nolo/data/`）下只要有任何数据库
+ * 文件，就说明本机可能有过连接记录。该库是 CLI 全部本地状态共用库，探针测的是
+ * 「库存在」而非「确有 MCP 连接」，误报时最多多暴露三个 schema（约 385 token），
+ * 且执行层仍要求真实连接存在 + 逐次宿主确认，所以误报的代价只有上下文开销；
+ * 漏报则退化为现状（不暴露），不会破坏任何已有行为。
+ * 刻意只认调用方 env 里显式给出的 `NOLO_HOME`/`HOME`、不回退进程 `homedir()`：
+ * 一是让 curated env（测试/消融的 `env:{}`）严格表示「没开」；二是因为交互 TUI
+ * 传入的 env 本就是完整进程环境（含 `HOME`），真实会话下凡给过本机库就会常驻
+ * 这三 schema（约 385 token，已接受的取舍），回退 `homedir()` 则会让连 curated
+ * env 也得替进程背书。无显式 home 时返回 false。解析全程在 try 内。
+ */
+export function hostHasLocalMcpConnections(env: EnvLike): boolean {
+  try {
+    const noloHome = String(env.NOLO_HOME ?? "").trim();
+    const stateHome = String(env.HOME ?? "").trim();
+    const home = noloHome || (stateHome ? join(stateHome, ".nolo") : "");
+    if (!home) return false;
+    return existsSync(join(home, "data", "leveldb.sqlite")) || existsSync(join(home, "data", "leveldb"));
+  } catch {
+    return false;
+  }
 }
 
 export const INSTABOX_SCHEMA_EXPOSURE_ENV = "NOLO_EXPOSE_INSTABOX_PARAMS";
@@ -405,8 +430,10 @@ export function resolveCliRequestedToolNames(
   // MCP 三工具按需暴露（见上方 `MCP_EXPOSURE_ENV`）：声明过的名字本来就在
   // `afterDisabled` 里，原样放行；没声明就不补——除非宿主显式开启，此时才把
   // 三个名字补进最终面。`disabledTools` 在补齐之后重放一遍，保证「用户禁用」
-  // 永远压过「宿主开启」。
-  const mcpSurface = hostExposesMcpTools(env)
+  // 永远压过「宿主开启」。自动暴露受 declaredOnly 门控：消融面本就不吃任何
+  // 默认注入（含 LIGHT_WEB 伴随与系统能力），MCP 自动补齐同样不得污染，
+  // 否则消融在生产形状 env（完整进程环境）下也保不住。
+  const mcpSurface = !declaredOnly && (hostExposesMcpTools(env) || hostHasLocalMcpConnections(env))
     ? applyDisabledTools(
       [...new Set([...afterDisabled, ...MCP_TOOL_NAMES])],
       (agentConfig as any)?.disabledTools,

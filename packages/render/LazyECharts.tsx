@@ -41,7 +41,10 @@ function loadBrowserCdnECharts(): Promise<EChartsLikeModule> {
     const dynamicImport = new Function("u", "return import(u)") as (
       url: string,
     ) => Promise<EChartsLikeModule>;
-    cdnEChartsPromise = dynamicImport(CDN_ECHARTS_URL);
+    cdnEChartsPromise = dynamicImport(CDN_ECHARTS_URL).catch((err) => {
+      cdnEChartsPromise = null;
+      throw err;
+    });
   }
   return cdnEChartsPromise;
 }

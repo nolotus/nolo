@@ -40,8 +40,6 @@ export const INSTABOX_FILE_TOOL_NAMES = [
   "globFiles",
 ] as const;
 
-export type InstaboxFileToolName = (typeof INSTABOX_FILE_TOOL_NAMES)[number];
-
 /** 探测到的容器内运行时；null = 模板里没有可用 JS 运行时。 */
 export type InstaboxRuntimeBinary = "bun" | "node";
 

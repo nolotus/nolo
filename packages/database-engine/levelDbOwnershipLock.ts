@@ -79,34 +79,21 @@ export function acquireLevelDbOwnershipLock(dbPath: string): LevelDbOwnershipLoc
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const content = `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    let fd: number;
-    try {
-      fd = fs.openSync(lockPath, "wx", 0o644);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-
-      const holder = readLockHolder(lockPath);
-      if (!holder) continue; // 刚好被释放，下一轮直接创建。
-      if (holder.pid !== undefined && isProcessAlive(holder.pid)) {
-        throw createLockError(lockPath, holder.pid);
-      }
-      if (holder.pid === undefined && Date.now() - holder.mtimeMs < UNWRITTEN_LOCK_GRACE_MS) {
-        throw createLockError(lockPath);
-      }
-
-      // 陈旧锁：先原子 rename 到独占名字再删除。并发两个进程都判定陈旧时，
-      // 直接 unlink+create 会把对方刚创建的新锁删掉；rename 只有一个能成功。
-      const quarantine = `${lockPath}.stale-${process.pid}-${Date.now()}`;
-      try {
-        fs.renameSync(lockPath, quarantine);
-        fs.rmSync(quarantine, { force: true });
-      } catch (renameError) {
-        if ((renameError as NodeJS.ErrnoException).code !== "ENOENT") throw renameError;
-      }
-      continue;
+  const reclaimLockPath = `${lockPath}.reclaim`;
+  const checkHolder = (): "missing" | "stale" => {
+    const holder = readLockHolder(lockPath);
+    if (!holder) return "missing";
+    if (holder.pid !== undefined && isProcessAlive(holder.pid)) {
+      throw createLockError(lockPath, holder.pid);
     }
+    if (holder.pid === undefined && Date.now() - holder.mtimeMs < UNWRITTEN_LOCK_GRACE_MS) {
+      throw createLockError(lockPath);
+    }
+    return "stale";
+  };
 
+  const acquireHandle = (): LevelDbOwnershipLock => {
+    const fd = fs.openSync(lockPath, "wx", 0o644);
     try {
       fs.writeSync(fd, content);
     } catch (error) {
@@ -135,6 +122,106 @@ export function acquireLevelDbOwnershipLock(dbPath: string): LevelDbOwnershipLoc
         } catch {}
       },
     };
+  };
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return acquireHandle();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (checkHolder() === "missing") continue;
+
+      // 用独立 `.reclaim` 排他锁串行化「二次校验 -> 隔离旧锁 -> 建新锁」，
+      // 防止两个进程并发回收陈旧锁时，后者把前者刚建好的活锁 rename 删掉导致脑裂。
+      let reclaimFd: number | null = null;
+      try {
+        try {
+          reclaimFd = fs.openSync(reclaimLockPath, "wx", 0o600);
+        } catch (reclaimErr) {
+          if ((reclaimErr as NodeJS.ErrnoException).code !== "EEXIST") {
+            throw createLockError(lockPath);
+          }
+          let staleStat: fs.Stats;
+          try {
+            staleStat = fs.statSync(reclaimLockPath);
+          } catch (statErr) {
+            if ((statErr as NodeJS.ErrnoException).code === "ENOENT") continue;
+            throw createLockError(lockPath);
+          }
+          if (Date.now() - staleStat.mtimeMs < UNWRITTEN_LOCK_GRACE_MS) {
+            throw createLockError(lockPath);
+          }
+          // 二次 stat 校验 + 唯一临时名原子 rename 抢占回收陈旧 `.reclaim`，
+          // 防止多进程同时超时时误删刚被另一进程抢占的新 `.reclaim` 文件（TOCTOU）。
+          const staleQuarantine = `${reclaimLockPath}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          try {
+            const latestStat = fs.statSync(reclaimLockPath);
+            if (
+              latestStat.ino !== staleStat.ino ||
+              latestStat.dev !== staleStat.dev ||
+              latestStat.mtimeMs !== staleStat.mtimeMs
+            ) {
+              throw createLockError(lockPath);
+            }
+            fs.renameSync(reclaimLockPath, staleQuarantine);
+            const movedStat = fs.statSync(staleQuarantine);
+            if (
+              movedStat.ino !== staleStat.ino ||
+              movedStat.dev !== staleStat.dev ||
+              movedStat.mtimeMs !== staleStat.mtimeMs
+            ) {
+              // 极端抢占窗口下若误移了新文件，非破坏性 link 还原并放弃本轮抢占。
+              try {
+                fs.linkSync(staleQuarantine, reclaimLockPath);
+              } catch {}
+              try {
+                fs.rmSync(staleQuarantine, { force: true });
+              } catch {}
+              throw createLockError(lockPath);
+            }
+            fs.rmSync(staleQuarantine, { force: true });
+            reclaimFd = fs.openSync(reclaimLockPath, "wx", 0o600);
+          } catch {
+            try {
+              fs.rmSync(staleQuarantine, { force: true });
+            } catch {}
+            throw createLockError(lockPath);
+          }
+        }
+
+        if (checkHolder() === "stale") {
+          const quarantine = `${lockPath}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          try {
+            fs.renameSync(lockPath, quarantine);
+            fs.rmSync(quarantine, { force: true });
+          } catch (renameError) {
+            if ((renameError as NodeJS.ErrnoException).code !== "ENOENT") throw renameError;
+          }
+        }
+        try {
+          return acquireHandle();
+        } catch (createErr) {
+          if ((createErr as NodeJS.ErrnoException).code !== "EEXIST") throw createErr;
+        }
+      } finally {
+        if (reclaimFd !== null) {
+          let ownedReclaim = false;
+          try {
+            const fdStat = fs.fstatSync(reclaimFd);
+            const pathStat = fs.statSync(reclaimLockPath);
+            ownedReclaim = fdStat.ino === pathStat.ino && fdStat.dev === pathStat.dev;
+          } catch {}
+          try {
+            fs.closeSync(reclaimFd);
+          } catch {}
+          if (ownedReclaim) {
+            try {
+              fs.rmSync(reclaimLockPath, { force: true });
+            } catch {}
+          }
+        }
+      }
+    }
   }
 
   throw createLockError(lockPath);

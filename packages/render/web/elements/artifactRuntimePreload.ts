@@ -36,10 +36,28 @@ export function resolveArtifactRuntimeScriptUrl() {
   return window.__NOLO_ASSETS__?.artifactRuntimeJs || ARTIFACT_RUNTIME_SCRIPT_URL;
 }
 
+function hasPreloadLink(rel: "preload" | "modulepreload", href: string): boolean {
+  if (typeof document.head.querySelectorAll === "function") {
+    const links = document.head.querySelectorAll(`link[rel="${rel}"]`);
+    for (const el of Array.from(links)) {
+      if (el.getAttribute?.("href") === href || (el as HTMLLinkElement).href === href) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const escapedHref = href.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  try {
+    return Boolean(document.head.querySelector(`link[rel="${rel}"][href="${escapedHref}"]`));
+  } catch {
+    return false;
+  }
+}
+
 function appendPreloadLink(href: string, rel: "preload" | "modulepreload", as?: string) {
   const cacheKey = `${rel}:${href}`;
   if (!href || preloadedRuntimeUrls.has(cacheKey)) return;
-  if (document.head.querySelector(`link[rel="${rel}"][href="${href}"]`)) {
+  if (hasPreloadLink(rel, href)) {
     rememberPreloadedRuntimeUrl(cacheKey);
     return;
   }
@@ -68,6 +86,11 @@ export function preloadArtifactRuntimeResources() {
     : [resolveArtifactRuntimeScriptUrl()];
 
   for (const url of urls) {
-    appendPreloadLink(new URL(url, window.location.origin).toString(), "modulepreload");
+    if (typeof url !== "string" || !url.trim()) continue;
+    try {
+      appendPreloadLink(new URL(url, window.location.origin).toString(), "modulepreload");
+    } catch {
+      // Ignore malformed preload URL entries.
+    }
   }
 }

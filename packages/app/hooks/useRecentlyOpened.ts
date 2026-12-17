@@ -39,30 +39,6 @@ export function recordRecentVisit(
   }
 }
 
-export function updateRecentVisitTitle(key: string, title: string): void {
-  try {
-    const nextTitle = title.trim();
-    if (!key || !nextTitle) return;
-
-    const existing = readItems();
-    let changed = false;
-    const updated = existing.map((item) => {
-      if (item.key !== key || item.title === nextTitle) return item;
-      changed = true;
-      return {
-        ...item,
-        title: nextTitle,
-      };
-    });
-
-    if (!changed) return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    window.dispatchEvent(new Event("nolo-recent-updated"));
-  } catch {
-    // localStorage 不可用时静默忽略
-  }
-}
-
 export function useRecentlyOpened(limit = 12): RecentItem[] {
   const [items, setItems] = useState<RecentItem[]>(() =>
     readItems().slice(0, limit)

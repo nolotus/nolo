@@ -1,19 +1,19 @@
 import * as v from "valibot";
 import { APP_CREATION_SPEC_MARKDOWN } from "core/appCreationSpec";
 import {
+  assertNoPrototypePollutionKeys,
   cliApiRequest,
+  encodeAppPathSegment as enc,
   formatFields,
   hasFlag,
   hasHelpArg,
+  nonEmptyTrimmedString as nonEmpty,
   outputResult,
   printCliError,
   resolveCliContext,
   type AppCommandDeps,
 } from "./appCommandShared";
 import { parseCliInput } from "./cliParseArgs";
-
-const enc = (s: string) => encodeURIComponent(s.trim());
-const nonEmpty = v.pipe(v.string(), v.minLength(1));
 
 const CreateAppSchema = v.object({
   name: nonEmpty,
@@ -75,10 +75,10 @@ const SourceReadSchema = v.object({
   appId: nonEmpty,
   commit: v.optional(nonEmpty),
   cursor: v.optional(nonEmpty),
-  limit: v.optional(v.number()),
+  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
   path: v.optional(nonEmpty),
-  startLine: v.optional(v.number()),
-  endLine: v.optional(v.number()),
+  startLine: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  endLine: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   query: v.optional(nonEmpty),
 });
 
@@ -106,6 +106,7 @@ export async function runAppSourceCommand(
         message: { flag: "--message", type: "string" },
         idempotencyKey: { flag: "--idempotency-key", type: "string" },
       });
+      assertNoPrototypePollutionKeys(body.operations, "--ops");
       const data = await cliApiRequest({ serverUrl, authToken, path: `/api/apps/${enc(appId)}/source`, method: "POST", body });
       outputResult(data, jsonFlag, () => {
         process.stdout.write(`Updated app ${appId} source -> commit ${String(data.commit ?? "-")}\n`);
@@ -123,6 +124,15 @@ export async function runAppSourceCommand(
       endLine: { flag: "--end-line", type: "number" },
       query: { flag: "--query", type: "string" },
     });
+    if (mode === "read" && !rest.path) {
+      throw new Error("--path is required for `nolo app source read`");
+    }
+    if (mode === "search" && !rest.query) {
+      throw new Error("--query is required for `nolo app source search`");
+    }
+    if (rest.startLine !== undefined && rest.endLine !== undefined && rest.startLine > rest.endLine) {
+      throw new Error("--start-line must be less than or equal to --end-line");
+    }
     const data = await cliApiRequest({
       serverUrl,
       authToken,

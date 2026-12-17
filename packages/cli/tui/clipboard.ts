@@ -83,22 +83,38 @@ export async function writeSystemClipboardText(
           stdio: ["pipe", "ignore", "pipe"],
         },
       );
+      const MAX_STDERR_CHARS = 4096;
       let stderr = "";
+      let settled = false;
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) reject(err);
+        else resolve();
+      };
       const timer = setTimeout(() => {
-        child.kill();
-        reject(new Error("PowerShell Set-Clipboard timed out"));
+        try {
+          child.kill();
+        } catch {
+          /* ignore kill errors if process already exited */
+        }
+        finish(new Error("PowerShell Set-Clipboard timed out"));
       }, 3000);
+      child.stdin?.on("error", () => {
+        /* ignore EPIPE when PowerShell exits early or fails to spawn */
+      });
       child.stderr?.on("data", (chunk: Buffer | string) => {
-        stderr += String(chunk);
+        if (stderr.length < MAX_STDERR_CHARS) {
+          stderr += String(chunk).slice(0, MAX_STDERR_CHARS - stderr.length);
+        }
       });
       child.on("error", (err) => {
-        clearTimeout(timer);
-        reject(err);
+        finish(err);
       });
       child.on("close", (code) => {
-        clearTimeout(timer);
-        if (code === 0) resolve();
-        else reject(new Error(stderr.trim() || `PowerShell Set-Clipboard exited with code ${code}`));
+        if (code === 0) finish();
+        else finish(new Error(stderr.trim() || `PowerShell Set-Clipboard exited with code ${code}`));
       });
       child.stdin?.end(text, "utf8");
     });

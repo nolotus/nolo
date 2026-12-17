@@ -23,10 +23,6 @@ export const DEEPSEEK_RESPONSES_ENDPOINT =
 /** xAI 官方 OpenAI 兼容 chat.completions（平台托管 Grok 的实际上游）。 */
 export const XAI_CHAT_COMPLETIONS_ENDPOINT =
   "https://api.x.ai/v1/chat/completions";
-/** RunInfra 官方 OpenAI 兼容 chat.completions（平台托管 GLM 5.3 Flash 的实际上游）。 */
-export const RUNINFRA_CHAT_COMPLETIONS_ENDPOINT =
-  "https://api.runinfra.ai/v1/chat/completions";
-
 /** Known platform chat.completions endpoints keyed by provider id. */
 export const PLATFORM_CHAT_COMPLETIONS_ENDPOINTS: Readonly<
   Record<string, string>
@@ -160,6 +156,12 @@ const PLATFORM_PROVIDER_ENDPOINT_ALIASES: Readonly<Record<string, string>> = {
   deepseek: "nolo",
 };
 
+function resolvePlatformProviderAlias(key: string): string {
+  return Object.hasOwn(PLATFORM_PROVIDER_ENDPOINT_ALIASES, key)
+    ? PLATFORM_PROVIDER_ENDPOINT_ALIASES[key]!
+    : key;
+}
+
 /** Lookup a known platform chat.completions endpoint; undefined if unknown. */
 export function resolvePlatformChatCompletionsEndpoint(
   provider: string,
@@ -167,7 +169,7 @@ export function resolvePlatformChatCompletionsEndpoint(
 ): string | undefined {
   const key = asTrimmedLowercaseString(provider);
   if (!key) return undefined;
-  const aliased = PLATFORM_PROVIDER_ENDPOINT_ALIASES[key] ?? key;
+  const aliased = resolvePlatformProviderAlias(key);
   if (aliased === "nolo") {
     const route = resolvePlatformHostedRouting(model);
     // 只有 chat.completions 协议的路由能走这条通用 chat 选择器：
@@ -188,7 +190,9 @@ export function resolvePlatformChatCompletionsEndpoint(
     // 一律 undefined（显式分流，调用方 fail closed）
     return undefined;
   }
-  return PLATFORM_CHAT_COMPLETIONS_ENDPOINTS[aliased];
+  return Object.hasOwn(PLATFORM_CHAT_COMPLETIONS_ENDPOINTS, aliased)
+    ? PLATFORM_CHAT_COMPLETIONS_ENDPOINTS[aliased]
+    : undefined;
 }
 
 /**
@@ -210,7 +214,7 @@ export function resolvePlatformProxyChatGatewayEndpoint(
 ): string | undefined {
   const key = asTrimmedLowercaseString(provider);
   if (!key) return undefined;
-  const aliased = PLATFORM_PROVIDER_ENDPOINT_ALIASES[key] ?? key;
+  const aliased = resolvePlatformProviderAlias(key);
   if (aliased !== "nolo") return undefined;
   const route = resolvePlatformHostedRouting(model);
   // 只给服务端确实实现了账号作用域解析的线标记：Cloudflare Messages
@@ -240,7 +244,7 @@ export function resolvePlatformHostedCredentialProvider(
 ): PlatformHostedUpstreamId | undefined {
   const key = asTrimmedLowercaseString(provider);
   if (!key) return undefined;
-  const aliased = PLATFORM_PROVIDER_ENDPOINT_ALIASES[key] ?? key;
+  const aliased = resolvePlatformProviderAlias(key);
   if (aliased !== "nolo") return undefined;
   return resolvePlatformHostedRouting(model)?.keyName;
 }
@@ -283,7 +287,7 @@ export function hasPlatformHostedUpstreamRoute(
 ): boolean {
   const key = asTrimmedLowercaseString(provider);
   if (!key) return false;
-  const aliased = PLATFORM_PROVIDER_ENDPOINT_ALIASES[key] ?? key;
+  const aliased = resolvePlatformProviderAlias(key);
   if (aliased === "nolo") {
     const route = resolvePlatformHostedRouting(model);
     if (route) {

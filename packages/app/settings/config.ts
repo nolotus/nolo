@@ -59,14 +59,3 @@ export const SettingRoutePaths = {
   // 旧版入口保留为重定向，避免历史链接失效。
   SETTING_LEGACY: "setting",
 };
-
-// 可以在设置的侧边栏导航中这样组织：
-export const settingNavItems = [
-  { path: SettingRoutePaths.SETTING_APPEARANCE, label: "外观" },
-  { path: SettingRoutePaths.SETTING_ACCOUNT, label: "账户" },
-  { path: SettingRoutePaths.SETTING_SECURITY, label: "安全" },
-  { path: SettingRoutePaths.SETTING_EDITOR, label: "编辑器" },
-  { path: SettingRoutePaths.SETTING_CHAT, label: "聊天" },
-  { path: SettingRoutePaths.SETTING_PRODUCTIVITY, label: "效率" },
-  { path: SettingRoutePaths.SETTING_UPDATES, label: "更新" },
-];

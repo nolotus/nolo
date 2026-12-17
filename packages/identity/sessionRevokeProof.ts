@@ -1,7 +1,7 @@
 export const REVOKE_SESSIONS_PURPOSE = "revoke_sessions" as const;
 
 export const DEFAULT_REVOKE_PROOF_TTL_SEC = 60;
-export const MAX_REVOKE_PROOF_TTL_SEC = 300;
+const MAX_REVOKE_PROOF_TTL_SEC = 300;
 
 export interface BuildRevokeSessionProofPayloadInput {
   userId: string;
@@ -36,6 +36,10 @@ export function buildRevokeSessionProofPayload(
   input: BuildRevokeSessionProofPayloadInput,
   options?: { nowSec?: number; ttlSec?: number }
 ): RevokeSessionProofPayload {
+  if (typeof input.userId !== "string" || !input.userId.trim()) {
+    throw new TypeError("userId must be a non-empty string");
+  }
+
   if (
     typeof input.tokenVersion !== "number" ||
     !Number.isSafeInteger(input.tokenVersion) ||
@@ -90,7 +94,11 @@ export function verifyRevokeSessionProofPayload(
   if (payload.purpose !== REVOKE_SESSIONS_PURPOSE) {
     return { ok: false, reason: "invalid_purpose" };
   }
-  if (payload.userId !== expectedUserId) {
+  if (
+    typeof expectedUserId !== "string" ||
+    !expectedUserId.trim() ||
+    payload.userId !== expectedUserId
+  ) {
     return { ok: false, reason: "user_mismatch" };
   }
 
@@ -104,12 +112,18 @@ export function verifyRevokeSessionProofPayload(
   }
 
   if (
+    typeof nowSec !== "number" ||
+    !Number.isSafeInteger(nowSec) ||
+    nowSec <= 0 ||
     typeof payload.iat !== "number" ||
     !Number.isSafeInteger(payload.iat) ||
+    payload.iat <= 0 ||
     typeof payload.exp !== "number" ||
     !Number.isSafeInteger(payload.exp) ||
+    payload.exp <= 0 ||
     typeof payload.nbf !== "number" ||
-    !Number.isSafeInteger(payload.nbf)
+    !Number.isSafeInteger(payload.nbf) ||
+    payload.nbf <= 0
   ) {
     return { ok: false, reason: "invalid_timestamps" };
   }

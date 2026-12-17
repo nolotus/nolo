@@ -39,6 +39,14 @@ const ALLOWED_STYLE_KEYS = new Set([
   "width",
 ]);
 
+const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
+
+export const MAX_CANVAS_TREE_DEPTH = 32;
+export const MAX_CANVAS_TREE_NODES = 1000;
+const MAX_STYLE_VALUE_LENGTH = 256;
+const UNSAFE_STYLE_VALUE_PATTERN =
+  /url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding|[;{}]|[\u0000-\u001f\u007f]/i;
+
 export function createCanvasDocument(rootId = "root"): CanvasDocument {
   return {
     version: 1,
@@ -51,14 +59,18 @@ export function createCanvasDocument(rootId = "root"): CanvasDocument {
   };
 }
 
-function isSafeId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
+export function isSafeId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[a-zA-Z0-9_-]{1,80}$/.test(value) &&
+    !FORBIDDEN_IDS.has(value)
+  );
 }
 
 function isSafePrimitive(value: unknown) {
   return (
     typeof value === "string" ||
-    typeof value === "number" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
     typeof value === "boolean"
   );
 }
@@ -97,7 +109,13 @@ function sanitizeProps(props: unknown): Record<string, unknown> | undefined {
 
   const safeProps: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
-    if (key.startsWith("on") || key === "dangerouslySetInnerHTML") continue;
+    if (
+      key.startsWith("on") ||
+      key === "dangerouslySetInnerHTML" ||
+      FORBIDDEN_IDS.has(key)
+    ) {
+      continue;
+    }
 
     if (key === "action" || key === "runtimeAction") {
       const action = sanitizeRuntimeAction(value);
@@ -137,24 +155,40 @@ function sanitizeStyle(style: unknown): Record<string, string | number> | undefi
   for (const [key, value] of Object.entries(style)) {
     if (!ALLOWED_STYLE_KEYS.has(key)) continue;
     if (typeof value !== "string" && typeof value !== "number") continue;
-    if (typeof value === "string" && /url\s*\(|expression\s*\(/i.test(value)) continue;
+    if (typeof value === "number" && !Number.isFinite(value)) continue;
+    if (
+      typeof value === "string" &&
+      (value.length > MAX_STYLE_VALUE_LENGTH || UNSAFE_STYLE_VALUE_PATTERN.test(value))
+    ) {
+      continue;
+    }
     safeStyle[key] = value;
   }
 
   return Object.keys(safeStyle).length ? safeStyle : undefined;
 }
 
-function sanitizeCanvasNode(node: unknown): CanvasNode | null {
+function sanitizeCanvasNode(
+  node: unknown,
+  depth = 0,
+  budget: { remaining: number } = { remaining: MAX_CANVAS_TREE_NODES },
+): CanvasNode | null {
+  if (depth > MAX_CANVAS_TREE_DEPTH || budget.remaining <= 0) return null;
   if (!isRecord(node) || !isSafeId(node.id) || typeof node.type !== "string") {
     return null;
   }
   if (!ALLOWED_NODE_TYPES.has(node.type)) return null;
+  budget.remaining -= 1;
 
-  const children = Array.isArray(node.children)
-    ? node.children
-        .map((child) => sanitizeCanvasNode(child))
-        .filter((child): child is CanvasNode => !!child)
-    : undefined;
+  let children: CanvasNode[] | undefined;
+  if (Array.isArray(node.children) && budget.remaining > 0) {
+    children = [];
+    for (const child of node.children) {
+      if (budget.remaining <= 0) break;
+      const sanitized = sanitizeCanvasNode(child, depth + 1, budget);
+      if (sanitized) children.push(sanitized);
+    }
+  }
   const props = sanitizeProps(node.props);
   const style = sanitizeStyle(node.style);
 
@@ -167,7 +201,45 @@ function sanitizeCanvasNode(node: unknown): CanvasNode | null {
   };
 }
 
+function collectSubtreeNodeIds(
+  node: CanvasNode,
+  seen = new Set<string>(),
+): { ids: Set<string>; valid: boolean } {
+  if (!isSafeId(node.id) || seen.has(node.id)) {
+    return { ids: seen, valid: false };
+  }
+  seen.add(node.id);
+
+  for (const child of node.children ?? []) {
+    const childResult = collectSubtreeNodeIds(child, seen);
+    if (!childResult.valid) {
+      return { ids: seen, valid: false };
+    }
+  }
+
+  return { ids: seen, valid: true };
+}
+
+function hasConflictingNodeId(
+  root: CanvasNode,
+  candidateIds: Set<string>,
+  ignoreSubtreeRootId?: string,
+): boolean {
+  if (root.id === ignoreSubtreeRootId) return false;
+  if (candidateIds.has(root.id)) return true;
+
+  for (const child of root.children ?? []) {
+    if (hasConflictingNodeId(child, candidateIds, ignoreSubtreeRootId)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function normalizeCanvasEvent(event: CanvasEvent): CanvasEvent | null {
+  if (!isRecord(event) || typeof event.type !== "string") return null;
+
   if (event.type === "selectNode") {
     return event.id === null || isSafeId(event.id) ? event : null;
   }
@@ -178,6 +250,7 @@ export function normalizeCanvasEvent(event: CanvasEvent): CanvasEvent | null {
     return node ? { type: "appendNode", parentId: event.parentId, node } : null;
   }
 
+  if (event.type !== "updateNode") return null;
   if (!isSafeId(event.id) || !isRecord(event.patch)) return null;
   const props = sanitizeProps(event.patch.props);
   const style = sanitizeStyle(event.patch.style);
@@ -267,7 +340,14 @@ export function applyCanvasEvent(
   }
 
   if (event.type === "appendNode") {
+    const subtreeCheck = collectSubtreeNodeIds(event.node);
+    if (!subtreeCheck.valid) return document;
+
     if (findCanvasNodePath(document.root, event.node.id)) {
+      if (hasConflictingNodeId(document.root, subtreeCheck.ids, event.node.id)) {
+        return document;
+      }
+
       const updated = updateNodeTree(document.root, event.node.id, (node) => ({
         ...node,
         type: event.node.type,
@@ -277,6 +357,10 @@ export function applyCanvasEvent(
       }));
 
       return updated.changed ? { ...document, root: updated.node } : document;
+    }
+
+    if (hasConflictingNodeId(document.root, subtreeCheck.ids)) {
+      return document;
     }
 
     const result = updateNodeTree(document.root, event.parentId, (node) => ({

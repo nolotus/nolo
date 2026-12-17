@@ -99,22 +99,11 @@ export interface CostBreakdown {
 
 // ==================== 核心逻辑：阶梯定价解析 ====================
 
-const resolveModelPrice = (model: Model, usage: Usage): ModelPrice => {
+export const resolveModelPrice = (model: Model, usage: Usage): ModelPrice => {
   let activePrice = { ...model.price };
 
-  // 缓存价字段归一：Gemini / Anthropic / Fireworks 系用 cachingRead（+cachingWrite），
-  // DeepSeek 系用 inputCacheHit，两者描述同一件事（缓存命中单价）。缺
-  // inputCacheHit 而有 cachingRead 时，以 cachingRead 兜底——
-  // 否则 nolo / deepinfra 分支会退到 calculateSimpleCost，把缓存 token 按
-  // **全价**计费：Gemini 3.8 Flash 迁到 nolo provider 后，缓存读取从 0.6 变 6
-  // （多收 10 倍），2026-09-24 实测 + 独立复审 CRITICAL。
-  // 只做「缺则补」，不覆盖已显式声明的 inputCacheHit（DeepSeek 语义优先）。
-  if (typeof activePrice.inputCacheHit !== "number" && typeof activePrice.cachingRead === "number") {
-    activePrice = { ...activePrice, inputCacheHit: activePrice.cachingRead };
-  }
-
   if (model.pricingStrategy?.type === "tiered_context") {
-    const contextSize = usage.input_tokens || 0;
+    const contextSize = safeTokenCount(usage.input_tokens);
     const tiers = model.pricingStrategy.tiers || [];
 
     const sortedTiers = [...tiers].sort((a, b) => a.minContext - b.minContext);
@@ -126,22 +115,21 @@ const resolveModelPrice = (model: Model, usage: Usage): ModelPrice => {
     }
   }
 
+  // 缓存价字段归一：Gemini / Anthropic / Fireworks 系用 cachingRead（+cachingWrite），
+  // DeepSeek 系用 inputCacheHit，两者描述同一件事（缓存命中单价）。缺
+  // inputCacheHit 而有 cachingRead 时，以 cachingRead 兜底——
+  // 必须放在 tiered_context 选档循环之后，否则阶梯档位替换 activePrice 时会丢掉兜底，
+  // 导致 nolo / deepinfra 分支退到 calculateSimpleCost 把缓存 token 按**全价**计费。
+  // 仅当 inputCacheHit === undefined 且 cachingRead !== undefined 时补齐，不覆盖显式 0。
+  if (
+    activePrice.inputCacheHit === undefined &&
+    activePrice.cachingRead !== undefined
+  ) {
+    activePrice = { ...activePrice, inputCacheHit: activePrice.cachingRead };
+  }
+
   return activePrice;
 };
-
-const scaleModelPrice = (price: ModelPrice, multiplier: number): ModelPrice => ({
-  input: price.input * multiplier,
-  output: price.output * multiplier,
-  ...(typeof price.cachingWrite === "number"
-    ? { cachingWrite: price.cachingWrite * multiplier }
-    : {}),
-  ...(typeof price.cachingRead === "number"
-    ? { cachingRead: price.cachingRead * multiplier }
-    : {}),
-  ...(typeof price.inputCacheHit === "number"
-    ? { inputCacheHit: price.inputCacheHit * multiplier }
-    : {}),
-});
 
 const scaleModelInputOutputPrice = (
   price: ModelPrice,
@@ -268,6 +256,9 @@ const resolveEffectiveModelPrice = ({
 
 // ==================== 辅助逻辑：价格保护 ====================
 
+const safeNonNegativePrice = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
 const getEffectivePrices = (
   resolvedPrice: ModelPrice,
   externalPrice?: ExternalPrice
@@ -278,35 +269,39 @@ const getEffectivePrices = (
   cachingRead: number;
 } => {
   const effectiveInputPrice = Math.max(
-    externalPrice?.input || 0,
-    resolvedPrice.input
+    safeNonNegativePrice(externalPrice?.input),
+    safeNonNegativePrice(resolvedPrice.input)
   );
   const effectiveOutputPrice = Math.max(
-    externalPrice?.output || 0,
-    resolvedPrice.output
+    safeNonNegativePrice(externalPrice?.output),
+    safeNonNegativePrice(resolvedPrice.output)
   );
 
   return {
     input: effectiveInputPrice,
     output: effectiveOutputPrice,
-    cachingWrite: resolvedPrice.cachingWrite || 0,
-    cachingRead: resolvedPrice.cachingRead || 0,
+    cachingWrite: safeNonNegativePrice(resolvedPrice.cachingWrite),
+    cachingRead: safeNonNegativePrice(resolvedPrice.cachingRead),
   };
 };
 
 // ==================== 具体计算函数 ====================
+
+const safeTokenCount = (value: number | undefined): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 const calculateAnthropicCost = (
   resolvedPrice: ModelPrice,
   usage: Usage,
   externalPrice?: ExternalPrice
 ): CostBreakdown => {
-  const {
-    input_tokens,
-    output_tokens,
-    cache_creation_input_tokens,
-    cache_read_input_tokens,
-  } = usage;
+  const inputTokens = safeTokenCount(usage.input_tokens);
+  const outputTokens = safeTokenCount(usage.output_tokens);
+  const cacheCreationTokens = safeTokenCount(usage.cache_creation_input_tokens);
+  const cacheReadTokens = Math.min(
+    safeTokenCount(usage.cache_read_input_tokens),
+    inputTokens
+  );
 
   const {
     input: effectiveInputPrice,
@@ -315,20 +310,20 @@ const calculateAnthropicCost = (
     cachingRead: effectiveCachingReadPrice,
   } = getEffectivePrices(resolvedPrice, externalPrice);
 
-  const regularInputTokens = input_tokens - cache_read_input_tokens;
+  const regularInputTokens = inputTokens - cacheReadTokens;
 
   const regularTotal =
     (regularInputTokens * resolvedPrice.input +
-      output_tokens * resolvedPrice.output +
-      cache_creation_input_tokens * (resolvedPrice.cachingWrite || 0) +
-      cache_read_input_tokens * (resolvedPrice.cachingRead || 0)) /
+      outputTokens * resolvedPrice.output +
+      cacheCreationTokens * (resolvedPrice.cachingWrite || 0) +
+      cacheReadTokens * (resolvedPrice.cachingRead || 0)) /
     1_000_000;
 
   const chargeTotal =
     (regularInputTokens * effectiveInputPrice +
-      output_tokens * effectiveOutputPrice +
-      cache_creation_input_tokens * effectiveCachingWritePrice +
-      cache_read_input_tokens * effectiveCachingReadPrice) /
+      outputTokens * effectiveOutputPrice +
+      cacheCreationTokens * effectiveCachingWritePrice +
+      cacheReadTokens * effectiveCachingReadPrice) /
     1_000_000;
 
   return {
@@ -336,12 +331,12 @@ const calculateAnthropicCost = (
     charge: chargeTotal,
     details: {
       inputCost: (regularInputTokens * resolvedPrice.input) / 1_000_000,
-      outputCost: (output_tokens * resolvedPrice.output) / 1_000_000,
+      outputCost: (outputTokens * resolvedPrice.output) / 1_000_000,
       cachingWriteCost:
-        (cache_creation_input_tokens * (resolvedPrice.cachingWrite || 0)) /
+        (cacheCreationTokens * (resolvedPrice.cachingWrite || 0)) /
         1_000_000,
       cachingReadCost:
-        (cache_read_input_tokens * (resolvedPrice.cachingRead || 0)) /
+        (cacheReadTokens * (resolvedPrice.cachingRead || 0)) /
         1_000_000,
     },
   };
@@ -360,12 +355,12 @@ const calculateCacheBasedCost = (
   // 变 0 漏账。缺省按 0 计（全量 cache miss）。
   // provider 异常返回 cache_read > input_tokens 时，cacheMissTokens 会为负，
   // 经 sanitizeCost 归零导致整次调用免单：clamp 到 [0, input_tokens] 区间。
-  const inputTokens = Math.max(0, input_tokens ?? 0);
+  const inputTokens = safeTokenCount(input_tokens);
   const cacheRead = Math.min(
-    Math.max(0, cache_read_input_tokens ?? 0),
+    safeTokenCount(cache_read_input_tokens),
     inputTokens
   );
-  const outputTokens = Math.max(0, output_tokens ?? 0);
+  const outputTokens = safeTokenCount(output_tokens);
   const cacheMissTokens = inputTokens - cacheRead;
   const cacheHitPrice = resolvedPrice.inputCacheHit || 0;
 
@@ -474,10 +469,10 @@ export const calculateCanonicalInputTotalCost = (
   const { input: effectiveInputPrice, output: effectiveOutputPrice } =
     getEffectivePrices(resolvedPrice, externalPrice);
 
-  const totalInputTokens = Math.max(0, usage.input_tokens ?? 0);
-  const cachingWriteTokens = Math.max(0, usage.cache_creation_input_tokens ?? 0);
-  const cachingReadTokens = Math.max(0, usage.cache_read_input_tokens ?? 0);
-  const outputTokens = Math.max(0, usage.output_tokens ?? 0);
+  const totalInputTokens = safeTokenCount(usage.input_tokens);
+  const cachingWriteTokens = safeTokenCount(usage.cache_creation_input_tokens);
+  const cachingReadTokens = safeTokenCount(usage.cache_read_input_tokens);
+  const outputTokens = safeTokenCount(usage.output_tokens);
 
   const regularInputTokens = Math.max(
     0,
@@ -559,26 +554,27 @@ const calculateSimpleCost = (
   usage: Usage,
   externalPrice?: ExternalPrice
 ): CostBreakdown => {
-  const { input_tokens, output_tokens } = usage;
+  const inputTokens = safeTokenCount(usage.input_tokens);
+  const outputTokens = safeTokenCount(usage.output_tokens);
   const { input: effectiveInputPrice, output: effectiveOutputPrice } =
     getEffectivePrices(resolvedPrice, externalPrice);
 
   const regularTotal =
-    (input_tokens * resolvedPrice.input +
-      output_tokens * resolvedPrice.output) /
+    (inputTokens * resolvedPrice.input +
+      outputTokens * resolvedPrice.output) /
     1_000_000;
 
   const chargeTotal =
-    (input_tokens * effectiveInputPrice +
-      output_tokens * effectiveOutputPrice) /
+    (inputTokens * effectiveInputPrice +
+      outputTokens * effectiveOutputPrice) /
     1_000_000;
 
   return {
     regular: regularTotal,
     charge: chargeTotal,
     details: {
-      inputCost: (input_tokens * resolvedPrice.input) / 1_000_000,
-      outputCost: (output_tokens * resolvedPrice.output) / 1_000_000,
+      inputCost: (inputTokens * resolvedPrice.input) / 1_000_000,
+      outputCost: (outputTokens * resolvedPrice.output) / 1_000_000,
       cachingWriteCost: 0,
       cachingReadCost: 0,
     },
@@ -621,7 +617,12 @@ const zeroCostBreakdown = (): CostBreakdown => ({
 });
 
 const calculateApiReportedCost = (usage: Usage): CostBreakdown => {
-  if (!usage || typeof usage.cost !== "number" || usage.cost <= 0) {
+  if (
+    !usage ||
+    typeof usage.cost !== "number" ||
+    !Number.isFinite(usage.cost) ||
+    usage.cost <= 0
+  ) {
     return zeroCostBreakdown();
   }
   const regular = usage.cost * API_REPORTED_COST_MULTIPLIER;
@@ -791,7 +792,7 @@ const calculatePayDistribution = (
   return Object.fromEntries(
     Object.entries(pay).map(([key, value]) => [
       key,
-      Number(value.toFixed(6)),
+      sanitizeCost(value),
     ])
   );
 };

@@ -65,14 +65,29 @@ function aggregateValues(
       return rowCount;
     case "sum":
       return values.reduce((acc, v) => acc + v, 0);
-    case "avg":
-      return values.length > 0
-        ? values.reduce((acc, v) => acc + v, 0) / values.length
-        : 0;
-    case "min":
-      return values.length > 0 ? Math.min(...values) : 0;
-    case "max":
-      return values.length > 0 ? Math.max(...values) : 0;
+    case "avg": {
+      if (values.length === 0) return 0;
+      const sum = values.reduce((acc, v) => acc + v, 0);
+      if (Number.isFinite(sum)) return sum / values.length;
+      // Fallback when sum overflows Number.MAX_VALUE on large finite inputs
+      return values.reduce((acc, v) => acc + v / values.length, 0);
+    }
+    case "min": {
+      if (values.length === 0) return 0;
+      let min = values[0];
+      for (let i = 1; i < values.length; i += 1) {
+        if (values[i] < min) min = values[i];
+      }
+      return min;
+    }
+    case "max": {
+      if (values.length === 0) return 0;
+      let max = values[0];
+      for (let i = 1; i < values.length; i += 1) {
+        if (values[i] > max) max = values[i];
+      }
+      return max;
+    }
   }
 }
 
@@ -148,6 +163,10 @@ export function buildChartViewData(
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
+      if (!row || typeof row !== "object") {
+        skippedNullCount += 1;
+        continue;
+      }
       const x = toFiniteNumber(row[dimCol.name]);
       const y = metricCol ? toFiniteNumber(row[metricCol.name]) : 1;
       if (x === null || y === null) {
@@ -203,14 +222,21 @@ export function buildChartViewData(
   const seriesNames = new Set<string>();
   const splitSeries = config.chartType === "pie" ? undefined : seriesCol;
   const label = (raw: unknown) => raw == null || String(raw).trim() === "" ? "（空）" : String(raw);
-  const valueOf = (bucket: Bucket) =>
-    Math.round(aggregateValues(bucket.values, bucket.rowCount, config.aggregation) * 10_000) / 10_000;
+  const valueOf = (bucket: Bucket) => {
+    const raw = aggregateValues(bucket.values, bucket.rowCount, config.aggregation);
+    const scaled = raw * 10_000;
+    return Number.isFinite(scaled) ? Math.round(scaled) / 10_000 : raw;
+  };
   const addValue = (bucket: Bucket, value: number | null) => {
     bucket.rowCount += 1;
     if (value !== null) bucket.values.push(value);
   };
 
   for (const row of rows) {
+    if (!row || typeof row !== "object") {
+      skippedNullCount += 1;
+      continue;
+    }
     const numeric = config.aggregation === "count" ? null : metricCol ? toFiniteNumber(row[metricCol.name]) : null;
     if (config.aggregation !== "count" && numeric === null) {
       skippedNullCount += 1;
@@ -232,7 +258,13 @@ export function buildChartViewData(
   const ranked = Array.from(buckets, ([category, bucket]) => ({ category, value: valueOf(bucket), bucket }));
   if (config.sortByValue === "asc") ranked.sort((a, b) => a.value - b.value);
   else if (config.sortByValue === "desc") ranked.sort((a, b) => b.value - a.value);
-  const visible = ranked.slice(0, config.maxCategories ?? ranked.length);
+  const maxCategories =
+    typeof config.maxCategories === "number" &&
+    Number.isFinite(config.maxCategories) &&
+    config.maxCategories >= 1
+      ? Math.floor(config.maxCategories)
+      : ranked.length;
+  const visible = ranked.slice(0, maxCategories);
   const categoryTruncation = visible.length < ranked.length ? { displayed: visible.length, total: ranked.length } : null;
   if (categoryTruncation) {
     warnings.push(`仅展示 ${categoryTruncation.displayed} / ${categoryTruncation.total} 个类别。`);

@@ -99,6 +99,17 @@ Else
   WScript.Quit 1
 End If
 
+extraArgs = ""
+For argIdx = 0 To WScript.Arguments.Count - 1
+  argVal = WScript.Arguments(argIdx)
+  If argVal = "--autostart" Or argVal = "--start-minimized" Then
+    extraArgs = extraArgs & " " & argVal
+  End If
+Next
+If extraArgs <> "" Then
+  launchCommand = launchCommand & extraArgs
+End If
+
 If logEnabled Then
   launchCommand = launchCommand & " >> " & Chr(34) & logPath & Chr(34) & " 2>&1"
   launchCommand = launchCommand & " & echo [launcher] Process exited code !ERRORLEVEL! >> " & Chr(34) & logPath & Chr(34)

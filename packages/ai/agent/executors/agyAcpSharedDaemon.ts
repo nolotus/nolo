@@ -14,11 +14,10 @@
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { AgentRuntimeCompleteOptions } from "../../../agent-runtime/hostAdapter";
-import type { RawUsage } from "../../token/types";
 import { hasReasoningEffortSuffix } from "../defaultReasoningEffort";
 import {
   attachExecutionStoppedPromise,
@@ -28,18 +27,53 @@ import {
   terminateCliProcessGroupEscalating,
 } from "../cliExecutor";
 import {
+  ACP_CLI_PROVIDERS,
   AGY_ACP_NO_OUTPUT_TIMEOUT_MS,
-  isAgyAcpEnabled,
+  buildAcpSpawnCommand,
+  isAcpCliProvider,
   isAgyAcpProcessPerSessionEnabled,
+  isProviderAcpEnabled,
+  normalizeAcpUsage,
+  parseConfigOptions,
+  pickCheapestAcpModel,
+  pickModelOption,
   pickThoughtLevelOption,
   resolveAcpModelAndEffort,
   resolveThoughtLevel,
+  type AcpCliProvider,
   type AgyAcpConfigOption,
   type AgyAcpMcpServerConfig,
   type AgyAcpPromptOptions,
   type AgyAcpTurnResult,
 } from "./agyAcpClient";
-import { AgyAcpToolEventTracker } from "./agyAcpToolEvents";
+
+export { ACP_CLI_PROVIDERS, isAcpCliProvider, type AcpCliProvider };
+import {
+  AgyAcpToolEventTracker,
+  parseAcpPlanUpdate,
+  type AcpPlanEntry,
+} from "./agyAcpToolEvents";
+import {
+  assertAcpToolAllowedByFence,
+  resolveAcpPermissionDecision,
+  resolveAcpSandboxPath,
+  type AcpPermissionHandler,
+  type AcpToolFencePolicy,
+} from "./agyAcpPermission";
+import {
+  buildAcpPromptContentBlocks,
+  parseAcpImageCapability,
+  type AcpPromptContentBlock,
+} from "./agyAcpImages";
+import {
+  buildAcpResourcePromptBlocks,
+  supportsAcpEmbeddedContext,
+  type AcpResourceContentBlock,
+} from "./agyAcpResources";
+import {
+  loadPersistedAcpSession,
+  savePersistedAcpSession,
+} from "./acpSessionStore";
 
 const ACP_PROTOCOL_VERSION = 1;
 const HANDSHAKE_TIMEOUT_MS = 60_000;
@@ -61,77 +95,8 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function isWithin(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 function createAbortError(message = "agy ACP execution aborted"): DOMException {
   return new DOMException(message, "AbortError");
-}
-
-function normalizeUsage(value: unknown): RawUsage | undefined {
-  const record = asRecord(value);
-  if (!record) return undefined;
-  const pick = (...keys: string[]): number | undefined => {
-    for (const key of keys) {
-      const n = asNumber(record[key]);
-      if (n !== undefined) return n;
-    }
-    return undefined;
-  };
-  const inputTokens = pick("inputTokens", "input_tokens");
-  const outputTokens = pick("outputTokens", "output_tokens");
-  const totalTokens = pick("totalTokens", "total_tokens");
-  const cachedReadTokens = pick("cachedReadTokens", "cache_read_input_tokens");
-  if (inputTokens === undefined && outputTokens === undefined && totalTokens === undefined) {
-    return undefined;
-  }
-  return {
-    ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
-    ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
-    ...(totalTokens !== undefined ? { total_tokens: totalTokens } : {}),
-    ...(cachedReadTokens !== undefined ? { cache_read_input_tokens: cachedReadTokens } : {}),
-  };
-}
-
-function parseConfigOptions(result: unknown): AgyAcpConfigOption[] {
-  const record = asRecord(result);
-  if (!record) return [];
-  const rawList = Array.isArray(record.configOptions) ? record.configOptions : [];
-  const out: AgyAcpConfigOption[] = [];
-  for (const item of rawList) {
-    const rec = asRecord(item);
-    if (!rec) continue;
-    const id = asString(rec.id);
-    if (!id) continue;
-    const optionsRaw = Array.isArray(rec.options) ? rec.options : [];
-    const options = optionsRaw
-      .map((o) => asRecord(o))
-      .filter((o): o is Record<string, unknown> => o !== null)
-      .map((o) => ({
-        value: asString(o.value) ?? "",
-        name: asString(o.name) ?? asString(o.value) ?? "",
-        description: asString(o.description),
-      }))
-      .filter((o) => o.value !== "");
-    out.push({
-      id,
-      name: asString(rec.name) ?? id,
-      category: asString(rec.category) ?? null,
-      currentValue: asString(rec.currentValue) ?? null,
-      options,
-    });
-  }
-  return out;
-}
-
-function pickModelOption(options: AgyAcpConfigOption[]): AgyAcpConfigOption | null {
-  return (
-    options.find((o) => o.category === "model") ??
-    options.find((o) => o.id === "model") ??
-    null
-  );
 }
 
 interface PendingRpc {
@@ -143,36 +108,54 @@ interface PendingRpc {
 interface SharedSessionEntry {
   key: string;
   acpSessionId: string | null;
+  resumeCandidateId: string | null;
+  sessionLoaded: boolean;
   cwd: string;
+  addDirs: string[];
   configOptions: AgyAcpConfigOption[];
   appliedModel: string | null;
   appliedThoughtLevel: string | null;
   appliedMode: string | null;
   systemPromptSent: boolean;
   history: Array<{ role: "user" | "assistant"; content: string }>;
+  toolSummaries: string[];
   needsContextReplay: boolean;
   turnQueue: Promise<unknown>;
   mcpServers: AgyAcpMcpServerConfig[];
   yolo: boolean;
+  interactiveApproval?: boolean;
+  onPermissionRequest?: AcpPermissionHandler;
+  activeTurnPermissionHandler?: AcpPermissionHandler;
+  toolFence?: AcpToolFencePolicy;
+  sessionApprovedTools: Set<string>;
 }
 
 export interface SharedAgyTurnConfig {
+  acpProvider?: AcpCliProvider;
   cwd?: string;
+  addDirs?: string[];
   env?: Record<string, string | undefined>;
   model?: string;
+  preferCheapModel?: boolean;
   reasoningEffort?: string;
   systemPrompt?: string;
   yolo?: boolean;
+  interactiveApproval?: boolean;
+  onPermissionRequest?: AcpPermissionHandler;
+  toolFence?: AcpToolFencePolicy;
+  resumeAcpSessionId?: string;
   mcpServers?: AgyAcpMcpServerConfig[];
   processPerSession?: boolean;
   binPath?: string;
+  binArgs?: string[];
 }
 
-/** 是否启用共享 `agy acp` 守护进程多路复用（默认开启，`NOLO_AGY_ACP_SHARED_DAEMON=0|false|off` 可关闭）。 */
+/** 是否启用共享 ACP 守护进程多路复用（默认开启，`NOLO_AGY_ACP_SHARED_DAEMON=0|false|off` 可关闭）。 */
 export function isAgyAcpSharedDaemonEnabled(
   env: Record<string, string | undefined> = process.env,
+  provider: AcpCliProvider = "agy",
 ): boolean {
-  if (!isAgyAcpEnabled(env)) return false;
+  if (!isProviderAcpEnabled(provider, env)) return false;
   const raw = (env?.NOLO_AGY_ACP_SHARED_DAEMON ?? process.env.NOLO_AGY_ACP_SHARED_DAEMON ?? "")
     .trim()
     .toLowerCase();
@@ -183,6 +166,10 @@ class SharedAgyDaemon {
   private proc: ChildProcess | null = null;
   private startPromise: Promise<void> | null = null;
   private initialized = false;
+  private agentCapabilities: Record<string, unknown> | null = null;
+  private loadSessionSupported = false;
+  private imagePromptSupported = false;
+  private embeddedContextSupported = false;
   private nextId = 1;
   private lineBuf = "";
   private stderrTail = "";
@@ -197,8 +184,16 @@ class SharedAgyDaemon {
   private daemonYolo = true;
   private daemonProcessPerSession = false;
 
+  constructor(private readonly acpProvider: AcpCliProvider = "agy") {}
+
+  providerName(): AcpCliProvider {
+    return this.acpProvider;
+  }
+
   hasSessionHistory(key: string): boolean {
-    return (this.sessions.get(key)?.history.length ?? 0) > 0;
+    const entry = this.sessions.get(key);
+    if (!entry) return false;
+    return entry.history.length > 0 || entry.sessionLoaded;
   }
 
   adoptSession(fromKey: string, toKey: string): boolean {
@@ -334,7 +329,8 @@ class SharedAgyDaemon {
 
       // Reverse request from agent (permission / fs)
       if (id !== undefined && method !== undefined) {
-        const reqSid = asString(asRecord(frame.params)?.sessionId);
+        const reqParams = asRecord(frame.params);
+        const reqSid = asString(reqParams?.sessionId) ?? asString(reqParams?.session_id);
         if (reqSid) {
           this.activityTouchers.get(reqSid)?.();
         } else if (this.activityTouchers.size === 1) {
@@ -359,81 +355,48 @@ class SharedAgyDaemon {
   }
 
   private resolveSessionForParams(params: Record<string, unknown> | null): SharedSessionEntry | undefined {
-    const sid = asString(params?.sessionId);
+    const sid = asString(params?.sessionId) ?? asString(params?.session_id);
     if (!sid) return undefined;
     const key = this.sessionIdToKey.get(sid);
     return key ? this.sessions.get(key) : undefined;
   }
 
-  private resolveSandboxPath(target: string, rootDir: string, forWrite: boolean): string {
-    const absolute = resolve(target);
-    let realRoot = resolve(rootDir);
-    try {
-      realRoot = realpathSync(realRoot);
-    } catch {
-      // keep lexical root if non-existent
-    }
-    let realTarget: string;
-    if (!forWrite) {
-      realTarget = realpathSync(absolute);
-    } else {
-      let existing = absolute;
-      const tail: string[] = [];
-      while (!existsSync(existing)) {
-        const parent = dirname(existing);
-        if (parent === existing) break;
-        tail.unshift(basename(existing));
-        existing = parent;
-      }
-      if (tail.length > 0) {
-        const firstMissing = resolve(existing, tail[0]);
-        let stat: ReturnType<typeof lstatSync> | null = null;
-        try {
-          stat = lstatSync(firstMissing);
-        } catch {
-          stat = null;
-        }
-        if (stat?.isSymbolicLink()) {
-          throw new Error(`agy ACP refuses to write through symlink: ${firstMissing}`);
-        }
-      }
-      const realExisting = realpathSync(existing);
-      realTarget = tail.length > 0 ? resolve(realExisting, ...tail) : realExisting;
-    }
-    if (!isWithin(realRoot, realTarget)) {
-      throw new Error(`agy ACP path outside allowed sandbox: ${absolute}`);
-    }
-    return realTarget;
-  }
-
   private async handleAgentRequest(method: string, params: unknown): Promise<unknown> {
     const record = asRecord(params);
     const session = this.resolveSessionForParams(record);
-    const rootCwd = session?.cwd ?? this.daemonCwd;
-    const yolo = session?.yolo ?? this.daemonYolo;
+    const sid = asString(record?.sessionId) ?? asString(record?.session_id);
 
     if (method === "session/request_permission") {
-      const options = Array.isArray(record?.options) ? record.options : [];
-      const candidates = options
-        .map((o) => asRecord(o))
-        .filter((o): o is Record<string, unknown> => o !== null)
-        .map((o) => ({
-          optionId: asString(o.optionId) ?? asString(o.option_id) ?? "",
-          kind: (asString(o.kind) ?? "").toLowerCase(),
-        }))
-        .filter((o) => o.optionId !== "");
-      const allow = candidates.find((o) => o.kind.startsWith("allow"));
-      const reject = candidates.find((o) => o.kind.startsWith("reject"));
-      if (!yolo && !reject) return { outcome: { outcome: "cancelled" } };
-      const chosen = yolo ? (allow ?? reject) : reject;
-      if (!chosen) return { outcome: { outcome: "cancelled" } };
-      return { outcome: { outcome: "selected", optionId: chosen.optionId }, optionId: chosen.optionId };
+      if (!session) {
+        // 未匹配到已知会话时必须严格 fail-closed，绝不回退 this.daemonYolo。
+        return resolveAcpPermissionDecision({
+          params: record,
+          yolo: false,
+          fence: { disallowAllTools: true },
+        });
+      }
+      return resolveAcpPermissionDecision({
+        params: record,
+        yolo: session.yolo,
+        interactiveApproval: session.interactiveApproval,
+        fence: session.toolFence,
+        onPermissionRequest: session.activeTurnPermissionHandler ?? session.onPermissionRequest,
+        sessionApprovedTools: session.sessionApprovedTools,
+        touchWatchdog: sid ? () => this.activityTouchers.get(sid)?.() : undefined,
+      });
     }
 
     if (method === "fs/read_text_file") {
+      if (!session) {
+        throw new Error(`agy ACP ${method} denied: unknown or missing sessionId`);
+      }
+      assertAcpToolAllowedByFence("readFile", session.toolFence, "read");
       const path = asString(record?.path);
       if (!path) throw new Error("fs/read_text_file requires path");
-      let content = readFileSync(this.resolveSandboxPath(path, rootCwd, false), "utf8");
+      let content = readFileSync(
+        resolveAcpSandboxPath(path, session.cwd, session.addDirs, false),
+        "utf8",
+      );
       const line = asNumber(record?.line);
       const limit = asNumber(record?.limit);
       if (line !== undefined || limit !== undefined) {
@@ -446,10 +409,14 @@ class SharedAgyDaemon {
     }
 
     if (method === "fs/write_text_file") {
+      if (!session) {
+        throw new Error(`agy ACP ${method} denied: unknown or missing sessionId`);
+      }
+      assertAcpToolAllowedByFence("writeFile", session.toolFence, "edit");
       const path = asString(record?.path);
       const content = asString(record?.content);
       if (!path || content === undefined) throw new Error("fs/write_text_file requires path and content");
-      const realPath = this.resolveSandboxPath(path, rootCwd, true);
+      const realPath = resolveAcpSandboxPath(path, session.cwd, session.addDirs, true);
       mkdirSync(dirname(realPath), { recursive: true });
       writeFileSync(realPath, content, "utf8");
       return null;
@@ -460,8 +427,9 @@ class SharedAgyDaemon {
 
   private handleProcessExit(code: number | null, signal: NodeJS.Signals | null): void {
     const err = new Error(
-      `shared agy acp daemon exited (code=${code ?? "null"}, signal=${signal ?? "none"})` +
-        (this.stderrTail.trim() ? `\nstderr: ${this.stderrTail.trim()}` : ""),
+      `shared ${this.acpProvider} acp daemon exited (code=${code ?? "null"}, signal=${signal ?? "none"}${
+        this.initialized ? "" : ", phase=initialize"
+      })` + (this.stderrTail.trim() ? `\nstderr: ${this.stderrTail.trim()}` : ""),
     );
     for (const [, waiter] of this.pending) {
       if (waiter.timer) clearTimeout(waiter.timer);
@@ -470,34 +438,39 @@ class SharedAgyDaemon {
     this.pending.clear();
     this.proc = null;
     this.initialized = false;
+    this.agentCapabilities = null;
     this.startPromise = null;
     this.lineBuf = "";
     this.sessionIdToKey.clear();
     this.updateHandlers.clear();
     this.activityTouchers.clear();
     for (const entry of this.sessions.values()) {
+      if (entry.acpSessionId) entry.resumeCandidateId = entry.acpSessionId;
       entry.acpSessionId = null;
+      entry.sessionLoaded = false;
       entry.appliedModel = null;
       entry.appliedThoughtLevel = null;
       entry.appliedMode = null;
       entry.systemPromptSent = false;
-      if (entry.history.length > 0) entry.needsContextReplay = true;
+      if (entry.history.length > 0 || entry.resumeCandidateId) entry.needsContextReplay = true;
     }
     this.clearIdleTimer();
   }
 
   private invalidateSession(entry: SharedSessionEntry): void {
     if (entry.acpSessionId) {
+      entry.resumeCandidateId = entry.acpSessionId;
       this.sessionIdToKey.delete(entry.acpSessionId);
       this.updateHandlers.delete(entry.acpSessionId);
       this.activityTouchers.delete(entry.acpSessionId);
     }
     entry.acpSessionId = null;
+    entry.sessionLoaded = false;
     entry.appliedModel = null;
     entry.appliedThoughtLevel = null;
     entry.appliedMode = null;
     entry.systemPromptSent = false;
-    if (entry.history.length > 0) entry.needsContextReplay = true;
+    if (entry.history.length > 0 || entry.resumeCandidateId) entry.needsContextReplay = true;
   }
 
   /**
@@ -509,6 +482,7 @@ class SharedAgyDaemon {
     const proc = this.proc;
     this.proc = null;
     this.initialized = false;
+    this.agentCapabilities = null;
     this.startPromise = null;
     this.lineBuf = "";
     this.sessionIdToKey.clear();
@@ -543,19 +517,25 @@ class SharedAgyDaemon {
     if (this.startPromise) return this.startPromise;
 
     const wantProcessPerSession =
-      config.processPerSession === true ||
-      isAgyAcpProcessPerSessionEnabled(config.env) ||
-      (config.mcpServers ?? []).some((s) => "type" in s && (s.type === "http" || s.type === "sse"));
+      this.acpProvider === "agy" &&
+      config.processPerSession !== false &&
+      (config.processPerSession === true ||
+        isAgyAcpProcessPerSessionEnabled(config.env) ||
+        (config.mcpServers ?? []).some((s) => "type" in s && (s.type === "http" || s.type === "sse")));
 
     this.daemonCwd = config.cwd || process.cwd();
     this.daemonYolo = config.yolo !== false;
     this.daemonProcessPerSession = wantProcessPerSession;
 
     const start = (async () => {
-      const binPath = config.binPath || process.env.AGY_BIN || "agy";
-      const args = ["acp", "--disable-telemetry"];
-      if (wantProcessPerSession) args.push("--process-per-session");
-      if (config.yolo === false) args.push("--sandbox");
+      const { command: binPath, args: baseArgs } = buildAcpSpawnCommand(
+        { ...config, cwd: this.daemonCwd, acpProvider: this.acpProvider },
+        wantProcessPerSession,
+      );
+      const args =
+        this.acpProvider === "agy"
+          ? [...baseArgs, "--disable-telemetry"]
+          : baseArgs;
 
       const proc = spawn(binPath, args, {
         cwd: this.daemonCwd,
@@ -583,13 +563,22 @@ class SharedAgyDaemon {
         this.stderrTail = (this.stderrTail + decoder.write(chunk)).slice(-STDERR_TAIL_CHARS);
       });
 
-      await this.request("initialize", {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: {
-          fs: { readTextFile: true, writeTextFile: true },
-          terminal: false,
-        },
-      });
+      const initRes = asRecord(
+        await this.request("initialize", {
+          protocolVersion: ACP_PROTOCOL_VERSION,
+          clientInfo: { name: "nolo", version: "1.0.0" },
+          clientCapabilities: {
+            fs: { readTextFile: true, writeTextFile: true },
+            terminal: false,
+          },
+        }),
+      );
+      const capabilities = asRecord(initRes?.agentCapabilities);
+      this.agentCapabilities = capabilities;
+      this.loadSessionSupported =
+        capabilities?.loadSession === true || capabilities?.load_session === true;
+      this.imagePromptSupported = parseAcpImageCapability(capabilities);
+      this.embeddedContextSupported = supportsAcpEmbeddedContext(capabilities);
       this.initialized = true;
       this.touchIdleTimer();
     })();
@@ -638,48 +627,120 @@ class SharedAgyDaemon {
     await this.ensureDaemon(config);
     let entry = this.sessions.get(key);
     if (!entry) {
+      const persisted = !key.startsWith("oneshot:")
+        ? loadPersistedAcpSession(key, config.env)
+        : null;
       entry = {
         key,
         acpSessionId: null,
+        resumeCandidateId: config.resumeAcpSessionId ?? persisted?.acpSessionId ?? null,
+        sessionLoaded: false,
         cwd: config.cwd || process.cwd(),
+        addDirs: [...(config.addDirs ?? [])],
         configOptions: [],
         appliedModel: null,
         appliedThoughtLevel: null,
         appliedMode: null,
         systemPromptSent: false,
         history: [],
+        toolSummaries: [...(persisted?.toolSummaryHistory ?? [])],
         needsContextReplay: false,
         turnQueue: Promise.resolve(),
-        mcpServers: config.mcpServers ?? [],
+        mcpServers: config.toolFence?.disallowAllTools ? [] : [...(config.mcpServers ?? [])],
         yolo: config.yolo !== false,
+        interactiveApproval: config.interactiveApproval,
+        onPermissionRequest: config.onPermissionRequest,
+        toolFence: config.toolFence,
+        sessionApprovedTools: new Set(),
       };
       this.sessions.set(key, entry);
     } else {
       if (config.cwd) entry.cwd = config.cwd;
-      if (config.mcpServers) entry.mcpServers = config.mcpServers;
+      if (config.addDirs) entry.addDirs = [...config.addDirs];
       if (config.yolo !== undefined) entry.yolo = config.yolo;
+      if (config.interactiveApproval !== undefined) entry.interactiveApproval = config.interactiveApproval;
+      if (config.onPermissionRequest !== undefined) entry.onPermissionRequest = config.onPermissionRequest;
+      if (config.toolFence !== undefined) entry.toolFence = config.toolFence;
+      if (entry.toolFence?.disallowAllTools) {
+        entry.mcpServers = [];
+      } else if (config.mcpServers !== undefined) {
+        entry.mcpServers = [...config.mcpServers];
+      }
+      if (config.resumeAcpSessionId && !entry.acpSessionId && !entry.resumeCandidateId) {
+        entry.resumeCandidateId = config.resumeAcpSessionId;
+      }
     }
 
     if (!entry.acpSessionId) {
-      const res = await this.request("session/new", {
-        cwd: entry.cwd,
-        mcpServers: entry.mcpServers,
-      });
-      const rec = asRecord(res);
-      const sid = asString(rec?.sessionId);
-      if (!sid) throw new Error("shared agy ACP session/new returned no sessionId");
-      entry.acpSessionId = sid;
-      entry.configOptions = parseConfigOptions(rec);
-      entry.appliedModel = pickModelOption(entry.configOptions)?.currentValue ?? null;
-      const thoughtOpt = pickThoughtLevelOption(entry.configOptions);
-      entry.appliedThoughtLevel =
-        thoughtOpt?.currentValue ? `${thoughtOpt.id}=${thoughtOpt.currentValue}` : null;
-      const modeOpt = entry.configOptions.find((o) => o.category === "mode" || o.id === "mode");
-      entry.appliedMode = modeOpt?.currentValue ?? null;
-      this.sessionIdToKey.set(sid, key);
+      const effectiveMcpServers = entry.toolFence?.disallowAllTools ? [] : entry.mcpServers;
+      const supportsAdditionalDirs = Boolean(
+        asRecord(this.agentCapabilities?.sessionCapabilities)?.additionalDirectories,
+      );
+      const additionalDirs =
+        supportsAdditionalDirs && entry.addDirs.length > 0 ? [...entry.addDirs] : undefined;
+      let loaded = false;
+      if (this.loadSessionSupported && entry.resumeCandidateId) {
+        try {
+          const loadRes = await this.request("session/load", {
+            sessionId: entry.resumeCandidateId,
+            cwd: entry.cwd,
+            mcpServers: effectiveMcpServers,
+            ...(additionalDirs ? { additionalDirectories: additionalDirs } : {}),
+          });
+          const rec = asRecord(loadRes);
+          entry.acpSessionId = entry.resumeCandidateId;
+          entry.sessionLoaded = true;
+          entry.systemPromptSent = true;
+          entry.needsContextReplay = false;
+          if (rec && rec.configOptions) {
+            entry.configOptions = parseConfigOptions(rec);
+          }
+          entry.appliedThoughtLevel = null;
+          this.sessionIdToKey.set(entry.acpSessionId, key);
+          loaded = true;
+        } catch {
+          entry.resumeCandidateId = null;
+        }
+      }
+
+      if (!loaded) {
+        const res = await this.request("session/new", {
+          cwd: entry.cwd,
+          mcpServers: effectiveMcpServers,
+          ...(additionalDirs ? { additionalDirectories: additionalDirs } : {}),
+        });
+        const rec = asRecord(res);
+        const sid = asString(rec?.sessionId);
+        if (!sid) throw new Error(`shared ${this.acpProvider} ACP session/new returned no sessionId`);
+        entry.acpSessionId = sid;
+        entry.sessionLoaded = false;
+        entry.configOptions = parseConfigOptions(rec);
+        entry.appliedModel = pickModelOption(entry.configOptions)?.currentValue ?? null;
+        const thoughtOpt = pickThoughtLevelOption(entry.configOptions);
+        entry.appliedThoughtLevel =
+          thoughtOpt?.currentValue ? `${thoughtOpt.id}=${thoughtOpt.currentValue}` : null;
+        const modeOpt = entry.configOptions.find((o) => o.category === "mode" || o.id === "mode");
+        entry.appliedMode = modeOpt?.currentValue ?? null;
+        this.sessionIdToKey.set(sid, key);
+      }
     }
 
     return entry;
+  }
+
+  /**
+   * 尝试在发消息前通过持久化的 `acpSessionId` 预恢复会话，供上层判断是否只需发本轮增量消息。
+   */
+  async tryResumeSession(key: string, config: SharedAgyTurnConfig): Promise<boolean> {
+    if (this.hasSessionHistory(key)) return true;
+    const persisted = config.resumeAcpSessionId ?? loadPersistedAcpSession(key, config.env)?.acpSessionId;
+    if (!persisted) return false;
+    try {
+      const entry = await this.ensureSession(key, { ...config, resumeAcpSessionId: persisted });
+      return entry.sessionLoaded || entry.history.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   private async applyModelAndThought(entry: SharedSessionEntry, config: SharedAgyTurnConfig): Promise<string[]> {
@@ -689,22 +750,29 @@ class SharedAgyDaemon {
 
     let derivedEffort: string | undefined;
     const requestedModel = config.model?.trim();
-    if (requestedModel) {
+    const preferCheap = config.preferCheapModel === true;
+    if (requestedModel || preferCheap) {
       const modelOpt = pickModelOption(entry.configOptions);
       if (modelOpt) {
-        const resolved = resolveAcpModelAndEffort(modelOpt, requestedModel);
-        derivedEffort = resolved.derivedEffort;
-        if (!resolved.model) {
-          warnings.push(`agy ACP model "${requestedModel}" is not in advertised model list; keeping current model.`);
-        } else if (entry.appliedModel !== resolved.model) {
+        const cheapest = preferCheap ? pickCheapestAcpModel(modelOpt) : null;
+        let targetModel: string | null = cheapest;
+        if (!targetModel && requestedModel) {
+          const resolved = resolveAcpModelAndEffort(modelOpt, requestedModel);
+          derivedEffort = resolved.derivedEffort;
+          targetModel = resolved.model;
+          if (!targetModel) {
+            warnings.push(`agy ACP model "${requestedModel}" is not in advertised model list; keeping current model.`);
+          }
+        }
+        if (targetModel && entry.appliedModel !== targetModel) {
           const resp = await this.request("session/set_config_option", {
             sessionId: sid,
             configId: modelOpt.id,
-            value: resolved.model,
+            value: targetModel,
           });
           const updated = parseConfigOptions(resp);
           if (updated.length > 0) entry.configOptions = updated;
-          entry.appliedModel = resolved.model;
+          entry.appliedModel = targetModel;
           const thoughtOpt = pickThoughtLevelOption(entry.configOptions);
           entry.appliedThoughtLevel =
             thoughtOpt?.currentValue ? `${thoughtOpt.id}=${thoughtOpt.currentValue}` : null;
@@ -716,8 +784,10 @@ class SharedAgyDaemon {
     const parallelConfigCalls: Array<Promise<void>> = [];
 
     const explicitEffort = config.reasoningEffort?.trim();
-    const requestedEffort =
-      !derivedEffort && hasReasoningEffortSuffix(config.model) ? undefined : (explicitEffort || derivedEffort);
+    const skipForModelSuffix = !derivedEffort && !preferCheap && hasReasoningEffortSuffix(config.model);
+    const requestedEffort = skipForModelSuffix
+      ? undefined
+      : explicitEffort || derivedEffort || (preferCheap ? "low" : undefined);
     if (requestedEffort) {
       const resolution = resolveThoughtLevel(entry.configOptions, requestedEffort);
       if (resolution.kind === "exact" || resolution.kind === "clamped") {
@@ -731,11 +801,18 @@ class SharedAgyDaemon {
               sessionId: sid,
               configId: resolution.option.id,
               value: resolution.value,
-            }).then((resp) => {
-              const updated = parseConfigOptions(resp);
-              if (updated.length > 0) entry.configOptions = updated;
-              entry.appliedThoughtLevel = token;
-            }),
+            })
+              .then((resp) => {
+                const updated = parseConfigOptions(resp);
+                if (updated.length > 0) entry.configOptions = updated;
+                entry.appliedThoughtLevel = token;
+              })
+              .catch((err) => {
+                warnings.push(
+                  `agy ACP session/set_config_option (thought_level "${resolution.value}") failed: ` +
+                    `${err instanceof Error ? err.message : String(err)}`,
+                );
+              }),
           );
         }
       }
@@ -785,11 +862,22 @@ class SharedAgyDaemon {
       parts.push(sys);
       sentSystemPrompt = true;
     }
-    if (entry.needsContextReplay && entry.history.length > 0) {
-      const transcript = entry.history
-        .map((h, i) => `[${i + 1}] ${h.role === "user" ? "用户" : "助手"}\n${h.content.trim()}`)
-        .join("\n\n");
-      parts.push(`以下是同一会话此前已发生的对话（进程重启后重建上下文），请延续它继续回答最后一条用户消息。\n\n${transcript}`);
+    if (entry.needsContextReplay && (entry.history.length > 0 || entry.toolSummaries.length > 0)) {
+      const replayBlocks: string[] = [];
+      if (entry.toolSummaries.length > 0) {
+        replayBlocks.push(
+          `[此会话此前已执行过的工具操作摘要]\n${entry.toolSummaries.map((s) => `- ${s}`).join("\n")}`,
+        );
+      }
+      if (entry.history.length > 0) {
+        const transcript = entry.history
+          .map((h, i) => `[${i + 1}] ${h.role === "user" ? "用户" : "助手"}\n${h.content.trim()}`)
+          .join("\n\n");
+        replayBlocks.push(transcript);
+      }
+      parts.push(
+        `以下是同一会话此前已发生的对话（进程重启后重建上下文），请延续它继续回答最后一条用户消息。\n\n${replayBlocks.join("\n\n")}`,
+      );
       replayedContext = true;
     }
     parts.push(input);
@@ -814,18 +902,55 @@ class SharedAgyDaemon {
         if (!sid) throw new Error("shared agy ACP session failed to initialize");
 
         const warnings = await this.applyModelAndThought(refreshed, config);
-        const { promptText, sentSystemPrompt, replayedContext } = this.buildPromptText(
+        const builtPrompt = this.buildPromptText(
           refreshed,
           input,
           config.systemPrompt,
         );
+        let promptText = builtPrompt.promptText;
+        const { sentSystemPrompt, replayedContext } = builtPrompt;
+        const imageBuild = buildAcpPromptContentBlocks({
+          promptText,
+          imageInputs: options.imageInputs,
+          cwd: refreshed.cwd,
+          imagePromptSupported: this.imagePromptSupported,
+        });
+        const resourceBlocks =
+          options.resourceInputs && options.resourceInputs.length > 0
+            ? buildAcpResourcePromptBlocks(options.resourceInputs, {
+                cwd: refreshed.cwd,
+                allowNativeEmbeddedResource: this.embeddedContextSupported,
+              })
+            : [];
+        let fallbackCleanup: (() => void) | undefined;
+        let promptBlocks: Array<AcpPromptContentBlock | AcpResourceContentBlock> = [
+          ...imageBuild.blocks.filter((b) => b.type !== "text"),
+          ...resourceBlocks,
+          { type: "text", text: promptText },
+        ];
+        if (imageBuild.fallbackInputs.length > 0 && options.buildFallbackImageBlock) {
+          const fb = options.buildFallbackImageBlock(imageBuild.fallbackInputs);
+          fallbackCleanup = fb.cleanup;
+          if (fb.warning) warnings.push(fb.warning);
+          if (fb.promptPrefix) {
+            promptText = fb.promptPrefix + promptText;
+            promptBlocks = [
+              ...promptBlocks.slice(0, -1),
+              { type: "text", text: promptText },
+            ];
+          }
+        }
+
         const collected: string[] = [];
-        const toolEvents = new AgyAcpToolEventTracker();
+        const thoughtChunks: string[] = [];
+        let latestPlan: AcpPlanEntry[] | undefined;
+        const toolEvents = new AgyAcpToolEventTracker(() => Date.now(), this.acpProvider);
         let lastActivity = Date.now();
         const touchActivity = () => {
           lastActivity = Date.now();
         };
         this.activityTouchers.set(sid, touchActivity);
+        refreshed.activeTurnPermissionHandler = options.onPermissionRequest ?? config.onPermissionRequest;
 
         this.updateHandlers.set(sid, (update) => {
           touchActivity();
@@ -840,7 +965,18 @@ class SharedAgyDaemon {
           }
           if (kind === "agent_thought_chunk") {
             const text = asString(asRecord(update.content)?.text);
-            if (text) options.onThoughtChunk?.(text);
+            if (text) {
+              thoughtChunks.push(text);
+              options.onThoughtChunk?.(text);
+            }
+            return;
+          }
+          if (kind === "plan") {
+            const parsedPlan = parseAcpPlanUpdate(update);
+            if (parsedPlan) {
+              latestPlan = parsedPlan;
+              options.onPlanUpdate?.(parsedPlan);
+            }
             return;
           }
           if (kind === "tool_call" || kind === "tool_call_update") {
@@ -856,7 +992,7 @@ class SharedAgyDaemon {
 
         const { id: promptReqId, promise: promptPromise } = this.requestWithId(
           "session/prompt",
-          { sessionId: sid, prompt: [{ type: "text", text: promptText }] },
+          { sessionId: sid, prompt: promptBlocks },
           0,
         );
 
@@ -922,22 +1058,27 @@ class SharedAgyDaemon {
             }
           }
           const msg = err instanceof Error ? err.message : String(err);
-          const quota = detectCliProviderQuotaLimit("agy", "", `${msg}\n${this.stderrTail}`, null);
+          const quota = detectCliProviderQuotaLimit(this.acpProvider, "", `${msg}\n${this.stderrTail}`, null);
           if (quota.limited) {
-            throw new CliProviderQuotaError("agy", `${quota.message ?? "Agy quota limit"}: ${msg}`);
+            throw new CliProviderQuotaError(this.acpProvider, `${quota.message ?? `${this.acpProvider} quota limit`}: ${msg}`);
           }
           throw err;
         } finally {
           if (watchdogTimer) clearInterval(watchdogTimer);
           if (abortHandler && options.signal) options.signal.removeEventListener("abort", abortHandler);
+          refreshed.activeTurnPermissionHandler = undefined;
           this.updateHandlers.delete(sid);
           this.activityTouchers.delete(sid);
+          fallbackCleanup?.();
         }
 
         const resRec = asRecord(resultRaw);
         const stopReason = asString(resRec?.stopReason) ?? "end_turn";
-        const usage = normalizeUsage(resRec?.usage);
+        const usage = normalizeAcpUsage(resRec?.usage);
         const text = collected.join("");
+        const reasoningText = thoughtChunks.join("");
+        const toolTrace = toolEvents.getRecordedTrace();
+        const compactTools = toolEvents.getCompactSummaries();
 
         if (stopReason === "cancelled") {
           throw createAbortError("agy ACP turn was cancelled by agent");
@@ -945,11 +1086,25 @@ class SharedAgyDaemon {
 
         if (sentSystemPrompt) refreshed.systemPromptSent = true;
         if (replayedContext) refreshed.needsContextReplay = false;
+        const sessionLoaded = refreshed.sessionLoaded;
 
         if (!options.ephemeral) {
+          if (compactTools.length > 0) {
+            refreshed.toolSummaries = [...refreshed.toolSummaries, ...compactTools].slice(-40);
+          }
           refreshed.history.push(
             { role: "user", content: input },
             { role: "assistant", content: text },
+          );
+          savePersistedAcpSession(
+            key,
+            {
+              acpSessionId: sid,
+              provider: this.acpProvider,
+              cwd: refreshed.cwd,
+              newToolSummaries: compactTools,
+            },
+            config.env,
           );
         } else {
           this.sessions.delete(key);
@@ -960,7 +1115,12 @@ class SharedAgyDaemon {
           text,
           raw: text,
           elapsed: Date.now() - start,
+          acpSessionId: sid,
+          ...(sessionLoaded ? { sessionLoaded: true } : {}),
           ...(usage ? { usage } : {}),
+          ...(reasoningText ? { reasoningText } : {}),
+          ...(toolTrace.length > 0 ? { toolTrace } : {}),
+          ...(latestPlan && latestPlan.length > 0 ? { plan: latestPlan } : {}),
           ...(warnings.length > 0 ? { warnings } : {}),
         };
       } finally {
@@ -993,6 +1153,7 @@ class SharedAgyDaemon {
     const proc = this.proc;
     this.proc = null;
     this.initialized = false;
+    this.agentCapabilities = null;
     this.startPromise = null;
     this.sessions.clear();
     this.sessionIdToKey.clear();
@@ -1020,22 +1181,71 @@ class SharedAgyDaemon {
   }
 }
 
-const sharedDaemon = new SharedAgyDaemon();
+const sharedDaemons = new Map<string, SharedAgyDaemon>();
+
+function normalizeDaemonAddDirs(addDirs?: readonly string[]): string[] {
+  return [...new Set((addDirs ?? []).map((d) => d.trim()).filter(Boolean))].sort();
+}
+
+export function buildSharedAcpDaemonPoolKey(config: SharedAgyTurnConfig = {}): string {
+  const provider: AcpCliProvider = config.acpProvider ?? "agy";
+  const addDirs = normalizeDaemonAddDirs(config.addDirs);
+  const parts: string[] = [provider];
+  if (addDirs.length > 0) {
+    parts.push(`dirs=${addDirs.join("\0")}`);
+  }
+  if (provider === "opencode" && config.cwd?.trim()) {
+    parts.push(`cwd=${config.cwd.trim()}`);
+  }
+  return parts.join("|");
+}
+
+function getSharedDaemon(config: SharedAgyTurnConfig = {}): SharedAgyDaemon {
+  const provider: AcpCliProvider = config.acpProvider ?? "agy";
+  const poolKey = buildSharedAcpDaemonPoolKey(config);
+  let daemon = sharedDaemons.get(poolKey);
+  if (!daemon) {
+    daemon = new SharedAgyDaemon(provider);
+    sharedDaemons.set(poolKey, daemon);
+  }
+  return daemon;
+}
 
 export function prewarmSharedAgyDaemon(config: SharedAgyTurnConfig = {}) {
-  return sharedDaemon.prewarmDaemon(config);
+  return getSharedDaemon(config).prewarmDaemon(config);
 }
 
 export function prewarmSharedAgySession(key: string, config: SharedAgyTurnConfig = {}) {
-  return sharedDaemon.prewarmSession(key, config);
+  return getSharedDaemon(config).prewarmSession(key, config);
 }
 
-export function hasSharedAgySessionHistory(key: string): boolean {
-  return sharedDaemon.hasSessionHistory(key);
+export function hasSharedAgySessionHistory(key: string, provider: AcpCliProvider = "agy"): boolean {
+  for (const daemon of sharedDaemons.values()) {
+    if (daemon.providerName() === provider && daemon.hasSessionHistory(key)) {
+      return true;
+    }
+  }
+  return false;
 }
 
-export function adoptSharedAgySession(fromKey: string, toKey: string): boolean {
-  return sharedDaemon.adoptSession(fromKey, toKey);
+export function tryResumeSharedAgySession(
+  key: string,
+  config: SharedAgyTurnConfig = {},
+): Promise<boolean> {
+  return getSharedDaemon(config).tryResumeSession(key, config);
+}
+
+export function adoptSharedAgySession(
+  fromKey: string,
+  toKey: string,
+  provider: AcpCliProvider = "agy",
+): boolean {
+  for (const daemon of sharedDaemons.values()) {
+    if (daemon.providerName() === provider && daemon.adoptSession(fromKey, toKey)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function promptSharedAgySession(
@@ -1044,7 +1254,7 @@ export function promptSharedAgySession(
   config: SharedAgyTurnConfig,
   options: AgyAcpPromptOptions = {},
 ): Promise<AgyAcpTurnResult> {
-  return sharedDaemon.promptSession(key, input, config, options);
+  return getSharedDaemon(config).promptSession(key, input, config, options);
 }
 
 export function runOneShotSharedAgyPrompt(
@@ -1053,15 +1263,28 @@ export function runOneShotSharedAgyPrompt(
   options: AgyAcpPromptOptions = {},
 ): Promise<AgyAcpTurnResult> {
   const ephemeralKey = `oneshot:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
-  return sharedDaemon.promptSession(ephemeralKey, input, config, { ...options, ephemeral: true });
+  return getSharedDaemon(config).promptSession(ephemeralKey, input, config, {
+    ...options,
+    ephemeral: true,
+  });
 }
 
-export function closeSharedAgySession(key?: string): Promise<void> {
-  if (key === undefined) return sharedDaemon.closeAll();
-  sharedDaemon.closeSession(key);
-  return Promise.resolve();
+export async function closeSharedAgySession(key?: string, provider?: AcpCliProvider): Promise<void> {
+  const matching = [...sharedDaemons.values()].filter(
+    (d) => !provider || d.providerName() === provider,
+  );
+  if (key === undefined) {
+    await Promise.all(matching.map((d) => d.closeAll()));
+    return;
+  }
+  for (const d of matching) {
+    d.closeSession(key);
+  }
 }
 
-export function isSharedAgyDaemonWarm(): boolean {
-  return sharedDaemon.isDaemonWarm();
+export function isSharedAgyDaemonWarm(provider: AcpCliProvider = "agy"): boolean {
+  for (const d of sharedDaemons.values()) {
+    if (d.providerName() === provider && d.isDaemonWarm()) return true;
+  }
+  return false;
 }

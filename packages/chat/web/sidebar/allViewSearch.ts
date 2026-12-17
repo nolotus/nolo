@@ -2,14 +2,6 @@ import type { MyContentListItem } from "app/utils/myContentItems";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 export { isRoutableContentActive } from "create/space/contentKeyUtils";
 
-export type FavoriteSearchRecord = {
-  type?: string;
-  title?: string;
-  name?: string;
-  fileCategory?: string | null;
-  spaceId?: string | null;
-};
-
 const normalizeSearchText = (value: unknown): string =>
   asTrimmedLowercaseString(value);
 
@@ -50,23 +42,5 @@ export const filterAllViewRecentItems = (
       item.contentKey
     )
   );
-};
-
-export const filterAllViewFavoriteKeys = (
-  favoriteKeys: string[],
-  favoriteRecordsByKey: Record<string, FavoriteSearchRecord | undefined>,
-  searchQuery: string
-): string[] => {
-  return favoriteKeys.filter((favoriteKey) => {
-    const record = favoriteRecordsByKey[favoriteKey];
-    return matchesAllViewSearch(
-      searchQuery,
-      record?.title,
-      record?.name,
-      record?.type,
-      record?.spaceId,
-      favoriteKey
-    );
-  });
 };
 

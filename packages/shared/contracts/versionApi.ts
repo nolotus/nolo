@@ -136,6 +136,3 @@ export const VERSION_API_CONTRACTS = Object.freeze([
   versionLabelContract,
 ] as const);
 
-export type VersionEntityTypeContract = v.InferOutput<typeof VersionEntityTypeSchema>;
-export type VersionSaveInput = v.InferOutput<typeof VersionSaveInputSchema>;
-export type VersionRestoreInput = v.InferOutput<typeof VersionRestoreInputSchema>;

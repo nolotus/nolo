@@ -6,7 +6,7 @@ import type {
 
 export type MemoryScope = "auto" | "user" | "space";
 
-export interface MemoryScopeTarget {
+interface MemoryScopeTarget {
   ownerType: MemoryOwnerType;
   ownerId: string;
   visibility: MemoryVisibility;
@@ -14,7 +14,7 @@ export interface MemoryScopeTarget {
   subjectId: string;
 }
 
-export const buildUserMemoryTarget = (userId: string): MemoryScopeTarget => ({
+const buildUserMemoryTarget = (userId: string): MemoryScopeTarget => ({
   ownerType: "user",
   ownerId: userId,
   visibility: "private",
@@ -22,7 +22,7 @@ export const buildUserMemoryTarget = (userId: string): MemoryScopeTarget => ({
   subjectId: userId,
 });
 
-export const buildSpaceMemoryTarget = (spaceId: string): MemoryScopeTarget => ({
+const buildSpaceMemoryTarget = (spaceId: string): MemoryScopeTarget => ({
   ownerType: "space",
   ownerId: spaceId,
   visibility: "shared",
@@ -30,7 +30,7 @@ export const buildSpaceMemoryTarget = (spaceId: string): MemoryScopeTarget => ({
   subjectId: spaceId,
 });
 
-export const resolveUserOrSpaceMemoryTarget = (input: {
+const resolveUserOrSpaceMemoryTarget = (input: {
   userId?: string | null;
   spaceId?: string | null;
 }): MemoryScopeTarget | null => {

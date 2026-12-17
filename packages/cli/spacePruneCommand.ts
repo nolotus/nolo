@@ -1,4 +1,5 @@
-import { createSpaceKey, normalizeSpaceId } from "create/space/spaceKeys";
+import { isRecord } from "core/isRecord";
+import { createSpaceKey } from "create/space/spaceKeys";
 import {
   buildPruneDanglingPatch,
   buildSpaceDanglingRefReport,
@@ -9,6 +10,7 @@ import {
 import { isTombstoneRecord } from "database/tombstones";
 import { readOption, resolveAuthToken, resolveServerUrl } from "./cliEnvHelpers";
 import { hasCliFlag } from "./cliParseArgs";
+import { normalizeSpaceIdInput } from "./cliSpaceHelpers";
 
 export interface SpacePruneCommandDeps {
   env?: NodeJS.ProcessEnv;
@@ -46,10 +48,13 @@ export async function runSpacePruneCommand(
     throw new Error("space prune requires an auth token. Pass --token or set AUTH_TOKEN.");
   }
 
-  const spaceIdRaw = readOption(args, "--space");
-  const spaceId = spaceIdRaw ? normalizeSpaceId(spaceIdRaw) : "";
-  if (!spaceId) {
+  const spaceIdRaw = readOption(args, "--space") ?? readOption(args, "--space-id");
+  if (!spaceIdRaw?.trim()) {
     throw new Error("space prune requires --space <spaceId>.");
+  }
+  const spaceId = normalizeSpaceIdInput(spaceIdRaw);
+  if (!spaceId) {
+    throw new Error(`Invalid --space: ${spaceIdRaw}`);
   }
 
   const apply = hasCliFlag(args, "--apply") || hasCliFlag(args, "--fix");
@@ -67,7 +72,13 @@ export async function runSpacePruneCommand(
   if (!spaceRes.ok) {
     throw new Error(`Failed to read space ${spaceId}: HTTP ${spaceRes.status}`);
   }
-  const spaceRecord = (await spaceRes.json()) as Record<string, unknown> | null;
+  let spaceRecord: Record<string, unknown> | null;
+  try {
+    const parsedSpace = await spaceRes.json();
+    spaceRecord = isRecord(parsedSpace) ? parsedSpace : null;
+  } catch {
+    throw new Error(`Failed to parse space ${spaceId} response as JSON.`);
+  }
   if (!spaceRecord || isTombstoneRecord(spaceRecord)) {
     throw new Error(`Space is deleted or unavailable: ${spaceId}`);
   }
@@ -83,14 +94,32 @@ export async function runSpacePruneCommand(
     if (!res.ok) {
       return { status: "unreadable" };
     }
-    const target = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    return { status: classifySpaceContentTarget(target), record: target };
+    let parsed: unknown;
+    try {
+      parsed = await res.json();
+    } catch {
+      // Fail closed: malformed/truncated 200 response must not be classified as missing.
+      return { status: "unreadable" };
+    }
+    if (!isRecord(parsed)) {
+      return { status: "unreadable" };
+    }
+    return { status: classifySpaceContentTarget(parsed), record: parsed };
   };
+
+  const spaceName =
+    Object.hasOwn(spaceRecord, "name") && typeof spaceRecord.name === "string"
+      ? spaceRecord.name
+      : spaceId;
+  const spaceContents =
+    Object.hasOwn(spaceRecord, "contents") && isRecord(spaceRecord.contents)
+      ? spaceRecord.contents
+      : {};
 
   const report = await buildSpaceDanglingRefReport({
     spaceId,
-    spaceName: typeof spaceRecord.name === "string" ? spaceRecord.name : spaceId,
-    contents: (spaceRecord.contents as Record<string, unknown> | null) ?? {},
+    spaceName,
+    contents: spaceContents,
     probeTarget,
   });
 

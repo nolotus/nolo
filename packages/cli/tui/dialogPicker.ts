@@ -17,17 +17,114 @@ import {
   sortDialogs,
   type ListedDialog,
 } from "../dialogCommands";
+import { splitDialogKeyIdentity } from "core/dialogKeyIdentity";
 import { serializeMessageContent } from "core/chat/messageContentSerialize";
 import { clipCompactText } from "core/clipCompactText";
 import { renderCliNotice } from "./completionNoticeDisplay";
 import { t } from "./i18n";
 import { runSelectDialog, type KeyReader, type SelectDialogItem } from "./selectDialog";
-import { MAX_TUI_HISTORY_TURNS } from "./tuiHistory";
+import {
+  applyOutputChunkToCurrentTurn,
+  createTurnHistory,
+  finalizeCurrentTurn,
+  MAX_TUI_HISTORY_TURNS,
+  startTurn,
+  type TurnBlock,
+} from "./tuiHistory";
+import { createToolEventFormatter } from "../client/toolOutput";
+import { resolveCliColorEnabled } from "../client/terminalStyles";
+import type { LocalAgentToolEvent } from "../../agent-runtime/localLoopContract";
 import { loadLocalRunChildDialogIds } from "./localRunChildDialogIds";
 
 type EnvLike = Record<string, string | undefined>;
 
 const DEFAULT_PICKER_LIMIT = 20;
+
+function dialogTimestampMs(dialog: ListedDialog): number {
+  const value = dialog.updatedAt ?? dialog.createdAt;
+  if (value == null) return 0;
+  const time = typeof value === "number" ? value : Date.parse(value);
+  return Number.isFinite(time) ? time : 0;
+}
+
+function hasRealDialogTitle(title: string | null | undefined): title is string {
+  return typeof title === "string" && title.trim().length > 0 && title !== "(untitled)";
+}
+
+function mergeDialogsById(
+  remoteDialogs: ListedDialog[],
+  localDialogs: ListedDialog[],
+): ListedDialog[] {
+  if (localDialogs.length === 0) return sortDialogs(remoteDialogs);
+  if (remoteDialogs.length === 0) return sortDialogs(localDialogs);
+
+  const byId = new Map<string, ListedDialog>();
+  for (const dialog of remoteDialogs) {
+    byId.set(dialog.id, dialog);
+  }
+  for (const local of localDialogs) {
+    const existing = byId.get(local.id);
+    if (!existing) {
+      byId.set(local.id, local);
+      continue;
+    }
+    const localNewer = dialogTimestampMs(local) > dialogTimestampMs(existing);
+    const primary = localNewer ? local : existing;
+    const secondary = localNewer ? existing : local;
+    byId.set(local.id, {
+      ...secondary,
+      ...primary,
+      title: hasRealDialogTitle(primary.title) ? primary.title : secondary.title,
+      status: primary.status ?? secondary.status,
+      spaceId: primary.spaceId ?? secondary.spaceId,
+      primaryAgentKey: primary.primaryAgentKey ?? secondary.primaryAgentKey,
+      agentKeys: primary.agentKeys.length > 0 ? primary.agentKeys : secondary.agentKeys,
+    });
+  }
+  return sortDialogs([...byId.values()]);
+}
+
+async function listLocalDialogsFromStore(args: {
+  env: EnvLike;
+  userId: string;
+  cwd?: string;
+  store?: HybridRecordStore | null;
+  localChildIds: ReadonlySet<string>;
+}): Promise<ListedDialog[]> {
+  if (args.store === null) return [];
+  const store =
+    args.store ??
+    (await getOrCreateSharedStore({ env: args.env, cwd: args.cwd }).catch(() => undefined));
+  if (!store) return [];
+
+  const prefix = `dialog-${args.userId}-`;
+  const dialogs: ListedDialog[] = [];
+  try {
+    // 倒序全量扫描当前用户前缀下的 dialog 元数据（不含消息体），避免 ULID 升序截断或漏掉随机 UUID。
+    for await (const [key, raw] of store.iterator({
+      gte: prefix,
+      lt: `${prefix}\uffff`,
+      reverse: true,
+    })) {
+      if (!key.startsWith(prefix) || key.includes("-msg-")) continue;
+      const identity = splitDialogKeyIdentity(key);
+      if (!identity || identity.userId !== args.userId) continue;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const obj = raw as Record<string, unknown>;
+      if (obj.type != null && obj.type !== "dialog") continue;
+      const normalized = normalizeDialogRecord({
+        ...obj,
+        dbKey: typeof obj.dbKey === "string" && obj.dbKey ? obj.dbKey : key,
+      });
+      if (!normalized) continue;
+      if (isHiddenFromDialogList(normalized, args.localChildIds)) continue;
+      dialogs.push(normalized);
+    }
+  } catch {
+    return [];
+  }
+  return dialogs;
+}
 
 /**
  * 服务端 ?limit=N 按原始时间戳返回最近 N 条，但不会排除 scheduled 对话
@@ -107,6 +204,9 @@ export async function fetchRecentDialogs(args: {
   fetchImpl?: CliFetchImpl;
   fallbackFetchImpl?: CliFetchImpl;
   limit?: number;
+  cwd?: string;
+  /** 本地 authority store；传 `null` 禁用本地扫描，缺省时复用共享 store。 */
+  store?: HybridRecordStore | null;
   /** 本机 run 子对话 id 集合；缺省时读取真实 ~/.nolo/runs（测试应注入以免触碰真实目录）。 */
   localChildDialogIds?: ReadonlySet<string>;
 }): Promise<{ dialogs: ListedDialog[] } | { error: string }> {
@@ -124,29 +224,45 @@ export async function fetchRecentDialogs(args: {
   const initialFetchLimit = pickerLimit * PICKER_OVERSAMPLE_FACTOR;
   // 不会把首次请求缩小到低于既有超采量；扩容上限取两者较大者。
   const maxFetchLimit = Math.max(initialFetchLimit, PICKER_MAX_FETCH_LIMIT);
+  const localDialogs = await listLocalDialogsFromStore({
+    env: args.env,
+    userId,
+    cwd: args.cwd,
+    store: args.store,
+    localChildIds,
+  });
+
   let fetchLimit = initialFetchLimit;
   for (;;) {
-    const result = await listUserRecordsFromServers({
-      authToken,
-      fetchImpl: args.fetchImpl ?? fetch,
-      fallbackFetchImpl: args.fallbackFetchImpl,
-      label: "dialog query",
-      limit: fetchLimit,
-      serverUrls,
-      type: "dialog",
-      userId,
-    });
-    const visible = sortDialogs(
-      result.records
-        .map((record) => normalizeDialogRecord(record))
-        .filter((dialog): dialog is ListedDialog => dialog != null)
-        .filter((dialog) => !isHiddenFromDialogList(dialog, localChildIds)),
-    );
+    let result: Awaited<ReturnType<typeof listUserRecordsFromServers>>;
+    try {
+      result = await listUserRecordsFromServers({
+        authToken,
+        fetchImpl: args.fetchImpl ?? fetch,
+        fallbackFetchImpl: args.fallbackFetchImpl,
+        label: "dialog query",
+        limit: fetchLimit,
+        serverUrls,
+        type: "dialog",
+        userId,
+      });
+    } catch (error) {
+      if (localDialogs.length > 0) {
+        return { dialogs: sortDialogs(localDialogs).slice(0, pickerLimit) };
+      }
+      throw error;
+    }
+    const remoteVisible = result.records
+      .map((record) => normalizeDialogRecord(record))
+      .filter((dialog): dialog is ListedDialog => dialog != null)
+      .filter((dialog) => !isHiddenFromDialogList(dialog, localChildIds));
+    const visible = mergeDialogsById(remoteVisible, localDialogs);
     // 只要任一服务器返回满额 fetchLimit 条，合并后的总数必然 >= fetchLimit；
     // 因此 total < fetchLimit 说明每台服务器都已返回不足额，即已拉完，不会误判提前停止。
+    // 注意：提前停止必须看 remoteVisible.length，不能被历史 localDialogs 凑数提前截断远端超采扩容。
     const serverExhausted = result.records.length < fetchLimit;
     if (
-      visible.length >= pickerLimit ||
+      remoteVisible.length >= pickerLimit ||
       serverExhausted ||
       fetchLimit >= maxFetchLimit
     ) {
@@ -165,7 +281,257 @@ export type DialogPickerResult =
 export type DialogHistoryTurn = {
   role: "user" | "assistant";
   content: string;
+  blocks?: TurnBlock[];
 };
+
+type PersistedToolCallLike = {
+  id?: unknown;
+  name?: unknown;
+  arguments?: unknown;
+  function?: { name?: unknown; arguments?: unknown };
+};
+
+type PersistedMessageLike = {
+  role?: unknown;
+  authorRole?: unknown;
+  content?: any;
+  tool_calls?: unknown;
+  toolCalls?: unknown;
+  tool_call_id?: unknown;
+  toolCallId?: unknown;
+  toolName?: unknown;
+  name?: unknown;
+  tool_result_metadata?: unknown;
+  metadata?: unknown;
+};
+
+function parseToolArgsObject(raw: unknown): {
+  argsObj?: Record<string, unknown>;
+  argumentsPreview?: string;
+} {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const argsObj = raw as Record<string, unknown>;
+    try {
+      return { argsObj, argumentsPreview: JSON.stringify(argsObj) };
+    } catch {
+      return { argsObj };
+    }
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { argsObj: parsed as Record<string, unknown>, argumentsPreview: trimmed };
+      }
+    } catch {
+      /* keep raw string preview */
+    }
+    return { argumentsPreview: trimmed };
+  }
+  return {};
+}
+
+function asMetadataRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * Project persisted dialog messages (user / assistant / tool_calls / tool) into
+ * displayable TUI turns, replaying tool calls through the same formatter and
+ * TurnHistory block pipeline used by live turns so collapsed summaries and
+ * Ctrl+O expanded details survive /restart and /history resume.
+ */
+export function projectDialogMessagesToTurns(
+  messages: readonly PersistedMessageLike[],
+  options?: { colorEnabled?: boolean },
+): DialogHistoryTurn[] {
+  const colorEnabled = options?.colorEnabled ?? resolveCliColorEnabled();
+  const replay = createTurnHistory();
+  const formatter = createToolEventFormatter(colorEnabled, { tuiTrees: true });
+  const pendingCalls = new Map<
+    string,
+    { toolName: string; argsObj?: Record<string, unknown>; argumentsPreview?: string }
+  >();
+  let round = 0;
+
+  const flushAssistant = () => {
+    if (replay.currentRole !== null) {
+      if (replay.currentContent || replay.currentBlocks.length > 0) {
+        finalizeCurrentTurn(replay);
+      } else {
+        replay.currentRole = null;
+        replay.currentContent = "";
+        replay.currentBlocks = [];
+      }
+      formatter.reset?.();
+    }
+  };
+
+  for (const message of messages) {
+    const role = message?.role ?? message?.authorRole;
+
+    if (role === "user") {
+      flushAssistant();
+      const content = serializeMessageContent(message?.content, "[image]");
+      if (!content) continue;
+      // 系统注入的上下文片段（后台 run / 进程任务终态唤醒等）在实时路径只渲染
+      // 紧凑状态行、不进用户气泡（tuiTurnRunner 的 isInternalEvent 分支）。
+      // resume 恢复必须复用同一识别与展示模型，否则完整模型正文会被当成用户
+      // 发言渲染。识别走共享注册表（renderCliNotice 内部经 describeContextualNotice），
+      // 不做文本猜测，避免误伤普通用户消息。
+      const notice = renderCliNotice(content, []);
+      if (notice) {
+        replay.turns.push({ role: "assistant", content: notice });
+        continue;
+      }
+      replay.turns.push({ role: "user", content });
+      continue;
+    }
+
+    if (role === "assistant") {
+      const content = serializeMessageContent(message?.content, "[image]");
+      const rawToolCalls = Array.isArray(message?.tool_calls)
+        ? (message.tool_calls as PersistedToolCallLike[])
+        : Array.isArray(message?.toolCalls)
+          ? (message.toolCalls as PersistedToolCallLike[])
+          : [];
+      if (!content && rawToolCalls.length === 0) continue;
+
+      const continuingWithTools =
+        replay.currentRole === "assistant" &&
+        (replay.currentBlocks.some((b) => b.kind === "tool") || pendingCalls.size > 0);
+      if (!continuingWithTools) {
+        flushAssistant();
+        startTurn(replay, "assistant");
+      }
+
+      if (content) {
+        if (replay.currentContent && !replay.currentContent.endsWith("\n")) {
+          applyOutputChunkToCurrentTurn(replay, "\n", "assistant");
+        }
+        applyOutputChunkToCurrentTurn(replay, content, "assistant");
+        formatter.reset?.();
+      }
+
+      if (rawToolCalls.length > 0) {
+        round += 1;
+        if (replay.currentContent && !replay.currentContent.endsWith("\n")) {
+          applyOutputChunkToCurrentTurn(replay, "\n", "assistant");
+        }
+        for (let idx = 0; idx < rawToolCalls.length; idx++) {
+          const tc = rawToolCalls[idx];
+          if (!tc || typeof tc !== "object") continue;
+          const toolName =
+            typeof tc.function?.name === "string" && tc.function.name.trim()
+              ? tc.function.name.trim()
+              : typeof tc.name === "string" && tc.name.trim()
+                ? tc.name.trim()
+                : "";
+          if (!toolName) continue;
+          const toolCallId =
+            typeof tc.id === "string" && tc.id.trim()
+              ? tc.id.trim()
+              : `replay-${round}-${idx}`;
+          const { argsObj, argumentsPreview } = parseToolArgsObject(
+            tc.function?.arguments ?? tc.arguments,
+          );
+          pendingCalls.set(toolCallId, { toolName, argsObj, argumentsPreview });
+          formatter({
+            type: "tool-call",
+            round,
+            toolCallId,
+            toolName,
+            ...(argumentsPreview ? { argumentsPreview } : {}),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (role === "tool") {
+      const toolCallId =
+        typeof message?.tool_call_id === "string" && message.tool_call_id.trim()
+          ? message.tool_call_id.trim()
+          : typeof message?.toolCallId === "string" && message.toolCallId.trim()
+            ? message.toolCallId.trim()
+            : "";
+      const pending = toolCallId ? pendingCalls.get(toolCallId) : undefined;
+      if (toolCallId) pendingCalls.delete(toolCallId);
+      const rawToolName =
+        typeof message?.toolName === "string" && message.toolName.trim()
+          ? message.toolName.trim()
+          : typeof message?.name === "string" && message.name.trim()
+            ? message.name.trim()
+            : "";
+      const toolName = rawToolName || pending?.toolName || "";
+      // Ignore orphan/unidentified tool traces that have neither a tool name nor
+      // a matching tool_call_id (matches historical display filter contract).
+      if (!toolName) continue;
+
+      const persistedMeta =
+        asMetadataRecord(message?.tool_result_metadata) ??
+        asMetadataRecord(message?.metadata);
+      const metadata: Record<string, unknown> = {
+        ...(pending?.argsObj ?? {}),
+        ...(persistedMeta ?? {}),
+      };
+      const resultContent = serializeMessageContent(message?.content, "[image]");
+      const isError =
+        metadata.isError === true ||
+        (typeof metadata.error === "string" && metadata.error.trim().length > 0);
+      const event: LocalAgentToolEvent = isError
+        ? {
+            type: "tool-error",
+            round: Math.max(1, round),
+            toolCallId: toolCallId || `replay-tool-${round}`,
+            toolName,
+            ...(pending?.argumentsPreview ? { argumentsPreview: pending.argumentsPreview } : {}),
+            message:
+              typeof metadata.error === "string" && metadata.error.trim()
+                ? metadata.error.trim()
+                : resultContent || "tool error",
+            ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+          }
+        : {
+            type: "tool-result",
+            round: Math.max(1, round),
+            toolCallId: toolCallId || `replay-tool-${round}`,
+            toolName,
+            ...(pending?.argumentsPreview ? { argumentsPreview: pending.argumentsPreview } : {}),
+            content: resultContent ?? undefined,
+            ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+          };
+
+      if (replay.currentRole !== "assistant") {
+        startTurn(replay, "assistant");
+      }
+      const formatted = formatter(event);
+      if (formatted) {
+        const applied = applyOutputChunkToCurrentTurn(replay, formatted, "tool");
+        if (!applied) formatter.reset?.();
+      }
+    }
+  }
+
+  flushAssistant();
+
+  return replay.turns
+    .filter((turn): turn is typeof turn & { role: "user" | "assistant" } =>
+      turn.role === "user" || turn.role === "assistant",
+    )
+    .map((turn) => {
+      const hasToolBlocks = Boolean(turn.blocks?.some((b) => b.kind === "tool"));
+      return {
+        role: turn.role,
+        content: turn.content,
+        ...(hasToolBlocks && turn.blocks ? { blocks: turn.blocks } : {}),
+      };
+    });
+}
 
 export async function loadDialogHistoryForDisplay(args: {
   dialog: ListedDialog;
@@ -185,7 +551,7 @@ export async function loadDialogHistoryForDisplay(args: {
       ...args, store, dialogId: args.dialog.id, preferLocalHistory: true,
     });
   }
-  let messages: Array<{ role?: unknown; authorRole?: unknown; content?: any }>;
+  let messages: PersistedMessageLike[];
   if (loaded && (loaded.messages.length > 0 || loaded.source === "remote")) {
     messages = loaded.messages;
   } else if (authToken) {
@@ -204,25 +570,7 @@ export async function loadDialogHistoryForDisplay(args: {
   } else {
     throw new Error(t("historyNoToken"));
   }
-  const turns: DialogHistoryTurn[] = [];
-  for (const message of messages) {
-    const role = message?.role ?? message?.authorRole;
-    if (role !== "user" && role !== "assistant") continue;
-    const content = serializeMessageContent(message?.content, "[image]");
-    if (!content) continue;
-    // 系统注入的上下文片段（后台 run / 进程任务终态唤醒等）在实时路径只渲染
-    // 紧凑状态行、不进用户气泡（tuiTurnRunner 的 isInternalEvent 分支）。
-    // resume 恢复必须复用同一识别与展示模型，否则完整模型正文会被当成用户
-    // 发言渲染。识别走共享注册表（renderCliNotice 内部经 describeContextualNotice），
-    // 不做文本猜测，避免误伤普通用户消息。
-    const notice = role === "user" ? renderCliNotice(content, []) : "";
-    if (notice) {
-      turns.push({ role: "assistant", content: notice });
-      continue;
-    }
-    turns.push({ role, content });
-  }
-  return turns;
+  return projectDialogMessagesToTurns(messages);
 }
 
 export async function runDialogPicker(args: {
@@ -234,6 +582,9 @@ export async function runDialogPicker(args: {
   readKey?: KeyReader;
   interactive?: boolean;
   limit?: number;
+  cwd?: string;
+  /** 本地 authority store；透传给 fetchRecentDialogs。 */
+  store?: HybridRecordStore | null;
   /** 本机 run 子对话 id 集合；透传给 fetchRecentDialogs（测试应注入以免扫描真实 ~/.nolo/runs）。 */
   localChildDialogIds?: ReadonlySet<string>;
   /** Dock the list above the composer; see runSelectDialog.bottomAnchored. */
@@ -256,6 +607,8 @@ export async function runDialogPicker(args: {
     fetchImpl: args.fetchImpl,
     fallbackFetchImpl: args.fallbackFetchImpl,
     limit: args.limit,
+    cwd: args.cwd,
+    store: args.store,
     localChildDialogIds: args.localChildDialogIds,
   });
   if ("error" in fetched) {

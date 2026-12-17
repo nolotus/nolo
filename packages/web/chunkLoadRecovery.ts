@@ -32,6 +32,16 @@ export function __getRecoveredChunkSignaturesSizeForTest(): number {
   return recoveredChunkSignatures.size;
 }
 
+const readSafeSessionStorage = (
+  win: { readonly sessionStorage?: StorageLike } | undefined
+): StorageLike | undefined => {
+  try {
+    return win?.sessionStorage;
+  } catch {
+    return undefined;
+  }
+};
+
 const CHUNK_LOAD_ERROR_PATTERNS = [
   /failed to fetch dynamically imported module/i,
   /importing a module script failed/i,
@@ -65,6 +75,15 @@ export const isChunkLoadError = (error: unknown): boolean => {
  * Build a same-path URL with a one-shot cache-bust query so the next load
  * fetches fresh HTML/entry after a deploy (old tab → new hashed chunks 404).
  */
+const normalizeSameOriginPathname = (pathname: string): string => {
+  if (!pathname) return "/";
+  // Collapse leading slashes/backslashes (`//evil.com/x`, `/\evil.com/x` -> `/evil.com/x`)
+  // so `location.assign` / `history.replaceState` can never interpret the path as a
+  // protocol-relative cross-origin URL.
+  const collapsed = pathname.replace(/^[/\\]+/, "/");
+  return collapsed.startsWith("/") ? collapsed : `/${collapsed}`;
+};
+
 export const buildChunkRecoveryHref = (
   location: Pick<Location, "pathname" | "search" | "hash">,
   nowMs: number = Date.now()
@@ -72,28 +91,69 @@ export const buildChunkRecoveryHref = (
   const params = new URLSearchParams(
     location.search.startsWith("?") ? location.search.slice(1) : location.search
   );
-  params.set(CHUNK_LOAD_CACHE_BUST_PARAM, String(nowMs));
+  const safeNowMs = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
+  params.set(CHUNK_LOAD_CACHE_BUST_PARAM, String(safeNowMs));
   const query = params.toString();
-  return `${location.pathname}${query ? `?${query}` : ""}${location.hash || ""}`;
+  const safePathname = normalizeSameOriginPathname(location.pathname);
+  return `${safePathname}${query ? `?${query}` : ""}${location.hash || ""}`;
+};
+
+/**
+ * Remove the one-shot cache-bust query param from the current URL after a
+ * recovery reload so bookmarks, shared links, and router state stay clean.
+ */
+export const stripChunkRecoveryParam = (
+  win: {
+    location?: Pick<Location, "pathname" | "search" | "hash">;
+    history?: Pick<History, "state" | "replaceState">;
+  } = window
+): boolean => {
+  try {
+    const loc = win.location;
+    if (!loc?.search) return false;
+    const params = new URLSearchParams(
+      loc.search.startsWith("?") ? loc.search.slice(1) : loc.search
+    );
+    if (!params.has(CHUNK_LOAD_CACHE_BUST_PARAM)) return false;
+    params.delete(CHUNK_LOAD_CACHE_BUST_PARAM);
+    const nextSearch = params.toString();
+    const safePathname = normalizeSameOriginPathname(loc.pathname);
+    const nextUrl = `${safePathname}${nextSearch ? `?${nextSearch}` : ""}${loc.hash || ""}`;
+    win.history?.replaceState?.(win.history.state, "", nextUrl);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export const maybeRecoverFromChunkLoadError = (
   error: unknown,
-  env: RecoveryEnv = {
-    location: typeof window !== "undefined" ? window.location : undefined,
-    sessionStorage: typeof window !== "undefined" ? window.sessionStorage : undefined,
-  }
+  env?: RecoveryEnv
 ): boolean => {
   if (!isChunkLoadError(error)) return false;
 
+  const resolvedEnv: RecoveryEnv =
+    env ?? {
+      location: typeof window !== "undefined" ? window.location : undefined,
+      sessionStorage:
+        typeof window !== "undefined" ? readSafeSessionStorage(window) : undefined,
+    };
+
   const signature = createChunkErrorSignature(error);
-  if (!signature || !env.location) return false;
+  if (!signature || !resolvedEnv.location) return false;
 
   const storageKey = `${CHUNK_LOAD_RELOAD_STORAGE_PREFIX}${signature}`;
-  try {
-    if (env.sessionStorage?.getItem(storageKey)) return false;
-    env.sessionStorage?.setItem(storageKey, String(Date.now()));
-  } catch {
+  let persistedInSession = false;
+  if (resolvedEnv.sessionStorage) {
+    try {
+      if (resolvedEnv.sessionStorage.getItem(storageKey)) return false;
+      resolvedEnv.sessionStorage.setItem(storageKey, String(Date.now()));
+      persistedInSession = true;
+    } catch {
+      // Fall back to bounded in-memory deduplication below.
+    }
+  }
+  if (!persistedInSession) {
     if (recoveredChunkSignatures.has(signature)) return false;
     rememberRecoveredChunkSignature(signature);
   }
@@ -103,17 +163,17 @@ export const maybeRecoverFromChunkLoadError = (
   // can re-serve the same stale document from memory/bfcache and hang the
   // topbar for a long time while Suspense waits on a 404 module.
   try {
-    const href = buildChunkRecoveryHref(env.location);
-    if (typeof env.location.assign === "function") {
-      env.location.assign(href);
-    } else if (typeof env.location.reload === "function") {
-      env.location.reload();
+    const href = buildChunkRecoveryHref(resolvedEnv.location);
+    if (typeof resolvedEnv.location.assign === "function") {
+      resolvedEnv.location.assign(href);
+    } else if (typeof resolvedEnv.location.reload === "function") {
+      resolvedEnv.location.reload();
     } else {
       return false;
     }
   } catch {
     try {
-      env.location.reload?.();
+      resolvedEnv.location.reload?.();
     } catch {
       return false;
     }
@@ -122,10 +182,12 @@ export const maybeRecoverFromChunkLoadError = (
 };
 
 export const installChunkLoadRecovery = (win: Window = window): (() => void) => {
+  stripChunkRecoveryParam(win);
+
   const recover = (error: unknown): boolean =>
     maybeRecoverFromChunkLoadError(error, {
       location: win.location,
-      sessionStorage: win.sessionStorage,
+      sessionStorage: readSafeSessionStorage(win),
     });
 
   const onError = (event: ErrorEvent) => {

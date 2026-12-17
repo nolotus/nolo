@@ -29,7 +29,6 @@ import {
   isLeaseLive,
   keyHashFor,
   MAX_NOTIFY_MESSAGE_BYTES,
-  notificationExists,
   publishNotification,
   readAck,
   readLease,
@@ -43,7 +42,9 @@ import {
 
 type Output = { write(chunk: string): unknown };
 
-const BOOLEAN_FLAGS = new Set(["--json", "--status", "--help", "--wait"]);
+const BOOLEAN_FLAGS = new Set(["--json", "--status", "--help"]);
+const VALUE_FLAGS = new Set(["--dialog", "--message", "--file", "--idempotency-key", "--wait-ms"]);
+const MAX_NOTIFY_WAIT_MS = 60_000;
 
 const EXIT = {
   ok: 0,
@@ -57,9 +58,11 @@ const EXIT = {
 function parseArgs(args: string[]): {
   flags: Map<string, string | true>;
   positionals: string[];
+  unknownFlags: string[];
 } {
   const flags = new Map<string, string | true>();
   const positionals: string[] = [];
+  const unknownFlags: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     if (arg === "-h") {
@@ -67,12 +70,25 @@ function parseArgs(args: string[]): {
       continue;
     }
     if (!arg.startsWith("--")) {
+      if (arg.startsWith("-") && arg.length > 1) {
+        unknownFlags.push(arg);
+        continue;
+      }
       positionals.push(arg);
       continue;
     }
     const eq = arg.indexOf("=");
+    const name = eq > 2 ? arg.slice(0, eq) : arg;
+    if (!BOOLEAN_FLAGS.has(name) && !VALUE_FLAGS.has(name)) {
+      unknownFlags.push(name);
+      continue;
+    }
     if (eq > 2) {
-      flags.set(arg.slice(0, eq), arg.slice(eq + 1));
+      if (BOOLEAN_FLAGS.has(name)) {
+        unknownFlags.push(arg);
+        continue;
+      }
+      flags.set(name, arg.slice(eq + 1));
       continue;
     }
     if (BOOLEAN_FLAGS.has(arg)) {
@@ -87,7 +103,23 @@ function parseArgs(args: string[]): {
       flags.set(arg, true);
     }
   }
-  return { flags, positionals };
+  return { flags, positionals, unknownFlags };
+}
+
+function parseWaitMsFlag(flags: Map<string, string | true>): number {
+  const raw = flags.get("--wait-ms");
+  if (raw === undefined) return 2000;
+  if (raw === true || raw.trim() === "") {
+    throw new DialogNotifyError("invalid", "--wait-ms requires a non-negative integer value");
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_NOTIFY_WAIT_MS) {
+    throw new DialogNotifyError(
+      "invalid",
+      `--wait-ms must be an integer between 0 and ${MAX_NOTIFY_WAIT_MS}`,
+    );
+  }
+  return parsed;
 }
 
 function readStringFlag(flags: Map<string, string | true>, name: string): string | undefined {
@@ -351,7 +383,7 @@ export async function runDialogNotifyCommand(
 ): Promise<number> {
   const env = deps.env ?? process.env;
   const output = deps.output ?? process.stdout;
-  const { flags, positionals } = parseArgs(args);
+  const { flags, positionals, unknownFlags } = parseArgs(args);
   const json = flags.get("--json") === true;
 
   if (flags.get("--help") === true) {
@@ -362,6 +394,9 @@ export async function runDialogNotifyCommand(
   let dialogId: string | undefined;
   let idempotencyKey: string | undefined;
   try {
+    if (unknownFlags.length > 0) {
+      throw new DialogNotifyError("invalid", `unknown option: ${unknownFlags[0]}`);
+    }
     const actorUserId = resolveLocalUserId(env);
     dialogId = resolveTargetDialogId(
       readStringFlag(flags, "--dialog") ?? positionals[0],
@@ -389,7 +424,7 @@ export async function runDialogNotifyCommand(
       // Default grace: the live receiver normally takes the entry within a scan
       // tick, and a receipt that says "persisted" is far less useful than one
       // that says what the queue actually did. `--wait-ms 0` returns immediately.
-      waitMs: Number(readStringFlag(flags, "--wait-ms") ?? "2000"),
+      waitMs: parseWaitMsFlag(flags),
     });
     emitReceipt({ output, json, receipt });
     if (receipt.state === "failed") return EXIT.invalid;
@@ -428,7 +463,8 @@ function runStatus(args: {
   keyHash: string;
 }): number {
   const { dirs, output, json } = args;
-  if (!dialogNotifyDirExists(dirs) || !notificationExists(dirs, args.idempotencyKey)) {
+  const entry = dialogNotifyDirExists(dirs) ? readNotificationEntry(dirs, args.keyHash) : null;
+  if (!entry) {
     emitError({
       output,
       json,
@@ -439,7 +475,6 @@ function runStatus(args: {
     });
     return EXIT.unsupported;
   }
-  const entry = readNotificationEntry(dirs, args.keyHash)!;
   const ack = readAck(dirs, args.keyHash);
   const lease = readLease(dirs);
   const state = ack?.state ?? "persisted";

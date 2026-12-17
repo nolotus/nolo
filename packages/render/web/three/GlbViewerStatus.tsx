@@ -6,6 +6,7 @@
  */
 import React from "react";
 import { Info as LuInfo, RotateCw as LuRotateCw } from "lucide-react";
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./glbViewer.css";
 
 export type GlbStatusKind = "loading" | "error" | "empty";
@@ -36,31 +37,34 @@ export const GlbViewerStatus: React.FC<GlbViewerStatusProps> = ({
   code,
   onRetry,
   retryLabel = "重新加载",
-}) => (
-  <div
-    className={`glb-viewer-status glb-viewer-status--${kind}`}
-    data-hook={`glb-viewer-status-${kind}`}
-    data-state={kind}
-    data-error-code={code}
-    title={code ? `错误码：${code}` : undefined}
-    role={kind === "error" ? "alert" : "status"}
-    aria-live={kind === "error" ? "assertive" : "polite"}
-    aria-busy={kind === "loading" || undefined}
-  >
-    {kind === "loading" ? (
-      <span className="glb-viewer-status__spinner" aria-hidden="true" />
-    ) : (
-      <LuInfo size={36} aria-hidden="true" />
-    )}
-    <p className="glb-viewer-status__message">{message || DEFAULT_MESSAGE[kind]}</p>
-    {detail ? <p className="glb-viewer-status__detail">{detail}</p> : null}
-    {onRetry ? (
-      <button type="button" className="glb-viewer-status__retry" onClick={onRetry}>
-        <LuRotateCw size={14} aria-hidden="true" />
-        {retryLabel}
-      </button>
-    ) : null}
-  </div>
-);
+}) => {
+  useRouteStylesheet("workspace-pages.css");
+  return (
+    <div
+      className={`glb-viewer-status glb-viewer-status--${kind}`}
+      data-hook={`glb-viewer-status-${kind}`}
+      data-state={kind}
+      data-error-code={code}
+      title={code ? `错误码：${code}` : undefined}
+      role={kind === "error" ? "alert" : "status"}
+      aria-live={kind === "error" ? "assertive" : "polite"}
+      aria-busy={kind === "loading" || undefined}
+    >
+      {kind === "loading" ? (
+        <span className="glb-viewer-status__spinner" aria-hidden="true" />
+      ) : (
+        <LuInfo size={36} aria-hidden="true" />
+      )}
+      <p className="glb-viewer-status__message">{message || DEFAULT_MESSAGE[kind]}</p>
+      {detail ? <p className="glb-viewer-status__detail">{detail}</p> : null}
+      {onRetry ? (
+        <button type="button" className="glb-viewer-status__retry" onClick={onRetry}>
+          <LuRotateCw size={14} aria-hidden="true" />
+          {retryLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+};
 
 export default GlbViewerStatus;

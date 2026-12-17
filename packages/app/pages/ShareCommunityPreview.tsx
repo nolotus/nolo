@@ -2,6 +2,7 @@ import { useRemoteServer } from "app/settings/storeRuntimeServer";
 import "./ShareCommunityPreview.css";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "app/i18n/react";
+import { NavLink } from "app/routing";
 import type { ShareSummary } from "share/types";
 import { DataType } from "create/types";
 import { createWebSharePath, shareApi } from "share/link";
@@ -81,6 +82,7 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
     if (!active) return;
 
     let cancelled = false;
+    const controller = new AbortController();
     const load = async () => {
       if (!hadInitialCards.current) {
         setLoading(true);
@@ -96,7 +98,9 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
             coverImage: "url",
           });
           if (cursor) params.set("cursor", cursor);
-          const res = await fetch(shareApi.community(server, params));
+          const res = await fetch(shareApi.community(server, params), {
+            signal: controller.signal,
+          });
           if (!res.ok) throw new Error(`Server responded ${res.status}`);
           const json = await res.json();
           if (cancelled) return;
@@ -125,6 +129,7 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [active, server, contentCategory]);
 
@@ -156,7 +161,15 @@ const ShareCommunityPreview: React.FC<ShareCommunityPreviewProps> = ({
         </div>
       )}
 
-      
+      <div className="ShareCommunityPreview__footer">
+        <NavLink
+          to="/share/community"
+          className="ShareCommunityPreview__moreLink"
+          data-hook="explore-community-link"
+        >
+          {t("myShares.browseCommunity", "浏览全部社区分享")} →
+        </NavLink>
+      </div>
     </div>
   );
 };

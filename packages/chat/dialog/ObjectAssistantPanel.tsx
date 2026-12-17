@@ -30,22 +30,12 @@ import {
 import { buildBuiltinObjectSkillReference } from "ai/skills/builtinObjectSkills";
 import { buildSpecialistSkillReference } from "ai/skills/specialistSkills";
 
-export const EPUB_QUICK_PROMPTS = [
-  {
-    label: "提炼本章要点",
-    prompt: "请提炼当前这一章的核心论点、关键案例和可跳读部分。",
-  },
-  {
-    label: "核查本章争议说法",
-    prompt:
-      "请核查当前这一章里有哪些缺乏可靠出处、容易引起争议或把推测说成定论的说法，并给出反方视角或原始出处线索。",
-  },
-  {
-    label: "整理成空间笔记",
-    prompt:
-      "请把当前这一章的核心观点和关键结论整理成一篇结构化的读书笔记（适合直接保存到当前空间）。",
-  },
-] as const;
+import {
+  buildObjectAssistantQuickPrompts,
+  EPUB_QUICK_PROMPTS,
+} from "./objectAssistantQuickPrompts";
+
+export { buildObjectAssistantQuickPrompts, EPUB_QUICK_PROMPTS };
 
 interface ObjectAssistantPanelProps {
   kind: ObjectAssistantKind;
@@ -226,6 +216,16 @@ const ObjectAssistantPanelBase: React.FC<ObjectAssistantPanelProps> = ({
     epubContext,
   ]);
 
+  const quickPrompts = useMemo(
+    () =>
+      buildObjectAssistantQuickPrompts(
+        kind,
+        (key, fallback) => t(key, fallback as string),
+        { hasEpubContext: Boolean(epubContext) },
+      ),
+    [epubContext, kind, t],
+  );
+
   if (kind === "app" && appLoading) {
     return (
       <ObjectAssistantShell
@@ -277,7 +277,7 @@ const ObjectAssistantPanelBase: React.FC<ObjectAssistantPanelProps> = ({
       extraReferences={skillExtraReferences}
       runtimeOptions={runtimeOptions}
       epubContentKey={kind === "file" ? contentKey : undefined}
-      quickPrompts={kind === "file" && epubContext ? EPUB_QUICK_PROMPTS : undefined}
+      quickPrompts={quickPrompts}
     />
   );
 };

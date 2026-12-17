@@ -44,10 +44,6 @@ export function registerBrowseCapability(pack: BrowseCapabilityPack): void {
   capabilities.set(pack.id, pack);
 }
 
-export function getAlwaysOnCapabilities(): BrowseCapabilityPack[] {
-  return [...capabilities.values()].filter((pack) => pack.alwaysOn);
-}
-
 export function getCapability(id: string): BrowseCapabilityPack | undefined {
   return capabilities.get(id);
 }
@@ -92,9 +88,15 @@ export function mergeBrowseContext(
   existing: BrowseContext | null,
   patch: Partial<BrowseContext>
 ): BrowseContext {
+  const definedPatch: Partial<BrowseContext> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) {
+      (definedPatch as Record<string, unknown>)[key] = value;
+    }
+  }
   return {
     ...(existing || {}),
-    ...patch,
+    ...definedPatch,
     capturedAt: Date.now(),
   } as BrowseContext;
 }

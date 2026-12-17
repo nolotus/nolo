@@ -62,7 +62,7 @@ export function createDbEntityStore(initial?: Partial<DbEntitySnapshot>) {
 
   function upsertOne(entity: any) {
     const key = entity.dbKey as string;
-    if (key === undefined && process.env.NODE_ENV !== "production") {
+    if (key === undefined && (typeof process === "undefined" || process.env?.NODE_ENV !== "production")) {
       console.warn(
         "The entity passed to the `selectId` implementation returned undefined.",
         "You should probably provide your own `selectId` implementation.",
@@ -79,10 +79,10 @@ export function createDbEntityStore(initial?: Partial<DbEntitySnapshot>) {
 
   function removeOne(dbKey: string) {
     const { ids, entities } = snapshot;
-    if (!(dbKey in entities)) return;
+    if (!Object.hasOwn(entities, dbKey)) return;
     const next = { ...entities };
     delete next[dbKey];
-    publish({ ids: ids.filter(id => id in next), entities: next }, [String(dbKey)]);
+    publish({ ids: ids.filter(id => Object.hasOwn(next, id)), entities: next }, [String(dbKey)]);
   }
 
   function hydrate(input: Partial<DbEntitySnapshot>) {
@@ -114,7 +114,7 @@ export function createDbEntityStore(initial?: Partial<DbEntitySnapshot>) {
   return {
     upsertOne,
     removeOne,
-    getById: (dbKey: string) => snapshot.entities[dbKey],
+    getById: (dbKey: string) => (Object.hasOwn(snapshot.entities, dbKey) ? snapshot.entities[dbKey] : undefined),
     getEntities: () => snapshot.entities,
     getSnapshot: () => snapshot,
     serialize: () => snapshot,

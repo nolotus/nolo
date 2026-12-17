@@ -1,19 +1,28 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { toErrorMessage } from "core/errorMessage";
 import { canRenderMermaid } from "./mermaidPreview";
 
-let mermaidInstancePromise: Promise<any> | null = null;
+export interface MermaidRunner {
+  run: (options: { nodes: HTMLElement[] }) => Promise<unknown>;
+}
 
-const getMermaid = async () => {
+let mermaidInstancePromise: Promise<MermaidRunner> | null = null;
+
+const getMermaid = async (): Promise<MermaidRunner> => {
   if (!mermaidInstancePromise) {
-    mermaidInstancePromise = import("mermaid").then(({ default: mermaid }) => {
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "loose",
-        theme: "default",
+    mermaidInstancePromise = import("mermaid")
+      .then(({ default: mermaid }) => {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "loose",
+          theme: "default",
+        });
+        return mermaid;
+      })
+      .catch((error) => {
+        mermaidInstancePromise = null;
+        throw error;
       });
-      return mermaid;
-    });
   }
 
   return mermaidInstancePromise;
@@ -28,7 +37,11 @@ interface MermaidContentProps {
   theme?: any;
   codeBlockPadding?: string;
   onPreviewUnavailable?: () => void;
+  loadMermaid?: () => Promise<MermaidRunner>;
 }
+
+const sanitizeCssIdent = (raw: string): string =>
+  raw.replace(/[^A-Za-z0-9_-]/g, "_");
 
 const MermaidContent = ({
   elementId,
@@ -39,82 +52,86 @@ const MermaidContent = ({
   theme, // 传递 theme 对象
   codeBlockPadding, // 传递内边距
   onPreviewUnavailable,
+  loadMermaid = getMermaid,
 }: MermaidContentProps) => {
   const [renderError, setRenderError] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const safeId = sanitizeCssIdent(elementId);
+
+  // Reset stale render errors only when diagram input or visibility changes, so
+  // streaming updates recover automatically without looping on runtime errors.
+  useEffect(() => {
+    setRenderError(null);
+  }, [content, showPreview, isCollapsed, elementId]);
 
   // --- Mermaid Rendering Effect ---
   useEffect(() => {
-    // 仅在预览模式、非折叠状态下运行
-    if (showPreview && !isCollapsed) {
-      const mermaidContainer = document.getElementById(`mermaid-${elementId}`);
-      if (!mermaidContainer) return;
+    // 仅在预览模式、非折叠状态且当前无错误时运行
+    if (!showPreview || isCollapsed || renderError !== null) {
+      return;
+    }
 
-      let cancelled = false;
+    let cancelled = false;
 
-      async function renderDiagram() {
-        const renderable = await canRenderMermaid(content);
-        if (cancelled) return;
+    async function renderDiagram() {
+      const renderable = await canRenderMermaid(content);
+      if (cancelled) return;
 
-        if (!renderable) {
-          setRenderError("Mermaid content is incomplete or invalid.");
-          onPreviewUnavailable?.();
-          return;
-        }
-
-        try {
-          const mermaid = await getMermaid();
-          if (cancelled) return;
-          setRenderError(null);
-          mermaidContainer!.innerHTML = content;
-          mermaidContainer!.removeAttribute("data-processed");
-          await mermaid.run({
-            nodes: [mermaidContainer],
-          });
-        } catch (e) {
-          if (cancelled) return;
-          console.error("Error rendering Mermaid diagram:", e);
-          setRenderError(toErrorMessage(e));
-          onPreviewUnavailable?.();
-        }
+      if (!renderable) {
+        setRenderError("Mermaid content is incomplete or invalid.");
+        onPreviewUnavailable?.();
+        return;
       }
 
-      void renderDiagram();
+      const mermaidContainer = containerRef.current;
+      if (!mermaidContainer) return;
 
-      return () => {
-        cancelled = true;
-      };
+      try {
+        const mermaid = await loadMermaid();
+        if (cancelled) return;
+        mermaidContainer!.textContent = content;
+        mermaidContainer!.removeAttribute("data-processed");
+        await mermaid.run({
+          nodes: [mermaidContainer],
+        });
+      } catch (e) {
+        if (cancelled) return;
+        console.error("Error rendering Mermaid diagram:", e);
+        setRenderError(toErrorMessage(e));
+        onPreviewUnavailable?.();
+      }
     }
-    setRenderError(null);
-  }, [showPreview, isCollapsed, content, elementId, onPreviewUnavailable]);
 
-  // --- Styles ---
-  // 将 Mermaid 相关样式移到这里
+    void renderDiagram();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showPreview, isCollapsed, content, elementId, onPreviewUnavailable, loadMermaid, renderError]);
+
+  // --- Scoped Styles ---
+  // Scope rules to this block's unique class so collapsing one diagram never hides
+  // other Mermaid diagrams rendered on the same page.
   const mermaidStyles = `
-    .mermaid-container-${elementId} { /* 使用唯一类名或 ID */
-      /* 样式应用在外部容器，内部 mermaid div 由 useEffect 控制 */
-    }
-
-    .mermaid { /* 这是 mermaid.run 生成的 SVG 的默认类，或者我们包裹的 div */
+    .mermaid.mermaid-container-${safeId} {
         display: ${isCollapsed ? "none" : "flex"};
-        justify-content: center; /* Center the diagram */
+        justify-content: center;
         align-items: center;
-        padding: ${codeBlockPadding}; /* Add some padding around the diagram */
-        /* 背景色很重要，因为 SVG 可能是透明的 */
+        padding: ${codeBlockPadding};
         background: ${theme?.mode === "dark" ? theme.background : "#FFFFFF"};
         border-radius: ${theme?.space?.[1] || "4px"};
-        min-height: 100px; /* Ensure some space for rendering */
-        line-height: 1; /* 避免继承父级的 line-height 导致多余空间 */
-        overflow: auto; /* 如果图表过大，允许滚动 */
+        min-height: 100px;
+        line-height: 1;
+        overflow: auto;
     }
 
-    .mermaid svg {
-      max-width: 100%; /* Ensure diagram scales down */
-      height: auto; /* Maintain aspect ratio */
-      display: block; /* 修复可能的底部空隙 */
+    .mermaid.mermaid-container-${safeId} svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
     }
 
-    /* Prism code view styles (when preview is off) */
-    .code-content.language-mermaid {
+    .code-content.language-mermaid.mermaid-code-${safeId} {
       margin: 0;
       white-space: pre-wrap;
       word-break: break-all;
@@ -134,18 +151,17 @@ const MermaidContent = ({
       {!isCollapsed && showPreview && !renderError ? (
         // Mermaid 图表容器
         <div
-          id={`mermaid-${elementId}`} // 唯一的 ID 用于 useEffect 定位
-          className={`mermaid mermaid-container-${elementId}`} // 添加唯一类名便于样式隔离
-          data-processed="false" // 初始状态
+          ref={containerRef}
+          id={`mermaid-${elementId}`}
+          className={`mermaid mermaid-container-${safeId}`}
+          data-processed="false"
         >
-          {/* 内容将在 useEffect 中填充 */}
-          {/* 初始可以放一个加载指示器 */}
           Loading diagram...
         </div>
       ) : (
         // 原始 Mermaid 代码（使用 PrismJS 高亮）
         !isCollapsed && (
-          <pre className={`code-content language-mermaid`}>
+          <pre className={`code-content language-mermaid mermaid-code-${safeId}`}>
             <code>{children}</code>
           </pre>
         )

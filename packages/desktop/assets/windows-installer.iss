@@ -188,3 +188,19 @@ begin
     HasWebView2Runtime(HKLM, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') or
     HasWebView2Runtime(HKLM, 'Software\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
 end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  autostartValueName: String;
+begin
+  if CurUninstallStep = usUninstall then begin
+    if (Lowercase('__APP_CHANNEL__') = 'canary') or (Lowercase('__APP_CHANNEL__') = 'alpha') then begin
+      autostartValueName := 'Nolo Desktop (Canary)';
+    end else begin
+      autostartValueName := 'Nolo Desktop';
+    end;
+    if RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', autostartValueName) then begin
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', autostartValueName);
+    end;
+  end;
+end;

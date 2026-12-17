@@ -33,12 +33,12 @@ const SiteFooter: React.FC = () => {
             <Link to="/" className="SiteFooter__link">
               {t("home", "首页")}
             </Link>
-            <Link to="/pricing" className="SiteFooter__link">
+            <a href="/pricing" className="SiteFooter__link">
               {t("topbar.pricing", "价格")}
-            </Link>
-            <Link to={AppRoutePaths.CLIENT_DOWNLOADS} className="SiteFooter__link">
+            </a>
+            <a href={AppRoutePaths.CLIENT_DOWNLOADS} className="SiteFooter__link">
               {t("downloadClient", "下载")}
-            </Link>
+            </a>
             <a
               className="SiteFooter__link"
               href={GITHUB_URL}
@@ -72,9 +72,9 @@ const SiteFooter: React.FC = () => {
         <div className="SiteFooter__meta">
           <nav className="SiteFooter__links SiteFooter__links--legal" aria-label={t("footer.legal", "法律条款")}>
             {LEGAL_LINKS.map((link) => (
-              <Link key={link.to} to={link.to} className="SiteFooter__link SiteFooter__link--legal">
+              <a key={link.to} href={link.to} className="SiteFooter__link SiteFooter__link--legal">
                 {t(link.i18nKey, link.fallback)}
-              </Link>
+              </a>
             ))}
           </nav>
           <p className="SiteFooter__copyright">

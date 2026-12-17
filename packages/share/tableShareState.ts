@@ -19,7 +19,9 @@ const compareTableShares = (left: ShareSummary, right: ShareSummary) => {
   if (leftCommunity !== rightCommunity) {
     return leftCommunity ? -1 : 1;
   }
-  return right.createdAt - left.createdAt;
+  const leftTs = Number.isFinite(left.createdAt) ? left.createdAt : 0;
+  const rightTs = Number.isFinite(right.createdAt) ? right.createdAt : 0;
+  return rightTs - leftTs;
 };
 
 export const isTableShareSummaryForDbKey = (

@@ -29,7 +29,6 @@ const appIconIcoPath = resolve(import.meta.dir, "../assets/icon.ico");
 const windowsLauncherTemplatePath = resolve(import.meta.dir, "../assets/windows-launcher.vbs");
 const windowsInstallerTemplatePath = resolve(import.meta.dir, "../assets/windows-installer.iss");
 const windowsSmokeArtifactDir = resolve(import.meta.dir, "../smoke-artifacts");
-const stableWindowsBuildDir = resolve(import.meta.dir, "../build/stable-win-x64");
 const DEFAULT_WINDOWS_INSTALLER_COMPRESSION = "lzma2/max";
 const DEFAULT_WINDOWS_INSTALLER_SOLID_COMPRESSION = "yes";
 
@@ -295,7 +294,8 @@ export const createWindowsInstallerArtifact = async ({
     // 34331735636 for the failure this replaces ("tar: C\:\\...: Cannot
     // open" → zstd Broken pipe).
     const payloadDir = await extractWindowsTarball(tarballPath, tempDir);
-    await applyWindowsExecutableIcon(join(payloadDir, "bin", "bun.exe"));
+    // Do NOT run rcedit on bin/bun.exe: mutating PE resources invalidates Oven's
+    // Authenticode signature and triggers ~7-8s Windows Defender cold-start scans.
     await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));
     await pruneClassicLevelPrebuilds(payloadDir);
 

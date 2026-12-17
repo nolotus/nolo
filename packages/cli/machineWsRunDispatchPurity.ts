@@ -1,4 +1,12 @@
-import { attachExecutionStoppedPromise, getExecutionStoppedPromise } from "ai/agent/cliExecutor";
+import {
+  attachExecutionStoppedPromise,
+  getExecutionStoppedPromise,
+  type AcpResourceInput,
+} from "ai/agent/cliExecutor";
+import {
+  dedupeResourceInputs,
+  extractResourceInputFromPart,
+} from "../ai/agent/cliResourceInputs";
 import type { ConnectorRunStreamEvent } from "connector/protocol";
 import { createLocalWorkspaceToolExecutors } from "agent-runtime/localWorkspaceTools";
 import { executeLocalToolWithPolicy } from "agent-runtime/localToolPolicy";
@@ -60,6 +68,7 @@ export type LocalCliExecutor = (
     env?: EnvLike;
     reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
     imageInputs?: Array<{ source: string; materializedPath?: string }>;
+    resourceInputs?: AcpResourceInput[];
   }
 ) => Promise<import("ai/agent/cliExecutor").CliExecuteResultLoose>;
 
@@ -146,6 +155,10 @@ export type MachineWsRunDispatchDeps = {
   /** Override ChatGPT web image local job (tests / alternate runners). */
   executeAgyAcp?: typeof import("ai/agent/cliExecutor").executeAgyAcpDirectTurn;
   executeAgyAcpOneShot?: typeof import("ai/agent/cliExecutor").executeAgyAcpOneShot;
+  executeClaudeStreamJson?: typeof import("ai/agent/cliExecutor").executeClaudeStreamJson;
+  executeClaudeStreamJsonOneShot?: typeof import("ai/agent/cliExecutor").executeClaudeStreamJsonOneShot;
+  executeCodexAppServer?: typeof import("ai/agent/cliExecutor").executeCodexAppServer;
+  executeCodexAppServerOneShot?: typeof import("ai/agent/cliExecutor").executeCodexAppServerOneShot;
   executeCliStreaming?: typeof import("ai/agent/cliExecutor").executeCliStreaming;
   runChatgptWebImageLocalJob?: (
     input: {
@@ -843,16 +856,18 @@ function readConnectorImageUrlPart(part: ConnectorUserInputPart): string | null 
 export function extractMultimodalUserInput(userInput: unknown): {
   text: string;
   imageUrls: string[];
+  resourceInputs: AcpResourceInput[];
 } {
   if (typeof userInput === "string") {
-    return { text: userInput, imageUrls: [] };
+    return { text: userInput, imageUrls: [], resourceInputs: [] };
   }
   if (!isConnectorUserInput(userInput)) {
-    return { text: String(userInput ?? ""), imageUrls: [] };
+    return { text: String(userInput ?? ""), imageUrls: [], resourceInputs: [] };
   }
 
   const textParts: string[] = [];
   const imageUrls: string[] = [];
+  const resourceInputs: AcpResourceInput[] = [];
 
   for (const part of userInput) {
     const text = readConnectorTextPart(part);
@@ -861,8 +876,19 @@ export function extractMultimodalUserInput(userInput: unknown): {
       continue;
     }
     const url = readConnectorImageUrlPart(part);
-    if (url !== null) imageUrls.push(url);
+    if (url !== null) {
+      imageUrls.push(url);
+      continue;
+    }
+    const resource = extractResourceInputFromPart(part);
+    if (resource !== null) {
+      resourceInputs.push(resource);
+    }
   }
 
-  return { text: textParts.join("\n"), imageUrls };
+  return {
+    text: textParts.join("\n"),
+    imageUrls,
+    resourceInputs: dedupeResourceInputs(resourceInputs),
+  };
 }

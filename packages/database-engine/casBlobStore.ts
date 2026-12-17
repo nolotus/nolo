@@ -61,6 +61,12 @@ export function createFileCasBlobStore(
 ): CasBlobStore {
   const rootDir = resolve(options.rootDir);
   const maxBlobBytes = options.maxBlobBytes;
+  if (
+    maxBlobBytes !== undefined &&
+    (typeof maxBlobBytes !== "number" || !Number.isFinite(maxBlobBytes) || maxBlobBytes < 0)
+  ) {
+    throw new RangeError(`Invalid maxBlobBytes: ${String(maxBlobBytes)}`);
+  }
   const verifyOnRead = options.verifyOnRead !== false;
 
   return {

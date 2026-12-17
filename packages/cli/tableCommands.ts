@@ -1,6 +1,7 @@
 import { parseAuthTokenPayloads, parseAuthTokenUserId } from "core/authToken";
-import { hasCliFlag, readCliOption } from "./cliParseArgs";
+import { hasCliFlag as hasFlag, readCliOption as readOption } from "./cliParseArgs";
 import {
+  extractCliApiErrorMessage,
   getSpaceContentKeys,
   normalizeSpaceIdInput,
 } from "./cliSpaceHelpers";
@@ -24,7 +25,14 @@ type TableCommandDeps = {
 
 type OutputMode = "full" | "raw" | "items" | "jsonl";
 
-type TableQueryRow = Record<string, unknown> & { dbKey?: string; updatedAt?: string | number; updated_at?: string | number; createdAt?: string | number; created?: string | number; deletedAt?: unknown };
+type TableQueryRow = Record<string, unknown> & {
+  dbKey?: string;
+  updatedAt?: string | number;
+  updated_at?: string | number;
+  createdAt?: string | number;
+  created?: string | number;
+  deletedAt?: unknown;
+};
 
 type ResultLimit = {
   /** null = unlimited (explicit --all or --limit 0) */
@@ -33,28 +41,24 @@ type ResultLimit = {
   fromDefault: boolean;
 };
 
-const DELETE_ROWS_QUERY_PAGE_SIZE = 200;
+const QUERY_ROWS_PAGE_SIZE = 200;
 const DEFAULT_TABLE_LIST_LIMIT = 50;
 const DEFAULT_TABLE_QUERY_LIMIT = 20;
 /** Safety cap for a single unbounded client-side dump (explicit --all). */
 const UNBOUNDED_CLIENT_CAP = 100_000;
 
-function readOption(args: string[], flag: string): string {
-  return readCliOption(args, flag);
-}
-
-function hasFlag(args: string[], flag: string): boolean {
-  return hasCliFlag(args, flag);
+function parseJsonFlag(flag: string, raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`${flag} must be valid JSON: ${toErrorMessage(error)}`);
+  }
 }
 
 function parseJsonOption<T>(args: string[], flag: string): T | undefined {
   const raw = readOption(args, flag);
   if (!raw) return undefined;
-  try {
-    return JSON.parse(raw) as T;
-  } catch (error) {
-    throw new Error(`${flag} must be valid JSON: ${toErrorMessage(error)}`);
-  }
+  return parseJsonFlag(flag, raw) as T;
 }
 
 function parseJsonOptionAlias<T>(args: string[], primaryFlag: string, aliasFlag: string): T | undefined {
@@ -62,12 +66,7 @@ function parseJsonOptionAlias<T>(args: string[], primaryFlag: string, aliasFlag:
   const alias = readOption(args, aliasFlag);
   const raw = primary || alias;
   if (!raw) return undefined;
-  try {
-    return JSON.parse(raw) as T;
-  } catch (error) {
-    const usedFlag = primary ? primaryFlag : aliasFlag;
-    throw new Error(`${usedFlag} must be valid JSON: ${toErrorMessage(error)}`);
-  }
+  return parseJsonFlag(primary ? primaryFlag : aliasFlag, raw) as T;
 }
 
 function parseOutputMode(raw: string): OutputMode {
@@ -75,6 +74,18 @@ function parseOutputMode(raw: string): OutputMode {
   if (raw === "json") return "raw";
   if (raw === "full" || raw === "raw" || raw === "items" || raw === "jsonl") return raw;
   throw new Error(`--output must be one of full, raw, items, json, jsonl; got ${raw}`);
+}
+
+function parseNonNegativeInt(flag: string, raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`invalid ${flag}: ${raw}`);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`invalid ${flag}: ${raw}`);
+  }
+  return parsed;
 }
 
 /**
@@ -89,16 +100,16 @@ function resolveResultLimit(args: string[], fallback: number): ResultLimit {
   }
   const raw = readOption(args, "--limit");
   if (!raw) {
+    if (hasFlag(args, "--limit")) {
+      throw new Error("invalid --limit: expected a non-negative integer");
+    }
     return { limit: fallback, unlimited: false, fromDefault: true };
   }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return { limit: fallback, unlimited: false, fromDefault: true };
-  }
+  const parsed = parseNonNegativeInt("--limit", raw);
   if (parsed === 0) {
     return { limit: null, unlimited: true, fromDefault: false };
   }
-  return { limit: Math.floor(parsed), unlimited: false, fromDefault: false };
+  return { limit: parsed, unlimited: false, fromDefault: false };
 }
 
 function extractOutputItems(rawData: any): unknown[] {
@@ -107,18 +118,18 @@ function extractOutputItems(rawData: any): unknown[] {
   return [];
 }
 
-/** Stream a pretty-printed JSON array without building one intermediate string for the whole array. */
-function writeJsonArrayStream(output: OutputLike, items: unknown[]): void {
+/** Stream a pretty-printed JSON array at the requested indentation without building one whole-array string. */
+function writeIndentedJsonArray(output: OutputLike, items: unknown[], itemIndent: string, closeIndent = ""): void {
   output.write("[\n");
   for (let i = 0; i < items.length; i++) {
     const pretty = JSON.stringify(items[i], null, 2);
     const indented = pretty
       .split("\n")
-      .map((line) => `  ${line}`)
+      .map((line) => `${itemIndent}${line}`)
       .join("\n");
     output.write(i === 0 ? indented : `,\n${indented}`);
   }
-  output.write("\n]");
+  output.write(`\n${closeIndent}]`);
 }
 
 /** Stream NDJSON lines (one JSON value per line). */
@@ -131,7 +142,7 @@ function writeJsonlStream(output: OutputLike, items: unknown[]): void {
 function writePrettyJsonStream(output: OutputLike, value: unknown): void {
   // Prefer array streaming when the top-level value is a large array.
   if (Array.isArray(value)) {
-    writeJsonArrayStream(output, value);
+    writeIndentedJsonArray(output, value, "  ");
     output.write("\n");
     return;
   }
@@ -152,17 +163,8 @@ function writePrettyJsonStream(output: OutputLike, value: unknown): void {
       wroteField = true;
     }
     output.write(wroteField ? ',\n  "items": ' : '  "items": ');
-    // Inline array body with extra indent.
-    output.write("[\n");
-    for (let i = 0; i < items.length; i++) {
-      const pretty = JSON.stringify(items[i], null, 2);
-      const indented = pretty
-        .split("\n")
-        .map((line) => `    ${line}`)
-        .join("\n");
-      output.write(i === 0 ? indented : `,\n${indented}`);
-    }
-    output.write("\n  ]\n}\n");
+    writeIndentedJsonArray(output, items, "    ", "  ");
+    output.write("\n}\n");
     return;
   }
   output.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -178,7 +180,7 @@ function writeTableOutput(output: OutputLike, input: {
     return;
   }
   if (input.mode === "items") {
-    writeJsonArrayStream(output, extractOutputItems(input.rawData));
+    writeIndentedJsonArray(output, extractOutputItems(input.rawData), "  ");
     output.write("\n");
     return;
   }
@@ -217,6 +219,95 @@ function resolveServerUrl(args: string[], env: EnvLike): string {
   ).replace(/\/+$/, "");
 }
 
+function extractPayloadError(payload: unknown): string | undefined {
+  return extractCliApiErrorMessage(payload);
+}
+
+async function fetchPaginatedTableRows(args: {
+  serverUrl: string;
+  baseRequestBody: Record<string, unknown>;
+  authToken: string;
+  fetchImpl: CliFetchImpl;
+  startOffset: number;
+  maxItems: number;
+  pageSize?: number;
+}): Promise<{
+  serverUrl: string;
+  ok: boolean;
+  firstPayload?: Record<string, unknown>;
+  items: TableQueryRow[];
+  total?: number;
+  error?: string;
+}> {
+  const pageSize = Math.max(1, Math.min(QUERY_ROWS_PAGE_SIZE, args.pageSize ?? QUERY_ROWS_PAGE_SIZE));
+  const collected: TableQueryRow[] = [];
+  const seenDbKeys = new Set<string>();
+  let offset = Math.max(0, args.startOffset);
+  let total: number | undefined;
+  let firstPayload: Record<string, unknown> | undefined;
+
+  while (collected.length < args.maxItems) {
+    const remaining = args.maxItems - collected.length;
+    const requestedPageLimit = Math.min(pageSize, remaining);
+    const pageResult = await fetchTableRowsFromServer(
+      args.serverUrl,
+      {
+        ...args.baseRequestBody,
+        limit: requestedPageLimit,
+        offset,
+      },
+      args.authToken,
+      args.fetchImpl,
+    );
+    if (!pageResult.ok || !pageResult.payload) {
+      return {
+        serverUrl: pageResult.serverUrl,
+        ok: false,
+        items: collected,
+        error: pageResult.error ?? "unknown error",
+      };
+    }
+    if (!firstPayload) firstPayload = pageResult.payload;
+    const rawData = getTableQueryRawData(pageResult.payload);
+    const livePageItems = getTableQueryItems(pageResult.payload).filter((item) => !item.deletedAt);
+
+    for (const item of livePageItems) {
+      if (typeof item.dbKey === "string" && item.dbKey) {
+        if (seenDbKeys.has(item.dbKey)) continue;
+        seenDbKeys.add(item.dbKey);
+      }
+      collected.push(item);
+      if (collected.length >= args.maxItems) break;
+    }
+
+    const reportedTotal = Number(rawData?.total);
+    if (Number.isFinite(reportedTotal) && reportedTotal >= 0) {
+      total = reportedTotal;
+    }
+    const serverAppliedLimit = Number(rawData?.limit);
+    const effectivePageLimit =
+      Number.isFinite(serverAppliedLimit) && serverAppliedLimit > 0
+        ? Math.min(requestedPageLimit, serverAppliedLimit)
+        : requestedPageLimit;
+
+    if (livePageItems.length === 0) break;
+    offset += livePageItems.length;
+    if (total !== undefined) {
+      if (offset >= total) break;
+    } else if (livePageItems.length < effectivePageLimit) {
+      break;
+    }
+  }
+
+  return {
+    serverUrl: args.serverUrl,
+    ok: true,
+    firstPayload,
+    items: collected,
+    total,
+  };
+}
+
 async function fetchTableRowsFromServer(
   serverUrl: string,
   requestBody: Record<string, unknown>,
@@ -237,10 +328,15 @@ async function fetchTableRowsFromServer(
     try {
       payload = text ? JSON.parse(text) : {};
     } catch {
-      return { serverUrl, ok: response.ok, error: text || response.statusText };
+      return {
+        serverUrl,
+        ok: false,
+        error: response.ok ? `Invalid JSON response: ${text.slice(0, 120)}` : (text || response.statusText),
+      };
     }
-    if (!response.ok || payload?.error) {
-      return { serverUrl, ok: false, error: payload?.error ?? response.statusText };
+    const payloadError = extractPayloadError(payload);
+    if (!response.ok || payloadError) {
+      return { serverUrl, ok: false, error: payloadError ?? response.statusText };
     }
     return { serverUrl, ok: true, payload };
   } catch (error) {
@@ -257,7 +353,8 @@ async function readTableCommandError(response: Response): Promise<string> {
   if (!text) return response.statusText;
   try {
     const payload = JSON.parse(text);
-    if (payload && typeof payload.error === "string") return payload.error;
+    const extracted = extractPayloadError(payload);
+    if (extracted) return extracted;
   } catch {}
   return text;
 }
@@ -377,8 +474,10 @@ export async function runTableListCommand(args: string[], deps: TableCommandDeps
   }
 
   let outputMode: OutputMode;
+  let resultLimit: ResultLimit;
   try {
     outputMode = parseOutputMode(readOption(args, "--output") || "items");
+    resultLimit = resolveResultLimit(args, DEFAULT_TABLE_LIST_LIMIT);
   } catch (error) {
     output.write(`[nolo] table list failed: ${toErrorMessage(error)}\n`);
     return 1;
@@ -395,13 +494,18 @@ export async function runTableListCommand(args: string[], deps: TableCommandDeps
     return 1;
   }
 
-  const resultLimit = resolveResultLimit(args, DEFAULT_TABLE_LIST_LIMIT);
+  const rawSpace = readOption(args, "--space") || readOption(args, "--space-id");
+  const spaceId = rawSpace ? normalizeSpaceIdInput(rawSpace) : "";
+  if (rawSpace && !spaceId) {
+    output.write(`[nolo] table list failed: invalid --space: ${rawSpace}\n`);
+    return 1;
+  }
+
   const limit = resultLimit.unlimited
     ? UNBOUNDED_CLIENT_CAP
     : Math.max(1, resultLimit.limit ?? DEFAULT_TABLE_LIST_LIMIT);
   const titleQuery = asTrimmedLowercaseString(readOption(args, "--title-query"));
   const purpose = readOption(args, "--purpose").trim();
-  const spaceId = normalizeSpaceIdInput(readOption(args, "--space") || readOption(args, "--space-id"));
   const scanLimit = titleQuery || purpose ? Math.max(limit * 5, 200) : limit;
   const serverUrl = resolveServerUrl(args, env);
 
@@ -432,15 +536,15 @@ export async function runTableListCommand(args: string[], deps: TableCommandDeps
     .sort((left: any, right: any) => getComparableUpdatedAt(right) - getComparableUpdatedAt(left));
   const hitLimit = !resultLimit.unlimited && filtered.length > limit;
   const tables = filtered.slice(0, limit).map((table: any) => ({
-      dbKey: table.dbKey ?? null,
-      tableId: table.tableId ?? null,
-      displayName: table.displayName ?? table.name ?? table.title ?? "(untitled)",
-      spaceId: table.spaceId ?? null,
-      tenantId: table.tenantId ?? null,
-      columnCount: Array.isArray(table.columns) ? table.columns.length : 0,
-      createdAt: table.createdAt ?? null,
-      updatedAt: table.updatedAt ?? table.updated_at ?? null,
-    }));
+    dbKey: table.dbKey ?? null,
+    tableId: table.tableId ?? null,
+    displayName: table.displayName ?? table.name ?? table.title ?? "(untitled)",
+    spaceId: table.spaceId ?? null,
+    tenantId: table.tenantId ?? null,
+    columnCount: Array.isArray(table.columns) ? table.columns.length : 0,
+    createdAt: table.createdAt ?? null,
+    updatedAt: table.updatedAt ?? table.updated_at ?? null,
+  }));
 
   const envelope = {
     success: true,
@@ -468,8 +572,9 @@ async function readJsonResponse(response: Response) {
     if (!response.ok) throw new Error(text || response.statusText);
     return text;
   }
-  if (!response.ok || payload?.error) {
-    throw new Error(payload?.error ?? response.statusText);
+  const payloadError = extractPayloadError(payload);
+  if (!response.ok || payloadError) {
+    throw new Error(payloadError ?? response.statusText);
   }
   return payload;
 }
@@ -537,16 +642,34 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
     return 0;
   }
 
+  const hasSingleRowShortcut = Boolean(readOption(args, "--row") || readOption(args, "--row-id") || readOption(args, "--row-dbkey"));
+  const defaultQueryLimit = hasSingleRowShortcut ? 1 : DEFAULT_TABLE_QUERY_LIMIT;
+
   let outputMode: OutputMode;
   let columns: string[] | undefined;
   let filters: Record<string, unknown> | undefined;
+  let resultLimit: ResultLimit;
+  let requestedOffset: number;
   try {
     outputMode = parseOutputMode(readOption(args, "--output"));
-    columns = parseJsonOption<string[]>(args, "--columns");
-    filters = mergeQueryShortcutFilters(
-      args,
-      parseJsonOptionAlias<Record<string, unknown>>(args, "--filters", "--filter")
-    );
+    const parsedColumns = parseJsonOption<unknown>(args, "--columns");
+    if (parsedColumns !== undefined) {
+      if (!Array.isArray(parsedColumns) || !parsedColumns.every((c) => typeof c === "string")) {
+        throw new Error("--columns must be a JSON array of strings.");
+      }
+      columns = parsedColumns;
+    }
+    const parsedFilters = parseJsonOptionAlias<unknown>(args, "--filters", "--filter");
+    if (parsedFilters !== undefined && !isRecord(parsedFilters)) {
+      throw new Error("--filters must be a JSON object.");
+    }
+    filters = mergeQueryShortcutFilters(args, parsedFilters as Record<string, unknown> | undefined);
+    resultLimit = resolveResultLimit(args, defaultQueryLimit);
+    const rawOffset = readOption(args, "--offset");
+    if (!rawOffset && hasFlag(args, "--offset")) {
+      throw new Error("invalid --offset: expected a non-negative integer");
+    }
+    requestedOffset = rawOffset ? parseNonNegativeInt("--offset", rawOffset) : 0;
   } catch (error) {
     output.write(`[nolo] table query failed: ${toErrorMessage(error)}\n`);
     return 1;
@@ -556,7 +679,6 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
   const authToken = resolveAuthToken(args, env);
   const tenantId = readOption(args, "--tenant-id") || tableArg.tenantId || resolveUserId(args, env, authToken);
   const tableId = tableArg.tableId;
-  const hasSingleRowShortcut = Boolean(readOption(args, "--row") || readOption(args, "--row-id") || readOption(args, "--row-dbkey"));
   if (!tenantId || !tableId) {
     output.write(usage());
     return 1;
@@ -567,16 +689,22 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
   }
 
   const serverUrl = resolveServerUrl(args, env);
-  const defaultQueryLimit = hasSingleRowShortcut ? 1 : DEFAULT_TABLE_QUERY_LIMIT;
-  const resultLimit = resolveResultLimit(args, defaultQueryLimit);
   const requestedLimit = resultLimit.unlimited
     ? UNBOUNDED_CLIENT_CAP
     : Math.max(1, resultLimit.limit ?? defaultQueryLimit);
-  const requestedOffset = Math.max(0, Math.floor(Number(readOption(args, "--offset") || 0) || 0));
   const sortBy = readOption(args, "--sort-by") || "updatedAt";
-  const sortOrder = readOption(args, "--sort-order") === "asc" ? "asc" : "desc";
+  const sortOrderRaw = readOption(args, "--sort-order").trim().toLowerCase();
+  if (sortOrderRaw && sortOrderRaw !== "asc" && sortOrderRaw !== "desc") {
+    output.write(`[nolo] table query failed: --sort-order must be asc or desc; got ${readOption(args, "--sort-order")}\n`);
+    return 1;
+  }
+  if (!sortOrderRaw && hasFlag(args, "--sort-order")) {
+    output.write("[nolo] table query failed: --sort-order must be asc or desc.\n");
+    return 1;
+  }
+  const sortOrder = sortOrderRaw === "asc" ? "asc" : "desc";
 
-  const requestBody: Record<string, unknown> = {
+  const baseRequestBody: Record<string, unknown> = {
     tenantId,
     tableId,
     filters: filters ?? {},
@@ -586,30 +714,33 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
     sortOrder,
     includeDeleted: true,
     envelope: "table-sync-v1",
-    limit: requestedLimit,
-    offset: requestedOffset,
   };
 
-  const result = await fetchTableRowsFromServer(serverUrl, requestBody, authToken, fetchImpl);
-  if (!result.ok || !result.payload) {
-    output.write(`[nolo] table query failed: ${result.serverUrl}: ${result.error ?? "unknown error"}\n`);
+  const paged = await fetchPaginatedTableRows({
+    serverUrl,
+    baseRequestBody,
+    authToken,
+    fetchImpl,
+    startOffset: requestedOffset,
+    maxItems: requestedLimit,
+  });
+  if (!paged.ok || !paged.firstPayload) {
+    output.write(`[nolo] table query failed: ${paged.serverUrl}: ${paged.error ?? "unknown error"}\n`);
     return 1;
   }
 
   // Client-side cap even if the server over-returns (defense in depth / mock safety).
-  const live = getTableQueryItems(result.payload).filter((item) => !item.deletedAt);
-  const fetchedBeforeSlice = live.length;
   const mergedItems = resultLimit.unlimited
-    ? live.slice(0, UNBOUNDED_CLIENT_CAP)
-    : live.slice(0, requestedLimit);
+    ? paged.items.slice(0, UNBOUNDED_CLIENT_CAP)
+    : paged.items.slice(0, requestedLimit);
 
-  // Treat as truncated when the server returned more than we emit, or when we filled
-  // the exact limit (more may exist server-side). Metadata is only attached on hit to keep
-  // small-result JSON shapes stable for existing scripts/tests.
+  // Use authoritative server `total` when present so exact-boundary final pages
+  // are not misreported as truncated; otherwise fall back to limit-hit detection.
   const hitLimit =
     !resultLimit.unlimited &&
-    (fetchedBeforeSlice > mergedItems.length ||
-      (mergedItems.length >= requestedLimit && requestedLimit > 0));
+    (paged.total !== undefined
+      ? requestedOffset + mergedItems.length < paged.total
+      : mergedItems.length >= requestedLimit && requestedLimit > 0);
 
   const truncationFields = hitLimit
     ? {
@@ -622,7 +753,7 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
 
   // Strip `deletedItems` before output so tombstones never leak into query output.
   const singleRawData = (() => {
-    const raw = getTableQueryRawData(result.payload);
+    const raw = getTableQueryRawData(paged.firstPayload);
     if (!raw || typeof raw !== "object") return raw;
     const { deletedItems: _deletedItems, ...rest } = raw as Record<string, unknown>;
     return rest;
@@ -636,9 +767,9 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
         }
       : { items: mergedItems, ...truncationFields };
   const envelope =
-    result.payload && typeof result.payload === "object"
+    paged.firstPayload && typeof paged.firstPayload === "object"
       ? {
-          ...result.payload,
+          ...paged.firstPayload,
           rawData,
           ...truncationFields,
         }
@@ -651,6 +782,7 @@ export async function runTableQueryCommand(args: string[], deps: TableCommandDep
   });
   return 0;
 }
+
 export async function runTableDeleteRowsCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
   const output = deps.output ?? process.stdout;
@@ -685,8 +817,9 @@ export async function runTableDeleteRowsCommand(args: string[], deps: TableComma
   }
 
   let deletionSpec: Array<{ dbKey: string; source: string }> | undefined;
+  let filtersRaw: Record<string, unknown> | undefined;
   try {
-    const rowIds = parseJsonOption<string[]>(args, "--row-ids");
+    const rowIds = parseJsonOption<unknown>(args, "--row-ids");
     if (rowIds !== undefined) {
       if (!Array.isArray(rowIds) || rowIds.length === 0 || !rowIds.every((id) => typeof id === "string")) {
         throw new Error("--row-ids must be a non-empty JSON array of strings.");
@@ -695,91 +828,67 @@ export async function runTableDeleteRowsCommand(args: string[], deps: TableComma
         dbKey: `row-${tenantId}-${tableId}-${rowId}`,
         source: `--row-ids:${rowId}`,
       }));
+    } else {
+      const rowDbKeys = parseJsonOption<unknown>(args, "--row-dbkeys");
+      if (rowDbKeys !== undefined) {
+        if (!Array.isArray(rowDbKeys) || rowDbKeys.length === 0 || !rowDbKeys.every((k) => typeof k === "string")) {
+          throw new Error("--row-dbkeys must be a non-empty JSON array of strings.");
+        }
+        deletionSpec = rowDbKeys.map((dbKey) => ({ dbKey, source: "--row-dbkeys" }));
+      } else {
+        const parsedFilters = parseJsonOptionAlias<unknown>(args, "--filters", "--filter");
+        if (parsedFilters !== undefined) {
+          if (!isRecord(parsedFilters)) {
+            throw new Error("--filters must be a JSON object.");
+          }
+          filtersRaw = parsedFilters;
+        }
+      }
     }
   } catch (error) {
     output.write(`[nolo] table delete-rows failed: ${toErrorMessage(error)}\n`);
     return 1;
   }
 
-  if (!deletionSpec) {
-    try {
-      const rowDbKeys = parseJsonOption<string[]>(args, "--row-dbkeys");
-      if (rowDbKeys !== undefined) {
-        if (!Array.isArray(rowDbKeys) || rowDbKeys.length === 0 || !rowDbKeys.every((k) => typeof k === "string")) {
-          throw new Error("--row-dbkeys must be a non-empty JSON array of strings.");
-        }
-        deletionSpec = rowDbKeys.map((dbKey) => ({ dbKey, source: "--row-dbkeys" }));
-      }
-    } catch (error) {
-      output.write(`[nolo] table delete-rows failed: ${toErrorMessage(error)}\n`);
-      return 1;
-    }
-  }
-
   const serverUrl = resolveServerUrl(args, env);
 
-  if (!deletionSpec) {
-    const filtersRaw = parseJsonOptionAlias<Record<string, unknown>>(args, "--filters", "--filter");
-    if (filtersRaw !== undefined) {
-      const queryLimit = DELETE_ROWS_QUERY_PAGE_SIZE;
-      const matchedRows: TableQueryRow[] = [];
-      let offset = 0;
-      let total = Number.POSITIVE_INFINITY;
+  if (!deletionSpec && filtersRaw !== undefined) {
+    const paged = await fetchPaginatedTableRows({
+      serverUrl,
+      baseRequestBody: {
+        tenantId,
+        tableId,
+        filters: filtersRaw,
+        includeDeleted: true,
+        envelope: "table-sync-v1",
+      },
+      authToken,
+      fetchImpl,
+      startOffset: 0,
+      maxItems: UNBOUNDED_CLIENT_CAP,
+      pageSize: QUERY_ROWS_PAGE_SIZE,
+    });
+    if (!paged.ok) {
+      output.write(`[nolo] table delete-rows failed: query rows failed: ${paged.error ?? "unknown error"}\n`);
+      return 1;
+    }
 
-      while (offset < total) {
-        const response = await fetchImpl(`${serverUrl}/api/table/query-rows`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({
-            tenantId,
-            tableId,
-            filters: filtersRaw,
-            limit: queryLimit,
-            offset,
-            includeDeleted: true,
-            envelope: "table-sync-v1",
-          }),
-        });
-        if (!response.ok) {
-          output.write(`[nolo] table delete-rows failed: query rows failed: ${response.statusText}\n`);
-          return 1;
-        }
-        const payload = await response.json();
-        if (payload && typeof payload === "object" && "error" in payload) {
-          output.write(`[nolo] table delete-rows failed: query rows failed: ${(payload as { error?: string }).error ?? "unknown error"}\n`);
-          return 1;
-        }
-        const rawData = getTableQueryRawData(payload);
-        const items = getTableQueryItems(payload).filter((item) => !item.deletedAt);
-        matchedRows.push(...items);
-        const nextTotal = Number(rawData?.total);
-        total = Number.isFinite(nextTotal) && nextTotal >= 0
-          ? nextTotal
-          : offset + items.length;
-        if (items.length === 0) break;
-        offset += items.length;
-      }
-
-      deletionSpec = matchedRows
-        .filter((item): item is TableQueryRow & { dbKey: string } => typeof item?.dbKey === "string")
-        .map((item) => ({ dbKey: item.dbKey, source: "--filters" }));
-      if (deletionSpec.length === 0) {
-        output.write(`${JSON.stringify({ ok: true, deleted: 0, results: [] })}\n`);
-        return 0;
-      }
-      if (!hasFlag(args, "--yes")) {
-        output.write(`${JSON.stringify({ ok: true, dryRun: true, wouldDelete: deletionSpec.length, dbKeys: deletionSpec.map((s) => s.dbKey) })}\n`);
-        output.write("Dry-run only. Re-run with --yes to delete these rows.\n");
-        return 0;
-      }
+    deletionSpec = paged.items
+      .filter((item): item is TableQueryRow & { dbKey: string } => typeof item?.dbKey === "string")
+      .map((item) => ({ dbKey: item.dbKey, source: "--filters" }));
+    if (deletionSpec.length === 0) {
+      output.write(`${JSON.stringify({ ok: true, deleted: 0, results: [] })}\n`);
+      return 0;
+    }
+    if (!hasFlag(args, "--yes")) {
+      output.write(`${JSON.stringify({ ok: true, dryRun: true, wouldDelete: deletionSpec.length, dbKeys: deletionSpec.map((s) => s.dbKey) })}\n`);
+      output.write("Dry-run only. Re-run with --yes to delete these rows.\n");
+      return 0;
     }
   }
 
   if (!deletionSpec || deletionSpec.length === 0) {
-    output.write(`[nolo] table delete-rows failed: nothing to delete; provide --row-ids, --row-dbkeys, or --filters.\n`);
+    output.write("[nolo] table delete-rows failed: nothing to delete; provide --row-ids, --row-dbkeys, or --filters.\n");
     output.write(deleteRowsUsage());
     return 1;
   }
@@ -835,17 +944,13 @@ export async function runTableDeleteRowsCommand(args: string[], deps: TableComma
     results.push(...deletionSpec.map(({ dbKey, source }) => ({ dbKey, source, ok: false, error: message })));
   }
 
-  output.write(`${JSON.stringify({ ok: true, deleted: results.filter((r) => r.ok).length, results })}\n`);
-  return results.every((r) => r.ok) ? 0 : 1;
+  const allOk = results.every((r) => r.ok);
+  output.write(`${JSON.stringify({ ok: allOk, deleted: results.filter((r) => r.ok).length, results })}\n`);
+  return allOk ? 0 : 1;
 }
 
 function parseValuesObject(flag: string, raw: string): Record<string, unknown> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`${flag} must be valid JSON: ${toErrorMessage(error)}`);
-  }
+  const parsed = parseJsonFlag(flag, raw);
   if (!isRecord(parsed)) {
     throw new Error(`${flag} must be a JSON object`);
   }
@@ -853,12 +958,7 @@ function parseValuesObject(flag: string, raw: string): Record<string, unknown> {
 }
 
 function parseRowsArray(flag: string, raw: string): Array<Record<string, unknown>> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`${flag} must be valid JSON: ${toErrorMessage(error)}`);
-  }
+  const parsed = parseJsonFlag(flag, raw);
   if (!Array.isArray(parsed) || parsed.length === 0) {
     throw new Error(`${flag} must be a non-empty JSON array`);
   }
@@ -881,6 +981,18 @@ function parseUpdatesArray(flag: string, raw: string): Array<Record<string, unkn
   return updates;
 }
 
+function parseNonEmptyStringArray(flag: string, raw: string): string[] {
+  const parsed = parseJsonFlag(flag, raw);
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length === 0 ||
+    !parsed.every((value) => typeof value === "string" && value.trim().length > 0)
+  ) {
+    throw new Error(`${flag} must be a non-empty JSON array of strings.`);
+  }
+  return [...new Set(parsed.map((value) => value.trim()))];
+}
+
 function resolveRowTarget(raw: string | undefined): { rowId?: string; rowDbKey?: string } {
   if (!raw) return {};
   const trimmed = raw.trim();
@@ -888,8 +1000,16 @@ function resolveRowTarget(raw: string | undefined): { rowId?: string; rowDbKey?:
   return { rowId: trimmed };
 }
 
+type TableContext = {
+  authToken: string;
+  tenantId: string;
+  tableId: string;
+  serverUrl: string;
+  tableArg: { tenantId?: string; tableId?: string };
+};
+
 function resolveTableContext(args: string[], env: EnvLike, output: OutputLike):
-  | { ok: true; authToken: string; tenantId: string; tableId: string; serverUrl: string; tableArg: { tenantId?: string; tableId?: string } }
+  | ({ ok: true } & TableContext)
   | { ok: false } {
   const tableArg = parseTableArg(readOption(args, "--table"));
   const authToken = resolveAuthToken(args, env);
@@ -913,24 +1033,32 @@ async function postTableJson(
   body: Record<string, unknown>
 ): Promise<{ ok: true; payload: unknown } | { ok: false; message: string }> {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const response = await fetchImpl(`${ctx.serverUrl}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${ctx.authToken}`,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    return { ok: false, message: await readTableCommandError(response) };
-  }
-  let payload: unknown = null;
   try {
-    payload = await response.json();
-  } catch {
-    payload = null;
+    const response = await fetchImpl(`${ctx.serverUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${ctx.authToken}`,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      return { ok: false, message: await readTableCommandError(response) };
+    }
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    const payloadError = extractPayloadError(payload);
+    if (payloadError) {
+      return { ok: false, message: payloadError };
+    }
+    return { ok: true, payload };
+  } catch (error) {
+    return { ok: false, message: toErrorMessage(error) };
   }
-  return { ok: true, payload };
 }
 
 const TABLE_ADD_COLUMN_USAGE = "Usage:\n  nolo table add-column --table <tableId|metaKey> --name <columnName> [--label <label>] [--type <text|number|boolean|date|datetime|select|multi_select>] [--options <json-array>]\n\n";
@@ -941,23 +1069,6 @@ const TABLE_UPDATE_ROWS_USAGE = "Usage:\n  nolo table update-rows --table <table
 const TABLE_DELETE_ROW_USAGE = "Usage:\n  nolo table delete-row --table <tableId|metaKey> --row <rowId|rowDbKey>\n\n";
 const TABLE_PURGE_ROWS_USAGE = "Usage:\n  nolo table purge-rows --table <exact-meta-dbKey> --row-dbkeys <non-empty-json-array> [--yes] [--json]\n\n";
 const TABLE_REMOVE_ROW_FIELDS_USAGE = "Usage:\n  nolo table remove-row-fields --table <exact-meta-dbKey> --row-dbkeys <non-empty-json-array> --fields <non-empty-json-array> [--yes] [--json]\n\n";
-
-function parseNonEmptyStringArray(flag: string, raw: string): string[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`${flag} must be valid JSON: ${toErrorMessage(error)}`);
-  }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.length === 0 ||
-    !parsed.every((value) => typeof value === "string" && value.trim().length > 0)
-  ) {
-    throw new Error(`${flag} must be a non-empty JSON array of strings.`);
-  }
-  return [...new Set(parsed.map((value) => value.trim()))];
-}
 
 function readAffectedCount(payload: unknown): number {
   if (!isRecord(payload)) return 0;
@@ -984,21 +1095,33 @@ async function runExactTableMaintenanceCommand(input: {
     return 0;
   }
 
-  const tableDbKey = readOption(input.args, "--table").trim();
-  if (!tableDbKey || !tableDbKey.startsWith("meta-")) {
-    output.write(`[nolo] table ${input.action} failed: --table must be an exact table dbKey beginning with "meta-".\n${input.usage}`);
+  const outputOpt = readOption(input.args, "--output").trim();
+  const wantJson = hasFlag(input.args, "--json") || outputOpt === "json";
+  const fail = (message: string, includeUsage = false): number => {
+    if (wantJson) {
+      output.write(`${JSON.stringify({ ok: false, error: message })}\n`);
+    } else {
+      output.write(`[nolo] table ${input.action} failed: ${message}\n${includeUsage ? input.usage : ""}`);
+    }
     return 1;
+  };
+
+  if (outputOpt && outputOpt !== "json" && outputOpt !== "text") {
+    return fail(`--output must be json or text; got ${outputOpt}`, true);
+  }
+  const tableDbKey = readOption(input.args, "--table").trim();
+  const parsedMaintTable = parseTableArg(tableDbKey);
+  if (!tableDbKey || !tableDbKey.startsWith("meta-") || !parsedMaintTable.tenantId || !parsedMaintTable.tableId) {
+    return fail('--table must be an exact table dbKey beginning with "meta-".', true);
   }
   const authToken = resolveAuthToken(input.args, env);
   if (!authToken) {
-    output.write(`[nolo] table ${input.action} failed: AUTH_TOKEN is required.\n`);
-    return 1;
+    return fail("AUTH_TOKEN is required.");
   }
 
   const rowDbKeysRaw = readOption(input.args, "--row-dbkeys");
   if (!rowDbKeysRaw) {
-    output.write(`[nolo] table ${input.action} failed: --row-dbkeys is required.\n${input.usage}`);
-    return 1;
+    return fail("--row-dbkeys is required.", true);
   }
 
   let rowDbKeys: string[];
@@ -1013,14 +1136,12 @@ async function runExactTableMaintenanceCommand(input: {
     if (input.requireFields) {
       const fieldsRaw = readOption(input.args, "--fields");
       if (!fieldsRaw) {
-        output.write(`[nolo] table ${input.action} failed: --fields is required.\n${input.usage}`);
-        return 1;
+        return fail("--fields is required.", true);
       }
       fields = parseNonEmptyStringArray("--fields", fieldsRaw);
     }
   } catch (error) {
-    output.write(`[nolo] table ${input.action} failed: ${toErrorMessage(error)}\n${input.usage}`);
-    return 1;
+    return fail(toErrorMessage(error), true);
   }
 
   const execute = hasFlag(input.args, "--yes");
@@ -1038,11 +1159,10 @@ async function runExactTableMaintenanceCommand(input: {
     body
   );
   if (!result.ok) {
-    output.write(`[nolo] table ${input.action} failed: ${result.message}\n`);
-    return 1;
+    return fail(result.message);
   }
 
-  if (hasFlag(input.args, "--json") || readOption(input.args, "--output") === "json") {
+  if (wantJson) {
     output.write(`${JSON.stringify(result.payload)}\n`);
     return 0;
   }
@@ -1073,217 +1193,140 @@ export async function runTableRemoveRowFieldsCommand(args: string[], deps: Table
   });
 }
 
-export async function runTableAddColumnCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
-  const output = deps.output ?? process.stdout;
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
-    output.write(TABLE_ADD_COLUMN_USAGE);
+async function runTableMutationCommand(input: {
+  args: string[];
+  deps: TableCommandDeps;
+  action: string;
+  path: string;
+  usage: string;
+  buildBody: (ctx: TableContext) => Record<string, unknown>;
+}): Promise<number> {
+  const env = input.deps.env ?? process.env;
+  const output = input.deps.output ?? process.stdout;
+  if (hasFlag(input.args, "--help") || hasFlag(input.args, "-h")) {
+    output.write(input.usage);
     return 0;
   }
-  const ctx = resolveTableContext(args, env, output);
+  const ctx = resolveTableContext(input.args, env, output);
   if (!ctx.ok) {
-    output.write(TABLE_ADD_COLUMN_USAGE);
+    output.write(input.usage);
     return 1;
   }
-  const name = readOption(args, "--name").trim();
-  if (!name) {
-    output.write(`[nolo] table add-column failed: --name is required.\n${TABLE_ADD_COLUMN_USAGE}`);
+  let body: Record<string, unknown>;
+  try {
+    body = input.buildBody(ctx);
+  } catch (error) {
+    output.write(`[nolo] table ${input.action} failed: ${toErrorMessage(error)}\n${input.usage}`);
     return 1;
   }
-  const body: Record<string, unknown> = {
-    tenantId: ctx.tenantId,
-    tableId: ctx.tableId,
-    name,
-  };
-  const label = readOption(args, "--label").trim();
-  if (label) body.label = label;
-  const type = readOption(args, "--type").trim();
-  if (type) body.type = type;
-  const optionsRaw = readOption(args, "--options");
-  if (optionsRaw) {
-    let optionsParsed: unknown;
-    try {
-      optionsParsed = JSON.parse(optionsRaw);
-    } catch (error) {
-      output.write(`[nolo] table add-column failed: --options must be valid JSON: ${toErrorMessage(error)}\n`);
-      return 1;
-    }
-    if (!Array.isArray(optionsParsed)) {
-      output.write(`[nolo] table add-column failed: --options must be a JSON array.\n`);
-      return 1;
-    }
-    body.options = optionsParsed;
-  }
-  const result = await postTableJson(deps, ctx, "/api/table/add-column", body);
+  const result = await postTableJson(input.deps, ctx, input.path, body);
   if (!result.ok) {
-    output.write(`[nolo] table add-column failed: ${result.message}\n`);
+    output.write(`[nolo] table ${input.action} failed: ${result.message}\n`);
     return 1;
   }
-  output.write(`${JSON.stringify({ ok: true, action: "add-column", result: result.payload })}\n`);
+  output.write(`${JSON.stringify({ ok: true, action: input.action, result: result.payload })}\n`);
   return 0;
+}
+
+export async function runTableAddColumnCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
+  return runTableMutationCommand({
+    args,
+    deps,
+    action: "add-column",
+    path: "/api/table/add-column",
+    usage: TABLE_ADD_COLUMN_USAGE,
+    buildBody: (ctx) => {
+      const name = readOption(args, "--name").trim();
+      if (!name) throw new Error("--name is required.");
+      const body: Record<string, unknown> = { tenantId: ctx.tenantId, tableId: ctx.tableId, name };
+      const label = readOption(args, "--label").trim();
+      if (label) body.label = label;
+      const type = readOption(args, "--type").trim();
+      if (type) body.type = type;
+      const optionsRaw = readOption(args, "--options");
+      if (optionsRaw) {
+        const optionsParsed = parseJsonFlag("--options", optionsRaw);
+        if (!Array.isArray(optionsParsed)) throw new Error("--options must be a JSON array.");
+        body.options = optionsParsed;
+      }
+      return body;
+    },
+  });
 }
 
 export async function runTableAddRowCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
-  const output = deps.output ?? process.stdout;
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
-    output.write(TABLE_ADD_ROW_USAGE);
-    return 0;
-  }
-  const ctx = resolveTableContext(args, env, output);
-  if (!ctx.ok) {
-    output.write(TABLE_ADD_ROW_USAGE);
-    return 1;
-  }
-  const valuesRaw = readOption(args, "--values");
-  if (!valuesRaw) {
-    output.write(`[nolo] table add-row failed: --values is required.\n${TABLE_ADD_ROW_USAGE}`);
-    return 1;
-  }
-  let values: Record<string, unknown>;
-  try {
-    values = parseValuesObject("--values", valuesRaw);
-  } catch (error) {
-    output.write(`[nolo] table add-row failed: ${toErrorMessage(error)}\n${TABLE_ADD_ROW_USAGE}`);
-    return 1;
-  }
-  const result = await postTableJson(deps, ctx, "/api/table/add-row", { tenantId: ctx.tenantId, tableId: ctx.tableId, values });
-  if (!result.ok) {
-    output.write(`[nolo] table add-row failed: ${result.message}\n`);
-    return 1;
-  }
-  output.write(`${JSON.stringify({ ok: true, action: "add-row", result: result.payload })}\n`);
-  return 0;
+  return runTableMutationCommand({
+    args,
+    deps,
+    action: "add-row",
+    path: "/api/table/add-row",
+    usage: TABLE_ADD_ROW_USAGE,
+    buildBody: (ctx) => {
+      const valuesRaw = readOption(args, "--values");
+      if (!valuesRaw) throw new Error("--values is required.");
+      return { tenantId: ctx.tenantId, tableId: ctx.tableId, values: parseValuesObject("--values", valuesRaw) };
+    },
+  });
 }
 
 export async function runTableAddRowsCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
-  const output = deps.output ?? process.stdout;
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
-    output.write(TABLE_ADD_ROWS_USAGE);
-    return 0;
-  }
-  const ctx = resolveTableContext(args, env, output);
-  if (!ctx.ok) {
-    output.write(TABLE_ADD_ROWS_USAGE);
-    return 1;
-  }
-  const rowsRaw = readOption(args, "--rows");
-  if (!rowsRaw) {
-    output.write(`[nolo] table add-rows failed: --rows is required.\n${TABLE_ADD_ROWS_USAGE}`);
-    return 1;
-  }
-  let rows: Array<Record<string, unknown>>;
-  try {
-    rows = parseRowsArray("--rows", rowsRaw);
-  } catch (error) {
-    output.write(`[nolo] table add-rows failed: ${toErrorMessage(error)}\n${TABLE_ADD_ROWS_USAGE}`);
-    return 1;
-  }
-  const result = await postTableJson(deps, ctx, "/api/table/add-rows", { tenantId: ctx.tenantId, tableId: ctx.tableId, rows });
-  if (!result.ok) {
-    output.write(`[nolo] table add-rows failed: ${result.message}\n`);
-    return 1;
-  }
-  output.write(`${JSON.stringify({ ok: true, action: "add-rows", result: result.payload })}\n`);
-  return 0;
+  return runTableMutationCommand({
+    args,
+    deps,
+    action: "add-rows",
+    path: "/api/table/add-rows",
+    usage: TABLE_ADD_ROWS_USAGE,
+    buildBody: (ctx) => {
+      const rowsRaw = readOption(args, "--rows");
+      if (!rowsRaw) throw new Error("--rows is required.");
+      return { tenantId: ctx.tenantId, tableId: ctx.tableId, rows: parseRowsArray("--rows", rowsRaw) };
+    },
+  });
 }
 
 export async function runTableUpdateRowCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
-  const output = deps.output ?? process.stdout;
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
-    output.write(TABLE_UPDATE_ROW_USAGE);
-    return 0;
-  }
-  const ctx = resolveTableContext(args, env, output);
-  if (!ctx.ok) {
-    output.write(TABLE_UPDATE_ROW_USAGE);
-    return 1;
-  }
-  const rowRaw = readOption(args, "--row");
-  const target = resolveRowTarget(rowRaw);
-  if (!target.rowId && !target.rowDbKey) {
-    output.write(`[nolo] table update-row failed: --row is required (rowId or row dbKey).\n${TABLE_UPDATE_ROW_USAGE}`);
-    return 1;
-  }
-  const changesRaw = readOption(args, "--changes");
-  if (!changesRaw) {
-    output.write(`[nolo] table update-row failed: --changes is required.\n${TABLE_UPDATE_ROW_USAGE}`);
-    return 1;
-  }
-  let changes: Record<string, unknown>;
-  try {
-    changes = parseValuesObject("--changes", changesRaw);
-  } catch (error) {
-    output.write(`[nolo] table update-row failed: ${toErrorMessage(error)}\n${TABLE_UPDATE_ROW_USAGE}`);
-    return 1;
-  }
-  const result = await postTableJson(deps, ctx, "/api/table/update-row", { tenantId: ctx.tenantId, tableId: ctx.tableId, ...target, changes });
-  if (!result.ok) {
-    output.write(`[nolo] table update-row failed: ${result.message}\n`);
-    return 1;
-  }
-  output.write(`${JSON.stringify({ ok: true, action: "update-row", result: result.payload })}\n`);
-  return 0;
+  return runTableMutationCommand({
+    args,
+    deps,
+    action: "update-row",
+    path: "/api/table/update-row",
+    usage: TABLE_UPDATE_ROW_USAGE,
+    buildBody: (ctx) => {
+      const target = resolveRowTarget(readOption(args, "--row"));
+      if (!target.rowId && !target.rowDbKey) throw new Error("--row is required (rowId or row dbKey).");
+      const changesRaw = readOption(args, "--changes");
+      if (!changesRaw) throw new Error("--changes is required.");
+      return { tenantId: ctx.tenantId, tableId: ctx.tableId, ...target, changes: parseValuesObject("--changes", changesRaw) };
+    },
+  });
 }
 
 export async function runTableUpdateRowsCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
-  const output = deps.output ?? process.stdout;
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
-    output.write(TABLE_UPDATE_ROWS_USAGE);
-    return 0;
-  }
-  const ctx = resolveTableContext(args, env, output);
-  if (!ctx.ok) {
-    output.write(TABLE_UPDATE_ROWS_USAGE);
-    return 1;
-  }
-  const updatesRaw = readOption(args, "--updates");
-  if (!updatesRaw) {
-    output.write(`[nolo] table update-rows failed: --updates is required.\n${TABLE_UPDATE_ROWS_USAGE}`);
-    return 1;
-  }
-  let updates: Array<Record<string, unknown>>;
-  try {
-    updates = parseUpdatesArray("--updates", updatesRaw);
-  } catch (error) {
-    output.write(`[nolo] table update-rows failed: ${toErrorMessage(error)}\n${TABLE_UPDATE_ROWS_USAGE}`);
-    return 1;
-  }
-  const result = await postTableJson(deps, ctx, "/api/table/update-rows", { tenantId: ctx.tenantId, tableId: ctx.tableId, updates });
-  if (!result.ok) {
-    output.write(`[nolo] table update-rows failed: ${result.message}\n`);
-    return 1;
-  }
-  output.write(`${JSON.stringify({ ok: true, action: "update-rows", result: result.payload })}\n`);
-  return 0;
+  return runTableMutationCommand({
+    args,
+    deps,
+    action: "update-rows",
+    path: "/api/table/update-rows",
+    usage: TABLE_UPDATE_ROWS_USAGE,
+    buildBody: (ctx) => {
+      const updatesRaw = readOption(args, "--updates");
+      if (!updatesRaw) throw new Error("--updates is required.");
+      return { tenantId: ctx.tenantId, tableId: ctx.tableId, updates: parseUpdatesArray("--updates", updatesRaw) };
+    },
+  });
 }
 
 export async function runTableDeleteRowCommand(args: string[], deps: TableCommandDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
-  const output = deps.output ?? process.stdout;
-  if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
-    output.write(TABLE_DELETE_ROW_USAGE);
-    return 0;
-  }
-  const ctx = resolveTableContext(args, env, output);
-  if (!ctx.ok) {
-    output.write(TABLE_DELETE_ROW_USAGE);
-    return 1;
-  }
-  const rowRaw = readOption(args, "--row");
-  const target = resolveRowTarget(rowRaw);
-  if (!target.rowId && !target.rowDbKey) {
-    output.write(`[nolo] table delete-row failed: --row is required (rowId or row dbKey).\n${TABLE_DELETE_ROW_USAGE}`);
-    return 1;
-  }
-  const result = await postTableJson(deps, ctx, "/api/table/delete-row", { tenantId: ctx.tenantId, tableId: ctx.tableId, ...target });
-  if (!result.ok) {
-    output.write(`[nolo] table delete-row failed: ${result.message}\n`);
-    return 1;
-  }
-  output.write(`${JSON.stringify({ ok: true, action: "delete-row", result: result.payload })}\n`);
-  return 0;
+  return runTableMutationCommand({
+    args,
+    deps,
+    action: "delete-row",
+    path: "/api/table/delete-row",
+    usage: TABLE_DELETE_ROW_USAGE,
+    buildBody: (ctx) => {
+      const target = resolveRowTarget(readOption(args, "--row"));
+      if (!target.rowId && !target.rowDbKey) throw new Error("--row is required (rowId or row dbKey).");
+      return { tenantId: ctx.tenantId, tableId: ctx.tableId, ...target };
+    },
+  });
 }

@@ -37,7 +37,8 @@ export function isMarketListedSkill(slug: string | null | undefined): boolean {
 const SEARCH_FIRST_OPTIONAL_SKILLS = new Set(["caveman", "mihome-assistant", "android-adb"]);
 
 export function isOptionalSkillShownByDefault(slug: string, needsManagement: boolean): boolean {
-  return isMarketListedSkill(slug) && (needsManagement || !SEARCH_FIRST_OPTIONAL_SKILLS.has(slug));
+  const normalized = typeof slug === "string" ? slug.trim() : "";
+  return isMarketListedSkill(normalized) && (needsManagement || !SEARCH_FIRST_OPTIONAL_SKILLS.has(normalized));
 }
 
 export type SkillDirectoryFilter = {
@@ -59,7 +60,9 @@ export interface SkillDependencies {
  * 基于审定的 RECOMMENDED_USER_SKILL_SLUGS，推荐仅用于 UI 推荐/排序，不决定可启用性。
  */
 export function isRecommendedPromptSkill(slug: string): boolean {
-  return (RECOMMENDED_USER_SKILL_SLUGS as readonly string[]).includes(slug);
+  return (RECOMMENDED_USER_SKILL_SLUGS as readonly string[]).includes(
+    typeof slug === "string" ? slug.trim() : "",
+  );
 }
 
 /**
@@ -100,7 +103,6 @@ export function resolveDirectorySkill(
   return list.find((entry) => {
     if (entry.slug === raw || entry.skillId === raw) return true;
     if (entry.config?.id === raw) return true;
-    if (raw.startsWith("page-") && raw.endsWith(`-${entry.skillId}`)) return true;
     if (raw.endsWith(`-${entry.skillId}`)) return true;
     return false;
   });

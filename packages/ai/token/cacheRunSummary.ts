@@ -79,21 +79,26 @@ export const computeCacheHitRatio = (
 ): number | null => {
   if (cachedTokens === null) return null;
   if (!Number.isFinite(inputTokens) || inputTokens <= 0) return 0;
-  return Math.round((cachedTokens / inputTokens) * 10000) / 10000;
+  if (!Number.isFinite(cachedTokens)) return 0;
+  const clampedCached = Math.min(Math.max(0, cachedTokens), inputTokens);
+  return Math.round((clampedCached / inputTokens) * 10000) / 10000;
 };
 
 const withRatio = (
   inputTokens: number,
   cachedTokens: number | null,
   outputTokens?: number,
-): CacheRunUsageSummary => ({
-  input_tokens: inputTokens,
-  cached_tokens: cachedTokens,
-  cache_hit_ratio: computeCacheHitRatio(inputTokens, cachedTokens),
-  ...(typeof outputTokens === "number" && Number.isFinite(outputTokens)
-    ? { output_tokens: Math.max(0, Math.floor(outputTokens)) }
-    : {}),
-});
+): CacheRunUsageSummary => {
+  const safeInput = finiteCount(inputTokens) ?? 0;
+  const safeCached = cachedTokens === null ? null : (finiteCount(cachedTokens) ?? 0);
+  const safeOutput = finiteCount(outputTokens);
+  return {
+    input_tokens: safeInput,
+    cached_tokens: safeCached,
+    cache_hit_ratio: computeCacheHitRatio(safeInput, safeCached),
+    ...(safeOutput !== undefined ? { output_tokens: safeOutput } : {}),
+  };
+};
 
 /**
  * 单次 provider 调用的 usage → 汇总片段。空对象/非对象返回 `undefined`
@@ -158,17 +163,19 @@ export const mergeCacheUsageSummaries = (
 ): CacheRunUsageSummary | undefined => {
   if (!left) return right;
   if (!right) return left;
-  const inputTokens = left.input_tokens + right.input_tokens;
+  const inputTokens = (finiteCount(left.input_tokens) ?? 0) + (finiteCount(right.input_tokens) ?? 0);
+  const leftCached = left.cached_tokens === null ? null : (finiteCount(left.cached_tokens) ?? 0);
+  const rightCached = right.cached_tokens === null ? null : (finiteCount(right.cached_tokens) ?? 0);
   const cachedTokens =
-    left.cached_tokens === null || right.cached_tokens === null
+    leftCached === null || rightCached === null
       ? null
-      : left.cached_tokens + right.cached_tokens;
+      : leftCached + rightCached;
   // 输出量同口径：任一侧未知则只有已知的一侧（都不写就整体省略）。
+  const leftOutput = finiteCount(left.output_tokens);
+  const rightOutput = finiteCount(right.output_tokens);
   const outputTokens =
-    typeof left.output_tokens === "number" && typeof right.output_tokens === "number"
-      ? left.output_tokens + right.output_tokens
-      : typeof left.output_tokens === "number"
-        ? left.output_tokens
-        : right.output_tokens;
+    leftOutput !== undefined && rightOutput !== undefined
+      ? leftOutput + rightOutput
+      : leftOutput ?? rightOutput;
   return withRatio(inputTokens, cachedTokens, outputTokens);
 };

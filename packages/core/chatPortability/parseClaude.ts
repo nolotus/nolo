@@ -1,9 +1,10 @@
-import type {
-  ImportParseResult,
-  ParseWarning,
-  PortableAttachmentNote,
-  PortableConversation,
-  PortableMessage,
+import {
+  parseConversationJsonChunks,
+  type ImportParseResult,
+  type ParseWarning,
+  type PortableAttachmentNote,
+  type PortableConversation,
+  type PortableMessage,
 } from "./types";
 
 interface ClaudeContentBlock {
@@ -213,45 +214,22 @@ export function parseClaudeJsonTexts(
   projectJsonTexts: readonly string[] = [],
 ): ImportParseResult {
   const projectNames = buildProjectNameMap(projectJsonTexts);
-  const conversations: PortableConversation[] = [];
-  const warnings: ParseWarning[] = [];
-  const seenExternalIds = new Set<string>();
-
-  for (let i = 0; i < conversationJsonTexts.length; i += 1) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(conversationJsonTexts[i]);
-    } catch {
-      warnings.push({
-        code: "INVALID_JSON",
-        file: `conversations[${i}]`,
-        message: `Failed to parse Claude JSON chunk #${i}`,
-      });
-      continue;
-    }
-
-    if (!Array.isArray(parsed)) {
-      warnings.push({
-        code: "INVALID_JSON",
-        file: `conversations[${i}]`,
-        message: `Expected JSON array in Claude chunk #${i}`,
-      });
-      continue;
-    }
-
-    for (const item of parsed) {
-      const conv = parseClaudeConversation(item as ClaudeRawConversation, projectNames, warnings);
-      if (!conv) continue;
-      if (seenExternalIds.has(conv.externalId)) continue;
-      seenExternalIds.add(conv.externalId);
-      conversations.push(conv);
-    }
-  }
-
-  return {
+  return parseConversationJsonChunks<ClaudeRawConversation>({
     source: "claude",
-    conversations,
-    memories: [],
-    warnings,
-  };
+    jsonTexts: conversationJsonTexts,
+    filePrefix: "conversations",
+    label: "Claude",
+    extractEntries: (parsed, i, warnings) => {
+      if (!Array.isArray(parsed)) {
+        warnings.push({
+          code: "INVALID_JSON",
+          file: `conversations[${i}]`,
+          message: `Expected JSON array in Claude chunk #${i}`,
+        });
+        return [];
+      }
+      return parsed as ClaudeRawConversation[];
+    },
+    parseEntry: (item, warnings) => parseClaudeConversation(item, projectNames, warnings),
+  });
 }

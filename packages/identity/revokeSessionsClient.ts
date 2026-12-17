@@ -32,6 +32,29 @@ export interface ExecuteRevokeSessionsFlowResult {
   nextToken: string;
 }
 
+function normalizeServerOrigin(rawServer: unknown): string | null {
+  if (typeof rawServer !== "string") return null;
+  const trimmed = rawServer.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Shared client flow for session revocation and credential rotation.
  * Used identically by Web (SecuritySettings) and RN (SecuritySettingsScreen).
@@ -47,6 +70,13 @@ export async function executeRevokeSessionsFlow(
     throw new Error("revoke_failed");
   }
 
+  const serverBase = normalizeServerOrigin(input.server);
+  const currentToken =
+    typeof input.currentToken === "string" ? input.currentToken.trim() : "";
+  if (!serverBase || !currentToken || /[\r\n\0]/.test(currentToken)) {
+    throw new Error("revoke_failed");
+  }
+
   const encryptionKey = await hashPasswordV1(input.password);
   const { publicKey, secretKey } = generateKeyPairFromSeedV1(
     input.user.username + encryptionKey + input.locale
@@ -56,10 +86,12 @@ export async function executeRevokeSessionsFlow(
     throw new Error("wrong_password");
   }
 
-  const currentTokenPayload = parseToken(input.currentToken);
+  const currentTokenPayload = parseToken(currentToken);
   const currentTokenVersion =
-    typeof currentTokenPayload?.tokenVersion === "number"
-      ? Math.max(0, Math.floor(currentTokenPayload.tokenVersion))
+    typeof currentTokenPayload?.tokenVersion === "number" &&
+    Number.isSafeInteger(currentTokenPayload.tokenVersion) &&
+    currentTokenPayload.tokenVersion >= 0
+      ? currentTokenPayload.tokenVersion
       : 0;
 
   const verificationToken = signToken(
@@ -74,12 +106,12 @@ export async function executeRevokeSessionsFlow(
 
   const fetcher = input.fetchImpl ?? fetch;
   const response = await fetcher(
-    `${input.server}${authRoutes.users.sessionRevoke.createPath()}`,
+    `${serverBase}${authRoutes.users.sessionRevoke.createPath()}`,
     {
       method: authRoutes.users.sessionRevoke.method,
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${input.currentToken}`,
+        Authorization: `Bearer ${currentToken}`,
       },
       body: JSON.stringify({ verificationToken }),
     }
@@ -91,11 +123,22 @@ export async function executeRevokeSessionsFlow(
     );
   }
 
-  const data = await response.json();
-  const nextTokenVersion = Math.max(
-    0,
-    Math.floor(asOptionalFiniteNumber(data?.tokenVersion) ?? 0)
-  );
+  let data: { tokenVersion?: unknown } | null = null;
+  try {
+    data = (await response.json()) as { tokenVersion?: unknown } | null;
+  } catch {
+    throw new Error("revoke_failed");
+  }
+
+  const rawNextVersion = asOptionalFiniteNumber(data?.tokenVersion);
+  if (
+    rawNextVersion === undefined ||
+    !Number.isSafeInteger(rawNextVersion) ||
+    rawNextVersion <= currentTokenVersion
+  ) {
+    throw new Error("revoke_failed");
+  }
+  const nextTokenVersion = rawNextVersion;
 
   const nextToken = signToken(
     buildPersistentAuthTokenPayload(

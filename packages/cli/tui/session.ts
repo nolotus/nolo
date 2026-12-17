@@ -10,7 +10,7 @@ import type { TuiInputResult, TuiState } from "./sessionTypes";
 import type { ConversationLinksTarget } from "./conversationLinks";
 import { handleTuiInput as handleBaseTuiInput } from "./sessionDispatch";
 import { resolveTuiLearnReviewPrompt } from "./learnPrompt";
-import { resolveAgentContextWindow } from "../client/tokenUsage";
+import { resolveAgentContextWindow, resolveAgentModelIdentity } from "../client/tokenUsage";
 import { estimateDefaultCliContextTokens } from "../client/estimateCliContext";
 import { TUI_RESPONSE_VIEWPORT } from "./responseViewport";
 
@@ -25,10 +25,17 @@ export function applyAgentSwitchState(
    */
   env?: Record<string, string | undefined>,
 ): TuiState {
+  const resolvedModel =
+    target.model ??
+    resolveAgentModelIdentity({
+      agentKey: target.key,
+      agentName: target.name,
+    }).model;
   return {
     ...state,
     agentName: target.name,
     agentKey: target.key,
+    agentModel: resolvedModel,
     contextWindow: resolveAgentContextWindow({ agentKey: target.key, agentName: target.name, model: target.model }),
     estimatedContextTokens: estimateDefaultCliContextTokens({
       cwd: state.cwd, agentKey: target.key, agentName: target.name,

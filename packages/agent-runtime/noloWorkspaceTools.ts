@@ -42,7 +42,6 @@ export const SERVER_ONLY_NOLO_WORKSPACE_TOOL_NAMES = [
   "cloud_probe",
   "cloud_exec",
 ] as const;
-export type ServerOnlyNoloWorkspaceToolName = typeof SERVER_ONLY_NOLO_WORKSPACE_TOOL_NAMES[number];
 
 const SERVER_ONLY_NOLO_WORKSPACE_TOOL_NAME_SET = new Set<string>(SERVER_ONLY_NOLO_WORKSPACE_TOOL_NAMES);
 
@@ -338,6 +337,16 @@ export function normalizeNoloSpaceInput(raw: string) {
   }
   return value.replace(/^space-/, "");
 }
+
+/** pin / loadSkill 身份里的 spaceId 唯一归一化真源；非法输入归为空串。 */
+export const normalizePinSpaceId = (raw: unknown): string => {
+  if (typeof raw !== "string") return "";
+  try {
+    return normalizeNoloSpaceInput(raw);
+  } catch {
+    return "";
+  }
+};
 
 export function getNoloSpaceContentKeys(spaceRecord: any) {
   const keys = new Set<string>();

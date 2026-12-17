@@ -37,8 +37,22 @@ import type { TableColumn } from "./types";
 /** 表格行在 UI 层的形状：行数据（列名 → 值）+ 稳定的 dbKey。 */
 export type TableRow = Record<string, unknown> & { dbKey: string };
 
-const isEmptyValue = (value: unknown): boolean =>
-  value === null || value === undefined || value === "";
+const isEmptyValue = (value: unknown): boolean => {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+};
+
+const toComparableFiniteNumber = (value: unknown): number => {
+  if (typeof value === "number") return value;
+  if (typeof value === "boolean") return Number(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed === "" ? Number.NaN : Number(trimmed);
+  }
+  return Number.NaN;
+};
 
 /**
  * 纯比较函数，复刻原 tablePrefs.sortRowsByColumn 的取值语义：
@@ -61,8 +75,8 @@ export const compareTableValues = (a: unknown, b: unknown): number => {
   if (aEmpty) return 1;
   if (bEmpty) return -1;
 
-  const aNum = typeof a === "number" ? a : Number(a);
-  const bNum = typeof b === "number" ? b : Number(b);
+  const aNum = toComparableFiniteNumber(a);
+  const bNum = toComparableFiniteNumber(b);
   if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) {
     return aNum - bNum;
   }

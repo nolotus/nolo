@@ -69,10 +69,10 @@ export const isDedicatedOAuthRef = (ref: unknown): ref is DedicatedOAuthRef =>
 /** 通用线 provider 的官方 host；不是通用线（含五条专用线、未知 ref）返回 null。 */
 export const resolveGenericOAuthHost = (ref: unknown): string | null => {
   const normalized = normalizeRef(ref);
-  const host = (GENERIC_OAUTH_UPSTREAM_HOSTS as Record<string, string>)[
-    normalized
-  ];
-  return host ?? null;
+  if (!Object.prototype.hasOwnProperty.call(GENERIC_OAUTH_UPSTREAM_HOSTS, normalized)) {
+    return null;
+  }
+  return (GENERIC_OAUTH_UPSTREAM_HOSTS as Record<string, string>)[normalized] ?? null;
 };
 
 /**

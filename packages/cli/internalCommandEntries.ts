@@ -5,6 +5,7 @@ import { getDialogInternalCommandEntries } from "./dialogInternalCommandEntries"
 import { getDocInternalCommandEntries } from "./docInternalCommandEntries";
 import type { CommandEntry } from "./cliCommandTypes";
 import { getMemoryInternalCommandEntries } from "./memoryInternalCommandEntries";
+import { getSkillPackageCommandEntries } from "./skillPackageCommandEntries";
 import { getSpaceInternalCommandEntries } from "./spaceInternalCommandEntries";
 import { getSystemInternalCommandEntries } from "./systemInternalCommandEntries";
 import { getTableInternalCommandEntries } from "./tableInternalCommandEntries";
@@ -15,6 +16,8 @@ export function getInternalCommandEntries(renderHelpText: () => string): Command
     ...getAgentInternalCommandEntries(),
     ...getDialogInternalCommandEntries(),
     ...getDocInternalCommandEntries(),
+    // nolo skill list|pull|push|trust|untrust|doctor（B3 Phase 2A）；`skill create-doc` 仍归 doc 组。
+    ...getSkillPackageCommandEntries(),
     ...getMemoryInternalCommandEntries(),
     ...getSpaceInternalCommandEntries(),
     ...getTableInternalCommandEntries(),

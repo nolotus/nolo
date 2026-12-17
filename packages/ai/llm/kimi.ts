@@ -15,8 +15,6 @@ export const PLATFORM_HOSTED_KIMI_K26_MODEL = "kimi-k2.6";
 
 /** User-facing / catalog provider id. */
 export const PLATFORM_HOSTED_KIMI_PROVIDER = "nolo";
-/** @deprecated Use PLATFORM_HOSTED_KIMI_PROVIDER ("nolo"). Kept as alias for imports. */
-export const PLATFORM_HOSTED_PROVIDER = PLATFORM_HOSTED_KIMI_PROVIDER;
 /** Legacy agent records may still store this provider string. */
 export const LEGACY_OLLAMA_CLOUD_PROVIDER = "ollama-cloud";
 
@@ -70,9 +68,6 @@ export const FIREWORKS_KIMI_CURRENT_MODEL =
 /** @deprecated */
 export const FIREWORKS_KIMI_K2P6_MODEL = "accounts/fireworks/models/kimi-k2p6";
 
-/** 2026-11-04：Kimi 只保留这一个模型，历史三条 legacy id 迁移到它。 */
-export const FIREWORKS_KIMI_K31_PRO_MODEL =
-  "accounts/fireworks/models/kimi-k3";
 /** @deprecated */
 export const DEEPINFRA_KIMI_FALLBACK_MODEL = "moonshotai/Kimi-K2.6";
 

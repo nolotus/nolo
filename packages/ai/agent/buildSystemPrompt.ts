@@ -342,8 +342,8 @@ export const buildSystemPromptContext = (options: {
     { id: "user-global-prompt", owner: "user", cacheScope: "session", content: userGlobalPromptSection },
     { id: "response-guidelines", owner: "platform", cacheScope: "session", content: responseGuidelinesSection },
     { id: "skill-guidance", owner: "runtime", cacheScope: "session", content: skillGuidanceSection },
-    { id: "space-context", owner: "runtime", cacheScope: "session", content: spaceContextSection },
     { id: "memory-use-guidance", owner: "platform", cacheScope: "session", content: memoryUseGuidanceSection },
+    { id: "space-context", owner: "runtime", cacheScope: "turn", content: spaceContextSection },
     { id: "reference-materials", owner: "agent", cacheScope: "turn", content: referenceMaterialsSection },
     {
       id: "request-context-blocks",

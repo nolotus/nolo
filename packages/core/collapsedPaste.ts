@@ -85,8 +85,14 @@ export function estimatePasteBytes(text: string): number {
     const code = text.charCodeAt(i);
     if (code <= 0x7f) bytes += 1;
     else if (code <= 0x7ff) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff) {
-      // high surrogate — pair with next low surrogate as 4 UTF-8 bytes
+    else if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < text.length &&
+      text.charCodeAt(i + 1) >= 0xdc00 &&
+      text.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      // valid surrogate pair encodes as 4 UTF-8 bytes
       bytes += 4;
       i += 1;
     } else bytes += 3;
@@ -124,21 +130,6 @@ export function formatCollapsedPastePlaceholder(
   const preview = buildCollapsedPastePreview(text);
   if (!preview) return `[paste #${id} · ${lines} lines]`;
   return `[paste #${id} · ${lines} lines · ${preview}]`;
-}
-
-export type CollapsedPasteLabelLocale = "en" | "zh";
-
-export function formatCollapsedPasteLabel(args: {
-  id: number;
-  text: string;
-  locale?: CollapsedPasteLabelLocale;
-}): string {
-  const lines = countTextLines(args.text);
-  const size = formatPasteByteSize(estimatePasteBytes(args.text));
-  if (args.locale === "zh") {
-    return `已粘贴文本 #${args.id} · ${lines} 行 · ${size}`;
-  }
-  return `Pasted text #${args.id} · ${lines} lines · ${size}`;
 }
 
 function generatePasteScope(): string {
@@ -311,16 +302,4 @@ export function findCollapsedPasteSpanAt(
     }
   }
   return null;
-}
-
-/** Remove every placeholder whose id is missing from the store (orphan cleanup). */
-export function stripOrphanCollapsedPastePlaceholders(
-  buffer: string,
-  store: CollapsedPasteStore,
-): string {
-  COLLAPSED_PASTE_PLACEHOLDER_RE.lastIndex = 0;
-  return buffer.replace(COLLAPSED_PASTE_PLACEHOLDER_RE, (match, idRaw) => {
-    const id = Number(idRaw);
-    return store.items.has(id) ? match : "";
-  });
 }

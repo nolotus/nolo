@@ -96,7 +96,7 @@ export function classifyOAuthRefreshHttpFailure(
     return new OAuthRefreshError("rate_limited", {
       status,
       ...(Number.isFinite(seconds) && seconds > 0
-        ? { retryAfterMs: seconds * 1000 }
+        ? { retryAfterMs: Math.min(seconds * 1000, MAX_RETRY_AFTER_MS) }
         : {}),
     });
   }
@@ -123,18 +123,30 @@ export type OAuthRefreshFailure = {
 
 const TRANSIENT_BASE_MS = 30_000;
 const TRANSIENT_MAX_MS = 15 * 60_000;
+/** Cap upstream Retry-After (1h) so a malicious/buggy header cannot DoS refresh indefinitely. */
+const MAX_RETRY_AFTER_MS = 60 * 60_000;
 
 export function buildRefreshFailure(
   err: OAuthRefreshError,
   prev: OAuthRefreshFailure | undefined,
   now: number,
 ): OAuthRefreshFailure {
-  const failures = (prev?.failures ?? 0) + 1;
+  const prevFailures =
+    typeof prev?.failures === "number" && Number.isFinite(prev.failures) && prev.failures >= 0
+      ? Math.floor(prev.failures)
+      : 0;
+  const failures = prevFailures + 1;
   let nextRetryAt: number | undefined;
   if (!err.permanent) {
+    const rateLimitedWait =
+      typeof err.retryAfterMs === "number" &&
+      Number.isFinite(err.retryAfterMs) &&
+      err.retryAfterMs > 0
+        ? Math.min(err.retryAfterMs, MAX_RETRY_AFTER_MS)
+        : 5 * 60_000;
     const wait =
       err.code === "rate_limited"
-        ? (err.retryAfterMs ?? 5 * 60_000)
+        ? rateLimitedWait
         : err.code === "unauthorized"
           ? 15 * 60_000
           : Math.min(TRANSIENT_BASE_MS * 2 ** (failures - 1), TRANSIENT_MAX_MS);

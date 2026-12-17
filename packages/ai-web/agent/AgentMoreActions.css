@@ -99,10 +99,6 @@
           color: var(--text);
         }
 
-        .agent__action-item--favorite:hover {
-          color: var(--primary);
-        }
-
         .agent__action-item--fork:hover {
           color: var(--primary);
         }

@@ -1,8 +1,9 @@
-import type {
-  ImportParseResult,
-  ParseWarning,
-  PortableConversation,
-  PortableMessage,
+import {
+  parseConversationJsonChunks,
+  type ImportParseResult,
+  type ParseWarning,
+  type PortableConversation,
+  type PortableMessage,
 } from "./types";
 
 interface GrokRawResponseInner {
@@ -173,41 +174,17 @@ export function parseGrokConversationEntry(
 }
 
 export function parseGrokJsonTexts(jsonTexts: readonly string[]): ImportParseResult {
-  const conversations: PortableConversation[] = [];
-  const warnings: ParseWarning[] = [];
-  const seen = new Set<string>();
-
-  for (let i = 0; i < jsonTexts.length; i += 1) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(jsonTexts[i]);
-    } catch {
-      warnings.push({
-        code: "INVALID_JSON",
-        file: `grok[${i}]`,
-        message: `Failed to parse Grok JSON chunk #${i}`,
-      });
-      continue;
-    }
-
-    const entries: GrokRawConversationEntry[] = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray((parsed as GrokBackendPayload)?.conversations)
-        ? (parsed as GrokBackendPayload).conversations!
-        : [];
-
-    for (const entry of entries) {
-      const conv = parseGrokConversationEntry(entry, warnings);
-      if (!conv || seen.has(conv.externalId)) continue;
-      seen.add(conv.externalId);
-      conversations.push(conv);
-    }
-  }
-
-  return {
+  return parseConversationJsonChunks<GrokRawConversationEntry>({
     source: "grok",
-    conversations,
-    memories: [],
-    warnings,
-  };
+    jsonTexts,
+    filePrefix: "grok",
+    label: "Grok",
+    extractEntries: (parsed) =>
+      Array.isArray(parsed)
+        ? (parsed as GrokRawConversationEntry[])
+        : Array.isArray((parsed as GrokBackendPayload)?.conversations)
+          ? (parsed as GrokBackendPayload).conversations!
+          : [],
+    parseEntry: parseGrokConversationEntry,
+  });
 }

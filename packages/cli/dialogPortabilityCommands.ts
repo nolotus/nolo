@@ -32,6 +32,13 @@ const IMPORT_USAGE =
 const EXPORT_USAGE =
   "Usage: nolo dialog export [--format chatgpt|gemini|nolo] [--output <file.zip>] [--server <url>] [--token <token>] [--json]";
 
+function buildPortabilityAuthHeaders(token: string) {
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+}
+
 function requireServerAndToken(
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -45,6 +52,28 @@ function requireServerAndToken(
     return { error: "Missing auth token. Set AUTH_TOKEN or pass --token <token>." };
   }
   return { serverUrl, token };
+}
+
+async function formatHttpFailure(prefix: string, res: Response): Promise<string> {
+  let detail = "";
+  try {
+    const body = (await res.json()) as Record<string, unknown> | null;
+    if (body && typeof body === "object") {
+      const errObj =
+        body.error && typeof body.error === "object"
+          ? (body.error as Record<string, unknown>)
+          : null;
+      const raw =
+        (typeof errObj?.message === "string" && errObj.message) ||
+        (typeof body.error === "string" && body.error) ||
+        (typeof body.message === "string" && body.message) ||
+        "";
+      detail = raw.trim().replace(/\s+/g, " ").slice(0, 200);
+    }
+  } catch {
+    // Non-JSON error body; keep status-only format.
+  }
+  return detail ? `${prefix} (HTTP ${res.status}: ${detail})` : `${prefix} (HTTP ${res.status})`;
 }
 
 /**
@@ -141,12 +170,10 @@ export async function runDialogImportCommand(
     return 1;
   }
 
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${conn.token}`,
-  };
+  const headers = buildPortabilityAuthHeaders(conn.token);
 
   let batchId: string | null = null;
+  let batchFinished = false;
   let imported = 0;
   let updated = 0;
   let messages = 0;
@@ -165,10 +192,13 @@ export async function runDialogImportCommand(
         }),
       });
       if (!startRes.ok) {
-        stderr(`Import start failed (HTTP ${startRes.status})`);
+        stderr(await formatHttpFailure("Import start failed", startRes));
         return 1;
       }
-      const startData = (await startRes.json()) as { batch: { batchId: string } };
+      const startData = (await startRes.json()) as { batch?: { batchId?: string } };
+      if (!startData?.batch?.batchId) {
+        throw new Error("Import start response missing batch.batchId");
+      }
       batchId = startData.batch.batchId;
 
       for (let i = 0; i < parsed.conversations.length; i += DEFAULT_CHUNK_SIZE) {
@@ -183,16 +213,16 @@ export async function runDialogImportCommand(
           }),
         });
         if (!chunkRes.ok) {
-          throw new Error(`Chunk upload failed (HTTP ${chunkRes.status})`);
+          throw new Error(await formatHttpFailure("Chunk upload failed", chunkRes));
         }
         const chunkData = (await chunkRes.json()) as {
           importedCount: number;
           updatedCount: number;
           messageCount: number;
         };
-        imported += chunkData.importedCount;
-        updated += chunkData.updatedCount;
-        messages += chunkData.messageCount;
+        imported += Number.isFinite(chunkData?.importedCount) ? chunkData.importedCount : 0;
+        updated += Number.isFinite(chunkData?.updatedCount) ? chunkData.updatedCount : 0;
+        messages += Number.isFinite(chunkData?.messageCount) ? chunkData.messageCount : 0;
       }
 
       const finishRes = await fetchFn(`${conn.serverUrl}${CHAT_PORTABILITY_API_PATHS.import}`, {
@@ -201,8 +231,9 @@ export async function runDialogImportCommand(
         body: JSON.stringify({ action: "finish", batchId, status: "completed" }),
       });
       if (!finishRes.ok) {
-        throw new Error(`Import finish failed (HTTP ${finishRes.status})`);
+        throw new Error(await formatHttpFailure("Import finish failed", finishRes));
       }
+      batchFinished = true;
     }
 
     if (parsed.memories.length > 0) {
@@ -219,7 +250,7 @@ export async function runDialogImportCommand(
           }),
         });
         if (!memRes.ok) {
-          throw new Error(`Memory import failed (HTTP ${memRes.status})`);
+          throw new Error(await formatHttpFailure("Memory import failed", memRes));
         }
         memoriesImported += 1;
       }
@@ -240,7 +271,7 @@ export async function runDialogImportCommand(
     );
     return 0;
   } catch (err) {
-    if (batchId) {
+    if (batchId && !batchFinished) {
       await fetchFn(`${conn.serverUrl}${CHAT_PORTABILITY_API_PATHS.import}`, {
         method: "POST",
         headers,
@@ -317,10 +348,7 @@ export async function runDialogExportCommand(
     return 1;
   }
 
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${conn.token}`,
-  };
+  const headers = buildPortabilityAuthHeaders(conn.token);
 
   try {
     const conversations: PortableConversation[] = [];
@@ -335,7 +363,7 @@ export async function runDialogExportCommand(
         body: JSON.stringify({ format, limit: 50, ...(cursor ? { cursor } : {}) }),
       });
       if (!res.ok) {
-        stderr(`Export failed (HTTP ${res.status})`);
+        stderr(await formatHttpFailure("Export failed", res));
         return 1;
       }
       const page = (await res.json()) as {
@@ -343,7 +371,7 @@ export async function runDialogExportCommand(
         nextCursor?: string;
         hasMore: boolean;
       };
-      conversations.push(...page.conversations);
+      if (Array.isArray(page.conversations)) conversations.push(...page.conversations);
       if (!page.hasMore || !page.nextCursor || seenCursors.has(page.nextCursor)) {
         hasMore = false;
       } else {
@@ -351,19 +379,24 @@ export async function runDialogExportCommand(
         cursor = page.nextCursor;
       }
     }
+    if (hasMore) {
+      stderr(`Export pagination exceeded ${MAX_EXPORT_PAGES} pages; refusing partial export.`);
+      return 1;
+    }
 
     const memories: PortableMemoryItem[] = [];
     if (format === "nolo") {
       let memCursor: string | undefined;
+      let memHasMore = true;
       const seenMemCursors = new Set<string>();
-      for (let i = 0; i < MAX_MEMORY_PAGES; i += 1) {
+      for (let i = 0; memHasMore && i < MAX_MEMORY_PAGES; i += 1) {
         const memRes = await fetchFn(`${conn.serverUrl}/api/memory/list`, {
           method: "POST",
           headers,
           body: JSON.stringify({ limit: 200, ...(memCursor ? { cursor: memCursor } : {}) }),
         });
         if (!memRes.ok) {
-          stderr(`Memory export failed (HTTP ${memRes.status})`);
+          stderr(await formatHttpFailure("Memory export failed", memRes));
           return 1;
         }
         const memData = (await memRes.json()) as {
@@ -371,9 +404,18 @@ export async function runDialogExportCommand(
           nextCursor?: string;
         };
         if (Array.isArray(memData.items)) memories.push(...memData.items);
-        if (!memData.nextCursor || seenMemCursors.has(memData.nextCursor)) break;
-        seenMemCursors.add(memData.nextCursor);
-        memCursor = memData.nextCursor;
+        if (!memData.nextCursor || seenMemCursors.has(memData.nextCursor)) {
+          memHasMore = false;
+        } else {
+          seenMemCursors.add(memData.nextCursor);
+          memCursor = memData.nextCursor;
+        }
+      }
+      if (memHasMore) {
+        stderr(
+          `Memory export pagination exceeded ${MAX_MEMORY_PAGES} pages; refusing partial export.`,
+        );
+        return 1;
       }
     }
 

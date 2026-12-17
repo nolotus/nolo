@@ -1,6 +1,5 @@
 import {
   PERMISSION_GRANT_KINDS,
-  permissionGrantList,
   saveProfilePermissionGrant,
   type PermissionGrantKind,
   type PermissionGrants,
@@ -61,11 +60,6 @@ export function persistPermissionGrantChanges(
     if (!saved) allSaved = false;
   }
   return allSaved;
-}
-
-/** 已授权桶的展示串（`/auto` 无参与启动提示共用）。 */
-export function describePermissionGrants(grants: PermissionGrants | undefined): PermissionGrantKind[] {
-  return permissionGrantList(grants);
 }
 
 /** Ignore a stale dialog approval if its authorization bucket changed while open. */

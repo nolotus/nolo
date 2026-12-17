@@ -1,3 +1,5 @@
+import { formatSkillSlashReference } from "../../agent-runtime/skillSlashReference";
+
 export const FRESH_DIALOG_SLASH_COMMAND = "/new";
 export const COMPACT_DIALOG_SLASH_COMMAND = "/compact";
 
@@ -7,6 +9,28 @@ export function isFreshDialogSlashCommand(input: string): boolean {
 
 export function isCompactDialogSlashCommand(input: string): boolean {
   return input.trim() === COMPACT_DIALOG_SLASH_COMMAND;
+}
+
+const WORKING_MODE_SLASH_SKILL_SLUGS: Record<string, string> = {
+  grill: "grill-me",
+  plan: "plan",
+  boost: "boost",
+  goal: "goal",
+};
+
+/**
+ * Expands a leading working-mode slash shortcut (`/grill`, `/plan`, `/boost`,
+ * `/goal`) into a canonical builtin `/skill@builtin:<slug>` reference so the
+ * Web send/queue and server `parseSkillSlashReference` paths preload the
+ * corresponding builtin skill. Non-matching inputs are returned unchanged.
+ */
+export function expandWorkingModeSlashCommand(text: string): string {
+  const match = /^\s*\/(grill|plan|boost|goal)(?=\s|$)([\s\S]*)$/i.exec(text);
+  if (!match) return text;
+  const slug = WORKING_MODE_SLASH_SKILL_SLUGS[match[1]!.toLowerCase()];
+  if (!slug) return text;
+  const rest = match[2] ?? "";
+  return `${formatSkillSlashReference({ source: "builtin", id: slug })}${rest}`;
 }
 
 /** Supplied by the caller; the composer never discovers skills or builds tokens. */
@@ -43,6 +67,30 @@ export const SLASH_COMMAND_SUMMARIES: readonly SlashCommandSummary[] = [
     name: "compact",
     descriptionKey: "slashCommandCompactDescription",
     descriptionFallback: "压缩当前对话上下文",
+  },
+  {
+    command: "/grill",
+    name: "grill",
+    descriptionKey: "slashCommandGrillDescription",
+    descriptionFallback: "需求追问澄清（grill-me）",
+  },
+  {
+    command: "/plan",
+    name: "plan",
+    descriptionKey: "slashCommandPlanDescription",
+    descriptionFallback: "结构化规划与依赖拆分（plan）",
+  },
+  {
+    command: "/boost",
+    name: "boost",
+    descriptionKey: "slashCommandBoostDescription",
+    descriptionFallback: "高风险深度攻坚与复核（boost）",
+  },
+  {
+    command: "/goal",
+    name: "goal",
+    descriptionKey: "slashCommandGoalDescription",
+    descriptionFallback: "长程目标章程与自治推进（goal）",
   },
 ];
 

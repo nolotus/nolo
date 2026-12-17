@@ -64,10 +64,15 @@ export function prepareStreamEndPersistInputs(
 ): PrepareStreamEndPersistInputsResult {
   const { totalUsage, agentConfig, messageMetadata } = input;
 
+  const pickValidTokenCount = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? value
+      : undefined;
   const completionTokens =
-    totalUsage?.completion_tokens ?? totalUsage?.output_tokens;
+    pickValidTokenCount(totalUsage?.completion_tokens) ??
+    pickValidTokenCount(totalUsage?.output_tokens);
   const finalUsageData =
-    totalUsage && completionTokens != null
+    totalUsage && completionTokens !== undefined
       ? { completion_tokens: completionTokens }
       : undefined;
 
@@ -78,13 +83,17 @@ export function prepareStreamEndPersistInputs(
     ...persistedMessageMetadata
   } = messageMetadata ?? {};
   const {
-    metadata: persistedMetadata,
+    metadata: rawPersistedMetadata,
     ...otherPersistedMessageMetadata
   } = persistedMessageMetadata as Record<string, unknown> & {
-    // 从 Record<string, unknown> 解构出来的值类型是 unknown；这里声明 metadata
-    // 这一键的实际形状（调用方传的是嵌套 metadata 对象或不传）。
-    metadata?: Record<string, unknown>;
+    metadata?: unknown;
   };
+  const persistedMetadata =
+    rawPersistedMetadata &&
+    typeof rawPersistedMetadata === "object" &&
+    !Array.isArray(rawPersistedMetadata)
+      ? (rawPersistedMetadata as Record<string, unknown>)
+      : undefined;
 
   return {
     finalUsageData,

@@ -5,9 +5,9 @@
 
 export type ClientStorageRole = "thin-cache" | "selective-pin" | "durable-anchor";
 
-export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-export const DEFAULT_THIN_CACHE_MAX_BYTES = 256 * 1024 * 1024; // 256 MiB
-export const DEFAULT_SELECTIVE_PIN_MAX_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const DEFAULT_THIN_CACHE_MAX_BYTES = 256 * 1024 * 1024; // 256 MiB
+const DEFAULT_SELECTIVE_PIN_MAX_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
 export const DEFAULT_BLOB_CACHE_INDEX_KEY = "nolo:sync:blob-cache:index:v1";
 
 export interface CachedBlobEntry {
@@ -255,13 +255,21 @@ export class ClientBlobCache {
             .filter((e) => !e.pinned && e.sha256 !== sha)
             .sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
 
-          for (const cand of candidates) {
-            if (currentTotal + sizeBytes <= this.maxBytes) break;
-            await this.binaryStore.deleteLocal(cand.sha256);
-            this.entries.delete(cand.sha256);
-            currentTotal -= cand.sizeBytes;
-            evicted.push(cand.sha256);
-            evictedBytes += cand.sizeBytes;
+          let evictionCompleted = false;
+          try {
+            for (const cand of candidates) {
+              if (currentTotal + sizeBytes <= this.maxBytes) break;
+              await this.binaryStore.deleteLocal(cand.sha256);
+              this.entries.delete(cand.sha256);
+              currentTotal -= cand.sizeBytes;
+              evicted.push(cand.sha256);
+              evictedBytes += cand.sizeBytes;
+            }
+            evictionCompleted = true;
+          } finally {
+            if (!evictionCompleted && evicted.length > 0) {
+              await this.persistIndex();
+            }
           }
         }
       }
@@ -345,16 +353,19 @@ export class ClientBlobCache {
       .filter((e) => !e.pinned)
       .sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
 
-    for (const cand of candidates) {
-      if (total <= targetBytes) break;
-      await this.binaryStore.deleteLocal(cand.sha256);
-      this.entries.delete(cand.sha256);
-      total -= cand.sizeBytes;
-      evicted.push(cand.sha256);
-      evictedBytes += cand.sizeBytes;
-    }
-    if (evicted.length > 0) {
-      await this.persistIndex();
+    try {
+      for (const cand of candidates) {
+        if (total <= targetBytes) break;
+        await this.binaryStore.deleteLocal(cand.sha256);
+        this.entries.delete(cand.sha256);
+        total -= cand.sizeBytes;
+        evicted.push(cand.sha256);
+        evictedBytes += cand.sizeBytes;
+      }
+    } finally {
+      if (evicted.length > 0) {
+        await this.persistIndex();
+      }
     }
     return { evicted, evictedBytes };
   }
@@ -365,13 +376,20 @@ export class ClientBlobCache {
 
   async wipeAllLocal(): Promise<number> {
     return this.serialize(async () => {
-      const count = this.entries.size;
-      for (const sha of this.entries.keys()) {
-        await this.binaryStore.deleteLocal(sha);
+      let deletedCount = 0;
+      const shas = Array.from(this.entries.keys());
+      try {
+        for (const sha of shas) {
+          await this.binaryStore.deleteLocal(sha);
+          this.entries.delete(sha);
+          deletedCount += 1;
+        }
+      } finally {
+        if (deletedCount > 0) {
+          await this.persistIndex();
+        }
       }
-      this.entries.clear();
-      await this.persistIndex();
-      return count;
+      return deletedCount;
     });
   }
 }

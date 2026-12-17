@@ -24,28 +24,108 @@ import { StringDecoder } from "node:string_decoder";
 import { resolveLaunchableCodexCommand } from "connector/codexBinary";
 import { buildCliProcessEnv } from "connector/cliProcessEnv";
 export { buildCliProcessEnv } from "connector/cliProcessEnv";
+// 配额文本识别是纯函数，住在浏览器安全模块里（Web 消息构建只依赖那一条边）。
+import { detectCliProviderQuotaLimit } from "./cliProviderQuota";
+export { detectCliProviderQuotaLimit } from "./cliProviderQuota";
 import type { AgentRuntimeCompleteOptions } from "agent-runtime/hostAdapter";
 import { executeOpenCodeStreaming } from "./executors/opencodeExecutor";
 import {
+  ACP_CLI_PROVIDERS,
   acquireAgyPrintSlot,
+  buildAcpProviderSpawnSpec,
   closeAgyAcpSession,
   getAgyAcpSession,
+  isAcpCliProvider,
   isAgyAcpEnabled,
   isAgyAcpProcessPerSessionEnabled,
+  isGeminiAcpEnabled,
+  isProviderAcpEnabled,
+  isUnsupportedProviderAcpError,
+  pickCheapestAcpModel,
   prewarmAgyAcpSession,
+  tryResumeAgyAcpSession,
+  type AcpCliProvider,
+  type AgyAcpFallbackImageBlock,
   type AgyAcpMcpServerConfig,
 } from "./executors/agyAcpClient";
 export {
+  ACP_CLI_PROVIDERS,
   adoptAgyAcpSession,
   closeAgyAcpSession,
   getAgyAcpSession,
+  isAcpCliProvider,
   isAgyAcpEnabled,
   isAgyAcpProcessPerSessionEnabled,
+  isGeminiAcpEnabled,
+  isProviderAcpEnabled,
+  pickCheapestAcpModel,
   prewarmAgyAcpSession,
+  tryResumeAgyAcpSession,
+  type AcpCliProvider,
   type AgyAcpMcpServerConfig,
 } from "./executors/agyAcpClient";
+import {
+  closeClaudeStreamJsonSession,
+  getClaudeStreamJsonSession,
+  isClaudeStreamJsonEnabled,
+  isUnsupportedClaudeStreamJsonError,
+  runOneShotClaudeStreamJsonPrompt,
+} from "./executors/claudeStreamJsonClient";
+export {
+  adoptClaudeStreamJsonSession,
+  closeAllClaudeStreamJsonSessions,
+  closeClaudeStreamJsonSession,
+  getClaudeStreamJsonSession,
+  hasClaudeStreamJsonSessionHistory,
+  isClaudeStreamJsonEnabled,
+  tryResumeClaudeStreamJsonSession,
+} from "./executors/claudeStreamJsonClient";
+import {
+  closeCodexAppServerSession,
+  getCodexAppServerSession,
+  isCodexAppServerEnabled,
+  isUnsupportedCodexAppServerError,
+  runOneShotCodexAppServerPrompt,
+} from "./executors/codexAppServerClient";
+export {
+  adoptCodexAppServerSession,
+  closeAllCodexAppServerSessions,
+  closeCodexAppServerSession,
+  getCodexAppServerSession,
+  hasCodexAppServerSessionHistory,
+  isCodexAppServerEnabled,
+  tryResumeCodexAppServerSession,
+} from "./executors/codexAppServerClient";
+export {
+  isAcpToolAllowedByFence,
+} from "./executors/agyAcpPermission";
+export type {
+  AcpPermissionChoice,
+  AcpPermissionHandler,
+  AcpPermissionOption,
+  AcpPermissionRequest,
+  AcpToolFencePolicy,
+} from "./executors/agyAcpPermission";
+export type { AcpPlanEntry, AcpRecordedToolCall } from "./executors/agyAcpToolEvents";
+export type { AcpResourceInput } from "./executors/agyAcpResources";
+import type { AcpResourceInput } from "./executors/agyAcpResources";
+export {
+  deletePersistedAcpSession,
+  loadPersistedAcpSession,
+  savePersistedAcpSession,
+  type PersistedAcpSessionRecord,
+} from "./executors/acpSessionStore";
+export {
+  materializeAcpAgentSkillsDir,
+  type MaterializeAcpSkillsOptions,
+} from "./executors/acpSkillMaterializer";
 import { buildCliPrompt } from "./cliPrompt";
-import { resolveAgyAcpMcpServers } from "./executors/agyAcpMcpConfig";
+import {
+  isAutoNoloAcpMcpEnabled,
+  resolveAgyAcpMcpServers,
+  resolveAutoNoloAcpMcpServer,
+  type AutoNoloAcpMcpContext,
+} from "./executors/agyAcpMcpConfig";
 import {
   adoptSharedAgySession,
   closeSharedAgySession,
@@ -56,6 +136,7 @@ import {
   prewarmSharedAgySession,
   promptSharedAgySession,
   runOneShotSharedAgyPrompt,
+  tryResumeSharedAgySession,
 } from "./executors/agyAcpSharedDaemon";
 export {
   adoptSharedAgySession,
@@ -66,8 +147,14 @@ export {
   prewarmSharedAgyDaemon,
   prewarmSharedAgySession,
   runOneShotSharedAgyPrompt,
+  tryResumeSharedAgySession,
 } from "./executors/agyAcpSharedDaemon";
-export { resolveAgyAcpMcpServers } from "./executors/agyAcpMcpConfig";
+export {
+  isAutoNoloAcpMcpEnabled,
+  resolveAgyAcpMcpServers,
+  resolveAutoNoloAcpMcpServer,
+  type AutoNoloAcpMcpContext,
+} from "./executors/agyAcpMcpConfig";
 import { hasReasoningEffortSuffix } from "./defaultReasoningEffort";
 import type { CliProvider } from "./cliProviders";
 
@@ -91,6 +178,8 @@ export interface CliImageInput {
 
 export interface CliExecuteOptions {
   model?: string;
+  /** ACP 场景自动从动态 `configOptions` 挑最便宜模型，并在未显式传更高 `reasoningEffort` 时降到 `"low"`。 */
+  preferCheapModel?: boolean;
   timeout?: number;   // ms；各 CLI executor 可按任务类型设置自己的默认值
   cwd?: string;
   env?: Record<string, string | undefined>;
@@ -106,11 +195,27 @@ export interface CliExecuteOptions {
   thinkingBudget?: number;
   /** 图片输入（本地路径 / data URL / file URL）。materialize 由内部处理。 */
   imageInputs?: CliImageInput[];
+  /** 非图片资源输入（文件 / URL / inline 文本），在 ACP 通道中按能力映射为 `resource` / `resource_link`。 */
+  resourceInputs?: AcpResourceInput[];
   onThoughtChunk?: (chunk: string) => void;
   onToolEvent?: AgentRuntimeCompleteOptions["onToolEvent"];
+  onPlanUpdate?: (entries: import("./executors/agyAcpToolEvents").AcpPlanEntry[]) => void;
   toolEventRound?: number;
+  /** 底层 ACP provider 类型（`"agy"` / `"gemini"` / `"opencode"` / `"kimi"` / `"copilot"` / `"qoder"` / `"grok"`）。 */
+  acpProvider?: AcpCliProvider;
+  /** 附加给 ACP 会话的允许目录（例如物化后的 Agent 专属技能目录）。 */
+  addDirs?: string[];
+  /** 是否开启交互式权限审批并回调 `onPermissionRequest`。 */
+  interactiveApproval?: boolean;
+  onPermissionRequest?: import("./executors/agyAcpPermission").AcpPermissionHandler;
+  /** 工具白黑名单与纯文本零工具围栏。 */
+  toolFence?: import("./executors/agyAcpPermission").AcpToolFencePolicy;
+  /** 显式指定用于 `session/load` 恢复的服务端 `acpSessionId`。 */
+  resumeAcpSessionId?: string;
   /** ACP `session/new` & `session/load` 注入的 MCP servers（仅 ACP provider 使用）。 */
   mcpServers?: AgyAcpMcpServerConfig[];
+  /** 自动挂载 Nolo Outbound `/mcp` 服务的宿主鉴权上下文（默认在存在有效凭证时开启，`NOLO_AGY_ACP_AUTO_MCP=0` 关闭）。 */
+  autoNoloMcp?: AutoNoloAcpMcpContext;
   /** 开启 `agy acp --process-per-session` 隔离 worker 模式。 */
   processPerSession?: boolean;
   /**
@@ -129,6 +234,16 @@ export interface CliExecuteResult {
    *  (copilot/codex/claude code) don't report usage; this is reserved for future
    *  per-provider stdout parsers. When absent, caller falls back to estimateMissingUsage. */
   usage?: import("../token/types").RawUsage;
+  /** ACP 服务端返回的真实 `sessionId`（可用于跨进程 `session/load` 恢复）。 */
+  acpSessionId?: string;
+  /** 本轮冷启动是否成功通过 `session/load` 无损恢复了既有会话。 */
+  sessionLoaded?: boolean;
+  /** ACP 流式收集的完整思考链正文（`agent_thought_chunk`）。 */
+  reasoningText?: string;
+  /** ACP 本轮执行的归一化工具轨迹（用于 Dialog 落盘与降级重放摘要）。 */
+  toolTrace?: import("./executors/agyAcpToolEvents").AcpRecordedToolCall[];
+  /** ACP 本轮最新发布的任务步骤计划（`sessionUpdate: "plan"`）。 */
+  plan?: import("./executors/agyAcpToolEvents").AcpPlanEntry[];
 }
 
 /**
@@ -155,64 +270,12 @@ export class CliProviderQuotaError extends Error {
   }
 }
 
-/**
- * 快速检测给定 CLI provider 的输出是否表明配额/限额（rate limit / quota exceeded）。
- * 这是“快速发现是限额的”核心，用于实现 PM 选 opencode → 限额 → 立刻换另一个派发。
- *
- * 改进：优先检查 stderr，模式更具体以避免误判正常讨论 "quota" 的情况。
- */
-export function detectCliProviderQuotaLimit(
-  provider: CliProvider,
-  stdout: string,
-  stderr: string,
-  exitCode: number | null,
-): { limited: boolean; message?: string } {
-  const stderrText = String(stderr || "");
-  const stdoutText = String(stdout || "");
-  const combined = stderrText + "\n" + stdoutText;
-
-  const isQuotaText = (text: string) => {
-    const t = text.toLowerCase();
-    // 严格模式：只认明确的错误/额度耗尽信号，避免业务代码中提到 quota 被误判
-    const strongPatterns = [
-      /quota (exceeded|reached|limit|used up|insufficient|hit)/i,
-      /usage limit (reached|exceeded|hit)/i,
-      /weekly usage limit/i,
-      /rate.?limit (exceeded|reached|hit)/i,
-      /\b429\b.*(limit|quota|rate)/i,
-      /too many request/i,
-      /no (more|remaining) (credit|quota|usage)/i,
-      /plan limit|membership limit/i,
-      /daily limit|hourly limit reached/i,
-      /limit reached.*reset/i,
-      /resets in .* days/i,  // from real opencode error
-    ];
-    for (const re of strongPatterns) {
-      if (re.test(t)) return true;
-    }
-    return false;
-  };
-
-  // Prefer stderr for error signals
-  if (isQuotaText(stderrText)) {
-    return { limited: true, message: `quota/rate limit signal from ${provider} (stderr)` };
-  }
-  if (isQuotaText(combined)) {
-    return { limited: true, message: `quota/rate limit signal from ${provider}` };
-  }
-  return { limited: false };
-}
-
 type CliSessionMessage = {
   role: "user" | "assistant";
   content: string;
 };
 
 const DEFAULT_AGY_TIMEOUT_MS = 600_000;
-// ACP sessions already run an activity/tool-aware noOutputTimeoutMs stall watchdog;
-// do not artificially kill active long-running turns (e.g. model downloads / builds)
-// at 10 minutes unless the caller explicitly supplies options.timeout.
-const DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS = 0;
 // DEFAULT_CODEX_TIMEOUT_MS removed/disabled: timeout killing code stripped to fix
 // long-running local-codex reviews via `nolo agent run local-codex --local` etc.
 const DEFAULT_OPENCODE_TIMEOUT_MS = 600_000;
@@ -2095,6 +2158,15 @@ export function startCliSession(
       maxTokens: options.maxTokens,
       enableThinking: options.enableThinking,
       thinkingBudget: options.thinkingBudget,
+      ...(options.processPerSession !== undefined ? { processPerSession: options.processPerSession } : {}),
+      ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
+      ...(options.autoNoloMcp ? { autoNoloMcp: options.autoNoloMcp } : {}),
+      ...(options.addDirs ? { addDirs: options.addDirs } : {}),
+      ...(options.interactiveApproval !== undefined ? { interactiveApproval: options.interactiveApproval } : {}),
+      ...(options.onPermissionRequest ? { onPermissionRequest: options.onPermissionRequest } : {}),
+      ...(options.toolFence ? { toolFence: options.toolFence } : {}),
+      ...(options.resumeAcpSessionId ? { resumeAcpSessionId: options.resumeAcpSessionId } : {}),
+      ...(options.resourceInputs ? { resourceInputs: options.resourceInputs } : {}),
     },
     messages: [],
     createdAt: now,
@@ -2116,12 +2188,18 @@ export function getCliSession(sessionId: string): CliSessionState | null {
 }
 
 export function closeCliSession(sessionId: string): boolean {
-  // ACP 常驻会话必须跟着 cli 会话一起收尾，否则会留下 agy 子进程占着本机唯一的委托槽。
+  // ACP / stream-json / app-server 常驻会话必须跟着 cli 会话一起收尾，否则会留下子进程占着本机槽位。
   // 终止是异步的（进程组确认），这里显式吞掉失败：关会话不该因为清理失败而报错。
   void closeAgyAcpSession(sessionId).catch((error: unknown) => {
     console.warn("[cliExecutor] closeAgyAcpSession failed:", error);
   });
   void closeSharedAgySession(sessionId).catch(() => {});
+  void closeClaudeStreamJsonSession(sessionId).catch((error: unknown) => {
+    console.warn("[cliExecutor] closeClaudeStreamJsonSession failed:", error);
+  });
+  void closeCodexAppServerSession(sessionId).catch((error: unknown) => {
+    console.warn("[cliExecutor] closeCodexAppServerSession failed:", error);
+  });
   return cliSessions.delete(sessionId);
 }
 
@@ -2156,103 +2234,193 @@ export function resolveAgyNoOutputTimeoutMs(
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function makeAcpFallbackImageBlockBuilder(
+  provider: CliProvider,
+  cwd: string,
+): (inputs: readonly { source: string; materializedPath?: string }[]) => AgyAcpFallbackImageBlock {
+  return (inputs) => {
+    const { materialized, tempDir } = materializeCliImageInputs(
+      inputs.map((i) => ({ source: i.source, ...(i.materializedPath ? { materializedPath: i.materializedPath } : {}) })),
+      cwd,
+    );
+    const block = buildImageReferencePromptBlock(provider, materialized);
+    return {
+      promptPrefix: block.promptSuffix,
+      warning: block.warning,
+      cleanup: tempDir
+        ? () => {
+            rmSync(tempDir, { recursive: true, force: true });
+          }
+        : undefined,
+    };
+  };
+}
+
+function hasAcpMockBinOverride(
+  acpProvider: AcpCliProvider,
+  env: Record<string, string | undefined> | undefined,
+): boolean {
+  const envVar = `${acpProvider.toUpperCase()}_BIN`;
+  return Boolean(env?.[envVar]?.trim() || process.env[envVar]?.trim());
+}
+
+function resolveAcpBinaryOverride(
+  acpProvider: AcpCliProvider,
+  env: Record<string, string | undefined> | undefined,
+): { binPath?: string; binArgs?: string[] } {
+  const spec = buildAcpProviderSpawnSpec(acpProvider, { env });
+  const explicitBin = (env?.[spec.envOverrideVar] ?? process.env[spec.envOverrideVar])?.trim();
+  if (explicitBin) {
+    return { binPath: explicitBin };
+  }
+  if (acpProvider === "gemini") {
+    const resolved = resolveGeminiCommand({ ...buildCliProcessEnv(env) });
+    return {
+      binPath: resolved.command,
+      ...(resolved.args.length > 0 ? { binArgs: resolved.args } : {}),
+    };
+  }
+  return {};
+}
+
 async function executeAgyAcpTurn(
   session: CliSessionState,
   userInput: string,
   options: Partial<CliExecuteOptions>,
   onChunk?: (chunk: string) => void,
 ): Promise<CliSessionTurnResult> {
-  const resolved = resolveCliExecution(session.provider, userInput, {
+  const acpProvider: AcpCliProvider = isAcpCliProvider(session.provider) ? session.provider : "agy";
+  const mergedInputOptions: CliExecuteOptions = {
     ...session.options,
     ...options,
+  };
+  const rawImageInputs = mergedInputOptions.imageInputs;
+  const rawResourceInputs = mergedInputOptions.resourceInputs;
+  // 图片交给 ACP 会话在握手知晓 `promptCapabilities.image` 后决定直传 `{ type: "image" }` 还是降级引用。
+  const resolved = resolveCliExecution(session.provider, userInput, {
+    ...mergedInputOptions,
+    imageInputs: undefined,
+    resourceInputs: undefined,
   });
+  const mergedEnv = { ...session.options.env, ...resolved.options.env };
+  const mcpServers =
+    resolved.options.toolFence?.disallowAllTools === true
+      ? []
+      : resolveAgyAcpMcpServers(
+          resolved.options.mcpServers,
+          mergedEnv,
+          resolved.options.autoNoloMcp ?? session.options.autoNoloMcp,
+        );
+  const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(mergedEnv);
+  const cwd = resolved.options.cwd ?? process.cwd();
+  const binOverride = resolveAcpBinaryOverride(acpProvider, mergedEnv);
+  const hasMockBin = hasAcpMockBinOverride(acpProvider, mergedEnv);
+  const useSharedDaemon = isAgyAcpSharedDaemonEnabled(mergedEnv, acpProvider) && !hasMockBin;
+
+  const sharedConfig = {
+    acpProvider,
+    ...binOverride,
+    cwd,
+    ...(resolved.options.addDirs ? { addDirs: resolved.options.addDirs } : {}),
+    env: mergedEnv,
+    model: resolved.options.model,
+    ...(resolved.options.preferCheapModel !== undefined
+      ? { preferCheapModel: resolved.options.preferCheapModel }
+      : {}),
+    systemPrompt: resolved.options.systemPrompt,
+    yolo: resolved.options.yolo,
+    ...(resolved.options.interactiveApproval !== undefined
+      ? { interactiveApproval: resolved.options.interactiveApproval }
+      : {}),
+    ...(resolved.options.onPermissionRequest
+      ? { onPermissionRequest: resolved.options.onPermissionRequest }
+      : {}),
+    ...(resolved.options.toolFence ? { toolFence: resolved.options.toolFence } : {}),
+    ...(resolved.options.resumeAcpSessionId
+      ? { resumeAcpSessionId: resolved.options.resumeAcpSessionId }
+      : {}),
+    reasoningEffort: resolved.options.reasoningEffort,
+    ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    ...(resolved.options.processPerSession !== undefined
+      ? { processPerSession: resolved.options.processPerSession }
+      : {}),
+  };
+
+  const promptOpts = {
+    signal: resolved.options.signal,
+    timeoutMs: resolved.options.timeout,
+    ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+    ...(rawImageInputs && rawImageInputs.length > 0
+      ? {
+          imageInputs: rawImageInputs,
+          buildFallbackImageBlock: makeAcpFallbackImageBlockBuilder(session.provider, cwd),
+        }
+      : {}),
+    ...(rawResourceInputs && rawResourceInputs.length > 0
+      ? { resourceInputs: rawResourceInputs }
+      : {}),
+    ...(onChunk ? { onChunk } : {}),
+    ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+    ...(resolved.options.onPlanUpdate ? { onPlanUpdate: resolved.options.onPlanUpdate } : {}),
+    ...(resolved.options.onPermissionRequest
+      ? { onPermissionRequest: resolved.options.onPermissionRequest }
+      : {}),
+    onToolEvent: resolved.options.onToolEvent,
+    toolEventRound: resolved.options.toolEventRound,
+  };
+
+  let result: import("./executors/agyAcpClient").AgyAcpTurnResult;
   try {
-    const mergedEnv = { ...session.options.env, ...resolved.options.env };
-    const mcpServers = resolveAgyAcpMcpServers(resolved.options.mcpServers, mergedEnv);
-    const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(mergedEnv);
-    // Web/Desktop `/api/cli/chat` 在真实运行环境（非 AGY_BIN mock 单测）下同样复用共享守护进程，
-    // 新建对话握手从 ~2.2s 降到 ~14ms。
-    const useSharedDaemon =
-      isAgyAcpSharedDaemonEnabled(mergedEnv) && !(mergedEnv.AGY_BIN || process.env.AGY_BIN);
-
-    const result = useSharedDaemon
-      ? await promptSharedAgySession(
-          session.sessionId,
-          resolved.prompt,
-          {
-            cwd: resolved.options.cwd ?? process.cwd(),
-            env: mergedEnv,
-            model: resolved.options.model,
-            systemPrompt: resolved.options.systemPrompt,
-            yolo: resolved.options.yolo,
-            reasoningEffort: resolved.options.reasoningEffort,
-            ...(mcpServers.length > 0 ? { mcpServers } : {}),
-            ...(resolved.options.processPerSession !== undefined
-              ? { processPerSession: resolved.options.processPerSession }
-              : {}),
-          },
-          {
-            signal: resolved.options.signal,
-            timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
-            ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
-            ...(onChunk ? { onChunk } : {}),
-            ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
-            onToolEvent: resolved.options.onToolEvent,
-            toolEventRound: resolved.options.toolEventRound,
-          },
-        )
-      : await getAgyAcpSession(session.sessionId, {
-          cwd: resolved.options.cwd ?? process.cwd(),
-          env: mergedEnv,
-          model: resolved.options.model,
-          // 用 resolveCliExecution 的产物：非原生 systemPrompt 的 provider 已经被内联进 prompt，
-          // 这里再传一份会让 ACP 的 buildPromptText 前置第二次（首轮系统提示重复）。
-          systemPrompt: resolved.options.systemPrompt,
-          yolo: resolved.options.yolo,
-          // ACP 的档位通道是 session/set_config_option{thought_level}，不是 argv。
-          // 透传原始档位（不在这里映射：ultra→max 只属于 --print 的 mapAgyEffort）。
-          reasoningEffort: resolved.options.reasoningEffort,
-          ...(mcpServers.length > 0 ? { mcpServers } : {}),
-          ...(resolved.options.processPerSession !== undefined
-            ? { processPerSession: resolved.options.processPerSession }
-            : {}),
-        }).prompt(resolved.prompt, {
-          signal: resolved.options.signal,
-          timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
-          ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
-          ...(onChunk ? { onChunk } : {}),
-          ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
-          onToolEvent: resolved.options.onToolEvent,
-          toolEventRound: resolved.options.toolEventRound,
-        });
-
-    // 历史里记原始用户输入，不把图片引用块写进 transcript。
-    session.messages.push(
-      { role: "user", content: userInput },
-      { role: "assistant", content: result.text },
-    );
-    session.updatedAt = Date.now();
-
-    // 档位告警权下沉到 ACP session（只有缺失/钳位/无匹配/RPC 失败才告警），
-    // 正常命中零 warning；这里只做拼接。
-    const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
-    return {
-      text: result.text,
-      raw: result.raw,
-      elapsed: result.elapsed,
-      ...(result.usage ? { usage: result.usage } : {}),
-      ...(warnings.length > 0 ? { warnings } : {}),
-      sessionId: session.sessionId,
-    };
-  } finally {
-    if (resolved.imageTempDir) {
-      rmSync(resolved.imageTempDir, { recursive: true, force: true });
+    result = useSharedDaemon
+      ? await promptSharedAgySession(session.sessionId, resolved.prompt, sharedConfig, promptOpts)
+      : await getAgyAcpSession(session.sessionId, sharedConfig).prompt(resolved.prompt, promptOpts);
+  } catch (err) {
+    if (acpProvider !== "agy" && isUnsupportedProviderAcpError(acpProvider, err)) {
+      const fallbackPrompt = buildCliSessionPrompt(session, userInput);
+      const fb = onChunk
+        ? await executeCliStreaming(acpProvider, fallbackPrompt, { ...mergedInputOptions, onChunk })
+        : await executeCli(acpProvider, fallbackPrompt, mergedInputOptions);
+      session.messages.push(
+        { role: "user", content: userInput },
+        { role: "assistant", content: fb.text },
+      );
+      session.updatedAt = Date.now();
+      return {
+        ...fb,
+        warnings: [
+          ...(fb.warnings ?? []),
+          `Installed ${acpProvider} CLI does not support ACP; fell back to one-shot ${acpProvider}.`,
+        ],
+        sessionId: session.sessionId,
+      };
     }
+    throw err;
   }
+
+  session.messages.push(
+    { role: "user", content: userInput },
+    { role: "assistant", content: result.text },
+  );
+  session.updatedAt = Date.now();
+
+  const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
+  return {
+    text: result.text,
+    raw: result.raw,
+    elapsed: result.elapsed,
+    ...(result.usage ? { usage: result.usage } : {}),
+    ...(result.acpSessionId ? { acpSessionId: result.acpSessionId } : {}),
+    ...(result.sessionLoaded ? { sessionLoaded: true } : {}),
+    ...(result.reasoningText ? { reasoningText: result.reasoningText } : {}),
+    ...(result.toolTrace ? { toolTrace: result.toolTrace } : {}),
+    ...(result.plan ? { plan: result.plan } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+    sessionId: session.sessionId,
+  };
 }
 
 /**
- * 后台预热已创建的 CLI 会话（目前仅 `agy` ACP 常驻会话需要预热）。
+ * 后台预热已创建的 CLI 会话（支持所有 7 个 ACP provider 以及 Codex app-server 常驻会话）。
  * 不抛异常，用于 UI/TUI 切换 agent 或 `startCliSession` 后立刻热身。
  */
 export async function prewarmCliSession(
@@ -2260,31 +2428,76 @@ export async function prewarmCliSession(
 ): Promise<{ ok: boolean; warm?: boolean; error?: string }> {
   const session = getCliSession(sessionId);
   if (!session) return { ok: false, error: `CLI session not found: ${sessionId}` };
-  if (session.provider !== "agy" || !isAgyAcpEnabled(session.options.env)) {
-    return { ok: true, warm: false };
-  }
-  const mcpServers = resolveAgyAcpMcpServers(session.options.mcpServers, session.options.env);
-  if (
-    isAgyAcpSharedDaemonEnabled(session.options.env) &&
-    !(session.options.env?.AGY_BIN || process.env.AGY_BIN)
-  ) {
-    return prewarmSharedAgySession(session.sessionId, {
+
+  if (session.provider === "codex" && isCodexAppServerEnabled(session.options.env)) {
+    const mcpServers =
+      session.options.toolFence?.disallowAllTools === true
+        ? []
+        : resolveAgyAcpMcpServers(
+            session.options.mcpServers,
+            session.options.env,
+            session.options.autoNoloMcp,
+          );
+    const codexClient = getCodexAppServerSession(session.sessionId, {
       cwd: session.options.cwd ?? process.cwd(),
       env: session.options.env,
       model: session.options.model,
+      reasoningEffort: session.options.reasoningEffort,
       systemPrompt: session.options.systemPrompt,
       yolo: session.options.yolo,
-      reasoningEffort: session.options.reasoningEffort,
-      ...(mcpServers.length > 0 ? { mcpServers } : {}),
-      ...(session.options.processPerSession !== undefined
-        ? { processPerSession: session.options.processPerSession }
+      ...(session.options.interactiveApproval !== undefined
+        ? { interactiveApproval: session.options.interactiveApproval }
         : {}),
+      ...(session.options.onPermissionRequest
+        ? { onPermissionRequest: session.options.onPermissionRequest }
+        : {}),
+      ...(session.options.toolFence ? { toolFence: session.options.toolFence } : {}),
+      ...(session.options.resumeAcpSessionId
+        ? { resumeSessionId: session.options.resumeAcpSessionId }
+        : {}),
+      ...(session.options.addDirs ? { addDirs: session.options.addDirs } : {}),
+      ...(mcpServers.length > 0 ? { mcpServers } : {}),
+      autoNoloMcp:
+        session.options.toolFence?.disallowAllTools === true
+          ? { enabled: false }
+          : session.options.autoNoloMcp,
     });
+    if (codexClient.isWarm()) return { ok: true, warm: true };
+    try {
+      await codexClient.prewarm();
+      return { ok: true, warm: codexClient.isWarm() };
+    } catch (error) {
+      if (!codexClient.isWarm()) {
+        await closeCodexAppServerSession(session.sessionId).catch(() => {});
+      }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
-  return prewarmAgyAcpSession(session.sessionId, {
+
+  if (!isAcpCliProvider(session.provider) || !isProviderAcpEnabled(session.provider, session.options.env)) {
+    return { ok: true, warm: false };
+  }
+  const acpProvider: AcpCliProvider = session.provider;
+  const binOverride = resolveAcpBinaryOverride(acpProvider, session.options.env);
+  const mcpServers =
+    session.options.toolFence?.disallowAllTools === true
+      ? []
+      : resolveAgyAcpMcpServers(
+          session.options.mcpServers,
+          session.options.env,
+          session.options.autoNoloMcp,
+        );
+  const hasMockBin = hasAcpMockBinOverride(acpProvider, session.options.env);
+  const cfg = {
+    acpProvider,
+    ...binOverride,
     cwd: session.options.cwd ?? process.cwd(),
+    ...(session.options.addDirs ? { addDirs: session.options.addDirs } : {}),
     env: session.options.env,
     model: session.options.model,
+    ...(session.options.preferCheapModel !== undefined
+      ? { preferCheapModel: session.options.preferCheapModel }
+      : {}),
     systemPrompt: session.options.systemPrompt,
     yolo: session.options.yolo,
     reasoningEffort: session.options.reasoningEffort,
@@ -2292,109 +2505,182 @@ export async function prewarmCliSession(
     ...(session.options.processPerSession !== undefined
       ? { processPerSession: session.options.processPerSession }
       : {}),
-  });
+  };
+  if (isAgyAcpSharedDaemonEnabled(session.options.env, acpProvider) && !hasMockBin) {
+    return prewarmSharedAgySession(session.sessionId, cfg);
+  }
+  return prewarmAgyAcpSession(session.sessionId, cfg);
 }
 
 /**
- * 直接按 `sessionKey` 执行一轮常驻 `agy acp` 对话（供 TUI `cliProviderTransport` 与
- * Machine Connector WS 复用，无需再包一层 `/api/cli/chat` 的内存 session 表）。
- *
- * 与 `executeAgyAcpTurn` 共用相同的图片 materialize、无输出看门狗、MCP 注入与配额语义。
+ * 直接按 `sessionKey` 执行一轮常驻 ACP 对话（支持 `agy acp` 与 `gemini --experimental-acp`，
+ * 供 TUI `cliProviderTransport` 与 Machine Connector WS 复用）。
  */
 export async function executeAgyAcpDirectTurn(
   sessionKey: string,
   userInput: string,
   options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
 ): Promise<CliExecuteResult> {
-  // 留给 ACP 自己的 buildPromptText 仅在首轮注入 systemPrompt，避免每轮由 resolveCliExecution 重复前置。
-  const { systemPrompt, onChunk, ...restOptions } = options;
-  const resolved = resolveCliExecution("agy", userInput, restOptions);
+  const acpProvider: AcpCliProvider = options.acpProvider ?? "agy";
+  const { systemPrompt, onChunk, imageInputs: rawImageInputs, resourceInputs: rawResourceInputs, ...restOptions } = options;
+  const resolved = resolveCliExecution(acpProvider, userInput, {
+    ...restOptions,
+    imageInputs: undefined,
+    resourceInputs: undefined,
+  });
+  const mcpServers =
+    resolved.options.toolFence?.disallowAllTools === true
+      ? []
+      : resolveAgyAcpMcpServers(
+          resolved.options.mcpServers,
+          resolved.options.env,
+          resolved.options.autoNoloMcp,
+        );
+  const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(resolved.options.env);
+  const cwd = resolved.options.cwd ?? process.cwd();
+  const binOverride = resolveAcpBinaryOverride(acpProvider, resolved.options.env);
+  const hasMockBin = hasAcpMockBinOverride(acpProvider, resolved.options.env);
+  const useSharedDaemon = isAgyAcpSharedDaemonEnabled(resolved.options.env, acpProvider) && !hasMockBin;
+
+  const sessionConfig = {
+    acpProvider,
+    ...binOverride,
+    cwd,
+    ...(resolved.options.addDirs ? { addDirs: resolved.options.addDirs } : {}),
+    env: resolved.options.env,
+    model: resolved.options.model,
+    ...(resolved.options.preferCheapModel !== undefined
+      ? { preferCheapModel: resolved.options.preferCheapModel }
+      : {}),
+    systemPrompt,
+    yolo: resolved.options.yolo,
+    ...(resolved.options.interactiveApproval !== undefined
+      ? { interactiveApproval: resolved.options.interactiveApproval }
+      : {}),
+    ...(resolved.options.onPermissionRequest
+      ? { onPermissionRequest: resolved.options.onPermissionRequest }
+      : {}),
+    ...(resolved.options.toolFence ? { toolFence: resolved.options.toolFence } : {}),
+    ...(resolved.options.resumeAcpSessionId
+      ? { resumeAcpSessionId: resolved.options.resumeAcpSessionId }
+      : {}),
+    reasoningEffort: resolved.options.reasoningEffort,
+    ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    ...(resolved.options.processPerSession !== undefined
+      ? { processPerSession: resolved.options.processPerSession }
+      : {}),
+  };
+
+  const promptOpts = {
+    signal: resolved.options.signal,
+    timeoutMs: resolved.options.timeout,
+    ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+    ...(rawImageInputs && rawImageInputs.length > 0
+      ? {
+          imageInputs: rawImageInputs,
+          buildFallbackImageBlock: makeAcpFallbackImageBlockBuilder(acpProvider, cwd),
+        }
+      : {}),
+    ...(rawResourceInputs && rawResourceInputs.length > 0
+      ? { resourceInputs: rawResourceInputs }
+      : {}),
+    ...(onChunk ? { onChunk } : {}),
+    ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+    ...(resolved.options.onPlanUpdate ? { onPlanUpdate: resolved.options.onPlanUpdate } : {}),
+    ...(resolved.options.onPermissionRequest
+      ? { onPermissionRequest: resolved.options.onPermissionRequest }
+      : {}),
+    onToolEvent: resolved.options.onToolEvent,
+    toolEventRound: resolved.options.toolEventRound,
+  };
+
+  let result: import("./executors/agyAcpClient").AgyAcpTurnResult;
   try {
-    const mcpServers = resolveAgyAcpMcpServers(resolved.options.mcpServers, resolved.options.env);
-    const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(resolved.options.env);
-    const useSharedDaemon = isAgyAcpSharedDaemonEnabled(resolved.options.env);
-    const result = useSharedDaemon
-      ? await promptSharedAgySession(
-          sessionKey,
-          resolved.prompt,
-          {
-            cwd: resolved.options.cwd ?? process.cwd(),
-            env: resolved.options.env,
-            model: resolved.options.model,
-            systemPrompt,
-            yolo: resolved.options.yolo,
-            reasoningEffort: resolved.options.reasoningEffort,
-            ...(mcpServers.length > 0 ? { mcpServers } : {}),
-            ...(resolved.options.processPerSession !== undefined
-              ? { processPerSession: resolved.options.processPerSession }
-              : {}),
-          },
-          {
-            signal: resolved.options.signal,
-            timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
-            ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
-            ...(onChunk ? { onChunk } : {}),
-            ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
-            onToolEvent: resolved.options.onToolEvent,
-            toolEventRound: resolved.options.toolEventRound,
-          },
-        )
-      : await getAgyAcpSession(sessionKey, {
-          cwd: resolved.options.cwd ?? process.cwd(),
-          env: resolved.options.env,
-          model: resolved.options.model,
-          systemPrompt,
-          yolo: resolved.options.yolo,
-          reasoningEffort: resolved.options.reasoningEffort,
-          ...(mcpServers.length > 0 ? { mcpServers } : {}),
-          ...(resolved.options.processPerSession !== undefined
-            ? { processPerSession: resolved.options.processPerSession }
-            : {}),
-        }).prompt(resolved.prompt, {
-          signal: resolved.options.signal,
-          timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
-          ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
-          ...(onChunk ? { onChunk } : {}),
-          ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
-          onToolEvent: resolved.options.onToolEvent,
-          toolEventRound: resolved.options.toolEventRound,
-        });
-    const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
-    return {
-      text: result.text,
-      raw: result.raw,
-      elapsed: result.elapsed,
-      ...(result.usage ? { usage: result.usage } : {}),
-      ...(warnings.length > 0 ? { warnings } : {}),
-    };
-  } finally {
-    if (resolved.imageTempDir) {
-      rmSync(resolved.imageTempDir, { recursive: true, force: true });
+    result = useSharedDaemon
+      ? await promptSharedAgySession(sessionKey, resolved.prompt, sessionConfig, promptOpts)
+      : await getAgyAcpSession(sessionKey, sessionConfig).prompt(resolved.prompt, promptOpts);
+  } catch (err) {
+    if (acpProvider !== "agy" && isUnsupportedProviderAcpError(acpProvider, err)) {
+      const fullPrompt = systemPrompt ? buildCliPrompt(systemPrompt, userInput) : userInput;
+      const fallbackOptions: CliExecuteOptions = { ...options, systemPrompt: undefined };
+      const fb = onChunk
+        ? await executeCliStreaming(acpProvider, fullPrompt, { ...fallbackOptions, onChunk })
+        : await executeCli(acpProvider, fullPrompt, fallbackOptions);
+      return {
+        ...fb,
+        warnings: [
+          ...(fb.warnings ?? []),
+          `Installed ${acpProvider} CLI does not support ACP; fell back to one-shot ${acpProvider}.`,
+        ],
+      };
     }
+    throw err;
   }
+
+  const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
+  return {
+    text: result.text,
+    raw: result.raw,
+    elapsed: result.elapsed,
+    ...(result.usage ? { usage: result.usage } : {}),
+    ...(result.acpSessionId ? { acpSessionId: result.acpSessionId } : {}),
+    ...(result.sessionLoaded ? { sessionLoaded: true } : {}),
+    ...(result.reasoningText ? { reasoningText: result.reasoningText } : {}),
+    ...(result.toolTrace ? { toolTrace: result.toolTrace } : {}),
+    ...(result.plan ? { plan: result.plan } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }
 
 /**
- * 一次性无状态 `agy` 快通道：复用共享常驻 `agy acp` 守护进程开临时 `session/new`（~14ms），
- * 跑完即释放，将原 `agy -p` 的 ~7.0s 冷启动降到 ~2.5s~3.0s。
+ * 一次性无状态 ACP 快通道：复用共享常驻 `agy acp` / `gemini --experimental-acp` 守护进程开临时 `session/new`（~14ms），
+ * 跑完即释放，将原 `-p` 的 ~7.0s 冷启动降到毫秒级握手。
  */
 export async function executeAgyAcpOneShot(
   userInput: string,
   options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
 ): Promise<CliExecuteResult> {
-  const { systemPrompt, onChunk, ...restOptions } = options;
-  const resolved = resolveCliExecution("agy", userInput, restOptions);
+  const acpProvider: AcpCliProvider = options.acpProvider ?? "agy";
+  const { systemPrompt, onChunk, imageInputs: rawImageInputs, resourceInputs: rawResourceInputs, ...restOptions } = options;
+  const resolved = resolveCliExecution(acpProvider, userInput, {
+    ...restOptions,
+    imageInputs: undefined,
+    resourceInputs: undefined,
+  });
+  const mcpServers =
+    resolved.options.toolFence?.disallowAllTools === true
+      ? []
+      : resolveAgyAcpMcpServers(
+          resolved.options.mcpServers,
+          resolved.options.env,
+          resolved.options.autoNoloMcp,
+        );
+  const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(resolved.options.env);
+  const cwd = resolved.options.cwd ?? process.cwd();
+  const binOverride = resolveAcpBinaryOverride(acpProvider, resolved.options.env);
+  let result: import("./executors/agyAcpClient").AgyAcpTurnResult;
   try {
-    const mcpServers = resolveAgyAcpMcpServers(resolved.options.mcpServers, resolved.options.env);
-    const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(resolved.options.env);
-    const result = await runOneShotSharedAgyPrompt(
+    result = await runOneShotSharedAgyPrompt(
       resolved.prompt,
       {
-        cwd: resolved.options.cwd ?? process.cwd(),
+        acpProvider,
+        ...binOverride,
+        cwd,
+        ...(resolved.options.addDirs ? { addDirs: resolved.options.addDirs } : {}),
         env: resolved.options.env,
         model: resolved.options.model,
+        ...(resolved.options.preferCheapModel !== undefined
+          ? { preferCheapModel: resolved.options.preferCheapModel }
+          : {}),
         systemPrompt,
         yolo: resolved.options.yolo,
+        ...(resolved.options.interactiveApproval !== undefined
+          ? { interactiveApproval: resolved.options.interactiveApproval }
+          : {}),
+        ...(resolved.options.onPermissionRequest
+          ? { onPermissionRequest: resolved.options.onPermissionRequest }
+          : {}),
+        ...(resolved.options.toolFence ? { toolFence: resolved.options.toolFence } : {}),
         reasoningEffort: resolved.options.reasoningEffort,
         ...(mcpServers.length > 0 ? { mcpServers } : {}),
         ...(resolved.options.processPerSession !== undefined
@@ -2403,27 +2689,362 @@ export async function executeAgyAcpOneShot(
       },
       {
         signal: resolved.options.signal,
-        timeoutMs: resolved.options.timeout ?? DEFAULT_AGY_ACP_TOTAL_TIMEOUT_MS,
+        timeoutMs: resolved.options.timeout,
         ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+        ...(rawImageInputs && rawImageInputs.length > 0
+          ? {
+              imageInputs: rawImageInputs,
+              buildFallbackImageBlock: makeAcpFallbackImageBlockBuilder(acpProvider, cwd),
+            }
+          : {}),
+        ...(rawResourceInputs && rawResourceInputs.length > 0
+          ? { resourceInputs: rawResourceInputs }
+          : {}),
         ...(onChunk ? { onChunk } : {}),
         ...(resolved.options.onThoughtChunk ? { onThoughtChunk: resolved.options.onThoughtChunk } : {}),
+        ...(resolved.options.onPlanUpdate ? { onPlanUpdate: resolved.options.onPlanUpdate } : {}),
+        ...(resolved.options.onPermissionRequest
+          ? { onPermissionRequest: resolved.options.onPermissionRequest }
+          : {}),
         onToolEvent: resolved.options.onToolEvent,
         toolEventRound: resolved.options.toolEventRound,
       },
     );
-    const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
-    return {
-      text: result.text,
-      raw: result.raw,
-      elapsed: result.elapsed,
-      ...(result.usage ? { usage: result.usage } : {}),
-      ...(warnings.length > 0 ? { warnings } : {}),
-    };
-  } finally {
-    if (resolved.imageTempDir) {
-      rmSync(resolved.imageTempDir, { recursive: true, force: true });
+  } catch (err) {
+    if (acpProvider !== "agy" && isUnsupportedProviderAcpError(acpProvider, err)) {
+      const fullPrompt = systemPrompt ? buildCliPrompt(systemPrompt, userInput) : userInput;
+      const fallbackOptions: CliExecuteOptions = { ...options, systemPrompt: undefined };
+      return onChunk
+        ? executeCliStreaming(acpProvider, fullPrompt, { ...fallbackOptions, onChunk })
+        : executeCli(acpProvider, fullPrompt, fallbackOptions);
+    }
+    throw err;
+  }
+  const warnings = [...resolved.warnings, ...(result.warnings ?? [])];
+  return {
+    text: result.text,
+    raw: result.raw,
+    elapsed: result.elapsed,
+    ...(result.usage ? { usage: result.usage } : {}),
+    ...(result.reasoningText ? { reasoningText: result.reasoningText } : {}),
+    ...(result.toolTrace ? { toolTrace: result.toolTrace } : {}),
+    ...(result.plan ? { plan: result.plan } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
+function buildClaudeStreamJsonTurnInputs(
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void },
+) {
+  const {
+    onChunk,
+    imageInputs: rawImageInputs,
+    resourceInputs: rawResourceInputs,
+  } = options;
+  const mcpServers =
+    options.toolFence?.disallowAllTools === true
+      ? []
+      : resolveAgyAcpMcpServers(options.mcpServers, options.env, options.autoNoloMcp);
+  const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(options.env);
+  const cwd = options.cwd ?? process.cwd();
+  const warnings = collectCliCapabilityWarnings("claude", {
+    ...options,
+    imageInputs: undefined,
+    resourceInputs: undefined,
+  });
+  const config: import("./executors/claudeStreamJsonClient").ClaudeStreamJsonConfig = {
+    cwd,
+    env: options.env,
+    model: options.model,
+    allowModel: shouldPassClaudeModel(options),
+    reasoningEffort: options.reasoningEffort,
+    systemPrompt: options.systemPrompt,
+    yolo: options.yolo,
+    ...(options.interactiveApproval !== undefined
+      ? { interactiveApproval: options.interactiveApproval }
+      : {}),
+    ...(options.onPermissionRequest
+      ? { onPermissionRequest: options.onPermissionRequest }
+      : {}),
+    ...(options.toolFence ? { toolFence: options.toolFence } : {}),
+    ...(options.resumeAcpSessionId ? { resumeSessionId: options.resumeAcpSessionId } : {}),
+    ...(options.addDirs ? { addDirs: options.addDirs } : {}),
+    ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    autoNoloMcp:
+      options.toolFence?.disallowAllTools === true ? { enabled: false } : options.autoNoloMcp,
+  };
+  const promptOpts: import("./executors/claudeStreamJsonClient").ClaudeStreamJsonPromptOptions = {
+    signal: options.signal,
+    timeoutMs: options.timeout,
+    ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+    ...(rawImageInputs && rawImageInputs.length > 0 ? { imageInputs: rawImageInputs } : {}),
+    ...(rawResourceInputs && rawResourceInputs.length > 0
+      ? { resourceInputs: rawResourceInputs }
+      : {}),
+    ...(onChunk ? { onChunk } : {}),
+    ...(options.onThoughtChunk ? { onThoughtChunk: options.onThoughtChunk } : {}),
+    ...(options.onPermissionRequest
+      ? { onPermissionRequest: options.onPermissionRequest }
+      : {}),
+    onToolEvent: options.onToolEvent,
+    toolEventRound: options.toolEventRound,
+  };
+  return { userInput, warnings, config, promptOpts };
+}
+
+function mapClaudeStreamJsonResult(
+  result: import("./executors/claudeStreamJsonClient").ClaudeStreamJsonTurnResult,
+  extraWarnings: string[],
+  includeSessionId: boolean,
+): CliExecuteResult {
+  const warnings = [...extraWarnings, ...(result.warnings ?? [])];
+  return {
+    text: result.text,
+    raw: result.raw,
+    elapsed: result.elapsed,
+    ...(result.usage ? { usage: result.usage } : {}),
+    ...(includeSessionId && result.sessionId ? { acpSessionId: result.sessionId } : {}),
+    ...(result.sessionLoaded ? { sessionLoaded: true } : {}),
+    ...(result.reasoningText ? { reasoningText: result.reasoningText } : {}),
+    ...(result.toolTrace ? { toolTrace: result.toolTrace } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
+/**
+ * 双向常驻 `claude -p --input-format stream-json` 执行通道（供 `cliSession`、`cliProviderTransport`、
+ * `cliChatHandler` 与 `machineWsRunDispatch` 复用）。旧版 `claude` 不支持对应 flag 时自动降级回单轮 `-p`。
+ */
+export async function executeClaudeStreamJson(
+  sessionKey: string,
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
+): Promise<CliExecuteResult> {
+  const { warnings, config, promptOpts } = buildClaudeStreamJsonTurnInputs(userInput, options);
+  try {
+    const result = await getClaudeStreamJsonSession(sessionKey, config).prompt(userInput, promptOpts);
+    return mapClaudeStreamJsonResult(result, warnings, true);
+  } catch (err) {
+    if (isUnsupportedClaudeStreamJsonError(err)) {
+      const fb = options.onChunk
+        ? await executeCliStreaming("claude", userInput, { ...options, onChunk: options.onChunk })
+        : await executeCli("claude", userInput, options);
+      return {
+        ...fb,
+        warnings: [
+          ...(fb.warnings ?? []),
+          "Installed claude CLI does not support stream-json flags; fell back to one-shot claude -p.",
+        ],
+      };
+    }
+    throw err;
+  }
+}
+
+export async function executeClaudeStreamJsonOneShot(
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
+): Promise<CliExecuteResult> {
+  const { warnings, config, promptOpts } = buildClaudeStreamJsonTurnInputs(userInput, options);
+  try {
+    const result = await runOneShotClaudeStreamJsonPrompt(userInput, config, promptOpts);
+    return mapClaudeStreamJsonResult(result, warnings, false);
+  } catch (err) {
+    if (isUnsupportedClaudeStreamJsonError(err)) {
+      const fb = options.onChunk
+        ? await executeCliStreaming("claude", userInput, { ...options, onChunk: options.onChunk })
+        : await executeCli("claude", userInput, options);
+      return {
+        ...fb,
+        warnings: [
+          ...(fb.warnings ?? []),
+          "Installed claude CLI does not support stream-json flags; fell back to one-shot claude -p.",
+        ],
+      };
+    }
+    throw err;
+  }
+}
+
+function buildCodexAppServerTurnInputs(
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void },
+) {
+  const {
+    onChunk,
+    imageInputs: rawImageInputs,
+    resourceInputs: rawResourceInputs,
+  } = options;
+  const mcpServers =
+    options.toolFence?.disallowAllTools === true
+      ? []
+      : resolveAgyAcpMcpServers(options.mcpServers, options.env, options.autoNoloMcp);
+  const noOutputTimeoutMs = resolveAgyNoOutputTimeoutMs(options.env);
+  const cwd = options.cwd ?? process.cwd();
+  const label = getCliProviderLabel("codex");
+  const warnings: string[] = [];
+  const unsupportedFields: Array<[string, unknown]> = [
+    ["temperature", options.temperature],
+    ["top_p", options.topP],
+    ["frequency_penalty", options.frequencyPenalty],
+    ["presence_penalty", options.presencePenalty],
+    ["max_tokens", options.maxTokens],
+    ["enableThinking", options.enableThinking ? true : undefined],
+    ["thinkingBudget", options.thinkingBudget],
+  ];
+  for (const [field, value] of unsupportedFields) {
+    if (value !== undefined) {
+      warnings.push(`${label} does not support ${field}; ignored.`);
     }
   }
+  const config: import("./executors/codexAppServerClient").CodexAppServerConfig = {
+    cwd,
+    env: options.env,
+    model: options.model,
+    reasoningEffort: options.reasoningEffort,
+    systemPrompt: options.systemPrompt,
+    yolo: options.yolo,
+    ...(options.interactiveApproval !== undefined
+      ? { interactiveApproval: options.interactiveApproval }
+      : {}),
+    ...(options.onPermissionRequest
+      ? { onPermissionRequest: options.onPermissionRequest }
+      : {}),
+    ...(options.toolFence ? { toolFence: options.toolFence } : {}),
+    ...(options.resumeAcpSessionId ? { resumeSessionId: options.resumeAcpSessionId } : {}),
+    ...(options.addDirs ? { addDirs: options.addDirs } : {}),
+    ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    autoNoloMcp:
+      options.toolFence?.disallowAllTools === true ? { enabled: false } : options.autoNoloMcp,
+  };
+  const promptOpts: import("./executors/codexAppServerClient").CodexAppServerPromptOptions = {
+    signal: options.signal,
+    timeoutMs: options.timeout,
+    ...(noOutputTimeoutMs !== undefined ? { noOutputTimeoutMs } : {}),
+    ...(rawImageInputs && rawImageInputs.length > 0 ? { imageInputs: rawImageInputs } : {}),
+    ...(rawResourceInputs && rawResourceInputs.length > 0
+      ? { resourceInputs: rawResourceInputs }
+      : {}),
+    ...(onChunk ? { onChunk } : {}),
+    ...(options.onThoughtChunk ? { onThoughtChunk: options.onThoughtChunk } : {}),
+    ...(options.onPlanUpdate ? { onPlanUpdate: options.onPlanUpdate } : {}),
+    ...(options.onPermissionRequest
+      ? { onPermissionRequest: options.onPermissionRequest }
+      : {}),
+    onToolEvent: options.onToolEvent,
+    toolEventRound: options.toolEventRound,
+  };
+  return { userInput, warnings, config, promptOpts };
+}
+
+function mapCodexAppServerResult(
+  result: import("./executors/codexAppServerClient").CodexAppServerTurnResult,
+  extraWarnings: string[],
+  includeSessionId: boolean,
+): CliExecuteResult {
+  const warnings = [...extraWarnings, ...(result.warnings ?? [])];
+  const sessionId = result.acpSessionId ?? result.threadId;
+  return {
+    text: result.text,
+    raw: result.raw,
+    elapsed: result.elapsed,
+    ...(result.usage ? { usage: result.usage } : {}),
+    ...(includeSessionId && sessionId ? { acpSessionId: sessionId } : {}),
+    ...(result.sessionLoaded ? { sessionLoaded: true } : {}),
+    ...(result.reasoningText ? { reasoningText: result.reasoningText } : {}),
+    ...(result.toolTrace ? { toolTrace: result.toolTrace } : {}),
+    ...(result.plan ? { plan: result.plan } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
+/**
+ * 双向常驻 `codex app-server` 执行通道（供 `cliSession`、`cliProviderTransport`、
+ * `cliChatHandler` 与 `machineWsRunDispatch` 复用）。旧版 `codex` 不支持 `app-server` 时自动降级回 `codex exec`。
+ */
+export async function executeCodexAppServer(
+  sessionKey: string,
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
+): Promise<CliExecuteResult> {
+  const { warnings, config, promptOpts } = buildCodexAppServerTurnInputs(userInput, options);
+  try {
+    const result = await getCodexAppServerSession(sessionKey, config).prompt(userInput, promptOpts);
+    return mapCodexAppServerResult(result, warnings, true);
+  } catch (err) {
+    if (isUnsupportedCodexAppServerError(err)) {
+      const fb = options.onChunk
+        ? await executeCliStreaming("codex", userInput, { ...options, onChunk: options.onChunk })
+        : await executeCli("codex", userInput, options);
+      return {
+        ...fb,
+        warnings: [
+          ...(fb.warnings ?? []),
+          "Installed codex CLI does not support app-server; fell back to one-shot codex exec.",
+        ],
+      };
+    }
+    throw err;
+  }
+}
+
+export async function executeCodexAppServerOneShot(
+  userInput: string,
+  options: CliExecuteOptions & { onChunk?: (chunk: string) => void } = {},
+): Promise<CliExecuteResult> {
+  const { warnings, config, promptOpts } = buildCodexAppServerTurnInputs(userInput, options);
+  try {
+    const result = await runOneShotCodexAppServerPrompt(userInput, config, promptOpts);
+    return mapCodexAppServerResult(result, warnings, false);
+  } catch (err) {
+    if (isUnsupportedCodexAppServerError(err)) {
+      const fb = options.onChunk
+        ? await executeCliStreaming("codex", userInput, { ...options, onChunk: options.onChunk })
+        : await executeCli("codex", userInput, options);
+      return {
+        ...fb,
+        warnings: [
+          ...(fb.warnings ?? []),
+          "Installed codex CLI does not support app-server; fell back to one-shot codex exec.",
+        ],
+      };
+    }
+    throw err;
+  }
+}
+
+function tryRunCliSessionResidentTurn(
+  session: CliSessionState,
+  trimmedInput: string,
+  options: Partial<CliExecuteOptions> & { onChunk?: (chunk: string) => void },
+): Promise<CliSessionTurnResult> | null {
+  const effectiveEnv = { ...session.options.env, ...options.env };
+  if (isAcpCliProvider(session.provider) && isProviderAcpEnabled(session.provider, effectiveEnv)) {
+    return executeAgyAcpTurn(session, trimmedInput, options, options.onChunk);
+  }
+  const mergedOptions = { ...session.options, ...options };
+  if (session.provider === "claude" && isClaudeStreamJsonEnabled(effectiveEnv)) {
+    return executeClaudeStreamJson(session.sessionId, trimmedInput, mergedOptions).then((result) => {
+      session.messages.push(
+        { role: "user", content: trimmedInput },
+        { role: "assistant", content: result.text },
+      );
+      session.updatedAt = Date.now();
+      return { ...result, sessionId: session.sessionId };
+    });
+  }
+  if (session.provider === "codex" && isCodexAppServerEnabled(effectiveEnv)) {
+    return executeCodexAppServer(session.sessionId, trimmedInput, mergedOptions).then((result) => {
+      session.messages.push(
+        { role: "user", content: trimmedInput },
+        { role: "assistant", content: result.text },
+      );
+      session.updatedAt = Date.now();
+      return { ...result, sessionId: session.sessionId };
+    });
+  }
+  return null;
 }
 
 export async function executeCliSessionTurn(
@@ -2437,9 +3058,9 @@ export async function executeCliSessionTurn(
   }
 
   const session = getCliSessionOrThrow(sessionId);
-  // 只有 agy 走 ACP；其它 provider 必须保持原有的同步启动路径（不要插入额外的 await）。
-  if (session.provider === "agy" && isAgyAcpEnabled()) {
-    return executeAgyAcpTurn(session, trimmedInput, options);
+  const residentTurn = tryRunCliSessionResidentTurn(session, trimmedInput, options);
+  if (residentTurn) {
+    return residentTurn;
   }
 
   const prompt = buildCliSessionPrompt(session, trimmedInput);
@@ -2471,9 +3092,9 @@ export async function executeCliSessionTurnStreaming(
   }
 
   const session = getCliSessionOrThrow(sessionId);
-  // 同 executeCliSessionTurn：非 agy provider 保持同步启动，避免插入微任务边界。
-  if (session.provider === "agy" && isAgyAcpEnabled()) {
-    return executeAgyAcpTurn(session, trimmedInput, options, options.onChunk);
+  const residentTurn = tryRunCliSessionResidentTurn(session, trimmedInput, options);
+  if (residentTurn) {
+    return residentTurn;
   }
 
   const prompt = buildCliSessionPrompt(session, trimmedInput);

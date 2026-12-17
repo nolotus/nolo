@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { createDerivedIndexStore, type DerivedIndexStore } from "./derivedIndexStore";
+import { prefixRange } from "core/db/keys";
 import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
 
 export interface LevelDbPrefixBucket {
@@ -135,7 +136,12 @@ export async function auditLevelDbPrefixes(
   let truncated = false;
 
   const iterOptions = prefixFilter
-    ? { gte: prefixFilter, lt: `${prefixFilter}\uffff`, fillCache: false }
+    ? {
+        ...(prefixFilter.charCodeAt(prefixFilter.length - 1) < 0xd7ff
+          ? prefixRange(prefixFilter)
+          : { gte: prefixFilter }),
+        fillCache: false,
+      }
     : { fillCache: false };
 
   await readIteratorWindow(store.iterator(iterOptions) as NextvCapableIterator, {

@@ -326,6 +326,7 @@ const TOOL_METADATA_KEYS = [
   "exitCode",
   "status",
   "timedOut",
+  "shellKind",
   "aborted",
   "replacements",
   "code",
@@ -415,8 +416,10 @@ export function contentCharCount(content: AgentRuntimeMessageContent): number {
   if (typeof content === "string") return content.length;
   if (!Array.isArray(content)) return 0;
   return content.reduce((total, part) => {
-    if (part?.type === "text") return total + part.text.length;
-    if (part?.type === "image_url") return total + part.image_url.url.length;
+    if (part?.type === "text" && typeof part.text === "string") return total + part.text.length;
+    if (part?.type === "image_url" && typeof part.image_url?.url === "string") {
+      return total + part.image_url.url.length;
+    }
     return total;
   }, 0);
 }
@@ -462,6 +465,7 @@ export function projectToolContentForProvider(args: {
     ? sanitizeToolOutputText(rawContent)
     : rawContent;
   if (typeof content !== "string") return content;
+  const maxChars = Number.isFinite(args.maxChars) ? Math.max(0, Math.floor(args.maxChars)) : 0;
   if (isSpilledToolOutput(content)) return content;
   // The executor identifies root instruction candidates and bounds their size.
   // Keep the already formatted message stable on fresh and historical turns.
@@ -483,7 +487,7 @@ export function projectToolContentForProvider(args: {
   // important for short read/search results whose metadata is already part of
   // the canonical message; projection is only needed once the provider bound
   // would actually be exceeded.
-  if (embeddedMetadataIndex >= 0 && content.length <= args.maxChars) {
+  if (embeddedMetadataIndex >= 0 && content.length <= maxChars) {
     return content;
   }
   // Idempotence guard (stable-projection contract): buildMessages projects
@@ -496,7 +500,7 @@ export function projectToolContentForProvider(args: {
   // prevent. Only content that still fits the budget short-circuits; oversized
   // raw output is always projected.
   if (
-    content.length <= args.maxChars &&
+    content.length <= maxChars &&
     content.includes(`\n\n[${args.label}; originalChars=`)
   ) {
     return content;
@@ -504,7 +508,7 @@ export function projectToolContentForProvider(args: {
   const headRatio = resolveToolOutputProfile(args.toolName).headRatio;
   const initialBudget = Math.max(
     1,
-    args.maxChars - metadataSuffix.length - 120,
+    maxChars - metadataSuffix.length - 120,
   );
   let clipped = clipToolOutputForTool({
     content: contentForProjection,
@@ -543,10 +547,10 @@ export function projectToolContentForProvider(args: {
     ? `${clipped}\n\n${suffix(clipped.length)}`
     : clipped;
   // Tighten so maxChars is a real provider bound, including metadata and the truncation marker.
-  if (projected.length > args.maxChars) {
+  if (projected.length > maxChars) {
     const boundedBudget = Math.max(
       1,
-      args.maxChars - suffix(clipped.length).length - 2,
+      maxChars - suffix(clipped.length).length - 2,
     );
     clipped = clipToolOutputForTool({
       content: contentForProjection,
@@ -556,9 +560,9 @@ export function projectToolContentForProvider(args: {
     });
     projected = `${clipped}\n\n${suffix(clipped.length)}`;
   }
-  return projected.length <= args.maxChars
+  return projected.length <= maxChars
     ? projected
-    : projected.slice(0, args.maxChars);
+    : projected.slice(0, maxChars);
 }
 
 export type PreparedProviderMessages = {
@@ -935,8 +939,10 @@ export function buildMessages(args: {
 export function estimateLocalRequestInput(
   messages: AgentRuntimeChatMessage[], toolSchemaTokens = 0,
 ): number {
+  const safeToolSchemaTokens =
+    Number.isFinite(toolSchemaTokens) && toolSchemaTokens > 0 ? toolSchemaTokens : 0;
   return messages.reduce((sum, message) => sum + getMessageTokenCount(message as any), 0)
-    + toolSchemaTokens;
+    + safeToolSchemaTokens;
 }
 
 /** Conservative heuristic, not a tokenizer upper bound. The most recent measured
@@ -950,11 +956,16 @@ export function evaluateLocalRequestBudget(args: {
   calibrationRatio?: number;
 }) {
   const estimate = estimateLocalRequestInput(args.messages, args.descriptor?.toolSchemaTokens ?? 0);
-  const ratio = Math.max(1, args.calibrationRatio ?? 1);
+  const ratio =
+    typeof args.calibrationRatio === "number" && Number.isFinite(args.calibrationRatio)
+      ? Math.max(1, args.calibrationRatio)
+      : 1;
+  const safeContextWindow =
+    Number.isFinite(args.contextWindow) && args.contextWindow > 0 ? args.contextWindow : 1;
   const output = args.descriptor?.output ?? { semantics: "unknown" as const, fallbackReserveTokens: 8192 };
   const boundedOutput = output.semantics === "unknown"
     ? { ...output, fallbackReserveTokens: Math.min(output.fallbackReserveTokens,
-        Math.min(8192, Math.max(1, Math.floor(args.contextWindow / 4)))) }
+        Math.min(8192, Math.max(1, Math.floor(safeContextWindow / 4)))) }
     : output; // An explicit final-wire cap is never silently reduced.
   return evaluateRequestBudget({
     contextWindow: args.contextWindow,
@@ -970,6 +981,8 @@ export function evaluateLocalRequestBudget(args: {
  * the last usable sample. Minimum 1 prevents optimistic under-reservation.
  */
 export function updateLocalRequestCalibration(previous: number, actual: number, estimated: number): number {
-  return Number.isFinite(actual) && actual > 0 && Number.isFinite(estimated) && estimated > 0
-    ? Math.max(1, actual / estimated) : previous;
+  if (Number.isFinite(actual) && actual > 0 && Number.isFinite(estimated) && estimated > 0) {
+    return Math.max(1, actual / estimated);
+  }
+  return Number.isFinite(previous) && previous >= 1 ? previous : 1;
 }

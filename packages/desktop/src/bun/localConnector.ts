@@ -158,15 +158,24 @@ export async function startDesktopLocalConnector(
   // Defer connector startup past BrowserWindow creation & initial page paint so
   // synchronous CLI capability probing inside runMachineConnectCommand does not
   // freeze the embedded HTTP server during cold boot / FCP.
-  const deferMs = deps.deferMs ?? (deps.runConnect ? 0 : 1500);
+  const MAX_TIMER_MS = 2_147_483_647;
+  const rawDeferMs = deps.deferMs ?? (deps.runConnect ? 0 : 1500);
+  const deferMs =
+    Number.isFinite(rawDeferMs) && rawDeferMs > 0
+      ? Math.min(Math.trunc(rawDeferMs), MAX_TIMER_MS)
+      : 0;
   const connectorPromise = (async () => {
-    if (deferMs > 0) {
+    if (deferMs > 0 && !abortController.signal.aborted) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, deferMs);
-        abortController.signal.addEventListener("abort", () => {
+        const onAbort = () => {
           clearTimeout(timer);
           resolve();
-        }, { once: true });
+        };
+        const timer = setTimeout(() => {
+          abortController.signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, deferMs);
+        abortController.signal.addEventListener("abort", onAbort, { once: true });
       });
     }
     if (abortController.signal.aborted) {

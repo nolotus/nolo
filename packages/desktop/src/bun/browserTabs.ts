@@ -15,7 +15,12 @@
 
 export const BLANK_TAB_URL = "about:blank";
 export const NEW_TAB_TITLE = "New Tab";
-export const MAX_TAB_TITLE_LENGTH = 120;
+const MAX_TAB_TITLE_LENGTH = 120;
+const MAX_TAB_URL_LENGTH = 32_768;
+/** Soft cap on concurrently open Nolo Browser tabs to bound WebView memory usage. */
+export const DEFAULT_MAX_BROWSER_TABS = 20;
+/** Hard upper cap on concurrently open Nolo Browser tabs to prevent unbounded WebView memory growth. */
+export const MAX_ALLOWED_BROWSER_TABS = 50;
 
 export type BrowserTab = {
   id: string;
@@ -30,7 +35,10 @@ export type BrowserTabsState = {
 
 function normalizeUrl(url: string | undefined | null): string {
   const trimmed = typeof url === "string" ? url.trim() : "";
-  return trimmed.length > 0 ? trimmed : BLANK_TAB_URL;
+  if (trimmed.length === 0) return BLANK_TAB_URL;
+  return trimmed.length > MAX_TAB_URL_LENGTH
+    ? trimmed.slice(0, MAX_TAB_URL_LENGTH)
+    : trimmed;
 }
 
 function normalizeTitle(
@@ -69,9 +77,15 @@ export function createBrowserTabsState(
 
 export function addBrowserTab(
   state: BrowserTabsState,
-  options: { url?: string | null; title?: string | null; id?: string } = {},
+  options: {
+    url?: string | null;
+    title?: string | null;
+    id?: string;
+    maxTabs?: number;
+  } = {},
 ): BrowserTabsState {
   const url = normalizeUrl(options.url);
+  // Compute monotonic id BEFORE any cap eviction so evicted ids are never reused.
   const id = options.id ?? nextBrowserTabId(state.tabs);
   if (state.tabs.some((tab) => tab.id === id)) return state;
   const tab: BrowserTab = {
@@ -79,7 +93,28 @@ export function addBrowserTab(
     url,
     title: normalizeTitle(options.title ?? null, url),
   };
-  return { tabs: [...state.tabs, tab], activeId: tab.id };
+  const maxTabs =
+    typeof options.maxTabs === "number" && Number.isInteger(options.maxTabs) && options.maxTabs >= 1
+      ? Math.min(options.maxTabs, MAX_ALLOWED_BROWSER_TABS)
+      : DEFAULT_MAX_BROWSER_TABS;
+  let existing = state.tabs;
+  if (existing.length >= maxTabs) {
+    const evictCount = existing.length - maxTabs + 1;
+    const evictedIds = new Set<string>();
+    for (const candidate of existing) {
+      if (evictedIds.size >= evictCount) break;
+      if (candidate.id !== state.activeId) {
+        evictedIds.add(candidate.id);
+      }
+    }
+    // Only evict activeId as a last resort (e.g. maxTabs === 1).
+    for (const candidate of existing) {
+      if (evictedIds.size >= evictCount) break;
+      evictedIds.add(candidate.id);
+    }
+    existing = existing.filter((candidate) => !evictedIds.has(candidate.id));
+  }
+  return { tabs: [...existing, tab], activeId: tab.id };
 }
 
 export function selectBrowserTab(

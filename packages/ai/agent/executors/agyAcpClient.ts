@@ -20,14 +20,42 @@
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { AgentRuntimeCompleteOptions } from "../../../agent-runtime/hostAdapter";
 import { REASONING_EFFORT_OPTIONS } from "../createAgentSchema";
 import { hasReasoningEffortSuffix } from "../defaultReasoningEffort";
 import type { RawUsage } from "../../token/types";
-import { AgyAcpToolEventTracker } from "./agyAcpToolEvents";
+import {
+  AgyAcpToolEventTracker,
+  parseAcpPlanUpdate,
+  type AcpPlanEntry,
+  type AcpRecordedToolCall,
+} from "./agyAcpToolEvents";
+import {
+  assertAcpToolAllowedByFence,
+  resolveAcpPermissionDecision,
+  resolveAcpSandboxPath,
+  type AcpPermissionHandler,
+  type AcpToolFencePolicy,
+} from "./agyAcpPermission";
+import {
+  buildAcpPromptContentBlocks,
+  parseAcpImageCapability,
+  type AcpImageInputLike,
+  type AcpPromptContentBlock,
+} from "./agyAcpImages";
+import {
+  buildAcpResourcePromptBlocks,
+  supportsAcpEmbeddedContext,
+  type AcpResourceContentBlock,
+  type AcpResourceInput,
+} from "./agyAcpResources";
+import {
+  loadPersistedAcpSession,
+  savePersistedAcpSession,
+} from "./acpSessionStore";
 import {
   attachExecutionStoppedPromise,
   buildCliProcessEnv,
@@ -64,6 +92,28 @@ export interface AgyAcpModelOption {
   description?: string;
 }
 
+export const ACP_CLI_PROVIDERS = [
+  "agy",
+  "gemini",
+  "opencode",
+  "kimi",
+  "copilot",
+  "qoder",
+  "grok",
+] as const;
+
+export type AcpCliProvider = (typeof ACP_CLI_PROVIDERS)[number];
+
+export function isAcpCliProvider(value: unknown): value is AcpCliProvider {
+  return typeof value === "string" && (ACP_CLI_PROVIDERS as readonly string[]).includes(value);
+}
+
+export interface AgyAcpFallbackImageBlock {
+  promptPrefix: string;
+  warning?: string | null;
+  cleanup?: () => void;
+}
+
 export interface AgyAcpPromptOptions {
   signal?: AbortSignal;
   /** 轮次超时（含流式输出）。默认 10 分钟，与 `agy --print` 的口径一致。 */
@@ -73,9 +123,17 @@ export interface AgyAcpPromptOptions {
    * 与 `AgyAcpSessionConfig.idleTimeoutMs`（无在途 turn 的进程回收）不是一个东西。
    */
   noOutputTimeoutMs?: number;
+  /** 图片输入：服务端支持 `promptCapabilities.image` 时直传原生 `{ type: "image" }` 块。 */
+  imageInputs?: readonly AcpImageInputLike[];
+  /** 非图片资源输入：按服务端 `embeddedContext` 能力自动转为 `resource` 或 `resource_link` 块。 */
+  resourceInputs?: readonly AcpResourceInput[];
+  /** 服务端不支持原生图片块或包含远程 HTTP URL 时的降级文本引用构造器。 */
+  buildFallbackImageBlock?: (inputs: readonly AcpImageInputLike[]) => AgyAcpFallbackImageBlock;
   onChunk?: (text: string) => void;
   onThoughtChunk?: (text: string) => void;
   onToolEvent?: AgentRuntimeCompleteOptions["onToolEvent"];
+  onPlanUpdate?: (entries: AcpPlanEntry[]) => void;
+  onPermissionRequest?: AcpPermissionHandler;
   toolEventRound?: number;
 }
 
@@ -109,10 +167,14 @@ export type AgyAcpMcpServerConfig =
     };
 
 export interface AgyAcpSessionConfig {
+  /** 底层 ACP provider：默认 `"agy"`（`agy acp`），也支持官方 `"gemini"`（`gemini --experimental-acp`）。 */
+  acpProvider?: AcpCliProvider;
   cwd?: string;
   env?: Record<string, string | undefined>;
   /** 目标模型。匹配 `configOptions` 里的值；匹配不到只告警、不阻塞。 */
   model?: string;
+  /** 自动从 ACP 动态 `configOptions` 挑选最便宜模型，并在未传更高 `reasoningEffort` 时降到 `"low"` 推理档。 */
+  preferCheapModel?: boolean;
   /**
    * 本次 turn 的目标推理档（`low|medium|high|xhigh|max|ultra`）。
    * ACP 侧走 `session/set_config_option {configId: "thought_level"}`：只下发服务端
@@ -127,20 +189,29 @@ export interface AgyAcpSessionConfig {
   /**
    * 沿用 `CliExecuteOptions.yolo` 语义：
    * - `true`/未设置：把 ACP 的 `session/request_permission` 自动批准为 allow；
-   * - `false`：自动拒绝，并给 `agy acp` 加 `--sandbox`（不用 --dangerously-skip-permissions）。
+   * - `false`：若提供 `onPermissionRequest` 则交互询问，否则自动拒绝并加 `--sandbox`。
    */
   yolo?: boolean;
-  /** 额外允许目录（`--add-dir`），同时作为 fs/terminal 沙箱边界。 */
+  /** 即使 `yolo !== false` 也强制把 `session/request_permission` 转发给 `onPermissionRequest` 交互审批。 */
+  interactiveApproval?: boolean;
+  /** 宿主交互式权限审批回调（对接 TUI / Desktop / Web ActionGate）。 */
+  onPermissionRequest?: AcpPermissionHandler;
+  /** 工具白黑名单与纯文本零工具围栏（高于 `yolo`）。 */
+  toolFence?: AcpToolFencePolicy;
+  /** 显式指定待通过 `session/load` 恢复的服务端 `acpSessionId`（缺省时自动查询本地持久会话索引）。 */
+  resumeAcpSessionId?: string;
+  /** 额外允许目录（`--add-dir` / `--include-directories`），同时作为 fs/terminal 沙箱边界。 */
   addDirs?: string[];
   /** ACP `session/new` & `session/load` 注入的 MCP servers（标准 ACP 扩展）。 */
   mcpServers?: AgyAcpMcpServerConfig[];
   /**
    * 启用 `agy acp --process-per-session`（agy 1.5.25+）：每个会话由独立 worker 进程服务，
-   * 支持 HTTP MCP server 隔离以及多会话并发。也可由 `NOLO_AGY_ACP_PROCESS_PER_SESSION=1` 开启。
+   * 支持 HTTP MCP server 隔离以及多会话并发。默认开启，可通过 `false` 或 `NOLO_AGY_ACP_PROCESS_PER_SESSION=0` 关闭。
    */
   processPerSession?: boolean;
-  /** 测试与自定义安装用：覆盖 agy 可执行文件路径。 */
+  /** 测试与自定义安装用：覆盖可执行文件路径及前置参数（如 `node gemini.js`）。 */
   binPath?: string;
+  binArgs?: string[];
   idleTimeoutMs?: number;
 }
 
@@ -150,6 +221,153 @@ export interface AgyAcpTurnResult {
   elapsed: number;
   usage?: RawUsage;
   warnings?: string[];
+  acpSessionId?: string;
+  sessionLoaded?: boolean;
+  reasoningText?: string;
+  toolTrace?: AcpRecordedToolCall[];
+  plan?: AcpPlanEntry[];
+}
+
+export interface BuildAcpProviderSpawnSpecOptions {
+  binPath?: string;
+  cwd?: string;
+  addDirs?: readonly string[];
+  processPerSession?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface AcpProviderSpawnSpec {
+  bin: string;
+  args: string[];
+  envOverrideVar: string;
+}
+
+const SCRIPT_BIN_EXT_RE = /\.(?:[cm]?js|tsx?|mts|cts)$/i;
+
+export function buildAcpProviderSpawnSpec(
+  provider: AcpCliProvider,
+  opts: BuildAcpProviderSpawnSpecOptions = {},
+): AcpProviderSpawnSpec {
+  const envOverrideVar = `${provider.toUpperCase()}_BIN`;
+  const envBin = (opts.env?.[envOverrideVar] ?? process.env[envOverrideVar])?.trim();
+  const bin = opts.binPath?.trim() || envBin || provider;
+  const addDirs = (opts.addDirs ?? []).filter((d) => typeof d === "string" && d.length > 0);
+
+  switch (provider) {
+    case "agy":
+      return {
+        bin,
+        args: [
+          "acp",
+          ...(opts.processPerSession !== false ? ["--process-per-session"] : []),
+          ...addDirs.flatMap((d) => ["--add-dir", d]),
+        ],
+        envOverrideVar,
+      };
+    case "gemini":
+      return {
+        bin,
+        args: [
+          "--experimental-acp",
+          ...addDirs.flatMap((d) => ["--include-directories", d]),
+        ],
+        envOverrideVar,
+      };
+    case "opencode":
+      return {
+        bin,
+        args: ["acp", ...(opts.cwd ? ["--cwd", opts.cwd] : [])],
+        envOverrideVar,
+      };
+    case "kimi":
+      // Live kimi 0.39.1 accepts `--add-dir <dir>` BEFORE `acp`, not after `acp`.
+      return {
+        bin,
+        args: [...addDirs.flatMap((d) => ["--add-dir", d]), "acp"],
+        envOverrideVar,
+      };
+    case "copilot":
+      return {
+        bin,
+        args: ["--acp", ...addDirs.flatMap((d) => ["--add-dir", d])],
+        envOverrideVar,
+      };
+    case "qoder":
+      return {
+        bin,
+        args: ["acp"],
+        envOverrideVar,
+      };
+    case "grok":
+      return {
+        bin,
+        args: ["agent", "stdio"],
+        envOverrideVar,
+      };
+  }
+}
+
+export function resolveAcpSpawnInvocation(
+  spec: AcpProviderSpawnSpec,
+  extraPrefixArgs: readonly string[] = [],
+  extraSuffixArgs: readonly string[] = [],
+): { command: string; args: string[] } {
+  if (SCRIPT_BIN_EXT_RE.test(spec.bin)) {
+    return {
+      command: process.execPath,
+      args: [...extraPrefixArgs, spec.bin, ...spec.args, ...extraSuffixArgs],
+    };
+  }
+  return {
+    command: spec.bin,
+    args: [...extraPrefixArgs, ...spec.args, ...extraSuffixArgs],
+  };
+}
+
+export function buildAcpSpawnCommand(
+  config: Pick<
+    AgyAcpSessionConfig,
+    "acpProvider" | "binPath" | "binArgs" | "cwd" | "yolo" | "addDirs" | "model" | "env"
+  >,
+  useProcessPerSession: boolean,
+): { command: string; args: string[]; provider: AcpCliProvider } {
+  const provider: AcpCliProvider = config.acpProvider ?? "agy";
+  const spec = buildAcpProviderSpawnSpec(provider, {
+    binPath: config.binPath,
+    cwd: config.cwd,
+    addDirs: config.addDirs,
+    processPerSession: useProcessPerSession,
+    env: config.env,
+  });
+  const prefixArgs = [...(config.binArgs ?? [])];
+
+  if (provider === "gemini") {
+    const extraGeminiArgs: string[] = [
+      config.yolo === false ? "--sandbox" : "--yolo",
+    ];
+    if (config.model?.trim()) {
+      extraGeminiArgs.push("-m", config.model.trim());
+    }
+    const [head, ...tail] = spec.args;
+    const resolved = resolveAcpSpawnInvocation(
+      { ...spec, args: [head, ...extraGeminiArgs, ...tail] },
+      prefixArgs,
+    );
+    return { ...resolved, provider };
+  }
+
+  if (provider === "agy" && config.yolo === false) {
+    const firstAddDirIdx = spec.args.indexOf("--add-dir");
+    const adjustedArgs =
+      firstAddDirIdx === -1
+        ? [...spec.args, "--sandbox"]
+        : [...spec.args.slice(0, firstAddDirIdx), "--sandbox", ...spec.args.slice(firstAddDirIdx)];
+    const resolved = resolveAcpSpawnInvocation({ ...spec, args: adjustedArgs }, prefixArgs);
+    return { ...resolved, provider };
+  }
+
+  const resolved = resolveAcpSpawnInvocation(spec, prefixArgs);
+  return { ...resolved, provider };
 }
 
 // ── 小工具 ────────────────────────────────────────────────────────────────────
@@ -170,12 +388,6 @@ function asNumber(value: unknown): number | undefined {
 
 function createAbortError(message = "agy ACP execution aborted"): DOMException {
   return new DOMException(message, "AbortError");
-}
-
-/** `target` 是否落在 `root` 之内（含相等）。用于 fs/terminal 的沙箱边界。 */
-function isWithin(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 /**
@@ -325,7 +537,7 @@ function toRpcError(value: unknown): JsonRpcErrorShape | null {
 }
 
 /** ACP 的 usage 字段是 camelCase，agy 的 print 输出是 snake_case，两种都吃。 */
-function normalizeAcpUsage(value: unknown): RawUsage | undefined {
+export function normalizeAcpUsage(value: unknown): RawUsage | undefined {
   const record = asRecord(value);
   if (!record) return undefined;
   const pick = (...keys: string[]): number | undefined => {
@@ -548,6 +760,71 @@ export function resolveAcpModelAndEffort(
   return { model: baseHit.value, derivedEffort: suffix.toLowerCase() };
 }
 
+const ACP_EXPENSIVE_MODEL_RE = /(?:^|[-/_])(?:neon|orchestrator|opus|ultra|pro)(?:$|[-/_])/i;
+const ACP_CHEAP_TIER0_RE = /(?:^|[-/_])(?:flash|lite|mini|haiku|luna|highspeed)(?:$|[-/_])/i;
+const ACP_CHEAP_HYDROGEN_RE = /(?:^|[-/_])hydrogen(?:$|[-/_])/i;
+const ACP_CHEAP_SONNET_RE = /(?:^|[-/_])(?:argon|sonnet|sol)(?:$|[-/_])/i;
+
+/**
+ * 从 ACP 动态 `configOptions` 的模型列表中按成本从低到高挑选最便宜的模型：
+ * - 显式重型词（`neon|orchestrator|opus|ultra|pro`）降到旗舰档，防止 `gemini-pro-orchestrator-argon` 误命中便宜档
+ * - Tier 0: `flash|lite|mini|haiku|luna|highspeed`（带 `-low` 更优先）
+ * - Tier 1: `hydrogen`（`-low` > `-medium` > 无后缀 > `-high`）
+ * - Tier 2: `sonnet|argon|sol`（`-low` > `-medium` > 无后缀 > `-high`）
+ * - Tier 3: 其他非旗舰模型（如 `carbon`）
+ * - Tier 4: 旗舰/重型模型（`-low` 优先，其次 `currentValue`）
+ */
+export function pickCheapestAcpModel(modelOption: AgyAcpConfigOption | null): string | null {
+  if (!modelOption || modelOption.options.length === 0) return null;
+
+  const tier0SuffixRank = (value: string): number => {
+    if (/-low$/i.test(value)) return 0;
+    if (!ACP_MODEL_EFFORT_SUFFIX_RE.test(value)) return 1;
+    if (/-medium$/i.test(value)) return 2;
+    if (/-high$/i.test(value)) return 3;
+    return 4;
+  };
+
+  const tier1SuffixRank = (value: string): number => {
+    if (/-low$/i.test(value)) return 0;
+    if (/-medium$/i.test(value)) return 1;
+    if (!ACP_MODEL_EFFORT_SUFFIX_RE.test(value)) return 2;
+    if (/-high$/i.test(value)) return 3;
+    return 4;
+  };
+
+  const scoreOption = (value: string): number => {
+    if (ACP_EXPENSIVE_MODEL_RE.test(value)) {
+      if (/-low$/i.test(value)) return 40;
+      if (/-medium$/i.test(value)) return 41;
+      if (modelOption.currentValue && value === modelOption.currentValue) return 50;
+      return 51 + tier1SuffixRank(value);
+    }
+    if (ACP_CHEAP_TIER0_RE.test(value)) {
+      return tier0SuffixRank(value);
+    }
+    if (ACP_CHEAP_HYDROGEN_RE.test(value)) {
+      return 10 + tier1SuffixRank(value);
+    }
+    if (ACP_CHEAP_SONNET_RE.test(value)) {
+      return 20 + tier1SuffixRank(value);
+    }
+    return 30 + tier1SuffixRank(value);
+  };
+
+  let best = modelOption.options[0];
+  let bestScore = scoreOption(best.value);
+  for (let i = 1; i < modelOption.options.length; i++) {
+    const candidate = modelOption.options[i];
+    const candidateScore = scoreOption(candidate.value);
+    if (candidateScore < bestScore) {
+      best = candidate;
+      bestScore = candidateScore;
+    }
+  }
+  return best.value;
+}
+
 export interface AgyAcpConfigOption {
   id: string;
   name: string;
@@ -577,7 +854,7 @@ function parseModelOptions(raw: unknown): AgyAcpModelOption[] {
  * 解析 `session/new` / `session/set_config_option` 返回的配置项。
  * 同时兼容较新的 `models: { currentModelId, availableModels }` 形状。
  */
-function parseConfigOptions(result: unknown): AgyAcpConfigOption[] {
+export function parseConfigOptions(result: unknown): AgyAcpConfigOption[] {
   const record = asRecord(result);
   if (!record) return [];
   const options: AgyAcpConfigOption[] = [];
@@ -618,7 +895,7 @@ function isModelOption(option: AgyAcpConfigOption): boolean {
   return haystack.includes("model");
 }
 
-function pickModelOption(options: AgyAcpConfigOption[]): AgyAcpConfigOption | null {
+export function pickModelOption(options: AgyAcpConfigOption[]): AgyAcpConfigOption | null {
   const byCategory = options.find((option) => {
     const category = (option.category ?? "").toLowerCase();
     return category === "model" || category === "model_config";
@@ -730,6 +1007,13 @@ class AgyAcpSession {
   private retired = false;
   private terminatePromise: Promise<void> | null = null;
   private loadSessionSupported = false;
+  private imagePromptSupported = false;
+  private embeddedContextSupported = false;
+  private agentCapabilities: Record<string, unknown> | null = null;
+  private sessionLoadedInLastHandshake = false;
+  private readonly sessionApprovedTools = new Set<string>();
+  private toolSummaries: string[] = [];
+  private activeTurnPermissionHandler: AcpPermissionHandler | undefined;
   private readonly terminals = new Map<string, TerminalState>();
   private readonly warnings: string[] = [];
   /** 当前 turn 的卡死看门狗（只在 `session/prompt` 期间存在）。 */
@@ -738,7 +1022,7 @@ class AgyAcpSession {
   private lastEventKind = "none";
 
   constructor(
-    readonly key: string,
+    private key: string,
     private config: AgyAcpSessionConfig,
   ) {}
 
@@ -751,13 +1035,18 @@ class AgyAcpSession {
     return this.history.length > 0;
   }
 
+  /** 最近一次冷启动握手是否已通过 `session/load` 成功接回服务端会话，或已有本地历史。 */
+  didLoadSession(): boolean {
+    return this.sessionLoadedInLastHandshake || this.history.length > 0;
+  }
+
   /** 是否启用了 `--process-per-session` 隔离模式。 */
   usesProcessPerSession(): boolean {
-    if (this.config.processPerSession === true) return true;
-    if (isAgyAcpProcessPerSessionEnabled(this.config.env)) return true;
-    return (this.config.mcpServers ?? []).some(
-      (server) => "type" in server && (server.type === "http" || server.type === "sse"),
-    );
+    return configUsesProcessPerSession(this.config);
+  }
+
+  providerName(): AcpCliProvider {
+    return this.config.acpProvider ?? "agy";
   }
 
   /**
@@ -809,6 +1098,22 @@ class AgyAcpSession {
 
   updateConfig(config: AgyAcpSessionConfig): void {
     this.config = config;
+  }
+
+  adoptKey(newKey: string): void {
+    this.key = newKey;
+    if (this.acpSessionId && !newKey.includes(":pending:")) {
+      savePersistedAcpSession(
+        newKey,
+        {
+          acpSessionId: this.acpSessionId,
+          provider: this.providerName(),
+          cwd: this.config.cwd || process.cwd(),
+          newToolSummaries: this.toolSummaries,
+        },
+        this.config.env,
+      );
+    }
   }
 
   getModelOptions(): AgyAcpModelOption[] {
@@ -872,11 +1177,46 @@ class AgyAcpSession {
     // 顺序绑定：applyModel 可能已刷新 configOptions，档位广告集以刷新后的为准。
     await this.applyThoughtLevel(peer, sessionId, derivedEffort);
 
-    const promptText = this.buildPromptText(input);
+    let promptText = this.buildPromptText(input);
+    const cwd = this.config.cwd || process.cwd();
+    const imageBuild = buildAcpPromptContentBlocks({
+      promptText,
+      imageInputs: options.imageInputs,
+      cwd,
+      imagePromptSupported: this.imagePromptSupported,
+    });
+    const resourceBlocks =
+      options.resourceInputs && options.resourceInputs.length > 0
+        ? buildAcpResourcePromptBlocks(options.resourceInputs, {
+            cwd,
+            allowNativeEmbeddedResource: this.embeddedContextSupported,
+          })
+        : [];
+    let fallbackCleanup: (() => void) | undefined;
+    let promptBlocks: Array<AcpPromptContentBlock | AcpResourceContentBlock> = [
+      ...imageBuild.blocks.filter((b) => b.type !== "text"),
+      ...resourceBlocks,
+      { type: "text", text: promptText },
+    ];
+    if (imageBuild.fallbackInputs.length > 0 && options.buildFallbackImageBlock) {
+      const fb = options.buildFallbackImageBlock(imageBuild.fallbackInputs);
+      fallbackCleanup = fb.cleanup;
+      if (fb.warning) this.warnings.push(fb.warning);
+      if (fb.promptPrefix) {
+        promptText = fb.promptPrefix + promptText;
+        promptBlocks = [
+          ...promptBlocks.slice(0, -1),
+          { type: "text", text: promptText },
+        ];
+      }
+    }
+
     const collected: string[] = [];
+    const thoughtChunks: string[] = [];
+    let latestPlan: AcpPlanEntry[] | undefined;
     let usage: RawUsage | undefined;
     let stopReason = "end_turn";
-    const toolEvents = new AgyAcpToolEventTracker();
+    const toolEvents = new AgyAcpToolEventTracker(() => Date.now(), this.providerName());
 
     const onUpdate = (params: unknown) => {
       const record = asRecord(params);
@@ -896,7 +1236,18 @@ class AgyAcpSession {
       if (kind === "agent_thought_chunk") {
         const content = asRecord(update.content);
         const text = asString(content?.text);
-        if (text) options.onThoughtChunk?.(text);
+        if (text) {
+          thoughtChunks.push(text);
+          options.onThoughtChunk?.(text);
+        }
+        return;
+      }
+      if (kind === "plan") {
+        const parsedPlan = parseAcpPlanUpdate(update);
+        if (parsedPlan) {
+          latestPlan = parsedPlan;
+          options.onPlanUpdate?.(parsedPlan);
+        }
         return;
       }
       if (kind === "tool_call" || kind === "tool_call_update") {
@@ -907,6 +1258,7 @@ class AgyAcpSession {
     };
 
     this.updateHandlers = { onUpdate };
+    this.activeTurnPermissionHandler = options.onPermissionRequest ?? this.config.onPermissionRequest;
 
     const timeoutMs = options.timeoutMs ?? 0;
     const noOutputTimeoutMs = options.noOutputTimeoutMs ?? AGY_ACP_NO_OUTPUT_TIMEOUT_MS;
@@ -917,7 +1269,7 @@ class AgyAcpSession {
     this.lastEventKind = "turn-start";
     const turnPromise = peer.request(
       "session/prompt",
-      { sessionId, prompt: [{ type: "text", text: promptText }] },
+      { sessionId, prompt: promptBlocks },
       0,
     );
 
@@ -975,8 +1327,10 @@ class AgyAcpSession {
     } finally {
       if (abortHandler && options.signal) options.signal.removeEventListener("abort", abortHandler);
       this.updateHandlers = null;
+      this.activeTurnPermissionHandler = undefined;
       this.turnWatchdog = null;
       watchdog.dispose();
+      fallbackCleanup?.();
     }
 
     // 竞速结束再判一次：被用户停止的 turn 不得写回历史，也不得当成正常结果返回。
@@ -998,9 +1352,25 @@ class AgyAcpSession {
     }
 
     const text = collected.join("");
+    const reasoningText = thoughtChunks.join("");
+    const toolTrace = toolEvents.getRecordedTrace();
+    const compactTools = toolEvents.getCompactSummaries();
+    if (compactTools.length > 0) {
+      this.toolSummaries = [...this.toolSummaries, ...compactTools].slice(-40);
+    }
     this.history.push(
       { role: "user", content: input },
       { role: "assistant", content: text },
+    );
+    savePersistedAcpSession(
+      this.key,
+      {
+        acpSessionId: sessionId,
+        provider: this.providerName(),
+        cwd,
+        newToolSummaries: compactTools,
+      },
+      this.config.env,
     );
 
     if (stopReason === "cancelled") {
@@ -1012,11 +1382,18 @@ class AgyAcpSession {
 
     // 只返回本轮新增的告警，不把历史告警每轮重复灌回去。
     const turnWarnings = this.warnings.slice(warningsBefore);
+    const sessionLoaded = this.sessionLoadedInLastHandshake;
+    this.sessionLoadedInLastHandshake = false;
     return {
       text,
       raw: text,
       elapsed: Date.now() - start,
+      acpSessionId: sessionId,
+      ...(sessionLoaded ? { sessionLoaded: true } : {}),
       ...(usage ? { usage } : {}),
+      ...(reasoningText ? { reasoningText } : {}),
+      ...(toolTrace.length > 0 ? { toolTrace } : {}),
+      ...(latestPlan && latestPlan.length > 0 ? { plan: latestPlan } : {}),
       ...(turnWarnings.length > 0 ? { warnings: turnWarnings } : {}),
     };
   }
@@ -1058,12 +1435,21 @@ class AgyAcpSession {
       parts.push(systemPrompt);
       this.systemPromptSent = true;
     }
-    if (this.needsContextReplay && this.history.length > 0) {
-      const transcript = this.history
-        .map((entry, index) => `[${index + 1}] ${entry.role === "user" ? "用户" : "助手"}\n${entry.content.trim()}`)
-        .join("\n\n");
+    if (this.needsContextReplay && (this.history.length > 0 || this.toolSummaries.length > 0)) {
+      const replayBlocks: string[] = [];
+      if (this.toolSummaries.length > 0) {
+        replayBlocks.push(
+          `[此会话此前已执行过的工具操作摘要]\n${this.toolSummaries.map((s) => `- ${s}`).join("\n")}`,
+        );
+      }
+      if (this.history.length > 0) {
+        const transcript = this.history
+          .map((entry, index) => `[${index + 1}] ${entry.role === "user" ? "用户" : "助手"}\n${entry.content.trim()}`)
+          .join("\n\n");
+        replayBlocks.push(transcript);
+      }
       parts.push(
-        ["以下是同一会话此前已发生的对话（进程重启后重建上下文），请延续它继续回答最后一条用户消息。", transcript].join(
+        ["以下是同一会话此前已发生的对话（进程重启后重建上下文），请延续它继续回答最后一条用户消息。", ...replayBlocks].join(
           "\n\n",
         ),
       );
@@ -1091,18 +1477,12 @@ class AgyAcpSession {
 
   private async start(): Promise<AcpRpcPeer> {
     this.assertNotRetired();
-    if (!this.usesProcessPerSession()) assertAgyAcpAllowed();
-    const binPath = this.config.binPath || process.env.AGY_BIN || "agy";
+    if (this.providerName() === "agy" && !this.usesProcessPerSession()) assertAgyAcpAllowed();
     const cwd = this.config.cwd || process.cwd();
-    const args = ["acp"];
-    if (this.usesProcessPerSession()) args.push("--process-per-session");
-    // 默认不传 --dangerously-skip-permissions：权限走 ACP 的 request_permission 回调。
-    if (this.config.yolo === false) args.push("--sandbox");
-    for (const dir of this.config.addDirs ?? []) {
-      args.push("--add-dir", dir);
-    }
+    const { command: binPath, args } = buildAcpSpawnCommand(this.config, this.usesProcessPerSession());
 
     this.state = "starting";
+    this.sessionLoadedInLastHandshake = false;
     const proc = spawn(binPath, args, {
       cwd,
       env: buildCliProcessEnv(this.config.env),
@@ -1147,6 +1527,7 @@ class AgyAcpSession {
           "initialize",
           {
             protocolVersion: ACP_PROTOCOL_VERSION,
+            clientInfo: { name: "nolo", version: "1.0.0" },
             clientCapabilities: {
               fs: { readTextFile: true, writeTextFile: true },
               terminal: true,
@@ -1156,25 +1537,50 @@ class AgyAcpSession {
         ),
       );
       const capabilities = asRecord(initResult?.agentCapabilities);
+      this.agentCapabilities = capabilities;
       this.loadSessionSupported = capabilities?.loadSession === true || capabilities?.load_session === true;
+      this.imagePromptSupported = parseAcpImageCapability(capabilities);
+      this.embeddedContextSupported = supportsAcpEmbeddedContext(capabilities);
     } catch (error) {
       await this.terminate("initialize-failed");
       throw this.describeStartupFailure(error, "initialize");
     }
 
-    const mcpServers = this.config.mcpServers ?? [];
-    const reused = await this.tryLoadSession(peer, cwd, mcpServers);
-    if (!reused) {
+    if (!this.acpSessionId) {
+      const persisted = this.config.resumeAcpSessionId
+        ? { acpSessionId: this.config.resumeAcpSessionId, toolSummaryHistory: undefined }
+        : loadPersistedAcpSession(this.key, this.config.env);
+      if (persisted?.acpSessionId) {
+        this.acpSessionId = persisted.acpSessionId;
+        this.needsContextReplay = true;
+        if (persisted.toolSummaryHistory && this.toolSummaries.length === 0) {
+          this.toolSummaries = [...persisted.toolSummaryHistory];
+        }
+      }
+    }
+
+    const mcpServers = this.config.toolFence?.disallowAllTools ? [] : (this.config.mcpServers ?? []);
+    const additionalDirs = this.resolveSessionAdditionalDirs();
+    const reused = await this.tryLoadSession(peer, cwd, mcpServers, additionalDirs);
+    if (reused) {
+      this.sessionLoadedInLastHandshake = true;
+      this.systemPromptSent = true;
+    } else {
+      this.acpSessionId = null;
       try {
         const newSession = await peer.request(
           "session/new",
-          { cwd, mcpServers },
+          {
+            cwd,
+            mcpServers,
+            ...(additionalDirs ? { additionalDirectories: additionalDirs } : {}),
+          },
           DEFAULT_HANDSHAKE_TIMEOUT_MS,
         );
         const record = asRecord(newSession);
         const sessionId = asString(record?.sessionId);
         if (!sessionId) {
-          throw new Error("agy ACP session/new returned no sessionId");
+          throw new Error(`${this.providerName()} ACP session/new returned no sessionId`);
         }
         this.acpSessionId = sessionId;
         this.configOptions = parseConfigOptions(record);
@@ -1192,17 +1598,30 @@ class AgyAcpSession {
     return peer;
   }
 
+  private resolveSessionAdditionalDirs(): string[] | undefined {
+    const sessionCaps = asRecord(this.agentCapabilities?.sessionCapabilities);
+    if (!sessionCaps?.additionalDirectories) return undefined;
+    const dirs = (this.config.addDirs ?? []).filter((d) => typeof d === "string" && d.length > 0);
+    return dirs.length > 0 ? [...dirs] : undefined;
+  }
+
   /** 进程重启后尝试用 `session/load` 接回原会话；不支持或失败则退回 session/new。 */
   private async tryLoadSession(
     peer: AcpRpcPeer,
     cwd: string,
     mcpServers: AgyAcpMcpServerConfig[],
+    additionalDirs?: string[],
   ): Promise<boolean> {
     if (!this.loadSessionSupported || !this.needsContextReplay || !this.acpSessionId) return false;
     try {
       const loaded = await peer.request(
         "session/load",
-        { sessionId: this.acpSessionId, cwd, mcpServers },
+        {
+          sessionId: this.acpSessionId,
+          cwd,
+          mcpServers,
+          ...(additionalDirs ? { additionalDirectories: additionalDirs } : {}),
+        },
         DEFAULT_HANDSHAKE_TIMEOUT_MS,
       );
       const record = asRecord(loaded);
@@ -1219,30 +1638,39 @@ class AgyAcpSession {
 
   private async applyModel(peer: AcpRpcPeer, sessionId: string): Promise<string | undefined> {
     const requested = this.config.model?.trim();
-    if (!requested) return undefined;
+    const preferCheap = this.config.preferCheapModel === true;
+    if (!requested && !preferCheap) return undefined;
     const modelOption = pickModelOption(this.configOptions);
     if (!modelOption) {
-      if (!this.warnings.includes("agy ACP exposes no model configOptions; model selection skipped.")) {
+      if (requested && !this.warnings.includes("agy ACP exposes no model configOptions; model selection skipped.")) {
         this.warnings.push("agy ACP exposes no model configOptions; model selection skipped.");
       }
       return undefined;
     }
-    const resolved = resolveAcpModelAndEffort(modelOption, requested);
-    if (!resolved.model) {
-      const message = `agy ACP model "${requested}" is not in the session's advertised model list; keeping current model.`;
-      if (!this.warnings.includes(message)) this.warnings.push(message);
-      return undefined;
+    const cheapest = preferCheap ? pickCheapestAcpModel(modelOption) : null;
+    let targetModel: string | null = cheapest;
+    let derivedEffort: string | undefined;
+    if (!targetModel && requested) {
+      const resolved = resolveAcpModelAndEffort(modelOption, requested);
+      targetModel = resolved.model;
+      derivedEffort = resolved.derivedEffort;
+      if (!targetModel) {
+        const message = `agy ACP model "${requested}" is not in the session's advertised model list; keeping current model.`;
+        if (!this.warnings.includes(message)) this.warnings.push(message);
+        return undefined;
+      }
     }
-    if (this.appliedModel === resolved.model) return resolved.derivedEffort;
+    if (!targetModel) return undefined;
+    if (this.appliedModel === targetModel) return derivedEffort;
     try {
       const response = await peer.request(
         "session/set_config_option",
-        { sessionId, configId: modelOption.id, value: resolved.model },
+        { sessionId, configId: modelOption.id, value: targetModel },
         DEFAULT_HANDSHAKE_TIMEOUT_MS,
       );
       const updated = parseConfigOptions(response);
       if (updated.length > 0) this.configOptions = updated;
-      this.appliedModel = resolved.model;
+      this.appliedModel = targetModel;
       // 模型切换会刷新 configOptions（不同模型可能广告不同的 thought_level 列表）：
       // 档位缓存必须一起失效，否则会用旧模型的档位/缓存跳过下发。
       this.appliedThoughtLevel = null;
@@ -1250,7 +1678,7 @@ class AgyAcpSession {
       const message = `agy ACP session/set_config_option failed: ${error instanceof Error ? error.message : String(error)}`;
       if (!this.warnings.includes(message)) this.warnings.push(message);
     }
-    return resolved.derivedEffort;
+    return derivedEffort;
   }
 
   private pushWarningOnce(message: string): void {
@@ -1273,9 +1701,12 @@ class AgyAcpSession {
     derivedEffort?: string,
   ): Promise<void> {
     const explicit = this.config.reasoningEffort?.trim();
-    // 模型名本身就是带后缀且被服务端精确广告（非拆出 derivedEffort）时，档位已由模型身份固定。
-    if (!derivedEffort && hasReasoningEffortSuffix(this.config.model)) return;
-    const requested = explicit || derivedEffort;
+    // 仅检查调用方显式请求的模型名是否带推理档后缀（不查服务端默认 currentValue，避免无 model 请求被误拦截）。
+    if (!derivedEffort && !this.config.preferCheapModel && hasReasoningEffortSuffix(this.config.model)) return;
+    const requested =
+      explicit ||
+      derivedEffort ||
+      (this.config.preferCheapModel === true ? "low" : undefined);
     if (!requested) return;
 
     const resolution = resolveThoughtLevel(this.configOptions, requested);
@@ -1337,18 +1768,20 @@ class AgyAcpSession {
   }
 
   private handleProcessGone(code: number | null, signal: NodeJS.Signals | null): void {
+    const provider = this.providerName();
     const reason =
-      `agy acp process exited (code: ${code ?? "null"}, signal: ${signal ?? "none"}, ` +
+      `${provider} acp process exited (code: ${code ?? "null"}, signal: ${signal ?? "none"}, ` +
       `lastEvent=${this.lastEventKind})` +
       (this.stderrTail.trim() ? `\nstderr: ${this.stderrTail.trim()}` : "");
     this.peer?.dispose(new Error(reason));
     this.peer = null;
     this.proc = null;
-    this.acpSessionId = null;
+    this.agentCapabilities = null;
+    // 保留上次拿到的 acpSessionId 供下一次冷启动尝试 `session/load`；若 load 失败会自动清空并走 session/new。
     this.state = "closed";
     // 进程重启后是全新会话：档位缓存不能跨进程复用。
     this.appliedThoughtLevel = null;
-    this.needsContextReplay = this.history.length > 0;
+    this.needsContextReplay = this.history.length > 0 || Boolean(this.acpSessionId);
     this.clearTerminals();
     this.clearIdleTimer();
     this.noteQuotaSignal(this.stderrTail);
@@ -1356,25 +1789,27 @@ class AgyAcpSession {
 
   private noteQuotaSignal(text: string): void {
     if (!text.trim()) return;
-    const quota = detectCliProviderQuotaLimit("agy", "", text, null);
+    const provider = this.providerName();
+    const quota = detectCliProviderQuotaLimit(provider, "", text, null);
     if (quota.limited) {
-      this.warnings.push(quota.message ?? "agy quota/rate limit signal");
+      this.warnings.push(quota.message ?? `${provider} quota/rate limit signal`);
     }
   }
 
   private describeStartupFailure(error: unknown, method: string): Error {
+    const provider = this.providerName();
     const message = error instanceof Error ? error.message : String(error);
-    const quota = detectCliProviderQuotaLimit("agy", "", `${message}\n${this.stderrTail}`, null);
+    const quota = detectCliProviderQuotaLimit(provider, "", `${message}\n${this.stderrTail}`, null);
     if (quota.limited) {
-      return new CliProviderQuotaError("agy", quota.message ?? "Agy reported quota/limit");
+      return new CliProviderQuotaError(provider, quota.message ?? `${provider} reported quota/limit`);
     }
     if (message.includes("Authentication required")) {
       return new Error(
-        "agy ACP requires an interactive sign-in. Run `agy acp --login` (or `agy --login`) once in a terminal, " +
+        `${provider} ACP requires an interactive sign-in. Run \`${provider} acp --login\` (or \`${provider} --login\`) once in a terminal, ` +
           `then retry. (${method} failed: ${message})`,
       );
     }
-    return new Error(`agy ACP ${method} failed: ${message}`);
+    return new Error(`${provider} ACP ${method} failed: ${message}`);
   }
 
   /**
@@ -1405,90 +1840,29 @@ class AgyAcpSession {
     }
   }
 
-  /** yolo → 自动 allow；非 yolo → 自动 reject（没人能在线点确认）。 */
-  private resolvePermission(params: Record<string, unknown> | null): unknown {
-    const options = Array.isArray(params?.options) ? params.options : [];
-    const candidates = options
-      .map((raw) => asRecord(raw))
-      .filter((raw): raw is Record<string, unknown> => raw !== null)
-      .map((raw) => ({
-        optionId: asString(raw.optionId) ?? asString(raw.option_id) ?? "",
-        kind: (asString(raw.kind) ?? "").toLowerCase(),
-      }))
-      .filter((raw) => raw.optionId !== "");
-    const allow = candidates.find((option) => option.kind.startsWith("allow"));
-    const reject = candidates.find((option) => option.kind.startsWith("reject"));
-    const wantAllow = this.config.yolo !== false;
-    // fail-closed：非 yolo 且 agent 只给了 allow 选项时，不能退回「自动批准」，只能取消。
-    if (!wantAllow && !reject) {
-      return { outcome: { outcome: "cancelled" } };
-    }
-    const chosen = wantAllow ? (allow ?? reject) : reject;
-    if (!chosen) {
-      return { outcome: { outcome: "cancelled" } };
-    }
-    return { outcome: { outcome: "selected", optionId: chosen.optionId }, optionId: chosen.optionId };
-  }
-
-  /** 沙箱根的真身（realpath）：词法比较会被 `cwd` 内的符号链接绕过。 */
-  private realSandboxRoots(): string[] {
-    const roots = [this.config.cwd || process.cwd(), ...(this.config.addDirs ?? [])];
-    return roots.map((root) => {
-      const absolute = resolve(root);
-      try {
-        return realpathSync(absolute);
-      } catch {
-        // 根目录不存在时退回词法路径：它是用户自己配置的边界，不是攻击面
-        return absolute;
-      }
+  private resolvePermission(params: Record<string, unknown> | null): Promise<unknown> {
+    return resolveAcpPermissionDecision({
+      params,
+      yolo: this.config.yolo,
+      interactiveApproval: this.config.interactiveApproval,
+      fence: this.config.toolFence,
+      onPermissionRequest: this.activeTurnPermissionHandler ?? this.config.onPermissionRequest,
+      sessionApprovedTools: this.sessionApprovedTools,
+      touchWatchdog: () => this.noteTurnActivity("permission-wait"),
     });
   }
 
-  /**
-   * 把请求路径解析成真身并判定是否在沙箱内；越界/无法解析一律拒绝（fail-closed）。
-   * - 读：目标必须存在，`realpathSync` 直接解掉所有中间符号链接；
-   * - 写：取最近的已存在祖先的真身，再拼回尚未创建的后缀。
-   */
   private resolveSandboxPath(target: string, forWrite: boolean): string {
-    const absolute = resolve(target);
-    // 读：realpathSync 直接解掉所有中间符号链接（目标不存在即抛错 → 拒绝）。
-    // 写：取最近已存在祖先的真身再拼后缀，避免「先建目录再被链接带偏」。
-    const real = forWrite ? this.realpathForWrite(absolute) : realpathSync(absolute);
-    const roots = this.realSandboxRoots();
-    if (!roots.some((root) => isWithin(root, real))) {
-      throw new Error(`agy ACP requested a path outside the allowed sandbox: ${absolute}`);
-    }
-    return real;
-  }
-
-  private realpathForWrite(absolute: string): string {
-    let existing = absolute;
-    const tail: string[] = [];
-    while (!existsSync(existing)) {
-      const parent = dirname(existing);
-      if (parent === existing) break;
-      tail.unshift(basename(existing));
-      existing = parent;
-    }
-    if (tail.length > 0) {
-      // `existsSync` 会跟随链接：悬空符号链接被当成「不存在」，但后面的 writeFileSync 仍会
-      // 跟随它写到链接目标（沙箱外）。所以链上第一个缺失的组件是符号链接时一律拒绝。
-      const firstMissing = resolve(existing, tail[0]);
-      let stat: ReturnType<typeof lstatSync> | null = null;
-      try {
-        stat = lstatSync(firstMissing);
-      } catch {
-        stat = null;
-      }
-      if (stat?.isSymbolicLink()) {
-        throw new Error(`agy ACP refuses to write through a symbolic link: ${firstMissing}`);
-      }
-    }
-    const realExisting = realpathSync(existing);
-    return tail.length > 0 ? resolve(realExisting, ...tail) : realExisting;
+    return resolveAcpSandboxPath(
+      target,
+      this.config.cwd || process.cwd(),
+      this.config.addDirs,
+      forWrite,
+    );
   }
 
   private readTextFile(params: Record<string, unknown> | null): unknown {
+    assertAcpToolAllowedByFence("readFile", this.config.toolFence, "read");
     const path = asString(params?.path);
     if (!path) throw new Error("fs/read_text_file requires a path");
     let content = readFileSync(this.resolveSandboxPath(path, false), "utf8");
@@ -1504,6 +1878,7 @@ class AgyAcpSession {
   }
 
   private writeTextFile(params: Record<string, unknown> | null): unknown {
+    assertAcpToolAllowedByFence("writeFile", this.config.toolFence, "edit");
     const path = asString(params?.path);
     const content = asString(params?.content);
     if (!path || content === undefined) throw new Error("fs/write_text_file requires path and content");
@@ -1514,6 +1889,7 @@ class AgyAcpSession {
   }
 
   private createTerminal(params: Record<string, unknown> | null): unknown {
+    assertAcpToolAllowedByFence("execShell", this.config.toolFence, "execute");
     const command = asString(params?.command);
     if (!command) throw new Error("terminal/create requires a command");
     if (this.config.yolo === false) {
@@ -1736,15 +2112,58 @@ class AgyAcpSession {
 const agyAcpSessions = new Map<string, AgyAcpSession>();
 let activeAgyPrintCount = 0;
 
-/** 主 Agent 会话默认走 ACP；`NOLO_AGY_ACP=0|false|off` 可退回 transcript 重放。 */
-export function isAgyAcpEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  const raw = (env.NOLO_AGY_ACP ?? "").trim().toLowerCase();
+const UNSUPPORTED_ACP_FLAG_OR_CMD_RE =
+  /(?:unknown|unrecognized|invalid|unexpected)\s+(?:option|flag|argument|command|subcommand)s?|\bunrecognized\b|\bno\s+such\s+command\b|\bdid\s+you\s+mean\b/i;
+const UNSUPPORTED_ACP_TOKEN_RE = /--experimental-acp|--acp|\bagent\s+stdio\b/i;
+const UNSUPPORTED_ACP_PRE_INIT_EXIT2_RE =
+  /(?:initialize\s+failed:.*\(code:\s*2\b.*lastEvent=none|daemon\s+exited\s*\(code=2\b.*phase=initialize|exit(?:ed)?(?:\s+with)?\s+code[:=\s]+2\b.*before\s+(?:ACP\s+)?initialize)/i;
+
+/**
+ * 识别旧版 CLI 二进制尚未支持 ACP（flag/subcommand 报错或在 `initialize` 完成前以 exit code 2 退出），
+ * 供 `cliExecutor` 透明回落到传统 one-shot CLI 执行。
+ */
+export function isUnsupportedProviderAcpError(
+  _provider: AcpCliProvider,
+  err: unknown,
+): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (!msg) return false;
+  return (
+    UNSUPPORTED_ACP_FLAG_OR_CMD_RE.test(msg) ||
+    UNSUPPORTED_ACP_TOKEN_RE.test(msg) ||
+    UNSUPPORTED_ACP_PRE_INIT_EXIT2_RE.test(msg)
+  );
+}
+
+/** 通用 ACP provider 开关：检查 `NOLO_${PROVIDER}_ACP`（默认开启，设为 `0|false|off|no` 时退回单轮 CLI）。 */
+export function isProviderAcpEnabled(
+  provider: AcpCliProvider,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const envKey = `NOLO_${provider.toUpperCase()}_ACP`;
+  const raw = (
+    provider === "agy"
+      ? (env?.NOLO_AGY_ACP ?? "")
+      : (env?.[envKey] ?? process.env[envKey] ?? "")
+  )
+    .trim()
+    .toLowerCase();
   return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
+}
+
+/** 主 Agent 会话默认走 ACP；`NOLO_AGY_ACP=0|false|off` 可退回 transcript 重放。 */
+export function isAgyAcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return isProviderAcpEnabled("agy", env);
+}
+
+/** 官方 `gemini` CLI 会话默认走 ACP（`gemini --experimental-acp`）；`NOLO_GEMINI_ACP=0|false|off` 退回单轮 `-p`。 */
+export function isGeminiAcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return isProviderAcpEnabled("gemini", env);
 }
 
 /**
  * 是否开启 `agy acp --process-per-session`（agy 1.5.25+ 隔离 worker 模式，支持多会话并发与 HTTP MCP）。
- * 通过 `NOLO_AGY_ACP_PROCESS_PER_SESSION=1|true|on|yes` 开启；默认关闭以保持既有单槽并发语义。
+ * 默认开启；可通过 `NOLO_AGY_ACP_PROCESS_PER_SESSION=0|false|off|no` 退回单进程单槽模式。
  */
 export function isAgyAcpProcessPerSessionEnabled(
   env: Record<string, string | undefined> = process.env,
@@ -1752,10 +2171,12 @@ export function isAgyAcpProcessPerSessionEnabled(
   const raw = (env?.NOLO_AGY_ACP_PROCESS_PER_SESSION ?? process.env.NOLO_AGY_ACP_PROCESS_PER_SESSION ?? "")
     .trim()
     .toLowerCase();
-  return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+  return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
 }
 
 function configUsesProcessPerSession(config: AgyAcpSessionConfig): boolean {
+  if ((config.acpProvider ?? "agy") !== "agy") return false;
+  if (config.processPerSession === false) return false;
   if (config.processPerSession === true) return true;
   if (isAgyAcpProcessPerSessionEnabled(config.env)) return true;
   return (config.mcpServers ?? []).some(
@@ -1763,11 +2184,11 @@ function configUsesProcessPerSession(config: AgyAcpSessionConfig): boolean {
   );
 }
 
-function liveSessionCount(): number {
+function liveSessionCount(provider: AcpCliProvider = "agy"): number {
   let count = 0;
   for (const session of agyAcpSessions.values()) {
     // 只数 occupied（starting | warm）：握手窗口内也必须算占用，否则本机同时起两个 agy。
-    if (session.isOccupyingSlot()) count += 1;
+    if (session.providerName() === provider && session.isOccupyingSlot()) count += 1;
   }
   return count;
 }
@@ -1775,7 +2196,13 @@ function liveSessionCount(): number {
 function liveNonIsolatedSessionCount(): number {
   let count = 0;
   for (const session of agyAcpSessions.values()) {
-    if (session.isOccupyingSlot() && !session.usesProcessPerSession()) count += 1;
+    if (
+      session.providerName() === "agy" &&
+      session.isOccupyingSlot() &&
+      !session.usesProcessPerSession()
+    ) {
+      count += 1;
+    }
   }
   return count;
 }
@@ -1834,7 +2261,8 @@ export function acquireAgyPrintSlot(label: string): () => void {
  * 同一 key 复用同一常驻进程；不同 key 同时存活或 `agy --print` 在途视为并发 agy —— 直接快速失败。
  */
 export function getAgyAcpSession(key: string, config: AgyAcpSessionConfig): AgyAcpSession {
-  const isolated = configUsesProcessPerSession(config);
+  const isAgy = (config.acpProvider ?? "agy") === "agy";
+  const isolated = !isAgy || configUsesProcessPerSession(config);
   const existing = agyAcpSessions.get(key);
   if (existing) {
     if (!isolated && !existing.isOccupyingSlot()) assertAgyAcpAllowed();
@@ -1843,7 +2271,7 @@ export function getAgyAcpSession(key: string, config: AgyAcpSessionConfig): AgyA
   }
   if (!isolated) {
     assertAgyAcpAllowed();
-    if (liveSessionCount() > 0) {
+    if (liveSessionCount("agy") > 0) {
       throw new CliProviderQuotaError(
         "agy",
         "another agy ACP session is already active on this machine. " +
@@ -1864,8 +2292,9 @@ export async function prewarmAgyAcpSession(
   key: string,
   config: AgyAcpSessionConfig,
 ): Promise<{ ok: true; warm: boolean } | { ok: false; error: string }> {
-  if (!isAgyAcpEnabled(config.env)) {
-    return { ok: false, error: "agy ACP is disabled" };
+  const provider = config.acpProvider ?? "agy";
+  if (!isProviderAcpEnabled(provider, config.env)) {
+    return { ok: false, error: `${provider} ACP is disabled` };
   }
   let session: AgyAcpSession;
   try {
@@ -1885,6 +2314,32 @@ export async function prewarmAgyAcpSession(
       await closeAgyAcpSession(key).catch(() => {});
     }
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * 冷启动前尝试通过持久化的 `acpSessionId` 预恢复单会话 ACP 进程（`session/load`），
+ * 供上层判断是否只需发本轮增量消息。失败时安全释放占位并退回 `false`。
+ */
+export async function tryResumeAgyAcpSession(
+  key: string,
+  config: AgyAcpSessionConfig,
+): Promise<boolean> {
+  if (agyAcpSessions.get(key)?.hasHistory()) return true;
+  const persisted =
+    config.resumeAcpSessionId ?? loadPersistedAcpSession(key, config.env)?.acpSessionId;
+  if (!persisted) return false;
+  if (!isProviderAcpEnabled(config.acpProvider ?? "agy", config.env)) return false;
+  let session: AgyAcpSession | undefined;
+  try {
+    session = getAgyAcpSession(key, { ...config, resumeAcpSessionId: persisted });
+    await session.prewarm();
+    return session.didLoadSession();
+  } catch {
+    if (session && !session.isWarm()) {
+      await closeAgyAcpSession(key).catch(() => {});
+    }
+    return false;
   }
 }
 
@@ -1922,6 +2377,7 @@ export function adoptAgyAcpSession(fromKey: string, toKey: string): boolean {
   const existing = agyAcpSessions.get(fromKey);
   if (!existing) return false;
   agyAcpSessions.delete(fromKey);
+  existing.adoptKey(toKey);
   agyAcpSessions.set(toKey, existing);
   return true;
 }

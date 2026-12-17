@@ -83,15 +83,18 @@ const isLongCatEndpoint = (endpoint: string): boolean => {
   return host === "api.longcat.chat" || host === "api.longcat.ai";
 };
 
+const isExactOrSubdomain = (host: string | null, domain: string): boolean =>
+  host === domain || (host !== null && host.endsWith(`.${domain}`));
+
 const isSupportedCustomEndpoint = (endpoint?: string | null): boolean => {
   if (typeof endpoint !== "string") return false;
-  const ep = endpoint.toLowerCase();
+  const host = extractHostname(endpoint);
   return (
     isMiniMaxEndpoint(endpoint) ||
     isLongCatEndpoint(endpoint) ||
-    ep.includes(KIMI_CODE_ENDPOINT_MARKER) ||
-    ep.includes("open-design.ai") ||
-    ep.includes("opencode.ai") ||
+    host === KIMI_CODE_ENDPOINT_MARKER ||
+    isExactOrSubdomain(host, "open-design.ai") ||
+    isExactOrSubdomain(host, "opencode.ai") ||
     isOllamaEndpoint(endpoint)
   );
 };

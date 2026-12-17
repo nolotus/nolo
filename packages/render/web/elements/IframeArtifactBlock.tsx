@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import { transform } from "sucrase";
+import { escapeHtml } from "core/escapeHtml";
 import { toErrorMessage } from "core/errorMessage";
 import {
   acceptArtifactMessage,
@@ -44,8 +45,8 @@ function shouldUseSrcDocRuntime() {
   return (window as any).__IS_PRODUCTION_BUILD__ === false;
 }
 
-function buildRuntimeSrcDoc(scriptUrl: string) {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head><body><div id="root"></div><script type="module" src="${scriptUrl}"></script></body></html>`;
+export function buildRuntimeSrcDoc(scriptUrl: string) {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head><body><div id="root"></div><script type="module" src="${escapeHtml(scriptUrl)}"></script></body></html>`;
 }
 
 function buildIconFallbackDeclarations(code: string) {
@@ -168,21 +169,22 @@ function IframeArtifactBlock({
     return new URL("/artifact-runtime", window.location.origin).toString();
   }, []);
 
-  const postedRuntimeRef = useRef<Window | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const postRenderCode = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe?.contentWindow || !buildResult.code) return;
-    postedRuntimeRef.current = iframe.contentWindow;
+    const latestData = dataRef.current;
     iframe.contentWindow.postMessage(
       {
         source: "nolo-artifact-host",
         type: "render",
         code: `${buildResult.code}\n//# sourceURL=nolo-artifact.js`,
-        ...(data === undefined ? {} : { data }),
+        ...(latestData === undefined ? {} : { data: latestData }),
       },
       "*"
     );
-  }, [buildResult.code, data]);
+  }, [buildResult.code]);
 
   useEffect(() => {
     if (!ready || data === undefined) return;
@@ -208,8 +210,8 @@ function IframeArtifactBlock({
       const isHandshake = message?.source === "nolo-artifact-runtime"
         && (message.type === ARTIFACT_RUNTIME_LOADED || message.type === ARTIFACT_READY || message.type === ARTIFACT_HEIGHT || message.type === ARTIFACT_ERROR);
       if (isHandshake) {
-        if (event.source !== iframe.contentWindow) return;
-      } else if (message?.source === "nolo-artifact-runtime" && message.type === "nolo-artifact-event") {
+        if (!iframe.contentWindow || event.source !== iframe.contentWindow) return;
+      } else if (message?.source === "nolo-artifact-runtime" && message.type === ARTIFACT_EVENT) {
         if (!acceptArtifactMessage(event, {
           iframeWindow: iframe.contentWindow,
           allowedEvents: allowedEventsRef.current,

@@ -48,6 +48,12 @@ import type {
 import type { AgentRuntimeResult } from "./types";
 import { buildProviderSessionHeaders } from "./providerResolution";
 import {
+  collectStablePromptPrefix,
+  isPromptCacheKeyAllowedEndpoint,
+  serializeToolsForCacheKey,
+  stablePromptCacheKey,
+} from "./promptCacheKey";
+import {
   accumulateGeminiChunks,
   buildGeminiGenerateContentRequest,
   resolveGeminiModelQuirks,
@@ -61,6 +67,16 @@ import {
 } from "./customNativeWire";
 import { parseSseDataLineJson } from "./sseDataLine";
 import { readSseDataValues } from "./sseFrames";
+
+const DEFAULT_CUSTOM_NATIVE_TIMEOUT_MS = 120_000;
+const MAX_CUSTOM_NATIVE_TIMEOUT_MS = 2_147_483_647;
+
+export function resolveCustomNativeTimeoutMs(timeoutMs?: number): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return DEFAULT_CUSTOM_NATIVE_TIMEOUT_MS;
+  }
+  return Math.min(Math.floor(timeoutMs), MAX_CUSTOM_NATIVE_TIMEOUT_MS);
+}
 import { aggregateAnthropicMessageStream } from "./anthropicMessagesStream";
 import {
   buildAnthropicMessagesBody,
@@ -266,7 +282,11 @@ function buildGeminiCustomNativeProvider(p: ResolvedCustomNative): AgentRuntimeP
       // gateway session 头是**每调用**的：dialogId 只在 complete() 里可得；同一
       // dialog 的多轮调用必须复用同一个 session（与 canonical 消费者
       // directOpenAiCompatibleTransport 同口径：sessionId = dialogId ?? agentConfig.key）。
-      const response = await fetchImpl(nativeEndpoint, { method: "POST", headers: { "Content-Type": "application/json", ...customNativeAuthHeaders("gemini", apiKey, apiKeyHeader), ...buildProviderSessionHeaders({ endpoint, sessionId: options?.dialogId ?? fallbackSessionId }) }, body: JSON.stringify(body), signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs ?? 120000)]) : AbortSignal.timeout(options?.timeoutMs ?? 120000) });
+      const requestTimeoutMs = resolveCustomNativeTimeoutMs(options?.timeoutMs);
+      const requestSignal = options?.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(requestTimeoutMs)])
+        : AbortSignal.timeout(requestTimeoutMs);
+      const response = await fetchImpl(nativeEndpoint, { method: "POST", headers: { "Content-Type": "application/json", ...customNativeAuthHeaders("gemini", apiKey, apiKeyHeader), ...buildProviderSessionHeaders({ endpoint, sessionId: options?.dialogId ?? fallbackSessionId }) }, body: JSON.stringify(body), signal: requestSignal });
       if (!response.ok) {
         const errText = await response.text();
         const failure = new Error(`gemini native custom provider failed: HTTP ${response.status} ${errText.slice(0, 500)}`);
@@ -280,7 +300,7 @@ function buildGeminiCustomNativeProvider(p: ResolvedCustomNative): AgentRuntimeP
         if (!isCallerCancellation(failure, options?.signal)) await recordAvailability(response.status, errText);
         throw failure;
       }
-      const chunks = await readSseDataValues(response, parseSseDataLineJson);
+      const chunks = await readSseDataValues(response, parseSseDataLineJson, requestSignal);
       const { text, toolCalls, usage } = accumulateGeminiChunks(chunks);
       if (text) options?.onTextDelta?.(text);
       const result: AgentRuntimeResult = { content: text, model, tool_calls: toolCalls.length ? toolCalls : undefined, finish_reason: toolCalls.length ? "tool_calls" : "stop", stream_complete: true, ...(usage ? { usage } : {}), trace: messages };
@@ -316,6 +336,16 @@ function buildOpenAiResponsesCustomNativeProvider(p: ResolvedCustomNative): Agen
           : undefined;
       const reasoningEffort =
         (options as any)?.reasoning_effort ?? agentConfig.reasoning_effort;
+      const promptCacheKey = isPromptCacheKeyAllowedEndpoint(nativeEndpoint)
+        ? stablePromptCacheKey(
+            [
+              model,
+              collectStablePromptPrefix(messages as unknown[], agentConfig.prompt),
+              serializeToolsForCacheKey(responsesTools),
+            ],
+            "nolo-custom-responses",
+          )
+        : undefined;
       const body = {
         model,
         input: convertMessagesToResponsesInput(messages as any),
@@ -323,6 +353,7 @@ function buildOpenAiResponsesCustomNativeProvider(p: ResolvedCustomNative): Agen
         ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
         ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
         ...(responsesTools?.length ? { tools: responsesTools, tool_choice: "auto" } : {}),
+        ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
       };
       log("provider.request.start", {
         agentKey: agentConfig.key,
@@ -333,7 +364,7 @@ function buildOpenAiResponsesCustomNativeProvider(p: ResolvedCustomNative): Agen
         toolCount: responsesTools?.length ?? 0,
         requestedToolNames,
       });
-      const timeoutSignal = AbortSignal.timeout(options?.timeoutMs ?? 120000);
+      const timeoutSignal = AbortSignal.timeout(resolveCustomNativeTimeoutMs(options?.timeoutMs));
       let response: Response;
       try {
         response = await fetchImpl(nativeEndpoint, {
@@ -475,9 +506,8 @@ function buildAnthropicMessagesCustomNativeProvider(p: ResolvedCustomNative): Ag
       if (discover && !discovery) throw new Error("Anthropic Messages could not build the authorized tool catalog.");
       body.stream = discover ? Boolean(options?.onTextDelta) : true;
       if (!body.max_tokens) body.max_tokens = 4096; // Anthropic requires max_tokens; conservative fallback if builder input is absent.
-      if (Array.isArray(body.tools)) body.tools = body.tools.map((tool: any) => ({ ...tool, cache_control: undefined }));
       // 与 sibling 通道一致：timeoutMs 缺失时兜底 120s，避免直接调用方拿到无界 fetch。
-      const timeout = AbortSignal.timeout(options?.timeoutMs ?? 120000);
+      const timeout = AbortSignal.timeout(resolveCustomNativeTimeoutMs(options?.timeoutMs));
       const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
       log("provider.request.start", { agentKey: agentConfig.key, transport, requestUrl: nativeEndpoint, model, messageCount: messages.length, toolCount: tools.length, requestedToolNames, toolDiscovery: discovery?.canSearch ? "anthropic-hosted" : "static" });
       const response = await fetchImpl(nativeEndpoint, { method: "POST", headers: { "Content-Type": "application/json", ...customNativeAuthHeaders("anthropic-messages", apiKey, apiKeyHeader), ...buildProviderSessionHeaders({ endpoint, sessionId: options?.dialogId ?? fallbackSessionId }) }, body: JSON.stringify(body), signal });

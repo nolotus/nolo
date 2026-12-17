@@ -221,11 +221,6 @@ export async function runCloudflareOAuthLogin(
 
 // ── Cloudflare API token generation via OAuth access token ───────────────────
 
-export type CloudflareApiTokenPermission = {
-  id: string;
-  name?: string;
-};
-
 export type CloudflareApiTokenPolicy = {
   effect: "allow";
   resources: Record<string, string>;

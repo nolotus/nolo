@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { extractCustomId } from "core/prefix";
+import { readCacheCreationInputTokens, readCacheReadInputTokens } from "ai/token/cacheTokenFields";
 import { resolveObservedSpeed } from "ai/token/observedSpeedResolver";
 import { normalizeTimingMs } from "ai/token/providerCallTiming";
 import { fetchUsageRecordsPage } from "ai/token/usageApi";
@@ -41,6 +42,32 @@ const LOCAL_TOKEN_SCAN_MAX_RECORDS = 400_000;
  * 的是有效匹配数，扫描键数只是防止一个坏掉的 range 把整个库拖进来。
  */
 const LOCAL_TOKEN_INDEX_MAX_SCANNED_KEYS = 4_000_000;
+/** 远端分页硬上限（2000 × 200 = 400,000 条，与本地扫描上限一致，防恶意/异常服务端无限分页 OOM）。 */
+const MAX_REMOTE_USAGE_PAGES = 2_000;
+
+function finiteNonNegative(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function readCachedTokens(record: Record<string, unknown>): number {
+  return readCacheReadInputTokens(record) || finiteNonNegative(record.cached_tokens);
+}
+
+function findDialogKeyPositional(args: string[]): string | undefined {
+  const valueFlags = new Set(["--server-url", "--server", "--token"]);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]?.trim() ?? "";
+    if (!arg) continue;
+    if (valueFlags.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    return arg;
+  }
+  return undefined;
+}
 
 /** 用量记录的来源：远端仓库 / 本机 LevelDB。 */
 export type UsageRecordSource = "remote" | "local";
@@ -72,8 +99,8 @@ export function formatDialogUsage(
   source: UsageRecordSource = "remote",
 ): string {
   if (records.length === 0) return `${dialogKey}: 无用量记录（对话不存在或尚无记录）。\n`;
-  const input = records.reduce((sum, record) => sum + record.input_tokens, 0);
-  const output = records.reduce((sum, record) => sum + record.output_tokens, 0);
+  const input = records.reduce((sum, record) => sum + finiteNonNegative(record.input_tokens), 0);
+  const output = records.reduce((sum, record) => sum + finiteNonNegative(record.output_tokens), 0);
   const durations = records.flatMap((record) => {
     const ms = normalizeTimingMs(record.callDurationMs);
     return ms === undefined ? [] : [ms];
@@ -104,17 +131,18 @@ export function formatDialogUsage(
 function toUsageTokenRecord(value: unknown): TokenRecord | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
-  const inputTokens = Number(record.input_tokens);
-  const outputTokens = Number(record.output_tokens);
   const timestamp = Number(record.timestamp);
+  const createdAtRaw = Number(record.createdAt);
   const createdAt = Number.isFinite(timestamp)
     ? timestamp
-    : Number(record.createdAt) || 0;
+    : Number.isFinite(createdAtRaw)
+      ? createdAtRaw
+      : 0;
   return {
     ...(record as object),
     id: typeof record.id === "string" ? record.id : "",
-    input_tokens: Number.isFinite(inputTokens) ? inputTokens : 0,
-    output_tokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+    input_tokens: finiteNonNegative(record.input_tokens),
+    output_tokens: finiteNonNegative(record.output_tokens),
     createdAt,
   } as TokenRecord;
 }
@@ -339,12 +367,12 @@ export async function runDialogUsageCommand(
 ): Promise<number> {
   const output = deps.output ?? process.stdout;
   if (args.includes("--help") || args.includes("-h")) {
-    output.write("Usage: nolo dialog usage <dialogKey> [--server-url <url>]\n");
+    output.write("Usage: nolo dialog usage <dialogKey> [--server-url <url>] [--json]\n");
     return 0;
   }
-  const dialogKey = args[0]?.trim();
-  if (!dialogKey || dialogKey.startsWith("--")) {
-    output.write("Usage: nolo dialog usage <dialogKey> [--server-url <url>]\n");
+  const dialogKey = findDialogKeyPositional(args);
+  if (!dialogKey) {
+    output.write("Usage: nolo dialog usage <dialogKey> [--server-url <url>] [--json]\n");
     return 1;
   }
   const env = deps.env ?? process.env;
@@ -353,9 +381,63 @@ export async function runDialogUsageCommand(
     output.write("[nolo] dialog usage requires login. Run `nolo login`.\n");
     return 1;
   }
-  const dialogId = dialogKey.startsWith("dialog-") ? extractCustomId(dialogKey) : dialogKey;
+  const dialogId =
+    parseDialogKey(dialogKey)?.dialogId ??
+    (dialogKey.startsWith("dialog-") ? extractCustomId(dialogKey) : dialogKey);
   const collected = await collectDialogUsageRecords(args, deps, { dialogKey, dialogId });
-  collected.records.sort((a, b) => b.createdAt - a.createdAt);
+  collected.records.sort(
+    (a, b) =>
+      (Number.isFinite(b.createdAt) ? b.createdAt : 0) -
+      (Number.isFinite(a.createdAt) ? a.createdAt : 0),
+  );
+  if (args.includes("--json")) {
+    const inputTokens = collected.records.reduce((sum, r) => sum + finiteNonNegative(r.input_tokens), 0);
+    const outputTokens = collected.records.reduce((sum, r) => sum + finiteNonNegative(r.output_tokens), 0);
+    const cachedTokens = collected.records.reduce(
+      (sum, r) => sum + readCachedTokens(r as unknown as Record<string, unknown>),
+      0,
+    );
+    const cacheCreationTokens = collected.records.reduce(
+      (sum, r) => sum + readCacheCreationInputTokens(r),
+      0,
+    );
+    const totalCost = collected.records.reduce(
+      (sum, r) => sum + finiteNonNegative(r.cost),
+      0,
+    );
+    const durations = collected.records.flatMap((r) => {
+      const ms = normalizeTimingMs(r.callDurationMs);
+      return ms === undefined ? [] : [ms];
+    });
+    const speed =
+      collected.records.length > 0
+        ? resolveObservedSpeed(collected.records, { limit: collected.records.length })
+        : { throughputGroups: [] };
+    output.write(
+      JSON.stringify(
+        {
+          dialogKey: collected.dialogKey,
+          dialogId: collected.dialogId,
+          source: collected.source,
+          calls: collected.records.length,
+          inputTokens,
+          cachedTokens,
+          cacheCreationTokens,
+          outputTokens,
+          totalTokens: inputTokens + outputTokens,
+          cacheHitRate: inputTokens > 0 ? Number(Math.min(1, cachedTokens / inputTokens).toFixed(4)) : 0,
+          totalCost: Number(totalCost.toFixed(6)),
+          totalDurationMs: durations.reduce((a, b) => a + b, 0),
+          durationSampleCount: durations.length,
+          throughputGroups: speed.throughputGroups,
+          records: collected.records,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return 0;
+  }
   output.write(formatDialogUsage(collected.dialogKey, collected.records, collected.source));
   return 0;
 }
@@ -405,18 +487,23 @@ export async function collectDialogUsageRecords(
   const cursors = new Set<string>();
   let remoteError: unknown = null;
   try {
-    do {
+    for (let pageIndex = 0; ; pageIndex += 1) {
+      if (pageIndex >= MAX_REMOTE_USAGE_PAGES) {
+        throw new Error(
+          `Usage pagination exceeded ${MAX_REMOTE_USAGE_PAGES} pages; refusing a partial total.`,
+        );
+      }
       const page = await fetchPage(api, { dialogId, startTime: 0, endTime, pageSize: 200, cursor });
       records.push(...page.records);
       if (!page.hasMore) break;
       if (!page.nextCursor || cursors.has(page.nextCursor)) throw new Error("Usage pagination did not advance; refusing a partial total.");
       cursor = page.nextCursor;
       cursors.add(cursor);
-    } while (true);
+    }
   } catch (error) {
     // 分页守卫是「远端总数不可信」的有意停手，不是「远端拿不到」：不能被本地
     // 回退掩盖，直接上抛。
-    if (error instanceof Error && error.message.includes("Usage pagination did not advance")) throw error;
+    if (error instanceof Error && error.message.includes("refusing a partial total.")) throw error;
     remoteError = error;
   }
 

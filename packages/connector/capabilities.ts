@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { buildCliProcessEnv } from "./cliProcessEnv";
 import { resolveLaunchableCodexCommand } from "./codexBinary";
@@ -36,16 +36,30 @@ const COMMAND_CAPABILITIES: Array<[probes: CommandProbe[], capabilities: string[
   [[{ command: "grok", args: ["--version"] }], ["grok-cli"]],
 ];
 
-function defaultCommandExists(command: string, env: EnvLike) {
-  const pathEntries = (buildCliProcessEnv(env).PATH ?? "").split(process.platform === "win32" ? ";" : ":");
+function isExistingRegularFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function defaultCommandExists(command: string, processEnv: Record<string, string>) {
+  const pathEntries = (processEnv.PATH ?? "")
+    .split(process.platform === "win32" ? ";" : ":")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   const extensions = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   return pathEntries.some((entry) =>
-    extensions.some((extension) => existsSync(join(entry, `${command}${extension}`)))
+    extensions.some((extension) => isExistingRegularFile(join(entry, `${command}${extension}`)))
   );
 }
 
-function defaultCommandLaunchable(command: string, args: string[], env: EnvLike) {
-  const processEnv = buildCliProcessEnv(env);
+function defaultCommandLaunchable(
+  command: string,
+  args: string[],
+  processEnv: Record<string, string>,
+) {
   const executable = command === "codex" ? resolveLaunchableCodexCommand(processEnv) : command;
   const result = spawnSync(executable, args, {
     env: processEnv,
@@ -60,9 +74,11 @@ export function detectRuntimeCapabilities(
   options: DetectRuntimeCapabilitiesOptions = {}
 ): string[] {
   const env = options.env ?? process.env;
-  const commandExists = options.commandExists ?? ((command) => defaultCommandExists(command, env));
+  let cachedProcessEnv: Record<string, string> | undefined;
+  const getProcessEnv = () => (cachedProcessEnv ??= buildCliProcessEnv(env));
+  const commandExists = options.commandExists ?? ((command) => defaultCommandExists(command, getProcessEnv()));
   const commandLaunchable = options.commandLaunchable ??
-    ((command, args) => defaultCommandLaunchable(command, args, env));
+    ((command, args) => defaultCommandLaunchable(command, args, getProcessEnv()));
   const capabilities: string[] = [];
 
   for (const [probes, detectedCapabilities] of COMMAND_CAPABILITIES) {
@@ -73,7 +89,7 @@ export function detectRuntimeCapabilities(
     capabilities.push(...detectedCapabilities);
   }
 
-  if (env.NOLO_LOCAL_LLM_ENDPOINT || env.LLAMA_SERVER_URL) {
+  if (env.NOLO_LOCAL_LLM_ENDPOINT?.trim() || env.LLAMA_SERVER_URL?.trim()) {
     capabilities.push("local-llm");
   }
 

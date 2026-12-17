@@ -222,8 +222,3 @@ export const MCP_CONNECTION_API_CONTRACTS = Object.freeze([
   mcpWebToolContract,
 ] as const);
 
-export type McpConnectionSetEnabledBody = v.InferOutput<typeof McpConnectionSetEnabledBodySchema>;
-export type McpOAuthCompleteInput = v.InferOutput<typeof McpOAuthCompleteInputSchema>;
-export type McpOAuthProbeAndStartInput = v.InferOutput<typeof McpOAuthProbeAndStartInputSchema>;
-export type McpActiveSummaryOutput = v.InferOutput<typeof McpActiveSummaryOutputSchema>;
-export type McpDiscoveredToolsOutput = v.InferOutput<typeof McpDiscoveredToolsOutputSchema>;

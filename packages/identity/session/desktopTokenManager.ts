@@ -31,13 +31,11 @@ function isDesktopWebView(): boolean {
 
 function readStoredTokens(): string[] {
   if (typeof localStorage === "undefined") return [];
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) return [];
   try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return [];
     const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed)
-      ? parsed.filter((token): token is string => typeof token === "string")
-      : [];
+    return asNonEmptyStringArray(parsed);
   } catch {
     return [];
   }
@@ -51,15 +49,26 @@ function tokenUserId(token: string): string | null {
 
 function writeStoredTokens(tokens: readonly string[]): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+  } catch {
+    // Non-fatal in restricted or quota-exceeded WebView storage.
+  }
 }
+
+const DESKTOP_SESSION_FETCH_TIMEOUT_MS = 5_000;
 
 async function readDesktopSessionTokens(): Promise<string[]> {
   if (!isDesktopWebView() || typeof fetch !== "function") return [];
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), DESKTOP_SESSION_FETCH_TIMEOUT_MS)
+    : undefined;
   try {
     const response = await fetch("/api/desktop/auth/session", {
       method: "GET",
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!response.ok) return [];
     const data = (await response.json().catch(() => ({}))) as {
@@ -70,6 +79,8 @@ async function readDesktopSessionTokens(): Promise<string[]> {
     // Anonymous, locally usable: a missing/unreachable local runtime is not
     // a session failure, it just yields an empty token set.
     return [];
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -82,6 +93,10 @@ export const desktopTokenManager: TokenManager = {
     let tokens = readStoredTokens();
     if (!tokens.length) {
       const imported = await readDesktopSessionTokens();
+      const current = readStoredTokens();
+      if (current.length) {
+        return current;
+      }
       if (imported.length) {
         writeStoredTokens(imported);
         tokens = imported;
@@ -91,18 +106,25 @@ export const desktopTokenManager: TokenManager = {
   },
 
   async storeToken(newToken: string) {
+    const trimmed = typeof newToken === "string" ? newToken.trim() : "";
+    if (!trimmed) return;
     const tokens = readStoredTokens();
-    const newUserId = tokenUserId(newToken);
+    const newUserId = tokenUserId(trimmed);
     const filtered = tokens.filter((token) => {
-      if (token === newToken) return false;
+      if (token === trimmed) return false;
       return !newUserId || tokenUserId(token) !== newUserId;
     });
-    filtered.unshift(newToken);
+    filtered.unshift(trimmed);
     writeStoredTokens(filtered);
   },
 
   async removeToken(tokenToRemove: string) {
-    const filtered = readStoredTokens().filter((token) => token !== tokenToRemove);
-    writeStoredTokens(filtered);
+    const trimmed = typeof tokenToRemove === "string" ? tokenToRemove.trim() : "";
+    if (!trimmed) return;
+    const tokens = readStoredTokens();
+    const filtered = tokens.filter((token) => token !== trimmed);
+    if (filtered.length !== tokens.length) {
+      writeStoredTokens(filtered);
+    }
   },
 };

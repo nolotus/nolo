@@ -9,20 +9,28 @@ export function acceptArtifactMessage(
     onEvent?: (event: { type: string; payload: unknown }) => void;
   }
 ): boolean {
-  if (event.source !== options.iframeWindow) return false;
+  if (!options.iframeWindow || event.source !== options.iframeWindow) return false;
   const message = event.data as Record<string, unknown> | null;
-  if (!message || message.source !== "nolo-artifact-runtime") return false;
+  if (!message || typeof message !== "object" || message.source !== "nolo-artifact-runtime") {
+    return false;
+  }
   let bytes: number;
   try {
     bytes = new TextEncoder().encode(JSON.stringify(message)).byteLength;
   } catch {
     return false;
   }
-  if (bytes > (options.maxBytes ?? ARTIFACT_MAX_MESSAGE_BYTES)) return false;
+  const maxBytes =
+    typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0
+      ? options.maxBytes
+      : ARTIFACT_MAX_MESSAGE_BYTES;
+  if (bytes > maxBytes) return false;
   if (message.type !== "nolo-artifact-event") return true;
   if (typeof message.eventType !== "string") return false;
-  const validator = options.allowedEvents?.[message.eventType];
-  if (!validator || !validator(message.payload)) return false;
+  const allowedEvents = options.allowedEvents;
+  if (!allowedEvents || !Object.hasOwn(allowedEvents, message.eventType)) return false;
+  const validator = allowedEvents[message.eventType];
+  if (typeof validator !== "function" || !validator(message.payload)) return false;
   options.onEvent?.({ type: message.eventType, payload: message.payload });
   return true;
 }

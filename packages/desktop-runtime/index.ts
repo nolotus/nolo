@@ -3,6 +3,6 @@
 
 export { desktopRuntimeRoutes, prewarmDesktopRuntimeRoutes } from "./desktopRuntimeRoutes";
 export { bootstrapServer, shutdownServer } from "./entry";
-export type { ApiMethod, ApiErrorShape, ApiError } from "./apiContract";
+export type { ApiMethod, ApiErrorShape } from "./apiContract";
 export { ApiError, apiSuccess, apiError } from "./apiContract";
-export { isLoopbackRequest, isTrustedDesktopRequest } from "./desktopRequestTrust";
+export { isLoopbackRequest, isTrustedDesktopSameOriginRequest } from "./desktopRequestTrust";

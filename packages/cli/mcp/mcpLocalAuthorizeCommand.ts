@@ -3,13 +3,17 @@ import { createDefaultMcpLocalOAuthManager } from "./mcpLocalOAuthHost";
 import { createStrictHostCredentialBroker } from "../../agent-runtime/desktopHostCredentialBroker";
 import { resolveLocalUserId } from "../client/cliAgentConfigHelpers";
 /** Host terminal command only. No model executor, implicit registration or browser launch. */
+const AUTHORIZE_USAGE = "Usage: nolo mcp local authorize ID REV (--register | --client-id CLIENT_ID)\nNo registration was requested. --register explicitly permits dynamic client registration.\n";
 export async function runMcpLocalAuthorizeCommand(args: string[], env: Record<string, string | undefined>) {
+ if (args.includes("--help") || args.includes("-h")) {
+  process.stdout.write(AUTHORIZE_USAGE); return 0;
+ }
  const [id, revisionText, ...flags] = args;
  const revision = Number(revisionText);
  const register = flags.length === 1 && flags[0] === "--register";
  const clientId = flags.length === 2 && flags[0] === "--client-id" ? flags[1] : undefined;
- if (!id || !Number.isSafeInteger(revision) || revision < 1 || (!register && !clientId)) {
-  process.stderr.write("Usage: nolo mcp local authorize ID REV (--register | --client-id CLIENT_ID)\nNo registration was requested. --register explicitly permits dynamic client registration.\n"); return 1;
+ if (!id || !revisionText || !/^[1-9][0-9]*$/.test(revisionText) || !Number.isSafeInteger(revision) || revision < 1 || (!register && !clientId)) {
+  process.stderr.write(AUTHORIZE_USAGE); return 1;
  }
  const broker = createStrictHostCredentialBroker({ env }); const authenticatedUserId = resolveLocalUserId(env);
  const repository = await openMcpLocalManagement({ authenticatedUserId, broker, env });

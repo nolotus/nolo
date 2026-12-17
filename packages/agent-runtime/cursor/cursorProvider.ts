@@ -283,14 +283,6 @@ function cursorUserContentKey(
   return hash.digest("hex");
 }
 
-/** Index of the last user/developer message; -1 if none. */
-function findLastUserMessageIndex(messages: AgentRuntimeChatMessage[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === "user") return i;
-  }
-  return -1;
-}
-
 function extractUserMessageText(msg: AgentRuntimeChatMessage): string {
   if (msg.role !== "user") return "";
   return extractTextFromContent(msg.content).trim();

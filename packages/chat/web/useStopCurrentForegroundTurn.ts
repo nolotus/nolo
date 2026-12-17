@@ -7,7 +7,7 @@ import { abortAllMessages } from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { extractCustomId } from "core/prefix";
 import { useToken } from "identity";
-import { stopForegroundTurnOnServer } from "./stopForegroundTurnOnServer";
+import { stopForegroundTurnOnServer } from "../foregroundTurn/stopForegroundTurnOnServer";
 
 /**
  * Stop the current foreground turn from any Web control surface.

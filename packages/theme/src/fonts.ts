@@ -109,10 +109,15 @@ export const buildRootFontCss = (preset: unknown): string => {
 };
 
 /** Removes only the bootstrap-injected font variables, keeping unrelated inline styles. */
-export const clearInlineFontVariables = (element: {
-  style: { removeProperty(name: string): unknown };
-}): void => {
+export const clearInlineFontVariables = (
+  element: {
+    style?: { removeProperty?: (name: string) => unknown };
+  } | null | undefined,
+): void => {
+  const style = element?.style;
+  const removeProperty = style?.removeProperty;
+  if (!style || typeof removeProperty !== "function") return;
   for (const { name } of FONT_ROOT_VARIABLES) {
-    element.style.removeProperty(name);
+    removeProperty.call(style, name);
   }
 };

@@ -134,7 +134,3 @@ export interface WeatherApiResponse {
     requestCount: number;
   };
 }
-
-export interface WeatherError {
-  message: string;
-}

@@ -3,6 +3,7 @@
 // 独立成模块（而非放在 spaceThunks.ts）以避免 changeSpaceAction -> spaceThunks
 // -> changeSpaceAction 的循环依赖：spaceThunks 已经 import changeSpaceAction。
 import { setCurrentSpaceBoth, getCurrentSpaceIdRaw } from "./spaceCurrentStore";
+import { normalizeSpaceId } from "./spaceKeys";
 import { setSpaceInitialized } from "./spaceMembershipStore";
 
 export function applyFetchSpaceFulfilled(payload: {
@@ -11,7 +12,7 @@ export function applyFetchSpaceFulfilled(payload: {
 }): void {
   const { spaceId, spaceData } = payload;
   const currentSpaceId = getCurrentSpaceIdRaw();
-  if (!currentSpaceId || currentSpaceId === spaceId) {
+  if (!currentSpaceId || normalizeSpaceId(currentSpaceId) === normalizeSpaceId(spaceId)) {
     setCurrentSpaceBoth(spaceId, spaceData);
     setSpaceInitialized();
   }

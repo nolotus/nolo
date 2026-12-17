@@ -32,7 +32,8 @@ import { projectToolActivity, canCoalesceToolActivities, type ToolActivityProjec
 import { safeAskText, safeApprovalMultilineText, withholdIfSecretLike } from "../tui/askTextSanitize";
 import { diffLines } from "diff";
 import { type CodeLang, detectCodeLangFromPath, highlightCodeLine } from "./assistantOutput";
-import { agentRunCardLabels, getCliLocale, t, toolFamilyLabel, toolFamilyOf, toolFamilyOfIcon, toolIcon, toolLabel } from "../tui/i18n";
+import { agentRunCardLabels, getCliLocale, t, toolDisplayVerb, toolFamilyLabel, toolFamilyOf, toolFamilyOfIcon, toolIcon, toolLabel } from "../tui/i18n";
+import { formatPasteByteSize } from "../../core/collapsedPaste";
 import {
   formatFetchItemUrl,
   formatHomePath,
@@ -59,10 +60,6 @@ export function formatConservativeActiveToolLabel(
 
 function isRunToolName(name?: string): boolean {
   return name === "execShell" || name === "runCommand" || name === "launchProcess" || name === "manageProcess";
-}
-
-function isReadToolName(name?: string): boolean {
-  return name === "readFile";
 }
 
 function isFailedToolResult(event: LocalAgentToolEvent): boolean {
@@ -337,15 +334,46 @@ function formatToolTraceLine(text: string, colorEnabled: boolean, accent: "none"
   const styled = accent === "error"
     ? themeText(fitted, "danger", true)
     : themeText(fitted, "muted", true);
-  const candidateSurface = composerSurfaceBackgroundSequence();
-  // Only paint a full-row trace wash when a 24-bit canvas tint is available;
-  // ANSI-16 \x1b[100m turns into a dark charcoal band on light terminals.
-  const surface = candidateSurface.startsWith("\x1b[48;2;") ? candidateSurface : "";
-  return `${renderSurfaceLine({
-    text: styled,
-    surface,
-    padTo: width,
-  })}\n`;
+  return `${styled}\n`;
+}
+
+function formatStatusDot(kind: "ok" | "error" | "action", colorEnabled: boolean): string {
+  if (!colorEnabled) {
+    return kind === "ok" ? "●" : kind === "error" ? "✗" : "!";
+  }
+  const token = kind === "ok" ? "success" : kind === "error" ? "danger" : "warning";
+  return themeText("●", token, true);
+}
+
+function styleInlineDiffStats(stats: string, colorEnabled: boolean): string {
+  if (!colorEnabled || !stats) return stats;
+  const match = stats.match(/^\(([^)]+)\)$/);
+  if (!match) return themeText(stats, "chrome", true);
+  const parts = match[1]!.split(", ").map((part) => {
+    if (part.startsWith("+")) return themeText(part, "success", true);
+    if (part.startsWith("-")) return themeText(part, "danger", true);
+    return themeText(part, "chrome", true);
+  });
+  return `${themeText("(", "chrome", true)}${parts.join(themeText(", ", "chrome", true))}${themeText(")", "chrome", true)}`;
+}
+
+function recoverPathGistFromArgumentsPreview(preview?: string): string {
+  if (!preview || !preview.trim()) return "";
+  const trimmed = preview.trim();
+  let pathVal = "";
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      pathVal = typeof parsed.path === "string" ? parsed.path : typeof parsed.filePath === "string" ? parsed.filePath : "";
+    } catch {
+      const pathMatch = trimmed.match(/"(?:path|filePath)"\s*:\s*"([^"]+)"/);
+      if (pathMatch?.[1]) pathVal = pathMatch[1];
+    }
+  } else {
+    const kvPath = trimmed.match(/(?:^|\s)(?:path|filePath)=([^\s,]+)/);
+    if (kvPath?.[1]) pathVal = kvPath[1];
+  }
+  return pathVal ? withholdIfSecretLike(redactSecrets(pathBasenameGist(pathVal))) : "";
 }
 
 // safe（normal）投影通用清洗：剥 ANSI/OSC（含剪贴板写、超链接）、折叠换行。
@@ -545,13 +573,15 @@ function formatOrchestrationCardBlock(
     const failureSnapshot = toolName === "startAgentRun" ? parseAgentRunEvent(event)?.snapshot : undefined;
     const firstLine = stripAnsi(failureSnapshot?.errorMessage || rawDataStr.trim().split("\n")[0] || event.summary || event.message || t("toolFailed"));
     const message = clip(redactSecrets(firstLine), 96);
+    const verb = toolDisplayVerb(toolName);
     if (!colorEnabled) {
-      return `✗ ${rawLabel}  ${message}\n`;
+      return `✗ ${verb} · ${message}\n`;
     }
-    const cross = themeText("✗", "danger", true);
-    const labelPart = themeText(rawLabel, "muted", true);
+    const dot = formatStatusDot("error", true);
+    const verbPart = `\x1b[1m${verb}\x1b[0m`;
+    const sep = themeText(" · ", "chrome", true);
     const msgPart = themeText(message, "danger", true);
-    return `${cross} ${labelPart}  ${msgPart}\n`;
+    return `${dot} ${verbPart}${sep}${msgPart}\n`;
   }
 
   // 固定运行区（TUI 顶部 run dock）**逐行画着**这条 run 时，启动成功的「已启动」
@@ -650,8 +680,11 @@ function formatOrchestrationCardBlock(
     return out;
   }
 
-  const bullet = themeText("●", "success", true);
-  const labelPart = themeText(heading, "muted", true);
+  const bullet = formatStatusDot("ok", true);
+  const headingMatch = heading.match(/^(🤖\s+\S+|\S+)(\s+.*)?$/);
+  const labelPart = headingMatch
+    ? `\x1b[1m${headingMatch[1]}\x1b[0m${headingMatch[2] ? themeText(headingMatch[2], "chrome", true) : ""}`
+    : `\x1b[1m${heading}\x1b[0m`;
   let out = `${bullet} ${labelPart}\n`;
   for (const line of projected) {
     out += `  ${themeText(line, "muted", true)}\n`;
@@ -1198,11 +1231,23 @@ function formatNormalToolDuration(elapsedMs: unknown, includeThreshold = false):
 function normalResultSummary(event: LocalAgentToolEvent): string {
   const m = event.metadata ?? {};
   const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-  if (event.toolName === "readFile" && count(m.startLine) && count(m.endLine))
-    return `${Math.max(0, m.endLine - m.startLine + 1)} lines${m.truncated ? " · truncated" : ""}`;
-  if (event.toolName === "writeFile" && count(m.bytes)) return `${m.bytes} bytes written`;
-  if (event.toolName === "editFile" && count(m.replacements)) return `${m.replacements} replacements`;
-  if (event.toolName === "searchText" && count(m.matchCount)) return `${m.matchCount} matches${m.truncated ? " · truncated" : ""}`;
+  if (event.toolName === "readFile" && count(m.startLine) && count(m.endLine)) {
+    const lines = Math.max(0, m.endLine - m.startLine + 1);
+    return m.truncated
+      ? `${t("toolStatLines", String(lines))} · ${t("toolStatTruncated")}`
+      : t("toolStatLines", String(lines));
+  }
+  if (event.toolName === "writeFile" && count(m.bytes)) {
+    return `(${formatPasteByteSize(m.bytes)})`;
+  }
+  if (event.toolName === "editFile" && count(m.replacements)) {
+    return m.replacements > 1 ? t("toolStatEdits", String(m.replacements)) : "";
+  }
+  if (event.toolName === "searchText" && count(m.matchCount)) {
+    return m.truncated
+      ? `${t("toolStatMatches", String(m.matchCount))} · ${t("toolStatTruncated")}`
+      : t("toolStatMatches", String(m.matchCount));
+  }
   return "";
 }
 
@@ -1248,59 +1293,110 @@ function formatNormalToolLine(
     return formatShowInteractionBlock(event, colorEnabled);
   }
 
-  // 默认视图只留「图标 + gist」：一行一个 emoji 承担工具族语义，不再铺本地化
-  // 工具名（`▸ 读取 · src/a.ts` → `▸ 📄 · src/a.ts`）。工具名没丢：`/tools`
-  // 详情走 toolRowDetailLine 把图标换回双语族名（Read / 读取）。
-  const label = toolName === "read_image" || toolName === "readImage" ? toolLabel(toolName) : toolIcon(toolName);
+  const verb = toolDisplayVerb(toolName);
   const cols =
     typeof process !== "undefined" && typeof process.stdout?.columns === "number" && process.stdout.columns > 0
       ? process.stdout.columns
       : 80;
   const totalBudget = Math.max(1, resolveHistoryLayoutGeometry(cols).contentWidth - displayWidth("◈ "));
 
+  const buildUnifiedLine = (params: {
+    kind: "ok" | "error" | "action";
+    verbText: string;
+    target?: string;
+    stats?: string;
+    meta?: string;
+    reason?: string;
+  }): string => {
+    const plainDot = params.kind === "ok" ? "●" : params.kind === "error" ? "✗" : "!";
+    const styledDot = formatStatusDot(params.kind, colorEnabled);
+    const verbPlain = params.verbText;
+    const verbStyled = colorEnabled ? `\x1b[1m${verbPlain}\x1b[0m` : verbPlain;
+
+    const statsPlain = params.stats ? ` ${params.stats}` : "";
+    const metaPlain = params.meta
+      ? params.meta.startsWith("(") ? ` ${params.meta}` : ` · ${params.meta}`
+      : "";
+    const reasonPlain = params.reason ? ` · ${params.reason}` : "";
+    const suffixPlain = `${statsPlain}${metaPlain}${reasonPlain}`;
+
+    const headPrefixPlain = `${plainDot} ${verbPlain}`;
+    let fittedTarget = params.target ?? "";
+    if (fittedTarget) {
+      const maxTargetWidth = Math.max(
+        0,
+        totalBudget - displayWidth(headPrefixPlain) - 1 - displayWidth(suffixPlain),
+      );
+      if (displayWidth(fittedTarget) > maxTargetWidth) {
+        const imageCount = Array.isArray(event.metadata?.paths)
+          ? event.metadata.paths.filter((path) => typeof path === "string" && path.trim()).length : 0;
+        const pathTarget =
+          toolName === "readFile" ||
+          ((toolName === "read_image" || toolName === "readImage") && imageCount <= 1);
+        fittedTarget = pathTarget
+          ? clipReadPath(fittedTarget, maxTargetWidth)
+          : truncateByDisplayWidth(fittedTarget, maxTargetWidth);
+      }
+    }
+
+    let rendered = `${styledDot} ${verbStyled}`;
+    if (fittedTarget) {
+      rendered += ` ${colorEnabled ? themeText(fittedTarget, "muted", true) : fittedTarget}`;
+    }
+    if (params.stats) {
+      rendered += ` ${styleInlineDiffStats(params.stats, colorEnabled)}`;
+    }
+    if (params.meta) {
+      const metaWithSep = params.meta.startsWith("(") ? ` ${params.meta}` : ` · ${params.meta}`;
+      rendered += colorEnabled ? themeText(metaWithSep, "chrome", true) : metaWithSep;
+    }
+    if (params.reason) {
+      const reasonToken = params.kind === "action" ? "warning" : "danger";
+      rendered += colorEnabled
+        ? `${themeText(" · ", "chrome", true)}${themeText(params.reason, reasonToken, true)}`
+        : ` · ${params.reason}`;
+    }
+    if (totalBudget <= 1) return `${styledDot}\n`;
+    return `${fitAnsiLine(rendered.replace(/\r?\n/g, " "), totalBudget)}\n`;
+  };
+
   if (readActionGate(event.metadata?.actionGate) || event.metadata?.permissionRequest) {
     const gist = opts?.tuiTrees ? normalToolGist(event) : "";
-    const title = gist ? `${label} · ${gist}` : label;
-    return formatToolTraceLine(fitNormalLine(`▸ ${title}`, `! ${t("toolNeedsAction")}`, totalBudget), colorEnabled, "error");
+    return buildUnifiedLine({
+      kind: "action",
+      verbText: verb,
+      target: gist,
+      reason: t("toolNeedsAction"),
+    });
   }
   if (event.type === "tool-error" || event.metadata?.timedOut || isFailedToolResult(event)) {
     const reason = event.metadata?.timedOut
       ? t("toolTimedOut")
       : (toolFailureReason(event) || t("toolFailed"));
-    const gist = opts?.tuiTrees ? normalToolGist(event) : "";
-    const title = gist ? `${label} · ${gist}` : label;
-    return formatToolTraceLine(fitNormalLine(`▸ ${title}`, `✗ ${reason}`, totalBudget), colorEnabled, "error");
+    const gist = (opts?.tuiTrees ? normalToolGist(event) : "") || recoverPathGistFromArgumentsPreview(event.argumentsPreview || pending?.argumentsPreview);
+    return buildUnifiedLine({
+      kind: "error",
+      verbText: verb,
+      target: gist,
+      reason,
+    });
   }
   const resultSummary = normalResultSummary(event);
   const operand = normalToolGist(event);
-  const gist = [operand, resultSummary].filter(Boolean).join(" · ");
-  // editFile：gist 行追加 (+a, -r) 统计 + 多行 diff 色带块（Zed-style），
-  // 让用户不打开文件也能看到改了什么。多行 chunk 天然不参与 ×N 折叠。
   const hint = editFileResultHint(event);
-  const statsInline = hint?.inline ? ` ${hint.inline}` : "";
-  const canOmitLabel = Boolean(gist || statsInline);
-  const successLabel = canOmitLabel && omitSuccessGlyph?.(toolName) ? " ".repeat(displayWidth(label)) : label;
-  // >500ms 的工具耗时挂成功行尾部；短操作不显示（满屏 (0s) 是噪音）。
   const durationInline = formatNormalToolDuration(event.elapsedMs);
-  const tail = durationInline ? `  ✓ ${durationInline}` : "  ✓";
+  const metaParts = [resultSummary, durationInline].filter(Boolean);
+  const meta = metaParts.join(" · ");
+  const canOmitLabel = Boolean(operand || hint?.inline || meta);
+  const successVerb = canOmitLabel && omitSuccessGlyph?.(toolName) ? " ".repeat(displayWidth(verb)) : verb;
 
-  let fittedGist = gist;
-  if (gist) {
-    const prefix = `▸ ${successLabel} · `;
-    const suffix = `${statsInline}${tail}`;
-    const prefixWidth = displayWidth(prefix);
-    const suffixWidth = displayWidth(suffix);
-    const maxGistWidth = Math.max(0, totalBudget - prefixWidth - suffixWidth);
-    if (displayWidth(gist) > maxGistWidth) {
-      const imageCount = Array.isArray(event.metadata?.paths)
-        ? event.metadata.paths.filter((path) => typeof path === "string" && path.trim()).length : 0;
-      const pathTarget = toolName === "readFile" || ((toolName === "read_image" || toolName === "readImage") && imageCount <= 1);
-      fittedGist = pathTarget && operand ? clipReadPath(operand, maxGistWidth) : truncateByDisplayWidth(gist, maxGistWidth);
-    }
-  }
-
-  const lineContent = fittedGist ? `▸ ${successLabel} · ${fittedGist}${statsInline}${tail}` : `▸ ${successLabel}${statsInline}${tail}`;
-  const mainLine = formatToolTraceLine(fitNormalLine(lineContent.slice(0, -tail.length), tail, totalBudget), colorEnabled);
+  const mainLine = buildUnifiedLine({
+    kind: "ok",
+    verbText: successVerb,
+    target: operand,
+    stats: hint?.inline || undefined,
+    meta: meta || undefined,
+  });
   if (hint?.detail?.length) {
     const filePath = typeof event.metadata?.path === "string" ? event.metadata.path : undefined;
     return `${mainLine}${formatEditDetailBlock(hint.detail, colorEnabled, filePath)}`;
@@ -1402,20 +1498,21 @@ function formatLoadSkillBlock(
     /^Skill reference rejected:/i.test(content) ||
     event.metadata?.resolved === false || Boolean(event.metadata?.failed) ||
     result?.success === false || isFailedToolResult(event);
-  const labelText = t(failed ? "loadSkillLabel" : "usedSkillLabel");
+  const verb = toolDisplayVerb("loadSkill");
   if (failed) {
     const message = opts?.safe === true
       ? t("toolFailed")
       : clip(content.split("\n")[0] || t("toolFailed"), 96);
-    return formatToolTraceLine(`▸ ${labelText} (${skillName})  ✗ ${message}`, colorEnabled, "error");
+    if (!colorEnabled) return `✗ ${verb} ${skillName} · ${message}\n`;
+    return `${formatStatusDot("error", true)} \x1b[1m${verb}\x1b[0m ${themeText(skillName, "muted", true)}${themeText(" · ", "chrome", true)}${themeText(message, "danger", true)}\n`;
   }
   if (!colorEnabled) {
-    return `✦ ${labelText}: ${skillName}\n`;
+    return `● ${verb} ${skillName}\n`;
   }
-  const star = themeText("✦", "success", true);
-  const labelPart = themeText(labelText, "muted", true);
-  const namePart = themeText(skillName, "chrome", true);
-  return `${star} ${labelPart}: ${namePart}\n`;
+  const dot = formatStatusDot("ok", true);
+  const verbPart = `\x1b[1m${verb}\x1b[0m`;
+  const namePart = themeText(skillName, "muted", true);
+  return `${dot} ${verbPart} ${namePart}\n`;
 }
 
 export const TUI_TREE_MARKER = "\u0001TUI_TREE\n";
@@ -1430,6 +1527,7 @@ export type TuiTreeKind = keyof typeof TUI_TREE_TOOLS;
 export type TuiTreePayload = {
   kind: TuiTreeKind;
   summary: string;
+  expandedSummary?: string;
   fallback: string;
   previousRow?: string;
   appendOnly?: boolean;
@@ -1447,11 +1545,73 @@ export type ToolEventFormatter = ((event: LocalAgentToolEvent) => string) & {
   consume?: (event: LocalAgentToolEvent) => void;
 };
 
-function toolDetails(event: LocalAgentToolEvent, line: string): string {
+function shouldEmitExpandedCommand(command: string, line: string): boolean {
+  const safe = safeApprovalMultilineText(command).trim();
+  if (!safe) return false;
+  if (safe.includes("\n")) return true;
+  // Always expand when the parent header displayed a human summary instead of raw shell.
+  if (summarizeShellCommand(command) !== null) return true;
+  // Otherwise the header showed commandFullGist; emit only if truncated or withheld.
+  const plainLine = stripAnsi(line).trim();
+  return !plainLine.includes(safe);
+}
+
+function formatExpandedCommandLines(command: string, colorEnabled: boolean): string {
+  const safe = safeApprovalMultilineText(command);
+  if (!safe) return "";
+  const rail = colorEnabled ? `  ${themeText("│", "chrome", true)} ` : "  │ ";
+  return (
+    safe
+      .split("\n")
+      .map((cmdLine) => `${rail}${colorEnabled ? themeText(cmdLine, "chrome", true) : cmdLine}`)
+      .join("\n") + "\n"
+  );
+}
+
+function formatConciseExpandedRunHeader(event: LocalAgentToolEvent, colorEnabled: boolean): string {
+  const verb = toolDisplayVerb(event.toolName || "execShell");
+  const isAction = Boolean(readActionGate(event.metadata?.actionGate) || event.metadata?.permissionRequest);
+  const isError =
+    !isAction &&
+    (event.type === "tool-error" || Boolean(event.metadata?.timedOut) || isFailedToolResult(event));
+  const kind: "ok" | "error" | "action" = isAction ? "action" : isError ? "error" : "ok";
+  const reason = isAction
+    ? t("toolNeedsAction")
+    : isError
+      ? (event.metadata?.timedOut ? t("toolTimedOut") : (toolFailureReason(event) || t("toolFailed")))
+      : "";
+  const duration = kind === "ok" ? formatNormalToolDuration(event.elapsedMs) : "";
+  if (!colorEnabled) {
+    const dot = kind === "ok" ? "●" : kind === "error" ? "✗" : "!";
+    const suffix = reason ? ` · ${reason}` : duration ? ` · ${duration}` : "";
+    return `${dot} ${verb}${suffix}\n`;
+  }
+  const dot = formatStatusDot(kind, true);
+  const verbPart = `\x1b[1m${verb}\x1b[0m`;
+  if (reason) {
+    const token = kind === "action" ? "warning" : "danger";
+    return `${dot} ${verbPart}${themeText(" · ", "chrome", true)}${themeText(reason, token, true)}\n`;
+  }
+  if (duration) {
+    return `${dot} ${verbPart}${themeText(` · ${duration}`, "chrome", true)}\n`;
+  }
+  return `${dot} ${verbPart}\n`;
+}
+
+function toolDetails(event: LocalAgentToolEvent, line: string, colorEnabled: boolean): string {
   const command = event.metadata?.command ?? event.metadata?.cmd;
-  return isRunToolName(event.toolName) && typeof command === "string"
-    ? `${toolRowDetailLine(line)}${safeApprovalMultilineText(command)}\n`
-    : toolRowDetailLine(line);
+  if (
+    isRunToolName(event.toolName) &&
+    typeof command === "string" &&
+    shouldEmitExpandedCommand(command, line)
+  ) {
+    const header =
+      summarizeShellCommand(command) !== null
+        ? toolRowDetailLine(line)
+        : formatConciseExpandedRunHeader(event, colorEnabled);
+    return `${header}${formatExpandedCommandLines(command, colorEnabled)}`;
+  }
+  return toolRowDetailLine(line);
 }
 
 /**
@@ -1464,11 +1624,11 @@ function toolDetails(event: LocalAgentToolEvent, line: string): string {
  * 因此本函数幂等，可以被重复调用。
  */
 export function toolRowDetailLine(line: string): string {
-  // A blank icon slot (1 or 2+ columns after `▸ `) is not a family label, even if the gist is.
-  if (/^(?:\u001b\[[0-9;]*m)*▸  /.test(line)) return line;
-  const match = /^(?:\u001b\[[0-9;]*m)*▸ (\S+)/.exec(line);
+  // A blank icon slot (2+ spaces after `● ` or `▸ `) is not a family label, even if the gist is.
+  if (/^(?:\u001b\[[0-9;]*m)*[●▸]  /.test(line)) return line;
+  const match = /^(?:\u001b\[[0-9;]*m)*([●▸]) (?:\u001b\[[0-9;]*m)*(\S+)/.exec(line);
   if (!match) return line;
-  const glyph = match[1] ?? "";
+  const glyph = match[2] ?? "";
   const family = toolFamilyOfIcon(glyph);
   if (!family) return line;
   if (glyph === family.en || glyph === family.zh) return line;
@@ -1502,29 +1662,41 @@ export function createToolEventFormatter(
     group.recent.push({ gist, duration: formatNormalToolDuration(elapsed) });
     if (group.recent.length > RUN_WINDOW_SIZE) group.recent.shift();
 
-    const payload: TuiTreePayload = { kind: "Run", summary: "", fallback: line, details: toolDetails(event, line) };
+    const payload: TuiTreePayload = { kind: "Run", summary: "", fallback: line, details: toolDetails(event, line, colorEnabled) };
     if (group.count <= RUN_WINDOW_SIZE) {
       group.rows.push(line.replace(/\n$/, ""));
       payload.appendOnly = true;
     } else {
       const budget = Math.max(1, resolveHistoryLayoutGeometry(process.stdout.columns).contentWidth - displayWidth("◈ "));
       const fit = (text: string) => themeText(truncateByDisplayWidth(text, budget), "muted", colorEnabled);
+      const fitHeader = (verbText: string, restText: string) => {
+        const plain = `● ${verbText} ${restText}`;
+        if (!colorEnabled) return truncateByDisplayWidth(plain, budget);
+        const dot = formatStatusDot("ok", true);
+        const restBudget = Math.max(0, budget - displayWidth(`● ${verbText} `));
+        return `${dot} \x1b[1m${verbText}\x1b[0m ${themeText(truncateByDisplayWidth(restText, restBudget), "muted", true)}`;
+      };
       const total = formatNormalToolDuration(group.elapsedMs, true);
       const timing = total ? t("runGroupTiming", total) : "";
       const count = String(group.count);
-      const prefix = `▸ ${toolIcon("execShell")} · `;
+      const runVerb = toolDisplayVerb("execShell");
       payload.previousLines = group.rows;
       payload.lines = [
-        fit(prefix + t("runGroupHeader", count, timing)),
+        fitHeader(runVerb, t("runGroupHeader", count, timing)),
         fit(`  … ${t("runGroupCollapsed", String(group.count - RUN_WINDOW_SIZE))}`),
         ...group.recent.map(({ gist, duration }) => {
-          const leafPrefix = "  ✓ ";
+          const leafPrefix = "  ● ";
           const leafTail = duration ? ` · ${duration}` : "";
           const gistBudget = Math.max(0, budget - displayWidth(leafPrefix + leafTail));
           return fit(`${leafPrefix}${truncateByDisplayWidth(gist, gistBudget)}${leafTail}`);
         }),
       ];
-      payload.finalizedSummary = fit(prefix + t("runGroupFinal", count, timing));
+      const finalRest = t("runGroupFinal", count, timing);
+      const expandedRest = finalRest
+        .replace(t("toolDetailsExpandHint"), t("toolDetailsCollapseHint"))
+        .replace("（Ctrl+O 展开）", "（Ctrl+O 收起）");
+      payload.finalizedSummary = fitHeader(runVerb, finalRest);
+      payload.expandedSummary = fitHeader(runVerb, expandedRest);
       group.rows = payload.lines;
     }
     return `${TUI_TREE_MARKER}${JSON.stringify(payload)}${TUI_TREE_END}\n`;
@@ -1544,7 +1716,13 @@ export function createToolEventFormatter(
     // Summary rows receive the assistant's "◈ " anchor (measured display width).
     const columns = resolveHistoryLayoutGeometry(process.stdout.columns).contentWidth - displayWidth("◈ ");
     const budget = Math.max(1, columns);
-    let summary: string;
+    const expandHint = t("toolDetailsExpandHint");
+    const collapseHint = t("toolDetailsCollapseHint");
+    const hintSuffix = ` ${expandHint}`;
+    const collapseSuffix = ` ${collapseHint}`;
+    const hintReserve = displayWidth(hintSuffix);
+    const showHint = budget >= hintReserve + 24;
+    let summaryBase: string;
     let payloadKind: TuiTreeKind = kind;
     if (isMixed) {
       const parts = [
@@ -1553,30 +1731,34 @@ export function createToolEventFormatter(
         counts.Run > 0 ? t("explorePartRun", String(counts.Run)) : "",
         counts.Fetch > 0 ? t("explorePartFetch", String(counts.Fetch)) : "",
       ].filter(Boolean).join(", ");
-      const label = toolIcon("readFile");
-      summary = fitNormalLine(`${label} · ${t("exploreSummary", String(items.length), parts)}`, "✓", Math.max(1, budget - 2));
+      const baseBudget = Math.max(1, budget - 2 - (showHint ? hintReserve : 0));
+      summaryBase = truncateByDisplayWidth(t("exploreSummary", String(items.length), parts), baseBudget);
       payloadKind = "Read";
     } else {
       const singleKind = activeKinds[0] ?? kind;
       payloadKind = singleKind;
-      const label = singleKind === "Run" ? toolIcon("execShell") : singleKind === "Read" ? toolIcon("readFile") : singleKind === "Fetch" ? toolIcon("fetchWebpage") : toolIcon("exa_search");
-      const header = `${label} (${items.length}) · `;
+      const verb = singleKind === "Run" ? toolDisplayVerb("execShell") : singleKind === "Read" ? toolDisplayVerb("readFile") : singleKind === "Fetch" ? toolDisplayVerb("fetchWebpage") : toolDisplayVerb("exa_search");
+      const header = `${verb} (${items.length}) `;
+      const effectiveBudget = showHint ? budget - hintReserve : budget;
       let shown = 1;
       for (let count = 2; count <= items.length; count++) {
         const suffix = count < items.length ? ", …" : "";
-        if (displayWidth(`▸ ${header}${items.slice(0, count).join(", ")}${suffix}  ✓`) > budget) break;
+        if (displayWidth(`● ${header}${items.slice(0, count).join(", ")}${suffix}`) > effectiveBudget) break;
         shown = count;
       }
-      summary = fitNormalLine(`${header}${items.slice(0, shown).join(", ")}${shown < items.length ? ", …" : ""}`, "✓", Math.max(1, budget - 2));
+      summaryBase = truncateByDisplayWidth(`${header}${items.slice(0, shown).join(", ")}${shown < items.length ? ", …" : ""}`, Math.max(1, effectiveBudget - 2));
     }
+    const summary = showHint ? `${summaryBase}${hintSuffix}` : summaryBase;
+    const expandedSummary = showHint ? `${summaryBase}${collapseSuffix}` : summaryBase;
     const payload: TuiTreePayload = {
       kind: payloadKind,
       summary,
+      expandedSummary,
       fallback,
       details,
       previousRow: tree?.lastRow,
     };
-    if (tree) tree.lastRow = `▸ ${summary}`;
+    if (tree) tree.lastRow = `● ${summary}`;
     return `${TUI_TREE_MARKER}${JSON.stringify(payload)}${TUI_TREE_END}\n`;
   };
 
@@ -1592,6 +1774,13 @@ export function createToolEventFormatter(
       return null;
     }
     const name = event.toolName || call?.toolName || "tool";
+    // Internal tool-discovery calls (toolquery / toolSearch) have no user-visible operand:
+    // keep them hidden in collapsed view without breaking active tree folding, while
+    // preserving their detail line so Ctrl+O reveals them.
+    if (name === "toolquery" || name === "toolSearch") {
+      const detailLine = formatNormalToolLine(event, call, colorEnabled, opts);
+      return `${TUI_TREE_MARKER}${JSON.stringify({ kind: "Read", summary: "", fallback: "", details: toolDetails(event, detailLine, colorEnabled), appendOnly: true } satisfies TuiTreePayload)}${TUI_TREE_END}\n`;
+    }
     const kind = treeKind(name);
     if (!kind) { tree = null; runGroup = undefined; return null; }
     const activity = projectToolActivity({
@@ -1639,7 +1828,7 @@ export function createToolEventFormatter(
     // 折叠树叶子与单行 normal 共用 secret 出口护栏：URL/query/command 叶子
     // 携带密钥形态串时退回纯工具 label，不让 token 上屏（第二个及后续结果
     // 只走 treeLine，不经过 normalToolGist，必须在这里再包一次）。
-    item = safeAskText(item) || toolLabel(name);
+    item = safeAskText(withholdIfSecretLike(item)) || toolLabel(name);
     if (!tree || !canCoalesceToolActivities(tree.activity, activity)) {
       tree = { counts: { Run: 0, Read: 0, Search: 0, Fetch: 0 }, items: [], activity };
     }
@@ -1655,10 +1844,10 @@ export function createToolEventFormatter(
       // merely quotes tool output swallow a real call. Do not reintroduce
       // folding here or in tuiHistory without an identity that comes from the
       // call itself, not from the text.
-      return `${TUI_TREE_MARKER}${JSON.stringify({ kind, summary: stripAnsi(line).trimEnd().replace(/^▸ /, ""), fallback: line, details: toolDetails(event, line), appendOnly: true } satisfies TuiTreePayload)}${TUI_TREE_END}\n`;
+      return `${TUI_TREE_MARKER}${JSON.stringify({ kind, summary: stripAnsi(line).trimEnd().replace(/^[●▸] /, ""), fallback: line, details: toolDetails(event, line, colorEnabled), appendOnly: true } satisfies TuiTreePayload)}${TUI_TREE_END}\n`;
     }
     const line = formatNormalToolLine(event, call, colorEnabled, opts);
-    return treeLine(kind, tree.counts, tree.items, line, toolDetails(event, line));
+    return treeLine(kind, tree.counts, tree.items, line, toolDetails(event, line, colorEnabled));
   };
   const format = ((event: LocalAgentToolEvent): string => {
     if (event.type === "tool-call") {
@@ -1682,7 +1871,7 @@ export function createToolEventFormatter(
       return previousFamilyId === lastFamilyId;
     });
     if (opts.tuiTrees && line && isRunToolName(event.toolName)) {
-      return `${TUI_TREE_MARKER}${JSON.stringify({ kind: "Run", summary: "", fallback: line, details: toolDetails(event, line), appendOnly: true } satisfies TuiTreePayload)}${TUI_TREE_END}\n`;
+      return `${TUI_TREE_MARKER}${JSON.stringify({ kind: "Run", summary: "", fallback: line, details: toolDetails(event, line, colorEnabled), appendOnly: true } satisfies TuiTreePayload)}${TUI_TREE_END}\n`;
     }
     return line;
   }) as ToolEventFormatter;

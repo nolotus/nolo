@@ -536,6 +536,7 @@ export async function runServerOwnedWebForegroundTurn(
       retainExecutionOnDisconnect: true,
       decoder,
       parseChunk: (raw) => parseSSE(raw),
+      flush: () => parseSSE.flush(),
       isAborted: () => controller.signal.aborted,
       signal: controller.signal,
       isDoneEvent: (payload) => payload?.type === "done",

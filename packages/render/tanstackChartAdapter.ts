@@ -57,7 +57,7 @@ function extractAxisLabel(axis: AnyRecord | null): string | undefined {
 }
 
 function extractTitle(option: AnyRecord): string | undefined {
-  const title = asRecord(option.title);
+  const title = asAxisRecord(option.title);
   if (typeof title?.text === "string" && title.text.trim()) {
     return title.text.trim();
   }
@@ -68,7 +68,7 @@ function hasLegend(option: AnyRecord): boolean {
   if (option.legend === undefined || option.legend === false || option.legend === null) {
     return false;
   }
-  const legendObj = asRecord(option.legend);
+  const legendObj = asAxisRecord(option.legend);
   if (legendObj && legendObj.show === false) return false;
   return true;
 }
@@ -82,7 +82,7 @@ function hasLegend(option: AnyRecord): boolean {
 export function buildTanStackChartDefinition(
   option: Record<string, unknown> | null | undefined,
 ): AdaptedTanStackChart | null {
-  if (!option || typeof option !== "object") return null;
+  if (!option || typeof option !== "object" || Array.isArray(option)) return null;
 
   const rawSeries = Array.isArray(option.series)
     ? option.series
@@ -116,6 +116,7 @@ export function buildTanStackChartDefinition(
     const pieSeries = seriesList[0];
     const rawData = Array.isArray(pieSeries.data) ? pieSeries.data : [];
     const rows: Array<{ name: string; value: number }> = [];
+    let totalValue = 0;
     for (let i = 0; i < rawData.length; i++) {
       const item = asRecord(rawData[i]);
       if (!item) continue;
@@ -125,9 +126,10 @@ export function buildTanStackChartDefinition(
         typeof item.name === "string" && item.name.trim()
           ? item.name
           : `Item ${i + 1}`;
+      totalValue += val;
       rows.push({ name, value: val });
     }
-    if (rows.length === 0) return null;
+    if (rows.length === 0 || totalValue <= 0) return null;
 
     const isDonut = Array.isArray(pieSeries.radius) && pieSeries.radius.length === 2;
     const slices = pie(rows, { value: "value" });

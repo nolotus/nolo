@@ -98,6 +98,9 @@ export function normalizeOpenAiCodexTokenPayload(args: {
   const { payload, baseCredential, now = Date.now() } = args;
 
   if (
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload) ||
     typeof payload.access_token !== "string" ||
     !payload.access_token.trim()
   ) {
@@ -191,7 +194,11 @@ export async function refreshOpenAiCodexToken(
     throw new OAuthRefreshError("network");
   }
 
-  const payload = (await response.json().catch(() => ({}))) as OpenAiTokenPayload;
+  const rawPayload: unknown = await response.json().catch(() => ({}));
+  const payload: OpenAiTokenPayload =
+    rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+      ? (rawPayload as OpenAiTokenPayload)
+      : {};
   if (!response.ok) {
     throw classifyOAuthRefreshHttpFailure(response.status, payload, response.headers);
   }

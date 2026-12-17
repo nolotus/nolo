@@ -5,15 +5,6 @@ import * as stylex from "@stylexjs/stylex";
  * （自原 ReadOnlyToolMessageItem.css 1:1 迁出）
  */
 export const readOnlyToolMessageItemStyles = stylex.create({
-  roToolPre: {
-    fontSize: "var(--fontSize-sm)",
-    color: "var(--textSecondary)",
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-all",
-    margin: 0,
-    lineHeight: "var(--leading-normal)",
-    fontFamily: "var(--font-mono, monospace)",
-  },
   rowHandoff: {
     maxWidth: 720,
   },

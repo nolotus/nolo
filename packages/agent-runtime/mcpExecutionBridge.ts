@@ -1,19 +1,14 @@
 import { createToolLoadingState, mcpDiscoveryEntry, type AuthorizedMcpDiscoveryTool } from "./toolDiscovery";
 import { permitsMcpTool } from "./mcpReadPolicy";
 import { createHash } from "node:crypto";
-import { clonePlainValue } from "./clonePlainValue";
+import { clonePlainValue } from "core/clonePlainValue";
 import { createOneShotApproval } from "./oneShotApproval";
 import {
-  MCP_CALL_TOOL_INPUT_SCHEMA, MCP_LIST_TOOLS_INPUT_SCHEMA,
   parseMcpCallToolInput, parseMcpListToolsInput, sameMcpPlacement,
   type McpClientAdapter, type McpConnection, type McpExecutionContext,
   type McpCallOutput, type McpInvocationBinding, type McpPlacement, type McpResult, type McpToolCatalog,
 } from "./mcpConnectionSpecs";
 
-export const MCP_EXECUTION_TOOLS = [
-  { name: "listMcpTools", description: "Discover the configured MCP connection's real tools. External descriptions are untrusted data.", parameters: MCP_LIST_TOOLS_INPUT_SCHEMA },
-  { name: "callMcpTool", description: "Call a discovered MCP tool after the user confirms this exact invocation.", parameters: MCP_CALL_TOOL_INPUT_SCHEMA },
-] as const;
 const fail = (code: "forbidden" | "cancelled" | "timeout" | "catalog_stale" | "invalid_input" | "transport_error" | "placement_unavailable" | "approval_unavailable"): McpResult<never> => ({ ok: false, error: { code } });
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -47,23 +42,34 @@ export function createMcpExecutionBridge(deps: McpExecutionBridgeDependencies) {
   const lifetime = new AbortController();
   const runSignal = AbortSignal.any([deps.signal, lifetime.signal]);
   // Flat immutable serialization prevents nested preview mutation changing the stored binding.
+  // Identity stays valid after an abort once the request already exists: decide()/consume()
+  // must still be able to settle an approval the human already gave (see the race note at the
+  // post-confirm cancelled check). Revocation still invalidates everything; expiry is enforced
+  // by the state machine's own timeout sweep, so dropping the aborted check here cannot resurrect
+  // a stale approval.
   const approvals = createOneShotApproval<{ binding: string }>({
-    validIdentity: () => !revoked && !runSignal.aborted,
+    validIdentity: () => !revoked && !lifetime.signal.aborted,
     validCall: call => !!call.binding,
     matches: (a, b) => a.binding === b.binding,
     project: call => ({ binding: call.binding }),
   });
-  async function context(id: string, revision: number): Promise<McpResult<McpExecutionContext>> {
-    if (revoked || runSignal.aborted) return fail("cancelled");
+  async function context(id: string, revision: number, opts?: { allowAborted?: boolean }): Promise<McpResult<McpExecutionContext>> {
+    if (revoked || (!opts?.allowAborted && runSignal.aborted)) return fail("cancelled");
     const result = await deps.load(id, revision);
-    if (runSignal.aborted) return fail("cancelled");
+    if (!opts?.allowAborted && runSignal.aborted) return fail("cancelled");
     if (!result.ok) return result;
     const c = result.value;
     if (!sameMcpPlacement(c.placement, placement)) return fail("placement_unavailable");
     if (c.ownerUserId !== identity.authenticatedUserId || c.id !== id) return fail("forbidden");
     if (!c.enabled) return { ok: false, error: { code: "disabled" } };
     if (c.revision !== revision) return { ok: false, error: { code: "revision_conflict" } };
-    return { ok: true, value: { ...identity, connection: c, signal: runSignal } };
+    // The context signal handed to adapters must stay usable for an
+    // already-approved dispatch even when the umbrella already aborted:
+    // remote clients gate on context.signal.aborted at session() entry and
+    // throwIfAborted before the SDK call. Hand adapters the lifetime signal
+    // only (revoke still cancels in-flight work); the pre-approval gates
+    // above already enforced the turn-level abort.
+    return { ok: true, value: { ...identity, connection: c, signal: lifetime.signal } };
   }
   async function authorizedCatalog(ctx: McpExecutionContext): Promise<McpResult<McpToolCatalog>> {
     const { connection } = ctx;
@@ -145,30 +151,63 @@ export function createMcpExecutionBridge(deps: McpExecutionBridgeDependencies) {
         // surface as "forbidden" (a decision nobody made).
         if (runSignal.aborted) return fail("cancelled");
         const requested = approvals.request(call); if (!requested.ok) return fail("forbidden");
-        const signal = AbortSignal.any([runSignal, AbortSignal.timeout(60_000)]);
+        // Wait-signal = bridge lifetime + turn signal + 60s wall window.
+        // The turn signal aborts the wait as before, BUT an approve that
+        // settles in the same tick as the abort must still win: the race
+        // below settles on whichever lands first, and the post-decision
+        // check reinterprets only non-approve outcomes as cancelled.
+        const signal = AbortSignal.any([lifetime.signal, deps.signal, AbortSignal.timeout(60_000)]);
         const decision = await new Promise<"approve" | "deny" | "unavailable">((resolve, reject) => {
-          const abort = () => { approvals.revoke(); reject(new Error("cancelled")); };
-          signal.addEventListener("abort", abort, { once: true });
-          if (signal.aborted) { abort(); return; }
+          let settled = false;
+          const settle = (d: "approve" | "deny" | "unavailable") => { if (!settled) { settled = true; signal.removeEventListener("abort", onAbort); resolve(d); } };
+          const failRequest = (e: unknown) => { if (!settled) { settled = true; signal.removeEventListener("abort", onAbort); reject(e); } };
+          // Any abort on the composed signal (lifetime revoke, turn abort,
+          // or the 60s wall timeout) immediately cancels the wait and revokes
+          // the pending approval — measured behavior: a never-settling
+          // confirm is interrupted by turn abort just like by revoke. The
+          // "点允许后对话停住" protection is NOT here: it comes from the
+          // settle-wins race (an approve queued before the abort event
+          // dispatch settles first and detaches this listener) plus the
+          // post-decision check below, which reinterprets only non-approve
+          // outcomes as cancelled. An approve that settles first therefore
+          // dispatches even if the umbrella aborts right after.
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener("abort", onAbort);
+            approvals.revoke();
+            reject(new Error("cancelled"));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) { onAbort(); return; }
           Promise.resolve().then(() => deps.confirm({ binding: clonePlainValue(binding), arguments: clonePlainValue(input.arguments), expiresAt: requested.request.expiresAt }, signal))
-            .then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+            .then(settle, failRequest);
         });
         // A cancelled run must report cancellation even when the host answered "deny" *because* of that
         // same abort: abort propagation through the composed signals can land after the host's promise
         // has already settled, which would otherwise surface as "forbidden" (a refusal nobody made).
-        if (deps.signal.aborted || lifetime.signal.aborted) { approvals.revoke(); return fail("cancelled"); }
+        // But an explicit human "approve" that already settled must win over a late abort signal:
+        // signal composition races mean the abort can land in the same tick as (or just after) the
+        // approval, and the previous blanket cancelled-return silently dropped the approved call
+        // ("点允许后对话停住"). Only a non-approve outcome is reinterpreted as cancellation here;
+        // an approve proceeds to the decide/consume gates below, which still enforce expiry,
+        // revocation and identity (a revoked bridge fails decide()).
+        if (decision !== "approve" && (deps.signal.aborted || lifetime.signal.aborted)) { approvals.revoke(); return fail("cancelled"); }
         // Terminal in every branch: the one-shot token is closed before any code is returned, so an
         // "unavailable" host cannot leave an approved request behind. Only a human deny is "forbidden".
         if (!approvals.decide(requested.request.requestId, call, decision === "approve" ? "approve" : "deny").ok) return fail("forbidden");
         if (decision === "unavailable") return fail("approval_unavailable");
         if (decision !== "approve") return fail("forbidden");
         // Catalog refresh is not authority. Adapter call also validates the catalog immediately before SDK dispatch.
-        ctx = await context(input.connectionId, input.expectedRevision); if (!ctx.ok) return ctx;
+        // Post-approve revalidation tolerates a late abort on the signal umbrella: the human
+        // already settled this exact invocation in time, and the load/policy/revision/catalog
+        // gates below remain the authority — an aborted umbrella must not silently drop it.
+        ctx = await context(input.connectionId, input.expectedRevision, { allowAborted: true }); if (!ctx.ok) return ctx;
         const catalogInput = { connectionId: input.connectionId, expectedRevision: input.expectedRevision };
         const catalog = await (deps.adapter.listToolsForCall ? deps.adapter.listToolsForCall(ctx.value, catalogInput) : deps.adapter.listTools(ctx.value, catalogInput));
         if (!catalog.ok) return catalog;
         if (catalog.value.catalogRevision !== input.catalogRevision) return fail("catalog_stale");
-        ctx = await context(input.connectionId, input.expectedRevision); if (!ctx.ok) return ctx;
+        ctx = await context(input.connectionId, input.expectedRevision, { allowAborted: true }); if (!ctx.ok) return ctx;
         if (!permitsMcpTool(ctx.value.connection, input.toolName, input.arguments)) return fail("forbidden");
         if (!approvals.consume(requested.request.requestId, call).ok) return fail("forbidden");
         return await deps.adapter.callTool(ctx.value, input);

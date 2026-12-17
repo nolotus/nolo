@@ -4,12 +4,13 @@
 #   $env:NOLO_INSTALL_CHANNEL='alpha'; irm https://us.nolo.chat/install-nolo.ps1 | iex
 #
 # What it does:
-#   1. Downloads the prebuilt standalone binary tarball (nolo-win32-x64.tar.gz).
+#   1. Downloads the prebuilt Windows bundle tarball (nolo-win32-x64.tar.gz).
 #   2. Extracts it into an immutable build directory under
 #      %USERPROFILE%\.nolo\nolo-win32-x64.versions\build.<id>\
-#   3. Validates `nolo.exe -v` and atomically writes `nolo.cmd`, `nolo.ps1`,
-#      and `nolo` (Git Bash) shims into %USERPROFILE%\.nolo\bin (or
-#      $env:NOLO_INSTALL_DIR).
+#   3. Ensures a pinned signed Bun runtime exists under %USERPROFILE%\.nolo\runtime\
+#      (or runs legacy nolo.exe when installing older pinned versions), validates `-v`,
+#      and atomically writes `nolo.cmd` and `nolo` (Git Bash) shims into
+#      %USERPROFILE%\.nolo\bin (or $env:NOLO_INSTALL_DIR).
 #   4. Adds that bin directory to the User PATH (idempotent) unless
 #      $env:NOLO_NO_MODIFY_PATH='1'.
 #
@@ -174,16 +175,113 @@ if ($LASTEXITCODE -ne 0) {
 }
 Remove-Item -Force -ErrorAction SilentlyContinue $TarballPath
 
+$EntryJs = Join-Path $ExtractDir 'index.js'
 $BinaryPath = Join-Path $ExtractDir 'nolo.exe'
-if (-not (Test-Path $BinaryPath)) {
-    Write-Error "Error: extracted nolo.exe not found at $BinaryPath"
+$IsSplitJs = Test-Path $EntryJs
+
+if (-not $IsSplitJs -and -not (Test-Path $BinaryPath)) {
+    Write-Error "Error: extracted index.js or nolo.exe not found in $ExtractDir"
     exit 1
 }
 
-$VersionText = (& $BinaryPath -v 2>&1 | Select-Object -First 1).ToString().Trim()
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Error: staged nolo.exe failed version check"
-    exit 1
+$BunExe = $null
+if ($IsSplitJs) {
+    $BunVersion = '1.4.4'
+    $PkgJsonPath = Join-Path $ExtractDir 'package.json'
+    if (Test-Path $PkgJsonPath) {
+        try {
+            $PkgData = Get-Content -Raw $PkgJsonPath | ConvertFrom-Json
+            if ($PkgData.bunVersion -and ($PkgData.bunVersion -match '^\d+\.\d+\.\d+')) {
+                $BunVersion = $PkgData.bunVersion
+            }
+        } catch {
+            # Fall back to default pinned Bun version.
+        }
+    }
+    $RuntimeDir = Join-Path $NoloRoot 'runtime'
+    $LegacyBunExe = Join-Path $RuntimeDir 'bun.exe'
+    $VersionedBunExe = Join-Path (Join-Path $RuntimeDir "bun-$BunVersion") 'bun.exe'
+    $BunExe = if ($env:NOLO_BUN_EXE) { $env:NOLO_BUN_EXE } else { $VersionedBunExe }
+
+    $BunReady = $false
+    $ProbeCandidates = if ($env:NOLO_BUN_EXE) { @($BunExe) } else { @($VersionedBunExe, $LegacyBunExe) }
+    foreach ($Candidate in $ProbeCandidates) {
+        if (-not (Test-Path $Candidate)) { continue }
+        try {
+            $DetectedVer = (& $Candidate --version 2>$null | Select-Object -First 1).ToString().Trim()
+            if ($LASTEXITCODE -eq 0 -and ($env:NOLO_BUN_EXE -or $DetectedVer -eq $BunVersion)) {
+                $BunExe = $Candidate
+                $BunReady = $true
+                break
+            }
+        } catch {
+            # Probe next candidate.
+        }
+    }
+
+    if (-not $BunReady) {
+        $BunParentDir = Split-Path -Parent $BunExe
+        New-Item -ItemType Directory -Force -Path $BunParentDir | Out-Null
+        $BunUrls = @(
+            "$RepoBase/public/downloads/bun-windows-x64.zip",
+            "https://github.com/oven-sh/bun/releases/download/bun-v$BunVersion/bun-windows-x64.zip"
+        )
+        $BunZip = Join-Path $DownloadsDir "bun-windows-x64-$BuildId.zip"
+        $BunStage = Join-Path $RuntimeDir "stage.$BuildId"
+        try {
+            $BunDownloaded = $false
+            foreach ($BunUrl in $BunUrls) {
+                Write-Host "Downloading signed Bun runtime from $BunUrl..."
+                try {
+                    if ($CurlExe) {
+                        & $CurlExe -fL --progress-bar --connect-timeout 20 --max-time 600 --speed-limit 1024 --speed-time 30 $BunUrl -o $BunZip
+                        if ($LASTEXITCODE -ne 0) { throw "curl exited with code $LASTEXITCODE" }
+                    } else {
+                        Invoke-WebRequest -Uri $BunUrl -OutFile $BunZip -UseBasicParsing
+                    }
+                    $BunDownloaded = $true
+                    break
+                } catch {
+                    Remove-Item -Force -ErrorAction SilentlyContinue $BunZip
+                }
+            }
+            if (-not $BunDownloaded) {
+                Write-Error "Error: failed to download Bun runtime (v$BunVersion)"
+                exit 1
+            }
+            New-Item -ItemType Directory -Force -Path $BunStage | Out-Null
+            & $TarExe -xf $BunZip -C $BunStage
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "Error: failed to extract Bun runtime archive"
+                exit 1
+            }
+            $ExtractedBun = Get-ChildItem -Path $BunStage -Filter 'bun.exe' -Recurse -File | Select-Object -First 1
+            if (-not $ExtractedBun) {
+                Write-Error "Error: bun.exe not found inside runtime archive"
+                exit 1
+            }
+            & $ExtractedBun.FullName --version *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "Error: downloaded bun.exe failed verification"
+                exit 1
+            }
+            Move-Item -Force -Path $ExtractedBun.FullName -Destination $BunExe
+        } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $BunZip
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $BunStage
+        }
+    }
+    $VersionText = (& $BunExe $EntryJs -v 2>&1 | Select-Object -First 1).ToString().Trim()
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Error: staged nolo bundle failed version check"
+        exit 1
+    }
+} else {
+    $VersionText = (& $BinaryPath -v 2>&1 | Select-Object -First 1).ToString().Trim()
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Error: staged nolo.exe failed version check"
+        exit 1
+    }
 }
 $Version = $VersionText -replace '^nolo-cli(?:-[^\s]+)?\s+', ''
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
@@ -194,19 +292,31 @@ if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9
 # Atomically write shims (no symlink privileges required on Windows).
 $PidTag = "$PID.$BuildId"
 $CmdTmp = Join-Path $BinDir "nolo.cmd.new.$PidTag"
-$Ps1Tmp = Join-Path $BinDir "nolo.ps1.new.$PidTag"
 $ShTmp  = Join-Path $BinDir "nolo.new.$PidTag"
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText($CmdTmp, "@ECHO off`r`n`"$BinaryPath`" %*`r`n", $Utf8NoBom)
-$EscBinaryPs = $BinaryPath.Replace("'", "''")
-[System.IO.File]::WriteAllText($Ps1Tmp, "& '$EscBinaryPs' `$args`r`nexit `$LASTEXITCODE`r`n", $Utf8NoBom)
-$PosixBinary = $BinaryPath.Replace('\', '/').Replace("'", "'\''")
-[System.IO.File]::WriteAllText($ShTmp, "#!/bin/sh`nexec '$PosixBinary' `"`$@`"`n", $Utf8NoBom)
+if ($IsSplitJs) {
+    [System.IO.File]::WriteAllText($CmdTmp, "@ECHO off`r`n`"$BunExe`" `"$EntryJs`" %*`r`n", $Utf8NoBom)
+    $PosixBun = $BunExe.Replace('\', '/').Replace("'", "'\''")
+    $PosixEntry = $EntryJs.Replace('\', '/').Replace("'", "'\''")
+    [System.IO.File]::WriteAllText($ShTmp, "#!/bin/sh`nexec '$PosixBun' '$PosixEntry' `"`$@`"`n", $Utf8NoBom)
+} else {
+    [System.IO.File]::WriteAllText($CmdTmp, "@ECHO off`r`n`"$BinaryPath`" %*`r`n", $Utf8NoBom)
+    $PosixBinary = $BinaryPath.Replace('\', '/').Replace("'", "'\''")
+    [System.IO.File]::WriteAllText($ShTmp, "#!/bin/sh`nexec '$PosixBinary' `"`$@`"`n", $Utf8NoBom)
+}
 
 Move-Item -Force -Path $CmdTmp -Destination (Join-Path $BinDir 'nolo.cmd')
-Move-Item -Force -Path $Ps1Tmp -Destination (Join-Path $BinDir 'nolo.ps1')
 Move-Item -Force -Path $ShTmp  -Destination (Join-Path $BinDir 'nolo')
+# Do not leave legacy nolo.ps1 or nolo.exe in $BinDir: nolo.ps1 fails under
+# Windows Restricted execution policy, and a stale nolo.exe shadows nolo.cmd
+# because .EXE precedes .CMD in PATHEXT.
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $BinDir 'nolo.ps1')
+$StaleExe = Join-Path $BinDir 'nolo.exe'
+if (Test-Path $StaleExe) {
+    Move-Item -Force -ErrorAction SilentlyContinue $StaleExe (Join-Path $BinDir "nolo.exe.old.$PidTag")
+}
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $BinDir 'nolo.exe.old.*')
 
 Write-Host "nolo $Version installed to $(Join-Path $BinDir 'nolo.cmd')"
 
@@ -244,7 +354,11 @@ if ($env:NOLO_NO_MODIFY_PATH -eq '1') {
 Write-Host ""
 Write-Host "Installed version:"
 try {
-    & $BinaryPath doctor 2>$null | Select-Object -First 3
+    if ($IsSplitJs) {
+        & $BunExe $EntryJs doctor 2>$null | Select-Object -First 3
+    } else {
+        & $BinaryPath doctor 2>$null | Select-Object -First 3
+    }
 } catch {
     # Ignore doctor errors in minimal environments
 }

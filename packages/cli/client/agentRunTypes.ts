@@ -36,6 +36,7 @@ import type { OriginShellGrant } from "./originShellGrant";
 import type { ToolExecutionLocation } from "../../agent-runtime/ownerOriginExecution";
 import type { AgentRuntimeToolPolicy } from "../../agent-runtime/types";
 import type { AgentRunFailureSubclass } from "../../ai/agent/agentAvailabilityShared";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 
 export type EnvLike = Record<string, string | undefined>;
 
@@ -254,6 +255,7 @@ export type RunAgentTurnOptions = {
   blockedToolNames?: string[];
   allowedToolNames?: string[];
   readOnly?: boolean;
+  unattended?: boolean;
   /**
    * 请求级 runtime tool policy 申请（`nolo agent run --machine-shell`）：随
    * `runtimeContext.runtimeToolPolicyOverride` 上行。服务端只经白名单取值
@@ -346,6 +348,8 @@ export type RunAgentTurnOptions = {
   abortSignal?: AbortSignal;
   /** Local loop lifecycle events; used by the CLI runner to write heartbeat activity to the registry. */
   onLoopEvent?: (event: LocalAgentLoopEvent) => void;
+  /** Working mode transition callback (e.g. model calls loadSkill for grill-me/plan/boost/goal). */
+  onWorkingModeChange?: (mode: ActiveWorkingMode) => void;
   /** Non-reasoning text evidence for durable local run checkpoints. */
   onPartialText?: (chunk: string) => void;
   /**
@@ -475,6 +479,8 @@ export type RunAgentTurnResult = {
    */
   pendingToolName?: string;
   localError?: unknown;
+  /** Structured error message for failed HTTP/SSE/transport runs (used by --output-format json). */
+  error?: string;
   turnTokens?: TurnTokenUsage;
   /**
    * 本轮实际扣掉的平台积分。

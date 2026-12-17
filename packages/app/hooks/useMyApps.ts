@@ -1,6 +1,7 @@
 import type { AppCatalogFields } from "core/appCatalog";
 import { useRemoteServer } from "app/settings/storeRuntimeServer";
-import { useState, useCallback, useEffect, type Dispatch, type SetStateAction } from "react";
+import { useState, useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { isAbortError } from "core/abortError";
 import { useAppDispatch } from "app/store";
 import { useToken, useUserId } from "identity";
 import { resolveAppRouteKey } from "app/utils/appKeys";
@@ -77,9 +78,16 @@ export function useMyAppListData(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const enabled = options.enabled ?? true;
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchApps = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     if (!enabled || !userId) return;
+    const seq = ++requestSeqRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setLoading(true);
     setError(null);
     try {
@@ -92,6 +100,7 @@ export function useMyAppListData(
             authToken: currentToken,
           })
         ).unwrap()) as AppSummary[];
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return;
         setApps(ownedApps);
         return;
       }
@@ -102,9 +111,11 @@ export function useMyAppListData(
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ spaceId }),
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error(`获取应用列表失败 (${res.status})`);
       const json = (await res.json()) as AccessibleAppListResponse;
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
       const workers: AppSummary[] = (json.workers ?? []).map((w: any) => ({
         name: w.userFriendlyName ?? w.name ?? w.appId ?? w.appKey ?? "Untitled App",
         url: w.url ?? null,
@@ -122,19 +133,35 @@ export function useMyAppListData(
       }));
       setApps(workers);
     } catch (err: any) {
+      if (controller.signal.aborted || seq !== requestSeqRef.current || isAbortError(err)) {
+        return;
+      }
       if (err?.message === "APP_IDENTITY_COLLISION") setApps([]);
       setError(err?.message || "加载失败");
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (seq === requestSeqRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [dispatch, enabled, userId, currentToken, server, spaceId]);
 
   useEffect(() => {
     if (!enabled) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      requestSeqRef.current += 1;
       setLoading(false);
       return;
     }
     void fetchApps();
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      requestSeqRef.current += 1;
+    };
   }, [enabled, fetchApps]);
 
   return {

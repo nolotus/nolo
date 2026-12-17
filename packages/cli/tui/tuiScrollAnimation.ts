@@ -311,4 +311,3 @@ export function createScrollAnimator(deps: ScrollAnimatorDeps) {
   };
 }
 
-export type ScrollAnimator = ReturnType<typeof createScrollAnimator>;

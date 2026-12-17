@@ -107,29 +107,6 @@ export function resolveProjectCreationTarget({
   };
 }
 
-/**
- * 调用方明确要求「在项目 X 内创建」，但项目记录已经不在列表里
- * → 项目已被删除。此时必须提前失败，而不是把内容默默落进当前 space。
- */
-export function isRequestedProjectMissing({
-  storage,
-  projectScopeId,
-}: {
-  storage: Pick<Storage, "getItem"> | null;
-  projectScopeId?: string | null;
-}): boolean {
-  if (!projectScopeId) return false;
-  if (!storage) return true;
-  try {
-    const projects = readDesktopFolderProjects(
-      storage.getItem(DESKTOP_FOLDER_PROJECTS_KEY),
-    );
-    return !projects.some((p) => p.id === projectScopeId);
-  } catch {
-    return true;
-  }
-}
-
 export interface ProjectLinkResult {
   linked: boolean;
   /** 关联失败时的原始错误。 */

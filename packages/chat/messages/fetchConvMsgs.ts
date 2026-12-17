@@ -49,6 +49,7 @@ const now = () =>
 const readJsonBody = async (
   response: Response,
   onChunk: (byteLength: number) => void,
+  signal: AbortSignal,
 ): Promise<unknown> => {
   const body = response.body;
   if (!body) {
@@ -59,17 +60,51 @@ const readJsonBody = async (
 
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const cancelOnAbort = () => {
+    if (typeof reader.cancel === "function") {
+      void Promise.resolve(reader.cancel(signal.reason)).catch(() => {});
+    }
+  };
+  signal.addEventListener("abort", cancelOnAbort, { once: true });
+  let streamDone = false;
   let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.byteLength > 0) {
-      text += decoder.decode(value, { stream: true });
-      onChunk(value.byteLength);
+  try {
+    if (signal.aborted) {
+      throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+    }
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) {
+        throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+      }
+      if (done) {
+        streamDone = true;
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        text += decoder.decode(value, { stream: true });
+        onChunk(value.byteLength);
+      }
+    }
+    text += decoder.decode();
+    return JSON.parse(text);
+  } finally {
+    signal.removeEventListener("abort", cancelOnAbort);
+    if (!streamDone && typeof reader.cancel === "function") {
+      try {
+        await reader.cancel();
+      } catch {
+        // cancel failure must not block releasing the reader lock
+      }
+    }
+    if (typeof reader.releaseLock === "function") {
+      try {
+        reader.releaseLock();
+      } catch {
+        // already released
+      }
     }
   }
-  text += decoder.decode();
-  return JSON.parse(text);
 };
 
 export type FetchConvMsgsFailure = {
@@ -158,7 +193,11 @@ export const fetchConvMsgsResult = async (
   const onExternalAbort = () => abort();
   externalSignal?.addEventListener("abort", onExternalAbort);
   // Attach before starting I/O; both phases reuse the same cancellation.
-  const bounded = <T>(work: Promise<T>) => Promise.race([work, aborted]);
+  // Swallow late rejections from an orphaned work promise after `aborted` wins.
+  const bounded = <T>(work: Promise<T>) => {
+    void work.catch(() => {});
+    return Promise.race([work, aborted]);
+  };
 
   try {
     const response = await bounded(fetch(`${server}/rpc/getConvMsgs`, {
@@ -181,6 +220,7 @@ export const fetchConvMsgsResult = async (
     if (controller.signal.aborted) throw new Error("History request aborted");
     status = response.status;
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       if (status === 404) {
         console.info(`fetchConvMsgs: Failed ${status} from ${server}`);
       } else {
@@ -196,7 +236,7 @@ export const fetchConvMsgsResult = async (
       receivedBytes += byteLength;
       receivedChunks += 1;
       armStallTimer();
-    }));
+    }, controller.signal));
     throwIfHistoryReadAborted(externalSignal);
     if (watchdogCause !== null) throw new Error(watchdogCause);
     if (!Array.isArray(data)) {

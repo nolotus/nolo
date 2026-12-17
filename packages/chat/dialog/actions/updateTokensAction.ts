@@ -17,31 +17,9 @@ import { findModelConfig } from "ai/llm/providers";
 import { resolveMessageOwner } from "chat/messages/resolveMessageOwner";
 import { applyTokenUsageToDayStats, type DayStats } from "ai/token/applyTokenUsageToDayStats";
 import { runKeyed } from "core/keyedTaskQueue";
+import { safeNonNegativeFinite } from "../dialogNumberUtils";
 
 const logger = createClientLogger("token-usage");
-const dialogTokenPatchQueue = new Map<string, Promise<void>>();
-
-const queueDialogTokenPatch = async <T>(
-  dialogKey: string,
-  task: () => Promise<T>
-): Promise<T> => {
-  const previousTask = dialogTokenPatchQueue.get(dialogKey) ?? Promise.resolve();
-  const nextTask = previousTask.catch(() => undefined).then(task);
-  const queueEntry = nextTask.then(
-    () => undefined,
-    () => undefined
-  );
-
-  dialogTokenPatchQueue.set(dialogKey, queueEntry);
-
-  try {
-    return await nextTask;
-  } finally {
-    if (dialogTokenPatchQueue.get(dialogKey) === queueEntry) {
-      dialogTokenPatchQueue.delete(dialogKey);
-    }
-  }
-};
 
 const updateStats = async (
   data: TokenUsageData,
@@ -149,14 +127,14 @@ export const updateTokensAction = async (
   { dialogId, dialogKey, usage: legacyUsage, usageRecord, agentConfig }: any,
   thunkApi: any
 ) => {
-  const state = thunkApi.getState();
-  const currentUser = selectIdentityUser(state);
+  const initialState = thunkApi.getState();
+  const currentUser = selectIdentityUser(initialState);
   // Same owner priority as message writes (resolveMessageOwner): dialog
   // config → dialog key (dialog-local-*) → account → "local". Logged-out
   // local dialogs produce token-local-* / token-stats-day-user-local-* and
   // hit the shared device-local no-replication boundary.
-  const dialogConfig = dialogKey ? selectById(state, dialogKey) : null;
-  const dialogConfigUserId = (dialogConfig as { userId?: unknown } | null)
+  const initialDialogConfig = dialogKey ? selectById(initialState, dialogKey) : null;
+  const dialogConfigUserId = (initialDialogConfig as { userId?: unknown } | null)
     ?.userId;
   const ownerUserId = resolveMessageOwner({
     dialogConfigUserId:
@@ -164,7 +142,6 @@ export const updateTokensAction = async (
     dialogKey: typeof dialogKey === "string" ? dialogKey : "",
     currentAccountUserId: currentUser?.userId ?? null,
   });
-  const timestamp = Date.now();
   const usageRaw = usageRecord?.usage ?? legacyUsage;
   const callId =
     (typeof usageRecord?.callId === "string" && usageRecord.callId.trim()
@@ -173,107 +150,118 @@ export const updateTokensAction = async (
     (typeof usageRaw?.provider_call_id === "string" && usageRaw.provider_call_id.trim()
       ? usageRaw.provider_call_id.trim()
       : undefined);
-  const usageWithStableCallId = callId && !usageRaw?.provider_call_id
-    ? { ...usageRaw, provider_call_id: callId }
-    : usageRaw;
-  const callAgentConfig = {
-    ...agentConfig,
-    ...(typeof usageRecord?.model === "string" ? { model: usageRecord.model } : {}),
-    ...(typeof usageRecord?.provider === "string" ? { provider: usageRecord.provider } : {}),
-  };
-  const prepared = prepareTokenUsageData({
-    rawUsage: usageWithStableCallId,
-    agentConfig: callAgentConfig,
-    userId: ownerUserId,
-    username: currentUser?.username,
-    // agentConfig.id is the canonical ulid; dbKey (agent-<userId>-<id>) is
-    // always present on db records. Quick-chat may construct agentConfig with
-    // only dbKey, so fall back to keep billing working (matches serverTokenWriter
-    // which passes agentKey = dbKey directly).
-    agentId: agentConfig.id || agentConfig.dbKey,
-    dialogId,
-    timestamp,
-    entry_path: "web-chat",
-  });
-  const { usage, tokenData, recordProvider, billedModel } = prepared;
-  const result = { cost: tokenData.cost, pay: tokenData.pay };
-
-  const persistedTokenData = {
-    ...tokenData,
-    type: DataType.TOKEN,
-    id: ulid(timestamp),
-    dateKey: format(timestamp, "yyyy-MM-dd"),
-    // Keep the same clock used for id/dateKey so record keys never see
-    // undefined when a prepare helper omits timestamp.
-    timestamp,
-  } as TokenUsageData;
   const stableTokenKey = callId
     ? createTokenKey.recordForStableCall(ownerUserId, callId)
     : null;
-  const accountingAlreadyProjected = stableTokenKey
-    ? Boolean(selectById(state, stableTokenKey))
-    : false;
 
-  // Display unit prices for the actually billed provider/model (e.g. Flash
-  // fallback → official DeepSeek 1/2), not the agent snapshot that may still
-  // carry nolo Ollama list prices after upstream fallback.
-  const billedCatalog = findModelConfig(recordProvider, billedModel)?.price;
-  const record = createTokenRecord(persistedTokenData, {
-    cost: result.cost,
-    inputPrice: billedCatalog?.input ?? agentConfig.inputPrice,
-    outputPrice: billedCatalog?.output ?? agentConfig.outputPrice,
-  });
+  const executeUpdate = async () => {
+    const state = thunkApi.getState();
+    const timestamp = Date.now();
+    const usageWithStableCallId = callId && !usageRaw?.provider_call_id
+      ? { ...usageRaw, provider_call_id: callId }
+      : usageRaw;
+    const callAgentConfig = {
+      ...agentConfig,
+      ...(typeof usageRecord?.model === "string" ? { model: usageRecord.model } : {}),
+      ...(typeof usageRecord?.provider === "string" ? { provider: usageRecord.provider } : {}),
+    };
+    const prepared = prepareTokenUsageData({
+      rawUsage: usageWithStableCallId,
+      agentConfig: callAgentConfig,
+      userId: ownerUserId,
+      username: currentUser?.username,
+      // agentConfig.id is the canonical ulid; dbKey (agent-<userId>-<id>) is
+      // always present on db records. Quick-chat may construct agentConfig with
+      // only dbKey, so fall back to keep billing working (matches serverTokenWriter
+      // which passes agentKey = dbKey directly).
+      agentId: agentConfig?.id || agentConfig?.dbKey,
+      dialogId,
+      timestamp,
+      entry_path: "web-chat",
+    });
+    const { usage, tokenData, recordProvider, billedModel } = prepared;
+    const safeInputTokens = safeNonNegativeFinite(usage.input_tokens);
+    const safeOutputTokens = safeNonNegativeFinite(usage.output_tokens);
+    const safeCost = safeNonNegativeFinite(tokenData.cost);
+    const result = { cost: safeCost, pay: tokenData.pay };
 
+    const persistedTokenData = {
+      ...tokenData,
+      type: DataType.TOKEN,
+      id: ulid(timestamp),
+      dateKey: format(timestamp, "yyyy-MM-dd"),
+      // Keep the same clock used for id/dateKey so record keys never see
+      // undefined when a prepare helper omits timestamp.
+      timestamp,
+    } as TokenUsageData;
+    const accountingAlreadyProjected = stableTokenKey
+      ? Boolean(selectById(state, stableTokenKey))
+      : false;
 
-  await saveTokenRecord(persistedTokenData, record as any, thunkApi, callId);
-  // Always retry the detail write: its server handler owns ledger retry.
-  // Local day/dialog/live projections, however, are exactly-once per call.
-  if (accountingAlreadyProjected) {
+    // Display unit prices for the actually billed provider/model (e.g. Flash
+    // fallback → official DeepSeek 1/2), not the agent snapshot that may still
+    // carry nolo Ollama list prices after upstream fallback.
+    const billedCatalog = findModelConfig(recordProvider, billedModel)?.price;
+    const record = createTokenRecord(persistedTokenData, {
+      cost: result.cost,
+      inputPrice: billedCatalog?.input ?? agentConfig?.inputPrice,
+      outputPrice: billedCatalog?.output ?? agentConfig?.outputPrice,
+    });
+
+    await saveTokenRecord(persistedTokenData, record as any, thunkApi, callId);
+    // Always retry the detail write: its server handler owns ledger retry.
+    // Local day/dialog/live projections, however, are exactly-once per call.
+    if (accountingAlreadyProjected) {
+      return {
+        input_tokens: safeInputTokens,
+        output_tokens: safeOutputTokens,
+        cost: result.cost,
+      };
+    }
+    await saveTokenUsage(persistedTokenData, thunkApi);
+
+    if (persistedTokenData.billable === true ||
+        (persistedTokenData.billable === undefined && result.cost > 0)) {
+      // Phase 5: deduction goes straight to the explicit AccountSessionService
+      // carried in the thunk extra (extra.accountSession). Null in SSR / local
+      // edition → no deduction, matching the retired identity/actions shim.
+      (thunkApi.extra?.accountSession as AccountSessionService | null | undefined)
+        ?.deductBalance(result.cost);
+    }
+
+    if (dialogKey) {
+      await runKeyed(`dialog-token-patch:${dialogKey}`, async () => {
+        const latestState = thunkApi.getState();
+        const dialogConfig =
+          selectById(latestState, dialogKey) ??
+          await thunkApi.dispatch(read({ dbKey: dialogKey })).unwrap();
+
+        if (!dialogConfig) {
+          throw new Error(`Dialog not found for token update: ${dialogKey}`);
+        }
+
+        await thunkApi.dispatch(
+          patch({
+            dbKey: dialogKey,
+            changes: {
+              inputTokens: safeNonNegativeFinite(dialogConfig.inputTokens) + safeInputTokens,
+              outputTokens: safeNonNegativeFinite(dialogConfig.outputTokens) + safeOutputTokens,
+              totalCost: safeNonNegativeFinite(dialogConfig.totalCost) + result.cost,
+            },
+          })
+        ).unwrap();
+      });
+    }
+
+    // 返回本轮最终记账结果；TopBar 展示由持久化 dialog 统计 + runtime live 增量合并得到
     return {
-      input_tokens: usage.input_tokens,
-      output_tokens: usage.output_tokens,
+      input_tokens: safeInputTokens,
+      output_tokens: safeOutputTokens,
       cost: result.cost,
     };
-  }
-  await saveTokenUsage(persistedTokenData, thunkApi);
-
-  if (persistedTokenData.billable === true ||
-      (persistedTokenData.billable === undefined && result.cost > 0)) {
-    // Phase 5: deduction goes straight to the explicit AccountSessionService
-    // carried in the thunk extra (extra.accountSession). Null in SSR / local
-    // edition → no deduction, matching the retired identity/actions shim.
-    (thunkApi.extra?.accountSession as AccountSessionService | null | undefined)
-      ?.deductBalance(result.cost);
-  }
-
-  if (dialogKey) {
-    await queueDialogTokenPatch(dialogKey, async () => {
-      const latestState = thunkApi.getState();
-      const dialogConfig =
-        selectById(latestState, dialogKey) ??
-        await thunkApi.dispatch(read({ dbKey: dialogKey })).unwrap();
-
-      if (!dialogConfig) {
-        throw new Error(`Dialog not found for token update: ${dialogKey}`);
-      }
-
-      await thunkApi.dispatch(
-        patch({
-          dbKey: dialogKey,
-          changes: {
-            inputTokens: (dialogConfig.inputTokens ?? 0) + usage.input_tokens,
-            outputTokens: (dialogConfig.outputTokens ?? 0) + usage.output_tokens,
-            totalCost: (dialogConfig.totalCost ?? 0) + result.cost,
-          },
-        })
-      ).unwrap();
-    });
-  }
-
-  // 返回本轮最终记账结果；TopBar 展示由持久化 dialog 统计 + runtime live 增量合并得到
-  return {
-    input_tokens: usage.input_tokens,
-    output_tokens: usage.output_tokens,
-    cost: result.cost,
   };
+
+  return stableTokenKey
+    ? runKeyed(`token-call:${stableTokenKey}`, executeUpdate)
+    : executeUpdate();
 };

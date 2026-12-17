@@ -244,6 +244,7 @@ export function startCiDeployEventStream(
 
   let disposed = false;
   let controller: AbortController | null = null;
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   // 退避等待的 timer 必须登记在册，dispose 才拦得住它：
   //  - sleepTimers：在途的 setTimeout（dispose 时 clearTimeout，不留活跃 timer）；
   //  - sleepWaiters：对应的 resolve（dispose 时立刻唤醒，让 run() 从
@@ -301,27 +302,47 @@ export function startCiDeployEventStream(
         if (!response.ok || !response.body) throw new Error("sse-not-ok");
         attempt = 0; // 建连成功即复位退避
         const reader = response.body.getReader();
+        activeReader = reader;
+        if (disposed) {
+          reader.cancel("disposed").catch(() => {});
+          try {
+            reader.releaseLock?.();
+          } catch {
+            // ignore
+          }
+          activeReader = null;
+          return;
+        }
         const decoder = new TextDecoder();
         let buffer = "";
-        while (!disposed) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const { data, rest } = parseSseFrames(buffer);
-          buffer = rest;
-          for (const frame of data) {
-            if (disposed) return;
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(frame);
-            } catch {
-              continue; // 坏帧静默跳过，不影响后续事件
+        try {
+          while (!disposed) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const { data, rest } = parseSseFrames(buffer);
+            buffer = rest;
+            for (const frame of data) {
+              if (disposed) return;
+              let parsed: unknown;
+              try {
+                parsed = JSON.parse(frame);
+              } catch {
+                continue; // 坏帧静默跳过，不影响后续事件
+              }
+              try {
+                args.onEvent(parsed);
+              } catch {
+                // 消费侧异常绝不打断订阅。
+              }
             }
-            try {
-              args.onEvent(parsed);
-            } catch {
-              // 消费侧异常绝不打断订阅。
-            }
+          }
+        } finally {
+          if (activeReader === reader) activeReader = null;
+          try {
+            reader.releaseLock?.();
+          } catch {
+            // ignore
           }
         }
       } catch {
@@ -349,6 +370,10 @@ export function startCiDeployEventStream(
         controller?.abort();
       } catch {
         // ignore
+      }
+      if (activeReader) {
+        activeReader.cancel("disposed").catch(() => {});
+        activeReader = null;
       }
       for (const timer of timers) clearTimeout(timer);
       timers.clear();

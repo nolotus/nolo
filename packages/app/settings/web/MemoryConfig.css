@@ -37,12 +37,6 @@
   margin: 0;
 }
 
-.memory-config__save-hint {
-  font-size: var(--fontSize-sm);
-  color: var(--textTertiary);
-  margin: var(--space-2) 0 0;
-}
-
 .memory-config__section-title {
   display: inline-flex;
   align-items: center;

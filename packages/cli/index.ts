@@ -1,16 +1,83 @@
-import { getHostRuntimeExecutable, initializeHostRuntimeIdentity, isAgentRuntimeHostCommand } from "./agentRunProtocol";
-import { runCliCommandWithSyncDrain } from "./client/cliExitSync";
-import { exitCliAfterOutputDrain } from "./client/cliOutputDrain";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { initializeDiagnostics, detectMode } from "./diagnostics";
-import { isCompiledBinary } from "./cliEnvHelpers";
+const cliArgs = process.argv.slice(2);
+
+function isBunfsUrl(url: string): boolean {
+  return (
+    url.startsWith("file:///$bunfs/root/") ||
+    url.startsWith("/$bunfs/root/") ||
+    /^file:\/\/\/[A-Za-z]:\/(?:~|%7E)BUN\/root\//i.test(url) ||
+    /^[A-Za-z]:[\\/](?:~|%7E)BUN[\\/]root[\\/]/i.test(url)
+  );
+}
+
+function readFastPathVersionLine(): string {
+  let pkgPath: string | null = null;
+  try {
+    const baseDir = isBunfsUrl(import.meta.url)
+      ? dirname(realpathSync(process.execPath))
+      : dirname(fileURLToPath(import.meta.url));
+    const candidate = join(baseDir, "package.json");
+    if (existsSync(candidate)) pkgPath = candidate;
+  } catch {
+    pkgPath = null;
+  }
+
+  let name = process.env.NOLO_CLI_PACKAGE_NAME || "nolo-cli";
+  let version = process.env.NOLO_CLI_VERSION || "0.0.0";
+  if (pkgPath) {
+    try {
+      const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        name?: unknown;
+        version?: unknown;
+      };
+      name = typeof parsed.name === "string" && parsed.name ? parsed.name : "nolo-cli";
+      version = typeof parsed.version === "string" && parsed.version ? parsed.version : "0.0.0";
+    } catch {
+      // Fall through to env defaults (mirrors readPackageInfo).
+    }
+  }
+  const normalizedName =
+    name === "nolo-cli" || name.startsWith("nolo-cli-") ? "nolo-cli" : name;
+  return `${normalizedName} ${version}\n`;
+}
+
+// 全平台零依赖版本早退：跳过诊断、i18n、updater、commandRegistry 等所有重模块加载。
+// 同时覆盖 Windows 更新期间快速验证版本号的契约，输出格式与 buildCliVersionText 一致。
+if (
+  cliArgs.length === 1 &&
+  (cliArgs[0] === "-v" || cliArgs[0] === "--version" || cliArgs[0] === "version")
+) {
+  process.stdout.write(readFastPathVersionLine());
+  process.exit(0);
+}
+
+// 纯本地根帮助早退：仅按需加载 i18n 与 commandRegistry，跳过诊断、updater 与 profileConfig。
+const isRootHelpFastPath =
+  (cliArgs.length === 0 && !process.stdin.isTTY) ||
+  (cliArgs.length === 1 && (cliArgs[0] === "--help" || cliArgs[0] === "-h" || cliArgs[0] === "help"));
+
+if (isRootHelpFastPath) {
+  const { initCliLocale } = await import("./i18n");
+  initCliLocale(process.env, "en");
+  const { renderHelpText } = await import("./commandRegistry");
+  process.stdout.write(`${renderHelpText()}\n`);
+  process.exit(0);
+}
 
 // —— 阶段 0 / Slice 1：诊断先行 ——
 // 在任何应用模块顶层代码可能缓存 console 引用之前，完成模式判定 + console bridge。
 // 诊断初始化绝不抛（内部已降级），但要保证同步完成后再动 import 应用本体。
-const cliArgs = process.argv.slice(2);
+const [
+  { getHostRuntimeExecutable, initializeHostRuntimeIdentity, isAgentRuntimeHostCommand },
+  { initializeDiagnostics, detectMode },
+] = await Promise.all([
+  import("./agentRunProtocol"),
+  import("./diagnostics"),
+]);
+
 if (isAgentRuntimeHostCommand(cliArgs, Boolean(process.stdin.isTTY))) initializeHostRuntimeIdentity();
 const diagnostics = initializeDiagnostics(detectMode(cliArgs, process.env), process.env);
 const logger = diagnostics.logger;
@@ -51,52 +118,43 @@ if (isInternalBrokerProcess) {
 }
 
 async function runStandardCliEntrypoint(): Promise<void> {
+if (process.platform === "win32" && cliArgs[0] === "update" && cliArgs[1] === "status") {
+  // `nolo update status` is a lightweight diagnostic that must answer even
+  // while an update is blocking normal startup. Resolve it before loading
+  // any application/DB modules.
+  const [{ readPackageInfo }, { getWindowsUpdateStatus }] = await Promise.all([
+    import("./updateCommands"),
+    import("./windowsSelfUpdate"),
+  ]);
+  const report = getWindowsUpdateStatus(process.env, {
+    currentVersion: readPackageInfo().version,
+  });
+  process.stdout.write(`${report.text}\n`);
+  process.exit(0);
+}
+
 const [
   { readPackageInfo },
-  { getWindowsUpdateStatus },
-  { formatVersionChangeNotice, takeVersionChangeNotice },
   { initCliLocale, t },
+  { isCompiledBinary },
+  { runCliCommandWithSyncDrain },
+  { exitCliAfterOutputDrain },
 ] = await Promise.all([
   import("./updateCommands"),
-  import("./windowsSelfUpdate"),
-  import("./versionChangeNotice"),
   import("./i18n"),
+  import("./cliEnvHelpers"),
+  import("./client/cliExitSync"),
+  import("./client/cliOutputDrain"),
 ]);
-
-if (process.platform === "win32") {
-  // `nolo update status` is a lightweight diagnostic that must answer even
-  // while an update is blocking normal startup. Resolve it before the startup
-  // guard and without importing any application/DB modules.
-  if (cliArgs[0] === "update" && cliArgs[1] === "status") {
-    const report = getWindowsUpdateStatus(process.env, {
-      currentVersion: readPackageInfo().version,
-    });
-    process.stdout.write(`${report.text}\n`);
-    process.exit(0);
-  }
-
-  // `nolo -v` / `nolo --version` are the primary way to verify an update's
-  // result. They must answer even while an update blocks normal startup, so
-  // resolve them before the guard with the same output the dispatcher prints.
-  if (cliArgs.length === 1 && (cliArgs[0] === "-v" || cliArgs[0] === "--version")) {
-    const info = readPackageInfo();
-    process.stdout.write(`${info.name} ${info.version}\n`);
-    process.exit(0);
-  }
-
-  // 2026-10-27 减法：删除启动门禁。
-  // 更新失败不再阻塞 `nolo` 启动——旧版本目录保持可用，更新只在下次启动生效。
-  // 依据：安装走独立版本目录（managedRoot/<version>-<updateId>）+ 切换入口，
-  // 不原地覆盖正在使用的版本，因此"等所有 nolo 进程退出"这个前提本身不成立。
-}
 
 // 子命令与 TUI 共享早期 locale 初始化，使 CLI 子命令路径也能按环境变量 (NOLO_LANG / LANG / LC_ALL) 获得正确文案。
 // 兜底传 "en"：这些输出在 i18n 之前一直是硬编码英文，zh 兜底会让 LANG=C.UTF-8（Docker/CI 默认）或无 LANG 的用户
 // 从英文变中文，属于回归。TUI 侧沿用 initCliLocale 的 zh 默认，行为不变。
 initCliLocale(process.env, "en");
 
-const SOURCE_CLI_DIR = dirname(fileURLToPath(import.meta.url));
-const CLI_DIR = isCompiledBinary() ? dirname(getHostRuntimeExecutable()) : SOURCE_CLI_DIR;
+const CLI_DIR = isCompiledBinary()
+  ? dirname(getHostRuntimeExecutable())
+  : dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(CLI_DIR, "..", "..");
 const SCRIPT_DIR = join(ROOT_DIR, "scripts");
 const packageInfo = readPackageInfo();
@@ -109,6 +167,7 @@ const isScriptLikeArgs =
   cliArgs[0] === "--version" ||
   cliArgs.includes("--json");
 if (process.stdout.isTTY && !isScriptLikeArgs) {
+  const { formatVersionChangeNotice, takeVersionChangeNotice } = await import("./versionChangeNotice");
   const change = takeVersionChangeNotice(packageInfo.version);
   if (change) {
     process.stderr.write(
@@ -134,30 +193,40 @@ async function runScript(script: string, forwardedArgs: string[], env: NodeJS.Pr
 
 /** TUI pulls agentRun → localRuntimeAdapter graph; only load when launching interactive shell. */
 async function launchTuiWorkspace(args: { scriptDir: string; env: NodeJS.ProcessEnv }) {
-  const { startTuiWorkspace } = await import("./tui/readlineWorkspace");
-  const { createTuiSummaryLlmCaller } = await import("./client/tuiSummaryLlmCaller");
-  const { setCliAutoCompactionSummaryFallback } = await import(
-    "./client/localRuntimeAdapter"
-  );
+  const [
+    { startTuiWorkspace },
+    { createTuiSummaryLlmCaller },
+    { setCliAutoCompactionSummaryFallback },
+  ] = await Promise.all([
+    import("./tui/readlineWorkspace"),
+    import("./client/tuiSummaryLlmCaller"),
+    import("./client/localRuntimeAdapter"),
+  ]);
   // 自动压缩：已登录且余额为正先走平台默认 Flash；否则用当前 text-only provider。
   // 仅明确用户平台余额不足允许 current 一次；上游失败/超时/空摘要不切换。
   // 不覆盖共享自动 60s 总预算；与手动 /compact 的 120s 实例独立。
   setCliAutoCompactionSummaryFallback(
     createTuiSummaryLlmCaller(args.env, { platformPrimary: true }),
   );
-  const { buildRestartEnv, buildRestartArgv, replaceTuiProcess, captureRestartExecutable } = await import("./tui/tuiRestart");
-  const restartExecutable = isCompiledBinary()
-    ? captureRestartExecutable(process.execPath, process.argv0) : process.execPath;
-  let restartEnv: NodeJS.ProcessEnv | undefined;
+  const compiled = isCompiledBinary();
+  let restartState: Parameters<(typeof import("./tui/tuiRestart"))["buildRestartEnv"]>[1] | undefined;
   await startTuiWorkspace({
     ...args,
-    requestRestart: state => { restartEnv = buildRestartEnv(args.env, state); },
+    requestRestart: state => { restartState = state; },
     // Manual /compact owns the same routed policy, including current text-only fallback.
   });
-  if (restartEnv) {
-    const executable = restartExecutable;
-    const argv = buildRestartArgv({ executable, compiled: isCompiledBinary(),
-      execArgv: process.execArgv, entrypoint: fileURLToPath(import.meta.url) });
+  if (restartState) {
+    const { buildRestartEnv, buildRestartArgv, captureRestartExecutable, replaceTuiProcess } = await import("./tui/tuiRestart");
+    const restartEnv = buildRestartEnv(args.env, restartState);
+    const executable = compiled
+      ? captureRestartExecutable(process.execPath, process.argv0)
+      : process.execPath;
+    const argv = buildRestartArgv({
+      executable,
+      compiled,
+      execArgv: process.execArgv,
+      entrypoint: compiled ? executable : fileURLToPath(import.meta.url),
+    });
     // Cleanup has restored the terminal; a failed replacement must never
     // spawn another process or replay input.
     replaceTuiProcess(executable, argv, restartEnv);

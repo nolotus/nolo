@@ -4,6 +4,7 @@ import type { CliUpdateInfo } from "../updateCommands";
 import type { AttachedImage } from "./pasteImage";
 import type { GitStatus } from "./gitStatus";
 import type { PermissionGrants } from "../client/profileConfig";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 
 export type ThinkingDisplayMode = "show" | "hide";
 
@@ -11,6 +12,8 @@ export type TuiState = {
   // autoReviewTask 已移除：续跑状态机整体下线（2026-11-15）。
   agentKey: string;
   agentName: string;
+  /** Resolved model id for the active agent (displayed right-aligned in the bottom status bar). */
+  agentModel?: string;
   dialogId?: string;
   /**
    * TUI 会话身份（与 dialogId 不同）：本 TUI 进程启动时 mint 一次、跨轮稳定，
@@ -188,6 +191,13 @@ export type TuiState = {
    * `/new`、切换对话都不清除。
    */
   permissionGrants?: PermissionGrants;
+  /** Session-scoped zero-modal unattended execution charter (`/auto unattended [on|off]`). */
+  unattendedMode?: boolean;
+  /**
+   * 当前激活的主动工作模式（`/grill` / `/plan` / `/boost` / `/goal` 或模型调用
+   * `loadSkill` 进入工作模式时更新），用于状态栏紧凑模式胶囊与 `/goal off` / Esc 控制。
+   */
+  activeWorkingMode?: ActiveWorkingMode;
 };
 
 export type TuiAction =
@@ -343,4 +353,6 @@ export type TuiInputKeyResult = {
   submit?: string;
   abort?: boolean;
   redraw?: boolean;
+  /** Ctrl+O：原地展开/收起工具调用详情（不改草稿）。 */
+  toggleToolDetails?: boolean;
 };

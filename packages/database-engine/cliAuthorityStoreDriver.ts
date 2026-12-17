@@ -49,14 +49,15 @@ function hashString(value: string) {
 export function resolveCliAuthorityBrokerPort(
   options: CliAuthorityStoreDriverOptions = {}
 ) {
-  const envPort = options.env?.NOLO_CLI_AUTHORITY_BROKER_PORT?.trim();
+  const env = options.env ?? process.env;
+  const envPort = env.NOLO_CLI_AUTHORITY_BROKER_PORT?.trim();
   if (envPort) {
     const port = Number(envPort);
     if (Number.isInteger(port) && port > 0 && port < 65536) return port;
   }
   const noloHome = resolveNoloHome({
     ...options,
-    env: options.env ?? {},
+    env,
   });
   // Keep the stable per-home endpoint below common ephemeral TCP port ranges,
   // where unrelated outbound connections can otherwise prevent broker binding.

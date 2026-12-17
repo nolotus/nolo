@@ -99,7 +99,10 @@ export function recordRunResultHeaderMeta(result: object, meta: RunResultHeaderM
   if (meta.model) clean.model = meta.model;
   if (meta.dialogServer) clean.dialogServer = meta.dialogServer;
   if (meta.serverSync) clean.serverSync = meta.serverSync;
-  if (Object.keys(clean).length > 0) resultHeaderMeta.set(result, clean);
+  if (Object.keys(clean).length > 0) {
+    const existing = resultHeaderMeta.get(result);
+    resultHeaderMeta.set(result, existing ? { ...existing, ...clean } : clean);
+  }
 }
 
 export function getRunResultHeaderMeta(result: object | undefined): RunResultHeaderMeta {
@@ -113,7 +116,7 @@ export function serverOriginForDialog(serverUrl: string | undefined): string {
   try {
     return new URL(raw).origin;
   } catch {
-    return raw.replace(/\/+$/, "") || "local";
+    return raw.replace(/(https?:\/\/)[^@/\s]+@/gi, "$1").replace(/\/+$/, "") || "local";
   }
 }
 
@@ -123,17 +126,23 @@ function yamlScalar(value: string | number | null): string {
   return typeof value === "number" ? String(value) : JSON.stringify(value);
 }
 
-/** 生成 front matter 块（含首尾 `---` 与结尾换行）。缺省字段省略。 */
+/** 生成 front matter 块（含首尾 `---` 与结尾换行）。缺省或非有限数字字段省略。 */
+function asNonNegativeFiniteNumber(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 export function buildResultFrontMatter(input: ResultFrontMatterInput): string {
+  const normalizedRunId =
+    typeof input.runId === "string" && input.runId.trim() ? input.runId.trim() : "unknown";
   const entries: Array<[string, string | number | null | undefined]> = [
-    ["runId", input.runId],
+    ["runId", normalizedRunId],
     ["status", input.status],
     ["agentName", input.agentName],
     ["model", input.model],
     ["startedAt", input.startedAt],
     ["endedAt", input.endedAt],
-    ["durationMs", input.durationMs],
-    ["toolCallCount", input.toolCallCount],
+    ["durationMs", asNonNegativeFiniteNumber(input.durationMs)],
+    ["toolCallCount", asNonNegativeFiniteNumber(input.toolCallCount)],
     // 缓存命中观测（见 ai/token/cacheRunSummary）：
     // - cacheInputTokens：本 run 输入 token 总量（各次调用相加，含命中部分）
     // - cacheCachedTokens：其中命中缓存被复用的量；**null = 未知**（provider
@@ -144,8 +153,8 @@ export function buildResultFrontMatter(input: ResultFrontMatterInput): string {
     ["cacheCachedTokens", input.cacheUsage?.cached_tokens],
     ["cacheHitRatio", input.cacheUsage?.cache_hit_ratio],
     // run 级 token 总量与生效档位（结构化回溯用；缺省省略，绝不写 0/unknown）
-    ["inputTokens", input.inputTokens],
-    ["outputTokens", input.outputTokens],
+    ["inputTokens", asNonNegativeFiniteNumber(input.inputTokens)],
+    ["outputTokens", asNonNegativeFiniteNumber(input.outputTokens)],
     ["modelTier", input.modelTier],
     ["dialogId", input.dialogId],
     ["server", input.server],
@@ -155,7 +164,7 @@ export function buildResultFrontMatter(input: ResultFrontMatterInput): string {
     ["acceptance", input.acceptance ? JSON.stringify(input.acceptance) : undefined],
   ];
   const lines = entries
-    .filter(([, v]) => v !== undefined && v !== "")
+    .filter(([, v]) => v !== undefined && v !== "" && (typeof v !== "number" || Number.isFinite(v)))
     .map(([k, v]) => `${k}: ${yamlScalar(v as string | number | null)}`);
   return `---\n${lines.join("\n")}\n---\n`;
 }
@@ -166,8 +175,8 @@ export function buildResultFileContent(input: ResultFrontMatterInput, body: stri
 }
 
 // 只识别本模块生成的头：首行 `---`，第二行必须是 runId（确保不会把
-// 恰好以 `---` 开头的普通 markdown 正文误删一段）。
-const RESULT_FRONT_MATTER_RE = /^---\nrunId: [^\n]*\n(?:[^\n]*\n)*?---\n/;
+// 恰好以 `---` 开头的普通 markdown 正文误删一段）。兼容 LF / CRLF 及空正文 EOF。
+const RESULT_FRONT_MATTER_RE = /^---\r?\nrunId: [^\r\n]*\r?\n(?:[^\r\n]*\r?\n)*?---(?:\r?\n|$)/;
 
 /** 去掉本模块生成的 front matter；无头（旧格式）原样返回。 */
 export function stripResultFrontMatter(text: string): string {

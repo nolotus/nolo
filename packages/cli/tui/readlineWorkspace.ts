@@ -4,7 +4,7 @@ import { createRunWakeHandler, deliverChildCompletion } from "./runWakeDelivery"
 import { traceChildRunWake } from "./runWakeDiagnostics";
 import { createShellApprovalSession } from "./shellApprovalSession";
 import { createInterface } from "node:readline";
-import { basename } from "node:path";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stdin as defaultInput, stdout as defaultOutput } from "node:process";
 import type { Readable } from "node:stream";
@@ -12,10 +12,18 @@ import { resolvePlatformAuthToken } from "../../agent-runtime/providerResolution
 import { readDbRecord } from "../agentRecordHelpers";
 import type { LocalAgentActionGate } from "../../agent-runtime/localLoop";
 import type { PermissionRequest } from "../../agent-runtime/actionGate";
+import { isAutoBypassableByLocalPermissionGrant } from "../../agent-runtime/capabilities/capabilityPolicy";
+import {
+  evaluateUnattendedActionGate,
+  evaluateUnattendedPermissionRequest,
+} from "../../agent-runtime/unattendedCharter";
 import type { AgentRuntimeToolResult } from "../agentRuntimeLocal";
 import {
   getAgentSelectionAuditPath,
   getDefaultProfileConfigPath,
+  getProfileTokens,
+  isProtectedHomeProfileWrite,
+  loadProfileConfig,
   readLastAgentSelectionAudit,
   permissionGrantList,
   saveProfileAgentSelection,
@@ -44,7 +52,6 @@ import {
 import { registerHostApprovalRenderer } from "../client/hostApprovalFlow";
 import {
   clearTerminalAttentionProgress,
-  emitTerminalAttention,
   runWithInputRequiredAttention,
 } from "./terminalNotification";
 import {
@@ -113,7 +120,14 @@ import {
   seedInputHistoryFromTurns,
 } from "./sessionInput";
 import { dimCliText, resolveCliColorEnabled } from "../client/terminalStyles";
-import { emitTerminalProgramStatus, type TerminalProgramStatusReport } from "../client/terminalProgramStatus";
+import { createTuiWindowTitleController, TITLE_SPINNER_FRAMES } from "./tuiWindowTitleController";
+import { createTuiSelectionController } from "./tuiSelectionController";
+import { createTuiAutoThemeController } from "./tuiAutoThemeController";
+import {
+  createTuiWelcomeBannerController,
+  WELCOME_ANIM_MAX_FRAME,
+} from "./tuiWelcomeBannerController";
+export { TITLE_SPINNER_FRAMES };
 import { isAgentRunTerminalStatus } from "../../ai/tools/agent/agentRunDisplayHelpers";
 import {
   type TuiBrightness,
@@ -124,7 +138,7 @@ import {
   resetWorkspaceThemeState,
   applyDetectedBackground,
 } from "./theme";
-import { detectTerminalBackground, isPtyxisTerminal, isTerminalDevice, OSC11_QUERY, resetPtyxisCanvasCache } from "./detectBackground";
+import { detectTerminalBackground, resetPtyxisCanvasCache } from "./detectBackground";
 import {
   clearCollapsedPasteStore,
   createCollapsedPasteStore,
@@ -212,11 +226,7 @@ export {
 export { type ScrollAction, parseScrollAction } from "./tuiScrollbar";
 import {
   applyTerminalOutputToText,
-  takeDisplayWidth,
-  buildWindowTitle,
-  displayWidth,
   padOrTruncateToWidth,
-  stripAnsi,
   truncateAnsi,
   visibleWidth,
   wrapTextToLines,
@@ -241,17 +251,12 @@ import {
   parseScrollAction,
   type ScrollAction,
   WHEEL_SCROLL_LINES,
-  autoScrollStepForTicks,
-  computeScrollbarGeometry,
-  isScrollbarColumnHit,
-  scrollTopFromScrollbarDrag,
 } from "./tuiScrollbar";
 import {
   parseSgrMouseEvent,
   type TuiMouseEvent,
 } from "./tuiMouse";
 import {
-  areSelectionPointsEqual,
   createSelectionState,
   extractSelectedText,
   hitTestHistory,
@@ -260,7 +265,7 @@ import {
 // Ctrl+左键打开正文 http(s) URL：命中判定走 selection 同一套布局行，
 // opener 只用 argv 数组 spawn，不拼 shell、不注入 OSC 8。
 import { openVisibleUrlAtScreen } from "./tuiLinkHit";
-import { openExternalUrl } from "./tuiUrlOpener";
+import { openExternalTarget } from "./tuiUrlOpener";
 import { createRawKeyReader, runSelectDialog } from "./selectDialog";
 import { sanitizeImageLabel } from "./tuiImageLayout";
 import { isLikelySlashCommand, stripImageTokens } from "./sessionInput";
@@ -283,7 +288,12 @@ import { createImageAttachmentCache } from "./tuiImageAttachments";
 import { createTuiImageRenderer } from "./tuiImageRenderer";
 import { randomInt, randomUUID } from "node:crypto";
 import { createScrollAnimator } from "./tuiScrollAnimation";
-import { getTopReservedRows, resolveHistoryViewportHeight, resolveHistoryLayoutGeometry } from "./tuiLayout";
+import {
+  getTopReservedRows,
+  resolveHistoryViewportHeight,
+  resolveHistoryLayoutGeometry,
+  resolveSurfacePaintWidth,
+} from "./tuiLayout";
 // S5 迁移：runSubmittedLine 的 slash 命令 bus 分发（runSubmittedSlashLine /
 // SlashDispatchHost）已迁至 ./tuiSlashRouter。依赖方向单向：
 // 本文件 → tuiSlashRouter；后者禁止回指本文件。
@@ -520,9 +530,12 @@ function persistAgentSelection(
   if (selection.agentKey) {
     env.NOLO_AGENT = selection.agentKey;
     env.NOLO_AGENT_NAME = selection.agentName;
+    if (state.agentModel) env.NOLO_AGENT_MODEL = state.agentModel;
+    else delete env.NOLO_AGENT_MODEL;
   } else {
     delete env.NOLO_AGENT;
     delete env.NOLO_AGENT_NAME;
+    delete env.NOLO_AGENT_MODEL;
   }
 }
 
@@ -542,24 +555,6 @@ let latestWorkspaceThemeOwner = 0;
 // replayed after composer setup (~0.6s total). Sweep math lives in
 // buildColoredScene (sweepLen reaches full 3 frames before maxFrames, so the
 // last frames hold a steady lit wordmark while stars/waves settle).
-const WELCOME_ANIM_MAX_FRAME = 8;
-const WELCOME_ANIM_INTERVAL_MS = 70;
-
-// 终端窗口标题栏专用 10 帧盲文旋转动画：相对 ACTIVITY_FRAMES（占盲文上 3 行点位）
-// 整体下移 1 行（占下 3 行点位，顶部第 1 行点位留空），使旋转动画在比例 UI 字体
-// （如标题栏 Sans-Serif）中与中文/英文标题视觉居中对齐，不再浮在文字上方。每帧宽 1 列。
-export const TITLE_SPINNER_FRAMES = [
-  "⠖",
-  "⠲",
-  "⢲",
-  "⢰",
-  "⣰",
-  "⣠",
-  "⣄",
-  "⣆",
-  "⡆",
-  "⡖",
-] as const;
 
 /**
  * 判断剪贴板图像读取错误是否可回退到系统文本读取。
@@ -598,10 +593,22 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   const isStartupTestEnv =
     (runtimeEnv.NODE_ENV ?? process.env.NODE_ENV) === "test" ||
     (runtimeEnv.BUN_ENV ?? process.env.BUN_ENV) === "test";
+  let repaintAfterCatalogHydrate: (() => void) | null = null;
   // 启动预热 agent 目录缓存：/agent 打开即命中（SWR，后台失败静默）。
   // 测试环境下若未显式注入 mock fetchImpl，跳过远端预热以防打真实公网。
   if (!isStartupTestEnv || options.fetchImpl) {
-    prefetchAgentCatalog({ env: options.env ?? process.env, fetchImpl });
+    prefetchAgentCatalog({
+      env: options.env ?? process.env,
+      fetchImpl,
+      onLoaded: (entries) => {
+        const matched = entries.find((entry) => entry.key === state.agentKey);
+        const model = matched?.model?.trim();
+        if (model && model !== state.agentModel) {
+          state = { ...state, agentModel: model };
+          repaintAfterCatalogHydrate?.();
+        }
+      },
+    });
   }
   const spawnRunner = options.spawnRunner ?? spawnProcess;
   const writeClipboard = options.clipboardWriter
@@ -683,7 +690,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     trustHostCanvas: true,
   });
   if (detected) applyDetectedBackground(detected);
-  let sawOsc11Reply = Boolean(detected?.hex);
+  const initialSawOsc11Reply = Boolean(detected?.hex);
 
   // Paint the welcome banner, then animate it AFTER the composer mounts.
   // The old 15-frame loop blocked composer setup for ~1.5s and rewound the
@@ -719,10 +726,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       ? rawWelcome
           .split("\n")
           .map((line) =>
-            padOrTruncateToWidth(
+            `${padOrTruncateToWidth(
               `${bannerLeftPad}${line}`,
-              Math.max(1, bannerColumns),
-            ),
+              Math.max(1, resolveSurfacePaintWidth(bannerColumns)),
+            )}\x1b[K`,
           )
           .join("\n")
       : rawWelcome;
@@ -759,127 +766,20 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     );
   }
 
-  let lastSentTitle: string | null = null;
-  let terminalStatus: TerminalProgramStatusReport = { state: "idle" };
-  let readBackgroundWorking = () => false;
-  let lastProtocolReport = "";
-  const titleEnv = options.env ?? process.env;
-  const titleEnabled = (output as { isTTY?: boolean }).isTTY === true
-    && !["0", "false"].includes((titleEnv.NOLO_TUI_TITLE ?? "").trim().toLowerCase());
-  const TITLE_SPINNER_INTERVAL_MS = 200;
-  const TITLE_SUFFIX_BLOCKED = " · 需接管 — Nolo";
-  const TITLE_SUFFIX_ERROR = " · 失败需处理 — Nolo";
-  const TITLE_SUFFIX_IDLE = " — Nolo";
-  const TITLE_SUFFIX_WIDTH_BLOCKED = displayWidth(TITLE_SUFFIX_BLOCKED);
-  const TITLE_SUFFIX_WIDTH_ERROR = displayWidth(TITLE_SUFFIX_ERROR);
-  const TITLE_SUFFIX_WIDTH_IDLE = displayWidth(TITLE_SUFFIX_IDLE);
-  const TITLE_WORKING_SUFFIXES = TITLE_SPINNER_FRAMES.map((frame) => ` · ${frame} — Nolo`);
-  const TITLE_WORKING_SUFFIX_WIDTHS = TITLE_WORKING_SUFFIXES.map((suffix) => displayWidth(suffix));
-  let cachedRawTitleLabel: string | null = null;
-  let cachedCleanTitleLabel = "";
-  let cachedClippedLabelSource: string | null = null;
-  let cachedClippedLabelMaxWidth = -1;
-  let cachedClippedLabelPrefix = "";
-  let titleFrameIndex = 0;
-  let titleAnimTimer: ReturnType<typeof setInterval> | null = null;
-  const stopTitleAnimation = () => {
-    if (titleAnimTimer !== null) {
-      clearInterval(titleAnimTimer);
-      titleAnimTimer = null;
-    }
-  };
-  let titleRestored = false;
-  const restoreTitle = () => {
-    stopTitleAnimation();
-    if (titleRestored) return;
-    titleRestored = true;
-    if (titleEnabled) {
-      try { output.write("\x1b[23;0t"); } catch { /* output already closed */ }
-    }
-    if (restoreWindowTitle === restoreTitle) restoreWindowTitle = null;
-  };
+  const titleController = createTuiWindowTitleController({
+    output,
+    env: options.env ?? process.env,
+    getDialogLabel: () => state.dialogLabel,
+    getCwd: () => state.cwd,
+    onRegisterRestore: (restore) => {
+      restoreWindowTitle = restore;
+    },
+    onUnregisterRestore: (restore) => {
+      if (restoreWindowTitle === restore) restoreWindowTitle = null;
+    },
+  });
+  const { syncWindowTitle, reportTerminalStatus, restoreTitle } = titleController;
   cleanupTitle = restoreTitle;
-  if (titleEnabled) {
-    output.write("\x1b[22;0t");
-    restoreWindowTitle = restoreTitle;
-  }
-  const syncWindowTitle = () => {
-    if (titleRestored) return;
-    const backgroundWorking = readBackgroundWorking();
-    const protocolReport = (terminalStatus.state === "done" || terminalStatus.state === "idle") && backgroundWorking
-      ? { state: "working" as const } : terminalStatus;
-    const protocolKey = `${protocolReport.state}:${protocolReport.kind ?? ""}`;
-    if (protocolKey !== lastProtocolReport) {
-      lastProtocolReport = protocolKey;
-      emitTerminalProgramStatus(output, protocolReport);
-    }
-    if (!titleEnabled) return;
-    const phase = terminalStatus.state;
-    const isWorking = phase !== "blocked" && phase !== "error" && (phase === "working" || backgroundWorking);
-    if (!isWorking) {
-      stopTitleAnimation();
-      titleFrameIndex = 0;
-    } else if (titleAnimTimer === null) {
-      titleAnimTimer = setInterval(() => {
-        titleFrameIndex = (titleFrameIndex + 1) % TITLE_SPINNER_FRAMES.length;
-        syncWindowTitle();
-      }, TITLE_SPINNER_INTERVAL_MS);
-      titleAnimTimer.unref?.();
-    }
-    const rawDialogLabel = state.dialogLabel?.trim();
-    const rawLabel =
-      !rawDialogLabel || rawDialogLabel === "new"
-        ? basename(state.cwd) || "Nolo"
-        : rawDialogLabel;
-    if (rawLabel !== cachedRawTitleLabel) {
-      cachedRawTitleLabel = rawLabel;
-      cachedCleanTitleLabel = stripAnsi(rawLabel).replace(/[\x00-\x1f\x7f-\x9f]+/g, " ");
-    }
-    const label = cachedCleanTitleLabel;
-    let suffix: string;
-    let suffixWidth: number;
-    if (phase === "blocked") {
-      suffix = TITLE_SUFFIX_BLOCKED;
-      suffixWidth = TITLE_SUFFIX_WIDTH_BLOCKED;
-    } else if (phase === "error") {
-      suffix = TITLE_SUFFIX_ERROR;
-      suffixWidth = TITLE_SUFFIX_WIDTH_ERROR;
-    } else if (isWorking) {
-      const frameIdx = titleFrameIndex % TITLE_WORKING_SUFFIXES.length;
-      suffix = TITLE_WORKING_SUFFIXES[frameIdx]!;
-      suffixWidth = TITLE_WORKING_SUFFIX_WIDTHS[frameIdx]!;
-    } else if (label === "Nolo") {
-      suffix = "";
-      suffixWidth = 0;
-    } else {
-      suffix = TITLE_SUFFIX_IDLE;
-      suffixWidth = TITLE_SUFFIX_WIDTH_IDLE;
-    }
-    // Reserve the status suffix before clipping untrusted dialog text; cache clipped prefix across spinner ticks.
-    const maxLabelWidth = 80 - suffixWidth;
-    if (label !== cachedClippedLabelSource || maxLabelWidth !== cachedClippedLabelMaxWidth) {
-      cachedClippedLabelSource = label;
-      cachedClippedLabelMaxWidth = maxLabelWidth;
-      cachedClippedLabelPrefix = takeDisplayWidth(label, maxLabelWidth).prefix;
-    }
-    const currentTitle = cachedClippedLabelPrefix + suffix;
-    if (currentTitle === lastSentTitle) return;
-    lastSentTitle = currentTitle;
-    try {
-      output.write(buildWindowTitle(currentTitle));
-    } catch {
-      stopTitleAnimation();
-    }
-  };
-  const reportTerminalStatus = (report: TerminalProgramStatusReport) => {
-    const wasWaiting = terminalStatus.state === "blocked";
-    terminalStatus = report;
-    if (report.state === "blocked") emitTerminalAttention({ output, env: titleEnv, reason: "input-required" });
-    else if (wasWaiting) clearTerminalAttentionProgress({ output, env: titleEnv });
-    syncWindowTitle();
-  };
-  syncWindowTitle();
-  reportTerminalStatus({ state: "idle" });
 
   let fixedInput: FixedInputController = createNoopFixedInput();
   // Composer draft buffer. Hoisted to this scope (rather than the
@@ -951,10 +851,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       }
     },
   });
-  readBackgroundWorking = () => activityIndicator.getAgentRuns().some((run) =>
+  titleController.setBackgroundWorkingReader(() => activityIndicator.getAgentRuns().some((run) =>
     !isAgentRunTerminalStatus(run.status) && run.status !== "not_found")
     || getProcessRegistry().listBackground().some((task) => task.status === "running"
-      && !!state.dialogId && task.owner?.dialogId === state.dialogId);
+      && !!state.dialogId && task.owner?.dialogId === state.dialogId));
   const unsubscribeBackgroundTitle = getProcessRegistry().onBackgroundChange(syncWindowTitle);
   const activityReporter = (label: string | null) =>
     activityIndicator.report(label);
@@ -1030,7 +930,28 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   const idleHeapReleaser = createIdleHeapReleaser({ env: effectiveEnv });
   const remoteTasks = options.remoteTasks ?? createHttpRemoteTaskSource({
     getServerUrl: () => state.serverUrl,
-    getAuthToken: () => resolvePlatformAuthToken(effectiveEnv),
+    getAuthToken: () =>
+      resolvePlatformAuthToken(resolveTuiIdentityEnv(effectiveEnv, runtimeEnv)),
+    refreshAuthToken: () => {
+      try {
+        const noloHome = runtimeEnv.NOLO_HOME?.trim();
+        const configPath = noloHome
+          ? join(noloHome, "config.json")
+          : getDefaultProfileConfigPath();
+        if (isProtectedHomeProfileWrite(configPath)) return "";
+        const freshToken =
+          getProfileTokens(loadProfileConfig(configPath))[0]?.trim() || "";
+        if (freshToken && freshToken !== runtimeEnv.AUTH_TOKEN) {
+          runtimeEnv.AUTH_TOKEN = freshToken;
+        }
+        return (
+          freshToken ||
+          resolvePlatformAuthToken(resolveTuiIdentityEnv(effectiveEnv, runtimeEnv))
+        );
+      } catch {
+        return "";
+      }
+    },
     fetchImpl,
   });
   const runRegistryPoller = createRunRegistryPoller({
@@ -1044,6 +965,12 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     getCurrentDialogId: () => state.dialogId ?? null,
     reconcile: (runId) => checkStaleRun(runId, { env: effectiveEnv }),
     onRecordsPolled: (records) => runCompletionWatcher.observe(records),
+    intervalMs:
+      typeof options.runRegistryPollIntervalMs === "number" &&
+      Number.isFinite(options.runRegistryPollIntervalMs) &&
+      options.runRegistryPollIntervalMs > 0
+        ? options.runRegistryPollIntervalMs
+        : undefined,
     remoteTasks,
   });
   const history = createTurnHistory();
@@ -1065,6 +992,15 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
           log: (message) => output.write(`${message}\n`),
         });
         history.turns.push(...turns);
+        const restoredDetails = turns.flatMap((turn) =>
+          (turn.blocks ?? [])
+            .filter((block) => block.kind === "tool")
+            .map((block) => block.expandedContent ?? block.content),
+        );
+        if (restoredDetails.length > 0) {
+          history.toolDetails = restoredDetails;
+          history.lastTurnToolDetailStart = 0;
+        }
       } catch (error) {
         output.write(`${themeText(`! 已恢复对话身份，但历史显示加载失败：${String(error)}`, "warning", resolveCliColorEnabled())}\n`);
       }
@@ -1250,80 +1186,21 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   // 都当无更新），NOLO_CLI_NO_UPDATE_CHECK=1 可整体禁用。结果到达时若用户还
   // 停在欢迎页（未开始对话），从顶部重绘 banner 把 /update 提示带出来；已
   // 在对话中则只更新 state，不打断当前画面。
-  let repaintingBanner = false;
-  const repaintBanner = (frame = 0, maxFrames = 0, underDialog = false) => {
-    if (repaintingBanner) return;
-    if (!(output as { isTTY?: boolean }).isTTY) return;
-    // modal / dialog 拥有屏幕（如 /help、confirm）时不重绘，否则会擦掉弹层。
-    if (!underDialog && fixedInput.isPaused()) return;
-    if (!underDialog && dialogHost.isKeyboardClaimed()) return; // picker / confirm 弹层持有键盘时不重绘
-    repaintingBanner = true;
-    try {
-      // 终端可能已 resize：重绘时实时读宽度，让 renderWelcome 重新决定是否
-      // 保留 scene，避免旧宽度下画的 banner 在新宽度 wrap 出残留。
-      // Establish the new top reservation before positioning a resized welcome page.
-      if (fixedInput.active && getTopReservedRows(output) > 0) fixedInput.repaint(buffer, cursorPos);
-      const currentColumns = (output as { columns?: number }).columns ?? 80;
-      const currentRows = (output as { rows?: number }).rows ?? 24;
-      const { contentWidth: bannerContentWidth, marginLeft: bannerMarginLeft } =
-        resolveHistoryLayoutGeometry(currentColumns);
-      const welcome = renderWelcome(state, frame, maxFrames, bannerContentWidth);
-      // welcome 以换行结尾，pinned agent notice 当初紧随其后再写一段；重绘时
-      // 必须一并重写，否则清行（clearLines 含 notice 行数）会把它从屏幕上抹掉。
-      const lines = (welcome + (pinnedAgentNotice ?? "")).split("\n");
-      // 窄终端下 update hint / welcome hint 这类长行会物理换行，破坏"逻辑行数 =
-      // 物理行数"的逐行定位；写入前按列宽截断，保证每行正好占一行。
-      const bannerLeftPad = bannerMarginLeft > 0 ? " ".repeat(bannerMarginLeft) : "";
-      const safeLines = lines.map((line) =>
-        padOrTruncateToWidth(
-          `${bannerLeftPad}${line}`,
-          Math.max(1, currentColumns),
-        ),
-      );
-      const topRows = getTopReservedRows(output);
-      const historyBottom = Math.max(topRows, currentRows - fixedInput.getInputLines() - dialogHost.getReservedRows());
-      const clearLines = Math.min(Math.max(initialBannerLineCount, safeLines.length), historyBottom - topRows);
-      // 与 paintSyncedFrame 一致的 BSU/ESU + 光标隐藏包裹，避免清行与写入
-      // 之间的中间帧闪烁；composer 重绘也在同一帧内完成。
-      output.write("\x1b[?2026h\x1b[?25l");
-      try {
-        let frame = "";
-        // 先清掉旧 banner 区域（含窄终端无 scene 的短 banner），再逐行定位写入
-        // 新 banner。注意不能只 \x1b[H 一次后拼接多行文本：清行循环会把光标停在
-        // 最后清的那行，welcome 会从那里开始画（banner 掉到屏幕中部）。
-        for (let i = 0; i < clearLines; i++) frame += `\x1b[${i + 1 + topRows};1H\x1b[2K`;
-        safeLines.slice(0, clearLines).forEach((line, i) => {
-          frame += `\x1b[${i + 1 + topRows};1H${line}`;
-        });
-        output.write(frame);
-        // 顶部 banner 区域重绘不影响底部 composer，但活动输入行的绘制状态需要
-        // 恢复，否则光标/缓冲行与终端实际内容脱节。
-        if (fixedInput.active) {
-          fixedInput.repaint(buffer, cursorPos);
-          // resize 会把 composer 整体顶高（终端行数变多，或草稿在新列宽下占更多
-          // 行），它旧占的行就落到 banner 与 composer 之间：banner 只清自己那几行、
-          // composer 的 ED 只从新 startRow 往屏幕底部清，中间这段没人认领 → 旧
-          // composer 的 ─── 规则行整条留在屏幕中部（欢迎页 resize 残影的根因）。
-          // composer 刚重绘完，startRow 已按新几何更新，此时把 banner 下方到
-          // composer 上方的残段补清（逐行 EL 2K）；DECSC/DECRC 包住清行，保证
-          // 硬件光标仍旧留在 composer（与 tuiImageRenderer 同一手法）。
-          const composerStartRow = Math.max(
-            1,
-            currentRows - fixedInput.getInputLines() + 1,
-          );
-          if (composerStartRow > clearLines + 1) {
-            let stale = "\x1b7";
-            for (let i = topRows + clearLines; i < composerStartRow - 1 - dialogHost.getReservedRows(); i += 1) {
-              stale += `\x1b[${i + 1};1H\x1b[2K`;
-            }
-            output.write(`${stale}\x1b8`);
-          }
-        }
-      } finally {
-        output.write("\x1b[?25h\x1b[?2026l");
-      }
-    } finally { repaintingBanner = false; }
-  };
+  const welcomeBannerController = createTuiWelcomeBannerController({
+    output,
+    getState: () => state,
+    getPinnedAgentNotice: () => pinnedAgentNotice,
+    getInitialBannerLineCount: () => initialBannerLineCount,
+    isFixedInputActive: () => fixedInput.active,
+    isFixedInputPaused: () => fixedInput.isPaused(),
+    getInputLines: () => fixedInput.getInputLines(),
+    repaintFixedInput: () => fixedInput.repaint(buffer, cursorPos),
+    isKeyboardClaimed: () => dialogHost.isKeyboardClaimed(),
+    getReservedRows: () => dialogHost.getReservedRows(),
+    shouldStopAnimation: () =>
+      sessionEnded || history.turns.length > 0 || history.currentRole !== null,
+  });
+  const { repaintBanner } = welcomeBannerController;
   if (!isStartupTestEnv || options.fetchImpl) {
     void checkForCliUpdate(state.cliVersion, state.serverUrl, {
       fetchImpl,
@@ -1347,76 +1224,32 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   // composer 重绘）异步点亮，绝不阻塞输入。第一轮 turn 开始或播完即停；
   // unref 保证计时器不拖住进程退出。
   if (welcomeAnimEnabled) {
-    let animFrame = 0;
-    const animTimer = setInterval(() => {
-      animFrame += 1;
-      if (
-        sessionEnded ||
-        history.turns.length > 0 ||
-        history.currentRole !== null ||
-        animFrame >= WELCOME_ANIM_MAX_FRAME
-      ) {
-        clearInterval(animTimer);
-        return;
-      }
-      repaintBanner(animFrame, WELCOME_ANIM_MAX_FRAME);
-    }, WELCOME_ANIM_INTERVAL_MS);
-    animTimer.unref?.();
+    welcomeBannerController.startSweepAnimation();
   }
 
-  let autoScrollTimer: ReturnType<typeof setInterval> | null = null;
-  let lastDragMouseX = 1;
-  // 边缘拖拽动态加速的 tick 计数：持续按住边缘的 tick 数决定单步行数，
-  // 阶梯加速 1 → 3 → 6（封顶），stopAutoScroll（鼠标移开）时重置。
-  let autoScrollTicks = 0;
   // 双击 Ctrl+C 退出：第一次按下记录时间戳，1000ms 内第二次才退出。
   let lastCtrlCDoublePress: number | null = null;
-
-  const stopAutoScroll = () => {
-    if (autoScrollTimer) {
-      clearInterval(autoScrollTimer);
-      autoScrollTimer = null;
-    }
-    autoScrollTicks = 0;
-  };
-  const clearSelection = () => {
-    stopAutoScroll();
-    selectionState.dragging = false;
-    selectionState.anchor = null;
-    selectionState.head = null;
-  };
-  const hasNonEmptySelection = () =>
-    selectionState.anchor !== null &&
-    selectionState.head !== null &&
-    !areSelectionPointsEqual(selectionState.anchor, selectionState.head);
-  let selectionCopyNotice: string | null = null;
-  let selectionCopyTimer: ReturnType<typeof setTimeout> | null = null;
-  const clearSelectionCopyFeedback = () => {
-    if (selectionCopyTimer !== null) {
-      clearTimeout(selectionCopyTimer);
-      selectionCopyTimer = null;
-    }
-    selectionCopyNotice = null;
-  };
-  const showSelectionCopyFeedback = (busyCopy: boolean) => {
-    clearSelectionCopyFeedback();
-    const isZh = getCliLocale() === "zh";
-    selectionCopyNotice = busyCopy
-      ? isZh
-        ? "✓ 已复制 · 按 Esc 停止生成"
-        : "✓ Copied · Esc to stop generating"
-      : isZh
-        ? "✓ 已复制"
-        : "✓ Copied";
-    selectionCopyTimer = setTimeout(() => {
-      selectionCopyTimer = null;
-      selectionCopyNotice = null;
+  const selectionController = createTuiSelectionController({
+    selectionState,
+    history,
+    output,
+    isPaused: () => fixedInput.isPaused(),
+    getInputLines: () => fixedInput.getInputLines(),
+    getReservedRows: () => dialogHost.getReservedRows(),
+    cancelScrollAnimation: () => scrollAnimator.cancel(),
+    onCopyNoticeExpired: () => {
       if (!sessionEnded && fixedInput.active && !fixedInput.isPaused()) {
         fixedInput.repaint(buffer, cursorPos);
       }
-    }, 2000);
-    selectionCopyTimer.unref?.();
-  };
+    },
+  });
+  const {
+    stopAutoScroll,
+    clearSelection,
+    hasNonEmptySelection,
+    clearSelectionCopyFeedback,
+    showSelectionCopyFeedback,
+  } = selectionController;
 
   // readLatestAssistantReply / buildConversationMarkdown（/copy last|all 取材）
   // 已随 S5 迁至 ./tuiSlashRouter。
@@ -1757,8 +1590,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
   // 分享 OAuth agent 的 shell 会话授权（块 D）：会话级单例。确认走既有
   // runConfirmDialog + dialogHost 通道；撤销经 shellGrant.revoke() 立即生效
   // （isGranted 同步翻转）。非 owner-required 场景 adapter 不触发该路径。
-  const childShellApprovals = createShellApprovalSession(async (request, signal) =>
-    runWithInputRequiredAttention({ output, env: effectiveEnv,
+  const childShellApprovals = createShellApprovalSession(async (request, signal) => {
+    if (signal.aborted) return false;
+    if (state.unattendedMode === true && state.permissionGrants?.remote !== true) return false;
+    return runWithInputRequiredAttention({ output, env: effectiveEnv,
       onWaiting: () => reportTerminalStatus({ state: "blocked", kind: "permission" }),
       onResumed: () => reportTerminalStatus({ state: activeTurnAbort ? "working" : "idle" }),
     }, () => {
@@ -1779,7 +1614,8 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         signal, fullCommand: true, input: input as any, output: output as any,
         onApprove: createSnapshotGuardedApproval("remote", () => state.permissionGrants, approveRemoteShell), ...anchor,
       }), { signal, cancelled: () => false });
-    }), () => state.permissionGrants?.remote === true);
+    });
+  }, () => state.permissionGrants?.remote === true);
   const sessionShellGrant = createOriginShellGrant({
     confirm: async (request) => {
       // auto 已开：这条 shell 直接放行，不弹窗。granted 状态位由
@@ -1787,6 +1623,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       // 重新逐次询问，不能因为曾经 auto 过就永久授权。这里的守卫兜住直接调用
       // requestGrant 的路径（正常路径下 adapter 连 requestGrant 都不会走到）。
       if (state.permissionGrants?.remote === true) return true;
+      if (state.unattendedMode === true) return false;
       return await runWithInputRequiredAttention({ output, env: effectiveEnv,
       onWaiting: () => reportTerminalStatus({ state: "blocked", kind: "permission" }),
       onResumed: () => reportTerminalStatus({ state: activeTurnAbort ? "working" : "idle" }),
@@ -2395,20 +2232,24 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       const { marginLeft } = resolveHistoryLayoutGeometry(cols);
       return marginLeft > 0 ? " ".repeat(marginLeft) : "";
     };
-    const autoThemeEnabled =
-      Boolean((output as { isTTY?: boolean }).isTTY) &&
-      (effectiveEnv.NOLO_TUI_AUTO_THEME ?? "") !== "0" &&
-      resolveCliColorEnabled();
-    let composerHasPendingInput = () => false;
-    let autoThemeTimer: ReturnType<typeof setInterval> | null = null;
-    const requestTerminalBackgroundQuery = () => {
-      if (!autoThemeEnabled || sessionEnded || done) return;
-      if (!fixedInput.active || fixedInput.isPaused() || dialogHost.isKeyboardClaimed()) return;
-      if (composerHasPendingInput()) return;
-      output.write(OSC11_QUERY);
-    };
+    const autoThemeController = createTuiAutoThemeController({
+      input,
+      output,
+      env: effectiveEnv,
+      colorEnabled: resolveCliColorEnabled(),
+      initialSawOsc11Reply,
+      canQuery: () =>
+        !sessionEnded &&
+        !done &&
+        fixedInput.active &&
+        !fixedInput.isPaused() &&
+        !dialogHost.isKeyboardClaimed(),
+      canWriteColorSchemeQuery: () =>
+        !sessionEnded && !done && fixedInput.active && !fixedInput.isPaused(),
+      applyLiveBackground: (bg) => applyLiveTerminalBackground(bg),
+    });
     const baseFixedInput = createFixedInput(output, {
-      autoThemeNotifications: autoThemeEnabled,
+      autoThemeNotifications: autoThemeController.enabled,
       getStatusLine: (maxWidth) => {
         // 排队的消息已经由 composer 上方的队列 UI（getQueueLines）逐条呈现，
         // 状态栏不再重复一个「N 排队」计数——那是同一件事的第二份、更差的展示。
@@ -2423,25 +2264,15 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
             colorEnabled,
           );
         }
-        if (selectionCopyNotice) {
-          return themeText(selectionCopyNotice, "success", colorEnabled);
+        const copyNotice = selectionController.getSelectionCopyNotice();
+        if (copyNotice) {
+          return themeText(copyNotice, "success", colorEnabled);
         }
         return renderStatusLine(state, maxWidth);
       },
       getActivityLines: (layout) => {
         const colorEnabled = resolveCliColorEnabled();
-        const lines = [...(activityIndicator.getBackgroundLines(colorEnabled, layout) ?? [])];
-        if (!history.followBottom && history.hasMoreBelow) {
-          const cols = layout?.columns ?? getColumns();
-          const isZh = getCliLocale() === "zh";
-          const hint = isZh
-            ? "↓ 下方有新内容 · End 回到底部"
-            : "↓ More below · End to jump to bottom";
-          lines.push(
-            `${getLeftPad(cols)}${dimCliText(themeText(hint, "muted", colorEnabled), colorEnabled)}`,
-          );
-        }
-        return lines;
+        return [...(activityIndicator.getBackgroundLines(colorEnabled, layout) ?? [])];
       },
       getTaskLines: (layout) => activityIndicator.getTaskLines(resolveCliColorEnabled(), layout),
       getReservedRows: () => dialogHost.getReservedRows(),
@@ -2496,14 +2327,14 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       resumeFromDialog() {
         baseFixedInput.resumeFromDialog();
         setImmediate(() => {
-          if (sawOsc11Reply) requestTerminalBackgroundQuery();
+          autoThemeController.requestQueryIfSeen();
           void runWakeHandler?.resumeAfterInputPause().catch(() => {});
         });
       },
       resumeFromSubprocess() {
         baseFixedInput.resumeFromSubprocess();
         setImmediate(() => {
-          if (sawOsc11Reply) requestTerminalBackgroundQuery();
+          autoThemeController.requestQueryIfSeen();
           void runWakeHandler?.resumeAfterInputPause().catch(() => {});
         });
       },
@@ -2513,6 +2344,11 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       },
     };
     fixedInput.init();
+    repaintAfterCatalogHydrate = () => {
+      if (!sessionEnded && !done && fixedInput.active && !fixedInput.isPaused()) {
+        fixedInput.repaint(buffer, cursorPos);
+      }
+    };
     const paintFrame = (draft: string, forceComposer = false) => {
       output.write("\x1b[?2026h\x1b[?25l");
       try {
@@ -2606,10 +2442,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         clearTimeout(resizeTimer);
         resizeTimer = null;
       }
-      if (autoThemeTimer !== null) {
-        clearInterval(autoThemeTimer);
-        autoThemeTimer = null;
-      }
+      autoThemeController.dispose();
       clearSelectionCopyFeedback();
       clearSelection();
       // Session teardown is the last-resort owner of Windows Terminal progress
@@ -2661,6 +2494,16 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         // 权限确认，绝不能被授权短路——这是安全边界，见
         // isAutoConfirmableFileWriteGate 的文档。state 是 runTuiWorkspace 的
         // 可变绑定，这里在调用时读取，拿到的总是最新值。
+        if (state.unattendedMode === true) {
+          const decision = evaluateUnattendedActionGate(
+            gate,
+            { enabled: true, workspaceRoot: state.cwd || process.cwd(), allowWorkspaceWrites: true },
+            isAutoConfirmableFileWriteGate,
+          );
+          return decision.decision === "auto_approve"
+            ? buildGateConfirmedResult(gate)
+            : decision.toolResult;
+        }
         if (state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)) {
           return buildGateConfirmedResult(gate);
         }
@@ -2720,7 +2563,23 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         // 本地处理并回写），这里在调用时读取，拿到的总是最新值。
         // 只短路本机 run 的三类确认；远程来源的 shell 走远程桶，handoff/input
         // 类 gate（要真人接管终端）永远不短路。
-        if (state.permissionGrants?.local === true) return true;
+        if (state.unattendedMode === true) {
+          const decision = evaluateUnattendedPermissionRequest(request, {
+            enabled: true,
+            workspaceRoot: state.cwd || process.cwd(),
+            allowWorkspaceWrites: true,
+            allowWorkspaceCleanup: true,
+          });
+          return decision.decision === "auto_approve"
+            ? true
+            : { approved: false, hostResult: decision.toolResult };
+        }
+        if (
+          state.permissionGrants?.local === true &&
+          isAutoBypassableByLocalPermissionGrant(request)
+        ) {
+          return true;
+        }
         // 破坏性操作确认同属「Agent 等用户决定」：立即提醒，任何应答路径
         // （approve / cancel / Esc / 异常）都由 finally 清掉 progress。
         return await runWithInputRequiredAttention({ output, env: effectiveEnv,
@@ -2732,7 +2591,9 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
               request,
               input: input as any,
               output: output as any,
-              onApprove: createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms),
+              onApprove: isAutoBypassableByLocalPermissionGrant(request)
+                ? createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms)
+                : undefined,
               ...anchor,
             }),
           ),
@@ -2947,70 +2808,11 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       }
     };
 
-    let autoScrollDirection: "up" | "down" = "up";
-    let scrollbarDrag: { grabOffset: number } | null = null;
-    // autoScrollTicks 声明在外层，stopAutoScroll（鼠标移开）时重置。
-    const autoScrollStep = () => autoScrollStepForTicks(++autoScrollTicks);
-    const startAutoScroll = (direction: "up" | "down", mouseX: number) => {
-      autoScrollDirection = direction;
-      lastDragMouseX = mouseX;
-      // 选区边缘自动滚动与滚轮动画互斥：接管 scrollTop 前先停推进器。
-      scrollAnimator.cancel();
-      if (autoScrollTimer) return;
-      autoScrollTimer = setInterval(() => {
-        if (!selectionState.dragging || !selectionState.anchor || fixedInput.isPaused()) {
-          stopAutoScroll();
-          return;
-        }
-        const tty = output as { rows?: number; columns?: number };
-        const rows = tty.rows ?? 24;
-        const columns = tty.columns ?? 80;
-        const reservedRows = dialogHost.getReservedRows();
-        const visibleHeight = Math.max(
-          1,
-          resolveHistoryViewportHeight(
-            rows,
-            fixedInput.getInputLines(),
-            reservedRows,
-            getTopReservedRows(output),
-          ),
-        );
-        const { contentWidth, marginLeft } = resolveHistoryLayoutGeometry(columns);
-        const step = autoScrollStep();
-
-        if (autoScrollDirection === "up") {
-          if (history.scrollTop > 0) {
-            history.scrollTop = Math.max(0, history.scrollTop - step);
-            history.followBottom = false;
-          } else {
-            stopAutoScroll();
-          }
-        } else {
-          const { totalLines } = getAllTurnEntries(history, contentWidth);
-          const maxScroll = Math.max(0, totalLines - visibleHeight);
-          if (history.scrollTop < maxScroll) {
-            history.scrollTop = Math.min(maxScroll, history.scrollTop + step);
-          } else {
-            stopAutoScroll();
-          }
-        }
-
-        const screenRow = autoScrollDirection === "up" ? 0 : visibleHeight - 1;
-        const dragCol = Math.max(0, Math.min(contentWidth, lastDragMouseX - 1 - marginLeft));
-        const hit = hitTestHistory(
-          history,
-          screenRow,
-          dragCol,
-          contentWidth,
-          history.scrollTop,
-          visibleHeight,
-        );
-        if (hit) {
-          selectionState.head = hit;
-        }
-        paintFrame(buffer);
-      }, 60);
-    };
+    // Plain left-click candidate: recorded on press, opened on release only
+    // if the pointer never dragged (see the press/release link handling).
+    let pendingPlainClick: { x: number; y: number } | null = null;
+    const startAutoScroll = (direction: "up" | "down", mouseX: number) =>
+      selectionController.startAutoScroll(direction, mouseX, () => paintFrame(buffer));
 
     // ── S1：Ctrl+C 分支抽为 runTuiWorkspace 内部具名闭包（逐行搬移，行为等价） ──
     // 原内联于 handleInputToken 的 `if (sequence === "\u0003")` 整块，职责清晰
@@ -3134,8 +2936,12 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
     // 通道（见下），搬移不改逻辑与输出字节序列。
     const stopActiveTurn = (): void => {
       if (loginSession.cancel()) return;
+      if (state.activeWorkingMode?.mode === "goal") {
+        state = { ...state, activeWorkingMode: undefined };
+      }
       if (!activeTurnAbort) {
         chatQueueBinding?.preemptForStop();
+        if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
         return;
       }
       if (activeTurnAbort) {
@@ -3165,6 +2971,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         }
         activityIndicator.markStopping();
         activeTurnAbort.abort();
+        if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
         return;
       }
     };
@@ -3495,6 +3302,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       if (mouseEvent) {
         if (fixedInput.isPaused()) return;
         if (mouseEvent.kind === "wheel") {
+          pendingPlainClick = null;
           // 平滑滚动：报告只折算成目标位置，推进器按 16ms/帧限速逼近。
           // "一次手势几十条报告 → 单帧跳几十行"的瞬移由推进器消掉
           // （详见 tuiScrollAnimation）。
@@ -3524,47 +3332,20 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         const contentCol = Math.max(0, Math.min(contentWidth, screenCol - marginLeft));
 
         if (mouseEvent.kind === "press" && mouseEvent.button === "left") {
-          scrollbarDrag = null;
           // The task header rejects new selections, not drag/release cleanup.
           if (screenRow < 0) return;
           stopAutoScroll();
           clearSelectionCopyFeedback();
-          // 开始选区或拖动滚动条时冻结滚轮动画：内容不能在锚点底下滑走。
+          // 开始选区时冻结滚轮动画：内容不能在锚点底下滑走。
+          // 右侧不再渲染字符滚动条，不再在右边缘拦截左键做隐形滚动条拖拽。
           scrollAnimator.cancel();
-          if (
-            !mouseEvent.ctrl &&
-            screenRow < visibleHeight &&
-            isScrollbarColumnHit(screenCol, columns, marginRight)
-          ) {
-            const { totalLines } = getAllTurnEntries(history, contentWidth);
-            const geom = computeScrollbarGeometry(
-              visibleHeight,
-              totalLines,
-              history.scrollTop,
-            );
-            if (geom) {
-              clearSelection();
-              if (screenRow >= geom.thumbTop && screenRow < geom.thumbBottom) {
-                scrollbarDrag = { grabOffset: screenRow - geom.thumbTop };
-              } else {
-                const grabOffset = Math.floor(geom.thumbSize / 2);
-                scrollbarDrag = { grabOffset };
-                const nextTop = scrollTopFromScrollbarDrag(
-                  screenRow,
-                  grabOffset,
-                  visibleHeight,
-                  totalLines,
-                );
-                history.scrollTop = nextTop;
-                history.followBottom = nextTop >= geom.maxScrollTop;
-              }
-              paintFrame(buffer);
-              return;
-            }
-          }
-          // Ctrl+左键：只有坐标精确落在这行**可见**的 http(s) URL 字符区间内才用
-          // 系统默认浏览器打开，并消费这次点击（不进入拖选）；未命中原样走下面的
-          // 选区逻辑，普通点击/拖选与 Ctrl+C 复制行为不变。
+          // Ctrl+左键：立即打开（坐标精确落在可见 http(s) URL 区间内才消费）。
+          // 普通左键不在按下时打开：那会吃掉拖选的起点（按下→拖动→抬起选文
+          // 复制是既有手势）。普通左键改为在抬起时判定——按下与抬起同格且
+          // 全程无拖动才算一次点击并打开链接；一旦拖动超过一格就按选区处理。
+          // 此前只认 Ctrl+左键，但 Ghostty 等终端会在应用收到鼠标报告之前
+          // 先行处理 Ctrl+点击（自带 URL 打开），应用永远等不到那一次——
+          // 普通左键路径因此不可或缺；Ctrl+左键保留给未拦截该手势的终端。
           if (
             mouseEvent.ctrl &&
             screenRow < visibleHeight &&
@@ -3580,18 +3361,21 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
               (url) =>
                 options.urlOpener
                   ? options.urlOpener(url)
-                  : openExternalUrl(url, {
+                  : openExternalTarget(url, {
+                      cwd: state.cwd,
                       onError: (message) =>
                         reportTuiDiagnostic("tui-link", "warn", "ctrl-click open failed", {
                           message,
                         }),
                     }),
+              state.cwd,
             )
           ) {
             clearSelection();
             paintFrame(buffer);
             return;
           }
+          pendingPlainClick = { x: mouseEvent.x, y: mouseEvent.y };
           if (screenRow < visibleHeight && screenCol < columns) {
             const hit = hitTestHistory(
               history,
@@ -3615,30 +3399,10 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         }
 
         if (mouseEvent.kind === "drag" && mouseEvent.button === "left") {
-          if (scrollbarDrag) {
-            const { totalLines } = getAllTurnEntries(history, contentWidth);
-            const geom = computeScrollbarGeometry(
-              visibleHeight,
-              totalLines,
-              history.scrollTop,
-            );
-            if (geom) {
-              const clampedRow = Math.max(0, Math.min(visibleHeight - 1, screenRow));
-              const nextTop = scrollTopFromScrollbarDrag(
-                clampedRow,
-                scrollbarDrag.grabOffset,
-                visibleHeight,
-                totalLines,
-              );
-              history.scrollTop = nextTop;
-              history.followBottom = nextTop >= geom.maxScrollTop;
-              paintFrame(buffer);
-            }
-            return;
-          }
           if (!selectionState.anchor) return;
+          pendingPlainClick = null;
           selectionState.dragging = true;
-          lastDragMouseX = mouseEvent.x;
+          selectionController.setLastDragMouseX(mouseEvent.x);
           const clampedRow = Math.max(0, Math.min(visibleHeight - 1, screenRow));
           const hit = hitTestHistory(
             history,
@@ -3666,27 +3430,44 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
 
         if (mouseEvent.kind === "release") {
           stopAutoScroll();
-          if (scrollbarDrag) {
-            const { totalLines } = getAllTurnEntries(history, contentWidth);
-            const geom = computeScrollbarGeometry(
-              visibleHeight,
-              totalLines,
-              history.scrollTop,
-            );
-            if (geom) {
-              const clampedRow = Math.max(0, Math.min(visibleHeight - 1, screenRow));
-              const nextTop = scrollTopFromScrollbarDrag(
-                clampedRow,
-                scrollbarDrag.grabOffset,
+          if (
+            mouseEvent.button === "left" &&
+            pendingPlainClick &&
+            !selectionState.dragging &&
+            pendingPlainClick.x === mouseEvent.x &&
+            pendingPlainClick.y === mouseEvent.y
+          ) {
+            pendingPlainClick = null;
+            if (
+              screenRow < visibleHeight &&
+              hitContentCol >= 0 &&
+              hitContentCol < contentWidth &&
+              openVisibleUrlAtScreen(
+                history,
+                contentWidth,
+                history.scrollTop,
+                screenRow,
+                hitContentCol,
                 visibleHeight,
-                totalLines,
-              );
-              history.scrollTop = nextTop;
-              history.followBottom = nextTop >= geom.maxScrollTop;
+                (url) =>
+                  options.urlOpener
+                    ? options.urlOpener(url)
+                    : openExternalTarget(url, {
+                        cwd: state.cwd,
+                        onError: (message) =>
+                          reportTuiDiagnostic("tui-link", "warn", "ctrl-click open failed", {
+                            message,
+                          }),
+                      }),
+                state.cwd,
+              )
+            ) {
+              clearSelection();
+              paintFrame(buffer);
+              return;
             }
-            scrollbarDrag = null;
-            paintFrame(buffer);
-            return;
+          } else {
+            pendingPlainClick = null;
           }
           if (selectionState.dragging && selectionState.anchor) {
             // Some terminals coalesce the last motion report, so the release
@@ -3702,12 +3483,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
             );
             if (releaseHit) selectionState.head = releaseHit;
           }
-          if (
-            selectionState.dragging &&
-            selectionState.anchor &&
-            selectionState.head &&
-            !areSelectionPointsEqual(selectionState.anchor, selectionState.head)
-          ) {
+          if (selectionState.dragging && hasNonEmptySelection()) {
             // Releasing a drag only finalizes the TUI selection. Clipboard
             // writes for a mouse selection must remain explicit (Ctrl+C): an asynchronous
             // write here can finish after the user copies newer text in
@@ -3832,6 +3608,13 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         resetHistoryFrameDiffCache(output);
         renderHistoryToOutput();
         if (fixedInput.active) fixedInput.repaint(buffer, cursorPos, true);
+        return;
+      }
+      if (result.toggleToolDetails) {
+        history.toolsExpanded = !history.toolsExpanded;
+        resetHistoryFrameDiffCache(output);
+        renderHistoryToOutput();
+        if (fixedInput.active) fixedInput.repaint(buffer, cursorPos);
         return;
       }
       if (result.abort) {
@@ -4226,56 +4009,18 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       cursorPos = result.cursorPos ?? buffer.length;
       fixedInput.repaint(buffer, cursorPos);
     };
-    const rawPollMs = Number.parseInt(effectiveEnv.NOLO_TUI_AUTO_THEME_POLL_MS ?? "", 10);
-    const autoThemePollMs = Number.isFinite(rawPollMs) && rawPollMs >= 50 ? rawPollMs : 5_000;
-    const startOsc11AutoThemePoll = () => {
-      if (!autoThemeEnabled || autoThemeTimer !== null) return;
-      autoThemeTimer = setInterval(requestTerminalBackgroundQuery, autoThemePollMs);
-      autoThemeTimer.unref?.();
-    };
+
     const onData = createRawInputDecoder(
       (token) => {
         void handleInputToken(token);
       },
       {
-        onOsc11Background: (bg) => {
-          // Ptyxis' VTE answer is the palette default, not the canvas (see
-          // detectPtyxisCanvasBrightness). Applying it repaints the wrong
-          // palette, and starting its poll would keep re-asserting it.
-          sawOsc11Reply = true;
-          if (isPtyxisTerminal()) return;
-          startOsc11AutoThemePoll();
-          applyLiveTerminalBackground(bg);
-        },
-        onColorSchemeReport: (scheme) => {
-          if (isPtyxisTerminal()) {
-            // The host appearance changed. Ptyxis re-themes the canvas, but its
-            // VTE answers keep describing the palette, so re-read the host
-            // rather than applying the report or re-sending an OSC 11 query.
-            resetPtyxisCanvasCache();
-            void detectTerminalBackground({
-              stdin: input as NodeJS.ReadStream & { setRawMode?: (mode: boolean) => void },
-              stdout: output as NodeJS.WritableStream & { isTTY?: boolean },
-              allowSystemFallback: true,
-              trustHostCanvas: true,
-            }).then((next) => {
-              if (next) applyLiveTerminalBackground(next);
-            });
-            return;
-          }
-          if (!sawOsc11Reply) {
-            applyLiveTerminalBackground({ brightness: scheme, hex: "", trustedCanvas: true });
-          }
-          if (!sessionEnded && !done && fixedInput.active && !fixedInput.isPaused()) {
-            output.write(OSC11_QUERY);
-          }
-        },
+        onOsc11Background: (bg) => autoThemeController.handleOsc11Background(bg),
+        onColorSchemeReport: (scheme) => autoThemeController.handleColorSchemeReport(scheme),
       },
     );
-    composerHasPendingInput = () => onData.hasPendingInput();
-    if (sawOsc11Reply) {
-      startOsc11AutoThemePoll();
-    }
+    autoThemeController.setHasPendingInput(() => onData.hasPendingInput());
+    autoThemeController.startIfSeen();
     graphicsRuntime = createTerminalGraphicsRuntime({
       output,
       env: effectiveEnv,
@@ -4301,9 +4046,11 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       },
       columns: () => (output as { columns?: number }).columns ?? 80,
     });
-    unregisterHostApprovalRenderer = registerHostApprovalRenderer(
-      hostApprovalPrompt.awaitHostApproval,
-    );
+    const activeHostApprovalPrompt = hostApprovalPrompt;
+    unregisterHostApprovalRenderer = registerHostApprovalRenderer(async (card, context) => {
+      if (state.unattendedMode === true) return "deny";
+      return activeHostApprovalPrompt.awaitHostApproval(card, context);
+    });
     try {
       onGraphicsData = createWorkspaceInputStream((text) => graphicsRuntime!.filterInput(text), onData);
       input.on("data", onGraphicsData);
@@ -4321,7 +4068,7 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
       // Same admission as the probe's: stdin that merely claims isTTY (pipe,
       // PassThrough double, wrapper stream) never receives the reply, so the
       // query bytes would leak into that stream's input queue instead.
-      if (!sawOsc11Reply && isTerminalDevice(input) && !isPtyxisTerminal()) requestTerminalBackgroundQuery();
+      autoThemeController.retryInitialQueryIfNeeded();
       refreshGitStatus();
       await new Promise<void>((resolve) => {
         resolveDone = resolve;
@@ -4350,14 +4097,43 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
         (gate) =>
           // /auto on 同款短路，见上方交互路径的 actionGateHandler 注释：
           // 只放行 file_write 的 confirm gate，handoff/input 类仍要求真人操作。
-          state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)
-            ? Promise.resolve(buildGateConfirmedResult(gate))
-            : waitForActionGate(rl, input, output, gate, spawnRunner),
+          state.unattendedMode === true
+            ? Promise.resolve(
+                (() => {
+                  const decision = evaluateUnattendedActionGate(
+                    gate,
+                    { enabled: true, workspaceRoot: state.cwd || process.cwd(), allowWorkspaceWrites: true },
+                    isAutoConfirmableFileWriteGate,
+                  );
+                  return decision.decision === "auto_approve"
+                    ? buildGateConfirmedResult(gate)
+                    : decision.toolResult;
+                })(),
+              )
+            : state.permissionGrants?.local === true && isAutoConfirmableFileWriteGate(gate)
+              ? Promise.resolve(buildGateConfirmedResult(gate))
+              : waitForActionGate(rl, input, output, gate, spawnRunner),
         async (request) => {
+          if (state.unattendedMode === true) {
+            const decision = evaluateUnattendedPermissionRequest(request, {
+              enabled: true,
+              workspaceRoot: state.cwd || process.cwd(),
+              allowWorkspaceWrites: true,
+              allowWorkspaceCleanup: true,
+            });
+            return decision.decision === "auto_approve"
+              ? true
+              : { approved: false, hostResult: decision.toolResult };
+          }
           // /auto on（会话级权限自动化）：跳过确认弹窗直接放行。state 是
           // runTuiWorkspace 的可变绑定（runSubmittedLine 会把 handleTuiInput
           // 的 nextState 回写），这里在调用时读取，拿到的总是最新值。
-          if (state.permissionGrants?.local === true) return true;
+          if (
+            state.permissionGrants?.local === true &&
+            isAutoBypassableByLocalPermissionGrant(request)
+          ) {
+            return true;
+          }
           // Non-TTY input has no interactive confirmation channel. Resolve the
           // request conservatively without calling rl.question(): Bun 1.4
           // closes readline as soon as an ended pipe is consumed, so waiting
@@ -4372,7 +4148,9 @@ async function runTuiWorkspace(options: WorkspaceOptions) {
                 request,
                 input: input as any,
                 output: output as any,
-                onApprove: createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms),
+                onApprove: isAutoBypassableByLocalPermissionGrant(request)
+                  ? createSnapshotGuardedApproval("local", () => state.permissionGrants, approveLocalConfirms)
+                  : undefined,
                 ...anchor,
               }),
             );

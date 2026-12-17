@@ -54,6 +54,10 @@ export interface MemoryStateVNext {
   retiredAt?: string;
   /** Preserved external import metadata; never elevates Nolo authority or resident status. */
   externalImport?: ExternalMemoryImportMetadata;
+  /** Optional retrieval scope ("global" when omitted, or "project:<slug>" / "machine:<id>"). */
+  scope?: string;
+  /** Optional ISO-8601 expiration timestamp; expired States are excluded from active recall. */
+  expiresAt?: string;
   /** Number of explicit user pushbacks attributed to this State; >=2 suppresses auto-recall. */
   correctionCount?: number;
   lastCorrectedAt?: string;

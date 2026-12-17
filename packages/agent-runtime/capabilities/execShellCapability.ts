@@ -3,6 +3,7 @@ import type { AgentRuntimeToolResult } from "../hostAdapter";
 import {
   IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS,
   isImmediateDetachShellCommand,
+  pureWaitSleepSeconds,
   resolveShellCommandArg,
 } from "../shellCommandPolicy";
 import { detectExecShellSynchronousWarnings } from "../execShellCompletionWarnings";
@@ -34,8 +35,9 @@ export interface ExecShellInput {
   background?: boolean;
   /**
    * Human-readable label for the background task (task list + completion
-   * notice). Defaults to deriveLabel(command) — the command's last token, which
-   * is meaningless for pipelines such as `... | tail -25` or `| sort -u`.
+   * notice). Defaults to deriveLabel(command) — the first command word
+   * (plus a bare subcommand word), e.g. `nolo machine status …` → "nolo machine".
+   * Pass an explicit label for long combined commands.
    */
   label?: string;
   /**
@@ -50,7 +52,7 @@ export interface ExecShellInput {
 /** Windows 专属说明只在 win32 注入：Linux/macOS 上这段不可执行，每轮都在为用不上的环境付费。
  *  平台是会话期常量，不会破坏前缀缓存的逐字节稳定性。 */
 const WINDOWS_SHELL_NOTE = process.platform === "win32"
-  ? ` On Windows the runtime prefers pwsh (PowerShell 7+): it is resolved first (PATH, then the WindowsApps alias), and powershell.exe 5.1 is only a fallback when pwsh is absent. Read metadata.shellKind from the result — "pwsh" supports '&&'/'||' and $PSStyle, "powershell5" does not (join with ';' or split calls). Match the syntax to the kind you actually got; never assume the version. Avoid nested powershell -Command / cmd /c quote-escaping, pass -Encoding UTF8 when reading UTF-8 files on powershell5, and batch independent read-only checks into one script or parallel calls instead of serial 1-command turns.`
+  ? ` On Windows the runtime prefers pwsh (PowerShell 7+): it is resolved first (PATH, then the WindowsApps alias), and powershell.exe 5.1 is only a fallback when pwsh is absent. Before the first shell call on a new host, use only syntax common to pwsh (7), powershell5 and cmd (no %VAR%, no &&/|| unless pwsh is confirmed); then read metadata.shellKind from each result — "pwsh" supports '&&'/'||' and $PSStyle, "powershell5" does not (join with ';' or split calls). Match the syntax to the kind you actually got; never assume the version. Avoid nested powershell -Command / cmd /c quote-escaping, pass -Encoding UTF8 when reading UTF-8 files on powershell5, and batch independent read-only checks into one script or parallel calls instead of serial 1-command turns.`
   : "";
 
 export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiCompatibleTool {
@@ -60,7 +62,7 @@ export function buildExecShellToolDefinition(toolName = "execShell"): OpenAiComp
       name: toolName,
       description:
         `Execute a shell command from the workspace root. Chain with '&&'; never cd guessed paths.${WINDOWS_SHELL_NOTE} ` +
-        `Sync waits <=120s (exitCode=done). Long jobs (sleep>${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s) auto-detach; use launchProcess for servers, background:true for finite jobs (no bare sleep). Only detached:true+taskId auto-resumes (taskId!=path; readFile only for overflow; never rerun for output; &/nohup/disown untracked).`,
+        `Sync waits <=120s (exitCode=done). Long jobs (sleep over ${IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS}s) auto-detach; use launchProcess for servers, background:true for finite jobs (no bare sleep — pure sleep+echo waits are REFUSED outright; agent runs/tasks auto-resume this conversation on terminal, so end the turn instead of polling). Only detached:true+taskId auto-resumes (taskId!=path; readFile only for overflow; never rerun for output; &/nohup/disown untracked).`,
       parameters: {
         type: "object",
         properties: {
@@ -215,6 +217,9 @@ export function execShellExecutionBinding(input: unknown, ctx: CapabilityExecuti
     detachMs: ctx.detachMs, disableBackgroundDetach: ctx.disableBackgroundDetach, owner: ctx.owner, confirmed: ctx.confirmed,
     enableDestructiveShellGuard: ctx.enableDestructiveShellGuard,
     blockDestructiveWithoutConfirmation: ctx.blockDestructiveWithoutConfirmation,
+    ...(ctx.deniedEnvVars && ctx.deniedEnvVars.length > 0
+      ? { deniedEnvVars: [...new Set(ctx.deniedEnvVars)].sort() }
+      : {}),
     envDigest: createHash("sha256").update(JSON.stringify(process.env)).digest("hex") });
 }
 
@@ -251,6 +256,35 @@ export const execShellCapability: ExecutableCapability<ExecShellInput, AgentRunt
         metadata: {
           ...blocked.metadata,
           ...(normalized.activity ? { activity: normalized.activity } : {}),
+        },
+      };
+    }
+
+    // Pure wait loops (`sleep 90`, `sleep 90; echo waited`) are refused:
+    // they only manufacture a detached completion per poll and taught the
+    // model to wait-review9, 10, ... forever. Agent runs and tracked tasks
+    // already resume this conversation on terminal; other work should use
+    // `background: true` probes, never a bare sleep. Short pacing sleeps
+    // (<= threshold) and sleeps chained with real work stay allowed.
+    const pureWaitSeconds = pureWaitSleepSeconds({ command });
+    if (
+      pureWaitSeconds !== null &&
+      (pureWaitSeconds === Number.POSITIVE_INFINITY ||
+        pureWaitSeconds > IMMEDIATE_DETACH_SLEEP_THRESHOLD_SECONDS) &&
+      ctx.disableBackgroundDetach !== true
+    ) {
+      return {
+        content:
+          `Refused pure-wait command \`${command}\`: sleeping does not wait for anything. ` +
+          `Agent runs and tracked background tasks wake this conversation automatically on completion — ` +
+          `end the turn and let the terminal wake resume it. For external waits use \`execShell(background: true)\` probes ` +
+          `and continue independent work; never poll with sleep.`,
+        metadata: {
+          command,
+          exitCode: 1,
+          timedOut: false,
+          resolvedShell: "unknown" as const,
+          pureWaitRefused: true,
         },
       };
     }
@@ -300,6 +334,9 @@ export const execShellCapability: ExecutableCapability<ExecShellInput, AgentRunt
       // command keeps its parent dialog so its terminal can resume that
       // conversation (see processOwnership.ts). Absent ctx.owner = unowned.
       owner: (ctx.owner as ProcessOwner | null | undefined) ?? null,
+      ...(ctx.deniedEnvVars && ctx.deniedEnvVars.length > 0
+        ? { deniedEnvVars: ctx.deniedEnvVars }
+        : {}),
     };
     const authority = ctx.execShellApproval;
     if (authority) {

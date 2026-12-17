@@ -18,6 +18,7 @@ import {
   normalizeAttachmentPart,
   type AttachmentKind,
 } from "ai/attachments/attachmentPart";
+import { isRecord } from "core/isRecord";
 
 export type AttachmentCardState =
   | "ready"
@@ -40,9 +41,6 @@ export const MEDIA_JOB_PART_TYPE = "media_job";
 
 /** 媒体任务笔记的路由前缀（见 packages/app/web/routes.tsx 的 `media-jobs/:id`）。 */
 export const MEDIA_JOB_ROUTE_PREFIX = "/media-jobs/";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 const KIND_LABEL: Record<AttachmentKind, string> = {
   image: "图片",
@@ -105,9 +103,15 @@ const statementHintForKind = (kind: AttachmentKind): string | null => {
   return null;
 };
 
+const parseOptionalSize = (raw: unknown): number => {
+  if (typeof raw === "number") return raw;
+  if (typeof raw === "string" && raw.trim()) return Number(raw);
+  return Number.NaN;
+};
+
 const describeLegacyMediaJobCard = (part: unknown): AttachmentCardModel => {
   const record = part as Record<string, unknown>;
-  const size = Number(record.size);
+  const size = parseOptionalSize(record.size);
   return {
     name: displayNameOf(part),
     meta: ["媒体任务", formatSize(size)].filter(Boolean).join(" · "),

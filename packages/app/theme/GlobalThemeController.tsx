@@ -12,6 +12,7 @@ import {
   clearInlineFontVariables,
 } from "./fontPreference";
 import { applyAgentThemeToElement } from "./agentTheme.stylex";
+import { SYSTEM_HIGH_CONTRAST_MEDIA_QUERY } from "@nolo/theme";
 
 const STYLE_TAG_ID = "global-theme-variables";
 const useIsomorphicLayoutEffect =
@@ -28,12 +29,36 @@ const generateCssVariables = (
     return value != null ? [`--${name}:${value};`] : [];
   });
 
+const buildHighContrastRootDeclarations = (
+  theme: Record<string, unknown>,
+): string => {
+  const overrides: string[] = [];
+  if (typeof theme.borderHover === "string") {
+    overrides.push(`--border:${theme.borderHover};`);
+  }
+  if (typeof theme.border === "string") {
+    overrides.push(`--borderLight:${theme.border};`);
+  }
+  if (typeof theme.textSecondary === "string") {
+    overrides.push(`--textTertiary:${theme.textSecondary};`);
+  }
+  if (typeof theme.textTertiary === "string") {
+    overrides.push(`--textQuaternary:${theme.textTertiary};`);
+    overrides.push(`--placeholder:${theme.textTertiary};`);
+  }
+  return overrides.join(" ");
+};
+
 const generateCssString = (
   theme: Record<string, unknown>,
   rootFontCss: string
 ): string => {
   const declarations = generateCssVariables(theme).join(" ");
-  return `:root { ${declarations}${rootFontCss ? ` ${rootFontCss}` : ""} }`;
+  const hcDeclarations = buildHighContrastRootDeclarations(theme);
+  const hcBlock = hcDeclarations
+    ? ` @media ${SYSTEM_HIGH_CONTRAST_MEDIA_QUERY} { :root { ${hcDeclarations} } }`
+    : "";
+  return `:root { ${declarations}${rootFontCss ? ` ${rootFontCss}` : ""} }${hcBlock}`;
 };
 
 /**

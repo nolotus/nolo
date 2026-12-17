@@ -16,8 +16,6 @@ import { isDesktopApp } from "app/utils/env";
 import { buildSettingNavItems } from "../navItems";
 import { useSettingsStylesheet } from "./useSettingsStylesheet";
 
-const SIDEBAR_WIDTH = 210;
-
 interface BackgroundState {
   backgroundLocation?: RouterLocation;
 }

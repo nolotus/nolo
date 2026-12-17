@@ -18,6 +18,7 @@ import { parseDialogKey } from "database/dialogKey";
 import { scrubSecrets } from "../agent-runtime/secretScrubber";
 import { sanitizeToolOutputText } from "../agent-runtime/toolOutputSanitizer";
 import { resolveModelTier } from "../ai/agent/dispatchSelectionPolicy";
+import { readCacheReadInputTokensOrNull } from "../ai/token/cacheTokenFields";
 
 /** 报告格式版本：字段增删都靠它区分，消费方（jq / Agent）据此兼容。 */
 export const DIALOG_TRACE_SCHEMA_VERSION = 1;
@@ -386,37 +387,40 @@ const emptyAggregate = (): UsageAggregate => ({
 
 const readUsageRecordCached = (
   record: Record<string, unknown>,
-): number | undefined =>
-  asCount(record.cache_read_input_tokens) ??
-  asCount(record.cached_tokens) ??
-  asCount(record.prompt_cache_hit_tokens) ??
-  asCount(asRecord(record.input_tokens_details)?.cached_tokens);
+): number | undefined => {
+  // 统一复用 ai/token/cacheTokenFields 单一真相源（覆盖 cache_read_input_tokens、
+  // prompt_cache_hit_tokens、input_tokens_details.cached_tokens 与
+  // prompt_tokens_details.cached_tokens，且非 0 优先），并保留顶层 cached_tokens 兼容。
+  const shared = readCacheReadInputTokensOrNull(record);
+  const topCached = asCount(record.cached_tokens);
+  if (shared !== null && shared > 0) return shared;
+  if (topCached !== undefined && topCached > 0) return topCached;
+  if (shared !== null) return shared;
+  return topCached;
+};
 
 const usageRecordModelOf = (record: Record<string, unknown>): string =>
   asString(record.model) ?? asString(record.billing_model) ?? "(unknown)";
 
-const aggregateUsageRecords = (records: readonly unknown[]): UsageAggregate => {
-  const aggregate = emptyAggregate();
-  for (const raw of records) {
-    const record = asRecord(raw);
-    if (!record) continue;
-    aggregate.llmCalls += 1;
-    const input = asCount(record.input_tokens) ?? asCount(record.prompt_tokens);
-    if (input === undefined) aggregate.inputUnknownRecords += 1;
-    else aggregate.inputTokens += input;
-    const cached = readUsageRecordCached(record);
-    if (cached === undefined) aggregate.cachedUnknownRecords += 1;
-    else aggregate.cachedTokens += cached;
-    // 未命中量只在两者都已知时才有意义（未知缓存 ≠ 全未命中）。
-    if (input !== undefined && cached !== undefined) {
-      aggregate.uncachedInputTokens += Math.max(0, input - cached);
-    }
-    const output =
-      asCount(record.output_tokens) ?? asCount(record.completion_tokens);
-    if (output === undefined) aggregate.outputUnknownRecords += 1;
-    else aggregate.outputTokens += output;
+const accumulateUsageRecord = (
+  aggregate: UsageAggregate,
+  record: Record<string, unknown>,
+): void => {
+  aggregate.llmCalls += 1;
+  const input = asCount(record.input_tokens) ?? asCount(record.prompt_tokens);
+  if (input === undefined) aggregate.inputUnknownRecords += 1;
+  else aggregate.inputTokens += input;
+  const cached = readUsageRecordCached(record);
+  if (cached === undefined) aggregate.cachedUnknownRecords += 1;
+  else aggregate.cachedTokens += cached;
+  // 未命中量只在两者都已知时才有意义（未知缓存 ≠ 全未命中）。
+  if (input !== undefined && cached !== undefined) {
+    aggregate.uncachedInputTokens += Math.max(0, input - cached);
   }
-  return aggregate;
+  const output =
+    asCount(record.output_tokens) ?? asCount(record.completion_tokens);
+  if (output === undefined) aggregate.outputUnknownRecords += 1;
+  else aggregate.outputTokens += output;
 };
 
 /**
@@ -663,7 +667,7 @@ const toSubagent = (run: DialogTraceRunLike): DialogTraceSubagent => {
       ? { uncachedInputTokens: Math.max(0, inputTokens - cachedTokens) }
       : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(typeof run.cacheHitRatio === "number" || run.cacheHitRatio === null
+    ...((typeof run.cacheHitRatio === "number" && Number.isFinite(run.cacheHitRatio)) || run.cacheHitRatio === null
       ? { cacheHitRatio: run.cacheHitRatio }
       : cachedTokens !== undefined
         ? { cacheHitRatio: derivedRatio }
@@ -705,8 +709,8 @@ export function buildDialogTraceReport(
   // dialog 记录的实际形态，带 toolName），或 assistant 消息里的 tool-call
   // 部件 / tool_calls 数组。两者通常只有一个存在；都在时以 tool 结果消息为准
   // （一次执行一条，最接近「实际调用次数」）。
-  const toolMessageCounts: Record<string, number> = {};
-  const assistantPartCounts: Record<string, number> = {};
+  const toolMessageCounts = new Map<string, number>();
+  const assistantPartCounts = new Map<string, number>();
   const messageTimes: Array<string | undefined> = [];
   const timeline: DialogTraceTimelineEntry[] = [];
 
@@ -718,12 +722,12 @@ export function buildDialogTraceReport(
     messageTimes.push(at);
     const callNames = toolNamesOf(message);
     for (const name of callNames) {
-      assistantPartCounts[name] = (assistantPartCounts[name] ?? 0) + 1;
+      assistantPartCounts.set(name, (assistantPartCounts.get(name) ?? 0) + 1);
     }
     if (role === "tool") {
       const toolName = asString(message.toolName) ?? asString(message.name);
       if (toolName) {
-        toolMessageCounts[toolName] = (toolMessageCounts[toolName] ?? 0) + 1;
+        toolMessageCounts.set(toolName, (toolMessageCounts.get(toolName) ?? 0) + 1);
       }
     }
     if (role === "user") {
@@ -748,17 +752,22 @@ export function buildDialogTraceReport(
     }
   }
 
-  const useToolMessages = Object.keys(toolMessageCounts).length > 0;
-  const toolCallsByName: Record<string, number> = useToolMessages
+  const useToolMessages = toolMessageCounts.size > 0;
+  const selectedToolCounts = useToolMessages
     ? toolMessageCounts
     : assistantPartCounts;
+  const toolCallsByName: Record<string, number> = {};
   let toolCallsTotal = 0;
-  for (const count of Object.values(toolCallsByName)) toolCallsTotal += count;
+  for (const [name, count] of selectedToolCounts) {
+    toolCallsTotal += count;
+    if (name === "__proto__") continue;
+    Object.defineProperty(toolCallsByName, name, { value: count, enumerable: true, writable: true, configurable: true });
+  }
   const usedAssistantPartFallback =
-    !useToolMessages && Object.keys(assistantPartCounts).length > 0;
+    !useToolMessages && assistantPartCounts.size > 0;
 
-  // ---- root：逐次调用 token 明细（按 model 分组）----
-  const rootAggregate = aggregateUsageRecords(usageRecords);
+  // ---- root：逐次调用 token 明细（单遍同时汇总 root 与按 model 分组）----
+  const rootAggregate = emptyAggregate();
   const usageByModel = new Map<string, UsageAggregate>();
   const usageRecordTimes: Array<string | undefined> = [];
   for (const raw of usageRecords) {
@@ -767,18 +776,14 @@ export function buildDialogTraceReport(
     usageRecordTimes.push(
       asTimeIso(record.createdAt) ?? asTimeIso(record.timestamp),
     );
+    accumulateUsageRecord(rootAggregate, record);
     const model = usageRecordModelOf(record);
-    const bucket = usageByModel.get(model) ?? emptyAggregate();
-    const single = aggregateUsageRecords([record]);
-    bucket.llmCalls += single.llmCalls;
-    bucket.inputTokens += single.inputTokens;
-    bucket.cachedTokens += single.cachedTokens;
-    bucket.uncachedInputTokens += single.uncachedInputTokens;
-    bucket.outputTokens += single.outputTokens;
-    bucket.inputUnknownRecords += single.inputUnknownRecords;
-    bucket.cachedUnknownRecords += single.cachedUnknownRecords;
-    bucket.outputUnknownRecords += single.outputUnknownRecords;
-    usageByModel.set(model, bucket);
+    let bucket = usageByModel.get(model);
+    if (!bucket) {
+      bucket = emptyAggregate();
+      usageByModel.set(model, bucket);
+    }
+    accumulateUsageRecord(bucket, record);
   }
   const resolveBuiltinModelPurpose = (model: string): string | undefined =>
     usageByModel.size > 1 && /^mimo-v2\.[56]-flash$/i.test(model) ? "title" : undefined;
@@ -885,8 +890,8 @@ export function buildDialogTraceReport(
   // cached > input（口径不一致的假数字），因此不计入合计，单独计数。
   let runCachedWithoutInput = 0;
   let unknownTierRuns = 0;
-  const byTier: DialogTraceReport["totals"]["byTier"] = {};
-  const byCredentialGroup: DialogTraceReport["totals"]["byCredentialGroup"] = {};
+  const byTierMap = new Map<string, DialogTraceReport["totals"]["byTier"][string]>();
+  const byCredentialGroupMap = new Map<string, { runs: number; inputTokens: number; outputTokens: number }>();
   let subagentLlmCalls = 0;
   let failedOrEscalatedRuns = 0;
 
@@ -924,32 +929,44 @@ export function buildDialogTraceReport(
     }
 
     const tierKey = subagent.modelTier;
-    const tier = byTier[tierKey] ?? {
-      runs: 0,
-      llmCalls: 0,
-      inputTokens: 0,
-      cachedTokens: 0,
-      uncachedInputTokens: 0,
-      outputTokens: 0,
-    };
+    let tier = byTierMap.get(tierKey);
+    if (!tier) {
+      tier = {
+        runs: 0,
+        llmCalls: 0,
+        inputTokens: 0,
+        cachedTokens: 0,
+        uncachedInputTokens: 0,
+        outputTokens: 0,
+      };
+      byTierMap.set(tierKey, tier);
+    }
     tier.runs += 1;
     tier.llmCalls += subagent.llmCalls ?? 0;
     tier.inputTokens += subagent.inputTokens ?? 0;
     tier.cachedTokens += subagent.cachedTokens ?? 0;
     tier.uncachedInputTokens += subagent.uncachedInputTokens ?? 0;
     tier.outputTokens += subagent.outputTokens ?? 0;
-    byTier[tierKey] = tier;
 
     const groupKey = subagent.credentialGroup ?? "(unknown)";
-    const group = byCredentialGroup[groupKey] ?? {
-      runs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-    };
+    let group = byCredentialGroupMap.get(groupKey);
+    if (!group) {
+      group = { runs: 0, inputTokens: 0, outputTokens: 0 };
+      byCredentialGroupMap.set(groupKey, group);
+    }
     group.runs += 1;
     group.inputTokens += subagent.inputTokens ?? 0;
     group.outputTokens += subagent.outputTokens ?? 0;
-    byCredentialGroup[groupKey] = group;
+  }
+  const byTier: DialogTraceReport["totals"]["byTier"] = {};
+  for (const [tierKey, tier] of byTierMap) {
+    if (tierKey === "__proto__") continue;
+    Object.defineProperty(byTier, tierKey, { value: tier, enumerable: true, writable: true, configurable: true });
+  }
+  const byCredentialGroup: DialogTraceReport["totals"]["byCredentialGroup"] = {};
+  for (const [groupKey, group] of byCredentialGroupMap) {
+    if (groupKey === "__proto__") continue;
+    Object.defineProperty(byCredentialGroup, groupKey, { value: group, enumerable: true, writable: true, configurable: true });
   }
 
   // 根端缺失计数（与子 run 的 runInputMissing / runOutputMissing / runCachedMissing
@@ -1146,7 +1163,7 @@ export function buildDialogTraceReport(
 }
 
 const formatRatio = (value: number | null | undefined): string =>
-  typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "未知";
+  typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "未知";
 
 /** 默认文本输出：一眼能读的成本与派发分布；需要逐字段就加 `--json`。 */
 export function formatDialogTraceReport(report: DialogTraceReport): string {

@@ -30,3 +30,12 @@ export function resolveSharePaidAccess(share: unknown): SharePaidAccess {
     productId: null,
   };
 }
+
+/**
+ * Returns true when share metadata explicitly marks the share as paywall-locked
+ * (even if productId is missing or misconfigured — callers must fail closed).
+ */
+export function isSharePaywallLocked(share: unknown): boolean {
+  const meta = (share as any)?.meta;
+  return Boolean(meta?.previewLocked || meta?.requiresPurchase);
+}

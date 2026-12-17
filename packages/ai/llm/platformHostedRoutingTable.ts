@@ -69,6 +69,7 @@ export const CLOUDFLARE_AI_MESSAGES_ENDPOINT_TEMPLATE =
 export const PLATFORM_HOSTED_GROK_4_6_MODEL = "grok-4.6";
 export const PLATFORM_HOSTED_GPT_6_ASTRA_MODEL = "gpt-6-astra";
 export const PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL = "gpt-6.2-astra";
+export const PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLATFORM_HOSTED_GPT_6_2_SOL_MODEL = "gpt-6.2-sol";
 export const PLATFORM_HOSTED_GPT_6_LUNA_MODEL = "gpt-6-luna";
 /**
@@ -162,23 +163,13 @@ export const PLATFORM_HOSTED_LEGACY_DEEPSEEK_V4_FLASH_MODEL = "deepseek-v4-flash
  * 来源：developers.cloudflare.com/ai/models/openai/<model>/（2026-10-13 核对）。
  */
 export const CLOUDFLARE_GPT_6_ASTRA_UPSTREAM_MODEL_ID = "openai/gpt-6-astra";
+export const CLOUDFLARE_GPT_6_2_ASTRA_UPSTREAM_MODEL_ID = "openai/gpt-6.2-astra";
+export const CLOUDFLARE_GPT_6_3_ASTRA_UPSTREAM_MODEL_ID = "openai/gpt-6.3-astra";
+export const CLOUDFLARE_GPT_6_2_SOL_UPSTREAM_MODEL_ID = "openai/gpt-6.2-sol";
 export const CLOUDFLARE_GPT_6_LUNA_UPSTREAM_MODEL_ID = "openai/gpt-6-luna";
-export const CLOUDFLARE_GPT_56_SOL_UPSTREAM_MODEL_ID = "openai/gpt-5.6-sol";
-export const CLOUDFLARE_GPT_56_TERRA_UPSTREAM_MODEL_ID = "openai/gpt-5.6-terra";
-export const CLOUDFLARE_GPT_56_LUNA_UPSTREAM_MODEL_ID = "openai/gpt-5.6-luna";
 export const CLOUDFLARE_GPT_6_1_SOL_UPSTREAM_MODEL_ID = "openai/gpt-6.1-sol";
 // GPT-6.1 Terra：CF catalog id 与平台 id 不同名（点号保留、无下划线差异）。
 export const CLOUDFLARE_GPT_6_1_TERRA_UPSTREAM_MODEL_ID = "openai/gpt-6.1-terra";
-
-/**
- * OpenAI 官方 API 上游模型 ID。
- */
-export const OPENAI_GPT_6_ASTRA_UPSTREAM_MODEL_ID = "gpt-6-astra";
-export const OPENAI_GPT_6_2_ASTRA_UPSTREAM_MODEL_ID = "gpt-6.2-astra";
-export const OPENAI_GPT_6_2_SOL_UPSTREAM_MODEL_ID = "gpt-6.2-sol";
-export const OPENAI_GPT_6_LUNA_UPSTREAM_MODEL_ID = "gpt-6-luna";
-export const OPENAI_GPT_6_1_SOL_UPSTREAM_MODEL_ID = "gpt-6.1-sol";
-export const OPENAI_GPT_6_1_TERRA_UPSTREAM_MODEL_ID = "gpt-6.1-terra";
 
 /**
  * Cloudflare AI 统一 Responses 端点占位模板（GPT 文本系）。
@@ -532,70 +523,71 @@ export const PLATFORM_HOSTED_ROUTING_TABLE: Readonly<
     wire: "anthropic.messages",
     agentRunHosted: true,
   },
-  // GPT-6 / GPT-6.1 / GPT-5.6 文本系（Cloudflare AI 上游，Responses 协议）：
-  // 平台价仍按短上下文价目定（长上下文档差价由平台吸收），见 platformHosted.ts；
-  // 计价口径不随上游迁移变化，对客价目不动。
-  //
-  // ⚠️ 隔离改动（2026-10-13）：catalog-only 路由切换，**未启用生产**。
-  // endpoint 是账号作用域占位模板（含字面量 `{account}`），必须由运行时 resolver 用
-  // CLOUDFLARE_ACCOUNT_ID 替换、并按 Responses wire 组装请求体；而旧消费者
-  // （server agentRun / chatProxy / agent-runtime platformProviderEndpoints）尚未具备该能力
-  // —— 它们会把 OpenAI chat.completions 形状的 body POST 到这个模板 URL，或用字面量
-  // `{account}` 直接发请求。因此在 wire adapter + account 替换 + 专用 wire 门控合入前，
-  // 集成块（2026-10-13）已为 server agentRun 加专用 wire 分支：这 6 条（含兼容别名 id）
-  // 的 agentRunHosted 翻为 true，专用分支按该开关放行、token/账号缺一在任何 fetch 前显式失败；
+  // GPT-6 / GPT-6.1 / GPT-6.2 / GPT-6.3 文本系（Cloudflare AI 上游，Responses 协议）：
+  // 端点使用统一 accounts/{account}/ai/v1/responses 占位模板，上游使用 CF 官方
+  // Catalog ID（`openai/<model>`）；server agentRun 与 chatProxy 均通过专用 CF GPT
+  // 分支完成运行时 `{account}` 替换与 Responses wire 组装，token/账号缺一在任何
+  // fetch 前显式失败（绝不回落 OpenAI 官方直连或客户端 URL）。
+  // 计价口径不随上游迁移变化，对客价目不动（见 platformHosted.ts）。
   [PLATFORM_HOSTED_GPT_6_ASTRA_MODEL]: {
-    endpoint: "https://api.openai.com/v1/responses",
-    usageProvider: "openai",
-    keyName: "openai",
-    upstreamModelId: OPENAI_GPT_6_ASTRA_UPSTREAM_MODEL_ID,
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_ASTRA_UPSTREAM_MODEL_ID,
     wire: "responses",
     agentRunHosted: true,
   },
   [PLATFORM_HOSTED_GPT_6_2_ASTRA_MODEL]: {
-    endpoint: "https://api.openai.com/v1/responses",
-    usageProvider: "openai",
-    keyName: "openai",
-    upstreamModelId: OPENAI_GPT_6_2_ASTRA_UPSTREAM_MODEL_ID,
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_2_ASTRA_UPSTREAM_MODEL_ID,
+    wire: "responses",
+    agentRunHosted: true,
+  },
+  [PLATFORM_HOSTED_GPT_6_3_ASTRA_MODEL]: {
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_3_ASTRA_UPSTREAM_MODEL_ID,
     wire: "responses",
     agentRunHosted: true,
   },
   [PLATFORM_HOSTED_GPT_6_2_SOL_MODEL]: {
-    endpoint: "https://api.openai.com/v1/responses",
-    usageProvider: "openai",
-    keyName: "openai",
-    upstreamModelId: OPENAI_GPT_6_2_SOL_UPSTREAM_MODEL_ID,
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_2_SOL_UPSTREAM_MODEL_ID,
     wire: "responses",
     agentRunHosted: true,
   },
-  // GPT-6 Luna（2026-09-22 随 GPT-6 Sol/Luna 上线）：官方直连 Responses 线。
+  // GPT-6 Luna（2026-09-22 随 GPT-6 Sol/Luna 上线）：Cloudflare AI Responses 线。
   [PLATFORM_HOSTED_GPT_6_LUNA_MODEL]: {
-    endpoint: "https://api.openai.com/v1/responses",
-    usageProvider: "openai",
-    keyName: "openai",
-    upstreamModelId: OPENAI_GPT_6_LUNA_UPSTREAM_MODEL_ID,
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_LUNA_UPSTREAM_MODEL_ID,
     wire: "responses",
     agentRunHosted: true,
   },
   // gpt-5.6 系列旧条目已下掉：它们已全部是 6.x 的兼容别名
-  // （PLATFORM_MODEL_ALIASES：gpt-5.6-sol → gpt-6.1-sol、gpt-5.6-terra → gpt-6.1-terra、
+  // （PLATFORM_MODEL_ALIASES：gpt-5.6-sol → gpt-6.2-sol、gpt-5.6-terra → gpt-6.1-terra、
   // gpt-5.6-luna → gpt-6-luna），resolvePlatformHostedRouting 经别名透明解析到 6.x 条目。
-  // GPT-6.1 Sol（先行切 OpenAI 官方直连 Responses 线，2026-11）：
-  // 直连官方端点，裸模型 id（无 openai/ 前缀），usageProvider 与 keyName 均为 openai。
+  // GPT-6.1 Sol（已下架并别名至 gpt-6.2-sol，保留条目供存量记录直接查表时同样走 CF）。
   [PLATFORM_HOSTED_GPT_6_1_SOL_MODEL]: {
-    endpoint: "https://api.openai.com/v1/responses",
-    usageProvider: "openai",
-    keyName: "openai",
-    upstreamModelId: OPENAI_GPT_6_1_SOL_UPSTREAM_MODEL_ID,
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_1_SOL_UPSTREAM_MODEL_ID,
     wire: "responses",
     agentRunHosted: true,
   },
-  // GPT-6.1 Terra（2026-11-01 新增）：官方直连 Responses 线。
+  // GPT-6.1 Terra（2026-11-01 新增）：Cloudflare AI Responses 线。
   [PLATFORM_HOSTED_GPT_6_1_TERRA_MODEL]: {
-    endpoint: "https://api.openai.com/v1/responses",
-    usageProvider: "openai",
-    keyName: "openai",
-    upstreamModelId: OPENAI_GPT_6_1_TERRA_UPSTREAM_MODEL_ID,
+    endpoint: CLOUDFLARE_AI_RESPONSES_ENDPOINT_TEMPLATE,
+    usageProvider: "cloudflare",
+    keyName: "cloudflare",
+    upstreamModelId: CLOUDFLARE_GPT_6_1_TERRA_UPSTREAM_MODEL_ID,
     wire: "responses",
     agentRunHosted: true,
   },

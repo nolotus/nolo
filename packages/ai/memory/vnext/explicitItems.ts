@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { applyMemoryInterpreterMutation } from "./applyMutation";
 import { EXPLICIT_REKEY_BATCH_SIZE, type ExplicitRekeyItem } from "./explicitRekey";
 import { getMemoryStateVNext, iterateMemoryStatesForOwnerVNext, loadMemoryVNextCatalog } from "./store";
+import { resolveStateExpiresAt, resolveStateScope } from "./localRecall";
 import type { MemoryStateVNext } from "./types";
 
 /** Public item projection for native explicit states; no legacy reads or writes. */
@@ -14,17 +15,21 @@ export async function loadExplicitMemoryItems(db: any, owner: MemoryOwnerRef): P
   });
 }
 
-function projectExplicitMemoryItem(state: MemoryStateVNext, owner: MemoryOwnerRef): MemoryItem | undefined {
+export function projectExplicitMemoryItem(state: MemoryStateVNext, owner: MemoryOwnerRef): MemoryItem | undefined {
   if (state.retiredAt || state.facet !== "explicit-memory") return;
   const v = state.value as Record<string, unknown>;
   if (!v || !["episodic", "semantic", "procedural"].includes(String(v.kind))) return;
+  const scope = resolveStateScope(state);
+  const expiresAt = resolveStateExpiresAt(state);
   return {
-    id: `vnext-state-${state.id}`, ...owner, content: state.text,
+    id: `vnext-state-${state.id}`, ownerType: owner.ownerType, ownerId: owner.ownerId, content: state.text,
     kind: v.kind as MemoryItem["kind"], subjectType: v.subjectType as MemoryItem["subjectType"],
     subjectId: String(v.subjectId), visibility: v.visibility as MemoryItem["visibility"],
     createdAt: state.createdAt, lastActivatedAt: state.createdAt, activationCount: 0,
     importance: Number(v.importance) || 0, confidence: Number(v.confidence) || 0,
     ...(v.resident === true ? { resident: true } : {}),
+    scope,
+    ...(expiresAt ? { expiresAt } : {}),
     tags: v.tags as string[] | undefined,
     patternKey: v.patternKey as string | undefined,
     recurrenceEvidence: v.recurrenceEvidence as string | undefined,

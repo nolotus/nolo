@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
-import { useAppDispatch, useAppSelector } from "app/store";
+import { useAppDispatch } from "app/store";
 import { readAndWait } from "database/dbSlice";
-import { selectCurrentSpace, selectViewMode } from "create/space/spaceCurrentSelectors";
 import { fetchSpace } from "create/space/spaceThunks";
 import { useAllMemberSpaces } from "create/space/spaceMembershipStore";
 import { resolvePageSkillMetadata } from "ai/skills/skillDocProtocol";

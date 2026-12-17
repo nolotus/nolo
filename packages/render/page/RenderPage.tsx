@@ -42,13 +42,10 @@ import {
   updateTitleDoc,
   updateIconDoc,
   resetJustSavedStatus,
-  applyExternalDocUpdate,
   getDocState,
-  getDocPageKey,
   isDocStateForPage,
   getDocHasPendingChanges,
   useDocState,
-  type DocState,
 } from "./docStore";
 
 // 懒加载编辑器
@@ -288,7 +285,6 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
   const [isComposing, setIsComposing] = useState(false);
   const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
   const editorRegionRef = useRef<HTMLDivElement | null>(null);
-  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   const canEdit = useCouldEdit(pageKey);
   const editParam = params.get("edit");
@@ -399,10 +395,26 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
     }
   }, [isReadOnly, saveNow]);
 
+  const iconSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (iconSaveTimerRef.current !== null) {
+        clearTimeout(iconSaveTimerRef.current);
+        iconSaveTimerRef.current = null;
+      }
+    };
+  }, [pageKey]);
+
   const handleIconSelect = useCallback((nextIcon: ContentIconValue | null) => {
     updateIconDoc(nextIcon);
     setIsIconPickerOpen(false);
-    window.setTimeout(() => saveNow("icon-select"), 0);
+    if (iconSaveTimerRef.current !== null) {
+      clearTimeout(iconSaveTimerRef.current);
+    }
+    iconSaveTimerRef.current = setTimeout(() => {
+      iconSaveTimerRef.current = null;
+      saveNow("icon-select");
+    }, 0);
   }, [saveNow]);
 
   const focusEditorBody = useCallback(() => {
@@ -483,7 +495,6 @@ const RenderPage: React.FC<{ pageKey: string }> = ({ pageKey }) => {
                 </h1>
               ) : (
                 <input
-                  ref={titleInputRef}
                   className="RenderPage-titleInput"
                   value={resolvedTitle}
                   placeholder="未命名页面"

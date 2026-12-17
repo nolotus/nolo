@@ -18,20 +18,27 @@ const ROUTE_SCOPED_DELETE_TYPES = new Set([
   "meta",
 ]);
 
+const nonEmptyTrimmed = (value?: string | null): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 export const resolveDeleteSpaceId = ({
   contentKeyType,
   docSpaceId,
   entitySpaceId,
   routeSpaceId,
-  currentSpaceId,
 }: ResolveDeleteSpaceIdArgs): string | undefined => {
-  const persistedSpaceId = entitySpaceId || docSpaceId || undefined;
+  const persistedSpaceId =
+    nonEmptyTrimmed(entitySpaceId) ?? nonEmptyTrimmed(docSpaceId);
   if (persistedSpaceId) return persistedSpaceId;
+  const cleanRouteSpaceId = nonEmptyTrimmed(routeSpaceId);
   if (
-    routeSpaceId &&
+    cleanRouteSpaceId &&
     ROUTE_SCOPED_DELETE_TYPES.has(contentKeyType)
   ) {
-    return routeSpaceId;
+    return cleanRouteSpaceId;
   }
   return undefined;
 };
@@ -53,17 +60,22 @@ export const resolveDeleteSuccessPath = ({
   contentKey?: string;
   routeSpaceId?: string | null;
 }): string | undefined => {
-  if (!contentKey) return undefined;
+  const cleanKey = nonEmptyTrimmed(contentKey);
+  if (!cleanKey) return undefined;
 
-  if (isDialogKey(contentKey)) {
+  if (isDialogKey(cleanKey)) {
     return AppRoutePaths.CHAT;
   }
 
-  if (routeSpaceId) {
-    return `/space/${normalizeSpaceId(routeSpaceId)}/contents`;
+  const cleanRouteSpaceId = nonEmptyTrimmed(routeSpaceId);
+  if (cleanRouteSpaceId) {
+    const normalized = normalizeSpaceId(cleanRouteSpaceId);
+    if (normalized) {
+      return `/space/${normalized}/contents`;
+    }
   }
 
-  if (contentKey.startsWith("agent-pub-")) {
+  if (cleanKey.startsWith("agent-pub-")) {
     return "/explore";
   }
 
@@ -75,11 +87,19 @@ export const isViewingDeletedContent = (
   pathname: string,
   contentKey: string
 ): boolean => {
-  if (!pathname || !contentKey) return false;
-  // Routes look like /space/:id/page-... or /page-...
-  return (
-    pathname.includes(`/${contentKey}`) ||
-    pathname.endsWith(contentKey) ||
-    pathname.includes(contentKey)
-  );
+  if (typeof pathname !== "string" || typeof contentKey !== "string") return false;
+  const cleanKey = contentKey.trim();
+  if (!pathname || !cleanKey) return false;
+  // Strip any query string or hash and compare exact path segments so
+  // deleting "page-1" never falsely matches "/space/s1/page-10".
+  const pathOnly = pathname.split(/[?#]/, 1)[0] ?? "";
+  return pathOnly.split("/").some((segment) => {
+    if (!segment) return false;
+    if (segment === cleanKey) return true;
+    try {
+      return decodeURIComponent(segment) === cleanKey;
+    } catch {
+      return false;
+    }
+  });
 };

@@ -15,17 +15,15 @@ import {
 import { createBatchedStoreIterator, readIteratorWindow } from "./batchedIterator";
 import { compareUtf8Keys } from "./compareUtf8Keys";
 import {
-  isLevelCorruptionError,
-  recoverCorruptedLevelDb,
-} from "./levelDbCorruptionRecovery";
-import {
   acquireLevelDbOwnershipLock,
   type LevelDbOwnershipLock,
 } from "./levelDbOwnershipLock";
 import {
   CLI_AUTHORITY_BROKER_PROTOCOL_VERSION,
   MAX_BROKER_ITERATE_PAGE_LIMIT,
+  resolveCliAuthorityBrokerTarget,
   type CliAuthorityBrokerBatchGetItem,
+  type CliAuthorityBrokerEndpointTarget,
   type CliAuthorityBrokerIteratorPage,
   type CliAuthorityBrokerRequest,
   type CliAuthorityBrokerResponse,
@@ -35,6 +33,9 @@ const brokerRegistry = new Map<string, Promise<CliAuthorityBrokerServerHandle>>(
 const databaseOwners = new Map<string, string>();
 const DEFAULT_ITERATOR_LIMIT = 200;
 export const MAX_BROKER_FRAME_CHARS = 64 * 1024 * 1024;
+export const DEFAULT_BROKER_SOCKET_IDLE_TIMEOUT_MS = 30_000;
+export const DEFAULT_BROKER_STARTUP_SOCKET_TIMEOUT_MS = 5_000;
+export const DEFAULT_BROKER_CLOSE_DRAIN_TIMEOUT_MS = 5_000;
 
 export type CliAuthorityBrokerServerOptions = {
   endpoint: string;
@@ -50,6 +51,12 @@ export type CliAuthorityBrokerServerOptions = {
   supervisorPid?: number;
   /** Override maximum single-frame size (defaults to MAX_BROKER_FRAME_CHARS). */
   maxFrameChars?: number;
+  /** Idle socket timeout in ms (defaults to DEFAULT_BROKER_SOCKET_IDLE_TIMEOUT_MS). */
+  socketIdleTimeoutMs?: number;
+  /** Maximum time in ms to wait for in-flight requests during close() before forcing teardown. */
+  closeDrainTimeoutMs?: number;
+  /** Optional callback invoked when an authenticated client requests graceful shutdown. */
+  onShutdown?: () => void;
 };
 
 export type CliAuthorityBrokerServerHandle = {
@@ -60,26 +67,7 @@ export type CliAuthorityBrokerServerHandle = {
   close(): Promise<void>;
 };
 
-type BrokerListenTarget =
-  | { kind: "unix"; path: string }
-  | { kind: "tcp"; host: string; port: number };
-
-function resolveBrokerListenTarget(endpoint: string): BrokerListenTarget {
-  if (endpoint.startsWith("unix://")) {
-    return { kind: "unix", path: endpoint.slice("unix://".length) };
-  }
-  if (endpoint.startsWith("tcp://")) {
-    const url = new URL(endpoint);
-    return {
-      kind: "tcp",
-      host: url.hostname,
-      port: Number(url.port),
-    };
-  }
-  throw new Error(`Unsupported CLI authority broker endpoint: ${endpoint}`);
-}
-
-function buildListeningEndpoint(server: Server, target: BrokerListenTarget) {
+function buildListeningEndpoint(server: Server, target: CliAuthorityBrokerEndpointTarget) {
   if (target.kind === "unix") {
     return `unix://${target.path}`;
   }
@@ -98,7 +86,14 @@ function ensureParentDir(filePath: string) {
 function writeJsonFile(filePath: string | undefined, data: Record<string, unknown>) {
   if (!filePath) return;
   ensureParentDir(filePath);
-  fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (error) {
+    removeFileIfPresent(tmpPath);
+    throw error;
+  }
 }
 
 function removeFileIfPresent(filePath: string | undefined) {
@@ -324,8 +319,18 @@ async function executeCliAuthorityBrokerRequest(
         // A logical client must never close the shared native owner.
         // Only the server handle owns the store lifecycle.
         return { ok: true, result: { type: "close" } };
-      case "get":
-        return { ok: true, result: { type: "get", value: await store.get(request.key) } };
+      case "shutdown":
+        return { ok: true, result: { type: "shutdown" } };
+      case "get": {
+        try {
+          return { ok: true, result: { type: "get", value: await store.get(request.key) } };
+        } catch (error) {
+          if (isLevelNotFoundError(error)) {
+            return { ok: true, result: { type: "get", value: undefined } };
+          }
+          throw error;
+        }
+      }
       case "batchGet": {
         if (!Array.isArray(request.keys) || !request.keys.every((key) => typeof key === "string")) {
           return { ok: false, error: { code: "BROKER_INVALID_REQUEST", message: "Invalid batchGet request" } };
@@ -393,6 +398,14 @@ async function executeCliAuthorityBrokerRequest(
   }
 }
 
+function isActualLevelDbDirectory(dbPath: string): boolean {
+  try {
+    return fs.statSync(dbPath).isDirectory() && fs.existsSync(path.join(dbPath, "CURRENT"));
+  } catch {
+    return false;
+  }
+}
+
 async function openAuthorityStoreWithCorruptionRecovery(
   options: CliAuthorityBrokerServerOptions,
   track: (store: AuthorityStore | undefined) => void
@@ -404,12 +417,15 @@ async function openAuthorityStoreWithCorruptionRecovery(
     await attemptStore.open();
     return attemptStore;
   } catch (error) {
-    // 没有 dbPath（内存 store / 测试）或底层为 SQLite / overlay（不可走 LevelDB
-    // 目录 rename / Level.repair，否则会误触保留作备份的旧 leveldb/ 目录）时，
-    // 绝不碰磁盘。corruption 也绝不按锁错误重试。
+    // 没有 dbPath（内存 store / 测试）、底层为 SQLite / overlay，或目标不是真实
+    // LevelDB 目录（如 .sqlite 文件）时，绝不加载 classic-level / 调用 Level.repair。
     const loc = attemptStore?.location ?? "";
     const isNonLevelStore = /\.(sqlite|sqlite3|db)$/i.test(loc) || loc.startsWith("overlay(");
-    if (!options.dbPath || isNonLevelStore || !isLevelCorruptionError(error)) {
+    if (!options.dbPath || isNonLevelStore || !isActualLevelDbDirectory(options.dbPath)) {
+      throw error;
+    }
+    const { isLevelCorruptionError, recoverCorruptedLevelDb } = await import("./levelDbCorruptionRecovery");
+    if (!isLevelCorruptionError(error)) {
       throw error;
     }
 
@@ -460,24 +476,47 @@ async function openAuthorityStoreWithCorruptionRecovery(
 async function createBrokerHandle(
   options: CliAuthorityBrokerServerOptions
 ): Promise<CliAuthorityBrokerServerHandle> {
-  const target = resolveBrokerListenTarget(options.endpoint);
+  const target = resolveCliAuthorityBrokerTarget(options.endpoint);
   const socketMode = (options.transportMode ?? "socket") === "socket";
   let store: AuthorityStore | undefined;
   let ownershipLock: LevelDbOwnershipLock | undefined;
+  let triggerShutdown: (() => void) | undefined;
+  const socketIdleTimeoutMs =
+    typeof options.socketIdleTimeoutMs === "number" &&
+    Number.isFinite(options.socketIdleTimeoutMs) &&
+    options.socketIdleTimeoutMs > 0
+      ? options.socketIdleTimeoutMs
+      : DEFAULT_BROKER_SOCKET_IDLE_TIMEOUT_MS;
+  const closeDrainTimeoutMs =
+    typeof options.closeDrainTimeoutMs === "number" &&
+    Number.isFinite(options.closeDrainTimeoutMs) &&
+    options.closeDrainTimeoutMs > 0
+      ? options.closeDrainTimeoutMs
+      : DEFAULT_BROKER_CLOSE_DRAIN_TIMEOUT_MS;
   const sockets = new Set<Socket>();
   const onConnection = (socket: Socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
     socket.on("error", () => {});
+    socket.once("timeout", () => {
+      if (!socket.destroyed) socket.destroy();
+    });
     // Binding reserves the endpoint before opening the native store. Never serve
     // requests from that startup window against an unready/partially open store.
     if (!storeReady || !store) {
+      socket.setTimeout(Math.min(socketIdleTimeoutMs, DEFAULT_BROKER_STARTUP_SOCKET_TIMEOUT_MS));
       socket.once("data", () => {
         socket.end(`${JSON.stringify({ ok: false, error: { code: "BROKER_UNAVAILABLE", message: "CLI authority broker is starting", retryable: true } })}\n`);
       });
       return;
     }
-    bindSocketRequestHandler({ socket, store, maxFrameChars: options.maxFrameChars });
+    socket.setTimeout(socketIdleTimeoutMs);
+    bindSocketRequestHandler({
+      socket,
+      store,
+      maxFrameChars: options.maxFrameChars,
+      onShutdown: () => triggerShutdown?.(),
+    });
   };
   const server = options.tls
     ? createTlsServer({ ...options.tls, requestCert: true, rejectUnauthorized: true, handshakeTimeout: 5_000 }, onConnection)
@@ -531,7 +570,7 @@ async function createBrokerHandle(
     });
 
     let closing: Promise<void> | undefined;
-    return {
+    const handle: CliAuthorityBrokerServerHandle = {
       endpoint: options.endpoint,
       listeningEndpoint,
       authorityStore: {
@@ -543,16 +582,37 @@ async function createBrokerHandle(
         get location() { return readyStore.location; },
         get status() { return readyStore.status; },
       },
-      request(request: CliAuthorityBrokerRequest) {
-        return dispatchCliAuthorityBrokerRequest(readyStore, request);
+      async request(request: CliAuthorityBrokerRequest) {
+        const response = await dispatchCliAuthorityBrokerRequest(readyStore, request);
+        if (request.type === "shutdown" && response.ok) {
+          triggerShutdown?.();
+        }
+        return response;
       },
       async close() {
         closing ??= (async () => {
           storeReady = false;
           const queue = ownerQueue(readyStore);
           queue.closed = true;
-          await Promise.all(queue.active);
+          if (queue.active.size > 0) {
+            let drainTimer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await Promise.race([
+                Promise.all(queue.active),
+                new Promise<void>((resolve) => {
+                  drainTimer = setTimeout(resolve, closeDrainTimeoutMs);
+                  drainTimer.unref?.();
+                }),
+              ]);
+            } finally {
+              if (drainTimer !== undefined) clearTimeout(drainTimer);
+            }
+          }
           for (const socket of sockets) socket.destroy();
+          // Remove metadata/health before releasing socket & ownership lock so a
+          // successor broker that takes over immediately cannot have its fresh files deleted.
+          removeFileIfPresent(options.metadataPath);
+          removeFileIfPresent(options.healthPath);
           if (server.listening) {
             await new Promise<void>((resolve, reject) => {
               server.close((error) => error ? reject(error) : resolve());
@@ -565,8 +625,6 @@ async function createBrokerHandle(
           // native 句柄还开着时抢到锁并 open。
           ownershipLock?.release();
           ownershipLock = undefined;
-          removeFileIfPresent(options.metadataPath);
-          removeFileIfPresent(options.healthPath);
         })().catch((error) => {
           // Retain ownership if native close fails. A retry must never construct
           // a second Level while the first may still hold native resources.
@@ -576,6 +634,16 @@ async function createBrokerHandle(
         return closing;
       },
     };
+    triggerShutdown = () => {
+      setImmediate(() => {
+        if (options.onShutdown) {
+          options.onShutdown();
+        } else {
+          void handle.close().catch(() => {});
+        }
+      });
+    };
+    return handle;
   } catch (error) {
     storeReady = false;
     // Constructor/open or metadata failures must not strand a listener or store.
@@ -626,6 +694,7 @@ function bindSocketRequestHandler(args: {
   socket: Socket;
   store: AuthorityStore;
   maxFrameChars?: number;
+  onShutdown?: () => void;
 }) {
   const maxFrameChars = args.maxFrameChars ?? MAX_BROKER_FRAME_CHARS;
   let buffer = "";
@@ -667,6 +736,9 @@ function bindSocketRequestHandler(args: {
       if (!args.socket.destroyed && args.socket.writable) {
         args.socket.write(`${JSON.stringify({ id: parsed.id, response })}\n`);
       }
+      if (response.ok && response.result.type === "shutdown") {
+        args.onShutdown?.();
+      }
       if (inFlight === 0 && !clientEnded) {
         args.socket.unref?.();
       }
@@ -687,6 +759,9 @@ function bindSocketRequestHandler(args: {
     inFlight -= 1;
     if (!args.socket.destroyed && args.socket.writable) {
       args.socket.end(`${JSON.stringify(response)}\n`);
+    }
+    if (response.ok && response.result.type === "shutdown") {
+      args.onShutdown?.();
     }
   };
 

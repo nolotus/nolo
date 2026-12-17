@@ -68,8 +68,10 @@ export default function AgentPublishDialog({
     setIsPublic(Boolean(agent.isPublic));
     setWhitelist(agent.whitelist ?? []);
     setIntroduction(agent.introduction ?? "");
-    setInputPrice(Number(agent.inputPrice) || 0);
-    setOutputPrice(Number(agent.outputPrice) || 0);
+    const rawInputPrice = Number(agent.inputPrice);
+    const rawOutputPrice = Number(agent.outputPrice);
+    setInputPrice(Number.isFinite(rawInputPrice) && rawInputPrice > 0 ? rawInputPrice : 0);
+    setOutputPrice(Number.isFinite(rawOutputPrice) && rawOutputPrice > 0 ? rawOutputPrice : 0);
   }, [agent, isOpen]);
 
   const preflightItems = useMemo<PreflightItem[]>(
@@ -118,7 +120,11 @@ export default function AgentPublishDialog({
       ? t("publish.preview.price", "输出 1M / {{price}} 积分", {
           price: outputPrice,
         })
-      : t("publish.preview.free", "免费使用");
+      : inputPrice > 0
+        ? t("publish.preview.inputPrice", "输入 1M / {{price}} 积分", {
+            price: inputPrice,
+          })
+        : t("publish.preview.free", "免费使用");
 
   const actions = (
     <>

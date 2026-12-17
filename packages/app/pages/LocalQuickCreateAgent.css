@@ -31,15 +31,6 @@
   backdrop-filter: blur(10px);
 }
 
-.local-quick-create__eyebrow {
-  margin: 0 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--primary, #6d7cff);
-}
-
 .local-quick-create__title {
   margin: 0 0 10px;
   font-size: clamp(26px, 4vw, 32px);
@@ -182,59 +173,10 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary, #6d7cff) 22%, transparent);
 }
 
-.local-quick-create__source-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.local-quick-create__source-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.local-quick-create__group-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--textTertiary, var(--textSecondary));
-}
-
 .local-quick-create__presets {
   display: grid;
   grid-template-columns: 1fr;
   gap: 8px;
-}
-
-.local-quick-create__presets--compact {
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 6px;
-}
-
-.local-quick-create__presets--compact .local-quick-create__preset {
-  grid-template-columns: 18px 1fr;
-  grid-template-rows: auto;
-  padding: 9px 10px;
-  border-radius: 12px;
-  row-gap: 0;
-}
-
-.local-quick-create__presets--compact .local-quick-create__preset svg {
-  grid-row: 1;
-  margin-top: 1px;
-}
-
-.local-quick-create__presets--compact .local-quick-create__preset-label {
-  font-size: 12.5px;
-  font-weight: 550;
-}
-
-.local-quick-create__presets--compact .local-quick-create__preset-hint {
-  grid-column: 1 / -1;
-  margin-top: 2px;
-  font-size: 11.5px;
 }
 
 .local-quick-create__preset {
@@ -277,12 +219,6 @@
   color: var(--primary, #6d7cff);
   background: color-mix(in srgb, var(--primary, #6d7cff) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--primary, #6d7cff) 28%, transparent);
-}
-
-.local-quick-create__preset-hint {
-  font-size: 12.5px;
-  color: var(--textSecondary);
-  line-height: 1.4;
 }
 
 .local-quick-create__preset:hover {
@@ -407,6 +343,67 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
+  color: var(--textSecondary);
+}
+
+.local-quick-create__adopt-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--primary, #6d7cff) 34%, var(--border, #333));
+  background: color-mix(in srgb, var(--primary, #6d7cff) 8%, var(--background, #000));
+}
+
+.local-quick-create__adopt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.local-quick-create__adopt-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.local-quick-create__auth-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.local-quick-create__auth-pill {
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #333);
+  background: color-mix(in srgb, var(--background, #000) 70%, transparent);
+  color: var(--textSecondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.local-quick-create__auth-pill:hover {
+  border-color: color-mix(in srgb, var(--primary, #6d7cff) 50%, var(--border, #333));
+  color: var(--text);
+}
+
+.local-quick-create__auth-pill.is-active {
+  border-color: color-mix(in srgb, var(--primary, #6d7cff) 80%, var(--border, #333));
+  background: color-mix(in srgb, var(--primary, #6d7cff) 16%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.local-quick-create__auth-desc {
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--textSecondary);
 }
 

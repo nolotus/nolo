@@ -189,15 +189,6 @@
           font-weight: 600;
         }
 
-        .agent__tags {
-          display: flex;
-          gap: var(--space-1);
-          flex-wrap: nowrap;
-          margin-top: 4px;
-          overflow: hidden;
-          min-height: 22px;
-        }
-
         .agent__tag {
           font-size: var(--fontSize-sm);
           padding: var(--space-1) var(--space-2);
@@ -260,10 +251,6 @@
           max-width: 220px;
           overflow: hidden;
           text-overflow: ellipsis;
-        }
-
-        .agent__tag--more {
-          color: var(--textTertiary);
         }
 
         /* 顶部操作区：与 more 按钮同宽（--control-md），保证桌面热区 ≥32px */
@@ -330,7 +317,7 @@
           background-image: none !important;
           color: var(--primary) !important;
           border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent) !important;
-          transition: all 0.2s ease !important;
+          transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease !important;
         }
         .agent:hover .agent__primary.btn-primary {
           border-color: color-mix(in srgb, var(--primary) 60%, transparent) !important;
@@ -344,34 +331,10 @@
           transform: translateY(-1px);
         }
 
-        /* 收藏按钮：固定 40x40，不悬浮 */
-        .agent__fav-btn {
-          width: 40px;
-          height: var(--control-md);
-          min-width: 40px;
-          border-radius: var(--radius-sm);
-          background: var(--surfaceInteractive, var(--backgroundTertiary));
-          box-shadow: inset 0 0 0 1px var(--borderSubtle);
-          border: none;
-          padding: 0;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--textTertiary);
-          transition: all 0.2s ease;
-          flex-shrink: 0;
-        }
-
-        .agent__fav-btn:hover {
-          background: var(--surfaceInteractiveHover, var(--background));
-          color: var(--primary);
-        }
-
         .agent-exit {
           opacity: 0;
           transform: scale(0.98);
-          transition: all 0.2s ease;
+          transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
         }
 
         /* 移动端：所有操作按钮常显 */
@@ -413,11 +376,6 @@
             font-size: var(--fontSize-base) !important;
             width: auto !important;
             padding: 0 24px !important;
-          }
-          .agent__fav-btn {
-            width: 48px;
-            min-width: 48px;
-            height: 48px;
           }
         }
       

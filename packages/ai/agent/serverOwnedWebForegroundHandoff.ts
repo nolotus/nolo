@@ -1,3 +1,4 @@
+import { waitForAbortableDelay } from "core/abortableDelay";
 import type { Message } from "chat/messages/types";
 
 function normalizeComparableText(value: unknown): string {
@@ -108,12 +109,20 @@ export async function waitForNewCanonicalAssistant(args: {
   expectedAgentKey?: string;
   timeoutMs?: number;
   pollMs?: number;
+  signal?: AbortSignal;
 }): Promise<Message | null> {
-  const timeoutMs = Math.max(0, args.timeoutMs ?? 5_000);
-  const pollMs = Math.max(1, args.pollMs ?? 25);
+  const timeoutMs =
+    typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)
+      ? Math.max(0, args.timeoutMs)
+      : 5_000;
+  const pollMs =
+    typeof args.pollMs === "number" && Number.isFinite(args.pollMs)
+      ? Math.max(1, args.pollMs)
+      : 25;
   const deadline = Date.now() + timeoutMs;
 
   while (true) {
+    if (args.signal?.aborted) return null;
     const canonical = findNewCanonicalAssistant(
       args.readMessages(),
       args.initialMessageIds,
@@ -123,7 +132,12 @@ export async function waitForNewCanonicalAssistant(args: {
       args.expectedAgentKey,
     );
     if (canonical) return canonical;
-    if (Date.now() >= deadline) return null;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return null;
+    try {
+      await waitForAbortableDelay(Math.min(pollMs, remainingMs), args.signal);
+    } catch {
+      return null;
+    }
   }
 }

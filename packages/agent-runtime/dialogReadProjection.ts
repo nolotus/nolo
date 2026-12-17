@@ -148,8 +148,9 @@ export function estimateJsonChars(value: unknown, depth = 0): number {
 }
 
 function truncateHead(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(1, maxChars))}${FIELD_TRUNCATION_MARKER} +${text.length - maxChars} chars]`;
+  const cap = Number.isFinite(maxChars) && maxChars >= 1 ? Math.floor(maxChars) : 1;
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}${FIELD_TRUNCATION_MARKER} +${text.length - cap} chars]`;
 }
 
 function boundValueDeep(
@@ -589,7 +590,7 @@ export function createStreamingDialogReadProjector(
 ): StreamingDialogReadProjector {
   const budget = resolveBudget(options);
   const maxMetaChars = Math.min(budget.maxMetaChars, Math.floor(budget.maxResponseChars / 2));
-  const limit = typeof budget.maxMessages === "number" && budget.maxMessages > 0
+  const limit = typeof budget.maxMessages === "number" && Number.isFinite(budget.maxMessages) && budget.maxMessages > 0
     ? Math.floor(budget.maxMessages)
     : undefined;
 
@@ -714,7 +715,7 @@ export function createNewestFirstStreamingProjector(
 ): NewestFirstStreamingProjector {
   const budget = resolveBudget(options);
   const maxMetaChars = Math.min(budget.maxMetaChars, Math.floor(budget.maxResponseChars / 2));
-  const limit = typeof budget.maxMessages === "number" && budget.maxMessages > 0
+  const limit = typeof budget.maxMessages === "number" && Number.isFinite(budget.maxMessages) && budget.maxMessages > 0
     ? Math.floor(budget.maxMessages)
     : undefined;
   const messagesBudget = Math.max(

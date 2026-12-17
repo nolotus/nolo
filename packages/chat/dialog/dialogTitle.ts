@@ -168,15 +168,33 @@ const stripTitleFormatting = (value: string): string =>
     .replace(TRAILING_TITLE_PUNCTUATION_RE, "")
     .trim();
 
+const isClauseSeparatorColon = (line: string, index: number): boolean => {
+  const ch = line[index];
+  if (ch === "：") return true;
+  if (ch !== ":") return false;
+  const prev = line[index - 1] ?? "";
+  const next = line[index + 1] ?? "";
+  // Do not split URI schemes (`https://`, `http://`, `file://`, `ws://`, etc.)
+  if (line.slice(index, index + 3) === "://") return false;
+  // Do not split double colons (`std::vector`, IPv6 `::1`)
+  if (prev === ":" || next === ":") return false;
+  // Do not split Windows drive paths (`C:\...` or `C:/...`)
+  if ((next === "\\" || next === "/") && /[A-Za-z]/.test(prev)) {
+    return false;
+  }
+  // Do not split times (`16:47`) or host:port (`localhost:3000`, `127.0.0.1:8080`, `[::1]:3000`)
+  if (/\d/.test(next) && /[A-Za-z0-9\]]/.test(prev)) {
+    return false;
+  }
+  return true;
+};
+
 const pickLeadingClause = (value: string): string => {
   const firstLine = toSingleLine(value);
   if (!firstLine) return "";
 
-  const separatorIndexes = [firstLine.indexOf("："), firstLine.indexOf(":")]
-    .filter((index) => index > 0)
-    .sort((left, right) => left - right);
-
-  for (const index of separatorIndexes) {
+  for (let index = 1; index < firstLine.length; index += 1) {
+    if (!isClauseSeparatorColon(firstLine, index)) continue;
     const clause = firstLine.slice(0, index).trim();
     if (clause.length >= 4) return clause;
   }

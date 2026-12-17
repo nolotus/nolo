@@ -96,8 +96,3 @@ export async function updateDocFunc(
         throw new Error(`更新页面失败：${toErrorMessage(error)}`);
     }
 }
-// ── 向后兼容别名（旧名 updatePage / update_page）────────────────────────────
-/** @deprecated 使用 updateDocFunctionSchema */
-export const updatePageFunctionSchema = updateDocFunctionSchema;
-/** @deprecated 使用 updateDocFunc */
-export const updatePageFunc = updateDocFunc;

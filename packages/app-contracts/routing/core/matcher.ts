@@ -15,6 +15,7 @@ type CompiledRouteNode<
   isPathless: boolean;
   isCatchAllWildcard: boolean;
   hasMidWildcard: boolean;
+  hasIndexDescendant: boolean;
   score: number;
   order: number;
   children: CompiledChildIndex<TElement, TRoute> | null;
@@ -95,12 +96,19 @@ function compileNode<TElement, TRoute extends RouteObject<TElement>>(
       ? compileChildren(route.children as unknown as readonly TRoute[])
       : null;
 
+  const hasIndexDescendant = Boolean(
+    route.index ||
+      children?.indexChild !== null && children !== null ||
+      children?.dynamicOrPathless.some((child) => child.isPathless && child.hasIndexDescendant),
+  );
+
   return {
     route,
     segments,
     isPathless,
     isCatchAllWildcard,
     hasMidWildcard,
+    hasIndexDescendant,
     score: scoreRoutePath(parts),
     order,
     children,
@@ -126,6 +134,9 @@ function compileChildren<TElement, TRoute extends RouteObject<TElement>>(
     const node = compileNode(routes[i], i);
     if (routes[i].index && indexChild === null) {
       indexChild = node;
+    }
+    if (routes[i].index) {
+      continue;
     }
     if (node.isCatchAllWildcard) {
       wildcards.push(node);
@@ -261,7 +272,7 @@ function matchNode<TElement, TRoute extends RouteObject<TElement>>(
           params = cloneParams(parentParams);
           cloned = true;
         }
-        params[part.name] = decodePathParam(seg);
+        setParam(params, part.name, decodePathParam(seg));
       }
     }
     if (!matchedAll) {
@@ -362,11 +373,22 @@ function matchNode<TElement, TRoute extends RouteObject<TElement>>(
   }
 
   if (remainingAfter === 0) {
-    if (childIndex !== null && childIndex.indexChild !== null) {
-      return [
-        currentMatch,
-        { route: childIndex.indexChild.route, params, pathnameBase },
-      ];
+    if (childIndex !== null) {
+      if (childIndex.indexChild !== null) {
+        return [
+          currentMatch,
+          { route: childIndex.indexChild.route, params, pathnameBase },
+        ];
+      }
+      for (let i = 0; i < childIndex.dynamicOrPathless.length; i++) {
+        const candidate = childIndex.dynamicOrPathless[i];
+        if (!candidate.isPathless || !candidate.hasIndexDescendant) continue;
+        const childResult = matchNode(candidate, segments, nextOffset, params, pathnameBase);
+        if (childResult !== null) {
+          childResult.unshift(currentMatch);
+          return childResult;
+        }
+      }
     }
     return [currentMatch];
   }
@@ -404,6 +426,15 @@ function joinSlice(segments: string[], start: number, end: number): string {
 
 function cloneParams(params: Record<string, string>): Record<string, string> {
   return params === EMPTY_PARAMS ? {} : { ...params };
+}
+
+function setParam(params: Record<string, string>, key: string, value: string): void {
+  Object.defineProperty(params, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function decodePathParam(value: string): string {

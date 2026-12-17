@@ -14,6 +14,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { useToken } from "identity";
 import { useNavigate } from "app-contracts/routing";
+import { formatMachinePlatformLabel } from "core/machinePlatformLabel";
 import { asOptionalTrimmedString } from "core/optionalString";
 import { isRecord } from "core/isRecord";
 import { Popover } from "render/web/ui/Popover";
@@ -95,6 +96,7 @@ export const QuickChatRuntimeSelector: React.FC<
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     setIsLoadingMachines(true);
     setMachinesError(null);
 
@@ -102,6 +104,7 @@ export const QuickChatRuntimeSelector: React.FC<
       try {
         const res = await fetch(`${server}/api/machines`, {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
         if (!res.ok) {
           if (!cancelled) {
@@ -132,6 +135,7 @@ export const QuickChatRuntimeSelector: React.FC<
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [server, token, reloadToken]);
 
@@ -150,11 +154,12 @@ export const QuickChatRuntimeSelector: React.FC<
 
   const triggerLabel = useMemo(() => {
     if (activeTarget.kind === "machine") {
-      return (
+      const baseLabel =
         currentMachine?.name ||
         activeTarget.machineId ||
-        t("quickChat.runtime.machine", "远程机器")
-      );
+        t("quickChat.runtime.machine", "远程机器");
+      const osLabel = formatMachinePlatformLabel(currentMachine?.platform);
+      return osLabel ? `${baseLabel} · ${osLabel}` : baseLabel;
     }
     return t("quickChat.runtime.server", "服务器（默认）");
   }, [activeTarget, currentMachine, t]);
@@ -294,6 +299,7 @@ export const QuickChatRuntimeSelector: React.FC<
                 activeTarget.kind === "machine" &&
                 activeTarget.machineId === m.machineId;
               const machineLabel = m.name || m.machineId;
+              const osLabel = formatMachinePlatformLabel(m.platform);
               return (
                 <li key={m.machineId} role="none">
                   <button
@@ -318,7 +324,7 @@ export const QuickChatRuntimeSelector: React.FC<
                       </span>
                       <span {...stylex.props(apStyles.itemIntro)}>
                         {t("quickChat.runtime.onlineMachine", "在线设备")}{" "}
-                        · {m.platform || m.machineId}
+                        · {osLabel || m.machineId}
                       </span>
                     </span>
                     {isSelected && (

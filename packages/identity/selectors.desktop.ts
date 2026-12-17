@@ -15,8 +15,7 @@ import { LOCAL_USER, LOCAL_USER_ID } from "./localUser";
 
 export const selectIdentityUserId = (state: unknown): string | undefined => {
   const snapshot = getSessionSnapshotForState(state);
-  if (snapshot) return snapshot.activeAccountId ?? undefined;
-  return LOCAL_USER_ID;
+  return snapshot ? snapshot.activeAccountId ?? undefined : LOCAL_USER_ID;
 };
 
 export const selectIdentityToken = (
@@ -24,23 +23,15 @@ export const selectIdentityToken = (
 ): string | null | undefined =>
   getSessionSnapshotForState(state)?.activeToken ?? undefined;
 
-export const selectIdentityIsLoggedIn = (state: unknown): boolean => {
-  const snapshot = getSessionSnapshotForState(state);
-  return Boolean(snapshot?.activeAccountId && snapshot.activeToken);
-};
+export const selectIdentityIsLoggedIn = (state: unknown): boolean =>
+  identityFromSessionSnapshot(getSessionSnapshotForState(state)).isLoggedIn;
 
 export const selectIdentityIsInitialized = (state: unknown): boolean =>
   getSessionSnapshotForState(state)?.initialized ?? false;
 
 export const selectIdentityUser = (state: unknown): IdentityUser | null => {
   const snapshot = getSessionSnapshotForState(state);
-  if (snapshot) {
-    const active = snapshot.accounts.find(
-      (account) => account.userId === snapshot.activeAccountId
-    );
-    return (active as IdentityUser | null) ?? null;
-  }
-  return LOCAL_USER;
+  return snapshot ? identityFromSessionSnapshot(snapshot).currentUser : LOCAL_USER;
 };
 
 export const selectIdentityUserBalance = (state: unknown): number | undefined =>

@@ -8,8 +8,6 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 export const LOCAL_FIRST_ONBOARDING_DISMISSED_KEY =
   "nolo.localFirst.onboarding.dismissed";
 
-export type SyncOnboardingStorage = Pick<Storage, "getItem" | "setItem">;
-
 export type AsyncOnboardingStorage = {
   getItem(key: string): string | null | Promise<string | null>;
   setItem(key: string, value: string): void | Promise<void>;

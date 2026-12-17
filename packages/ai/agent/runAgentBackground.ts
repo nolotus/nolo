@@ -215,44 +215,56 @@ export async function listenToDialogEvents(
     const parseSSE = createSSEParser();
 
     return new Promise<RunAgentBackgroundResult>((resolve, reject) => {
+        const handleEvents = (events: any[]): boolean => {
+            for (const event of events) {
+                if (!event || typeof event !== "object") continue;
+                const eventId = event.msgId ?? event.messageId;
+                if (typeof eventId === "string" && eventId) cursor.value = eventId;
+                const type = event.type as string;
+
+                if (type === "status") {
+                    onStatusChange?.(event.status as DialogStatus);
+                } else if (type === "done") {
+                    const result = {
+                        dialogId,
+                        content: event.content as string | undefined,
+                        usage: event.usage,
+                    };
+                    onStatusChange?.("done");
+                    onDone?.(result);
+                    reader.cancel().catch(() => { });
+                    resolve(result);
+                    return true;
+                } else if (type === "failed") {
+                    const errMsg = (event.error as string) ?? "未知错误";
+                    onStatusChange?.("failed");
+                    onFailed?.(errMsg);
+                    reader.cancel().catch(() => { });
+                    const err = new Error(errMsg);
+                    err.name = "AgentRunFailedError";
+                    reject(err);
+                    return true;
+                }
+            }
+            return false;
+        };
+
         const processStream = async () => {
             try {
                 while (true) {
                     const { done, value } = await reader.read();
-                    if (done) break;
+                    if (done) {
+                        const tail = decoder.decode();
+                        const tailEvents = [
+                            ...(tail ? parseSSE(tail) : []),
+                            ...parseSSE.flush(),
+                        ];
+                        if (handleEvents(tailEvents)) return;
+                        break;
+                    }
 
                     const chunk = decoder.decode(value, { stream: true });
-                    const events = parseSSE(chunk);
-
-                    for (const event of events) {
-                        const eventId = event.msgId ?? event.messageId;
-                        if (typeof eventId === "string" && eventId) cursor.value = eventId;
-                        const type = event.type as string;
-
-                        if (type === "status") {
-                            onStatusChange?.(event.status as DialogStatus);
-                        } else if (type === "done") {
-                            const result = {
-                                dialogId,
-                                content: event.content as string | undefined,
-                                usage: event.usage,
-                            };
-                            onStatusChange?.("done");
-                            onDone?.(result);
-                            reader.cancel().catch(() => { });
-                            resolve(result);
-                            return;
-                        } else if (type === "failed") {
-                            const errMsg = (event.error as string) ?? "未知错误";
-                            onStatusChange?.("failed");
-                            onFailed?.(errMsg);
-                            reader.cancel().catch(() => { });
-                            const err = new Error(errMsg);
-                            err.name = "AgentRunFailedError";
-                            reject(err);
-                            return;
-                        }
-                    }
+                    if (handleEvents(parseSSE(chunk))) return;
                 }
                 // 流正常关闭但未收到 done/failed（服务重启等），标记可重试
                 const err = createRetryableError("事件流意外关闭");

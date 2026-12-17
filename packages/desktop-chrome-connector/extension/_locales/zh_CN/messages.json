@@ -39,6 +39,17 @@
   "popupExtensionVersion": {
     "message": "扩展版本"
   },
+  "popupSessionTrust": {
+    "message": "本次会话信任生效中：$COUNT$ 个站点控件不会再重复确认，关闭浏览器后失效。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupRevokeTrust": {
+    "message": "撤销会话信任"
+  },
   "popupPrivacy": {
     "message": "页面读取与操作都通过本机的 Nolo 应用进行。绝不读取 Cookie、密码或 profile 数据库。"
   },
@@ -111,6 +122,9 @@
   },
   "approveCancel": {
     "message": "取消"
+  },
+  "approveTrustSession": {
+    "message": "本次浏览器会话内信任此站点（同一控件不再重复确认）"
   },
   "approveAllow": {
     "message": "允许一次"

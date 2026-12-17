@@ -104,14 +104,18 @@ export function mapLiveSharePassToSharedObject(
     };
   }
 
-  if (delivery.kind === "app" && delivery.runtimePath) {
+  if (delivery.kind === "app" && typeof delivery.runtimePath === "string") {
+    const runtimePath = delivery.runtimePath.trim();
+    if (!runtimePath.startsWith("/") || runtimePath.startsWith("//") || /[\x00-\x1f\x7f]/.test(runtimePath)) {
+      return null;
+    }
     const base = typeof origin === "string" ? origin.replace(/\/+$/, "") : "";
     return {
       type: DataType.APP,
       version: 2,
       data: {
         appId: delivery.targetId,
-        url: base ? `${base}${delivery.runtimePath}` : delivery.runtimePath,
+        url: base ? `${base}${runtimePath}` : runtimePath,
       },
       meta: {
         authorId: "",

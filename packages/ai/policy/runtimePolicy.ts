@@ -7,11 +7,9 @@ import type {
   SpaceContextLevel,
   TonePreset,
   ToneResolutionMode,
-  UserPreferenceProfile,
 } from "./types";
 import {
   DEFAULT_AGENT_BASE_POLICY,
-  DEFAULT_USER_PREFERENCE_PROFILE,
 } from "./types";
 
 export type CaptureIntent = "none" | "possible" | "strong";
@@ -121,33 +119,6 @@ export const resolveAgentBasePolicy = (agentConfig?: Agent | any): AgentBasePoli
     selfEvolutionMode: normalizeSelfEvolutionMode(
       raw?.selfEvolutionMode,
       DEFAULT_AGENT_BASE_POLICY.selfEvolutionMode,
-    ),
-  };
-};
-
-export const resolveUserPreferenceProfile = (
-  settingsRecord?: Record<string, any> | null,
-): UserPreferenceProfile => {
-  const fallbackSpaceLevel =
-    settingsRecord?.enableReadCurrentSpace === false
-      ? 1
-      : DEFAULT_USER_PREFERENCE_PROFILE.spaceContextLevel;
-
-  return {
-    version: 1,
-    tone: {
-      preset: normalizeTonePreset(
-        settingsRecord?.userTonePreset,
-        DEFAULT_USER_PREFERENCE_PROFILE.tone?.preset ?? "default",
-      ),
-    },
-    knowledgeCaptureLevel: clampLevel(
-      settingsRecord?.knowledgeCaptureLevel,
-      DEFAULT_USER_PREFERENCE_PROFILE.knowledgeCaptureLevel,
-    ),
-    spaceContextLevel: clampLevel(
-      settingsRecord?.spaceContextLevel,
-      fallbackSpaceLevel,
     ),
   };
 };
@@ -347,32 +318,6 @@ export const inferAgentSpaceNeed = (agentConfig?: Agent | any): SpaceNeed => {
   return "light";
 };
 
-const maxReadCallsPerTurnByLevel = (
-  level: SpaceContextLevel,
-  need: SpaceNeed,
-): number => {
-  if (need === "deep") {
-    return { 1: 3, 2: 4, 3: 6, 4: 8 }[level];
-  }
-  if (need === "light") {
-    return { 1: 1, 2: 2, 3: 3, 4: 4 }[level];
-  }
-  return { 1: 0, 2: 0, 3: 1, 4: 2 }[level];
-};
-
-const maxReadCallsPerDialogByLevel = (
-  level: SpaceContextLevel,
-  need: SpaceNeed,
-): number => {
-  if (need === "deep") {
-    return { 1: 6, 2: 10, 3: 16, 4: 24 }[level];
-  }
-  if (need === "light") {
-    return { 1: 2, 2: 3, 3: 4, 4: 6 }[level];
-  }
-  return { 1: 0, 2: 0, 3: 2, 4: 4 }[level];
-};
-
 const preloadSummaryCountByLevel = (level: SpaceContextLevel): number =>
   ({ 1: 0, 2: 0, 3: 8, 4: 16 }[level]);
 
@@ -400,14 +345,12 @@ export const resolveRuntimePolicy = (params: {
   const explicitCaptureRequest = false;
   const explicitSpaceRequest = userSpaceNeed !== "none";
 
-  const currentAutoCreates = Math.max(
-    0,
-    Number(dialogPolicyState?.autoKnowledgeCaptureCount ?? 0),
-  );
-  const currentAutoReads = Math.max(
-    0,
-    Number(dialogPolicyState?.autoSpaceReadCount ?? 0),
-  );
+  const toNonNegativeCount = (value: unknown): number => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, n) : 0;
+  };
+  const currentAutoCreates = toNonNegativeCount(dialogPolicyState?.autoKnowledgeCaptureCount);
+  const currentAutoReads = toNonNegativeCount(dialogPolicyState?.autoSpaceReadCount);
 
   const knowledgeMode: KnowledgeCaptureMode = explicitCaptureRequest ? "auto" : "ask";
 

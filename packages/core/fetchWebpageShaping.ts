@@ -23,10 +23,11 @@ export const FETCH_WEBPAGE_REQUEST_HEADERS = {
 
 /** Strip script/style/tags and collapse whitespace so the model gets prose. */
 export function cleanHtmlForAI(html: string): string {
+  if (typeof html !== "string") return "";
   return compactWhitespace(
     html
-      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
+      .replace(/<script\b[^<]*(?:(?!<\/script\s*>)<[^<]*)*<\/script\s*>/gi, "")
+      .replace(/<style\b[^<]*(?:(?!<\/style\s*>)<[^<]*)*<\/style\s*>/gi, "")
       .replace(/<[^>]*>/g, " "),
   );
 }
@@ -45,9 +46,11 @@ export function shapeFetchWebpageContent(args: {
   contentType: string;
   markdownTokens: string | null;
 } {
-  const cleanedContent = args.contentType.includes("text/markdown")
-    ? args.content.trim()
-    : cleanHtmlForAI(args.content);
+  const contentType = typeof args.contentType === "string" ? args.contentType : "";
+  const rawContent = typeof args.content === "string" ? args.content : "";
+  const cleanedContent = contentType.toLowerCase().includes("text/markdown")
+    ? rawContent.trim()
+    : cleanHtmlForAI(rawContent);
 
   const preview =
     cleanedContent.length > FETCH_WEBPAGE_PREVIEW_LENGTH
@@ -63,7 +66,7 @@ export function shapeFetchWebpageContent(args: {
   return {
     preview,
     fullContent,
-    contentType: args.contentType,
+    contentType,
     markdownTokens: args.markdownTokens ?? null,
   };
 }

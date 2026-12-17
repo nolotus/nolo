@@ -14,7 +14,7 @@
  *    invalidate the binding fail-closed.
  */
 
-export const ALLOWED_PREPARE_ACTIONS = Object.freeze(["click", "type", "press"]);
+const ALLOWED_PREPARE_ACTIONS = Object.freeze(["click", "type", "press"]);
 
 /**
  * Sanitizes an error message so it never echoes URL query parameters, hashes, or secret inputs.
@@ -133,13 +133,15 @@ export function createPreparedActionStore(options = {}) {
   }
 
   function save(record) {
-    prune();
     const id = record.prepareId;
+    const createdAt = now();
+    store.delete(id);
     store.set(id, {
       ...record,
-      createdAt: now(),
-      expiresAt: now() + ttlMs,
+      createdAt,
+      expiresAt: createdAt + ttlMs,
     });
+    prune();
     return id;
   }
 

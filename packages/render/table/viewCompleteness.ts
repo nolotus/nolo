@@ -20,7 +20,10 @@ export interface ViewCompletenessInput {
 export function computeViewCompleteness(
   input: ViewCompletenessInput,
 ): TableDataCompleteness {
-  const sampledRowCount = Math.max(0, Math.floor(input.sampledRowCount));
+  const sampledRowCount =
+    typeof input.sampledRowCount === "number" && Number.isFinite(input.sampledRowCount)
+      ? Math.max(0, Math.floor(input.sampledRowCount))
+      : 0;
   const totalRowCount =
     typeof input.totalRowCount === "number" && Number.isFinite(input.totalRowCount)
       ? Math.max(0, Math.floor(input.totalRowCount))

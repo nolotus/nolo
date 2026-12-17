@@ -3,6 +3,7 @@ import { createPlainAsyncThunk as createAsyncThunk } from "core/plainAsyncThunk"
 import { extractCustomId } from "core/prefix";
 import { DialogConfig } from "app-contracts/types";
 import { selectById } from "database/dbSlice";
+import { getActiveDialogAgentId } from "../dialogAgents";
 import { createDialog } from "../dialogSlice";
 import { updateDialogSummaryAction } from "./updateDialogSummaryAction";
 
@@ -18,7 +19,7 @@ export const runCompactDialogAndForkAction = async (
   const dialogConfig = selectById(state, dialogKey) as DialogConfig | null;
   const preFetchedMessages = selectAllMsgs(state, dialogId);
 
-  const nextAgentKey = dialogConfig?.agentKeys?.[0];
+  const nextAgentKey = getActiveDialogAgentId(dialogConfig);
   if (!nextAgentKey) {
     throw new Error("Cannot compact a dialog without a primary agent.");
   }

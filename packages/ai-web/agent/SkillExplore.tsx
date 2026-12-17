@@ -1,4 +1,5 @@
-import { useEnabledSkills, useUserPreferencesActions, useUserPreferencesSession } from "app/settings/userPreferencesStore";
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
+import { useEnabledSkills, useLastWriteFailure, useUserPreferencesActions, useUserPreferencesSession } from "app/settings/userPreferencesStore";
 import React, {
   useId,
   useMemo,
@@ -23,12 +24,9 @@ import {
   ShieldCheck as LuShieldCheck,
   FileText as LuFileText,
 } from "lucide-react";
-import { useAppSelector } from "app/store";
-import { useLastWriteFailure } from "app/settings/userPreferencesStore";
 import { isAccountOnDemandWorkflowSkill } from "ai/skills/userSkills";
 import type { BuiltinSkillEntry } from "ai/skills/builtinSkillRegistry";
 import {
-  filterBuiltinSkills,
   getBuiltinSkillDirectory,
   getVisibleSkillDirectory,
   getSkillDependencies,
@@ -41,6 +39,17 @@ import {
 } from "./skillExploreDirectory";
 // 复用仓库既有模态焦点陷阱原语（与 render/web/ui/modal 同源），避免另造一套
 import { BaseModal } from "render/web/ui/modal/BaseModal";
+// Phase 2B：一等技能包（云端）与既有内置/可选技能同页并列展示，
+// 入口与详情体系仍是本页既有的一套（不新建平行页面）。
+import { useToken } from "identity";
+import { useCurrentServer } from "app-contracts/storeRuntimeServer";
+import { SkillPackageSection, type SkillPackagesState } from "./SkillPackageSection";
+import { SkillPackageDetailModal, type SkillPackageModalMode } from "./SkillPackageDetailModal";
+import {
+  listSkillPackages,
+  sortSkillPackages,
+  type SkillPackageSummary,
+} from "./skillPackageWebClient";
 import "./SkillExplore.css";
 
 // 纯提示推荐 Skill 来源映射（按通用规范提供上游链接，在详情面板展示）
@@ -1082,6 +1091,7 @@ const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
 };
 
 export const SkillExplore: React.FC = () => {
+  useRouteStylesheet("explore.css");
   const { t } = useTranslation();
   const preferences = useUserPreferencesActions();
   const [query, setQuery] = useState("");
@@ -1106,9 +1116,92 @@ export const SkillExplore: React.FC = () => {
   // 详情弹窗状态
   const [activeDetailEntry, setActiveDetailEntry] = useState<BuiltinSkillEntry | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+
+  // —— Phase 2B：云端一等技能包（与内置技能并列，不替代）——
+  const authToken = useToken();
+  const runtimeServer = useCurrentServer();
+  const serverOrigin = useMemo(
+    () => (typeof runtimeServer === "string" ? runtimeServer.replace(/\/+$/, "") : ""),
+    [runtimeServer],
+  );
+  const [packages, setPackages] = useState<SkillPackageSummary[]>([]);
+  const [packagesState, setPackagesState] = useState<SkillPackagesState>("idle");
+  const [packageModal, setPackageModal] = useState<{
+    open: boolean;
+    mode: SkillPackageModalMode;
+    slug: string | null;
+    summary: SkillPackageSummary | null;
+  }>({ open: false, mode: "view", slug: null, summary: null });
+  // 跨账号异步守卫：技能包列表请求的回包只在同一 epoch 内生效
+  const packageEpochRef = useRef(0);
+
+  const loadPackages = useCallback(async () => {
+    const epoch = packageEpochRef.current + 1;
+    packageEpochRef.current = epoch;
+    const token = typeof authToken === "string" ? authToken : "";
+    if (!token) {
+      setPackages([]);
+      setPackagesState("unauthenticated");
+      return;
+    }
+    setPackagesState((prev) => (prev === "ready" ? "ready" : "loading"));
+    const result = await listSkillPackages({ serverOrigin, token });
+    if (packageEpochRef.current !== epoch) return;
+    if (!result.ok) {
+      // 优雅降级：接口不可用/未登录都不影响旧版技能列表
+      setPackages([]);
+      setPackagesState(
+        result.failure.kind === "unauthenticated"
+          ? "unauthenticated"
+          : result.failure.kind === "unavailable"
+            ? "unavailable"
+            : "error",
+      );
+      return;
+    }
+    setPackages(result.value);
+    setPackagesState("ready");
+  }, [authToken, serverOrigin]);
+
+  useEffect(() => {
+    void loadPackages();
+  }, [loadPackages]);
+
+  const handleOpenPackage = useCallback(
+    (summary: SkillPackageSummary, triggerEl: HTMLElement | null) => {
+      try {
+        triggerEl?.focus({ preventScroll: true });
+      } catch {
+        // 触发元素不可聚焦时忽略
+      }
+      setPackageModal({ open: true, mode: "view", slug: summary.slug, summary });
+    },
+    [],
+  );
+
+  const handleOpenCreatePackage = useCallback(() => {
+    setPackageModal({ open: true, mode: "create", slug: null, summary: null });
+  }, []);
+
+  const handleClosePackageModal = useCallback(() => {
+    setPackageModal((prev) => ({ ...prev, open: false }));
+  }, []);
+
+  const handlePackageSaved = useCallback((summary: SkillPackageSummary) => {
+    setPackages((prev) => sortSkillPackages([...prev.filter((p) => p.slug !== summary.slug), summary]));
+    setPackagesState("ready");
+    // 新建成功后切到该包的只读详情：用户能立刻看到刚落到云端的内容
+    setPackageModal((prev) =>
+      prev.open && prev.mode === "create"
+        ? { open: true, mode: "view", slug: summary.slug, summary }
+        : prev,
+    );
+  }, []);
+
   // 背景区域（弹窗之外的内容）：打开详情时隔离
   const backgroundRef = useRef<HTMLDivElement>(null);
-  const isDetailOpen = detailOpen;
+  // 两套弹窗（内置技能详情 / 技能包详情）共用同一层背景隔离
+  const isDetailOpen = detailOpen || packageModal.open;
 
   useLayoutEffect(() => {
     currentAccountRef.current = userId ?? null;
@@ -1423,6 +1516,19 @@ export const SkillExplore: React.FC = () => {
         </div>
       )}
 
+      {/* 云端一等技能包：与内置技能并列的一套入口/详情体系，不另起页面 */}
+      {packagesState !== "idle" && (
+        <SkillPackageSection
+          packages={packages}
+          state={packagesState}
+          query={query}
+          canCreate={typeof authToken === "string" && Boolean(authToken)}
+          onCreate={handleOpenCreatePackage}
+          onRefresh={() => void loadPackages()}
+          onOpen={handleOpenPackage}
+        />
+      )}
+
       {/* 目录全量网格 */}
       <div
         className="skill-explore__catalog-section"
@@ -1529,6 +1635,18 @@ export const SkillExplore: React.FC = () => {
         }
         onClose={handleCloseDetail}
         onSelectAnotherSkill={(next) => setActiveDetailEntry(next)}
+      />
+
+      {/* 技能包详情（多文件只读查看 / 纯文本新建与编辑） */}
+      <SkillPackageDetailModal
+        isOpen={packageModal.open}
+        mode={packageModal.mode}
+        slug={packageModal.slug}
+        initialSummary={packageModal.summary}
+        serverOrigin={serverOrigin}
+        token={authToken}
+        onClose={handleClosePackageModal}
+        onSaved={handlePackageSaved}
       />
     </section>
   );

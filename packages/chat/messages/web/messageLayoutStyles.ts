@@ -1,10 +1,5 @@
 import * as stylex from "@stylexjs/stylex";
 
-const emptyContentPulse = stylex.keyframes({
-  "0%, 100%": { opacity: 0.4 },
-  "50%": { opacity: 0.85 },
-});
-
 const cursorBlink = stylex.keyframes({
   "0%, 100%": { opacity: 1 },
   "50%": { opacity: 0 },
@@ -173,35 +168,6 @@ export const messageLayoutStyles = stylex.create({
     width: "fit-content",
     maxWidth: "min(720px, 85%)",
   },
-  msgImages: {
-    display: "flex",
-    flexWrap: "wrap",
-    gap: 6,
-    marginBottom: 6,
-  },
-  msgImageWrap: {
-    position: "relative",
-    display: "inline-block",
-    borderRadius: "var(--radius-sm)",
-    overflow: "hidden",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-    backgroundColor: "var(--surfaceInset, var(--backgroundSecondary))",
-  },
-  msgImage: {
-    display: "block",
-    maxWidth: 240,
-    maxHeight: 180,
-    width: "auto",
-    height: "auto",
-    objectFit: "cover",
-    cursor: "pointer",
-    transition: "opacity 0.15s ease",
-    ":hover": {
-      opacity: 0.9,
-    },
-  },
   msgInnerMobile: {
     display: "flex",
     flexDirection: "column",
@@ -239,60 +205,6 @@ export const messageLayoutStyles = stylex.create({
   msgContent: {
     minWidth: 0,
   },
-  emptyContent: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 0,
-    paddingRight: 0,
-    width: "100%",
-    maxWidth: 320,
-  },
-  emptyContentLine: {
-    height: 12,
-    borderRadius: 4,
-    backgroundColor: "color-mix(in srgb, var(--textMuted, var(--textSecondary)) 18%, transparent)",
-    animationName: emptyContentPulse,
-    animationDuration: "1.4s",
-    animationTimingFunction: "ease-in-out",
-    animationIterationCount: "infinite",
-  },
-  emptyContentLineShort: {
-    width: "60%",
-  },
-  imageGenerationWaitCard: {
-    padding: 12,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderMuted, var(--borderLight))",
-    borderRadius: "var(--radius-sm)",
-    backgroundColor: "var(--surfaceInset, var(--surfaceRaised, var(--backgroundSecondary)))",
-    marginBottom: 8,
-  },
-  imageGenerationWaitCardTitle: {
-    fontSize: "var(--fontSize-sm)",
-    fontWeight: 600,
-    color: "var(--textPrimary)",
-    marginBottom: 4,
-  },
-  imageGenerationWaitCardMeta: {
-    fontSize: "var(--fontSize-xs)",
-    color: "var(--textMuted, var(--textSecondary))",
-    display: "flex",
-    gap: 8,
-  },
-  imageGenerationWaitCardHint: {
-    fontSize: "var(--fontSize-xs)",
-    color: "var(--textTertiary)",
-    marginTop: 4,
-  },
-  msgRetryProgress: {
-    fontSize: "var(--fontSize-xs)",
-    color: "var(--textTertiary)",
-    marginTop: 4,
-  },
   messageText: {
     wordBreak: "break-word",
     overflowWrap: "anywhere",
@@ -310,9 +222,6 @@ export const messageLayoutStyles = stylex.create({
     lineHeight: "var(--leading-relaxed, 1.6)",
     color: "currentColor",
   },
-  msgCollapsed: {
-    display: "none",
-  },
   streamingMessageText: {
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
@@ -320,9 +229,6 @@ export const messageLayoutStyles = stylex.create({
     fontSize: "var(--fontSize-base, 14px)",
     lineHeight: "var(--leading-relaxed, 1.6)",
     color: "currentColor",
-  },
-  streamingMessageTextWrapper: {
-    display: "inline",
   },
   streamingMessageTextChar: {
     display: "inline",
@@ -344,26 +250,5 @@ export const messageLayoutStyles = stylex.create({
   streamingMessageTextCursorSteady: {
     animationName: "none",
     opacity: 1,
-  },
-  streamingInlineArtifact: {
-    display: "block",
-    padding: {
-      default: "var(--space-2)",
-      "@media (max-width: 768px)": "var(--space-1)",
-    },
-  },
-  streamingInlineArtifactPreview: {
-    display: "block",
-    marginTop: "var(--space-3)",
-    position: "relative",
-  },
-  streamingInlineArtifactPlaceholder: {
-    padding: "var(--space-4)",
-    color: "var(--textMuted, var(--textSecondary))",
-    backgroundColor: "var(--backgroundGhost)",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--borderSubtle, var(--border))",
-    borderRadius: "var(--radius-md, 12px)",
   },
 });

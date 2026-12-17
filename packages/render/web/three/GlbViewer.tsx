@@ -10,6 +10,7 @@
  * 本模块会拉起 three，只在浏览器侧按需 `import()`（见 GlbModelPreview.tsx），
  * 不进 SSR 路径。
  */
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -132,6 +133,8 @@ const NativeThreeCanvas: React.FC<NativeThreeCanvasProps> = ({
   } | null>(null);
 
   const [dirX, dirY, dirZ] = direction;
+  const directionRef = useRef<Vec3>([dirX, dirY, dirZ]);
+  directionRef.current = [dirX, dirY, dirZ];
 
   useEffect(() => {
     const container = hostRef.current;
@@ -285,7 +288,7 @@ const NativeThreeCanvas: React.FC<NativeThreeCanvasProps> = ({
         (camera as THREE.PerspectiveCamera).aspect = w / h;
         camera.updateProjectionMatrix();
       } else {
-        fitCamera([dirX, dirY, dirZ]);
+        fitCamera(directionRef.current);
         return;
       }
       requestRender();
@@ -357,6 +360,7 @@ export interface GlbViewerProps {
 }
 
 const GlbViewer: React.FC<GlbViewerProps> = ({ url, fileName, className, formatHint }) => {
+  useRouteStylesheet("workspace-pages.css");
   const [loadState, setLoadState] = useState<LoadState>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [projection, setProjection] = useState<GlbProjection>("perspective");
@@ -370,9 +374,10 @@ const GlbViewer: React.FC<GlbViewerProps> = ({ url, fileName, className, formatH
   useEffect(() => {
     let cancelled = false;
     let loadedScene: THREE.Object3D | null = null;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     setLoadState({ phase: "loading" });
 
-    loadGlbFromUrl(url).then((result) => {
+    loadGlbFromUrl(url, controller ? { signal: controller.signal } : undefined).then((result) => {
       if (cancelled) {
         if (result.ok) disposeObject3D(result.scene);
         return;
@@ -396,6 +401,7 @@ const GlbViewer: React.FC<GlbViewerProps> = ({ url, fileName, className, formatH
 
     return () => {
       cancelled = true;
+      controller?.abort();
       if (loadedScene) disposeObject3D(loadedScene);
     };
   }, [url, attempt, formatHint]);

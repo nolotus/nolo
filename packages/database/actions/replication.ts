@@ -184,14 +184,18 @@ export const schedulePatchReplication = ({
       : servers[0];
   if (!targetServer) return;
 
-  void Promise.resolve().then(async () => {
-    const succeeded = await noloPatchRequest(targetServer, dbKey, changes, state, undefined, {
-      failureLogLevel: "warn",
+  void Promise.resolve()
+    .then(async () => {
+      const succeeded = await noloPatchRequest(targetServer, dbKey, changes, state, undefined, {
+        failureLogLevel: "warn",
+      });
+      if (!succeeded) {
+        console.warn(`Primary patch sync failed for ${dbKey} on ${targetServer}`);
+      }
+    })
+    .catch((err) => {
+      console.warn(`Primary patch sync error for ${dbKey} on ${targetServer}:`, err);
     });
-    if (!succeeded) {
-      console.warn(`Primary patch sync failed for ${dbKey} on ${targetServer}`);
-    }
-  });
 };
 
 export const scheduleConfiguredPatchReplication = ({

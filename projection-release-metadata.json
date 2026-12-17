@@ -4,16 +4,16 @@
     "cli": {
       "version": "0.267.0-alpha.1",
       "channel": "alpha",
-      "releaseIntent": "release"
+      "releaseIntent": "none"
     },
     "desktop": {
-      "version": "0.283.0-alpha.2",
+      "version": "0.284.0-alpha.1",
       "channel": "alpha",
-      "releaseIntent": "none"
+      "releaseIntent": "release"
     }
   },
   "provenance": {
-    "sourceSha": "1b04d0ceb56ccbc81ffa6e3020447acf2816607e",
-    "sourceBranch": "alpha"
+    "sourceSha": "a3bf8c6acc2266f85cfbdf0d9da8228e9aeb26e6",
+    "sourceBranch": null
   }
 }

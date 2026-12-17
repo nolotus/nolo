@@ -201,14 +201,6 @@ export function getDocState(): DocState {
   return state;
 }
 
-export function getDocField<T>(selector: (s: DocState) => T): T {
-  return selector(state);
-}
-
-export function getDocPageKey(): string | null {
-  return state.pageKey;
-}
-
 /**
  * store 里的状态是否属于给定页面。
  *
@@ -223,14 +215,6 @@ export function isDocStateForPage(
   pageKey: string | null | undefined,
 ): boolean {
   return Boolean(pageKey) && state.pageKey === pageKey;
-}
-
-export function getDocIsInitialized(): boolean {
-  return state.isInitialized;
-}
-
-export function getDocIsReadOnly(): boolean {
-  return state.isReadOnly;
 }
 
 export function getDocHasPendingChanges(): boolean {
@@ -274,15 +258,6 @@ export function setDocFocusContext(focusContext: DocFocusContext | null): void {
 
 export function toggleReadOnlyDoc(): void {
   setState((prev) => ({ ...prev, isReadOnly: !prev.isReadOnly }));
-}
-
-export function setReadOnlyDoc(isReadOnly: boolean): void {
-  setState((prev) => ({ ...prev, isReadOnly }));
-}
-
-export function updateDocTags(tags: string[]): void {
-  if (!state.isInitialized) return;
-  setState((prev) => ({ ...prev, tags }));
 }
 
 export function resetDocState(): void {
@@ -655,18 +630,10 @@ export function getSnapshot(): number {
   return version;
 }
 
-/**
- * Subscribe to the whole doc state. Prefer `useDocField` for scoped reads to
- * avoid re-rendering on unrelated field changes.
- */
+/** Subscribe to the doc state. */
 export function useDocState(): DocState {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return getDocState();
-}
-
-export function useDocField<T>(selector: (s: DocState) => T): T {
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return selector(state);
 }
 
 export function resetDocStoreForTests(): void {

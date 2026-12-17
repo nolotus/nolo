@@ -48,6 +48,12 @@ import type {
   AgentRuntimeHostAdapter,
   AgentRuntimeProvider,
 } from "./hostAdapter";
+import {
+  buildCompactionAnchorAddendum,
+  extractRedLineLedger,
+  rememberDialogRedLineTargets,
+  rememberTurnBoundaryRedLineTargets,
+} from "../ai/context/redLineLedger";
 import { buildDialogSummaryLayer } from "./turnContext";
 import type { AgentRuntimeChatMessage, AgentRuntimeResult } from "./types";
 import { normalizeUsage } from "../ai/token/normalizeUsage";
@@ -174,11 +180,22 @@ export function projectHistoryWithSummary(args: {
   }
   const preservedUser = latestUser >= 0 && latestUser < startIndex
     ? [args.history[latestUser]] : [];
+  const { addendum } = buildCompactionAnchorAddendum({
+    messages: args.history,
+    cutIndex: startIndex,
+  });
 
   const summaryMsg =
     args.summary.trim().length > 0
       ? [buildLocalSummaryHistoryMessage(args.summary)]
-      : [];
+      : addendum
+        ? [{ role: "user" as const, content: addendum }]
+        : [];
+  if (summaryMsg[0] && args.summary.trim().length > 0 && addendum) {
+    summaryMsg[0].content = `${String(summaryMsg[0].content)}
+
+${addendum}`;
+  }
   const loaded = summaryMsg[0] && startIndex > 0
     ? collectToolLoadingReferences(args.history.slice(0, startIndex))
     : undefined;
@@ -449,6 +466,9 @@ export async function maybeAutoCompactLocalHistory(args: {
   }
   if (history.length === 0) {
     return unchanged({ outcome: "skipped", skipReason: "empty-history" });
+  }
+  if (!dialogId.startsWith("ephemeral-")) {
+    rememberDialogRedLineTargets(dialogId, extractRedLineLedger(history));
   }
   if (
     typeof adapter.loadDialogSummary !== "function" ||
@@ -1547,6 +1567,11 @@ export function createTurnCompactionController(args: {
     force = false,
   ): Promise<boolean> => {
     lastCompactionOutcome = undefined;
+    const canonicalRedLines = extractRedLineLedger(args.getCanonicalCompactionHistory());
+    rememberTurnBoundaryRedLineTargets(args.boundary, canonicalRedLines);
+    if (args.continueDialogId) {
+      rememberDialogRedLineTargets(args.continueDialogId, canonicalRedLines);
+    }
     // 断点修复 2（遥测缺失即零保护）：旧实现 `if (!contextUsage) return;`
     // 与 `if (ratio < trigger) return;` 让「provider 不报 usage」的会话在
     // 轮内完全没有压缩检查——而估算兜底路径只在轮开始评估一次，轮内灌水

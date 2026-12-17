@@ -99,12 +99,6 @@ export function isDataSourcePluginId(value: unknown): value is DataSourcePluginI
   return typeof value === "string" && (DATA_SOURCE_PLUGIN_IDS as readonly string[]).includes(value);
 }
 
-export function getDataSourcePluginSpec(value: unknown): DataSourcePluginSpec | undefined {
-  return isDataSourcePluginId(value)
-    ? DATA_SOURCE_PLUGIN_SPECS.find((spec) => spec.id === value)
-    : undefined;
-}
-
 /** 工具名 → 所属数据源；未登记的工具名返回 undefined。 */
 export function getDataSourcePluginSpecForToolName(
   toolName: unknown,
@@ -149,10 +143,6 @@ export function filterExternalToolNamesByDataSourcePlugins(
 ): string[] {
   const allowed = enabledDataSourceToolNames(enabledIds);
   return (toolNames ?? []).filter((name) => allowed.has(name));
-}
-
-export function isDataSourceToolName(toolName: unknown): boolean {
-  return getDataSourcePluginSpecForToolName(toolName) !== undefined;
 }
 
 /** 执行期拒绝时给用户看的一句话（toolExecutor 与测试共用同一个措辞来源）。 */

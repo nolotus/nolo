@@ -1,6 +1,7 @@
 import {
   APP_RUNTIME_DEFAULT_TIMEOUT_MS,
   APP_RUNTIME_MAX_PAYLOAD_BYTES,
+  APP_RUNTIME_MAX_UPLOAD_BYTES,
   APP_RUNTIME_PROTOCOL_VERSION,
   safeParseAppRuntimeResponse,
   safeParseAppRuntimeStreamChunk,
@@ -135,6 +136,8 @@ export interface NoloPageAppendResult {
 export interface NoloSpaceQueryParams {
   /** 1..100 (default 20). */
   limit?: number;
+  /** Optional item type filter (default "all" returns authorized pages and files). */
+  type?: "page" | "file" | "all";
 }
 
 export interface NoloSpaceDocumentItem {
@@ -143,6 +146,11 @@ export interface NoloSpaceDocumentItem {
   categoryId: string | null;
   categoryName: string | null;
   updatedAt: number;
+  type?: "page" | "file";
+  fileId?: string;
+  mimeType?: string;
+  size?: number;
+  sha256?: string;
 }
 
 export interface NoloSpaceQueryResult {
@@ -158,6 +166,46 @@ export interface NoloSpaceGetResult {
   categoryName: string | null;
   markdown: string;
   updatedAt: number;
+  type?: "page" | "file";
+  fileId?: string;
+  mimeType?: string;
+  size?: number;
+  sha256?: string;
+}
+
+export interface NoloSpaceUploadOptions extends NoloSdkCallOptions {
+  name?: string;
+  mimeType?: string;
+  categoryId?: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export type NoloSpaceUploadInput =
+  | File
+  | Blob
+  | Uint8Array
+  | ArrayBuffer
+  | {
+      file?: File | Blob;
+      data?: Uint8Array | ArrayBuffer | string;
+      base64?: string;
+      name?: string;
+      mimeType?: string;
+      categoryId?: string;
+      tags?: string[];
+      metadata?: Record<string, unknown>;
+    };
+
+export interface NoloSpaceUploadResult {
+  fileId: string;
+  fileKey: string;
+  contentKey: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  sha256: string;
+  categoryId?: string | null;
 }
 
 export interface NoloAttachmentDescribeResult {
@@ -269,10 +317,11 @@ export interface NoloPageClient {
   append(params: NoloPageAppendParams, options?: NoloSdkCallOptions): Promise<NoloPageAppendResult>;
 }
 
-/** Read-only Space document collection client (`kind: "space"` binding). */
+/** Space collection client (`kind: "space"` binding; defaults to read-only, opt-in `write` enables `upload`). */
 export interface NoloSpaceClient {
   query(params?: NoloSpaceQueryParams, options?: NoloSdkCallOptions): Promise<NoloSpaceQueryResult>;
   get(contentKey: string, options?: NoloSdkCallOptions): Promise<NoloSpaceGetResult>;
+  upload(input: NoloSpaceUploadInput, options?: NoloSpaceUploadOptions): Promise<NoloSpaceUploadResult>;
 }
 
 export interface NoloAttachmentClient {
@@ -436,6 +485,206 @@ function parseAiJsonResponse<T>(text: string): T {
   }
 }
 
+function decodeBase64ToBytes(raw: string): Uint8Array {
+  const cleaned = raw.trim().replace(/^data:[^;]*;base64,/i, "").replace(/\s+/g, "");
+  if (!cleaned) return new Uint8Array(0);
+  if (typeof atob === "function") {
+    let bin: string;
+    try {
+      bin = atob(cleaned);
+    } catch {
+      throw new NoloSdkError("INVALID_INPUT", "Invalid base64 upload payload", 400);
+    }
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+  if (typeof Buffer !== "undefined") {
+    const buf = Buffer.from(cleaned, "base64");
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  throw new NoloSdkError("UNSUPPORTED_OPERATION", "Base64 decoding is unavailable in this environment");
+}
+
+function toOwnedArrayBuffer(bytes: Uint8Array | ArrayBuffer): ArrayBuffer {
+  if (bytes instanceof ArrayBuffer) {
+    return bytes.slice(0);
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+function extractBinaryByteLength(value: unknown): number | null {
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  return null;
+}
+
+function validateSpaceUploadTransportPayload(payload: Record<string, unknown>): {
+  bytes: ArrayBuffer;
+  name: string;
+  mimeType: string;
+} {
+  const rawBytes = payload.bytes;
+  let bytes: ArrayBuffer;
+  if (rawBytes instanceof ArrayBuffer) {
+    bytes = rawBytes;
+  } else if (ArrayBuffer.isView(rawBytes)) {
+    const copy = new Uint8Array(rawBytes.byteLength);
+    copy.set(new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength));
+    bytes = copy.buffer;
+  } else {
+    throw new NoloSdkError("INVALID_INPUT", "Space upload requires binary bytes", 400);
+  }
+  if (bytes.byteLength === 0) {
+    throw new NoloSdkError("INVALID_INPUT", "Uploaded file cannot be empty", 400);
+  }
+  if (bytes.byteLength > APP_RUNTIME_MAX_UPLOAD_BYTES) {
+    throw new NoloSdkError(
+      "PAYLOAD_TOO_LARGE",
+      `Uploaded file exceeds maximum allowed size (${APP_RUNTIME_MAX_UPLOAD_BYTES} bytes)`,
+      413,
+    );
+  }
+  const { bytes: _ignoredBytes, ...metaOnly } = payload;
+  if (utf8ByteLength(metaOnly) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+    throw new NoloSdkError("PAYLOAD_TOO_LARGE", "Upload metadata exceeds 64KB limit", 413);
+  }
+  const name = typeof payload.name === "string" ? payload.name.trim() : "";
+  if (!name) {
+    throw new NoloSdkError("INVALID_INPUT", "Uploaded file requires a non-empty name", 400);
+  }
+  const mimeType =
+    typeof payload.mimeType === "string" && payload.mimeType.trim()
+      ? payload.mimeType.trim()
+      : "application/octet-stream";
+  return { bytes, name, mimeType };
+}
+
+function buildSpaceUploadFormData(payload: Record<string, unknown>): FormData {
+  const { bytes, name, mimeType } = validateSpaceUploadTransportPayload(payload);
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: mimeType }), name);
+  form.append("name", name);
+  form.append("mimeType", mimeType);
+  if (typeof payload.categoryId === "string" && payload.categoryId.trim()) {
+    form.append("categoryId", payload.categoryId.trim());
+  }
+  if (Array.isArray(payload.tags) && payload.tags.length > 0) {
+    form.append("tags", JSON.stringify(payload.tags));
+  }
+  if (payload.metadata && typeof payload.metadata === "object" && !Array.isArray(payload.metadata)) {
+    form.append("metadata", JSON.stringify(payload.metadata));
+  }
+  return form;
+}
+
+async function normalizeSpaceUploadPayload(
+  input: NoloSpaceUploadInput,
+  options?: NoloSpaceUploadOptions,
+): Promise<Record<string, unknown>> {
+  const isBlobLike = (val: unknown): val is Blob =>
+    typeof Blob !== "undefined" && val instanceof Blob;
+
+  let blob: Blob | undefined;
+  let rawBytes: Uint8Array | ArrayBuffer | undefined;
+  let name = options?.name;
+  let mimeType = options?.mimeType;
+  let categoryId = options?.categoryId;
+  let tags = options?.tags;
+  let metadata = options?.metadata;
+
+  if (isBlobLike(input)) {
+    blob = input;
+    if (!name && "name" in input && typeof (input as File).name === "string") {
+      name = (input as File).name;
+    }
+    if (!mimeType && typeof input.type === "string" && input.type.trim()) {
+      mimeType = input.type.trim();
+    }
+  } else if (input instanceof ArrayBuffer || input instanceof Uint8Array) {
+    rawBytes = input;
+  } else if (input && typeof input === "object") {
+    name = name ?? input.name;
+    mimeType = mimeType ?? input.mimeType;
+    categoryId = categoryId ?? input.categoryId;
+    tags = tags ?? input.tags;
+    metadata = metadata ?? input.metadata;
+
+    if (input.file !== undefined) {
+      if (!isBlobLike(input.file)) {
+        throw new NoloSdkError("INVALID_INPUT", "upload.file must be a File or Blob", 400);
+      }
+      blob = input.file;
+      if (!name && "name" in input.file && typeof (input.file as File).name === "string") {
+        name = (input.file as File).name;
+      }
+      if (!mimeType && typeof input.file.type === "string" && input.file.type.trim()) {
+        mimeType = input.file.type.trim();
+      }
+    } else if (input.data !== undefined) {
+      if (input.data instanceof ArrayBuffer || input.data instanceof Uint8Array) {
+        rawBytes = input.data;
+      } else if (typeof input.data === "string") {
+        rawBytes = decodeBase64ToBytes(input.data);
+      } else {
+        throw new NoloSdkError("INVALID_INPUT", "upload.data must be Uint8Array, ArrayBuffer, or base64 string", 400);
+      }
+    } else if (typeof input.base64 === "string") {
+      rawBytes = decodeBase64ToBytes(input.base64);
+    }
+  } else {
+    throw new NoloSdkError("INVALID_INPUT", "Invalid space upload input", 400);
+  }
+
+  const trimmedName = typeof name === "string" ? name.trim() : "";
+  if (!trimmedName) {
+    throw new NoloSdkError("INVALID_INPUT", "Space upload requires a non-empty file name", 400);
+  }
+
+  let bytes: ArrayBuffer;
+  if (blob) {
+    if (blob.size <= 0) {
+      throw new NoloSdkError("INVALID_INPUT", "Uploaded file cannot be empty", 400);
+    }
+    if (blob.size > APP_RUNTIME_MAX_UPLOAD_BYTES) {
+      throw new NoloSdkError(
+        "PAYLOAD_TOO_LARGE",
+        `Uploaded file exceeds maximum allowed size (${APP_RUNTIME_MAX_UPLOAD_BYTES} bytes)`,
+        413,
+      );
+    }
+    bytes = await blob.arrayBuffer();
+  } else if (rawBytes !== undefined) {
+    const len = extractBinaryByteLength(rawBytes) ?? 0;
+    if (len <= 0) {
+      throw new NoloSdkError("INVALID_INPUT", "Uploaded file cannot be empty", 400);
+    }
+    if (len > APP_RUNTIME_MAX_UPLOAD_BYTES) {
+      throw new NoloSdkError(
+        "PAYLOAD_TOO_LARGE",
+        `Uploaded file exceeds maximum allowed size (${APP_RUNTIME_MAX_UPLOAD_BYTES} bytes)`,
+        413,
+      );
+    }
+    bytes = toOwnedArrayBuffer(rawBytes);
+  } else {
+    throw new NoloSdkError("INVALID_INPUT", "Space upload requires file, data, or base64 content", 400);
+  }
+
+  return {
+    name: trimmedName,
+    mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
+    bytes,
+    ...(typeof categoryId === "string" && categoryId.trim() ? { categoryId: categoryId.trim() } : {}),
+    ...(Array.isArray(tags) && tags.length > 0 ? { tags } : {}),
+    ...(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? { metadata } : {}),
+  };
+}
+
 export function createNoloAppSdk(config: {
   transport: NoloAppRuntimeTransport;
   runtimeMeta?: NoloAppRuntimeMeta | null;
@@ -529,11 +778,21 @@ export function createNoloAppSdk(config: {
           return res;
         },
         queryAll: async (params = {}, options) => {
-          const maxPages = Math.max(1, Math.min(20, options?.maxPages ?? 10));
-          const pageSize = Math.max(1, Math.min(200, params.limit ?? 200));
+          const rawMaxPages = options?.maxPages;
+          const maxPages =
+            typeof rawMaxPages === "number" && Number.isFinite(rawMaxPages)
+              ? Math.max(1, Math.min(20, Math.floor(rawMaxPages)))
+              : 10;
+          const rawLimit = params.limit;
+          const pageSize =
+            typeof rawLimit === "number" && Number.isFinite(rawLimit)
+              ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+              : 200;
           const allItems: NoloTableRowItem[] = [];
+          let totalScanned = 0;
           let cursor: string | undefined = undefined;
           let last: NoloTableQueryResult | null = null;
+          let cursorStalled = false;
           for (let page = 0; page < maxPages; page++) {
             const res = (await transport.invoke(
               alias,
@@ -543,7 +802,14 @@ export function createNoloAppSdk(config: {
             )) as NoloTableQueryResult;
             last = res;
             if (Array.isArray(res?.items)) allItems.push(...res.items);
+            if (typeof res?.scanned === "number" && Number.isFinite(res.scanned)) {
+              totalScanned += res.scanned;
+            }
             if (res?.complete !== false || !res?.nextCursor) break;
+            if (res.nextCursor === cursor) {
+              cursorStalled = true;
+              break;
+            }
             cursor = res.nextCursor;
           }
           const base: NoloTableQueryResult = last ?? {
@@ -559,7 +825,12 @@ export function createNoloAppSdk(config: {
             ...base,
             items: allItems,
             returned: allItems.length,
-            complete: Boolean(base.complete && !(base.nextCursor && allItems.length >= maxPages * pageSize)),
+            scanned: totalScanned,
+            complete: Boolean(
+              !cursorStalled &&
+                base.complete &&
+                !(base.nextCursor && allItems.length >= maxPages * pageSize),
+            ),
           };
         },
         get: (rowId, options) => transport.invoke(alias, "get", { rowId }, { ...options, resourceKind: "table" }),
@@ -618,6 +889,14 @@ export function createNoloAppSdk(config: {
           transport.invoke(alias, "query", params as Record<string, unknown>, { ...options, resourceKind: "space" }),
         get: (contentKey, options) =>
           transport.invoke(alias, "get", { contentKey }, { ...options, resourceKind: "space" }),
+        upload: async (input, options) => {
+          const payload = await normalizeSpaceUploadPayload(input, options);
+          return transport.invoke<NoloSpaceUploadResult>(alias, "upload", payload, {
+            signal: options?.signal,
+            timeoutMs: options?.timeoutMs,
+            resourceKind: "space",
+          });
+        },
       };
     },
     agent(alias: string): NoloAgentClient {
@@ -651,6 +930,12 @@ export function createNoloAppSdk(config: {
   };
 }
 
+function resolveTimeoutMs(rawTimeoutMs: number | undefined, fallbackMs: number): number {
+  return typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+    ? rawTimeoutMs
+    : fallbackMs;
+}
+
 /**
  * Transport 1: HTTP transport for Local Nolo Server, Self-hosted instances, or Server-side tests.
  * Never hardcodes `nolo.chat`; caller provides explicit `baseUrl`.
@@ -672,27 +957,45 @@ export function createHttpAppRuntimeTransport(config: {
       payload: Record<string, unknown>,
       options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
     ): Promise<T> {
-      if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
-        throw new NoloSdkError("PAYLOAD_TOO_LARGE", "Runtime request payload exceeds 64KB limit", 413);
+      if (options?.signal?.aborted) {
+        throw new NoloSdkError("ABORTED", "Runtime request aborted");
       }
       const kind = options?.resourceKind ?? "table";
+      const isSpaceUpload = kind === "space" && operation === "upload";
+      let multipartBody: FormData | undefined;
+      if (isSpaceUpload) {
+        multipartBody = buildSpaceUploadFormData(payload);
+      } else if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+        throw new NoloSdkError("PAYLOAD_TOO_LARGE", "Runtime request payload exceeds 64KB limit", 413);
+      }
       const authHeaders = config.getAuthHeaders ? await config.getAuthHeaders() : {};
       const url = `${baseUrl}/api/apps/${encodeURIComponent(config.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(alias)}/${encodeURIComponent(operation)}`;
       const controller = new AbortController();
-      const timeoutMs = options?.timeoutMs ?? APP_RUNTIME_DEFAULT_TIMEOUT_MS;
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const defaultTimeoutMs = isSpaceUpload
+        ? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000)
+        : APP_RUNTIME_DEFAULT_TIMEOUT_MS;
+      const timeoutMs = resolveTimeoutMs(options?.timeoutMs, defaultTimeoutMs);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
       const onExternalAbort = () => controller.abort();
+      if (options?.signal?.aborted) {
+        if (timer !== undefined) clearTimeout(timer);
+        throw new NoloSdkError("ABORTED", "Runtime request aborted");
+      }
       options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
 
       try {
         const res = await fetchImpl(url, {
           method: "POST",
           headers: {
-            "Content-Type": "application/json",
+            ...(isSpaceUpload ? {} : { "Content-Type": "application/json" }),
             ...(config.deploymentId ? { "X-Nolo-Deployment-Id": config.deploymentId } : {}),
             ...authHeaders,
           },
-          body: JSON.stringify(payload ?? {}),
+          body: isSpaceUpload ? multipartBody : JSON.stringify(payload ?? {}),
           signal: controller.signal,
         });
 
@@ -714,7 +1017,18 @@ export function createHttpAppRuntimeTransport(config: {
         if (kind === "attachment" && operation === "read") {
           const bytes = await res.arrayBuffer();
           const metaHeader = res.headers.get("X-Nolo-Attachment-Meta");
-          const metadata = metaHeader ? (JSON.parse(decodeURIComponent(metaHeader)) as NoloAttachmentDescribeResult) : {
+          let parsedMeta: NoloAttachmentDescribeResult | null = null;
+          if (metaHeader) {
+            try {
+              const candidate = JSON.parse(decodeURIComponent(metaHeader));
+              if (candidate && typeof candidate === "object") {
+                parsedMeta = candidate as NoloAttachmentDescribeResult;
+              }
+            } catch {
+              // Malformed metadata header: fall back to response headers + byte length
+            }
+          }
+          const metadata = parsedMeta ?? {
             alias,
             fileName: "attachment",
             mimeType: res.headers.get("Content-Type") ?? "application/octet-stream",
@@ -728,12 +1042,15 @@ export function createHttpAppRuntimeTransport(config: {
         return (body?.data ?? body) as T;
       } catch (err) {
         if (err instanceof NoloSdkError) throw err;
-        if ((err as Error)?.name === "AbortError") {
-          throw new NoloSdkError("ABORTED", "Runtime request aborted or timed out");
+        if (timedOut) {
+          throw new NoloSdkError("TIMEOUT", `Runtime request timed out after ${timeoutMs}ms`);
+        }
+        if ((err as Error)?.name === "AbortError" || controller.signal.aborted) {
+          throw new NoloSdkError("ABORTED", "Runtime request aborted");
         }
         throw new NoloSdkError("NETWORK_ERROR", (err as Error)?.message ?? "Runtime request failed");
       } finally {
-        clearTimeout(timer);
+        if (timer !== undefined) clearTimeout(timer);
         options?.signal?.removeEventListener("abort", onExternalAbort);
       }
     },
@@ -745,6 +1062,9 @@ export function createHttpAppRuntimeTransport(config: {
     ): AsyncIterable<NoloAiStreamChunk> {
       return {
         async *[Symbol.asyncIterator]() {
+          if (options?.signal?.aborted) {
+            throw new NoloSdkError("ABORTED", "Runtime stream aborted");
+          }
           if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
             throw new NoloSdkError("PAYLOAD_TOO_LARGE", "Runtime request payload exceeds 64KB limit", 413);
           }
@@ -752,15 +1072,31 @@ export function createHttpAppRuntimeTransport(config: {
           const authHeaders = config.getAuthHeaders ? await config.getAuthHeaders() : {};
           const url = `${baseUrl}/api/apps/${encodeURIComponent(config.appId)}/runtime/${encodeURIComponent(kind)}/${encodeURIComponent(alias)}/${encodeURIComponent(operation)}`;
           const controller = new AbortController();
-          const timeoutMs = options?.timeoutMs ?? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000);
-          let timer = setTimeout(() => controller.abort(), timeoutMs);
+          const timeoutMs = resolveTimeoutMs(
+            options?.timeoutMs,
+            Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000),
+          );
+          let timedOut = false;
+          let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs);
           const resetTimer = () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => controller.abort(), timeoutMs);
+            if (timer !== undefined) clearTimeout(timer);
+            timer = setTimeout(() => {
+              timedOut = true;
+              controller.abort();
+            }, timeoutMs);
           };
           const onExternalAbort = () => controller.abort();
+          if (options?.signal?.aborted) {
+            if (timer !== undefined) clearTimeout(timer);
+            throw new NoloSdkError("ABORTED", "Runtime stream aborted");
+          }
           options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
 
+          let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+          let streamCompleted = false;
           try {
             const res = await fetchImpl(url, {
               method: "POST",
@@ -788,10 +1124,33 @@ export function createHttpAppRuntimeTransport(config: {
             if (!res.body) {
               const body = (await res.json().catch(() => null)) as Record<string, any> | null;
               const data = (body?.data ?? body ?? {}) as NoloAiCompleteResult;
+              streamCompleted = true;
               yield { delta: data.text ?? "", usage: data.usage, finishReason: data.finishReason, done: true };
               return;
             }
-            const reader = res.body.getReader();
+            const parseSseLine = (line: string): NoloAiStreamChunk | null => {
+              if (!line.startsWith("data:")) return null;
+              const raw = line.slice(5).trim();
+              if (!raw || raw === "[DONE]") return null;
+              try {
+                const parsed = JSON.parse(raw) as Record<string, any>;
+                const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+                const reasoningDelta =
+                  typeof parsed.reasoningDelta === "string" ? parsed.reasoningDelta : undefined;
+                if (delta || reasoningDelta || parsed.usage || parsed.finishReason) {
+                  return {
+                    delta,
+                    ...(reasoningDelta ? { reasoningDelta } : {}),
+                    ...(parsed.usage ? { usage: parsed.usage } : {}),
+                    ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
+                  };
+                }
+              } catch {
+                // Ignore malformed SSE comment/keepalive frame
+              }
+              return null;
+            };
+            reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
             while (true) {
@@ -803,35 +1162,42 @@ export function createHttpAppRuntimeTransport(config: {
               while ((nl = buffer.indexOf("\n")) !== -1) {
                 const line = buffer.slice(0, nl).trim();
                 buffer = buffer.slice(nl + 1);
-                if (!line.startsWith("data:")) continue;
-                const raw = line.slice(5).trim();
-                if (!raw || raw === "[DONE]") continue;
-                try {
-                  const parsed = JSON.parse(raw) as Record<string, any>;
-                  const delta = typeof parsed.delta === "string" ? parsed.delta : "";
-                  const reasoningDelta = typeof parsed.reasoningDelta === "string" ? parsed.reasoningDelta : undefined;
-                  if (delta || reasoningDelta || parsed.usage || parsed.finishReason) {
-                    yield {
-                      delta,
-                      ...(reasoningDelta ? { reasoningDelta } : {}),
-                      ...(parsed.usage ? { usage: parsed.usage } : {}),
-                      ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
-                    };
-                  }
-                } catch {
-                  // Ignore malformed SSE comment/keepalive frame
-                }
+                const chunk = parseSseLine(line);
+                if (chunk) yield chunk;
               }
             }
+            buffer += decoder.decode();
+            const trailing = buffer.trim();
+            if (trailing) {
+              const chunk = parseSseLine(trailing);
+              if (chunk) yield chunk;
+            }
+            streamCompleted = true;
           } catch (err) {
             if (err instanceof NoloSdkError) throw err;
-            if ((err as Error)?.name === "AbortError") {
-              throw new NoloSdkError("ABORTED", "Runtime stream aborted or timed out");
+            if (timedOut) {
+              throw new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
+            }
+            if ((err as Error)?.name === "AbortError" || controller.signal.aborted) {
+              throw new NoloSdkError("ABORTED", "Runtime stream aborted");
             }
             throw new NoloSdkError("NETWORK_ERROR", (err as Error)?.message ?? "Runtime stream failed");
           } finally {
-            clearTimeout(timer);
+            if (timer !== undefined) clearTimeout(timer);
             options?.signal?.removeEventListener("abort", onExternalAbort);
+            if (!streamCompleted) {
+              controller.abort();
+              if (reader) {
+                await reader.cancel().catch(() => {});
+              }
+            }
+            if (reader) {
+              try {
+                reader.releaseLock();
+              } catch {
+                // Reader already released
+              }
+            }
           }
         },
       };
@@ -858,6 +1224,7 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
   >();
 
   port.onmessage = (event: MessageEvent) => {
+    if (closed) return;
     const chunkParsed = safeParseAppRuntimeStreamChunk(event.data);
     if (chunkParsed.success) {
       const cmsg = chunkParsed.output;
@@ -908,27 +1275,45 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
       if (options?.signal?.aborted) {
         return Promise.reject(new NoloSdkError("ABORTED", "Request aborted"));
       }
-      if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
+      const isSpaceUpload = options?.resourceKind === "space" && operation === "upload";
+      let transferList: Transferable[] | undefined;
+      let outboundPayload = payload;
+      if (isSpaceUpload) {
+        try {
+          const validated = validateSpaceUploadTransportPayload(payload);
+          const ownedBytes = validated.bytes.slice(0);
+          outboundPayload = { ...payload, bytes: ownedBytes };
+          transferList = [ownedBytes];
+        } catch (err) {
+          return Promise.reject(err);
+        }
+      } else if (utf8ByteLength(payload) > APP_RUNTIME_MAX_PAYLOAD_BYTES) {
         return Promise.reject(
           new NoloSdkError("PAYLOAD_TOO_LARGE", "Runtime request payload exceeds 64KB limit", 413),
         );
       }
 
       const requestId = `req_${++seq}_${Date.now()}`;
-      const timeoutMs = options?.timeoutMs ?? APP_RUNTIME_DEFAULT_TIMEOUT_MS;
+      const defaultTimeoutMs = isSpaceUpload
+        ? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000)
+        : APP_RUNTIME_DEFAULT_TIMEOUT_MS;
+      const timeoutMs = resolveTimeoutMs(options?.timeoutMs, defaultTimeoutMs);
 
       return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(requestId);
-          reject(new NoloSdkError("TIMEOUT", `Runtime request timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
-
         const onAbort = () => {
           if (!pending.has(requestId)) return;
           pending.delete(requestId);
           clearTimeout(timer);
           reject(new NoloSdkError("ABORTED", "Runtime request aborted"));
         };
+
+        const timer = setTimeout(() => {
+          if (!pending.has(requestId)) return;
+          pending.delete(requestId);
+          options?.signal?.removeEventListener("abort", onAbort);
+          reject(new NoloSdkError("TIMEOUT", `Runtime request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+
         options?.signal?.addEventListener("abort", onAbort, { once: true });
 
         pending.set(requestId, {
@@ -943,15 +1328,32 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
           timer,
         });
 
-        port.postMessage({
-          version: APP_RUNTIME_PROTOCOL_VERSION,
-          type: "nolo:runtime:request",
-          requestId,
-          resourceKind: options?.resourceKind ?? "table",
-          alias,
-          operation,
-          payload,
-        });
+        try {
+          const envelope = {
+            version: APP_RUNTIME_PROTOCOL_VERSION,
+            type: "nolo:runtime:request",
+            requestId,
+            resourceKind: options?.resourceKind ?? "table",
+            alias,
+            operation,
+            payload: outboundPayload,
+          };
+          if (transferList && transferList.length > 0) {
+            port.postMessage(envelope, transferList);
+          } else {
+            port.postMessage(envelope);
+          }
+        } catch (err) {
+          pending.delete(requestId);
+          clearTimeout(timer);
+          options?.signal?.removeEventListener("abort", onAbort);
+          reject(
+            new NoloSdkError(
+              "POST_MESSAGE_FAILED",
+              err instanceof Error ? err.message : "Failed to send runtime request",
+            ),
+          );
+        }
       });
     },
     invokeStream(
@@ -973,7 +1375,10 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
           }
 
           const requestId = `req_${++seq}_${Date.now()}`;
-          const timeoutMs = options?.timeoutMs ?? Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000);
+          const timeoutMs = resolveTimeoutMs(
+            options?.timeoutMs,
+            Math.max(APP_RUNTIME_DEFAULT_TIMEOUT_MS, 60_000),
+          );
           const queue: NoloAiStreamChunk[] = [];
           let finished = false;
           let streamErr: Error | null = null;
@@ -983,6 +1388,25 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
             wake = null;
             fn?.();
           };
+
+          const onAbort = () => {
+            if (!pending.has(requestId)) return;
+            pending.delete(requestId);
+            clearTimeout(entry.timer);
+            streamErr = new NoloSdkError("ABORTED", "Runtime stream aborted");
+            finished = true;
+            notify();
+          };
+
+          const scheduleTimeout = () =>
+            setTimeout(() => {
+              if (!pending.has(requestId)) return;
+              pending.delete(requestId);
+              options?.signal?.removeEventListener("abort", onAbort);
+              streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
+              finished = true;
+              notify();
+            }, timeoutMs);
 
           const entry: {
             resolve: (val: any) => void;
@@ -1002,49 +1426,38 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
               finished = true;
               notify();
             },
-            timer: setTimeout(() => {
-              pending.delete(requestId);
-              streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
-              finished = true;
-              notify();
-            }, timeoutMs),
+            timer: scheduleTimeout(),
             onChunk: (chunk) => {
               queue.push(chunk);
               notify();
             },
             resetTimer: () => {
               clearTimeout(entry.timer);
-              entry.timer = setTimeout(() => {
-                pending.delete(requestId);
-                streamErr = new NoloSdkError("TIMEOUT", `Runtime stream timed out after ${timeoutMs}ms`);
-                finished = true;
-                notify();
-              }, timeoutMs);
+              entry.timer = scheduleTimeout();
             },
           };
 
-          const onAbort = () => {
-            if (!pending.has(requestId)) return;
-            pending.delete(requestId);
-            clearTimeout(entry.timer);
-            streamErr = new NoloSdkError("ABORTED", "Runtime stream aborted");
-            finished = true;
-            notify();
-          };
           options?.signal?.addEventListener("abort", onAbort, { once: true });
           pending.set(requestId, entry);
 
-          port.postMessage({
-            version: APP_RUNTIME_PROTOCOL_VERSION,
-            type: "nolo:runtime:request",
-            requestId,
-            resourceKind: options?.resourceKind ?? "ai",
-            alias,
-            operation,
-            payload,
-          });
-
           try {
+            try {
+              port.postMessage({
+                version: APP_RUNTIME_PROTOCOL_VERSION,
+                type: "nolo:runtime:request",
+                requestId,
+                resourceKind: options?.resourceKind ?? "ai",
+                alias,
+                operation,
+                payload,
+              });
+            } catch (err) {
+              throw new NoloSdkError(
+                "POST_MESSAGE_FAILED",
+                err instanceof Error ? err.message : "Failed to send runtime stream request",
+              );
+            }
+
             while (true) {
               while (queue.length > 0) {
                 yield queue.shift()!;
@@ -1073,6 +1486,7 @@ export function createMessagePortAppRuntimeTransport(port: MessagePort): NoloApp
         entry.reject(new NoloSdkError("CHANNEL_CLOSED", "App runtime channel closed"));
       }
       pending.clear();
+      port.onmessage = null;
       port.close();
     },
   };
@@ -1096,6 +1510,9 @@ export function createMockAppRuntimeTransport(
       payload: Record<string, unknown>,
       options?: NoloSdkCallOptions & { resourceKind?: AppRuntimeResourceKind },
     ): Promise<T> {
+      if (options?.signal?.aborted) {
+        throw new NoloSdkError("ABORTED", "Runtime request aborted");
+      }
       return (await handler(alias, operation, payload, options?.resourceKind ?? "table")) as T;
     },
   };

@@ -2,21 +2,10 @@
 
 export const DEFAULT_QUERY_LIMIT = 100;
 
-export const TOKEN_PERIODS = {
-  DAY: "day",
-  WEEK: "week",
-  MONTH: "month",
-} as const;
-
 // DayStats / ModelStats / TokenCount 统一定义，供 stats.ts、query.ts、
 // serverTokenWriter、updateTokensAction、externalToolCost 共用。
 // 唯一实现在 applyTokenUsageToDayStats.ts。
 export type { DayStats, ModelStats, TokenCount, BillingCategory } from "./applyTokenUsageToDayStats";
-
-export const TOKEN_SCOPES = {
-  USER: "user",
-  SITE: "site",
-} as const;
 
 interface BillingUsageMetadata {
   cost?: number;

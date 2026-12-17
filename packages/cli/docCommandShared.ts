@@ -4,12 +4,7 @@ import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { NOLO_CLUSTER_SERVERS } from "../database/config";
 import { buildSkillSummaryMarker } from "../ai/skills/skillSummaryMarker";
 import { writeAgentRecord, readDbRecord } from "./agentRecordHelpers";
-import {
-  parseUserIdFromAuthToken,
-  readOption,
-  resolveAuthToken,
-  resolveServerUrl,
-} from "./cliEnvHelpers";
+import { readOption, resolveServerUrl } from "./cliEnvHelpers";
 import { hasCliFlag } from "./cliParseArgs";
 import { ensurePageAttachedToSpace } from "./docSpaceHelpers";
 import type { EnvLike } from "./cliEnvHelpers";
@@ -35,13 +30,8 @@ export function hasHelpArg(args: string[]) {
   return hasCliFlag(args, "--help") || hasCliFlag(args, "-h");
 }
 
-export function hasFlag(args: string[], flag: string) {
-  return hasCliFlag(args, flag);
-}
-
-export function normalizeBaseUrl(base: string) {
-  return normalizeServerOrigin(base);
-}
+export const hasFlag = hasCliFlag;
+export const normalizeBaseUrl = normalizeServerOrigin;
 
 export function localBaseFromEnv(env: EnvLike) {
   return normalizeBaseUrl(env.SCRIPT_LOCAL_BASE_URL || DEFAULT_LOCAL_API_ORIGIN);
@@ -117,20 +107,7 @@ export function resolveDocKind(args: string[], fallback: DocKind): DocKind {
   return fallback;
 }
 
-export function requireTokenUser(args: string[], env: EnvLike, dryRun: boolean) {
-  const authToken = resolveAuthToken(args, env);
-  const userId = parseUserIdFromAuthToken(authToken) || env.USER_ID || "";
-  if (!authToken && !dryRun) {
-    throw new Error("doc command requires an auth token. Pass --token or set AUTH_TOKEN.");
-  }
-  if (!userId && !dryRun) {
-    throw new Error("auth token does not contain userId. Pass a user-scoped token.");
-  }
-  return {
-    authToken,
-    userId: userId || "dry-run",
-  };
-}
+export { requireTokenUser } from "./cliEnvHelpers";
 
 export async function writePageRecord(args: PageRecordTarget) {
   await writeAgentRecord({

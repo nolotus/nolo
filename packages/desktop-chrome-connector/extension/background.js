@@ -117,6 +117,76 @@ const preparedActionStore = {
 const APPROVAL_TTL_MS = 60_000;
 const APPROVAL_SWEEP_INTERVAL_MS = 60_000;
 const APPROVAL_STORAGE_PREFIX = "noloConnectorApproval:";
+// Standing session grant (opt-in, OFF by default): once the user ticks
+// "trust this site for this browser session" on the approve page, later
+// approvals for the SAME origin+action+targetName within this browser
+// session auto-decide without re-opening the window. Grants live only in
+// chrome.storage.session (survive worker restarts, die with the browser
+// session), never in local storage, and never cover eval_script — arbitrary
+// code is always asked per call. Stored per origin+action+targetName, so a
+// grant for "删除" does not silently extend to "发送" on the same site.
+const APPROVAL_GRANTS_STORAGE_KEY = "noloConnectorApprovalGrants";
+const APPROVAL_GRANTS_TTL_MS = 12 * 60 * 60 * 1000;
+const approvalGrantKeysInMemory = new Set();
+let approvalGrantsHydration = null;
+
+function approvalGrantKey(origin, action, targetName) {
+  const o = String(origin ?? "").trim();
+  const a = String(action ?? "").trim();
+  const t = String(targetName ?? "").trim();
+  if (!o || !a || !t || a === "eval_script") return "";
+  return `${o}\u0000${a}\u0000${t}`;
+}
+
+function approvalGrantsStorageArea() {
+  const area = typeof chrome !== "undefined" ? chrome?.storage?.session : null;
+  return area && typeof area.get === "function" && typeof area.set === "function" ? area : null;
+}
+
+async function hydrateApprovalGrants() {
+  if (approvalGrantsHydration) return approvalGrantsHydration;
+  approvalGrantsHydration = (async () => {
+    const area = approvalGrantsStorageArea();
+    if (!area) return;
+    try {
+      const stored = await area.get(APPROVAL_GRANTS_STORAGE_KEY);
+      const list = stored?.[APPROVAL_GRANTS_STORAGE_KEY];
+      if (!Array.isArray(list)) return;
+      const now = Date.now();
+      for (const entry of list) {
+        if (!entry || typeof entry.key !== "string" || !entry.key) continue;
+        if (typeof entry.expiresAt !== "number" || entry.expiresAt <= now) continue;
+        approvalGrantKeysInMemory.add(entry.key);
+      }
+    } catch {}
+  })();
+  return approvalGrantsHydration;
+}
+
+async function persistApprovalGrants() {
+  const area = approvalGrantsStorageArea();
+  if (!area) return;
+  const expiresAt = Date.now() + APPROVAL_GRANTS_TTL_MS;
+  const entries = [...approvalGrantKeysInMemory].map((key) => ({ key, expiresAt }));
+  try {
+    await area.set({ [APPROVAL_GRANTS_STORAGE_KEY]: entries });
+  } catch {}
+}
+
+async function hasStandingGrant(origin, action, targetName) {
+  const key = approvalGrantKey(origin, action, targetName);
+  if (!key) return false;
+  await hydrateApprovalGrants();
+  return approvalGrantKeysInMemory.has(key);
+}
+
+async function rememberStandingGrant(origin, action, targetName) {
+  const key = approvalGrantKey(origin, action, targetName);
+  if (!key) return;
+  approvalGrantKeysInMemory.add(key);
+  await persistApprovalGrants();
+}
+
 const APPROVAL_PENDING_CODE = "USER_APPROVAL_PENDING";
 const APPROVAL_DENIED_CODE = "USER_APPROVAL_DENIED";
 const APPROVAL_EXPIRED_CODE = "USER_APPROVAL_EXPIRED";
@@ -502,6 +572,28 @@ async function requestUserApproval({ action, tabId, payload, target, refusal }) 
   const computed = await computeApprovalFingerprint({ action, tabId, payload, target });
   if (!computed.ok) return computed.verdict;
 
+  // Session grant: if this exact origin+action+target was already trusted
+  // this browser session, decide allow without a window (fail-closed on
+  // any doubt: missing origin/name never matches). The fingerprint above
+  // is still computed first, so a grant can never skip drift binding.
+  {
+    const grantOrigin = await resolveApprovalSite(tabId);
+    if (grantOrigin && refusal?.target?.name) {
+      // targetName is resolved below from the page; the refusal name is the
+      // gate's label, which is what the grant is keyed on at remember time.
+      // Recompute the display name first (same inspect as below) so the key
+      // matches what was remembered.
+      let grantName = String(refusal.target.name ?? "").slice(0, 200);
+      try {
+        const inspected = await executeInTab(tabId, pageOperation, [{ ...approvalPageArgs(target), op: "inspect" }]);
+        if (inspected?.ok === true) grantName = String(inspected.approvalName ?? inspected.name ?? grantName).slice(0, 200);
+      } catch {}
+      if (await hasStandingGrant(grantOrigin, action, grantName)) {
+        return { __standingGrant: true, fingerprint: computed.fingerprint, origin: grantOrigin, name: grantName };
+      }
+    }
+  }
+
   await hydrateApprovals();
   const now = Date.now();
   const randomId = () =>
@@ -706,6 +798,9 @@ export async function handleApprovalDecision(message = {}, sender = {}) {
   }
 
   const approved = message?.decision === "approve";
+  if (approved && message?.trustSiteSession === true && String(record.action) !== "eval_script") {
+    record.trustSiteSession = true;
+  }
   return await commitApprovalDecision(record, approved ? "approve" : "deny");
 }
 
@@ -716,6 +811,12 @@ export async function handleApprovalDecision(message = {}, sender = {}) {
  */
 async function commitApprovalDecision(record, decision) {
   const approved = decision === "approve";
+  // Standing session grant: only an explicit approve carrying the trust
+  // flag remembers. Deny/cancel/expiry never remember. eval never remembers
+  // (approvalGrantKey returns "" for eval_script).
+  if (approved && record.trustSiteSession === true) {
+    await rememberStandingGrant(record.origin, record.action, record.target?.name);
+  }
   record.state = approved ? "approved" : "denied";
   record[approved ? "approvedAt" : "deniedAt"] = Date.now();
   await persistApprovalRecord(record);
@@ -742,7 +843,7 @@ async function commitApprovalDecision(record, decision) {
  * itself — verifyConsentAndDrift re-checks tab, action and fingerprint on retry, and that retry is
  * what consumes it.
  */
-async function decideApprovalFromHost({ approvalId, decision }) {
+async function decideApprovalFromHost({ approvalId, decision, trustSiteSession }) {
   const record = await getApprovalRecord(approvalId);
   if (!record) return { ok: false, code: "USER_APPROVAL_REJECTED" };
   if (record.state === "expired" || Number(record.expiresAt) <= Date.now()) {
@@ -758,6 +859,9 @@ async function decideApprovalFromHost({ approvalId, decision }) {
   // Consumed, superseded or otherwise settled: an approval covers exactly one action, and a second
   // answer to a spent request is not a decision, it is a replay.
   if (record.state !== "pending") return { ok: false, code: "USER_APPROVAL_REJECTED" };
+  if (decision === "approve" && trustSiteSession === true && String(record.action) !== "eval_script") {
+    record.trustSiteSession = true;
+  }
   const committed = await commitApprovalDecision(record, decision);
   return { ok: true, status: committed.state === "approved" ? "allowed" : "denied" };
 }
@@ -2838,7 +2942,32 @@ async function verifyConsentAndDrift({ action, tabId, payload, target, refusal }
     // Nothing is authorized without a user decision. A prepared action records intent only, so a
     // prepareId / challengeId / grantTicket arriving here is handled exactly like no credential:
     // the user is asked now and the caller gets `USER_APPROVAL_PENDING`.
-    return await requestUserApproval({ action, tabId, payload, target, refusal });
+    // Exception: a standing session grant for this exact origin+action+target
+    // (opt-in checkbox on a previous approval, this browser session only).
+    // requestUserApproval returns the sentinel only after the fingerprint
+    // was computed; the drift check below still runs on every retry.
+    const requested = await requestUserApproval({ action, tabId, payload, target, refusal });
+    if (!requested?.__standingGrant) return requested;
+    // Standing grant: still drift-check. Recompute fresh and compare with
+    // the fingerprint bound at grant-check time; mismatch => stale, ask again.
+    // No record is consumed — there is none; the grant is the session-scoped
+    // consent, and eval_script never reaches here (its grant key is always "").
+    {
+      const fresh = await computeApprovalFingerprint({ action, tabId, payload, target });
+      if (!fresh.ok) return fresh.verdict;
+      if (fresh.fingerprint !== requested.fingerprint) {
+        return {
+          ok: false,
+          code: "DOM_MUTATED",
+          signal: "DOM_MUTATED",
+          effect: "failed",
+          action,
+          verified: false,
+          message: "DOM state has mutated since action preparation; standing grant does not cover the drifted action. Ask the user again.",
+        };
+      }
+      return null;
+    }
   }
 
   const record = await getApprovalRecord(approvalId);
@@ -4320,7 +4449,13 @@ async function handleAction(action, payload = {}) {
       const decision =
         payload?.decision === "deny" ? "deny" : payload?.decision === "allow_once" ? "approve" : "";
       if (!approvalId || !decision) return { ok: false, code: "USER_APPROVAL_REJECTED" };
-      return await decideApprovalFromHost({ approvalId, decision });
+      return await decideApprovalFromHost({
+        approvalId,
+        decision,
+        // Host UI "trust this site this session" checkbox, relayed verbatim
+        // (only honored on approve; eval_script excluded downstream).
+        trustSiteSession: payload?.trustSiteSession === true,
+      });
     }
     case "close_tab": {
       await loadOpenedTabs();
@@ -4398,6 +4533,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     return true;
   }
+  if (message && message.type === "revoke_session_trust") {
+    // Popup-initiated revoke. Sender must be our own extension page (popup);
+    // a web page cannot send runtime messages without externally_connectable.
+    const extId = typeof chrome !== "undefined" ? chrome?.runtime?.id : "";
+    const senderId = typeof sender?.id === "string" ? sender.id : "";
+    if (!extId || senderId !== extId) {
+      sendResponse({ ok: false });
+      return true;
+    }
+    void (async () => {
+      approvalGrantKeysInMemory.clear();
+      try {
+        const area = approvalGrantsStorageArea();
+        if (area) await area.set({ [APPROVAL_GRANTS_STORAGE_KEY]: [] });
+      } catch {}
+      try { sendResponse({ ok: true }); } catch {}
+    })();
+    return true;
+  }
   if (!message || message.type !== "connector_status") return false;
   sendResponse({
     extensionId: chrome.runtime.id,
@@ -4409,15 +4563,69 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
+let reconnectTimer = null;
+let reconnectDelayMs = 1000;
+const MAX_RECONNECT_DELAY_MS = 15_000;
+
+function postNativeReply(port, payload) {
+  if (!port || nativePort !== port) return;
+  try {
+    port.postMessage(payload);
+  } catch (error) {
+    console.warn(`[nolo chrome connector] failed to post native reply: ${toMessage(error)}`);
+    if (nativePort === port) {
+      nativePort = null;
+      try {
+        port.disconnect?.();
+      } catch {}
+      scheduleNativeReconnect();
+    }
+  }
+}
+
+function scheduleNativeReconnect() {
+  if (reconnectTimer) return;
+  const delay = reconnectDelayMs;
+  reconnectDelayMs = Math.min(MAX_RECONNECT_DELAY_MS, reconnectDelayMs * 2);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectNativeHost();
+  }, delay);
+  if (reconnectTimer && typeof reconnectTimer.unref === "function") {
+    reconnectTimer.unref();
+  }
+}
+
 function connectNativeHost() {
-  nativePort = chrome.runtime.connectNative(HOST_NAME);
-  nativePort.onMessage.addListener(async (message) => {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (nativePort) {
+    const previousPort = nativePort;
+    nativePort = null;
+    try {
+      previousPort.disconnect?.();
+    } catch {}
+  }
+  let port;
+  try {
+    port = chrome.runtime.connectNative(HOST_NAME);
+  } catch (error) {
+    console.warn(`[nolo chrome connector] failed to connect native host: ${toMessage(error)}`);
+    nativePort = null;
+    scheduleNativeReconnect();
+    return;
+  }
+  nativePort = port;
+  port.onMessage.addListener(async (message) => {
+    reconnectDelayMs = 1000;
     if (!message || typeof message.id !== "string") return;
     try {
       const result = await handleAction(message.action, message.payload || {});
-      nativePort.postMessage({ id: message.id, ok: true, result });
+      postNativeReply(port, { id: message.id, ok: true, result });
     } catch (error) {
-      nativePort.postMessage({
+      postNativeReply(port, {
         id: message.id,
         ok: false,
         error: {
@@ -4427,13 +4635,15 @@ function connectNativeHost() {
       });
     }
   });
-  nativePort.onDisconnect.addListener(() => {
+  port.onDisconnect.addListener(() => {
     const error = chrome.runtime.lastError;
     if (error) {
       console.warn(`[nolo chrome connector] native host disconnected: ${error.message}`);
     }
-    nativePort = null;
-    setTimeout(connectNativeHost, 1000);
+    if (nativePort === port) {
+      nativePort = null;
+    }
+    scheduleNativeReconnect();
   });
 }
 

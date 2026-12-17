@@ -65,8 +65,8 @@ export function resolveAgentRunStatusKind(
   status?: string | null,
 ): AgentRunStatusKind {
   const key = normalizeStatus(status);
-  if (!key) return "unknown";
-  return AGENT_RUN_STATUS_TABLE[key]?.kind ?? "unknown";
+  if (!key || !Object.hasOwn(AGENT_RUN_STATUS_TABLE, key)) return "unknown";
+  return AGENT_RUN_STATUS_TABLE[key].kind;
 }
 
 /**
@@ -85,6 +85,6 @@ export function isAgentRunStatusNormal(status?: string | null): boolean {
  */
 export function isAgentRunStartFailureStatus(status?: string | null): boolean {
   const key = normalizeStatus(status);
-  if (!key) return false;
-  return AGENT_RUN_STATUS_TABLE[key]?.startFailureLabel === true;
+  if (!key || !Object.hasOwn(AGENT_RUN_STATUS_TABLE, key)) return false;
+  return AGENT_RUN_STATUS_TABLE[key].startFailureLabel === true;
 }

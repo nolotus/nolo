@@ -48,6 +48,7 @@ export type FetchDiscoveredModelsArgs = {
   token: string;
   presetId: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 };
 
 /**
@@ -72,18 +73,33 @@ export function mergeModelOptionsWithDiscovery(
   } | null,
 ): ModelOption[] {
   if (!discovery || discovery.source !== "live" || discovery.models.length === 0) return [...staticOptions];
-  const liveById = new Map(discovery.models.map((m) => [m.id, m]));
+  const liveById = new Map<string, ModelOption>();
+  for (const raw of discovery.models) {
+    const id = raw.id.trim();
+    if (!id) continue;
+    liveById.set(id, { ...raw, id, label: raw.label.trim() || id });
+  }
   const merged: ModelOption[] = [];
   const seen = new Set<string>();
   for (const m of staticOptions) {
-    const live = liveById.get(m.id);
-    seen.add(m.id);
-    merged.push(live ? { ...m, ...live } : { ...m });
+    const id = m.id.trim();
+    const live = liveById.get(id);
+    seen.add(id);
+    if (!live) {
+      merged.push({ ...m });
+    } else {
+      merged.push({
+        ...m,
+        ...live,
+        ...(live.hasVision === undefined && m.hasVision !== undefined ? { hasVision: m.hasVision } : {}),
+        ...(live.recommended === undefined && m.recommended !== undefined ? { recommended: m.recommended } : {}),
+      });
+    }
   }
-  for (const m of discovery.models) {
-    if (seen.has(m.id)) continue;
-    seen.add(m.id);
-    merged.push({ ...m });
+  for (const [id, live] of liveById) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    merged.push({ ...live });
   }
   const recommendedId = merged.find((m) => m.recommended)?.id ?? merged[0]?.id;
   return merged.map((m) =>
@@ -94,38 +110,47 @@ export function mergeModelOptionsWithDiscovery(
 export async function fetchDiscoveredModels(
   args: FetchDiscoveredModelsArgs,
 ): Promise<ProviderDiscoveryClientResult | null> {
-  if (!isDiscoverablePreset(args.presetId)) return null;
-  if (!args.token) return null;
-  const base = (args.serverOrigin ?? "").replace(/\/+$/, "");
+  const presetId = typeof args.presetId === "string" ? args.presetId.trim() : "";
+  if (!isDiscoverablePreset(presetId)) return null;
+  const token = typeof args.token === "string" ? args.token.trim() : "";
+  if (!token) return null;
+  const base = (args.serverOrigin ?? "").trim().replace(/\/+$/, "");
   if (!base) return null;
+
+  if (args.signal?.aborted) return null;
 
   const fetchImpl = args.fetchImpl ?? fetch;
   try {
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    args.signal?.addEventListener("abort", onExternalAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), 20_000);
-    let res: Response;
+    let body: Record<string, unknown>;
     try {
-      res = await fetchImpl(`${base}/api/agents/providers/discover-models`, {
+      const res = await fetchImpl(`${base}/api/agents/providers/discover-models`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(args.token ? { Authorization: `Bearer ${args.token}` } : {}),
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ presetId: args.presetId }),
+        body: JSON.stringify({ presetId }),
         signal: controller.signal,
       });
+      if (!res.ok) return null;
+      body = (await res.json()) as Record<string, unknown>;
     } finally {
       clearTimeout(timer);
+      args.signal?.removeEventListener("abort", onExternalAbort);
     }
-    if (!res.ok) return null;
-    const body = (await res.json()) as Record<string, unknown>;
     if (body.ok !== true) return null;
     const models = Array.isArray(body.models)
       ? body.models.flatMap((raw): DiscoveredModelOption[] => {
           if (!raw || typeof raw !== "object") return [];
           const item = raw as Record<string, unknown>;
           if (typeof item.id !== "string" || !item.id.trim() || typeof item.label !== "string") return [];
-          const model: DiscoveredModelOption = { id: item.id, label: item.label };
+          const id = item.id.trim();
+          const label = item.label.trim() || id;
+          const model: DiscoveredModelOption = { id, label };
           if (typeof item.recommended === "boolean") model.recommended = item.recommended;
           if (typeof item.hasVision === "boolean") model.hasVision = item.hasVision;
           return [model];
@@ -135,7 +160,7 @@ export async function fetchDiscoveredModels(
     return {
       source: body.source === "live" ? "live" : "static",
       models,
-      ...(body.source === "live" && typeof body.observedAt === "number"
+      ...(body.source === "live" && typeof body.observedAt === "number" && Number.isFinite(body.observedAt)
         ? { observedAt: body.observedAt }
         : {}),
       ...(body.truncated === true ? { truncated: true } : {}),

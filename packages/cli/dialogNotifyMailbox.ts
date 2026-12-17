@@ -23,7 +23,6 @@
 
 import {
   closeSync,
-  existsSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -41,6 +40,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import path from "node:path";
 import { isSupportedDialogId } from "core/dialogKeyIdentity";
+import { isRecord } from "core/isRecord";
 import { resolveNoloHome } from "../database-engine/dbPath";
 
 /** Source tag retained on the durable user message, so history shows its origin. */
@@ -59,6 +59,7 @@ const LEASE_NAME = "receiver.json";
 
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]{1,128}$/;
 const SAFE_IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{1,200}$/;
+const VALID_ACK_STATES = new Set<DialogNotifyAckState>(["persisted", "queued", "consumed", "failed"]);
 
 /** `O_NOFOLLOW` / `O_DIRECTORY` are POSIX-only; absent flags degrade to 0. */
 const O_NOFOLLOW = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
@@ -166,6 +167,9 @@ export function resolveDialogNotifyDirs(args: {
   userId: string;
   dialogId: string;
 }): DialogNotifyDirs {
+  if (typeof args.root !== "string" || !args.root.trim() || args.root.includes("\0")) {
+    throw new DialogNotifyError("invalid", "root must be a non-empty path without NUL bytes");
+  }
   const userId = assertSafeSegment("userId", args.userId);
   const dialogId = assertSafeSegment("dialogId", args.dialogId);
   if (!isSupportedDialogId(dialogId)) {
@@ -287,24 +291,47 @@ function safeUnlink(target: string): void {
   }
 }
 
-/** Write `payload` with mode 0600 to a temp file, fsync it, then rename into place. */
-function writeFileAtomic(target: string, tmp: string, payload: string): void {
+/** Write and fsync `payload` into a newly created mode-0600 temp file; unlink on error. */
+function writeTempFile(tmp: string, payload: string): void {
   let fd = -1;
   try {
     fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW, 0o600);
     writeSync(fd, Buffer.from(payload, "utf8"));
     fsyncSync(fd);
+  } catch (error) {
+    if (fd >= 0) {
+      closeSync(fd);
+      fd = -1;
+    }
+    safeUnlink(tmp);
+    throw error;
   } finally {
     if (fd >= 0) closeSync(fd);
   }
-  renameSync(tmp, target);
 }
 
-function readJsonFile<T>(target: string): T | null {
+/** Write `payload` with mode 0600 to a temp file, fsync it, then rename into place. */
+function writeFileAtomic(target: string, tmp: string, payload: string): void {
+  writeTempFile(tmp, payload);
   try {
-    return JSON.parse(readFileSync(target, "utf8")) as T;
+    renameSync(tmp, target);
+  } catch (error) {
+    safeUnlink(tmp);
+    throw error;
+  }
+}
+
+function readJsonFile(target: string): unknown {
+  let fd = -1;
+  try {
+    const stat = lstatSync(target);
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
+    fd = openSync(target, fsConstants.O_RDONLY | O_NOFOLLOW);
+    return JSON.parse(readFileSync(fd, "utf8"));
   } catch {
     return null;
+  } finally {
+    if (fd >= 0) closeSync(fd);
   }
 }
 
@@ -312,15 +339,41 @@ export function readNotificationEntry(
   dirs: DialogNotifyDirs,
   keyHash: string,
 ): DialogNotifyEntry | null {
-  const entry = readJsonFile<DialogNotifyEntry>(entryPath(dirs, keyHash));
-  if (!entry || entry.schemaVersion !== 1 || entry.keyHash !== keyHash) return null;
-  return entry;
+  const entry = readJsonFile(entryPath(dirs, keyHash));
+  if (
+    !isRecord(entry) ||
+    entry.schemaVersion !== 1 ||
+    entry.keyHash !== keyHash ||
+    typeof entry.idempotencyKey !== "string" ||
+    typeof entry.messageId !== "string" ||
+    entry.messageId.length === 0 ||
+    typeof entry.contentSha256 !== "string" ||
+    typeof entry.message !== "string" ||
+    typeof entry.dialogId !== "string" ||
+    typeof entry.userId !== "string" ||
+    typeof entry.host !== "string" ||
+    typeof entry.createdAt !== "string" ||
+    !Number.isInteger(entry.pid)
+  ) {
+    return null;
+  }
+  return entry as DialogNotifyEntry;
 }
 
 export function readAck(dirs: DialogNotifyDirs, keyHash: string): DialogNotifyAck | null {
-  const ack = readJsonFile<DialogNotifyAck>(ackPath(dirs, keyHash));
-  if (!ack || ack.schemaVersion !== 1 || ack.messageId.length === 0) return null;
-  return ack;
+  const ack = readJsonFile(ackPath(dirs, keyHash));
+  if (
+    !isRecord(ack) ||
+    ack.schemaVersion !== 1 ||
+    typeof ack.messageId !== "string" ||
+    ack.messageId.length === 0 ||
+    typeof ack.at !== "string" ||
+    typeof ack.state !== "string" ||
+    !VALID_ACK_STATES.has(ack.state as DialogNotifyAckState)
+  ) {
+    return null;
+  }
+  return ack as DialogNotifyAck;
 }
 
 export function writeAck(
@@ -334,9 +387,17 @@ export function writeAck(
 }
 
 export function readLease(dirs: DialogNotifyDirs): DialogNotifyLease | null {
-  const lease = readJsonFile<DialogNotifyLease>(leasePath(dirs));
-  if (!lease || lease.schemaVersion !== 1) return null;
-  return lease;
+  const lease = readJsonFile(leasePath(dirs));
+  if (
+    !isRecord(lease) ||
+    lease.schemaVersion !== 1 ||
+    typeof lease.heartbeatAt !== "string" ||
+    !Number.isInteger(lease.pid) ||
+    (lease.state !== "active" && lease.state !== "stopped")
+  ) {
+    return null;
+  }
+  return lease as DialogNotifyLease;
 }
 
 export function writeLease(dirs: DialogNotifyDirs, lease: Omit<DialogNotifyLease, "schemaVersion">): DialogNotifyLease {
@@ -367,6 +428,7 @@ export function isLeaseLive(
   if (!lease || lease.state !== "active") return false;
   const now = options.now ?? Date.now();
   const ttlMs = options.ttlMs ?? NOTIFY_LEASE_TTL_MS;
+  if (!Number.isFinite(now) || !Number.isFinite(ttlMs) || ttlMs < 0) return false;
   const heartbeat = Date.parse(lease.heartbeatAt);
   if (!Number.isFinite(heartbeat) || now - heartbeat > ttlMs) return false;
   return (options.isPidAlive ?? defaultPidAlive)(lease.pid);
@@ -440,6 +502,9 @@ export function publishNotification(args: {
   if (existing) return settleExisting(existing, message, args.dirs, keyHash);
 
   const entryLimit = args.maxEntries ?? MAX_NOTIFY_ENTRIES_PER_DIALOG;
+  if (!Number.isFinite(entryLimit) || entryLimit < 0) {
+    throw new DialogNotifyError("invalid", "maxEntries must be a non-negative finite number");
+  }
   if (countNotificationEntries(args.dirs) >= entryLimit) {
     throw new DialogNotifyError(
       "quota",
@@ -462,14 +527,7 @@ export function publishNotification(args: {
   };
 
   const tmp = tempPath(args.dirs, "req");
-  let fd = -1;
-  try {
-    fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW, 0o600);
-    writeSync(fd, Buffer.from(JSON.stringify(entry), "utf8"));
-    fsyncSync(fd);
-  } finally {
-    if (fd >= 0) closeSync(fd);
-  }
+  writeTempFile(tmp, JSON.stringify(entry));
 
   let created = false;
   try {
@@ -508,10 +566,4 @@ function settleExisting(
     );
   }
   return { entry: existing, created: false, duplicate: true, ack: readAck(dirs, keyHash) };
-}
-
-/** True when a delivered entry is recorded in the mailbox (used by `--status`). */
-export function notificationExists(dirs: DialogNotifyDirs, idempotencyKey: string): boolean {
-  if (!existsSync(dirs.dialogDir)) return false;
-  return readNotificationEntry(dirs, keyHashFor(idempotencyKey)) !== null;
 }

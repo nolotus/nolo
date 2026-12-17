@@ -13,7 +13,6 @@ export type TopBarState = ReturnType<typeof useTopBarState>;
 
 export const TopBarStateContext = createContext<TopBarState | null>(null);
 
-export const TopBarStateContextProvider = TopBarStateContext.Provider;
 
 /** 未在 Provider 内时返回 null（例如独立渲染的对话壳）。 */
 export const useTopBarStateContext = (): TopBarState | null =>

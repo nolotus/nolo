@@ -133,11 +133,6 @@ export function assertHostRuntimeUnchanged(): void {
   if (!hostGuard) throw new RuntimeVersionMismatchError("agent host identity was not initialized at startup");
   hostGuard();
 }
-export function validateHostRuntimeIdentity(expected: string | undefined): void {
-  if (!hostGuard || expected !== HOST_RUNTIME_CONTENT_IDENTITY) {
-    throw new RuntimeVersionMismatchError("child runtime differs from parent startup content");
-  }
-}
 export function isAgentRuntimeHostCommand(args: string[], interactive: boolean): boolean {
   if (args[0] === "automation") return args.length === 2 && args[1] === "tick" || args.length === 4 && args[1] === "run-now";
   if (args.some(arg => ["--help", "-h", "--version", "-v"].includes(arg))) return false;

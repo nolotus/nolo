@@ -7,6 +7,7 @@
 // 进度精度是「章级」：宿主页 CSP 没有 unsafe-inline，srcdoc 继承它，章节里的桥接脚本会被拦；
 // 我们不放宽整站 CSP，也不给 allow-scripts / allow-same-origin，所以不再依赖 iframe 上报。
 // 章节由父组件控制（上一章/下一章/目录/键盘），进度只存章节序号。
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import "./EpubReaderView.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
@@ -114,6 +115,7 @@ const isNarrowViewport = (): boolean =>
   typeof window !== "undefined" && window.innerWidth < WIDE_VIEWPORT_PX;
 
 const EpubReaderView: React.FC<EpubReaderViewProps> = ({ contentKey, title, fileUrl, trailing }) => {
+  useRouteStylesheet("workspace-pages.css");
   const { t } = useTranslation("space");
   const dispatch = useAppDispatch();
   const userId = useUserId();
@@ -320,8 +322,21 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
     return () => clearEpubAssistantContext(contentKey);
   }, [book, chapterError, contentKey, index]);
 
-  // 切书或离开阅读器时清理未消费的引用草稿（不随翻章清理，确保跨章「问 AI」可用）。
-  useEffect(() => () => clearEpubPromptDraft(contentKey), [contentKey]);
+  // 切书或离开阅读器时清理未消费的引用草稿与提示计时器（不随翻章清理，确保跨章「问 AI」可用）。
+  useEffect(() => {
+    setQuoteHint(null);
+    if (quoteHintTimerRef.current) {
+      clearTimeout(quoteHintTimerRef.current);
+      quoteHintTimerRef.current = null;
+    }
+    return () => {
+      clearEpubPromptDraft(contentKey);
+      if (quoteHintTimerRef.current) {
+        clearTimeout(quoteHintTimerRef.current);
+        quoteHintTimerRef.current = null;
+      }
+    };
+  }, [contentKey]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -335,12 +350,6 @@ const EpubReaderBody: React.FC<EpubReaderBodyProps> = ({
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, [searchOpen]);
 
-  useEffect(
-    () => () => {
-      if (quoteHintTimerRef.current) clearTimeout(quoteHintTimerRef.current);
-    },
-    []
-  );
 
   // 防抖 + 可取消异步分批搜索，避免输入时在 render 同步路径扫描全书卡死 UI。
   useEffect(() => {

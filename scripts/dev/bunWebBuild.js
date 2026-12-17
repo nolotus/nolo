@@ -18,7 +18,8 @@
 //   NOLO_BUN_CSS_PROJECTION=0 可整体退回「全部写盘」的老行为。
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { CLOUD_BUN_EXCLUDED_ROUTE_CSS_SOURCES } from "./routeStyles.js";
 
 import { config, ENABLE_STYLEX, getStylexCollectInstance, webEdition } from "./esbuild.config";
 import { webResolverPlugins } from "./esbuild.config";
@@ -78,6 +79,93 @@ const createSettingsRouteCssPlugin = () => ({
     }));
   },
 });
+
+const ROUTE_CSS_EXCLUSION_NAMESPACE = "nolo-route-css";
+const toPosixPath = (value) => String(value ?? "").replace(/\\/g, "/");
+
+/**
+ * 泛化的 cloud bun 路由级 CSS 排除插件：唯一真值来自
+ * scripts/dev/routeStyles.js 的 CLOUD_BUN_EXCLUDED_ROUTE_CSS_SOURCES。
+ *
+ * - 只在非 desktop edition 的 cloud bun 生产构建注册（esbuild / desktop 保持静态打进 entry CSS）；
+ * - 同时匹配包别名（如 `render/table.css`）、相对导入（如 `./PluginExplore.css`）
+ *   与绝对路径，按完整仓库相对路径精确命中，避免同名 CSS 误伤。
+ */
+export const createRouteCssExclusionPlugin = ({
+  entries = CLOUD_BUN_EXCLUDED_ROUTE_CSS_SOURCES,
+  cwd = process.cwd(),
+} = {}) => {
+  const cwdPosix = toPosixPath(resolve(cwd)).replace(/\/+$/, "");
+  const bySourcePath = new Map();
+  const byAliasSpecifier = new Map();
+
+  for (const { sourcePath, outputName } of entries) {
+    const normalized = toPosixPath(sourcePath).replace(/^\.\//, "");
+    bySourcePath.set(normalized, { sourcePath: normalized, outputName });
+    if (normalized.startsWith("packages/")) {
+      byAliasSpecifier.set(normalized.slice("packages/".length), {
+        sourcePath: normalized,
+        outputName,
+      });
+    }
+  }
+
+  const matchRouteCss = (specifier, importer) => {
+    const raw = toPosixPath(specifier);
+    if (!raw.endsWith(".css")) return null;
+
+    const direct = byAliasSpecifier.get(raw) ?? bySourcePath.get(raw.replace(/^\.\//, ""));
+    if (direct) return direct;
+
+    if (raw.startsWith(".") && importer) {
+      const resolvedAbs = toPosixPath(resolve(dirname(importer), raw));
+      if (resolvedAbs.startsWith(`${cwdPosix}/`)) {
+        const hit = bySourcePath.get(resolvedAbs.slice(cwdPosix.length + 1));
+        if (hit) return hit;
+      }
+      for (const [sourcePath, entry] of bySourcePath) {
+        if (resolvedAbs.endsWith(`/${sourcePath}`)) return entry;
+      }
+      return null;
+    }
+
+    if (raw.startsWith("/")) {
+      if (raw.startsWith(`${cwdPosix}/`)) {
+        const hit = bySourcePath.get(raw.slice(cwdPosix.length + 1));
+        if (hit) return hit;
+      }
+      for (const [sourcePath, entry] of bySourcePath) {
+        if (raw.endsWith(`/${sourcePath}`)) return entry;
+      }
+    }
+
+    return null;
+  };
+
+  return {
+    name: "nolo-route-css-exclusion",
+    setup(build) {
+      build.onResolve({ filter: /\.css$/ }, (args) => {
+        const matched = matchRouteCss(args.path, args.importer);
+        if (!matched) return undefined;
+        return {
+          path: `nolo:route-css/${matched.outputName}/${matched.sourcePath}`,
+          namespace: ROUTE_CSS_EXCLUSION_NAMESPACE,
+        };
+      });
+      build.onLoad({ filter: /.*/, namespace: ROUTE_CSS_EXCLUSION_NAMESPACE }, (args) => {
+        const rest = args.path.replace(/^nolo:route-css\//, "");
+        const slashIdx = rest.indexOf("/");
+        const outputName = slashIdx > 0 ? rest.slice(0, slashIdx) : rest;
+        const sourcePath = slashIdx > 0 ? rest.slice(slashIdx + 1) : rest;
+        return {
+          contents: `/* ${sourcePath} 由 /public/route-styles/${outputName} 下发 */`,
+          loader: "css",
+        };
+      });
+    },
+  };
+};
 
 /**
  * Bun 生产 web 包的入口：拆分壳（样式 + 一次动态启动）。
@@ -290,6 +378,7 @@ export const buildWebBundleWithBun = async ({ cwd = process.cwd() } = {}) => {
 
   const plugins = [
     ...(webEdition === "desktop" ? [] : [createSettingsRouteCssPlugin()]),
+    ...(webEdition === "desktop" ? [] : [createRouteCssExclusionPlugin({ cwd })]),
     createBrowserFieldEntryPlugin(),
     resolverPlugin,
   ];

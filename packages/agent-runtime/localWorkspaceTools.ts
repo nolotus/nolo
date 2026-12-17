@@ -87,6 +87,7 @@ type LocalWorkspaceToolArgs = {
    * wrapper stays outermost.
    */
   execShellCommandPrefix?: string[];
+  deniedEnvVars?: readonly string[];
   restrictShellToWorkspace?: boolean;
   /**
    * Optional confirmation callback for file tools that resolve to a path
@@ -121,9 +122,6 @@ type LocalWorkspaceToolArgs = {
   resolveGrepBinary?: () => string | null;
 };
 
-const EXEC_SHELL_TIMEOUT_ENV = "NOLO_EXEC_SHELL_TIMEOUT_MS";
-const EXEC_SHELL_DETACH_ENV = "NOLO_EXEC_SHELL_DETACH_MS";
-const DEFAULT_EXEC_SHELL_DETACH_MS = 120000;
 const DEFAULT_LOCAL_API_ORIGIN = "http://127.0.0.1:38123";
 
 /**
@@ -165,8 +163,14 @@ import {
   spawnFailedCommandResult,
   type WorkspaceExecResult,
   runWorkspaceCommand,
+  getShellChildEnvironment,
   workspaceChildEnv,
 } from "./workspaceShell";
+import {
+  getActiveRedLineTargets,
+  getDialogRedLineTargets,
+} from "../ai/context/redLineLedger";
+import "./redLineScope.node";
 
 export {
   type ActivityRef,
@@ -417,7 +421,6 @@ export const PATH_FIELD_ALIASES = ["path", "file_path", "filePath", "filename", 
 // （别名提供即视为已提供），改动这里两端同时生效。
 export const OLD_TEXT_FIELD_ALIASES = ["oldText", "old_string", "oldString", "search", "search_string", "find", "match"] as const;
 export const NEW_TEXT_FIELD_ALIASES = ["newText", "new_string", "newString", "replacement", "replace"] as const;
-const SEARCH_QUERY_FIELD_ALIASES = ["query", "search_query", "searchQuery", "q", "pattern", "search"] as const;
 
 /** Pick the first matching non-empty string value from args by trying a list of field names.
  *  When preserveWhitespace is true, does NOT trim the value (preserves newlines in
@@ -826,87 +829,6 @@ function readVisualStateCaptureArgs(args: WorkspaceFileArgs) {
   };
 }
 
-async function readWorkspacePackageScripts(workspaceRoot: string): Promise<{
-  scripts: string[];
-  error?: string;
-}> {
-  try {
-    const raw = await readFile(resolve(workspaceRoot, "package.json"), "utf8");
-    const parsed = JSON.parse(raw);
-    const scripts = parsed && typeof parsed === "object" && parsed.scripts && typeof parsed.scripts === "object"
-      ? Object.keys(parsed.scripts).sort()
-      : [];
-    return { scripts };
-  } catch (error) {
-    return {
-      scripts: [],
-      error: toErrorMessage(error),
-    };
-  }
-}
-
-function formatAvailableScripts(scripts: string[]) {
-  return scripts.length ? scripts.join(", ") : "(none)";
-}
-
-async function runWorkspacePackageScript(args: {
-  workspaceRoot: string;
-  script: string;
-  extraArgs?: string[];
-  commandTimeoutMs?: number;
-}): Promise<AgentRuntimeToolResult> {
-  const script = args.script.trim();
-  if (!script) throw new Error("package script name is required.");
-  const extraArgs = args.extraArgs ?? [];
-  const packageScripts = await readWorkspacePackageScripts(args.workspaceRoot);
-  if (!packageScripts.scripts.includes(script)) {
-    return {
-      content: [
-        `script not found: ${script}`,
-        `available scripts: ${formatAvailableScripts(packageScripts.scripts)}`,
-        ...(packageScripts.error ? [`package.json read error: ${packageScripts.error}`] : []),
-      ].join("\n"),
-      metadata: {
-        script,
-        exitCode: 1,
-        reason: "script-not-found",
-        availableScripts: packageScripts.scripts,
-        ...(packageScripts.error ? { packageJsonError: packageScripts.error } : {}),
-      },
-    };
-  }
-  const result = await runWorkspaceCommand({
-    workspaceRoot: args.workspaceRoot,
-    command: ["bun", "run", script, ...(extraArgs.length ? ["--", ...extraArgs] : [])],
-    timeoutMs: args.commandTimeoutMs,
-  });
-  return {
-    content: result.content,
-    metadata: {
-      script,
-      args: extraArgs,
-      exitCode: result.exitCode,
-      reason: result.exitCode === 0 ? "ok" : "script-failed",
-      timedOut: result.timedOut,
-      stdoutTail: result.stdout.trim().slice(-4000),
-      stderrTail: result.stderr.trim().slice(-4000),
-    },
-  };
-}
-
-function parseLastJsonObject(text: string): Record<string, unknown> | null {
-  const trimmed = text.trim();
-  for (let index = trimmed.lastIndexOf("{"); index >= 0; index = trimmed.lastIndexOf("{", index - 1)) {
-    try {
-      const parsed = JSON.parse(trimmed.slice(index));
-      return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : null;
-    } catch {
-      // Try the previous opening brace.
-    }
-  }
-  return null;
-}
-
 export type WorkspaceSearchEngine = "ripgrep" | "grep" | "js";
 
 /**
@@ -927,139 +849,8 @@ export function resolveRipgrepBinary(
   return resolveExecutableOnPath("rg");
 }
 
-function resolveGrepBinary(): string | null {
-  return resolveExecutableOnPath("grep");
-}
-
 /** Upper bound on internalSearchWorkspace tool output (matches legacy searchFiles). */
 const SEARCH_OUTPUT_CHAR_LIMIT = 20_000;
-
-export type WorkspaceExecLimitedLinesResult =
-  | {
-      stdout: string;
-      stderr: string;
-      exitCode: number;
-      limitedByMaxResults: false;
-      spawnFailed: true;
-      aborted?: undefined;
-      detached?: undefined;
-      pid?: undefined;
-      label?: undefined;
-    }
-  | {
-      stdout: string;
-      stderr: string;
-      exitCode: number;
-      limitedByMaxResults: boolean;
-      spawnFailed?: undefined;
-      aborted?: undefined;
-      detached?: undefined;
-      pid?: undefined;
-      label?: undefined;
-    };
-
-async function runWorkspaceCommandLimitedLines(args: {
-  workspaceRoot: string;
-  command: string[];
-  maxLines: number;
-  commandPrefix?: string[];
-}): Promise<WorkspaceExecLimitedLinesResult> {
-  const command = [
-    ...(args.commandPrefix ?? []),
-    ...args.command,
-  ];
-  const proc = spawnChildProcess(command[0] ?? "", command.slice(1), {
-    cwd: resolve(args.workspaceRoot),
-    env: workspaceChildEnv(),
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: false,
-    windowsHide: true,
-  });
-  const exitSettled = waitForNodeProcessExit(proc).then(
-    (code) => ({ ok: true as const, code }),
-    (error) => ({ ok: false as const, error }),
-  );
-  const stderrPromise = readNodeStream(proc.stderr);
-  const lines: string[] = [];
-  let pending = "";
-  let limitedByMaxResults = false;
-
-  const stdoutPromise = new Promise<void>((resolveRead, rejectRead) => {
-    proc.on("error", rejectRead);
-    proc.stdout?.on("data", (chunk) => {
-      pending += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-      const parts = pending.split(/\r?\n/);
-      pending = parts.pop() ?? "";
-      for (const part of parts) {
-        if (!part) continue;
-        lines.push(part);
-        if (lines.length >= args.maxLines) {
-          limitedByMaxResults = true;
-          try {
-            proc.kill("SIGTERM");
-          } catch {
-            // The command may already have exited.
-          }
-          break;
-        }
-      }
-    });
-    proc.stdout?.on("error", rejectRead);
-    proc.stdout?.on("end", () => resolveRead());
-    proc.stdout?.on("close", () => resolveRead());
-    if (!proc.stdout) {
-      void exitSettled.then((result) => {
-        if (!result.ok) rejectRead(result.error);
-        else resolveRead();
-      });
-    }
-  });
-
-  try {
-    await Promise.all([stdoutPromise, exitSettled]);
-  } catch (error) {
-    const settled = await exitSettled;
-    if (!settled.ok) {
-      return {
-        stdout: "",
-        stderr: `spawn failed: ${toErrorMessage(settled.error)}\n`,
-        exitCode: 127,
-        limitedByMaxResults: false,
-        spawnFailed: true as const,
-      };
-    }
-    if (isSpawnFailureError(error)) {
-      return {
-        stdout: "",
-        stderr: `spawn failed: ${toErrorMessage(error)}\n`,
-        exitCode: 127,
-        limitedByMaxResults: false,
-        spawnFailed: true as const,
-      };
-    }
-    throw error;
-  }
-  if (!limitedByMaxResults && pending.trim()) lines.push(pending);
-  const settled = await exitSettled;
-  if (!settled.ok) {
-    return {
-      stdout: "",
-      stderr: `spawn failed: ${toErrorMessage(settled.error)}\n`,
-      exitCode: 127,
-      limitedByMaxResults: false,
-      spawnFailed: true as const,
-    };
-  }
-  const exitCode = limitedByMaxResults ? 0 : settled.code;
-  const stderr = await stderrPromise;
-  return {
-    stdout: lines.slice(0, args.maxLines).join("\n"),
-    stderr,
-    exitCode,
-    limitedByMaxResults,
-  };
-}
-
 
 // isPathInsideRoot lives in ./workspacePathGuard (single implementation shared
 // with the realpath boundary); the spill-root check below uses it.
@@ -1798,110 +1589,6 @@ function scanWorkspaceGlobFiles(args: {
 // public searchFiles supplies literal/default-ignore options explicitly.
 // ───────────────────────────────────────────────────────────────────────────
 
-/**
- * 按 ALWAYS_EXCLUDED_GLOBS 过滤搜索输出行（形如 "path:line:content"）。
- *
- * 存在的理由：ripgrep 与 JS 兜底都能表达完整路径 glob，grep 不能。统一在输出侧
- * 过滤，保证三条路径的排除语义一致，且不依赖 grep 的有损翻译。
- */
-export function dropAlwaysExcludedLines(lines: string[]): string[] {
-  const globs = ALWAYS_EXCLUDED_GLOBS.map((pattern) => createGlob(pattern));
-  return lines.filter((line) => {
-    const filePath = line.match(/^(.*?):\d+[:-]/)?.[1];
-    if (!filePath) return true;
-    return !globs.some((glob) => glob.match(filePath));
-  });
-}
-
-function limitSearchOutputByMatches(lines: string[], maxResults?: number) {
-  if (!maxResults) return { lines, truncated: false };
-  const limited: string[] = [];
-  let matches = 0;
-  for (const line of lines) {
-    if (/:\d+:/.test(line)) {
-      if (matches >= maxResults) {
-        return { lines: limited, truncated: true };
-      }
-      matches += 1;
-    }
-    limited.push(line);
-  }
-  return { lines: limited, truncated: false };
-}
-
-async function scanWorkspaceTextMatches(args: {
-  workspaceRoot: string;
-  relativeSearchPath: string;
-  query: string;
-  exclude: string[];
-  maxResults?: number;
-  literal: boolean;
-  caseSensitive: boolean;
-  contextLines?: number;
-}) {
-  // A single external file target (runtime spill recovery greps an absolute
-  // spill path) is not a directory: glob-scanning it yields nothing, so search
-  // that file directly. Directory targets keep the existing scan behavior.
-  const rootStat = await stat(args.workspaceRoot).catch(() => undefined);
-  const files = rootStat?.isFile()
-    ? [args.workspaceRoot]
-    : scanWorkspaceGlobFiles({
-        workspaceRoot: args.workspaceRoot,
-        pattern: "**/*",
-        relativeSearchPath: args.relativeSearchPath,
-        exclude: args.exclude,
-      });
-  const results: string[] = [];
-  const seenContext = new Set<string>();
-  let matchCount = 0;
-  const literalQuery = args.caseSensitive ? args.query : args.query.toLowerCase();
-  const regex = args.literal
-    ? undefined
-    : new RegExp(args.query, args.caseSensitive ? "" : "i");
-  const pushLine = (file: string, lineNumber: number, text: string, isMatch: boolean) => {
-    const separator = isMatch ? ":" : "-";
-    const key = `${file}:${lineNumber}:${separator}`;
-    if (seenContext.has(key)) return;
-    seenContext.add(key);
-    results.push(`${file}${separator}${lineNumber}${separator}${text}`);
-  };
-  for (const file of files) {
-    let content = "";
-    try {
-      content = await readFile(resolve(args.workspaceRoot, file), "utf8");
-    } catch {
-      continue;
-    }
-    if (content.includes("\u0000")) continue;
-    const lines = content.split(/\r?\n/);
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index] ?? "";
-      const haystack = args.caseSensitive ? line : line.toLowerCase();
-      const matched = args.literal
-        ? haystack.includes(literalQuery)
-        : regex?.test(line) === true;
-      if (!matched) continue;
-      matchCount += 1;
-      const contextLines = args.contextLines ?? 0;
-      const start = Math.max(0, index - contextLines);
-      const end = Math.min(lines.length - 1, index + contextLines);
-      for (let contextIndex = start; contextIndex <= end; contextIndex += 1) {
-        pushLine(file, contextIndex + 1, lines[contextIndex] ?? "", contextIndex === index);
-      }
-      if (args.maxResults && matchCount >= args.maxResults) {
-        return {
-          lines: results,
-          limitedByMaxResults: true,
-        };
-      }
-    }
-  }
-  return {
-    lines: results,
-    limitedByMaxResults: false,
-  };
-}
-
 async function listWorkspaceEntries(args: {
   workspaceRoot: string;
   dirPath: string;
@@ -2328,6 +2015,7 @@ async function execShellTool(args: {
   maxCommandTimeoutMs?: number;
   commandOutputLimit?: number;
   commandPrefix?: string[];
+  deniedEnvVars?: readonly string[];
   restrictToWorkspace?: boolean;
   abortSignal?: AbortSignal;
   detachMs?: number;
@@ -2347,6 +2035,7 @@ async function execShellTool(args: {
       maxCommandTimeoutMs: args.maxCommandTimeoutMs,
       commandOutputLimit: args.commandOutputLimit,
       commandPrefix: args.commandPrefix,
+      deniedEnvVars: args.deniedEnvVars,
       restrictToWorkspace: args.restrictToWorkspace,
       abortSignal: args.abortSignal,
       detachMs: args.detachMs,
@@ -2379,6 +2068,7 @@ async function launchProcessTool(args: {
   call: AgentRuntimeToolCallInput;
   workspaceRoot: string;
   commandPrefix?: string[];
+  deniedEnvVars?: readonly string[];
   restrictToWorkspace?: boolean;
   abortSignal?: AbortSignal;
 }): Promise<AgentRuntimeToolResult> {
@@ -2422,10 +2112,19 @@ async function launchProcessTool(args: {
     ...fullCommand,
   ];
 
+  const owner = readProcessOwner(args.call.runtimeContext);
   const detached = process.platform !== "win32";
   const proc = spawnChildProcess(cmdArgs[0] ?? "", cmdArgs.slice(1), {
     cwd: resolve(args.workspaceRoot),
-    env: workspaceChildEnv(),
+    env: workspaceChildEnv(
+      { ...process.env, ...getShellChildEnvironment() },
+      process.platform,
+      [
+        ...(args.deniedEnvVars ?? []),
+        ...(getActiveRedLineTargets()?.deniedEnvVars ?? []),
+        ...(getDialogRedLineTargets(owner?.dialogId)?.deniedEnvVars ?? []),
+      ],
+    ),
     stdio: ["ignore", "pipe", "pipe"],
     detached,
     windowsHide: true,
@@ -2451,6 +2150,9 @@ async function launchProcessTool(args: {
 
   const pid = proc.pid;
   if (typeof pid !== "number") {
+    // Prevent an uncaught async 'error' event (e.g. ENOENT) after pid-less spawn failure.
+    proc.once("error", () => {});
+    liveOutput.releaseFullCapture();
     liveOutput.markClosed();
     return {
       content: JSON.stringify({ error: "Failed to spawn child process" }),
@@ -2458,7 +2160,7 @@ async function launchProcessTool(args: {
     };
   }
 
-  const pgid = detached ? pid : pid;
+  const pgid = pid;
   const registry = getProcessRegistry();
   const envelope = registry.add({
     pid,
@@ -2490,13 +2192,18 @@ async function launchProcessTool(args: {
     process.once("SIGINT", cleanupChildOnHostSignal);
   }
 
-  proc.on("close", (code) => {
+  let finalized = false;
+  const finalizeLaunchExit = (exitCode: number, spawnError?: unknown) => {
+    if (finalized) return;
+    finalized = true;
     if (detached) {
       (process as any).removeListener("SIGHUP", cleanupChildOnHostSignal);
       (process as any).removeListener("SIGTERM", cleanupChildOnHostSignal);
       (process as any).removeListener("SIGINT", cleanupChildOnHostSignal);
     }
-    const exitCode = code ?? 1;
+    if (spawnError !== undefined) {
+      liveOutput.pushStderr(`spawn failed: ${toErrorMessage(spawnError)}\n`);
+    }
     // P1: bounded result capsule from the drained captures (exitCode,
     // duration, stdout/stderr tail, spill ref with the full output when
     // truncated). Natural exits only — a
@@ -2535,8 +2242,12 @@ async function launchProcessTool(args: {
       // Fail-open: a missing capsule must not swallow the terminal event.
     }
     liveOutput.releaseFullCapture();
+    liveOutput.markClosed();
     registry.markExited(pid, exitCode, capsule, envelope.taskId);
-  });
+  };
+
+  proc.once("error", (error) => finalizeLaunchExit(127, error));
+  proc.once("close", (code) => finalizeLaunchExit(code ?? 1));
 
   const activity = extractActivity(parsed);
   if (compiledReadyPattern) {
@@ -3009,6 +2720,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
         ...(args.execShellCommandPrefix ?? []),
         ...(args.commandPrefix ?? []),
       ],
+      deniedEnvVars: args.deniedEnvVars,
       restrictToWorkspace: args.restrictShellToWorkspace,
       abortSignal: opts?.abortSignal ?? args.abortSignal,
       detachMs: opts?.detachMs ?? args.detachMs,
@@ -3023,6 +2735,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
       call,
       workspaceRoot: args.workspaceRoot,
       commandPrefix: args.commandPrefix,
+      deniedEnvVars: args.deniedEnvVars,
       restrictToWorkspace: args.restrictShellToWorkspace,
       abortSignal: args.abortSignal,
     }),
@@ -3057,6 +2770,7 @@ export function createLocalWorkspaceToolExecutors(args: LocalWorkspaceToolArgs) 
           call,
           workspaceRoot: args.workspaceRoot,
           commandPrefix: args.commandPrefix,
+          deniedEnvVars: args.deniedEnvVars,
           restrictToWorkspace: args.restrictShellToWorkspace,
           abortSignal: effectiveAbortSignal,
         });

@@ -58,41 +58,6 @@ export type MessageItemProps = {
   contextualGroup?: ContextualNoticeGroup;
 };
 
-/**
- * Pure model of MessageItem re-renders under stream updates.
- * Used by FE-01 probe tests — keep in sync with the subscription strategy below.
- */
-export function estimateMessageItemRendersOnStreamToken(options: {
-  historicalCount: number;
-  /** true = baseline bug: each row selects full last-assistant object */
-  selectsFullLastAssistant: boolean;
-  /** streaming row message entity identity changed (normal per token) */
-  streamingMessageEntityChanged?: boolean;
-  /** list-lifted canBranch prop: historical props stay stable */
-  listProvidesStableCanBranch?: boolean;
-}): { historicalRenders: number; streamingRenders: number; total: number } {
-  const streamingMessageEntityChanged =
-    options.streamingMessageEntityChanged !== false;
-  if (options.selectsFullLastAssistant) {
-    // Every mounted MessageItem re-renders via useSelector identity change.
-    const historicalRenders = options.historicalCount;
-    const streamingRenders = 1;
-    return {
-      historicalRenders,
-      streamingRenders,
-      total: historicalRenders + streamingRenders,
-    };
-  }
-  // Id-only (or list-provided canBranch): historical rows skip store-driven re-render.
-  const historicalRenders = 0;
-  const streamingRenders = streamingMessageEntityChanged ? 1 : 0;
-  return {
-    historicalRenders,
-    streamingRenders,
-    total: historicalRenders + streamingRenders,
-  };
-}
-
 function areMessageItemPropsEqual(
   prev: MessageItemProps,
   next: MessageItemProps

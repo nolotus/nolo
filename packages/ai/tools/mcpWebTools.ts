@@ -218,11 +218,12 @@ export async function fetchActiveMcpConnectionSummary(
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== "function") return [];
 
+  const MAX_SETTIMEOUT_MS = 2_147_483_647;
   const timeoutMs =
     typeof options.timeoutMs === "number" &&
     Number.isFinite(options.timeoutMs) &&
     options.timeoutMs > 0
-      ? options.timeoutMs
+      ? Math.min(Math.round(options.timeoutMs), MAX_SETTIMEOUT_MS)
       : DEFAULT_SUMMARY_TIMEOUT_MS;
 
   const controller = new AbortController();
@@ -805,7 +806,7 @@ export async function executeMcpWebTool(
         if (confirmTimeoutMs > 0 && Number.isFinite(confirmTimeoutMs)) {
           timeoutId = setTimeout(
             () => finish("cancel", true),
-            confirmTimeoutMs,
+            Math.min(Math.round(confirmTimeoutMs), 2_147_483_647),
           );
         }
 

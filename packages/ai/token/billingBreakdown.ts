@@ -56,7 +56,7 @@ export function computeBillingBreakdown(
 ): BillingBreakdown {
   const input = toPositive(record.input_tokens);
   const output = toPositive(record.output_tokens);
-  const cacheRead = toPositive(record.cache_read_input_tokens);
+  const cacheRead = Math.min(input, toPositive(record.cache_read_input_tokens));
   const cacheCreation = toPositive(record.cache_creation_input_tokens);
 
   const inputPrice = toPositive(record.inputPrice);
@@ -81,8 +81,11 @@ export function computeBillingBreakdown(
     cacheWriteCost,
     estimatedTotal: inputCost + outputCost + cacheReadCost + cacheWriteCost,
     charged: toPositive(record.cost),
-    hasPrices: inputPrice > 0 || outputPrice > 0 || cacheReadPrice > 0,
-    cachePriceKnown: typeof record.inputCacheHitPrice === "number",
+    hasPrices: inputPrice > 0 || outputPrice > 0 || cacheReadPrice > 0 || cacheWritePrice > 0,
+    cachePriceKnown:
+      typeof record.inputCacheHitPrice === "number" &&
+      Number.isFinite(record.inputCacheHitPrice) &&
+      record.inputCacheHitPrice >= 0,
     billable: record.billable !== false,
   };
 }

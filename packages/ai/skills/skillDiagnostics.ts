@@ -53,9 +53,6 @@ export interface SkillEvalResult {
 const hasSkillConfigBlock = (content: string): boolean =>
   /<!--\s*skill-config\b/i.test(content);
 
-const hasEvalConfigBlock = (content: string): boolean =>
-  /<!--\s*eval-config\b/i.test(content);
-
 const buildPageLike = (input: SkillDiagnosticInput): PageLike => ({
   dbKey: input.id,
   title: input.title,
@@ -199,10 +196,12 @@ export const evaluateSkillDocument = async (
   const skillConfig = meta?.skillConfig;
   const evalCases = meta?.evalConfig?.cases ?? [];
   const missingReferences = new Set<string>();
+  const initialVisited = new Set<string>();
+  if (input.id) initialVisited.add(input.id);
   const effectiveTools = await resolveEffectiveTools(
     pageLike,
     options,
-    new Set<string>(),
+    initialVisited,
     missingReferences
   );
   const searchableText = [

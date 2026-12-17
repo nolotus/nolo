@@ -21,7 +21,9 @@ import {
   type WrappedTranscriptRow,
 } from "./tuiAnsi";
 import {
-  renderScrollbarRow,
+  computeScrollbarGeometry,
+  renderScrollbarRowWithGeometry,
+  SCROLLBAR_TRACK_GLYPH,
   type ScrollAction,
   WHEEL_SCROLL_LINES,
 } from "./tuiScrollbar";
@@ -32,8 +34,10 @@ import {
   tuiRenderThemeFingerprint,
   userBubbleSurfaceBackgroundSequence,
 } from "./theme";
-import { toolFamilyOf, toolLabelVariants } from "./i18n";
-import { formatAssistantDisplay, polishBreathInsertsBlankBetween } from "../client/assistantOutput";
+import { getCliLocale, toolFamilyOf, toolLabelVariants } from "./i18n";
+import { COLLAPSED_PASTE_MODEL_REFERENCE_RE } from "../../core/collapsedPaste";
+import { CODE_LABEL_ROW_MARKER, CODE_ROW_MARKER, formatAssistantDisplay, polishBreathInsertsBlankBetween } from "../client/assistantOutput";
+import { isTableRow, isTableSeparatorLine } from "../client/markdownTable";
 import { TUI_TREE_MARKER, TUI_TREE_TOOLS, toolRowDetailLine, type TuiTreePayload } from "../client/toolOutput";
 import {
   getTopReservedRows,
@@ -62,11 +66,25 @@ export type TurnRole = "user" | "assistant" | "local";
 export type TurnBlock = {
   kind: "assistant" | "tool";
   content: string;
+  /** Full uncollapsed tool detail lines for in-place Ctrl+O expansion. */
+  expandedContent?: string;
 };
 
 type StreamingTurnBlock = TurnBlock & {
   /** Exact span in currentContent; avoids searching prose or later tool output. */
-  runWindow?: { start: number; finalizedSummary: string };
+  runWindow?: {
+    start: number;
+    finalizedSummary: string;
+    expandedSummary?: string;
+    leafDetails: string[];
+  };
+  /** Coalesced exploration/read tree group; keeps parent header + indented leaves on Ctrl+O. */
+  treeGroup?: {
+    expandedSummary: string;
+    leafDetails: string[];
+  };
+  /** Per-event detail entries appended to this block (used to split cleanly when a group starts). */
+  detailEntries?: Array<{ collapsed: string; detail: string }>;
 };
 
 export type Turn = {
@@ -94,6 +112,10 @@ export type TurnLayoutRow = {
   sourceMapping?: number[];
   softWrapped?: boolean;
   softWrapJoiner?: string;
+  /** Rendered code-fence interior row (2-space code indent owned by layout); copy strips the indent. */
+  codeBlock?: boolean;
+  /** Rendered code-fence language label row; omitted from copied text. */
+  codeLabel?: boolean;
   /** 仅图片占位行携带；文字行与分隔行没有该字段。 */
   image?: TurnImageRowInfo;
   /** 局部紧凑底色（如用户气泡）：renderHistory 不做全宽背景延展，也不向相邻空行传染。 */
@@ -114,6 +136,8 @@ export type TurnHistory = {
   hasMoreBelow?: boolean;
   /** 每个 history 实例自有的图形开关；缺省为 false（文字附件提示）。 */
   graphicsEnabled?: boolean;
+  /** Whether collapsed tool blocks render their expanded detail lines in place (Ctrl+O). */
+  toolsExpanded?: boolean;
 };
 
 /** 图片占位布局选项；缺省等价于无图片、图形关闭。 */
@@ -161,6 +185,7 @@ type TurnLineCacheEntry = {
   themeFingerprint: string;
   /** 图形开关与图片元数据签名变化都会改变占位行数，必须参与失效判定。 */
   graphicsEnabled: boolean;
+  toolsExpanded: boolean;
   imagesSignature: string;
   lines: string[];
   layoutRows: TurnLayoutRow[];
@@ -173,12 +198,14 @@ function isTurnLineCacheValid(
   colorEnabled: boolean,
   themeFingerprint: string,
   graphicsEnabled: boolean,
+  toolsExpanded = false,
 ): boolean {
   return (
     cached.width === contentWidth &&
     cached.color === colorEnabled &&
     cached.themeFingerprint === themeFingerprint &&
     cached.graphicsEnabled === graphicsEnabled &&
+    cached.toolsExpanded === toolsExpanded &&
     cached.imagesSignature === turnImagesSignature(turn.images)
   );
 }
@@ -255,9 +282,40 @@ function setCachedTurnLine(turn: Turn, entry: TurnLineCacheEntry): void {
  */
 const turnLineCountCache = new WeakMap<Turn, Map<string, number>>();
 
-/** 行数缓存键：宽度 + 图形开关 + 图片签名；任一变化都不会复用旧计数。 */
-function lineCountCacheKey(contentWidth: number, graphicsEnabled: boolean, turn: Turn): string {
-  return `${contentWidth}|${graphicsEnabled ? 1 : 0}|${turnImagesSignature(turn.images)}`;
+/** 行数缓存键：宽度 + 图形开关 + 工具展开态 + 图片签名；任一变化都不会复用旧计数。 */
+function lineCountCacheKey(
+  contentWidth: number,
+  graphicsEnabled: boolean,
+  turn: Turn,
+  toolsExpanded = false,
+): string {
+  return `${contentWidth}|${graphicsEnabled ? 1 : 0}|${toolsExpanded ? 1 : 0}|${turnImagesSignature(turn.images)}`;
+}
+
+function resolveTurnRenderContent(turn: Turn, toolsExpanded: boolean): string {
+  if (!toolsExpanded || turn.role !== "assistant" || !turn.blocks?.length) {
+    return turn.content;
+  }
+  if (!turn.blocks.some((b) => b.kind === "tool" && b.expandedContent !== undefined)) {
+    return turn.content;
+  }
+  return compactTurnContent(
+    turn.blocks.map((b) => b.expandedContent ?? b.content).join(""),
+  );
+}
+
+function resolveCurrentTurnRenderContent(history: TurnHistory): string {
+  if (
+    history.toolsExpanded !== true ||
+    history.currentRole !== "assistant" ||
+    history.currentBlocks.length === 0
+  ) {
+    return history.currentContent;
+  }
+  if (!history.currentBlocks.some((b) => b.kind === "tool" && b.expandedContent !== undefined)) {
+    return history.currentContent;
+  }
+  return history.currentBlocks.map((b) => b.expandedContent ?? b.content).join("");
 }
 
 type HistoryFrameBuffer = {
@@ -270,16 +328,6 @@ type HistoryFrameBuffer = {
 };
 
 const frameBufferByOutput = new WeakMap<object, HistoryFrameBuffer>();
-
-/**
- * Invalidate the double-buffer diff cache for an output stream.
- * Call this when a non-history write (like status-line / spinner repaints)
- * has modified the terminal rows above the composer, so the next
- * renderHistory does not skip repainting rows it believes are unchanged.
- */
-export function invalidateHistoryFrameBuffer(output: object): void {
-  frameBufferByOutput.delete(output);
-}
 
 export function resetHistoryFrameDiffCache(output?: NodeJS.WritableStream): void {
   if (output && typeof output === "object") {
@@ -327,7 +375,7 @@ function appendCurrentBlock(
 ) {
   if (!chunk) return;
   const last = history.currentBlocks.at(-1);
-  if (last?.kind === kind && !last.runWindow) {
+  if (last?.kind === kind && !last.runWindow && !last.treeGroup) {
     last.content = applyTerminalOutputToText(last.content, chunk);
   } else {
     history.currentBlocks.push({
@@ -349,9 +397,17 @@ export function finalizeCurrentTurn(history: TurnHistory) {
       if (window && content.slice(window.start, end) === block.content) {
         const summary = `${window.finalizedSummary}\n`;
         content = content.slice(0, window.start) + summary + content.slice(end);
-        blocks.push({ kind: block.kind, content: summary });
+        blocks.push({
+          kind: block.kind,
+          content: summary,
+          ...(block.expandedContent !== undefined ? { expandedContent: block.expandedContent } : {}),
+        });
       } else {
-        blocks.push({ kind: block.kind, content: block.content });
+        blocks.push({
+          kind: block.kind,
+          content: block.content,
+          ...(block.expandedContent !== undefined ? { expandedContent: block.expandedContent } : {}),
+        });
       }
     }
     blocks.reverse();
@@ -364,8 +420,11 @@ export function finalizeCurrentTurn(history: TurnHistory) {
               .map((block) => ({
                 ...block,
                 content: compactTurnContent(block.content),
+                ...(block.expandedContent !== undefined
+                  ? { expandedContent: compactTurnContent(block.expandedContent) }
+                  : {}),
               }))
-              .filter((block) => block.content.length > 0),
+              .filter((block) => block.content.length > 0 || (block.expandedContent?.length ?? 0) > 0),
           }
         : {}),
     });
@@ -416,7 +475,7 @@ function applyTreeRewrite(text: string, payload: TuiTreePayload): string | null 
     }
     return `${text.slice(0, end + 1)}${payload.lines.join("\n")}\n`;
   }
-  const tree = `▸ ${payload.summary}`;
+  const tree = `● ${payload.summary}`;
   const hadTrailingNewline = text.endsWith("\n");
   const body = hadTrailingNewline ? text.slice(0, -1) : text;
   const bodyLines = body.split("\n");
@@ -430,9 +489,11 @@ function applyTreeRewrite(text: string, payload: TuiTreePayload): string | null 
     const fam = toolFamilyOf(name);
     return [fam.icon, fam.en, fam.zh, ...toolLabelVariants(name)];
   });
-  // Success suffixes can carry timing.
-  const flatLabel = tail.match(/^▸ (.+?)(?: · .*?)?  ✓(?: \d+(?:\.\d+)?(?:ms|s))*$/)?.[1];
-  const summaryLabel = tail.match(/^▸ (.+?) \(\d+\) · .*  ✓$/)?.[1];
+  // Support both unified `● ` and legacy `▸ ...  ✓` flat/summary headers.
+  const flatLabel =
+    tail.match(/^▸ (.+?)(?: · .*?)?  ✓(?: \d+(?:\.\d+)?(?:ms|s))*$/)?.[1] ??
+    tail.match(/^● (.+?)(?: · .*?)?(?:  ✓(?: \d+(?:\.\d+)?(?:ms|s))*)?$/)?.[1];
+  const summaryLabel = tail.match(/^(?:●|▸) (.+?) \(\d+\) · .*$/)?.[1];
   // The formatter carries the exact prior rendered row as a replacement token.
   // This survives arbitrary width/locale clipping without parsing its title.
   // Legacy producers without a token retain the old display compatibility.
@@ -443,6 +504,43 @@ function applyTreeRewrite(text: string, payload: TuiTreePayload): string | null 
   return `${prefix}${tree}\n`;
 }
 
+function formatExpandedGroupBlock(
+  headerLine: string,
+  rawLeafDetails: readonly string[],
+): string {
+  const cleanHeader = headerLine.replace(/\n$/, "");
+  const hasAnsi =
+    cleanHeader.includes("\x1b") || rawLeafDetails.some((d) => d.includes("\x1b"));
+  const rail = hasAnsi ? `  ${themeText("│", "chrome", true)} ` : "  │ ";
+  const outLines: string[] = [cleanHeader];
+  const leaves = rawLeafDetails.filter((d) => d.trim().length > 0);
+  for (let i = 0; i < leaves.length; i++) {
+    const lines = leaves[i]!.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+    const firstLine = lines[0] ?? "";
+    const plainFirst = stripAnsi(firstLine);
+    let leafBody: string;
+    if (/^[✗!] /.test(plainFirst)) {
+      leafBody = firstLine;
+    } else {
+      leafBody = firstLine.replace(/^(?:\x1b\[[0-9;]*m)*[●▸](?:\x1b\[[0-9;]*m)*\s+/, "");
+      if (hasAnsi) {
+        leafBody = leafBody.replace(
+          /^\x1b\[1m([^\x1b]+)\x1b\[0m/,
+          (_, verb: string) => themeText(verb, "muted", true),
+        );
+      }
+    }
+    outLines.push(`${rail}${leafBody}`);
+    for (let j = 1; j < lines.length; j++) {
+      const sub = lines[j]!;
+      const plainSub = stripAnsi(sub).replace(/^  │ /, "").replace(/^  /, "");
+      const body = hasAnsi ? themeText(plainSub, "chrome", true) : plainSub;
+      outLines.push(`${rail}  ${body}`);
+    }
+  }
+  return `${outLines.join("\n")}\n`;
+}
+
 export function applyOutputChunkToCurrentTurn(
   history: TurnHistory,
   chunk: string,
@@ -450,17 +548,47 @@ export function applyOutputChunkToCurrentTurn(
 ): boolean {
   if (kind === "tool") {
     const payload = chunk.startsWith(TUI_TREE_MARKER) ? readTreePayload(chunk) : null;
+    const detailChunk = payload ? (payload.details ?? payload.fallback) : toolRowDetailLine(chunk);
     const details = (history.toolDetails ??= []);
-    details.push(payload ? (payload.details ?? payload.fallback) : toolRowDetailLine(chunk));
+    details.push(detailChunk);
     // Match transcript retention rather than accumulating an unbounded log.
     while (details.length > MAX_TUI_HISTORY_TURNS * 10) {
       details.shift();
       history.lastTurnToolDetailStart = Math.max(0, (history.lastTurnToolDetailStart ?? 0) - 1);
     }
+    const appendToolBlock = (collapsedChunk: string, detailText: string) => {
+      if (!collapsedChunk && !detailText) return;
+      const entry = { collapsed: collapsedChunk, detail: detailText || collapsedChunk };
+      const last = history.currentBlocks.at(-1);
+      if (last?.kind === "tool" && !last.runWindow && !last.treeGroup) {
+        const prevExpanded = last.expandedContent ?? last.content;
+        if (collapsedChunk) {
+          last.content = applyTerminalOutputToText(last.content, collapsedChunk);
+        }
+        if (detailText) {
+          const nextExpanded = applyTerminalOutputToText(prevExpanded, detailText);
+          if (nextExpanded !== last.content || last.expandedContent !== undefined) {
+            last.expandedContent = nextExpanded;
+          }
+        }
+        (last.detailEntries ??= []).push(entry);
+      } else {
+        const nextContent = collapsedChunk ? applyTerminalOutputToText("", collapsedChunk) : "";
+        const nextExpanded = detailText ? applyTerminalOutputToText("", detailText) : nextContent;
+        history.currentBlocks.push({
+          kind: "tool",
+          content: nextContent,
+          ...(nextExpanded !== nextContent ? { expandedContent: nextExpanded } : {}),
+          detailEntries: [entry],
+        });
+      }
+    };
     if (payload) {
       const appendFallback = () => {
-        history.currentContent = applyTerminalOutputToText(history.currentContent, payload.fallback);
-        appendCurrentBlock(history, kind, payload.fallback);
+        if (payload.fallback) {
+          history.currentContent = applyTerminalOutputToText(history.currentContent, payload.fallback);
+        }
+        appendToolBlock(payload.fallback, detailChunk);
       };
       if (payload.appendOnly) {
         appendFallback();
@@ -472,24 +600,119 @@ export function applyOutputChunkToCurrentTurn(
         const rewrittenBlock = lastBlock?.kind === "tool" ? applyTreeRewrite(lastBlock.content, payload) : null;
         if (rewrittenTree !== null && rewrittenBlock !== null && lastBlock) {
           const window = `${payload.lines.join("\n")}\n`;
-          const prefix = rewrittenBlock.slice(0, -window.length);
-          history.currentBlocks.pop();
-          if (prefix) history.currentBlocks.push({ kind: "tool", content: prefix });
-          history.currentBlocks.push({
-            kind: "tool",
-            content: window,
-            ...(payload.finalizedSummary !== undefined && {
-              runWindow: { start: rewrittenTree.length - window.length, finalizedSummary: payload.finalizedSummary },
-            }),
-          });
+          const header = payload.expandedSummary ?? payload.finalizedSummary ?? payload.lines[0]!;
+          if (lastBlock.runWindow) {
+            lastBlock.content = window;
+            if (payload.finalizedSummary !== undefined) {
+              lastBlock.runWindow.finalizedSummary = payload.finalizedSummary;
+            }
+            if (payload.expandedSummary !== undefined) {
+              lastBlock.runWindow.expandedSummary = payload.expandedSummary;
+            }
+            lastBlock.runWindow.start = rewrittenTree.length - window.length;
+            if (detailChunk) lastBlock.runWindow.leafDetails.push(detailChunk);
+            lastBlock.expandedContent = formatExpandedGroupBlock(header, lastBlock.runWindow.leafDetails);
+          } else {
+            const prefix = rewrittenBlock.slice(0, -window.length);
+            const entries = lastBlock.detailEntries ?? [];
+            const visibleIndices: number[] = [];
+            for (let idx = 0; idx < entries.length; idx++) {
+              if (entries[idx]!.collapsed.length > 0) visibleIndices.push(idx);
+            }
+            const takeCount = Math.min(payload.previousLines.length, visibleIndices.length);
+            const groupIndexSet = new Set(visibleIndices.slice(visibleIndices.length - takeCount));
+            const prefixEntries = entries.filter((_, idx) => !groupIndexSet.has(idx));
+            const prevLeafDetails = entries.filter((_, idx) => groupIndexSet.has(idx)).map((e) => e.detail);
+            const runLeafDetails =
+              prevLeafDetails.length > 0
+                ? [...prevLeafDetails, ...(detailChunk ? [detailChunk] : [])]
+                : [
+                    ...lastBlock.content.slice(prefix.length).replace(/\n$/, "").split("\n").filter(Boolean),
+                    ...(detailChunk ? [detailChunk] : []),
+                  ];
+            const prefixExpanded = prefixEntries.map((e) => e.detail).join("");
+            history.currentBlocks.pop();
+            if (prefix || prefixExpanded) {
+              history.currentBlocks.push({
+                kind: "tool",
+                content: prefix,
+                ...(prefixExpanded && prefixExpanded !== prefix ? { expandedContent: prefixExpanded } : {}),
+              });
+            }
+            history.currentBlocks.push({
+              kind: "tool",
+              content: window,
+              expandedContent: formatExpandedGroupBlock(header, runLeafDetails),
+              ...(payload.finalizedSummary !== undefined && {
+                runWindow: {
+                  start: rewrittenTree.length - window.length,
+                  finalizedSummary: payload.finalizedSummary,
+                  expandedSummary: payload.expandedSummary,
+                  leafDetails: runLeafDetails,
+                },
+              }),
+            });
+          }
           history.currentContent = rewrittenTree;
           return true;
         }
       } else if (rewrittenTree !== null) {
         history.currentContent = rewrittenTree;
-        const treeBlock = `▸ ${payload.summary}\n`;
-        if (lastBlock?.kind === "tool") lastBlock.content = applyTreeRewrite(lastBlock.content, payload) ?? `${lastBlock.content}${treeBlock}`;
-        else history.currentBlocks.push({ kind: "tool", content: treeBlock });
+        const treeBlock = `● ${payload.summary}\n`;
+        const expandedHeader = `● ${payload.expandedSummary ?? payload.summary}`;
+        if (lastBlock?.kind === "tool" && lastBlock.treeGroup) {
+          lastBlock.content = treeBlock;
+          lastBlock.treeGroup.expandedSummary = expandedHeader;
+          if (detailChunk) lastBlock.treeGroup.leafDetails.push(detailChunk);
+          lastBlock.expandedContent = formatExpandedGroupBlock(
+            expandedHeader,
+            lastBlock.treeGroup.leafDetails,
+          );
+        } else if (lastBlock?.kind === "tool") {
+          const rewrittenBlock = applyTreeRewrite(lastBlock.content, payload);
+          const prefix =
+            rewrittenBlock !== null ? rewrittenBlock.slice(0, -treeBlock.length) : lastBlock.content;
+          const entries = lastBlock.detailEntries ?? [];
+          let lastVisibleIdx = -1;
+          for (let idx = entries.length - 1; idx >= 0; idx--) {
+            if (entries[idx]!.collapsed.length > 0) {
+              lastVisibleIdx = idx;
+              break;
+            }
+          }
+          const prefixEntries =
+            lastVisibleIdx >= 0 ? entries.filter((_, idx) => idx !== lastVisibleIdx) : entries;
+          const firstLeaf =
+            lastVisibleIdx >= 0
+              ? entries[lastVisibleIdx]!.detail
+              : rewrittenBlock !== null
+                ? lastBlock.content.slice(prefix.length)
+                : "";
+          const leafDetails = [firstLeaf, detailChunk].filter(Boolean);
+          const prefixExpanded = prefixEntries.map((e) => e.detail).join("");
+          history.currentBlocks.pop();
+          if (prefix || prefixExpanded) {
+            history.currentBlocks.push({
+              kind: "tool",
+              content: prefix,
+              ...(prefixExpanded && prefixExpanded !== prefix ? { expandedContent: prefixExpanded } : {}),
+            });
+          }
+          history.currentBlocks.push({
+            kind: "tool",
+            content: treeBlock,
+            expandedContent: formatExpandedGroupBlock(expandedHeader, leafDetails),
+            treeGroup: { expandedSummary: expandedHeader, leafDetails },
+          });
+        } else {
+          const leafDetails = detailChunk ? [detailChunk] : [];
+          history.currentBlocks.push({
+            kind: "tool",
+            content: treeBlock,
+            expandedContent: formatExpandedGroupBlock(expandedHeader, leafDetails),
+            treeGroup: { expandedSummary: expandedHeader, leafDetails },
+          });
+        }
         return true;
       }
       // Only the newest result is new: earlier items are already visible.
@@ -497,6 +720,11 @@ export function applyOutputChunkToCurrentTurn(
       appendFallback();
       return false;
     }
+    const next = applyTerminalOutputToText(history.currentContent, chunk);
+    if (next === history.currentContent) return false;
+    history.currentContent = next;
+    appendToolBlock(chunk, detailChunk);
+    return true;
   }
   const next = applyTerminalOutputToText(history.currentContent, chunk);
   if (next === history.currentContent) return false;
@@ -513,15 +741,14 @@ function firstAnchorIsBoxBlock(content: string, state: AssistantLayoutState): bo
   for (let i = 0; i < lines.length; i++) {
     const plain = stripAnsi(lines[i] ?? "");
     if (plain.trim().length === 0 || plain.startsWith("[nolo]")) continue;
-    if (/^[●▸✦✗]/.test(plain)) {
+    if (/^[●▸✦✗!]/.test(plain)) {
       inTool = true;
       continue;
     }
     if (inTool && /^\s+/.test(plain)) continue;
-    const trimmed = plain.trim();
     if (/^[ ]{0,3}(?:`{3,}|~{3,})/.test(plain)) return true;
-    const next = stripAnsi(lines[i + 1] ?? "").trim();
-    if (trimmed.includes("|") && next.includes("|") && /^[|:\-\s]+$/.test(next)) {
+    const next = stripAnsi(lines[i + 1] ?? "");
+    if (isTableRow(plain) && isTableSeparatorLine(next)) {
       return true;
     }
     return false;
@@ -529,11 +756,57 @@ function firstAnchorIsBoxBlock(content: string, state: AssistantLayoutState): bo
   return false;
 }
 
+/** True when the first non-tool prose line is a Markdown heading (flush-left without `◈ `). */
+function firstAnchorIsHeading(content: string, state: AssistantLayoutState): boolean {
+  if (state.anchored) return false;
+  let inTool = state.inToolBlock;
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? "";
+    const plain = stripAnsi(raw);
+    if (plain.trim().length === 0 || plain.startsWith("[nolo]")) continue;
+    if (/^[●▸✦✗!]/.test(plain)) {
+      inTool = true;
+      continue;
+    }
+    if (inTool && /^\s+/.test(plain)) continue;
+    if (/^#{1,6}\s+/.test(plain)) return true;
+    if (raw.startsWith("\x1b[1m\x1b[4m") || plain.startsWith("▪ ")) return true;
+    if (raw.startsWith("\x1b[1m") && raw.endsWith("\x1b[0m") && (lines[i + 1] ?? "").trim() === "") {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/** Replace model-side collapsed-paste references with a clean human-readable chip for display. */
+function formatUserPasteReferencesForDisplay(line: string, colorEnabled: boolean): string {
+  if (!line.includes("readPastedText(pasteId=")) return line;
+  const locale = getCliLocale() === "zh" ? "zh" : "en";
+  const mutedSeq = colorEnabled ? themeColorSequence("muted") : "";
+  COLLAPSED_PASTE_MODEL_REFERENCE_RE.lastIndex = 0;
+  return line.replace(COLLAPSED_PASTE_MODEL_REFERENCE_RE, (match, idRaw) => {
+    const id = Number(idRaw);
+    const meta = match.match(/·\s*(\d+)\s+lines\s*·\s*([^;]+);/);
+    const label = meta
+      ? locale === "zh"
+        ? `已粘贴文本 #${id} · ${meta[1]} 行 · ${meta[2]!.trim()}`
+        : `Pasted text #${id} · ${meta[1]} lines · ${meta[2]!.trim()}`
+      : locale === "zh"
+        ? `已粘贴文本 #${id}`
+        : `Pasted text #${id}`;
+    const chip = `[${label}]`;
+    return colorEnabled ? `\x1b[22m${mutedSeq}${chip}\x1b[39m\x1b[1m` : chip;
+  });
+}
+
 function styleAssistantTurn(
   content: string,
   colorEnabled: boolean,
   state = assistantLayoutState(),
   contentWidth?: number,
+  codeKindsOut?: Array<"code" | "label" | undefined>,
 ): string {
   // Tool rows arrive padded for standalone output. Remove only their surface
   // padding before history wrapping; margins are painted at the viewport edge.
@@ -543,17 +816,30 @@ function styleAssistantTurn(
       : line,
   ).join("\n");
   // When the first anchored line is a box block (table / code fence), the ◈
-  // prefix + 2-space continuation indent consume 2 columns, so size tables
-  // within `contentWidth - 2` to prevent wrapTranscriptLine from splitting borders.
+  // prefix + matching continuation indent consume `anchorWidth` columns (2 in
+  // narrow mode, 3 in wide mode), so size tables within `contentWidth - anchorWidth`
+  // to prevent wrapTranscriptLine from splitting borders or trailing CJK chars.
   const boxNeedsAnchorIndent = firstAnchorIsBoxBlock(content, state);
+  const headingOmitAnchor = firstAnchorIsHeading(content, state);
+  const anchorWidth = displayWidth("◈ ");
+  const anchorIndent = " ".repeat(anchorWidth);
   const tableWidth =
     typeof contentWidth === "number" && contentWidth > 0
-      ? Math.max(1, contentWidth - (boxNeedsAnchorIndent ? 2 : 0))
+      ? Math.max(1, contentWidth - (boxNeedsAnchorIndent ? anchorWidth : 0))
       : undefined;
   const formatted = formatAssistantDisplay(content, {
     trimEdges: false,
     width: tableWidth,
-  });
+    markCodeRows: true,
+  }).split("\n").map((markedLine) => {
+    const kind = markedLine.startsWith(CODE_ROW_MARKER)
+      ? "code"
+      : markedLine.startsWith(CODE_LABEL_ROW_MARKER)
+        ? "label"
+        : undefined;
+    codeKindsOut?.push(kind);
+    return kind ? markedLine.slice(1) : markedLine;
+  }).join("\n");
   const highlighted = colorEnabled
     ? formatted
     : resolveCliHyperlinkEnabled()
@@ -562,23 +848,38 @@ function styleAssistantTurn(
   const rawLines = highlighted.split("\n");
   let { anchored, inToolBlock } = state;
   let alignAnchoredBoxBlock = false;
+  const isBorderlessTableRule = (text: string) =>
+    /^[─-]+(?:[┼+][─-]+)+$/.test(text);
+  const isBorderlessTableRow = (text: string) =>
+    /^ .* (?:│|\|) /.test(text);
   const isBorderlessTableLine = (text: string) =>
-    /^[─-]+(?:[┼+][─-]+)+$/.test(text) || /^ .* (?:│|\|) /.test(text);
+    isBorderlessTableRule(text) || isBorderlessTableRow(text);
+  const startsBorderlessTable = (startIdx: number): boolean => {
+    if (!isBorderlessTableRow(stripAnsi(rawLines[startIdx] ?? ""))) return false;
+    for (let j = startIdx + 1; j < rawLines.length; j += 1) {
+      const candidate = stripAnsi(rawLines[j] ?? "");
+      if (isBorderlessTableRule(candidate)) return true;
+      if (!isBorderlessTableRow(candidate)) return false;
+    }
+    return false;
+  };
   const styledLines = rawLines.map((line, idx) => {
     const plain = stripAnsi(line);
     if (!anchored && plain.trim().length > 0 && !plain.startsWith("[nolo]")) {
       // 工具顶层行（●/▸/✦/✗）进入工具块，卡片续行属于工具块；正文首行退出工具块并挂载 ◈ 锚点
-      if (/^[●▸✦✗]/.test(plain)) {
+      if (/^[●▸✦✗!]/.test(plain)) {
         inToolBlock = true;
       } else if (inToolBlock && /^\s+/.test(plain)) {
         // 工具卡片缩进详情，保持在工具块中
       } else {
         inToolBlock = false;
         anchored = true;
-        const nextPlain = stripAnsi(rawLines[idx + 1] ?? "");
+        if (headingOmitAnchor) {
+          return line;
+        }
         if (
           /^(?:[┌╭]─|\+-)/.test(plain) ||
-          (isBorderlessTableLine(plain) && /^[─-]+(?:[┼+][─-]+)+$/.test(nextPlain))
+          startsBorderlessTable(idx)
         ) {
           alignAnchoredBoxBlock = true;
         }
@@ -588,12 +889,12 @@ function styleAssistantTurn(
         return `${anchorPrefix}${line}`;
       }
     } else if (alignAnchoredBoxBlock) {
-      // Align remaining rows of an anchored table / code fence under the 2-col ◈ prefix.
+      // Align remaining rows of an anchored table / code fence under the ◈ prefix.
       if (/^(?:[│├└╰]|\||\+-)/.test(plain) || isBorderlessTableLine(plain)) {
         if (/^[└╰]─/.test(plain)) {
           alignAnchoredBoxBlock = false;
         }
-        return `  ${line}`;
+        return `${anchorIndent}${line}`;
       }
       alignAnchoredBoxBlock = false;
     }
@@ -696,8 +997,9 @@ function layoutTextRows(
     const rows: TurnLayoutRow[] = [];
     for (let i = 0; i < logicalLines.length; i++) {
       const line = logicalLines[i]!;
+      const displayLine = formatUserPasteReferencesForDisplay(line, colorEnabled);
       const prefix = i === 0 ? firstPrefix : multilinePrefix;
-      const styledLine = `${prefix}${boldOn}${line}${boldOff}${fgOff}`;
+      const styledLine = `${prefix}${boldOn}${displayLine}${boldOff}${fgOff}`;
       const prefixCharCount = prefix.length;
       const wrappedRows = wrapTranscriptLineWithLayout(
         styledLine,
@@ -706,6 +1008,8 @@ function layoutTextRows(
         lineSourceStart,
         prefixWidth,
         prefixCharCount,
+        undefined,
+        line.length,
       );
       for (const r of wrappedRows) {
         rows.push({
@@ -794,7 +1098,8 @@ function layoutTextRows(
   // Measure starts from the incoming block state, not the styling pass's
   // end state (a later prose line may already have exited a tool block).
   let { inToolBlock, fenceMarker, inRenderedFence } = state;
-  const styledEntry = styleAssistantTurn(content, colorEnabled, state, contentWidth);
+  const codeKinds: Array<"code" | "label" | undefined> = [];
+  const styledEntry = styleAssistantTurn(content, colorEnabled, state, contentWidth, codeKinds);
   const styledLines = styledEntry.split("\n");
   const rawLines = content.split("\n");
   let rawIdx = 0;
@@ -828,7 +1133,7 @@ function layoutTextRows(
     const anchorPrefix = isFirstLine
       ? (colorEnabled ? `${themeColorSequence("chrome")}◈\x1b[39m ` : "◈ ")
       : "";
-    const prefixWidth = isFirstLine ? 2 : 0;
+    const prefixWidth = isFirstLine ? displayWidth("◈ ") : 0;
     const prefixCharCount = anchorPrefix.length;
     const rawLineLen = rawLine.length;
     // `sourceMapping` is only consumed by `tuiLinkHit.findMarkdownUrlInTurnRow` for
@@ -853,18 +1158,37 @@ function layoutTextRows(
     const renderedOpen = /^[┌╭]─/.test(trimmedPlain) || (asciiFence && !inRenderedFence);
     const renderedClose = /^[└╰]─/.test(trimmedPlain) || (asciiFence && inRenderedFence);
     if (renderedOpen && !inRenderedFence) inRenderedFence = true;
-    if (/^[●▸✦✗]/.test(plain)) inToolBlock = true;
+    if (/^[●▸✦✗!]/.test(plain)) inToolBlock = true;
     else if (plain.trim() && !/^\s/.test(plain)) inToolBlock = false;
     const structural = wasInFence || marker !== undefined || inRenderedFence ||
       inToolBlock || /^\s*[▎│|┃┌┐└┘├┤┬┴┼╭╮╰╯]/.test(plain) ||
-      /^[─-]+(?:[┼+][─-]+)+$/.test(plain) || /^ .* (?:│|\|) /.test(plain) ||
+      /^\s*[─-]+(?:[┼+][─-]+)+$/.test(plain) || /^ .* (?:│|\|) /.test(plain) ||
       /^\s*(?:[-─━═_*]\s*){3,}$/.test(plain);
-    const wrapWidth = structural ? contentWidth : Math.min(contentWidth, PROSE_READABLE_MAX_WIDTH);
+    const wrapWidth = contentWidth;
     if (renderedClose) inRenderedFence = false;
+    const railIndent = colorEnabled ? `  ${themeText("│", "chrome", true)} ` : "  │ ";
+    const toolDetailHangingIndent =
+      inToolBlock && /^  │   \S/.test(plain)
+        ? `${railIndent}  `
+        : inToolBlock && /^  │ /.test(plain)
+          ? railIndent
+          : inToolBlock && /^  [├└]─ /.test(plain)
+            ? "     "
+            : inToolBlock && /^     \S/.test(plain)
+              ? "     "
+              : inToolBlock && /^  (?:◎|◦|★|▎)/.test(plain)
+                ? "    "
+                : inToolBlock && /^  \S/.test(plain)
+                  ? "  "
+                  : "";
+    const codeKind = codeKinds[i];
+    const codeHangingIndent = codeKind === "code" ? "  " : "";
     const lineRows = wrapTranscriptLineWithLayout(
       styledLine,
       wrapWidth,
-      listMarker ? " ".repeat(prefixWidth + displayWidth(listMarker)) : "",
+      listMarker
+        ? " ".repeat(prefixWidth + displayWidth(listMarker))
+        : toolDetailHangingIndent || codeHangingIndent,
       rawOffset,
       prefixWidth,
       prefixCharCount,
@@ -883,6 +1207,12 @@ function layoutTextRows(
         row.softWrapJoiner = trailing + (row.softWrapJoiner ?? "");
       }
     }
+    if (codeKind) {
+      for (const row of lineRows) {
+        if (codeKind === "code") row.codeBlock = true;
+        else row.codeLabel = true;
+      }
+    }
     rows.push(...lineRows);
     rawIdx += 1;
     rawOffset += rawLineLen + 1;
@@ -899,15 +1229,25 @@ export function getTurnLayoutRows(
   colorEnabled: boolean,
   themeFingerprint: string,
   graphicsEnabled = false,
+  toolsExpanded = false,
 ): TurnLayoutRow[] {
   const cached = getCachedTurnLine(turn);
   if (
     cached &&
-    isTurnLineCacheValid(cached, turn, contentWidth, colorEnabled, themeFingerprint, graphicsEnabled)
+    isTurnLineCacheValid(
+      cached,
+      turn,
+      contentWidth,
+      colorEnabled,
+      themeFingerprint,
+      graphicsEnabled,
+      toolsExpanded,
+    )
   ) {
     return cached.layoutRows;
   }
-  const layoutRows = layoutTurnRows(turn.role, turn.content, contentWidth, colorEnabled, turn.command, {
+  const renderContent = resolveTurnRenderContent(turn, toolsExpanded);
+  const layoutRows = layoutTurnRows(turn.role, renderContent, contentWidth, colorEnabled, turn.command, {
     images: turn.images,
     graphicsEnabled,
   });
@@ -917,6 +1257,7 @@ export function getTurnLayoutRows(
     color: colorEnabled,
     themeFingerprint,
     graphicsEnabled,
+    toolsExpanded,
     imagesSignature: turnImagesSignature(turn.images),
     lines,
     layoutRows,
@@ -1007,6 +1348,8 @@ function layoutLayoutRowEqual(a: TurnLayoutRow, b: TurnLayoutRow): boolean {
   if ((a.softWrapped ?? false) !== (b.softWrapped ?? false)) return false;
   if ((a.softWrapJoiner ?? "") !== (b.softWrapJoiner ?? "")) return false;
   if ((a.compactSurface ?? false) !== (b.compactSurface ?? false)) return false;
+  if ((a.codeBlock ?? false) !== (b.codeBlock ?? false)) return false;
+  if ((a.codeLabel ?? false) !== (b.codeLabel ?? false)) return false;
   const ma = a.sourceMapping;
   const mb = b.sourceMapping;
   if (ma || mb) {
@@ -1207,7 +1550,7 @@ function getStreamingTurnLayoutRows(
   if (role === null) return [];
   return computeStreamingTurnLayoutRows(
     role,
-    history.currentContent,
+    resolveCurrentTurnRenderContent(history),
     contentWidth,
     colorEnabled,
     themeFingerprint,
@@ -1398,6 +1741,7 @@ export function buildTurnOffsets(
   const entries: TurnOffsetEntry[] = [];
   let offset = 0;
   const graphicsEnabled = history.graphicsEnabled === true;
+  const toolsExpanded = history.toolsExpanded === true;
   for (let i = 0; i < history.turns.length; i++) {
     const turn = history.turns[i]!;
     const separatorAbove = turnSeparatorRows(
@@ -1406,15 +1750,21 @@ export function buildTurnOffsets(
     );
     offset += separatorAbove;
     const cacheMap = turnLineCountCache.get(turn);
-    const key = lineCountCacheKey(contentWidth, graphicsEnabled, turn);
+    const key = lineCountCacheKey(contentWidth, graphicsEnabled, turn, toolsExpanded);
     let lineCount: number;
     if (cacheMap && cacheMap.has(key)) {
       lineCount = cacheMap.get(key)!;
     } else {
-      lineCount = countTurnLines(turn.role, turn.content, contentWidth, turn.command, {
-        images: turn.images,
-        graphicsEnabled,
-      });
+      lineCount = countTurnLines(
+        turn.role,
+        resolveTurnRenderContent(turn, toolsExpanded),
+        contentWidth,
+        turn.command,
+        {
+          images: turn.images,
+          graphicsEnabled,
+        },
+      );
       if (!cacheMap) {
         const nextMap = new Map<string, number>();
         nextMap.set(key, lineCount);
@@ -1440,12 +1790,13 @@ export function getAllTurnEntries(
   const { entries, totalLines: finalizedLines } = buildTurnOffsets(history, contentWidth);
   const turns = [...history.turns];
 
-  if (history.currentRole !== null && history.currentContent) {
+  const currentRenderContent = resolveCurrentTurnRenderContent(history);
+  if (history.currentRole !== null && currentRenderContent) {
     const colorEnabled = resolveCliColorEnabled();
     const themeFingerprint = tuiRenderThemeFingerprint(colorEnabled);
     const streamingLines = getStreamingTurnLines(
       history.currentRole,
-      history.currentContent,
+      currentRenderContent,
       contentWidth,
       colorEnabled,
       themeFingerprint,
@@ -1459,7 +1810,7 @@ export function getAllTurnEntries(
     });
     turns.push({
       role: history.currentRole,
-      content: history.currentContent,
+      content: currentRenderContent,
     });
     return { entries, totalLines: startRow + streamingLines.length, turns };
   }
@@ -1479,6 +1830,7 @@ export function buildHistoryLines(history: TurnHistory, contentWidth: number): s
   const colorEnabled = resolveCliColorEnabled();
   const themeFingerprint = tuiRenderThemeFingerprint(colorEnabled);
   const graphicsEnabled = history.graphicsEnabled === true;
+  const toolsExpanded = history.toolsExpanded === true;
   const wrapped: string[] = [];
 
   for (let i = 0; i < history.turns.length; i++) {
@@ -1492,19 +1844,21 @@ export function buildHistoryLines(history: TurnHistory, contentWidth: number): s
       colorEnabled,
       themeFingerprint,
       graphicsEnabled,
+      toolsExpanded,
     );
     wrapped.push(...layoutRows.map((r) => r.rendered));
   }
 
   // Streaming turn mutates per chunk — incremental prefix cache.
-  if (history.currentRole !== null && history.currentContent) {
+  const currentRenderContent = resolveCurrentTurnRenderContent(history);
+  if (history.currentRole !== null && currentRenderContent) {
     const i = history.turns.length;
     for (let s = currentTurnSeparator(history); s > 0; s--) {
       wrapped.push("");
     }
     const streamingLines = getStreamingTurnLines(
       history.currentRole,
-      history.currentContent,
+      currentRenderContent,
       contentWidth,
       colorEnabled,
       themeFingerprint,
@@ -1528,6 +1882,7 @@ export function buildHistoryLayoutRows(
   const colorEnabled = resolveCliColorEnabled();
   const themeFingerprint = tuiRenderThemeFingerprint(colorEnabled);
   const graphicsEnabled = history.graphicsEnabled === true;
+  const toolsExpanded = history.toolsExpanded === true;
   const rows: TurnLayoutRow[] = [];
 
   for (let i = 0; i < history.turns.length; i++) {
@@ -1541,10 +1896,11 @@ export function buildHistoryLayoutRows(
       colorEnabled,
       themeFingerprint,
       graphicsEnabled,
+      toolsExpanded,
     ));
   }
 
-  if (history.currentRole !== null && history.currentContent) {
+  if (history.currentRole !== null && resolveCurrentTurnRenderContent(history)) {
     for (let s = currentTurnSeparator(history); s > 0; s--) {
       rows.push(blankLayoutRow());
     }
@@ -1596,6 +1952,7 @@ export function buildLayoutRowWindow(
   const colorEnabled = resolveCliColorEnabled();
   const themeFingerprint = tuiRenderThemeFingerprint(colorEnabled);
   const graphicsEnabled = history.graphicsEnabled === true;
+  const toolsExpanded = history.toolsExpanded === true;
 
   const assignSeparators = (startRow: number, count: number): void => {
     for (let s = 0; s < count; s++) {
@@ -1625,12 +1982,13 @@ export function buildLayoutRowWindow(
           colorEnabled,
           themeFingerprint,
           graphicsEnabled,
+          toolsExpanded,
         ),
       );
     }
   }
 
-  if (history.currentRole !== null && history.currentContent) {
+  if (history.currentRole !== null && resolveCurrentTurnRenderContent(history)) {
     let offset = totalLines;
     const separatorAbove = currentTurnSeparator(history);
     if (offset < endRow) assignSeparators(offset, separatorAbove);
@@ -1735,16 +2093,18 @@ export function renderHistory(
   const colorEnabled = resolveCliColorEnabled();
   const themeFingerprint = tuiRenderThemeFingerprint(colorEnabled);
   const graphicsEnabled = history.graphicsEnabled === true;
+  const toolsExpanded = history.toolsExpanded === true;
 
   const { entries, totalLines: finalizedLines } = buildTurnOffsets(history, contentWidth);
 
   let currentLayoutRows: TurnLayoutRow[] = [];
   let currentLines: string[] = [];
   let currentStart = -1;
-  if (history.currentRole !== null && history.currentContent) {
+  const currentRenderContent = resolveCurrentTurnRenderContent(history);
+  if (history.currentRole !== null && currentRenderContent) {
     currentLayoutRows = computeStreamingTurnLayoutRows(
       history.currentRole,
-      history.currentContent,
+      currentRenderContent,
       contentWidth,
       colorEnabled,
       themeFingerprint,
@@ -1756,10 +2116,10 @@ export function renderHistory(
   const totalLines =
     currentStart >= 0 ? currentStart + currentLines.length : finalizedLines;
 
+  const maxScroll = Math.max(0, totalLines - visibleHeight);
   if (history.followBottom) {
-    history.scrollTop = Math.max(0, totalLines - visibleHeight);
+    history.scrollTop = maxScroll;
   } else {
-    const maxScroll = Math.max(0, totalLines - visibleHeight);
     if (history.scrollTop > maxScroll) {
       history.scrollTop = maxScroll;
     }
@@ -1793,7 +2153,15 @@ export function renderHistory(
     let layoutRows: TurnLayoutRow[];
     if (
       cached &&
-      isTurnLineCacheValid(cached, turn, contentWidth, colorEnabled, themeFingerprint, graphicsEnabled)
+      isTurnLineCacheValid(
+        cached,
+        turn,
+        contentWidth,
+        colorEnabled,
+        themeFingerprint,
+        graphicsEnabled,
+        toolsExpanded,
+      )
     ) {
       layoutRows = cached.layoutRows;
     } else {
@@ -1804,6 +2172,7 @@ export function renderHistory(
         colorEnabled,
         themeFingerprint,
         graphicsEnabled,
+        toolsExpanded,
       );
     }
     const lines = layoutRows.map((r) => r.rendered);
@@ -1885,7 +2254,7 @@ export function renderHistory(
     if (index < 0) return { line: "", compactSurface: false }; // semantic separator between turns
     let layoutRows = outsideRows.get(index);
     if (!layoutRows) {
-      layoutRows = getTurnLayoutRows(history.turns[index]!, contentWidth, colorEnabled, themeFingerprint, graphicsEnabled);
+      layoutRows = getTurnLayoutRows(history.turns[index]!, contentWidth, colorEnabled, themeFingerprint, graphicsEnabled, toolsExpanded);
       outsideRows.set(index, layoutRows);
     }
     const layoutRow = layoutRows[row - entries[index]!.startRow];
@@ -1919,23 +2288,43 @@ export function renderHistory(
   let frame = "";
   const nextLines: string[] = new Array(visibleHeight);
 
+  // 每帧只算一次滚动条几何与 chrome 前后缀（逐行渲染复用）。
+  const scrollbarGeom = computeScrollbarGeometry(visibleHeight, totalLines, history.scrollTop);
+  const scrollbarPrefix = colorEnabled ? themeColorSequence("chrome") : "";
+  const scrollbarSuffix = colorEnabled ? "\x1b[39m" : "";
+
   for (let i = 0; i < visibleHeight; i++) {
     const content = visibleLines[i] ?? "";
     const padded = padOrTruncateToWidth(content, contentWidth);
-    const thumb = renderScrollbarRow(i, visibleHeight, totalLines, history.scrollTop);
-    const scrollbarPrefix = colorEnabled ? themeColorSequence("chrome") : "";
-    const scrollbarSuffix = colorEnabled ? "\x1b[39m" : "";
+    const thumb = renderScrollbarRowWithGeometry(i, scrollbarGeom);
     const leftPad = marginLeft > 0 ? " ".repeat(marginLeft) : "";
     const rightPad = marginRight > 0 ? " ".repeat(marginRight) : "";
     // Surface rows include both margins without changing text/wrap geometry.
-    // The scrollbar remains separate in the terminal's final column.
+    // The scrollbar glyph is appended after the band (not placed with an
+    // absolute CHA to column `columns`): the band already paints columns-1
+    // cells, so the glyph lands in the final column. Keeping the CHA would
+    // be a no-op whenever the cursor already sits there and only adds a
+    // redundant escape to every scrollable row. 可滚动行绝不能再追加
+    // \x1b[K：光标停在末列（自动换行待定）时 EL 0 会从该列擦到行尾，
+    // 把刚画的字形抹掉（旧实现 4795f57eca 即无此后缀）。
     const surface = rowSurfaces[i] ?? "";
     const band = renderSurfaceLine({
       text: `${leftPad}${padded}${rightPad}`,
       surface,
       padTo: resolveSurfacePaintWidth(columns),
     });
-    const rowContent = `${band}\x1b[${columns}G${scrollbarPrefix}${thumb}${scrollbarSuffix}`;
+    // 不可滚动 → EL 收尾；可滚动轨道行 → 裸空格（不可见轨道，覆盖上一帧
+    // 滑块，无需着色）；滑块行 → chrome 着色的细竖条。可滚动行一律不带 EL。
+    // band 可能因宽字符跨界截断而短 1 列（padOrTruncateToWidth→truncateAnsi
+    // 在宽字跨界时 break）——那时在末列补一个空格对齐。绝不能用 CHA 绝对定位：
+    // 光标已在末列（自动换行待定）时 CHA 是无操作且每行多一次转义（4795f57eca）。
+    const bandWidth = visibleWidth(band);
+    const bandPad = bandWidth < resolveSurfacePaintWidth(columns) ? " ".repeat(resolveSurfacePaintWidth(columns) - bandWidth) : "";
+    const rowContent = !scrollbarGeom
+      ? `${band}${bandPad}\x1b[K`
+      : thumb === SCROLLBAR_TRACK_GLYPH
+        ? `${band}${bandPad}${thumb}`
+        : `${band}${bandPad}${scrollbarPrefix}${thumb}${scrollbarSuffix}`;
     nextLines[i] = rowContent;
 
     if (!prevLines || prevLines[i] !== rowContent) {

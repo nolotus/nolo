@@ -77,7 +77,21 @@ export type AgentThreadEvidence = {
   data?: Record<string, unknown>;
 };
 
+/**
+ * C8：本次 run 内已冻结的一等 Skill Package 版本。
+ * 同一 `(scope, spaceId?, slug)` 在整个 run 内只会钉一个 `bundleHash`，
+ * 之后即使云端发布了新 revision，同 run 仍读取 `skill:rev:{bundleHash}` 不可变快照。
+ */
+export type PinnedSkillRef = {
+  slug: string;
+  scope: "personal" | "space";
+  spaceId?: string;
+  bundleHash: string;
+};
+
 export type AgentThreadRuntimeCheckpoint = Partial<AgentRunStopEvidence> & {
+  /** 旧 checkpoint 无此字段；读取方必须按缺省 `[]` 兼容。 */
+  pinnedSkills?: PinnedSkillRef[];
   status?: string;
   toolCallCount?: number;
   lastToolNames?: string[];

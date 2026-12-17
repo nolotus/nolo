@@ -12,6 +12,8 @@
  * 不存 token、不存 checkoutUrl 之外的服务端数据。
  */
 
+import { isProPassSku, type ProPassSku } from "./rechargeViewModel";
+
 export type RechargeOrderPhase =
   | "idle"
   | "creating"
@@ -28,6 +30,8 @@ export interface RechargeOrderSnapshot {
   phase: RechargeOrderPhase;
   credits: number;
   method: string;
+  /** Pro 会员订阅 SKU；存在时表示本次订单是会员通行证而非纯积分充值 */
+  sku?: ProPassSku;
   /** 下单时刻（ms epoch）；confirming 轮询以此为起点 */
   createdAt: number;
   checkoutUrl?: string;
@@ -78,6 +82,7 @@ export function isCheckoutSessionExpired(
   now = Date.now(),
   ttlMs = CHECKOUT_SESSION_TTL_MS
 ): boolean {
+  if (typeof now !== "number" || !Number.isFinite(now)) return true;
   const expiresAt = snapshot.checkoutExpiresAt;
   // 只有「有限且不超过 7 天上限」的 expiresAt 才可信：离谱的未来值通常是
   // 快照损坏或时间单位错误，按不可信用处理（回落 createdAt 判断）更安全
@@ -120,6 +125,7 @@ export function parseRechargeReturnStatus(
 export function createOrderSnapshot(input: {
   credits: number;
   method: string;
+  sku?: ProPassSku;
   checkoutUrl?: string;
   checkoutExpiresAt?: number;
   balanceBaseline?: number;
@@ -129,6 +135,7 @@ export function createOrderSnapshot(input: {
     phase: "awaiting_payment",
     credits: input.credits,
     method: input.method,
+    ...(input.sku ? { sku: input.sku } : {}),
     createdAt: input.now ?? Date.now(),
     checkoutUrl: input.checkoutUrl,
     checkoutExpiresAt: input.checkoutExpiresAt,
@@ -176,37 +183,25 @@ export function resolveCreditWatch(
   return { baseline };
 }
 
-/** confirming 轮询决策：命中余额增长 → credited；次数用尽 → delayed；否则继续。 */
-export function decideConfirmPoll(input: {
-  attempt: number;
-  currentBalance?: number;
-  baseline?: number;
-  maxAttempts?: number;
-}): "poll" | "credited" | "delayed" {
-  const max = input.maxAttempts ?? CONFIRM_POLL_MAX_ATTEMPTS;
-  if (
-    typeof input.currentBalance === "number" &&
-    typeof input.baseline === "number" &&
-    input.currentBalance > input.baseline
-  ) {
-    return "credited";
-  }
-  return input.attempt >= max ? "delayed" : "poll";
-}
-
 // ---------- sessionStorage 持久化 ----------
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const getStorage = (storage?: StorageLike | null): StorageLike | null => {
+const resolveBrowserStorage = (
+  kind: "sessionStorage" | "localStorage",
+  storage?: StorageLike | null
+): StorageLike | null => {
   if (storage !== undefined) return storage;
   if (typeof window === "undefined") return null;
   try {
-    return window.sessionStorage;
+    return window[kind];
   } catch {
     return null;
   }
 };
+
+const getStorage = (storage?: StorageLike | null): StorageLike | null =>
+  resolveBrowserStorage("sessionStorage", storage);
 
 // ---------- 同 bundle 内的快照变更订阅 ----------
 
@@ -292,6 +287,9 @@ export const isValidOrderSnapshot = (
   if (typeof s.createdAt !== "number" || !Number.isFinite(s.createdAt)) {
     return false;
   }
+  if (s.sku !== undefined && !isProPassSku(s.sku)) {
+    return false;
+  }
   if (s.checkoutUrl !== undefined && typeof s.checkoutUrl !== "string") {
     return false;
   }
@@ -359,96 +357,4 @@ export function clearOrderSnapshot(storage?: StorageLike | null): void {
     /* noop */
   }
   notifyOrderSnapshotChange();
-}
-
-// ---------- 人工收款「我已完成转账」等待态（localStorage，刷新仍在） ----------
-
-export const TRANSFER_WAITING_STORAGE_KEY = "rechargeTransferWaiting.v1";
-/** 人工核对承诺上限：30 分钟 */
-export const TRANSFER_WAITING_TIMEOUT_MS = 30 * 60 * 1000;
-
-export interface TransferWaitingSnapshot {
-  username: string;
-  method: string;
-  startedAt: number;
-}
-
-export function saveTransferWaiting(
-  snapshot: TransferWaitingSnapshot,
-  storage?: StorageLike | null
-): void {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window === "undefined"
-        ? null
-        : (() => {
-            try {
-              return window.localStorage;
-            } catch {
-              return null;
-            }
-          })();
-  if (!target) return;
-  try {
-    target.setItem(TRANSFER_WAITING_STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    /* noop */
-  }
-}
-
-export function readTransferWaiting(
-  storage?: StorageLike | null
-): TransferWaitingSnapshot | null {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window === "undefined"
-        ? null
-        : (() => {
-            try {
-              return window.localStorage;
-            } catch {
-              return null;
-            }
-          })();
-  if (!target) return null;
-  try {
-    const raw = target.getItem(TRANSFER_WAITING_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as TransferWaitingSnapshot;
-    if (!parsed || typeof parsed.startedAt !== "number") return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function clearTransferWaiting(storage?: StorageLike | null): void {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window === "undefined"
-        ? null
-        : (() => {
-            try {
-              return window.localStorage;
-            } catch {
-              return null;
-            }
-          })();
-  if (!target) return;
-  try {
-    target.removeItem(TRANSFER_WAITING_STORAGE_KEY);
-  } catch {
-    /* noop */
-  }
-}
-
-/** 是否已超出人工核对的 30 分钟承诺（决定是否显示「联系客服」）。 */
-export function isTransferWaitingExpired(
-  snapshot: TransferWaitingSnapshot,
-  now = Date.now()
-): boolean {
-  return now - snapshot.startedAt > TRANSFER_WAITING_TIMEOUT_MS;
 }

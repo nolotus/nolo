@@ -47,6 +47,7 @@ import { useDragResize } from "app/hooks/useDragResize";
 import { useElementSizeVar } from "app/hooks/useElementSizeVar";
 import { shouldDeferEnterForIme } from "app/utils/ime";
 import { viewTransitionStyle, QUICK_CHAT_COMPOSER_VT_NAME } from "app/viewTransitions";
+import { isPrimaryChatSurface, useChatDisplayContext } from "../messages/web/ChatDisplayContext";
 import { runAttachmentViewTransition } from "./attachmentViewTransitions";
 import type { Agent } from "app-contracts/types";
 import { getApproxPricePerImage, type ImageSizeKey } from "ai/llm/imagePricing";
@@ -91,7 +92,7 @@ import {
   WEB_PASTE_THRESHOLD,
 } from "core/collapsedPaste";
 import { extractCustomId } from "core/prefix";
-import { stopForegroundTurnOnServer } from "./stopForegroundTurnOnServer";
+import { stopForegroundTurnOnServer } from "../foregroundTurn/stopForegroundTurnOnServer";
 import { useAppSelectedNode } from "app/appInspector/appInspectorStore";
 import { MessageInputComposer } from "./MessageInputComposer";
 import { MessageInputAttachButton, MessageInputControlsBar } from "./MessageInputControlsBar";
@@ -1030,7 +1031,10 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
       : hasActiveBackgroundRun
         ? t("backgroundRunHandoffPlaceholder", "后台任务执行中，输入消息将在当前轮次后继续…")
         : t("messageOrFileHere");
-  const composerVtStyle = viewTransitionStyle(QUICK_CHAT_COMPOSER_VT_NAME);
+  const chatDisplayContext = useChatDisplayContext();
+  const composerVtStyle = viewTransitionStyle(QUICK_CHAT_COMPOSER_VT_NAME, {
+    enabled: isPrimaryChatSurface(chatDisplayContext),
+  });
 
   return (
     <>
@@ -1040,7 +1044,6 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
           `message-input ${processingCount > 0 ? "message-input--processing" : ""}`,
           messageInputStyles.container
         )}
-        style={composerVtStyle}
       >
         <div
           {...withLiteralClass("message-input__wrapper", messageInputStyles.wrapper)}
@@ -1076,6 +1079,11 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(({
           <div
             data-hook="chat-esc-chat-input-card"
             {...cardStyleProps}
+            style={
+              composerVtStyle
+                ? { ...cardStyleProps.style, ...composerVtStyle }
+                : cardStyleProps.style
+            }
             className={[cardStyleProps.className, "message-input__box"].filter(Boolean).join(" ")}
           >
             {/* ── Resize Handle (Top Edge) ── */}

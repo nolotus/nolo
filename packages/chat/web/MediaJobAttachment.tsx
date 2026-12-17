@@ -3,6 +3,7 @@ import { useTranslation } from "app-contracts/i18n/react";
 import { X as LuX } from "lucide-react";
 import type { MediaJob } from "ai/lecture/types";
 import { ATTACHMENT_ITEM_KEY_ATTRIBUTE } from "./attachmentViewTransitions";
+import { normalizeMediaJobResponse } from "./mediaJobs";
 
 /** 附件条入参：jobId（随草稿发送）与文件名；语言/主题等由后续报价流程（W2）处理。 */
 export interface MediaJobAttachmentProps {
@@ -79,6 +80,7 @@ export function MediaJobAttachment({
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
+    let controller: AbortController | null = null;
 
     const schedule = () => {
       if (active) timer = window.setTimeout(load, POLL_INTERVAL_MS);
@@ -86,17 +88,21 @@ export function MediaJobAttachment({
 
     const load = async () => {
       if (!active) return;
+      controller?.abort();
+      controller = new AbortController();
       try {
-        const response = await fetch(`/api/media-jobs/${jobId}`);
+        const response = await fetch(`/api/media-jobs/${jobId}`, {
+          signal: controller.signal,
+        });
         if (!active) return;
         if (response.status === 404 || response.status === 403) {
           callbacksRef.current.onJobMissing?.();
           return;
         }
         if (!response.ok) return schedule();
-        const data = (await response.json()) as { job?: MediaJob };
-        const job = data.job;
-        if (!job || !active) return schedule();
+        const { job } = normalizeMediaJobResponse(await response.json());
+        if (!active) return;
+        if (!job) return schedule();
         setDurationSec(job.durationSec);
         setKind(job.kind);
         if (job.status === "cancelled") {
@@ -113,6 +119,7 @@ export function MediaJobAttachment({
         if (TERMINAL_STATUSES.has(job.status)) return;
         schedule();
       } catch {
+        if (!active) return;
         /* 网络抖动：静默，下一轮再试 */
         schedule();
       }
@@ -121,6 +128,7 @@ export function MediaJobAttachment({
     void load();
     return () => {
       active = false;
+      controller?.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [jobId]);

@@ -23,7 +23,7 @@ import type { ToolExecutorContext } from "./index";
 
 export interface LoadSkillToolArgs {
   name?: string;
-  source?: "space" | "builtin" | "project";
+  source?: "space" | "builtin" | "project" | "personal";
   dbKey?: string;
   slug?: string;
   projectBinding?: string;
@@ -39,9 +39,9 @@ export const loadSkillFunctionSchema = {
     type: "object",
     properties: {
       name: { type: "string", description: "skill 名或 skillId（禁与 source 混用）" },
-      source: { type: "string", enum: ["space", "builtin", "project"], description: "精确来源（禁传 name）" },
+      source: { type: "string", enum: ["space", "builtin", "project", "personal"], description: "精确来源（禁传 name）；personal=当前用户个人一等 Skill（需 slug）" },
       dbKey: { type: "string", description: "space 必填：Space Skill dbKey" },
-      slug: { type: "string", description: "builtin 必填：内置 slug" },
+      slug: { type: "string", description: "builtin / personal 必填：内置或个人 Skill slug" },
       projectBinding: { type: "string", description: "project 必填（本地）：项目根绝对路径" },
       relativePath: { type: "string", description: "project 必填（本地）：SKILL.md 相对路径" },
       assetPath: { type: "string", description: "本地同目录附带文件相对路径" },
@@ -239,22 +239,6 @@ export function formatSkillAttachmentsFooter(attachments: SkillPageAttachment[])
 }
 
 /**
- * Format the not-found contract text for loadSkill. The web renderer keys off
- * the `Skill "<name>" not found in this workspace's skill directories` prefix
- * (see ToolMessageContent.tsx loadSkill renderer), so this exact prefix is a
- * contract — do not change the wording.
- */
-export function formatLoadSkillNotFoundText(
-  requestedName: string,
-  availableNames: string[],
-): string {
-  const availableText = availableNames.length
-    ? `Available skills: ${availableNames.join(", ")}`
-    : "No skills were discovered in this workspace.";
-  return `Skill "${requestedName}" not found. Available skills: ${availableText}`;
-}
-
-/**
  * 平台侧 skill 真值来源：用户 nolo 数据中的 skill 文档 page 记录，
  * 其按名索引冗余在 space 记录的 contents[dbKey].skillSummary
  * （由 buildSkillSummaryMarker 写入）。这里先从所有 space 收集
@@ -346,6 +330,8 @@ export async function loadSkillFunc(
     if (hasArg("name") || (!validSpace && !validBuiltin)) {
       throw new Error(source === "project"
         ? "loadSkill: source=project is not supported by the Web client."
+        : source === "personal"
+        ? "loadSkill: source=personal is only supported by the server-side loadSkill."
         : "loadSkill: use name, source=space + dbKey, or source=builtin + slug exclusively.");
     }
   }

@@ -1,8 +1,12 @@
 import { useSyncExternalStore } from "react";
 
 import type {
+  NotificationActionLink,
+  NotificationFilterCategory,
   NotificationKind,
+  NotificationMetricChip,
   NotificationRecord,
+  NotificationsBatchAction,
 } from "app/notifications/model";
 
 // Module store for notifications — peeled out of Redux.
@@ -11,17 +15,20 @@ import type {
 //   - notify/bump with try/catch around each listener
 //   - hooks call useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 //     (third arg required for SSR; App/layout consumers render on server)
-//
-// Reducer semantics below are copied verbatim from the deleted
-// notificationSlice.ts (sortItems / dedupeItems / MAX=100 / add merge readAt).
 export type AppNotification = {
   id: string;
   kind: NotificationKind;
   title: string;
   message?: string;
+  summary?: string;
+  category?: NotificationFilterCategory;
+  metrics?: NotificationMetricChip[];
+  subjectKey?: string;
+  actions?: NotificationActionLink[];
   createdAt: number;
   updatedAt: number;
   read: boolean;
+  archived?: boolean;
   href?: string;
   dialogId?: string;
   spaceId?: string;
@@ -30,17 +37,33 @@ export type AppNotification = {
 
 const MAX_NOTIFICATION_ITEMS = 100;
 
-interface NotificationStoreState {
+export interface NotificationStoreState {
+  ownerUserId: string | null;
   items: AppNotification[];
+  archivedItems: AppNotification[];
   /** true after the first successful hydrate; prevents duplicate remote fetches
    *  when multiple components mount useUserNotifications. */
   hydrated: boolean;
+  archivedHydrated: boolean;
 }
 
 const createInitialState = (): NotificationStoreState => ({
+  ownerUserId: null,
   items: [],
+  archivedItems: [],
   hydrated: false,
+  archivedHydrated: false,
 });
+
+const hasTimestamp = (value: unknown): boolean =>
+  (typeof value === "number" && Number.isFinite(value)) ||
+  (typeof value === "string" && value.trim().length > 0);
+
+const isDeletedItem = (item: AppNotification): boolean =>
+  hasTimestamp(item.record.deletedAt);
+
+const isArchivedItem = (item: AppNotification): boolean =>
+  Boolean(item.archived) || hasTimestamp(item.record.archivedAt);
 
 const sortItems = (items: AppNotification[]): AppNotification[] =>
   [...items].sort((left, right) => {
@@ -81,66 +104,304 @@ const bump = (): void => {
   notify();
 };
 
+const withReadMarked = (
+  item: AppNotification,
+  readAt: number
+): AppNotification => ({
+  ...item,
+  read: true,
+  updatedAt: Math.max(item.updatedAt, readAt),
+  record: {
+    ...item.record,
+    readAt,
+    updatedAt: Math.max(item.record.updatedAt, readAt),
+  },
+});
+
+const withUnreadMarked = (
+  item: AppNotification,
+  now: number
+): AppNotification => {
+  const nextRecord: NotificationRecord = {
+    ...item.record,
+    updatedAt: Math.max(item.record.updatedAt, now),
+  };
+  delete nextRecord.readAt;
+  return {
+    ...item,
+    read: false,
+    updatedAt: Math.max(item.updatedAt, now),
+    record: nextRecord,
+  };
+};
+
+const withArchivedMarked = (
+  item: AppNotification,
+  now: number
+): AppNotification => {
+  const readAt = typeof item.record.readAt === "number" ? item.record.readAt : now;
+  const archivedAt =
+    typeof item.record.archivedAt === "number" ? item.record.archivedAt : now;
+  return {
+    ...item,
+    read: true,
+    archived: true,
+    updatedAt: Math.max(item.updatedAt, now),
+    record: {
+      ...item.record,
+      readAt,
+      archivedAt,
+      updatedAt: Math.max(item.record.updatedAt, now),
+    },
+  };
+};
+
+const withUnarchivedMarked = (
+  item: AppNotification,
+  now: number
+): AppNotification => {
+  const nextRecord: NotificationRecord = {
+    ...item.record,
+    updatedAt: Math.max(item.record.updatedAt, now),
+  };
+  delete nextRecord.archivedAt;
+  return {
+    ...item,
+    archived: false,
+    updatedAt: Math.max(item.updatedAt, now),
+    record: nextRecord,
+  };
+};
+
 // --- Mutators (plain functions — NOT Redux actions) ---
 
-export function replaceNotifications(items: AppNotification[]): void {
+export function clearNotificationStore(): void {
+  state = createInitialState();
+  bump();
+}
+
+export function getNotificationStoreOwnerUserId(): string | null {
+  return state.ownerUserId;
+}
+
+export function replaceNotifications(
+  items: AppNotification[],
+  ownerUserId?: string | null,
+): void {
+  const nextOwner = ownerUserId !== undefined ? ownerUserId : state.ownerUserId;
+  const ownerChanged = ownerUserId !== undefined && ownerUserId !== state.ownerUserId;
+  const activeOnly = items.filter((item) => !isDeletedItem(item) && !isArchivedItem(item));
   state = {
-    items: sortItems(dedupeItems(items)).slice(0, MAX_NOTIFICATION_ITEMS),
+    ownerUserId: nextOwner,
+    items: sortItems(dedupeItems(activeOnly)).slice(0, MAX_NOTIFICATION_ITEMS),
+    archivedItems: ownerChanged ? [] : state.archivedItems,
     hydrated: true,
+    archivedHydrated: ownerChanged ? false : state.archivedHydrated,
   };
   bump();
 }
 
-export function addNotification(item: AppNotification): void {
-  const nextItems = [...state.items];
-  const next = item;
-  const existingIndex = nextItems.findIndex((entry) => entry.id === next.id);
-  if (existingIndex >= 0) {
-    const prev = nextItems[existingIndex];
-    nextItems[existingIndex] = {
-      ...next,
-      read: prev.read || next.read,
+export function replaceArchivedNotifications(
+  items: AppNotification[],
+  ownerUserId?: string | null,
+): void {
+  const nextOwner = ownerUserId !== undefined ? ownerUserId : state.ownerUserId;
+  const archivedOnly = items
+    .filter((item) => !isDeletedItem(item) && isArchivedItem(item))
+    .map((item) => ({ ...item, archived: true }));
+  state = {
+    ...state,
+    ownerUserId: nextOwner,
+    archivedItems: sortItems(dedupeItems(archivedOnly)).slice(0, MAX_NOTIFICATION_ITEMS),
+    archivedHydrated: true,
+  };
+  bump();
+}
+
+export function addNotification(
+  item: AppNotification,
+  options?: { authoritative?: boolean },
+): void {
+  const nextActive = state.items.filter((entry) => entry.id !== item.id);
+  const nextArchived = state.archivedItems.filter((entry) => entry.id !== item.id);
+
+  if (isDeletedItem(item)) {
+    state = {
+      ...state,
+      items: sortItems(nextActive),
+      archivedItems: sortItems(nextArchived),
+    };
+    bump();
+    return;
+  }
+
+  if (isArchivedItem(item)) {
+    nextArchived.unshift({ ...item, archived: true, read: true });
+    state = {
+      ...state,
+      items: sortItems(nextActive),
+      archivedItems: sortItems(nextArchived).slice(0, MAX_NOTIFICATION_ITEMS),
+    };
+    bump();
+    return;
+  }
+
+  const prev = state.items.find((entry) => entry.id === item.id);
+  let mergedItem: AppNotification;
+  if (!prev) {
+    mergedItem = { ...item, archived: false };
+  } else if (options?.authoritative && item.updatedAt > prev.updatedAt) {
+    mergedItem = { ...item, archived: false };
+  } else {
+    mergedItem = {
+      ...item,
+      archived: false,
+      read: prev.read || item.read,
       record: {
-        ...next.record,
+        ...item.record,
         readAt:
           typeof prev.record.readAt === "number"
             ? prev.record.readAt
-            : next.record.readAt,
+            : item.record.readAt,
       },
     };
-  } else {
-    nextItems.unshift(next);
   }
+
+  nextActive.unshift(mergedItem);
   state = {
-    items: sortItems(nextItems).slice(0, MAX_NOTIFICATION_ITEMS),
-    hydrated: state.hydrated,
+    ...state,
+    items: sortItems(nextActive).slice(0, MAX_NOTIFICATION_ITEMS),
+    archivedItems: sortItems(nextArchived),
   };
   bump();
 }
 
 export function markNotificationRead(args: { id: string; readAt: number }): void {
-  const item = state.items.find((entry) => entry.id === args.id);
-  if (!item) return;
-  item.read = true;
-  item.updatedAt = Math.max(item.updatedAt, args.readAt);
-  item.record = {
-    ...item.record,
-    readAt: args.readAt,
-    updatedAt: Math.max(item.record.updatedAt, args.readAt),
+  const idx = state.items.findIndex((entry) => entry.id === args.id);
+  if (idx < 0) return;
+  const nextItems = state.items.slice();
+  nextItems[idx] = withReadMarked(nextItems[idx], args.readAt);
+  state = {
+    ...state,
+    items: sortItems(nextItems),
   };
   bump();
 }
 
 export function markAllNotificationsRead(args: { readAt: number }): void {
-  state.items.forEach((item) => {
-    item.read = true;
-    item.updatedAt = Math.max(item.updatedAt, args.readAt);
-    item.record = {
-      ...item.record,
-      readAt: args.readAt,
-      updatedAt: Math.max(item.record.updatedAt, args.readAt),
+  if (state.items.length === 0) return;
+  state = {
+    ...state,
+    items: sortItems(state.items.map((item) => withReadMarked(item, args.readAt))),
+  };
+  bump();
+}
+
+export function applyNotificationBatchLocally(args: {
+  action: NotificationsBatchAction;
+  notificationIds: string[];
+  now: number;
+}): NotificationRecord[] {
+  const idSet = new Set(args.notificationIds);
+  if (idSet.size === 0) return [];
+
+  const updatedRecords: NotificationRecord[] = [];
+  let nextActive = state.items.slice();
+  let nextArchived = state.archivedItems.slice();
+
+  if (args.action === "read") {
+    nextActive = nextActive.map((item) => {
+      if (!idSet.has(item.id) || item.read) return item;
+      const updated = withReadMarked(item, args.now);
+      updatedRecords.push(updated.record);
+      return updated;
+    });
+  } else if (args.action === "unread") {
+    nextActive = nextActive.map((item) => {
+      if (!idSet.has(item.id) || !item.read) return item;
+      const updated = withUnreadMarked(item, args.now);
+      updatedRecords.push(updated.record);
+      return updated;
+    });
+  } else if (args.action === "archive") {
+    const remainingActive: AppNotification[] = [];
+    for (const item of nextActive) {
+      if (idSet.has(item.id)) {
+        const archived = withArchivedMarked(item, args.now);
+        updatedRecords.push(archived.record);
+        nextArchived = nextArchived.filter((entry) => entry.id !== item.id);
+        nextArchived.unshift(archived);
+      } else {
+        remainingActive.push(item);
+      }
+    }
+    nextActive = remainingActive;
+  } else if (args.action === "unarchive") {
+    const remainingArchived: AppNotification[] = [];
+    for (const item of nextArchived) {
+      if (idSet.has(item.id)) {
+        const restored = withUnarchivedMarked(item, args.now);
+        updatedRecords.push(restored.record);
+        nextActive = nextActive.filter((entry) => entry.id !== item.id);
+        nextActive.unshift(restored);
+      } else {
+        remainingArchived.push(item);
+      }
+    }
+    nextArchived = remainingArchived;
+  } else if (args.action === "delete") {
+    const collectDeleted = (item: AppNotification) => {
+      updatedRecords.push({
+        ...item.record,
+        deletedAt: args.now,
+        updatedAt: Math.max(item.record.updatedAt, args.now),
+      });
     };
-  });
+    nextActive = nextActive.filter((item) => {
+      if (idSet.has(item.id)) {
+        collectDeleted(item);
+        return false;
+      }
+      return true;
+    });
+    nextArchived = nextArchived.filter((item) => {
+      if (idSet.has(item.id)) {
+        collectDeleted(item);
+        return false;
+      }
+      return true;
+    });
+  }
+
+  state = {
+    ...state,
+    items: sortItems(nextActive).slice(0, MAX_NOTIFICATION_ITEMS),
+    archivedItems: sortItems(nextArchived).slice(0, MAX_NOTIFICATION_ITEMS),
+  };
+  bump();
+  return updatedRecords;
+}
+
+export function getNotificationStoreStateSnapshot(): NotificationStoreState {
+  return {
+    ownerUserId: state.ownerUserId,
+    items: state.items.slice(),
+    archivedItems: state.archivedItems.slice(),
+    hydrated: state.hydrated,
+    archivedHydrated: state.archivedHydrated,
+  };
+}
+
+export function restoreNotificationStoreStateSnapshot(
+  snapshot: NotificationStoreState,
+): void {
+  state = {
+    ownerUserId: snapshot.ownerUserId,
+    items: snapshot.items.slice(),
+    archivedItems: snapshot.archivedItems.slice(),
+    hydrated: snapshot.hydrated,
+    archivedHydrated: snapshot.archivedHydrated,
+  };
   bump();
 }
 
@@ -148,6 +409,10 @@ export function markAllNotificationsRead(args: { readAt: number }): void {
 
 export function getNotifications(): AppNotification[] {
   return sortItems(state.items);
+}
+
+export function getArchivedNotifications(): AppNotification[] {
+  return sortItems(state.archivedItems);
 }
 
 export function getUnreadNotifications(): AppNotification[] {
@@ -160,6 +425,10 @@ export function getUnreadNotificationCount(): number {
 
 export function getNotificationsHydrated(): boolean {
   return state.hydrated;
+}
+
+export function getArchivedNotificationsHydrated(): boolean {
+  return state.archivedHydrated;
 }
 
 // --- useSyncExternalStore ---
@@ -180,6 +449,11 @@ export function useNotifications(): AppNotification[] {
   return getNotifications();
 }
 
+export function useArchivedNotifications(): AppNotification[] {
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return getArchivedNotifications();
+}
+
 export function useUnreadNotificationCount(): number {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return getUnreadNotificationCount();
@@ -188,6 +462,11 @@ export function useUnreadNotificationCount(): number {
 export function useNotificationsHydrated(): boolean {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return getNotificationsHydrated();
+}
+
+export function useArchivedNotificationsHydrated(): boolean {
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return getArchivedNotificationsHydrated();
 }
 
 export function resetNotificationStoreForTests(): void {

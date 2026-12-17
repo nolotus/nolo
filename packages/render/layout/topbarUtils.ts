@@ -12,48 +12,48 @@ export type ContentKeyType =
   | "other"
   | "unknown";
 
-export interface TopBarProps {
-  toggleSidebar?: () => void;
-  isSidebarOpen?: boolean;
-  hasRail?: boolean;
-}
+export const formatObjectAssistantShortcutHint = (isMac: boolean): string =>
+  isMac ? "⌘J" : "Ctrl+J";
+
+export const formatObjectAssistantTooltip = (
+  label: string,
+  isMac: boolean,
+): string => `${label} (${formatObjectAssistantShortcutHint(isMac)})`;
+
+const OBJECT_ASSISTANT_LABEL_KEYS: Partial<
+  Record<ContentKeyType, readonly [string, string, string, string]>
+> = {
+  app: ["showAppAssistant", "打开应用 AI", "hideAppAssistant", "隐藏应用 AI"],
+  page: ["showDocAssistant", "打开文档 AI", "hideDocAssistant", "隐藏文档 AI"],
+  meta: ["showTableAssistant", "打开表格 AI", "hideTableAssistant", "隐藏表格 AI"],
+  image: ["showImageAssistant", "打开图片 AI", "hideImageAssistant", "隐藏图片 AI"],
+  file: ["showFileAssistant", "打开文件 AI", "hideFileAssistant", "隐藏文件 AI"],
+};
+
+const DEFAULT_ASSISTANT_LABEL_KEYS = [
+  "showAssistant",
+  "打开页面 AI",
+  "hideAssistant",
+  "隐藏页面 AI",
+] as const;
 
 export const getObjectAssistantLabels = (
   t: (key: string, fallback?: string) => string,
-  type: ContentKeyType
+  type: ContentKeyType,
+  isMac = false,
 ) => {
-  switch (type) {
-    case "app":
-      return {
-        open: t("showAppAssistant", "打开应用 AI"),
-        hide: t("hideAppAssistant", "隐藏应用 AI"),
-      };
-    case "page":
-      return {
-        open: t("showDocAssistant", "打开文档 AI"),
-        hide: t("hideDocAssistant", "隐藏文档 AI"),
-      };
-    case "meta":
-      return {
-        open: t("showTableAssistant", "打开表格 AI"),
-        hide: t("hideTableAssistant", "隐藏表格 AI"),
-      };
-    case "image":
-      return {
-        open: t("showImageAssistant", "打开图片 AI"),
-        hide: t("hideImageAssistant", "隐藏图片 AI"),
-      };
-    case "file":
-      return {
-        open: t("showFileAssistant", "打开文件 AI"),
-        hide: t("hideFileAssistant", "隐藏文件 AI"),
-      };
-    default:
-      return {
-        open: t("showAssistant", "打开页面 AI"),
-        hide: t("hideAssistant", "隐藏页面 AI"),
-      };
-  }
+  const [openKey, openFallback, hideKey, hideFallback] =
+    OBJECT_ASSISTANT_LABEL_KEYS[type] ?? DEFAULT_ASSISTANT_LABEL_KEYS;
+  const open = t(openKey, openFallback);
+  const hide = t(hideKey, hideFallback);
+  const shortcutHint = formatObjectAssistantShortcutHint(isMac);
+  return {
+    open,
+    hide,
+    shortcutHint,
+    openTooltip: formatObjectAssistantTooltip(open, isMac),
+    hideTooltip: formatObjectAssistantTooltip(hide, isMac),
+  };
 };
 
 /** 判断是否 Mac，用于快捷键提示 */
@@ -61,7 +61,7 @@ export const useIsMac = (): boolean =>
   useMemo(
     () =>
       typeof window !== "undefined" &&
-      /Mac|iPod|iPhone|iPad/.test(window.navigator.platform),
+      /Mac|iPod|iPhone|iPad/.test(window.navigator?.platform ?? ""),
     []
   );
 
@@ -86,13 +86,3 @@ export const getContentKeyType = (
   return "other";
 };
 
-/** 钩子：根据路由中的 pageKey 推断当前内容类型 */
-export const useContentKeyType = (
-  pageKey?: string,
-  pageType?: string,
-  appKey?: string
-): ContentKeyType =>
-  useMemo(
-    () => getContentKeyType(pageKey, pageType, appKey),
-    [appKey, pageKey, pageType]
-  );

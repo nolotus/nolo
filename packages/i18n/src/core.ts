@@ -283,7 +283,8 @@ export function formatRich<TNode = unknown>(
   params?: Record<string, unknown>,
   wrapNode?: RichNodeWrapper<TNode>,
 ): string | (string | TNode)[] {
-  if (!template.includes("<")) {
+  if (typeof template !== "string") return "";
+  if (!template.includes("<") || !isPlainObject(tags)) {
     return params ? interpolateString(template, params) : template;
   }
 
@@ -330,7 +331,7 @@ export function formatRich<TNode = unknown>(
 
       const rawTag = str.slice(lt + 1, gt);
       const selfClosing = rawTag.endsWith("/");
-      const tagName = selfClosing ? rawTag.slice(0, -1) : rawTag;
+      const tagName = selfClosing ? rawTag.slice(0, -1).trimEnd() : rawTag;
 
       if (
         !tagName ||
@@ -534,17 +535,19 @@ function resolveLanguageChain(
 ): string[] {
   const chain: string[] = [];
   const add = (code?: string) => {
-    if (code && !isUnsafeKey(code) && !chain.includes(code)) chain.push(code);
+    if (code && isSafeLanguageCode(code) && !chain.includes(code)) chain.push(code);
   };
 
   if (lng) {
     add(lng);
-    const dash = lng.indexOf("-");
-    const base = dash > 0 ? lng.slice(0, dash) : undefined;
+    const bcp47 = lng.includes("_") ? lng.replace(/_/g, "-") : lng;
+    if (bcp47 !== lng) add(bcp47);
+    const dash = bcp47.indexOf("-");
+    const base = dash > 0 ? bcp47.slice(0, dash) : undefined;
 
     if (fallbackLng && typeof fallbackLng === "object" && !Array.isArray(fallbackLng)) {
       const fallbackMap = fallbackLng as Record<string, readonly string[]>;
-      const exact = ownFallbackEntries(fallbackMap, lng);
+      const exact = ownFallbackEntries(fallbackMap, lng) ?? (bcp47 !== lng ? ownFallbackEntries(fallbackMap, bcp47) : undefined);
       if (exact) for (const c of exact) add(c);
       if (base) {
         add(base);
@@ -616,17 +619,21 @@ export function resolveRequestLocale<T extends string>(
     const tag = (rawTag ?? "").trim().replace(/_/g, "-").toLowerCase();
     if (!tag || tag === "*" || !isSafeLanguageCode(tag)) continue;
     let q = 1;
+    let validQ = true;
     for (const p of params) {
       const kv = p.trim();
       if (kv.toLowerCase().startsWith("q=")) {
         const valStr = kv.slice(2).trim();
-        if (valStr.length > 0) {
-          const n = Number(valStr);
-          if (Number.isFinite(n) && n >= 0 && n <= 1) q = n;
+        const n = valStr.length > 0 ? Number(valStr) : Number.NaN;
+        if (Number.isFinite(n) && n >= 0 && n <= 1) {
+          q = n;
+        } else {
+          validQ = false;
+          break;
         }
       }
     }
-    if (q > 0) parsed.push({ tag, q, idx: i });
+    if (validQ && q > 0) parsed.push({ tag, q, idx: i });
   }
 
   parsed.sort((a, b) => (b.q !== a.q ? b.q - a.q : a.idx - b.idx));
@@ -634,7 +641,18 @@ export function resolveRequestLocale<T extends string>(
   for (const { tag } of parsed) {
     const exact = exactMap.get(tag);
     if (exact) return exact;
-    const base = baseMap.get(tag.split("-")[0]!);
+    const subtags = tag.split("-");
+    // Progressive right-to-left prefix fallback (e.g. zh-Hant-TW -> zh-Hant).
+    for (let len = subtags.length - 1; len >= 2; len--) {
+      const prefix = exactMap.get(subtags.slice(0, len).join("-"));
+      if (prefix) return prefix;
+    }
+    // Script-stripped language-region match (e.g. zh-Hant-TW -> zh-TW instead of zh-CN).
+    if (subtags.length >= 3 && subtags[1]!.length === 4) {
+      const langRegion = exactMap.get(`${subtags[0]}-${subtags[2]}`);
+      if (langRegion) return langRegion;
+    }
+    const base = baseMap.get(subtags[0]!);
     if (base) return base;
   }
   return defaultLocale;
@@ -643,7 +661,7 @@ export function resolveRequestLocale<T extends string>(
 export function createInstance(initialOptions?: InitOptions): I18nInstance {
   let options: InitOptions = { ...(initialOptions ?? {}) };
   let data: Resource = Object.create(null);
-  let language = options.lng ?? "";
+  let language = options.lng && isSafeLanguageCode(options.lng) ? options.lng : "";
   let languages: string[] = [];
   let isInitialized = false;
   const plugins: ThirdPartyModule[] = [];
@@ -727,12 +745,16 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
           const pluralHit = skipInterpolation
             ? lookupRawInNs(nsObj, `${key}_${suffix}`)
             : lookupStringInNs(nsObj, `${key}_${suffix}`, params);
-          if (pluralHit !== undefined) return { found: true, value: pluralHit };
+          if (pluralHit !== undefined && (pluralHit !== "" || options.returnEmptyString !== false)) {
+            return { found: true, value: pluralHit };
+          }
           if (suffix !== "other") {
             const otherHit = skipInterpolation
               ? lookupRawInNs(nsObj, `${key}_other`)
               : lookupStringInNs(nsObj, `${key}_other`, params);
-            if (otherHit !== undefined) return { found: true, value: otherHit };
+            if (otherHit !== undefined && (otherHit !== "" || options.returnEmptyString !== false)) {
+              return { found: true, value: otherHit };
+            }
           }
         }
 
@@ -882,7 +904,12 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
       const keyPrefix = opts?.keyPrefix ?? fixedKeyPrefix;
       const lngChain = resolveLngChainForOpts(opts);
       const nsList = buildNsList(fixedNs, opts?.ns);
-      const keys = typeof keyInput === "string" ? [keyInput] : keyInput;
+      const keys: readonly string[] =
+        typeof keyInput === "string"
+          ? [keyInput]
+          : Array.isArray(keyInput)
+            ? keyInput.filter((k): k is string => typeof k === "string")
+            : [];
       for (const k of keys) {
         const res = resolveKey(k, lngChain, nsList, opts, keyPrefix);
         if (res.found) return res.value;
@@ -891,6 +918,7 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
       if (opts?.defaultValue !== undefined) {
         return interpolateString(opts.defaultValue, opts as Record<string, unknown>);
       }
+      if (keys.length === 0) return "";
       let lastKey = keys[keys.length - 1] ?? "";
       const colon = lastKey.indexOf(":");
       if (colon > 0) {
@@ -908,17 +936,36 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
       opts?: TOptions,
       wrapNode?: RichNodeWrapper<TNode>,
     ): string | (string | TNode)[] => {
+      if (typeof key !== "string") {
+        const fallback = opts?.defaultValue !== undefined ? String(opts.defaultValue) : "";
+        return formatRich<TNode>(
+          fallback,
+          tags,
+          opts as Record<string, unknown> | undefined,
+          wrapNode ?? (options.wrapRichNode as RichNodeWrapper<TNode> | undefined),
+        );
+      }
       const keyPrefix = opts?.keyPrefix ?? fixedKeyPrefix;
       const lngChain = resolveLngChainForOpts(opts);
       const nsList = buildNsList(fixedNs, opts?.ns);
       const res = resolveKey(key, lngChain, nsList, opts, keyPrefix, true);
+      let fallbackKey = key;
+      if (!res.found && opts?.defaultValue === undefined) {
+        const colon = fallbackKey.indexOf(":");
+        if (colon > 0) {
+          const prefix = fallbackKey.slice(0, colon);
+          if (!/\s/.test(prefix) && isKnownNs(prefix, lngChain)) {
+            fallbackKey = fallbackKey.slice(colon + 1);
+          }
+        }
+      }
       const rawTemplate = res.found
         ? String(res.value)
         : opts?.defaultValue !== undefined
           ? opts.defaultValue
           : keyPrefix
-            ? `${keyPrefix}.${key}`
-            : key;
+            ? `${keyPrefix}.${fallbackKey}`
+            : fallbackKey;
       return formatRich<TNode>(
         rawTemplate,
         tags,
@@ -980,11 +1027,21 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
           }
         }
       }
-      if (options.lng && (isSafeLanguageCode(options.lng) || Object.hasOwn(data, options.lng))) {
-        language = options.lng;
-      } else if (!language && options.fallbackLng) {
-        const chain = resolveLanguageChain(undefined, options.fallbackLng);
-        language = chain[0] ?? "";
+      const hasValidOptionLng = Boolean(
+        options.lng && (isSafeLanguageCode(options.lng) || Object.hasOwn(data, options.lng)),
+      );
+      if (hasValidOptionLng) {
+        language = options.lng!;
+      } else {
+        const hasValidCurrentLng = Boolean(
+          language && (isSafeLanguageCode(language) || Object.hasOwn(data, language)),
+        );
+        if (!hasValidCurrentLng) {
+          const chain = options.fallbackLng
+            ? resolveLanguageChain(undefined, options.fallbackLng)
+            : [];
+          language = chain[0] ?? "";
+        }
       }
       refreshLanguages();
       isInitialized = true;
@@ -1025,6 +1082,10 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
       if (Object.hasOwn(data, lng) && data[lng] && Object.hasOwn(data[lng]!, ns)) {
         invalidateBucket(data[lng]![ns]);
         delete data[lng]![ns];
+        if (Object.keys(data[lng]!).length === 0) {
+          delete data[lng];
+        }
+        refreshLanguages();
       }
       emit("removed", lng, ns);
       return instance;
@@ -1048,7 +1109,11 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
 
     cloneInstance(cloneOpts) {
       const { resources: _omitResources, ...baseWithoutResources } = options;
-      const nextOpts: InitOptions = { ...baseWithoutResources, ...(cloneOpts ?? {}) };
+      const nextOpts: InitOptions = {
+        ...baseWithoutResources,
+        ...(language ? { lng: language } : {}),
+        ...(cloneOpts ?? {}),
+      };
       const cloned = createInstance(nextOpts);
       if (!cloneOpts?.forkResourceStore) {
         (cloned as any)._setSharedData(data);
@@ -1088,7 +1153,12 @@ export function createInstance(initialOptions?: InitOptions): I18nInstance {
           ? languages
           : resolveLanguageChain(language, fbLng);
       const nsList = buildNsList(undefined, opts?.ns);
-      const keys = typeof keyInput === "string" ? [keyInput] : keyInput;
+      const keys: readonly string[] =
+        typeof keyInput === "string"
+          ? [keyInput]
+          : Array.isArray(keyInput)
+            ? keyInput.filter((k): k is string => typeof k === "string")
+            : [];
       return keys.some((k) => resolveKey(k, lngChain, nsList, opts, opts?.keyPrefix).found);
     },
 

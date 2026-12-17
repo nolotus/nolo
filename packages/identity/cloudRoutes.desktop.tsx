@@ -67,8 +67,9 @@ const AUTHORIZATION_ERROR_MESSAGES: Record<string, string> = {
 };
 
 const describeAuthorizationError = (code: string | undefined): string =>
-  (code ? AUTHORIZATION_ERROR_MESSAGES[code] : undefined) ??
-  "授权失败，请重试。";
+  (code && Object.hasOwn(AUTHORIZATION_ERROR_MESSAGES, code)
+    ? AUTHORIZATION_ERROR_MESSAGES[code]
+    : undefined) ?? "授权失败，请重试。";
 
 /**
  * 与 auth/web/loginPresentation 的 resolveSafeReturnTo 同一条判定：只允许站内
@@ -339,7 +340,7 @@ const DesktopAccountPage = () => {
       <h1>账户</h1>
       <div>{user?.username}</div>
       {user?.email ? <div style={{ opacity: 0.7 }}>{user.email}</div> : null}
-      {isLoggedIn && typeof balance === "number" ? (
+      {isLoggedIn && typeof balance === "number" && Number.isFinite(balance) ? (
         <div style={{ marginTop: 8 }}>积分：{balance.toFixed(2)}</div>
       ) : null}
       {isLoggedIn ? (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   getAgentRuns,
   getAgentRunsVersion,
@@ -20,26 +20,56 @@ import {
 
 /** §7.2-b：回前台 / 可见性恢复重拉的最小节流（≥2s，禁止假设缓存新鲜）。 */
 export const AGENT_RUN_HYDRATE_THROTTLE_MS = 2_000;
+/** 弱网兜底超时（ms）：防止单次列表刷新永久悬挂占满连接池。 */
+export const AGENT_RUN_HYDRATE_TIMEOUT_MS = 15_000;
 
 /** `controlAgentRun { action:"list" }` 的传输缝（测试注入，避免真网络）。 */
-export type AgentRunListFetcher = (body: { action: "list" }) => Promise<unknown>;
+export type AgentRunListFetcher = (
+  body: { action: "list" },
+  options?: { signal?: AbortSignal },
+) => Promise<unknown>;
 
 export const CONTROL_AGENT_RUN_ENDPOINT = "/api/agent/runs/control";
 
 /** 生产默认实现：POST `controlAgentRun { action:"list" }`（当前 userId 域）。 */
-export const defaultAgentRunListFetcher: AgentRunListFetcher = async (body) => {
-  const response = await fetch(CONTROL_AGENT_RUN_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const err = new Error(`agent run list failed: ${response.status}`) as Error & { status?: number };
-    err.status = response.status;
-    throw err;
+export const defaultAgentRunListFetcher: AgentRunListFetcher = async (body, options) => {
+  const externalSignal = options?.signal;
+  if (externalSignal?.aborted) {
+    throw Object.assign(new Error("Aborted"), { name: "AbortError" });
   }
-  return response.json();
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AGENT_RUN_HYDRATE_TIMEOUT_MS);
+  try {
+    const response = await fetch(CONTROL_AGENT_RUN_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const err = new Error(`agent run list failed: ${response.status}`) as Error & { status?: number };
+      err.status = response.status;
+      throw err;
+    }
+    return await response.json();
+  } catch (error) {
+    if (timedOut) {
+      throw Object.assign(new Error(`agent run list timed out after ${AGENT_RUN_HYDRATE_TIMEOUT_MS}ms`), {
+        name: "TimeoutError",
+      });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
 };
 
 export type HydrationTarget = {
@@ -86,12 +116,18 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
   const target = options.target ?? defaultTarget();
   const readVisibilityState = options.readVisibilityState ?? defaultReadVisibilityState;
   const now = options.now ?? (() => Date.now());
-  // 节流下限硬钳制在契约值，调用方无法把它调松。
-  const throttleMs = Math.max(AGENT_RUN_HYDRATE_THROTTLE_MS, options.throttleMs ?? 0);
+  // 节流下限硬钳制在契约值，调用方无法把它调松（NaN/Infinity 同样回退到契约下限）。
+  const rawThrottleMs = options.throttleMs;
+  const throttleMs =
+    typeof rawThrottleMs === "number" && Number.isFinite(rawThrottleMs)
+      ? Math.max(AGENT_RUN_HYDRATE_THROTTLE_MS, rawThrottleMs)
+      : AGENT_RUN_HYDRATE_THROTTLE_MS;
   let lastHydrateAt = Number.NEGATIVE_INFINITY;
   let disposed = false;
   let endpointUnavailable = false;
   let latestRequest = 0;
+  let activeController: AbortController | null = null;
+  let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
   const hydrate = (force: boolean) => {
     if (disposed || endpointUnavailable) return;
@@ -99,31 +135,39 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
     if (!force && timestamp - lastHydrateAt < throttleMs) return;
     lastHydrateAt = timestamp;
     const requestId = ++latestRequest;
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
     void Promise.resolve()
-      .then(() => fetchList({ action: "list" }))
+      .then(() => fetchList({ action: "list" }, { signal: controller.signal }))
       .then((payload) => {
-        if (disposed) return;
+        if (activeController === controller) activeController = null;
+        if (disposed || controller.signal.aborted) return;
         // A slower old list must never roll back a newer hydration result.
         if (requestId !== latestRequest) return;
         hydrateFromServer(payload, scope);
         options.onListResult?.(payload);
       })
       .catch((error) => {
+        if (activeController === controller) activeController = null;
+        if (disposed || controller.signal.aborted || requestId !== latestRequest) return;
         const status =
           typeof error === "object" && error !== null && "status" in error
             ? (error as { status?: unknown }).status
             : undefined;
         if (status === 404) {
           // Embedded runtimes (e.g. desktop local server) may not mount
-          // /api/agent/runs/control; stop repeating 404 polls on focus/visibility.
-          if (!disposed && requestId === latestRequest) {
-            endpointUnavailable = true;
-            options.onListError?.(error);
+          // /api/agent/runs/control; stop repeating 404 polls on focus/visibility/timer.
+          endpointUnavailable = true;
+          if (refreshTimer !== undefined) {
+            clearInterval(refreshTimer);
+            refreshTimer = undefined;
           }
+          options.onListError?.(error);
           return;
         }
-        if (!disposed && requestId === latestRequest) options.onListError?.(error);
-        if (!disposed && requestId === latestRequest) console.warn("[agent-runs] hydrate from server failed:", error);
+        options.onListError?.(error);
+        console.warn("[agent-runs] hydrate from server failed:", error);
       });
   };
 
@@ -131,25 +175,37 @@ export function installAgentRunHydration(options: AgentRunHydrationOptions): () 
     if (readVisibilityState() === "visible") hydrate(false);
   };
   const onFocus = () => hydrate(false);
+  const onOnline = () => {
+    if (readVisibilityState() === "visible") hydrate(false);
+  };
 
   // a) 挂载正拉：刷新后 store 非空靠这一步，不靠 SSE 重放。
   hydrate(true);
   target?.addEventListener("visibilitychange", onVisibilityChange);
   target?.addEventListener("focus", onFocus);
-  // 可选周期刷新：只有显式开启才建定时器（默认不新增后台开销）。
+  target?.addEventListener("online", onOnline);
+  // 可选周期刷新：只有显式开启且为有限正数时才建定时器（防止 NaN/Infinity 导致 1ms 忙循环）。
   // 作用是让「仍在运行」的时间锚点保持新鲜，否则快照过期后只能报状态不确定。
-  const refreshTimer = options.refreshIntervalMs && options.refreshIntervalMs > 0
-    ? setInterval(() => {
-        if (readVisibilityState() === "visible") hydrate(true);
-      }, options.refreshIntervalMs)
-    : undefined;
+  const refreshIntervalMs = options.refreshIntervalMs;
+  refreshTimer =
+    !endpointUnavailable &&
+    typeof refreshIntervalMs === "number" &&
+    Number.isFinite(refreshIntervalMs) &&
+    refreshIntervalMs > 0
+      ? setInterval(() => {
+          if (readVisibilityState() === "visible") hydrate(true);
+        }, refreshIntervalMs)
+      : undefined;
 
   return () => {
     disposed = true;
     latestRequest += 1;
+    activeController?.abort();
+    activeController = null;
     if (refreshTimer) clearInterval(refreshTimer);
     target?.removeEventListener("visibilitychange", onVisibilityChange);
     target?.removeEventListener("focus", onFocus);
+    target?.removeEventListener("online", onOnline);
   };
 }
 
@@ -163,8 +219,7 @@ export function useAgentRuns(
   onListEventRef.current = onListEvent;
   activeUserRef.current = scope?.userId;
   const getSnapshot = useCallback(() => getAgentRunsVersion(), []);
-  useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
-  const snapshot = getAgentRuns(scope);
+  const storeVersion = useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
 
   // §7.2：挂载 + 回前台/可见性恢复的正拉接线（scope 变化即重装）。
   useEffect(() => {
@@ -179,28 +234,45 @@ export function useAgentRuns(
       },
     });
   }, [scope?.userId, scope?.dialogId, scope?.workspaceId, options?.refreshIntervalMs]);
+
+  const userId = scope?.userId;
+  const dialogId = scope?.dialogId;
+  const workspaceId = scope?.workspaceId;
   // Scope filtering is also applied at render time so an event received before
-  // the current dialog changed can never leak into another dialog.
-  return snapshot.map((run) => {
-    const freshness = getAgentRunFreshness(run.runId);
-    const elapsedMs = freshness.stale && freshness.frozenElapsedMs !== undefined
-      ? freshness.frozenElapsedMs
-      : getAgentRunElapsedMs(run);
-    return {
-      ...run,
-      elapsedMs,
-      stale: freshness.stale,
-      lastEvidenceAt: freshness.lastEvidenceAt,
-    };
-  });
+  // the current dialog changed can never leak into another dialog. Memoizing on
+  // storeVersion + scope fields avoids allocating fresh arrays on unrelated
+  // parent streaming re-renders.
+  return useMemo(() => {
+    void storeVersion;
+    const effectiveScope = userId ? { userId, dialogId, workspaceId } : undefined;
+    return getAgentRuns(effectiveScope).map((run) => {
+      const freshness = getAgentRunFreshness(run.runId);
+      const elapsedMs = freshness.stale && freshness.frozenElapsedMs !== undefined
+        ? freshness.frozenElapsedMs
+        : getAgentRunElapsedMs(run);
+      return {
+        ...run,
+        elapsedMs,
+        stale: freshness.stale,
+        lastEvidenceAt: freshness.lastEvidenceAt,
+      };
+    });
+  }, [storeVersion, userId, dialogId, workspaceId]);
 }
 
 /** 远程任务卡片（§7.3 终态后仍可见、§7.2 刷新后仍可见）。 */
 export function useRemoteTaskCards(scope?: AgentRunScope): RemoteTaskCard[] {
   const getSnapshot = useCallback(() => getAgentRunsVersion(), []);
-  useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
+  const storeVersion = useSyncExternalStore(subscribeAgentRuns, getSnapshot, getSnapshot);
+  const userId = scope?.userId;
+  const dialogId = scope?.dialogId;
+  const workspaceId = scope?.workspaceId;
 
-  return getRemoteTasks(scope);
+  return useMemo(() => {
+    void storeVersion;
+    const effectiveScope = userId ? { userId, dialogId, workspaceId } : undefined;
+    return getRemoteTasks(effectiveScope);
+  }, [storeVersion, userId, dialogId, workspaceId]);
 }
 
 /**
@@ -313,10 +385,11 @@ export function installAgentRunEventStream(
   const dialogId = scope?.dialogId;
   if (!scope?.userId || !dialogId || !server || !token) return () => {};
 
+  const cleanServer = server.replace(/\/+$/, "");
   let disposed = false;
   const unsubscribe = subscribe({
-    key: agentRunStreamSubscriptionKey(server, dialogId),
-    url: `${server}/api/events/${agentRunStreamChannel(dialogId)}`,
+    key: agentRunStreamSubscriptionKey(cleanServer, dialogId),
+    url: `${cleanServer}/api/events/${encodeURIComponent(agentRunStreamChannel(dialogId))}`,
     headers: { Authorization: `Bearer ${token}` },
     onEvent: (event) => {
       if (disposed) return;

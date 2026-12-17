@@ -7,7 +7,6 @@
 // - `NOLO_WEB_SKIP_METAFILE=1` 与 `NOLO_WEB_SOURCEMAP=1` 在构建开始前显式失败。
 import { isProduction } from "../../packages/app/utils/env.ts";
 
-export const DEFAULT_WEB_BUILDER = "bun";
 export const SUPPORTED_WEB_BUILDERS = Object.freeze(["bun"]);
 
 /** 不支持组合专用错误：调用方据此区分「配置错」与「构建失败」。 */

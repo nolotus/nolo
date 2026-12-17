@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useAppDispatch } from "app/store";
-import { read, readAndWait } from "database/dbSlice";
+import { readAndWait } from "database/dbSlice";
 
 const toFetchError = (err: unknown): Error => {
   if (err instanceof Error) return err;
@@ -24,49 +24,61 @@ export function useFetchData<T>(dbKey: string | null | undefined) {
   const [data, setData] = useState<T | undefined>();
   const [isLoading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!dbKey) return;
-    let mounted = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
 
-    const getData = async () => {
+  const runFetch = useCallback(
+    async (key: string) => {
+      const seq = ++requestSeqRef.current;
+      setLoading(true);
+      setError(null);
       try {
-        setLoading(true);
-        const readAction = await dispatch(readAndWait(dbKey)).unwrap();
-        if (mounted) {
+        const readAction = await dispatch(readAndWait(key)).unwrap();
+        if (mountedRef.current && requestSeqRef.current === seq) {
           setData(readAction);
+          setError(null);
         }
       } catch (err) {
-        if (mounted) {
+        if (mountedRef.current && requestSeqRef.current === seq) {
           setError(toFetchError(err));
         }
       } finally {
-        if (mounted) {
+        if (mountedRef.current && requestSeqRef.current === seq) {
           setLoading(false);
         }
       }
-    };
+    },
+    [dispatch]
+  );
 
-    getData();
+  useEffect(() => {
+    if (!dbKey) {
+      requestSeqRef.current += 1;
+      setData(undefined);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    void runFetch(dbKey);
 
     return () => {
-      mounted = false;
+      requestSeqRef.current += 1;
     };
-  }, [dispatch, dbKey]);
+  }, [dbKey, runFetch]);
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     if (!dbKey) return;
-    try {
-      setLoading(true);
-      const readAction = await dispatch(readAndWait(dbKey)).unwrap();
-      setData(readAction);
-      setError(null);
-    } catch (err) {
-      setError(toFetchError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+    await runFetch(dbKey);
+  }, [dbKey, runFetch]);
 
   return { data, isLoading, error, reload };
 }

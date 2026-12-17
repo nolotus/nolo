@@ -1,7 +1,7 @@
 // 文件路径: render/layout/MobileDownloadBanner.tsx
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "app-contracts/i18n/react";
-import { useNavigate, useLocation } from "app-contracts/routing";
+import { useLocation } from "app-contracts/routing";
 import { Download as LuDownload, X as LuX } from "lucide-react";
 import { useIsMobile } from "app/hooks/useIsMobile";
 import { isDesktopApp } from "app-contracts/env";
@@ -9,7 +9,6 @@ import "./MobileDownloadBanner.css";
 
 export const MobileDownloadBanner: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile(768);
 
@@ -22,9 +21,14 @@ export const MobileDownloadBanner: React.FC = () => {
       return;
     }
 
-    const isDismissed =
-      typeof window !== "undefined" &&
-      window.localStorage.getItem("nolo-mobile-download-banner-dismissed") === "true";
+    let isDismissed = false;
+    try {
+      isDismissed =
+        typeof window !== "undefined" &&
+        window.localStorage.getItem("nolo-mobile-download-banner-dismissed") === "true";
+    } catch {
+      isDismissed = false;
+    }
 
     if (isDismissed) {
       setVisible(false);
@@ -45,13 +49,19 @@ export const MobileDownloadBanner: React.FC = () => {
 
   const handleDismiss = () => {
     setVisible(false);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("nolo-mobile-download-banner-dismissed", "true");
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("nolo-mobile-download-banner-dismissed", "true");
+      }
+    } catch {
+      // Ignore storage quota / privacy mode failures
     }
   };
 
   const handleNavigate = () => {
-    navigate("/downloads");
+    if (typeof window !== "undefined") {
+      window.location.assign("/downloads");
+    }
   };
 
   if (!visible) return null;

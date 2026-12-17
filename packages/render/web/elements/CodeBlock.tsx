@@ -5,6 +5,7 @@ import {
   useMemo,
   useState,
   useEffect,
+  useRef,
   useCallback,
   useInsertionEffect,
   lazy,
@@ -138,11 +139,28 @@ const CodeBlock = ({
     [element.id]
   );
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleCopy = () => {
     copyToClipboard(content, {
       onSuccess: () => {
         setIsCopied(true);
-        setTimeout(() => setIsCopied(false), 2000);
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null;
+          setIsCopied(false);
+        }, 2000);
       },
       onError: () => toast.error("复制失败"),
     });

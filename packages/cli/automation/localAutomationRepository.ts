@@ -100,18 +100,26 @@ export function createLocalAutomationRepository({ authority, authenticatedUserId
   authority: AuthorityStore; authenticatedUserId: string; now?: () => number;
 }) {
   const writer = createCliLocalAutomationRevisionWriter(authority, authenticatedUserId);
-  const assertLocal = (row: LocalAutomationRecord, key: string) => {
-    if (row.ownerUserId !== authenticatedUserId || row.executionTarget?.kind !== "local" || writer.key(row.id) !== key) {
+  const assertLocal = (row: unknown, key: string): LocalAutomationRecord => {
+    if (
+      !isRecord(row) ||
+      typeof row.id !== "string" ||
+      !integerIn(row.revision, 1, Number.MAX_SAFE_INTEGER) ||
+      row.ownerUserId !== authenticatedUserId ||
+      !isRecord(row.executionTarget) ||
+      row.executionTarget.kind !== "local" ||
+      writer.key(row.id) !== key
+    ) {
       throw new Error("Invalid local automation record identity");
     }
-    return row;
+    return row as LocalAutomationRecord;
   };
   const get = async (id: string): Promise<LocalAutomationRecord | null> => {
     const key = writer.key(id);
     // Broker get() surfaces missing keys as a generic protocol error. An
     // exact-range iterator distinguishes absence from a failed broker read.
     for await (const [, row] of authority.iterator({ gte: key, lte: key })) {
-      return assertLocal(row as LocalAutomationRecord, key);
+      return assertLocal(row, key);
     }
     return null;
   };
@@ -130,7 +138,7 @@ export function createLocalAutomationRepository({ authority, authenticatedUserId
     async list(): Promise<LocalAutomationRecord[]> {
       const rows: LocalAutomationRecord[] = [];
       for await (const [key, row] of authority.iterator({ gte: writer.prefix, lt: writer.prefix + "\uffff" })) {
-        rows.push(assertLocal(row as LocalAutomationRecord, key));
+        rows.push(assertLocal(row, key));
       }
       return rows;
     },

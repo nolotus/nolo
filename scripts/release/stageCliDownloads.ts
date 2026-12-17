@@ -32,7 +32,7 @@ export async function stageCliDownloads(repoRoot: string): Promise<void> {
 
     const tarballPath = join(publicDownloadsDir, tarballName);
     const tarProc = Bun.spawn(
-      ["tar", "-czf", tarballPath, "-C", packageDir, platform.binaryName, "package.json", "node_modules"],
+      ["tar", "-czf", tarballPath, "-C", packageDir, "."],
       { cwd: repoRoot, stdout: "pipe", stderr: "pipe" },
     );
     const [tarStderr, tarExitCode] = await Promise.all([
@@ -45,36 +45,43 @@ export async function stageCliDownloads(repoRoot: string): Promise<void> {
       );
     }
 
-    const destBinaryPath = join(publicDownloadsDir, binaryOutputName);
-    cpSync(join(packageDir, platform.binaryName), destBinaryPath, { force: true });
-    if (platform.os !== "win32") {
-      chmodSync(destBinaryPath, 0o755);
+    let destBinaryPath: string | null = null;
+    if (binaryOutputName) {
+      destBinaryPath = join(publicDownloadsDir, binaryOutputName);
+      cpSync(join(packageDir, platform.binaryName), destBinaryPath, { force: true });
+      if (platform.os !== "win32") {
+        chmodSync(destBinaryPath, 0o755);
+      }
     }
     return { tarballPath, destBinaryPath };
   };
 
   const [darwinResult, linuxResult, win32Result] = await Promise.all([
     stagePlatform(
-      { os: "darwin", cpu: "arm64", binaryName: "nolo" },
+      { os: "darwin", cpu: "arm64", binaryName: "nolo", bundleFormat: "compiled" },
       "nolo-darwin-arm64.tar.gz",
       "nolo-darwin-arm64",
     ),
     stagePlatform(
-      { os: "linux", cpu: "x64", binaryName: "nolo" },
+      { os: "linux", cpu: "x64", binaryName: "nolo", bundleFormat: "compiled" },
       "nolo-linux-x64.tar.gz",
       "nolo-linux-x64",
     ),
     stagePlatform(
-      { os: "win32", cpu: "x64", binaryName: "nolo.exe" },
+      { os: "win32", cpu: "x64", binaryName: "index.js", bundleFormat: "bun-js" },
       "nolo-win32-x64.tar.gz",
-      "nolo-win32-x64.exe",
+      "",
     ),
   ]);
 
   console.log(`Staged Linux CLI tarball at ${linuxResult.tarballPath}`);
-  console.log(`Staged Linux CLI binary at ${linuxResult.destBinaryPath}`);
+  if (linuxResult.destBinaryPath) {
+    console.log(`Staged Linux CLI binary at ${linuxResult.destBinaryPath}`);
+  }
   console.log(`Staged Windows CLI tarball at ${win32Result.tarballPath}`);
-  console.log(`Staged Windows CLI binary at ${win32Result.destBinaryPath}`);
+  if (win32Result.destBinaryPath) {
+    console.log(`Staged Windows CLI binary at ${win32Result.destBinaryPath}`);
+  }
 
   const installScriptSource = join(repoRoot, "public/downloads/install-nolo.sh");
   if (existsSync(installScriptSource)) {

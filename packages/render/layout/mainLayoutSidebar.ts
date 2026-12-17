@@ -1,25 +1,31 @@
-const NO_SIDEBAR_PREFIXES = [
-  "/profile",
-  "/recharge",
-  "/share/community",
-];
+export type RouteShellMode = "workspace" | "account" | "focused";
+
+const FOCUSED_SHELL_PREFIXES = ["/recharge"];
+
+const matchesPrefix = (pathname: string, prefix: string): boolean =>
+  pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+/**
+ * Single source of truth for which shell hosts a route:
+ * - "workspace": ChatSidebar (brand home link at top + primary nav + items)
+ * - "account": AccountSidebar (/life/*, owns its own top Home + collapse header)
+ * - "focused": no left sidebar (/recharge), relies on the shell-level Home escape hatch
+ */
+export const resolveRouteShellMode = (pathname: string): RouteShellMode => {
+  if (matchesPrefix(pathname, "/life")) return "account";
+  if (FOCUSED_SHELL_PREFIXES.some((prefix) => matchesPrefix(pathname, prefix))) {
+    return "focused";
+  }
+  return "workspace";
+};
 
 /**
  * Path-only: when logged-in (or desktop) ChatSidebar would host the Home
- * control next to the space switcher. Ignores auth/mount so TopBar can avoid
- * a flash of Home that appears then disappears as session/sidebar hydrate.
+ * control next to the space switcher. Ignores auth/mount so shell controls
+ * avoid a flash that appears then disappears as session/sidebar hydrate.
  */
-export const canPathHostChatSidebarHome = (pathname: string): boolean => {
-  if (pathname.startsWith("/life")) return false;
-  if (
-    NO_SIDEBAR_PREFIXES.some(
-      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-    )
-  ) {
-    return false;
-  }
-  return true;
-};
+export const canPathHostChatSidebarHome = (pathname: string): boolean =>
+  resolveRouteShellMode(pathname) === "workspace";
 
 export const shouldRenderChatSidebar = ({
   isLoggedIn,
@@ -41,13 +47,7 @@ export const shouldRenderChatSidebar = ({
   if (!isLoggedIn && !isDesktopApp) return false;
   if (isLifeRoute) return false;
 
-  // Hide the left sidebar on specific global or personal/discovery pages
-  if (
-    pathname &&
-    NO_SIDEBAR_PREFIXES.some(
-      (prefix) => pathname === prefix || pathname.startsWith(prefix + "/")
-    )
-  ) {
+  if (pathname && resolveRouteShellMode(pathname) !== "workspace") {
     return false;
   }
 
@@ -56,9 +56,9 @@ export const shouldRenderChatSidebar = ({
 };
 
 /**
- * TopBar Home escape hatch: only on routes that never put Home in ChatSidebar
- * (e.g. /life). Do not depend on isLoggedIn / sidebarWidth — those flip during
- * hydration and cause Home to flash on then off on web workspace pages.
+ * Shell Home escape hatch: only on focused routes that have no sidebar at all
+ * (e.g. /recharge). Do not depend on isLoggedIn / sidebarWidth — those flip
+ * during hydration and cause Home to flash on then off on workspace pages.
  */
 export const shouldShowTopbarHomeButton = ({
   pathname,
@@ -68,7 +68,7 @@ export const shouldShowTopbarHomeButton = ({
   hasMounted: boolean;
 }): boolean => {
   if (!hasMounted) return false;
-  return !canPathHostChatSidebarHome(pathname);
+  return resolveRouteShellMode(pathname) === "focused";
 };
 
 

@@ -93,7 +93,9 @@ import {
   buildAgentEmailBindingSummary,
   buildAgentThreadOverview,
   buildAgentThreadOverviewFromApi,
+  computeCacheHitSavingsPercent,
   formatAgentEmailReadinessLabel,
+  formatAgentOutputPrice,
   formatCliProviderLabel,
   formatDateValue,
   formatRuntimeLocationLabel,
@@ -1123,26 +1125,20 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
           ariaLabel: `${t("price", "价格")} (${priceLabel}): ${priceValue}`,
         });
       } else if (shouldShowTokenCost && tokenBreakdown) {
-        // 0 价模型的旧文案是「免费」，不要拼成 `1M / 免费`。
-        const perMillion = (v: number) =>
-          v === 0 ? formatModelCostPerMillion(0) : `1M / ${formatModelCostPerMillion(v)}`;
         rows.push({
           icon: <LuCoins size={14} aria-hidden="true" />,
           key: "price.input",
           label: t("inputNoCacheCostLabel", "输入（无缓存）"),
-          value: perMillion(tokenBreakdown.inputPrice),
-          ariaLabel: `${t("inputNoCacheCostLabel", "输入（无缓存）")}: ${perMillion(tokenBreakdown.inputPrice)}`,
+          value: formatAgentOutputPrice(tokenBreakdown.inputPrice),
+          ariaLabel: `${t("inputNoCacheCostLabel", "输入（无缓存）")}: ${formatAgentOutputPrice(tokenBreakdown.inputPrice)}`,
         });
         // 缓存行只在模型真的有缓存价时出现：字段缺席 = 该模型不支持缓存，
         // 不是「缓存免费」——把缺席显示成 0 是本仓库踩过的坑。
         if (tokenBreakdown.cacheReadPrice !== undefined) {
           const cacheRead = tokenBreakdown.cacheReadPrice;
           const cacheWrite = tokenBreakdown.cacheWritePrice;
-          const savings =
-            tokenBreakdown.inputPrice > 0 && cacheRead < tokenBreakdown.inputPrice
-              ? Math.round((1 - cacheRead / tokenBreakdown.inputPrice) * 100)
-              : null;
-          const cacheValue = `${perMillion(cacheRead)}${
+          const savings = computeCacheHitSavingsPercent(tokenBreakdown.inputPrice, cacheRead);
+          const cacheValue = `${formatAgentOutputPrice(cacheRead)}${
             cacheWrite !== undefined
               ? ` (${t("cacheWriteInlineLabel", "写入 {{value}}", {
                   value: formatModelCostPerMillion(cacheWrite),
@@ -1167,8 +1163,8 @@ const AgentPage = ({ agentKey }: AgentPageProps) => {
           icon: <LuCoins size={14} aria-hidden="true" />,
           key: "price.output",
           label: t("outputCostPerMillionTokens", "输出："),
-          value: perMillion(tokenBreakdown.outputPrice),
-          ariaLabel: `${t("outputCostPerMillionTokens", "输出：")} ${perMillion(tokenBreakdown.outputPrice)}`,
+          value: formatAgentOutputPrice(tokenBreakdown.outputPrice),
+          ariaLabel: `${t("outputCostPerMillionTokens", "输出：")} ${formatAgentOutputPrice(tokenBreakdown.outputPrice)}`,
         });
       }
     }

@@ -14,10 +14,10 @@ import { boxGlyphs, resolveBoxCharset, stripAnsi, visibleWidth } from "./tuiAnsi
 import {
   themeText,
   themeColorSequence,
-  surfaceBackgroundSequence,
   type TuiThemeToken,
 } from "./theme";
 import type { TuiState } from "./sessionTypes";
+import type { ActiveWorkingMode } from "../../agent-runtime/workingMode";
 
 // ─── Formatting helpers ─────────────────────────────────────────────────────
 
@@ -179,6 +179,41 @@ export function renderPermissionGrantChip(state: TuiState): string | null {
   return null;
 }
 
+type WorkingModePillPresentation = {
+  full: string;
+  compact: string;
+  tone: TuiThemeToken;
+};
+
+/**
+ * 主动工作模式状态栏胶囊：
+ * - `grill-me` → `? 澄清中` (`info`)
+ * - `plan` → `≡ 规划中` (`accent`)
+ * - `boost` → `⚡ 深度验证` (`warning`)
+ * - `goal` → `◎ 目标自治`（可选 `round/maxRounds`，`success`）
+ * 窄屏可降级为单字形 glyph，保证 80 列不换行。
+ */
+export function resolveWorkingModePillPresentation(
+  activeMode: ActiveWorkingMode | undefined,
+): WorkingModePillPresentation | null {
+  if (!activeMode || activeMode.mode === "direct") return null;
+  switch (activeMode.mode) {
+    case "grill-me":
+      return { full: "? 澄清中", compact: "?", tone: "info" };
+    case "plan":
+      return { full: "≡ 规划中", compact: "≡", tone: "accent" };
+    case "boost":
+      return { full: "⚡ 深度验证", compact: "⚡", tone: "warning" };
+    case "goal": {
+      const progress =
+        activeMode.round !== undefined && activeMode.maxRounds !== undefined
+          ? ` ${activeMode.round}/${activeMode.maxRounds}`
+          : "";
+      return { full: `◎ 目标自治${progress}`, compact: "◎", tone: "success" };
+    }
+  }
+}
+
 export function renderStatusLine(
   state: TuiState,
   maxWidth?: number,
@@ -194,30 +229,43 @@ export function renderStatusLine(
   // saturated, light/dark-safe colors the raw names used to provide.
   const sep = themeText(" · ", "chrome", colorEnabled);
 
-  // 自动路由只剩 flash 一档，路由结果不再改变显示名：状态行始终显示当前
-  // agent 名（默认 nolo）。显式 /agent 选择、NOLO_AUTO_ROUTE=0 同理。
-  const agentDisplayName = state.agentName;
-  // runtime-mode 为默认的 auto 时不显示——它是默认值，纯噪声，且会与 auto
-  // 路由名叠成 "auto · auto"。只有显式切到 local / server 才值得占一个 chip。
+  // Bottom status bar layout:
+  //   Left:  secondary session info (working mode pill · cwd · git · ctx · credits · pending · auth)
+  //   Right: active agent name right-aligned to the edge of maxWidth (`✦ <agentName>[ · <modeLabel>]`)
+  const agentDisplayName = state.agentName?.trim() || state.agentKey?.trim() || "";
+  // runtime-mode 为默认的 auto 时不显示——它是默认值，纯噪声。只有显式切到 local / server
+  // 或覆盖 NOLO_CLI_STATUS_MODE 时才附在右侧 agent 标签旁。
   const modeSuffix =
     state.modeLabel && state.modeLabel !== "auto"
       ? ` · ${state.modeLabel}`
       : "";
-  const agentLabel = `✦ ${agentDisplayName}${modeSuffix}`;
-  const agentSegment = themeText(agentLabel, "muted", colorEnabled);
+  const rightRawLabel = agentDisplayName
+    ? `✦ ${agentDisplayName}${modeSuffix}`
+    : modeSuffix
+      ? `✦ ${state.modeLabel}`
+      : "";
+  let rightPart = rightRawLabel
+    ? themeText(rightRawLabel, "accent", colorEnabled)
+    : "";
+
+  const modePill = resolveWorkingModePillPresentation(state.activeWorkingMode);
+  let modePillPart = modePill ? themeText(modePill.full, modePill.tone, colorEnabled) : "";
 
   // 目录段不带图标：等宽字体里没有既单宽又无歧义的「文件夹」字形，emoji 📁 是
   // 双宽彩色符号，会把整行拖回「一行彩色贴纸」的观感。裸路径本身可读，分支由
-  // `⑂`、agent 由 `✦` 标出，不需要再给路径配一个符号。
+  // `⑂`、模型由右侧 `✦` 标出，不需要再给路径配一个符号。
   const cwdSegment = themeText(formatCwd(state.cwd), "muted", colorEnabled);
 
   // 标题已由终端窗口标题区（syncWindowTitle 用 dialogLabel）显示，这里不再
   // 重复渲染 dialogTitle 段，避免输入区上方出现冗余标题。
-  const parts: string[] = [agentSegment, cwdSegment];
+  const parts: string[] = [
+    ...(modePillPart ? [modePillPart] : []),
+    cwdSegment,
+  ];
 
   if (state.gitStatus) {
     const { branch, modified, untracked } = state.gitStatus;
-    const branchText = themeText(`⑂ ${branch}`, "muted", colorEnabled);
+    const branchText = themeText(`⑂ ${branch}`, "info", colorEnabled);
     // Modified files are the actionable signal (danger); clean branch and
     // untracked files stay quiet (muted) so the status bar only lights up
     // when there is uncommitted work.
@@ -282,72 +330,67 @@ export function renderStatusLine(
   // 分支 chip 同语义——"需要留意的状态"。两桶都未授权时不渲染任何内容。
   const grantChip = renderPermissionGrantChip(state);
   if (grantChip) {
-    parts.push(themeText(grantChip, "muted", colorEnabled));
+    parts.push(themeText(grantChip, "success", colorEnabled));
   }
 
-  // Chip fill + one space of padding per side. The padding is part of the
-  // rendered width, so every budget below has to count it — but only when the
-  // wash is actually painted. ANSI-16 / terminal-native terminals get no fill
-  // and therefore no padding; charging 2 columns there made a 1-column budget
-  // emit two blank columns (and stole width from the real segments).
-  let surface = colorEnabled ? surfaceBackgroundSequence() : "";
-  let padWidth = surface ? 2 : 0;
-  if (maxWidth && maxWidth > 0 && maxWidth <= padWidth) {
-    // A chip that cannot afford its own two pad columns does not fit at all.
-    surface = "";
-    padWidth = 0;
-  }
+  // No full-width background wash on the split left/right status bar: keeping the
+  // terminal's native canvas avoids painting a heavy solid bar across the blank
+  // middle gap and guarantees 1:1 left/right alignment with the composer rule above.
+  const padWidth = 0;
 
-  let agentPart = agentSegment;
   let creditsPart = creditsSegment;
   let visibleParts = parts;
   if (maxWidth && maxWidth > 0) {
-    const widthOf = (segments: string[]) =>
-      displayWidth(stripAnsi(segments.filter(Boolean).join(" · "))) + padWidth;
+    const budget = Math.max(0, maxWidth - padWidth);
+    const leftWidthOf = (segments: string[]) =>
+      displayWidth(stripAnsi(segments.filter(Boolean).join(" · ")));
+    const neededWidth = (segments: string[], rightSeg: string) => {
+      const lw = leftWidthOf(segments);
+      const rw = rightSeg ? displayWidth(stripAnsi(rightSeg)) : 0;
+      if (lw > 0 && rw > 0) return lw + 1 + rw;
+      return lw + rw;
+    };
     // 可让路段的丢弃顺序（挤宽度时从先到后）：
-    //   cwd（终端标题/上下文已有）→ agent 名（默认档可省）→
-    //   context chip（每秒都在动，先降级为百分比再整体让路）→
-    //   积分 chip（只压缩文案，不整体丢弃；再窄退成 `⚡…`——显式承认金额
-    //   细节被省略，而不是裸留 `⚡` 冒充「金额还看得见」）。
-    // 后台进程计数已不在状态行（搬到 composer 上方的运行区），所以这里没有它。
+    //   context 降级为百分比 → cwd（终端标题/上下文已有）→ 工作模式胶囊折为单字形 →
+    //   右侧模型名缩写/让路 → context 整体让路 → 积分压文案 → 分支缩写 → emergency 投影。
     // git 脏 / ✓ auto / 待消费通知是必保状态，任何宽度都不让。
-    //
-    // context 的降级只看实际可用宽度，不看占用率：宽时 `ctx 42% · 84k/200k`，
-    // 放不下就先退成 `ctx 42%`，仍放不下才按上面的顺序整体丢弃。
-    if (contextFull !== contextCompact && widthOf(visibleParts) > maxWidth) {
+    if (contextFull !== contextCompact && neededWidth(visibleParts, rightPart) > budget) {
       const contextIndex = visibleParts.indexOf(contextPart);
       if (contextIndex >= 0) {
         contextPart = themeText(contextCompact, contextTone, colorEnabled);
         visibleParts = visibleParts.with(contextIndex, contextPart);
       }
     }
-    // cwd 最先让路（终端标题/上下文已有），agent 名先尝试缩写，context 最后整体让路。
-    if (widthOf(visibleParts) > maxWidth) {
+    if (neededWidth(visibleParts, rightPart) > budget) {
       visibleParts = visibleParts.filter((part) => part !== cwdSegment);
     }
-    // agent 名按 cwd 让出后的剩余可用宽度缩写（保留 ✦ 与模式后缀）。
-    if (widthOf(visibleParts) > maxWidth) {
-      const agentIndex = visibleParts.indexOf(agentPart);
-      if (agentIndex >= 0) {
-        const othersWidth = widthOf(visibleParts.filter((part) => part !== agentPart));
-        const nameBudget =
-          maxWidth - othersWidth - 3 - displayWidth("✦ ") - displayWidth(modeSuffix);
-        const shortName = truncateToWidth(state.agentName, nameBudget);
-        if (shortName) {
-          agentPart = themeText(`✦ ${shortName}${modeSuffix}`, "accent", colorEnabled);
-          visibleParts = visibleParts.with(agentIndex, agentPart);
-        }
+    if (modePill && modePillPart && neededWidth(visibleParts, rightPart) > budget) {
+      const modeIndex = visibleParts.indexOf(modePillPart);
+      if (modeIndex >= 0) {
+        modePillPart = themeText(modePill.compact, modePill.tone, colorEnabled);
+        visibleParts = visibleParts.with(modeIndex, modePillPart);
       }
     }
-    if (widthOf(visibleParts) > maxWidth) {
-      visibleParts = visibleParts.filter((part) => part !== agentPart);
+    // 右侧 agent 名按剩余宽度缩写（保留 `✦` 与模式后缀），仍放不下再让路给左侧必保状态。
+    if (rightPart && agentDisplayName && neededWidth(visibleParts, rightPart) > budget) {
+      const lw = leftWidthOf(visibleParts);
+      const gapCost = lw > 0 ? 1 : 0;
+      const nameBudget =
+        budget - lw - gapCost - displayWidth("✦ ") - displayWidth(modeSuffix);
+      const shortName = truncateToWidth(agentDisplayName, nameBudget);
+      if (shortName) {
+        rightPart = themeText(`✦ ${shortName}${modeSuffix}`, "accent", colorEnabled);
+      }
     }
-    if (widthOf(visibleParts) > maxWidth) {
+    if (rightPart && neededWidth(visibleParts, rightPart) > budget) {
+      rightPart = "";
+    }
+    if (neededWidth(visibleParts, rightPart) > budget) {
       visibleParts = visibleParts.filter((part) => part !== contextPart);
     }
     // 积分文案精简（`⚡ 1.50 积分` → `⚡1.50`），不整段隐藏；连紧凑金额都放不下时
     // 交给下面的 emergency 投影用 `⚡…` 明说「金额被省略」。
-    if (widthOf(visibleParts) > maxWidth && creditsPart) {
+    if (neededWidth(visibleParts, rightPart) > budget && creditsPart) {
       const creditsIndex = visibleParts.indexOf(creditsPart);
       if (creditsIndex >= 0) {
         creditsPart = themeText(
@@ -359,20 +402,20 @@ export function renderStatusLine(
       }
     }
     // 长分支先缩写到剩余宽度，再退成 `⑂` + 脏数——尽量保留分支名本身。
-    if (widthOf(visibleParts) > maxWidth && state.gitStatus) {
+    if (neededWidth(visibleParts, rightPart) > budget && state.gitStatus) {
       const gitIndex = visibleParts.findIndex((part) => stripAnsi(part).startsWith("⑂ "));
       if (gitIndex >= 0) {
         const { branch, modified, untracked } = state.gitStatus;
         const dirtyText =
           `${modified > 0 ? ` *${modified}` : ""}${untracked > 0 ? ` ?${untracked}` : ""}`;
-        const othersWidth = widthOf(
-          visibleParts.filter((part) => part !== visibleParts[gitIndex]),
-        );
+        const others = visibleParts.filter((part) => part !== visibleParts[gitIndex]);
+        const othersWidth = leftWidthOf(others);
+        const sepCost = othersWidth > 0 ? 3 : 0;
         const branchBudget =
-          maxWidth - othersWidth - 3 - displayWidth("⑂ ") - displayWidth(dirtyText);
+          budget - othersWidth - sepCost - displayWidth("⑂ ") - displayWidth(dirtyText);
         const shortBranch = truncateToWidth(branch, branchBudget);
         if (shortBranch) {
-          const branchText = themeText(`⑂ ${shortBranch}`, "muted", colorEnabled);
+          const branchText = themeText(`⑂ ${shortBranch}`, "info", colorEnabled);
           const modifiedText =
             modified > 0 ? ` ${themeText(`*${modified}`, "danger", colorEnabled)}` : "";
           const untrackedText =
@@ -382,7 +425,7 @@ export function renderStatusLine(
             `${branchText}${modifiedText}${untrackedText}`,
           );
         } else {
-          const branchIcon = themeText("⑂", "muted", colorEnabled);
+          const branchIcon = themeText("⑂", "info", colorEnabled);
           const modifiedText =
             modified > 0 ? ` ${themeText(`*${modified}`, "danger", colorEnabled)}` : "";
           const untrackedText =
@@ -394,7 +437,8 @@ export function renderStatusLine(
         }
       }
     }
-    if (widthOf(visibleParts) > maxWidth) {
+    if (neededWidth(visibleParts, rightPart) > budget) {
+      rightPart = "";
       // Emergency projection for genuinely narrow terminals. These glyphs
       // preserve the actionable facts without their explanatory words;
       // lower-priority identity/cwd/context and queued previews are already
@@ -404,7 +448,7 @@ export function renderStatusLine(
       // dirty/auto fields first.
       //
       // The projection itself is staged because a joined mega-string can still
-      // overflow (many fields, large counts, CJK agent/branch names) and
+      // overflow (many fields, large counts, CJK branch names) and
       // terminal end-clipping would silently eat whichever field is last. Keep
       // the two facts the line exists for — auto-permission state and the
       // billing counter — ahead of notice/git detail, and stop at the first
@@ -414,13 +458,15 @@ export function renderStatusLine(
       //   unified overflow (`✓…` / `…`) when even that cannot fit.
       // Bare `⚡` is never a stage: an icon is not a number, and dropping the fee
       // silently would read as "this turn cost nothing".
-      const budget = maxWidth - padWidth;
       const autoMark = renderPermissionGrantChip(state)
-        ? themeText("✓", "warning", colorEnabled)
+        ? themeText("✓", "success", colorEnabled)
+        : "";
+      const modeMark = modePill
+        ? themeText(modePill.compact, modePill.tone, colorEnabled)
         : "";
       const gitCounts = state.gitStatus
         ? [
-            themeText("⑂", "muted", colorEnabled),
+            themeText("⑂", "info", colorEnabled),
             state.gitStatus.modified > 0
               ? themeText(`*${state.gitStatus.modified}`, "danger", colorEnabled)
               : "",
@@ -434,7 +480,7 @@ export function renderStatusLine(
       // "clean" reading instead of admitting the detail was dropped.
       const gitMark = state.gitStatus
         ? [
-            themeText("⑂", "muted", colorEnabled),
+            themeText("⑂", "info", colorEnabled),
             state.gitStatus.modified > 0
               ? themeText("*", "danger", colorEnabled)
               : "",
@@ -465,6 +511,7 @@ export function renderStatusLine(
         ? themeText("⚡…", "muted", colorEnabled)
         : "";
       const stages = [
+        [modeMark, autoMark, gitCounts, noticeFull, creditsFull],
         [autoMark, gitCounts, noticeFull, creditsFull],
         [autoMark, gitMark, noticeFull, creditsFull],
         [autoMark, gitMark, noticeMark, creditsFull],
@@ -494,12 +541,25 @@ export function renderStatusLine(
       visibleParts = fitted ? [fitted.join(" ")] : [overflowMark];
     }
   }
-  let body = visibleParts.filter(Boolean).join(sep);
+  const leftBody = visibleParts.filter(Boolean).join(sep);
+  let body: string;
   if (maxWidth && maxWidth > 0) {
+    const budget = Math.max(0, maxWidth - padWidth);
+    if (leftBody && rightPart) {
+      const gap = Math.max(
+        1,
+        budget - displayWidth(stripAnsi(leftBody)) - displayWidth(stripAnsi(rightPart)),
+      );
+      body = `${leftBody}${" ".repeat(gap)}${rightPart}`;
+    } else if (rightPart) {
+      const leftPadSpaces = Math.max(0, budget - displayWidth(stripAnsi(rightPart)));
+      body = `${" ".repeat(leftPadSpaces)}${rightPart}`;
+    } else {
+      body = leftBody;
+    }
     // Final guarantee: neither the normal line nor the emergency projection may
     // exceed the budget the terminal actually gives us. This last resort is
     // plain text (stripAnsi first) so a themed segment is never cut mid-escape.
-    const budget = Math.max(0, maxWidth - padWidth);
     if (displayWidth(stripAnsi(body)) > budget) {
       body =
         budget >= 2
@@ -508,24 +568,10 @@ export function renderStatusLine(
             ? "…"
             : "";
     }
+  } else {
+    body = leftBody && rightPart ? `${leftBody}${sep}${rightPart}` : leftBody || rightPart;
   }
-  if (!surface) return body;
-
-  // A surface wash plus one space of padding turns the run of segments into a
-  // single chip instead of loose text floating on the composer.
-  //
-  // Deliberately no bracket glyphs: the rounded caps this imitates are
-  // powerline codepoints (U+E0B4/U+E0B6) that only exist in patched Nerd
-  // Fonts, and box-drawing corners are the wrong semantic mid-line. There is
-  // no way to detect the font, and a chip that renders as tofu is worse than
-  // one defined by its fill alone.
-  //
-  // The fill itself is truecolor-only (see surfaceBackgroundSequence) — ANSI-16
-  // has no subtle background, only solid blocks that would bury the text.
-  //
-  // \x1b[49m resets background only, so callers can keep appending
-  // foreground-colored text (the "· Esc to stop" hint) after the chip closes.
-  return `${surface} ${body} \x1b[49m`;
+  return body;
 }
 
 // ─── Welcome & prompt ───────────────────────────────────────────────────────

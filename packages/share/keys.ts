@@ -1,4 +1,4 @@
-import { createKey, splitKey, isAgentKey } from "database/keys";
+import { createKey, splitKey } from "database/keys";
 
 import { toTrimmedString } from "core/toTrimmedString";
 import { normalizeUserId } from "core/userId";
@@ -158,8 +158,13 @@ export const shareKey = {
   },
 
   isShareKey: (key: string) => {
+    if (typeof key !== "string") return false;
     const parts = splitKey(key);
-    return parts.length >= 2 && parts[0] === SHARE_PREFIX;
+    return (
+      parts.length >= 2 &&
+      parts[0] === SHARE_PREFIX &&
+      key.slice(`${SHARE_PREFIX}-`.length).trim().length > 0
+    );
   },
 
   tokenFromKey: (key: string) => {

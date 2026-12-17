@@ -106,6 +106,13 @@ import { hasImageInRuntimeMessages } from "../ai/agent/imagePreprocessing";
 import { buildRuntimeGuidanceBlocks } from "./runtimeGuidance";
 import { resolveToolGuidedSections, TOOL_GUIDED_SECTION_ORDER } from "../ai/agent/toolGuidedSections";
 import { detectDispatchIntent, detectDispatchIntentFromMessages, OFFLOAD_NUDGE_PREFIX, ROUND_BUDGET_WARNING_PREFIX } from "../ai/agent/dispatchIntent";
+import {
+  ASK_USER_QUOTA_HINT,
+  evaluateGoalCharterBudget,
+  resolveWorkingModeFromSkillSlug,
+  type ActiveWorkingMode,
+  type GoalCharterGrant,
+} from "./workingMode";
 import { canonicalizeToolNames } from "./toolNameAliases";
 import type {
   AgentExecutionContextMetrics,
@@ -126,6 +133,11 @@ import {
   resolveCompressionTriggerRatio,
   truncateToolOutputForContext,
 } from "../ai/context/toolOutputCap";
+import {
+  createFoldWatermarkState,
+  foldOldToolOutputsForBudgetRescue,
+  replayFoldWatermark,
+} from "./deterministicToolFold";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // NOLO_LOOP_TIMING instrumentation lives in ./loopTiming (per-turn instance,
@@ -324,6 +336,17 @@ export type LocalAgentTurnInput = {
    * 设置为 <= 0 时禁用预警。
    */
   roundBudgetWarningThreshold?: number;
+  /**
+   * Optional Goal charter budget grant for long-running autonomous mode.
+   * When active and not paused, raises roundWarningThreshold to maxRounds and
+   * appends a single internalNotice once any budget ceiling is reached.
+   */
+  goalCharter?: GoalCharterGrant;
+  /**
+   * Optional callback invoked when `loadSkill` activates a working mode skill
+   * (`"grill-me" | "plan" | "boost" | "goal"`).
+   */
+  onWorkingModeChange?: (mode: ActiveWorkingMode) => void;
   /** 每轮工具结束后在发送视图末尾追加一行客观资源仪表盘（默认 true）。 */
   turnMeterEnabled?: boolean;
   /**
@@ -1198,11 +1221,18 @@ export async function runLocalAgentTurn(
   // 单调锁定：历史里任一 user 消息命中派发关键词、或已出现过
   // startAgentRun/controlAgentRun 的 tool_calls，后续每轮都保持 true，
   // 防止 session-scope 的派发段逐轮翻转击穿前缀缓存。
+  const currentInputTextForDispatch =
+    typeof input.input === "string"
+      ? input.input
+      : Array.isArray(input.input)
+        ? input.input
+            .map((part: any) => (typeof part === "string" ? part : typeof part?.text === "string" ? part.text : ""))
+            .join("\n")
+        : undefined;
   const dispatchIntent =
     detectDispatchIntentFromMessages(history) ||
-    detectDispatchIntent(
-      typeof input.input === "string" ? input.input : undefined
-    );
+    detectDispatchIntentFromMessages(input.userMessages) ||
+    detectDispatchIntent(currentInputTextForDispatch);
   const toolGuidedSections = resolveToolGuidedSections(agentTools, {
     dispatchIntent,
     runKind: input.runKind,
@@ -1672,7 +1702,14 @@ export async function runLocalAgentTurn(
     };
     const newDialogTelemetryKey = `new:${crypto.randomUUID()}`;
     let roundBudgetWarningInjected = false;
-    const roundWarningThreshold = input.roundBudgetWarningThreshold ?? DEFAULT_ROUND_BUDGET_WARNING_THRESHOLD;
+    const baseRoundWarningThreshold = input.roundBudgetWarningThreshold ?? DEFAULT_ROUND_BUDGET_WARNING_THRESHOLD;
+    const roundWarningThreshold =
+      input.goalCharter && !input.goalCharter.paused && input.goalCharter.maxRounds > 0
+        ? Math.max(baseRoundWarningThreshold, input.goalCharter.maxRounds)
+        : baseRoundWarningThreshold;
+    let askUserCount = 0;
+    let goalBudgetNoticeInjected = false;
+    let goalPlatformCredits = 0;
     // 高档主模型自包提醒（Tier-Aware Offload Nudge）：状态只在本轮 loop 内累积。
     // 触发后写的是 transcript.append 路径的一次性 user 提示，与轮次预算预警同构，
     // 严格 append-only，不击穿前缀缓存。
@@ -1774,6 +1811,7 @@ export async function runLocalAgentTurn(
       if (resetExploration) consecutiveReadOnlyRounds = 0;
       else if (explorationRound) consecutiveReadOnlyRounds++;
     };
+    const localFoldWatermark = createFoldWatermarkState();
     while (true) {
       partialContent = "";
       throwIfAborted(input);
@@ -1785,7 +1823,8 @@ export async function runLocalAgentTurn(
       if (
         roundWarningThreshold > 0 &&
         round >= roundWarningThreshold &&
-        !roundBudgetWarningInjected
+        !roundBudgetWarningInjected &&
+        !goalBudgetNoticeInjected
       ) {
         // 关键（Sol Review P1 阻断项修复）：通过 transcript 正式追加路径注入一次。
         // 这样若模型看到提示后继续发 tool_calls，该提示自然成为 transcript 历史的一部分，
@@ -1860,6 +1899,30 @@ export async function runLocalAgentTurn(
       // Enforce the same full projected request bound after every tool round,
       // not only on history load. A failed compaction must never permit an
       // oversized request to escape to the provider.
+      const lastCompactionOutcome = compaction.getLastCompactionOutcome();
+      const lastCompactionDecision = lastCompactionOutcome?.result?.decision;
+      if (lastCompactionOutcome?.result?.summaryGenerated === true) {
+        localFoldWatermark.segments = [];
+      }
+      const isHostMissingSummaryMethods =
+        lastCompactionDecision?.outcome === "skipped" &&
+        lastCompactionDecision.skipReason === "adapter-missing-summary-methods";
+      const unfoldedRequestMessages = requestMessages;
+      if (!isHostMissingSummaryMethods && localFoldWatermark.segments.length > 0) {
+        const replayed = replayFoldWatermark(unfoldedRequestMessages, localFoldWatermark);
+        if (replayed.foldedCount > 0) {
+          requestMessages = replayed.messages;
+        }
+      }
+      if (requestOverBudget(requestMessages) && !isHostMissingSummaryMethods) {
+        const rescued = foldOldToolOutputsForBudgetRescue(unfoldedRequestMessages, {
+          watermarkState: localFoldWatermark,
+          isStillOverBudget: requestOverBudget,
+        });
+        if (rescued.foldedCount > 0 && !requestOverBudget(rescued.messages)) {
+          requestMessages = rescued.messages;
+        }
+      }
       if (requestOverBudget(requestMessages)) {
         const budget = evaluateLocalRequestBudget({ messages: requestMessages, contextWindow,
           descriptor: admissionProvider.requestBudget, calibrationRatio: requestCalibrationRatio });
@@ -1968,6 +2031,7 @@ export async function runLocalAgentTurn(
         const nextRequestMessages = projectRequest(transcript.working());
         const afterTokens = estimateLocalRequestInput(nextRequestMessages);
         if (afterTokens >= beforeTokens || requestOverBudget(nextRequestMessages)) return false;
+        localFoldWatermark.segments = [];
         requestMessages = nextRequestMessages;
         contextMetrics = {
           ...nextPrepared.metrics,
@@ -2134,6 +2198,13 @@ export async function runLocalAgentTurn(
         provider: result.provider,
         telemetry: { ...finalizeCallTelemetry(requestTelemetry, result, round, callStartedAt), requestState: "completed" },
       });
+      const rawUsageForGoal = result.usage as Record<string, unknown> | undefined;
+      if (rawUsageForGoal && rawUsageForGoal.billing_unit === "credits") {
+        const cost = typeof rawUsageForGoal.cost === "number" ? rawUsageForGoal.cost : 0;
+        if (Number.isFinite(cost) && cost > 0) {
+          goalPlatformCredits += cost;
+        }
+      }
       compaction.recordPostCompactionUsage(result.usage as Record<string, unknown> | undefined, result.model ?? agentConfig.model);
       // Canonical text blocks can be the only final reply (flat content is empty).
       // Preserve the full generated reply before empty-result handling and settlement.
@@ -2406,6 +2477,61 @@ export async function runLocalAgentTurn(
         const slot = slotResults[i];
         if (!slot) return;
         const { toolName, toolResult, toolExecMs } = slot;
+        const normalizedToolName = normalizeLocalToolName(toolName);
+        const toolSucceeded =
+          toolResult.metadata?.blocked !== true &&
+          !toolResult.metadata?.error &&
+          !isToolExecutionFailure(toolResult);
+        let effectiveToolContent = toolResult.content;
+        if (normalizedToolName === "ask_user" && toolSucceeded) {
+          askUserCount += 1;
+          if (askUserCount >= 2) {
+            const baseContent = typeof effectiveToolContent === "string" ? effectiveToolContent : "";
+            effectiveToolContent = baseContent
+              ? `${baseContent}\n\n${ASK_USER_QUOTA_HINT}`
+              : ASK_USER_QUOTA_HINT;
+          }
+        }
+        if (
+          normalizedToolName === "loadSkill" &&
+          toolSucceeded &&
+          toolResult.metadata?.resolved !== false &&
+          input.onWorkingModeChange
+        ) {
+          const candidates: string[] = [];
+          for (const key of ["slug", "name", "requestedName"] as const) {
+            const val = toolResult.metadata?.[key];
+            if (typeof val === "string" && val.trim()) candidates.push(val);
+          }
+          if (typeof toolCall.function.arguments === "string" && toolCall.function.arguments.trim()) {
+            try {
+              const parsed = JSON.parse(toolCall.function.arguments) as Record<string, unknown> | null;
+              if (parsed && typeof parsed === "object") {
+                for (const key of ["slug", "name", "id"] as const) {
+                  const val = parsed[key];
+                  if (typeof val === "string" && val.trim()) candidates.push(val);
+                }
+              }
+            } catch {
+              // ignore unparseable args
+            }
+          }
+          for (const candidate of candidates) {
+            const resolvedMode = resolveWorkingModeFromSkillSlug(candidate);
+            if (resolvedMode && resolvedMode !== "direct") {
+              try {
+                input.onWorkingModeChange({
+                  mode: resolvedMode,
+                  auto: true,
+                  startedAtMs: Date.now(),
+                });
+              } catch {
+                // Observer errors must never interrupt the agent loop.
+              }
+              break;
+            }
+          }
+        }
         const observedMetadata =
           toolExecMs === undefined
             ? toolResult.metadata
@@ -2423,9 +2549,9 @@ export async function runLocalAgentTurn(
         loopTiming.mark("toolResultFormat", round);
         transcript.pushTool({
           role: "tool",
-          content: isToolDiscoveryCall(toolCall) ? toolResult.content ?? "" : formatToolMessageContent({
+          content: isToolDiscoveryCall(toolCall) ? effectiveToolContent ?? "" : formatToolMessageContent({
             toolName,
-            content: toolResult.content,
+            content: effectiveToolContent,
             metadata: observedMetadata,
             workspaceRoot: input.adapter.workspaceRoot,
           }),
@@ -2627,6 +2753,21 @@ export async function runLocalAgentTurn(
             content: softBudgetAdvisory.message,
             internalNotice: true,
           });
+        }
+        if (input.goalCharter && !input.goalCharter.paused && !goalBudgetNoticeInjected) {
+          const budget = evaluateGoalCharterBudget(input.goalCharter, {
+            rounds: round + 1,
+            platformCredits: goalPlatformCredits,
+            elapsedMs: Date.now() - turnStartedAt,
+          });
+          if (budget.exceeded && budget.notice) {
+            transcript.push({
+              role: "user",
+              content: budget.notice,
+              internalNotice: true,
+            });
+            goalBudgetNoticeInjected = true;
+          }
         }
       }
       // 轮内压缩主防线：工具结果灌水之后、下一轮 provider 调用之前。

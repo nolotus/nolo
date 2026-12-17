@@ -51,12 +51,16 @@ const fetchMemoryItemsByKeys = async (
   return items.filter((item): item is MemoryItem => !!item);
 };
 
+const normalizePositiveLimit = (limit: number): number =>
+  Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
+
 export const loadOwnerItemsFromDb = async (
   db: any,
   owner: MemoryOwnerRef,
   limit: number
 ): Promise<MemoryItem[]> => {
-  if (limit <= 0) return [];
+  const safeLimit = normalizePositiveLimit(limit);
+  if (safeLimit === 0) return [];
   const range = memoryOwnerRange(owner.ownerType, owner.ownerId);
   const keys: string[] = [];
   let collected = 0;
@@ -68,15 +72,15 @@ export const loadOwnerItemsFromDb = async (
       fillCache: false,
     }) as NextvCapableIterator,
     {
-      batchSize: Math.min(Math.max(limit, 1), 256),
-      maxEntries: limit,
+      batchSize: Math.min(Math.max(safeLimit, 1), 256),
+      maxEntries: safeLimit,
       onBatch(entries) {
         for (let i = 0; i < entries.length; i++) {
           const ref = (entries[i][1] ?? {}) as { memoryId?: unknown };
           if (typeof ref.memoryId === "string") {
             keys.push(createMemoryKey(owner.ownerType, owner.ownerId, ref.memoryId));
           }
-          if (++collected >= limit) return false;
+          if (++collected >= safeLimit) return false;
         }
       },
     }
@@ -84,13 +88,14 @@ export const loadOwnerItemsFromDb = async (
   return fetchMemoryItemsByKeys(db, keys);
 };
 
-export const loadSubjectKindItemsFromDb = async (
+const loadSubjectKindItemsFromDb = async (
   db: any,
   subject: MemorySubjectRef,
   kind: MemoryKind,
   limit: number
 ): Promise<MemoryItem[]> => {
-  if (limit <= 0) return [];
+  const safeLimit = normalizePositiveLimit(limit);
+  if (safeLimit === 0) return [];
   const range = memorySubjectKindRange(subject.subjectType, subject.subjectId, kind);
   const keys: string[] = [];
   let collected = 0;
@@ -102,15 +107,15 @@ export const loadSubjectKindItemsFromDb = async (
       fillCache: false,
     }) as NextvCapableIterator,
     {
-      batchSize: Math.min(Math.max(limit, 1), 256),
-      maxEntries: limit,
+      batchSize: Math.min(Math.max(safeLimit, 1), 256),
+      maxEntries: safeLimit,
       onBatch(entries) {
         for (let i = 0; i < entries.length; i++) {
           const ref = (entries[i][1] ?? {}) as { memoryKey?: unknown };
           if (typeof ref.memoryKey === "string") {
             keys.push(ref.memoryKey);
           }
-          if (++collected >= limit) return false;
+          if (++collected >= safeLimit) return false;
         }
       },
     }
@@ -137,9 +142,13 @@ export const loadMemoryCandidatesFromDb = async (
   }
 ): Promise<MemoryItem[]> => {
   const kinds = input.kinds ?? ["episodic", "semantic", "procedural"];
-  const ownerLimit = input.ownerLimit ?? 12;
+  const ownerLimit =
+    input.ownerLimit === undefined ? 12 : normalizePositiveLimit(input.ownerLimit);
   const ownerFallback = input.ownerFallback ?? "onSubjectMiss";
-  const reserve = Math.max(0, input.corroboratedProceduralReserve ?? 0);
+  const reserve =
+    input.corroboratedProceduralReserve === undefined
+      ? 0
+      : normalizePositiveLimit(input.corroboratedProceduralReserve);
   const ownerKeySet = new Set(
     input.owners
       .filter((owner) => owner.ownerId)
@@ -224,14 +233,3 @@ export const loadMemoryCandidatesFromDb = async (
 
   return merged;
 };
-
-export const buildDefaultSubjects = (input: {
-  userId?: string | null;
-  spaceId?: string | null;
-  agentKey: string;
-}): MemorySubjectRef[] =>
-  [
-    { subjectType: "agent", subjectId: input.agentKey },
-    input.userId ? { subjectType: "user", subjectId: input.userId } : null,
-    input.spaceId ? { subjectType: "space", subjectId: input.spaceId } : null,
-  ].filter((value): value is MemorySubjectRef => !!value);

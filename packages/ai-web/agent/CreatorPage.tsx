@@ -1,3 +1,4 @@
+import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useCurrentServer } from "app-contracts/storeRuntimeServer";
 // ai-web/agent/CreatorPage.tsx
 import "./CreatorPage.css";
@@ -23,9 +24,43 @@ import { normalizeUserId } from "core/userId";
 import { Globe as LuGlobe, Trash2 as LuTrash2, Share2 as LuShare2 } from "lucide-react";
 import EmptyState from "ai-web/agent/EmptyState";
 
+/**
+ * 校验并规范化创作者页外链（仅放行 http/https，拒绝 javascript:/data:/vbscript: 等协议）。
+ * 当 allowImplicitHttps=true 时，允许无协议的纯域名（如 `example.com`）补齐为 `https://example.com`，
+ * 但任何显式非 http(s) 协议仍一律拒绝。
+ */
+export function resolveSafeExternalUrl(
+    raw: unknown,
+    options?: { allowImplicitHttps?: boolean },
+): string | null {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    // Reject ASCII control characters / whitespace inside the URL
+    if (/[\u0000-\u001F\u007F\s]/.test(trimmed)) return null;
+
+    let candidate = trimmed;
+    const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+    if (!hasExplicitScheme) {
+        if (!options?.allowImplicitHttps) return null;
+        if (trimmed.startsWith("//") || trimmed.startsWith("/")) return null;
+        candidate = `https://${trimmed}`;
+    }
+
+    try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+        if (!parsed.hostname) return null;
+        return parsed.href;
+    } catch {
+        return null;
+    }
+}
+
 const formatCount = (value: number) => value.toLocaleString();
 
 const CreatorPage: React.FC = () => {
+  useRouteStylesheet("explore.css");
     const { userId = "" } = useParams<"userId">();
     const { t } = useTranslation(["ai", "common", "space"]);
     const dispatch = useAppDispatch();
@@ -53,7 +88,7 @@ const CreatorPage: React.FC = () => {
             return;
         }
 
-        let cancelled = false;
+        const controller = new AbortController();
 
         const loadCreatorShares = async () => {
             setSharesLoading(true);
@@ -62,7 +97,8 @@ const CreatorPage: React.FC = () => {
             try {
                 const params = new URLSearchParams({ limit: "100" });
                 const response = await fetch(
-                    shareApi.creatorCommunity(server, cleanUserId, params)
+                    shareApi.creatorCommunity(server, cleanUserId, params),
+                    { signal: controller.signal }
                 );
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
@@ -71,21 +107,21 @@ const CreatorPage: React.FC = () => {
                 const list = Array.isArray(payload?.data)
                     ? (payload.data as ShareSummary[])
                     : [];
-                if (!cancelled) setShares(list);
+                if (!controller.signal.aborted) setShares(list);
             } catch {
-                if (!cancelled) {
+                if (!controller.signal.aborted) {
                     setShares([]);
                     setSharesError(t("loadError", "无法加载创作者内容"));
                 }
             } finally {
-                if (!cancelled) setSharesLoading(false);
+                if (!controller.signal.aborted) setSharesLoading(false);
             }
         };
 
         void loadCreatorShares();
 
         return () => {
-            cancelled = true;
+            controller.abort();
         };
     }, [cleanUserId, t, server]);
 
@@ -97,7 +133,6 @@ const CreatorPage: React.FC = () => {
         userId: cleanUserId,
         limit: 100,
         sortBy: "newest",
-        reloadMode: "catalog",
     });
 
     // 确定展示名称：优先从用户资料中提取，再从智能体元数据中提取，最后用 ID 兜底
@@ -216,22 +251,26 @@ const CreatorPage: React.FC = () => {
                                     {(profile?.bio || profile?.signature) && (
                                         <p className="creator-page__bio">{profile.bio || profile.signature}</p>
                                     )}
-                                    {profile?.website && (
-                                        <div className="creator-page__website">
-                                            <LuGlobe
-                                                size={14}
-                                                className="creator-page__website-icon"
-                                                aria-hidden="true"
-                                            />
-                                            <a
-                                                href={profile.website.startsWith('http') ? profile.website : `https://${profile.website}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                            >
-                                                {profile.website.replace(/^https?:\/\//, '')}
-                                            </a>
-                                        </div>
-                                    )}
+                                    {(() => {
+                                        const safeWebsite = resolveSafeExternalUrl(profile?.website, { allowImplicitHttps: true });
+                                        if (!safeWebsite) return null;
+                                        return (
+                                            <div className="creator-page__website">
+                                                <LuGlobe
+                                                    size={14}
+                                                    className="creator-page__website-icon"
+                                                    aria-hidden="true"
+                                                />
+                                                <a
+                                                    href={safeWebsite}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                >
+                                                    {safeWebsite.replace(/^https?:\/\//i, "")}
+                                                </a>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             </div>
                             {agentsLoading ? (
@@ -379,9 +418,13 @@ const CreatorPage: React.FC = () => {
                                             <p className="creator-page__share-description">{share.description}</p>
                                         )}
                                         <div className="creator-page__share-actions">
-                                            {share.type === DataType.APP && share.url ? (
+                                            {(() => {
+                                                const safeAppUrl = share.type === DataType.APP
+                                                    ? resolveSafeExternalUrl(share.url)
+                                                    : null;
+                                                return safeAppUrl ? (
                                                 <a
-                                                    href={share.url}
+                                                    href={safeAppUrl}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     className="creator-page__share-link"
@@ -395,7 +438,8 @@ const CreatorPage: React.FC = () => {
                                                 >
                                                     {t("viewDetails", "查看详情")}
                                                 </Link>
-                                            )}
+                                            );
+                                            })()}
                                         </div>
                                     </article>
                                 ))}

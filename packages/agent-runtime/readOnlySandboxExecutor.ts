@@ -53,6 +53,20 @@ const SANDBOX_ROOT_MOUNT = "/sandbox";
 /** Hard ceiling on how long we wait for the supervisor's own teardown. */
 const TEARDOWN_GRACE_MS = 2_000;
 
+async function waitForChildTeardown(done: Promise<number | null>, graceMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      done.catch(() => null),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, graceMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export type ReadOnlySandboxRequest = {
   /** From the verified auth token. Never taken from a request body. */
   userId: string;
@@ -553,6 +567,9 @@ export class ReadOnlySandboxExecutor {
       if (rootHandle && rootHandle.fd >= 0) {
         try { closeSync(rootHandle.fd); } catch { /* already closed */ }
       }
+      if (targetProof && targetProof.fd >= 0) {
+        try { closeSync(targetProof.fd); } catch { /* already closed */ }
+      }
       releaseAdmission();
       // A missing leaf is a normal "no such file", not a containment failure.
       const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -736,10 +753,7 @@ export class ReadOnlySandboxExecutor {
         this.running.delete(child);
         // Bounded wait so teardown cannot itself hang the caller; the payload
         // dies via --die-with-parent regardless of what this await returns.
-        await Promise.race([
-          child.done.catch(() => null),
-          new Promise((resolve) => setTimeout(resolve, TEARDOWN_GRACE_MS)),
-        ]);
+        await waitForChildTeardown(child.done, TEARDOWN_GRACE_MS);
       }
       if (seccompFd >= 0) {
         try { closeSync(seccompFd); } catch { /* already closed */ }
@@ -757,11 +771,6 @@ export class ReadOnlySandboxExecutor {
     const running = [...this.running];
     this.running.clear();
     for (const child of running) child.stop();
-    await Promise.all(running.map((child) =>
-      Promise.race([
-        child.done.catch(() => null),
-        new Promise((resolve) => setTimeout(resolve, TEARDOWN_GRACE_MS)),
-      ])
-    ));
+    await Promise.all(running.map((child) => waitForChildTeardown(child.done, TEARDOWN_GRACE_MS)));
   }
 }
