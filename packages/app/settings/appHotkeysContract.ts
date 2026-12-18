@@ -4,6 +4,34 @@ export const DEFAULT_SEND_KEY_MODE: SendKeyMode = "enter";
 
 export type HotkeyGroupId = "navigation" | "chat" | "document" | "sequences";
 
+export const HOTKEY_GROUP_ORDER: readonly HotkeyGroupId[] = [
+  "navigation",
+  "chat",
+  "document",
+  "sequences",
+];
+
+export const HOTKEY_GROUP_META: Readonly<
+  Record<HotkeyGroupId, { readonly labelKey: string; readonly defaultLabel: string }>
+> = {
+  navigation: {
+    labelKey: "settings.productivity.shortcuts.groups.navigation",
+    defaultLabel: "全局与导航",
+  },
+  chat: {
+    labelKey: "settings.productivity.shortcuts.groups.chat",
+    defaultLabel: "对话与 AI",
+  },
+  document: {
+    labelKey: "settings.productivity.shortcuts.groups.document",
+    defaultLabel: "文档编辑",
+  },
+  sequences: {
+    labelKey: "settings.productivity.shortcuts.groups.sequences",
+    defaultLabel: "双键极速跳转",
+  },
+};
+
 export const APP_HOTKEY_IDS = [
   "nav.commandPalette",
   "nav.toggleSidebar",
@@ -184,10 +212,6 @@ const CONTROL_OR_SPACE_ONLY_RE = /[\x00-\x1f\x7f]/;
 
 export function isAppHotkeyId(value: string): value is AppHotkeyId {
   return Object.prototype.hasOwnProperty.call(APP_HOTKEY_BY_ID, value);
-}
-
-export function normalizeSendKeyMode(value: unknown): SendKeyMode {
-  return value === "mod+enter" ? "mod+enter" : "enter";
 }
 
 export function sanitizeHotkeyChordString(value: unknown): string | null {

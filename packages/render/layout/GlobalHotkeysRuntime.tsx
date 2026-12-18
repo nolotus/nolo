@@ -20,8 +20,9 @@ import {
   isAppHotkeyId,
   resolveEffectiveHotkeyBinding,
   type AppHotkeyId,
+  HOTKEY_GROUP_META,
+  HOTKEY_GROUP_ORDER,
   type CustomHotkeysRecord,
-  type HotkeyGroupId,
   type SendKeyMode,
 } from "app/settings/appHotkeysContract";
 import {
@@ -240,13 +241,6 @@ function HotkeyHintHud() {
   );
 }
 
-const GROUP_ORDER: readonly HotkeyGroupId[] = [
-  "navigation",
-  "chat",
-  "document",
-  "sequences",
-];
-
 function ShortcutsCheatSheetModal({
   isOpen,
   onClose,
@@ -265,19 +259,6 @@ function ShortcutsCheatSheetModal({
     allowAppHotkeys: ["help.cheatSheet"],
     escapeHandledByModal: true,
   });
-
-  const groupLabels: Record<HotkeyGroupId, string> = {
-    navigation: t(
-      "settings.productivity.shortcuts.groups.navigation",
-      "全局与导航",
-    ),
-    chat: t("settings.productivity.shortcuts.groups.chat", "对话与 AI"),
-    document: t("settings.productivity.shortcuts.groups.document", "文档编辑"),
-    sequences: t(
-      "settings.productivity.shortcuts.groups.sequences",
-      "双键极速跳转",
-    ),
-  };
 
   return (
     <BaseModal
@@ -329,14 +310,15 @@ function ShortcutsCheatSheetModal({
         </header>
 
         <div className="nolo-shortcuts-modal__body">
-          {GROUP_ORDER.map((groupId) => {
+          {HOTKEY_GROUP_ORDER.map((groupId) => {
             const entries = APP_HOTKEY_CATALOG.filter(
               (item) => item.group === groupId,
             );
+            const groupMeta = HOTKEY_GROUP_META[groupId];
             return (
               <section key={groupId} className="nolo-shortcuts-modal__group">
                 <h3 className="nolo-shortcuts-modal__group-title">
-                  {groupLabels[groupId]}
+                  {t(groupMeta.labelKey, groupMeta.defaultLabel)}
                 </h3>
                 <ul className="nolo-shortcuts-modal__list">
                   {groupId === "chat" && (

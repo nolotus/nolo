@@ -2,18 +2,18 @@
   "schemaVersion": 2,
   "components": {
     "cli": {
-      "version": "0.269.0-alpha.1",
+      "version": "0.269.0-alpha.2",
       "channel": "alpha",
       "releaseIntent": "release"
     },
     "desktop": {
-      "version": "0.285.0-alpha.1",
+      "version": "0.285.0-alpha.2",
       "channel": "alpha",
       "releaseIntent": "release"
     }
   },
   "provenance": {
-    "sourceSha": "050493c122195fe53fb7427d240c17c32488b4c3",
+    "sourceSha": "8e89655bed420267980ca2655b9561eecbff02aa",
     "sourceBranch": "alpha"
   }
 }

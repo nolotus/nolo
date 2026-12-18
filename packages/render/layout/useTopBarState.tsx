@@ -66,7 +66,6 @@ import {
 
 import {
   formatCompactHotkeyBadge,
-  getDeleteShortcut,
 } from "app/settings/shortcutUtils";
 import { resolveEffectiveHotkeyBinding } from "app/settings/appHotkeysContract";
 import { useCustomHotkeysPreference } from "app/settings/userPreferencesStore";
@@ -125,7 +124,6 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
   const dbSpace = page.dbSpaceId;
   const curSpace = useCurrentSpaceId();
   const currentDialog = useCurrentDialogConfig();
-  const deleteShortcut = getDeleteShortcut();
   // Do NOT subscribe to selectAllMsgs here — every stream token would re-render
   // the whole TopBar. Share handler reads messages from the store on demand.
   const { currentServer: server, currentToken: token } = useRuntimeSnapshot();
@@ -665,7 +663,7 @@ export const useTopBarState = (toggleSidebar?: () => void) => {
 
   // 键盘快捷键监听：删除当前会话（ignoreInputs: true 保护输入框与富文本内编辑）
   useRegisterAppHotkeyAction("chat.deleteCurrent", handleOpenDeleteConfirm, {
-    enabled: Boolean(deleteShortcut && deleteKey && deleteContext),
+    enabled: Boolean(deleteKey && deleteContext),
   });
 
   // 键盘快捷键监听：切换页面对象助手（默认 Mod+J，支持用户自定义并避让模态框）

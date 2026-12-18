@@ -1,4 +1,11 @@
 
+## 0.285.0-alpha.2 (2026-12-18)
+
+### Bug Fixes
+
+* **ui:** prevent collapsed sidebar toggle overlap and align home composer (#1324) ([01e1d60](https://github.com/nolotus/bun-nolo/commit/01e1d60285ca3d9eed22b17ec8593645c5dba3f7))
+
+
 ## 0.285.0-alpha.1 (2026-12-17)
 
 ### Features

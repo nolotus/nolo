@@ -783,7 +783,8 @@ const MainLayout: React.FC = () => {
       isOpen: hasSidebar ? isOpen && !exploreContextFolded : false,
       isDesktop,
       hasRail,
-      showShellToggle: showShellSidebarToggle,
+      // 折叠态开关已移入独立 44px 顶栏 .MainLayout__collapsedHeader，PageNavChrome 不再需要左侧让位空隙
+      showShellToggle: false,
     }),
     [
       toggleSidebar,
@@ -792,7 +793,6 @@ const MainLayout: React.FC = () => {
       isDesktop,
       hasRail,
       exploreContextFolded,
-      showShellSidebarToggle,
     ],
   );
 
@@ -853,23 +853,33 @@ const MainLayout: React.FC = () => {
           )}
 
           {/* 中心区域：(Outlet 内容 + 右侧栏)；全局顶栏已删除 */}
-          <div className="MainLayout__center">
-            {/* shell 级侧边栏开关：内容区左上角，对所有路由生效 */}
-            {showShellSidebarToggle && (
-              <button
-                type="button"
-                className="shell-sidebar-toggle"
-                data-hook="shell-sidebar-toggle"
-                onClick={toggleSidebar}
-                aria-label={sidebarToggleLabel}
-                aria-pressed={isOpen}
+          <div
+            className={`MainLayout__center ${showShellSidebarToggle || (hasSidebar && shouldRenderMobileLayout) ? "MainLayout__center--sidebar-collapsed" : ""}`.trim()}
+          >
+            {/* shell 级侧边栏开关：收起态占独立轻量顶栏，避免滚动消息/头像与按钮重叠；
+                移动端抽屉为 position: fixed 浮层，保持顶栏常驻避免开关抽屉时内容区跳动 44px */}
+            {(showShellSidebarToggle || (hasSidebar && shouldRenderMobileLayout)) && (
+              <div
+                className="MainLayout__collapsedHeader"
+                data-hook="shell-collapsed-header"
               >
-                {isOpen ? (
-                  <LuPanelLeftClose size={16} aria-hidden="true" />
-                ) : (
-                  <LuPanelLeftOpen size={16} aria-hidden="true" />
+                {showShellSidebarToggle && (
+                  <button
+                    type="button"
+                    className="shell-sidebar-toggle"
+                    data-hook="shell-sidebar-toggle"
+                    onClick={toggleSidebar}
+                    aria-label={sidebarToggleLabel}
+                    aria-pressed={isOpen}
+                  >
+                    {isOpen ? (
+                      <LuPanelLeftClose size={16} aria-hidden="true" />
+                    ) : (
+                      <LuPanelLeftOpen size={16} aria-hidden="true" />
+                    )}
+                  </button>
                 )}
-              </button>
+              </div>
             )}
 
             {/* 无侧栏聚焦页（如 /recharge）登录态回首页入口 */}

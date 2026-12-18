@@ -2305,13 +2305,21 @@ html[data-nolo-route-view-transition="1"]::view-transition-group(main-topbar) {
   }
 }
 
-/* shell 级侧边栏开关：MainLayout 渲染在内容区左上角，对所有路由生效。
+/* 侧边栏折叠态轻量顶栏：为 shell-sidebar-toggle 提供独立非侵入式占位，
+   确保任何窗口宽度（包括桌面默认宽高与窄分屏）下，滚动消息与头像都不与展开按钮重叠。 */
+.MainLayout__collapsedHeader {
+  flex: 0 0 auto;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  background: var(--background);
+  z-index: 20;
+}
+
+/* shell 级侧边栏开关：MainLayout 渲染在折叠态顶栏左侧，对所有路由生效。
    Rail 模式下不渲染（Rail 自带开关），避免出现两个入口。 */
 .shell-sidebar-toggle {
-  position: absolute;
-  top: var(--space-2);
-  left: var(--space-2);
-  z-index: 20;
   display: inline-flex;
   align-items: center;
   justify-content: center;

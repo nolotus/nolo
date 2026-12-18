@@ -198,23 +198,6 @@ export const formatShortcut = (
 };
 
 /**
- * Formats either a single chord or a multi-step sequence (e.g. ["G", "C"] -> "G → C").
- */
-export const formatHotkeyBinding = (
-  binding: string | readonly string[] | null | undefined,
-  isMac?: boolean,
-): string => {
-  if (!binding) return "";
-  if (typeof binding === "string") {
-    return formatShortcut(binding, isMac);
-  }
-  return binding
-    .map((step) => formatShortcut(step, isMac))
-    .filter(Boolean)
-    .join(" → ");
-};
-
-/**
  * Compact badge string for tight chrome surfaces like sidebar search pill ("⌘K" / "Ctrl+K" / "G → C").
  */
 export const formatCompactHotkeyBadge = (

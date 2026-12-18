@@ -248,10 +248,6 @@ export function setTanstackHotkeysRuntimeActive(active: boolean) {
   notifyBridgeListeners();
 }
 
-export function isTanstackHotkeysRuntimeActive(): boolean {
-  return tanstackRuntimeActive;
-}
-
 export function syncFallbackHotkeyPreferences(options: {
   customHotkeys: CustomHotkeysRecord;
   suspendCharacterKeys: boolean;

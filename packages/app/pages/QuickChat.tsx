@@ -20,7 +20,7 @@ import { useTranslation } from "app/i18n/react";
 import {
   Bot as LuBot,
   Mic as LuMic,
-  Paperclip as LuPaperclip,
+  Plus as LuPlus,
   ArrowUp as LuArrowUp,
   LayoutGrid as LuLayoutGrid,
   Download as LuDownload,
@@ -801,7 +801,11 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
   );
   // stylex.props() returns { className } which would clobber the handwritten
   // "quick-chat-box" hook class if spread after it; merge explicitly instead.
-  const cardStyleProps = stylex.props(chatInputCardStyles.card);
+  // 与对话页 MessageInputCore 统一使用胶囊卡片形态（card + cardCapsule）。
+  const cardStyleProps = stylex.props(
+    chatInputCardStyles.card,
+    chatInputCardStyles.cardCapsule,
+  );
   // 发送键不能把点击事件直接交给 onSubmit：那样 MouseEvent 会成为草稿文本参数。
   const handleSendClick = useCallback(() => {
     if (disabled) {
@@ -825,36 +829,16 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
           .filter(Boolean)
           .join(" ")}
       >
-        <TextField
-          className="message-input__textarea-wrap"
-          ref={composerWrapRef}
-          aria-label={placeholder || "Quick chat"}
-        >
-          <TextArea
-            className="message-input__textarea"
-            ref={composerAreaRef as React.RefObject<HTMLTextAreaElement>}
-            data-testid="quick-chat-input"
-            placeholder={placeholder}
-            value={draft}
-            rows={1}
-            autoFocus={autoFocus}
-            onCompositionStart={onCompositionStart}
-            onCompositionEnd={onCompositionEnd}
-            onBlur={onBlur}
-            onChange={onChange}
-            onKeyDown={onKeyDown}
-          />
-        </TextField>
-        <div className="message-input__controls">
+        <div className="message-input__composer-row">
           <div className="message-input__controls-left">
             <button
               type="button"
-              className="upload-button"
+              className="upload-button upload-button--round"
               data-testid="quick-chat-shell-upload"
               onClick={handlePlaceholderUploadClick}
               aria-label="Upload"
             >
-              <LuPaperclip size={18} aria-hidden="true" />
+              <LuPlus size={18} aria-hidden="true" />
             </button>
             {onFilesSelected && (
               <input
@@ -867,33 +851,58 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
                 onChange={handlePlaceholderFileChange}
               />
             )}
-
-            <QuickChatModeSelector
-              mode={quickChatMode}
-              onModeChange={onModeChange}
-              surface={surface}
-            />
           </div>
 
-          <div className="message-input__controls-right">
-            <button
-              type="button"
-              className={`send-button ${disabled ? "voice-mode" : "send-mode"}`}
-              data-testid="quick-chat-send"
-              onClick={handleSendClick}
-              aria-label="Send"
-            >
-              {disabled ? (
-                <LuMic size={18} aria-hidden="true" />
-              ) : (
-                <LuArrowUp
-                  size={20}
-                  strokeWidth={1.75}
-                  className="send-icon"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
+          <TextField
+            className="message-input__textarea-wrap"
+            ref={composerWrapRef}
+            aria-label={placeholder || "Quick chat"}
+          >
+            <TextArea
+              className="message-input__textarea"
+              ref={composerAreaRef as React.RefObject<HTMLTextAreaElement>}
+              data-testid="quick-chat-input"
+              placeholder={placeholder}
+              value={draft}
+              rows={1}
+              autoFocus={autoFocus}
+              onCompositionStart={onCompositionStart}
+              onCompositionEnd={onCompositionEnd}
+              onBlur={onBlur}
+              onChange={onChange}
+              onKeyDown={onKeyDown}
+            />
+          </TextField>
+
+          <div className="message-input__controls">
+            <div className="message-input__controls-left">
+              <QuickChatModeSelector
+                mode={quickChatMode}
+                onModeChange={onModeChange}
+                surface={surface}
+              />
+            </div>
+
+            <div className="message-input__controls-right">
+              <button
+                type="button"
+                className={`send-button ${disabled ? "voice-mode" : "send-mode"}`}
+                data-testid="quick-chat-send"
+                onClick={handleSendClick}
+                aria-label="Send"
+              >
+                {disabled ? (
+                  <LuMic size={18} aria-hidden="true" />
+                ) : (
+                  <LuArrowUp
+                    size={20}
+                    strokeWidth={1.75}
+                    className="send-icon"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>

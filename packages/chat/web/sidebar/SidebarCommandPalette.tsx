@@ -362,7 +362,6 @@ function SidebarCommandPaletteOpen({
         isOpen={isOpen}
         onOpenChange={handleOpenChange}
         onAction={handleAction}
-        enableGlobalShortcut={false}
         inputValue={query}
         onInputChange={setQuery}
         placeholder={t(

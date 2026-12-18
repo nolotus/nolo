@@ -60,103 +60,33 @@
           max-width: min(760px, var(--home-content-max-width, 1040px));
         }
 
-        /* Home primary：收紧垂直节奏（textarea 30+12、按钮 36、间距 4），
-           整盒高约 98px，替代原 ~122px。 */
-        .quick-chat-container[data-surface="home-primary"] .message-input__controls {
-          margin-top: 4px;
-        }
-
-        .quick-chat-container[data-surface="home-primary"] .upload-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#),
-.quick-chat-container[data-surface="home-primary"] .send-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
+        /* Home primary / Space compact：与对话页 MessageInputCore 对齐的单行胶囊形态 */
+        .quick-chat-container[data-surface="home-primary"] .send-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#),
+.quick-chat-container[data-surface="space-home-compact"] .send-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
           --button-size: 36px;
         }
 
-        .quick-chat-container[data-surface="home-primary"] .voice-btn-in-send {
+        .quick-chat-container[data-surface="home-primary"] .voice-btn-in-send,
+.quick-chat-container[data-surface="space-home-compact"] .voice-btn-in-send {
           width: 36px;
           height: 36px;
         }
 
         .quick-chat-container[data-surface="home-primary"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#),
 .quick-chat-container[data-surface="space-home-compact"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-          /* Home primary keeps the shell clean; focus supplies the affordance. */
-          min-height: 66px;
-          padding: var(--space-2) var(--space-4);
-          border-radius: var(--radius-md);
-          /* A sheet of whiter paper on the page (2026-10-11): theme elevated surface,
-             neutral hairline, soft theme shadow. No brand tint, blur or glow, so the
-             box reads the same as the guest home cards. */
+          /* 与对话页 cardCapsule 保持一致（圆角 + 贴边内边距 + 48px 最小高度）。 */
+          min-height: 48px;
+          padding: 4px 6px;
+          border-radius: var(--radius-xl);
           background: var(--backgroundElevated, var(--surfaceRaised, var(--background)));
           box-shadow:
             0 1px 2px var(--shadowLight),
             0 10px 28px -18px var(--shadowMedium);
           border-color: var(--border, var(--borderLight));
-          /* Smooth physical state transition */
-          transition: border-color 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), 
-                      box-shadow 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), 
+          transition: border-color 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+                      box-shadow 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
                       background 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
                       transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
-        }
-
-        /* Space Home: denser entry above the data section (no hero). */
-        .quick-chat-container[data-surface="space-home-compact"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-          min-height: 72px;
-          padding: var(--space-2) var(--space-4);
-          border-radius: var(--radius-md);
-        }
-
-        /*
-         * Space Home compact: single-row composer at wide desktop only.
-         * Visual order: [flexible message] [mode + upload] [voice/send]
-         * Narrower viewports keep the default two-row stack (no horizontal overflow).
-         * Scoped to data-surface="space-home-compact" — home-primary is untouched.
-         */
-        @media (min-width: 900px) {
-          .quick-chat-container[data-surface="space-home-compact"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-            flex-direction: row;
-            align-items: center;
-            gap: var(--space-2);
-            min-height: 72px;
-            /* 12 vertical + 36 control + 12 ≈ 60–76 with borders/min-height */
-            padding: var(--space-3) var(--space-4);
-          }
-
-          .quick-chat-container[data-surface="space-home-compact"] .message-input__textarea-wrap {
-            flex: 1 1 auto;
-            min-width: 0;
-            width: auto;
-          }
-
-          .quick-chat-container[data-surface="space-home-compact"] .message-input__textarea {
-            min-height: 36px;
-            padding: var(--space-1) 0;
-            line-height: 1.35;
-          }
-
-          .quick-chat-container[data-surface="space-home-compact"] .message-input__controls {
-            display: flex;
-            flex: 0 0 auto;
-            width: auto;
-            margin-top: 0;
-            align-items: center;
-            justify-content: flex-start;
-            gap: 8px;
-          }
-
-          .quick-chat-container[data-surface="space-home-compact"] .message-input__controls-left,
-.quick-chat-container[data-surface="space-home-compact"] .message-input__controls-right {
-            gap: 8px;
-          }
-
-          .quick-chat-container[data-surface="space-home-compact"] .upload-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#),
-.quick-chat-container[data-surface="space-home-compact"] .send-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-            --button-size: 36px;
-          }
-
-          .quick-chat-container[data-surface="space-home-compact"] .voice-btn-in-send {
-            width: 36px;
-            height: 36px;
-          }
-
         }
 
         /* Hover micro-interaction for premium affordance */
@@ -201,13 +131,22 @@
             0 8px 24px -4px color-mix(in srgb, var(--primary) 25%, transparent);
         }
 
-        /* Base input layout — needed because MessageInputContainer styles aren't loaded on home page */
+        /* Base input layout — 与对话页 MessageInputCore 单行胶囊布局保持 1:1 一致 */
+        .quick-chat-box .message-input__composer-row {
+          display: flex;
+          align-items: flex-end;
+          gap: var(--space-2);
+          width: 100%;
+          min-width: 0;
+        }
         .quick-chat-box .message-input__controls {
           display: flex;
-          justify-content: space-between;
+          justify-content: flex-end;
           align-items: center;
-          width: 100%;
-          margin-top: var(--space-2, 8px);
+          gap: var(--space-3);
+          width: auto;
+          flex-shrink: 0;
+          margin-top: 0;
         }
         .quick-chat-box .message-input__controls-left,
 .quick-chat-box .message-input__controls-right {
@@ -217,7 +156,9 @@
         }
         .quick-chat-box .message-input__textarea-wrap {
           position: relative;
-          width: 100%;
+          flex: 1 1 auto;
+          min-width: 0;
+          width: auto;
           display: flex;
           /* 不把 textarea 拉伸到 wrapper 高度：`field-sizing: content` 量出来的
              才是内容高度，一旦被 stretch 就会和 wrapper 的显式高度互相牵制。 */
@@ -254,14 +195,10 @@
           }
         }
 
-        .quick-chat-container[data-surface="home-primary"] .message-input__textarea {
-          min-height: 30px;
-          padding: var(--space-1, 4px) 0;
-          font-size: var(--fontSize-lg);
-        }
-
+        .quick-chat-container[data-surface="home-primary"] .message-input__textarea,
         .quick-chat-container[data-surface="space-home-compact"] .message-input__textarea {
-          min-height: 36px;
+          min-height: 24px;
+          padding: var(--space-1, 4px) 0;
           font-size: var(--fontSize-base);
         }
 
@@ -289,38 +226,63 @@
           cursor: progress;
         }
 
+        @media (max-width: 768px) {
+          .quick-chat-container[data-surface="home-primary"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#),
+          .quick-chat-container[data-surface="space-home-compact"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
+            min-height: 48px;
+            padding: var(--space-2) var(--space-3);
+            border-radius: var(--radius-md);
+          }
+          .quick-chat-box .message-input__composer-row {
+            flex-wrap: wrap;
+            row-gap: var(--space-2);
+          }
+          .quick-chat-box .message-input__controls {
+            width: 100%;
+            justify-content: space-between;
+          }
+        }
+
         @media (max-width: 640px) {
           .quick-chat-container { padding: 0; }
           .quick-chat-box .message-input__controls-left,
 .quick-chat-box .message-input__controls-right {
             gap: var(--space-2);
           }
-          .quick-chat-container[data-surface="home-primary"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-            min-height: 72px;
-            padding: var(--space-2) var(--space-3);
-            border-radius: var(--radius-md);
-          }
-          .quick-chat-container[data-surface="home-primary"] .message-input__textarea {
-            min-height: 38px;
-            font-size: var(--fontSize-base);
-          }
-          .quick-chat-container[data-surface="space-home-compact"] .quick-chat-box:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
-            min-height: 68px;
-            padding: var(--space-2) var(--space-3);
-            border-radius: var(--radius-md);
-          }
+          .quick-chat-container[data-surface="home-primary"] .message-input__textarea,
           .quick-chat-container[data-surface="space-home-compact"] .message-input__textarea {
-            min-height: 34px;
+            min-height: 30px;
             font-size: var(--fontSize-base);
           }
         }
 
         /* Smaller buttons inside quick-chat card */
         .quick-chat-box .upload-button { --button-size: 36px; }
+        .quick-chat-box .upload-button--round {
+          width: 32px;
+          height: 32px;
+          min-width: 32px;
+          padding: 0;
+          border-radius: 999px;
+          border: 1px solid transparent;
+          background: transparent;
+          color: var(--textSecondary);
+          box-shadow: none;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: background-color 150ms ease, color 150ms ease;
+        }
+        .quick-chat-box .upload-button--round:hover {
+          background: var(--surfaceInteractiveHover, var(--backgroundHover));
+          color: var(--primary);
+        }
         .quick-chat-box .send-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) { --button-size: 36px; }
         .quick-chat-box .voice-btn-in-send { width: 36px; height: 36px; }
 
-        .quick-chat-box .upload-button,
+        .quick-chat-box .upload-button:not(.upload-button--round),
 .quick-chat-box .send-button:not(.send-mode):not(.stop-mode) {
           width: var(--button-size);
           height: var(--button-size);
@@ -364,7 +326,7 @@
           box-shadow: 0 2px 6px -4px var(--shadowMedium), inset 0 1px 0 rgba(0, 0, 0, 0.08);
         }
 
-        .quick-chat-box .upload-button:hover,
+        .quick-chat-box .upload-button:not(.upload-button--round):hover,
 .quick-chat-box .send-button:not(.send-mode):not(.stop-mode):hover:not(:disabled) {
           background: var(--surfaceInteractiveHover, var(--backgroundHover));
           color: var(--primary);
@@ -517,6 +479,11 @@
           .quick-chat-box .upload-button,
           .quick-chat-box .send-button:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
             --button-size: var(--tap-target-min, 44px);
+          }
+          .quick-chat-box .upload-button--round:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#) {
+            width: var(--tap-target-min, 44px);
+            height: var(--tap-target-min, 44px);
+            min-width: var(--tap-target-min, 44px);
           }
           .quick-chat-container[data-surface="home-primary"] .voice-btn-in-send,
           .quick-chat-container[data-surface="space-home-compact"] .voice-btn-in-send,

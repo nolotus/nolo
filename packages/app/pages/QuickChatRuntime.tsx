@@ -990,7 +990,11 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       : null;
   // stylex.props() returns { className } which would clobber the handwritten
   // "quick-chat-box" hook class if spread after it; merge explicitly instead.
-  const cardStyleProps = stylex.props(chatInputCardStyles.card);
+  // 与对话页 MessageInputCore 统一使用胶囊卡片形态（card + cardCapsule）。
+  const cardStyleProps = stylex.props(
+    chatInputCardStyles.card,
+    chatInputCardStyles.cardCapsule,
+  );
   return (
     <>
       <div
@@ -1039,99 +1043,104 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
 
           <BrowseContextIndicator />
 
-          <TextField
-            className="message-input__textarea-wrap"
-            ref={composerWrapRef}
-            aria-label={inputPlaceholder}
-            aria-busy={isSending || undefined}
-          >
-            <TextArea
-              ref={areaRef as React.RefObject<HTMLTextAreaElement>}
-              className="message-input__textarea"
-              data-testid="quick-chat-input"
-              placeholder={inputPlaceholder}
-              value={text}
-              rows={1}
-              onChange={autoResizeOnChange}
-              onCompositionStart={handleCompositionStart}
-              onCompositionEnd={handleCompositionEnd}
-              onBlur={handleTextareaBlur}
-              onKeyDown={handleTextareaKeyDown}
-              disabled={isSending}
-            />
-          </TextField>
-
-          <div className="message-input__controls">
+          <div className="message-input__composer-row">
             <div className="message-input__controls-left">
               <FileUploadButton
+                variant="round"
                 disabled={isSending}
                 onFilesSelected={handleQuickChatFileSelection}
               />
-
-              <QuickChatModeSelector
-                mode={quickChatMode}
-                onModeChange={handleModeChange}
-                surface={surface}
-              />
-              {
-                /* 暂时隐藏运行环境选择器（待方案成熟后再启用） */ false && (
-                  <QuickChatRuntimeSelector surface={surface} />
-                )
-              }
             </div>
 
-            <div className="message-input__controls-right">
-              {onPersonalizationClick && isEmptyState && (
-                <button
-                  type="button"
-                  className="personalization-button"
-                  onClick={onPersonalizationClick}
-                  title={t(
-                    "quickChat.personalization.title",
-                    "告诉 Nolo 我的习惯",
-                  )}
-                  aria-label={t(
-                    "quickChat.personalization.title",
-                    "告诉 Nolo 我的习惯",
-                  )}
-                >
-                  <LuSettings2 size={16} aria-hidden="true" />
-                  <span className="personalization-button-text">
-                    {t("quickChat.personalization.label", "告诉 Nolo 我的习惯")}
-                  </span>
-                </button>
-              )}
+            <TextField
+              className="message-input__textarea-wrap"
+              ref={composerWrapRef}
+              aria-label={inputPlaceholder}
+              aria-busy={isSending || undefined}
+            >
+              <TextArea
+                ref={areaRef as React.RefObject<HTMLTextAreaElement>}
+                className="message-input__textarea"
+                data-testid="quick-chat-input"
+                placeholder={inputPlaceholder}
+                value={text}
+                rows={1}
+                onChange={autoResizeOnChange}
+                onCompositionStart={handleCompositionStart}
+                onCompositionEnd={handleCompositionEnd}
+                onBlur={handleTextareaBlur}
+                onKeyDown={handleTextareaKeyDown}
+                disabled={isSending}
+              />
+            </TextField>
 
-              {isLiveAudioOnly ? (
-                <button
-                  type="button"
-                  disabled={isSending || !voiceProvider || !voiceAgentId}
-                  onClick={() =>
-                    void startQuickChat("", null, null, voiceAgentId)
-                  }
-                >
-                  {voiceProvider
-                    ? t("liveVoice.start", "Start live voice")
-                    : t(
-                        "liveVoice.unsupported",
-                        "Live voice model not supported",
-                      )}
-                </button>
-              ) : showVoiceInput ? (
-                <VoiceInputButton
-                  onTranscribed={handleTranscribed}
-                  onSend={handleVoiceSend}
-                  className="voice-btn-in-send"
-                  iconSize={20}
+            <div className="message-input__controls">
+              <div className="message-input__controls-left">
+                <QuickChatModeSelector
+                  mode={quickChatMode}
+                  onModeChange={handleModeChange}
+                  surface={surface}
                 />
-              ) : (
-                <SendButton
-                  onClick={startQuickChat}
-                  disabled={isSendDisabled}
-                  loading={isSending}
-                  testId="quick-chat-send"
-                />
-              )}
+                {
+                  /* 暂时隐藏运行环境选择器（待方案成熟后再启用） */ false && (
+                    <QuickChatRuntimeSelector surface={surface} />
+                  )
+                }
+              </div>
+
+              <div className="message-input__controls-right">
+                {onPersonalizationClick && isEmptyState && (
+                  <button
+                    type="button"
+                    className="personalization-button"
+                    onClick={onPersonalizationClick}
+                    title={t(
+                      "quickChat.personalization.title",
+                      "告诉 Nolo 我的习惯",
+                    )}
+                    aria-label={t(
+                      "quickChat.personalization.title",
+                      "告诉 Nolo 我的习惯",
+                    )}
+                  >
+                    <LuSettings2 size={16} aria-hidden="true" />
+                    <span className="personalization-button-text">
+                      {t("quickChat.personalization.label", "告诉 Nolo 我的习惯")}
+                    </span>
+                  </button>
+                )}
+
+                {isLiveAudioOnly ? (
+                  <button
+                    type="button"
+                    disabled={isSending || !voiceProvider || !voiceAgentId}
+                    onClick={() =>
+                      void startQuickChat("", null, null, voiceAgentId)
+                    }
+                  >
+                    {voiceProvider
+                      ? t("liveVoice.start", "Start live voice")
+                      : t(
+                          "liveVoice.unsupported",
+                          "Live voice model not supported",
+                        )}
+                  </button>
+                ) : showVoiceInput ? (
+                  <VoiceInputButton
+                    onTranscribed={handleTranscribed}
+                    onSend={handleVoiceSend}
+                    className="voice-btn-in-send"
+                    iconSize={20}
+                  />
+                ) : (
+                  <SendButton
+                    onClick={startQuickChat}
+                    disabled={isSendDisabled}
+                    loading={isSending}
+                    testId="quick-chat-send"
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>

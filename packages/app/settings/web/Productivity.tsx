@@ -26,8 +26,9 @@ import {
   isCustomHotkeyModified,
   resolveEffectiveHotkeyBinding,
   type AppHotkeyId,
+  HOTKEY_GROUP_META,
+  HOTKEY_GROUP_ORDER,
   type CustomHotkeysRecord,
-  type HotkeyGroupId,
   type SendKeyMode,
 } from "app/settings/appHotkeysContract";
 import {
@@ -62,13 +63,6 @@ const SettingSection: React.FC<{
     <div className="section-content">{children}</div>
   </section>
 );
-
-const GROUP_ORDER: readonly HotkeyGroupId[] = [
-  "navigation",
-  "chat",
-  "document",
-  "sequences",
-];
 
 function ShortcutsEditorBody({
   customHotkeys,
@@ -207,19 +201,6 @@ function ShortcutsEditorBody({
 
   const hasAnyCustom = Object.keys(customHotkeys).length > 0;
 
-  const groupLabels: Record<HotkeyGroupId, string> = {
-    navigation: t(
-      "settings.productivity.shortcuts.groups.navigation",
-      "全局与导航",
-    ),
-    chat: t("settings.productivity.shortcuts.groups.chat", "对话与 AI"),
-    document: t("settings.productivity.shortcuts.groups.document", "文档编辑"),
-    sequences: t(
-      "settings.productivity.shortcuts.groups.sequences",
-      "双键极速跳转",
-    ),
-  };
-
   return (
     <div>
       <div className="productivity-shortcuts-toolbar">
@@ -263,14 +244,15 @@ function ShortcutsEditorBody({
       </div>
 
       <div className="productivity-group-stack">
-        {GROUP_ORDER.map((groupId) => {
+        {HOTKEY_GROUP_ORDER.map((groupId) => {
           const entries = APP_HOTKEY_CATALOG.filter(
             (item) => item.group === groupId,
           );
+          const groupMeta = HOTKEY_GROUP_META[groupId];
           return (
             <div key={groupId} className="productivity-group">
               <h3 className="productivity-group__title">
-                {groupLabels[groupId]}
+                {t(groupMeta.labelKey, groupMeta.defaultLabel)}
               </h3>
               <ul className="shortcut-list">
                 {groupId === "chat" && (
