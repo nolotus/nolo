@@ -55,7 +55,7 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
   const [tables, setTables] = useState<TableOption[]>(availableTables ?? []);
   const [selectedTableByAlias, setSelectedTableByAlias] = useState<Record<string, string>>({});
   const [sharedReadByAlias, setSharedReadByAlias] = useState<Record<string, boolean>>({});
-  const [visibility, setVisibility] = useState<{ access: string; listedIn: string; status: string } | null>(null);
+  const [visibility, setVisibility] = useState<{ access: string; listedIn: string; status: string; sourceAccess: "private" | "public" } | null>(null);
   const [publishReport, setPublishReport] = useState<{
     ready: boolean;
     issues: Array<{ code: string; severity: "blocker" | "warning"; message: string }>;
@@ -160,6 +160,7 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
           access: visJson.access ?? "private",
           listedIn: visJson.listedIn ?? "none",
           status: visJson.status ?? "running",
+          sourceAccess: visJson.sourceAccess === "public" ? "public" : "private",
         });
       }
       const checkJson = await checkRes.json().catch(() => null);
@@ -218,16 +219,18 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
     void fetchTables();
   }, [fetchTables]);
 
-  const handleUpdateVisibility = async (nextAccess: string, nextListedIn: string) => {
+  const handleUpdateVisibility = async (nextAccess: string, nextListedIn: string, nextSourceAccess?: "private" | "public") => {
     setSavingVisibility(true);
     setError(null);
     try {
       const safeListedIn = nextAccess === "public" ? nextListedIn : nextListedIn === "explore" ? "none" : nextListedIn;
+      const safeSourceAccess: "private" | "public" =
+        nextAccess === "public" ? (nextSourceAccess ?? visibility?.sourceAccess ?? "private") : "private";
       const res = await fetch(`${base}/api/apps/${encodeURIComponent(appId)}/visibility`, {
         method: "PATCH",
         credentials: "same-origin",
         headers: authHeaders(),
-        body: JSON.stringify({ access: nextAccess, listedIn: safeListedIn }),
+        body: JSON.stringify({ access: nextAccess, listedIn: safeListedIn, sourceAccess: safeSourceAccess }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) {
@@ -453,16 +456,28 @@ export const ResourceBindingsPanel: React.FC<ResourceBindingsPanelProps> = ({
             </div>
           )}
           {visibility.access === "public" && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
-              <input
-                type="checkbox"
-                data-app-explore-checkbox="true"
-                checked={visibility.listedIn === "explore"}
-                disabled={savingVisibility}
-                onChange={(e) => void handleUpdateVisibility("public", e.target.checked ? "explore" : "none")}
-              />
-              <span>在探索里展示</span>
-            </label>
+            <>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+                <input
+                  type="checkbox"
+                  data-app-explore-checkbox="true"
+                  checked={visibility.listedIn === "explore"}
+                  disabled={savingVisibility}
+                  onChange={(e) => void handleUpdateVisibility("public", e.target.checked ? "explore" : "none")}
+                />
+                <span>在探索里展示</span>
+              </label>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+                <input
+                  type="checkbox"
+                  data-app-source-access-checkbox="true"
+                  checked={visibility.sourceAccess === "public"}
+                  disabled={savingVisibility}
+                  onChange={(e) => void handleUpdateVisibility("public", visibility.listedIn, e.target.checked ? "public" : "private")}
+                />
+                <span>允许他人查看或二创源码（默认关闭）</span>
+              </label>
+            </>
           )}
           <div
             data-app-share-links-section="true"

@@ -1,8 +1,20 @@
 import { useRouteStylesheet } from "render/web/useRouteStylesheet";
 import { useUserPreference } from "app/settings/userPreferencesStore";
 // file: packages/app/pages/QuickChat.tsx
-import React, { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { viewTransitionStyle, QUICK_CHAT_COMPOSER_VT_NAME } from "app/viewTransitions";
+import React, {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  viewTransitionStyle,
+  QUICK_CHAT_COMPOSER_VT_NAME,
+} from "app/viewTransitions";
 import { TextField, TextArea } from "react-aria-components";
 import { useTranslation } from "app/i18n/react";
 import {
@@ -25,7 +37,7 @@ import { asTrimmedString } from "core/trimmedString";
 import { useNavigate } from "app/routing";
 import { AppRoutePaths } from "app/constants/routePaths";
 import { getIsDesktopApp } from "app/utils/env";
-import { toast } from "app/utils/toast"
+import { toast } from "app/utils/toast";
 import { read, selectOptionalEntities } from "database/dbSlice";
 // 只复用 accept 常量：占位 composer 的系统文件选择器必须与 runtime 的
 // FileUploadButton 允许同一批类型，列表在此单点维护，不复制。
@@ -45,6 +57,10 @@ import type {
 } from "./QuickChatRuntime";
 import { prewarmPageLoader } from "render/page/pageLoaderPreload";
 import { shouldDeferEnterForIme } from "app/utils/ime";
+import {
+  matchesSendKeyMode,
+  resolvePrimaryModPressed,
+} from "app/settings/appHotkeysContract";
 import { useSmoothTextareaHeight } from "app/hooks/useSmoothTextareaHeight";
 import * as stylex from "@stylexjs/stylex";
 import { chatInputCardStyles } from "chat/web/chatInputCardStyles";
@@ -65,7 +81,7 @@ export const isQuickChatChunkLoadError = (error: unknown): boolean => {
     /dynamically imported module/i.test(text) ||
     /Failed to fetch/i.test(text) ||
     /Importing a module script failed/i.test(text) ||
-    /import\(\)/i.test(text) && /failed/i.test(text)
+    (/import\(\)/i.test(text) && /failed/i.test(text))
   );
 };
 
@@ -79,14 +95,22 @@ const QUICK_CHAT_CHUNK_RELOAD_COOLDOWN_MS = 60_000;
  * 用 sessionStorage 冷却窗防 reload 死循环（部署彻底缺失时最多刷一次）。
  */
 export const shouldReloadForQuickChatChunk = (
-  storage: Pick<Storage, "getItem" | "setItem"> | null =
-    typeof sessionStorage !== "undefined" ? sessionStorage : null,
+  storage: Pick<
+    Storage,
+    "getItem" | "setItem"
+  > | null = typeof sessionStorage !== "undefined" ? sessionStorage : null,
   now: number = Date.now(),
 ): boolean => {
   if (!storage) return false;
   try {
-    const last = Number.parseInt(storage.getItem(QUICK_CHAT_CHUNK_RELOAD_KEY) ?? "", 10);
-    if (Number.isFinite(last) && now - last < QUICK_CHAT_CHUNK_RELOAD_COOLDOWN_MS) {
+    const last = Number.parseInt(
+      storage.getItem(QUICK_CHAT_CHUNK_RELOAD_KEY) ?? "",
+      10,
+    );
+    if (
+      Number.isFinite(last) &&
+      now - last < QUICK_CHAT_CHUNK_RELOAD_COOLDOWN_MS
+    ) {
       return false;
     }
     storage.setItem(QUICK_CHAT_CHUNK_RELOAD_KEY, String(now));
@@ -99,14 +123,15 @@ const QUICK_CHAT_IDLE_PRELOAD_TIMEOUT_MS = 500;
 const QUICK_CHAT_FALLBACK_PRELOAD_DELAY_MS = 250;
 const QUICK_CHAT_PERF_PREFIX = "[QuickChatPerf]";
 
-let quickChatPreloadPromise: Promise<PromiseSettledResult<unknown>[]> | null = null;
+let quickChatPreloadPromise: Promise<PromiseSettledResult<unknown>[]> | null =
+  null;
 let quickChatPreloadScheduled = false;
 let quickChatPreloadSettled = false;
 const quickChatRuntimeReadyCallbacks = new Set<() => void>();
 
 const logQuickChatPreloadStage = (
   stage: string,
-  details: Record<string, unknown> = {}
+  details: Record<string, unknown> = {},
 ) => {
   if (typeof window === "undefined") return;
   console.info(QUICK_CHAT_PERF_PREFIX, {
@@ -126,7 +151,7 @@ export const preloadQuickChatRuntimeDependencies = () => {
     ]);
     void quickChatPreloadPromise.then((results) => {
       const rejectedCount = results.filter(
-        (result: PromiseSettledResult<unknown>) => result.status === "rejected"
+        (result: PromiseSettledResult<unknown>) => result.status === "rejected",
       ).length;
       const runtimeRejected = results[0]?.status === "rejected";
       // Runtime chunk 挂了（典型：deploy 后旧 hash 被清理 → 404）时不发 ready
@@ -185,7 +210,7 @@ const scheduleQuickChatRuntimeDependencyPreload = (trigger: string) => {
   const idleWindow = window as typeof window & {
     requestIdleCallback?: (
       callback: () => void,
-      options?: { timeout?: number }
+      options?: { timeout?: number },
     ) => number;
     cancelIdleCallback?: (id: number) => void;
   };
@@ -201,7 +226,7 @@ const scheduleQuickChatRuntimeDependencyPreload = (trigger: string) => {
 
   const timeoutId = window.setTimeout(
     preload,
-    QUICK_CHAT_FALLBACK_PRELOAD_DELAY_MS
+    QUICK_CHAT_FALLBACK_PRELOAD_DELAY_MS,
   );
   return () => {
     window.clearTimeout(timeoutId);
@@ -235,7 +260,10 @@ class QuickChatChunkErrorBoundary extends React.Component<
   QuickChatChunkErrorBoundaryProps,
   QuickChatChunkErrorBoundaryState
 > {
-  state: QuickChatChunkErrorBoundaryState = { hasError: false, retriedOnce: false };
+  state: QuickChatChunkErrorBoundaryState = {
+    hasError: false,
+    retriedOnce: false,
+  };
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   static getDerivedStateFromError(): Partial<QuickChatChunkErrorBoundaryState> {
@@ -285,7 +313,10 @@ class QuickChatChunkErrorBoundary extends React.Component<
         return this.props.fallback;
       }
       return (
-        <div data-testid="quick-chat-chunk-error" className="quick-chat-chunk-error">
+        <div
+          data-testid="quick-chat-chunk-error"
+          className="quick-chat-chunk-error"
+        >
           {this.props.fallback}
           <button
             type="button"
@@ -301,7 +332,8 @@ class QuickChatChunkErrorBoundary extends React.Component<
   }
 }
 
-export type QuickChatSurface = "default" | "home-primary" | "space-home-compact";
+export type QuickChatSurface =
+  "default" | "home-primary" | "space-home-compact";
 
 interface QuickChatProps {
   beforeComposer?: React.ReactNode;
@@ -328,8 +360,13 @@ const QuickChat: React.FC<QuickChatProps> = ({
   useRouteStylesheet("quick-chat.css");
   const { t, i18n } = useTranslation();
   const dispatch = useAppDispatch();
-  const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
-  const defaultAgentPreference = useUserPreference((value) => value.defaultAgentId);
+  const defaultAgentId = useUserPreference((value) =>
+    selectResolvedDefaultAgentId(value.defaultAgentId),
+  );
+  const defaultAgentPreference = useUserPreference(
+    (value) => value.defaultAgentId,
+  );
+  const sendKeyMode = useUserPreference((value) => value.sendKeyMode);
   const preferredAgentName = useAppSelector((state) => {
     if (
       !defaultAgentPreference ||
@@ -338,7 +375,9 @@ const QuickChat: React.FC<QuickChatProps> = ({
     ) {
       return "";
     }
-    return asTrimmedString(selectOptionalEntities(state)?.[defaultAgentPreference]?.name);
+    return asTrimmedString(
+      selectOptionalEntities(state)?.[defaultAgentPreference]?.name,
+    );
   });
   const [isRuntimeActive, setRuntimeActive] = useState(false);
   const shellInteractedRef = useRef(false);
@@ -352,14 +391,15 @@ const QuickChat: React.FC<QuickChatProps> = ({
   const [draft, setDraft] = useState("");
   const [submission, setSubmission] = useState<QuickChatSubmission>();
   const prefillSeqRef = useRef(0);
-  const [prefillRequest, setPrefillRequest] = useState<QuickChatPrefillRequest | null>(null);
+  const [prefillRequest, setPrefillRequest] =
+    useState<QuickChatPrefillRequest | null>(null);
   const handlePrefillConsumed = useCallback(() => {
     setPrefillRequest(null);
   }, []);
   // React.lazy 缓存首个 rejected import promise：chunk 404 后必须换一个新的
   // lazy 组件实例重试，否则同一组件永远重抛同一个 rejection。
   const [runtimeComponent, setRuntimeComponent] = useState(
-    createQuickChatRuntimeComponent
+    createQuickChatRuntimeComponent,
   );
 
   const retryRuntimeChunk = useCallback(() => {
@@ -411,7 +451,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
       prewarmPageLoader();
       activateRuntime();
     },
-    [activateRuntime]
+    [activateRuntime],
   );
 
   /** 未登录暂存草稿时一并带回来的专职技能（登录往返恢复，消费一次）。 */
@@ -423,7 +463,7 @@ const QuickChat: React.FC<QuickChatProps> = ({
   // - `launch=create-app*`：当前选中 Agent + 内置 app-builder 技能。
   const launchSpecialist = useMemo(
     () => resolveQuickChatLaunchSpecialist(launch),
-    [launch]
+    [launch],
   );
   const hasLaunchedRef = useRef(false);
   const restoredPendingDraftRef = useRef(false);
@@ -458,7 +498,10 @@ const QuickChat: React.FC<QuickChatProps> = ({
   useEffect(() => {
     if (!launchSpecialist || hasLaunchedRef.current) return;
     hasLaunchedRef.current = true;
-    const prompt = t(launchSpecialist.promptKey, launchSpecialist.promptFallback);
+    const prompt = t(
+      launchSpecialist.promptKey,
+      launchSpecialist.promptFallback,
+    );
     handleChipClick({
       action: "specialist",
       skillSlug: launchSpecialist.skillSlug,
@@ -502,47 +545,63 @@ const QuickChat: React.FC<QuickChatProps> = ({
   // 占位 composer 选中的文件：在 runtime 挂载前一次性托管，挂载后经既有
   // handleQuickChatFileSelection 处理，避免「先点一次激活、再点一次才弹选择器」。
   const [pendingShellFiles, setPendingShellFiles] = useState<File[] | null>(
-    null
+    null,
   );
 
-  const handleShellFilesSelected = useCallback((files: File[]) => {
-    if (!files.length) return;
-    setPendingShellFiles(files);
-    activateRuntime();
-  }, [activateRuntime]);
+  const handleShellFilesSelected = useCallback(
+    (files: File[]) => {
+      if (!files.length) return;
+      setPendingShellFiles(files);
+      activateRuntime();
+    },
+    [activateRuntime],
+  );
 
   const handlePendingShellFilesConsumed = useCallback(() => {
     setPendingShellFiles(null);
   }, []);
 
-  const handleShellChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = event.target.value;
-    if (value.length) prewarmPageLoader();
-    setPrefillRequest(null);
-    setDraft(value);
-  }, []);
+  const handleShellChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const value = event.target.value;
+      if (value.length) prewarmPageLoader();
+      setPrefillRequest(null);
+      setDraft(value);
+    },
+    [],
+  );
 
-  const handleShellSubmit = useCallback((value?: string) => {
-    // 只接受文本：调用方若把 DOM 事件传进来（点击回调直接挂 onSubmit），
-    // 退回到当前草稿，避免 `value.trim is not a function`。
-    const text = typeof value === "string" ? value : draft;
-    if (!text.trim()) return;
-    setPrefillRequest(null);
-    setDraft(text);
-    setSubmission({ text, agentId: null });
-    prewarmPageLoader();
-    activateRuntime();
-  }, [activateRuntime, draft]);
+  const handleShellSubmit = useCallback(
+    (value?: string) => {
+      // 只接受文本：调用方若把 DOM 事件传进来（点击回调直接挂 onSubmit），
+      // 退回到当前草稿，避免 `value.trim is not a function`。
+      const text = typeof value === "string" ? value : draft;
+      if (!text.trim()) return;
+      setPrefillRequest(null);
+      setDraft(text);
+      setSubmission({ text, agentId: null });
+      prewarmPageLoader();
+      activateRuntime();
+    },
+    [activateRuntime, draft],
+  );
 
   const handleShellFocus = useCallback(() => {
     shellInteractedRef.current = true;
     void preloadQuickChatRuntimeDependencies();
   }, []);
 
-  const handleShellKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleShellKeyDown = (
+    event: React.KeyboardEvent<HTMLTextAreaElement>,
+  ) => {
     if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
+      matchesSendKeyMode({
+        key: event.key,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        modKey: resolvePrimaryModPressed(event),
+        sendKeyMode,
+      }) &&
       !shouldDeferEnterForIme({
         event,
         isComposing: isComposingRef.current,
@@ -592,12 +651,16 @@ const QuickChat: React.FC<QuickChatProps> = ({
       onFilesSelected={handleShellFilesSelected}
       onChange={handleShellChange}
       onKeyDown={handleShellKeyDown}
-      onCompositionStart={() => { isComposingRef.current = true; }}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
       onCompositionEnd={() => {
         isComposingRef.current = false;
         lastCompositionEndAtRef.current = Date.now();
       }}
-      onBlur={() => { isComposingRef.current = false; }}
+      onBlur={() => {
+        isComposingRef.current = false;
+      }}
       prefillRequest={prefillRequest}
       onPrefillConsumed={handlePrefillConsumed}
       quickChatMode={quickChatMode}
@@ -635,11 +698,20 @@ const QuickChat: React.FC<QuickChatProps> = ({
               quickChatMode={quickChatMode}
               onModeChange={handleModeChange}
             />
-          ) : shell}
+          ) : (
+            shell
+          )}
         </Suspense>
       </QuickChatChunkErrorBoundary>
-      {!isCompact && !isEmptyState && <QuickChatChips onChipClick={handleChipClick} showDownload={!isDesktopApp} />}
-      {!isCompact && isEmptyState && <QuickChatStarterCards onSelect={handleChipClick} />}
+      {!isCompact && !isEmptyState && (
+        <QuickChatChips
+          onChipClick={handleChipClick}
+          showDownload={!isDesktopApp}
+        />
+      )}
+      {!isCompact && isEmptyState && (
+        <QuickChatStarterCards onSelect={handleChipClick} />
+      )}
     </div>
   );
 };
@@ -700,7 +772,8 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
     useSmoothTextareaHeight({ value: draft });
   const lastPrefillIdRef = useRef<number>(0);
   useEffect(() => {
-    if (!prefillRequest || lastPrefillIdRef.current === prefillRequest.id) return;
+    if (!prefillRequest || lastPrefillIdRef.current === prefillRequest.id)
+      return;
     lastPrefillIdRef.current = prefillRequest.id;
     const el = composerAreaRef.current;
     if (el) {
@@ -724,7 +797,7 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
       event.target.value = "";
       if (files.length) onFilesSelected?.(files);
     },
-    [onFilesSelected]
+    [onFilesSelected],
   );
   // stylex.props() returns { className } which would clobber the handwritten
   // "quick-chat-box" hook class if spread after it; merge explicitly instead.
@@ -738,11 +811,19 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
     onSubmit();
   }, [disabled, onSubmit, onVoiceActivate]);
   return (
-    <div onFocus={onFocus} className="quick-chat-container" data-surface={surface} data-testid="quick-chat-shell" style={vtStyle}>
+    <div
+      onFocus={onFocus}
+      className="quick-chat-container"
+      data-surface={surface}
+      data-testid="quick-chat-shell"
+      style={vtStyle}
+    >
       <div
         data-hook="chat-esc-chat-input-card"
         {...cardStyleProps}
-        className={[cardStyleProps.className, "quick-chat-box"].filter(Boolean).join(" ")}
+        className={[cardStyleProps.className, "quick-chat-box"]
+          .filter(Boolean)
+          .join(" ")}
       >
         <TextField
           className="message-input__textarea-wrap"
@@ -787,7 +868,11 @@ const QuickChatShell: React.FC<QuickChatShellProps> = ({
               />
             )}
 
-            <QuickChatModeSelector mode={quickChatMode} onModeChange={onModeChange} surface={surface} />
+            <QuickChatModeSelector
+              mode={quickChatMode}
+              onModeChange={onModeChange}
+              surface={surface}
+            />
           </div>
 
           <div className="message-input__controls-right">
@@ -880,7 +965,7 @@ const QuickChatChips: React.FC<QuickChatChipsProps> = ({
         action: { action: "mcp" as const },
       },
     ],
-    [showDownload, t]
+    [showDownload, t],
   );
 
   return (
@@ -900,7 +985,6 @@ const QuickChatChips: React.FC<QuickChatChipsProps> = ({
   );
 };
 
-
 const QuickChatStarterCards: React.FC<{
   onSelect: (action: QuickChatChipAction) => void;
 }> = ({ onSelect }) => {
@@ -913,13 +997,16 @@ const QuickChatStarterCards: React.FC<{
         icon: <LuLayoutGrid size={16} aria-hidden="true" />,
         tag: t("quickChat.starterAppTag", "原生使用"),
         title: t("quickChat.starterAppTitle", "建第一个私有看板"),
-        desc: t("quickChat.starterAppDesc", "用自然语言直接建表并部署个人电费/开支看板，仅自己可见。"),
+        desc: t(
+          "quickChat.starterAppDesc",
+          "用自然语言直接建表并部署个人电费/开支看板，仅自己可见。",
+        ),
         action: {
           action: "specialist" as const,
           skillSlug: "nolo-app" as const,
           prompt: t(
             "quickChat.starterAppPrompt",
-            "帮我建一张家庭月度开支与电费记录表，再生成一个只有我能看的趋势看板并部署。"
+            "帮我建一张家庭月度开支与电费记录表，再生成一个只有我能看的趋势看板并部署。",
           ),
         },
       },
@@ -928,7 +1015,10 @@ const QuickChatStarterCards: React.FC<{
         icon: <LuPlug size={16} aria-hidden="true" />,
         tag: t("quickChat.starterMcpTag", "跨模型底座"),
         title: t("quickChat.starterMcpTitle", "接入你正在用的 AI"),
-        desc: t("quickChat.starterMcpDesc", "30 秒把 Nolo 的记忆、表格与微应用通过 MCP 连进 Gemini / Claude / Cursor。"),
+        desc: t(
+          "quickChat.starterMcpDesc",
+          "30 秒把 Nolo 的记忆、表格与微应用通过 MCP 连进 Gemini / Claude / Cursor。",
+        ),
         action: { action: "mcp" as const },
       },
       {
@@ -936,17 +1026,20 @@ const QuickChatStarterCards: React.FC<{
         icon: <LuBrain size={16} aria-hidden="true" />,
         tag: t("quickChat.starterMemoryTag", "长期沉淀"),
         title: t("quickChat.starterMemoryTitle", "写下第一条长期记忆"),
-        desc: t("quickChat.starterMemoryDesc", "记录你的职业、偏好与常用技术栈，以后无论换哪个模型都不用重头教。"),
+        desc: t(
+          "quickChat.starterMemoryDesc",
+          "记录你的职业、偏好与常用技术栈，以后无论换哪个模型都不用重头教。",
+        ),
         action: {
           action: "prefill" as const,
           prompt: t(
             "quickChat.starterMemoryPrompt",
-            "请帮我把以下个人背景和沟通偏好存入长期记忆，以后跨对话和外部 AI 都按这个标准配合我："
+            "请帮我把以下个人背景和沟通偏好存入长期记忆，以后跨对话和外部 AI 都按这个标准配合我：",
           ),
         },
       },
     ],
-    [t]
+    [t],
   );
 
   return (
@@ -962,7 +1055,9 @@ const QuickChatStarterCards: React.FC<{
             <span className="quick-chat-starter-card__icon">{card.icon}</span>
             <span className="quick-chat-starter-card__tag">{card.tag}</span>
           </div>
-          <strong className="quick-chat-starter-card__title">{card.title}</strong>
+          <strong className="quick-chat-starter-card__title">
+            {card.title}
+          </strong>
           <p className="quick-chat-starter-card__desc">{card.desc}</p>
         </button>
       ))}

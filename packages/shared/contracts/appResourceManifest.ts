@@ -18,8 +18,8 @@ export const APP_EGRESS_MAX_SECRETS_PER_ENDPOINT = 8;
 export const APP_EGRESS_MAX_TIMEOUT_MS = 15_000;
 const EGRESS_PUBLIC_HOSTNAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const EGRESS_IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-export const APP_MANIFEST_DESCRIPTION_MAX_LENGTH = 512;
-export const APP_MANIFEST_ALIAS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
+const APP_MANIFEST_DESCRIPTION_MAX_LENGTH = 512;
+const APP_MANIFEST_ALIAS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 
 const FORBIDDEN_ALIASES = new Set(["__proto__", "constructor", "prototype"]);
 

@@ -69,6 +69,10 @@ export type QueriedContentItem = {
   parentDialogId?: string;
   /** multi-agent: 该对话树的根对话裸 id */
   rootDialogId?: string;
+  /** 自动化运行对话的父自动化 dbKey，用于侧边栏折叠去噪 */
+  parentAutomationKey?: string;
+  triggerType?: string;
+  sidebarVisibility?: "visible" | "hidden";
 };
 
 export type MyContentListItem = QueriedContentItem | OwnedAppContentItem;
@@ -109,6 +113,9 @@ export type UserContentRecord = Partial<AppSummaryRecord> & {
   runtimeBinding?: { agentKey?: string } | null;
   parentDialogId?: string | null;
   rootDialogId?: string | null;
+  parentAutomationKey?: string | null;
+  triggerType?: string | null;
+  sidebarVisibility?: "visible" | "hidden" | null;
 };
 
 const normalizeText = (value: unknown): string => asTrimmedString(value);
@@ -413,6 +420,12 @@ export function buildMyContentItemsFromUserData(
             : undefined),
         parentDialogId: normalizeTrimmedOrUndefined(record.parentDialogId),
         rootDialogId: normalizeTrimmedOrUndefined(record.rootDialogId),
+        parentAutomationKey: normalizeTrimmedOrUndefined(record.parentAutomationKey),
+        triggerType: normalizeTrimmedOrUndefined(record.triggerType),
+        sidebarVisibility:
+          record.sidebarVisibility === "hidden" || record.sidebarVisibility === "visible"
+            ? record.sidebarVisibility
+            : undefined,
       },
     ];
   });

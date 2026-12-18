@@ -12,6 +12,13 @@ import { normalizeEnabledPromptSkills } from "ai/skills/userPromptSkillSlugs";
 import { normalizeEnabledSkills, resolveUserEnabledSkills } from "ai/skills/userSkills";
 import { normalizeSystemBuiltinSkills, resolveDefaultAgentIdSetting } from "./settingNormalizers";
 import { SYSTEM_DEFAULT_AGENT_ID } from "./settingTypes";
+import {
+  DEFAULT_SEND_KEY_MODE,
+  EMPTY_CUSTOM_HOTKEYS,
+  normalizeCustomHotkeysRecord,
+  type CustomHotkeysRecord,
+  type SendKeyMode,
+} from "./appHotkeysContract";
 
 export type QuickChatRuntimeTarget = Readonly<{
   kind: "server" | "machine";
@@ -71,11 +78,18 @@ const defaults = Object.freeze({
   editorTabSize: 2,
   editorFontFamily: "SF Mono, Monaco, Cascadia Code, Roboto Mono, monospace" as string,
   ocrModel: "google_document_ocr" as "none" | "google_document_ocr" | "olm_ocr",
+  sendKeyMode: DEFAULT_SEND_KEY_MODE as SendKeyMode,
+  customHotkeys: EMPTY_CUSTOM_HOTKEYS as CustomHotkeysRecord,
+  hotkeyHintsEnabled: true,
+  suspendCharacterKeys: false,
   developerModeEnabled: false,
   diagnosticModeEnabled: false,
 });
 
-export type UserPreferences = Widen<typeof defaults> & Readonly<AccountPolicy>;
+export type UserPreferences = Omit<Widen<typeof defaults>, "sendKeyMode" | "customHotkeys"> & {
+  readonly sendKeyMode: SendKeyMode;
+  readonly customHotkeys: CustomHotkeysRecord;
+} & Readonly<AccountPolicy>;
 export const DEFAULT_USER_PREFERENCES: UserPreferences = Object.freeze({ ...defaults, ...policyDefaults });
 export type UserPreferencePatch = Partial<UserPreferences>;
 export type EditorPreferences = Pick<UserPreferences, Extract<keyof UserPreferences, `editor${string}`>>;
@@ -120,6 +134,12 @@ export function pickUserPreferences(record: unknown): UserPreferencePatch {
         break;
       case "ocrModel":
         if (value === "none" || value === "olm_ocr" || value === "google_document_ocr") patch[key] = value;
+        break;
+      case "sendKeyMode":
+        if (value === "enter" || value === "mod+enter") patch[key] = value;
+        break;
+      case "customHotkeys":
+        if (value && typeof value === "object") patch[key] = normalizeCustomHotkeysRecord(value);
         break;
       case "editorShortcuts": {
         if (!value || typeof value !== "object" || Array.isArray(value)) break;
@@ -177,7 +197,12 @@ export function createUserPreferencesStore(initialPersist?: PersistPreferences) 
       const previous = snapshot[key as keyof UserPreferences];
       if (previous === value || (value && previous && typeof value === "object" && typeof previous === "object" &&
         Object.keys(previous).length === Object.keys(value).length &&
-        Object.entries(value).every(([name, item]) => Object.hasOwn(previous, name) && Reflect.get(previous, name) === item))) continue;
+        Object.entries(value).every(([name, item]) => {
+          if (!Object.hasOwn(previous, name)) return false;
+          const prevItem = Reflect.get(previous, name);
+          if (prevItem === item) return true;
+          return Array.isArray(prevItem) && Array.isArray(item) && prevItem.length === item.length && prevItem.every((x, i) => x === item[i]);
+        }))) continue;
       Object.assign(next, { [key]: value });
       changed = true;
     }
@@ -240,6 +265,10 @@ export function createUserPreferencesStore(initialPersist?: PersistPreferences) 
     updateEditor: (changes: Partial<EditorPreferences>) => update(changes),
     updateChatUi: (changes: Partial<ChatUiPreferences>) => update(changes),
     setOcrModel: (ocrModel: UserPreferences["ocrModel"]) => update({ ocrModel }),
+    setSendKeyMode: (sendKeyMode: SendKeyMode) => update({ sendKeyMode }),
+    setCustomHotkeys: (customHotkeys: CustomHotkeysRecord) => update({ customHotkeys: normalizeCustomHotkeysRecord(customHotkeys) }),
+    setHotkeyHintsEnabled: (hotkeyHintsEnabled: boolean) => update({ hotkeyHintsEnabled }),
+    setSuspendCharacterKeys: (suspendCharacterKeys: boolean) => update({ suspendCharacterKeys }),
     setDeveloperMode: (enabled: boolean) => update(enabled
       ? { developerModeEnabled: true }
       : { developerModeEnabled: false, diagnosticModeEnabled: false }),
@@ -282,6 +311,10 @@ export function useUserPreference<T>(select: (value: UserPreferences) => T): T {
 export const useChatUiPreferences = (): ChatUiPreferences => useUserPreference((value) => value);
 export const useEditorWordCountEnabled = () => useUserPreference((value) => value.editorWordCountEnabled);
 export const useOcrModel = () => useUserPreference((value) => value.ocrModel);
+export const useSendKeyMode = (): SendKeyMode => useUserPreference((value) => value.sendKeyMode);
+export const useCustomHotkeysPreference = (): CustomHotkeysRecord => useUserPreference((value) => value.customHotkeys);
+export const useHotkeyHintsEnabled = (): boolean => useUserPreference((value) => value.hotkeyHintsEnabled);
+export const useSuspendCharacterKeysPreference = (): boolean => useUserPreference((value) => value.suspendCharacterKeys);
 export const useCopyDiagnosticsEnabled = () => useUserPreference((value) =>
   value.developerModeEnabled && value.diagnosticModeEnabled);
 

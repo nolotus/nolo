@@ -160,9 +160,10 @@ export default {
         "playwright-core/*",
         "chromium-bidi",
         "chromium-bidi/*",
-        // classic-level loads a native .node prebuild via node-gyp-build.
-        // If Bun inlines it, the generated bundle can bake in the build
-        // machine's absolute node_modules path and fail after packaging.
+        // Desktop runs on built-in bun:sqlite; levelAuthorityStore.ts only
+        // lazy-loads "level" for non-desktop legacy paths. Keep both external
+        // so Bun never tries to inline optional LevelDB native bindings.
+        "level",
         "classic-level",
       ],
     },
@@ -174,19 +175,10 @@ export default {
       "src/views/browser/index.html": "browser-shell/index.html",
       // electrobun 2: copy keys/values may not escape the project root
       // (UnsafeOutputPath) and "../x" destinations are rejected outright.
-      // Everything that used to come from repo-root node_modules / workspace
-      // packages is staged by scripts/pre-build.ts into .generated/vendor/
-      // and copied from there. Workspace packages land under integrations/
+      // Workspace packages are staged by scripts/pre-build.ts into
+      // .generated/vendor/ and copied from there. They land under integrations/
       // (→ Resources/app/integrations) and post-wrap relocates them to the
       // v1-parity location (Resources/integrations, sibling of app/).
-      ".generated/vendor/node_modules/abstract-level": "node_modules/abstract-level",
-      ".generated/vendor/node_modules/classic-level": "node_modules/classic-level",
-      ".generated/vendor/node_modules/is-buffer": "node_modules/is-buffer",
-      ".generated/vendor/node_modules/level-supports": "node_modules/level-supports",
-      ".generated/vendor/node_modules/level-transcoder": "node_modules/level-transcoder",
-      ".generated/vendor/node_modules/maybe-combine-errors": "node_modules/maybe-combine-errors",
-      ".generated/vendor/node_modules/module-error": "node_modules/module-error",
-      ".generated/vendor/node_modules/node-gyp-build": "node_modules/node-gyp-build",
       // 目录名用 integrations/connector（而非 integrations/desktop-chrome-connector）：
       // 打包前缀下的条目路径会进发布 tarball 的 header；短目录名给 USTAR 的
       // prefix+name 拆分留足余量（解包器 fullFileName() 读 prefix(155)+name(100)，

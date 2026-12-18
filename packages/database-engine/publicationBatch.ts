@@ -17,6 +17,8 @@ import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
 import { bindNotificationsProjectionHandle } from "./notificationsProjection";
 import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
 import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
+import { bindChangeLogProjectionHandle } from "./changeLogProjection";
+import { bindTableRowProjectionHandle } from "./tableRowProjection";
 
 /** Fixed power-of-2 stripe count for per-backing fine-grained write locking. */
 export const PUBLICATION_LOCK_STRIPES = 64;
@@ -329,6 +331,8 @@ export function withPublicationBatch(store: AuthorityStore): AuthorityStore {
   bindNotificationsProjectionHandle(wrapped, store);
   bindDialogOwnerProjectionHandle(wrapped, store);
   bindAgentThreadProjectionHandle(wrapped, store);
+  bindChangeLogProjectionHandle(wrapped, store);
+  bindTableRowProjectionHandle(wrapped, store);
   wrappers.add(wrapped);
   return wrapped;
 }

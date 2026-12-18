@@ -1,6 +1,5 @@
 import { withTempDir } from "./codesign-local";
 import { readPayloadVersionInfo } from "./payload-version";
-import { pruneClassicLevelPrebuilds } from "./prune-native-prebuilds";
 import { extractWindowsTarball } from "./windows-tarball-extract";
 import { cp, mkdir, readdir } from "node:fs/promises";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -297,7 +296,6 @@ export const createWindowsInstallerArtifact = async ({
     // Do NOT run rcedit on bin/bun.exe: mutating PE resources invalidates Oven's
     // Authenticode signature and triggers ~7-8s Windows Defender cold-start scans.
     await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));
-    await pruneClassicLevelPrebuilds(payloadDir);
 
     const versionInfo = readPayloadVersionInfo(payloadDir);
     const version = asOptionalTrimmedString(versionInfo?.version) ?? "0.1.0";

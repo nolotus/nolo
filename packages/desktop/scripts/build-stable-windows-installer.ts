@@ -13,7 +13,6 @@ import {
   discoverStableWindowsUpstreamSet,
   stageStableWindowsUploadSet,
 } from "./stableWindowsUploadSet";
-import { pruneClassicLevelPrebuilds } from "./prune-native-prebuilds";
 import { extractWindowsTarball } from "./windows-tarball-extract";
 import {
   cpSync,
@@ -84,41 +83,10 @@ const desktopBunBuildExternals = [
   "playwright-core/*",
   "chromium-bidi",
   "chromium-bidi/*",
+  "level",
   "classic-level",
 ];
 const desktopRuntimeCopyEntries = [
-  {
-    source: join(repoRoot, "node_modules", "abstract-level"),
-    target: join("app", "node_modules", "abstract-level"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "classic-level"),
-    target: join("app", "node_modules", "classic-level"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "is-buffer"),
-    target: join("app", "node_modules", "is-buffer"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "level-supports"),
-    target: join("app", "node_modules", "level-supports"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "level-transcoder"),
-    target: join("app", "node_modules", "level-transcoder"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "maybe-combine-errors"),
-    target: join("app", "node_modules", "maybe-combine-errors"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "module-error"),
-    target: join("app", "node_modules", "module-error"),
-  },
-  {
-    source: join(repoRoot, "node_modules", "node-gyp-build"),
-    target: join("app", "node_modules", "node-gyp-build"),
-  },
   {
     source: join(repoRoot, "packages", "integrations", "x-reader"),
     target: join("integrations", "x-reader"),
@@ -548,7 +516,6 @@ async function recoverInstallerFromRawTar() {
       logRecoveryPayloadStructure(payloadDir);
       throw error;
     }
-    await pruneClassicLevelPrebuilds(payloadDir);
     // Do NOT run rcedit on bin/bun.exe: mutating PE resources invalidates Oven's
     // Authenticode signature and triggers ~7-8s Windows Defender cold-start scans.
     await applyWindowsExecutableIcon(join(payloadDir, "bin", "launcher.exe"));

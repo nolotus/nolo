@@ -1,8 +1,13 @@
 {
   "name": "nolo-cli",
-  "version": "0.263.0",
+  "version": "0.264.0",
   "type": "module",
   "description": "Agent-first terminal workspace for Nolo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nolotus/nolo.git",
+    "directory": "packages/cli"
+  },
   "engines": {
     "node": ">=22.13.0"
   },

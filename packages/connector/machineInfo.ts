@@ -1,5 +1,6 @@
 import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join, posix, resolve as resolvePath } from "node:path";
+import { dirname, join, posix } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { arch, freemem, hostname, homedir, loadavg, platform, totalmem } from "node:os";
 import { randomUUID } from "node:crypto";
 

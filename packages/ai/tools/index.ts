@@ -48,6 +48,8 @@ import {
   queryModelUsageFunctionSchema,
   queryUserGrowthReportFunc,
   queryUserGrowthReportFunctionSchema,
+  publishGrowthDigestFunc,
+  publishGrowthDigestFunctionSchema,
 } from "./modelUsageTools";
 
 // Agent 相关工具的 schema（用于 patch enum），具体定义移到 agentTools.ts
@@ -729,6 +731,22 @@ const baseToolDefinitions: ToolDefinition[] = [
       category: "统计",
     },
     behavior: "data",
+    uiGroup: "general",
+    capability: "general",
+    riskLevel: "low",
+    costLevel: "low",
+    defaultConsent: "auto",
+  },
+  {
+    id: "publishGrowthDigest",
+    schema: publishGrowthDigestFunctionSchema,
+    executor: publishGrowthDigestFunc,
+    description: {
+      name: "publishGrowthDigest",
+      description: "发布结构化 AI 增长日报到增长日报中心，仅异动时发送精简告警卡。",
+      category: "统计",
+    },
+    behavior: "action",
     uiGroup: "general",
     capability: "general",
     riskLevel: "low",

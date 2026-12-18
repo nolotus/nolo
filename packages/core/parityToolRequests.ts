@@ -94,9 +94,9 @@ export function buildParityToolSteps(
     }
 
     case "appVisibilityConfigure": {
-      const { appId, access, listedIn, status } = args;
+      const { appId, access, listedIn, status, sourceAccess } = args;
       const steps: ParityHttpStep[] = [];
-      if (access !== undefined || listedIn !== undefined || status !== undefined) {
+      if (access !== undefined || listedIn !== undefined || status !== undefined || sourceAccess !== undefined) {
         steps.push({
           method: "PATCH",
           path: `/api/apps/${enc(appId)}/visibility`,
@@ -104,6 +104,7 @@ export function buildParityToolSteps(
             ...(access !== undefined ? { access } : {}),
             ...(listedIn !== undefined ? { listedIn } : {}),
             ...(status !== undefined ? { appStatus: status } : {}),
+            ...(sourceAccess !== undefined ? { sourceAccess } : {}),
           },
         });
       }

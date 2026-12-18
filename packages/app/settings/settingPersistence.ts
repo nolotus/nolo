@@ -17,6 +17,7 @@ import {
   readUserPreferenceRegisterValue,
   type UserPreferenceRegisterRecord,
 } from "database/userPreferenceRegister";
+import { normalizeCustomHotkeysRecord, serializeCustomHotkeysForStorage } from "./appHotkeysContract";
 import { USER_PREFERENCE_KEYS, pickUserPreferences, type UserPreferencePatch } from "./userPreferencesStore";
 import { getSettingDbActionThunks } from "./dbActionThunks";
 import { withSettingsRecordSchema } from "./settingsRecord";
@@ -101,6 +102,11 @@ export const sanitizeStoredSettingsRecord = (
     "uiPluginsGeneration",
     ...LEGACY_DEVICE_SETTING_FIELDS,
   ]);
+  if (hasOwn(sanitizedSettings, "customHotkeys")) {
+    sanitizedSettings.customHotkeys = normalizeCustomHotkeysRecord(
+      sanitizedSettings.customHotkeys,
+    );
+  }
   return Object.keys(sanitizedSettings).length > 0 ? sanitizedSettings : null;
 };
 
@@ -138,6 +144,9 @@ export const hydrateStoredSettings = ({
     enabledPromptSkills: resolvedEnabledPromptSkills,
     ...(hasRecordEnabledSkills
       ? { enabledSkills: normalizeEnabledSkills(record.enabledSkills) }
+      : {}),
+    ...(hasOwn(record, "customHotkeys")
+      ? { customHotkeys: normalizeCustomHotkeysRecord(record.customHotkeys) }
       : {}),
     // 服务端独占字段：只读回显（缺失时沿用初始值 0，非法值按 0）
     ...(hasOwn(record, "autoApproveCredits")
@@ -203,10 +212,15 @@ export const buildSettingsPersistencePlan = ({
 }) => {
   const preferences = pickUserPreferences(changes);
   const normalizedChanges = { ...normalizeSettingChanges(changes), ...preferences };
-  const persistedChanges = {
+  const persistedChanges: Record<string, unknown> = {
     ...stripRegisterBackedFieldsFromSettingsWrite(normalizedChanges),
     ...preferences,
   };
+  if (hasOwn(preferences, "customHotkeys")) {
+    persistedChanges.customHotkeys = serializeCustomHotkeysForStorage(
+      preferences.customHotkeys,
+    );
+  }
   const previousDefaultAgentId =
     normalizeDefaultAgentIdSetting(currentSettings.defaultAgentId) ??
     SYSTEM_DEFAULT_AGENT_ID;

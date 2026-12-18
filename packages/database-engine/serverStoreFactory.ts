@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { isLevelLockError } from "core/db/levelLockError";
 import { asTrimmedLowercaseString } from "core/trimmedLowercaseString";
 import { withPublicationBatch } from "./publicationBatch";
 import type { AuthorityStore } from "./authorityStoreTypes";
@@ -15,6 +16,7 @@ import {
   splitAdaptiveLevelDbOptionsForOverlay,
   type AdaptiveLevelDbTuningEnv,
 } from "./levelDbAdaptiveTuning";
+import { migrateLegacyLevelDbToSqliteIfNeeded } from "./levelDbToSqliteMigrator";
 import { createMemoryAuthorityStore } from "./memoryAuthorityStore";
 import { wrapWithMigrationDeltaTap } from "./migrationDeltaTap";
 import {
@@ -49,6 +51,14 @@ import {
   attachAgentThreadProjection,
   bindAgentThreadProjectionHandle,
 } from "./agentThreadProjection";
+import {
+  attachChangeLogProjection,
+  bindChangeLogProjectionHandle,
+} from "./changeLogProjection";
+import {
+  attachTableRowProjection,
+  bindTableRowProjectionHandle,
+} from "./tableRowProjection";
 import { shouldOpenDatabase } from "core/runtimeRole";
 import { isShadowModeEnabled } from "core/shadowModeGuard";
 import { createOverlayAuthorityStore } from "./overlayAuthorityStore";
@@ -110,8 +120,11 @@ export function resolveEffectiveSysDbMode(
   dbPath: string,
   env: ServerStoreFactoryEnv | NodeJS.ProcessEnv = process.env,
 ): SysDbMode {
-  const sysDbPath = resolveSqliteFilePath(resolveSysDbPath(dbPath, env));
-  const hasNonEmptySysDb = hasNonEmptyFile(sysDbPath);
+  const rawSysDbPath = resolveSysDbPath(dbPath, env).replace(/\/+$/, "");
+  const sysDbPath = resolveSqliteFilePath(rawSysDbPath);
+  const hasLegacySysLevelDb =
+    sysDbPath !== rawSysDbPath && fs.existsSync(path.join(rawSysDbPath, "CURRENT"));
+  const hasNonEmptySysDb = hasNonEmptyFile(sysDbPath) || hasLegacySysLevelDb;
   const rawMode = env.NOLO_SYS_DB_MODE?.trim();
   const parsedMode = resolveSysDbMode(env);
 
@@ -120,7 +133,7 @@ export function resolveEffectiveSysDbMode(
   }
   if (parsedMode === "off" && hasNonEmptySysDb && !isShadowModeEnabled(env)) {
     throw new Error(
-      `SYS_DB_FAIL_CLOSED: 磁盘存在非空 sys.sqlite (${sysDbPath})，但 NOLO_SYS_DB_MODE=${rawMode} 显式关闭了 Type 1 路由；拒绝以孤立主库启动（如确需离线演练请设置 NOLO_SHADOW_MODE=1）`,
+      `SYS_DB_FAIL_CLOSED: 磁盘存在非空 sys 库 (${hasNonEmptyFile(sysDbPath) ? sysDbPath : rawSysDbPath})，但 NOLO_SYS_DB_MODE=${rawMode} 显式关闭了 Type 1 路由；拒绝以孤立主库启动（如确需离线演练请设置 NOLO_SHADOW_MODE=1）`,
     );
   }
   return parsedMode;
@@ -182,38 +195,93 @@ export function resolveSqliteFilePath(dbPath: string): string {
   return `${trimmed}.sqlite`;
 }
 
+type SqliteProjectionProfile = "none" | "state" | "sys";
+
+function createLegacyLevelDbAutoMigrateHook(
+  legacyLevelDbDir: string,
+): (targetSqlitePath: string) => Promise<void> {
+  return async (targetSqlitePath: string) => {
+    if (
+      fs.existsSync(targetSqlitePath) ||
+      !fs.existsSync(path.join(legacyLevelDbDir, "CURRENT"))
+    ) {
+      return;
+    }
+    try {
+      const result = await migrateLegacyLevelDbToSqliteIfNeeded({
+        sqliteDbPath: targetSqlitePath,
+        legacyLevelDbDir,
+      });
+      if (result.migrated) {
+        process.stderr.write(
+          `✅ 已自动将遗留 LevelDB (${legacyLevelDbDir}) 无损迁移至 SQLite (${targetSqlitePath}, ${result.entryCount} 条记录)，原目录已保留作只读备份。\n`,
+        );
+      }
+    } catch (cause) {
+      if (
+        isLevelLockError(cause) ||
+        (cause as { code?: unknown } | null)?.code === "LEVEL_LOCKED"
+      ) {
+        throw cause;
+      }
+      const err = new Error(
+        `LEGACY_LEVELDB_MIGRATION_FAILED: 检测到遗留 LevelDB (${legacyLevelDbDir}/CURRENT) 但自动迁移至 ${targetSqlitePath} 失败；已拒绝以空 SQLite 启动以防止遮蔽旧数据。请排查后重试或手动运行 bun scripts/migrate/migrateLevelDbToSqlite.ts。原因: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      ) as Error & { code: string };
+      err.code = "LEGACY_LEVELDB_MIGRATION_FAILED";
+      throw err;
+    }
+  };
+}
+
 function createSqliteBackedAuthorityStoreInternal(
   dbPath: string,
   options: SqliteAuthorityStoreOptions | undefined,
-  attachStateFts5Projections: boolean,
+  projectionProfile: SqliteProjectionProfile,
 ): AuthorityStore {
   const sqliteFilePath = resolveSqliteFilePath(dbPath);
   const trimmedDbPath = dbPath.replace(/\/+$/, "");
+  const shouldAutoMigrateLegacy =
+    sqliteFilePath !== trimmedDbPath &&
+    !options?.readonly &&
+    !options?.bulkLoadMode &&
+    !options?.onBeforeOpen;
   try {
     if (
-      sqliteFilePath !== trimmedDbPath &&
+      shouldAutoMigrateLegacy &&
       !fs.existsSync(sqliteFilePath) &&
       fs.existsSync(path.join(trimmedDbPath, "CURRENT"))
     ) {
       process.stderr.write(
         `⚠️ 检测到遗留 LevelDB 目录 (${trimmedDbPath}/CURRENT) 但尚未生成 ${sqliteFilePath}；` +
-          `当前将以空 SQLite 启动。如需迁移旧数据请运行 bun scripts/migrate/migrateLevelDbToSqlite.ts，` +
-          `或设置 NOLO_SERVER_AUTHORITY_DRIVER=level 临时回退。\n`,
+          `将在 open() 时自动执行纯 TS 无损迁移（失败将 Fail-Closed 拒绝建空库，如需回退可设置 NOLO_SERVER_AUTHORITY_DRIVER=level）。\n`,
       );
     }
   } catch {
     // Non-fatal diagnostic probe; never block store creation.
   }
   ensureServerDbDirectory(sqliteFilePath);
-  const store = createSqliteAuthorityStore(sqliteFilePath, options);
-  if (attachStateFts5Projections && typeof store.registerWriteProjection === "function") {
-    attachDialogMessageFts5Projection(store);
-    attachMemoryVNextFts5Projection(store);
-    attachDialogUnreadProjection(store);
-    attachTokenUsageProjection(store);
-    attachNotificationsProjection(store);
-    attachDialogOwnerProjection(store);
-    attachAgentThreadProjection(store);
+  const effectiveOptions: SqliteAuthorityStoreOptions | undefined = shouldAutoMigrateLegacy
+    ? {
+        ...options,
+        onBeforeOpen: createLegacyLevelDbAutoMigrateHook(trimmedDbPath),
+      }
+    : options;
+  const store = createSqliteAuthorityStore(sqliteFilePath, effectiveOptions);
+  if (typeof store.registerWriteProjection === "function") {
+    if (projectionProfile === "state") {
+      attachDialogMessageFts5Projection(store);
+      attachMemoryVNextFts5Projection(store);
+      attachDialogUnreadProjection(store);
+      attachTokenUsageProjection(store);
+      attachNotificationsProjection(store);
+      attachDialogOwnerProjection(store);
+      attachAgentThreadProjection(store);
+      attachChangeLogProjection(store);
+      attachTableRowProjection(store);
+    } else if (projectionProfile === "sys") {
+      attachTokenUsageProjection(store);
+    }
   }
   const fuse = resolveDiskSpaceFuseThresholds();
   const wrapped = withDiskSpaceWriteFuse(store, {
@@ -222,7 +290,7 @@ function createSqliteBackedAuthorityStoreInternal(
     minFreeRatio: fuse.minFreeRatio,
     disabled: fuse.disabled,
   });
-  if (attachStateFts5Projections) {
+  if (projectionProfile === "state") {
     bindDialogMessageFts5Handle(wrapped, store);
     bindMemoryVNextFts5Handle(wrapped, store);
     bindDialogUnreadProjectionHandle(wrapped, store);
@@ -230,6 +298,10 @@ function createSqliteBackedAuthorityStoreInternal(
     bindNotificationsProjectionHandle(wrapped, store);
     bindDialogOwnerProjectionHandle(wrapped, store);
     bindAgentThreadProjectionHandle(wrapped, store);
+    bindChangeLogProjectionHandle(wrapped, store);
+    bindTableRowProjectionHandle(wrapped, store);
+  } else if (projectionProfile === "sys") {
+    bindTokenUsageProjectionHandle(wrapped, store);
   }
   return wrapped;
 }
@@ -238,7 +310,7 @@ export function createSqliteBackedAuthorityStore(
   dbPath: string,
   options?: SqliteAuthorityStoreOptions,
 ): AuthorityStore {
-  return createSqliteBackedAuthorityStoreInternal(dbPath, options, false);
+  return createSqliteBackedAuthorityStoreInternal(dbPath, options, "none");
 }
 
 /**
@@ -382,7 +454,8 @@ export function createAuthorityStoreForDriver(
         return createOverlayAuthorityStore(readOnlyBase, deltaStore);
       }
 
-      const sysDbPath = resolveSqliteFilePath(resolveSysDbPath(dbPath, env));
+      const rawSysDbPath = resolveSysDbPath(dbPath, env);
+      const sysDbPath = resolveSqliteFilePath(rawSysDbPath);
       const sysDbMode = resolveEffectiveSysDbMode(dbPath, env);
       const exclusiveLock = resolveSqliteExclusiveLock(env);
       const stateStore = createSqliteBackedAuthorityStoreInternal(
@@ -392,15 +465,19 @@ export function createAuthorityStoreForDriver(
           pageSize: 8192,
           exclusiveLock,
         },
-        true,
+        "state",
       );
       if (sysDbMode !== "off") {
         ensureServerDbDirectory(sysDbPath);
-        const sysStore = createSqliteBackedAuthorityStore(sysDbPath, {
-          synchronous: "FULL",
-          pageSize: 4096,
-          exclusiveLock,
-        });
+        const sysStore = createSqliteBackedAuthorityStoreInternal(
+          rawSysDbPath,
+          {
+            synchronous: "FULL",
+            pageSize: 4096,
+            exclusiveLock,
+          },
+          "sys",
+        );
         process.stderr.write(
           `- Type 1 sys.sqlite 物理路由已启用 (mode=${sysDbMode}, path=${sysDbPath})\n`,
         );

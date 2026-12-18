@@ -7,6 +7,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useExclusiveEscapeOverlay } from "app/settings/hotkeyRuntimeBridge";
 import {
   dismissRunGraphAttention,
   hydrateRunGraphFromServer,
@@ -31,12 +32,21 @@ export type RunGraphAttentionEntryProps = {
   onSelectDialog?: (dialogId: string, runId: string) => void;
 };
 
-function matchesActiveDialog(uid: string, dialogId: string, activeRouteKey: string): boolean {
+function matchesActiveDialog(
+  uid: string,
+  dialogId: string,
+  activeRouteKey: string,
+): boolean {
   if (!dialogId || !activeRouteKey) return false;
-  return activeRouteKey === dialogId || activeRouteKey === `dialog-${uid}-${dialogId}`;
+  return (
+    activeRouteKey === dialogId ||
+    activeRouteKey === `dialog-${uid}-${dialogId}`
+  );
 }
 
-function formatAttentionSubtitle(reason?: ClientRunGraphAttentionReason): string {
+function formatAttentionSubtitle(
+  reason?: ClientRunGraphAttentionReason,
+): string {
   switch (reason) {
     case "failed":
       return "执行失败";
@@ -99,7 +109,13 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
     }
   }, [hasEntries, expanded]);
 
-  // Close popover on outside pointerdown or Escape key.
+  useExclusiveEscapeOverlay(
+    "run-graph-attention-popover",
+    expanded && hasEntries,
+    () => setExpanded(false),
+  );
+
+  // Close popover on outside pointerdown.
   useEffect(() => {
     if (!expanded || !hasEntries || typeof document === "undefined") return;
     const onPointerDown = (event: PointerEvent) => {
@@ -111,16 +127,9 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
         setExpanded(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setExpanded(false);
-      }
-    };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
     };
   }, [expanded, hasEntries]);
 
@@ -163,7 +172,10 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
     };
     hydrate(true);
     const onVis = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
         hydrate(false);
       }
     };
@@ -197,7 +209,10 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
     if (viewedTerminal.length > 0) {
       recordRunAttentionDismissed(
         uid,
-        viewedTerminal.map((node) => ({ runId: node.runId, updatedAt: node.updatedAt })),
+        viewedTerminal.map((node) => ({
+          runId: node.runId,
+          updatedAt: node.updatedAt,
+        })),
       );
       for (const node of viewedTerminal) {
         dismissRunGraphAttention(uid, node.runId);
@@ -208,7 +223,9 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
   const dismissSingle = useCallback(
     (node: ClientRunGraphNode) => {
       if (!uid) return;
-      recordRunAttentionDismissed(uid, [{ runId: node.runId, updatedAt: node.updatedAt }]);
+      recordRunAttentionDismissed(uid, [
+        { runId: node.runId, updatedAt: node.updatedAt },
+      ]);
       dismissRunGraphAttention(uid, node.runId);
       if (attentionCount <= 1 && runningCount === 0) {
         setExpanded(false);
@@ -220,7 +237,9 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
   const handleOpen = useCallback(
     (node: ClientRunGraphNode) => {
       if (node.needsAttention && uid) {
-        recordRunAttentionDismissed(uid, [{ runId: node.runId, updatedAt: node.updatedAt }]);
+        recordRunAttentionDismissed(uid, [
+          { runId: node.runId, updatedAt: node.updatedAt },
+        ]);
         dismissRunGraphAttention(uid, node.runId);
       }
       setExpanded(false);
@@ -233,7 +252,10 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
     if (!uid || attentionNodes.length === 0) return;
     recordRunAttentionDismissed(
       uid,
-      attentionNodes.map((node) => ({ runId: node.runId, updatedAt: node.updatedAt })),
+      attentionNodes.map((node) => ({
+        runId: node.runId,
+        updatedAt: node.updatedAt,
+      })),
     );
     for (const node of attentionNodes) {
       dismissRunGraphAttention(uid, node.runId);
@@ -302,16 +324,23 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
             </div>
           )}
           {attentionNodes.map((node) => {
-            const label = node.title || node.agentName || node.runId.slice(0, 8);
+            const label =
+              node.title || node.agentName || node.runId.slice(0, 8);
             return (
-              <div key={`attn-${node.runId}`} className="ChatSidebar__attention-item" data-tone="attention">
+              <div
+                key={`attn-${node.runId}`}
+                className="ChatSidebar__attention-item"
+                data-tone="attention"
+              >
                 <button
                   type="button"
                   title={label}
                   onClick={() => handleOpen(node)}
                   className="ChatSidebar__attention-item-main"
                 >
-                  <div className="ChatSidebar__attention-item-title">{label}</div>
+                  <div className="ChatSidebar__attention-item-title">
+                    {label}
+                  </div>
                   <div className="ChatSidebar__attention-item-sub">
                     {formatAttentionSubtitle(node.attentionReason)}
                   </div>
@@ -334,19 +363,28 @@ export const RunGraphAttentionEntry = memo(function RunGraphAttentionEntry({
             </div>
           )}
           {runningNodes.map((node) => {
-            const label = node.title || node.agentName || node.runId.slice(0, 8);
+            const label =
+              node.title || node.agentName || node.runId.slice(0, 8);
             return (
-              <div key={`run-${node.runId}`} className="ChatSidebar__attention-item" data-tone="running">
+              <div
+                key={`run-${node.runId}`}
+                className="ChatSidebar__attention-item"
+                data-tone="running"
+              >
                 <button
                   type="button"
                   title={label}
                   onClick={() => handleOpen(node)}
                   className="ChatSidebar__attention-item-main"
                 >
-                  <div className="ChatSidebar__attention-item-title">{label}</div>
+                  <div className="ChatSidebar__attention-item-title">
+                    {label}
+                  </div>
                   <div className="ChatSidebar__attention-item-sub">
                     {node.inFlight ? `正在执行 ${node.inFlight}` : "运行中"}
-                    {node.toolCallCount !== undefined ? ` · ${node.toolCallCount} tools` : ""}
+                    {node.toolCallCount !== undefined
+                      ? ` · ${node.toolCallCount} tools`
+                      : ""}
                   </div>
                 </button>
               </div>

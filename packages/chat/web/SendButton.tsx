@@ -3,13 +3,17 @@ import { messageInputStyles } from "./messageInputStyles";
 import { withLiteralClass } from "./withLiteralClass";
 import "./chatStylexEscapeHatch.css";
 import { ArrowUp as LuArrowUp, Loader as LuLoader } from "lucide-react";
-import { useActiveControllers, useRecoveredForegroundTurn } from "chat/dialog/dialogSlice";
+import {
+  useActiveControllers,
+  useRecoveredForegroundTurn,
+} from "chat/dialog/dialogSlice";
 import { useCurrentDialogConfig } from "chat/dialog/useCurrentDialogConfig";
 import { useHasStreamingMessage } from "chat/messages/messageSlice";
 import { useTranslation } from "app-contracts/i18n/react";
 import { toast } from "app-contracts/toast";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
+import { useRegisterAppHotkeyAction } from "app/settings/hotkeyRuntimeBridge";
 import { useStopCurrentForegroundTurn } from "./useStopCurrentForegroundTurn";
 
 interface SendButtonProps {
@@ -34,7 +38,9 @@ const SendButton: React.FC<SendButtonProps> = ({
   const activeControllers = useActiveControllers();
   const hasStreamingMessage = useHasStreamingMessage();
   const dialogConfig = useCurrentDialogConfig();
-  const recoveredForegroundTurn = useRecoveredForegroundTurn(dialogConfig?.dbKey);
+  const recoveredForegroundTurn = useRecoveredForegroundTurn(
+    dialogConfig?.dbKey,
+  );
   const canAbort =
     Object.keys(activeControllers).length > 0 ||
     hasStreamingMessage ||
@@ -59,30 +65,10 @@ const SendButton: React.FC<SendButtonProps> = ({
     toast.success(t("allMessagesAborted", "已停止生成"), { duration: 3000 });
   }, [stopCurrentForegroundTurn, t]);
 
-  // 全局 Escape 键快捷打断（无模态框时生效）
-  useEffect(() => {
-    if (!canAbort) return;
-
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const hasModal =
-        typeof document !== "undefined" &&
-        Boolean(
-          document.querySelector(
-            ".modal--open, .c-dialog, dialog[open], [role='dialog']"
-          )
-        );
-      if (hasModal) return;
-
-      e.preventDefault();
-      handleAbortAllMessages();
-    };
-
-    window.addEventListener("keydown", handleGlobalKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleGlobalKeyDown);
-    };
-  }, [canAbort, handleAbortAllMessages]);
+  // 全局 Escape 键快捷打断（由统一快捷键与 LIFO 独占浮层栈保护，浮层/弹窗开启时自动挂起）
+  useRegisterAppHotkeyAction("chat.stopGeneration", handleAbortAllMessages, {
+    enabled: canAbort,
+  });
 
   const handleClick = useCallback(() => {
     if (canAbort) {
@@ -145,13 +131,16 @@ const SendButton: React.FC<SendButtonProps> = ({
           : isLoading
             ? messageInputStyles.sendButtonLoading
             : messageInputStyles.sendMode,
-        isEffectivelyDisabled && messageInputStyles.sendButtonDisabled
+        isEffectivelyDisabled && messageInputStyles.sendButtonDisabled,
       )}
     >
       {canAbort ? (
         <div
           aria-hidden="true"
-          {...withLiteralClass("stop-indicator", messageInputStyles.stopIndicator)}
+          {...withLiteralClass(
+            "stop-indicator",
+            messageInputStyles.stopIndicator,
+          )}
         />
       ) : isLoading ? (
         <LuLoader
@@ -159,7 +148,10 @@ const SendButton: React.FC<SendButtonProps> = ({
           strokeWidth={1.8}
           data-hook="chat-esc-send-loading"
           aria-hidden="true"
-          {...withLiteralClass("send-loading-icon", messageInputStyles.sendLoadingIcon)}
+          {...withLiteralClass(
+            "send-loading-icon",
+            messageInputStyles.sendLoadingIcon,
+          )}
         />
       ) : (
         <LuArrowUp
@@ -170,7 +162,7 @@ const SendButton: React.FC<SendButtonProps> = ({
           {...withLiteralClass(
             `send-icon ${isAnimating ? "animating" : ""}`,
             messageInputStyles.sendIcon,
-            isAnimating && messageInputStyles.sendIconAnimating
+            isAnimating && messageInputStyles.sendIconAnimating,
           )}
         />
       )}

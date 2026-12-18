@@ -17,6 +17,7 @@ import {
 import { useLocation } from "app-contracts/routing";
 import { pinnedFirst, toTimestamp, type MyContentListItem } from "app/utils/myContentItems";
 import { parseDialogKey } from "database/dialogKey";
+import { filterAndDedupeSidebarAutomationRows } from "./sidebarAutomationFilter";
 import { useDialogEventTimestamps, useDialogStatuses } from "create/space/spaceDialogStore";
 import { isRoutableContentActive } from "create/space/contentKeyUtils";
 import { useCurrentSpaceId } from "create/space/spaceCurrentStore";
@@ -172,7 +173,7 @@ function WorkDialogGroupsExpanded({ items, userId, homeScope, onSelectHomeScope,
       if (!previous || updatedAt > previous.updatedAt) byKey.set(item.contentKey, { key: item.contentKey, updatedAt, item, shared: false });
     };
     items.forEach((item) => { if (!sessionTombstones.has(item.contentKey)) add(item); });
-    return [...byKey.values()].sort((a, b) => {
+    return filterAndDedupeSidebarAutomationRows([...byKey.values()]).sort((a, b) => {
       const pinnedOf = (row: { key: string; item: WorkRowSourceItem }): boolean =>
         Boolean(pinnedOfSourceItem(row.item) ?? pinnedByKey.get(row.key));
       const pinDiff = pinnedFirst({ pinned: pinnedOf(a) }, { pinned: pinnedOf(b) });

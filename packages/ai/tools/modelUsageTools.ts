@@ -124,6 +124,79 @@ export const queryUserGrowthReportFunctionSchema = {
   },
 };
 
+export const publishGrowthDigestFunctionSchema = {
+  name: "publishGrowthDigest",
+  description:
+    "将当日 AI 增长日报持久化到增长日报中心（sys:growth-digests）。仅当存在 warning/critical 异动或显式开启 notifyOnDigest 时发送精简告警卡片，避免日常长文刷屏通知中心。",
+  parameters: {
+    type: "object",
+    properties: {
+      dateKey: {
+        type: "string",
+        description: "日报日期，格式 YYYY-MM-DD。",
+      },
+      headline: {
+        type: "string",
+        description: "一句话核心结论（<=160 字符）。",
+      },
+      kpis: {
+        type: "object",
+        description: "核心增长指标快照。",
+        properties: {
+          totalUsers: { type: "number" },
+          activeToday: { type: "number" },
+          newToday: { type: "number" },
+          sevenDayActive: { type: "number" },
+          sevenDayActiveDelta: { type: "number" },
+          sevenDayNew: { type: "number" },
+          sevenDayNewDelta: { type: "number" },
+          d1ActivationRate: { type: ["number", "null"] },
+          d7RetentionRate: { type: ["number", "null"] },
+          proPassPurchasedToday: { type: "number" },
+        },
+        required: [
+          "totalUsers",
+          "activeToday",
+          "newToday",
+          "sevenDayActive",
+          "sevenDayActiveDelta",
+          "sevenDayNew",
+          "sevenDayNewDelta",
+          "d1ActivationRate",
+          "d7RetentionRate",
+        ],
+      },
+      anomalies: {
+        type: "array",
+        description: "可选：识别到的异动列表。",
+        items: {
+          type: "object",
+          properties: {
+            severity: { type: "string", enum: ["info", "warning", "critical"] },
+            title: { type: "string" },
+            detail: { type: "string" },
+          },
+          required: ["severity", "title", "detail"],
+        },
+      },
+      markdownBody: {
+        type: "string",
+        description: "完整 Markdown 归因分析与增长行动建议。",
+      },
+      automationId: {
+        type: "string",
+        description: "可选：产出该日报的自动化任务 ID。",
+      },
+      notifyOnDigest: {
+        type: "boolean",
+        description: "可选：无异常时是否仍发送精简通知卡片，默认 false。",
+      },
+    },
+    required: ["dateKey", "headline", "kpis", "markdownBody"],
+    additionalProperties: false,
+  },
+};
+
 export const createAgentAutomationFunctionSchema = {
   name: "createAgentAutomation",
   description: "创建长期 agent automation（cron/once/email 触发，email 过滤命中后启动后台 run）。",
@@ -284,6 +357,7 @@ const serverOnlyResult = (toolName: string) => ({
 
 export const queryModelUsageFunc = async () => serverOnlyResult("queryModelUsage");
 export const queryUserGrowthReportFunc = async () => serverOnlyResult("queryUserGrowthReport");
+export const publishGrowthDigestFunc = async () => serverOnlyResult("publishGrowthDigest");
 export const createAgentAutomationFunc = async () => serverOnlyResult("createAgentAutomation");
 export const updateAgentAutomationFunc = async () => serverOnlyResult("updateAgentAutomation");
 export const deleteAgentAutomationFunc = async () => serverOnlyResult("deleteAgentAutomation");

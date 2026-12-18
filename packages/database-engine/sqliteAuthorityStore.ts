@@ -74,6 +74,7 @@ export interface SqliteWriteProjection {
 }
 
 export interface SqliteAuthorityStore extends AuthorityStore {
+  readonly hasDedicatedWalReader?: boolean;
   del(key: string, options?: SqliteWriteDeleteOptions): Promise<void>;
   batchWrite(ops: readonly SqliteAuthorityBatchOperation[]): Promise<void>;
   registerWriteProjection(projection: SqliteWriteProjection): void;
@@ -81,6 +82,7 @@ export interface SqliteAuthorityStore extends AuthorityStore {
   runReadOnlyQuery<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T>;
   runWriteTransaction<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T>;
   vacuumInto(targetPath: string): Promise<void>;
+  optimize(options?: { forceFull?: boolean }): boolean;
 }
 
 export type SqliteDbAdapter = {
@@ -249,6 +251,11 @@ export type SqliteAuthorityStoreOptions = {
   projections?: readonly SqliteWriteProjection[];
   /** 可选底层 SQLite 适配器工厂覆盖（用于故障注入测试，零全局污染）。 */
   openAdapter?: (dbPath: string, opts: { readonly?: boolean }) => Promise<SqliteDbAdapter>;
+  /**
+   * 非只读、非内存、非 bulkLoad 模式下，在获取独占写锁和打开 SQLite 文件前调用的一次性异步钩子。
+   * 用于自托管/服务端在发现未迁移的遗留 LevelDB 目录时自动无损迁移并 Fail-Closed，防止空库遮蔽旧数据。
+   */
+  onBeforeOpen?: (dbPath: string) => Promise<void>;
 };
 
 const activeExclusiveLockPaths = new Set<string>();
@@ -429,14 +436,37 @@ export function releaseExclusiveLock(lockPath: string | undefined) {
 
 const DEFAULT_WAL_CHECKPOINT_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_WAL_WARN_BYTES = 256 * 1024 * 1024;
+const DEFAULT_READER_CACHE_SIZE_KIB = 4_000;
+const MAX_READER_MMAP_SIZE_BYTES = 64 * 1024 * 1024;
+const DEFAULT_ANALYSIS_LIMIT = 400;
 
 const BUSY_RETRY_MAX_ATTEMPTS = 6;
 
 function isSqliteBusyError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
-  if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED") return true;
+  if (
+    typeof code === "string" &&
+    (code === "SQLITE_BUSY" ||
+      code.startsWith("SQLITE_BUSY_") ||
+      code === "SQLITE_LOCKED" ||
+      code.startsWith("SQLITE_LOCKED_"))
+  ) {
+    return true;
+  }
   const msg = String((error as { message?: unknown } | null)?.message ?? error ?? "");
-  return /SQLITE_BUSY|database is locked/i.test(msg);
+  return /SQLITE_BUSY|SQLITE_LOCKED|database(?: table)? is locked/i.test(msg);
+}
+
+function isSqliteReadonlyError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (
+    typeof code === "string" &&
+    (code === "SQLITE_READONLY" || code.startsWith("SQLITE_READONLY_"))
+  ) {
+    return true;
+  }
+  const msg = String((error as { message?: unknown } | null)?.message ?? error ?? "");
+  return /SQLITE_READONLY|attempt to write a readonly database/i.test(msg);
 }
 
 async function runWithBusyRetry<T>(fn: () => T): Promise<T> {
@@ -507,12 +537,16 @@ export function createSqliteAuthorityStore(
   options: SqliteAuthorityStoreOptions = {},
 ): SqliteAuthorityStore {
   let db: SqliteDbAdapter | undefined;
+  let readerDb: SqliteDbAdapter | undefined;
   let projectionHandle: SqliteProjectionHandle | undefined;
+  let readerProjectionHandle: SqliteProjectionHandle | undefined;
   let isOpen = false;
+  let inWriteTransactionDepth = 0;
   let openingPromise: Promise<void> | undefined;
   let heldLockPath: string | undefined;
   let walCheckpointTimer: ReturnType<typeof setInterval> | undefined;
   let selectValueStmt: SqliteStatement<{ value: StoredValue }, [string]> | undefined;
+  let readerSelectValueStmt: SqliteStatement<{ value: StoredValue }, [string]> | undefined;
   let insertStmt: SqliteStatement<unknown, [string, StoredValue]> | undefined;
   let deleteStmt: SqliteStatement<unknown, [string]> | undefined;
   const activeFinalizers = new Set<() => void>();
@@ -625,28 +659,55 @@ export function createSqliteAuthorityStore(
         db!.exec(`PRAGMA synchronous = ${synchronous};`);
         db!.exec(`PRAGMA wal_autocheckpoint = ${walAutocheckpoint};`);
       }
+      db!.exec(`PRAGMA analysis_limit = ${DEFAULT_ANALYSIS_LIMIT};`);
       db!.exec(CREATE_TABLE_SQL);
       insertStmt = db!.query("INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)");
       deleteStmt = db!.query("DELETE FROM kv_store WHERE key = ?");
     }
-    const adapter = db!;
-    projectionHandle = {
-      exec(sql: string) {
-        adapter.exec(sql);
-      },
-      query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
-        return adapter.query<Row, Params>(sql);
-      },
-      prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
-        return adapter.prepare<Row, Params>(sql);
-      },
-    };
+    projectionHandle = createProjectionHandle(db!);
     if (!isReadonly) {
       for (const projection of projections) {
         projection.ensureSchema(projectionHandle);
       }
     }
     selectValueStmt = db!.query("SELECT value FROM kv_store WHERE key = ?");
+  };
+
+  const createProjectionHandle = (adapter: SqliteDbAdapter): SqliteProjectionHandle => ({
+    exec(sql: string) {
+      adapter.exec(sql);
+    },
+    query<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+      return adapter.query<Row, Params>(sql);
+    },
+    prepare<Row = Record<string, unknown>, Params extends readonly unknown[] = unknown[]>(sql: string) {
+      return adapter.prepare<Row, Params>(sql);
+    },
+  });
+
+  const configureReader = (reader: SqliteDbAdapter) => {
+    reader.exec("PRAGMA query_only = ON;");
+    reader.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+    reader.exec("PRAGMA temp_store = MEMORY;");
+    reader.exec(`PRAGMA cache_size = -${DEFAULT_READER_CACHE_SIZE_KIB};`);
+    const readerMmapBytes = Math.min(mmapSizeBytes, MAX_READER_MMAP_SIZE_BYTES);
+    if (readerMmapBytes > 0) {
+      reader.exec(`PRAGMA mmap_size = ${readerMmapBytes};`);
+    }
+    readerProjectionHandle = createProjectionHandle(reader);
+    readerSelectValueStmt = reader.query("SELECT value FROM kv_store WHERE key = ?");
+  };
+
+  const useDedicatedReader = (): boolean =>
+    readerDb !== undefined && inWriteTransactionDepth === 0;
+
+  const withWriteTxDepth = <T>(fn: () => T): T => {
+    inWriteTransactionDepth += 1;
+    try {
+      return fn();
+    } finally {
+      inWriteTransactionDepth -= 1;
+    }
   };
 
   const assertOpen = () => {
@@ -761,10 +822,16 @@ export function createSqliteAuthorityStore(
     get status() {
       return isOpen ? "open" : "closed";
     },
+    get hasDedicatedWalReader() {
+      return isOpen && readerDb !== undefined;
+    },
     async open() {
       if (isOpen) return;
       if (openingPromise) return openingPromise;
       const pending = (async () => {
+        if (!isReadonly && !isEphemeralPath && !isBulkLoad && options.onBeforeOpen) {
+          await options.onBeforeOpen(dbPath);
+        }
         if (!isReadonly && !isEphemeralPath) {
           mkdirSync(dirname(dbPath), { recursive: true });
         }
@@ -774,12 +841,29 @@ export function createSqliteAuthorityStore(
         try {
           db = await (options.openAdapter ?? openSqliteAdapter)(dbPath, { readonly: isReadonly });
           ensureTable();
+          if (!isReadonly && !isBulkLoad && !isEphemeralPath && !options.openAdapter) {
+            const jmRow = db.query<{ journal_mode?: unknown }>("PRAGMA journal_mode;").get();
+            if (String(jmRow?.journal_mode ?? "").toLowerCase() === "wal") {
+              readerDb = await openSqliteAdapter(dbPath, { readonly: true });
+              configureReader(readerDb);
+            }
+          }
           isOpen = true;
           if (!isReadonly && !isBulkLoad && walCheckpointIntervalMs > 0) {
             walCheckpointTimer = setInterval(runWalMaintenance, walCheckpointIntervalMs);
             walCheckpointTimer.unref?.();
           }
         } catch (err) {
+          if (readerDb) {
+            try {
+              readerDb.close(false);
+            } catch {
+              // ignore close error on failed open
+            }
+            readerDb = undefined;
+          }
+          readerSelectValueStmt = undefined;
+          readerProjectionHandle = undefined;
           if (db) {
             try {
               db.close(false);
@@ -788,6 +872,9 @@ export function createSqliteAuthorityStore(
             }
             db = undefined;
           }
+          selectValueStmt = undefined;
+          insertStmt = undefined;
+          deleteStmt = undefined;
           projectionHandle = undefined;
           releaseExclusiveLock(heldLockPath);
           heldLockPath = undefined;
@@ -817,9 +904,11 @@ export function createSqliteAuthorityStore(
         walCheckpointTimer = undefined;
       }
       selectValueStmt = undefined;
+      readerSelectValueStmt = undefined;
       insertStmt = undefined;
       deleteStmt = undefined;
       projectionHandle = undefined;
+      readerProjectionHandle = undefined;
       // Release any still-active iterator statements before WAL checkpoint & close
       // so stale read cursors cannot block TRUNCATE or fail db.close(false) with SQLITE_BUSY.
       for (const finalize of Array.from(activeFinalizers)) {
@@ -830,29 +919,55 @@ export function createSqliteAuthorityStore(
         }
       }
       activeFinalizers.clear();
+      let closeError: unknown;
       try {
+        if (readerDb) {
+          try {
+            readerDb.close(false);
+          } catch (err) {
+            closeError = err;
+          } finally {
+            readerDb = undefined;
+          }
+        }
         if (db) {
           if (!isReadonly && !isBulkLoad && !isEphemeralPath) {
             try {
-              // Avoid stalling shutdown for busyTimeoutMs when a readonly reader pins WAL.
+              // Avoid stalling shutdown for busyTimeoutMs when a readonly reader pins WAL
+              // or an external blue-green writer holds a write lock.
               if (busyTimeoutMs > 0) db.exec("PRAGMA busy_timeout = 0;");
+              try {
+                db.exec("PRAGMA optimize;");
+              } catch {
+                // Best-effort query-planner stats persistence on close; never block shutdown.
+              }
               db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
             } catch {
               // Best-effort flush on close; never block shutdown.
             }
           }
-          db.close(false);
-          db = undefined;
+          try {
+            db.close(false);
+          } catch (err) {
+            if (closeError === undefined) closeError = err;
+          } finally {
+            db = undefined;
+          }
         }
       } finally {
         isOpen = false;
+        inWriteTransactionDepth = 0;
         releaseExclusiveLock(heldLockPath);
         heldLockPath = undefined;
+      }
+      if (closeError !== undefined) {
+        throw closeError;
       }
     },
     async get(key: string): Promise<any> {
       assertOpen();
-      const row = await runWithBusyRetry(() => selectValueStmt!.get(key));
+      const stmt = useDedicatedReader() ? readerSelectValueStmt! : selectValueStmt!;
+      const row = await runWithBusyRetry(() => stmt.get(key));
       if (!row) {
         // 与 classic-level (level v9) 保持一致：缺失键返回 undefined，避免业务层
         // 未包裹 try/catch 的只读查询在切换驱动后意外抛出 500 NotFound。
@@ -882,27 +997,29 @@ export function createSqliteAuthorityStore(
         }
       }
 
-      const select = selectValueStmt!;
+      const useReader = useDedicatedReader();
+      const select = useReader ? readerSelectValueStmt! : selectValueStmt!;
+      const readBatchItem = (key: string): AuthorityBatchGetItem => {
+        const row = select.get(key);
+        if (!row) {
+          return { ok: false, error: { code: "NOT_FOUND", message: "Key not found" } };
+        }
+        try {
+          return { ok: true, value: decodeValue(row.value, key) };
+        } catch (error) {
+          if (isValueCorruptedError(error)) {
+            return {
+              ok: false,
+              error: { code: error.code, message: error.message },
+            };
+          }
+          throw error;
+        }
+      };
       const uniqueItems = await runWithBusyRetry(() =>
-        db!.transaction(() =>
-          uniqueKeys.map((key): AuthorityBatchGetItem => {
-            const row = select.get(key);
-            if (!row) {
-              return { ok: false, error: { code: "NOT_FOUND", message: "Key not found" } };
-            }
-            try {
-              return { ok: true, value: decodeValue(row.value, key) };
-            } catch (error) {
-              if (isValueCorruptedError(error)) {
-                return {
-                  ok: false,
-                  error: { code: error.code, message: error.message },
-                };
-              }
-              throw error;
-            }
-          }),
-        ),
+        useReader
+          ? readerDb!.transaction(() => uniqueKeys.map(readBatchItem))
+          : db!.transaction(() => uniqueKeys.map(readBatchItem)),
       );
 
       return keys.map((k) => uniqueItems[keyToIdx.get(k)!]!);
@@ -916,12 +1033,16 @@ export function createSqliteAuthorityStore(
       }
       const handle = projectionHandle!;
       await runWithBusyRetry(() =>
-        db!.transaction(() => {
-          insertStmt!.run(key, encoded);
-          for (const projection of projections) {
-            projection.onPut(handle, key, value);
-          }
-        }, true),
+        db!.transaction(
+          () =>
+            withWriteTxDepth(() => {
+              insertStmt!.run(key, encoded);
+              for (const projection of projections) {
+                projection.onPut(handle, key, value);
+              }
+            }),
+          true
+        ),
       );
     },
     async del(key: string, delOptions?: SqliteWriteDeleteOptions) {
@@ -934,12 +1055,16 @@ export function createSqliteAuthorityStore(
       const normalizedOpts =
         delOptions?.preserveFts5Index === true ? { preserveFts5Index: true } : undefined;
       await runWithBusyRetry(() =>
-        db!.transaction(() => {
-          deleteStmt!.run(key);
-          for (const projection of projections) {
-            projection.onDel(handle, key, normalizedOpts);
-          }
-        }, true),
+        db!.transaction(
+          () =>
+            withWriteTxDepth(() => {
+              deleteStmt!.run(key);
+              for (const projection of projections) {
+                projection.onDel(handle, key, normalizedOpts);
+              }
+            }),
+          true
+        ),
       );
     },
     registerWriteProjection(projection: SqliteWriteProjection): void {
@@ -953,24 +1078,28 @@ export function createSqliteAuthorityStore(
     },
     async runReadOnlyQuery<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T> {
       assertOpen();
-      const handle = projectionHandle!;
+      const handle = useDedicatedReader() ? readerProjectionHandle! : projectionHandle!;
       return runWithBusyRetry(() => fn(handle));
     },
     async runWriteTransaction<T>(fn: (db: SqliteProjectionHandle) => T): Promise<T> {
       assertWritable();
       const handle = projectionHandle!;
-      return runWithBusyRetry(() => db!.transaction(() => fn(handle), true));
+      return runWithBusyRetry(() => db!.transaction(() => withWriteTxDepth(() => fn(handle)), true));
     },
     async deleteProjectionScope(scope: string): Promise<void> {
       assertWritable();
       if (!scope || projections.length === 0) return;
       const handle = projectionHandle!;
       await runWithBusyRetry(() =>
-        db!.transaction(() => {
-          for (const projection of projections) {
-            projection.deleteByScope?.(handle, scope);
-          }
-        }, true),
+        db!.transaction(
+          () =>
+            withWriteTxDepth(() => {
+              for (const projection of projections) {
+                projection.deleteByScope?.(handle, scope);
+              }
+            }),
+          true
+        ),
       );
     },
     async vacuumInto(targetPath: string): Promise<void> {
@@ -992,23 +1121,74 @@ export function createSqliteAuthorityStore(
         }
       });
     },
+    optimize(optimizeOptions?: { forceFull?: boolean }): boolean {
+      if (!isOpen || !db || isReadonly || inWriteTransactionDepth > 0) {
+        return false;
+      }
+      const forceFull = optimizeOptions?.forceFull === true;
+      const shouldZeroBusyTimeout = busyTimeoutMs > 0;
+      if (shouldZeroBusyTimeout) {
+        try {
+          db.exec("PRAGMA busy_timeout = 0;");
+        } catch (err) {
+          if (isSqliteBusyError(err) || isSqliteReadonlyError(err)) {
+            return false;
+          }
+          throw err;
+        }
+      }
+      try {
+        if (forceFull) {
+          try {
+            db.exec("PRAGMA optimize=0x10002;");
+            return true;
+          } catch (err) {
+            if (isSqliteBusyError(err) || isSqliteReadonlyError(err)) {
+              return false;
+            }
+            // Fallback for older SQLite builds (< 3.46) that do not support the 0x10002 bitmask.
+            db.exec("PRAGMA optimize;");
+            return true;
+          }
+        }
+        db.exec("PRAGMA optimize;");
+        return true;
+      } catch (err) {
+        if (isSqliteBusyError(err) || isSqliteReadonlyError(err)) {
+          return false;
+        }
+        throw err;
+      } finally {
+        if (shouldZeroBusyTimeout) {
+          try {
+            db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+          } catch {
+            // Best-effort restore if connection faulted.
+          }
+        }
+      }
+    },
     async compareAndBatch(checks, ops) {
       assertWritable();
       return runWithBusyRetry(() =>
-        db!.transaction(() => {
-          const select = selectValueStmt!;
-          for (const [key, expected] of checks) {
-            const row = select.get(key);
-            if (!storedValueEqualsExpected(row?.value, expected)) return false;
-          }
-          applyOps(ops);
-          return true;
-        }, true),
+        db!.transaction(
+          () =>
+            withWriteTxDepth(() => {
+              const select = selectValueStmt!;
+              for (const [key, expected] of checks) {
+                const row = select.get(key);
+                if (!storedValueEqualsExpected(row?.value, expected)) return false;
+              }
+              applyOps(ops);
+              return true;
+            }),
+          true
+        ),
       );
     },
     async batchWrite(ops: readonly SqliteAuthorityBatchOperation[]) {
       assertWritable();
-      await runWithBusyRetry(() => db!.transaction(() => applyOps(ops), true));
+      await runWithBusyRetry(() => db!.transaction(() => withWriteTxDepth(() => applyOps(ops)), true));
     },
     createBatch(): AuthorityBatchWriter {
       const buffered: AuthorityBatchOperation[] = [];
@@ -1018,7 +1198,7 @@ export function createSqliteAuthorityStore(
         async write() {
           assertWritable();
           const ops = buffered.splice(0, buffered.length);
-          await runWithBusyRetry(() => db!.transaction(() => applyOps(ops), true));
+          await runWithBusyRetry(() => db!.transaction(() => withWriteTxDepth(() => applyOps(ops)), true));
         },
       };
     },
@@ -1081,7 +1261,8 @@ export function createSqliteAuthorityStore(
       const gen = (async function* (): AsyncIterableIterator<IteratorResult> {
         if (finalized) return;
         assertOpen();
-        stmt = db!.prepare(sql);
+        const targetDb = useDedicatedReader() ? readerDb! : db!;
+        stmt = targetDb.prepare(sql);
         activeFinalizers.add(finalizeStmt);
 
         // 有界分页（<= 1000 条）先一次性读出并释放读游标，防止调用方在 for-await 循环体内

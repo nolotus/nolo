@@ -81,6 +81,7 @@ type DialogRecordReader = {
   unreadAt?: unknown;
   deletedAt?: unknown;
   restoredAt?: unknown;
+  sidebarVisibility?: unknown;
 };
 
 export function isDialogUnreadCandidateKey(key: string): boolean {
@@ -134,6 +135,7 @@ export function extractDialogUnreadRow(
 
   const record = value as DialogRecordReader;
   if (isRecordDeletedOrTombstone(record)) return null;
+  if (record.sidebarVisibility === "hidden") return null;
 
   const unreadAt = record.unreadAt;
   if (typeof unreadAt !== "number" || !Number.isFinite(unreadAt) || unreadAt <= 0) {

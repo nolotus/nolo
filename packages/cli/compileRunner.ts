@@ -11,7 +11,6 @@
  *   NOLO_COMPILE_OUTFILE    - output binary path
  *   NOLO_COMPILE_TARGET     - optional target (e.g. "bun-linux-x64")
  *   NOLO_COMPILE_EXTERNAL   - JSON array of external specifiers
- *   NOLO_COMPILE_LEVEL_SHIM - optional absolute path to levelLazyShim.mjs
  *   NOLO_COMPILE_TSCONFIG   - absolute path to tsconfig.json
  */
 
@@ -20,7 +19,6 @@ async function main() {
   const outfile = process.env.NOLO_COMPILE_OUTFILE;
   const target = process.env.NOLO_COMPILE_TARGET;
   const externalJson = process.env.NOLO_COMPILE_EXTERNAL;
-  const levelShimPath = process.env.NOLO_COMPILE_LEVEL_SHIM;
   const tsconfig = process.env.NOLO_COMPILE_TSCONFIG;
 
   const mode = process.env.NOLO_COMPILE_MODE ?? "compile";
@@ -33,19 +31,6 @@ async function main() {
 
   const external = externalJson ? JSON.parse(externalJson) : [];
 
-  const plugins: Bun.BunPlugin[] = levelShimPath
-    ? [
-        {
-          name: "cli-compile-shims",
-          setup(build) {
-            build.onResolve({ filter: /^level$/ }, () => ({
-              path: levelShimPath,
-            }));
-          },
-        },
-      ]
-    : [];
-
   const result =
     mode === "bun-js"
       ? await Bun.build({
@@ -56,7 +41,6 @@ async function main() {
           minify: true,
           splitting: false,
           external,
-          plugins,
         })
       : await Bun.build({
           entrypoints: [entry],
@@ -65,7 +49,6 @@ async function main() {
             ? { target: target as Bun.Build.CompileTarget, outfile: outfile! }
             : { outfile: outfile! },
           external,
-          plugins,
         });
 
   if (!result.success) {

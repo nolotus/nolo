@@ -489,6 +489,7 @@ const AutomationsPage: React.FC = () => {
       : defaultNoloLabel;
     const adjustChatPath = buildAutomationAdjustChatPath(item, agentLabel);
     const lastDialogPath = resolveAppRelativePath(item.lastRunDialogUrl);
+    const boundDialogPath = resolveAppRelativePath(item.boundDialogUrl);
     const automationKey = currentUserId
       ? createKey(DataType.AGENT_AUTOMATION, currentUserId, item.automationId)
       : "";
@@ -516,6 +517,15 @@ const AutomationsPage: React.FC = () => {
                   {target.label}
                 </span>
               ) : null}
+              {item.sessionMode === "reuse_thread" ? (
+                <span className="AutomationsPage__badge">
+                  {t("automationsSessionModeReuseThread", "连续线程")}
+                </span>
+              ) : item.sessionMode === "headless" ? (
+                <span className="AutomationsPage__badge">
+                  {t("automationsSessionModeHeadless", "后台无打扰")}
+                </span>
+              ) : null}
             </div>
             {item.instruction ? (
               <button
@@ -528,6 +538,25 @@ const AutomationsPage: React.FC = () => {
               >
                 {item.instruction}
               </button>
+            ) : null}
+            {item.lastRunSummary ? (
+              <div className="AutomationsPage__outputSummary" data-hook="automation-output-summary">
+                <span className="AutomationsPage__outputSummaryLabel">
+                  {t("automationsLatestOutput", "最近产出")}
+                </span>
+                <span className="AutomationsPage__outputSummaryText">
+                  {item.lastRunSummary}
+                </span>
+                {item.sessionMode === "reuse_thread" && boundDialogPath ? (
+                  <Link
+                    to={boundDialogPath}
+                    className="AutomationsPage__outputSummaryLink"
+                    data-hook="automation-bound-thread-link"
+                  >
+                    {t("automationsOpenBoundThread", "打开连续线程")}
+                  </Link>
+                ) : null}
+              </div>
             ) : null}
           </div>
 

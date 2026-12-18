@@ -47,6 +47,7 @@ const AppSharePreview: React.FC<{ shared: SharedObject }> = ({ shared }) => {
     toSafeTimestamp(shared.updatedAt) ||
     toSafeTimestamp(shared.createdAt);
   const viewerIsOwner = isAppShareOwner(authorId, viewerId);
+  const isSourcePublic = data.sourceAccess === "public";
 
   return (
     <div className="AppSharePreview-root">
@@ -115,10 +116,15 @@ const AppSharePreview: React.FC<{ shared: SharedObject }> = ({ shared }) => {
 
           {runtimePath && (
             <p className="AppSharePreview-hint">
-              {t(
-                "appShare_openHint",
-                "应用会在新窗口里运行；也可以把应用链接发给 AI 参考公开源码或二创。"
-              )}{" "}
+              {isSourcePublic
+                ? t(
+                    "appShare_openHint",
+                    "应用会在新窗口里运行；也可以把应用链接发给 AI 参考公开源码或二创。"
+                  )
+                : t(
+                    "appShare_openHintPrivateSource",
+                    "应用会在新窗口里运行。"
+                  )}{" "}
               <a
                 className="AppSharePreview-retry"
                 href={runtimePath}

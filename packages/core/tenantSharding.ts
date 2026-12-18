@@ -271,6 +271,7 @@ const USERS_GLOBAL_NON_TENANT_SEGMENTS = new Set([
   "usage-report",
   "failure-report",
   "growth-report",
+  "growth-digests",
   "user-growth",
   "admin-usage-report",
   "admin-failure-report",

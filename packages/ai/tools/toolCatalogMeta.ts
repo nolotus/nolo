@@ -184,6 +184,12 @@ export const toolCatalogMeta: Record<string, ToolCatalogMetaEntry> = {
     "category": "统计",
     "uiGroup": "general"
   },
+  "publishGrowthDigest": {
+    "name": "publishGrowthDigest",
+    "description": "发布结构化 AI 增长日报到增长日报中心，仅异动时发送精简告警卡。",
+    "category": "统计",
+    "uiGroup": "general"
+  },
   "createAgentAutomation": {
     "name": "createAgentAutomation",
     "description": "创建由 agent 执行的 cron automation，可选择创建后立即试运行一次。",
@@ -815,7 +821,7 @@ export const toolCatalogMeta: Record<string, ToolCatalogMetaEntry> = {
   },
   "appVisibilityConfigure": {
     "name": "appVisibilityConfigure",
-    "description": "查看或更新应用可见性与发布预检报告。省略修改项即只读体检；传入任意项则更新并返回最新体检报告。",
+    "description": "查看或更新应用可见性（含源码公开 sourceAccess）与发布预检报告。省略修改项即只读体检；传入任意项则更新并返回最新体检报告。",
     "category": "应用部署",
     "uiGroup": "general"
   },

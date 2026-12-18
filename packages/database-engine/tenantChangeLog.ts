@@ -11,6 +11,7 @@ import { isLevelNotFoundError } from "core/db/levelNotFoundError";
 import type { AuthorityBatchGetItem, AuthorityBatchOperation, AuthorityIteratorOptions } from "./authorityStoreTypes";
 import { prefixRange } from "core/db/keys";
 import { readIteratorWindow, type NextvCapableIterator } from "./batchedIterator";
+import { getChangeLogProjectionHandle } from "./changeLogProjection";
 function isTombstoneValue(record: unknown): boolean {
   if (!record || typeof record !== "object") return false;
   const deletedAt = (record as Record<string, unknown>).deletedAt;
@@ -478,6 +479,25 @@ async function readStreamHeadFromStore(
       ? await getPersistedStreamEpoch(store as Pick<ChangeLogStore, "get">, kind, id)
       : 1;
   const prefix = changeStreamPrefix(kind, id);
+  const projectionHandle = getChangeLogProjectionHandle(store);
+  if (projectionHandle) {
+    try {
+      await projectionHandle.projection.ensureBackfilled(projectionHandle.store);
+      const latest = await projectionHandle.projection.getLatestEntry(
+        projectionHandle.store,
+        kind,
+        id,
+      );
+      if (!latest) {
+        return { seq: 0, epoch: persistedEpoch, persistedEpoch };
+      }
+      const seq = latest.valid && latest.ptrSeq !== null ? latest.ptrSeq : latest.seq;
+      const epoch = Math.max(latest.valid ? latest.epoch : 1, persistedEpoch);
+      return { seq, epoch, persistedEpoch };
+    } catch {
+      // Transparent fallback to KV iterator scan when projection is unready/readonly.
+    }
+  }
   let head: StreamHeadState | null = null;
   await readIteratorWindow(
     store.iterator({
@@ -528,6 +548,19 @@ export async function getLatestStreamSeq(
   const cached = lruGet(tracker.streamHeads, `${kind}:${id}`);
   if (cached) return cached.seq;
   const prefix = changeStreamPrefix(kind, id);
+  const projectionHandle = getChangeLogProjectionHandle(store);
+  if (projectionHandle) {
+    try {
+      await projectionHandle.projection.ensureBackfilled(projectionHandle.store);
+      return await projectionHandle.projection.getLatestSeq(
+        projectionHandle.store,
+        kind,
+        id,
+      );
+    } catch {
+      // Transparent fallback to KV iterator scan when projection is unready/readonly.
+    }
+  }
   let latestSeq = 0;
   await readIteratorWindow(
     store.iterator({
@@ -845,41 +878,90 @@ export async function scanTenantChanges(
     : await getPersistedStreamEpoch(store, params.kind, params.id);
   let maxEpoch = Math.max(params.epoch ?? 1, persistedEpoch);
 
-  await readIteratorWindow(
-    store.iterator({
-      gt: startExclusive,
-      lt: prefixRange(prefix).lt,
-      limit: limit + 1,
-      fillCache: false,
-    }) as any,
-    {
-      batchSize: Math.min(256, limit + 1),
-      onBatch: (chunk) => {
-        for (let i = 0; i < chunk.length; i++) {
-          if (scannedCount >= limit) {
-            hasMore = true;
-            return false;
-          }
-          scannedCount += 1;
-          const ptr = parsePointer(chunk[i]![1]);
-          if (!ptr) {
-            const keySeq = parseChangeSeqFromKey(String(chunk[i]![0]));
-            if (keySeq !== null && keySeq > latestSeq) {
-              latestSeq = keySeq;
-            }
-            continue;
-          }
-          if (ptr.s > latestSeq) {
-            latestSeq = ptr.s;
-            lastPtrEpoch = ptr.e;
-          }
-          if (ptr.e > maxEpoch) maxEpoch = ptr.e;
-          if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
-          rawPointers.push(ptr);
+  const projectionHandle = getChangeLogProjectionHandle(store);
+  let usedProjection = false;
+  if (projectionHandle) {
+    try {
+      await projectionHandle.projection.ensureBackfilled(projectionHandle.store);
+      const projectedRows = await projectionHandle.projection.queryEntriesAfterSeq(
+        projectionHandle.store,
+        params.kind,
+        params.id,
+        afterSeq,
+        limit + 1,
+      );
+      usedProjection = true;
+      for (let i = 0; i < projectedRows.length; i++) {
+        if (scannedCount >= limit) {
+          hasMore = true;
+          break;
         }
+        scannedCount += 1;
+        const row = projectedRows[i]!;
+        if (!row.valid || !row.pointer) {
+          if (row.seq > latestSeq) {
+            latestSeq = row.seq;
+          }
+          continue;
+        }
+        const ptr = row.pointer;
+        if (ptr.s > latestSeq) {
+          latestSeq = ptr.s;
+          lastPtrEpoch = ptr.e;
+        }
+        if (ptr.e > maxEpoch) maxEpoch = ptr.e;
+        if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
+        rawPointers.push(ptr);
+      }
+    } catch {
+      // Transparent fallback to KV iterator scan when projection is unready/readonly.
+      rawPointers.length = 0;
+      hasMore = false;
+      scannedCount = 0;
+      latestSeq = afterSeq;
+      lastPtrEpoch = 1;
+      maxEpoch = Math.max(params.epoch ?? 1, persistedEpoch);
+      usedProjection = false;
+    }
+  }
+
+  if (!usedProjection) {
+    await readIteratorWindow(
+      store.iterator({
+        gt: startExclusive,
+        lt: prefixRange(prefix).lt,
+        limit: limit + 1,
+        fillCache: false,
+      }) as any,
+      {
+        batchSize: Math.min(256, limit + 1),
+        onBatch: (chunk) => {
+          for (let i = 0; i < chunk.length; i++) {
+            if (scannedCount >= limit) {
+              hasMore = true;
+              return false;
+            }
+            scannedCount += 1;
+            const ptr = parsePointer(chunk[i]![1]);
+            if (!ptr) {
+              const keySeq = parseChangeSeqFromKey(String(chunk[i]![0]));
+              if (keySeq !== null && keySeq > latestSeq) {
+                latestSeq = keySeq;
+              }
+              continue;
+            }
+            if (ptr.s > latestSeq) {
+              latestSeq = ptr.s;
+              lastPtrEpoch = ptr.e;
+            }
+            if (ptr.e > maxEpoch) maxEpoch = ptr.e;
+            if (!isKeyAllowedInStream(ptr.k, params.kind, params.id)) continue;
+            rawPointers.push(ptr);
+          }
+        },
       },
-    },
-  );
+    );
+  }
   if (!cachedHead && !hasMore && (scannedCount > 0 || afterSeq === 0)) {
     mergeColdStreamHead(tracker, streamKey, {
       seq: scannedCount > 0 ? latestSeq : 0,

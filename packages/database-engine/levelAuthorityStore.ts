@@ -1,6 +1,21 @@
 import { authorityBacking, MAX_AUTHORITY_BATCH_GET_KEYS } from "./authorityStoreTypes";
 import { batchGetViaSingleGet } from "./batchedIterator";
-import { Level } from "level";
+import { createRequire } from "node:module";
+
+type LevelCtor = new (location: string, options: Record<string, unknown>) => unknown;
+let cachedLevelCtor: LevelCtor | null = null;
+
+function loadLevelCtor(): LevelCtor {
+  if (!cachedLevelCtor) {
+    const req = createRequire(import.meta.url);
+    const mod = req("level") as { Level?: LevelCtor };
+    if (typeof mod?.Level !== "function") {
+      throw new Error("LEVEL_PACKAGE_UNAVAILABLE: optional 'level' package is not installed");
+    }
+    cachedLevelCtor = mod.Level;
+  }
+  return cachedLevelCtor;
+}
 
 import type {
   AuthorityBatchGetItem,
@@ -72,7 +87,7 @@ export function createLevelAuthorityStore(
   openOptions?: LevelAuthorityStoreOptions,
 ): AuthorityStore {
   const levelDb: LevelLike = typeof source === "string"
-    ? (new Level<string, any>(source, {
+    ? (new (loadLevelCtor())(source, {
         valueEncoding: safeJsonEncoding,
         ...(openOptions?.cacheSize !== undefined ? { cacheSize: openOptions.cacheSize } : {}),
         ...(openOptions?.writeBufferSize !== undefined ? { writeBufferSize: openOptions.writeBufferSize } : {}),

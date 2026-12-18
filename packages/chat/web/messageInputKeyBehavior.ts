@@ -1,3 +1,9 @@
+import {
+  DEFAULT_SEND_KEY_MODE,
+  matchesSendKeyMode,
+  type SendKeyMode,
+} from "app/settings/appHotkeysContract";
+
 export type MessageInputKeyAction =
   | "none"
   | "suggestion-next"
@@ -10,12 +16,15 @@ export type MessageInputKeyAction =
  * Suggestion-surface-generic key decision for the composer textarea.
  * Arrow/Enter/Tab/Escape route to the unified suggestion actions while the
  * surface is open, regardless of whether the active provider is an agent
- * @mention or a slash command. IME-deferred Enter, modal ownership and the
- * mobile Enter behavior are unchanged.
+ * @mention or a slash command. IME-deferred Enter, modal ownership, mobile
+ * Enter behavior, and user `sendKeyMode` ("enter" vs "mod+enter") are unified here.
  */
 export const decideMessageInputKeyAction = ({
   key,
   shiftKey,
+  altKey = false,
+  modKey = false,
+  sendKeyMode = DEFAULT_SEND_KEY_MODE,
   isMobile,
   hasSuggestionMenu,
   shouldDeferEnterForIme,
@@ -23,6 +32,9 @@ export const decideMessageInputKeyAction = ({
 }: {
   key: string;
   shiftKey: boolean;
+  altKey?: boolean;
+  modKey?: boolean;
+  sendKeyMode?: SendKeyMode;
   isMobile: boolean;
   hasSuggestionMenu: boolean;
   shouldDeferEnterForIme: boolean;
@@ -57,7 +69,11 @@ export const decideMessageInputKeyAction = ({
     }
   }
 
-  if (!isMobile && key === "Enter" && !shiftKey && !shouldDeferEnterForIme) {
+  if (
+    !isMobile &&
+    !shouldDeferEnterForIme &&
+    matchesSendKeyMode({ key, shiftKey, altKey, modKey, sendKeyMode })
+  ) {
     return "send";
   }
 

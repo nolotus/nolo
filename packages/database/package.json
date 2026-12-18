@@ -9,7 +9,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "core": "workspace:core",
-    "level": "^10.0.0"
+    "core": "workspace:core"
   }
 }

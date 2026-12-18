@@ -1,4 +1,53 @@
 
+## 0.264.0 (2026-12-18)
+
+### Features
+
+* **desktop:** add cross-platform OS-as-SSOT autostart option (#1202) ([4e006c7](https://github.com/nolotus/bun-nolo/commit/4e006c7c2165afe23f3dfd9564feb5919b9d5777))
+* **release:** enforce disk-truth sys.sqlite auto-mount and blue-green capability parity (#1226) ([7515cce](https://github.com/nolotus/bun-nolo/commit/7515cce5076621c019c57831f12c8337d275ee7c))
+* **cli/tui:** scrollbar-free symmetric layout, redesigned tool display, restart fixes ([b09f5e1](https://github.com/nolotus/bun-nolo/commit/b09f5e15aaf1ac26dad4f65077dbaa1cf3a5de9c))
+* **memory:** add scope hard filter, low-signal short-circuit, TTL and decay scoring (#1247) ([641b000](https://github.com/nolotus/bun-nolo/commit/641b0001f19ca95b6ec42c3b798fc70d88d7d394))
+* **memory:** wire automatic allowedScopes across Web, CLI, Machine & query API (#1256) ([130277b](https://github.com/nolotus/bun-nolo/commit/130277b9945ef0ab31b2ecc9879b8dc751b6f918))
+* **memory:** expose scope and expiresAt in /api/memory/list projections (#1268) ([4c89d2f](https://github.com/nolotus/bun-nolo/commit/4c89d2f1c0d030dd469fbfd184bc46838ef9bd29))
+* **apps:** add nolo.space(alias).upload() with fail-closed Space write ACL (#1271) ([1e7223c](https://github.com/nolotus/bun-nolo/commit/1e7223cb404908efc7bd4e58873eb003252c3f99))
+* **notifications:** add batch mutations, structured agent_notice payload, and budget_exceeded fix (#1276) ([2aa3421](https://github.com/nolotus/bun-nolo/commit/2aa34213599449956f6c54825b57160282fd35a9))
+* **notifications:** upgrade inbox UI, subject rollup, batch actions, and bell popover (#1279) ([64a1de9](https://github.com/nolotus/bun-nolo/commit/64a1de91ea706e1810c28a7667b9e72be28aad52))
+* **automation:** add sessionMode reuse_thread/headless, sidebar de-noising & output summary (#1282) ([2ea6349](https://github.com/nolotus/bun-nolo/commit/2ea63492c98d04971ac22a93d956216e999e8f2a))
+* **growth:** add sys:growth-digests store, publishGrowthDigest tool & AI daily digest tab (#1285) ([5203e00](https://github.com/nolotus/bun-nolo/commit/5203e0095a287cb2f0e1d3a80fd35e887d57bbdf))
+* **apps:** add user secret vault and controlled egress proxy (#1281) ([f3fee6b](https://github.com/nolotus/bun-nolo/commit/f3fee6bd14b5e4a00e488b784422a2edfab207d4))
+* **mcp-outbound:** add space_upload_file tool for inline Space and personal uploads (#1287) ([8d1c66f](https://github.com/nolotus/bun-nolo/commit/8d1c66fc407704143a3e01b2963a187feff79544))
+* **mcp-outbound:** add space_create_upload_url two-stage direct upload (#1291) ([3c91a0e](https://github.com/nolotus/bun-nolo/commit/3c91a0e387adec98c562cdef1a68e12dbc7e13d9))
+* **database-engine:** auto-migrate legacy LevelDB on SQLite open and bind sysStore tokenUsageProjection (#1302) ([ca33c59](https://github.com/nolotus/bun-nolo/commit/ca33c59c7b42f1e8fb1c87b4837130002fddb6a2))
+* **managed-apps:** decouple app sourceAccess from public visibility (#1317) ([cab9a74](https://github.com/nolotus/bun-nolo/commit/cab9a74e93eb0000a0c95ed9e4a7f1a77904455b))
+* **shortcuts:** integrate TanStack Hotkeys 1.0 with layered scopes, recorder, and hint HUD (#1322) ([de931c7](https://github.com/nolotus/bun-nolo/commit/de931c7842340cb67d1dbe5a84299df8c42179b0))
+
+### Bug Fixes
+
+* **agent-runtime:** 工具使用纪律补包安装命令后台运行规则 ([590ab17](https://github.com/nolotus/bun-nolo/commit/590ab174b188ef782847dbc55d509ae0f2530d31))
+* **agent-runtime:** 补审查跟进项（pwsh TTL 重探、runtimeMachineId、内置 nolo 发现、清理文档） ([2d75c59](https://github.com/nolotus/bun-nolo/commit/2d75c598ff9890ff897f3230c26981815d04ebb1))
+* **cli/tui:** declare codeBlock and codeLabel on WrappedTranscriptRow (#1231) ([2cca056](https://github.com/nolotus/bun-nolo/commit/2cca0560079596857fb5c6a3d73f728ff88de746))
+* **cli/tui:** forward HostApprovalContext to awaitHostApproval in workspace renderer (#1239) ([adee298](https://github.com/nolotus/bun-nolo/commit/adee298c25bcead6e924cd7ead8d5686253e8770))
+* **cli:** restore thin in-grid TUI scrollbar glyphs ([b04b692](https://github.com/nolotus/bun-nolo/commit/b04b692639c7c2aff5f80aca9db3f330fa4f6ae2))
+* **cli:** redesign TUI scrollbar as invisible track with thin thumb ([f41441c](https://github.com/nolotus/bun-nolo/commit/f41441cf40cfa1bfe0899eb8c98baab6f4b4d1ea))
+* **memory:** treat legacy free-text value.scope as global in resolveStateScope (#1278) ([e69c482](https://github.com/nolotus/bun-nolo/commit/e69c482f904e6e4a83eab00b566dca59e21f9723))
+* **d16-track2:** SQLite WAL, ownership lock & storage broker SRE hardening (6 branches) (#1259) ([c1e2c3b](https://github.com/nolotus/bun-nolo/commit/c1e2c3b0973555584a30c94dd7be61d40c77f25b))
+* **d16-track5:** AI stream, agent-runtime, chat & 6-month memory scale hardening (14 branches) (#1262) ([e9fecc5](https://github.com/nolotus/bun-nolo/commit/e9fecc5c467f00fd33c0a357eaa57c7d56edcd98))
+* **d16-track3:** server handlers, MCP outbound & scheduler security hardening (13 branches) (#1260) ([a965a5d](https://github.com/nolotus/bun-nolo/commit/a965a5d252aaf891658f0c6c9d2d8f67acdfe470))
+* **d16-track4:** auth, identity, account, share & billing contract hardening (8 branches) (#1261) ([7b96ea3](https://github.com/nolotus/bun-nolo/commit/7b96ea3c34e54752fbf6dd8ff8e401b10bc582e2))
+* **d16-track7:** CLI UX hygiene, desktop, RN, theme/i18n & CI/DX hardening (12 branches) (#1264) ([cc7c317](https://github.com/nolotus/bun-nolo/commit/cc7c317f4783a9bf13d916606aaaddec2068635e))
+* **ai:** add client-side Valibot pre-flight validation to parityTools (#1289) ([63dc037](https://github.com/nolotus/bun-nolo/commit/63dc037ea7e6ed8fbd30011566429ba6f0350ed6))
+* **connector,mcp-outbound:** expose defaultWorkspacePath and fall back when default cwd is missing (#1293) ([c46e791](https://github.com/nolotus/bun-nolo/commit/c46e7918baa078e041fbdaadace4487b5ad39946))
+* **cli:** narrow cli-release-gate scope and fix CLI publish & test regressions ([946e8e0](https://github.com/nolotus/bun-nolo/commit/946e8e0201909ce278318dc8b95d032b7e791f46))
+* **cli:** keep cli-release-gate CLI-only and fix tool icon & summary routing tests ([cde8a2d](https://github.com/nolotus/bun-nolo/commit/cde8a2d71059d974f65e17dfe0ceb4207fc59ade))
+
+### Performance Improvements
+
+* **database-engine:** add dedicated WAL readonly reader connection in SqliteAuthorityStore (#1308) ([35a6f8b](https://github.com/nolotus/bun-nolo/commit/35a6f8b5b2790871dd53191d87dee38fcf31fad2))
+* **database-engine:** add WITHOUT ROWID ChangeLog SQLite projection (#1311) ([1ae8a2d](https://github.com/nolotus/bun-nolo/commit/1ae8a2db7db4c715932ff000e1ea6e72d08a6fb6))
+* **database-engine:** add WITHOUT ROWID TableRow SQLite composite projection (#1316) ([017c941](https://github.com/nolotus/bun-nolo/commit/017c9411d265a6cc44e3d5aaf384d4e722fedca9))
+* **database-engine:** add PRAGMA analysis_limit and non-blocking optimize() (#1320) ([276552c](https://github.com/nolotus/bun-nolo/commit/276552c1978b09dd68b63af50b570b32ac9a566d))
+
+
 ## 0.263.0 (2026-12-17)
 
 ### Features

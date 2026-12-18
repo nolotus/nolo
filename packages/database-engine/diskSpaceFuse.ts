@@ -25,6 +25,8 @@ import { bindTokenUsageProjectionHandle } from "./tokenUsageProjection";
 import { bindNotificationsProjectionHandle } from "./notificationsProjection";
 import { bindDialogOwnerProjectionHandle } from "./dialogOwnerProjection";
 import { bindAgentThreadProjectionHandle } from "./agentThreadProjection";
+import { bindChangeLogProjectionHandle } from "./changeLogProjection";
+import { bindTableRowProjectionHandle } from "./tableRowProjection";
 
 export const DEFAULT_MIN_FREE_BYTES = 512 * 1024 * 1024; // 512 MiB
 export const DEFAULT_MIN_FREE_RATIO = 0.05; // 5%
@@ -249,5 +251,7 @@ export function withDiskSpaceWriteFuse(
   bindNotificationsProjectionHandle(wrapped, store);
   bindDialogOwnerProjectionHandle(wrapped, store);
   bindAgentThreadProjectionHandle(wrapped, store);
+  bindChangeLogProjectionHandle(wrapped, store);
+  bindTableRowProjectionHandle(wrapped, store);
   return wrapped;
 }

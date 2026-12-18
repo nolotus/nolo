@@ -1,7 +1,13 @@
 import { useRuntimeSnapshot } from "app/stateViews/runtime";
 import { useUserPreference } from "app/settings/userPreferencesStore";
 // file: packages/app/pages/QuickChat.tsx
-import React, { useCallback, useRef, useMemo, useState, useEffect } from "react";
+import React, {
+  useCallback,
+  useRef,
+  useMemo,
+  useState,
+  useEffect,
+} from "react";
 import { TextField, TextArea } from "react-aria-components";
 import { useNavigate } from "app/routing";
 import {
@@ -9,7 +15,7 @@ import {
   viewTransitionStyle,
   QUICK_CHAT_COMPOSER_VT_NAME,
 } from "app/viewTransitions";
-import { toast } from "app/utils/toast"
+import { toast } from "app/utils/toast";
 import { useTranslation } from "app/i18n/react";
 import {
   useAccountSessionService,
@@ -17,7 +23,12 @@ import {
   useAppSelector,
 } from "app/store";
 import {
-  createDialog, type PendingFile, clearPendingAttachments, usePendingFiles, GLOBAL_DIALOG_RUNTIME_KEY, } from "chat/dialog/dialogSlice";
+  createDialog,
+  type PendingFile,
+  clearPendingAttachments,
+  usePendingFiles,
+  GLOBAL_DIALOG_RUNTIME_KEY,
+} from "chat/dialog/dialogSlice";
 import { buildDialogUrl } from "chat/dialog/dialogUrl";
 import { markRecentlyCreated } from "chat/web/sidebar/recentlyCreatedStore";
 import { sendFirstMessage } from "chat/messages/sendFirstMessage";
@@ -35,7 +46,10 @@ import { subscribeSpaceWorkspaces } from "chat/web/spaceWorkspaces";
 import { noloAgentId } from "core/init";
 import { asTrimmedString } from "core/trimmedString";
 import type { Agent } from "app/types";
-import { prewarmPageLoader, waitForPageLoader } from "render/page/pageLoaderPreload";
+import {
+  prewarmPageLoader,
+  waitForPageLoader,
+} from "render/page/pageLoaderPreload";
 import { useChatInput } from "chat/hooks/useChatInput";
 import { useFileDropZone } from "app/hooks/useFileDropZone";
 import { shouldDeferEnterForIme } from "app/utils/ime";
@@ -43,12 +57,14 @@ import { normalizeServerOrigin } from "core/serverOrigin";
 import { compactWorkspacePath } from "app/utils/compactWorkspacePath";
 import { read } from "database/dbSlice";
 import { fetchAccountProfile } from "identity/accountProfile";
-import {
-  selectSpaceById,
-} from "create/space/spaceCurrentSelectors";
+import { selectSpaceById } from "create/space/spaceCurrentSelectors";
 import { selectIdentityUserBalance } from "identity/selectors";
 import { useIdentity, useUserId } from "identity";
-import { useOcrModel } from "app/settings/userPreferencesStore";
+import { useOcrModel, useSendKeyMode } from "app/settings/userPreferencesStore";
+import {
+  matchesSendKeyMode,
+  resolvePrimaryModPressed,
+} from "app/settings/appHotkeysContract";
 import AttachmentsPreview from "chat/web/AttachmentsPreview";
 import { BrowseContextIndicator } from "chat/web/BrowseContextIndicator";
 import FileUploadButton from "chat/web/FileUploadButton";
@@ -96,10 +112,7 @@ const QUICK_CHAT_AGENT_TITLES: Record<string, string> = {
   [BUILTIN_NOLO_AGENT_KEY]: BUILTIN_NOLO_AGENT_NAME,
 };
 
-
-type QuickChatErrorKey =
-  | "createDialogFailed"
-  | "sendMessageFailed";
+type QuickChatErrorKey = "createDialogFailed" | "sendMessageFailed";
 
 const isAbortLikeError = (error: unknown) => {
   if (typeof error === "string") {
@@ -121,7 +134,8 @@ const isAbortLikeError = (error: unknown) => {
   return false;
 };
 
-export type QuickChatRuntimeSurface = "default" | "home-primary" | "space-home-compact";
+export type QuickChatRuntimeSurface =
+  "default" | "home-primary" | "space-home-compact";
 
 /**
  * 占位 composer 把 File[] 交给惰性挂载的 runtime 之前的一次性守卫：
@@ -131,7 +145,7 @@ export type QuickChatRuntimeSurface = "default" | "home-primary" | "space-home-c
  */
 export const takePendingQuickChatFiles = (
   pendingShellFiles: File[] | null | undefined,
-  consumedRef: { current: boolean }
+  consumedRef: { current: boolean },
 ): File[] | null => {
   if (consumedRef.current) return null;
   if (!pendingShellFiles || pendingShellFiles.length === 0) return null;
@@ -203,7 +217,9 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const [isSending, setIsSending] = useState(false);
-  const defaultAgentId = useUserPreference((value) => selectResolvedDefaultAgentId(value.defaultAgentId));
+  const defaultAgentId = useUserPreference((value) =>
+    selectResolvedDefaultAgentId(value.defaultAgentId),
+  );
   // 自动模式「模型层覆盖」agent：用户选择的收藏 agent，路由落到通用档时
   // 替换档位 agent 的 model 层并合并其技能；空字符串 = 不覆盖。
   const autoAgentId =
@@ -214,37 +230,44 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const shouldReadCurrentAgent =
     currentModeAgentId !== noloAgentId && !!currentModeAgentId;
   const { data: agent } = useFetchData<Agent>(
-    shouldReadCurrentAgent ? currentModeAgentId : null
+    shouldReadCurrentAgent ? currentModeAgentId : null,
   );
   const storeSpaceId = useCurrentSpaceId() || undefined;
   // Explicit route spaceId wins so first-render Redux lag cannot create an unscoped dialog.
   const currentSpaceId = spaceIdProp ?? storeSpaceId;
-  const currentSpace = useAppSelector((state) => selectSpaceById(state, currentSpaceId));
+  const currentSpace = useAppSelector((state) =>
+    selectSpaceById(state, currentSpaceId),
+  );
   const agentName =
     agent?.name || (currentModeAgentId === noloAgentId ? "nolo" : t("unknown"));
   // quick chat 无 dialogKey：附件的写入（useMessageInputFiles 的
   // effectiveDialogKey）与读取都显式用 GLOBAL bucket，不依赖
   // activeDialogKey 的隐式回退——刷新后两者必须同源，否则恢复的卡片
   // 会落进另一个 runtime 而渲染不出来。
-  const pendingFiles = usePendingFiles(GLOBAL_DIALOG_RUNTIME_KEY) as PendingFile[];
+  const pendingFiles = usePendingFiles(
+    GLOBAL_DIALOG_RUNTIME_KEY,
+  ) as PendingFile[];
   const currentUserId = useUserId();
   const { isInitialized: isIdentityInitialized } = useIdentity();
   const currentUserBalance = useAppSelector(selectIdentityUserBalance);
-  const { currentServer, currentToken: token } =
-    useRuntimeSnapshot();
+  const { currentServer, currentToken: token } = useRuntimeSnapshot();
   // Phase 5：余额刷新直连 auth/session，写入显式解析的 AccountSessionService。
   const accountSession = useAccountSessionService();
   const ocrModel = useOcrModel();
-  const quickChatRuntimeTarget = useUserPreference((value) => value.quickChatRuntimeTarget);
+  const quickChatRuntimeTarget = useUserPreference(
+    (value) => value.quickChatRuntimeTarget,
+  );
   const isComposingRef = useRef(false);
   const lastCompositionEndAtRef = useRef(0);
   const isStartingRef = useRef(false);
-  const consumedSubmissionRef = useRef<QuickChatSubmission | undefined>(undefined);
+  const consumedSubmissionRef = useRef<QuickChatSubmission | undefined>(
+    undefined,
+  );
   const currentUserBalanceRef = useRef(currentUserBalance);
   const balanceLoadPromiseRef = useRef<Promise<number> | null>(null);
   const initialAgentIdRef = useRef(initialAgentId);
   const pendingSpecialistSkillSlugRef = useRef<SpecialistSkillSlug | null>(
-    pendingSpecialistSkillSlug
+    pendingSpecialistSkillSlug,
   );
   const areaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -262,7 +285,6 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   React.useEffect(() => {
     currentUserBalanceRef.current = currentUserBalance;
   }, [currentUserBalance]);
-
 
   const {
     text,
@@ -294,7 +316,8 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       typeof window === "undefined" ||
       !(window as any).__NOLO_DESKTOP__ ||
       (window as any).__NOLO_DESKTOP_E2E__ !== true
-    ) return;
+    )
+      return;
     const handleDesktopE2eQuickChat = (event: Event) => {
       const detail = (event as CustomEvent<{ text?: unknown }>).detail;
       const nextText = asTrimmedString(detail?.text);
@@ -303,22 +326,24 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
         console.error("[QuickChat] e2e start failed", error);
       });
     };
-    window.addEventListener("nolo-desktop-e2e-quick-chat", handleDesktopE2eQuickChat);
+    window.addEventListener(
+      "nolo-desktop-e2e-quick-chat",
+      handleDesktopE2eQuickChat,
+    );
     return () => {
-      window.removeEventListener("nolo-desktop-e2e-quick-chat", handleDesktopE2eQuickChat);
+      window.removeEventListener(
+        "nolo-desktop-e2e-quick-chat",
+        handleDesktopE2eQuickChat,
+      );
     };
   }, []);
 
-  const {
-    isDragOver,
-    handleDragOver,
-    handleDragLeave,
-    handleDrop,
-  } = useFileDropZone(processFiles);
+  const { isDragOver, handleDragOver, handleDragLeave, handleDrop } =
+    useFileDropZone(processFiles);
 
-  const startQuickChatRef = useRef<
-    (overrideText?: string) => Promise<void>
-  >(async () => {});
+  const startQuickChatRef = useRef<(overrideText?: string) => Promise<void>>(
+    async () => {},
+  );
 
   const getErrorReason = useCallback(
     (error: unknown) => {
@@ -337,9 +362,11 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
         }
         return t("unknown");
       })();
-      return reason === "Rejected" ? t("sendFailMessage", "发送失败，请重试") : reason;
+      return reason === "Rejected"
+        ? t("sendFailMessage", "发送失败，请重试")
+        : reason;
     },
-    [t]
+    [t],
   );
 
   const notifyStartupError = useCallback(
@@ -347,7 +374,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
       console.error("[QuickChat] start failed", { stage: errorKey, error });
       toast.error(`${t(`quickChat.${errorKey}`)}: ${getErrorReason(error)}`);
     },
-    [getErrorReason, t]
+    [getErrorReason, t],
   );
 
   const ensureCurrentBalanceLoaded = useCallback(async () => {
@@ -394,350 +421,404 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
     return balanceLoadPromiseRef.current;
   }, [accountSession, currentServer, currentUserId, token]);
 
-  const startQuickChat = useCallback(async (
-    overrideText?: string,
-    overrideAgentId?: string | null,
-    overrideSpecialistSkillSlug?: SpecialistSkillSlug | null,
-    voiceAgentId?: string,
-  ) => {
-    const startedAt = getQuickChatPerfNow();
-    const trimmedText = (overrideText ?? text).trim();
-    // 入口携带的专职技能：本轮显式 override 优先；否则取登录往返恢复的一次性
-    // 草稿意图（未登录时保存、登录回 /chat 后由 QuickChat 读回并传进来）。
-    const requestedSpecialistSkillSlug = voiceAgentId ? null :
-      overrideSpecialistSkillSlug ?? pendingSpecialistSkillSlugRef.current ?? null;
-    if (
-      isStartingRef.current ||
-      isSending ||
-      // 媒体上传/建任务中：此时发送会丢掉还没生成的任务卡。
-      processingFileIds.size > 0 ||
-      hasInFlightMediaUpload() ||
-      (!voiceAgentId && !trimmedText && !imageFiles.size && !pendingFiles.length)
-    )
-      return;
-
-    // 未登录（有会话服务但无用户）：不发请求，保存草稿并跳登录，登录后回 /chat。
-    // 会话初始化期间 currentUserId 暂为空，此时不能把已登录用户误判为未登录。
-    if (accountSession && isIdentityInitialized && !currentUserId) {
-      // 把「这一轮要挂哪个内置专职技能」一起暂存，否则登录回来变成普通对话。
-      savePendingQuickChatDraft(trimmedText, requestedSpecialistSkillSlug);
-      navigate("/login?returnTo=%2Fchat");
-      return;
-    }
-
-    if (surface === "home-primary") prewarmPageLoader();
-    isStartingRef.current = true;
-    setIsSending(true);
-    logQuickChatPerf("start", startedAt, {
-      hasText: !!trimmedText,
-      imageCount: imageFiles.size,
-      pendingFileCount: pendingFiles.length,
-    });
-    QUICK_CHAT_DEBUG && console.group("[QuickChatTrace] startQuickChat enter");
-    QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] startQuickChat input", {
-      trimmedTextLength: trimmedText.length,
-      imageFilesSize: imageFiles.size,
-      pendingFilesLength: pendingFiles.length,
-      hasImages: imageFiles.size > 0 || pendingFiles.length > 0,
-      quickChatMode,
-    });
-
-    try {
-      try {
-        QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] ensureCurrentBalanceLoaded ...");
-        await ensureCurrentBalanceLoaded();
-        QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] ensureCurrentBalanceLoaded done");
-      } catch (error) {
-        QUICK_CHAT_DEBUG && console.warn("[QuickChatTrace] ensureCurrentBalanceLoaded failed", error);
-        notifyStartupError("sendMessageFailed", error);
-        QUICK_CHAT_DEBUG && console.groupEnd();
+  const startQuickChat = useCallback(
+    async (
+      overrideText?: string,
+      overrideAgentId?: string | null,
+      overrideSpecialistSkillSlug?: SpecialistSkillSlug | null,
+      voiceAgentId?: string,
+    ) => {
+      const startedAt = getQuickChatPerfNow();
+      const trimmedText = (overrideText ?? text).trim();
+      // 入口携带的专职技能：本轮显式 override 优先；否则取登录往返恢复的一次性
+      // 草稿意图（未登录时保存、登录回 /chat 后由 QuickChat 读回并传进来）。
+      const requestedSpecialistSkillSlug = voiceAgentId
+        ? null
+        : (overrideSpecialistSkillSlug ??
+          pendingSpecialistSkillSlugRef.current ??
+          null);
+      if (
+        isStartingRef.current ||
+        isSending ||
+        // 媒体上传/建任务中：此时发送会丢掉还没生成的任务卡。
+        processingFileIds.size > 0 ||
+        hasInFlightMediaUpload() ||
+        (!voiceAgentId &&
+          !trimmedText &&
+          !imageFiles.size &&
+          !pendingFiles.length)
+      )
         return;
-      }
-      const filesArray = Array.from(imageFiles.values());
-      const hasImages = filesArray.length > 0 || pendingFiles.length > 0;
-      const firstMessageText = buildQuickChatFirstMessageText(trimmedText, hasImages);
-      const specialistAgentId = overrideAgentId ?? initialAgentIdRef.current;
-      const specialistLaunch = requestedSpecialistSkillSlug
-        ? buildQuickChatSpecialistLaunchArgs({
-            skillSlug: requestedSpecialistSkillSlug,
-            userId: currentUserId,
-          })
-        : undefined;
-      // 专职直达入口优先；其次首页选中的 agent（autoAgentId）；兜底走默认 agent（内置 nolo 本体）。
-      const selectedAgentId = voiceAgentId || specialistAgentId || autoAgentId;
-      const resolvedAgent = selectedAgentId
-        ? { agentKey: selectedAgentId }
-        : await resolveQuickChatAgentKey();
-      const effectiveAgentId = resolvedAgent.agentKey || defaultAgentId;
-      const dialogTitle =
-        QUICK_CHAT_AGENT_TITLES[effectiveAgentId] ??
-        formatQuickChatDialogTitle(autoOverrideAgent?.name || agentName);
-      QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] routing", {
-        hasImages,
-        effectiveAgentId,
-        dialogTitle,
-        defaultAgentId,
-      });
 
-      let dialogKey = "";
-      let dialogSpaceId: string | null = null;
-
-      try {
-        const dialogAgentMode = selectedAgentId ? "fixed" : "auto";
-
-        const targetOrigin = normalizeServerOrigin(
-          quickChatRuntimeTarget?.serverOrigin,
-        );
-        const currentOrigin = normalizeServerOrigin(currentServer);
-        const isServerOriginMatched =
-          !targetOrigin || !currentOrigin || targetOrigin === currentOrigin;
-
-        const isUserSelectedMachine =
-          quickChatRuntimeTarget?.kind === "machine" &&
-          Boolean(quickChatRuntimeTarget.machineId) &&
-          isServerOriginMatched;
-
-        // 只有用户显式选定了远程机器时才构建并下发 runtimeBinding；
-        // 默认情况下保持 undefined，绝不向自动模式对话写入任何虚假的绑卡对象，
-        // 确保首页自动模式对话维持原生的动态路由与流式调度，彻底杜绝空响应。
-        const runtimeBinding: DialogRuntimeBinding | undefined = isUserSelectedMachine
-          ? {
-              version: 1,
-              controller: "request",
-              agentKey: effectiveAgentId || "",
-              runtimeAnchorDialogId: "",
-              target: {
-                kind: "machine",
-                machineId: quickChatRuntimeTarget!.machineId!,
-                serverOrigin: targetOrigin || currentOrigin,
-                source: "user",
-                selectedAt: Date.now(),
-              } as unknown as DialogRuntimeTargetSelection,
-            }
-          : undefined;
-
-        QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] createDialog dispatch", {
-          agentMode: dialogAgentMode,
-          agentKeys: selectedAgentId ? [effectiveAgentId] : [],
-          spaceId: currentSpaceId,
-          title: dialogTitle,
-          ...(runtimeBinding ? { runtimeBinding } : {}),
-        });
-        const result = await dispatch(
-          createDialog({
-            agentMode: dialogAgentMode,
-            agentKeys: selectedAgentId ? [effectiveAgentId] : [],
-            skipGreeting: true,
-            skipAgentConfigRead: true,
-            optimisticReturnBeforeWrite: !voiceAgentId,
-            spaceId: currentSpaceId,
-            title: dialogTitle,
-            ...(specialistLaunch?.extraReferences?.length
-              ? { extraReferences: specialistLaunch.extraReferences }
-              : {}),
-            ...(runtimeBinding ? { runtimeBinding } : {}),
-          })
-        ).unwrap();
-        dialogKey = (result as { dbKey?: string } | undefined)?.dbKey ?? "";
-        dialogSpaceId = (result as { spaceId?: string } | undefined)?.spaceId ?? null;
-        initialAgentIdRef.current = null;
-        if (!dialogKey) {
-          throw new Error("Dialog key is missing.");
-        }
-        // 一次性，且只在**建对话成功**之后清空：技能引用已随对话持久化交接。
-        // 建对话失败（catch 里 return）时保留意图，用户重试发送不会丢专职能力。
-        pendingSpecialistSkillSlugRef.current = null;
-        QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] createDialog resolved", {
-          dialogKey,
-          dialogSpaceId,
-        });
-        logQuickChatPerf("dialog-created", startedAt, {
-          dialogKey,
-          dialogSpaceId,
-        });
-      } catch (error) {
-        QUICK_CHAT_DEBUG && console.error("[QuickChatTrace] createDialog failed", error);
-        notifyStartupError("createDialogFailed", error);
-        QUICK_CHAT_DEBUG && console.groupEnd();
+      // 未登录（有会话服务但无用户）：不发请求，保存草稿并跳登录，登录后回 /chat。
+      // 会话初始化期间 currentUserId 暂为空，此时不能把已登录用户误判为未登录。
+      if (accountSession && isIdentityInitialized && !currentUserId) {
+        // 把「这一轮要挂哪个内置专职技能」一起暂存，否则登录回来变成普通对话。
+        savePendingQuickChatDraft(trimmedText, requestedSpecialistSkillSlug);
+        navigate("/login?returnTo=%2Fchat");
         return;
       }
 
-      // Jump to the dialog immediately after create succeeds. Sending continues
-      // in the background; staying on /chat after create is a broken UX
-      // (dialog appears in sidebar but the shell never leaves QuickChat).
-      markRecentlyCreated(dialogKey);
-      const routeState = buildQuickChatRouteState(voiceAgentId ? "" : trimmedText);
-      const dialogUrl = buildDialogUrl(dialogKey, dialogSpaceId);
-      if (surface === "home-primary") {
-        // Join the tier-two import before replacing the home surface. On a
-        // failed prewarm let the route handle the import error normally.
-        await waitForPageLoader();
-      }
-      logQuickChatPerf("navigate-started", startedAt, {
-        dialogKey,
-        dialogSpaceId,
-        dialogUrl,
-      });
-      QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] navigate", {
-        dialogUrl,
-        routeState,
-      });
-      // replace: drop the empty /chat shell so Back does not return to a blank composer.
-      // Home first-send morph; route chunks are static in the main route table,
-      // and the send request below never waits on the animation.
-      if (surface === "home-primary") enableNextRouteViewTransition();
-      navigate(dialogUrl, {
-        replace: true,
-        state: routeState,
-      });
-      logQuickChatPerf("navigated", startedAt, {
-        dialogKey,
-      });
-
-      if (voiceAgentId) return;
-
-      logQuickChatPerf("prepare-first-message-started", startedAt, {
-        dialogKey,
+      if (surface === "home-primary") prewarmPageLoader();
+      isStartingRef.current = true;
+      setIsSending(true);
+      logQuickChatPerf("start", startedAt, {
+        hasText: !!trimmedText,
         imageCount: imageFiles.size,
         pendingFileCount: pendingFiles.length,
       });
-      let extraParts;
-      try {
-        const preparedParts = await preparePendingAttachmentParts(pendingFiles, {
-          currentServer,
-          currentUserId,
-          resolveImageUrl: (url) => resolveBrowserModelImageUrl(url, { authToken: token }),
+      QUICK_CHAT_DEBUG &&
+        console.group("[QuickChatTrace] startQuickChat enter");
+      QUICK_CHAT_DEBUG &&
+        console.log("[QuickChatTrace] startQuickChat input", {
+          trimmedTextLength: trimmedText.length,
+          imageFilesSize: imageFiles.size,
+          pendingFilesLength: pendingFiles.length,
+          hasImages: imageFiles.size > 0 || pendingFiles.length > 0,
+          quickChatMode,
         });
-        extraParts = preparedParts;
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "媒体附件不可用");
-        return;
-      }
-      QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] prepare sendFirstMessage", {
-        dialogKey,
-        textLength: trimmedText.length,
-        imageCount: filesArray.length,
-        imageFileSummaries: filesArray.map((f) => ({
-          name: f.name,
-          type: f.type,
-          sizeBytes: f.size,
-        })),
-        extraPartCount: extraParts.length,
-      });
 
-      // Preserve direct Space/default workspace resolution without selecting a Project.
-      const workspace = getIsDesktopApp() && typeof window !== "undefined"
-        ? resolveDialogWorkspaceFolder(window.localStorage, dialogKey, dialogSpaceId, currentUserId)
-        : null;
-      if (workspace?.missing) {
-        toast.error("绑定的 Project 已不存在，请重新选择工作目录");
-        return;
-      }
-      const effectiveCwd = workspace?.cwd;
-      const runtimeOptions: AgentRuntimeOptions = {
-        ...(getIsDesktopApp() ? { workspaceToolsHint: true } : {}),
-        ...(getIsDesktopApp() && effectiveCwd ? { cwd: effectiveCwd } : {}),
-        // 跟随「默认档」语义而不是某个具体 agent key：默认档换指向时
-        // （广场档 → nolo 本体）这段不会悄悄失效。用户主动选定 agent 时不强加。
-        ...(!selectedAgentId &&
+      try {
+        try {
+          QUICK_CHAT_DEBUG &&
+            console.log("[QuickChatTrace] ensureCurrentBalanceLoaded ...");
+          await ensureCurrentBalanceLoaded();
+          QUICK_CHAT_DEBUG &&
+            console.log("[QuickChatTrace] ensureCurrentBalanceLoaded done");
+        } catch (error) {
+          QUICK_CHAT_DEBUG &&
+            console.warn(
+              "[QuickChatTrace] ensureCurrentBalanceLoaded failed",
+              error,
+            );
+          notifyStartupError("sendMessageFailed", error);
+          QUICK_CHAT_DEBUG && console.groupEnd();
+          return;
+        }
+        const filesArray = Array.from(imageFiles.values());
+        const hasImages = filesArray.length > 0 || pendingFiles.length > 0;
+        const firstMessageText = buildQuickChatFirstMessageText(
+          trimmedText,
+          hasImages,
+        );
+        const specialistAgentId = overrideAgentId ?? initialAgentIdRef.current;
+        const specialistLaunch = requestedSpecialistSkillSlug
+          ? buildQuickChatSpecialistLaunchArgs({
+              skillSlug: requestedSpecialistSkillSlug,
+              userId: currentUserId,
+            })
+          : undefined;
+        // 专职直达入口优先；其次首页选中的 agent（autoAgentId）；兜底走默认 agent（内置 nolo 本体）。
+        const selectedAgentId =
+          voiceAgentId || specialistAgentId || autoAgentId;
+        const resolvedAgent = selectedAgentId
+          ? { agentKey: selectedAgentId }
+          : await resolveQuickChatAgentKey();
+        const effectiveAgentId = resolvedAgent.agentKey || defaultAgentId;
+        const dialogTitle =
+          QUICK_CHAT_AGENT_TITLES[effectiveAgentId] ??
+          formatQuickChatDialogTitle(autoOverrideAgent?.name || agentName);
+        QUICK_CHAT_DEBUG &&
+          console.log("[QuickChatTrace] routing", {
+            hasImages,
+            effectiveAgentId,
+            dialogTitle,
+            defaultAgentId,
+          });
+
+        let dialogKey = "";
+        let dialogSpaceId: string | null = null;
+
+        try {
+          const dialogAgentMode = selectedAgentId ? "fixed" : "auto";
+
+          const targetOrigin = normalizeServerOrigin(
+            quickChatRuntimeTarget?.serverOrigin,
+          );
+          const currentOrigin = normalizeServerOrigin(currentServer);
+          const isServerOriginMatched =
+            !targetOrigin || !currentOrigin || targetOrigin === currentOrigin;
+
+          const isUserSelectedMachine =
+            quickChatRuntimeTarget?.kind === "machine" &&
+            Boolean(quickChatRuntimeTarget.machineId) &&
+            isServerOriginMatched;
+
+          // 只有用户显式选定了远程机器时才构建并下发 runtimeBinding；
+          // 默认情况下保持 undefined，绝不向自动模式对话写入任何虚假的绑卡对象，
+          // 确保首页自动模式对话维持原生的动态路由与流式调度，彻底杜绝空响应。
+          const runtimeBinding: DialogRuntimeBinding | undefined =
+            isUserSelectedMachine
+              ? {
+                  version: 1,
+                  controller: "request",
+                  agentKey: effectiveAgentId || "",
+                  runtimeAnchorDialogId: "",
+                  target: {
+                    kind: "machine",
+                    machineId: quickChatRuntimeTarget!.machineId!,
+                    serverOrigin: targetOrigin || currentOrigin,
+                    source: "user",
+                    selectedAt: Date.now(),
+                  } as unknown as DialogRuntimeTargetSelection,
+                }
+              : undefined;
+
+          QUICK_CHAT_DEBUG &&
+            console.log("[QuickChatTrace] createDialog dispatch", {
+              agentMode: dialogAgentMode,
+              agentKeys: selectedAgentId ? [effectiveAgentId] : [],
+              spaceId: currentSpaceId,
+              title: dialogTitle,
+              ...(runtimeBinding ? { runtimeBinding } : {}),
+            });
+          const result = await dispatch(
+            createDialog({
+              agentMode: dialogAgentMode,
+              agentKeys: selectedAgentId ? [effectiveAgentId] : [],
+              skipGreeting: true,
+              skipAgentConfigRead: true,
+              optimisticReturnBeforeWrite: !voiceAgentId,
+              spaceId: currentSpaceId,
+              title: dialogTitle,
+              ...(specialistLaunch?.extraReferences?.length
+                ? { extraReferences: specialistLaunch.extraReferences }
+                : {}),
+              ...(runtimeBinding ? { runtimeBinding } : {}),
+            }),
+          ).unwrap();
+          dialogKey = (result as { dbKey?: string } | undefined)?.dbKey ?? "";
+          dialogSpaceId =
+            (result as { spaceId?: string } | undefined)?.spaceId ?? null;
+          initialAgentIdRef.current = null;
+          if (!dialogKey) {
+            throw new Error("Dialog key is missing.");
+          }
+          // 一次性，且只在**建对话成功**之后清空：技能引用已随对话持久化交接。
+          // 建对话失败（catch 里 return）时保留意图，用户重试发送不会丢专职能力。
+          pendingSpecialistSkillSlugRef.current = null;
+          QUICK_CHAT_DEBUG &&
+            console.log("[QuickChatTrace] createDialog resolved", {
+              dialogKey,
+              dialogSpaceId,
+            });
+          logQuickChatPerf("dialog-created", startedAt, {
+            dialogKey,
+            dialogSpaceId,
+          });
+        } catch (error) {
+          QUICK_CHAT_DEBUG &&
+            console.error("[QuickChatTrace] createDialog failed", error);
+          notifyStartupError("createDialogFailed", error);
+          QUICK_CHAT_DEBUG && console.groupEnd();
+          return;
+        }
+
+        // Jump to the dialog immediately after create succeeds. Sending continues
+        // in the background; staying on /chat after create is a broken UX
+        // (dialog appears in sidebar but the shell never leaves QuickChat).
+        markRecentlyCreated(dialogKey);
+        const routeState = buildQuickChatRouteState(
+          voiceAgentId ? "" : trimmedText,
+        );
+        const dialogUrl = buildDialogUrl(dialogKey, dialogSpaceId);
+        if (surface === "home-primary") {
+          // Join the tier-two import before replacing the home surface. On a
+          // failed prewarm let the route handle the import error normally.
+          await waitForPageLoader();
+        }
+        logQuickChatPerf("navigate-started", startedAt, {
+          dialogKey,
+          dialogSpaceId,
+          dialogUrl,
+        });
+        QUICK_CHAT_DEBUG &&
+          console.log("[QuickChatTrace] navigate", {
+            dialogUrl,
+            routeState,
+          });
+        // replace: drop the empty /chat shell so Back does not return to a blank composer.
+        // Home first-send morph; route chunks are static in the main route table,
+        // and the send request below never waits on the animation.
+        if (surface === "home-primary") enableNextRouteViewTransition();
+        navigate(dialogUrl, {
+          replace: true,
+          state: routeState,
+        });
+        logQuickChatPerf("navigated", startedAt, {
+          dialogKey,
+        });
+
+        if (voiceAgentId) return;
+
+        logQuickChatPerf("prepare-first-message-started", startedAt, {
+          dialogKey,
+          imageCount: imageFiles.size,
+          pendingFileCount: pendingFiles.length,
+        });
+        let extraParts;
+        try {
+          const preparedParts = await preparePendingAttachmentParts(
+            pendingFiles,
+            {
+              currentServer,
+              currentUserId,
+              resolveImageUrl: (url) =>
+                resolveBrowserModelImageUrl(url, { authToken: token }),
+            },
+          );
+          extraParts = preparedParts;
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : "媒体附件不可用",
+          );
+          return;
+        }
+        QUICK_CHAT_DEBUG &&
+          console.log("[QuickChatTrace] prepare sendFirstMessage", {
+            dialogKey,
+            textLength: trimmedText.length,
+            imageCount: filesArray.length,
+            imageFileSummaries: filesArray.map((f) => ({
+              name: f.name,
+              type: f.type,
+              sizeBytes: f.size,
+            })),
+            extraPartCount: extraParts.length,
+          });
+
+        // Preserve direct Space/default workspace resolution without selecting a Project.
+        const workspace =
+          getIsDesktopApp() && typeof window !== "undefined"
+            ? resolveDialogWorkspaceFolder(
+                window.localStorage,
+                dialogKey,
+                dialogSpaceId,
+                currentUserId,
+              )
+            : null;
+        if (workspace?.missing) {
+          toast.error("绑定的 Project 已不存在，请重新选择工作目录");
+          return;
+        }
+        const effectiveCwd = workspace?.cwd;
+        const runtimeOptions: AgentRuntimeOptions = {
+          ...(getIsDesktopApp() ? { workspaceToolsHint: true } : {}),
+          ...(getIsDesktopApp() && effectiveCwd ? { cwd: effectiveCwd } : {}),
+          // 跟随「默认档」语义而不是某个具体 agent key：默认档换指向时
+          // （广场档 → nolo 本体）这段不会悄悄失效。用户主动选定 agent 时不强加。
+          ...(!selectedAgentId &&
           effectiveAgentId === QUICK_CHAT_AUTO_FALLBACK_AGENT_KEY
-          ? { quickChatReasoningEffort: "max" as const }
-          : {}),
-        // 专职入口的工具授权：与技能引用成套下发，缺一半就是「有说明书没工具」。
-        ...(specialistLaunch?.extraTools?.length
-          ? { extraTools: specialistLaunch.extraTools }
-          : {}),
-      };
-      const sendPromise = Promise.resolve(
+            ? { quickChatReasoningEffort: "max" as const }
+            : {}),
+          // 专职入口的工具授权：与技能引用成套下发，缺一半就是「有说明书没工具」。
+          ...(specialistLaunch?.extraTools?.length
+            ? { extraTools: specialistLaunch.extraTools }
+            : {}),
+        };
+        const sendPromise = Promise.resolve(
+          dispatch(
+            sendFirstMessage({
+              dialogKey,
+              text: firstMessageText,
+              imageFiles: filesArray,
+              extraParts: extraParts as any,
+              quickChatPerfStartedAt: startedAt,
+              // 新建对话：等对话记录的服务端写入确认后再发 run，避免服务端
+              // 查不到记录而走全库扫描（TTFB 5.6–7.9s）。有界 1500ms，超时照旧继续。
+              awaitDialogWriteAck: true,
+              // Auto dialogs do not persist the routed Agent key; pass the
+              // resolved target only for this turn.
+              targetAgentKey: effectiveAgentId,
+              ...(Object.keys(runtimeOptions).length > 0
+                ? { runtimeOptions }
+                : {}),
+            }),
+          ),
+        );
+        logQuickChatPerf("send-first-message-dispatched", startedAt, {
+          dialogKey,
+          extraPartCount: extraParts.length,
+          imageCount: filesArray.length,
+        });
+        logQuickChatPerf("first-message-dispatched", startedAt, {
+          dialogKey,
+        });
+
+        clearInput();
+        clearFileStatus();
+        // 与 quick chat 的 GLOBAL bucket 读写保持一致，同样不依赖 activeDialogKey。
         dispatch(
-          sendFirstMessage({
-            dialogKey,
-            text: firstMessageText,
-            imageFiles: filesArray,
-            extraParts: extraParts as any,
-            quickChatPerfStartedAt: startedAt,
-            // 新建对话：等对话记录的服务端写入确认后再发 run，避免服务端
-            // 查不到记录而走全库扫描（TTFB 5.6–7.9s）。有界 1500ms，超时照旧继续。
-            awaitDialogWriteAck: true,
-            // Auto dialogs do not persist the routed Agent key; pass the
-            // resolved target only for this turn.
-            targetAgentKey: effectiveAgentId,
-            ...(Object.keys(runtimeOptions).length > 0
-              ? { runtimeOptions }
-              : {}),
-          })
-        )
-      );
-      logQuickChatPerf("send-first-message-dispatched", startedAt, {
-        dialogKey,
-        extraPartCount: extraParts.length,
-        imageCount: filesArray.length,
-      });
-      logQuickChatPerf("first-message-dispatched", startedAt, {
-        dialogKey,
-      });
+          clearPendingAttachments({ dialogKey: GLOBAL_DIALOG_RUNTIME_KEY }),
+        );
+        QUICK_CHAT_DEBUG &&
+          console.log(
+            "[QuickChatTrace] cleared local imageFiles and pendingFiles",
+          );
+        QUICK_CHAT_DEBUG && console.groupEnd();
 
-      clearInput();
-      clearFileStatus();
-      // 与 quick chat 的 GLOBAL bucket 读写保持一致，同样不依赖 activeDialogKey。
-      dispatch(clearPendingAttachments({ dialogKey: GLOBAL_DIALOG_RUNTIME_KEY }));
-      QUICK_CHAT_DEBUG && console.log("[QuickChatTrace] cleared local imageFiles and pendingFiles");
-      QUICK_CHAT_DEBUG && console.groupEnd();
-
-      void sendPromise.catch((error) => {
-        if (isAbortLikeError(error)) {
-          console.info("[QuickChat] ignored aborted first-message send", {
-            dialogKey,
-            error,
-          });
-          return;
-        }
-        // 错误已由 handleSendMessageAction 写入对话流（含可点击链接），
-        // 不再弹 toast，用户可直接在对话里操作。
-        if (error && typeof error === "object" && (error as any).__errorInDialog === true) {
-          console.info("[QuickChat] send error written into dialog", {
-            dialogKey,
-            message: (error as any).message,
-          });
-          return;
-        }
-        QUICK_CHAT_DEBUG && console.error("[QuickChatTrace] sendFirstMessage rejected", error);
-        notifyStartupError("sendMessageFailed", error);
-      });
-    } finally {
-      isStartingRef.current = false;
-      setIsSending(false);
-    }
-  }, [
-    isSending,
-    processingFileIds,
-    hasInFlightMediaUpload,
-    surface,
-    text,
-    imageFiles,
-    pendingFiles,
-    dispatch,
-    navigate,
-    defaultAgentId,
-    currentSpaceId,
-    clearInput,
-    clearFileStatus,
-    agentName,
-    ensureCurrentBalanceLoaded,
-    notifyStartupError,
-    quickChatMode,
-    autoOverrideAgent,
-    accountSession,
-    currentUserId,
-    isIdentityInitialized,
-  ]);
+        void sendPromise.catch((error) => {
+          if (isAbortLikeError(error)) {
+            console.info("[QuickChat] ignored aborted first-message send", {
+              dialogKey,
+              error,
+            });
+            return;
+          }
+          // 错误已由 handleSendMessageAction 写入对话流（含可点击链接），
+          // 不再弹 toast，用户可直接在对话里操作。
+          if (
+            error &&
+            typeof error === "object" &&
+            (error as any).__errorInDialog === true
+          ) {
+            console.info("[QuickChat] send error written into dialog", {
+              dialogKey,
+              message: (error as any).message,
+            });
+            return;
+          }
+          QUICK_CHAT_DEBUG &&
+            console.error("[QuickChatTrace] sendFirstMessage rejected", error);
+          notifyStartupError("sendMessageFailed", error);
+        });
+      } finally {
+        isStartingRef.current = false;
+        setIsSending(false);
+      }
+    },
+    [
+      isSending,
+      processingFileIds,
+      hasInFlightMediaUpload,
+      surface,
+      text,
+      imageFiles,
+      pendingFiles,
+      dispatch,
+      navigate,
+      defaultAgentId,
+      currentSpaceId,
+      clearInput,
+      clearFileStatus,
+      agentName,
+      ensureCurrentBalanceLoaded,
+      notifyStartupError,
+      quickChatMode,
+      autoOverrideAgent,
+      accountSession,
+      currentUserId,
+      isIdentityInitialized,
+    ],
+  );
   useEffect(() => {
     startQuickChatRef.current = startQuickChat;
   }, [startQuickChat]);
 
   const consumedPrefillIdRef = useRef<number>(0);
   useEffect(() => {
-    if (!prefillRequest || consumedPrefillIdRef.current === prefillRequest.id) return;
+    if (!prefillRequest || consumedPrefillIdRef.current === prefillRequest.id)
+      return;
     consumedPrefillIdRef.current = prefillRequest.id;
     setText(prefillRequest.text);
     const el = areaRef.current;
@@ -750,7 +831,12 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   }, [prefillRequest, onPrefillConsumed, setText]);
 
   useEffect(() => {
-    if (!submission || consumedSubmissionRef.current === submission || isSending) return;
+    if (
+      !submission ||
+      consumedSubmissionRef.current === submission ||
+      isSending
+    )
+      return;
     consumedSubmissionRef.current = submission;
     // A chip is an explicit send, not an initializer for a new runtime. Use
     // its payload even when this runtime already owns a different draft.
@@ -758,7 +844,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
     void startQuickChat(
       submission.text,
       submission.agentId,
-      submission.specialistSkillSlug
+      submission.specialistSkillSlug,
     ).catch((error) => {
       console.error("[QuickChat] automatic submit failed", error);
     });
@@ -766,7 +852,11 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
 
   const voiceAgentId = initialAgentId || autoAgentId || currentModeAgentId;
   const { data: initialVoiceAgent } = useFetchData<Agent>(initialAgentId);
-  const voiceAgent = initialAgentId ? initialVoiceAgent : autoAgentId ? autoOverrideAgent : agent;
+  const voiceAgent = initialAgentId
+    ? initialVoiceAgent
+    : autoAgentId
+      ? autoOverrideAgent
+      : agent;
   const isLiveAudioOnly = !!voiceAgent && isLiveAudioOnlyAgent(voiceAgent);
   const voiceProvider = liveVoiceProviderForAgent(voiceAgent);
 
@@ -786,15 +876,16 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
     processingFileIds.size,
   ]);
   const showVoiceInput = useMemo(
-    () => !text.trim() && !imageFiles.size && !pendingFiles.length && !isSending,
-    [text, imageFiles.size, pendingFiles.length, isSending]
+    () =>
+      !text.trim() && !imageFiles.size && !pendingFiles.length && !isSending,
+    [text, imageFiles.size, pendingFiles.length, isSending],
   );
 
   const handleQuickChatFileSelection = useCallback(
     (files: FileList | File[] | null) => {
       void processFiles(files);
     },
-    [processFiles]
+    [processFiles],
   );
 
   // 占位 composer 交接的文件：挂载即受理，与 FileUploadButton 同一条处理路径。
@@ -804,7 +895,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   useEffect(() => {
     const files = takePendingQuickChatFiles(
       pendingShellFiles,
-      pendingFilesConsumedRef
+      pendingFilesConsumedRef,
     );
     if (!files) return;
     handleQuickChatFileSelection(files);
@@ -836,6 +927,8 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
     lastCompositionEndAtRef.current = Date.now();
   }, []);
 
+  const sendKeyMode = useSendKeyMode();
+
   const handleTextareaBlur = useCallback(() => {
     isComposingRef.current = false;
   }, []);
@@ -843,8 +936,13 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const handleTextareaKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (
-        e.key === "Enter" &&
-        !e.shiftKey &&
+        matchesSendKeyMode({
+          key: e.key,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          modKey: resolvePrimaryModPressed(e),
+          sendKeyMode,
+        }) &&
         !shouldDeferEnterForIme({
           event: e,
           isComposing: isComposingRef.current,
@@ -855,14 +953,14 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
         startQuickChat();
       }
     },
-    [startQuickChat]
+    [sendKeyMode, startQuickChat],
   );
 
   const handleTranscribed = useCallback(
     (transcript: string) => {
       setText(text ? `${text} ${transcript}` : transcript);
     },
-    [setText, text]
+    [setText, text],
   );
 
   const handleVoiceSend = useCallback((transcript: string) => {
@@ -876,12 +974,20 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
   const [, refreshWorkspace] = useState(0);
   useEffect(() => {
     if (!getIsDesktopApp() || typeof window === "undefined") return;
-    return subscribeSpaceWorkspaces(() => refreshWorkspace((version) => version + 1));
+    return subscribeSpaceWorkspaces(() =>
+      refreshWorkspace((version) => version + 1),
+    );
   }, []);
   // Read the same direct Space/default workspace as the first turn, with no Project selection.
-  const workspacePath = getIsDesktopApp() && typeof window !== "undefined"
-    ? resolveDialogWorkspaceFolder(window.localStorage, "", currentSpaceId, currentUserId).cwd
-    : null;
+  const workspacePath =
+    getIsDesktopApp() && typeof window !== "undefined"
+      ? resolveDialogWorkspaceFolder(
+          window.localStorage,
+          "",
+          currentSpaceId,
+          currentUserId,
+        ).cwd
+      : null;
   // stylex.props() returns { className } which would clobber the handwritten
   // "quick-chat-box" hook class if spread after it; merge explicitly instead.
   const cardStyleProps = stylex.props(chatInputCardStyles.card);
@@ -903,7 +1009,8 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
             title={workspacePath || undefined}
           >
             {t("quickChat.workspace", "工作区")}:{" "}
-            {(workspacePath && compactWorkspacePath(workspacePath)) || t("quickChat.workspaceUnset", "未设置")}
+            {(workspacePath && compactWorkspacePath(workspacePath)) ||
+              t("quickChat.workspaceUnset", "未设置")}
           </div>
         )}
         <div
@@ -961,8 +1068,16 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
                 onFilesSelected={handleQuickChatFileSelection}
               />
 
-              <QuickChatModeSelector mode={quickChatMode} onModeChange={handleModeChange} surface={surface} />
-              {/* 暂时隐藏运行环境选择器（待方案成熟后再启用） */ false && <QuickChatRuntimeSelector surface={surface} />}
+              <QuickChatModeSelector
+                mode={quickChatMode}
+                onModeChange={handleModeChange}
+                surface={surface}
+              />
+              {
+                /* 暂时隐藏运行环境选择器（待方案成熟后再启用） */ false && (
+                  <QuickChatRuntimeSelector surface={surface} />
+                )
+              }
             </div>
 
             <div className="message-input__controls-right">
@@ -971,8 +1086,14 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
                   type="button"
                   className="personalization-button"
                   onClick={onPersonalizationClick}
-                  title={t("quickChat.personalization.title", "告诉 Nolo 我的习惯")}
-                  aria-label={t("quickChat.personalization.title", "告诉 Nolo 我的习惯")}
+                  title={t(
+                    "quickChat.personalization.title",
+                    "告诉 Nolo 我的习惯",
+                  )}
+                  aria-label={t(
+                    "quickChat.personalization.title",
+                    "告诉 Nolo 我的习惯",
+                  )}
                 >
                   <LuSettings2 size={16} aria-hidden="true" />
                   <span className="personalization-button-text">
@@ -982,9 +1103,19 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
               )}
 
               {isLiveAudioOnly ? (
-                <button type="button" disabled={isSending || !voiceProvider || !voiceAgentId}
-                  onClick={() => void startQuickChat("", null, null, voiceAgentId)}>
-                  {voiceProvider ? t("liveVoice.start", "Start live voice") : t("liveVoice.unsupported", "Live voice model not supported")}
+                <button
+                  type="button"
+                  disabled={isSending || !voiceProvider || !voiceAgentId}
+                  onClick={() =>
+                    void startQuickChat("", null, null, voiceAgentId)
+                  }
+                >
+                  {voiceProvider
+                    ? t("liveVoice.start", "Start live voice")
+                    : t(
+                        "liveVoice.unsupported",
+                        "Live voice model not supported",
+                      )}
                 </button>
               ) : showVoiceInput ? (
                 <VoiceInputButton
@@ -1004,9 +1135,7 @@ const QuickChatRuntime: React.FC<QuickChatRuntimeProps> = ({
             </div>
           </div>
         </div>
-
       </div>
-
     </>
   );
 };
